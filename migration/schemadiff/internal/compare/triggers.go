@@ -9,7 +9,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
-	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/exprkey"
@@ -39,21 +38,20 @@ func TriggersWithDialect(
 	diff *difftypes.SchemaDiff,
 	dialect string,
 ) {
-	TriggersWithSemanticsAndConditions(desired, database, diff, dialect, identifier.ForDialect(dialect), nil, capability.Capabilities{})
+	TriggersWithSemanticsAndConditions(desired, database, diff, dialect, identifier.ForDialect(dialect), nil)
 }
 
 // TriggersWithSemanticsAndConditions compares triggers with the live
-// database's resolved default schema and identifier rules, with each declared
-// WHEN condition as the server prints it, where a server was asked (see
-// [config.CompareOptions.TriggerConditions]), and with the target's
-// capabilities. The dialect says where a string in a condition or a body
-// ends.
+// database's resolved default schema and identifier rules, and with each
+// declared WHEN condition as the server prints it, where a server was asked
+// (see [config.CompareOptions.TriggerConditions]). The dialect says where a
+// string in a condition or a body ends.
 //
-// A condition is compared only where caps says the read can report one,
-// [capability.CatalogTriggerDefinitions]. Without it the read has every
-// trigger without its condition, so comparing would plan the declared one
-// again on every run and still leave the server's unread. Empty caps compare
-// it, which is what a comparison with no target to ask assumes.
+// A condition is compared unless the current trigger says the read could not
+// report it, [catalog.Trigger.WhenUnread]: comparing it would plan the
+// declared one again on every run and still leave the server's unread. The
+// fact belongs to the read, not to the target's release line, so a current
+// side a document states has its condition compared on every line.
 func TriggersWithSemanticsAndConditions(
 	desired *schemamodel.Database,
 	database *catalog.Database,
@@ -61,9 +59,7 @@ func TriggersWithSemanticsAndConditions(
 	dialect string,
 	semantics identifier.Semantics,
 	conditions map[string]config.TriggerCondition,
-	caps capability.Capabilities,
 ) {
-	readsConditions := caps.Len() == 0 || caps.Has(capability.CatalogTriggerDefinitions)
 	semantics = semantics.Normalize("")
 
 	// Paired by the candidate set rather than by a map key.
@@ -113,7 +109,7 @@ func TriggersWithSemanticsAndConditions(
 			canonical.When = resolved.Condition
 		}
 		triggerDiff := TriggerDefinitions(canonical, database.Triggers[index], dialect, semantics)
-		if !readsConditions {
+		if database.Triggers[index].WhenUnread {
 			delete(triggerDiff.Changes, "when")
 		}
 		if ordered && canonical.Follows != "" && !heldOrder[position] && semantics.TableIdentityKey(canonical.Follows) !=

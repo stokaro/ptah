@@ -21,7 +21,8 @@ import (
 // `unknown function: pg_get_triggerdef()` for the whole statement. The read
 // asks without it and gets every trigger, its events and its transition
 // tables, and no condition, because it had nothing to read one from
-// (stokaro/ptah#3707).
+// (stokaro/ptah#3707). Each trigger says its condition is unread, so a
+// comparison leaves the condition alone (stokaro/ptah#7341).
 func TestReadTriggersForSchema_WithoutTriggerDefinitions(t *testing.T) {
 	c := qt.New(t)
 
@@ -34,6 +35,7 @@ func TestReadTriggersForSchema_WithoutTriggerDefinitions(t *testing.T) {
 	c.Assert(triggers, qt.HasLen, 1)
 	c.Assert([]string{triggers[0].Name, triggers[0].Event, triggers[0].When, triggers[0].NewTable},
 		qt.DeepEquals, []string{"trg_a", "INSERT OR UPDATE", "", "new_rows"})
+	c.Assert(triggers[0].WhenUnread, qt.IsTrue)
 }
 
 // TestReadTriggersForSchema_WithTriggerDefinitions is the same server with the
@@ -51,6 +53,7 @@ func TestReadTriggersForSchema_WithTriggerDefinitions(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(triggers, qt.HasLen, 1)
 	c.Assert(triggers[0].When, qt.Equals, "(new).a > 0:::INT8")
+	c.Assert(triggers[0].WhenUnread, qt.IsFalse)
 }
 
 // errUnknownTriggerDefinition is what CockroachDB 25.4 answers to any

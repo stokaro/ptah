@@ -361,7 +361,7 @@ func clickHouseRowPolicy(t tableSpelling) experiment {
 		decide: func(ctx context.Context, s *session) (verdicts, []Attempt) {
 			created := s.exec(ctx, "CREATE ROW POLICY rls_p ON rls USING n > 0")
 			if created.Accepted {
-				s.rowPolicies = append(s.rowPolicies, "DROP ROW POLICY IF EXISTS rls_p ON rls")
+				s.serverObjects = append(s.serverObjects, "DROP ROW POLICY IF EXISTS rls_p ON rls")
 			}
 			return verdicts{capability.RowLevelSecurity: decided(created.Accepted)}, []Attempt{created}
 		},

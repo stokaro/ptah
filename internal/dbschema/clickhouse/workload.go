@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
-	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/core/coverage"
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chworkload"
@@ -26,21 +27,33 @@ import (
 // in upper case, a name quoted only where it must be, and each setting value
 // as it was written.
 //
-// A server before 24.11, or one without the catalogs, has no workload
-// entities: the read records the whole kind as one the server cannot hold,
-// and the comparison refuses a declared entity with that reason. An account
-// refused the catalogs leaves the entities not inspected, and a declared
-// entity is undecided rather than planned.
+// Whether the server holds workload entities at all is the question
+// [capability.WorkloadEntities] answers, and the read asks it of the
+// capability ladder for the server's own version, the predicate the
+// comparison reads through the key. It does not ask the reader's
+// capabilities: they are what the run plans for, which --server-version can
+// pin to another release, and a version the ladder cannot read resolves them
+// to the dialect default, which lacks the key. A server without the key has
+// no workload entities, so the read sends no query and records the kind as
+// complete: the set is empty and fully read. A version the ladder cannot
+// read, or none, such as a reader a test builds over a fake connection, reads
+// no entity and records nothing, so the kind stays not inspected rather than
+// claiming none.
+//
+// Where the server holds them, both catalogs exist, but system.tables lists a
+// system table only to an account granted it. Measured on 24.11.5, 25.8.33
+// and 26.11.9: an account granted SELECT on its own database alone counts
+// neither catalog there, and both reads answer code 497. So an account that
+// sees fewer than both catalogs, or is refused one, leaves the entities not
+// inspected, and a declared entity is undecided rather than planned; see
+// [leaveWorkloadEntitiesUninspected].
 func (r *Reader) readWorkloadEntityState(ctx context.Context, schema *catalog.Database) error {
-	major, minor, known := releaseLine(r.version)
-	if !known {
-		// A reader built without the server's version, such as one a test
-		// builds over a fake connection, reads no entity and records nothing.
+	server := capability.ResolveServerVersion(platform.ClickHouse, r.version)
+	if !server.Recognized {
 		return nil
 	}
-	if major < 24 || major == 24 && minor < 11 {
-		return combineWorkloadCoverage(schema, schemaext.Knowledge{State: schemaext.Unrepresentable,
-			Reason: fmt.Sprintf("ClickHouse %s has no workload entities; they arrive in 24.11", r.version)}, nil)
+	if !server.Capabilities.Has(capability.WorkloadEntities) {
+		return combineWorkloadCoverage(schema, schemaext.Knowledge{State: schemaext.Complete}, nil)
 	}
 	var tables uint64
 	if err := r.db.QueryRowContext(ctx,
@@ -48,8 +61,8 @@ func (r *Reader) readWorkloadEntityState(ctx context.Context, schema *catalog.Da
 		return fmt.Errorf("clickhouse: look up the workload entity catalogs: %w", err)
 	}
 	if tables < 2 {
-		return combineWorkloadCoverage(schema, schemaext.Knowledge{State: schemaext.Unrepresentable,
-			Reason: "the server has no system.workloads and system.resources; ClickHouse holds workload entities from 24.11"}, nil)
+		return leaveWorkloadEntitiesUninspected(schema, fmt.Sprintf("the account sees %d of system.resources and "+
+			"system.workloads in system.tables, which lists a system table only to an account granted it", tables))
 	}
 	var objects []schemaext.Object
 	var unread []schemaext.SubjectCoverage
@@ -59,8 +72,7 @@ func (r *Reader) readWorkloadEntityState(ctx context.Context, schema *catalog.Da
 			return err
 		}
 		if refused {
-			return combineWorkloadCoverage(schema, schemaext.Knowledge{State: schemaext.Uninspected,
-				Reason: "the account may not read " + catalogTable}, nil)
+			return leaveWorkloadEntitiesUninspected(schema, "the account may not read "+catalogTable)
 		}
 		for _, row := range read {
 			ref := chschema.WorkloadEntityRef(row.name)
@@ -93,18 +105,6 @@ func (r *Reader) readWorkloadEntityState(ctx context.Context, schema *catalog.Da
 
 type workloadRow struct{ name, createQuery string }
 
-// releaseLine reads the year and the release of a version such as
-// "26.11.9.22". known is false for any other text.
-func releaseLine(version string) (major, minor int, known bool) {
-	parts := strings.SplitN(version, ".", 3)
-	if len(parts) < 2 {
-		return 0, 0, false
-	}
-	major, majorErr := strconv.Atoi(parts[0])
-	minor, minorErr := strconv.Atoi(parts[1])
-	return major, minor, majorErr == nil && minorErr == nil
-}
-
 // readWorkloadCatalog reads every row of one catalog. refused reports an
 // account that may not read it.
 func (r *Reader) readWorkloadCatalog(ctx context.Context, table string) (rows []workloadRow, refused bool, err error) {
@@ -127,6 +127,19 @@ func (r *Reader) readWorkloadCatalog(ctx context.Context, table string) (rows []
 		return nil, false, fmt.Errorf("clickhouse: read %s: %w", table, err)
 	}
 	return rows, false, nil
+}
+
+// leaveWorkloadEntitiesUninspected records in schema that the account could
+// not inspect the server's workload entities, for reason: the model as not
+// inspected, and the [chschema.WorkloadEntityNotDescribed] record, which a
+// document exported from the read carries in its header, as a refused row
+// policy read carries `not-described policy`. A comparison concludes nothing
+// about an entity from either. Without the header record, a document
+// exported from the read says nothing about workload entities, and its reader
+// cannot tell that the export left them out.
+func leaveWorkloadEntitiesUninspected(schema *catalog.Database, reason string) error {
+	schema.NotDescribed = schema.NotDescribed.With(coverage.Refused(chschema.WorkloadEntityNotDescribed))
+	return combineWorkloadCoverage(schema, schemaext.Knowledge{State: schemaext.Uninspected, Reason: reason}, nil)
 }
 
 func combineWorkloadCoverage(schema *catalog.Database, knowledge schemaext.Knowledge, unread []schemaext.SubjectCoverage) error {

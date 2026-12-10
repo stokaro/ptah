@@ -3841,8 +3841,11 @@ func (r *Reader) readTriggersForSchema(ctx context.Context, schemaName string) (
 			trigger.FunctionArguments = strings.Split(string(arguments[:len(arguments)-1]), "\x00")
 		}
 		// The WHEN condition is read out of the definition; see
-		// [triggerdef.When] for why the catalog column cannot be printed.
+		// [triggerdef.When] for why the catalog column cannot be printed. A
+		// server without pg_get_triggerdef leaves it unread, and the trigger
+		// says so.
 		trigger.When = triggerdef.When(definition)
+		trigger.WhenUnread = !r.caps.Has(capability.CatalogTriggerDefinitions)
 		trigger.Schema = r.outputSchema(trigger.Schema)
 		// The function can be in any schema, as a referenced table can, and a
 		// trigger written back from this read has to name the one it runs: a
