@@ -460,16 +460,29 @@ the name of the view, or in the query of a materialized, live or window view,
 is refused. Both refusals hold on every run, `PTAH_TRUST_REPLAY_SQL=1`
 included: they say what the guard cannot read, not where the data lands.
 
+The rows of an `INSERT` are data. The server reads them with the input format,
+where a brace opens a map or an object, so
+`INSERT INTO seed (id, m) VALUES (1, {'tier': 1})` and
+`INSERT INTO seed FORMAT JSONEachRow {"id": 2, "m": {"b": 2}}` replay. The
+replay reads the statement up to `VALUES` or the format name, after any
+`SETTINGS` clause. A placeholder in the rows takes its value only from the
+session's `SET param_`, which the replay refuses, and the server refuses the
+row without one.
+
 ### Disks and storage policies in a replayed history
 
 A MergeTree table can get storage outside the shadow database from its
 settings, with no engine clause that says so. The replay refuses these
-settings by name, in `CREATE TABLE`, in the inner engine of a view, in
-`ALTER TABLE ... MODIFY SETTING` and in a session's `SET merge_tree_...`:
+settings by name, bare or quoted, wherever a statement assigns a setting: after
+`SETTINGS` in `CREATE TABLE`, the inner engine of a view, `CREATE DATABASE` and
+a query, in `ALTER TABLE ... MODIFY SETTING` and in a session's
+`SET merge_tree_...`. A column with the same name, as in
+`ALTER TABLE volumes UPDATE table_disk = 'hot' WHERE id = 1`, is not a setting
+and replays.
 
-- `disk = disk(...)`, a disk the statement defines, of any type. The server
-  contacts the endpoint of an `s3`, `s3_plain_rewritable` or `web` disk while it
-  creates the table, and a `local` disk names a directory.
+- `disk(...)` as a setting's value, a disk the statement defines, of any type.
+  The server contacts the endpoint of an `s3`, `s3_plain_rewritable` or `web`
+  disk while it creates the table, and a `local` disk names a directory.
 - `remote_fs_zero_copy_zookeeper_path`, a Keeper path.
 - `table_disk`, which puts the table at the root of its disk rather than under
   a path of its own.
@@ -487,8 +500,19 @@ parts under a path of its own on such a disk, and on an S3 disk under object
 keys of its own, so the cleanup removes them with the table. Measured on 26.11
 with a local disk and an S3 disk: dropping a database with three such tables
 removed its objects, and a table of another database on the same disks kept
-its objects and its rows. `PTAH_TRUST_REPLAY_SQL=1` lifts the refusals of this
-section, as it lifts the other refusals whose only reason is confinement.
+its objects and its rows.
+
+`ALTER TABLE ... FETCH PARTITION` and `FETCH PART` read the replicated table at
+the Keeper path the statement names and copy its parts from that table's
+replicas into the altered table. On a shadow database the path is a production
+table's, so the replay refuses the action:
+
+```text
+clickhouse migration replay rejects ALTER TABLE ... FETCH because it reads the Keeper path it names, the path of a replicated table outside the dev database, and copies that table's parts from its replicas into the dev table; write the rows the dev table needs with INSERT, or fetch outside the migrations
+```
+
+`PTAH_TRUST_REPLAY_SQL=1` lifts the refusals of this section, as it lifts the
+other refusals whose only reason is confinement.
 
 ## Tables and their engine clauses
 

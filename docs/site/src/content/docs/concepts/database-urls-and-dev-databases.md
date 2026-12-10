@@ -1104,7 +1104,7 @@ accepts:
   collections, `GRANT`, `REVOKE`, `ON CLUSTER`, writes to another database or
   through a table function, any table engine, dictionary sources, a table
   setting that defines a disk or names a Keeper path, `BACKUP`, `FREEZE`,
-  `UNFREEZE` and `INTO OUTFILE`;
+  `UNFREEZE`, `FETCH PARTITION` and `FETCH PART`, and `INTO OUTFILE`;
 - on SQLite, `VACUUM INTO`.
 
 A refusal that protects the run itself stays under trust. That covers a
