@@ -1,6 +1,7 @@
 package clickhousereplay_test
 
 import (
+	"fmt"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -161,5 +162,47 @@ func TestGuardValidate_HappyPathExternalStorageSetting(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 		})
+	}
+}
+
+// A setting after a number of any form ClickHouse reads is read as a setting:
+// 26.11 and 24.10 read 1e-100, 0x2000, 0b1, 1_000 and 1e9 as one number each,
+// and a reader that splits one ends the list at the second piece. Each row is
+// a list position and a refused setting after each number.
+func TestGuardValidate_FailurePathSettingAfterANumber(t *testing.T) {
+	numbers := []string{"1e-100", "0x2000", "0b1", "1_000", "1e9", "1E+3", "-1e-100", "0x1.8p3"}
+	positions := []struct {
+		name   string
+		format string
+	}{
+		{name: "CREATE", format: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = %s, %s"},
+		{name: "MODIFY SETTING", format: "ALTER TABLE ptah_dev.t MODIFY SETTING index_granularity = %s, %s"},
+		{name: "SET", format: "SET max_threads = %s, %s"},
+	}
+	settings := []struct {
+		setting   string
+		operation string
+	}{
+		{
+			setting:   "disk = disk(type = s3, endpoint = 'http://127.0.0.1:9/b/x/', access_key_id = 'a', secret_access_key = 'b')",
+			operation: "inline disk definition",
+		},
+		{setting: "table_disk = 1", operation: "table_disk setting"},
+		{setting: "remote_fs_zero_copy_zookeeper_path = '/clickhouse/zero_copy'", operation: "remote_fs_zero_copy_zookeeper_path setting"},
+	}
+	for _, position := range positions {
+		for _, setting := range settings {
+			for _, number := range numbers {
+				t.Run(position.name+" "+setting.operation+" after "+number, func(t *testing.T) {
+					c := qt.New(t)
+
+					statement := fmt.Sprintf(position.format, number, setting.setting)
+					err := clickHouseGuard(c).Validate(statement, replay.Scope{Database: "ptah_dev"})
+
+					c.Assert(err, qt.ErrorIs, replay.ErrRefused)
+					c.Assert(err, qt.ErrorMatches, `clickhouse migration replay rejects `+setting.operation+` because .*`)
+				})
+			}
+		}
 	}
 }

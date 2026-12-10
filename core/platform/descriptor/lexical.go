@@ -98,6 +98,14 @@ type Lexical struct {
 	// shared lexer reads it when it decodes a string. Unset, BackslashEscapes
 	// reads MySQL's C-style set.
 	ControlAndHexEscapes bool `json:"control_and_hex_escapes,omitempty"`
+	// ExtendedNumbers reports that a number reads as on ClickHouse: 0x or 0X
+	// and hexadecimal digits, 0b or 0B and digits, an underscore between two
+	// digits, a fraction, and an exponent with an optional sign (p after hex
+	// digits), so 1e-100, 0x2000, 0b101 and 1_000 are one token each; a number
+	// followed by a word character is one name with it, so 1abc and 1e are
+	// names. The shared lexer reads it. Unset, the digits and dots are a number
+	// and what follows a second token.
+	ExtendedNumbers bool `json:"extended_numbers,omitempty"`
 	// DollarNames reports that a dollar sign is a name character wherever it
 	// stands and opens no dollar-quoted string, as on MySQL, where `$`, `$$`
 	// and the host in root@$ are names, and on Oracle, where PL/SQL's

@@ -296,6 +296,16 @@ type Options struct {
 	// changes no token boundary: BackslashEscapes decides those.
 	ControlAndHexEscapes bool
 
+	// ExtendedNumbers reads a number as ClickHouse's lexer does, to the end
+	// of the word it starts: 0x or 0X and hexadecimal digits with a p
+	// exponent, 0b or 0B and digits, decimal digits with a fraction and an e
+	// exponent whose sign is optional, and an underscore between two digits,
+	// so 1e-100, 0x1.8p3, 0b101 and 1_000 are one token each. A word
+	// character after the number makes the whole word one name, as 1abc and
+	// 0x_20 are names to the server. Unset, digits and dots are a number and
+	// the rest of the word a second token, which splits 1e-100 into four.
+	ExtendedNumbers bool
+
 	// ByteStringEscapes reads b'...' the way PostgreSQLEscapeStrings reads
 	// E'...', a backslash escaping the next character, as CockroachDB reads
 	// its byte strings. B'...' is a bit string there, as b'...' and B'...'
@@ -1079,6 +1089,9 @@ func (l *Lexer) scanDoubleQuotedName() Token {
 // scanNumber scans a numeric literal, or under [Options.DigitLeadingNames] a
 // name that begins with digits.
 func (l *Lexer) scanNumber() Token {
+	if l.opts.ExtendedNumbers {
+		return l.scanExtendedNumber()
+	}
 	dotted := false
 	for {
 		ch := l.peek()
@@ -1095,6 +1108,77 @@ func (l *Lexer) scanNumber() Token {
 		return l.scanIdentifier()
 	}
 	return l.emit(TokenIdentifier) // Treat numbers as identifiers for simplicity
+}
+
+// scanExtendedNumber scans a number under [Options.ExtendedNumbers], the way
+// ClickHouse's lexer skips one: a prefix, digits, a fraction and an exponent,
+// each block of digits allowing an underscore between two digits. A word
+// character after the number makes the word one name; a word that holds a
+// dot or a sign as well is a malformed number the server refuses, and stays
+// one token here.
+func (l *Lexer) scanExtendedNumber() Token {
+	digit := isASCIIDigit
+	exponent := func(ch rune) bool { return ch == 'e' || ch == 'E' }
+	next, afterNext := l.peekNext(), l.peekAfterNext()
+	switch {
+	case l.peek() == '0' && (next == 'x' || next == 'X') && isHexRune(afterNext):
+		digit = isHexRune
+		exponent = func(ch rune) bool { return ch == 'p' || ch == 'P' }
+		l.advance()
+		l.advance()
+		l.consumeNumberBlock(digit, true)
+	case l.peek() == '0' && (next == 'b' || next == 'B') && (afterNext == '0' || afterNext == '1'):
+		l.advance()
+		l.advance()
+		l.consumeNumberBlock(digit, true)
+	default:
+		l.consumeNumberBlock(digit, false)
+	}
+	if l.peek() == '.' {
+		l.advance()
+		l.consumeNumberBlock(digit, true)
+	}
+	if exponent(l.peek()) && l.peekNext() != eof {
+		l.advance()
+		if ch := l.peek(); (ch == '+' || ch == '-') && l.peekNext() != eof {
+			l.advance()
+		}
+		l.consumeNumberBlock(isASCIIDigit, true)
+	}
+	if isASCIIWordRune(l.peek()) {
+		for isASCIIWordRune(l.peek()) {
+			l.advance()
+		}
+	}
+	return l.emit(TokenIdentifier)
+}
+
+// consumeNumberBlock advances over a block of digits, with an underscore
+// allowed between two digits but not at the start of the block.
+func (l *Lexer) consumeNumberBlock(digit func(rune) bool, startOfBlock bool) {
+	for {
+		ch := l.peek()
+		switch {
+		case digit(ch):
+			l.advance()
+		case ch == '_' && !startOfBlock && digit(l.peekNext()):
+			l.advance()
+		default:
+			return
+		}
+		startOfBlock = false
+	}
+}
+
+// isHexRune reports an ASCII hexadecimal digit.
+func isHexRune(ch rune) bool {
+	return '0' <= ch && ch <= '9' || 'a' <= ch && ch <= 'f' || 'A' <= ch && ch <= 'F'
+}
+
+// isASCIIWordRune reports an ASCII letter, digit or underscore, the
+// characters ClickHouse reads as part of a word.
+func isASCIIWordRune(ch rune) bool {
+	return isASCIIDigit(ch) || 'a' <= ch && ch <= 'z' || 'A' <= ch && ch <= 'Z' || ch == '_'
 }
 
 // prefixedNumber reports whether the 0 just read opens a hexadecimal number,

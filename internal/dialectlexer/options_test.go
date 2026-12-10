@@ -74,7 +74,7 @@ var switchAnswers = map[string]lexer.Options{
 	platform.ClickHouse: {
 		StandardStrings: true, BackslashEscapes: true, LineCommentsDeclared: true, LineComments: []string{"#", "//"},
 		DollarTags: lexer.HeredocDollarTags, NestedBlockComments: true, LineCommentsEndAtLineFeed: true,
-		UnicodeQuotes: true, ControlAndHexEscapes: true,
+		UnicodeQuotes: true, ControlAndHexEscapes: true, ExtendedNumbers: true,
 	},
 	platform.SQLite: {StandardStrings: true, BracketIdentifiers: true, LineCommentsDeclared: true},
 	platform.SQLServer: {

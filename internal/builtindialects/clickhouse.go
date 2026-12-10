@@ -198,6 +198,12 @@ func clickHouse() descriptor.Dialect {
 			// and before DEL. A reader with MySQL's escapes reads x5f and a,
 			// and compares a name or a path the server reads another way.
 			ControlAndHexEscapes: true,
+			// 26.11 and 24.10 read 1e-100, 0x2000, 0X2000, 0b101, 1_000,
+			// 0x1.8p3 and 1.e5 as one number each and print them back as one;
+			// 1abc, 1e, 0x_20 and 1_ are names. A reader that splits 1e-100
+			// into 1, e, - and 100 ends a settings list at the second piece and
+			// never reads the assignments after it.
+			ExtendedNumbers: true,
 		},
 		// Measured on ClickHouse 26.10: MODIFY COLUMN cuts a Decimal, a Decimal under
 		// an integer, a DateTime64 and a Time64 to the new digits and succeeds, and
