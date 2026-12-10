@@ -1323,10 +1323,45 @@ func (p *Planner) planColumnTypeForeignKeyChanges(diff *difftypes.SchemaDiff) co
 		}))
 		plan.dropped[constraintscope.Identity(semantics, fk.table, fk.name)] = struct{}{}
 	}
+	heldDisabled := p.heldDisabledConstraints(diff, semantics)
 	for _, fk := range readds {
-		plan.readds = append(plan.readds, p.createForeignKeyAlterStatement(fk.table, fk.name, fk.columns, fk.ref))
+		readd := p.createForeignKeyAlterStatement(fk.table, fk.name, fk.columns, fk.ref)
+		plan.readds = append(plan.readds, readd)
+		if !heldDisabled[constraintscope.Identity(semantics, fk.table, fk.name)] {
+			continue
+		}
+		for _, operation := range readd.Operations {
+			if add, ok := operation.(*ast.AddConstraintOperation); ok {
+				add.Disabled = true
+			}
+		}
+		plan.readds = append(plan.readds, &ast.AlterTableNode{Name: fk.table, Operations: []ast.AlterOperation{
+			&ast.DisableConstraintOperation{ConstraintName: fk.name},
+		}})
 	}
 	return plan
+}
+
+// heldDisabledConstraints answers the CHECKs and foreign keys a table the diff
+// modifies holds disabled, on a target with [capability.DisabledConstraints].
+// A foreign key the plan drops and adds back around a column change comes back
+// disabled when the database holds it so: added checked, the ADD fails with
+// error 547 on a row the key refuses, and without one the key comes back
+// enabled where the database kept it disabled. The plan's validations and
+// disables then act on the state the database holds.
+func (p *Planner) heldDisabledConstraints(diff *difftypes.SchemaDiff, semantics identifier.Semantics) map[constraintHostKey]bool {
+	if !p.capabilities().Has(capability.DisabledConstraints) {
+		return nil
+	}
+	held := make(map[constraintHostKey]bool)
+	for _, table := range diff.TablesModified {
+		for _, constraint := range table.Current.Constraints {
+			if constraint.Disabled {
+				held[constraintscope.Identity(semantics, table.TableName, constraint.Name)] = true
+			}
+		}
+	}
+	return held
 }
 
 // releaseForeignKeysOverMovedKeys adds to plan the foreign keys the diff removes
