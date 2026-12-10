@@ -83,6 +83,13 @@ type AtlasLoadOptions struct {
 	// default resolves the env's `atlas://` migration directory against the
 	// storage they name.
 	IgnoreRepoStorage bool
+	// RejectArtifactMigrationDir refuses a `migration.dir` naming an
+	// `oci://`, `s3://`, `gs://` or `azureblob://` location, in the pinned
+	// community binary's own words, when a command opens the directory. That
+	// binary reads only local directories and `atlas://`; a compatibility
+	// adapter selects this option for its strict policy. The default pulls the
+	// directory from the location.
+	RejectArtifactMigrationDir bool
 	// IgnoreDialectDiffBlocks leaves every `diff "<label>"` block unapplied,
 	// at the top level and in an env: the block is reported as ignored whatever
 	// its label and attributes, since Atlas Community Edition plans no table
@@ -272,6 +279,7 @@ func ParseAtlasFSCollectionWithOptions(
 	p.ignoreDockerBlocks = opts.IgnoreDockerBlocks
 	p.ignoreDialectDiffBlocks = opts.IgnoreDialectDiffBlocks
 	p.ignoreRepoStorage = opts.IgnoreRepoStorage
+	p.rejectArtifactMigrationDir = opts.RejectArtifactMigrationDir
 	p.addressCandidates = addressCandidates(body)
 	p.locals = localExpressions(body)
 	p.valueSources = readValueSources(body)
@@ -363,6 +371,9 @@ type atlasParser struct {
 	ignoreDockerBlocks bool
 	// ignoreRepoStorage is [AtlasLoadOptions.IgnoreRepoStorage].
 	ignoreRepoStorage bool
+	// rejectArtifactMigrationDir is
+	// [AtlasLoadOptions.RejectArtifactMigrationDir].
+	rejectArtifactMigrationDir bool
 	// externalSchemas holds the declared data.external_schema sources by name.
 	externalSchemas map[string]externalSchemaDataSource
 	// migrationDirectories holds immutable data.template_dir filesystems by
@@ -3711,13 +3722,46 @@ func stringListValue(name string, attr *hclsyntax.Attribute, value cty.Value) ([
 // not fail because a namespace is unset or a registry is unreachable -- and the
 // refusal, when it comes, has to name the reference the project wrote rather
 // than one nothing resolved.
+//
+// Under [AtlasLoadOptions.RejectArtifactMigrationDir] an artifact location is
+// registered as a directory every read of which fails with the community
+// binary's refusal, so the refusal comes from the verb that opens the
+// directory and a verb that never opens it is unaffected, as on that binary.
 func (p atlasParser) migrationDirValue(value string, storage atlasregistry.Storage) (string, error) {
 	trimmed := strings.TrimSpace(value)
-	if !atlasregistry.IsReference(trimmed) && !atlasregistry.IsOCIReference(trimmed) && !artifactstore.IsReference(trimmed) {
+	artifact := atlasregistry.IsOCIReference(trimmed) || artifactstore.IsReference(trimmed)
+	if !atlasregistry.IsReference(trimmed) && !artifact {
 		return normalizeAtlasMigrationDir(value), nil
+	}
+	if artifact && p.rejectArtifactMigrationDir {
+		return p.registerRefusedMigrationDir(trimmed), nil
 	}
 	return p.registerRemoteMigrationDir(trimmed, storage), nil
 }
+
+// errLocalMigrationDirOnly is the community binary's refusal of a migration
+// directory it cannot read.
+var errLocalMigrationDirOnly = errors.New("only local file:// migration directories are supported")
+
+// registerRefusedMigrationDir registers a migration directory whose every
+// read fails with [errLocalMigrationDirOnly].
+func (p atlasParser) registerRefusedMigrationDir(reference string) string {
+	memURL := memDirectoryURL("/migration_dir", reference)
+	p.migrationDirectories[memURL] = MigrationDirectorySource{
+		FileSystem: refusedFS{err: errLocalMigrationDirOnly},
+		Path:       reference,
+		ReadOnly:   true,
+	}
+	return memURL
+}
+
+// refusedFS answers every open with err, unwrapped, so the refusal reads as
+// the community binary words it.
+type refusedFS struct {
+	err error
+}
+
+func (f refusedFS) Open(string) (fs.File, error) { return nil, f.err }
 
 func normalizeAtlasMigrationDir(value string) string {
 	if path, found := strings.CutPrefix(value, "file://"); found && path != "" {

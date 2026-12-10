@@ -1199,7 +1199,14 @@ push` publish to a bucket; see
 
 `name` is type-checked and reported as having no effect.
 `PTAH_ATLAS_STRICT_COMPAT=1` leaves `url` and `backup` unread, as the community
-binary does, and so refuses them as ignored names.
+binary does, and so refuses them as ignored names. It also refuses a
+`migration.dir` that names an `oci://`, `s3://`, `gs://` or `azureblob://`
+location, in the community binary's words, when a command opens the
+directory:
+
+```text
+only local file:// migration directories are supported
+```
 
 ## SQL data source
 

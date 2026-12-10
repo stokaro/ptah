@@ -461,6 +461,10 @@ func atlasProjectLoadOptions(
 		// block; the default surface reads the storage `url` and `backup`
 		// name for an atlas:// migration directory.
 		IgnoreRepoStorage: policy.IsStrictCE(),
+		// The community binary reads a migration directory from a local
+		// path or atlas:// only; the default surface pulls an oci://,
+		// s3://, gs:// or azureblob:// one.
+		RejectArtifactMigrationDir: policy.IsStrictCE(),
 		// So a refusal about a for_each env names the command the operator
 		// ran (stokaro/ptah#1696). Empty where no command is in scope, which
 		// leaves the sentence general rather than wrong.
