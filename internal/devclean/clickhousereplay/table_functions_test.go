@@ -111,6 +111,13 @@ func TestGuardValidate_FailurePathExternalTableFunction(t *testing.T) {
 			wantErr:   `clickhouse migration replay rejects url table function because .*`,
 		},
 		{
+			// Measured on 26.11 and 24.10: `n\x75mbers`(3) returns 0, 1 and 2, so the
+			// server reads a backticked function name with its escapes.
+			name:      "a backticked function name with an escape",
+			statement: "INSERT INTO ptah_dev.t SELECT * FROM `u\\x72l`('http://127.0.0.1:9/x.csv', CSV, 'a String')",
+			wantErr:   `clickhouse migration replay rejects url table function because .*`,
+		},
+		{
 			name:      "a row of a backticked format name with an escape",
 			statement: "INSERT INTO ptah_dev.t FORMAT `V\\x61lues` ((SELECT toString(count()) FROM url('http://127.0.0.1:9/x.csv', CSV, 'a String')))",
 			wantErr:   `clickhouse migration replay rejects url table function because .*`,
