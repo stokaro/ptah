@@ -201,5 +201,10 @@ func ProvenanceOf(rendered string) (int, Provenance, error) {
 			return 0, Provenance{}, fmt.Errorf("the status file states no %s", field)
 		}
 	}
+	// The id reaches gh run download as an argument, so anything but an
+	// Actions run id is refused here rather than handed on.
+	if provenance.RunID == "" || strings.Trim(provenance.RunID, "0123456789") != "" {
+		return 0, Provenance{}, fmt.Errorf("the status file states run %q, which is no Actions run id", provenance.RunID)
+	}
 	return tier, provenance, nil
 }

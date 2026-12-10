@@ -48,6 +48,14 @@ func TestProvenanceOf_FailurePath(t *testing.T) {
 			name: "a run without its address", page: "What the tier 2 capability matrix measured, one row\n- Measured: m\n- Commit: `c`\n- Run: 1\n",
 			want: "the status file states no run",
 		},
+		{
+			name: "a run id that is no number", page: "What the tier 2 capability matrix measured, one row\n- Measured: m\n- Commit: `c`\n- Run: [--repo x](u)\n",
+			want: `the status file states run "--repo x", which is no Actions run id`,
+		},
+		{
+			name: "an empty run id", page: "What the tier 2 capability matrix measured, one row\n- Measured: m\n- Commit: `c`\n- Run: [](u)\n",
+			want: `the status file states run "", which is no Actions run id`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

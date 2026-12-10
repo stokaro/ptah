@@ -206,17 +206,25 @@ jobs:
             # reports measured every line the matrix still runs, so its
             # per-cell results answer for them, and restatus leaves the
             # demoted cell's result out. The artifacts are kept seven days;
-            # past that the page stays as it is and the body says so.
+            # past that the page stays as it is and the body says so, and so
+            # it does when the page names no run status-run can read or
+            # restatus refuses the results. Each is a pull request a reviewer
+            # finishes by hand, not a reason to open none; restatus writes the
+            # page only once it has every row, so a refusal leaves it whole.
             # status-run and restatus are `go run`, so both read the demoted
             # declaration rather than the one this job started from.
-            run_id="$(go run ./internal/cmd/eolcheck status-run)"
             restated=""
-            if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
-              --pattern 'capability-cell-*' --dir "$RUNNER_TEMP/cells-$id"; then
-              go run ./internal/cmd/eolcheck restatus --results "$RUNNER_TEMP/cells-$id"
-              restated="$run_id"
+            if run_id="$(go run ./internal/cmd/eolcheck status-run)"; then
+              if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
+                --pattern 'capability-cell-*' --dir "$RUNNER_TEMP/cells-$id" &&
+                go run ./internal/cmd/eolcheck restatus --results "$RUNNER_TEMP/cells-$id"; then
+                restated="$run_id"
+              else
+                echo "::warning::the status page could not be written from the cell results of run $run_id, so $id leaves it as it is"
+              fi
             else
-              echo "::warning::the cell results of run $run_id could not be downloaded, so $id leaves the status page as it is"
+              run_id=""
+              echo "::warning::the status page names no run eolcheck status-run can read, so $id leaves it as it is"
             fi
             git add -u
             git commit -q \
@@ -252,9 +260,11 @@ jobs:
               printf 'It is a draft because a reviewer decides whether the line should keep being measured instead. `legacy-tested` is the level for a line deliberately kept as a regression sentinel, which is what PostgreSQL 13 is (stokaro/ptah#341).\n\n'
               printf '`TestCells_BestEffortLinesAreExactlyTheUnmeasuredOnes` derives `%s` from its `Unprobed` reason, which is the sentence this check writes, so the census needs no edit.\n\n' "$id"
               if [ -n "$restated" ]; then
-                printf '`docs/site/src/content/docs/databases/capability-status.md` was written again with `eolcheck restatus` from the per-cell results of run %s, the run it reports, minus `%s`, which moves to the lines the tier cannot run. No verdict changes.\n\n' "$restated" "$id"
+                printf '`docs/site/src/content/docs/databases/capability-status.md` was written again with `eolcheck restatus` from the per-cell results of run %s, the run it reports, minus `%s`, which moves to the lines the tier cannot run. A line the downloaded results do not answer is listed missing; read the diff of the page.\n\n' "$restated" "$id"
+              elif [ -n "$run_id" ]; then
+                printf '`docs/site/src/content/docs/databases/capability-status.md` still lists `%s` as runnable, so the documented-matrix gate is red: it could not be written from the cell results of run %s, the run it reports. Comment `/capability-matrix` on this pull request and rewrite the file from that run with `capmatrix status`.\n\n' "$id" "$run_id"
               else
-                printf '`docs/site/src/content/docs/databases/capability-status.md` still lists `%s` as runnable, so the documented-matrix gate is red: the cell results of run %s, the run it reports, could not be downloaded. Comment `/capability-matrix` on this pull request and rewrite the file from that run with `capmatrix status`.\n\n' "$id" "$run_id"
+                printf '`docs/site/src/content/docs/databases/capability-status.md` still lists `%s` as runnable, so the documented-matrix gate is red: it names no run `eolcheck status-run` can read. Comment `/capability-matrix` on this pull request and rewrite the file from that run with `capmatrix status`.\n\n' "$id"
               fi
               printf 'The cell keeps its own `Note`, which still describes the line as certified. Re-read it.\n\n'
               if [ -n "$starters" ]; then
