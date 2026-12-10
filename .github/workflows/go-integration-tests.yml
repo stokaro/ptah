@@ -611,6 +611,31 @@ jobs:
             yugabytedb/yugabyte:2026.1.2.0-b137 \
             bash -lc 'ip=$(hostname -i); ip=${ip%% *}; exec bin/yugabyted start --daemon=false --advertise_address=$ip --ui=false'
 
+      # Object storage emulators for the artifact backends. Each takes server
+      # arguments, which a service container cannot pass. SeaweedFS answers
+      # the S3 API; its volume size limit keeps the buckets a run creates
+      # within the runner's disk.
+      - name: Start object storage emulators
+        run: |
+          # renovate: datasource=docker depName=chrislusf/seaweedfs
+          docker run --detach --name ptah-s3 \
+            --publish 8333:8333 \
+            chrislusf/seaweedfs:4.57 \
+            server -s3 -s3.port=8333 -dir=/data -ip.bind=0.0.0.0 \
+            -master.volumeSizeLimitMB=64 -volume.max=0
+
+          # renovate: datasource=docker depName=fsouza/fake-gcs-server
+          docker run --detach --name ptah-gcs \
+            --publish 4443:4443 \
+            fsouza/fake-gcs-server:1.56.1 \
+            -scheme http -port 4443 -public-host 127.0.0.1:4443 -external-url http://127.0.0.1:4443
+
+          # renovate: datasource=docker depName=mcr.microsoft.com/azure-storage/azurite
+          docker run --detach --name ptah-azurite \
+            --publish 10000:10000 \
+            mcr.microsoft.com/azure-storage/azurite:3.38.0 \
+            azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck --loose
+
       # A server per MySQL-family release line started with
       # --lower-case-table-names=1, which folds the database name a URL
       # spells. A server takes the setting only when its data directory is
@@ -851,6 +876,27 @@ jobs:
             sleep 2
           done
           echo "OCI registry is ready!"
+
+          echo "Waiting for the S3 emulator..."
+          until curl --silent --output /dev/null http://127.0.0.1:8333/; do
+            echo "The S3 emulator is unavailable - sleeping"
+            sleep 2
+          done
+          echo "The S3 emulator is ready!"
+
+          echo "Waiting for the Google Cloud Storage emulator..."
+          until curl --silent --fail --output /dev/null "http://127.0.0.1:4443/storage/v1/b?project=ptah"; do
+            echo "The Google Cloud Storage emulator is unavailable - sleeping"
+            sleep 2
+          done
+          echo "The Google Cloud Storage emulator is ready!"
+
+          echo "Waiting for the Azure Blob Storage emulator..."
+          until curl --silent --output /dev/null "http://127.0.0.1:10000/devstoreaccount1?comp=list"; do
+            echo "The Azure Blob Storage emulator is unavailable - sleeping"
+            sleep 2
+          done
+          echo "The Azure Blob Storage emulator is ready!"
 
       # MySQL refuses CREATE FUNCTION from a user without SUPER while binary
       # logging is on, whatever the statement says: measured on mysql:26.7 with
@@ -1152,6 +1198,15 @@ jobs:
           ORACLE_ADMIN_23_TEST_URL: "oracle://system:ptah_password@localhost:1521/FREEPDB1"
           PTAH_SQLSERVER_TEST_URL: "sqlserver://sa:P%40ssw0rd-ptah-2026@localhost:1433?database=master&encrypt=disable"
           PTAH_OCI_TEST_REGISTRY: "127.0.0.1:5000"
+          # The artifact object storage emulators. They name services, not
+          # databases, so integration tests read them directly.
+          PTAH_S3_TEST_ENDPOINT: "http://127.0.0.1:8333"
+          PTAH_GCS_TEST_EMULATOR_HOST: "127.0.0.1:4443"
+          # Azurite's published development account and key, the same for
+          # every Azurite install and documented by Microsoft; it guards
+          # nothing. The connection string spells it out because the azblob
+          # SDK does not accept the UseDevelopmentStorage=true shorthand.
+          PTAH_AZURE_TEST_CONNECTION_STRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;"
         run: |
           command -v dot
           go run ./internal/cmd/testcontour \

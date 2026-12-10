@@ -187,7 +187,7 @@ before running down migrations in production.`,
 func registerFlags(cmd *cobra.Command, opts *options) {
 	flags := cmd.Flags()
 	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL (required). Example: postgres://localhost:5432/dbname")
-	flags.StringVar(&opts.migrationsDir, migrationsFlag, "", "Local directory or oci:// reference containing migration files (required)")
+	flags.StringVar(&opts.migrationsDir, migrationsFlag, "", "Local directory, or an oci://, s3://, gs:// or azureblob:// reference containing migration files (required)")
 	flags.StringVar(&opts.target, targetFlag, "",
 		"Version to roll back to; 0 rolls back every applied migration (this, --"+toTagFlag+" or --"+limitFlag+" is required)")
 	flags.StringVar(&opts.shadowDB, shadowDBFlag, "", "Ephemeral shadow database URL where the rollback plan is replayed and verified before touching the target")

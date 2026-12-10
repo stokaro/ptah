@@ -39,6 +39,9 @@ type Artifact struct {
 	Descriptor ocispec.Descriptor
 	Reference  ociartifact.Reference
 	DirFormat  migrationfile.DirFormat
+	// Backup is the backup repository that served the pull because the
+	// primary was unavailable, and empty when the primary served it.
+	Backup string
 }
 
 type preparedArtifact struct {
@@ -201,6 +204,7 @@ func PullUnvalidated(ctx context.Context, client *ociartifact.Client, ref string
 		Descriptor: pulled.Descriptor,
 		Reference:  pulled.Reference,
 		DirFormat:  format,
+		Backup:     pulled.Backup,
 	}, nil
 }
 
@@ -281,5 +285,6 @@ func validatePulled(pulled ociartifact.Artifact) (Artifact, error) {
 		Descriptor: pulled.Descriptor,
 		Reference:  pulled.Reference,
 		DirFormat:  format,
+		Backup:     pulled.Backup,
 	}, nil
 }

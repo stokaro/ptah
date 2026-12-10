@@ -429,7 +429,13 @@ func TestSchemaExportRefusesSourcesItCannotRead(t *testing.T) {
 		{
 			name: "a declared format on a registry artifact",
 			args: []string{"--to", "graphql", "--from", "yaml", "--schema-file", "oci://ghcr.io/acme/app-schema:v1"},
-			wantErr: `--from cannot declare the format of the oci:// artifact "oci://ghcr.io/acme/app-schema:v1", ` +
+			wantErr: `--from cannot declare the format of the artifact "oci://ghcr.io/acme/app-schema:v1", ` +
+				`which records its own; omit --from`,
+		},
+		{
+			name: "a declared format on an artifact in object storage",
+			args: []string{"--to", "graphql", "--from", "yaml", "--schema-file", "gs://bucket/acme/app-schema:v1"},
+			wantErr: `--from cannot declare the format of the artifact "gs://bucket/acme/app-schema:v1", ` +
 				`which records its own; omit --from`,
 		},
 		{

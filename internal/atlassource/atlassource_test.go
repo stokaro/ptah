@@ -143,8 +143,9 @@ func TestClassify_Errors(t *testing.T) {
 			name: "hosted registry URL",
 			url:  "atlas://remote/app",
 			want: `atlas:// registry URLs name a hosted namespace; set PTAH_ATLAS_REGISTRY to the OCI ` +
-				`namespace they stand for, or use oci:// with a native Ptah command, a local schema ` +
-				`file, a migration directory, a database URL, or an env:// reference`,
+				`namespace they stand for, declare the storage in the env's schema\.repo url, or use ` +
+				`oci:// with a native Ptah command, a local schema file, a migration directory, a ` +
+				`database URL, or an env:// reference`,
 		},
 		{
 			name: "ent",

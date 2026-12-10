@@ -164,10 +164,10 @@ func validateSchemaFileFormats(opts exportOptions) error {
 		// extension to check, so it is named here rather than falling into the
 		// extension message below, which would read as "rename your registry
 		// reference". The prefix test matches the one schemaload dispatches on.
-		if strings.HasPrefix(schemaFile, ociartifact.Scheme) {
+		if ociartifact.IsArtifactRef(schemaFile) {
 			return fmt.Errorf(
-				"--%s cannot declare the format of the %s artifact %q, which records its own; omit --%s",
-				exportFromFlag, ociartifact.Scheme, schemaFile, exportFromFlag,
+				"--%s cannot declare the format of the artifact %q, which records its own; omit --%s",
+				exportFromFlag, schemaFile, exportFromFlag,
 			)
 		}
 		format, ok := schemaFileFormat(schemaFile)

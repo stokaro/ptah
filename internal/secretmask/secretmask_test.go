@@ -34,7 +34,7 @@ type ruleCorpus struct {
 // otherwise run no row and pass.
 const (
 	maskRowsFloor      = 66
-	parameterRowsFloor = 46
+	parameterRowsFloor = 51
 )
 
 func readRuleCorpus(c *qt.C) ruleCorpus {

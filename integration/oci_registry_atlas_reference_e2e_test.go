@@ -54,7 +54,7 @@ func TestOCIRegistryAtlasReferenceE2E(t *testing.T) {
 	// 1. The vendor spelling resolves to the reference that was pushed.
 	resolved, err := atlasregistry.Resolve(fmt.Sprintf("atlas://%s?tag=prod", repository))
 	c.Assert(err, qt.IsNil)
-	c.Assert(resolved.OCI, qt.Equals, ociReference)
+	c.Assert(resolved.Location, qt.Equals, ociReference)
 
 	// 2. Both spellings pull the same BYTES, which is what makes one a
 	// compatibility spelling of the other rather than a second route.
@@ -62,7 +62,7 @@ func TestOCIRegistryAtlasReferenceE2E(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	viaOCI, err := migrationartifact.Pull(ctx, client, ociReference)
 	c.Assert(err, qt.IsNil)
-	viaAtlas, err := migrationartifact.Pull(ctx, client, resolved.OCI)
+	viaAtlas, err := migrationartifact.Pull(ctx, client, resolved.Location)
 	c.Assert(err, qt.IsNil)
 	c.Assert(viaAtlas.Descriptor.Digest.String(), qt.Equals, viaOCI.Descriptor.Digest.String())
 
@@ -70,7 +70,7 @@ func TestOCIRegistryAtlasReferenceE2E(t *testing.T) {
 	// before anything moves.
 	version, err := atlasregistry.Resolve(fmt.Sprintf("atlas://%s?version=20260101000000", repository))
 	c.Assert(err, qt.IsNil)
-	viaVersion, err := migrationartifact.Pull(ctx, client, version.OCI)
+	viaVersion, err := migrationartifact.Pull(ctx, client, version.Location)
 	c.Assert(err, qt.IsNil)
 	c.Assert(viaVersion.Descriptor.Digest.String(), qt.Equals, pushed.Descriptor.Digest.String())
 
@@ -103,11 +103,11 @@ func TestOCIRegistryAtlasReferenceE2E(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(moved.Descriptor.Digest.String(), qt.Not(qt.Equals), pushed.Descriptor.Digest.String())
 
-	afterMove, err := migrationartifact.Pull(ctx, client, resolved.OCI)
+	afterMove, err := migrationartifact.Pull(ctx, client, resolved.Location)
 	c.Assert(err, qt.IsNil)
 	c.Assert(afterMove.Descriptor.Digest.String(), qt.Equals, moved.Descriptor.Digest.String())
 
-	stillFirst, err := migrationartifact.Pull(ctx, client, version.OCI)
+	stillFirst, err := migrationartifact.Pull(ctx, client, version.Location)
 	c.Assert(err, qt.IsNil)
 	c.Assert(stillFirst.Descriptor.Digest.String(), qt.Equals, pushed.Descriptor.Digest.String())
 }

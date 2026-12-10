@@ -25,14 +25,15 @@ type options struct {
 	format           string
 	latest           bool
 	generatedVersion bool
+	backups          []string
 }
 
 // NewMigrationsPushCommand returns the migrations push command.
 func NewMigrationsPushCommand() *cobra.Command {
 	opts := &options{}
 	cmd := &cobra.Command{
-		Use:   "push <oci-reference>",
-		Short: "Push a migration directory to an OCI registry",
+		Use:   "push <oci-reference | object-storage-reference>",
+		Short: "Push a migration directory to an OCI registry or to object storage",
 		Long: `Push a migration directory to an OCI-compliant registry as an immutable
 OCI 1.1 artifact.
 
@@ -57,7 +58,16 @@ afterwards. A push that fails prints nothing on standard output.
 Authentication comes from "ptah oci login", the PTAH_OCI_USERNAME and
 PTAH_OCI_PASSWORD environment variables, or Docker's credential configuration,
 whichever holds a credential for the registry; --plain-http is intended only for
-explicitly trusted local registries.`,
+explicitly trusted local registries.
+
+An s3://, gs:// or azureblob:// reference stores the same artifact in object
+storage, for example s3://bucket/teams/app:v1?region=us-east-1, with
+credentials from the provider's standard credential chain. A version tag is
+created with a conditional write, so a second push of different content under
+the same version is refused. --backup names a repository that receives the
+same artifact after the reference does, and the push fails when any backup
+write fails. "ptah oci copy" from the reference to the backup completes it
+with the same digest.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return run(cmd, args[0], opts)
 		},
@@ -79,6 +89,8 @@ explicitly trusted local registries.`,
 	))
 	pushreceipt.RegisterFormatFlag(flags, &opts.format)
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
+	dbcli.RegisterBackupFlag(flags, &opts.backups,
+		"Repository that receives the same artifact after the reference, without a tag or digest (repeatable)")
 	return cmd
 }
 
@@ -100,6 +112,7 @@ func run(cmd *cobra.Command, reference string, opts *options) error {
 		Version:          opts.version,
 		DirFormat:        dirFormat,
 		PlainHTTP:        opts.plainHTTP,
+		Backups:          opts.backups,
 		VerifySum:        opts.verifySum,
 	})
 	if err != nil {
