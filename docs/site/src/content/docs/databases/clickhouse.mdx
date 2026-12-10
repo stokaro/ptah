@@ -547,8 +547,38 @@ release lines take around an action, as in `ALTER TABLE events (FETCH ...)`:
 clickhouse migration replay rejects ALTER TABLE ... FETCH because it reads the Keeper path it names, the path of a replicated table outside the dev database, and copies that table's parts from its replicas into the dev table; write the rows the dev table needs with INSERT, or fetch outside the migrations
 ```
 
+A table function reads through the server to whatever its arguments name:
+`url` and `s3` open a connection, `file` reads a file the server process
+reaches, and `remote` and `cluster` read another server's tables. A replay that
+ran `INSERT INTO t SELECT * FROM url('http://...')` or a view over `s3(...)`
+would reach those places during what you run as a rehearsal. A materialized
+view cannot read `FROM` a table function on either release line, but it can
+call one in a subquery, and then every insert into its source table reaches
+out.
+
+The replay refuses a call to such a function anywhere in a
+statement, its name read in any letter case and quoted, and in the rows of
+`INSERT ... VALUES` and `FORMAT Values`, whose expressions the server
+evaluates. The functions that read only the server's own tables or generated
+rows replay: `numbers`, `generateRandom`, `merge`, `view`, `values`,
+`dictionary`, `input`, `null`, `zeros` and the other local functions both
+release lines list in `system.table_functions`. A name that neither line lists
+is refused where it stands as a table, after `FROM` or `JOIN`.
+
+```text
+clickhouse migration replay rejects url table function because it reads or writes through the dev server to a place outside it, a URL, an object store, a file, a program or another server, while the history replays; read from a table of the dev database instead, or replay on a run that trusts its SQL
+```
+
 `PTAH_TRUST_REPLAY_SQL=1` lifts the refusals of this section, as it lifts the
 other refusals whose only reason is confinement.
+
+`SET dialect = 'kusto'` and `SET dialect = 'prql'` make the server read every
+later statement of the session in that language: measured on one connection,
+24.10 then runs the Kusto `print x = 1`, and both lines run a PRQL query. The
+replay reads every statement as ClickHouse SQL, so it refuses a `SET` of the
+dialect to anything but `'clickhouse'` on every run, `PTAH_TRUST_REPLAY_SQL=1`
+included. A query's own `SETTINGS dialect = ...` does not change how that query
+reads and replays.
 
 ## Tables and their engine clauses
 

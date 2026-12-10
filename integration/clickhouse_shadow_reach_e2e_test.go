@@ -120,6 +120,88 @@ func TestCheckpointShadowRefusesAQueryParameterE2E(t *testing.T) {
 	}
 }
 
+// A table function can read through the server to a URL, an object store or
+// another server, and a replay that ran one would reach whatever the
+// migration names: here a closed port on the server's own loopback. With the
+// refusal taken out, the url row runs into the bound while the server retries
+// the port, and the server evaluates the s3 call in the VALUES row while it
+// reads the row. A SET of the dialect setting would make the
+// server read the later statements in another language than the one the
+// replay reads them in. The replay refuses each statement before the shadow
+// runs it, on either line, and the shadow and the victim are as they were.
+func TestCheckpointShadowRefusesAnExternalTableFunctionE2E(t *testing.T) {
+	histories := []struct {
+		name    string
+		history func(victim string) []string
+		wantErr string
+	}{
+		{
+			name: "url in INSERT SELECT",
+			history: func(string) []string {
+				return []string{"INSERT INTO local_t SELECT * FROM url('http://127.0.0.1:9/x.csv', CSV, 's String')"}
+			},
+			wantErr: `(?s).*clickhouse migration replay rejects url table function because .*`,
+		},
+		{
+			name: "remote in a plain view",
+			history: func(victim string) []string {
+				return []string{fmt.Sprintf("CREATE VIEW v AS SELECT toString(x) AS s FROM remote('127.0.0.1:9', '%s', 'prod')", victim)}
+			},
+			wantErr: `(?s).*clickhouse migration replay rejects remote table function because .*`,
+		},
+		{
+			name: "s3 in a VALUES row",
+			history: func(string) []string {
+				return []string{"INSERT INTO local_t VALUES ((SELECT toString(count()) FROM s3('http://127.0.0.1:9/b/x.csv', CSV, 's String')))"}
+			},
+			wantErr: `(?s).*clickhouse migration replay rejects s3 table function because .*`,
+		},
+		{
+			name:    "SET dialect",
+			history: func(string) []string { return []string{"SET dialect = 'kusto'", "print x = 1"} },
+			wantErr: `(?s).*clickhouse migration replay rejects SET dialect because .*`,
+		},
+	}
+	type row struct {
+		name    string
+		engine  dbtarget.Engine
+		history func(victim string) []string
+		wantErr string
+	}
+	var tests []row
+	for _, history := range histories {
+		tests = append(tests,
+			row{name: "26.11 " + history.name, engine: dbtarget.ClickHouse, history: history.history, wantErr: history.wantErr},
+			row{name: "24.10 " + history.name, engine: dbtarget.ClickHouse2410, history: history.history, wantErr: history.wantErr},
+		)
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			victim := victimDatabase(c, adminURL)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+				test.history(databaseNameOf(c, victim)),
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: inlineDiskTimeout},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, test.wantErr)
+			c.Assert(catalogReadBack(c, victim, []string{victimRows}), qt.DeepEquals, [][]string{{"2"}})
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
 // inlineDiskTimeout bounds a run whose statement would make the server
 // contact a disk's endpoint. Measured on 26.11, CREATE TABLE with an inline
 // s3 disk at a closed port was still retrying after 190 s, with

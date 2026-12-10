@@ -603,7 +603,8 @@ proven to stay inside the disposable realm:
   requires: a statement word before that semicolon is refused, except the
   `DELETE`, `INSERT`, `SET` and `UPDATE` of its `WHEN` clauses.
 - ClickHouse remote, distributed, replicated, and unknown table engines,
-  external dictionary sources, `FREEZE`/`UNFREEZE`, and `SYSTEM` statements but
+  external dictionary sources, table functions that read outside the server
+  such as `url`, `s3`, `file` and `remote`, `FREEZE`/`UNFREEZE`, and `SYSTEM` statements but
   `SYSTEM STOP MERGES` and `SYSTEM START MERGES` of one table in the dev
   database, which a [table rebuild](../../databases/clickhouse/#creating-a-table-again)
   runs. Tables and standalone materialized views must select an explicitly
@@ -1122,8 +1123,9 @@ guard. SQLite keeps
 `ATTACH`, `load_extension` and a pragma that changes state refused.
 
 On ClickHouse, a query parameter, set or used, stays refused under trust, and
-so does a statement the server reads otherwise than the guard: the guard
-cannot say where such a statement acts.
+so do a statement the server reads otherwise than the guard and a
+`SET dialect` to a language other than `clickhouse`: the guard cannot say
+where such a statement acts.
 
 On MySQL and MariaDB these refusals hold for a statement as the history writes
 it. The guard does not read the SQL that a statement builds and runs, and

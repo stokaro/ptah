@@ -17,9 +17,10 @@ import (
 // which ClickHouse keeps for the whole server; a database, user or role
 // created or dropped, a row policy and a named collection; GRANT and REVOKE; ON
 // CLUSTER, which runs the statement on other nodes too; a write to another
-// database or through a table function; and a table engine, a dictionary
-// source, a table setting that defines a disk or names a Keeper path
-// ([externalStorageSetting]), BACKUP, FREEZE, UNFREEZE, FETCH and INTO
+// database or through a table function; a read through a table function that
+// reaches outside the server ([externalTableFunction]); and a table engine, a
+// dictionary source, a table setting that defines a disk or names a Keeper
+// path ([externalStorageSetting]), BACKUP, FREEZE, UNFREEZE, FETCH and INTO
 // OUTFILE, which move data across the server's edge.
 //
 // It keeps every refusal that protects the run: USE, SET ROLE and SET DEFAULT
@@ -31,8 +32,10 @@ import (
 // profile, which can change the database or the limits and settings the run's
 // own user runs with; a workload and a resource, which schedule the server;
 // ATTACH, DETACH, UNDROP and RESTORE, which move tables in and out of what the
-// realm cleanup sees; a TEMP object; and PARALLEL WITH, whose statements run at
-// once and are read here as one.
+// realm cleanup sees; a TEMP object; PARALLEL WITH, whose statements run at
+// once and are read here as one; and a SET of the dialect setting to another
+// language ([foreignDialectSetting]), after which the guard would read the
+// session's statements as SQL they are not.
 //
 // A table of a Replicated MergeTree engine is accepted where placement proves
 // that its Keeper replica path is new; see the note in keeper.go.
@@ -42,6 +45,9 @@ func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope,
 	}
 	if containsClickHouseKeywordSequence(tokens, "PARALLEL", "WITH") {
 		return replay.Refuse(platform.ClickHouse, "PARALLEL WITH")
+	}
+	if err := refuseForeignDialect(tokens); err != nil {
+		return err
 	}
 	if err := refuseQueryParameterSet(tokens); err != nil {
 		return err
@@ -62,6 +68,11 @@ func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope,
 	}
 	if err := refuseUnconfinedClickHouseEngine(tokens, scope, placement); err != nil {
 		return err
+	}
+	if !scope.TrustedSQL {
+		if err := refuseExternalTableFunction(tokens); err != nil {
+			return err
+		}
 	}
 	if err := validateClickHouseReplayStatementBase(tokens, scope); err != nil {
 		return err
