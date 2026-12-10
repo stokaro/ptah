@@ -181,6 +181,23 @@ func TestCloneSchemaDiff_ClonesTheGrantsAndPartialRevokesTheReadReported(t *test
 	c.Assert(diff.CurrentPartialRevokes[0].Role, qt.Equals, "r_d")
 }
 
+// A clone owns the constraints the diff adds and removes: a split plan that
+// rewrites one in its own copy leaves the diff it was cloned from as it was.
+func TestCloneSchemaDiff_ClonesTheConstraintsAddedAndRemoved(t *testing.T) {
+	c := qt.New(t)
+	diff := &difftypes.SchemaDiff{
+		ConstraintsAdded:   difftypes.ConstraintAdditions{{TableName: "t", Name: "ck_added", Type: "CHECK"}},
+		ConstraintsRemoved: []difftypes.ConstraintRemovalInfo{{TableName: "t", Name: "ck_removed"}},
+	}
+
+	got := cloneSchemaDiff(diff)
+	got.ConstraintsAdded[0].Name = "changed"
+	got.ConstraintsRemoved[0].Name = "changed"
+
+	c.Assert(diff.ConstraintsAdded[0].Name, qt.Equals, "ck_added")
+	c.Assert(diff.ConstraintsRemoved[0].Name, qt.Equals, "ck_removed")
+}
+
 // A clone owns the privileges the read found on routines as well, down to
 // the list of each grantee's privileges.
 func TestCloneSchemaDiff_ClonesThePrivilegesOnRoutinesTheReadReported(t *testing.T) {

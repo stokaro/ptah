@@ -73,8 +73,6 @@ func cloneSchemaDiff(diff *difftypes.SchemaDiff) *difftypes.SchemaDiff {
 	clone.GrantsReplaced = slices.Clone(diff.GrantsReplaced)
 	clone.DeniesReplaced = slices.Clone(diff.DeniesReplaced)
 	clone.ConstraintsAdded = slices.Clone(diff.ConstraintsAdded)
-	clone.ConstraintsAdded = slices.Clone(diff.ConstraintsAdded)
-	clone.ConstraintsRemoved = slices.Clone(diff.ConstraintsRemoved)
 	clone.ConstraintsRemoved = slices.Clone(diff.ConstraintsRemoved)
 	clone.ForeignKeysRemovedWithTables = cloneForeignKeyRemovalInfos(diff.ForeignKeysRemovedWithTables)
 	return &clone
