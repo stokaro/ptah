@@ -375,7 +375,6 @@ var roundTripGaps = []Unreached{
 		Directions: []Direction{ToCatalog},
 		Reason:     gapComparison,
 	},
-	{Field: "schemamodel.Trigger.ExecuteFunction", Dialects: []string{"cockroachdb", "postgres", "yugabytedb"}, Directions: nil, Reason: gapToCatalog},
 	{Field: "schemamodel.Trigger.FunctionReference", Dialects: []string{"postgres"}, Directions: nil, Reason: exemptGeneratedFunctionReference},
 	{
 		Field:      "schemamodel.View.Dialects",

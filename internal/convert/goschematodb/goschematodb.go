@@ -956,6 +956,13 @@ func toDBTriggers(triggers []schemamodel.Trigger, tables map[string]schemamodel.
 			Body:    trigger.Body,
 			Comment: trigger.Comment,
 
+			// The function a declaration names is the one the catalog would
+			// report the trigger runs. Without it a declaration held as the
+			// current side states neither a function nor a body, and a read
+			// held as the desired side, which names the function and keeps its
+			// source, compares that source with nothing: an unchanged trigger
+			// is planned for replacement on every run.
+			ExecuteFunction:   trigger.ExecuteFunction,
 			When:              trigger.When,
 			WhenUnread:        trigger.WhenUnread,
 			OldTable:          trigger.OldTable,

@@ -107,7 +107,7 @@ migration nobody asked for.
 
 ### Compared fields a change of which plans nothing
 
-61 known gaps: a conversion or the comparison drops each one on the dialects named.
+60 known gaps: a conversion or the comparison drops each one on the dialects named.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -166,7 +166,6 @@ migration nobody asked for.
 | `schemamodel.Table.PrimaryKeyParts` | `mariadb`, `mysql`, `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
 | `schemamodel.Trigger.Dialects` | `clickhouse` | both | goschematodb drops it: the catalog is the same with and without it |
 | `schemamodel.Trigger.Dialects` | `cockroachdb`, `mariadb`, `mysql`, `oracle`, `postgres`, `sqlite`, `sqlserver`, `yugabytedb` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Trigger.ExecuteFunction` | `cockroachdb`, `postgres`, `yugabytedb` | both | goschematodb drops it: the catalog is the same with and without it |
 | `schemamodel.Trigger.FunctionReference` | `postgres` | both | it says where and under which name a read found the function Ptah generates for a trigger, not what the function should be: the comparison plans no move or rename, and a replacement or removal reads it from the database side |
 | `schemamodel.View.Dialects` | `clickhouse`, `mariadb`, `mysql`, `oracle`, `sqlite` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
 | `synonym.Synonym.Name` | `oracle`, `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
