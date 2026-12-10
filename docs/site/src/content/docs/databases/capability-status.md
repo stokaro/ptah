@@ -34,8 +34,8 @@ over that run's cell results.
 - Measured: 2026-12-08T17:30:56Z
 - Commit: `69e7af81fa40b267fa48b8baa687e693dd331ce5`
 - Run: [48119192443](https://github.com/stokaro/ptah/actions/runs/48119192443)
-- Declared release lines: 37. Runnable cells: 32. Results received: 32.
-- 32 passed, 0 capability disagreements, 0 suite failures, 0 missing.
+- Declared release lines: 37. Runnable cells: 31. Results received: 31.
+- 31 passed, 0 capability disagreements, 0 suite failures, 0 missing.
 
 | Cell | Engine | Line | Verdict |
 | --- | --- | --- | --- |
@@ -69,7 +69,6 @@ over that run's cell results.
 | `cockroachdb-25-4` | cockroachdb | 25.4 | PASS |
 | `yugabytedb-2026-1` | yugabytedb | 2026.1 | PASS |
 | `yugabytedb-2025-2` | yugabytedb | 2025.2 | PASS |
-| `yugabytedb-2024-2` | yugabytedb | 2024.2 | PASS |
 | `sqlite-3` | sqlite | 3 | PASS |
 
 ## Declared lines this tier cannot run
@@ -79,3 +78,4 @@ over that run's cell results.
 - `clickhouse-26-7` (clickhouse 26.7) — upstream support ended on 2026-10-24 (endoflife.date/clickhouse)
 - `clickhouse-25-8` (clickhouse 25.8) — upstream support ended on 2026-08-29 (endoflife.date/clickhouse)
 - `oracle-21` (oracle 21) — an Oracle Innovation Release, not a long-term release, with no extended support (stokaro/ptah#6600)
+- `yugabytedb-2024-2` (yugabytedb 2024.2) — upstream support ended on 2026-12-09 (docs.yugabyte.com/stable/releases/ybdb-releases)
