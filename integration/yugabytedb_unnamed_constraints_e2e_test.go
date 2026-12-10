@@ -38,13 +38,13 @@ func TestSchemaApplyPairsTheConstraintsYugabyteDBNamedE2E(t *testing.T) {
 	planned := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database, "--schema-file", path, "--dry-run")
 	diffed := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "diff", "--from", database, "--to", path)
 
+	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
+	c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+	c.Assert(diffed.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", diffed.Stdout, diffed.Stderr))
+	c.Assert(diffed.Stdout, qt.Equals, "Schemas are synced, no changes to be made.\n")
 	var held string
 	c.Assert(connectDevDialect(c, database).QueryRowContext(c.Context(),
 		`SELECT string_agg(conname, ',' ORDER BY conname) FROM pg_constraint WHERE conrelid IN ('parent'::regclass, 'child'::regclass)`,
 	).Scan(&held), qt.IsNil)
 	c.Assert(held, qt.Equals, "child_a_b_fkey,child_check,child_n_check,child_pid_fkey,child_pkey,parent_a_b_key,parent_code_key,parent_pkey")
-	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
-	c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
-	c.Assert(diffed.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", diffed.Stdout, diffed.Stderr))
-	c.Assert(diffed.Stdout, qt.Equals, "Schemas are synced, no changes to be made.\n")
 }
