@@ -34,16 +34,9 @@ import (
 // control file.
 //
 // A current side that names no version is a schema document, which a catalog
-// never is (see [pgextension.ObservedExtension]), and the version its database
-// holds is unknown. A version the desired side names is planned against it
-// all the same: ALTER EXTENSION ... UPDATE TO the version a database already
-// holds changes nothing, so the statement is right whichever version that is,
-// where comparing nothing would drop a version a file pins. A comment the
-// document leaves out is compared the same way, since COMMENT ON EXTENSION
-// with the text the extension has changes nothing either. The exception is an
-// extension the target's server installs in every database: its version and
-// comment are the server's, which no document states, so where the document
-// names neither they are not compared.
+// never is (see [pgextension.ObservedExtension]). It means whatever the server
+// installs as well, so the version the desired side names, a read's included,
+// is no difference from it, and neither is a comment where it states none.
 //
 // The comparison plans nothing for an extension the run excludes, in either
 // direction, and reports nothing about it: the configuration decided. It
@@ -128,7 +121,7 @@ func (s comparisonScope) compare(pair pair, result *schemaext.ObjectComparisonRe
 		result.Counts[0].Removed++
 	default:
 		result.Counts[0].Matched++
-		if change, differs := s.difference(pair, name); differs {
+		if change, differs := s.difference(pair); differs {
 			result.Changes = append(result.Changes, schemaext.ChangeRecord{Subject: pair.ref, Value: change})
 		}
 	}
@@ -136,13 +129,12 @@ func (s comparisonScope) compare(pair pair, result *schemaext.ObjectComparisonRe
 
 // difference compares a surviving extension: the schema it is installed in,
 // the version the declaration names, and the comment it states. Against a
-// document that names no version for an extension the server installs in
-// every database, the change moves to no version, and a comment is compared
-// only where that document states one.
-func (s comparisonScope) difference(pair pair, name string) (*pgextension.Change, bool) {
+// current side that names no version, the change moves to no version, and a
+// comment is compared only where that side states one.
+func (s comparisonScope) difference(pair pair) (*pgextension.Change, bool) {
 	change := &pgextension.Change{Before: pair.observed, After: pair.desired}
-	serverBuilt := strings.TrimSpace(pair.observed.Version) == "" && serverobjects.IsExtension(s.request.Target, name)
-	if serverBuilt && pair.desired.Version != "" {
+	predicted := strings.TrimSpace(pair.observed.Version) == ""
+	if predicted && pair.desired.Version != "" {
 		after := pair.desired.Copy()
 		after.Version = ""
 		change.After = after
@@ -151,7 +143,7 @@ func (s comparisonScope) difference(pair pair, name string) (*pgextension.Change
 		change.Schema = to
 	}
 	declared := strings.TrimSpace(pair.desired.Comment)
-	if serverBuilt && pair.observed.Comment == nil {
+	if predicted && pair.observed.Comment == nil {
 		declared = ""
 	}
 	if declared != "" && s.request.Capabilities.Has(capability.ExtensionComments) {
