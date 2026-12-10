@@ -269,3 +269,56 @@ func TestRefutes(t *testing.T) {
 		})
 	}
 }
+
+// TestRead_HappyPath pins whether a key holds a cast: PostgreSQL 18 casts each
+// element of an IN list on a numeric, char(n) or enum column, and the cast
+// cannot be taken away to compare the rest, so a caller has to know it is
+// there.
+func TestRead_HappyPath(t *testing.T) {
+	tests := []struct {
+		name       string
+		expression string
+		want       string
+		casts      bool
+	}{
+		{name: "a declared list", expression: "n IN (1, 2)", want: "`n` IN (1, 2)"},
+		{
+			name:       "numeric",
+			expression: "(n = ANY (ARRAY[(1)::numeric, (2)::numeric]))",
+			want:       "`n` IN (CAST(1, 'numeric'), CAST(2, 'numeric'))",
+			casts:      true,
+		},
+		{
+			name:       "char(n)",
+			expression: "(c = ANY (ARRAY['a'::bpchar, 'b'::bpchar]))",
+			want:       "`c` IN (CAST('a', 'bpchar'), CAST('b', 'bpchar'))",
+			casts:      true,
+		},
+		{
+			name:       "CAST written as a call",
+			expression: "CAST(n AS numeric) > 0",
+			want:       "CAST(`n`, 'numeric') > 0",
+			casts:      true,
+		},
+		{name: "a string cast to text is the string", expression: "(s ~~ 'a%'::text)", want: "`s` LIKE 'a%'"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			key, casts, ok := precedence.Read(test.expression, precedence.PostgreSQLOperators, postgresLexing)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(key, qt.Equals, test.want)
+			c.Assert(casts, qt.Equals, test.casts)
+		})
+	}
+}
+
+// TestRead_FailurePath pins that an expression the scheme cannot read reports
+// no key and no cast.
+func TestRead_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	key, casts, ok := precedence.Read("((v)::text = ANY ((ARRAY['a'::character varying])::text[]))", precedence.PostgreSQLOperators, postgresLexing)
+	c.Assert(ok, qt.IsFalse)
+	c.Assert(casts, qt.IsFalse)
+	c.Assert(key, qt.Equals, "")
+}

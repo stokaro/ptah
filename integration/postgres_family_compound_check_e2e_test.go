@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/dbtarget"
 )
 
 // compoundCheckTable is the table every row builds with SQL, its CHECKs
@@ -149,3 +151,50 @@ func TestSchemaApplyReplacesAnUnnamedCompoundCheckOfAnotherConditionE2E(t *testi
 // compoundCheckHeldName is the name each engine gives the unnamed CHECK
 // (n > 0 AND n < 100) of accounts.
 var compoundCheckHeldName = map[string]string{"CockroachDB": "check_n_n", "PostgreSQL": "accounts_n_check"}
+
+// TestSchemaApplyKeepsAListOverCastElementsE2E builds a table whose CHECKs
+// hold an IN on a numeric and on a char(3) column. PostgreSQL stores each
+// element with a cast the declaration does not write, which stored reads
+// back, and plans nothing for the HCL file that declares the same lists
+// (stokaro/ptah#7357).
+func TestSchemaApplyKeepsAListOverCastElementsE2E(t *testing.T) {
+	c := qt.New(t)
+	target := declaredSchemaTarget(c, dbtarget.PostgreSQL)
+	execPostgresFamilySQL(c, c.Context(), target, `CREATE TABLE accounts (id int PRIMARY KEY, n numeric, c char(3),
+  CONSTRAINT n_listed CHECK (n IN (1, 2)), CONSTRAINT c_listed CHECK (c IN ('a', 'b')))`)
+	file := writeDeclaredSchemaFile(c, "schema.hcl", `schema "public" {}
+
+table "accounts" {
+  schema = schema.public
+  column "id" {
+    type = int
+  }
+  column "n" {
+    type = numeric
+    null = true
+  }
+  column "c" {
+    type = char(3)
+    null = true
+  }
+  primary_key {
+    columns = [column.id]
+  }
+  check "n_listed" {
+    expr = "n IN (1, 2)"
+  }
+  check "c_listed" {
+    expr = "c IN ('a', 'b')"
+  }
+}
+`)
+
+	planned := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--dry-run")
+
+	c.Assert(respelledCatalogAnswer(c, target, compoundCheckCatalog), qt.Equals,
+		"c_listed CHECK ((c = ANY (ARRAY['a'::bpchar, 'b'::bpchar]))), "+
+			"n_listed CHECK ((n = ANY (ARRAY[(1)::numeric, (2)::numeric])))",
+	)
+	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
+	c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+}

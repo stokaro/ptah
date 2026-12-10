@@ -45,15 +45,18 @@ func expressionsGroupAlike(left, right, dialect string) bool {
 }
 
 // expressionsGrouped reads two expressions by the operator precedence
-// dialect's descriptor names, and reports whether it read both, and whether
-// they are then the same operations.
-func expressionsGrouped(left, right, dialect string) (alike, read bool) {
+// dialect's descriptor names, and reports whether they are then the same
+// operations, and whether two keys that differ say the expressions differ:
+// both read, and neither holds a cast. A cast the server added to one side
+// cannot be taken away to compare the rest; see [precedence.Read].
+func expressionsGrouped(left, right, dialect string) (alike, comparable bool) {
 	scheme := comparisonOf(dialect).OperatorPrecedence
 	if scheme == "" {
 		return false, false
 	}
 	lexing := dialectlexer.Options(dialect)
-	groupedLeft, leftRead := precedence.Canonical(left, scheme, lexing)
-	groupedRight, rightRead := precedence.Canonical(right, scheme, lexing)
-	return leftRead && rightRead && groupedLeft == groupedRight, leftRead && rightRead
+	groupedLeft, leftCasts, leftRead := precedence.Read(left, scheme, lexing)
+	groupedRight, rightCasts, rightRead := precedence.Read(right, scheme, lexing)
+	read := leftRead && rightRead
+	return read && groupedLeft == groupedRight, read && !leftCasts && !rightCasts
 }

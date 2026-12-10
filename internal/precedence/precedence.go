@@ -81,20 +81,32 @@ const PostgreSQLOperators = "postgres-operators"
 // either. A caller then compares the expression as written, because reading a
 // construct by the wrong grouping could make two different expressions equal.
 func Canonical(expression, scheme string, lexing lexer.Options) (string, bool) {
+	key, _, ok := Read(expression, scheme, lexing)
+	return key, ok
+}
+
+// Read is [Canonical], and reports as well whether the key holds a cast. Two
+// keys that differ only in a cast the server added say nothing about whether
+// the expressions differ: PostgreSQL 18 stores n IN (1, 2) on a numeric column
+// as (n = ANY (ARRAY[(1)::numeric, (2)::numeric])), and a cast cannot be taken
+// away in general, since n IN (1.5::int, 2.5::int) is not n IN (1.5, 2.5). A
+// caller that compares such keys only where neither holds a cast reads no
+// difference into one.
+func Read(expression, scheme string, lexing lexer.Options) (key string, casts, ok bool) {
 	table, known := schemes[scheme]
 	if !known {
-		return "", false
+		return "", false, false
 	}
-	tokens, ok := table.tokenize(expression, lexing)
-	if !ok || len(tokens) == 0 {
-		return "", false
+	tokens, read := table.tokenize(expression, lexing)
+	if !read || len(tokens) == 0 {
+		return "", false, false
 	}
 	r := reader{tokens: tokens, table: table, lexing: lexing}
-	op, ok := r.expression(0)
-	if !ok || r.pos != len(r.tokens) {
-		return "", false
+	op, read := r.expression(0)
+	if !read || r.pos != len(r.tokens) {
+		return "", false, false
 	}
-	return op.text, true
+	return op.text, r.casts, true
 }
 
 // Keyword reports whether scheme reads word, in any case, as a keyword, an
@@ -1040,6 +1052,8 @@ type reader struct {
 	// plusOperands holds the index of each token a plus the reader read as
 	// [table.unaryPlus] is written right before.
 	plusOperands map[int]bool
+	// casts reports that the reader built a cast into the key; see [Read].
+	casts bool
 }
 
 func (r *reader) peek() (token, bool) {
@@ -1679,7 +1693,7 @@ func (r *reader) atom() (operation, bool) {
 				return operation{}, false
 			}
 			if !r.table.textLiteralCasts || typ != "text" || !strings.HasPrefix(op.text, "'") {
-				op = castOperation(op, typ)
+				op, r.casts = castOperation(op, typ), true
 			}
 			continue
 		}
@@ -2245,6 +2259,7 @@ func (r *reader) arguments(name string) (arguments []operation, cast *operation,
 			if !typed {
 				return nil, nil, false
 			}
+			r.casts = true
 			return nil, new(castOperation(argument, typ)), true
 		}
 		if r.consume(kindClose) {
