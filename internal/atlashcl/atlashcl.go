@@ -1138,25 +1138,9 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 }
 
 func (p *parser) parseConstraint(table *schemamodel.Table, block *hclsyntax.Block) (schemamodel.Constraint, error) {
-	if len(block.Labels) != 1 {
-		return schemamodel.Constraint{}, p.blockError(block, "constraint block requires exactly one label")
-	}
-	if err := p.rejectNestedBlocks(block, "constraint"); err != nil {
-		return schemamodel.Constraint{}, err
-	}
-	if err := p.rejectUnsupportedConstraintAttrs(block); err != nil {
-		return schemamodel.Constraint{}, err
-	}
-	constraintType, err := p.stringAttr(block, "type", "constraint")
+	constraintType, err := p.constraintKind(block)
 	if err != nil {
 		return schemamodel.Constraint{}, err
-	}
-	constraintType = strings.ToUpper(strings.TrimSpace(constraintType))
-	if constraintType == "" {
-		return schemamodel.Constraint{}, p.blockError(block, "constraint %q requires type", block.Labels[0])
-	}
-	if !constraintkind.Valid(constraintType) {
-		return schemamodel.Constraint{}, p.blockError(block, "constraint %q has unsupported common kind %q", block.Labels[0], constraintType)
 	}
 	columns, err := p.stringListAttr(block, "columns")
 	if err != nil {
@@ -1235,6 +1219,33 @@ func (p *parser) parseConstraint(table *schemamodel.Table, block *hclsyntax.Bloc
 		return schemamodel.Constraint{}, p.blockError(block, "%v", err)
 	}
 	return constraint, nil
+}
+
+// constraintKind checks the shape of a constraint block, one label and only
+// the attributes it takes, and returns the common kind its type attribute
+// names, in upper case.
+func (p *parser) constraintKind(block *hclsyntax.Block) (string, error) {
+	if len(block.Labels) != 1 {
+		return "", p.blockError(block, "constraint block requires exactly one label")
+	}
+	if err := p.rejectNestedBlocks(block, "constraint"); err != nil {
+		return "", err
+	}
+	if err := p.rejectUnsupportedConstraintAttrs(block); err != nil {
+		return "", err
+	}
+	constraintType, err := p.stringAttr(block, "type", "constraint")
+	if err != nil {
+		return "", err
+	}
+	constraintType = strings.ToUpper(strings.TrimSpace(constraintType))
+	if constraintType == "" {
+		return "", p.blockError(block, "constraint %q requires type", block.Labels[0])
+	}
+	if !constraintkind.Valid(constraintType) {
+		return "", p.blockError(block, "constraint %q has unsupported common kind %q", block.Labels[0], constraintType)
+	}
+	return constraintType, nil
 }
 
 func (p *parser) parsePlatformOverrides(block *hclsyntax.Block, owner string) (map[string]map[string]string, error) {

@@ -49,7 +49,7 @@ func expressionsGroupAlike(left, right, dialect string) bool {
 // operations, and whether two keys that differ say the expressions differ:
 // both read, and neither holds a cast. A cast the server added to one side
 // cannot be taken away to compare the rest; see [precedence.Read].
-func expressionsGrouped(left, right, dialect string) (alike, comparable bool) {
+func expressionsGrouped(left, right, dialect string) (alike, decides bool) {
 	scheme := comparisonOf(dialect).OperatorPrecedence
 	if scheme == "" {
 		return false, false

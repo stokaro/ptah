@@ -694,8 +694,8 @@ func checkConstraintChanged(
 		// one where a key holds a cast: on a numeric or char(n) column the
 		// server casts each element, (1)::numeric, 'a'::bpchar, which the
 		// declaration does not write.
-		alike, comparable := expressionsGrouped(genConstraint.CheckExpression, dbClause, dialect)
-		return comparable && !alike
+		alike, decides := expressionsGrouped(genConstraint.CheckExpression, dbClause, dialect)
+		return decides && !alike
 	}
 	return !checkExpressionsAlike(genConstraint.CheckExpression, dbClause, dialect)
 }

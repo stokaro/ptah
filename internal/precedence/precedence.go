@@ -1682,7 +1682,7 @@ func (r *reader) atom() (operation, bool) {
 	op, ok := r.primary()
 	// A cast to text is dropped only from a primary that is one string: a
 	// group that begins with one, ('a' = x)::text, is another value.
-	literal := ok && r.pos == start+1 && r.tokens[start].kind == kindLiteral && strings.HasPrefix(r.tokens[start].text, "'")
+	literal := ok && r.oneString(start)
 	for primary := true; ok; primary = false {
 		next, more := r.peek()
 		if more && r.table.casts && next.kind == kindSymbol && next.text == "::" {
@@ -1691,13 +1691,8 @@ func (r *reader) atom() (operation, bool) {
 					return operation{}, false
 				}
 			}
-			r.pos++
-			typ, typed := r.wordCastType()
-			if !typed {
+			if op, literal, ok = r.cast(op, literal); !ok {
 				return operation{}, false
-			}
-			if !r.table.textLiteralCasts || typ != "text" || !literal {
-				op, r.casts, literal = castOperation(op, typ), true, false
 			}
 			continue
 		}
@@ -1715,6 +1710,29 @@ func (r *reader) atom() (operation, bool) {
 		op, literal = atomOperation(op.enclosed(atomPrecedence)+"["+index.text+"]"), false
 	}
 	return op, ok
+}
+
+// oneString reports whether the primary read from the token at index start
+// is one string literal.
+func (r *reader) oneString(start int) bool {
+	return r.pos == start+1 && r.tokens[start].kind == kindLiteral && strings.HasPrefix(r.tokens[start].text, "'")
+}
+
+// cast reads a :: and the type after it, written after op. A cast to text
+// after a primary that is one string (literal) is dropped, since PostgreSQL
+// writes every string with it; any other cast is kept and recorded in
+// r.casts. It reports whether the result is still that one string.
+func (r *reader) cast(op operation, literal bool) (result operation, oneString, ok bool) {
+	r.pos++
+	typ, typed := r.wordCastType()
+	if !typed {
+		return operation{}, false, false
+	}
+	if oneString = literal && r.table.textLiteralCasts && typ == "text"; oneString {
+		return op, true, true
+	}
+	r.casts = true
+	return castOperation(op, typ), false, true
 }
 
 // castOperand returns the operand of a :: written right after op, the primary
