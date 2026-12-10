@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/registry"
 
 	"ptah.run/internal/artifactstore"
@@ -152,4 +153,17 @@ func errBackupSelector(raw string) error {
 	return fmt.Errorf(
 		"%w: %s names a tag or a digest; a backup names a repository, and takes the tag or digest of the reference it mirrors",
 		ErrInvalidReference, raw)
+}
+
+// servedBackup names the backup that served the reads from target, and is
+// empty when target has no backups or its primary served them.
+func servedBackup(target oras.ReadOnlyTarget) string {
+	mirror, ok := target.(*artifactstore.Mirror)
+	if !ok {
+		return ""
+	}
+	if name, backup := mirror.ServedBy(); backup {
+		return name
+	}
+	return ""
 }

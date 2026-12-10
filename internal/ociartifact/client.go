@@ -183,6 +183,7 @@ func (c *Client) Pull(ctx context.Context, rawRef string, opts PullOptions) (Art
 		return Artifact{}, fmt.Errorf("pull %s: %w", endpoint.display, err)
 	}
 	artifact.Reference = endpoint.reference
+	artifact.Backup = servedBackup(endpoint.target)
 	return artifact, nil
 }
 

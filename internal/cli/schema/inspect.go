@@ -382,7 +382,7 @@ func materializeOCISchemaFiles(
 			cmd.Context(),
 			reference,
 			filepath.Join(target, inspectOCIMaterializedName),
-			opts.plainHTTP,
+			ociartifact.ClientOptions{PlainHTTP: opts.plainHTTP},
 			owners.CoverageVocabulary(),
 			owners.HCL(),
 		)

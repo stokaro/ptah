@@ -44,10 +44,30 @@ func TestMirror_HappyPath(t *testing.T) {
 			ociartifact.PushOptions{ArtifactType: testArtifactType, Tags: []string{"prod"}})
 		c.Assert(err, qt.IsNil)
 		primary.fail(errOutage)
+		mirror := newMirror(primary, backup)
 
-		pulled, err := ociartifact.PullFrom(context.Background(), newMirror(primary, backup), "prod", ociartifact.PullOptions{})
+		pulled, err := ociartifact.PullFrom(context.Background(), mirror, "prod", ociartifact.PullOptions{})
 		c.Assert(err, qt.IsNil)
 		c.Assert(pulled.Descriptor.Digest, qt.Equals, pushed.Descriptor.Digest)
+		name, backupServed := mirror.ServedBy()
+		c.Assert(name, qt.Equals, "backup")
+		c.Assert(backupServed, qt.IsTrue)
+	})
+
+	t.Run("a pull the primary answers names the primary", func(t *testing.T) {
+		c := qt.New(t)
+		primary, backup := newFakeBucket(), newFakeBucket()
+		_, err := ociartifact.PushTo(context.Background(), newMirror(primary, backup), migrationFiles("CREATE TABLE t (id INT);"),
+			ociartifact.PushOptions{ArtifactType: testArtifactType, Tags: []string{"prod"}})
+		c.Assert(err, qt.IsNil)
+		backup.fail(errOutage)
+		mirror := newMirror(primary, backup)
+
+		_, err = ociartifact.PullFrom(context.Background(), mirror, "prod", ociartifact.PullOptions{})
+		c.Assert(err, qt.IsNil)
+		name, backupServed := mirror.ServedBy()
+		c.Assert(name, qt.Equals, "primary")
+		c.Assert(backupServed, qt.IsFalse)
 	})
 
 	t.Run("a pull reads from the backup when the primary answers a server error", func(t *testing.T) {

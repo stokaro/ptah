@@ -200,6 +200,9 @@ type Artifact struct {
 	ArtifactType string
 	Annotations  map[string]string
 	FileSystem   fs.FS
+	// Backup is the backup repository that served the pull because the
+	// primary was unavailable, and empty when the primary served it.
+	Backup string
 }
 
 // PushTo packages fsys and pushes it to target.

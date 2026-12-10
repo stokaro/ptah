@@ -129,6 +129,7 @@ func run(cmd *cobra.Command, reference string, opts *options) error {
 		return encoder.Encode(ociReport{
 			Source: "oci", Reference: result.Artifact.Reference.String(), Digest: result.Artifact.Descriptor.Digest.String(),
 			Format: string(result.Artifact.DirFormat), Written: []string{result.Output}, Unvalidated: opts.skipValidation,
+			ServedBy: dbcli.ServedBy(opts.backups, result.Artifact.Backup), Backup: result.Artifact.Backup,
 		})
 	}
 	fmt.Fprintf(
@@ -139,6 +140,7 @@ func run(cmd *cobra.Command, reference string, opts *options) error {
 		result.Artifact.Descriptor.Digest,
 		result.Artifact.DirFormat,
 	)
+	fmt.Fprint(cmd.OutOrStdout(), dbcli.ServedByLine(opts.backups, result.Artifact.Backup))
 	if opts.skipValidation {
 		fmt.Fprintln(cmd.OutOrStdout(), "Not validated: the next command that reads the directory reports what it cannot read.")
 	}
@@ -184,4 +186,8 @@ type ociReport struct {
 	Format      string   `json:"format"`
 	Written     []string `json:"written"`
 	Unvalidated bool     `json:"unvalidated,omitempty"`
+	// ServedBy is "primary" or "backup" when the pull named a backup, and
+	// Backup the backup repository that served it.
+	ServedBy string `json:"served_by,omitempty"`
+	Backup   string `json:"backup,omitempty"`
 }

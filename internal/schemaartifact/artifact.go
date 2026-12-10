@@ -70,9 +70,12 @@ var (
 
 // PushOptions controls schema artifact tags and metadata.
 type PushOptions struct {
-	Tags        []string
-	Version     string
-	PlainHTTP   bool
+	Tags      []string
+	Version   string
+	PlainHTTP bool
+	// Backups are repositories written beside the one the reference names,
+	// as [ociartifact.ClientOptions] describes.
+	Backups     []string
 	Now         func() time.Time
 	Annotations map[string]string
 	// Latest moves the latest alias onto this push, and GeneratedVersion
@@ -121,6 +124,9 @@ type Artifact struct {
 	Checks     []byte
 	Descriptor ocispec.Descriptor
 	Reference  ociartifact.Reference
+	// Backup is the backup repository that served the pull because the
+	// primary was unavailable, and empty when the primary served it.
+	Backup string
 }
 
 type preparedPush struct {
@@ -197,7 +203,7 @@ func Push(
 	db *schemamodel.Database,
 	opts PushOptions,
 ) (PushResult, error) {
-	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: opts.PlainHTTP})
+	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: opts.PlainHTTP, Backups: opts.Backups})
 	if err != nil {
 		return PushResult{}, err
 	}
@@ -279,15 +285,22 @@ func PullFrom(ctx context.Context, target oras.ReadOnlyTarget, selector string, 
 	return validatePulled(ctx, pulled, vocabulary, hcl)
 }
 
-// PullToFile retrieves reference and materializes it at output. It returns the
-// paths it created, the canonical HCL first. The schema is read with
-// vocabulary and hcl as [Pull] does.
-func PullToFile(ctx context.Context, reference, output string, plainHTTP bool, vocabulary coverage.Vocabulary, hcl hclext.Set) (Artifact, []string, error) {
+// PullToFile retrieves reference through a client opened with clientOptions
+// and materializes it at output. It returns the paths it created, the
+// canonical HCL first. The schema is read with vocabulary and hcl as [Pull]
+// does.
+func PullToFile(
+	ctx context.Context,
+	reference, output string,
+	clientOptions ociartifact.ClientOptions,
+	vocabulary coverage.Vocabulary,
+	hcl hclext.Set,
+) (Artifact, []string, error) {
 	resolved, err := absentOutput(output)
 	if err != nil {
 		return Artifact{}, nil, err
 	}
-	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: plainHTTP})
+	client, err := ociartifact.NewClient(clientOptions)
 	if err != nil {
 		return Artifact{}, nil, err
 	}
@@ -485,6 +498,7 @@ func validatePulled(ctx context.Context, pulled ociartifact.Artifact, vocabulary
 		Checks:     checks,
 		Descriptor: pulled.Descriptor,
 		Reference:  pulled.Reference,
+		Backup:     pulled.Backup,
 	}, nil
 }
 

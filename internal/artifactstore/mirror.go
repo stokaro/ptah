@@ -40,6 +40,7 @@ type Mirror struct {
 
 	mu      sync.Mutex
 	skipped int
+	served  int
 }
 
 // NewMirror composes primary with backups, in the order a read tries them.
@@ -59,6 +60,22 @@ func (m *Mirror) markUnavailable(index int) {
 	m.skipped = max(m.skipped, index+1)
 }
 
+func (m *Mirror) markServed(index int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.served = max(m.served, index)
+}
+
+// ServedBy names the store that answered the reads, and reports whether it
+// is a backup. A store passes a read on only while it is unavailable and is
+// not asked again, so every read after the first fallback came from the store
+// named here. Before any read it names the primary.
+func (m *Mirror) ServedBy() (name string, backup bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.stores[m.served].Name, m.served > 0
+}
+
 // read runs op against each store in turn until one answers. Only an
 // unavailable store passes the read on; every other answer, "not found"
 // included, is the answer.
@@ -68,6 +85,7 @@ func (m *Mirror) read(ctx context.Context, op func(Store) error) error {
 		store := m.stores[index]
 		err := op(store)
 		if err == nil {
+			m.markServed(index)
 			return nil
 		}
 		failures = append(failures, fmt.Errorf("%s: %w", store.Name, err))

@@ -13,3 +13,29 @@ const BackupFlagName = "backup"
 func RegisterBackupFlag(flags *pflag.FlagSet, target *[]string, usage string) {
 	flags.StringArrayVar(target, BackupFlagName, nil, usage)
 }
+
+// ServedBy names the store that served a pull for a receipt: "primary" or
+// "backup", and empty when the pull named no backup and so had one store to
+// read from. backup is the backup repository that served it, empty when the
+// primary did.
+func ServedBy(backups []string, backup string) string {
+	switch {
+	case len(backups) == 0:
+		return ""
+	case backup == "":
+		return "primary"
+	}
+	return "backup"
+}
+
+// ServedByLine is the text receipt line for [ServedBy], newline included, and
+// empty when there is nothing to say.
+func ServedByLine(backups []string, backup string) string {
+	switch ServedBy(backups, backup) {
+	case "primary":
+		return "Served by: primary\n"
+	case "backup":
+		return "Served by: backup " + backup + " (the primary was unavailable)\n"
+	}
+	return ""
+}
