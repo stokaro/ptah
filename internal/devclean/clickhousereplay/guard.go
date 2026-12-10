@@ -67,20 +67,28 @@ func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope,
 // view's INNER ENGINE and its ENGINE alike. A table, or a materialized view
 // without TO, that names no engine takes the server's default, which the guard
 // cannot read, and is refused. A run that trusts its SQL refuses none of
-// these; a Replicated engine on a server without Keeper is refused on every
-// run, see [refuseReplicatedWithoutKeeper].
+// these. A Replicated engine on a server without Keeper is refused after
+// them, on every run; see [refuseReplicatedWithoutKeeper]. What the statement
+// says is reported before what the server lacks, so a statement that names a
+// production replica path is refused for that path on any server.
 func refuseUnconfinedClickHouseEngine(tokens []lexer.Token, scope replay.Scope, placement keeperPlacement) error {
 	object, ok := readCreatedObject(tokens)
 	if !ok {
 		return nil
 	}
 	engines := topLevelEngineNameIndexes(tokens, object.afterName)
-	if err := refuseReplicatedWithoutKeeper(tokens, engines, placement); err != nil {
-		return err
+	if !scope.TrustedSQL {
+		if err := refuseUnconfinedEngines(tokens, object, engines, placement); err != nil {
+			return err
+		}
 	}
-	if scope.TrustedSQL {
-		return nil
-	}
+	return refuseReplicatedWithoutKeeper(tokens, engines, placement)
+}
+
+// refuseUnconfinedEngines refuses the engine clauses of object, at engines,
+// whose storage reaches past the dev database, and an object that names no
+// engine where the server's default would decide it.
+func refuseUnconfinedEngines(tokens []lexer.Token, object createdObject, engines []int, placement keeperPlacement) error {
 	if len(engines) == 0 {
 		if object.kind == "TABLE" || object.kind == "MATERIALIZED" && !replay.ContainsIdentifier(tokens, "TO") {
 			return replay.Refuse(platform.ClickHouse, "implicit/default table engine")

@@ -213,7 +213,9 @@ var keeperlessPlacement = keeperPlacement{
 // A server with no Keeper creates no table of a Replicated engine, and the
 // guard says so, naming the engine, on a run that trusts its SQL too: the
 // refusal is about what the server can do, not about where data lands. A
-// window view's second engine clause is read as well.
+// window view's second engine clause is read as well; the trusted run is
+// what reaches it, since an untrusted one refuses a view's replicated inner
+// table first.
 func TestValidateReplicatedTable_FailurePathWithoutKeeper(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -233,10 +235,17 @@ func TestValidateReplicatedTable_FailurePathWithoutKeeper(t *testing.T) {
 			wantErr:   `clickhouse migration replay rejects REPLICATEDREPLACINGMERGETREE table engine because the server of the shadow or dev database has no Keeper connection.*`,
 		},
 		{
-			name: "window view engine after a local inner engine",
+			name: "window view engine after a local inner engine on a run that trusts its SQL",
 			statement: "CREATE WINDOW VIEW wv INNER ENGINE = AggregatingMergeTree ORDER BY w_id ENGINE = ReplicatedMergeTree ORDER BY w " +
 				"AS SELECT count() AS n, tumbleStart(w_id) AS w FROM events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
+			trusted: true,
 			wantErr: `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because the server of the shadow or dev database has no Keeper connection.*`,
+		},
+		{
+			name: "named production path on a server without Keeper",
+			statement: "CREATE TABLE events (id UInt64) " +
+				"ENGINE = ReplicatedMergeTree('/clickhouse/tables/01/prod_events', 'r2') ORDER BY id",
+			wantErr: `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/01/prod_events" does not contain \{uuid\}.*`,
 		},
 	}
 
