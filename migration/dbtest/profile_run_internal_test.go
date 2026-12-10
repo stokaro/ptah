@@ -6,7 +6,8 @@ package dbtest
 // so only synthetic samples can pin that arithmetic to the nanosecond. The
 // requirement and limit rules in evaluate act on metric states a live server
 // does not produce on demand, such as a lock trace whose every sample failed;
-// they are reached here with the step profile written out.
+// they are reached here with the step profile written out. So is an observer
+// session that fails to close, which no server produces on demand either.
 
 import (
 	"errors"
@@ -342,4 +343,22 @@ func TestEvaluate_LimitsAndRequirements(t *testing.T) {
 			c.Assert(got, qt.DeepEquals, test.want)
 		})
 	}
+}
+
+// closeFailure is an observer whose session fails to close. finish calls
+// nothing else on it.
+type closeFailure struct{ profiling.Collector }
+
+func (closeFailure) Close() error { return errors.New("connection reset by peer") }
+
+func TestCaseProfilerFinish_AFailedCloseKeepsTheProfile(t *testing.T) {
+	c := qt.New(t)
+	profiler := &caseProfiler{options: &ProfileOptions{}, collector: closeFailure{}}
+	result := CaseResult{Name: "case", Passed: true}
+
+	profiler.finish(&result)
+
+	c.Assert(result.Passed, qt.IsTrue)
+	c.Assert(result.Profile, qt.Equals, &profiler.profile)
+	c.Assert(result.Warnings, qt.DeepEquals, []string{"close the profile observer: connection reset by peer"})
 }

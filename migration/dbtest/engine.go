@@ -825,18 +825,7 @@ func (r *runner) runProfiledCase(ctx context.Context, profile *ProfileOptions, u
 	}
 	r.profiler = profiler
 	result, runErr := r.runCase(ctx, c)
-	profiler.finishUnprofiled()
-	profiler.profile.Violations = profiler.evaluate()
-	if len(profiler.profile.Violations) > 0 {
-		result.Passed = false
-		result.ProfileFailed = true
-	}
-	result.Profile = &profiler.profile
-	// The measurement is complete before the observer closes, so a failed
-	// close is reported beside the case rather than in place of the report.
-	if closeErr := profiler.close(); closeErr != nil {
-		result.Warnings = append(result.Warnings, "close the profile observer: "+closeErr.Error())
-	}
+	profiler.finish(&result)
 	return result, runErr
 }
 

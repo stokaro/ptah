@@ -98,6 +98,23 @@ func openCaseProfiler(ctx context.Context, options *ProfileOptions, url string) 
 	return p, nil
 }
 
+// finish applies the profile's limits to result, attaches the profile, and
+// releases the observer session. The measurement is complete before the
+// observer closes, so a failed close is a warning beside the case rather
+// than an error in place of the report.
+func (p *caseProfiler) finish(result *CaseResult) {
+	p.finishUnprofiled()
+	p.profile.Violations = p.evaluate()
+	if len(p.profile.Violations) > 0 {
+		result.Passed = false
+		result.ProfileFailed = true
+	}
+	result.Profile = &p.profile
+	if err := p.close(); err != nil {
+		result.Warnings = append(result.Warnings, "close the profile observer: "+err.Error())
+	}
+}
+
 // close releases the observer session.
 func (p *caseProfiler) close() error {
 	if p == nil {

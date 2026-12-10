@@ -643,6 +643,7 @@ func TestProfile_UnavailableRewriteEvidenceIsNotAZero(t *testing.T) {
 			step := profile.Steps[0]
 			c.Assert(step.Rewrites.State, qt.Equals, dbtest.MetricUnavailable)
 			c.Assert(step.Rewrites.Reason, qt.Contains, "superuser")
+			c.Assert(step.Rewrites.Count, qt.IsNil)
 			c.Assert(step.Storage.Changed, qt.Contains, "public.t")
 			c.Assert(step.Locks.State, qt.Equals, dbtest.MetricMeasured)
 			c.Assert(step.Sizes.State, qt.Equals, dbtest.MetricMeasured)
