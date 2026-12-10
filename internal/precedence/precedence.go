@@ -284,9 +284,10 @@ type table struct {
 	// written as a list, ((a, b)), is not read, nor is a prefix word of
 	// [table.calledPrefix] before one.
 	tuples bool
-	// foldsNames reports that an unquoted name is the name in lower case, and
-	// that a type after :: or AS in a cast is too, as PostgreSQL folds an
-	// unquoted identifier. A quoted name keeps its case.
+	// foldsNames reports that an unquoted name is the name with A to Z in
+	// lower case, and that a type after :: or AS in a cast is too, as
+	// PostgreSQL folds an unquoted identifier (downcase_identifier). Any other
+	// letter keeps its case, and so does a quoted name.
 	foldsNames bool
 	// castsAnyOperand reports that :: casts whatever primary is written
 	// before it, a group included: PostgreSQL 18 stores n::text as
@@ -1872,7 +1873,7 @@ func (t *table) typeText(typ []token) (string, bool) {
 func (t *table) typeTokenText(tok token, upper bool) (string, bool) {
 	switch {
 	case t.foldsNames && tok.kind == kindWord:
-		return strings.ToLower(tok.text), true
+		return foldASCII(tok.text), true
 	case upper:
 		return strings.ToUpper(tok.text), true
 	case tok.kind == kindName:
@@ -2198,7 +2199,7 @@ func (r *reader) word(word string) (operation, bool) {
 	case r.table.keywords[upper] || r.table.literals[upper]:
 		return operation{}, false
 	case !opens && r.table.foldsNames:
-		return atomOperation(quoteName(strings.ToLower(word))), true
+		return atomOperation(quoteName(foldASCII(word))), true
 	case !opens:
 		return atomOperation(quoteName(word)), true
 	}
@@ -2399,4 +2400,16 @@ func enclose(text string, precedence, least int) string {
 
 func quoteName(name string) string {
 	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
+}
+
+// foldASCII returns name with A to Z in lower case and every other character
+// as it is, as PostgreSQL folds an unquoted identifier: it stores an unquoted
+// Ä as Ä.
+func foldASCII(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, name)
 }

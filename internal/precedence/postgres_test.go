@@ -178,6 +178,18 @@ func TestCanonical_PostgreSQL_HappyPath(t *testing.T) {
 			stored:   []string{"(1 + (2 * 3))"},
 			want:     "1 + 2 * 3",
 		},
+		{
+			name:     "an unquoted non-ASCII letter keeps its case",
+			declared: "Ä > 0",
+			stored:   []string{`("Ä" > 0)`},
+			want:     "`Ä` > 0",
+		},
+		{
+			name:     "an unquoted name folds A to Z only",
+			declared: "ÄB > 0",
+			stored:   []string{`("Äb" > 0)`},
+			want:     "`Äb` > 0",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -211,6 +223,7 @@ func TestCanonical_PostgreSQL_DistinctConditions(t *testing.T) {
 		{name: "a cast to another type", left: "n::text <> ''", right: "((n)::varchar <> ''::text)"},
 		{name: "a string cast to another type", left: "s <> 'a'", right: "(s <> 'a'::character varying)"},
 		{name: "addition inside multiplication", left: "(1 + 2) * 3", right: "(1 + (2 * 3))"},
+		{name: "a lower-case non-ASCII name and an upper-case one", left: `"ä" > 0`, right: "Ä > 0"},
 		{name: "a comparison cast to text, and the comparison", left: "((('a'::text = x))::text = 't'::text)", right: "('a' = x) = 't'"},
 		{name: "a sum cast to text, and the sum", left: "('1' + x)::text = 'b'", right: "'1' + x = 'b'"},
 	}
