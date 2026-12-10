@@ -434,8 +434,12 @@ func TestBuiltInRules_PostgresFamilyMembersAreNamedOnlyWhereMeasured(t *testing.
 	// v25.2 and YugabyteDB 2025.1 alike (stokaro/ptah#2958). transaction/explicit-transaction reports
 	// what Ptah's migrator refuses before a statement reaches the server, on
 	// every engine it applies, so its claim is the migrator's and not
-	// PostgreSQL's (stokaro/ptah#6004).
+	// PostgreSQL's (stokaro/ptah#6004). correctness/syntax-error reports the
+	// comment that migrations up refuses before its first statement, on every
+	// engine whose descriptor nests block comments or ends a line comment only
+	// at a line feed, so its claim is the migrator's too.
 	measured := []string{
+		"correctness/syntax-error=" + strings.Join([]string{platform.CockroachDB, platform.YugabyteDB}, ","),
 		"locking/set-not-null=" + strings.Join([]string{platform.CockroachDB, platform.YugabyteDB}, ","),
 		"transaction/explicit-transaction=" + strings.Join([]string{platform.CockroachDB, platform.YugabyteDB}, ","),
 	}

@@ -686,17 +686,16 @@ func firstKeyword(statement, dialect string) (keyword string, offset int) {
 	}
 }
 
-// parseErrorFinding reports a statement the parser refused. The parser read the
-// statement alone, so the offset it states counts from the statement's start, and
-// the line and column it names would count from there too. The finding names the
-// file's, and its message is the reason without them.
 // openCommentFinding is the parse error of a source that ends inside a block
-// comment on a dialect whose block comments nest, or nil for any other
-// source; see [sqlutil.VerifyCommentsTerminated]. The split reads every
-// statement after the comment's opening as comment text, so without it a file
-// whose statements an open comment swallows would be reported clean.
+// comment on a dialect whose block comments nest, or holds a line comment with
+// a carriage return no line feed follows on a dialect whose line comments end
+// at a line feed, and nil for any other source; see
+// [sqlutil.VerifyCommentsEnd], which `migrations up` refuses the same sources
+// with. The split reads the statements in such a comment as comment text, so
+// without it a file whose statements a comment swallows would be reported
+// clean.
 func openCommentFinding(source Source, opts Options) *Finding {
-	position, ok := errors.AsType[*sqlutil.PositionError](sqlutil.VerifyCommentsTerminated(source.SQL, opts.Dialect))
+	position, ok := errors.AsType[*sqlutil.PositionError](sqlutil.VerifyCommentsEnd(source.SQL, opts.Dialect))
 	if !ok {
 		return nil
 	}
@@ -709,10 +708,14 @@ func openCommentFinding(source Source, opts Options) *Finding {
 		Column:    position.Column,
 		Dialect:   opts.Dialect,
 		Message:   position.Error(),
-		Rationale: "The statements after the comment's opening are comment text to the server, so no rule read them.",
+		Rationale: "The statements in the comment are comment text to the server, so no rule read them.",
 	}
 }
 
+// parseErrorFinding reports a statement the parser refused. The parser read the
+// statement alone, so the offset it states counts from the statement's start, and
+// the line and column it names would count from there too. The finding names the
+// file's, and its message is the reason without them.
 func parseErrorFinding(source Source, statement sourceStatement, opts Options, err error) Finding {
 	offset, message := statement.offset, err.Error()
 	if at, ok := errors.AsType[*ptaherr.ParseError](err); ok {

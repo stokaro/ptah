@@ -13,7 +13,9 @@ type Lint struct {
 	// Scanner is the mode lint scans the dialect's text in: "hash" ('#'
 	// comments, backslash escapes and executable comments, as MySQL writes
 	// them), "dollar" (dollar quotes and nested comments, as PostgreSQL
-	// writes them), "yql", or empty for the hybrid mode.
+	// writes them), "yql", "lexer" (the shared lexer with the dialect's
+	// Lexical facts, as the migrator splits the text), or empty for the
+	// hybrid mode.
 	Scanner string `json:"scanner,omitempty"`
 	// DynamicSQL is how the dialect's routine language runs text as a
 	// statement, which the injection rule reads: "execute" (EXECUTE

@@ -371,7 +371,9 @@ clickhouse migration replay rejects nested block comment because ClickHouse ends
 A file that ends inside a block comment, as `/* load logs/*.csv */` leaves one,
 is refused before any of its statements runs, by `migrations up` and by a read
 of the file as a schema: every statement after the comment's opening would be
-comment text.
+comment text. `migrations lint` and `sql lint` read ClickHouse comments by the
+same rules and report such a file as `correctness/syntax-error`, at the line and
+column `migrations up` names.
 
 A line comment, whether `--`, `#` or `//`, ends at a line feed. A carriage
 return inside it is part of the comment, so
@@ -380,7 +382,8 @@ return inside it is part of the comment, so
 written after such a comment as the server does. A migration file with a line
 comment that holds a carriage return no line feed follows, as in a file whose
 lines end in a carriage return alone, is refused before any of its statements
-runs: the statements after the comment are comment text to the server.
+runs: the statements after the comment are comment text to the server. Both lint
+commands report it as `correctness/syntax-error` at the carriage return.
 
 ClickHouse reads `‘...’` as a string literal and `“...”` as a quoted name, with
 no escape inside either, so `SELECT ‘/*’` returns the text `/*`. Ptah reads

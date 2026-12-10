@@ -28,7 +28,7 @@ func TestLint_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 		"mysql": {analyzed: true, scanner: "hash", dynamicSQL: "prepare-from", notNull: true, online: true, types: "mytype", atlas: "MY",
 			listed: []string{"view", "trigger"}},
 		"mariadb":     {analyzed: true, scanner: "hash", dynamicSQL: "prepare-from", notNull: true, online: true, types: "mytype", atlas: "MY"},
-		"clickhouse":  {analyzed: true, notNull: true, byType: true},
+		"clickhouse":  {analyzed: true, scanner: "lexer", notNull: true, byType: true},
 		"sqlite":      {analyzed: true, rebuilds: true, declared: true, listed: []string{"view", "trigger"}},
 		"sqlserver":   {analyzed: true, dynamicSQL: "exec", notNull: true, types: "restated"},
 		"cockroachdb": {analyzed: true},

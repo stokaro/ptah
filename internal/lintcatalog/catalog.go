@@ -141,6 +141,11 @@ var migrationRuleMeta = map[string]ruleMeta{
 		Summary:    batchControlFlowSummary,
 		NativeOnly: true,
 	},
+	"correctness/syntax-error": {
+		Summary: "a comment runs past where it reads as ending, a block comment that holds an unclosed /* or a line comment " +
+			"a carriage return does not end, so the statements in it are comment text and migrations up refuses the file",
+		NativeOnly: true,
+	},
 	"rollout/drop-table": {
 		Summary: "dropping a table retires a name deployed clients still query, which is a rollout break a backup does not mitigate",
 		YDB:     YDBApplies,

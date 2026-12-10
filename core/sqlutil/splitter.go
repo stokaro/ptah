@@ -337,6 +337,20 @@ func VerifyLineCommentEnds(sql, dialect string) error {
 	return nil
 }
 
+// VerifyCommentsEnd returns the error of [VerifyCommentsTerminated] for sql
+// and dialect, or the error of [VerifyLineCommentEnds] where that one is nil:
+// a [*PositionError] when a comment holds statements the server reads as
+// comment text, and nil when every comment ends where the split ends it. It
+// is the one check a caller that runs a script and a linter that reports what
+// a run would refuse both make, so the two agree on which scripts a run
+// refuses.
+func VerifyCommentsEnd(sql, dialect string) error {
+	if err := VerifyCommentsTerminated(sql, dialect); err != nil {
+		return err
+	}
+	return VerifyLineCommentEnds(sql, dialect)
+}
+
 // cutSQLStatements is [splitSQLStatements], and also returns the text of a
 // PL/SQL unit the script ends inside, or "" when it ends inside none.
 func cutSQLStatements(sql, dialect string, caps capability.Capabilities) ([]string, string) {

@@ -1438,6 +1438,10 @@ line and column of the carriage return:
 error: error running migrations: migration 1 cannot run up on clickhouse: 0000000001_create.up.sql: a line comment holds a carriage return that no line feed follows at line 1, column 20: the server reads the text after it as part of the comment, up to the next line feed, so the statements there do not run; end the line with a line feed
 ```
 
+`ptah migrations lint` reports both files before a run, as
+`correctness/syntax-error` with the same line and column, so a directory lint
+passes does not stop at either refusal.
+
 **A migration failed partway.** The revision table records a dirty state and
 every later run refuses to continue until it is repaired — see
 [Maintain migration history](../maintain-history/). A failed *rollback* records

@@ -157,6 +157,40 @@ func TestSplit_ReadsADollarSignAsTheMigratorDoes(t *testing.T) {
 	}
 }
 
+// TestSplit_ReadsClickHouseTextAsTheMigratorDoes splits ClickHouse text as
+// the migrator's splitter does, with the server's lexical rules. Measured on
+// 26.11 and 24.10: a block comment holds block comments, so
+// `SELECT 1 /* /* */ , 2 */` returns one column; a line comment runs to a line
+// feed, so `SELECT 1 -- x\r, 2` returns one column; and a typographic quote
+// holds a semicolon, so `SELECT ‘a; b’ AS “x; y”` returns the string a; b
+// under the name x; y. A scanner that reads any of them otherwise lints a
+// statement nothing runs, or skips one the server runs.
+func TestSplit_ReadsClickHouseTextAsTheMigratorDoes(t *testing.T) {
+	for _, test := range []struct {
+		name, sql string
+		want      []string
+	}{
+		{"a statement inside a nested comment", "SELECT 1 /* a /* b */ ; DROP TABLE c; */ + 2;\nDROP TABLE t;",
+			[]string{"SELECT 1 /* a /* b */ ; DROP TABLE c; */ + 2", "DROP TABLE t"}},
+		{"a statement after a carriage return in a line comment", "SELECT 1 -- a\rDROP TABLE c;\nDROP TABLE t;",
+			[]string{"SELECT 1 -- a\rDROP TABLE c;\nDROP TABLE t"}},
+		{"a semicolon inside a typographic string", "SELECT \u2018a; DROP TABLE c\u2019;\nDROP TABLE t;",
+			[]string{"SELECT \u2018a; DROP TABLE c\u2019", "DROP TABLE t"}},
+		{"a semicolon inside a typographic name", "SELECT 1 AS \u201ca; DROP TABLE c\u201d;\nDROP TABLE t;",
+			[]string{"SELECT 1 AS \u201ca; DROP TABLE c\u201d", "DROP TABLE t"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var texts []string
+			for _, statement := range lintscan.Split(test.sql, lintscan.ForDialect("clickhouse")) {
+				texts = append(texts, statement.SQL)
+			}
+			c.Assert(texts, qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.sql, "clickhouse"), qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // A statement carries every form rules read.
 func TestSplit_Forms(t *testing.T) {
 	c := qt.New(t)
