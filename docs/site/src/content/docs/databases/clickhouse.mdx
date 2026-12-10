@@ -474,11 +474,14 @@ row without one.
 A MergeTree table can get storage outside the shadow database from its
 settings, with no engine clause that says so. The replay looks for these
 settings in the whole statement, but for the rows of an `INSERT`, and does not
-read where a settings list begins or ends. It refuses a `disk(...)` call
-anywhere, and the names below wherever no `IN`, `FROM` or comparison other
-than `=` follows them. A name is read bare, in backticks or in double quotes,
-and with the `merge_tree_` prefix a session's `SET` gives it. A setting written
-with no value, which 26.11 reads as set to true, is refused too.
+read where a settings list begins or ends. It refuses a `disk(...)` call, and
+the names below unless a token that makes them a column follows them, as the
+end of this section lists. A name is read bare, in backticks or in double
+quotes, and with the `merge_tree_` prefix a session's `SET` gives it. A setting
+written with no value, which 26.11 reads as set to true, is refused too. A name
+after a dot or after one of the words `TABLE`, `INTO`, `EXISTS`, `VIEW`,
+`DICTIONARY` and `TO` names a table, a view or a dictionary, and is not read as
+a setting.
 
 - `disk(...)` as a setting's value, a disk the statement defines, of any type.
   The server contacts the endpoint of an `s3`, `s3_plain_rewritable` or `web`
@@ -504,16 +507,25 @@ its objects and its rows.
 
 Because the replay reads no list, a value such as `1e-100`, a name with no
 value or a clause that ends in a column called `key` cannot hide a setting
-after it. The cost is a column that shares one of these names. Where it is declared, assigned, compared with `=` or listed before a
-comma, the replay reads it as the setting and refuses the statement:
+after it. The cost is a column that shares one of these names. The replay
+reads such a name as the setting, and refuses the statement, unless one of
+these follows it: a comparison other than `=`, an arithmetic operator, `||`, a
+subscript, a cast, `?`, or one of the words `AND`, `BETWEEN`, `FROM`, `GLOBAL`,
+`ILIKE`, `IN`, `IS`, `LIKE`, `NOT` and `OR`. Any other token leaves it the
+setting: `=`, `,`, `)`, `.`, `AS`, `DESC`, a type, or the end of the statement.
 
 ```text
-clickhouse migration replay rejects table_disk setting because it gives a table storage the server reaches outside the dev database, a disk the statement defines, a Keeper path or a disk's root, which the cleanup does not remove; name a disk or a storage policy the server's configuration declares, or leave the setting out; a column of the same name is read as the setting unless IN, FROM or a comparison other than = follows it, and replays on a run that trusts its SQL
+clickhouse migration replay rejects table_disk setting because it gives a table storage the server reaches outside the dev database, a disk the statement defines, a Keeper path or a disk's root, which the cleanup does not remove; name a disk or a storage policy the server's configuration declares, or leave the setting out; a column of the same name is read as the setting unless a comparison other than =, an arithmetic operator, ||, a subscript, a cast, ? or one of AND, BETWEEN, FROM, GLOBAL, ILIKE, IN, IS, LIKE, NOT and OR follows it, and replays on a run that trusts its SQL
 ```
 
-That is the refusal of `ALTER TABLE volumes UPDATE table_disk = 'hot' WHERE id = 1`.
-`SELECT table_disk FROM volumes` and
-`ALTER TABLE volumes DELETE WHERE table_disk IN ('hot')` replay. A history that assigns such a column replays with
+That is the refusal of `ALTER TABLE volumes UPDATE table_disk = 'hot' WHERE id = 1`,
+and of `ORDER BY table_disk` too. `SELECT table_disk FROM volumes` and
+`ALTER TABLE volumes DELETE WHERE table_disk IN ('hot')` replay. A table named
+`disk` or `table_disk` replays where a dot, `TABLE`, `INTO`, `EXISTS`, `VIEW`,
+`DICTIONARY` or `TO` comes before its name: `CREATE TABLE disk (...)`,
+`INSERT INTO metrics.disk (...)` and `ALTER TABLE table_disk ...`. Neither
+line takes a disk call after any of them. `SELECT ... FROM table_disk` is
+refused. A history that assigns such a column replays with
 `PTAH_TRUST_REPLAY_SQL=1`.
 
 `ALTER TABLE ... FETCH PARTITION` and `FETCH PART` read the replicated table at
