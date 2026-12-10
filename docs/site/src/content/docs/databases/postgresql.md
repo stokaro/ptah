@@ -559,9 +559,12 @@ difference:
 An unquoted name folds A to Z only, as PostgreSQL folds it, so an unquoted `Ä`
 is the stored `"Ä"`. On a `numeric`, `char(n)`, `varchar` or enum column the
 server casts each element of an `IN` list, or the column, as in
-`(n = ANY (ARRAY[(1)::numeric, (2)::numeric]))`. Such a list is not compared,
-since a cast cannot be taken away to compare the rest, so a change to it is not
-planned either. Pass `--dev-url` to compare it in the server's own spelling.
+`(n = ANY (ARRAY[(1)::numeric, (2)::numeric]))`. Between two schema files
+such a list is not compared, since a cast cannot be taken away to compare the
+rest, so a change to it is not planned either, with or without `--dev-url`. A
+diff whose `--from` side is a database, and `schema apply`, ask that database
+how it stores the declared condition, so there a changed list is planned and an
+unchanged one is not.
 
 A default, CHECK or policy the server rewrote in any other way is planned
 again.
