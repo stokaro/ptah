@@ -904,6 +904,7 @@ table "accounts" {
 	c.Assert(db.Fields[2].DefaultSet, qt.IsTrue)
 	c.Assert(db.Constraints, qt.HasLen, 1)
 	c.Assert(db.Constraints[0].CheckExpression, qt.Equals, "status IN ('active', 'disabled')")
+	c.Assert(db.Constraints[0].NameDerived, qt.IsFalse)
 }
 
 func TestParseColumnUnsignedAttribute(t *testing.T) {
@@ -943,6 +944,7 @@ table "accounts" {
 	c.Assert(err, qt.IsNil)
 	c.Assert(db.Constraints, qt.HasLen, 1)
 	c.Assert(db.Constraints[0].Name, qt.Equals, "accounts_check")
+	c.Assert(db.Constraints[0].NameDerived, qt.IsTrue)
 	c.Assert(db.Constraints[0].Table, qt.Equals, "accounts")
 	c.Assert(db.Constraints[0].CheckExpression, qt.Equals, "status IN ('active', 'disabled')")
 }
@@ -968,6 +970,7 @@ table "accounts" {
 	c.Assert(db.Constraints[0].Name, qt.Equals, "accounts_check")
 	c.Assert(db.Constraints[0].CheckExpression, qt.Equals, "status <> ''")
 	c.Assert(db.Constraints[1].Name, qt.Equals, "accounts_check_2")
+	c.Assert(db.Constraints[1].NameDerived, qt.IsTrue)
 	c.Assert(db.Constraints[1].CheckExpression, qt.Equals, "length(status) < 64")
 }
 

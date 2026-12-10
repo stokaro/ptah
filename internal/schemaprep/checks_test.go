@@ -24,8 +24,8 @@ func TestTableCheckConstraints(t *testing.T) {
 
 	got := schemaprep.TableCheckConstraints(table, nil, declared, "postgres")
 	c.Assert(got, qt.DeepEquals, []schemamodel.Constraint{
-		{StructName: "Product", Name: "products_check1", Type: "CHECK", Table: "store.products", CheckExpression: "price > 0"},
-		{StructName: "Product", Name: "products_check2", Type: "CHECK", Table: "store.products", CheckExpression: "published_at IS NOT NULL"},
+		{StructName: "Product", Name: "products_check1", NameDerived: true, Type: "CHECK", Table: "store.products", CheckExpression: "price > 0"},
+		{StructName: "Product", Name: "products_check2", NameDerived: true, Type: "CHECK", Table: "store.products", CheckExpression: "published_at IS NOT NULL"},
 	})
 }
 

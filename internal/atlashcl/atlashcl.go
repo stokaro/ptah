@@ -1932,15 +1932,18 @@ func (p *parser) parseCheck(
 	if err != nil {
 		return schemamodel.Constraint{}, err
 	}
-	name := tableName + "_check"
+	// An unlabeled block takes a name Ptah derives, so a CHECK the server
+	// named for the same condition answers for it.
+	name, derived := tableName+"_check", true
 	if len(block.Labels) == 1 {
-		name = block.Labels[0]
+		name, derived = block.Labels[0], false
 	} else if unlabeledOrdinal > 1 {
 		name = fmt.Sprintf("%s_check_%d", tableName, unlabeledOrdinal)
 	}
 	return schemamodel.Constraint{
 		StructName:      structName,
 		Name:            name,
+		NameDerived:     derived,
 		Type:            "CHECK",
 		Table:           tableName,
 		CheckExpression: expr,

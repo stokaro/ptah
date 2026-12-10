@@ -144,6 +144,7 @@ func TableCheckConstraints(
 		constraints = append(constraints, schemamodel.Constraint{
 			StructName:      table.StructName,
 			Name:            name,
+			NameDerived:     true,
 			Type:            "CHECK",
 			Table:           table.QualifiedName(),
 			CheckExpression: expression,

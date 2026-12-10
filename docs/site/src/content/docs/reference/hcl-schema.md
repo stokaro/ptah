@@ -128,6 +128,14 @@ for the message and the flag it names.
 | `coordination_node` | A block the [YDB provider](../../extend/providers/ydb/) claims: a YDB coordination node, with `schema` and the settings of the [`//ptah:schema:coordinationnode`](../../extend/providers/ydb/declarations/#ptahschemacoordinationnode) annotation as strings. Ptah reads it only when a command selects the provider. |
 | `data` | Ptah managed-data declaration with a table reference, key columns, and a file path relative to the HCL file. |
 
+A `check` block without a label takes the name `<table>_check`, then
+`<table>_check_2` and on, and so does an entry of a table's `checks` list. Ptah
+chose that name, so on an engine whose comparison knows how the server names an
+unnamed CHECK, a CHECK the server named for the same condition answers for the
+block. PostgreSQL names it `<table>_<column>_check`, and
+`check { expr = "n > 0 AND n < 100" }` is synced with the CHECK
+`accounts_n_check` that `CHECK (n > 0 AND n < 100)` creates.
+
 `disabled = true` on a `check` or a `foreign_key` declares a SQL Server
 constraint the server keeps and checks no row against, which a plan writes as
 `ALTER TABLE ... NOCHECK CONSTRAINT`. Another engine refuses the declaration.

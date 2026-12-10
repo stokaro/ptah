@@ -539,9 +539,17 @@ database is still compared as the two servers printed it.
 A declaration the server refuses is compared with Ptah's own folding instead.
 So is a comparison on a session with a transaction open, where the rollback
 would discard the session's work, and every comparison without a connection.
-A `schema diff` from a schema file to a database without `--dev-url` is one of
-those: the file's expressions are compared as written, and a rewritten default,
-CHECK or policy is planned again. Pass `--dev-url` for that direction. A key
+That folding reads a CHECK condition, an expression default and a generated
+expression by the operator precedence of Table 4.2 in the PostgreSQL manual,
+on PostgreSQL, CockroachDB and YugabyteDB alike. So the parentheses the server
+adds around each operation, `BETWEEN` stored as two comparisons, `IN` over a
+list stored as `= ANY (ARRAY[...])`, `LIKE` stored as `~~` and the `::text`
+cast on a string are no difference: `n > 0 OR n IS NULL AND n <> 5` is the
+stored `((n > 0) OR ((n IS NULL) AND (n <> 5)))`, and a list that changed is
+still a change. A `schema diff` from a schema file to a database without
+`--dev-url` is one of those comparisons: a default, CHECK or policy the server
+rewrote in any other way is planned again. Pass `--dev-url` for that
+direction. A key
 column is NOT NULL on the file's side either way, as the server holds it.
 `ptah-compat schema diff` refuses a schema file without `--dev-url`, as Atlas
 CE does, unless `PTAH_ATLAS_DIFF_WITHOUT_DEV_URL=1` is set.

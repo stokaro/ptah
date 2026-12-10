@@ -256,13 +256,17 @@ type Comparison struct {
 	TemporalDefaultFunctions bool `json:"temporal_default_functions,omitempty"`
 	// OperatorPrecedence names the operator precedence the engine groups an
 	// expression by: "mysql-operators" (internal/precedence's table, which
-	// MySQL and MariaDB share), "clickhouse-operators", or empty for none. A
-	// declared and a stored expression default are compared as the
-	// operations that precedence groups, each spelled one way, so a
-	// parenthesis it makes redundant or a synonym the server writes is no
-	// difference: MySQL stores (2 * 3 + 1) as ((2 * 3) + 1), ClickHouse
-	// stores 2 * 3 + 1 as (2 * 3) + 1, and (1 + 2) * 3 still differs from
-	// 1 + 2 * 3. Empty compares the text.
+	// MySQL and MariaDB share), "clickhouse-operators", "postgres-operators"
+	// (the PostgreSQL family's), or empty for none. A declared and a stored
+	// expression default are compared as the operations that precedence
+	// groups, each spelled one way, so a parenthesis it makes redundant or a
+	// synonym the server writes is no difference: MySQL stores (2 * 3 + 1) as
+	// ((2 * 3) + 1), ClickHouse stores 2 * 3 + 1 as (2 * 3) + 1, and
+	// (1 + 2) * 3 still differs from 1 + 2 * 3. Under "postgres-operators"
+	// two defaults that read alike are one, and two that do not are compared
+	// as text, since the catalog adds casts the reading keeps. A CHECK
+	// condition and a generated expression that read alike are one under
+	// every precedence. Empty compares the text.
 	OperatorPrecedence string `json:"operator_precedence,omitempty"`
 	// BareTypes says what a column holds whose type declares no length, precision or
 	// scale. The zero value states nothing, and such a type is compared by its name.

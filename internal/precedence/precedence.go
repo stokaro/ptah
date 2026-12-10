@@ -34,6 +34,13 @@ const MySQLOperators = "mysql-operators"
 // 24.10 and 26.10, which agree on every form the table reads.
 const ClickHouseOperators = "clickhouse-operators"
 
+// PostgreSQLOperators names the operator table PostgreSQL groups an expression
+// by, as Table 4.2 in section 4.1.6 of the PostgreSQL manual lists it
+// (https://www.postgresql.org/docs/current/sql-syntax-lexical.html#SQL-PRECEDENCE),
+// checked against what pg_get_constraintdef prints on PostgreSQL 18,
+// YugabyteDB 2024.2 and 2026.1, and CockroachDB 25.4 and 26.4.
+const PostgreSQLOperators = "postgres-operators"
+
 // Canonical returns expression printed as the operations it groups under
 // scheme, and true. The text is a comparison key, not SQL to run: it keeps a
 // parenthesis only where the grouping needs one, puts one space around each
@@ -102,6 +109,18 @@ func Keyword(scheme, word string) bool {
 	_, binary := table.binary[upper]
 	_, prefix := table.prefixWords[upper]
 	return table.keywords[upper] || table.literals[upper] || binary || prefix
+}
+
+// Refutes reports whether two keys [Canonical] prints under scheme that differ
+// make two default expressions different. It is true for MySQL and
+// ClickHouse, whose catalogs write a default only in spellings the key reads
+// alike, and false for PostgreSQL, whose catalog writes casts the key keeps,
+// such as nextval('s'::regclass) for nextval('s'). There two equal keys make
+// two defaults one, and two that differ leave the decision to the comparison
+// the caller makes without the key. An unknown scheme refutes nothing.
+func Refutes(scheme string) bool {
+	table, known := schemes[scheme]
+	return known && !table.recognizesOnly
 }
 
 // atomPrecedence is the precedence of a literal, a name, a function call and a
@@ -253,6 +272,34 @@ type table struct {
 	// written as a list, ((a, b)), is not read, nor is a prefix word of
 	// [table.calledPrefix] before one.
 	tuples bool
+	// foldsNames reports that an unquoted name is the name in lower case, and
+	// that a type after :: or AS in a cast is too, as PostgreSQL folds an
+	// unquoted identifier. A quoted name keeps its case.
+	foldsNames bool
+	// castsAnyOperand reports that :: casts whatever primary is written
+	// before it, a group included: PostgreSQL 18 stores n::text as
+	// (n)::text, and both are the one cast.
+	castsAnyOperand bool
+	// textLiteralCasts reports that a cast to text right after a string is
+	// the string: PostgreSQL 18 stores the 'a%' a condition compares with a
+	// text column as 'a%'::text, the type it resolved the string to.
+	textLiteralCasts bool
+	// likeOperators maps an operator that is LIKE, spelled with symbols, to
+	// the words the key writes for it. The operator is read at its own
+	// precedence and printed as the words: PostgreSQL 18 stores
+	// s LIKE 'a%' as s ~~ 'a%'::text and s NOT LIKE 'a%' as
+	// s !~~ 'a%'::text.
+	likeOperators map[string]string
+	// arrayMembership reports that x = ANY (ARRAY[a, b]) is x IN (a, b), and
+	// x <> ALL (ARRAY[a, b]) is x NOT IN (a, b), as PostgreSQL 18 stores IN
+	// over a list of two or more. A list of one is not read.
+	arrayMembership bool
+	// recognizesOnly reports that two keys that differ do not prove two
+	// defaults differ, since the catalog writes a default in spellings the
+	// key keeps apart: PostgreSQL stores nextval('s') as
+	// nextval('s'::regclass), and a default the comparison settles after the
+	// key. See [Refutes].
+	recognizesOnly bool
 	// decimalNumbers reports that the engine stores a number as its decimal
 	// value: ClickHouse writes 010 as 10, 1.50 as 1.5, 1.0 as 1. and -0 as 0,
 	// though not -(0), which is negate over the literal. The key writes a
@@ -261,6 +308,81 @@ type table struct {
 }
 
 var schemes = map[string]*table{
+	// pg_get_constraintdef prints every operation of a condition in
+	// parentheses. PostgreSQL 18 and YugabyteDB 2024.2 and 2026.1 store
+	// n + a * b > 0 as ((n + (a * b)) > 0), NOT n = 5 AND a > 0 as
+	// ((NOT (n = 5)) AND (a > 0)), n = 1 IS NOT TRUE as
+	// ((n = 1) IS NOT TRUE), s || 'x' LIKE 'a%' as
+	// ((s || 'x'::text) ~~ 'a%'::text), n BETWEEN 1 AND 10 = f as
+	// (((n >= 1) AND (n <= 10)) = f) and f OR NOT f AND f IS NULL as
+	// (f OR ((NOT f) AND (f IS NULL))): the groups Table 4.2 makes. They store
+	// n NOT BETWEEN 3 AND 4 as ((n < 3) OR (n > 4)), n IN (1, 2) as
+	// (n = ANY (ARRAY[1, 2])), n NOT IN (1, 2) as (n <> ALL (ARRAY[1, 2])),
+	// n IN (1) as (n = 1), n != 7 as (n <> 7), n::text as (n)::text, and
+	// a AND b AND c at one level. CockroachDB 25.4 and 26.4 group every one
+	// of these conditions the same way, keep BETWEEN, IN and LIKE as written,
+	// write <> as !=, and store a AND b AND c as ((a AND b) AND c).
+	PostgreSQLOperators: {
+		binary: map[string]int{
+			"OR":  1,
+			"AND": 2,
+			// The key writes IS NOT DISTINCT FROM as <=>, which binds with
+			// IS. No symbol spells it, so the reader never reads one.
+			"<=>": 4,
+			"=":   5, "<>": 5, "!=": 5, "<": 5, ">": 5, "<=": 5, ">=": 5,
+			// Table 4.2 calls these any other operator.
+			"||": 7, "~~": 7, "!~~": 7,
+			"+": 8, "-": 8,
+			"*": 9, "/": 9, "%": 9,
+			"^": 10,
+		},
+		prefix:      map[string]int{"-": 11},
+		prefixWords: map[string]int{"NOT": 3},
+		postfix: map[string]int{
+			"IS NULL": 4, "IS NOT NULL": 4,
+			"IS TRUE": 4, "IS NOT TRUE": 4,
+			"IS FALSE": 4, "IS NOT FALSE": 4,
+			"IS UNKNOWN": 4, "IS NOT UNKNOWN": 4,
+		},
+		distinct:          4,
+		between:           6,
+		membership:        6,
+		singleMemberIn:    true,
+		arrayMembership:   true,
+		likeOperators:     map[string]string{"~~": "LIKE", "!~~": "NOT LIKE"},
+		associative:       wordSet("AND", "OR"),
+		spelling:          map[string]string{"!=": "<>"},
+		casts:             true,
+		castsAnyOperand:   true,
+		textLiteralCasts:  true,
+		doubleQuotedNames: true,
+		foldsNames:        true,
+		recognizesOnly:    true,
+		multiWordTypes: wordSet(
+			"CHARACTER VARYING", "DOUBLE PRECISION", "BIT VARYING",
+			"TIMESTAMP WITH TIME ZONE", "TIMESTAMP WITHOUT TIME ZONE",
+			"TIME WITH TIME ZONE", "TIME WITHOUT TIME ZONE",
+		),
+		symbols: []string{
+			"!~~",
+			"<>", "!=", "<=", ">=", "||", "~~", "::",
+			"=", "<", ">", "+", "-", "*", "/", "%", "^",
+		},
+		keywords: wordSet(
+			// Operators, and constructs the table does not read.
+			"AND", "OR", "NOT", "IS", "ISNULL", "NOTNULL", "LIKE", "ILIKE",
+			"SIMILAR", "IN", "BETWEEN", "SYMMETRIC", "CASE", "WHEN", "THEN",
+			"ELSE", "END", "INTERVAL", "COLLATE", "AT", "ESCAPE", "EXISTS",
+			"SELECT", "DISTINCT", "AS", "ALL", "ANY", "SOME", "ARRAY", "ROW",
+			"FROM", "OVERLAPS", "OPERATOR", "VARIADIC", "DEFAULT", "UNKNOWN",
+			// Words that stand for a value without parentheses. Read as a
+			// name they would match a quoted column of that name.
+			"CURRENT_USER", "CURRENT_ROLE", "SESSION_USER", "USER",
+			"CURRENT_CATALOG", "CURRENT_SCHEMA", "CURRENT_DATE",
+			"CURRENT_TIME", "CURRENT_TIMESTAMP", "LOCALTIME", "LOCALTIMESTAMP",
+		),
+		literals: wordSet("NULL", "TRUE", "FALSE"),
+	},
 	MySQLOperators: {
 		binary: map[string]int{
 			"OR":  1,
@@ -955,9 +1077,20 @@ func (r *reader) operations(minimum, first int) (operation, bool) {
 			return left, true
 		}
 		r.pos++
+		if next, quantified, read := r.arrayMembership(r.spell(operator), left); quantified {
+			if !read {
+				return operation{}, false
+			}
+			left = next
+			continue
+		}
 		right, ok := r.expression(bound + 1)
 		if !ok {
 			return operation{}, false
+		}
+		if like, found := r.table.likeOperators[operator]; found {
+			left = r.memberOperation(like, left, right.enclosed(r.table.membership+1))
+			continue
 		}
 		if operator == "+" && isInterval(left) && !isInterval(right) {
 			// INTERVAL 1 DAY + d is d + INTERVAL 1 DAY, which is how both
@@ -997,6 +1130,36 @@ func (r *reader) wordOperation(left operation, minimum int) (next operation, mat
 		return r.distinctOperation(operator, left, right), true, true
 	}
 	return left, false, true
+}
+
+// quantifiedMemberships maps the comparison before ANY or ALL over an array
+// to the quantifier that makes it a membership, and the membership it is.
+var quantifiedMemberships = map[string]struct{ quantifier, membership string }{
+	"=":  {quantifier: "ANY", membership: "IN"},
+	"<>": {quantifier: "ALL", membership: "NOT IN"},
+}
+
+// arrayMembership reads ANY (ARRAY[a, b]) after =, and ALL (ARRAY[a, b])
+// after <>, as the list IN and NOT IN read, on a table that reads them
+// ([table.arrayMembership]). The reader is right after comparison. It reports
+// false in quantified where no such quantifier follows, and false in read for
+// one it cannot read: an array of fewer than two elements, or one followed by
+// an operator that binds tighter than comparison, since no measurement says
+// how the engine groups it.
+func (r *reader) arrayMembership(comparison string, left operation) (op operation, quantified, read bool) {
+	membership, known := quantifiedMemberships[comparison]
+	if !r.table.arrayMembership || !known || !r.atWord(membership.quantifier) {
+		return operation{}, false, true
+	}
+	r.pos++
+	if !r.consume(kindOpen) || !r.consumeWord("ARRAY") || !r.consume(kindOpenBracket) {
+		return operation{}, true, false
+	}
+	elements, ok := r.elements(kindCloseBracket)
+	if !ok || len(elements) < 2 || !r.consume(kindClose) || r.bindsTighter(r.table.binary[comparison]) {
+		return operation{}, true, false
+	}
+	return r.memberOperation(membership.membership, left, "("+strings.Join(elements, ", ")+")"), true, true
 }
 
 // binaryOperation writes left operator right, where operator, as spelled,
@@ -1515,7 +1678,9 @@ func (r *reader) atom() (operation, bool) {
 			if !typed {
 				return operation{}, false
 			}
-			op = castOperation(op, typ)
+			if !r.table.textLiteralCasts || typ != "text" || !strings.HasPrefix(op.text, "'") {
+				op = castOperation(op, typ)
+			}
 			continue
 		}
 		if !r.table.arrays || !more || next.kind != kindOpenBracket {
@@ -1547,6 +1712,9 @@ func (r *reader) atom() (operation, bool) {
 // ClickHouse writes as the string of their text or its releases write
 // differently; see [ClickHouseOperators].
 func (r *reader) castOperand(op operation, start int) (operation, bool) {
+	if r.table.castsAnyOperand {
+		return op, true
+	}
 	tok := r.tokens[start]
 	switch tok.kind {
 	case kindName, kindWord:
@@ -1670,24 +1838,38 @@ func (t *table) typeText(typ []token) (string, bool) {
 		case tok.kind == kindSymbol && tok.text != "-":
 			return "", false
 		}
-		switch {
-		case upper[i]:
-			b.WriteString(strings.ToUpper(tok.text))
-		case tok.kind == kindName:
-			b.WriteString(typeName(tok.text))
-		case tok.kind == kindComma:
-			b.WriteString(", ")
-		case tok.kind == kindOpen:
-			b.WriteByte('(')
-		case tok.kind == kindClose:
-			b.WriteByte(')')
-		case tok.kind == kindWord, tok.kind == kindLiteral, tok.kind == kindSymbol:
-			b.WriteString(tok.text)
-		default:
+		text, ok := t.typeTokenText(tok, upper[i])
+		if !ok {
 			return "", false
 		}
+		b.WriteString(text)
 	}
 	return b.String(), b.Len() > 0
+}
+
+// typeTokenText writes one token of a type as [table.typeText] says: a word in
+// lower case on a table that folds names, a word of a name in
+// [table.multiWordTypes] in upper case where upper says so, and punctuation
+// with the spacing the engine writes. It reports false for a token a type
+// does not hold.
+func (t *table) typeTokenText(tok token, upper bool) (string, bool) {
+	switch {
+	case t.foldsNames && tok.kind == kindWord:
+		return strings.ToLower(tok.text), true
+	case upper:
+		return strings.ToUpper(tok.text), true
+	case tok.kind == kindName:
+		return typeName(tok.text), true
+	case tok.kind == kindComma:
+		return ", ", true
+	case tok.kind == kindOpen:
+		return "(", true
+	case tok.kind == kindClose:
+		return ")", true
+	case tok.kind == kindWord, tok.kind == kindLiteral, tok.kind == kindSymbol:
+		return tok.text, true
+	}
+	return "", false
 }
 
 // upperTypeWords reports which tokens of typ are words of a name in
@@ -1998,6 +2180,8 @@ func (r *reader) word(word string) (operation, bool) {
 		return atomOperation(r.table.niladic[upper] + "()"), true
 	case r.table.keywords[upper] || r.table.literals[upper]:
 		return operation{}, false
+	case !opens && r.table.foldsNames:
+		return atomOperation(quoteName(strings.ToLower(word))), true
 	case !opens:
 		return atomOperation(quoteName(word)), true
 	}

@@ -160,6 +160,9 @@ func yugabyteDB() descriptor.Dialect {
 			// A bare name folds to lower case and a quoted one keeps its case,
 			// as on PostgreSQL.
 			QuotedNamesKeepCase: true,
+			// A condition is stored in PostgreSQL's groups and spelling,
+			// measured on 2024.2.9.1 and 2026.1.2.0.
+			OperatorPrecedence: "postgres-operators",
 
 			DeclaredSchemas:    true,
 			TimePrecision:      descriptor.TimePrecision{Compared: true, Default: 6},

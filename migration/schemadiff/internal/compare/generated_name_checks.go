@@ -41,18 +41,70 @@ func pairGeneratedNameChecks(
 	database *catalog.Database,
 	dialect string,
 ) {
-	declared := unmatchedChecks(genConstraints, dbConstraints, func(constraint schemamodel.Constraint) bool {
+	unnamed := func(constraint schemamodel.Constraint) bool {
 		return (strings.TrimSpace(constraint.Name) == "" || constraint.NameDerived) && strings.TrimSpace(constraint.CheckExpression) != ""
-	})
-	generated := unmatchedChecks(dbConstraints, genConstraints, func(constraint catalog.Constraint) bool {
+	}
+	serverNamed := func(constraint catalog.Constraint) bool {
 		return strings.TrimSpace(getStringValue(constraint.CheckClause)) != "" &&
 			(constraint.GeneratedName || serverShapedCheckName(constraint, heldColumns(database, constraint), dialect))
-	})
-	pairGeneratedNames(declared, generated, genConstraints, dbConstraints, func(wanted schemamodel.Constraint, held catalog.Constraint) bool {
+	}
+	alike := func(wanted schemamodel.Constraint, held catalog.Constraint) bool {
 		return wanted.NotEnforced == held.NotEnforced &&
 			!deferralChanged(wanted, held) &&
 			checkExpressionsAlike(wanted.CheckExpression, getStringValue(held.CheckClause), dialect)
-	})
+	}
+	declared := unmatchedChecks(genConstraints, dbConstraints, unnamed)
+	generated := unmatchedChecks(dbConstraints, genConstraints, serverNamed)
+	pairGeneratedNames(declared, generated, genConstraints, dbConstraints, alike)
+	swapDerivedNameCollisions(genConstraints, dbConstraints, unnamed, serverNamed, alike)
+}
+
+// swapDerivedNameCollisions settles a declared CHECK whose name Ptah derived
+// that met, by name alone, a CHECK the server named for another condition.
+// PostgreSQL names an unnamed CHECK over two columns of accounts
+// accounts_check, the name an unlabeled HCL check block takes too, so the
+// two meet though nothing relates them. Where a CHECK the server named for the
+// declared condition is left unpaired, and an unnamed declaration of the
+// held condition is left unpaired, each takes its counterpart instead: the
+// table holds both conditions, and nothing is dropped or added. Otherwise the
+// two stay met, and the comparison plans the held CHECK dropped and the
+// declared one added under the name, in that order.
+func swapDerivedNameCollisions(
+	genConstraints map[tableMemberKey]schemamodel.Constraint,
+	dbConstraints map[tableMemberKey]catalog.Constraint,
+	unnamed func(schemamodel.Constraint) bool,
+	serverNamed func(catalog.Constraint) bool,
+	alike func(schemamodel.Constraint, catalog.Constraint) bool,
+) {
+	declared := unmatchedChecks(genConstraints, dbConstraints, unnamed)
+	generated := unmatchedChecks(dbConstraints, genConstraints, serverNamed)
+	for _, key := range sortedCheckKeys(genConstraints) {
+		wanted := genConstraints[key]
+		met, found := dbConstraints[key]
+		if !found || !wanted.NameDerived || !serverNamed(met) || alike(wanted, met) {
+			continue
+		}
+		have := slices.IndexFunc(generated, func(candidate tableMemberKey) bool {
+			return candidate.table == key.table && alike(wanted, dbConstraints[candidate])
+		})
+		want := slices.IndexFunc(declared, func(candidate tableMemberKey) bool {
+			return candidate.table == key.table && alike(genConstraints[candidate], met)
+		})
+		if have < 0 || want < 0 {
+			continue
+		}
+		dbConstraints[key] = dbConstraints[generated[have]]
+		delete(dbConstraints, generated[have])
+		dbConstraints[declared[want]] = met
+		generated = slices.Delete(generated, have, have+1)
+		declared = slices.Delete(declared, want, want+1)
+	}
+}
+
+// sortedCheckKeys answers the keys of the declared CHECK constraints in a
+// fixed order.
+func sortedCheckKeys(genConstraints map[tableMemberKey]schemamodel.Constraint) []tableMemberKey {
+	return unmatchedChecks(genConstraints, make(map[tableMemberKey]catalog.Constraint), func(schemamodel.Constraint) bool { return true })
 }
 
 // pairGeneratedNames gives each declared key the first generated database

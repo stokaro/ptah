@@ -676,7 +676,11 @@ func checkConstraintChanged(
 		return resolved.Differs || !checkExpressionsAlike(resolved.Expression, dbClause, dialect)
 	}
 	if checkExpressionHasUnsupportedRewrite(genConstraint.CheckExpression, dbClause) {
-		return false
+		// PostgreSQL stores IN over a list as = ANY (ARRAY[...]). Read by the
+		// dialect's operator precedence the two are compared, so a changed
+		// list is planned; a pair it cannot read stays uncompared.
+		alike, read := expressionsGrouped(genConstraint.CheckExpression, dbClause, dialect)
+		return read && !alike
 	}
 	return !checkExpressionsAlike(genConstraint.CheckExpression, dbClause, dialect)
 }
