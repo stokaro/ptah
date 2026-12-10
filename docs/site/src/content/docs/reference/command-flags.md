@@ -1366,6 +1366,7 @@ Read the columns as follows.
 | `--migrations-schema` | `string` | — | `PTAH_MIGRATIONS_SCHEMA` | — |
 | `--profile` | `bool` | `false` | — | — |
 | `--profile-fail-on-rewrite` | `bool` | `false` | — | — |
+| `--profile-fail-on-storage-change` | `bool` | `false` | — | — |
 | `--profile-interval` | `duration` | `10ms` | — | — |
 | `--profile-max-blocking` | `string` | — | — | — |
 | `--profile-max-growth` | `string` | — | — | — |
@@ -2080,6 +2081,7 @@ Read the columns as follows.
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--profile` | `bool` | `false` | — | — |
 | `--profile-fail-on-rewrite` | `bool` | `false` | — | — |
+| `--profile-fail-on-storage-change` | `bool` | `false` | — | — |
 | `--profile-interval` | `duration` | `10ms` | — | — |
 | `--profile-max-blocking` | `string` | — | — | — |
 | `--profile-max-growth` | `string` | — | — | — |
