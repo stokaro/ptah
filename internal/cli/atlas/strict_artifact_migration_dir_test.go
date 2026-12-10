@@ -67,7 +67,10 @@ func TestCompatMigrationDir_DefaultPullsObjectStorage(t *testing.T) {
 
 	err := root.Execute()
 
-	c.Assert(err, qt.ErrorMatches, `(?s).*connection refused.*`)
+	// The pull reaches the stopped endpoint, so the error carries the read of
+	// the version tag. The operating system's words for the refused dial differ
+	// between platforms and are not asserted.
+	c.Assert(err, qt.ErrorMatches, `(?s).*pull s3://bucket/migrations:prod.*: fetch OCI manifest: read tag "prod".*`)
 	c.Assert(err, qt.Not(qt.ErrorMatches), `(?s).*only local file:// migration directories are supported.*`)
 }
 
