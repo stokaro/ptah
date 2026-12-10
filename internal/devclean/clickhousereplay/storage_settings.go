@@ -32,24 +32,58 @@ import (
 
 // externalStorageSetting names the setting of tokens that gives a table
 // storage outside the dev database, as the note above lists them, or returns
-// "" when none does. A setting is read by its name wherever it stands, in a
-// table's SETTINGS, in MODIFY SETTING and in a SET, with or without the
-// merge_tree_ prefix a session spells it with.
+// "" when none does. A setting is read where a statement assigns one
+// ([settingListStarts]): by the name before the equals sign, bare or quoted,
+// with or without the merge_tree_ prefix a session spells it with, and by a
+// disk(...) call as the value. A column of the same name, in an UPDATE or a
+// WHERE clause, is not a setting, and the rows of an INSERT are data.
 func externalStorageSetting(tokens []lexer.Token) string {
-	for index, token := range tokens {
-		if token.Type != lexer.TokenIdentifier || index+1 >= len(tokens) {
-			continue
-		}
-		name := strings.TrimPrefix(strings.ToLower(tokenText(token)), "merge_tree_")
-		next := tokens[index+1]
-		switch {
-		case name == "disk" && next.MatchOperatorValue("("):
-			return "inline disk definition"
-		case (name == "remote_fs_zero_copy_zookeeper_path" || name == "table_disk") && next.MatchOperatorValue("="):
-			return name + " setting"
+	tokens = sqlTokens(tokens)
+	for _, start := range settingListStarts(tokens) {
+		assignments, _ := settingAssignments(tokens, start)
+		for _, assignment := range assignments {
+			if isInlineDisk(tokens, assignment.value) {
+				return "inline disk definition"
+			}
+			name := strings.TrimPrefix(strings.ToLower(tokenText(tokens[assignment.name])), "merge_tree_")
+			if name == "remote_fs_zero_copy_zookeeper_path" || name == "table_disk" {
+				return name + " setting"
+			}
 		}
 	}
 	return ""
+}
+
+// settingListStarts returns the index of the first name of each list of
+// settings tokens assign: the assignments of a SET statement, of MODIFY
+// SETTING, and after each SETTINGS keyword, which a table, a view's inner
+// engine, a database, a dictionary and a query take, its list parenthesized
+// or not.
+func settingListStarts(tokens []lexer.Token) []int {
+	var starts []int
+	if clickHouseKeywordSequenceAt(tokens, 0, "SET") {
+		starts = append(starts, 1)
+	}
+	for index := range tokens {
+		switch {
+		case clickHouseKeywordSequenceAt(tokens, index, "SETTINGS"):
+			start := index + 1
+			if start < len(tokens) && tokens[start].MatchOperatorValue("(") {
+				start++
+			}
+			starts = append(starts, start)
+		case clickHouseKeywordSequenceAt(tokens, index, "MODIFY", "SETTING"):
+			starts = append(starts, index+2)
+		}
+	}
+	return starts
+}
+
+// isInlineDisk reports a disk(...) call at index, the value that defines a
+// disk in the statement, its name bare or quoted.
+func isInlineDisk(tokens []lexer.Token, index int) bool {
+	return index+1 < len(tokens) && strings.EqualFold(tokenText(tokens[index]), "disk") &&
+		tokens[index+1].MatchOperatorValue("(")
 }
 
 // refuseExternalStorageSetting refuses a statement whose settings give a

@@ -9,8 +9,9 @@ import (
 )
 
 // A setting that defines a disk in the statement, of any type, or that names
-// a Keeper path or a disk's root is refused by its name, in a table's
-// SETTINGS, in MODIFY SETTING and in a session's SET.
+// a Keeper path or a disk's root is refused by its name, bare or quoted,
+// wherever a statement assigns settings: a table's SETTINGS, a view's inner
+// engine, a database's SETTINGS, MODIFY SETTING and a session's SET.
 func TestGuardValidate_FailurePathExternalStorageSetting(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -59,6 +60,47 @@ func TestGuardValidate_FailurePathExternalStorageSetting(t *testing.T) {
 			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
 		},
 		{
+			name:      "a double-quoted inline disk",
+			statement: `CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS "disk" = "disk"(type = 'local', path = '/x/')`,
+			wantErr:   `clickhouse migration replay rejects inline disk definition because .*`,
+		},
+		{
+			name:      "an inline disk as another setting's value",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS storage_policy = disk(type = 'local', path = '/x/')",
+			wantErr:   `clickhouse migration replay rejects inline disk definition because .*`,
+		},
+		{
+			name:      "a double-quoted zero-copy Keeper path",
+			statement: `CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS "remote_fs_zero_copy_zookeeper_path" = '/x'`,
+			wantErr:   `clickhouse migration replay rejects remote_fs_zero_copy_zookeeper_path setting because .*`,
+		},
+		{
+			name:      "a double-quoted table_disk in MODIFY SETTING",
+			statement: `ALTER TABLE ptah_dev.t MODIFY SETTING "table_disk" = 1`,
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "a backquoted table_disk after another setting in MODIFY SETTING",
+			statement: "ALTER TABLE ptah_dev.t MODIFY SETTING index_granularity = 8192, `table_disk` = 1",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name: "a table_disk on a window view's inner engine",
+			statement: "CREATE WINDOW VIEW ptah_dev.wv INNER ENGINE = MergeTree ORDER BY w SETTINGS table_disk = 1 " +
+				"ENGINE = Memory AS SELECT count() AS c, tumbleStart(w_id) AS w FROM ptah_dev.t GROUP BY tumble(now(), INTERVAL '1' SECOND) AS w_id",
+			wantErr: `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "an inline disk in a database's SETTINGS",
+			statement: "CREATE DATABASE ptah_dev_2 ENGINE = Atomic SETTINGS disk = disk(type = 'local', path = '/x/')",
+			wantErr:   `clickhouse migration replay rejects inline disk definition because .*`,
+		},
+		{
+			name:      "an inline disk in a parenthesized settings list",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS (disk = disk(type = 'local', path = '/x/'))",
+			wantErr:   `clickhouse migration replay rejects inline disk definition because .*`,
+		},
+		{
 			name:      "an EmbeddedRocksDB directory",
 			statement: "CREATE TABLE ptah_dev.r (k UInt64, v String) ENGINE = EmbeddedRocksDB(0, '/tmp/rocks') PRIMARY KEY k",
 			wantErr: `clickhouse migration replay rejects EmbeddedRocksDB directory because the table keeps its data in the ` +
@@ -79,8 +121,9 @@ func TestGuardValidate_FailurePathExternalStorageSetting(t *testing.T) {
 
 // A disk or a storage policy the server's configuration declares keeps each
 // table under its own path, so the guard accepts it, in a setting and in a
-// TTL move. A run that trusts its SQL accepts an inline disk too, as it
-// accepts an engine that reaches past the dev database.
+// TTL move. A column that shares a setting's name is not a setting where no
+// statement assigns one. A run that trusts its SQL accepts an inline disk too,
+// as it accepts an engine that reaches past the dev database.
 func TestGuardValidate_HappyPathExternalStorageSetting(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -97,6 +140,12 @@ func TestGuardValidate_HappyPathExternalStorageSetting(t *testing.T) {
 		{name: "a storage policy in MODIFY SETTING", statement: "ALTER TABLE ptah_dev.t MODIFY SETTING storage_policy = 'tiered'"},
 		{name: "EmbeddedRocksDB with a TTL alone", statement: "CREATE TABLE ptah_dev.r (k UInt64, v String) ENGINE = EmbeddedRocksDB(3600) PRIMARY KEY k"},
 		{name: "a column named disk", statement: "CREATE TABLE ptah_dev.t (disk String, x Int32) ENGINE = MergeTree ORDER BY x"},
+		{name: "a column named table_disk updated", statement: "ALTER TABLE ptah_dev.volumes UPDATE table_disk = 'hot' WHERE id = 1"},
+		{name: "a column named table_disk compared", statement: "ALTER TABLE ptah_dev.volumes DELETE WHERE table_disk = 'x'"},
+		{
+			name:      "a column named remote_fs_zero_copy_zookeeper_path in a query",
+			statement: "INSERT INTO ptah_dev.paths SELECT remote_fs_zero_copy_zookeeper_path = '/x' FROM ptah_dev.src",
+		},
 		{
 			name:      "an inline disk on a trusted run",
 			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS disk = disk(type = 'local', path = '/tmp/x/')",
