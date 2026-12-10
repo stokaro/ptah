@@ -1136,11 +1136,13 @@ A block with `backup` and no `url` adds backups to the namespace
 `PTAH_ATLAS_REGISTRY` names.
 
 **A backup serves a read only when the primary cannot answer.** A connection
-that cannot be opened or breaks, a request that times out, or a server error,
-408 or 429 moves the read to the next store. Every other answer ends the read:
-"not found" and "access denied", a certificate that does not verify, a
-credential that cannot be obtained or is refused, and a host name that does
-not resolve. So a backup never serves a version the primary does not hold, and
+that cannot be opened or breaks, a server that closes it before it answers, a
+request that times out, a name lookup the resolver calls temporary, or a server
+error, 408 or 429 moves the read to the next store. Every other answer ends the
+read: "not found" and "access denied", a certificate that does not verify, a
+credential that cannot be obtained or is refused, a host name that does not
+resolve or resolves to no usable address, and a proxy that cannot be reached.
+So a backup never serves a version the primary does not hold, and
 never hides a configuration error. Every layer is checked against its digest,
 whichever store served it, and a read a backup served prints a warning that
 names the backup and the primary's error:

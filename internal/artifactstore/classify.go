@@ -28,12 +28,16 @@ var errCredentials = errors.New("obtaining the credentials for the store failed"
 // The answer comes from a closed list, and a refusal wins over it wherever it
 // sits in the chain. Unavailable means [ErrUnavailable] (a server error, 408 or
 // 429 from the service), a request that timed out, a connection that could not
-// be opened or that broke while reading or writing, and a response cut short.
-// A certificate that does not verify, a credential that cannot be obtained or
-// that the service refuses, and a host name that does not resolve are
-// refusals: they describe the configuration, and serving the read from a
-// backup would hide them. Everything else, "not found" and "access denied"
-// included, is an answer and not an outage.
+// be opened or that broke while reading or writing, a connection the server
+// closed before it answered (io.EOF inside a *url.Error, which a TLS handshake
+// cut short reports too), a response cut short, and a name lookup the resolver
+// calls temporary or that timed out. A certificate that does not verify, a
+// credential that cannot be obtained or that the service refuses, and any
+// other failed name lookup -- a host that does not resolve, an answer with no
+// usable address -- are refusals: they describe the configuration, and serving
+// the read from a backup would hide them. Everything else, "not found",
+// "access denied" and a proxy that cannot be reached included, is an answer
+// and not an outage.
 //
 // A canceled context is never unavailable; the caller asked to stop. A
 // deadline is unavailable here because a request timeout reports it too; a
@@ -46,6 +50,15 @@ func IsUnavailable(err error) bool {
 	if errors.Is(err, ErrUnavailable) ||
 		errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	// A body that ends is io.EOF too; only the transport's EOF, before any
+	// answer, is an outage.
+	if urlErr, ok := errors.AsType[*url.Error](err); ok && errors.Is(urlErr.Err, io.EOF) {
+		return true
+	}
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		// isRefusal answered for every lookup that is not temporary.
 		return true
 	}
 	if opErr, ok := errors.AsType[*net.OpError](err); ok && unreachable(opErr) {
@@ -81,7 +94,7 @@ func isRefusal(err error) bool {
 	if _, ok := errors.AsType[*azidentity.AuthenticationFailedError](err); ok {
 		return true
 	}
-	if dnsErr, ok := errors.AsType[*net.DNSError](err); ok && dnsErr.IsNotFound {
+	if dnsErr, ok := errors.AsType[*net.DNSError](err); ok && !dnsErr.IsTemporary && !dnsErr.IsTimeout {
 		return true
 	}
 	return false
@@ -91,6 +104,11 @@ func isRefusal(err error) bool {
 // could answer: a dial that did not connect, or a read or write that timed
 // out or found the connection reset. A dial failure that is a refusal -- a
 // host name that does not resolve -- never reaches here.
+//
+// A proxy that cannot be reached is not listed. net/http reports it as a
+// "proxyconnect" operation around the dial, the outer error is the one
+// errors.As finds, and a proxy is configuration rather than an outage of the
+// store, so the read ends there.
 func unreachable(opErr *net.OpError) bool {
 	switch opErr.Op {
 	case "dial":

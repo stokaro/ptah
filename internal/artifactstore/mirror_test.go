@@ -175,6 +175,18 @@ var refusals = []struct {
 		}},
 	},
 	{
+		name: "a name lookup whose answer has no usable address",
+		err: &url.Error{Op: "Get", URL: "https://store.example/app", Err: &net.OpError{
+			Op: "dial", Net: "tcp4", Err: &net.DNSError{Err: "no suitable address found", Name: "store.example"},
+		}},
+	},
+	{
+		name: "a proxy that does not accept the connection",
+		err: &url.Error{Op: "Get", URL: "https://store.example/app", Err: &net.OpError{
+			Op: "proxyconnect", Net: "tcp", Err: &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)},
+		}},
+	},
+	{
 		name: "a refusal inside a server error",
 		err:  fmt.Errorf("%w: %w", artifactstore.ErrUnavailable, &url.Error{Op: "Get", URL: "https://store.example", Err: x509.UnknownAuthorityError{}}),
 	},
@@ -225,7 +237,15 @@ func TestIsUnavailable(t *testing.T) {
 			err:  &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "server misbehaving", IsTemporary: true}},
 			want: true,
 		},
+		{
+			name: "a resolver that timed out",
+			err:  &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "i/o timeout", IsTimeout: true}},
+			want: true,
+		},
+		{name: "a resolver that failed for now, outside a dial", err: &net.DNSError{Err: "server misbehaving", IsTemporary: true}, want: true},
 		{name: "a request timeout", err: &url.Error{Op: "Get", URL: "http://store.example", Err: context.DeadlineExceeded}, want: true},
+		{name: "a connection the server closed before it answered", err: &url.Error{Op: "Get", URL: "http://store.example", Err: io.EOF}, want: true},
+		{name: "a body that ended", err: fmt.Errorf("read body: %w", io.EOF), want: false},
 		{name: "a response cut short", err: fmt.Errorf("read body: %w", io.ErrUnexpectedEOF), want: true},
 		{name: "a server error", err: fmt.Errorf("wrapped: %w", artifactstore.ErrUnavailable), want: true},
 		{name: "a registry server error", err: &errcode.ErrorResponse{StatusCode: http.StatusServiceUnavailable}, want: true},

@@ -117,11 +117,16 @@ out only when the primary is down, which is the moment it is needed. To
 complete a backup after a failure, run `ptah oci copy` from the primary to it.
 
 On a pull, a backup serves only when the primary cannot answer: a connection
-that cannot be opened or breaks, a request that times out, or a server error,
-408 or 429. Every other answer ends the read: "not found" and "access denied",
-a certificate that does not verify, a credential that cannot be obtained or is
-refused, and a host name that does not resolve. So a backup never serves a
-version the primary does not hold, and never hides a configuration error.
+that cannot be opened or breaks, a server that closes the connection or ends
+the TLS handshake before it answers, a request that times out, a name lookup
+the resolver calls temporary, or a server error, 408 or 429. Every other answer
+ends the read: "not found" and "access denied", a certificate that does not
+verify, a credential that cannot be obtained or is refused, a host name that
+does not resolve or resolves to no usable address, and a proxy that cannot be
+reached. A proxy is configuration rather than an outage of the store, so a
+stopped proxy fails the pull instead of moving it to a backup. So a backup never
+serves a version the primary does not hold, and never hides a configuration
+error.
 Every layer is checked against its digest, whichever store served it.
 
 A backup is opened only when a pull reaches it, so a backup the machine has no
