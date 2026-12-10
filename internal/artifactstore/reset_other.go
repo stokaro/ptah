@@ -7,7 +7,8 @@ import (
 	"syscall"
 )
 
-// connectionReset reports whether err says the peer reset the connection.
+// connectionReset reports whether err says the connection was reset or
+// aborted under an open read or write.
 func connectionReset(err error) bool {
-	return errors.Is(err, syscall.ECONNRESET)
+	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED)
 }

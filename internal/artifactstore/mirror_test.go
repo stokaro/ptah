@@ -231,6 +231,11 @@ func TestIsUnavailable(t *testing.T) {
 			err:  &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)},
 			want: true,
 		},
+		{
+			name: "an aborted read",
+			err:  &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNABORTED)},
+			want: true,
+		},
 		{name: "a read that timed out", err: &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}, want: true},
 		{
 			name: "a resolver that failed for now",
