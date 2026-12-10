@@ -36,7 +36,7 @@ func insertHeaderEnd(tokens []lexer.Token) (int, bool) {
 		index = closingGroup(tokens, index) + 1
 	}
 	if clickHouseKeywordSequenceAt(tokens, index, "SETTINGS") {
-		_, index = settingAssignments(tokens, index+1)
+		_, index, _ = settingList(tokens, index+1)
 	}
 	switch {
 	case clickHouseKeywordSequenceAt(tokens, index, "VALUES"):
@@ -54,50 +54,6 @@ func sqlTokens(tokens []lexer.Token) []lexer.Token {
 		return tokens[:end+1]
 	}
 	return tokens
-}
-
-// settingAssignment holds the token indexes of one name = value assignment
-// in a list of settings.
-type settingAssignment struct {
-	name, value int
-}
-
-// settingAssignments reads the name = value assignments of a settings list
-// whose first name is at index, separated by commas, and returns them with the
-// index after the last one. A value is one literal, name or bracketed group,
-// with an optional sign, or a call such as disk(...); the list ends at the
-// first token that is neither a comma after a value nor a name before an equals
-// sign. So in `SETTINGS max_threads = 1 SELECT x FROM s values`, the list ends
-// at SELECT, and the alias values is not read as the start of rows.
-func settingAssignments(tokens []lexer.Token, index int) ([]settingAssignment, int) {
-	var assignments []settingAssignment
-	for index+1 < len(tokens) && tokens[index+1].MatchOperatorValue("=") {
-		assignment := settingAssignment{name: index, value: index + 2}
-		assignments = append(assignments, assignment)
-		index = afterSettingValue(tokens, assignment.value)
-		if index >= len(tokens) || !tokens[index].MatchOperatorValue(",") {
-			return assignments, index
-		}
-		index++
-	}
-	return assignments, index
-}
-
-// afterSettingValue is the index after the setting value that begins at index.
-func afterSettingValue(tokens []lexer.Token, index int) int {
-	if index < len(tokens) && (tokens[index].MatchOperatorValue("-") || tokens[index].MatchOperatorValue("+")) {
-		index++
-	}
-	if index >= len(tokens) {
-		return index
-	}
-	if !isOpeningGroup(tokens[index]) {
-		index++
-	}
-	if index < len(tokens) && isOpeningGroup(tokens[index]) {
-		index = closingGroup(tokens, index) + 1
-	}
-	return index
 }
 
 // isOpeningGroup reports a parenthesis or a bracket that opens a group.

@@ -32,51 +32,27 @@ import (
 
 // externalStorageSetting names the setting of tokens that gives a table
 // storage outside the dev database, as the note above lists them, or returns
-// "" when none does. A setting is read where a statement assigns one
-// ([settingListStarts]): by the name before the equals sign, bare or quoted,
-// with or without the merge_tree_ prefix a session spells it with, and by a
-// disk(...) call as the value. A column of the same name, in an UPDATE or a
-// WHERE clause, is not a setting, and the rows of an INSERT are data.
+// "" when none does. A setting is read where a statement lists one
+// ([settingListStarts]): by its name, bare or quoted, with or without the
+// merge_tree_ prefix a session spells it with, whether a value follows or
+// not, and by a disk(...) call as the value. A column of the same name, in an
+// UPDATE or a WHERE clause, is not a setting, and the rows of an INSERT are
+// data.
 func externalStorageSetting(tokens []lexer.Token) string {
 	tokens = sqlTokens(tokens)
 	for _, start := range settingListStarts(tokens) {
-		assignments, _ := settingAssignments(tokens, start)
-		for _, assignment := range assignments {
-			if isInlineDisk(tokens, assignment.value) {
+		items, _, _ := settingList(tokens, start.first)
+		for _, item := range items {
+			if item.value != noSettingValue && isInlineDisk(tokens, item.value) {
 				return "inline disk definition"
 			}
-			name := strings.TrimPrefix(strings.ToLower(tokenText(tokens[assignment.name])), "merge_tree_")
+			name := strings.TrimPrefix(strings.ToLower(tokenText(tokens[item.name])), "merge_tree_")
 			if name == "remote_fs_zero_copy_zookeeper_path" || name == "table_disk" {
 				return name + " setting"
 			}
 		}
 	}
 	return ""
-}
-
-// settingListStarts returns the index of the first name of each list of
-// settings tokens assign: the assignments of a SET statement, of MODIFY
-// SETTING, and after each SETTINGS keyword, which a table, a view's inner
-// engine, a database, a dictionary and a query take, its list parenthesized
-// or not.
-func settingListStarts(tokens []lexer.Token) []int {
-	var starts []int
-	if clickHouseKeywordSequenceAt(tokens, 0, "SET") {
-		starts = append(starts, 1)
-	}
-	for index := range tokens {
-		switch {
-		case clickHouseKeywordSequenceAt(tokens, index, "SETTINGS"):
-			start := index + 1
-			if start < len(tokens) && tokens[start].MatchOperatorValue("(") {
-				start++
-			}
-			starts = append(starts, start)
-		case clickHouseKeywordSequenceAt(tokens, index, "MODIFY", "SETTING"):
-			starts = append(starts, index+2)
-		}
-	}
-	return starts
 }
 
 // isInlineDisk reports a disk(...) call at index, the value that defines a

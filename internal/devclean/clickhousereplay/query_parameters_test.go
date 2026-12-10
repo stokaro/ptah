@@ -23,6 +23,8 @@ func TestGuardValidate_FailurePathQueryParameterSet(t *testing.T) {
 		{name: "upper case", statement: "SET PARAM_D = 'victim'"},
 		{name: "a quoted name", statement: "SET `param_d` = 'victim'"},
 		{name: "after another setting", statement: "SET max_threads = 1, param_t = 'prod'"},
+		{name: "after a number with an exponent", statement: "SET max_threads = 1e-100, param_t = 'prod'"},
+		{name: "after a name with no value", statement: "SET max_threads, param_t = 'prod'"},
 		{name: "on a trusted run", statement: "SET param_d = 'victim'", trusted: true},
 	}
 	for _, test := range tests {
