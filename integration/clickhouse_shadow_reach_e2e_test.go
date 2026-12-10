@@ -44,8 +44,8 @@ const victimRows = "SELECT toString(count()) FROM prod"
 // statement's own SETTINGS param_name. formatQuery prints the placeholder as
 // written, so neither the guard nor the server's printed reading sees which
 // database the statement acts on. Measured with the guard's two refusals
-// taken out: replaying the session row truncated victim.prod on 26.11 and
-// dropped it on 24.10, and the statement-settings row truncated it on 26.11.
+// taken out: the session row dropped victim.prod on both lines, and the
+// statement-settings row emptied it on 26.11.
 // 24.10 does not fill in a placeholder from the statement's settings and
 // refuses it itself (code 456), so on that line the row pins that the replay
 // refuses first. The replay refuses either half on both lines, and the other
