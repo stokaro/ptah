@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/licensetext"
 	"ptah.run/internal/cli/internal/migrationsource"
+	"ptah.run/internal/cli/internal/testprofile"
 	"ptah.run/internal/cli/internal/valuerounding"
 	"ptah.run/internal/cli/migratecheckpoint"
 	"ptah.run/internal/cli/migrateedit"
@@ -53,12 +54,17 @@ type atlasVerb struct {
 	// lifecycle narration stays off this surface's stderr. It is applied by
 	// quietingLogLevelArgs rather than through prefixArgs, because it must not
 	// apply under a machine-readable log format.
-	quietNarration      bool
-	positionals         []atlasPositionalArg
-	positionalOptional  bool
-	nativeOnlyFlags     []string
-	flags               []atlasargs.Flag
-	nativeProjectConfig bool
+	quietNarration     bool
+	positionals        []atlasPositionalArg
+	positionalOptional bool
+	nativeOnlyFlags    []string
+	// nativeOnlyNamesCommand makes the refusal of a nativeOnlyFlags entry
+	// name the native command that takes it, for a flag that selects a
+	// capability only the native surface offers rather than a spelling the
+	// Atlas surface already has.
+	nativeOnlyNamesCommand bool
+	flags                  []atlasargs.Flag
+	nativeProjectConfig    bool
 	// projectConfig overrides how loaded atlas.hcl values map onto the verb's
 	// Atlas flags. When nil, the generic applyAtlasProjectConfigToArgs is used.
 	projectConfig atlasProjectArgsApplier
@@ -910,6 +916,10 @@ func atlasMigrateTestVerb() atlasVerb {
 		factory:            migrationstest.NewMigrationsTestCommand,
 		positionals:        []atlasPositionalArg{{name: "paths", nativeName: "dir"}},
 		positionalOptional: true,
+		// Profiling is a native capability the Atlas contract has no
+		// spelling for; this surface keeps it out rather than taking a flag.
+		nativeOnlyFlags:        testprofile.Names(),
+		nativeOnlyNamesCommand: true,
 		flags: []atlasargs.Flag{
 			atlasMigrationsDirFlag(),
 			atlasMigrateDirFormatFlag("dir-format"),
@@ -1251,7 +1261,11 @@ func atlasSchemaTestVerb() atlasVerb {
 		factory:            atlasSchemaTestNativeCommand,
 		positionals:        []atlasPositionalArg{{name: "paths", nativeName: "dir"}},
 		positionalOptional: true,
-		projectConfig:      applyAtlasSchemaTestProjectConfig,
+		// Profiling is a native capability the Atlas contract has no
+		// spelling for; this surface keeps it out rather than taking a flag.
+		nativeOnlyFlags:        testprofile.Names(),
+		nativeOnlyNamesCommand: true,
+		projectConfig:          applyAtlasSchemaTestProjectConfig,
 		flags: []atlasargs.Flag{
 			atlasSchemaTestSourceFlag(),
 			atlasTestDevURLFlag(),
@@ -1926,9 +1940,14 @@ func loadAtlasAdapterProjectConfig(
 func rejectNativeOnlyAtlasFlags(group string, verb atlasVerb, args []string) error {
 	for _, arg := range args {
 		flagName, found := atlasLongFlagName(arg)
-		if found && slices.Contains(verb.nativeOnlyFlags, flagName) {
-			return fmt.Errorf("atlas %s %s does not accept native Ptah flag --%s", group, verb.use, flagName)
+		if !found || !slices.Contains(verb.nativeOnlyFlags, flagName) {
+			continue
 		}
+		if verb.nativeOnlyNamesCommand {
+			return fmt.Errorf("atlas %s %s does not accept native Ptah flag --%s; run ptah %s --%s",
+				group, verb.use, flagName, verb.native, flagName)
+		}
+		return fmt.Errorf("atlas %s %s does not accept native Ptah flag --%s", group, verb.use, flagName)
 	}
 	return nil
 }
