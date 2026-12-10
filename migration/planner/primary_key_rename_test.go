@@ -1,6 +1,8 @@
 package planner_test
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -8,13 +10,13 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/planext"
-	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/sqlschema"
+	"ptah.run/internal/sqlservername"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -162,10 +164,9 @@ func TestPrimaryKeyRename_FailurePath(t *testing.T) {
 
 // TestPrimaryKeyRename_ServerNamedKey pins the plan over a primary key SQL Server
 // named itself, PK__parent__3213E83F1435EC19, because the statement that created
-// it gave none. A description of that database declares the key without a name,
-// and the renderer writes such a key as parent_pkey, so neither spelling may
-// rename it: the description of a database would never plan synced against the
-// database it came from.
+// it gave none. A declaration that leaves the key unnamed is that key, so the plan
+// is empty. A description of that database writes the key unnamed, so it plans
+// back synced the same way.
 func TestPrimaryKeyRename_ServerNamedKey(t *testing.T) {
 	tests := []struct {
 		name, desired string
@@ -177,10 +178,6 @@ func TestPrimaryKeyRename_ServerNamedKey(t *testing.T) {
 		{
 			name:    "a column's key with no name",
 			desired: `CREATE TABLE parent (id bigint PRIMARY KEY);`,
-		},
-		{
-			name:    "the name the renderer writes for a key with none",
-			desired: `CREATE TABLE parent (id bigint NOT NULL, CONSTRAINT parent_pkey PRIMARY KEY (id));`,
 		},
 	}
 	for _, test := range tests {
@@ -194,35 +191,106 @@ func TestPrimaryKeyRename_ServerNamedKey(t *testing.T) {
 	}
 }
 
-// TestPrimaryKeyRename_ANameDeclaredOverAServerNamedKey is any other name declared
-// over the key SQL Server named itself. The author wrote that name, so it renames
-// the key in place, as it renames a key the author named. Without the rename the
-// comparison reads the two as synced, and the name never reaches the database.
+// TestPrimaryKeyRename_ANameDeclaredOverAServerNamedKey is a name declared over
+// the key SQL Server named itself. The author wrote that name, so it renames the
+// key in place, as it renames a key the author named, and that includes
+// parent_pkey, the name the renderer writes for a key with none. Without the
+// rename the comparison reads the two as synced, the name never reaches the
+// database, and a later DROP CONSTRAINT parent_pkey fails.
 func TestPrimaryKeyRename_ANameDeclaredOverAServerNamedKey(t *testing.T) {
-	c := qt.New(t)
+	tests := []struct {
+		name, desired, want string
+	}{
+		{
+			name:    "the name the renderer writes for a key with none",
+			desired: `CREATE TABLE parent (id bigint NOT NULL, CONSTRAINT parent_pkey PRIMARY KEY (id));`,
+			want:    "EXEC sp_rename N'[PK__parent__3213E83F1435EC19]', N'parent_pkey', N'OBJECT'",
+		},
+		{
+			name:    "another name",
+			desired: `CREATE TABLE parent (id bigint NOT NULL, CONSTRAINT parent_custom PRIMARY KEY (id));`,
+			want:    "EXEC sp_rename N'[PK__parent__3213E83F1435EC19]', N'parent_custom', N'OBJECT'",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
 
-	got := serverNamedKeyPlan(c, "sqlserver", `CREATE TABLE parent (id bigint PRIMARY KEY);`,
-		`CREATE TABLE parent (id bigint NOT NULL, CONSTRAINT parent_custom PRIMARY KEY (id));`)
+			got := serverNamedKeyPlan(c, "sqlserver", `CREATE TABLE parent (id bigint PRIMARY KEY);`, test.desired)
 
-	c.Assert(got, qt.DeepEquals, []string{"EXEC sp_rename N'[PK__parent__3213E83F1435EC19]', N'parent_custom', N'OBJECT'"})
+			c.Assert(got, qt.DeepEquals, []string{test.want})
+		})
+	}
+}
+
+// TestPrimaryKeyRename_ServerNamedKeyShapes renames a key SQL Server named
+// itself to a written name over the shapes a name derives from apart from the
+// plain table_pkey: a table whose name leaves no room for the suffix within 128
+// characters, where the name Ptah writes is cut short with a hash
+// ([sqlservername.PrimaryKey]), and a composite key.
+func TestPrimaryKeyRename_ServerNamedKeyShapes(t *testing.T) {
+	long := strings.Repeat("t", 126)
+	cut := sqlservername.PrimaryKey(long)
+	tests := []struct {
+		name, table, held, desired string
+		columns                    []string
+		want                       string
+	}{
+		{
+			name:    "the cut-short name Ptah writes for a long table",
+			table:   long,
+			held:    `CREATE TABLE ` + long + ` (id bigint PRIMARY KEY);`,
+			desired: `CREATE TABLE ` + long + ` (id bigint NOT NULL, CONSTRAINT ` + cut + ` PRIMARY KEY (id));`,
+			columns: []string{"id"},
+			want:    "EXEC sp_rename N'[PK__parent__3213E83F1435EC19]', N'" + cut + "', N'OBJECT'",
+		},
+		{
+			name:    "a composite key",
+			table:   "parent",
+			held:    `CREATE TABLE parent (a bigint NOT NULL, b bigint NOT NULL, PRIMARY KEY (a, b));`,
+			desired: `CREATE TABLE parent (a bigint NOT NULL, b bigint NOT NULL, CONSTRAINT parent_pkey PRIMARY KEY (a, b));`,
+			columns: []string{"a", "b"},
+			want:    "EXEC sp_rename N'[PK__parent__3213E83F1435EC19]', N'parent_pkey', N'OBJECT'",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := serverNamedKeyPlanOn(c, "sqlserver", test.held, test.desired, test.table, test.columns...)
+
+			c.Assert(got, qt.DeepEquals, []string{test.want})
+		})
+	}
 }
 
 // serverNamedKeyPlan plans on dialect the change from the SQL schema held to the
-// SQL schema desired, with the key over parent.id the reader reports for a key
-// SQL Server named itself.
+// SQL schema desired, each read as dialect writes it, with the key over
+// parent.id the reader reports for a key SQL Server named itself.
 func serverNamedKeyPlan(c *qt.C, dialect, held, desired string) []string {
+	c.Helper()
+	return serverNamedKeyPlanOn(c, dialect, held, desired, "parent", "id")
+}
+
+// serverNamedKeyPlanOn is [serverNamedKeyPlan] with the server-named key over
+// columns of table.
+func serverNamedKeyPlanOn(c *qt.C, dialect, held, desired, table string, columns ...string) []string {
 	c.Helper()
 	runtime := builtintest.Runtime()
 	read := func(sql string) schemamodel.Database {
-		schema, _, err := sqlschema.ReadWith(c.Context(), []byte(sql), platform.Postgres, nil, sqlschema.Options{Owners: runtime.SQL()})
+		schema, _, err := sqlschema.ReadWith(c.Context(), []byte(sql), dialect, nil, sqlschema.Options{Owners: runtime.SQL()})
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", sql))
 		return schema
 	}
 	heldSchema, desiredSchema := read(held), read(desired)
 	current, err := goschematodb.ToDBSchema(c.Context(), &heldSchema, dialect, runtime)
 	c.Assert(err, qt.IsNil)
-	current.Constraints = append(current.Constraints, catalog.Constraint{Name: "PK__parent__3213E83F1435EC19", TableName: "parent",
-		Type: "PRIMARY KEY", ColumnNames: []string{"id"}, ColumnName: "id", GeneratedName: true})
+	// The read of a database holds one key per table: the one the server named.
+	current.Constraints = slices.DeleteFunc(current.Constraints, func(constraint catalog.Constraint) bool {
+		return constraint.Type == "PRIMARY KEY" && constraint.TableName == table
+	})
+	current.Constraints = append(current.Constraints, catalog.Constraint{Name: "PK__parent__3213E83F1435EC19", TableName: table,
+		Type: "PRIMARY KEY", ColumnNames: columns, ColumnName: columns[0], GeneratedName: true})
 	diff, err := schemadiff.CompareWithDialect(c.Context(), &desiredSchema, current, dialect, runtime)
 	c.Assert(err, qt.IsNil)
 	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()), diff, dialect,

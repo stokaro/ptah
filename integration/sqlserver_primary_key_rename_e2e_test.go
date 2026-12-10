@@ -126,8 +126,11 @@ func TestApplySQLServerRenamesAServerNamedPrimaryKeyE2E(t *testing.T) {
 
 // The control: the description of a database whose key the server named, read
 // by db read and applied back, plans nothing. The description writes that key
-// with no name, which the SQL renderer spells rich_pkey, so the name a
-// description declares is not read as a rename.
+// with no name, as its declaration was, and keeps the name the author gave the
+// child's key. The unnamed key pairs with the server's, so the key keeps the
+// server's name, the foreign key over it stays, and so do the rows. Written as
+// rich_pkey, the name Ptah writes for an unnamed key of a schema file, the
+// description renames the key on the database it came from.
 func TestApplySQLServerKeepsAServerNamedPrimaryKeyItsDescriptionDeclaresE2E(t *testing.T) {
 	c := qt.New(t)
 	database, file := sqlServerKeyRenameDatabase(c, sqlServerServerNamedKeyHeld, "")
@@ -137,7 +140,11 @@ func TestApplySQLServerKeepsAServerNamedPrimaryKeyItsDescriptionDeclaresE2E(t *t
 
 	applied := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", file, "--auto-approve")
 
-	c.Assert(read.Stdout, qt.Contains, "CONSTRAINT [rich_pkey] PRIMARY KEY")
+	c.Assert(read.Stdout, qt.Contains, "CREATE TABLE [rich] (\n  [id] INT PRIMARY KEY\n);")
+	c.Assert(read.Stdout, qt.Contains, "CONSTRAINT [child_pkey] PRIMARY KEY")
+	c.Assert(read.Stdout, qt.Not(qt.Contains), "rich_pkey")
+	c.Assert(read.Stdout, qt.Not(qt.Contains), "PK__")
+	c.Assert(applied.Stdout, qt.Not(qt.Contains), "sp_rename")
 	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 	c.Assert(applied.Stdout, qt.Contains, "Schema is synced")
 	c.Assert(catalogReadBack(c, database, sqlServerKeyRenameReads), qt.DeepEquals, [][]string{

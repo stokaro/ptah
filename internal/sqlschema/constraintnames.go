@@ -313,7 +313,8 @@ func nameAddedConstraint(constraint *schemamodel.Constraint, target alterTarget)
 		constraints := constraintNamesInSchema(target.databases, schema)
 		if isCheck(*constraint) {
 			_, columns := tableColumns(target.databases, target.structName)
-			constraint.Name = claimCheckName(table, constraint.CheckExpression, columns, constraints)
+			constraint.Name = claimWrittenCheckName(table, constraint.CheckExpression, columns, constraints, target.sourcePlatform)
+			constraint.NameDerived = constraint.Name != ""
 			return nil
 		}
 		nameIndexedConstraint(constraint, table, constraints, pgnamespace.RelationNames(target.databases, schema))

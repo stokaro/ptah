@@ -276,6 +276,11 @@ END`,
 			// it, and the key keeps its columns. A server-named key renamed
 			// that way reads is_system_named 0.
 			PrimaryKeyRenames: true,
+			// Measured on SQL Server 2025: EXEC sp_rename
+			// N'[dbo].[CK__items__n__4AB81AF0]', N'items_n_check', N'OBJECT'
+			// renames a CHECK the server named, which then reads
+			// is_system_named 0 and keeps its definition.
+			CheckRenames: true,
 			// sys.objects holds every one of these kinds in one namespace per
 			// schema. Measured on SQL Server 2022 and 2025: CREATE TABLE beside
 			// a view of that name fails with error 2714, and CREATE OR ALTER

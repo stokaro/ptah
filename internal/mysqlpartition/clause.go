@@ -141,27 +141,45 @@ func defaultNames(partitions []mysqlschema.PartitionDefinition) bool {
 // ComparableBound returns values, the bound of a partition of p, in the form
 // a comparison reads, as [ComparableText] writes each value:
 //
-//   - a whole number in the bound of a RANGE or LIST partition that is not a
-//     COLUMNS form loses its leading zeros and a plus sign, and -0 is 0, since
-//     the server stores the number it evaluates: VALUES LESS THAN (010) reads
-//     back as 10;
+//   - an unquoted whole number in the bound of a RANGE or LIST partition, in
+//     a COLUMNS form and in each value of a LIST COLUMNS tuple too, loses its
+//     leading zeros and a plus sign, and -0 is 0, since the server stores the
+//     number it evaluates: VALUES LESS THAN (010) reads back as 10. A quoted
+//     literal keeps its bytes;
 //   - the values of a LIST partition, a COLUMNS form included, are sorted,
 //     since a row matches the partition whatever their order, while the
 //     server stores them in the order written.
 //
 // Clause writes a bound as it is held, never in this form.
 func ComparableBound(p mysqlschema.Partitioning, values string) string {
+	bounded := p.Method == mysqlschema.PartitionRange || p.Method == mysqlschema.PartitionList
 	items := splitTopLevel(values)
 	for i, item := range items {
 		items[i] = ComparableText(item)
-		if len(p.Columns) == 0 && (p.Method == mysqlschema.PartitionRange || p.Method == mysqlschema.PartitionList) {
-			items[i] = wholeNumber(items[i])
+		if bounded {
+			items[i] = wholeNumbers(items[i])
 		}
 	}
 	if p.Method == mysqlschema.PartitionList {
 		slices.Sort(items)
 	}
 	return strings.Join(items, ",")
+}
+
+// wholeNumbers writes item, one value of a bound in comparable text, with
+// each whole number in it as [wholeNumber] writes it. A LIST COLUMNS value is
+// a parenthesized tuple, and each value in it is written so.
+func wholeNumbers(item string) string {
+	inner, open := strings.CutPrefix(item, "(")
+	inner, closed := strings.CutSuffix(inner, ")")
+	if !open || !closed {
+		return wholeNumber(item)
+	}
+	parts := splitTopLevel(inner)
+	for i, part := range parts {
+		parts[i] = wholeNumber(part)
+	}
+	return "(" + strings.Join(parts, ",") + ")"
 }
 
 // wholeNumber writes text, a value without white space, as the server stores

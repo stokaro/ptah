@@ -131,6 +131,16 @@ var partitionSpellings = []struct{ name, built, declared string }{
 			"(PARTITION p_east VALUES IN ('east', 'north'), PARTITION p_west VALUES IN ('west'));",
 		declared: "CREATE TABLE sales (id int NOT NULL, region varchar(10) NOT NULL, PRIMARY KEY (id, region)) PARTITION BY LIST COLUMNS (region) " +
 			"(PARTITION p_east VALUES IN ('north', 'east'), PARTITION p_west VALUES IN ('west'));\n"},
+	{name: "a range columns bound with leading zeros",
+		built: "CREATE TABLE sales (a int NOT NULL, d date NOT NULL, PRIMARY KEY (a, d)) PARTITION BY RANGE COLUMNS (a, d) " +
+			"(PARTITION p0 VALUES LESS THAN (10, '2020-01-01'), PARTITION p1 VALUES LESS THAN (MAXVALUE, MAXVALUE));",
+		declared: "CREATE TABLE sales (a int NOT NULL, d date NOT NULL, PRIMARY KEY (a, d)) PARTITION BY RANGE COLUMNS (a, d) " +
+			"(PARTITION p0 VALUES LESS THAN (010, '2020-01-01'), PARTITION p1 VALUES LESS THAN (MAXVALUE, MAXVALUE));\n"},
+	{name: "list columns tuples with leading zeros in another order",
+		built: "CREATE TABLE sales (a int NOT NULL, r varchar(10) NOT NULL, PRIMARY KEY (a, r)) PARTITION BY LIST COLUMNS (a, r) " +
+			"(PARTITION p0 VALUES IN ((1, 'x'), (2, 'y')), PARTITION p1 VALUES IN ((3, 'z')));",
+		declared: "CREATE TABLE sales (a int NOT NULL, r varchar(10) NOT NULL, PRIMARY KEY (a, r)) PARTITION BY LIST COLUMNS (a, r) " +
+			"(PARTITION p0 VALUES IN ((02, 'y'), (1, 'x')), PARTITION p1 VALUES IN ((3, 'z')));\n"},
 }
 
 // TestSchemaApplyReadsAMySQLPartitionSpellingAsDeclaredE2E plans, on MySQL

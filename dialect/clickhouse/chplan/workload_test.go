@@ -64,8 +64,8 @@ func TestWorkloadEntityService_PlanFeatures_HappyPath(t *testing.T) {
 		"create the entity with CREATE WORKLOAD",
 		"create the entity with CREATE RESOURCE",
 		"replace the entity in place with CREATE OR REPLACE; the entities that name it keep naming it",
-		"drop the workload with DROP WORKLOAD; the declaration states its parent but not it",
-		"drop the workload with DROP WORKLOAD; the declaration states its parent but not it",
+		"drop the entity with DROP WORKLOAD",
+		"drop the entity with DROP WORKLOAD",
 	})
 }
 

@@ -1,6 +1,7 @@
 package identifiervalidation_test
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -65,6 +66,22 @@ func TestTableConstraints_NamedPrimaryKeyAndCheck(t *testing.T) {
 	c.Assert(got, qt.DeepEquals, []identifiervalidation.Hosted{{Name: "pk_t1", Table: "dbo.t1"}, {Name: "ck_n", Table: "dbo.t1"}})
 }
 
+// TestTableConstraints_ServerNamedPrimaryKey lists the constraints of a table
+// whose primary key a description read under a name SQL Server chose. The
+// render writes that key with no name, so no name it writes can collide, and
+// only the column CHECK is listed.
+func TestTableConstraints_ServerNamedPrimaryKey(t *testing.T) {
+	c := qt.New(t)
+	fields := []schemamodel.Field{
+		{StructName: "t1", Name: "id", Primary: true},
+		{StructName: "t1", Name: "n", Check: "n > 0"},
+	}
+
+	got := identifiervalidation.TableConstraints("dbo.t1", schemamodel.Table{Name: "t1", PrimaryKeyServerNamed: true}, fields, nil, "sqlserver")
+
+	c.Assert(got, qt.DeepEquals, []identifiervalidation.Hosted{{Name: "t1_n_check", Table: "dbo.t1"}})
+}
+
 // TestTableConstraints_PrimaryKeyAsATableConstraint reads a primary key a
 // created table declares as one of its constraints: a named one is listed
 // under its name alone, and an unnamed one under the name Ptah writes.
@@ -83,6 +100,72 @@ func TestTableConstraints_PrimaryKeyAsATableConstraint(t *testing.T) {
 			constraints := []schemamodel.Constraint{{Type: "PRIMARY KEY", Name: test.constraint, Table: "t1", Columns: []string{"id"}}}
 
 			got := identifiervalidation.TableConstraints("dbo.t1", schemamodel.Table{Name: "t1"}, nil, constraints, "sqlserver")
+
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestDeclaredConstraints_UnnamedForeignKeys lists a foreign key the
+// declaration leaves unnamed under the name the plan writes for it, on a field
+// and as a table constraint, on a desired schema nobody named first. A
+// comparison asks the server about these names before it names the keys, so a
+// key left out here is a name the server was never asked about, and the
+// coverage check that follows refuses the answer (stokaro/ptah#7309).
+func TestDeclaredConstraints_UnnamedForeignKeys(t *testing.T) {
+	tables := []schemamodel.Table{{StructName: "Document", Name: "documents"}, {StructName: "Order", Name: "orders"}}
+	keys := []schemamodel.Field{
+		{StructName: "Document", Name: "id", Type: "INT", Primary: true},
+		{StructName: "Order", Name: "id", Type: "INT", Primary: true},
+	}
+	tests := []struct {
+		name    string
+		desired *schemamodel.Database
+		dialect string
+		want    []identifiervalidation.Hosted
+	}{
+		{
+			name: "on a field, SQL Server",
+			desired: &schemamodel.Database{Tables: tables, Fields: append(slices.Clone(keys),
+				schemamodel.Field{StructName: "Order", Name: "doc_id", Type: "INT", Foreign: "documents(id)"},
+			)},
+			dialect: "sqlserver",
+			want: []identifiervalidation.Hosted{
+				{Name: "documents_pkey", Table: "documents"},
+				{Name: "orders_pkey", Table: "orders"},
+				{Name: "fk_orders_doc_id", Table: "orders"},
+			},
+		},
+		{
+			name: "as a table constraint, SQL Server",
+			desired: &schemamodel.Database{
+				Tables: tables,
+				Fields: append(slices.Clone(keys), schemamodel.Field{StructName: "Order", Name: "doc_id", Type: "INT"}),
+				Constraints: []schemamodel.Constraint{
+					{StructName: "Order", Type: "FOREIGN KEY", Columns: []string{"doc_id"}, ForeignTable: "documents", ForeignColumn: "id"},
+				},
+			},
+			dialect: "sqlserver",
+			want: []identifiervalidation.Hosted{
+				{Name: "documents_pkey", Table: "documents"},
+				{Name: "orders_pkey", Table: "orders"},
+				{Name: "fk_orders_doc_id", Table: "orders"},
+			},
+		},
+		{
+			name: "on a field, PostgreSQL",
+			desired: &schemamodel.Database{Tables: tables, Fields: append(slices.Clone(keys),
+				schemamodel.Field{StructName: "Order", Name: "doc_id", Type: "INT", Foreign: "documents(id)"},
+			)},
+			dialect: "postgres",
+			want:    []identifiervalidation.Hosted{{Name: "fk_orders_doc_id", Table: "orders"}},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := identifiervalidation.DeclaredConstraints(test.desired, test.dialect)
 
 			c.Assert(got, qt.DeepEquals, test.want)
 		})
