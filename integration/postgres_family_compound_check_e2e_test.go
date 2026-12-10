@@ -152,49 +152,32 @@ func TestSchemaApplyReplacesAnUnnamedCompoundCheckOfAnotherConditionE2E(t *testi
 // (n > 0 AND n < 100) of accounts.
 var compoundCheckHeldName = map[string]string{"CockroachDB": "check_n_n", "PostgreSQL": "accounts_n_check"}
 
-// TestSchemaApplyKeepsAListOverCastElementsE2E builds a table whose CHECKs
-// hold an IN on a numeric and on a char(3) column. PostgreSQL stores each
-// element with a cast the declaration does not write, which stored reads
-// back, and plans nothing for the HCL file that declares the same lists
-// (stokaro/ptah#7357).
-func TestSchemaApplyKeepsAListOverCastElementsE2E(t *testing.T) {
+// listOverCastElementsDeclared declares IN lists on a numeric and on a
+// char(3) column, as an author writes them.
+const listOverCastElementsDeclared = `CREATE TABLE accounts (id int PRIMARY KEY, n numeric, c char(3),
+  CONSTRAINT n_listed CHECK (n IN (1, 2)), CONSTRAINT c_listed CHECK (c IN ('a', 'b')));
+`
+
+// TestSchemaDiffKeepsAListOverCastElementsE2E builds the declared table and
+// reads back what PostgreSQL stores for each CHECK: every element carries a
+// cast the declaration does not write. A schema diff from a file holding the
+// stored spelling to the declared file, replayed on a dev database, then
+// plans nothing. Compared with the casts, it drops and adds both CHECKs on
+// every run (stokaro/ptah#7357).
+func TestSchemaDiffKeepsAListOverCastElementsE2E(t *testing.T) {
 	c := qt.New(t)
 	target := declaredSchemaTarget(c, dbtarget.PostgreSQL)
-	execPostgresFamilySQL(c, c.Context(), target, `CREATE TABLE accounts (id int PRIMARY KEY, n numeric, c char(3),
-  CONSTRAINT n_listed CHECK (n IN (1, 2)), CONSTRAINT c_listed CHECK (c IN ('a', 'b')))`)
-	file := writeDeclaredSchemaFile(c, "schema.hcl", `schema "public" {}
+	execPostgresFamilySQL(c, c.Context(), target, listOverCastElementsDeclared)
+	stored := respelledCatalogAnswer(c, target, `SELECT string_agg('CONSTRAINT ' || conname || ' ' || pg_get_constraintdef(oid), ', ' ORDER BY conname)
+FROM pg_constraint WHERE contype = 'c' AND conrelid = 'accounts'::regclass`)
+	held := writeDeclaredSchemaFile(c, "held.sql", "CREATE TABLE accounts (id int PRIMARY KEY, n numeric, c char(3), "+stored+");\n")
+	declared := writeDeclaredSchemaFile(c, "schema.sql", listOverCastElementsDeclared)
 
-table "accounts" {
-  schema = schema.public
-  column "id" {
-    type = int
-  }
-  column "n" {
-    type = numeric
-    null = true
-  }
-  column "c" {
-    type = char(3)
-    null = true
-  }
-  primary_key {
-    columns = [column.id]
-  }
-  check "n_listed" {
-    expr = "n IN (1, 2)"
-  }
-  check "c_listed" {
-    expr = "c IN ('a', 'b')"
-  }
-}
-`)
+	planned := runPtahIn(c, "schema", "diff", "--from", held, "--to", declared, "--dev-url", declaredSchemaTarget(c, dbtarget.PostgreSQL))
 
-	planned := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--dry-run")
-
-	c.Assert(respelledCatalogAnswer(c, target, compoundCheckCatalog), qt.Equals,
-		"c_listed CHECK ((c = ANY (ARRAY['a'::bpchar, 'b'::bpchar]))), "+
-			"n_listed CHECK ((n = ANY (ARRAY[(1)::numeric, (2)::numeric])))",
+	c.Assert(stored, qt.Equals, "CONSTRAINT c_listed CHECK ((c = ANY (ARRAY['a'::bpchar, 'b'::bpchar]))), "+
+		"CONSTRAINT n_listed CHECK ((n = ANY (ARRAY[(1)::numeric, (2)::numeric])))",
 	)
 	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
-	c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+	c.Assert(planned.Stdout, qt.Equals, "Schemas are synced, no changes to be made.\n")
 }
