@@ -872,9 +872,23 @@ the two files are one text. Any other name renames the key.
 ## Unique constraints and checks nobody named
 
 A `UNIQUE` on the table with no name, in a SQL schema file, takes
-`<table>_<columns>_key`, for the same reason as a primary key, and a `CHECK` on the table
-takes `<table>_<column>_check`. Each is numbered past a name the schema holds. A `UNIQUE`
-written on a column keeps the name the server gives it.
+`<table>_<columns>_key`, for the same reason as a primary key. A `CHECK` on the table
+with no name takes `<table>_<column>_check` when its condition reads one column and
+`<table>_check` otherwise, in a SQL schema file and in a Go entity alike. Each is
+numbered past a name the schema holds. A `UNIQUE` written on a column keeps the name
+the server gives it.
+
+A `CHECK` the database holds under a name the server chose keeps that name. A table
+created with an unnamed `CHECK (n > 0)` holds it as `CK__items__n__4CA06362` or similar,
+and a declared unnamed `CHECK` whose condition the server stores the same way is that
+constraint: the plan neither drops nor adds it. A held condition the schema does not
+declare is dropped, and the declared one is added under the name Ptah writes.
+
+`ptah schema inspect --format sql` and `ptah db read` write such a `CHECK` without the
+server's name, as its declaration was: the server marks it `is_system_named`, and the
+file names it as Ptah does, `items_n_check`. A schema that writes that very name over a
+`CHECK` the server named keeps the server's `CHECK`, so the file planned back against
+the database it came from finds it synced. Any other name replaces the `CHECK`.
 
 A `CHECK` name is held once per schema, across its tables. Two `CHECK`
 constraints of one name, spelled the same, are refused before any statement

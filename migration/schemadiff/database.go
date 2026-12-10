@@ -891,19 +891,29 @@ func resolveCheckExpressions(
 		}
 	}
 	columns := liveTableColumns(database, semantics)
+	serverNamed := make(map[string]bool)
+	for _, constraint := range database.Constraints {
+		if strings.EqualFold(constraint.Type, "CHECK") && constraint.GeneratedName {
+			serverNamed[exprkey.TableParts(semantics, constraint.Schema, constraint.TableName)] = true
+		}
+	}
 
 	// The checks the comparison compares, not only the declared ones: a
 	// column's check is compared as a synthesized constraint, and a check the
-	// resolver never saw is compared by text.
+	// resolver never saw is compared by text. A check under a name Ptah
+	// chose ([compare.DerivedCheckName]) is asked about too where its table
+	// holds a CHECK the server named, which the comparison may pair with it by
+	// the spelling.
 	compared := compare.ComparedCheckConstraints(desired, database, dialect, semantics)
 	probes := make([]dbexprprobe.CheckExpressionProbe, 0, len(compared))
 	for _, constraint := range compared {
 		key := exprkey.Check(semantics, constraint.Table, constraint.Name)
-		if _, exists := held[key]; !exists {
-			continue
-		}
 		live, known := columns[exprkey.Table(semantics, constraint.Table)]
 		if !known {
+			continue
+		}
+		if _, exists := held[key]; !exists &&
+			(!serverNamed[exprkey.Table(semantics, constraint.Table)] || !compare.DerivedCheckName(constraint, live.names(), dialect)) {
 			continue
 		}
 		probes = append(probes, dbexprprobe.CheckExpressionProbe{
@@ -1278,6 +1288,15 @@ type liveProbeTable struct {
 	// see [catalog.ServerInfo.Schema].
 	schema  string
 	columns []dbexprprobe.CheckProbeColumn
+}
+
+// names answers the names of the columns of t, in order.
+func (t liveProbeTable) names() []string {
+	names := make([]string, len(t.columns))
+	for i, column := range t.columns {
+		names[i] = column.Name
+	}
+	return names
 }
 
 // liveTableColumns projects every live table into the shape a probe needs,
