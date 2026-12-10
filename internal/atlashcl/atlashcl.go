@@ -1742,6 +1742,9 @@ type foreignKeySpec struct {
 	// period is the `period` attribute: PERIOD on the last column of each
 	// side (PostgreSQL 18).
 	period bool
+	// disabled is the `disabled` attribute: a key the server keeps and checks
+	// no row against (SQL Server NOCHECK CONSTRAINT).
+	disabled bool
 }
 
 func (p *parser) parseForeignKey(block *hclsyntax.Block) (foreignKeySpec, error) {
@@ -1756,6 +1759,10 @@ func (p *parser) parseForeignKey(block *hclsyntax.Block) (foreignKeySpec, error)
 		return foreignKeySpec{}, err
 	}
 	period, err := p.boolAttr(block, "period", "foreign_key", false)
+	if err != nil {
+		return foreignKeySpec{}, err
+	}
+	disabled, err := p.boolAttr(block, "disabled", "foreign_key", false)
 	if err != nil {
 		return foreignKeySpec{}, err
 	}
@@ -1806,6 +1813,7 @@ func (p *parser) parseForeignKey(block *hclsyntax.Block) (foreignKeySpec, error)
 		deferrable:     deferrable,
 		initially:      initially,
 		period:         period,
+		disabled:       disabled,
 	}
 	// The shared check refuses the actions a PERIOD key cannot take, as it
 	// does for the constraint block and the other sources.
@@ -1848,7 +1856,9 @@ func (p *parser) applyForeignKey(table schemamodel.Table, fieldsStart int, block
 	if err := p.requireForeignKeyLocalColumns(fieldsStart, block, spec); err != nil {
 		return err
 	}
-	if len(spec.columns) > 1 {
+	// A column's reference has no room for the disabled state, so a disabled
+	// key stays a constraint of the table, as a read describes it.
+	if len(spec.columns) > 1 || spec.disabled {
 		p.db.Constraints = append(p.db.Constraints, schemamodel.Constraint{
 			StructName:     table.StructName,
 			Name:           spec.name,
@@ -1863,6 +1873,7 @@ func (p *parser) applyForeignKey(table schemamodel.Table, fieldsStart int, block
 			Deferrable:     spec.deferrable,
 			Initially:      spec.initially,
 			Period:         spec.period,
+			Disabled:       spec.disabled,
 		})
 		return nil
 	}
@@ -1917,6 +1928,10 @@ func (p *parser) parseCheck(
 	if expr == "" {
 		return schemamodel.Constraint{}, p.blockError(block, "check requires expr")
 	}
+	disabled, err := p.boolAttr(block, "disabled", "check", false)
+	if err != nil {
+		return schemamodel.Constraint{}, err
+	}
 	name := tableName + "_check"
 	if len(block.Labels) == 1 {
 		name = block.Labels[0]
@@ -1929,6 +1944,7 @@ func (p *parser) parseCheck(
 		Type:            "CHECK",
 		Table:           tableName,
 		CheckExpression: expr,
+		Disabled:        disabled,
 	}, nil
 }
 
@@ -2186,12 +2202,19 @@ func (p *parser) rejectUnsupportedForeignKeyAttrs(block *hclsyntax.Block) error 
 		// (PostgreSQL 18). It is in the public HCL reference as `period`, and
 		// the same file reads on both binaries.
 		"period": true,
+		// A key SQL Server keeps and does not check, NOCHECK CONSTRAINT. The
+		// community binary has no SQL Server driver, so no Atlas file writes
+		// it, and it is Ptah's own surface as deferrable is.
+		"disabled": true,
 	}, "foreign_key")
 }
 
 func (p *parser) rejectUnsupportedCheckAttrs(block *hclsyntax.Block) error {
 	return p.rejectUnsupportedAttrs(block, map[string]bool{
 		"expr": true,
+		// A CHECK SQL Server keeps and does not check; see the same
+		// attribute on foreign_key.
+		"disabled": true,
 	}, "check")
 }
 

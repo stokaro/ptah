@@ -948,6 +948,60 @@ func applyValidateConstraint(target alterTarget, operation *ast.ValidateConstrai
 		target.written, operation.ConstraintName)
 }
 
+// applyDisableConstraint disables a CHECK or foreign key the schema declares
+// by name on its table. One written on a column is refused, since a column's
+// CHECK or reference has no room for the state: written as a constraint of the
+// table, it takes it. A name the table holds no such constraint under is
+// refused, as the server refuses it.
+func applyDisableConstraint(target alterTarget, operation *ast.DisableConstraintOperation) error {
+	name := normalizeSQLIdentifier(target.sourcePlatform, operation.ConstraintName)
+	switch target.disableNamedConstraint(name) {
+	case constraintOnTable:
+		return nil
+	case constraintOnColumn:
+		return fmt.Errorf(
+			"ALTER TABLE %s NOCHECK CONSTRAINT %s names a constraint written on a column; write it as a constraint of the table",
+			target.written, operation.ConstraintName)
+	default:
+		return fmt.Errorf(
+			"ALTER TABLE %s NOCHECK CONSTRAINT %s names no CHECK or foreign key this schema declares by that name",
+			target.written, operation.ConstraintName)
+	}
+}
+
+// constraintPlace is where a schema declares the constraint a statement names.
+type constraintPlace int
+
+const (
+	constraintMissing constraintPlace = iota
+	constraintOnTable
+	constraintOnColumn
+)
+
+// disableNamedConstraint disables the table's CHECK or foreign key named
+// name, and reports where the schema declares it.
+func (t alterTarget) disableNamedConstraint(name string) constraintPlace {
+	for _, database := range t.databases {
+		for i := range database.Constraints {
+			constraint := &database.Constraints[i]
+			if constraint.StructName != t.structName || constraint.Name != name {
+				continue
+			}
+			if strings.EqualFold(constraint.Type, "CHECK") || strings.EqualFold(constraint.Type, "FOREIGN KEY") {
+				constraint.Disabled = true
+				return constraintOnTable
+			}
+		}
+		for _, field := range database.Fields {
+			if field.StructName == t.structName &&
+				((field.Foreign != "" && field.ForeignKeyName == name) || (field.Check != "" && field.CheckName == name)) {
+				return constraintOnColumn
+			}
+		}
+	}
+	return constraintMissing
+}
+
 // applyAlterConstraint changes when a foreign key the schema declares by name is
 // checked. A property the statement leaves out keeps its value, and a key made
 // not deferrable loses its timing, as the server records it. A name the table

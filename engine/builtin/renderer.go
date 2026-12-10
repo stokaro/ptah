@@ -2222,6 +2222,9 @@ func validateDeclaredEnforcementAndMatch(
 		}
 	}
 	for _, constraint := range database.Constraints {
+		if err := refuseDisabledConstraint(dialect, caps, constraint); err != nil {
+			return err
+		}
 		switch {
 		case strings.EqualFold(constraint.Type, "CHECK") && constraint.NotEnforced:
 			if err := refuseNotEnforcedCheck(dialect, caps, checkIdentity(constraint.Name, "")); err != nil {
@@ -2253,6 +2256,33 @@ func refuseNotEnforcedCheck(dialect string, caps capability.Capabilities, identi
 		"%s declares a NOT ENFORCED CHECK, which requires target capability %s, unavailable on this %s target",
 		identity, capability.NotEnforcedChecks, platform.NormalizeDialect(dialect),
 	))
+}
+
+// refuseDisabledConstraint refuses a constraint declared disabled where the
+// target has no [capability.DisabledConstraints], since written enabled it
+// would refuse rows its author chose to keep, and where it is no CHECK or
+// foreign key or has no name, since the statement that disables it names it.
+func refuseDisabledConstraint(dialect string, caps capability.Capabilities, constraint schemamodel.Constraint) error {
+	if !constraint.Disabled {
+		return nil
+	}
+	check := strings.EqualFold(constraint.Type, "CHECK")
+	identity := foreignKeyIdentity(constraint.Name, strings.Join(constraint.Columns, ", "))
+	if check {
+		identity = checkIdentity(constraint.Name, "")
+	}
+	switch {
+	case !caps.Has(capability.DisabledConstraints):
+		return enforcementError(dialect, fmt.Sprintf(
+			"%s is declared disabled, which requires target capability %s, unavailable on this %s target",
+			identity, capability.DisabledConstraints, platform.NormalizeDialect(dialect),
+		))
+	case !check && !strings.EqualFold(constraint.Type, "FOREIGN KEY"):
+		return fmt.Errorf("%s constraint %q is declared disabled: only a CHECK or a foreign key can be", constraint.Type, constraint.Name)
+	case strings.TrimSpace(constraint.Name) == "":
+		return fmt.Errorf("%s is declared disabled without a name: the statement that disables a constraint names it", identity)
+	}
+	return nil
 }
 
 // foreignKeyClauses are the clauses of a foreign key that change how it

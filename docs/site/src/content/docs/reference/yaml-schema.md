@@ -423,8 +423,12 @@ A constraint sits under `tables.<table>.constraints`, or under the top-level
 | `on_delete` / `on_update` | Foreign key actions. |
 | `without_overlaps` | Applies `WITHOUT OVERLAPS` to the last column of a `PRIMARY KEY` or `UNIQUE` constraint, a range or multirange (PostgreSQL 18). Needs two or more columns and a boolean value; one written with no value is refused. |
 | `period` | Applies `PERIOD` to the last referencing and the last referenced column of a `FOREIGN KEY` (PostgreSQL 18). Needs two or more columns on each side, no `on_delete` or `on_update` but `NO ACTION`, and a boolean value; one written with no value is refused. |
+| `disabled` | Declares a `CHECK` or `FOREIGN KEY` the server keeps and checks no row against, which a plan writes as `NOCHECK CONSTRAINT` (SQL Server). Needs a name and a boolean value; one written with no value is refused. |
 | `comment` | Constraint comment. |
 
+A target whose capability set does not carry `disabled_constraints` refuses
+`disabled`; see
+[checks and foreign keys the server does not check](../../databases/sqlserver/#checks-and-foreign-keys-the-server-does-not-check).
 A target whose capability set does not carry `temporal_keys` refuses
 `without_overlaps` and `period`; see
 [Temporal keys](../../databases/postgresql/#temporal-keys).

@@ -306,6 +306,9 @@ func alterOperationFixtures() map[string]func() ast.Node {
 		"ValidateConstraintOperation": func() ast.Node {
 			return &ast.ValidateConstraintOperation{ConstraintName: "ck_c"}
 		},
+		"DisableConstraintOperation": func() ast.Node {
+			return &ast.DisableConstraintOperation{ConstraintName: "ck_c"}
+		},
 	}
 }
 

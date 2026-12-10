@@ -390,6 +390,11 @@ func TestClassifySchemaDiff_NamesEveryKindOfChange(t *testing.T) {
 			want: safety.Finding{Category: "constraints_validated", Count: 1, Severity: safety.Warning},
 		},
 		{
+			name: "a constraint the declaration disables",
+			diff: &difftypes.SchemaDiff{ConstraintsDisabled: []difftypes.ConstraintValidation{{TableName: "users", Name: "chk_age"}}},
+			want: safety.Finding{Category: "constraints_disabled", Count: 1, Severity: safety.Warning},
+		},
+		{
 			name: "a table's comment",
 			diff: &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{
 				{TableName: "users", CommentChange: &difftypes.CommentChange{Desired: "people"}},

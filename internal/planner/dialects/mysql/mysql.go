@@ -2050,6 +2050,9 @@ func (p *Planner) refuseUnplannableChanges(diff *difftypes.SchemaDiff) error {
 	if err := schemaprecondition.RefuseDenies(p.targetDialect(), diff); err != nil {
 		return err
 	}
+	if err := schemaprecondition.RefuseConstraintDisables(p.targetDialect(), p.capabilities(), diff); err != nil {
+		return err
+	}
 	// A nil diff is refused as invalid further on, where every planner refuses it.
 	if diff != nil {
 		if err := p.refuseUnreadRoutinePrivileges(diff); err != nil {
@@ -2363,6 +2366,10 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// 5.6. Add field-level foreign keys for new tables after referenced
 	// unique indexes and constraints have been created.
 	result = p.addForeignKeyConstraintsForNewTables(result, diff)
+
+	// 5.65. Disable the constraints the declaration disables, once every
+	// constraint the plan adds exists.
+	result = disableConstraints(result, diff)
 
 	// 5.7. Grant privileges once the objects they name exist.
 	result, err = p.planGrants(result, diff)

@@ -893,10 +893,34 @@ stops checking rows against it, and a constraint enabled again without
 `WITH CHECK`, or added `WITH NOCHECK`, checks new rows and not the rows the
 table held. The server does not trust either: `sys.check_constraints` and
 `sys.foreign_keys` report `is_disabled` and `is_not_trusted`, and Ptah reads
-both. A schema file cannot disable a constraint or leave its rows unchecked:
-the SQL reader refuses `NOCHECK CONSTRAINT` and `WITH NOCHECK ADD` with
-`unsupported ALTER operation`. So a constraint whose definition is the one
-declared is enabled in place, and every row checked:
+both.
+
+A schema can declare a constraint disabled. A SQL file writes the statement
+after the one that creates the constraint, an HCL file writes
+`disabled = true` in the `check` or `foreign_key` block, and a YAML file
+writes `disabled: true` on the constraint:
+
+```sql
+CREATE TABLE [dbo].[t] (
+  [id] INT NOT NULL,
+  [n] INT NULL,
+  CONSTRAINT [t_pkey] PRIMARY KEY ([id]),
+  CONSTRAINT [ck_n] CHECK (([n]>(0)))
+);
+ALTER TABLE [dbo].[t] NOCHECK CONSTRAINT [ck_n];
+```
+
+`schema inspect` writes a disabled constraint the same way in SQL and in HCL,
+so a diff from the database to its own description plans nothing. A DBML
+export reports the disabled constraints it leaves out. A `CHECK` or foreign
+key written on its column has no room for the state: the SQL reader refuses
+`NOCHECK CONSTRAINT` on one, and it is written as a constraint of the table
+instead. `NOCHECK CONSTRAINT ALL` names no constraint and is refused.
+
+A plan disables a declared-disabled constraint the database holds enabled,
+and creates a missing one with its rows checked before it disables it. It
+enables a declared-enabled constraint the database holds disabled, checking
+every row:
 
 ```sql
 ALTER TABLE [dbo].[t] WITH CHECK CHECK CONSTRAINT [ck_n];
@@ -905,9 +929,12 @@ ALTER TABLE [dbo].[t] WITH CHECK CHECK CONSTRAINT [ck_n];
 A row the constraint refuses fails the statement with error 547, and the
 migration's transaction takes back every statement before it, so the
 constraint stays as it was. Every later plan writes the same statement until
-the rows agree with the constraint. `schema inspect` writes such a constraint
-as an enforced one, because no format Ptah writes can say otherwise, so a diff
-from the database to its own description plans the same statement.
+the rows agree with the constraint.
+
+A constraint that is enabled and not trusted has no spelling: `WITH NOCHECK
+ADD` is refused with `unsupported ALTER operation`. `schema inspect` writes it
+as an enforced one, so a diff from the database to its own description plans
+the same validation.
 
 ## A lower scale or precision
 

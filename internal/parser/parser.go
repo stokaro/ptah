@@ -7998,6 +7998,11 @@ func (p *Parser) parseAlterOperation(table string) ([]ast.AlterOperation, error)
 		return oneOperation(p.parseRenameOperation())
 	case "VALIDATE":
 		return oneOperation(p.parseValidateConstraintOperation())
+	case "NOCHECK":
+		if !p.targetHas(capability.DisabledConstraints) {
+			return nil, ptaherr.At(p.current.Start, fmt.Errorf("unsupported ALTER operation: %s", operation))
+		}
+		return oneOperation(p.parseNoCheckConstraintOperation())
 	case "ENABLE":
 		if !p.target.grammar.Constraints.EnableValidate {
 			return nil, ptaherr.At(p.current.Start, fmt.Errorf("unsupported ALTER operation: %s", operation))
@@ -8097,6 +8102,24 @@ func (p *Parser) parseEnableConstraintOperation() (ast.AlterOperation, error) {
 		return nil, fmt.Errorf("expected constraint name: %w", err)
 	}
 	return &ast.ValidateConstraintOperation{ConstraintName: name}, nil
+}
+
+// parseNoCheckConstraintOperation reads NOCHECK CONSTRAINT name, which
+// disables a CHECK or foreign key on a target with
+// [capability.DisabledConstraints]. NOCHECK CONSTRAINT ALL names no
+// constraint the schema declares, and is refused where it is applied.
+func (p *Parser) parseNoCheckConstraintOperation() (ast.AlterOperation, error) {
+	p.advance()
+	p.skipWhitespace()
+	if err := p.expect(lexer.TokenIdentifier, "CONSTRAINT"); err != nil {
+		return nil, fmt.Errorf("expected CONSTRAINT after NOCHECK: %w", err)
+	}
+	p.skipWhitespace()
+	name, err := p.expectIdentifier()
+	if err != nil {
+		return nil, fmt.Errorf("expected constraint name: %w", err)
+	}
+	return &ast.DisableConstraintOperation{ConstraintName: name}, nil
 }
 
 func (p *Parser) parseRenameOperation() (ast.AlterOperation, error) {

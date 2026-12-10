@@ -367,6 +367,24 @@ func (op *ValidateConstraintOperation) Accept(visitor Visitor) error { return vi
 // alterOperation implements the marker method for type safety.
 func (op *ValidateConstraintOperation) alterOperation() {}
 
+// DisableConstraintOperation represents ALTER TABLE ... NOCHECK CONSTRAINT
+// name, which keeps a CHECK or a foreign key and stops checking rows against
+// it until a [ValidateConstraintOperation] enables it again.
+//
+// A target without [capability.DisabledConstraints] never sees this
+// operation: a declaration that disables a constraint is refused there before
+// any statement is built.
+type DisableConstraintOperation struct {
+	// ConstraintName is the name of the constraint to disable.
+	ConstraintName string
+}
+
+// Accept hands the visitor this operation.
+func (op *DisableConstraintOperation) Accept(visitor Visitor) error { return visitor.VisitNode(op) }
+
+// alterOperation implements the marker method for type safety.
+func (op *DisableConstraintOperation) alterOperation() {}
+
 // AlterConstraintOperation represents ALTER TABLE ... ALTER CONSTRAINT name
 // [NOT] DEFERRABLE | INITIALLY DEFERRED | INITIALLY IMMEDIATE, which changes
 // when a foreign key is checked without dropping and re-adding it.

@@ -102,6 +102,7 @@ func ConstraintsWithSemantics(
 	for constraintKey, genConstraint := range genConstraints {
 		if _, exists := dbConstraints[constraintKey]; !exists {
 			diff.ConstraintsAdded = appendConstraintAddition(diff.ConstraintsAdded, genConstraint, semantics)
+			diff.ConstraintsDisabled = appendAddedDisabled(diff.ConstraintsDisabled, genConstraint)
 		}
 	}
 
@@ -134,12 +135,11 @@ func ConstraintsWithSemantics(
 				diff.ConstraintsRemoved = appendConstraintRemoval(diff.ConstraintsRemoved, dbConstraint, database.Constraints, semantics)
 				diff.ForeignKeysRemovedWithTables = appendForeignKeyRemoval(diff.ForeignKeysRemovedWithTables, dbConstraint, semantics)
 				diff.ConstraintsAdded = appendConstraintAddition(diff.ConstraintsAdded, addedPrimaryKeyNamed(genConstraint, desired, dialect, semantics), semantics)
+				diff.ConstraintsDisabled = appendAddedDisabled(diff.ConstraintsDisabled, genConstraint)
 				continue
 			}
 			diff.Matched.Constraints++
-			if needsValidation(genConstraint, dbConstraint) {
-				diff.ConstraintsValidated = append(diff.ConstraintsValidated, constraintValidation(dbConstraint))
-			}
+			appendStateChange(diff, genConstraint, dbConstraint)
 		}
 	}
 	if comparisonOf(dialect).ColumnCheckDropByModify {
@@ -147,9 +147,8 @@ func ConstraintsWithSemantics(
 			return strings.Compare(a.TableName, b.TableName)
 		})
 	}
-	slices.SortFunc(diff.ConstraintsValidated, func(a, b difftypes.ConstraintValidation) int {
-		return cmp.Or(strings.Compare(a.TableName, b.TableName), strings.Compare(a.Name, b.Name))
-	})
+	sortConstraintStates(diff.ConstraintsValidated)
+	sortConstraintStates(diff.ConstraintsDisabled)
 
 	// Sort for consistent output. One list per direction now, ordered by host
 	// then name, so a plan lists its constraint work the same way whatever the
@@ -406,18 +405,50 @@ func appendConstraintAddition(
 // direction is no change: a declaration that allows NOT VALID is satisfied by
 // a constraint the server has validated, and one it has not.
 //
-// No declaration disables a constraint, so a disabled one whose definition
-// matches is planned enabled rather than replaced. Oracle answers ORA-02293 to
+// A declaration that disables the constraint is satisfied by a disabled one,
+// whatever its rows hold, and one the server holds enabled is planned disabled
+// instead ([difftypes.SchemaDiff.ConstraintsDisabled]). A disabled constraint
+// whose definition matches a declaration that does not disable it is planned
+// enabled rather than replaced. Oracle answers ORA-02293 to
 // ENABLE VALIDATE over a row the CHECK refuses and leaves it disabled, where a
 // drop and an add commit apart and lose the constraint when the add fails.
 func needsValidation(genConstraint schemamodel.Constraint, dbConstraint catalog.Constraint) bool {
-	if genConstraint.NotValid {
+	if genConstraint.NotValid || genConstraint.Disabled {
 		return false
 	}
 	if dbConstraint.Disabled && (strings.EqualFold(dbConstraint.Type, "CHECK") || strings.EqualFold(dbConstraint.Type, "FOREIGN KEY")) {
 		return true
 	}
 	return dbConstraint.NotValid
+}
+
+// appendStateChange appends what brings a matched constraint to the state the
+// declaration gives it: the disable where the declaration disables one the
+// server holds enabled, and otherwise the validation [needsValidation] names.
+func appendStateChange(diff *difftypes.SchemaDiff, genConstraint schemamodel.Constraint, dbConstraint catalog.Constraint) {
+	switch {
+	case genConstraint.Disabled && !dbConstraint.Disabled:
+		diff.ConstraintsDisabled = append(diff.ConstraintsDisabled, constraintValidation(dbConstraint))
+	case needsValidation(genConstraint, dbConstraint):
+		diff.ConstraintsValidated = append(diff.ConstraintsValidated, constraintValidation(dbConstraint))
+	}
+}
+
+// sortConstraintStates orders validations or disables by table, then name.
+func sortConstraintStates(entries []difftypes.ConstraintValidation) {
+	slices.SortFunc(entries, func(a, b difftypes.ConstraintValidation) int {
+		return cmp.Or(strings.Compare(a.TableName, b.TableName), strings.Compare(a.Name, b.Name))
+	})
+}
+
+// appendAddedDisabled appends the disabling of genConstraint, which the diff
+// adds, where the declaration disables it: the statement that adds a
+// constraint checks every row, and a later one disables it.
+func appendAddedDisabled(entries []difftypes.ConstraintValidation, genConstraint schemamodel.Constraint) []difftypes.ConstraintValidation {
+	if !genConstraint.Disabled {
+		return entries
+	}
+	return append(entries, difftypes.ConstraintValidation{TableName: genConstraint.Table, Name: genConstraint.Name})
 }
 
 // constraintValidation is the validation of dbConstraint. A constraint whose

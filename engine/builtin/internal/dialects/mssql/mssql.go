@@ -319,18 +319,8 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 				guard,
 				escapeIdentifier(op.ConstraintName),
 			)
-		case *ast.ValidateConstraintOperation:
-			// WITH CHECK CHECK CONSTRAINT enables a constraint NOCHECK
-			// disabled and checks every row the table holds against it, so
-			// the server trusts it again: is_disabled and is_not_trusted
-			// both read 0 after it. A row the constraint refuses fails the
-			// statement with error 547 and leaves the constraint as it was.
-			// The other spelling, CHECK CONSTRAINT without WITH CHECK,
-			// enables it and checks no row, so it stays untrusted.
-			r.w.WriteLinef("ALTER TABLE %s WITH CHECK CHECK CONSTRAINT %s;",
-				escapeQualifiedIdentifier(node.Name),
-				escapeIdentifier(op.ConstraintName),
-			)
+		case *ast.ValidateConstraintOperation, *ast.DisableConstraintOperation:
+			r.renderConstraintState(node.Name, op)
 		case *ast.DropColumnOperation:
 			r.w.WriteLinef("ALTER TABLE %s DROP COLUMN %s;",
 				escapeQualifiedIdentifier(node.Name),
@@ -386,6 +376,34 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 		}
 	}
 	return nil
+}
+
+// renderConstraintState writes the statement that enables or disables a CHECK
+// or foreign key in place.
+//
+// WITH CHECK CHECK CONSTRAINT enables a constraint NOCHECK disabled and checks
+// every row the table holds against it, so the server trusts it again:
+// is_disabled and is_not_trusted both read 0 after it. A row the constraint
+// refuses fails the statement with error 547 and leaves the constraint as it
+// was. The other spelling, CHECK CONSTRAINT without WITH CHECK, enables it and
+// checks no row, so it stays untrusted.
+//
+// NOCHECK CONSTRAINT keeps the constraint and stops checking rows against it:
+// is_disabled and is_not_trusted both read 1 after it, measured on SQL Server
+// 2025.
+func (r *Renderer) renderConstraintState(table string, operation ast.AlterOperation) {
+	switch op := operation.(type) {
+	case *ast.ValidateConstraintOperation:
+		r.w.WriteLinef("ALTER TABLE %s WITH CHECK CHECK CONSTRAINT %s;",
+			escapeQualifiedIdentifier(table),
+			escapeIdentifier(op.ConstraintName),
+		)
+	case *ast.DisableConstraintOperation:
+		r.w.WriteLinef("ALTER TABLE %s NOCHECK CONSTRAINT %s;",
+			escapeQualifiedIdentifier(table),
+			escapeIdentifier(op.ConstraintName),
+		)
+	}
 }
 
 func (r *Renderer) renderColumn(_ *ast.ColumnNode) error { return nil }

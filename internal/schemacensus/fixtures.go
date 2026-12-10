@@ -227,6 +227,7 @@ func corpus() []Fixture {
 		{Name: "constraint-check-not-enforced", Schema: constraintCheckNotEnforcedFixture()},
 		{Name: "constraint-fk-match", Schema: constraintForeignKeyMatchFixture()},
 		{Name: "constraint-check-not-valid", Schema: constraintCheckNotValidFixture()},
+		{Name: "constraint-disabled", Schema: constraintDisabledFixture()},
 		{Name: "table-pk-without-overlaps", Schema: tablePrimaryKeyWithoutOverlapsFixture()},
 		{Name: "constraint-unique-without-overlaps", Schema: constraintUniqueWithoutOverlapsFixture()},
 		{Name: "constraint-fk-period", Schema: constraintForeignKeyPeriodFixture()},
@@ -535,6 +536,23 @@ func constraintCheckNotValidFixture() schemamodel.Database {
 		StructName: "Parent", Table: "parents", Name: "parents_id_positive", Type: "CHECK",
 		CheckExpression: "id > 0", NotValid: true,
 	}}
+	return db
+}
+
+// constraintDisabledFixture declares a CHECK and a foreign key disabled, the
+// SQL Server state NOCHECK CONSTRAINT leaves.
+func constraintDisabledFixture() schemamodel.Database {
+	db := twoTables()
+	db.Fields = append(db.Fields, schemamodel.Field{
+		StructName: "Child", FieldName: "ParentID", Name: "parent_id", Type: "BIGINT", Nullable: true,
+	})
+	db.Constraints = []schemamodel.Constraint{
+		{StructName: "Parent", Table: "parents", Name: "parents_id_positive", Type: "CHECK", CheckExpression: "id > 0", Disabled: true},
+		{
+			StructName: "Child", Table: "children", Name: "children_parent_fk", Type: "FOREIGN KEY", Columns: []string{"parent_id"},
+			ForeignTable: "parents", ForeignColumn: "id", Disabled: true,
+		},
+	}
 	return db
 }
 

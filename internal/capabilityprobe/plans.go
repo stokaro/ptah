@@ -478,7 +478,7 @@ func postgresFamilyPlan(dialect string) plan {
 			   AND COALESCE(array_to_json(reloptions)::text, '[]') LIKE '%ttl_expiration_expression%'`,
 		),
 	}
-	return plan{experiments: experiments, undecided: postgresFamilyUndecided()}
+	return plan{experiments: append(experiments, noCheck(t.table("dsc", "n int, CONSTRAINT dsc_ck CHECK (n > 0)", "n"))), undecided: postgresFamilyUndecided()}
 }
 
 // postgresFamilyUndecided names the keys this family's probe cannot answer,
@@ -753,6 +753,7 @@ func mysqlFamilyPlan(dialect string) plan {
 		[]string{"CREATE TABLE nvc (n int PRIMARY KEY)"},
 		"ALTER TABLE nvc ADD CONSTRAINT nvc_ck CHECK (n > 0) NOT VALID",
 	))
+	experiments = append(experiments, noCheck("CREATE TABLE dsc (n int PRIMARY KEY, CONSTRAINT dsc_ck CHECK (n > 0))"))
 	return plan{experiments: experiments, undecided: undecided}
 }
 
@@ -1042,6 +1043,23 @@ func withoutOracleCatalog(undecided map[capability.Capability]string) map[capabi
 	undecided[capability.CatalogSchemaPrivileges] = "DBA_SCHEMA_PRIVS is an Oracle catalog view; " + oracleCatalogReason
 	undecided[capability.CatalogKeepSequenceGrants] = "KEEP SEQUENCE is an Oracle object privilege, read back from " +
 		"ALL_TAB_PRIVS; " + oracleCatalogReason
+	return undecided
+}
+
+// noCheck asks [capability.DisabledConstraints] with NOCHECK CONSTRAINT on the
+// CHECK dsc_ck of the table dsc that setup creates. It is asked rather than
+// declared on an engine whose statement it is not: a server that took it
+// would keep a constraint it does not check, which a declaration could then
+// state there too.
+func noCheck(setup string) experiment {
+	return acceptance(capability.DisabledConstraints, []string{setup}, "ALTER TABLE dsc NOCHECK CONSTRAINT dsc_ck")
+}
+
+// withoutNoCheck adds the declaration of [capability.DisabledConstraints] to
+// an engine's undecided keys, with reason saying why no statement the engine
+// takes would decide it, and returns them.
+func withoutNoCheck(undecided map[capability.Capability]string, reason string) map[capability.Capability]string {
+	undecided[capability.DisabledConstraints] = reason
 	return undecided
 }
 

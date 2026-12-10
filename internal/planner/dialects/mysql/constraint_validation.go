@@ -40,6 +40,22 @@ func validateConstraints(result []ast.Node, diff *difftypes.SchemaDiff) []ast.No
 	return result
 }
 
+// disableConstraints disables each CHECK and foreign key the declaration
+// disables and the plan leaves enabled otherwise, as one statement on its
+// table, which SQL Server writes NOCHECK CONSTRAINT. The comparison reports
+// one only for a declaration a target with
+// [capability.DisabledConstraints] accepts. It runs after every constraint
+// the plan adds, with a new table or alone, so the constraint exists.
+func disableConstraints(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
+	for _, disabled := range diff.ConstraintsDisabled {
+		result = append(result, &ast.AlterTableNode{
+			Name:       disabled.TableName,
+			Operations: []ast.AlterOperation{&ast.DisableConstraintOperation{ConstraintName: disabled.Name}},
+		})
+	}
+	return result
+}
+
 // checksAddedFirst holds each descriptor's CheckAddedFirst.
 var checksAddedFirst = descriptortable.New(func(described descriptor.Dialect) bool {
 	return described.Grammar.Constraints.CheckAddedFirst

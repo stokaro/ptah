@@ -35,17 +35,21 @@ func sqlServerConstraintStates(c *qt.C, url string) []string {
 	return states
 }
 
-// sqlServerConstrainedTables creates p and t, whose CHECK ck_n and foreign
-// key fk_p the schema file sqlServerConstrainedDocument states, runs setup,
-// and answers the database's URL and the file's path.
+// sqlServerConstrainedDDL creates p and t, with the CHECK ck_n and the foreign
+// key fk_p on t.
+const sqlServerConstrainedDDL = "CREATE TABLE dbo.p (id int PRIMARY KEY);\n" +
+	"CREATE TABLE dbo.t (id int PRIMARY KEY, n int, p_id int, " +
+	"CONSTRAINT ck_n CHECK (n > 0), CONSTRAINT fk_p FOREIGN KEY (p_id) REFERENCES dbo.p (id));\n"
+
+// sqlServerConstrainedTables runs sqlServerConstrainedDDL and then setup on a
+// new database, writes sqlServerConstrainedDDL to a schema file, and answers
+// the database's URL and the file's path.
 func sqlServerConstrainedTables(c *qt.C, setup ...string) (database, document string) {
 	c.Helper()
 	database = createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.SQLServer),
 		"ALTER DATABASE %[1]s SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE %[1]s",
 		replaceSQLServerDatabase)
-	tables := "CREATE TABLE dbo.p (id int PRIMARY KEY);\n" +
-		"CREATE TABLE dbo.t (id int PRIMARY KEY, n int, p_id int, " +
-		"CONSTRAINT ck_n CHECK (n > 0), CONSTRAINT fk_p FOREIGN KEY (p_id) REFERENCES dbo.p (id));\n"
+	tables := sqlServerConstrainedDDL
 	conn := connectDevDialect(c, database)
 	for _, statement := range append([]string{tables}, setup...) {
 		_, err := conn.ExecContext(c.Context(), statement)
@@ -104,4 +108,71 @@ func TestSchemaApplyEnablesASQLServerConstraintTheServerDoesNotCheck_FailurePath
 	c.Assert(run.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", run.Stdout))
 	c.Assert(run.Stderr, qt.Matches, `(?s).*conflicted with the FOREIGN KEY constraint "fk_p".*\(547\).*`)
 	c.Assert(sqlServerConstraintStates(c, database), qt.DeepEquals, []string{"ck_n 1 1", "fk_p 1 1"})
+}
+
+// TestSchemaInspectDescribesADisabledSQLServerConstraint_HappyPath inspects a
+// database holding ck_n and fk_p disabled, and a row each one refuses, in each
+// format that can state the disabled state, and diffs the database against
+// its own description. The description states both constraints disabled, so
+// the diff plans nothing. Without the disabled state in the description the
+// diff plans the enable, which fails with error 547 on the row
+// (stokaro/ptah#7359).
+func TestSchemaInspectDescribesADisabledSQLServerConstraint_HappyPath(t *testing.T) {
+	tests := []struct {
+		format, file, wantStated string
+	}{
+		{format: "sql", file: "schema.sql", wantStated: "ALTER TABLE [dbo].[t] NOCHECK CONSTRAINT [fk_p];"},
+		{format: "hcl", file: "schema.hcl", wantStated: "disabled = true"},
+	}
+	for _, test := range tests {
+		t.Run(test.format, func(t *testing.T) {
+			c := qt.New(t)
+			database, _ := sqlServerConstrainedTables(c,
+				"ALTER TABLE dbo.t NOCHECK CONSTRAINT ck_n", "ALTER TABLE dbo.t NOCHECK CONSTRAINT fk_p",
+				"INSERT INTO dbo.t (id, n, p_id) VALUES (1, -1, 99)")
+			inspect := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "inspect", "--db-url", database, "--format", test.format)
+			c.Assert(inspect.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", inspect.Stderr))
+			description := filepath.Join(c.TempDir(), test.file)
+			c.Assert(os.WriteFile(description, []byte(inspect.Stdout), 0o600), qt.IsNil)
+
+			diff := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "diff", "--from", database, "--to", description)
+
+			c.Assert(inspect.Stdout, qt.Contains, test.wantStated)
+			c.Assert(diff.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", diff.Stderr))
+			c.Assert(diff.Stdout, qt.Contains, "Schemas are synced, no changes to be made.")
+			c.Assert(sqlServerConstraintStates(c, database), qt.DeepEquals, []string{"ck_n 1 1", "fk_p 1 1"})
+		})
+	}
+}
+
+// TestSchemaApplyDisablesASQLServerConstraintTheSchemaDeclaresDisabled_HappyPath
+// applies a schema file that states ck_n and fk_p disabled to a database that
+// holds them enabled and trusted, or does not hold them. The plan disables
+// each one, creating a missing one first, and the server reads both back
+// disabled and untrusted. Without the comparison of the disabled state the run
+// reports the schemas synced over the enabled constraints (stokaro/ptah#7359).
+func TestSchemaApplyDisablesASQLServerConstraintTheSchemaDeclaresDisabled_HappyPath(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup []string
+	}{
+		{name: "enabled"},
+		{name: "absent", setup: []string{"ALTER TABLE dbo.t DROP CONSTRAINT ck_n", "ALTER TABLE dbo.t DROP CONSTRAINT fk_p"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database, _ := sqlServerConstrainedTables(c, test.setup...)
+			document := filepath.Join(c.TempDir(), "disabled.sql")
+			c.Assert(os.WriteFile(document, []byte(sqlServerConstrainedDDL+
+				"ALTER TABLE dbo.t NOCHECK CONSTRAINT ck_n;\nALTER TABLE dbo.t NOCHECK CONSTRAINT fk_p;\n"), 0o600), qt.IsNil)
+
+			run := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database, "--to", document, "--auto-approve")
+
+			c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+			c.Assert(run.Stdout, qt.Contains, "ALTER TABLE [dbo].[t] NOCHECK CONSTRAINT [ck_n];")
+			c.Assert(run.Stdout, qt.Contains, "ALTER TABLE [dbo].[t] NOCHECK CONSTRAINT [fk_p];")
+			c.Assert(sqlServerConstraintStates(c, database), qt.DeepEquals, []string{"ck_n 1 1", "fk_p 1 1"})
+		})
+	}
 }

@@ -1413,6 +1413,31 @@ func appendTableForeignKeyConstraintStatements(
 	return nil
 }
 
+// appendDisabledConstraintStatements disables each CHECK and foreign key the
+// schema declares disabled, after the statements that create them, on the
+// table that holds it. Only a target with [capability.DisabledConstraints]
+// meets one: schema validation refuses the declaration elsewhere.
+func appendDisabledConstraintStatements(
+	visit func(ast.Node) error,
+	tables []schemamodel.Table,
+	constraints []schemamodel.Constraint,
+) error {
+	for _, table := range tables {
+		for _, constraint := range constraints {
+			if !constraint.Disabled || !schemaprep.ConstraintBelongsToTable(constraint, table) {
+				continue
+			}
+			if err := visit(&ast.AlterTableNode{
+				Name:       table.QualifiedName(),
+				Operations: []ast.AlterOperation{&ast.DisableConstraintOperation{ConstraintName: constraint.Name}},
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // FromTrigger converts a schemamodel.Trigger to an ast.CreateTriggerNode.
 func FromTrigger(trigger schemamodel.Trigger) *ast.CreateTriggerNode {
 	trigger.Canonicalize()
@@ -1838,6 +1863,12 @@ func walkCommonDatabase(
 		if err := appendForeignKeyConstraintStatements(visit, database.Tables, allFields, database.Constraints, targetPlatform); err != nil {
 			return err
 		}
+	}
+
+	// 8a. Disable each constraint the schema declares disabled, once every
+	// constraint exists.
+	if err := appendDisabledConstraintStatements(visit, database.Tables, database.Constraints); err != nil {
+		return err
 	}
 
 	// 9. Everything that needs the tables to exist first.

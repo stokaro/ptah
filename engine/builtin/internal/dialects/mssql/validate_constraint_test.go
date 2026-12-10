@@ -53,3 +53,29 @@ func TestMSSQL_ValidateConstraint_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// TestMSSQL_DisableConstraint_HappyPath renders the disable the comparison
+// plans for a CHECK or foreign key the declaration disables as NOCHECK
+// CONSTRAINT, which keeps the constraint and checks no row against it
+// (stokaro/ptah#7359).
+func TestMSSQL_DisableConstraint_HappyPath(t *testing.T) {
+	tests := []struct {
+		name  string
+		table string
+		want  string
+	}{
+		{name: "a qualified table", table: "dbo.t", want: "ALTER TABLE [dbo].[t] NOCHECK CONSTRAINT [ck_n];\n"},
+		{name: "a name holding a bracket", table: "app.o]k", want: "ALTER TABLE [app].[o]]k] NOCHECK CONSTRAINT [ck_n];\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			alter := &ast.AlterTableNode{Name: test.table, Operations: []ast.AlterOperation{&ast.DisableConstraintOperation{ConstraintName: "ck_n"}}}
+
+			sql, err := mssql.New().Render(alter)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Equals, test.want)
+		})
+	}
+}

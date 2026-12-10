@@ -299,7 +299,12 @@ func reverseSchemaDiffWithPrior(
 		// rows the validation checked satisfy the constraint whether it is
 		// marked or not. A declaration that allowed NOT VALID is satisfied by
 		// the validated constraint the rollback leaves.
-		ConstraintsValidated: nil,
+		//
+		// A disable reverses to the validation that enables the constraint
+		// and checks every row again, which fails on a row the table took
+		// while it was disabled, as re-adding a dropped constraint does.
+		ConstraintsValidated: slices.Clone(diff.ConstraintsDisabled),
+		ConstraintsDisabled:  nil,
 	}
 	// A re-created table brings its own primary key and field-level foreign keys
 	// back with it, so listing those a second time as constraint additions is

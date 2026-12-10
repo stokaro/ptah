@@ -224,6 +224,9 @@ func countConstraint(counts map[string]int, constraint schemamodel.Constraint) {
 	if constraint.NotEnforced {
 		counts["NOT ENFORCED on constraints"]++
 	}
+	if constraint.Disabled {
+		counts["disabled constraints"]++
+	}
 	if constraint.WithoutOverlaps || constraint.Period {
 		counts["WITHOUT OVERLAPS and PERIOD on keys"]++
 	}

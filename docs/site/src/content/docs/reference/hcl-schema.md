@@ -103,8 +103,8 @@ for the message and the flag it names.
 | `index` | `columns`, `on { column = ... }`, `on { expr = ... }`, `desc`, `on { nulls_first = ... }` or `on { nulls_last = ... }`, `unique`, `type`, `where`, `comment`, PostgreSQL include/storage options, and Ptah `platform` blocks for provider-owned source properties, such as a ClickHouse data-skipping index's `type` and `granularity`. |
 | `constraint` | Ptah block used when annotation metadata cannot fit the Atlas-native constraint blocks, and for `EXCLUDE` constraints. `using` is refused on a `UNIQUE`, `CHECK` or `FOREIGN KEY` constraint. On PostgreSQL it also takes `without_overlaps` on a `PRIMARY KEY` or `UNIQUE` constraint and `period` on a `FOREIGN KEY`. |
 | `unique` | `columns`; PostgreSQL also supports `include`, `nulls_distinct` and `without_overlaps` (with an optional `type = GIST`). |
-| `foreign_key` | `columns` and table-qualified `ref_columns`, plus optional `on_delete`, `on_update`, `deferrable`, `initially` and `period`. A `period` key takes no action but `NO_ACTION`. |
-| `check` | `expr`. |
+| `foreign_key` | `columns` and table-qualified `ref_columns`, plus optional `on_delete`, `on_update`, `deferrable`, `initially`, `period` and `disabled`. A `period` key takes no action but `NO_ACTION`. |
+| `check` | `expr`, plus optional `disabled`. |
 | `enum` | `values`, plus the `schema` that owns the type. A PostgreSQL enum is created in that schema and a column declared against it is qualified with it. |
 | `extension` | PostgreSQL installation `schema`, `if_not_exists`, `version`, and comments. |
 | `role` | PostgreSQL role attributes, including `password`. |
@@ -127,6 +127,11 @@ for the message and the flag it names.
 | `extended_property` | SQL Server named value: `value`, and the object it is attached to as `schema`, `table` and `column`. |
 | `coordination_node` | A block the [YDB provider](../../extend/providers/ydb/) claims: a YDB coordination node, with `schema` and the settings of the [`//ptah:schema:coordinationnode`](../../extend/providers/ydb/declarations/#ptahschemacoordinationnode) annotation as strings. Ptah reads it only when a command selects the provider. |
 | `data` | Ptah managed-data declaration with a table reference, key columns, and a file path relative to the HCL file. |
+
+`disabled = true` on a `check` or a `foreign_key` declares a SQL Server
+constraint the server keeps and checks no row against, which a plan writes as
+`ALTER TABLE ... NOCHECK CONSTRAINT`. Another engine refuses the declaration.
+See [checks and foreign keys the server does not check](../../databases/sqlserver/#checks-and-foreign-keys-the-server-does-not-check).
 
 The YDB provider claims the `coordination_node` block and no attribute of a
 `table` or an `index` block, so an HCL document declares no YDB table or index

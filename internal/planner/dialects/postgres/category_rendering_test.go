@@ -80,6 +80,10 @@ var supplementalDiffCategories = map[string]string{
 // without anything noticing, which is the failure this whole file exists to
 // prevent one level down.
 var refusedDiffCategories = map[string]refusedFixture{
+	"ConstraintsDisabled": {
+		why:  "a disabled constraint needs capability disabled_constraints, which only SQL Server has, so the renderer refuses the declaration and a PostgreSQL plan reaches a disable only through a diff built by hand",
+		diff: &difftypes.SchemaDiff{ConstraintsDisabled: []difftypes.ConstraintValidation{{TableName: "t", Name: "t_pos"}}},
+	},
 	"FeatureChanges": {
 		why: "a named feature change requires an owning planning handler; PostgreSQL refuses a ClickHouse row policy instead of dropping it",
 		diff: &difftypes.SchemaDiff{FeatureChanges: []schemaext.ChangeRecord{{Subject: chschema.RowPolicyRef("", "orders", "tenant"),

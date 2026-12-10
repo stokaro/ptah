@@ -595,6 +595,14 @@ type Constraint struct {
 	// written only where a constraint is added to a table that exists; a
 	// table created with it has no rows to leave unchecked.
 	NotValid bool
+	// Disabled declares a CHECK or FOREIGN KEY the server keeps and checks no
+	// row against until it is enabled again: SQL Server's NOCHECK CONSTRAINT.
+	// A plan disables it where the database holds it enabled, and creates it
+	// disabled. A database that holds it disabled but declared without
+	// Disabled is planned enabled, with every row checked. It requires
+	// [ptah.run/core/platform/capability.DisabledConstraints]; a target
+	// without it refuses the declaration.
+	Disabled bool
 
 	// Requires names the objects the index backing this constraint cannot be
 	// built without, as the catalog resolves them. The dependency metadata

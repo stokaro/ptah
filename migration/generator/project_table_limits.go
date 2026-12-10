@@ -54,7 +54,7 @@ func changedTableChildren(diff *difftypes.SchemaDiff) []string {
 			hosts = append(hosts, "")
 		}
 	}
-	for _, value := range diff.ConstraintsValidated {
+	for _, value := range slices.Concat(diff.ConstraintsValidated, diff.ConstraintsDisabled) {
 		if value.TableName == "" {
 			hosts = append(hosts, "")
 		}

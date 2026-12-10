@@ -147,6 +147,21 @@ func RefuseDenies(dialect string, diff *difftypes.SchemaDiff) error {
 		ptaherr.ErrUnsupportedFeature, denied.Privilege, strings.ToLower(denied.ObjectType), denied.ObjectName, denied.Role, dialect)
 }
 
+// RefuseConstraintDisables refuses a diff that disables a constraint, for a
+// planner of dialect whose target caps lack
+// [capability.DisabledConstraints]. The comparison records a disable only from
+// a declaration the renderer accepted, which a target without the capability
+// refuses, so a planner reaches one only through a diff built by hand, and
+// planning nothing would leave the constraint checking every row.
+func RefuseConstraintDisables(dialect string, caps capability.Capabilities, diff *difftypes.SchemaDiff) error {
+	if diff == nil || len(diff.ConstraintsDisabled) == 0 || caps.Has(capability.DisabledConstraints) {
+		return nil
+	}
+	disabled := diff.ConstraintsDisabled[0]
+	return fmt.Errorf("%w: the diff disables constraint %q of table %q, which requires target capability %s, unavailable on this %s target",
+		ptaherr.ErrUnsupportedFeature, disabled.Name, disabled.TableName, capability.DisabledConstraints, dialect)
+}
+
 // RefuseIndexRenames is the rename half of [RefuseIndexChangesInPlace], for a
 // planner that writes an index's comment in place and renames no index.
 func RefuseIndexRenames(dialect string, diff *difftypes.SchemaDiff) error {

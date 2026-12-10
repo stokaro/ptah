@@ -1573,6 +1573,14 @@ type SchemaDiff struct {
 	// passed the check the declaration lets the server skip.
 	ConstraintsValidated []ConstraintValidation `json:"constraints_validated"`
 
+	// ConstraintsDisabled names the CHECK and foreign key constraints the
+	// declaration holds disabled and the plan leaves enabled otherwise, which
+	// a plan disables with NOCHECK CONSTRAINT on SQL Server: one the database
+	// holds enabled, and one this diff adds, with its table or alone, which
+	// the plan disables once it exists. A constraint the database holds
+	// disabled already is not here.
+	ConstraintsDisabled []ConstraintValidation `json:"constraints_disabled,omitempty"`
+
 	// Matched is how many objects of each kind the comparison paired; see
 	// [MatchedCounts]. With the additions and the removals above it says how
 	// many objects of a kind either side holds within the comparison's scope.
@@ -1589,7 +1597,8 @@ type SchemaDiff struct {
 	FeatureCounts []schemaext.ObjectCount `json:"-"`
 }
 
-// ConstraintValidation names one constraint to validate.
+// ConstraintValidation names one constraint to validate, or, in
+// [SchemaDiff.ConstraintsDisabled], to disable.
 type ConstraintValidation struct {
 	// TableName is the table the constraint belongs to, qualified the way
 	// [ConstraintRemovalInfo.TableName] is.
@@ -2057,7 +2066,7 @@ func (d *SchemaDiff) hasRoleChanges() bool {
 // a synced schema (stokaro/ptah#2315).
 func (d *SchemaDiff) hasConstraintChanges() bool {
 	return len(d.ConstraintsAdded) > 0 || len(d.ConstraintsRemoved) > 0 || len(d.ConstraintCommentsChanged) > 0 ||
-		len(d.ConstraintsValidated) > 0
+		len(d.ConstraintsValidated) > 0 || len(d.ConstraintsDisabled) > 0
 }
 
 // TableDiff represents structural differences within a specific database table.

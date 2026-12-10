@@ -41,6 +41,9 @@ type UnmeasuredEntry struct {
 // false migration a user of `ptah schema diff` would be shown.
 const (
 	lossRoutinePublicExecute = "dbschematogo drops the EXECUTE that PUBLIC holds on a procedure, so the converted-back declaration revokes it"
+	lossNotValidUnwritten    = "a declaration states NOT VALID only where the target writes it, so the converted-back declaration " +
+		"describes the constraint validated and the plan validates it; an engine with no validation statement refuses the plan, " +
+		"and no reader of one reports a NOT VALID constraint"
 )
 
 // The reasons a compared field is known not to reach the plan.
@@ -218,6 +221,15 @@ func RoundTripLosses() []RecordedLoss { return slices.Clone(roundTripLosses) }
 
 var roundTripLosses = []RecordedLoss{
 	{Fixtures: []string{"grant-routine"}, Dialects: []string{"postgres"}, Directions: []Direction{FromCatalog}, Reason: lossRoutinePublicExecute},
+	// On Oracle and SQL Server the validation is the deliberate answer: an
+	// untrusted constraint has no spelling in a schema file, which states it
+	// validated (stokaro/ptah#7359).
+	{
+		Fixtures:   []string{"constraint-check-not-valid"},
+		Dialects:   []string{"clickhouse", "mariadb", "mysql", "oracle", "sqlite", "sqlserver"},
+		Directions: []Direction{FromCatalog},
+		Reason:     lossNotValidUnwritten,
+	},
 }
 
 // RoundTripGaps is every compared field a conversion or the comparison is

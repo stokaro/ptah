@@ -131,12 +131,15 @@ func TestMeasureEmissions_TheGuardsBlindSpotsAreWrittenDown(t *testing.T) {
 		"ALTER DEFAULT PRIVILEGES",
 		// Alterations of an object something else created: a materialized
 		// view, a publication and a view given to their owners, a role, a
-		// sequence, a table.
+		// sequence, a table. The two SQL Server tables are a CHECK and a
+		// foreign key disabled with NOCHECK CONSTRAINT once created.
 		"ALTER MATERIALIZED VIEW",
 		"ALTER PUBLICATION \"FEED\"",
 		"ALTER ROLE \"APP_READER\"",
 		"ALTER SEQUENCE \"PUBLIC\".\"ORDER_SEQ\"",
 		"ALTER TABLE \"T\"",
+		"ALTER TABLE [CHILDREN]",
+		"ALTER TABLE [PARENTS]",
 		"ALTER TABLE `B`",
 		"ALTER TABLE `T`",
 		"ALTER VIEW \"OWNED\"",

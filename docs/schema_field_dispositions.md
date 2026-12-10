@@ -79,12 +79,12 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-568 fields are reachable from the desired schema, and each one carries
+569 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 462 | reaches rendered SQL on at least one target |
+| `ddl` | 463 | reaches rendered SQL on at least one target |
 | `comparison` | 40 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 15 | computed from other fields rather than authored |
@@ -98,12 +98,13 @@ None.
 
 ### Round trips that plan a change
 
-1 recorded losses. Each is a fixture that, compared with its own conversion, plans a
+2 recorded losses. Each is a fixture that, compared with its own conversion, plans a
 migration nobody asked for.
 
 | Fixtures | Dialects | Directions | Why |
 | --- | --- | --- | --- |
 | `grant-routine` | `postgres` | from-catalog | dbschematogo drops the EXECUTE that PUBLIC holds on a procedure, so the converted-back declaration revokes it |
+| `constraint-check-not-valid` | `clickhouse`, `mariadb`, `mysql`, `oracle`, `sqlite`, `sqlserver` | from-catalog | a declaration states NOT VALID only where the target writes it, so the converted-back declaration describes the constraint validated and the plan validates it; an engine with no validation statement refuses the plan, and no reader of one reports a NOT VALID constraint |
 
 ### Compared fields a change of which plans nothing
 
@@ -517,6 +518,7 @@ migration nobody asked for.
 | `schemamodel.Constraint.Columns` | `ddl` | — |
 | `schemamodel.Constraint.Comment` | `ddl` | — |
 | `schemamodel.Constraint.Deferrable` | `ddl` | — |
+| `schemamodel.Constraint.Disabled` | `ddl` | — |
 | `schemamodel.Constraint.Facets` | `ddl` | — |
 | `schemamodel.Constraint.ForeignColumn` | `ddl` | — |
 | `schemamodel.Constraint.ForeignColumns` | `ddl` | — |

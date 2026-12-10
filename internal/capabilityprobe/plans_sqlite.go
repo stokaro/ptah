@@ -278,6 +278,8 @@ func sqlitePlan() plan {
 		capability.AlterTableAlgorithmLock: "the key names the MySQL-family ALGORITHM and LOCK clauses; " +
 			"this server has neither and rebuilds a table to change it, so a refusal would answer a " +
 			"different question",
+		capability.DisabledConstraints: "the key names SQL Server's NOCHECK CONSTRAINT; this server changes " +
+			"no constraint of an existing table at all, so a refusal would answer a different question",
 		capability.AddConstraintNotValid: "the key names PostgreSQL's NOT VALID constraint; this server " +
 			"adds no constraint to an existing table at all, so a refusal would answer a different " +
 			"question",
