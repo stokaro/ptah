@@ -304,6 +304,7 @@ var registry = []Entry{
 	{Field: "schemamodel.Constraint.OnUpdate", Disposition: DDL},
 	{Field: "schemamodel.Constraint.Period", Disposition: DDL},
 	{Field: "schemamodel.Constraint.Requires", Disposition: Planning, Reason: "the objects, such as extensions, that must exist before this constraint can be created; it orders the statements and appears in none of them"},
+	{Field: "schemamodel.Constraint.ServerNamed", Disposition: DDL},
 	{Field: "schemamodel.Constraint.StructName", Disposition: DDL},
 	{Field: "schemamodel.Constraint.Table", Disposition: DDL},
 	{Field: "schemamodel.Constraint.Type", Disposition: DDL},

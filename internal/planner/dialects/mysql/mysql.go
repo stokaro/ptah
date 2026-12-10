@@ -3056,6 +3056,16 @@ func (p *Planner) addNonForeignKeyConstraintsWithTables(
 		if constraintRecordDescribes(add) {
 			handled[semantics.IndexIdentityKey(add.Name)] = struct{}{}
 		}
+		// A CHECK the server named takes the name the author wrote in place
+		// ([difftypes.ConstraintAdditionInfo.RenamedFrom]), and
+		// [renamedPrimaryKeys] leaves the old name's removal alone.
+		if add.Type == "CHECK" && add.RenamedFrom != "" {
+			result = append(result, &ast.AlterTableNode{
+				Name:       add.TableName,
+				Operations: []ast.AlterOperation{&ast.RenameConstraintOperation{From: add.RenamedFrom, To: add.Name}},
+			})
+			continue
+		}
 		// A CHECK on a target that parses but does not enforce CHECK
 		// (capability.CheckConstraintsEnforced absent -- MySQL before 8.0.16)
 		// would be a silent no-op in the live schema while Ptah believes it
@@ -3379,8 +3389,8 @@ func (p *Planner) removeConstraints(
 	return result
 }
 
-// renamedPrimaryKeys answers the removed primary keys an addition renames in place
-// ([difftypes.ConstraintAdditionInfo.RenamedFrom]). The comparison keeps each in
+// renamedPrimaryKeys answers the removed primary keys and CHECKs an addition
+// renames in place ([difftypes.ConstraintAdditionInfo.RenamedFrom]). The comparison keeps each in
 // the removals, because a rollback reads it there to rename the key back, so the
 // removal step has to leave it alone: after the rename the old name is gone, and on
 // SQL Server its drop answers Msg 3728, `'rich_pkey' is not a constraint`.

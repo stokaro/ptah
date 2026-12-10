@@ -878,17 +878,22 @@ with no name takes `<table>_<column>_check` when its condition reads one column 
 numbered past a name the schema holds. A `UNIQUE` written on a column keeps the name
 the server gives it.
 
-A `CHECK` the database holds under a name the server chose keeps that name. A table
-created with an unnamed `CHECK (n > 0)` holds it as `CK__items__n__4CA06362` or similar,
-and a declared unnamed `CHECK` whose condition the server stores the same way is that
-constraint: the plan neither drops nor adds it. A held condition the schema does not
-declare is dropped, and the declared one is added under the name Ptah writes.
+A table created with an unnamed `CHECK (n > 0)` holds it as `CK__items__n__4CA06362`
+or similar. A declared unnamed `CHECK` whose condition the server stores the same way
+is that constraint, and the plan neither drops nor adds it. A held condition the schema
+does not declare is dropped, and the declared one is added under the name Ptah writes.
 
-`ptah schema inspect --format sql` and `ptah db read` write such a `CHECK` without the
-server's name, as its declaration was: the server marks it `is_system_named`, and the
-file names it as Ptah does, `items_n_check`. A schema that writes that very name over a
-`CHECK` the server named keeps the server's `CHECK`, so the file planned back against
-the database it came from finds it synced. Any other name replaces the `CHECK`.
+A schema that names the `CHECK` plans a rename of the server's `CHECK` to that name:
+`EXEC sp_rename N'[CK__items__n__4CA06362]', N'items_n_check', N'OBJECT';`. The author
+asked for the name, so this holds for `items_n_check` too, the name Ptah writes for an
+unnamed `CHECK`, and a later `DROP CONSTRAINT items_n_check` finds the constraint. The
+rename runs in the apply's transaction, so a statement that fails after it leaves the
+server's name in place.
+
+`ptah schema inspect --format sql` and `ptah db read` write a `CHECK` the server named
+without a name, `CHECK (([n]>(0)))`, as its declaration was: the server marks it
+`is_system_named`. The file planned back against the database it came from pairs the
+unnamed `CHECK` with the server's and finds the schema synced.
 
 A `CHECK` name is held once per schema, across its tables. Two `CHECK`
 constraints of one name, spelled the same, are refused before any statement

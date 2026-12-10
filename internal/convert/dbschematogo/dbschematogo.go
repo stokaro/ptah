@@ -1020,6 +1020,7 @@ func convertConstraint(dbConstraint catalog.Constraint, tableStructNames map[str
 		Facets:          dbConstraint.Facets,
 		StructName:      structNameForTable(tableStructNames, dbConstraint.QualifiedTableName(), dbConstraint.TableName),
 		Name:            declaredConstraintName(dbConstraint),
+		ServerNamed:     serverNamedConstraint(dbConstraint),
 		Type:            constraintType,
 		Table:           dbConstraint.QualifiedTableName(),
 		UsingMethod:     derefString(dbConstraint.UsingMethod),
@@ -1053,10 +1054,21 @@ func convertConstraint(dbConstraint catalog.Constraint, tableStructNames map[str
 // another account, where the server may later choose the same name for one of
 // its own and refuse it with ORA-02264.
 func declaredConstraintName(dbConstraint catalog.Constraint) string {
-	if dbConstraint.GeneratedName && (strings.EqualFold(dbConstraint.Type, "UNIQUE") || strings.EqualFold(dbConstraint.Type, "CHECK")) {
+	if serverNamedConstraint(dbConstraint) {
 		return ""
 	}
 	return dbConstraint.Name
+}
+
+// serverNamedConstraint reports a UNIQUE or CHECK whose name the server chose,
+// which a description leaves unnamed and marks
+// [schemamodel.Constraint.ServerNamed]. Measured on SQL Server 2025, a table
+// created with an unnamed CHECK (n > 0) holds CK__items__n__4AB81AF0; the
+// description writes CHECK (([n]>(0))) with no name rather than the name Ptah
+// writes for an unnamed CHECK of a schema file, so planned back against that
+// database it pairs with the server's CHECK and renames nothing.
+func serverNamedConstraint(dbConstraint catalog.Constraint) bool {
+	return dbConstraint.GeneratedName && (strings.EqualFold(dbConstraint.Type, "UNIQUE") || strings.EqualFold(dbConstraint.Type, "CHECK"))
 }
 
 func constraintBackedIndexesByTable(

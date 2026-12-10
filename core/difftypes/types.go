@@ -691,8 +691,10 @@ type ConstraintAdditionInfo struct {
 	UsingMethod string `json:"using_method,omitempty"`
 
 	// RenamedFrom names the live primary key this addition is, under another
-	// name: same columns and same definition. The removal of that key stays in
-	// the diff beside the addition, and a planner writes the two as a rename.
+	// name: same columns and same definition. It names the live CHECK the
+	// server named that a CHECK under a written name is, on a dialect that
+	// renames a CHECK in place. The removal of that constraint stays in the
+	// diff beside the addition, and a planner writes the two as a rename.
 	RenamedFrom string `json:"renamed_from,omitempty"`
 
 	// Replaces names the indexes this UNIQUE or PRIMARY KEY addition takes over

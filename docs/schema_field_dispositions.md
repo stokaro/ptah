@@ -79,12 +79,12 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-567 fields are reachable from the desired schema, and each one carries
+568 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 462 | reaches rendered SQL on at least one target |
+| `ddl` | 463 | reaches rendered SQL on at least one target |
 | `comparison` | 39 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 15 | computed from other fields rather than authored |
@@ -175,7 +175,7 @@ migration nobody asked for.
 
 ### Compared fields that do not reach a plan by design
 
-64 exemptions, each with the reason it is right.
+65 exemptions, each with the reason it is right.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -211,6 +211,7 @@ migration nobody asked for.
 | `mssqlschema.Predicate.Type` | `sqlserver` | both | the fixture's other predicate is a BLOCK for every operation, and a second BLOCK beside it is refused, so no single change of the type is valid there. The predicate's other fields are reached |
 | `pgextension.DesiredExtension.IfNotExists` | `postgres`, `yugabytedb` | both | IF NOT EXISTS says how a statement behaves when the object exists; no catalog records it |
 | `schemamodel.Constraint.NotValid` | `cockroachdb`, `postgres`, `yugabytedb` | both | NOT VALID permits an unvalidated constraint and does not demand one: a validated one satisfies it, and no statement unvalidates a constraint. Without it, an unvalidated constraint plans VALIDATE CONSTRAINT |
+| `schemamodel.Constraint.ServerNamed` | `sqlserver` | both | it says the server chose the CHECK's name, so a render writes the CHECK unnamed; an unnamed CHECK pairs with one the server named by its condition, whichever name either side carries |
 | `schemamodel.Sequence.CachePerSession` | `cockroachdb` | both | no declaration names a sequence cache's scope, so the comparison keeps the scope the database holds and plans nothing for the scope alone: a declared cache=10 over a CockroachDB sequence created with PER SESSION CACHE 10 is in sync |
 | `pgpolicy.RoleSelector.Keyword` | `cockroachdb`, `postgres`, `yugabytedb` | both | a role keyword such as CURRENT_USER has no observation until a server resolves it, and the conversion refuses it; a connected comparison reads the server's resolution from pgpolicy.NormalizedPolicy.Roles |
 | `pgtype.DesiredDomain.Check` | `postgres`, `yugabytedb` | both | an offline comparison leaves a domain's CHECK and DEFAULT create-only and compares them only once a server has normalized them |
@@ -533,6 +534,7 @@ migration nobody asked for.
 | `schemamodel.Constraint.OnUpdate` | `ddl` | — |
 | `schemamodel.Constraint.Period` | `ddl` | — |
 | `schemamodel.Constraint.Requires` | `planning` | the objects, such as extensions, that must exist before this constraint can be created; it orders the statements and appears in none of them |
+| `schemamodel.Constraint.ServerNamed` | `ddl` | — |
 | `schemamodel.Constraint.StructName` | `ddl` | — |
 | `schemamodel.Constraint.Table` | `ddl` | — |
 | `schemamodel.Constraint.Type` | `ddl` | — |

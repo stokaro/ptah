@@ -217,7 +217,10 @@ func pairHeldChecks(
 // answers, and otherwise `<table>_check`, then `<table>_check1` and on, past
 // the names in taken. Each name is marked
 // [schemamodel.Constraint.NameDerived], so a comparison lets a CHECK the
-// server named satisfy it as it lets one satisfy an unnamed declaration.
+// server named satisfy it as it lets one satisfy an unnamed declaration. A
+// CHECK a description read under a name the server chose
+// ([schemamodel.Constraint.ServerNamed]) stays unnamed, as its declaration
+// was.
 func nameTableChecks(database *schemamodel.Database, table schemamodel.Table, taken map[string]struct{}, dialect string) {
 	var columns []string
 	for _, field := range database.Fields {
@@ -231,7 +234,7 @@ func nameTableChecks(database *schemamodel.Database, table schemamodel.Table, ta
 	}
 	ordinal := 0
 	for i, constraint := range database.Constraints {
-		if !unnamedCheck(constraint) || !ConstraintBelongsToTable(constraint, table) {
+		if !unnamedCheck(constraint) || constraint.ServerNamed || !ConstraintBelongsToTable(constraint, table) {
 			continue
 		}
 		name, written := WrittenTableCheckName(dialect, table.Name, constraint.CheckExpression, columns, used)

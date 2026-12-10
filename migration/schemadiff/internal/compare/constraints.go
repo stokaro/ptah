@@ -119,8 +119,8 @@ func ConstraintsWithSemantics(
 		}
 	}
 
-	renamed := renamedPrimaryKeys(genConstraints, dbConstraints, dialect, semantics)
-	markRenamedPrimaryKeys(diff.ConstraintsAdded, renamed, dbConstraints, semantics)
+	renamed := renamedConstraints(genConstraints, dbConstraints, dialect, checkExpressionsOf(opts), semantics)
+	markRenamedConstraints(diff.ConstraintsAdded, renamed, dbConstraints, semantics)
 
 	// Find modified constraints (constraints that exist in both but have different definitions)
 	underRemovedKey := foreignKeysOverRemovedKeys(genConstraints, constraintsLessRenames(dbConstraints, renamed), database, diff, dialect, semantics, opts)

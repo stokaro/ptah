@@ -540,6 +540,13 @@ type Constraint struct {
 	// the declaration named none. See [Field.ForeignKeyNameDerived].
 	NameDerived bool
 
+	// ServerNamed marks a CHECK or UNIQUE a description of a database read
+	// under a name the server chose ([ptah.run/catalog.Constraint.GeneratedName]).
+	// The description leaves it unnamed, and a render writes it with no name,
+	// as its declaration was, so the server names it again. Ptah names no
+	// such CHECK itself, where it names an unnamed CHECK of any other source.
+	ServerNamed bool
+
 	// UsingMethod is the index access method of a PRIMARY KEY.
 	UsingMethod string
 

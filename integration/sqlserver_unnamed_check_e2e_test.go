@@ -129,11 +129,12 @@ func TestSQLServerServerNamedCheckE2E(t *testing.T) {
 // TestSQLServerServerNamedCheckDescriptionE2E describes a database whose
 // CHECK the server named, with schema inspect, and plans the description back
 // against that database, which finds it synced. The description writes the
-// CHECK under the name Ptah writes, items_n_check, since the server's name,
+// CHECK with no name, as it was declared, since the server's name,
 // CK__items__n__4CA06362 or similar, differs from one database to the next.
-// The comparison pairs that declared name with the server's CHECK of the same
-// condition; paired by name alone, the description plans to drop the CHECK
-// and add it again on the database it came from.
+// The comparison pairs the unnamed declaration with the server's CHECK of the
+// same condition. Written as items_n_check, the name Ptah writes for an
+// unnamed CHECK of a schema file, the description renames the CHECK on the
+// database it came from.
 func TestSQLServerServerNamedCheckDescriptionE2E(t *testing.T) {
 	c := qt.New(t)
 	database, _ := sqlServerUnnamedCheckDatabase(c)
@@ -148,7 +149,93 @@ func TestSQLServerServerNamedCheckDescriptionE2E(t *testing.T) {
 	plan := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", description, "--dry-run")
 
 	c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
-	c.Assert(inspected.Stdout, qt.Contains, "CONSTRAINT [items_n_check] CHECK (([n]>(0)))")
+	c.Assert(inspected.Stdout, qt.Contains, "CHECK (([n]>(0)))")
+	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "items_n_check")
 	c.Assert(plan.ExitCode, qt.Equals, 0, historyComment(plan))
 	c.Assert(plan.Stdout, qt.Contains, "Schema is synced, no changes to be made.")
+}
+
+// sqlServerNamedCheckSchema is table items with a CHECK the author names
+// name, as a schema file for SQL Server writes it.
+func sqlServerNamedCheckSchema(c *qt.C, name string) string {
+	c.Helper()
+	schema := filepath.Join(c.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(schema, []byte("CREATE TABLE items (id INT NOT NULL PRIMARY KEY, n INT NULL, CONSTRAINT "+name+" CHECK (n > 0));\n"), 0o600), qt.IsNil)
+	return schema
+}
+
+// sqlServerServerNamedCheckDatabase is a SQL Server database whose table
+// items holds the CHECK (n > 0) under the name the server chose.
+func sqlServerServerNamedCheckDatabase(c *qt.C) string {
+	c.Helper()
+	database, _ := sqlServerUnnamedCheckDatabase(c)
+	execOn(c, database,
+		"CREATE TABLE items (id INT NOT NULL PRIMARY KEY, n INT NULL)",
+		"ALTER TABLE items ADD CHECK (n > 0)",
+	)
+	return database
+}
+
+// TestSQLServerServerNamedCheckRenameE2E applies a schema that names the CHECK
+// the server named, CK__items__n__4CA06362 or similar. The author asked for
+// the name, so the apply renames the server's CHECK with sp_rename, the CHECK
+// reads back under the written name from sys.check_constraints, the next plan
+// finds the schema synced, and a statement that drops the CHECK by that name
+// succeeds. That holds for items_n_check, the name Ptah writes for an unnamed
+// CHECK, too. Paired with the server's CHECK as one, the plan reads synced and
+// the DROP CONSTRAINT fails with error 3728.
+func TestSQLServerServerNamedCheckRenameE2E(t *testing.T) {
+	tests := []struct {
+		name     string
+		declared string
+		held     string
+	}{
+		{name: "the name Ptah writes for an unnamed CHECK", declared: "items_n_check", held: "items_n_check 0 ([n]>(0))"},
+		{name: "another name", declared: "ck_n", held: "ck_n 0 ([n]>(0))"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerServerNamedCheckDatabase(c)
+			schema := sqlServerNamedCheckSchema(c, test.declared)
+
+			applied := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", schema, "--auto-approve")
+			held := heldColumns(c, database, sqlServerChecks)
+			again := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", schema, "--dry-run")
+			execOn(c, database, "ALTER TABLE items DROP CONSTRAINT "+test.declared)
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(applied.Stdout, qt.Contains, "EXEC sp_rename N'[CK__items__n__")
+			c.Assert(applied.Stdout, qt.Contains, "', N'"+test.declared+"', N'OBJECT';")
+			c.Assert(applied.Stdout, qt.Not(qt.Contains), "DROP CONSTRAINT")
+			c.Assert(held, qt.Equals, test.held)
+			c.Assert(again.ExitCode, qt.Equals, 0, historyComment(again))
+			c.Assert(again.Stdout, qt.Contains, "Schema is synced, no changes to be made.")
+		})
+	}
+}
+
+// TestSQLServerServerNamedCheckRenameRollbackE2E fails the apply that renames
+// the server's CHECK on a statement after the rename: a database trigger
+// refuses the DROP TABLE of a table the schema leaves out. The rename runs in
+// the apply's transaction, so the CHECK keeps the name the server chose.
+// Committed on its own, the rename would stay behind a failed apply.
+func TestSQLServerServerNamedCheckRenameRollbackE2E(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerServerNamedCheckDatabase(c)
+	execOn(c, database,
+		"CREATE TABLE other (id INT NOT NULL PRIMARY KEY)",
+		"CREATE TRIGGER no_table_drops ON DATABASE FOR DROP_TABLE AS THROW 50000, 'no table drops here', 1;",
+	)
+	schema := sqlServerNamedCheckSchema(c, "items_n_check")
+
+	applied := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", schema, "--auto-approve")
+	states := heldColumns(c, database, sqlServerCheckStates)
+	names := heldColumns(c, database, sqlServerChecks)
+
+	c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, historyComment(applied))
+	c.Assert(applied.Stdout, qt.Contains, "EXEC sp_rename N'[CK__items__n__")
+	c.Assert(applied.Stderr, qt.Contains, "no table drops here")
+	c.Assert(states, qt.Equals, "1 ([n]>(0))")
+	c.Assert(names, qt.Matches, `CK__items__n__[0-9A-F]+ 1 \(\[n\]>\(0\)\)`)
 }

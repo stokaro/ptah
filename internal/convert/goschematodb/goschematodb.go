@@ -631,6 +631,7 @@ func toDBConstraints(declared *schemamodel.Database, tables map[string]schemamod
 		dbConstraint := catalog.Constraint{
 			Facets:         constraint.Facets,
 			Name:           constraint.Name,
+			GeneratedName:  constraint.ServerNamed,
 			TableName:      tableName,
 			Schema:         schema,
 			Type:           constraint.Type,

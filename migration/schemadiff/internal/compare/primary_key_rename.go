@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
@@ -42,8 +43,32 @@ func renamedPrimaryKeys(
 	return renamed
 }
 
-// markRenamedPrimaryKeys records on each addition the live key it renames.
-func markRenamedPrimaryKeys(
+// renamedConstraints is every live constraint a declared one renames in place,
+// keyed by the live constraint's table and name: the primary keys
+// ([renamedPrimaryKeys]) and the CHECKs the server named
+// ([renamedServerNamedChecks]).
+func renamedConstraints(
+	genConstraints map[tableMemberKey]schemamodel.Constraint,
+	dbConstraints map[tableMemberKey]catalog.Constraint,
+	dialect string,
+	checks map[string]config.CheckExpression,
+	semantics identifier.Semantics,
+) map[tableMemberKey]schemamodel.Constraint {
+	renamed := renamedPrimaryKeys(genConstraints, dbConstraints, dialect, semantics)
+	checkRenames := renamedServerNamedChecks(genConstraints, dbConstraints, dialect, checks, semantics)
+	if len(checkRenames) == 0 {
+		return renamed
+	}
+	if renamed == nil {
+		renamed = make(map[tableMemberKey]schemamodel.Constraint, len(checkRenames))
+	}
+	maps.Copy(renamed, checkRenames)
+	return renamed
+}
+
+// markRenamedConstraints records on each addition the live key or CHECK it
+// renames.
+func markRenamedConstraints(
 	additions difftypes.ConstraintAdditions,
 	renamed map[tableMemberKey]schemamodel.Constraint,
 	dbConstraints map[tableMemberKey]catalog.Constraint,
