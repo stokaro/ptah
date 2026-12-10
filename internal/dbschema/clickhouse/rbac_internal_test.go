@@ -339,6 +339,13 @@ func answerClickHouse(query string, args []driver.NamedValue, server rbacServer)
 		return dbtest.QueryResult{Columns: []string{
 			"short_name", "table", "select_filter", "is_restrictive", "apply_to_all", "apply_to_list", "apply_to_except",
 		}}, nil
+	// The server's workload entity catalogs answer as an account granted them
+	// sees them: both listed and empty. Counted as unlisted, the read would
+	// record the entities as not described, which these tests do not ask about.
+	case strings.Contains(query, "name IN ('resources', 'workloads')"):
+		return dbtest.QueryResult{Columns: []string{"count()"}, Rows: [][]driver.Value{{uint64(2)}}}, nil
+	case strings.Contains(query, "FROM system.resources"), strings.Contains(query, "FROM system.workloads"):
+		return dbtest.QueryResult{Columns: []string{"name", "create_query"}}, nil
 	case strings.Contains(query, "SELECT count()"):
 		return dbtest.QueryResult{Columns: []string{"count()"}, Rows: [][]driver.Value{{uint64(0)}}}, nil
 	case strings.Contains(query, "FROM system.tables"), strings.Contains(query, "FROM system.columns"):

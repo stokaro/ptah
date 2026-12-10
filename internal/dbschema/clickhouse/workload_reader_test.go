@@ -9,6 +9,7 @@ import (
 	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/coverage"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
@@ -53,9 +54,19 @@ func answerWorkloadCatalogs(server workloadCatalogs, sent *[]string) dbtest.Quer
 	}
 }
 
+// workloadRead is what a read records about workload entities: the entities,
+// the feature coverage, the not-described records, and the workload entity
+// statements it sent.
+type workloadRead struct {
+	objects      schemaext.Objects
+	known        schemaext.Coverage
+	notDescribed coverage.Set
+	sent         []string
+}
+
 // readWorkloadEntities reads a database through a server of version and
 // capabilities that answers server.
-func readWorkloadEntities(c *qt.C, version string, caps capability.Capabilities, server workloadCatalogs) (schemaext.Objects, schemaext.Coverage, []string) {
+func readWorkloadEntities(c *qt.C, version string, caps capability.Capabilities, server workloadCatalogs) workloadRead {
 	c.Helper()
 	var sent []string
 	db := dbtest.Open(c, answerWorkloadCatalogs(server, &sent))
@@ -64,7 +75,7 @@ func readWorkloadEntities(c *qt.C, version string, caps capability.Capabilities,
 	entities := schema.FeatureObjects.Select(func(ref objectidentity.ID) bool {
 		return ref.Kind == objectidentity.Kind(chschema.WorkloadEntityKind)
 	})
-	return entities, schema.FeatureCoverage, sent
+	return workloadRead{objects: entities, known: schema.FeatureCoverage, notDescribed: schema.NotDescribed, sent: sent}
 }
 
 // TestReaderReadSchema_RecordsNoWorkloadEntitiesBefore2411 reads ClickHouse
@@ -75,13 +86,65 @@ func readWorkloadEntities(c *qt.C, version string, caps capability.Capabilities,
 func TestReaderReadSchema_RecordsNoWorkloadEntitiesBefore2411(t *testing.T) {
 	c := qt.New(t)
 
-	objects, coverage, sent := readWorkloadEntities(c, "24.10.4.191", capability.ClickHouse24(), workloadCatalogs{})
+	read := readWorkloadEntities(c, "24.10.4.191", capability.ClickHouse24(), workloadCatalogs{})
 
-	c.Assert(sent, qt.HasLen, 0)
-	c.Assert(objects.Len(), qt.Equals, 0)
-	c.Assert(coverage.Lookup(chschema.WorkloadEntityKind, chschema.WorkloadEntityRef("team")), qt.DeepEquals,
+	c.Assert(read.sent, qt.HasLen, 0)
+	c.Assert(read.objects.Len(), qt.Equals, 0)
+	c.Assert(read.known.Lookup(chschema.WorkloadEntityKind, chschema.WorkloadEntityRef("team")), qt.DeepEquals,
 		schemaext.Knowledge{State: schemaext.Complete})
-	c.Assert(coverage.SubjectRecords(), qt.HasLen, 0)
+	c.Assert(read.known.SubjectRecords(), qt.HasLen, 0)
+	c.Assert(read.notDescribed.IsZero(), qt.IsTrue)
+}
+
+// TestReaderReadSchema_RecordsNothingForAVersionTheLadderCannotRead reads a
+// server whose version the capability ladder cannot read, or a reader built
+// without one. The read asks neither catalog and records nothing, so the kind
+// stays not inspected: the dialect default those capabilities resolve to lacks
+// the key, and a read that trusted it would claim the server holds no entity.
+func TestReaderReadSchema_RecordsNothingForAVersionTheLadderCannotRead(t *testing.T) {
+	for _, version := range []string{"", "not-a-version"} {
+		t.Run(fmt.Sprintf("%q", version), func(t *testing.T) {
+			c := qt.New(t)
+
+			read := readWorkloadEntities(c, version, capability.ClickHouse24(), workloadCatalogs{listed: 2})
+
+			c.Assert(read.sent, qt.HasLen, 0)
+			c.Assert(read.objects.Len(), qt.Equals, 0)
+			c.Assert(read.known.Lookup(chschema.WorkloadEntityKind, chschema.WorkloadEntityRef("team")).State, qt.Equals,
+				schemaext.Uninspected)
+			c.Assert(read.notDescribed.IsZero(), qt.IsTrue)
+		})
+	}
+}
+
+// TestReaderReadSchema_AsksTheLadderAboutTheServerNotThePlannedCapabilities
+// reads servers whose capabilities name another release, as --server-version
+// pins them. Whether the server holds workload entities is decided from its
+// own version, so a 26.11 server read for a 24.10 plan asks both catalogs and
+// a 24.10 server read for a 26.11 plan asks neither. A version newer than the
+// newest measured line holds them too.
+func TestReaderReadSchema_AsksTheLadderAboutTheServerNotThePlannedCapabilities(t *testing.T) {
+	tests := []struct {
+		name     string
+		version  string
+		caps     capability.Capabilities
+		wantSent int
+	}{
+		{name: "26.11 server, 24.10 plan", version: "26.11.9.22", caps: capability.ClickHouse24(), wantSent: 3},
+		{name: "24.10 server, 26.11 plan", version: "24.10.4.191", caps: capability.ClickHouse2611(), wantSent: 0},
+		{name: "server newer than the newest measured line", version: "27.3.1.1", caps: capability.ClickHouse2611(), wantSent: 3},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			read := readWorkloadEntities(c, test.version, test.caps, workloadCatalogs{listed: 2})
+
+			c.Assert(read.sent, qt.HasLen, test.wantSent)
+			c.Assert(read.known.Lookup(chschema.WorkloadEntityKind, chschema.WorkloadEntityRef("team")), qt.DeepEquals,
+				schemaext.Knowledge{State: schemaext.Complete})
+		})
+	}
 }
 
 // TestReaderReadSchema_ReadsWorkloadEntities reads both catalogs of a server
@@ -90,20 +153,21 @@ func TestReaderReadSchema_RecordsNoWorkloadEntitiesBefore2411(t *testing.T) {
 func TestReaderReadSchema_ReadsWorkloadEntities(t *testing.T) {
 	c := qt.New(t)
 
-	objects, coverage, sent := readWorkloadEntities(c, "26.11.9.22", capability.ClickHouse2611(), workloadCatalogs{
+	read := readWorkloadEntities(c, "26.11.9.22", capability.ClickHouse2611(), workloadCatalogs{
 		listed:    2,
 		resources: [][]driver.Value{{"io", "CREATE RESOURCE io (READ DISK default)"}},
 		workloads: [][]driver.Value{{"all", "CREATE WORKLOAD `all`"}},
 	})
 
-	c.Assert(sent, qt.HasLen, 3)
-	all, err := objects.All()
+	c.Assert(read.sent, qt.HasLen, 3)
+	all, err := read.objects.All()
 	c.Assert(err, qt.IsNil)
 	c.Assert(all, qt.HasLen, 2)
 	c.Assert(all[0].Ref, qt.DeepEquals, chschema.WorkloadEntityRef("all"))
 	c.Assert(all[1].Ref, qt.DeepEquals, chschema.WorkloadEntityRef("io"))
-	c.Assert(coverage.Lookup(chschema.WorkloadEntityKind, chschema.WorkloadEntityRef("team")), qt.DeepEquals,
+	c.Assert(read.known.Lookup(chschema.WorkloadEntityKind, chschema.WorkloadEntityRef("team")), qt.DeepEquals,
 		schemaext.Knowledge{State: schemaext.Complete})
+	c.Assert(read.notDescribed.IsZero(), qt.IsTrue)
 }
 
 // TestReaderReadSchema_LeavesWorkloadEntitiesUninspectedForARestrictedAccount
@@ -111,35 +175,40 @@ func TestReaderReadSchema_ReadsWorkloadEntities(t *testing.T) {
 // account system.tables lists fewer of them to. Measured on 24.11.5, 25.8.33
 // and 26.11.9: an account granted SELECT on its own database alone counts
 // neither. The kind is not inspected rather than one the server cannot hold,
-// and the read asks no catalog.
+// the read asks no catalog, and it records `not-described workload_entity`,
+// which an export of the read carries in its header.
 func TestReaderReadSchema_LeavesWorkloadEntitiesUninspectedForARestrictedAccount(t *testing.T) {
 	for _, listed := range []uint64{0, 1} {
 		t.Run(fmt.Sprintf("%d listed", listed), func(t *testing.T) {
 			c := qt.New(t)
 
-			objects, coverage, sent := readWorkloadEntities(c, "24.11.5.49", capability.ClickHouse2411(), workloadCatalogs{listed: listed})
+			read := readWorkloadEntities(c, "24.11.5.49", capability.ClickHouse2411(), workloadCatalogs{listed: listed})
 
-			c.Assert(sent, qt.HasLen, 1)
-			c.Assert(objects.Len(), qt.Equals, 0)
-			c.Assert(coverage.Lookup(chschema.WorkloadEntityKind, chschema.WorkloadEntityRef("team")), qt.DeepEquals,
+			c.Assert(read.sent, qt.HasLen, 1)
+			c.Assert(read.objects.Len(), qt.Equals, 0)
+			c.Assert(read.known.Lookup(chschema.WorkloadEntityKind, chschema.WorkloadEntityRef("team")), qt.DeepEquals,
 				schemaext.Knowledge{State: schemaext.Uninspected, Reason: fmt.Sprintf(
 					"the account sees %d of system.resources and system.workloads in system.tables, "+
 						"which lists a system table only to an account granted it", listed)})
+			c.Assert(read.notDescribed.Objects, qt.DeepEquals,
+				[]coverage.Object{coverage.Refused(chschema.WorkloadEntityNotDescribed)})
 		})
 	}
 }
 
 // TestReaderReadSchema_LeavesWorkloadEntitiesUninspectedForARefusedRead reads
 // a server whose account sees both catalogs and may not read them, code 497:
-// the kind is not inspected.
+// the kind is not inspected, and the read records it as not described.
 func TestReaderReadSchema_LeavesWorkloadEntitiesUninspectedForARefusedRead(t *testing.T) {
 	c := qt.New(t)
 
-	objects, coverage, _ := readWorkloadEntities(c, "26.11.9.22", capability.ClickHouse2611(), workloadCatalogs{
+	read := readWorkloadEntities(c, "26.11.9.22", capability.ClickHouse2611(), workloadCatalogs{
 		listed: 2, refusal: &clickhousedriver.Exception{Code: 497, Name: "ACCESS_DENIED", Message: "lowpriv: Not enough privileges."},
 	})
 
-	c.Assert(objects.Len(), qt.Equals, 0)
-	c.Assert(coverage.Lookup(chschema.WorkloadEntityKind, chschema.WorkloadEntityRef("team")), qt.DeepEquals,
+	c.Assert(read.objects.Len(), qt.Equals, 0)
+	c.Assert(read.known.Lookup(chschema.WorkloadEntityKind, chschema.WorkloadEntityRef("team")), qt.DeepEquals,
 		schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the account may not read system.resources"})
+	c.Assert(read.notDescribed.Objects, qt.DeepEquals,
+		[]coverage.Object{coverage.Refused(chschema.WorkloadEntityNotDescribed)})
 }

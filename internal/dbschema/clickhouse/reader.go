@@ -49,11 +49,12 @@ type Reader struct {
 	caps   capability.Capabilities
 
 	// version is what `SELECT version()` answered, e.g. "26.7.3.19", or empty
-	// for a reader built without one. Nothing branches on it: the RBAC reads
-	// name only catalog columns the oldest declared line already has, which is
-	// the simpler answer and the one that cannot drift. It is carried so a
-	// failing catalog read can say which server refused it -- see
-	// [Reader.onServer].
+	// for a reader built without one. A failing catalog read names the server
+	// that refused it from it (see [Reader.onServer]), and the workload entity
+	// read asks the capability ladder whether this server holds any (see
+	// [Reader.readWorkloadEntityState]). The RBAC reads do not branch on it:
+	// they name only catalog columns the oldest declared line already has,
+	// which is the simpler answer and the one that cannot drift.
 	version string
 }
 

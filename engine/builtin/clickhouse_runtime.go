@@ -66,8 +66,15 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 	// read whose account may not read system.row_policies, describes none of
 	// the owner's row policies either, so a plan from it keeps the policies
 	// the server holds.
+	//
+	// A read whose account could not inspect the server's workload entities
+	// records the owner's own kind for them, which a document exported from
+	// it carries in its header, and the kind limits the owner's workload
+	// entities in the same way.
+	provider.CoverageKinds = append(provider.CoverageKinds, chschema.WorkloadEntityNotDescribed)
 	provider.CoverageLimits = append(provider.CoverageLimits,
-		schemaext.LimitMapping{Header: coverage.Policy, Model: chschema.RowPolicyKind, Names: rowPolicyNames})
+		schemaext.LimitMapping{Header: coverage.Policy, Model: chschema.RowPolicyKind, Names: namedObjectNames},
+		schemaext.LimitMapping{Header: chschema.WorkloadEntityNotDescribed, Model: chschema.WorkloadEntityKind, Names: namedObjectNames})
 	provider.Comparisons = []engine.ObjectComparison{
 		{Target: name, Kinds: []schemaext.Kind{chschema.RowPolicyKind},
 			ChangeKinds: []schemaext.Kind{chdiff.RowPolicyKind}, OutlivesParent: true, Service: chcompare.RowPolicyService{}},
@@ -146,8 +153,8 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 	}
 }
 
-// rowPolicyNames are the spellings a not-described record may name a row
-// policy by: its name as written and as compared.
-func rowPolicyNames(ref objectidentity.ID) []string {
+// namedObjectNames are the spellings a not-described record may name a row
+// policy or a workload entity by: its name as written and as compared.
+func namedObjectNames(ref objectidentity.ID) []string {
 	return []string{ref.Name.Source, ref.Name.Normalized}
 }
