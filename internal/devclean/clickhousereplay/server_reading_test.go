@@ -19,11 +19,13 @@ import (
 // formatQuery prints printed back for every statement, or, where printed is
 // empty, the statement with its comments taken out, which is how the server
 // prints a statement every reader reads alike. sent records the texts
-// formatQuery was asked to print.
+// formatQuery was asked to print, and queries, where it is set, the queries
+// that asked.
 type printingServer struct {
 	printed string
 	err     error
 	sent    *[]string
+	queries *[]string
 }
 
 func (s printingServer) QueryRowContext(_ context.Context, query string, args ...any) dataext.Row {
@@ -31,6 +33,9 @@ func (s printingServer) QueryRowContext(_ context.Context, query string, args ..
 	case strings.Contains(query, "formatQuery"):
 		statement := args[0].(string)
 		*s.sent = append(*s.sent, statement)
+		if s.queries != nil {
+			*s.queries = append(*s.queries, query)
+		}
 		printed := s.printed
 		if printed == "" {
 			printed = strings.TrimSpace(sqlutil.StripCommentsForSession(statement, "clickhouse", capability.Capabilities{}))
@@ -131,6 +136,24 @@ func TestSessionGuardValidate_HappyPathServerReading(t *testing.T) {
 			printed:   "SELECT 1",
 			wantSent:  []string{"-- nothing to run\nSELECT 1"},
 		},
+		{
+			name:      "the rows of an INSERT with settings",
+			statement: "INSERT INTO events SETTINGS async_insert = 0, wait_for_async_insert = 1 VALUES (1), (2)",
+			printed:   "INSERT INTO events SETTINGS async_insert = 0, wait_for_async_insert = 1 FORMAT Values",
+			wantSent:  []string{"INSERT INTO events SETTINGS async_insert = 0, wait_for_async_insert = 1 VALUES"},
+		},
+		{
+			name:      "a hex escape the server prints as the byte",
+			statement: `CREATE TABLE events (id UInt64) ENGINE = Merge(currentDatabase(), '^fr\x5ft$')`,
+			printed:   "CREATE TABLE events (`id` UInt64) ENGINE = Merge(currentDatabase(), '^fr_t$')",
+			wantSent:  []string{`CREATE TABLE events (id UInt64) ENGINE = Merge(currentDatabase(), '^fr\x5ft$')`},
+		},
+		{
+			name:      "a placeholder a plain view stores",
+			statement: "CREATE VIEW v AS SELECT x FROM t WHERE x = {p:Int32}",
+			printed:   "CREATE VIEW v AS SELECT x FROM t WHERE x = {p:Int32}",
+			wantSent:  []string{"CREATE VIEW v AS SELECT x FROM t WHERE x = {p:Int32}"},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -142,6 +165,53 @@ func TestSessionGuardValidate_HappyPathServerReading(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(sent, qt.DeepEquals, test.wantSent)
+		})
+	}
+}
+
+// The query that asks lifts max_query_size above twice the text it asks about,
+// since the bound literal escapes each backslash and quote, so a statement
+// the server runs is never refused for its size. An INSERT is asked about up
+// to its rows, whatever their size.
+func TestSessionGuardValidate_HappyPathQuerySize(t *testing.T) {
+	backslashes := "SELECT '" + strings.Repeat(`\\`, 75000) + "' AS s"
+	rows := strings.Repeat("(1), ", 80000) + "(1)"
+	tests := []struct {
+		name      string
+		statement string
+		wantSent  string
+		wantQuery string
+	}{
+		{
+			name:      "a short statement",
+			statement: "TRUNCATE TABLE events",
+			wantSent:  "TRUNCATE TABLE events",
+			wantQuery: "SELECT formatQuery(?) SETTINGS max_query_size = 262144",
+		},
+		{
+			name:      "a statement of 150 KB backslashes",
+			statement: backslashes,
+			wantSent:  backslashes,
+			wantQuery: "SELECT formatQuery(?) SETTINGS max_query_size = 301052",
+		},
+		{
+			name:      "an INSERT with settings and 400 KB of rows",
+			statement: "INSERT INTO events SETTINGS async_insert = 0 VALUES " + rows,
+			wantSent:  "INSERT INTO events SETTINGS async_insert = 0 VALUES",
+			wantQuery: "SELECT formatQuery(?) SETTINGS max_query_size = 262144",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var sent, queries []string
+
+			err := sessionGuard(c, printingServer{sent: &sent, queries: &queries}).
+				Validate(test.statement, replay.Scope{Database: "ptah_dev"})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(sent, qt.DeepEquals, []string{test.wantSent})
+			c.Assert(queries, qt.DeepEquals, []string{test.wantQuery})
 		})
 	}
 }
@@ -180,8 +250,8 @@ func TestSessionGuardValidate_FailurePathServerReading(t *testing.T) {
 			printed:   "CREATE TABLE events\n(\n    `id` UInt64\n)\nENGINE = URL('http://127.0.0.1:1/x', CSV)",
 			wantErr: `clickhouse migration replay rejects statement the server reads otherwise because ClickHouse prints it back ` +
 				`without comments and in its own quoting, and in that reading the guard refuses URL table engine, because ` +
-				`its effects cannot be confined to the dev database; write it without the comments, quotes or heredoc tags ` +
-				`the two read apart, as formatQuery prints it back`,
+				`its effects cannot be confined to the dev database; write the statement as formatQuery prints it back, ` +
+				`and confine what it does to the dev database`,
 		},
 		{
 			name:      "a replica path another table may own",
@@ -193,31 +263,34 @@ func TestSessionGuardValidate_FailurePathServerReading(t *testing.T) {
 			name:      "another table",
 			statement: "CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id",
 			printed:   "CREATE TABLE other (`id` UInt64) ENGINE = MergeTree ORDER BY id",
-			wantErr:   `.* the server reads it as acting on "TABLE \\"other\\"" where the guard reads "TABLE \\"events\\"";.*`,
+			wantErr: `.* the server reads it as acting on "TABLE \\"other\\"" where the guard reads "TABLE \\"events\\""; ` +
+				`write the name of the object it acts on so that formatQuery prints what the text shows: a comment, ` +
+				`a typographic quote, a heredoc tag or an escape in or around them is read one way by Ptah and another by the server`,
 		},
 		{
 			name:      "another string argument of an engine both accept",
 			statement: "CREATE TABLE events (id UInt64) ENGINE = Merge(currentDatabase(), '^a')",
 			printed:   "CREATE TABLE events (`id` UInt64) ENGINE = Merge(currentDatabase(), '^b')",
-			wantErr:   `.* the server reads the engine clauses \[MERGE\("\^b"\)\] where the guard reads \[MERGE\("\^a"\)\];.*`,
+			wantErr:   `.* the server reads the engine clauses \[MERGE\("\^b"\)\] where the guard reads \[MERGE\("\^a"\)\]; write the engine clauses and their arguments so .*`,
 		},
 		{
 			name:      "another table written to",
 			statement: "INSERT INTO a SELECT 1",
 			printed:   "INSERT INTO b SELECT 1",
-			wantErr:   `.* the server reads the written-to names \["b"\] where the guard reads \["a"\];.*`,
+			wantErr:   `.* the server reads the written-to names \["b"\] where the guard reads \["a"\]; write the names after INTO and TO so .*`,
 		},
 		{
 			name:      "a statement in text the guard reads as comments",
 			statement: "-- nothing to run",
 			printed:   "TRUNCATE TABLE events",
-			wantErr:   `.* the server reads a statement in text the guard reads as comments;.*`,
+			wantErr:   `.* the server reads a statement in text the guard reads as comments; remove the text, or write it as a statement outside the comments`,
 		},
 		{
 			name:      "a table UUID the server does not read where the replay puts it",
 			statement: "CREATE TABLE events (id UInt64) ENGINE = ReplicatedMergeTree ORDER BY id",
 			printed:   "CREATE TABLE events (`id` UInt64) ENGINE = ReplicatedMergeTree ORDER BY id",
-			wantErr:   `.* with the table UUID the replay adds, the server reads the table UUID "" where the guard reads "[0-9a-f-]{36}";.*`,
+			wantErr: `.* with the table UUID the replay adds after the table name, the server reads the table UUID "" where the guard ` +
+				`reads "[0-9a-f-]{36}"; write the table name and the text after it so .*`,
 		},
 	}
 	for _, test := range tests {
@@ -232,6 +305,21 @@ func TestSessionGuardValidate_FailurePathServerReading(t *testing.T) {
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})
 	}
+}
+
+// A run that trusts its SQL still asks the server how it reads a statement,
+// and refuses one the server reads as acting on another object: the guard
+// can only say where a statement acts from a reading the server shares.
+func TestSessionGuardValidate_FailurePathServerReadingOnATrustedRun(t *testing.T) {
+	c := qt.New(t)
+	var sent []string
+
+	err := sessionGuard(c, printingServer{printed: "CREATE TABLE other (`id` UInt64) ENGINE = MergeTree ORDER BY id", sent: &sent}).
+		Validate("CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id", replay.Scope{Database: "ptah_dev", TrustedSQL: true})
+
+	c.Assert(err, qt.ErrorIs, replay.ErrRefused)
+	c.Assert(err, qt.ErrorMatches, `.* the server reads it as acting on "TABLE \\"other\\"" where the guard reads "TABLE \\"events\\""; .*`)
+	c.Assert(sent, qt.DeepEquals, []string{"CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id"})
 }
 
 // errNotRead is the error of a server that cannot print a statement back.

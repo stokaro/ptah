@@ -18,11 +18,14 @@ import (
 // created or dropped, a row policy and a named collection; GRANT and REVOKE; ON
 // CLUSTER, which runs the statement on other nodes too; a write to another
 // database or through a table function; and a table engine, a dictionary
-// source, BACKUP, FREEZE, UNFREEZE and INTO OUTFILE, which move data across the
-// server's edge.
+// source, a table setting that defines a disk or names a Keeper path
+// ([externalStorageSetting]), BACKUP, FREEZE, UNFREEZE and INTO OUTFILE, which
+// move data across the server's edge.
 //
 // It keeps every refusal that protects the run: USE, SET ROLE and SET DEFAULT
-// ROLE, which change the replay's session; SYSTEM and a global SET, which act
+// ROLE, which change the replay's session; a query parameter, set or used
+// ([refuseQueryParameterSet], [refuseQueryParameter]), whose value the server
+// fills in after the guard reads the statement; SYSTEM and a global SET, which act
 // on the server, but for the STOP MERGES and START MERGES of one table in the
 // dev database ([confinedClickHouseMergeControl]); ALTER of a database, user or role, a quota and a settings
 // profile, which can change the database or the limits and settings the run's
@@ -40,11 +43,22 @@ func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope,
 	if containsClickHouseKeywordSequence(tokens, "PARALLEL", "WITH") {
 		return replay.Refuse(platform.ClickHouse, "PARALLEL WITH")
 	}
+	if err := refuseQueryParameterSet(tokens); err != nil {
+		return err
+	}
+	if err := refuseQueryParameter(tokens); err != nil {
+		return err
+	}
 	if err := rejectClickHouseGlobalMutation(tokens, scope); err != nil {
 		return err
 	}
 	if source := unsafeClickHouseDictionarySource(tokens); source != "" && !scope.TrustedSQL {
 		return replay.Refuse(platform.ClickHouse, source+" dictionary source")
+	}
+	if !scope.TrustedSQL {
+		if err := refuseExternalStorageSetting(tokens); err != nil {
+			return err
+		}
 	}
 	if err := refuseUnconfinedClickHouseEngine(tokens, scope, placement); err != nil {
 		return err
@@ -105,6 +119,16 @@ func refuseUnconfinedEngines(tokens []lexer.Token, object createdObject, engines
 		}
 		if engine == "" {
 			engine = tokens[engineIndex].Value
+		}
+		if embeddedRocksDBDirectory(tokens, engineIndex) {
+			return &replay.Refusal{
+				Dialect:   platform.ClickHouse,
+				Operation: "EmbeddedRocksDB directory",
+				Reason: "the table keeps its data in the directory the second argument names, which another " +
+					"table may name too and which the cleanup does not remove",
+				Remedy: "leave the directory out, EmbeddedRocksDB or EmbeddedRocksDB(ttl), so the table keeps " +
+					"its data under its own path",
+			}
 		}
 		if !isConfinedClickHouseEngine(engine) {
 			return replay.Refuse(platform.ClickHouse, engine+" table engine")

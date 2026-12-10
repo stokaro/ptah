@@ -285,6 +285,16 @@ type Options struct {
 	// One that is never closed runs to the end of the text. Unset, both are
 	// operator characters.
 	UnicodeQuotes bool
+	// ControlAndHexEscapes reads a backslash escape in a string as ClickHouse
+	// reads it, in place of the C-style set BackslashEscapes reads, when
+	// [StringValue] decodes the string: \a \b \e \f \n \r \t \v and \0 name
+	// control characters, \x and two hexadecimal digits one byte, and \N
+	// nothing; before a quote of any kind, a slash, an equals sign, a
+	// backslash or a control byte the backslash drops, and before any other
+	// character it stays. A \x without two hexadecimal digits is refused, as
+	// the server refuses it or reads a byte that differs by release line. It
+	// changes no token boundary: BackslashEscapes decides those.
+	ControlAndHexEscapes bool
 
 	// ByteStringEscapes reads b'...' the way PostgreSQLEscapeStrings reads
 	// E'...', a backslash escaping the next character, as CockroachDB reads

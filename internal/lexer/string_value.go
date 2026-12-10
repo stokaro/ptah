@@ -16,7 +16,8 @@ import (
 //
 //   - `'...'`, where a doubled quote stands for one, and where a backslash
 //     escapes the next character only when opts.BackslashEscapes is set, as
-//     MySQL and MariaDB read it;
+//     MySQL and MariaDB read it, or opts.ControlAndHexEscapes, as ClickHouse
+//     reads it;
 //   - `E'...'` when opts.PostgreSQLEscapeStrings is set, with PostgreSQL's
 //     backslash escapes;
 //   - `$tag$...$tag$`, whose text is taken exactly as written;
@@ -64,6 +65,8 @@ func StringValue(token string, opts Options) (string, bool) {
 			return "", false
 		}
 		return text, true
+	case opts.ControlAndHexEscapes:
+		return quotedValue(token, controlAndHexEscape)
 	case opts.BackslashEscapes:
 		return quotedValue(token, mysqlEscape)
 	default:
@@ -390,6 +393,45 @@ func mysqlEscape(text string) (string, int, bool) {
 	}
 	_, size := utf8.DecodeRuneInString(text)
 	return text[:size], size, true
+}
+
+// controlAndHexEscape decodes a backslash escape as
+// [Options.ControlAndHexEscapes] reads it.
+func controlAndHexEscape(text string) (string, int, bool) {
+	switch character := text[0]; character {
+	case 'x':
+		if len(text) < 3 || !isHexDigit(text[1]) || !isHexDigit(text[2]) {
+			return "", 0, false
+		}
+		return string([]byte{byteValue(text[1:3], 16)}), 3, true
+	case 'N':
+		return "", 1, true
+	case 'a':
+		return "\a", 1, true
+	case 'b':
+		return "\b", 1, true
+	case 'e':
+		return "\x1b", 1, true
+	case 'f':
+		return "\f", 1, true
+	case 'n':
+		return "\n", 1, true
+	case 'r':
+		return "\r", 1, true
+	case 't':
+		return "\t", 1, true
+	case 'v':
+		return "\v", 1, true
+	case '0':
+		return "\x00", 1, true
+	case '\\', '\'', '"', '`', '/', '=':
+		return text[:1], 1, true
+	default:
+		if character < 0x20 {
+			return text[:1], 1, true
+		}
+		return `\` + text[:1], 1, true
+	}
 }
 
 // hexValue reads hex digits as a code point.

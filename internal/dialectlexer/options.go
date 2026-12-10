@@ -112,6 +112,7 @@ func FromDescriptor(described descriptor.Dialect) lexer.Options {
 		DollarParameters:               lexical.DollarParameters,
 		LineCommentsEndAtLineFeed:      lexical.LineCommentsEndAtLineFeed,
 		UnicodeQuotes:                  lexical.UnicodeQuotes,
+		ControlAndHexEscapes:           lexical.ControlAndHexEscapes,
 		LiteralBacktickBackslashes:     described.Quoting.Style == descriptor.QuoteBacktick && !lexical.IdentifierBackslashEscapes,
 		DollarNames:                    lexical.DollarNames,
 		RoutineSourceDollarQuotes:      lexical.DollarNames && len(described.Grammar.Routines.ExternalLanguages) > 0,

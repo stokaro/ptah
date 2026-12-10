@@ -44,6 +44,21 @@ import (
 // formatQuery and to a run alike.
 const formatQueryStatement = "SELECT formatQuery(?)"
 
+// defaultMaxQuerySize is the max_query_size of 24.10 and 26.11, in bytes.
+const defaultMaxQuerySize = 262144
+
+// probeQuery asks the server for its reading of text with a max_query_size
+// that fits it. The bound literal escapes each backslash and quote of text, so
+// the query is at most twice as long as text and a few bytes more, and a
+// statement close to the server's limit, which the server runs, would not fit
+// in the query that asks about it. Measured on 24.10 and 26.11, the query's
+// own SETTINGS clause lifts the limit for the query and for the statement
+// formatQuery parses: a 200 KB statement of backslashes is refused "Max query
+// size exceeded" without it and printed with it.
+func probeQuery(text string) string {
+	return fmt.Sprintf("%s SETTINGS max_query_size = %d", formatQueryStatement, max(2*len(text)+1024, defaultMaxQuerySize))
+}
+
 // emptyStatementProbe follows a statement the guard reads no token in, such as
 // one that is all comments, so formatQuery has a statement to print. The
 // server prints the probe alone when it reads the text before it as comments
@@ -66,7 +81,7 @@ type serverReader struct {
 // read returns the server's printed reading of stmt.
 func (r serverReader) read(stmt string) (string, error) {
 	var printed string
-	if err := r.session.QueryRowContext(r.ctx, formatQueryStatement, stmt).Scan(&printed); err != nil {
+	if err := r.session.QueryRowContext(r.ctx, probeQuery(stmt), stmt).Scan(&printed); err != nil {
 		return "", err
 	}
 	return printed, nil
@@ -116,7 +131,8 @@ func (r serverReader) confirmRewrite(stmt string, want statementReading, placeme
 	}
 	want.uuid = probe
 	if got := readStatement(replay.Tokens(printed, lexerOptions())); !got.equal(want) {
-		return readsOtherwise("with the table UUID the replay adds, " + want.difference(got))
+		return readsOtherwise(differsIn("the table name and the text after it",
+			"with the table UUID the replay adds after the table name, "+want.difference(got).how))
 	}
 	return nil
 }
@@ -129,7 +145,10 @@ func (r serverReader) confirmEmpty(stmt string) error {
 		return err
 	}
 	if printed != emptyStatementProbe {
-		return readsOtherwise("the server reads a statement in text the guard reads as comments")
+		return readsOtherwise(reading{
+			how:    "the server reads a statement in text the guard reads as comments",
+			remedy: "remove the text, or write it as a statement outside the comments",
+		})
 	}
 	return nil
 }
@@ -145,35 +164,51 @@ func (r serverReader) readBack(text string) (string, error) {
 	return printed, nil
 }
 
+// reading is how the server's reading of a statement differs from the
+// guard's, and what to change so the two agree.
+type reading struct {
+	how    string
+	remedy string
+}
+
 // readsOtherwise is the refusal of a statement the server reads otherwise
-// than the guard, for the reason how says.
-func readsOtherwise(how string) error {
+// than the guard, as differs says.
+func readsOtherwise(differs reading) error {
 	return &replay.Refusal{
 		Dialect:   platform.ClickHouse,
 		Operation: "statement the server reads otherwise",
-		Reason:    "ClickHouse prints it back without comments and in its own quoting, and " + how,
-		Remedy: "write it without the comments, quotes or heredoc tags the two read apart, " +
-			"as formatQuery prints it back",
+		Reason:    "ClickHouse prints it back without comments and in its own quoting, and " + differs.how,
+		Remedy:    differs.remedy,
 	}
 }
 
 // printedRefusal says why the guard refuses the server's reading of a
-// statement it accepted as written.
-func printedRefusal(err error) string {
+// statement it accepted as written, with that refusal's remedy.
+func printedRefusal(err error) reading {
 	var refusal *replay.Refusal
 	if !errors.As(err, &refusal) {
-		return "the guard cannot read that reading: " + err.Error()
+		return reading{
+			how:    "the guard cannot read that reading: " + err.Error(),
+			remedy: "write the statement as formatQuery prints it back",
+		}
 	}
 	reason := refusal.Reason
 	if reason == "" {
 		reason = "its effects cannot be confined to the dev database"
 	}
-	return fmt.Sprintf("in that reading the guard refuses %s, because %s", refusal.Operation, reason)
+	remedy := refusal.Remedy
+	if remedy == "" {
+		remedy = "write the statement as formatQuery prints it back, and confine what it does to the dev database"
+	}
+	return reading{
+		how:    fmt.Sprintf("in that reading the guard refuses %s, because %s", refusal.Operation, reason),
+		remedy: remedy,
+	}
 }
 
 // serverText is the part of stmt the server is asked to read: all of it, or,
 // for an INSERT whose rows follow VALUES or a FORMAT name in the statement,
-// the text up to them. The server reads such rows with the input format rather
+// after any SETTINGS clause, the text up to them. The server reads such rows with the input format rather
 // than the parser, so formatQuery prints none of them, and a statement whose
 // rows are longer than max_query_size, which the server runs, would not fit
 // in the query that asks. The cut is where the guard reads the rows begin:
@@ -197,6 +232,9 @@ func serverText(stmt string, tokens []lexer.Token) string {
 	if index < len(tokens) && tokens[index].MatchOperatorValue("(") {
 		index = closingParenthesis(tokens, index) + 1
 	}
+	if clickHouseKeywordSequenceAt(tokens, index, "SETTINGS") {
+		index = rowsAfterSettings(tokens, index+1)
+	}
 	switch {
 	case clickHouseKeywordSequenceAt(tokens, index, "VALUES"):
 		return stmt[:tokens[index].End]
@@ -204,6 +242,25 @@ func serverText(stmt string, tokens []lexer.Token) string {
 		return stmt[:tokens[index+1].End]
 	}
 	return stmt
+}
+
+// rowsAfterSettings is the index of the VALUES or FORMAT that ends the
+// SETTINGS clause of an INSERT, whose assignments begin at index, or the
+// index after the last token when no such word stands outside parentheses.
+func rowsAfterSettings(tokens []lexer.Token, index int) int {
+	depth := 0
+	for ; index < len(tokens); index++ {
+		switch {
+		case tokens[index].MatchOperatorValue("("):
+			depth++
+		case tokens[index].MatchOperatorValue(")"):
+			depth = max(depth-1, 0)
+		case depth == 0 && (clickHouseKeywordSequenceAt(tokens, index, "VALUES") ||
+			clickHouseKeywordSequenceAt(tokens, index, "FORMAT")):
+			return index
+		}
+	}
+	return index
 }
 
 // closingParenthesis returns the index of the parenthesis that closes the one
@@ -275,19 +332,32 @@ func (r statementReading) equal(other statementReading) bool {
 }
 
 // difference says how the server's reading, server, differs from r, the
-// guard's reading of the text as written.
-func (r statementReading) difference(server statementReading) string {
+// guard's reading of the text as written, and names the part to rewrite.
+func (r statementReading) difference(server statementReading) reading {
 	switch {
 	case r.object != server.object:
-		return fmt.Sprintf("the server reads it as acting on %q where the guard reads %q", server.object, r.object)
+		return differsIn("the name of the object it acts on",
+			fmt.Sprintf("the server reads it as acting on %q where the guard reads %q", server.object, r.object))
 	case r.uuid != server.uuid:
-		return fmt.Sprintf("the server reads the table UUID %q where the guard reads %q", server.uuid, r.uuid)
+		return differsIn("the UUID clause",
+			fmt.Sprintf("the server reads the table UUID %q where the guard reads %q", server.uuid, r.uuid))
 	case !slices.Equal(r.engines, server.engines):
-		return fmt.Sprintf("the server reads the engine clauses %s where the guard reads %s",
-			listed(server.engines), listed(r.engines))
+		return differsIn("the engine clauses and their arguments",
+			fmt.Sprintf("the server reads the engine clauses %s where the guard reads %s",
+				listed(server.engines), listed(r.engines)))
 	default:
-		return fmt.Sprintf("the server reads the written-to names %s where the guard reads %s",
-			listed(server.targets), listed(r.targets))
+		return differsIn("the names after INTO and TO",
+			fmt.Sprintf("the server reads the written-to names %s where the guard reads %s",
+				listed(server.targets), listed(r.targets)))
+	}
+}
+
+// differsIn is the reading that differs in part, as how says.
+func differsIn(part, how string) reading {
+	return reading{
+		how: how,
+		remedy: "write " + part + " so that formatQuery prints what the text shows: a comment, a typographic " +
+			"quote, a heredoc tag or an escape in or around them is read one way by Ptah and another by the server",
 	}
 }
 

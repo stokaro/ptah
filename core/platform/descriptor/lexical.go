@@ -89,6 +89,15 @@ type Lexical struct {
 	// `SELECT ‘a’ AS “x y”` is the string a under the name x y. The
 	// shared lexer reads it. Unset, the four are operator characters.
 	UnicodeQuotes bool `json:"unicode_quotes,omitempty"`
+	// ControlAndHexEscapes reports that a backslash escape in a string reads
+	// as on ClickHouse, where BackslashEscapes is set too: \a \b \e \f \n \r
+	// \t \v and \0 name control characters, \x and two hexadecimal digits
+	// one byte, and \N nothing; before a quote of any kind, a slash, an
+	// equals sign, a backslash or a control byte the backslash drops; before
+	// any other character it stays, so '\z' is the two characters \z. The
+	// shared lexer reads it when it decodes a string. Unset, BackslashEscapes
+	// reads MySQL's C-style set.
+	ControlAndHexEscapes bool `json:"control_and_hex_escapes,omitempty"`
 	// DollarNames reports that a dollar sign is a name character wherever it
 	// stands and opens no dollar-quoted string, as on MySQL, where `$`, `$$`
 	// and the host in root@$ are names, and on Oracle, where PL/SQL's

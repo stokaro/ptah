@@ -1102,8 +1102,9 @@ accepts:
   server or a remote source, and `ADD SIGNATURE` and `ADD COUNTER SIGNATURE`;
 - on ClickHouse, SQL functions, databases, users, roles, row policies, named
   collections, `GRANT`, `REVOKE`, `ON CLUSTER`, writes to another database or
-  through a table function, any table engine, dictionary sources, `BACKUP`,
-  `FREEZE`, `UNFREEZE` and `INTO OUTFILE`;
+  through a table function, any table engine, dictionary sources, a table
+  setting that defines a disk or names a Keeper path, `BACKUP`, `FREEZE`,
+  `UNFREEZE` and `INTO OUTFILE`;
 - on SQLite, `VACUUM INTO`.
 
 A refusal that protects the run itself stays under trust. That covers a
@@ -1116,8 +1117,10 @@ the dev database cleanup cannot remove, such as an event trigger, a YugabyteDB
 publication or a SQL Server ledger table; a MySQL event or a SQL Server DDL
 trigger, which would run on their own during the rest of the command; a MySQL
 statement that acts on the whole server, such as `SHUTDOWN`, `KILL` or a
-replication change; and a MySQL executable comment, which hides SQL from the
-guard. SQLite keeps
+replication change; a MySQL executable comment, which hides SQL from the
+guard; and on ClickHouse, a query parameter, set or used, and a statement the
+server reads otherwise than the guard, since the guard cannot say where such a
+statement acts. SQLite keeps
 `ATTACH`, `load_extension` and a pragma that changes state refused.
 
 On MySQL and MariaDB these refusals hold for a statement as the history writes

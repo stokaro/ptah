@@ -191,6 +191,11 @@ func clickHouse() descriptor.Dialect {
 			// is refused with code 62. A reader that takes the left quote for an
 			// operator reads `/*` inside it as a comment the server never opens.
 			UnicodeQuotes: true,
+			// 26.11 and 24.10 read '\x5f' as _, '\a' as BEL, '\N' as nothing,
+			// '\=' and '\/' as = and /, and keep the backslash in '\z', '\%'
+			// and before DEL. A reader with MySQL's escapes reads x5f and a,
+			// and compares a name or a path the server reads another way.
+			ControlAndHexEscapes: true,
 		},
 		// Measured on ClickHouse 26.10: MODIFY COLUMN cuts a Decimal, a Decimal under
 		// an integer, a DateTime64 and a Time64 to the new digits and succeeds, and

@@ -381,6 +381,15 @@ no escape inside either, so `SELECT ‘/*’` returns the text `/*`. Ptah reads
 both quotes the same way, when it splits a file and in the replay, so a `/*`
 inside one opens no comment.
 
+A backslash in a string reads as on the server. `\x` and two hexadecimal digits
+is one byte, so `'^fr\x5ft$'` is the pattern `^fr_t$`. `\a`, `\b`, `\e`, `\f`,
+`\n`, `\r`, `\t`, `\v` and `\0` are control characters, and `\N` stands for
+nothing. Before a quote, a slash, an equals sign, another backslash or a
+control character the backslash drops. Before any other character it stays,
+so `'\z'` and `'\%'` are two characters each. A `\x` without two hexadecimal
+digits is refused, as 26.11 and 24.10 refuse it or read a byte that differs
+between them.
+
 ClickHouse 24.10 reads a heredoc tag of any characters except a dollar sign,
 such as `$a-b$` and `$a b$`. 26.11 reads only letters, digits and underscores
 there, and reads `$a-b$` as the names `$a` and `b$`. Ptah reads heredocs as
@@ -400,13 +409,21 @@ clause, string argument of an engine or written-to table. This catches a
 spelling where Ptah's reading and the server's differ even when nobody has
 measured that spelling yet. The run still sends the statement as written, so
 the checksums and the recorded text stay the file's own. For an `INSERT`, the
-server is asked about the text up to its rows, which it reads with the input
-format. A statement the server cannot print back, such as a syntax error, is
-not run either:
+server is asked about the text up to its rows, after any `SETTINGS` clause,
+because it reads the rows with the input format. The question lifts
+`max_query_size` for itself and for the statement it asks about, so a
+statement the server would run is never refused for its size. A statement the
+server cannot print back, such as a syntax error, is not run either. The
+refusal names the part to rewrite:
 
 ```text
-clickhouse migration replay rejects statement the server reads otherwise because ClickHouse prints it back without comments and in its own quoting, and in that reading the guard refuses URL table engine, because its effects cannot be confined to the dev database; write it without the comments, quotes or heredoc tags the two read apart, as formatQuery prints it back
+clickhouse migration replay rejects statement the server reads otherwise because ClickHouse prints it back without comments and in its own quoting, and the server reads the engine clauses [MERGE("^b")] where the guard reads [MERGE("^a")]; write the engine clauses and their arguments so that formatQuery prints what the text shows: a comment, a typographic quote, a heredoc tag or an escape in or around them is read one way by Ptah and another by the server
 ```
+
+Both refusals hold on every run, `PTAH_TRUST_REPLAY_SQL=1` included. Trust
+lifts the refusals whose reason is where a statement's effect lands, and the
+guard can only say where that is from a reading the server shares. The
+replica path rewrite and the Keeper refusals below depend on that reading too.
 
 `ptah migrations lint` reads a file without a server, so it reports only what
 Ptah's own reading finds.
@@ -415,6 +432,62 @@ A server with no Keeper creates no table of a `Replicated` engine. The replay
 refuses one there before the statement runs, naming the engine, on every run,
 `PTAH_TRUST_REPLAY_SQL=1` included, since the reason is what the server can do
 rather than where the data lands.
+
+### Query parameters in a replayed history
+
+A query parameter is a `{name:Type}` placeholder that the server fills in after
+it parses a statement and before it runs it. The value comes from the session,
+which `SET param_name = '...'` gives one, or on 26.11 from the statement's own
+`SETTINGS param_name = '...'`. `formatQuery` prints the placeholder as written,
+so neither Ptah nor the server's printed reading sees what the statement acts
+on. After `SET param_d = 'billing'`, the statement
+`TRUNCATE TABLE {d:Identifier}.{t:Identifier}` truncates a table in the
+`billing` database, wherever the shadow database is.
+
+The replay refuses a `SET` that gives the session a parameter, in any case,
+quoted or not, and among other assignments. It also refuses any statement that
+holds a placeholder, wherever its value comes from:
+
+```text
+clickhouse migration replay rejects query parameter because the server fills in the {name:Type} placeholder after it parses the statement, from values the session or the statement's SETTINGS hold, so neither the guard nor formatQuery reads what the statement acts on; write the names and values into the statement in place of the placeholders
+```
+
+The query of a plain view keeps its placeholders. The server stores the view
+with them and fills them in when the view is read, with the reader's values, so
+`CREATE VIEW v AS SELECT x FROM t WHERE x = {p:Int32}` replays. A placeholder in
+the name of the view, or in the query of a materialized, live or window view,
+is refused. Both refusals hold on every run, `PTAH_TRUST_REPLAY_SQL=1`
+included: they say what the guard cannot read, not where the data lands.
+
+### Disks and storage policies in a replayed history
+
+A MergeTree table can get storage outside the shadow database from its
+settings, with no engine clause that says so. The replay refuses these
+settings by name, in `CREATE TABLE`, in the inner engine of a view, in
+`ALTER TABLE ... MODIFY SETTING` and in a session's `SET merge_tree_...`:
+
+- `disk = disk(...)`, a disk the statement defines, of any type. The server
+  contacts the endpoint of an `s3`, `s3_plain_rewritable` or `web` disk while it
+  creates the table, and a `local` disk names a directory.
+- `remote_fs_zero_copy_zookeeper_path`, a Keeper path.
+- `table_disk`, which puts the table at the root of its disk rather than under
+  a path of its own.
+
+`EmbeddedRocksDB` with a second argument names the directory the table keeps
+its data in. 24.10 takes any path there and 26.11 a path under `user_files`.
+Two tables that name one directory share it, and dropping the database leaves
+it behind, so the replay refuses that form too. `EmbeddedRocksDB` and
+`EmbeddedRocksDB(ttl)` keep the data under the table's own path and replay.
+
+A disk or a storage policy that the server's configuration declares replays:
+`storage_policy = 'tiered'`, `disk = 'local2'` and
+`TTL ... TO DISK 'cold'` or `TO VOLUME 'remote'`. The server keeps each table's
+parts under a path of its own on such a disk, and on an S3 disk under object
+keys of its own, so the cleanup removes them with the table. Measured on 26.11
+with a local disk and an S3 disk: dropping a database with three such tables
+removed its objects, and a table of another database on the same disks kept
+its objects and its rows. `PTAH_TRUST_REPLAY_SQL=1` lifts the refusals of this
+section, as it lifts the other refusals whose only reason is confinement.
 
 ## Tables and their engine clauses
 
