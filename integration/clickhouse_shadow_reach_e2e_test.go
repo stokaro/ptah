@@ -353,6 +353,43 @@ func TestCheckpointShadowRefusesAFormatOverrideE2E(t *testing.T) {
 	}
 }
 
+// A brace with no name and colon after it is no query parameter. Measured on
+// both lines, the server refuses a Map literal in an expression, `{'a': 1}`,
+// with a syntax error (code 62), so the replay leaves the statement to the
+// server, and the run reports the server's error rather than a placeholder
+// refusal.
+func TestCheckpointShadowLeavesAMapLiteralToTheServerE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_m (k UInt8, settings Map(String, UInt8)) ENGINE = MergeTree ORDER BY k"},
+				{"ALTER TABLE local_m UPDATE settings = {'a': 1} WHERE k = 1"},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, `(?s).*code: 62, message: Syntax error.*`)
+			c.Assert(got.Stderr, qt.Not(qt.Matches), `(?s).*rejects query parameter.*`)
+		})
+	}
+}
+
 // An object of another database on the server reaches what it reaches for
 // any reader: a URL table dials its address, and merge() reads the other
 // database's tables into the replay. The victim here holds the table prod and

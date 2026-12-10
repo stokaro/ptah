@@ -457,7 +457,8 @@ on. After `SET param_d = 'billing'`, the statement
 
 The replay refuses a `SET` that gives the session a parameter, in any case,
 quoted or not, and among other assignments. It also refuses any statement that
-holds a placeholder, wherever its value comes from:
+holds a placeholder, a brace with a name and a colon after it, wherever its
+value comes from:
 
 ```text
 clickhouse migration replay rejects query parameter because the server fills in the {name:Type} placeholder after it parses the statement, from values the session or the statement's SETTINGS hold, so neither the guard nor formatQuery reads what the statement acts on; write the names and values into the statement in place of the placeholders
@@ -478,6 +479,12 @@ replay reads the statement up to `VALUES` or the format name, after any
 `SETTINGS` clause. A placeholder in the rows takes its value only from the
 session's `SET param_`, which the replay refuses, and the server refuses the
 row without one.
+
+Outside the rows, the server reads `{` only as the start of a placeholder. A
+Map literal such as `{'a': 1}` in a `SELECT`, a `DEFAULT` or an
+`ALTER TABLE ... UPDATE` is a syntax error on both release lines (code 62), and
+so is `{}`. The replay leaves those statements to the server, and the run
+reports the server's error. Write a map as `map('a', 1)`.
 
 ### Disks and storage policies in a replayed history
 
