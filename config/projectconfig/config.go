@@ -204,6 +204,11 @@ type MigrationDirectorySource struct {
 	// a literal `oci:/registry/repo:tag` directory and report success while the
 	// registry stayed unchanged (stokaro/ptah#1210).
 	ReadOnly bool
+	// Refusal, when not nil, is why no verb may use the directory: every read
+	// of FileSystem fails with it, and a writing verb returns it in place of
+	// the read-only refusal. The strict compatibility policy sets it for a
+	// directory the community binary does not read.
+	Refusal error
 	// reference is the `atlas://` reference a `data "remote_dir"` block
 	// names, read through the selected env's repo block once it is parsed.
 	reference string

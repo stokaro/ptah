@@ -90,7 +90,10 @@ type atlasProject struct {
 	migrationVirtual  bool
 	// migrationReadOnly marks a migration directory fetched from a registry:
 	// there is no local directory to write back to (stokaro/ptah#1210).
-	migrationReadOnly    bool
+	migrationReadOnly bool
+	// migrationRefusal is why no verb may use the migration directory; see
+	// [projectconfig.MigrationDirectorySource.Refusal].
+	migrationRefusal     error
 	migrationDirResolved bool
 }
 
@@ -233,6 +236,7 @@ func newAtlasProject(cfg projectconfig.Config, root *pathguard.OpenedDirectory) 
 		project.migrationWriteDir.Path = writePath
 	}
 	project.migrationReadOnly = virtual.ReadOnly
+	project.migrationRefusal = virtual.Refusal
 	// The refusal names the registry reference the directory came from, not the
 	// in-memory URL it is registered under, which means nothing to the caller.
 	project.migrationOrigin = virtual.Path
@@ -323,6 +327,11 @@ func (p atlasProject) writeLocalDir(dir atlasargs.LocalDir) atlasargs.LocalDir {
 func (p atlasProject) refuseWriteToReadOnlyMigrationDir(dir atlasargs.LocalDir, verb string) error {
 	if !p.isVirtualMigrationDir(dir) || !p.migrationReadOnly {
 		return nil
+	}
+	if p.migrationRefusal != nil {
+		// The directory is refused outright, so a writing verb answers as a
+		// reading verb does rather than about a registry.
+		return p.migrationRefusal
 	}
 	return fmt.Errorf(
 		"%s writes to the migration directory, and %s came from a registry, which Ptah reads and does not write "+

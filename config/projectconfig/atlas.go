@@ -3751,6 +3751,7 @@ func (p atlasParser) registerRefusedMigrationDir(reference string) string {
 		FileSystem: refusedFS{err: errLocalMigrationDirOnly},
 		Path:       reference,
 		ReadOnly:   true,
+		Refusal:    errLocalMigrationDirOnly,
 	}
 	return memURL
 }
