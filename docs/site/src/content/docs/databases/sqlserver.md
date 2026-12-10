@@ -902,8 +902,11 @@ was: the server marks it `is_system_named`. SQL writes `CHECK (([n]>(0)))`, HCL 
 gives such a `CHECK` the name Ptah gives an unnamed one, which is not a name the
 author wrote, so the file planned back against the database it came from pairs the
 unnamed `CHECK` with the server's and finds the schema synced. A database built from
-the file holds the `CHECK` under the name Ptah writes for an unnamed one. A label or
-a `name` is the author's, and renames the server's `CHECK` to it.
+the file holds the `CHECK` under the name Ptah gives an unnamed one, which depends on
+the format: `items_n_check` from SQL, `items_check`, `items_check_2` and on from HCL
+`check` blocks, and `items_check`, `items_check1` and on from a `checks` list in HCL
+or DBML. A label or a `name` is the author's, and renames the server's `CHECK` to
+it.
 
 A rollback that `migrations generate` writes for such a rename drops the named `CHECK`
 and adds it back without a name, so the server names it again. Renamed back, the

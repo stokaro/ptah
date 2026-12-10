@@ -60,6 +60,9 @@ func declaredPlanningConstraint(source schemamodel.Constraint) (*protocol.Declar
 		source, "Facets", "StructName", "Name", "Type", "Table", "UsingMethod", "CheckExpression", "Columns", "IncludeColumns", "NullsDistinct",
 		"ForeignTable", "ForeignColumn", "ForeignColumns", "OnDelete", "OnUpdate", "Deferrable", "Initially", "Match", "NotEnforced", "NotValid", "Requires",
 		"Comment",
+		// Comparison metadata that stays in the host, as ForeignKeyNameDerived
+		// does on a column: a name Ptah chose for an unnamed declaration.
+		"NameDerived",
 	); err != nil {
 		return nil, err
 	}
