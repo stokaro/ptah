@@ -707,6 +707,10 @@ func TestCells_BestEffortLinesAreExactlyTheUnmeasuredOnes(t *testing.T) {
 		// this list: the tagged integration contour and the probe both start
 		// its image.
 		"oracle-21",
+		// YugabyteDB 2024.2 by the end-of-life route: upstream support ended
+		// on 2026-12-09, and the line stays in the matrix with its preset and
+		// image, declared best-effort.
+		"yugabytedb-2024-2",
 	})
 }
 
