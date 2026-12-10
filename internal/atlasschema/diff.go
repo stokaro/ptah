@@ -363,8 +363,8 @@ func DiffReportingChanges(ctx context.Context, opts DiffOptions) (atlasreport.Sc
 					}
 				}
 				return diffServer{
-					capabilities:    diffCapabilities(target, opts.ServerVersion, conn, document.Capabilities),
-					devCapabilities: opts.ServerVersion == "" && conn == nil && document.Capabilities.Len() != 0,
+					capabilities: diffCapabilities(target, opts.ServerVersion, conn, document.Capabilities),
+					plannedFor:   offlinePlannedFor(opts.ServerVersion, conn, document.Capabilities),
 					facts: goschematodb.ServerFacts{
 						CharsetDefaultCollations: document.CharsetDefaultCollations, CharsetAliases: document.CharsetAliases,
 					},
@@ -481,33 +481,47 @@ func diffCapabilities(
 // diffServer is what a schema diff plans for: the capability set, the
 // character set facts a --from document is projected with, and how the dev
 // server compares the names of two documents, nil where it was not asked.
-// devCapabilities reports that the set is the dev server's answer for two
-// documents rather than a named version or the dialect default.
+// plannedFor names the server the set describes where the run names no
+// version and holds no connection, as [offlinePlannedFor] says it, and is
+// empty otherwise.
 type diffServer struct {
-	capabilities    capability.Capabilities
-	devCapabilities bool
-	facts           goschematodb.ServerFacts
-	identifiers     *identifier.Semantics
+	capabilities capability.Capabilities
+	plannedFor   string
+	facts        goschematodb.ServerFacts
+	identifiers  *identifier.Semantics
+}
+
+// offlinePlannedFor names the server a comparison that holds no connection
+// and names no version plans for, as the remedy of a capability refusal says
+// it: the server the dev database answered with where documentCaps holds its
+// answer, and the default release line of the dialect otherwise. A run that
+// names a version or holds a connection plans for that server, and the answer
+// is empty.
+func offlinePlannedFor(version string, conn *dbschema.DatabaseConnection, documentCaps capability.Capabilities) string {
+	switch {
+	case version != "" || conn != nil:
+		return ""
+	case documentCaps.Len() != 0:
+		return "the server the dev database answered with"
+	default:
+		return "the default release line of its dialect"
+	}
 }
 
 // offlineCapabilityRefusal adds to err, a comparison's failure, the way to
 // plan for another server, where err refuses a declaration for a capability
-// the target lacks and the run could have named that server: it holds no
-// connection, names no version, and its surface has a flag for one. Every
-// other error comes back as it is. The refusal stays reachable through
-// errors.Is and errors.As.
-func offlineCapabilityRefusal(err error, conn *dbschema.DatabaseConnection, opts DiffOptions, devCapabilities bool) error {
+// the target lacks and the run could have named that server: plannedFor names
+// the server it planned for (see [offlinePlannedFor]), and its surface has a
+// flag for a version. Every other error comes back as it is. The refusal
+// stays reachable through errors.Is and errors.As.
+func offlineCapabilityRefusal(err error, opts DiffOptions, plannedFor string) error {
 	capErr, refused := errors.AsType[*ptaherr.CapabilityError](err)
-	if !refused || conn != nil || opts.ServerVersion != "" || opts.ServerVersionFlag == "" ||
+	if !refused || plannedFor == "" || opts.ServerVersionFlag == "" ||
 		!slices.Contains(capability.All(), capability.Capability(capErr.Feature)) {
 		return err
 	}
-	if devCapabilities {
-		return fmt.Errorf("%w; the run plans for the server the dev database answered with, "+
-			"and %s names the version of another server to plan for", err, opts.ServerVersionFlag)
-	}
-	return fmt.Errorf("%w; no server answered for this run, so it plans for the default release line of its dialect, "+
-		"and %s names the version of the server to plan for", err, opts.ServerVersionFlag)
+	return fmt.Errorf("%w; the run plans for %s, and %s names the version of another server to plan for",
+		err, plannedFor, opts.ServerVersionFlag)
 }
 
 // documentIdentifiers asks a dev server how it compares the names a
@@ -897,7 +911,7 @@ func diffResolvedStates(
 	// capabilities instead.
 	compared, undecided, err := compareDiffSides(ctx, conn, to, fromSide.database, compareOpts, capabilities, opts.Runtime)
 	if err != nil {
-		return comparedDiff{}, offlineCapabilityRefusal(err, conn, opts, server.devCapabilities)
+		return comparedDiff{}, offlineCapabilityRefusal(err, opts, server.plannedFor)
 	}
 	if err := reportDiffNotes(ctx, opts.Diagnostics, undecided, compared); err != nil {
 		return comparedDiff{}, err
