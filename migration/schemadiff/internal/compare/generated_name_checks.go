@@ -5,7 +5,9 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/config"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/pgname"
@@ -34,12 +36,22 @@ import (
 // disabled pairs too, and the comparison plans it enabled. A declared
 // condition that differs keeps its own key, so the new CHECK is added and the
 // old one dropped after it. A CHECK the author named is never paired this
-// way: its name is part of what was declared.
+// way: its name is part of what was declared, and a dialect that renames a
+// CHECK in place renames the server's to it ([renamedServerNamedChecks]).
+//
+// Where the server spelled the declared condition (checks), the spelling is
+// what is compared, as [checkConstraintChanged] compares it once the two are
+// paired. SQL Server holds CHECK (n > 0) as ([n]>(0)), which no text rule here
+// reads as the declaration, so without the spelling a CHECK the server named
+// CK__items__n__4CA06362 is dropped and added again under the name Ptah writes
+// for the declaration.
 func pairGeneratedNameChecks(
 	genConstraints map[tableMemberKey]schemamodel.Constraint,
 	dbConstraints map[tableMemberKey]catalog.Constraint,
 	database *catalog.Database,
 	dialect string,
+	checks map[string]config.CheckExpression,
+	semantics identifier.Semantics,
 ) {
 	declared := unmatchedChecks(genConstraints, dbConstraints, func(constraint schemamodel.Constraint) bool {
 		return (strings.TrimSpace(constraint.Name) == "" || constraint.NameDerived) && strings.TrimSpace(constraint.CheckExpression) != ""
@@ -49,10 +61,73 @@ func pairGeneratedNameChecks(
 			(constraint.GeneratedName || serverShapedCheckName(constraint, heldColumns(database, constraint), dialect))
 	})
 	pairGeneratedNames(declared, generated, genConstraints, dbConstraints, func(wanted schemamodel.Constraint, held catalog.Constraint) bool {
-		return wanted.NotEnforced == held.NotEnforced &&
-			!deferralChanged(wanted, held) &&
-			checkExpressionsAlike(wanted.CheckExpression, getStringValue(held.CheckClause), dialect)
+		return sameCheck(wanted, held, dialect, checks, semantics)
 	})
+}
+
+// sameCheck reports whether wanted, a declared CHECK, and held, one the
+// database holds, are one constraint whatever their names: the same condition
+// ([checkExpressionsAlike]), compared through the server's spelling of the
+// declaration where checks holds one, and the same enforcement and deferral.
+func sameCheck(
+	wanted schemamodel.Constraint,
+	held catalog.Constraint,
+	dialect string,
+	checks map[string]config.CheckExpression,
+	semantics identifier.Semantics,
+) bool {
+	condition := wanted.CheckExpression
+	if resolved, ok := resolvedCheckExpression(checks, wanted, semantics); ok && !resolved.Differs {
+		condition = resolved.Expression
+	}
+	return wanted.NotEnforced == held.NotEnforced &&
+		!deferralChanged(wanted, held) &&
+		checkExpressionsAlike(condition, getStringValue(held.CheckClause), dialect)
+}
+
+// renamedServerNamedChecks pairs each CHECK the author named with a CHECK the
+// server named on its table ([catalog.Constraint.GeneratedName]) that is the
+// same constraint under another name ([sameCheck]), keyed by the held CHECK's
+// table and name, on a dialect that renames a CHECK in place
+// ([descriptor.Comparison.CheckRenames]). Each held CHECK pairs once, in a
+// fixed order. A dialect that renames no CHECK answers nil, and the CHECK is
+// dropped and added under the written name.
+//
+// A name the author writes is applied. Measured on SQL Server 2025, a table
+// created with an unnamed CHECK (n > 0) holds CK__items__n__4AB81AF0. A schema
+// that declares CONSTRAINT items_n_check CHECK (n > 0) over it renames that
+// CHECK, so a later DROP CONSTRAINT items_n_check finds it. Paired as one
+// CHECK instead, the plan reads synced and the name the author wrote is never
+// held.
+func renamedServerNamedChecks(
+	genConstraints map[tableMemberKey]schemamodel.Constraint,
+	dbConstraints map[tableMemberKey]catalog.Constraint,
+	dialect string,
+	checks map[string]config.CheckExpression,
+	semantics identifier.Semantics,
+) map[tableMemberKey]schemamodel.Constraint {
+	if !comparisonOf(dialect).CheckRenames {
+		return nil
+	}
+	declared := unmatchedChecks(genConstraints, dbConstraints, func(constraint schemamodel.Constraint) bool {
+		return strings.TrimSpace(constraint.Name) != "" && !constraint.NameDerived && strings.TrimSpace(constraint.CheckExpression) != ""
+	})
+	generated := unmatchedChecks(dbConstraints, genConstraints, func(constraint catalog.Constraint) bool {
+		return constraint.GeneratedName && strings.TrimSpace(getStringValue(constraint.CheckClause)) != ""
+	})
+	renamed := make(map[tableMemberKey]schemamodel.Constraint)
+	for _, want := range declared {
+		wanted := genConstraints[want]
+		for i, have := range generated {
+			if have.table != want.table || !sameCheck(wanted, dbConstraints[have], dialect, checks, semantics) {
+				continue
+			}
+			renamed[have] = wanted
+			generated = slices.Delete(generated, i, i+1)
+			break
+		}
+	}
+	return renamed
 }
 
 // pairGeneratedNames gives each declared key the first generated database

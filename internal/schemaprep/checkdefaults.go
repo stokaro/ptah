@@ -3,26 +3,33 @@ package schemaprep
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/pgname"
 )
 
 // AssignDefaultCheckNames returns database with a name on every table CHECK it
-// leaves unnamed, on a dialect whose server refuses a CHECK without one
-// ([descriptor.CheckNamingRequired]). On any other dialect it returns database
-// as it is, since that server names the CHECK itself and the comparison looks
-// for the name it gives.
+// leaves unnamed, on a dialect where Ptah writes that name rather than the
+// server ([namesTableChecks]). On any other dialect it returns database as it
+// is, since that server names the CHECK itself and the comparison looks for
+// the name it gives.
 //
-// The name is the one an entry of the table's checks list takes:
-// `<table>_check`, then `<table>_check1` and on, past the names the table's
-// constraints declare and the names its columns' CHECKs take. A render, a plan
-// and a comparison of the same schema all read the CHECK under that name, so the
+// A server that refuses a CHECK without a name ([descriptor.CheckNamingRequired])
+// takes the name an entry of the table's checks list takes: `<table>_check`,
+// then `<table>_check1` and on. A server that would name it with a hash
+// ([descriptor.ConstraintNamingServerHash]) takes [WrittenTableCheckName]. Each
+// is numbered past the names the table's constraints declare and the names its
+// columns' CHECKs take, and on a server that keeps constraint names per schema,
+// past the names of every table of the schema. A render, a plan and a
+// comparison of the same schema all read the CHECK under that name, so the
 // constraint the first apply creates is the one the next comparison finds.
 // Left unnamed, the comparison keys the declared CHECK by its definition and
-// the one the server holds by the name the renderer gave it, and the two never
+// the one the server holds by the name the server gave it, and the two never
 // pair.
 //
 // The input is not modified; a database that needs no name is returned as it
@@ -76,7 +83,7 @@ func AssignCheckNamesAgainst(
 // [AssignCheckNamesAgainst] says, and as [AssignDefaultCheckNames] says when
 // pairing is nil.
 func assignCheckNames(ctx context.Context, database *schemamodel.Database, dialect string, pairing CheckPairing) (*schemamodel.Database, error) {
-	if database == nil || describe(dialect).checkNaming != descriptor.CheckNamingRequired {
+	if database == nil || !namesTableChecks(dialect) {
 		return database, nil
 	}
 	if !slices.ContainsFunc(database.Constraints, unnamedCheck) {
@@ -84,19 +91,79 @@ func assignCheckNames(ctx context.Context, database *schemamodel.Database, diale
 	}
 	assigned := *database
 	assigned.Constraints = slices.Clone(database.Constraints)
+	takenIn := make(map[string]map[string]struct{})
 	for _, table := range assigned.Tables {
-		taken := declaredConstraintNames(table, assigned.Constraints)
-		for _, name := range ColumnCheckNames(table, assigned.Fields, assigned.Constraints, dialect) {
-			taken[name] = struct{}{}
+		scope := checkNameScope(table, dialect)
+		if takenIn[scope] == nil {
+			takenIn[scope] = make(map[string]struct{})
 		}
+		maps.Copy(takenIn[scope], declaredConstraintNames(table, assigned.Constraints))
+		for _, name := range ColumnCheckNames(table, assigned.Fields, assigned.Constraints, dialect) {
+			takenIn[scope][name] = struct{}{}
+		}
+	}
+	for _, table := range assigned.Tables {
+		taken := takenIn[checkNameScope(table, dialect)]
 		if pairing != nil {
 			if err := pairHeldChecks(ctx, &assigned, table, taken, pairing); err != nil {
 				return nil, err
 			}
 		}
-		numberTableChecks(&assigned, table, taken)
+		nameTableChecks(&assigned, table, taken, dialect)
 	}
 	return &assigned, nil
+}
+
+// namesTableChecks reports whether Ptah writes the name of a table CHECK a
+// declaration leaves unnamed on dialect: where the server refuses such a CHECK
+// ([descriptor.CheckNamingRequired]), and where it would name it with a hash
+// that differs from one database to the next ([WrittenTableCheckName]). Any
+// other server names the CHECK itself in a way the comparison predicts.
+func namesTableChecks(dialect string) bool {
+	return describe(dialect).checkNaming == descriptor.CheckNamingRequired || writesHashedCheckNames(dialect)
+}
+
+// writesHashedCheckNames reports a server that names an unnamed constraint
+// with a hash no file can predict ([descriptor.ConstraintNamingServerHash]).
+func writesHashedCheckNames(dialect string) bool {
+	return describe(dialect).constraintNaming == descriptor.ConstraintNamingServerHash
+}
+
+// WrittenTableCheckName answers the name Ptah writes for a table CHECK a
+// declaration leaves unnamed, on a server that would otherwise name it with a
+// hash that differs from one database to the next
+// ([descriptor.ConstraintNamingServerHash]): [pgname.Check] of condition over
+// columns, the table's column names, on the bare name of table, numbered past
+// every name taken answers true for. Measured on SQL Server 2025, an unnamed
+// CHECK (n > 0) on items is held as CK__items__n__4CA06362, and the name
+// written here is items_n_check. It answers false on any other dialect.
+//
+// Both readers of a declaration name such a CHECK through it: the SQL reader as
+// it reads each statement, since a later statement may drop the CHECK by that
+// name, and [AssignDefaultCheckNames] for a Go entity or any other source that
+// reaches a render, a plan or a comparison with the CHECK unnamed. A rule held
+// in each would agree when the second copy is written and part when the first
+// changes, and a CHECK that takes two names is added again under one and
+// dropped under the other on every plan.
+func WrittenTableCheckName(dialect, table, condition string, columns []string, taken func(string) bool) (string, bool) {
+	if !writesHashedCheckNames(dialect) {
+		return "", false
+	}
+	return pgname.Check(tableLeaf(table), condition, columns, taken), true
+}
+
+// checkNameScope is the namespace the name of a CHECK of table has to be
+// unique in on dialect: the table's schema on a server whose constraint names
+// share one ([writesHashedCheckNames]), the table elsewhere.
+func checkNameScope(table schemamodel.Table, dialect string) string {
+	if !writesHashedCheckNames(dialect) {
+		return "table:" + table.QualifiedName()
+	}
+	schema := table.Schema
+	if schema == "" {
+		schema = identifier.ForDialect(dialect).DefaultSchema
+	}
+	return "schema:" + strings.ToLower(schema)
 }
 
 // pairHeldChecks gives each unnamed CHECK of table the name of the held CHECK
@@ -145,25 +212,42 @@ func pairHeldChecks(
 	return nil
 }
 
-// numberTableChecks names each CHECK of table still unnamed `<table>_check`,
-// then `<table>_check1` and on, past the names in taken, and adds them to it.
-func numberTableChecks(database *schemamodel.Database, table schemamodel.Table, taken map[string]struct{}) {
+// nameTableChecks names each CHECK of table still unnamed, in declaration
+// order, and adds the names to taken: by [WrittenTableCheckName] where it
+// answers, and otherwise `<table>_check`, then `<table>_check1` and on, past
+// the names in taken. Each name is marked
+// [schemamodel.Constraint.NameDerived], so a comparison lets a CHECK the
+// server named satisfy it as it lets one satisfy an unnamed declaration. A
+// CHECK a description read under a name the server chose
+// ([schemamodel.Constraint.ServerNamed]) stays unnamed, as its declaration
+// was.
+func nameTableChecks(database *schemamodel.Database, table schemamodel.Table, taken map[string]struct{}, dialect string) {
+	var columns []string
+	for _, field := range database.Fields {
+		if field.StructName == table.StructName {
+			columns = append(columns, field.Name)
+		}
+	}
+	used := func(name string) bool {
+		_, held := taken[name]
+		return held
+	}
 	ordinal := 0
 	for i, constraint := range database.Constraints {
-		if !unnamedCheck(constraint) || !ConstraintBelongsToTable(constraint, table) {
+		if !unnamedCheck(constraint) || constraint.ServerNamed || !ConstraintBelongsToTable(constraint, table) {
 			continue
 		}
-		name := tableCheckConstraintName(table.Name, ordinal)
-		for {
-			if _, used := taken[name]; !used {
-				break
-			}
+		name, written := WrittenTableCheckName(dialect, table.Name, constraint.CheckExpression, columns, used)
+		for !written && used(tableCheckConstraintName(table.Name, ordinal)) {
 			ordinal++
+		}
+		if !written {
 			name = tableCheckConstraintName(table.Name, ordinal)
+			ordinal++
 		}
 		taken[name] = struct{}{}
-		ordinal++
 		database.Constraints[i].Name = name
+		database.Constraints[i].NameDerived = true
 	}
 }
 

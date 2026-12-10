@@ -698,6 +698,14 @@ func reverseConstraintComments(changes []difftypes.ConstraintCommentChange) []di
 
 // renameKeysBack marks each restored primary key that the up migration renamed: the
 // rollback renames it back, and a rebuild would stop at a foreign key over it.
+//
+// A CHECK the server named ([difftypes.ConstraintAdditionInfo.GeneratedName]) is
+// not renamed back. A rename leaves a name the server marks as chosen by a user:
+// measured on SQL Server 2025, CK__items__n__4AB81AF0 renamed to items_n_check
+// and back reads is_system_named 0, and a declaration that leaves the CHECK
+// unnamed no longer pairs with it, so the next plan drops it and adds it again.
+// Restored unnamed after the written one is dropped, the server names it again.
+// Nothing references a CHECK, so the rebuild costs one scan of the table.
 func renameKeysBack(restored, forward difftypes.ConstraintAdditions, semantics identifier.Semantics) {
 	for _, add := range forward {
 		if add.RenamedFrom == "" {
@@ -705,9 +713,15 @@ func renameKeysBack(restored, forward difftypes.ConstraintAdditions, semantics i
 		}
 		table := semantics.QualifiedTableIdentityKey(add.TableName)
 		for i := range restored {
-			if restored[i].Name == add.RenamedFrom && semantics.QualifiedTableIdentityKey(restored[i].TableName) == table {
+			if restored[i].Name == add.RenamedFrom && semantics.QualifiedTableIdentityKey(restored[i].TableName) == table &&
+				!restoredServerNamedCheck(restored[i]) {
 				restored[i].RenamedFrom = add.Name
 			}
 		}
 	}
+}
+
+// restoredServerNamedCheck reports a restored CHECK whose name the server chose.
+func restoredServerNamedCheck(restored difftypes.ConstraintAdditionInfo) bool {
+	return restored.GeneratedName && strings.EqualFold(strings.TrimSpace(restored.Type), "CHECK")
 }

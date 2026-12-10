@@ -26,12 +26,15 @@ func TestSchemaValidationCaptureRetainsContextAndSource(t *testing.T) {
 	c := qt.New(t)
 	capture := validationCapture()
 	source := validationSchema()
-	// This flag is comparison metadata that remains in the host. It must not
-	// make a desired declaration unrepresentable on the provider wire.
+	// These flags are comparison metadata that remains in the host. They must
+	// not make a desired declaration unrepresentable on the provider wire.
 	source.Fields[0].ForeignKeyNameDerived = true
+	source.Constraints = []schemamodel.Constraint{{StructName: "Record", Table: "app.records", Name: "records_check", NameDerived: true, Type: "CHECK", CheckExpression: "id > 0"}}
 	captured, err := capture.validation(source)
 	c.Assert(err, qt.IsNil)
 	c.Assert(captured.Tables, qt.HasLen, 1)
+	c.Assert(captured.Tables[0].Declaration.Constraints, qt.HasLen, 1)
+	c.Assert(captured.Tables[0].Declaration.Constraints[0].Name, qt.Equals, "records_check")
 	c.Assert(captured.Tables[0].Declaration.Columns[0].Comment, qt.Equals, "retained")
 	c.Assert(captured.Tables[0].Declaration.Columns[0].ForeignKeyName, qt.Equals, "")
 	c.Assert(captured.Namespaces[0].Comment, qt.Equals, "namespace comment")

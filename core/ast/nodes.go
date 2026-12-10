@@ -104,6 +104,11 @@ type CreateTableNode struct {
 	Name string
 	// IfNotExists preserves an IF NOT EXISTS guard when present.
 	IfNotExists bool
+	// PrimaryKeyServerNamed reports that the server chose the name of the
+	// table's primary key, which the node leaves unnamed. A renderer that names
+	// an unnamed primary key writes this one with no name, so the server names
+	// it again.
+	PrimaryKeyServerNamed bool
 	// Columns contains all column definitions for the table
 	Columns []*ColumnNode
 	// Constraints contains table-level constraints (PRIMARY KEY, UNIQUE, FOREIGN KEY, CHECK)

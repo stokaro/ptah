@@ -891,19 +891,28 @@ func resolveCheckExpressions(
 		}
 	}
 	columns := liveTableColumns(database, semantics)
+	serverNamed := make(map[string]bool)
+	for _, constraint := range database.Constraints {
+		if strings.EqualFold(constraint.Type, "CHECK") && constraint.GeneratedName {
+			serverNamed[exprkey.TableParts(semantics, constraint.Schema, constraint.TableName)] = true
+		}
+	}
 
 	// The checks the comparison compares, not only the declared ones: a
 	// column's check is compared as a synthesized constraint, and a check the
-	// resolver never saw is compared by text.
+	// resolver never saw is compared by text. Every check of a table that
+	// holds a CHECK the server named is asked about, whatever its name: the
+	// comparison pairs an unnamed or derived one with the server's CHECK, and
+	// renames the server's CHECK to a written one, by the spelling.
 	compared := compare.ComparedCheckConstraints(desired, database, dialect, semantics)
 	probes := make([]dbexprprobe.CheckExpressionProbe, 0, len(compared))
 	for _, constraint := range compared {
 		key := exprkey.Check(semantics, constraint.Table, constraint.Name)
-		if _, exists := held[key]; !exists {
-			continue
-		}
 		live, known := columns[exprkey.Table(semantics, constraint.Table)]
 		if !known {
+			continue
+		}
+		if _, exists := held[key]; !exists && !serverNamed[exprkey.Table(semantics, constraint.Table)] {
 			continue
 		}
 		probes = append(probes, dbexprprobe.CheckExpressionProbe{

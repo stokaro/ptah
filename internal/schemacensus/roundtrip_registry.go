@@ -107,6 +107,10 @@ const (
 	exemptSequenceCacheScope = "no declaration names a sequence cache's scope, so the comparison keeps the scope " +
 		"the database holds and plans nothing for the scope alone: a declared cache=10 over a CockroachDB " +
 		"sequence created with PER SESSION CACHE 10 is in sync"
+	exemptServerNamedCheck = "it says the server chose the CHECK's name, so a render writes the CHECK unnamed; " +
+		"an unnamed CHECK pairs with one the server named by its condition, whichever name either side carries"
+	exemptServerNamedKey = "it says the server chose the primary key's name, so a render writes the key unnamed; " +
+		"a key the declaration leaves unnamed takes the live key's name, whichever name either side carries"
 	exemptNotValidPermits = "NOT VALID permits an unvalidated constraint and does not demand one: a validated " +
 		"one satisfies it, and no statement unvalidates a constraint. Without it, an unvalidated constraint plans " +
 		"VALIDATE CONSTRAINT"
@@ -428,6 +432,8 @@ var roundTripExemptions = []Unreached{
 	{Field: "mssqlschema.Predicate.Type", Dialects: []string{"sqlserver"}, Directions: nil, Reason: exemptCoupledPredicateType},
 	{Field: "pgextension.DesiredExtension.IfNotExists", Dialects: []string{"postgres", "yugabytedb"}, Directions: nil, Reason: exemptIfNotExists},
 	{Field: "schemamodel.Constraint.NotValid", Dialects: []string{"cockroachdb", "postgres", "yugabytedb"}, Directions: nil, Reason: exemptNotValidPermits},
+	{Field: "schemamodel.Constraint.ServerNamed", Dialects: []string{"sqlserver"}, Directions: nil, Reason: exemptServerNamedCheck},
+	{Field: "schemamodel.Table.PrimaryKeyServerNamed", Dialects: []string{"sqlserver"}, Directions: nil, Reason: exemptServerNamedKey},
 	{Field: "schemamodel.Sequence.CachePerSession", Dialects: []string{"cockroachdb"}, Directions: nil, Reason: exemptSequenceCacheScope},
 	{Field: "pgpolicy.RoleSelector.Keyword", Dialects: []string{"cockroachdb", "postgres", "yugabytedb"}, Directions: nil, Reason: exemptRoleKeyword},
 	{Field: "pgtype.DesiredDomain.Check", Dialects: []string{"postgres", "yugabytedb"}, Directions: nil, Reason: exemptDomainNormalized},

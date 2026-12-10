@@ -109,17 +109,17 @@ the declared set cannot say one thing here and another in a workflow file.
 | `cockroachdb` | 25.4 | certified | `CockroachDB25` | yes |
 | `yugabytedb` | 2026.1 | certified | `YugabyteDB25` | yes |
 | `yugabytedb` | 2025.2 | certified | `YugabyteDB25` | yes |
-| `yugabytedb` | 2024.2 | certified | `YugabyteDB24` | yes |
 | `sqlite` | 3 | certified | `SQLite3` | yes |
 | `postgres` | 14 | best-effort | `Postgres14` | no |
 | `mysql` | 26.7 | best-effort | `MySQL84` | no |
 | `clickhouse` | 26.7 | best-effort | `ClickHouse2510` | no |
 | `clickhouse` | 25.8 | best-effort | `ClickHouse2411` | no |
 | `oracle` | 21 | best-effort | `Oracle21` | no |
+| `yugabytedb` | 2024.2 | best-effort | `YugabyteDB24` | no |
 
-Declared release lines: 37. Probed on every pull request: 32.
+Declared release lines: 37. Probed on every pull request: 31.
 
-Support levels across the 37 declared lines: 30 certified, 2 legacy-tested, 5 best-effort.
+Support levels across the 37 declared lines: 29 certified, 2 legacy-tested, 6 best-effort.
 
 Lines that are declared and not probed, and why:
 
@@ -128,6 +128,7 @@ Lines that are declared and not probed, and why:
 - `clickhouse` 26.7 — upstream support ended on 2026-10-24 (endoflife.date/clickhouse).
 - `clickhouse` 25.8 — upstream support ended on 2026-08-29 (endoflife.date/clickhouse).
 - `oracle` 21 — an Oracle Innovation Release, not a long-term release, with no extended support (stokaro/ptah#6600).
+- `yugabytedb` 2024.2 — upstream support ended on 2026-12-09 (docs.yugabyte.com/stable/releases/ybdb-releases).
 
 Lines whose container tag does not name the line, so which patch it resolves to has to be read off the tag:
 

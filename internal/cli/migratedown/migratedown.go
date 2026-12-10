@@ -1456,8 +1456,6 @@ func startObservability(cmd *cobra.Command, opts *options) (*cliobs.Runtime, err
 	return runtime, nil
 }
 
-// confirmRollbackPrompt routes the confirmation prompt to stdout, or to stderr
-// under JSON log format where stdout carries structured output.
 // rollbackSpan is what a rollback covers, in the versions a person names:
 // [migrator.Migrator.VersionLabel] of the current version, the target and
 // each migration it rolls back.
@@ -1466,6 +1464,8 @@ type rollbackSpan struct {
 	rolled          []string
 }
 
+// confirmRollbackPrompt routes the confirmation prompt to stdout, or to stderr
+// under JSON log format where stdout carries structured output.
 func confirmRollbackPrompt(cmd *cobra.Command, opts *options, span rollbackSpan) (bool, error) {
 	promptWriter := cmd.OutOrStdout()
 	if opts.logFormat == "json" || opts.jsonOutput {

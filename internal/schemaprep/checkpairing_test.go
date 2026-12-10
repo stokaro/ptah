@@ -153,3 +153,23 @@ func TestAssignConstraintNamesAgainst_AShortAnswerFails(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `name the CHECKs of t: the pairing answered 1 of 2 declarations`)
 	c.Assert(assigned, qt.IsNil)
 }
+
+// On SQL Server a CHECK the server named before Ptah wrote one keeps its name
+// where the pairing matches it, so the first comparison after the naming rule
+// finds it rather than dropping it and adding the declaration again. A
+// declaration the pairing does not match takes the name Ptah writes.
+func TestAssignConstraintNamesAgainst_KeepsAServerNamedCheckOnSQLServer(t *testing.T) {
+	c := qt.New(t)
+	database := checkNamingDatabase(check("u", "", "id > 0"), check("u", "", "id < 9"))
+	held := map[string][]schemaprep.HeldCheck{"u": {{Name: "CK__u__id__4CA06362", Expression: "id > 0"}}}
+	var asked [][]string
+
+	assigned, err := schemaprep.AssignConstraintNamesAgainst(t.Context(), database, platform.SQLServer, heldPairing{held: held, asked: &asked})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(assigned.Constraints[0].Name, qt.Equals, "CK__u__id__4CA06362")
+	c.Assert(assigned.Constraints[0].NameDerived, qt.IsFalse)
+	c.Assert(assigned.Constraints[1].Name, qt.Equals, "u_id_check")
+	c.Assert(assigned.Constraints[1].NameDerived, qt.IsTrue)
+	c.Assert(asked, qt.DeepEquals, [][]string{{"id > 0", "id < 9"}})
+}

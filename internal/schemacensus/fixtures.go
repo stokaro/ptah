@@ -107,6 +107,7 @@ func corpus() []Fixture {
 		{Name: "table-pk-options", Schema: primaryKeyOptionsFixture()},
 		{Name: "constraint-pk-options", Schema: primaryKeyConstraintOptionsFixture()},
 		{Name: "table-pk-parts", Schema: tablePrimaryKeyPartsFixture()},
+		{Name: "table-pk-server-named", Schema: tablePrimaryKeyServerNamedFixture()},
 		{Name: "table-partition", Schema: tablePartitionFixture()},
 		{Name: "table-partition-member", Schema: tablePartitionMemberFixture()},
 		{Name: "table-mysql", Schema: tableMySQLFixture()},
@@ -227,6 +228,7 @@ func corpus() []Fixture {
 		{Name: "constraint-check-not-enforced", Schema: constraintCheckNotEnforcedFixture()},
 		{Name: "constraint-fk-match", Schema: constraintForeignKeyMatchFixture()},
 		{Name: "constraint-check-not-valid", Schema: constraintCheckNotValidFixture()},
+		{Name: "constraint-check-server-named", Schema: constraintCheckServerNamedFixture()},
 		{Name: "table-pk-without-overlaps", Schema: tablePrimaryKeyWithoutOverlapsFixture()},
 		{Name: "constraint-unique-without-overlaps", Schema: constraintUniqueWithoutOverlapsFixture()},
 		{Name: "constraint-fk-period", Schema: constraintForeignKeyPeriodFixture()},
@@ -453,6 +455,17 @@ func foreignKeyNotEnforcedFixture() schemamodel.Database {
 		StructName: "Child", FieldName: "ParentID", Name: "parent_id", Type: "BIGINT", Nullable: true,
 		Foreign: "parents(id)", ForeignKeyNotEnforced: true,
 	})
+	return db
+}
+
+// constraintCheckServerNamedFixture is a CHECK a description read under a name
+// the server chose. SQL Server, which Ptah otherwise names an unnamed CHECK
+// for, renders it unnamed; ablated, it renders as t_id_check.
+func constraintCheckServerNamedFixture() schemamodel.Database {
+	db := oneTable("T", schemamodel.Table{Name: "t"})
+	db.Constraints = []schemamodel.Constraint{{
+		StructName: "T", Table: "t", Type: "CHECK", CheckExpression: "id > 0", ServerNamed: true,
+	}}
 	return db
 }
 
@@ -825,6 +838,22 @@ func tablePrimaryKeyFixture() schemamodel.Database {
 		Tables: []schemamodel.Table{{
 			StructName: "T", Name: "t",
 			PrimaryKey: []string{"a", "b"}, PrimaryKeyName: "t_pk",
+		}},
+		Fields: []schemamodel.Field{
+			{StructName: "T", FieldName: "A", Name: "a", Type: "VARCHAR(16)"},
+			{StructName: "T", FieldName: "B", Name: "b", Type: "BIGINT"},
+		},
+	}
+}
+
+// tablePrimaryKeyServerNamedFixture is a composite primary key a description
+// read under a name the server chose. SQL Server, which Ptah otherwise names an
+// unnamed key for, renders it unnamed; ablated, it renders as t_pkey.
+func tablePrimaryKeyServerNamedFixture() schemamodel.Database {
+	return schemamodel.Database{
+		Tables: []schemamodel.Table{{
+			StructName: "T", Name: "t",
+			PrimaryKey: []string{"a", "b"}, PrimaryKeyServerNamed: true,
 		}},
 		Fields: []schemamodel.Field{
 			{StructName: "T", FieldName: "A", Name: "a", Type: "VARCHAR(16)"},
