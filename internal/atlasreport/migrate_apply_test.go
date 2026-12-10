@@ -392,7 +392,10 @@ func TestWriteMigrateApplyFormat_JSONShape(t *testing.T) {
 			// and atlasurl.Parse cannot read the shape on Windows -- its
 			// fallback looks for a drive letter immediately after "://", which
 			// credentials displace. The redaction under test is the query's.
-			URL: "sqlite://" + dbPath + "?password=hidden&token=private",
+			// The secret repeats nowhere in dbPath: a value a path can hold,
+			// such as "private", is masked in the path too (macOS resolves
+			// /tmp to /private/tmp), and the path assertion below then fails.
+			URL: "sqlite://" + dbPath + "?password=hidden&token=s3cr3t-T0ken",
 			Status: &migrator.MigrationStatus{
 				CurrentVersion:    0,
 				PendingMigrations: []int64{1, 2},
