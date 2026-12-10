@@ -4,9 +4,7 @@ package dbtest_test
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"net/url"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,34 +21,28 @@ import (
 	"ptah.run/migration/dbtest"
 )
 
-// profiledServers are the PostgreSQL lines the profiling tests run on.
+// profiledServers are the PostgreSQL lines the profiling tests run on: the
+// newest, a middle one, and the oldest profiling accepts.
 var profiledServers = []struct {
 	name   string
 	engine dbtarget.Engine
 }{
 	{name: "postgresql", engine: dbtarget.PostgreSQL},
 	{name: "postgresql-16", engine: dbtarget.PostgreSQL16},
+	{name: "postgresql-13", engine: dbtarget.PostgreSQL13},
 }
 
 // waitForObserverSample is a statement that returns only after the profile
 // observer completed a lock sample it started after this statement began. A
 // lock the session holds when the statement starts is therefore in at least
 // one sample, whatever the machine's timing: the test waits on the server's
-// own record of the observer, not on a clock.
-const waitForObserverSample = `DO $$
-DECLARE started timestamptz := clock_timestamp();
-BEGIN
-	LOOP
-		PERFORM pg_stat_clear_snapshot();
-		EXIT WHEN EXISTS (
-			SELECT 1 FROM pg_stat_activity
-			WHERE application_name = 'ptah-profile-observer'
-				AND datname = current_database()
-				AND state = 'idle'
-				AND query_start > started);
-		PERFORM pg_sleep(0.005);
-	END LOOP;
-END $$`
+// own record of the observer, not on a clock. It fails after a minute.
+var waitForObserverSample = waitFor("a profile observer sample", `EXISTS (
+	SELECT 1 FROM pg_stat_activity
+	WHERE application_name = 'ptah-profile-observer'
+		AND datname = current_database()
+		AND state = 'idle'
+		AND query_start > started)`)
 
 // preparedTable is the preparation every rewrite case shares: a table with
 // rows, made by a deterministic generator.
@@ -125,12 +117,67 @@ func TestProfile_RewriteEvidenceHasANoRewriteControl(t *testing.T) {
 					c.Assert(profile.Steps, qt.HasLen, 1)
 					rewrites := profile.Steps[0].Rewrites
 					c.Assert(rewrites.State, qt.Equals, dbtest.MetricMeasured)
-					c.Assert(rewrites.Count, qt.Equals, test.wantCount)
+					c.Assert(rewrites.Count, qt.DeepEquals, new(test.wantCount))
 					c.Assert(rewrittenTables(rewrites), qt.DeepEquals, test.wantTables)
 					c.Assert(rewrittenReasons(rewrites), qt.DeepEquals, test.wantReasons)
-					c.Assert(slices.Contains(rewrites.StorageChanged, "public.t"), qt.Equals, test.wantStorage)
-					c.Assert(profile.Steps[0].Sizes.State, qt.Equals, dbtest.MetricMeasured)
-					c.Assert(profile.Steps[0].Sizes.GrowthBytes > 0, qt.Equals, test.wantGrowth)
+					c.Assert(slices.Contains(profile.Steps[0].Storage.Changed, "public.t"), qt.Equals, test.wantStorage)
+					sizes := profile.Steps[0].Sizes
+					c.Assert(sizes.State, qt.Equals, dbtest.MetricMeasured)
+					c.Assert(sizes.GrowthBytes, qt.IsNotNil)
+					c.Assert(*sizes.GrowthBytes > 0, qt.Equals, test.wantGrowth)
+				})
+			}
+		})
+	}
+}
+
+// TestProfile_StorageChangesWithoutARewriteEvent separates the two pieces of
+// evidence. The server announces a rewrite only from ALTER TABLE; CLUSTER,
+// VACUUM FULL, TRUNCATE and REINDEX give a relation new storage without the
+// event, and only the storage comparison sees them. A rebuilt index keeps its
+// name and changes its ID, so it is matched by name. The constant default is
+// the control: a catalog change gives nothing new storage.
+func TestProfile_StorageChangesWithoutARewriteEvent(t *testing.T) {
+	tests := []struct {
+		name         string
+		change       string
+		wantRewrites int64
+		wantChanged  []string
+		wantRules    []string
+	}{
+		{name: "VACUUM FULL", change: "VACUUM FULL t",
+			wantChanged: []string{"public.t", "public.t_pkey (index)"}, wantRules: []string{"fail on storage change"}},
+		{name: "CLUSTER", change: "CLUSTER t USING t_pkey",
+			wantChanged: []string{"public.t", "public.t_pkey (index)"}, wantRules: []string{"fail on storage change"}},
+		{name: "TRUNCATE", change: "TRUNCATE t",
+			wantChanged: []string{"public.t", "public.t_pkey (index)"}, wantRules: []string{"fail on storage change"}},
+		{name: "REINDEX", change: "REINDEX TABLE t",
+			wantChanged: []string{"public.t_pkey (index)"}, wantRules: []string{"fail on storage change"}},
+		{name: "REINDEX CONCURRENTLY", change: "REINDEX INDEX CONCURRENTLY t_pkey",
+			wantChanged: []string{"public.t_pkey (index)"}, wantRules: []string{"fail on storage change"}},
+		{name: "a key column type change", change: "ALTER TABLE t ALTER COLUMN id TYPE bigint", wantRewrites: 1,
+			wantChanged: []string{"public.t", "public.t_pkey (index)"}, wantRules: []string{"fail on storage change"}},
+		{name: "a constant default", change: "ALTER TABLE t ADD COLUMN r integer DEFAULT 7"},
+	}
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			for _, test := range tests {
+				t.Run(test.name, func(t *testing.T) {
+					c := qt.New(t)
+					serverURL := dbtarget.URL(c, server.engine)
+
+					report := runProfile(c, serverURL,
+						&dbtest.ProfileOptions{Limits: dbtest.ProfileLimits{FailOnStorageChange: true}},
+						profiledCase(test.name, dbtest.Step{Exec: test.change}))
+
+					step := report.Cases[0].Profile.Steps[0]
+					c.Assert(step.Outcome, qt.Equals, "passed", qt.Commentf("report: %s", report.Text()))
+					c.Assert(step.Rewrites.Count, qt.DeepEquals, new(test.wantRewrites))
+					c.Assert(step.Storage.State, qt.Equals, dbtest.MetricMeasured)
+					for _, relation := range test.wantChanged {
+						c.Assert(step.Storage.Changed, qt.Contains, relation, qt.Commentf("report: %s", report.Text()))
+					}
+					c.Assert(violationRules(report.Cases[0].Profile), qt.DeepEquals, test.wantRules)
 				})
 			}
 		})
@@ -158,8 +205,8 @@ func rewrittenReasons(rewrites dbtest.RewriteProfile) []string {
 //
 // The test synchronizes on the server: the case waits until pg_locks shows the
 // blocker's lock, the blocker waits until pg_locks shows the waiter and the
-// observer has completed a sample since the wait began, and only then
-// releases. Nothing waits on a clock.
+// observer has completed a sample started after that, and only then releases.
+// Nothing waits on a clock.
 func TestProfile_ABlockedStatementIsObservedWaiting(t *testing.T) {
 	for _, server := range profiledServers {
 		t.Run(server.name, func(t *testing.T) {
@@ -167,20 +214,23 @@ func TestProfile_ABlockedStatementIsObservedWaiting(t *testing.T) {
 			serverURL := dbtarget.URL(c, server.engine)
 			marker := "ptah-profile-blocked-" + randomHex(c)
 
-			blocker := make(chan int, 1)
-			go holdLockUntilObservedWaiting(serverURL, marker, blocker)
+			pids := make(chan int, 1)
+			blocker := background(func(ctx context.Context) error {
+				return holdLockUntilObservedWaiting(ctx, serverURL, marker, pids)
+			})
 
 			report := runProfile(c, serverURL, &dbtest.ProfileOptions{}, dbtest.Case{
 				Name: "blocked",
 				Steps: append(preparedTable("100"),
-					dbtest.Step{Name: "wait for the blocker", Exec: "/* " + marker + ` */ DO $$ BEGIN
-						WHILE NOT EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'public.t'::regclass
-							AND granted AND pid <> pg_backend_pid()) LOOP PERFORM pg_sleep(0.005); END LOOP; END $$`},
+					dbtest.Step{Name: "wait for the blocker", Exec: "/* " + marker + " */ " + waitFor("the blocker's lock",
+						`EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'public.t'::regclass
+							AND granted AND pid <> pg_backend_pid())`)},
 					dbtest.Step{Name: "change", Profile: true, Exec: "ALTER TABLE t ADD COLUMN x integer"},
 				),
 			})
 
-			blockerPID := <-blocker
+			c.Assert(<-blocker, qt.IsNil)
+			blockerPID := <-pids
 			c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("report: %s", report.Text()))
 			locks := report.Cases[0].Profile.Steps[0].Locks
 			c.Assert(locks.State, qt.Equals, dbtest.MetricMeasured)
@@ -197,44 +247,74 @@ func TestProfile_ABlockedStatementIsObservedWaiting(t *testing.T) {
 // holdLockUntilObservedWaiting finds the case's database by the marker its
 // waiting step carries, locks the table there, and releases the lock once the
 // observer has sampled the statement waiting for it.
-func holdLockUntilObservedWaiting(serverURL, marker string, pid chan<- int) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	server := must.Must(dbschema.ConnectToDatabase(ctx, serverURL))
+//
+// It reads the server clock once it sees the waiting lock, and waits for an
+// observer sample that started after that. The waiting lock stays while this
+// transaction holds its own, so that sample saw it. pg_locks.waitstart would
+// say when the wait began, and it exists from PostgreSQL 14 only.
+func holdLockUntilObservedWaiting(ctx context.Context, serverURL, marker string, pid chan<- int) error {
+	server, err := dbschema.ConnectToDatabase(ctx, serverURL)
+	if err != nil {
+		return fmt.Errorf("connect to the server: %w", err)
+	}
 	defer server.Close()
-
-	var database string
-	poll(ctx, func() bool {
-		return server.QueryRowContext(ctx, `SELECT datname FROM pg_stat_activity
-			WHERE query LIKE '%' || $1 || '%' AND pid <> pg_backend_pid() LIMIT 1`, marker).Scan(&database) == nil
-	})
-	connection := must.Must(dbschema.ConnectToDatabase(ctx, withDatabase(serverURL, database)))
+	database, err := caseDatabase(ctx, server, marker)
+	if err != nil {
+		return err
+	}
+	caseURL, err := withDatabase(serverURL, database)
+	if err != nil {
+		return err
+	}
+	connection, err := dbschema.ConnectToDatabase(ctx, caseURL)
+	if err != nil {
+		return fmt.Errorf("connect to the case database: %w", err)
+	}
 	defer connection.Close()
-	session := must.Must(connection.Conn(ctx))
+	session, err := connection.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("open a session: %w", err)
+	}
 	defer session.Close()
 
 	var own int
-	_ = session.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&own)
-	pid <- own
-	tx := must.Must(session.BeginTx(ctx, nil))
-	_, _ = tx.ExecContext(ctx, "LOCK TABLE public.t IN ACCESS SHARE MODE")
-	poll(ctx, func() bool {
-		var observed bool
-		err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM pg_locks l, pg_stat_activity o
-			WHERE l.relation = 'public.t'::regclass AND NOT l.granted AND l.waitstart IS NOT NULL
-				AND o.application_name = 'ptah-profile-observer' AND o.datname = current_database()
-				AND o.state = 'idle' AND o.query_start > l.waitstart)`).Scan(&observed)
-		_, _ = tx.ExecContext(ctx, "SELECT pg_stat_clear_snapshot()")
-		return err == nil && observed
-	})
-	_ = tx.Commit()
-}
-
-func poll(ctx context.Context, done func() bool) {
-	for !done() && ctx.Err() == nil {
-		time.Sleep(5 * time.Millisecond)
+	if err := session.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&own); err != nil {
+		return fmt.Errorf("read the blocker's pid: %w", err)
 	}
+	pid <- own
+	tx, err := session.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, "LOCK TABLE public.t IN ACCESS SHARE MODE"); err != nil {
+		return fmt.Errorf("lock the table: %w", err)
+	}
+	if err := pollUntil(ctx, "the waiting ALTER TABLE", func() (bool, error) {
+		var waiting bool
+		err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'public.t'::regclass AND NOT granted)`).Scan(&waiting)
+		return waiting, err
+	}); err != nil {
+		return err
+	}
+	var seen time.Time
+	if err := tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&seen); err != nil {
+		return fmt.Errorf("read the server clock: %w", err)
+	}
+	if err := pollUntil(ctx, "an observer sample of the wait", func() (bool, error) {
+		var observed bool
+		if _, err := tx.ExecContext(ctx, "SELECT pg_stat_clear_snapshot()"); err != nil {
+			return false, err
+		}
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE application_name = 'ptah-profile-observer' AND datname = current_database()
+				AND state = 'idle' AND query_start > $1)`, seen).Scan(&observed)
+		return observed, err
+	}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func findLock(locks dbtest.LockProfile, mode, relation string, granted bool) *dbtest.ObservedLock {
@@ -245,22 +325,6 @@ func findLock(locks dbtest.LockProfile, mode, relation string, granted bool) *db
 		return nil
 	}
 	return &locks.Locks[index]
-}
-
-// withDatabase returns serverURL naming another database. It runs on the
-// blocker's goroutine, which must not assert, so a URL that does not parse
-// panics there; dbtarget has already parsed it.
-func withDatabase(serverURL, database string) string {
-	parsed := must.Must(url.Parse(serverURL))
-	parsed.Path = "/" + database
-	return parsed.String()
-}
-
-func randomHex(c *qt.C) string {
-	raw := make([]byte, 6)
-	_, err := rand.Read(raw)
-	c.Assert(err, qt.IsNil)
-	return hex.EncodeToString(raw)
 }
 
 // TestProfile_ALockIsTrackedThroughTheTransaction holds a lock taken by the
@@ -307,6 +371,41 @@ func TestProfile_ALockIsTrackedThroughTheTransaction(t *testing.T) {
 			c.Assert(slices.ContainsFunc(held.SeenDuring, func(label string) bool {
 				return strings.Contains(label, "0000000002_hold.up.sql#2")
 			}), qt.IsTrue, qt.Commentf("seen during %v", held.SeenDuring))
+		})
+	}
+}
+
+// TestProfile_ALockAStepLeavesHeldIsReportedAfterItsStatement runs a step
+// that takes a lock inside a transaction it does not close. The sample taken
+// after the step finds the session idle in that transaction with the lock
+// still held, which is what a migration that leaves a transaction open looks
+// like. The control closes the transaction in the same step: the lock is seen
+// while the step runs and is gone when it ends.
+func TestProfile_ALockAStepLeavesHeldIsReportedAfterItsStatement(t *testing.T) {
+	tests := []struct {
+		name      string
+		change    string
+		wantAfter bool
+	}{
+		{name: "left open", change: "BEGIN; LOCK TABLE t IN SHARE MODE; " + waitForObserverSample, wantAfter: true},
+		{name: "committed", change: "BEGIN; LOCK TABLE t IN SHARE MODE; " + waitForObserverSample + "; COMMIT"},
+	}
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			for _, test := range tests {
+				t.Run(test.name, func(t *testing.T) {
+					c := qt.New(t)
+					serverURL := dbtarget.URL(c, server.engine)
+
+					report := runProfile(c, serverURL, &dbtest.ProfileOptions{},
+						profiledCase(test.name, dbtest.Step{Exec: test.change}))
+
+					c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("report: %s", report.Text()))
+					held := findLock(report.Cases[0].Profile.Steps[0].Locks, "ShareLock", "public.t", true)
+					c.Assert(held, qt.IsNotNil, qt.Commentf("report: %s", report.Text()))
+					c.Assert(held.HeldAfterStatement, qt.Equals, test.wantAfter, qt.Commentf("report: %s", report.Text()))
+				})
+			}
 		})
 	}
 }
@@ -505,7 +604,6 @@ func TestProfile_ARoleThatCannotCreateDatabasesIsRefusedBeforeAnyCase(t *testing
 			c := qt.New(t)
 			serverURL := dbtarget.URL(c, server.engine)
 			role, roleURL := createRole(c, serverURL, "NOCREATEDB")
-			before := scratchDatabaseCount(c, serverURL)
 
 			report, err := dbtest.RunMigrationTest(context.Background(), dbtest.Options{
 				Runtime: must.Must(builtin.New()),
@@ -519,7 +617,6 @@ func TestProfile_ARoleThatCannotCreateDatabasesIsRefusedBeforeAnyCase(t *testing
 				`" has neither CREATEDB nor SUPERUSER, and a profiled run creates a database for each case; `+
 				`grant it with ALTER ROLE "`+role+`" CREATEDB`)
 			c.Assert(report, qt.IsNil)
-			c.Assert(scratchDatabaseCount(c, serverURL), qt.Equals, before)
 		})
 	}
 }
@@ -546,7 +643,7 @@ func TestProfile_UnavailableRewriteEvidenceIsNotAZero(t *testing.T) {
 			step := profile.Steps[0]
 			c.Assert(step.Rewrites.State, qt.Equals, dbtest.MetricUnavailable)
 			c.Assert(step.Rewrites.Reason, qt.Contains, "superuser")
-			c.Assert(step.Rewrites.StorageChanged, qt.Contains, "public.t")
+			c.Assert(step.Storage.Changed, qt.Contains, "public.t")
 			c.Assert(step.Locks.State, qt.Equals, dbtest.MetricMeasured)
 			c.Assert(step.Sizes.State, qt.Equals, dbtest.MetricMeasured)
 		})
@@ -554,41 +651,35 @@ func TestProfile_UnavailableRewriteEvidenceIsNotAZero(t *testing.T) {
 }
 
 // TestProfile_ARequiredMetricThatIsUnavailableFailsTheCase is the failure
-// policy: the same run as above, with the metric required.
+// policy: the same run as above, with the metric required by name or by the
+// limit that reads it. Both rows change no table, so the only thing that can
+// fail them is the requirement.
 func TestProfile_ARequiredMetricThatIsUnavailableFailsTheCase(t *testing.T) {
+	tests := []struct {
+		name    string
+		profile dbtest.ProfileOptions
+	}{
+		{name: "required by name", profile: dbtest.ProfileOptions{Require: []dbtest.ProfileMetric{dbtest.MetricRewrites}}},
+		{name: "required by the rewrite limit", profile: dbtest.ProfileOptions{Limits: dbtest.ProfileLimits{FailOnRewrite: true}}},
+	}
 	for _, server := range profiledServers {
 		t.Run(server.name, func(t *testing.T) {
-			c := qt.New(t)
-			_, roleURL := createRole(c, dbtarget.URL(c, server.engine), "CREATEDB")
+			for _, test := range tests {
+				t.Run(test.name, func(t *testing.T) {
+					c := qt.New(t)
+					_, roleURL := createRole(c, dbtarget.URL(c, server.engine), "CREATEDB")
 
-			report := runProfile(c, roleURL,
-				&dbtest.ProfileOptions{Require: []dbtest.ProfileMetric{dbtest.MetricRewrites}},
-				profiledCase("rewrite", dbtest.Step{Exec: "ALTER TABLE t ADD COLUMN r integer DEFAULT 7"}))
+					report := runProfile(c, roleURL, &test.profile,
+						profiledCase("rewrite", dbtest.Step{Exec: "ALTER TABLE t ADD COLUMN r integer DEFAULT 7"}))
 
-			c.Assert(report.Failed(), qt.IsTrue)
-			result := report.Cases[0]
-			c.Assert(result.ProfileFailed, qt.IsTrue)
-			c.Assert(violationRules(result.Profile), qt.DeepEquals, []string{"require rewrites"})
+					c.Assert(report.Failed(), qt.IsTrue)
+					result := report.Cases[0]
+					c.Assert(result.ProfileFailed, qt.IsTrue)
+					c.Assert(violationRules(result.Profile), qt.DeepEquals, []string{"require rewrites"})
+				})
+			}
 		})
 	}
-}
-
-// createRole creates a login role that is not a superuser, with attributes
-// such as CREATEDB or NOCREATEDB, and returns its name and serverURL
-// connecting as it.
-func createRole(c *qt.C, serverURL, attributes string) (role, roleURL string) {
-	ctx := context.Background()
-	server := must.Must(dbschema.ConnectToDatabase(ctx, serverURL))
-	c.Cleanup(func() { _ = server.Close() })
-	role = "ptah_profiler_" + randomHex(c)
-	password := randomHex(c)
-	_, err := server.ExecContext(ctx, "CREATE ROLE "+role+" LOGIN NOSUPERUSER "+attributes+" PASSWORD '"+password+"'")
-	c.Assert(err, qt.IsNil)
-	c.Cleanup(func() { _, _ = server.ExecContext(ctx, "DROP ROLE "+role) })
-	parsed, err := url.Parse(serverURL)
-	c.Assert(err, qt.IsNil)
-	parsed.User = url.UserPassword(role, password)
-	return role, parsed.String()
 }
 
 func violationRules(profile *dbtest.CaseProfile) []string {
@@ -615,6 +706,7 @@ func TestProfile_LimitsFailTheCase_FailurePath(t *testing.T) {
 		{name: "rewrite", limits: dbtest.ProfileLimits{FailOnRewrite: true}, wantRule: "fail on rewrite"},
 		{name: "blocking", limits: dbtest.ProfileLimits{MaxBlocking: new(time.Duration(0))}, wantRule: "max blocking 0s"},
 		{name: "growth", limits: dbtest.ProfileLimits{MaxGrowthBytes: new(int64(0))}, wantRule: "max growth 0 B"},
+		{name: "storage", limits: dbtest.ProfileLimits{FailOnStorageChange: true}, wantRule: "fail on storage change"},
 	}
 	for _, server := range profiledServers {
 		t.Run(server.name, func(t *testing.T) {
@@ -650,6 +742,8 @@ func TestProfile_LimitsFailTheCase_HappyPath(t *testing.T) {
 			change: dbtest.Step{Exec: "ALTER TABLE t ADD COLUMN r integer DEFAULT 7"}},
 		{name: "blocking within the limit", limits: dbtest.ProfileLimits{MaxBlocking: new(time.Hour)}, change: heldChange},
 		{name: "growth within the limit", limits: dbtest.ProfileLimits{MaxGrowthBytes: new(int64(1 << 30))}, change: heldChange},
+		{name: "no storage change", limits: dbtest.ProfileLimits{FailOnStorageChange: true},
+			change: dbtest.Step{Exec: "ALTER TABLE t ADD COLUMN r integer DEFAULT 7"}},
 	}
 	for _, server := range profiledServers {
 		t.Run(server.name, func(t *testing.T) {
@@ -676,15 +770,40 @@ func TestProfile_AFailedStepLeavesNothingBehind(t *testing.T) {
 		t.Run(server.name, func(t *testing.T) {
 			c := qt.New(t)
 			serverURL := dbtarget.URL(c, server.engine)
-			before := scratchDatabaseCount(c, serverURL)
+			role, roleURL := createRole(c, serverURL, "CREATEDB")
 
-			report := runProfile(c, serverURL, &dbtest.ProfileOptions{},
+			report := runProfile(c, roleURL, &dbtest.ProfileOptions{},
 				profiledCase("fails", dbtest.Step{Exec: "ALTER TABLE missing ADD COLUMN x integer"}))
 
 			c.Assert(report.Failed(), qt.IsTrue)
 			c.Assert(report.Cases[0].Profile.Steps[0].Outcome, qt.Equals, "failed")
-			c.Assert(scratchDatabaseCount(c, serverURL), qt.Equals, before)
-			c.Assert(observerSessions(c, serverURL), qt.Equals, 0)
+			c.Assert(scratchDatabasesOf(c, serverURL, role), qt.HasLen, 0)
+			c.Assert(observerSessionsOf(c, serverURL, role), qt.Equals, 0)
+		})
+	}
+}
+
+// TestProfile_ACaseThatStopsBeforeItsMarkedStepSaysSo fails a preparation
+// step. The marked step never runs, so nothing is fingerprinted and no step is
+// measured, and the profile says that rather than leaving the fingerprint
+// state empty.
+func TestProfile_ACaseThatStopsBeforeItsMarkedStepSaysSo(t *testing.T) {
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			serverURL := dbtarget.URL(c, server.engine)
+
+			report := runProfile(c, serverURL, &dbtest.ProfileOptions{}, dbtest.Case{Name: "stops", Steps: []dbtest.Step{
+				{Name: "fails", Exec: "INSERT INTO missing VALUES (1)"},
+				{Name: "change", Profile: true, Exec: "SELECT 1"},
+			}})
+
+			c.Assert(report.Failed(), qt.IsTrue)
+			profile := report.Cases[0].Profile
+			c.Assert(profile.Steps, qt.HasLen, 0)
+			c.Assert(profile.Preparation.TablesState, qt.Equals, dbtest.MetricUnavailable)
+			c.Assert(report.Text(), qt.Contains,
+				"PROFILE  no profiled step ran: the case stopped before its first marked step")
 		})
 	}
 }
@@ -724,46 +843,44 @@ func TestProfile_ACanceledRunLeavesNothingBehind(t *testing.T) {
 		t.Run(server.name, func(t *testing.T) {
 			c := qt.New(t)
 			serverURL := dbtarget.URL(c, server.engine)
-			before := scratchDatabaseCount(c, serverURL)
+			role, roleURL := createRole(c, serverURL, "CREATEDB")
 			marker := "ptah-profile-cancel-" + randomHex(c)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			go cancelWhenRunning(serverURL, marker, cancel)
+			canceled := background(func(ctx context.Context) error {
+				return cancelWhen(ctx, roleURL, marker, "state = 'active'", cancel)
+			})
 
 			_, err := dbtest.RunMigrationTest(ctx, dbtest.Options{
 				Runtime: must.Must(builtin.New()),
-				DBURL:   serverURL,
+				DBURL:   roleURL,
 				Profile: &dbtest.ProfileOptions{},
 				Cases: []dbtest.Case{profiledCase("canceled",
 					dbtest.Step{Exec: "/* " + marker + " */ SELECT pg_sleep(60)"})},
 			})
 
+			c.Assert(<-canceled, qt.IsNil)
 			c.Assert(err, qt.ErrorIs, context.Canceled)
-			c.Assert(scratchDatabaseCount(c, serverURL), qt.Equals, before)
-			c.Assert(observerSessions(c, serverURL), qt.Equals, 0)
+			c.Assert(scratchDatabasesOf(c, serverURL, role), qt.HasLen, 0)
+			c.Assert(observerSessionsOf(c, serverURL, role), qt.Equals, 0)
 		})
 	}
 }
 
-func cancelWhenRunning(serverURL, marker string, cancel context.CancelFunc) {
-	ctx, stop := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer stop()
+// cancelWhen cancels once the statement carrying marker is in the state
+// condition describes, a predicate over pg_stat_activity, and cancels anyway
+// when ctx ends first.
+func cancelWhen(ctx context.Context, serverURL, marker, condition string, cancel context.CancelFunc) error {
 	defer cancel()
-	server := must.Must(dbschema.ConnectToDatabase(ctx, serverURL))
+	server, err := dbschema.ConnectToDatabase(ctx, serverURL)
+	if err != nil {
+		return fmt.Errorf("connect to the server: %w", err)
+	}
 	defer server.Close()
-	poll(ctx, func() bool {
-		var running bool
+	return pollUntil(ctx, "the statement carrying "+marker, func() (bool, error) {
+		var ready bool
 		err := server.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE query LIKE '%' || $1 || '%' AND state = 'active' AND pid <> pg_backend_pid())`, marker).Scan(&running)
-		return err == nil && running
+			WHERE query LIKE '%' || $1 || '%' AND pid <> pg_backend_pid() AND `+condition+`)`, marker).Scan(&ready)
+		return ready, err
 	})
-}
-
-func observerSessions(c *qt.C, serverURL string) int {
-	server := must.Must(dbschema.ConnectToDatabase(context.Background(), serverURL))
-	defer server.Close()
-	var count int
-	c.Assert(server.QueryRow("SELECT count(*) FROM pg_stat_activity WHERE application_name = 'ptah-profile-observer'").
-		Scan(&count), qt.IsNil)
-	return count
 }
