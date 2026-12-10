@@ -640,7 +640,9 @@ func TestBaselineShadowWithoutKeeperRefusesAReplicatedRevisionTableE2E(t *testin
 // guard gives it one. The rehearsal sends the statements the guard accepted,
 // with that addition, both the plan's and the ones that recreate what the
 // target already holds. The held table is written in the form the server
-// reports it in, with its default replica path spelled out.
+// reports it in, with its default replica path spelled out. The target also
+// holds the apply's log, which a Replicated database takes with the bare
+// engine.
 func TestSchemaApplyRehearsesABareReplicatedTableE2E(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -651,7 +653,7 @@ func TestSchemaApplyRehearsesABareReplicatedTableE2E(t *testing.T) {
 		{
 			name:       "plan creates the table",
 			schema:     "CREATE TABLE events (id UInt64) ENGINE = ReplicatedMergeTree ORDER BY id;\n",
-			wantTables: []string{"events ReplicatedMergeTree"},
+			wantTables: []string{"events ReplicatedMergeTree", "ptah_schema_apply_log ReplicatedMergeTree"},
 		},
 		{
 			name: "target holds a table the rehearsal recreates",
@@ -659,7 +661,9 @@ func TestSchemaApplyRehearsesABareReplicatedTableE2E(t *testing.T) {
 			schema: "CREATE TABLE events (id UInt64) " +
 				"ENGINE = ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}') ORDER BY id;\n" +
 				"CREATE TABLE totals (day Date, n UInt64) ENGINE = ReplicatedSummingMergeTree ORDER BY day;\n",
-			wantTables: []string{"events ReplicatedMergeTree", "totals ReplicatedSummingMergeTree"},
+			wantTables: []string{
+				"events ReplicatedMergeTree", "ptah_schema_apply_log ReplicatedMergeTree", "totals ReplicatedSummingMergeTree",
+			},
 		},
 	}
 
