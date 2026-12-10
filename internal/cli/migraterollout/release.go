@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"ptah.run/internal/cli/internal/migrationsource"
 	"ptah.run/internal/migrationartifact"
@@ -24,7 +23,8 @@ type boundRelease struct {
 
 // bindRelease resolves raw to an immutable release.
 //
-// An oci:// reference is pulled once to learn the manifest digest it names now,
+// An oci://, s3://, gs:// or azureblob:// reference is pulled once to learn
+// the manifest digest it names now,
 // and every target run is handed the digest-pinned reference, so a tag moved
 // during the rollout changes nothing it runs. A local directory is captured
 // once, and every target run reads a private copy of that capture, so an edit
@@ -32,7 +32,7 @@ type boundRelease struct {
 // resumed invocation binds again and [migrationrollout.State.Bind] refuses
 // content other than the recorded.
 func bindRelease(ctx context.Context, raw string, plainHTTP bool) (boundRelease, error) {
-	if strings.HasPrefix(raw, ociartifact.Scheme) {
+	if ociartifact.IsArtifactRef(raw) {
 		return bindOCIRelease(ctx, raw, plainHTTP)
 	}
 	return bindDirectoryRelease(raw)

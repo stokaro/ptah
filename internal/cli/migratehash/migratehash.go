@@ -4,7 +4,6 @@ package migratehash
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -41,7 +40,8 @@ an already-committed migration.`,
 	return cmd
 }
 
-// refuseOCIDir refuses an oci:// migration directory by name.
+// refuseOCIDir refuses a migration directory held as an artifact, in a
+// registry or in object storage, by name.
 //
 // Every read verb resolves oci:// references, including the digest-pinned
 // oci://registry/repository:tag@sha256:D form (stokaro/ptah#1094). hash is the
@@ -51,11 +51,11 @@ an already-committed migration.`,
 // "no such file or directory" for a reference that was never a path, which
 // reads as "this tool does not know oci://" rather than "this verb writes".
 func refuseOCIDir(dir string) error {
-	if !strings.HasPrefix(dir, ociartifact.Scheme) {
+	if !ociartifact.IsArtifactRef(dir) {
 		return nil
 	}
 	return fmt.Errorf(
-		"cannot hash %s: an OCI artifact is immutable, so there is nowhere to write the integrity "+
+		"cannot hash %s: an artifact is immutable, so there is nowhere to write the integrity "+
 			"file; hash the local migration directory instead and publish the result with "+
 			"'ptah migrations push'",
 		dir,

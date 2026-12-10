@@ -43,7 +43,7 @@ func TestCompatMigrateHash_RefusesOCIDirAtTheURLGate(t *testing.T) {
 
 			c.Assert(err, qt.ErrorMatches,
 				`atlas migrate hash --dir: only local file:// migration directories are supported`)
-			c.Assert(err.Error(), qt.Not(qt.Contains), "an OCI artifact is immutable")
+			c.Assert(err.Error(), qt.Not(qt.Contains), "an artifact is immutable")
 		})
 	}
 }

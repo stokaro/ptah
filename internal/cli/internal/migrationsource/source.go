@@ -1,4 +1,5 @@
-// Package migrationsource resolves local and OCI-backed migration directories.
+// Package migrationsource resolves local migration directories and ones held
+// as artifacts in an OCI registry or in object storage.
 package migrationsource
 
 import (
@@ -25,7 +26,8 @@ type Options struct {
 	PlainHTTP bool
 }
 
-// OCI identifies the immutable registry artifact behind a source.
+// OCI identifies the immutable artifact behind a source, held in a registry
+// or in object storage.
 type OCI struct {
 	Client     *ociartifact.Client
 	Reference  string
@@ -38,9 +40,14 @@ type OCI struct {
 	// digest. This is the provenance bit callers need to tell an artifact whose
 	// bytes the operator chose from one whoever last moved Tag chose for them.
 	PinnedByDigest bool
-	// DigestReference is the canonical oci:// form pinning Descriptor's exact
-	// bytes, so a caller can print the reference that removes the tag's say.
+	// DigestReference is the canonical form pinning Descriptor's exact bytes,
+	// so a caller can print the reference that removes the tag's say.
 	DigestReference string
+	// Attachable reports whether the store keeps referrers, so an artifact
+	// such as a deployment report can be attached to this one. A registry and
+	// an image layout do; object storage does not, because nothing there
+	// lists the artifacts that name a subject.
+	Attachable bool
 }
 
 // Source is an immutable migration filesystem and its display metadata.
@@ -203,19 +210,10 @@ func resolve(ctx context.Context, raw string, opts Options) (Source, error) {
 		return resolveOCI(ctx, raw, opts)
 	}
 	if artifactstore.IsReference(raw) {
-		// Read as a local path, the reference would be refused as a missing
-		// directory, which sends the reader looking for a typo.
-		return Source{}, fmt.Errorf(
-			"%w: %s names an artifact in object storage; pull it with \"ptah migrations pull\" and pass the directory it writes",
-			ErrObjectStorageSource, raw)
+		return resolveObject(ctx, raw, opts)
 	}
 	return resolveLocal(raw, opts, localOptionsFromContext(ctx, raw))
 }
-
-// ErrObjectStorageSource reports a migration directory given as an s3://,
-// gs:// or azureblob:// reference, which the consuming verbs do not read:
-// referrer metadata such as a deployment report needs an OCI registry.
-var ErrObjectStorageSource = errors.New("object storage is not a migration directory source")
 
 func sourceCheckFromContext(ctx context.Context) func(fs.FS) error {
 	if ctx == nil {
@@ -356,16 +354,9 @@ func resolveOCI(ctx context.Context, raw string, opts Options) (Source, error) {
 	if err != nil {
 		return Source{}, err
 	}
-	artifact, err := migrationartifact.Pull(ctx, client, ref.String())
+	artifact, err := pullArtifact(ctx, client, ref.String(), requestedFormat)
 	if err != nil {
-		return Source{}, fmt.Errorf("resolve migrations artifact: %w", err)
-	}
-	if requestedFormat != migrationfile.DirFormatAuto && requestedFormat != artifact.DirFormat {
-		return Source{}, fmt.Errorf(
-			"migration artifact format %q does not match requested format %q",
-			artifact.DirFormat,
-			requestedFormat,
-		)
+		return Source{}, err
 	}
 	return Source{
 		FileSystem: artifact.FileSystem,
@@ -378,6 +369,68 @@ func resolveOCI(ctx context.Context, raw string, opts Options) (Source, error) {
 			Tag:             ref.Tag(),
 			PinnedByDigest:  ref.IsDigest(),
 			DigestReference: ref.PinnedString(artifact.Descriptor.Digest.String()),
+			Attachable:      true,
 		},
 	}, nil
+}
+
+// resolveObject reads an s3://, gs:// or azureblob:// reference through the
+// pull path an oci:// one takes: the same artifact checks, the same format
+// check, and the same provenance for the integrity gate.
+func resolveObject(ctx context.Context, raw string, opts Options) (Source, error) {
+	ref, err := artifactstore.ParseReference(raw)
+	if err != nil {
+		return Source{}, err
+	}
+	requestedFormat, err := migrationfile.ParseDirFormat(string(opts.DirFormat))
+	if err != nil {
+		return Source{}, err
+	}
+	client, err := ociartifact.NewClient(ociartifact.ClientOptions{})
+	if err != nil {
+		return Source{}, err
+	}
+	artifact, err := pullArtifact(ctx, client, ref.String(), requestedFormat)
+	if err != nil {
+		return Source{}, err
+	}
+	pinned, err := ref.WithSelector(artifact.Descriptor.Digest.String())
+	if err != nil {
+		return Source{}, err
+	}
+	return Source{
+		FileSystem: artifact.FileSystem,
+		Display:    ref.String(),
+		DirFormat:  artifact.DirFormat,
+		OCI: &OCI{
+			Client:          client,
+			Reference:       ref.String(),
+			Descriptor:      artifact.Descriptor,
+			Tag:             ref.Tag(),
+			PinnedByDigest:  ref.Digest() != "",
+			DigestReference: pinned.String(),
+		},
+	}, nil
+}
+
+// pullArtifact pulls and validates the migration directory reference names,
+// and refuses one in another format than requested.
+func pullArtifact(
+	ctx context.Context,
+	client *ociartifact.Client,
+	reference string,
+	requestedFormat migrationfile.DirFormat,
+) (migrationartifact.Artifact, error) {
+	artifact, err := migrationartifact.Pull(ctx, client, reference)
+	if err != nil {
+		return migrationartifact.Artifact{}, fmt.Errorf("resolve migrations artifact: %w", err)
+	}
+	if requestedFormat != migrationfile.DirFormatAuto && requestedFormat != artifact.DirFormat {
+		return migrationartifact.Artifact{}, fmt.Errorf(
+			"migration artifact format %q does not match requested format %q",
+			artifact.DirFormat,
+			requestedFormat,
+		)
+	}
+	return artifact, nil
 }

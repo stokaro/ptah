@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/artifactstore"
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/cli/internal/migrationsource"
 	"ptah.run/migration/migrationfile"
@@ -220,10 +222,26 @@ func writeFile(c *qt.C, path, contents string) {
 	c.Assert(err, qt.IsNil)
 }
 
+// An object-storage reference is read as an artifact, through the pull path an
+// oci:// one takes, and never as a local path that happens to contain "://".
 func TestResolve_ObjectStorageFailurePath(t *testing.T) {
-	c := qt.New(t)
-	source, err := migrationsource.Resolve(context.Background(), "s3://bucket/app:prod?region=us-east-1", migrationsource.Options{})
-	c.Assert(err, qt.ErrorIs, migrationsource.ErrObjectStorageSource)
-	c.Assert(err, qt.ErrorMatches, `.*s3://bucket/app:prod\?region=us-east-1 names an artifact in object storage; pull it with "ptah migrations pull".*`)
-	c.Assert(source.FileSystem, qt.IsNil)
+	t.Run("a reference naming no repository", func(t *testing.T) {
+		c := qt.New(t)
+		source, err := migrationsource.Resolve(context.Background(), "s3://bucket", migrationsource.Options{})
+		c.Assert(err, qt.ErrorIs, artifactstore.ErrInvalidReference)
+		c.Assert(source.FileSystem, qt.IsNil)
+	})
+
+	t.Run("a store that does not answer", func(t *testing.T) {
+		c := qt.New(t)
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		c.Assert(err, qt.IsNil)
+		address := listener.Addr().String()
+		c.Assert(listener.Close(), qt.IsNil)
+		c.Setenv("STORAGE_EMULATOR_HOST", address)
+
+		source, err := migrationsource.Resolve(context.Background(), "gs://bucket/app:prod", migrationsource.Options{})
+		c.Assert(err, qt.ErrorMatches, `resolve migrations artifact: pull gs://bucket/app:prod: .*`)
+		c.Assert(source.FileSystem, qt.IsNil)
+	})
 }

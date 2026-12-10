@@ -44,7 +44,7 @@ func RegisterFlags(flags *pflag.FlagSet, opts *Options, verifySumLead string) {
 		&opts.MigrationsDir,
 		"migrations-dir",
 		"./migrations",
-		"Local directory or oci:// reference containing migration files",
+		"Local directory, or an oci://, s3://, gs:// or azureblob:// reference containing migration files",
 	)
 	flags.StringVar(
 		&opts.DirFormat,
