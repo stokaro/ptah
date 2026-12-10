@@ -13,7 +13,9 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/coverage"
 	"ptah.run/dbschema"
+	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
@@ -265,4 +267,34 @@ func TestClickHouseWorkloadEntitiesE2E_SchemaDiffOfTwoFilesRefusesOn2410(t *test
 	c.Assert(compat.Stderr, qt.Not(qt.Contains), "--server-version")
 	c.Assert(pinned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", pinned.Stdout, pinned.Stderr))
 	c.Assert(pinned.Stderr, qt.Contains, "workload-entity rv_all could not be compared between --from and --to")
+}
+
+// TestClickHouseWorkloadEntitiesE2E_SchemaPlanTestLoadsASnapshotWithTheWorkloadRecord
+// runs a plan case whose snapshot carries the `workload_entity` record that
+// `schema inspect` writes for an account that cannot read workload entities.
+// The snapshot is read with the runtime's coverage vocabulary, as `schema
+// apply` reads it, so the case establishes the snapshot on the dev database
+// rather than refusing the header as an unknown kind.
+func TestClickHouseWorkloadEntitiesE2E_SchemaPlanTestLoadsASnapshotWithTheWorkloadRecord(t *testing.T) {
+	c := qt.New(t)
+	dev := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	dir := c.TempDir()
+	directive := coverage.Set{}.With(coverage.Refused(chschema.WorkloadEntityNotDescribed)).Directives()[0]
+	snapshot := "-- " + directive + "\nCREATE TABLE kept (id UInt64) ENGINE = MergeTree ORDER BY id;\n"
+	c.Assert(os.WriteFile(filepath.Join(dir, "schema.sql"), []byte(snapshot), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dir, "plan.test.hcl"), []byte(`test "plan" "restricted snapshot" {
+  schema {
+    url = "file://schema.sql"
+  }
+  exec {
+    sql    = "SELECT count() FROM kept"
+    output = "0"
+  }
+}
+`), 0o600), qt.IsNil)
+
+	run := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir}, "schema", "plan", "test", "--dev-url", dev, ".")
+
+	c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+	c.Assert(run.Stdout+run.Stderr, qt.Not(qt.Contains), "unknown coverage kind")
 }
