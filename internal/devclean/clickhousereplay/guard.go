@@ -263,35 +263,77 @@ func fetchRefusal() error {
 }
 
 // clickHouseAlterTableAction reports an ALTER TABLE statement with an action
-// that begins with one of words, among the actions its commas separate.
+// that begins with one of words; see [clickHouseAlterActionStarts].
 func clickHouseAlterTableAction(tokens []lexer.Token, words ...string) bool {
+	for _, start := range clickHouseAlterActionStarts(tokens) {
+		for _, word := range words {
+			if clickHouseKeywordSequenceAt(tokens, start, word) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// clickHouseAlterActionStarts returns the index of the first word of each
+// action of an ALTER TABLE statement. Measured on 26.11 and 24.10, the
+// actions are separated by commas and are either all bare or all in
+// parentheses, one action to a pair: `(DROP COLUMN a), (FETCH PART ...)`. Both
+// lines take the parenthesized form, and 26.11's formatQuery prints every
+// action in it. An UPDATE runs to its WHERE before a comma separates it from
+// the next action, since its assignments are separated by commas too: `UPDATE
+// a = 1, fetch = 2 WHERE 1` is one action, and `UPDATE a = 1 WHERE 1, FREEZE`
+// two.
+//
+// A comma that the server reads inside an action, between two TTL elements or
+// two tables of MODIFY QUERY, is read here as the start of another action.
+// That reads more actions than the server does, never fewer, so a refused word
+// there refuses a statement the server would have read as a column or a table.
+func clickHouseAlterActionStarts(tokens []lexer.Token) []int {
 	if !clickHouseKeywordSequenceAt(tokens, 0, "ALTER", "TABLE") {
-		return false
+		return nil
 	}
 	_, index := replay.QualifiedIdentifierAt(tokens, 2)
 	if clickHouseKeywordSequenceAt(tokens, index, "ON", "CLUSTER") {
 		_, index = replay.QualifiedIdentifierAt(tokens, index+2)
 	}
-	expectAction := true
+	var starts []int
+	for index < len(tokens) {
+		if tokens[index].MatchOperatorValue("(") {
+			starts = append(starts, index+1)
+			index = closingGroup(tokens, index) + 1
+		} else {
+			starts = append(starts, index)
+			index = bareAlterActionEnd(tokens, index)
+		}
+		if index >= len(tokens) || !tokens[index].MatchOperatorValue(",") {
+			return starts
+		}
+		index++
+	}
+	return starts
+}
+
+// bareAlterActionEnd returns the index of the comma that ends the bare action
+// beginning at start, or len(tokens) when none does: the first comma outside
+// brackets, after the WHERE of an UPDATE.
+func bareAlterActionEnd(tokens []lexer.Token, start int) int {
+	seekWhere := clickHouseKeywordSequenceAt(tokens, start, "UPDATE")
 	depth := 0
-	for ; index < len(tokens); index++ {
+	for index := start; index < len(tokens); index++ {
+		token := tokens[index]
 		switch {
-		case tokens[index].MatchOperatorValue("("):
+		case token.MatchOperatorValue("("), token.MatchOperatorValue("["), token.MatchOperatorValue("{"):
 			depth++
-		case tokens[index].MatchOperatorValue(")"):
+		case token.MatchOperatorValue(")"), token.MatchOperatorValue("]"), token.MatchOperatorValue("}"):
 			depth = max(depth-1, 0)
-		case depth == 0 && tokens[index].MatchOperatorValue(","):
-			expectAction = true
-		case depth == 0 && expectAction:
-			for _, word := range words {
-				if clickHouseKeywordSequenceAt(tokens, index, word) {
-					return true
-				}
-			}
-			expectAction = false
+		case depth == 0 && seekWhere:
+			seekWhere = !clickHouseKeywordSequenceAt(tokens, index, "WHERE")
+		case depth == 0 && token.MatchOperatorValue(","):
+			return index
 		}
 	}
-	return false
+	return len(tokens)
 }
 
 func validateClickHouseInsertTarget(database string, tokens []lexer.Token) error {
