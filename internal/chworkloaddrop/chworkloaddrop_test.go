@@ -84,6 +84,13 @@ func TestCheck_HappyPath(t *testing.T) {
 			}}},
 		},
 		{
+			name: "a child moved away in one group and its parent dropped in the next",
+			sources: []chworkloaddrop.Source{{Name: "1.sql", Statements: []string{
+				"CREATE OR REPLACE WORKLOAD member_child IN leaf PARALLEL WITH CREATE TABLE t (id UInt64) ENGINE = Memory",
+				"DROP WORKLOAD member",
+			}}},
+		},
+		{
 			name: "PARALLEL WITH inside a comment and a quoted name",
 			sources: []chworkloaddrop.Source{{Name: "1.sql", Statements: []string{
 				"CREATE TABLE `parallel with` (id UInt64) ENGINE = Memory /* PARALLEL WITH DROP WORKLOAD team */", "DROP WORKLOAD leaf",
@@ -195,6 +202,20 @@ func TestCheck_FailurePath(t *testing.T) {
 				"DROP WORKLOAD leaf PARALLEL WITH CREATE WORKLOAD fresh IN leaf",
 			}}},
 			want: chworkloaddrop.OrphanError{Source: "1.sql", Noun: "WORKLOAD", Name: "leaf", Dependents: []string{"fresh"}, Created: []string{"fresh"}},
+		},
+		{
+			name: "a child moved away in the PARALLEL WITH group that drops its parent",
+			sources: []chworkloaddrop.Source{{Name: "1.sql", Statements: []string{
+				"CREATE OR REPLACE WORKLOAD member_child IN leaf PARALLEL WITH DROP WORKLOAD member",
+			}}},
+			want: chworkloaddrop.OrphanError{Source: "1.sql", Noun: "WORKLOAD", Name: "member", Dependents: []string{"member_child"}},
+		},
+		{
+			name: "a resource a PARALLEL WITH group stops naming while it drops it",
+			sources: []chworkloaddrop.Source{{Name: "1.sql", Statements: []string{
+				"CREATE OR REPLACE WORKLOAD team IN root PARALLEL WITH DROP RESOURCE io",
+			}}},
+			want: chworkloaddrop.OrphanError{Source: "1.sql", Noun: "RESOURCE", Name: "io", Dependents: []string{"team"}},
 		},
 		{
 			name:    "a nested block comment before the name",

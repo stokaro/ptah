@@ -291,6 +291,45 @@ func TestClickHouseWorkloadDropMigrationsE2E_ReadsEverySpellingTheServerReads(t 
 	}
 }
 
+// TestClickHouseWorkloadDropMigrationsE2E_ChecksAGroupInEitherOrder runs a
+// migration whose PARALLEL WITH group moves a child to another parent and
+// drops its old parent. The server runs the group's statements in no order it
+// states: measured on 26.11.9, it refused the same group in 15 of 30 runs with
+// code 36, after the statements before it had run. The check reads the drop
+// against the entities before the group as well as after its creations, and
+// refuses the run before its first statement, so the table is not created and
+// the workloads stay as they are.
+func TestClickHouseWorkloadDropMigrationsE2E_ChecksAGroupInEitherOrder(t *testing.T) {
+	c := qt.New(t)
+	url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	conn := connectDevDialect(c, url)
+	p := "pg" + strconv.FormatInt(time.Now().UnixNano(), 36) + "_"
+	dropWorkloadEntitiesOnCleanup(c, conn, p,
+		"DROP WORKLOAD IF EXISTS "+p+"c", "DROP WORKLOAD IF EXISTS "+p+"p", "DROP WORKLOAD IF EXISTS "+p+"q", "DROP WORKLOAD IF EXISTS "+p+"all")
+	rebuildExec(c, conn,
+		"CREATE WORKLOAD "+p+"all",
+		"CREATE WORKLOAD "+p+"p IN "+p+"all",
+		"CREATE WORKLOAD "+p+"q IN "+p+"all",
+		"CREATE WORKLOAD "+p+"c IN "+p+"p",
+	)
+	dir := filepath.Join(c.TempDir(), "migrations")
+	c.Assert(os.MkdirAll(dir, 0o755), qt.IsNil)
+	body := "CREATE TABLE marker (id UInt64) ENGINE = MergeTree ORDER BY id;\n" +
+		"CREATE OR REPLACE WORKLOAD " + p + "c IN " + p + "q PARALLEL WITH DROP WORKLOAD " + p + "p;\n"
+	c.Assert(os.WriteFile(filepath.Join(dir, "20240101000001_move.up.sql"), []byte(body), 0o600), qt.IsNil)
+
+	refused := runPtahIn(c, "migrations", "up", "--db-url", url, "--migrations-dir", dir)
+
+	c.Assert(catalogReadBack(c, url, []string{
+		"SELECT name FROM system.workloads WHERE startsWith(name, '" + p + "') ORDER BY name",
+		"SELECT name FROM system.workloads WHERE name = '" + p + "c' AND position(create_query, ' IN " + p + "p') > 0",
+		"SELECT name FROM system.tables WHERE database = currentDatabase() AND name = 'marker'",
+	}), qt.DeepEquals, [][]string{{p + "all", p + "c", p + "p", p + "q"}, {p + "c"}, {}})
+	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(refused.Stderr, qt.Contains, "20240101000001_move.up.sql drops workload "+p+"p while workloads remain below it "+
+		"at that point of the run: "+p+"c (held by the server); ")
+}
+
 // uncheckedDrops is the start of the warning a run that drops a workload
 // entity prints when the account may not read the server's entities.
 const uncheckedDrops = "Could not read the server's ClickHouse workload entities, so the drops of this run are not checked against them"
