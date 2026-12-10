@@ -139,6 +139,26 @@ func TestGuardValidate_FailurePathExternalStorageSetting(t *testing.T) {
 			wantErr:   `clickhouse migration replay rejects inline disk definition because .*`,
 		},
 		{
+			name:      "a table_disk after a cast",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = '1'::UInt64, table_disk = 1",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "a table_disk after a value with no comma",
+			statement: "ALTER TABLE ptah_dev.t MODIFY SETTING index_granularity = 1 table_disk = 1",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "a table_disk in parentheses after a comma",
+			statement: "SET max_threads = 1, (merge_tree_table_disk = 1)",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
+			name:      "a table_disk with no value before a clause no list stands before",
+			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS table_disk PRIMARY KEY x",
+			wantErr:   `clickhouse migration replay rejects table_disk setting because .*`,
+		},
+		{
 			name:      "a double-quoted inline disk with escapes",
 			statement: `CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS "di\x73k" = "di\x73k"(type = local, path = '/tmp/x/')`,
 			wantErr:   `clickhouse migration replay rejects inline disk definition because .*`,
