@@ -85,22 +85,46 @@ const fingerprintSettings = `SELECT set_config('TimeZone', 'UTC', false),
 	set_config('extra_float_digits', '1', false),
 	set_config('bytea_output', 'hex', false)`
 
-// CheckServer refuses a role that cannot create databases. A profiled run
-// creates one for each case, and without the privilege the first CREATE
-// DATABASE fails after the run has started. Role attributes are not
-// inherited through membership, so the role's own attributes decide.
+// MinimumVersion is the oldest server_version_num CheckServer accepts.
+// PostgreSQL 13 is the oldest line the profiler is tested on, and the first
+// that drops a case's database with the sessions still connected to it ended
+// in the same statement.
+const MinimumVersion = 130000
+
+// CheckVersion refuses a server older than [MinimumVersion], naming the
+// version it runs. versionNum is the server's server_version_num and version
+// its server_version.
+func CheckVersion(versionNum int, version string) error {
+	if versionNum < MinimumVersion {
+		return &profiling.Refusal{Reason: fmt.Sprintf(
+			"profiling runs on PostgreSQL 13 and later, and this server runs PostgreSQL %s", version)}
+	}
+	return nil
+}
+
+// CheckServer refuses a server older than [MinimumVersion] and a role that
+// cannot create databases. A profiled run creates a database for each case,
+// and without the privilege the first CREATE DATABASE fails after the run has
+// started. Role attributes are not inherited through membership, so the
+// role's own attributes decide.
 func CheckServer(ctx context.Context, url string) error {
 	connection, err := dbschema.ConnectToDatabase(ctx, url)
 	if err != nil {
 		return fmt.Errorf("connect to check the role: %w", err)
 	}
 	defer connection.Close()
-	var role string
+	var role, version string
+	var versionNum int
 	var canCreate bool
 	if err := connection.QueryRowContext(ctx,
-		"SELECT current_user, rolcreatedb OR rolsuper FROM pg_roles WHERE rolname = current_user",
-	).Scan(&role, &canCreate); err != nil {
+		`SELECT current_user, rolcreatedb OR rolsuper,
+	current_setting('server_version_num')::int, current_setting('server_version')
+FROM pg_roles WHERE rolname = current_user`,
+	).Scan(&role, &canCreate, &versionNum, &version); err != nil {
 		return fmt.Errorf("read the role's attributes: %w", err)
+	}
+	if err := CheckVersion(versionNum, version); err != nil {
+		return err
 	}
 	if !canCreate {
 		return &profiling.Refusal{Reason: fmt.Sprintf(
@@ -328,11 +352,12 @@ func (c *collector) Fingerprint(ctx context.Context, exclude []string) (profilin
 			continue
 		}
 		// The name comes from quote_ident on the server, so it is safe to
-		// place in the statement. The digest sums a 64-bit prefix of each
-		// row's md5 as numeric, which does not overflow and does not depend
-		// on the order the rows are read in.
-		query := "SELECT count(*), COALESCE(sum(('x' || substr(md5(t::text), 1, 16))::bit(64)::bigint::numeric), 0)::text FROM " +
-			relation.Name + " AS t"
+		// place in the statement. The digest sums a 64-bit prefix of the
+		// SHA-256 of each row's UTF-8 text as numeric, which does not
+		// overflow and does not depend on the order the rows are read in.
+		// SHA-256 rather than md5, which a server in FIPS mode refuses.
+		query := "SELECT count(*), COALESCE(sum(('x' || substr(encode(sha256(convert_to(t::text, 'UTF8')), 'hex'), 1, 16))" +
+			"::bit(64)::bigint::numeric), 0)::text FROM " + relation.Name + " AS t"
 		var rowCount int64
 		var digest string
 		if err := c.session.QueryRowContext(ctx, query).Scan(&rowCount, &digest); err != nil {

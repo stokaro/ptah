@@ -27,6 +27,9 @@ func writeProfileText(b *strings.Builder, profile *CaseProfile) {
 		fmt.Fprintf(b, "      settings: %s\n", settings)
 	}
 	writePreparationText(b, profile.Preparation)
+	if len(profile.Steps) == 0 {
+		fmt.Fprintf(b, "    PROFILE  %s\n", noProfiledStep)
+	}
 	for _, step := range profile.Steps {
 		writeStepProfileText(b, step)
 	}
@@ -100,32 +103,50 @@ func writeStepProfileText(b *strings.Builder, step StepProfile) {
 		b.WriteString("\n")
 	}
 	locks := step.Locks
-	fmt.Fprintf(b, "      locks: %s, %d sample(s)%s\n", locks.State, locks.Samples, reasonText(locks.Reason))
+	fmt.Fprintf(b, "      locks: %s", locks.State)
+	if locks.Samples != nil {
+		fmt.Fprintf(b, ", %d sample(s)", *locks.Samples)
+	}
+	fmt.Fprintf(b, "%s\n", reasonText(locks.Reason))
 	for _, lock := range locks.Locks {
 		fmt.Fprintf(b, "        %s\n", lockText(lock))
 	}
 	rewrites := step.Rewrites
 	fmt.Fprintf(b, "      rewrites: %s%s", rewrites.State, reasonText(rewrites.Reason))
-	if rewrites.State == MetricMeasured || rewrites.State == MetricPartial {
-		fmt.Fprintf(b, ", %d", rewrites.Count)
+	if rewrites.Count != nil {
+		fmt.Fprintf(b, ", %d", *rewrites.Count)
 	}
 	b.WriteString("\n")
 	for _, table := range rewrites.Tables {
 		fmt.Fprintf(b, "        rewrote %s (%s)\n", table.Table, strings.Join(table.Reasons, ", "))
 	}
-	if len(rewrites.StorageChanged) > 0 {
-		fmt.Fprintf(b, "      storage changed: %s\n", strings.Join(rewrites.StorageChanged, ", "))
-	}
+	fmt.Fprintf(b, "      storage: %s%s\n", step.Storage.State, storageText(step.Storage))
 	sizes := step.Sizes
 	if sizes.State != MetricMeasured {
 		fmt.Fprintf(b, "      sizes: %s%s\n", sizes.State, reasonText(sizes.Reason))
 		return
 	}
 	fmt.Fprintf(b, "      sizes: measured, %s before, %s after, stored growth %s (not peak)\n",
-		formatBytes(sizes.BeforeBytes), formatBytes(sizes.AfterBytes), signedBytes(sizes.GrowthBytes))
+		formatBytes(*sizes.BeforeBytes), formatBytes(*sizes.AfterBytes), signedBytes(*sizes.GrowthBytes))
 	for _, table := range sizes.Tables {
 		fmt.Fprintf(b, "        %s: %s -> %s (%s)\n",
 			table.Table, relationBytesText(table.Before), relationBytesText(table.After), signedBytes(table.GrowthBytes))
+	}
+}
+
+// noProfiledStep is what a profile says when the case stopped before the
+// step it marked.
+const noProfiledStep = "no profiled step ran: the case stopped before its first marked step"
+
+// storageText says which relations a step gave new storage.
+func storageText(storage StorageProfile) string {
+	switch {
+	case storage.State != MetricMeasured:
+		return reasonText(storage.Reason)
+	case len(storage.Changed) == 0:
+		return ", no table, TOAST relation or index got new storage"
+	default:
+		return ", new storage for " + strings.Join(storage.Changed, ", ")
 	}
 }
 
@@ -220,17 +241,18 @@ const profileCSS = `
 `
 
 var profileFuncs = template.FuncMap{
-	"duration":   durationText,
-	"bytes":      formatBytes,
-	"signed":     signedBytes,
-	"relbytes":   relationBytesText,
-	"bounds":     lockBounds,
-	"settings":   settingsText,
-	"steplabel":  stepText,
-	"join":       strings.Join,
-	"note":       func() string { return profileNote },
-	"short":      func(digest string) string { return digest[:min(16, len(digest))] },
-	"measuredOr": func(state MetricState) bool { return state == MetricMeasured || state == MetricPartial },
+	"duration":       durationText,
+	"bytes":          formatBytes,
+	"signed":         signedBytes,
+	"relbytes":       relationBytesText,
+	"bounds":         lockBounds,
+	"settings":       settingsText,
+	"steplabel":      stepText,
+	"join":           strings.Join,
+	"note":           func() string { return profileNote },
+	"short":          func(digest string) string { return digest[:min(16, len(digest))] },
+	"storage":        storageText,
+	"noprofiledstep": func() string { return noProfiledStep },
 }
 
 const profileTemplate = `{{define "profile"}}<div class="profile">
@@ -243,16 +265,17 @@ const profileTemplate = `{{define "profile"}}<div class="profile">
 {{range .Preparation.Tables}}<tr><td>table {{.Table}}</td><td>{{.Rows}} row(s)</td><td>fingerprint {{.Fingerprint}}</td><td></td></tr>{{end}}</table>
 {{if .Preparation.ExcludedTables}}<div class="note">not fingerprinted, revision history: {{join .Preparation.ExcludedTables ", "}}</div>{{end}}
 {{if ne .Preparation.TablesState "measured"}}<div class="state">tables: {{.Preparation.TablesState}} -- {{.Preparation.TablesReason}}</div>{{end}}
+{{if not .Steps}}<div class="state">{{noprofiledstep}}</div>{{end}}
 {{range .Steps}}<h3>{{steplabel .Index .Name}} ({{.Kind}}) {{.Outcome}} in {{duration .ElapsedNS}}</h3>
 {{if .Statements}}<table>{{range .Statements}}<tr><td>{{.Label}}</td><td>{{duration .ElapsedNS}}</td><td>{{.Error}}</td></tr>{{end}}</table>{{end}}
-<div class="state">locks: {{.Locks.State}}, {{.Locks.Samples}} sample(s){{if .Locks.Reason}} ({{.Locks.Reason}}){{end}}</div>
+<div class="state">locks: {{.Locks.State}}{{with .Locks.Samples}}, {{.}} sample(s){{end}}{{if .Locks.Reason}} ({{.Locks.Reason}}){{end}}</div>
 {{if .Locks.Locks}}<table><tr><th>mode</th><th>on</th><th>pid</th><th>granted</th><th>bounds</th><th>blocks writes</th><th>preexisting</th><th>after statement</th><th>seen during</th></tr>
 {{range .Locks.Locks}}<tr><td>{{.Mode}}</td><td>{{if .Relation}}{{.Relation}}{{else}}{{.LockType}}{{end}}</td><td>{{.PID}}</td>{{- /* */ -}}
 <td>{{.Granted}}</td><td>{{bounds .}}</td><td>{{.BlocksWrites}}</td><td>{{.Preexisting}}</td><td>{{.HeldAfterStatement}}</td><td>{{join .SeenDuring "; "}}</td></tr>
 {{end}}</table>{{end}}
-<div class="state">rewrites: {{.Rewrites.State}}{{if measuredOr .Rewrites.State}}, {{.Rewrites.Count}}{{end}}{{if .Rewrites.Reason}} ({{.Rewrites.Reason}}){{end}}</div>
+<div class="state">rewrites: {{.Rewrites.State}}{{with .Rewrites.Count}}, {{.}}{{end}}{{if .Rewrites.Reason}} ({{.Rewrites.Reason}}){{end}}</div>
 {{range .Rewrites.Tables}}<div>rewrote {{.Table}} ({{join .Reasons ", "}})</div>{{end}}
-{{if .Rewrites.StorageChanged}}<div>storage changed: {{join .Rewrites.StorageChanged ", "}}</div>{{end}}
+<div class="state">storage: {{.Storage.State}}{{storage .Storage}}</div>
 <div class="state">sizes: {{.Sizes.State}}{{if .Sizes.Reason}} ({{.Sizes.Reason}}){{end}}{{- /* */ -}}
 {{if eq .Sizes.State "measured"}}, {{bytes .Sizes.BeforeBytes}} before, {{bytes .Sizes.AfterBytes}} after, stored growth {{signed .Sizes.GrowthBytes}} (not peak){{end}}</div>
 {{if eq .Sizes.State "measured"}}<table>{{range .Sizes.Tables}}<tr><td>{{.Table}}</td><td>{{relbytes .Before}}</td><td>{{relbytes .After}}</td><td>{{signed .GrowthBytes}}</td></tr>{{end}}</table>{{end}}

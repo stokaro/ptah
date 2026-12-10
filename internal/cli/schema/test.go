@@ -332,6 +332,11 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) e
 	if _, err := fmt.Fprint(out, rendered); err != nil {
 		return fmt.Errorf("write schema test report: %w", err)
 	}
+	for _, warning := range report.Warnings() {
+		if _, err := fmt.Fprintf(diag, "warning: %s\n", warning); err != nil {
+			return fmt.Errorf("write schema test warning: %w", err)
+		}
+	}
 	if report.Failed() {
 		return exitcode.New(1, fmt.Errorf("schema tests failed"))
 	}

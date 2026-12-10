@@ -122,6 +122,11 @@ type CaseResult struct {
 	// when every step passed, so the run fails while the report keeps every
 	// measurement.
 	ProfileFailed bool `json:"profile_failed,omitempty"`
+	// Warnings lists what went wrong around the case without deciding it:
+	// a database the run created for the case and could not remove, or a
+	// profile observer session that did not close. A warning does not fail
+	// the case.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // StepResult is the outcome of a single [Step]. Detail carries a short
@@ -202,12 +207,27 @@ func (r *Report) Text() string {
 		if c.Profile != nil {
 			writeProfileText(&b, c.Profile)
 		}
+		for _, warning := range c.Warnings {
+			fmt.Fprintf(&b, "    WARNING  %s\n", warning)
+		}
 	}
 
 	tally := r.counts()
 	fmt.Fprintf(&b, "\n%d cases, %d passed, %d failed, %d skipped\n",
 		tally.total, tally.passed, tally.failed, tally.skipped)
 	return b.String()
+}
+
+// Warnings returns every case's warnings, each prefixed with the case name,
+// in case order. It is empty when no case has one.
+func (r *Report) Warnings() []string {
+	var warnings []string
+	for i := range r.Cases {
+		for _, warning := range r.Cases[i].Warnings {
+			warnings = append(warnings, fmt.Sprintf("case %q: %s", r.Cases[i].Name, warning))
+		}
+	}
+	return warnings
 }
 
 // Render renders the report in the named format: "" or "text" for the text
@@ -460,6 +480,7 @@ var reportHTMLTemplate = template.Must(template.Must(template.New("dbtest-report
     </li>
     {{end}}
   </ul>{{if .Profile}}{{template "profile" .Profile}}{{end}}
+  {{range .Warnings}}<div class="detail">WARNING {{.}}</div>{{end}}
 </div>
 {{end}}
 </div>
@@ -698,7 +719,7 @@ func runEphemeralCase(
 	baseURL string,
 	provision provisionFunc,
 	run caseRunner,
-) (CaseResult, error) {
+) (result CaseResult, err error) {
 	// A base URL names a server rather than the database this case runs
 	// against: the case gets one of its own there, created now and removed
 	// afterwards.
@@ -708,11 +729,20 @@ func runEphemeralCase(
 	}
 	// The drop runs on a context the run's cancellation does not reach. On
 	// the canceled context it cannot connect, and the database the case
-	// created would stay on the server.
+	// created would stay on the server. A drop that fails anyway leaves the
+	// database there, and the report says so: the case's verdict stands,
+	// and the operator learns what to remove by hand.
 	defer func() {
 		dropCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupGrace)
 		defer cancel()
-		_ = scratch.Close(dropCtx)
+		dropErr := scratch.Close(dropCtx)
+		switch {
+		case dropErr == nil:
+		case err != nil:
+			err = errors.Join(err, dropErr)
+		default:
+			result.Warnings = append(result.Warnings, dropErr.Error())
+		}
 	}()
 
 	database, err := shadowdb.Open(ctx, scratch.URL(), "ptah-dbtest-*")
@@ -721,7 +751,6 @@ func runEphemeralCase(
 	}
 	conn := database.Connection()
 
-	var result CaseResult
 	var runErr error
 	if provision != nil {
 		runErr = provision(ctx, conn)
@@ -796,14 +825,17 @@ func (r *runner) runProfiledCase(ctx context.Context, profile *ProfileOptions, u
 	}
 	r.profiler = profiler
 	result, runErr := r.runCase(ctx, c)
+	profiler.finishUnprofiled()
 	profiler.profile.Violations = profiler.evaluate()
 	if len(profiler.profile.Violations) > 0 {
 		result.Passed = false
 		result.ProfileFailed = true
 	}
 	result.Profile = &profiler.profile
+	// The measurement is complete before the observer closes, so a failed
+	// close is reported beside the case rather than in place of the report.
 	if closeErr := profiler.close(); closeErr != nil {
-		runErr = errors.Join(runErr, fmt.Errorf("close the profile observer: %w", closeErr))
+		result.Warnings = append(result.Warnings, "close the profile observer: "+closeErr.Error())
 	}
 	return result, runErr
 }

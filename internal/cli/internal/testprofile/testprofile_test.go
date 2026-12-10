@@ -32,13 +32,14 @@ func TestOptions_HappyPath(t *testing.T) {
 		{
 			name: "every limit",
 			args: []string{"--profile", "--profile-interval", "5ms", "--profile-max-blocking", "0",
-				"--profile-fail-on-rewrite", "--profile-max-growth", "64MiB", "--profile-require", "sizes,locks",
-				"--profile-require", "locks"},
+				"--profile-fail-on-rewrite", "--profile-fail-on-storage-change", "--profile-max-growth", "64MiB",
+				"--profile-require", "sizes,locks", "--profile-require", "locks"},
 			want: &dbtest.ProfileOptions{
 				Interval: 5 * time.Millisecond,
 				Require:  []dbtest.ProfileMetric{dbtest.MetricSizes, dbtest.MetricLocks},
 				Limits: dbtest.ProfileLimits{
-					MaxBlocking: new(time.Duration(0)), FailOnRewrite: true, MaxGrowthBytes: new(int64(64 << 20)),
+					MaxBlocking: new(time.Duration(0)), FailOnRewrite: true, FailOnStorageChange: true,
+					MaxGrowthBytes: new(int64(64 << 20)),
 				},
 			},
 		},
@@ -70,6 +71,8 @@ func TestOptions_FailurePath(t *testing.T) {
 			wantErr: "--profile-fail-on-rewrite needs --profile"},
 		{name: "a growth limit without --profile", args: []string{"--profile-max-growth", "1MiB"},
 			wantErr: "--profile-max-growth needs --profile"},
+		{name: "a storage limit without --profile", args: []string{"--profile-fail-on-storage-change"},
+			wantErr: "--profile-fail-on-storage-change needs --profile"},
 		{name: "a zero interval", args: []string{"--profile", "--profile-interval", "0s"},
 			wantErr: "--profile-interval must be positive, got 0s"},
 		{name: "a negative blocking limit", args: []string{"--profile", "--profile-max-blocking", "-1s"},
@@ -79,7 +82,7 @@ func TestOptions_FailurePath(t *testing.T) {
 		{name: "a size without a number", args: []string{"--profile", "--profile-max-growth", "MiB"},
 			wantErr: `--profile-max-growth: "": want a byte count .*`},
 		{name: "an unknown metric", args: []string{"--profile", "--profile-require", "wal"},
-			wantErr: `--profile-require: unknown metric "wal": want locks, rewrites, sizes or all`},
+			wantErr: `--profile-require: unknown metric "wal": want locks, rewrites, storage, sizes or all`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

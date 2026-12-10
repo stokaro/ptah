@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/migration/internal/profiling"
 	"ptah.run/migration/internal/profiling/collectors"
 	"ptah.run/migration/internal/scratchdb"
@@ -32,8 +33,10 @@ var ErrProfileRefused = errors.New("cannot profile this run")
 // installs its instrumentation only there; the database DBURL names is never
 // instrumented. The run is refused with [ErrProfileRefused] when DBURL is
 // empty, names an engine without a collector (PostgreSQL is the only one), or
-// names a server where the run cannot create a database, and when no case
-// marks a step.
+// names a server older than PostgreSQL 13 or one where the run's role cannot
+// create a database, and when no case marks a step. When a case's database
+// cannot be dropped, the case keeps its result and [CaseResult.Warnings]
+// names the database.
 type ProfileOptions struct {
 	// Interval is the time between two lock samples. Zero selects
 	// [DefaultProfileInterval]. A lock held for less than an interval can be
@@ -50,13 +53,24 @@ type ProfileOptions struct {
 // ProfileLimits are the thresholds a CI job fails on. A nil field sets no
 // limit.
 type ProfileLimits struct {
-	// MaxBlocking fails a step that held a write-blocking lock -- SHARE mode
-	// or stronger -- on a relation that existed before the step for longer
-	// than this, by the observed lower bound. Zero fails on any observed
-	// write-blocking lock.
+	// MaxBlocking fails a step that held or waited for a write-blocking lock
+	// -- SHARE mode or stronger -- on a relation that existed before the step
+	// for longer than this, by the observed lower bound. A waiting lock
+	// counts: PostgreSQL queues later lock requests behind it, so every
+	// writer that arrives while it waits waits too. Zero fails on any
+	// observed write-blocking lock.
 	MaxBlocking *time.Duration
-	// FailOnRewrite fails a step during which the server rewrote a table.
+	// FailOnRewrite fails a step during which the server announced a table
+	// rewrite through its table_rewrite event: ALTER TABLE that changes a
+	// column type, adds a column with a volatile default, or changes the
+	// persistence or access method. CLUSTER, VACUUM FULL, TRUNCATE, REINDEX
+	// and SET TABLESPACE copy storage without that event, and only
+	// FailOnStorageChange catches them.
 	FailOnRewrite bool
+	// FailOnStorageChange fails a step that gave a table, its TOAST relation
+	// or an index that existed before the step new storage. It catches every
+	// rewrite and the storage copies that announce none.
+	FailOnStorageChange bool
 	// MaxGrowthBytes fails a step whose stored size grew by more bytes than
 	// this, summed over every table, index and TOAST relation.
 	MaxGrowthBytes *int64
@@ -70,14 +84,17 @@ const (
 	MetricLocks ProfileMetric = "locks"
 	// MetricRewrites is the server's record of table rewrites.
 	MetricRewrites ProfileMetric = "rewrites"
+	// MetricStorage is the storage identity of every table, TOAST relation
+	// and index that existed before the step, compared after it.
+	MetricStorage ProfileMetric = "storage"
 	// MetricSizes is the stored size of every relation before and after the
-	// step, and the storage identity change derived from the same snapshots.
+	// step.
 	MetricSizes ProfileMetric = "sizes"
 )
 
 // ProfileMetrics returns every metric a profile reports, in report order.
 func ProfileMetrics() []ProfileMetric {
-	return []ProfileMetric{MetricLocks, MetricRewrites, MetricSizes}
+	return []ProfileMetric{MetricLocks, MetricRewrites, MetricStorage, MetricSizes}
 }
 
 // MetricState says how much of a metric a profile measured. Only
@@ -118,7 +135,9 @@ type CaseProfile struct {
 // ProfileEnvironment describes the server a profile was taken on and how it
 // was sampled.
 type ProfileEnvironment struct {
-	Engine        string `json:"engine"`
+	// Engine is the canonical dialect name of the server, such as postgres.
+	Engine string `json:"engine"`
+	// ServerVersion is the version the server reports, as it reports it.
 	ServerVersion string `json:"server_version"`
 	// Settings are the server settings that change how a schema change
 	// performs, as the server renders them.
@@ -134,7 +153,8 @@ type ProfileEnvironment struct {
 // profiled step, so two runs can be compared knowing whether they measured the
 // same rows.
 type ProfilePreparation struct {
-	// Steps lists every step that ran before the first profiled step.
+	// Steps lists every step that ran before the first profiled step, or
+	// before the case stopped when it stopped earlier.
 	Steps []PreparationStep `json:"steps"`
 	// Baseline is the target of the last migrate_to step before the first
 	// profiled step, and is empty when there was none.
@@ -147,13 +167,16 @@ type ProfilePreparation struct {
 	// was applied and so differ on every run. A table is listed only when it
 	// exists.
 	ExcludedTables []string `json:"excluded_tables,omitempty"`
-	// TablesState is the state of the fingerprint read.
+	// TablesState is the state of the fingerprint read. It is
+	// [MetricUnavailable] when the case stopped before its first profiled
+	// step, and TablesReason then says so.
 	TablesState  MetricState `json:"tables_state"`
 	TablesReason string      `json:"tables_reason,omitempty"`
 }
 
 // PreparationStep identifies one step that prepared data.
 type PreparationStep struct {
+	// Index is the step's 1-based position in the case.
 	Index int    `json:"index"`
 	Name  string `json:"name,omitempty"`
 	Kind  string `json:"kind"`
@@ -187,6 +210,7 @@ type TableFingerprint struct {
 
 // StepProfile is what one profiled step measured.
 type StepProfile struct {
+	// Index is the step's 1-based position in the case.
 	Index int    `json:"index"`
 	Name  string `json:"name,omitempty"`
 	Kind  string `json:"kind"`
@@ -200,6 +224,7 @@ type StepProfile struct {
 	Statements []StatementProfile `json:"statements,omitempty"`
 	Locks      LockProfile        `json:"locks"`
 	Rewrites   RewriteProfile     `json:"rewrites"`
+	Storage    StorageProfile     `json:"storage"`
 	Sizes      SizeProfile        `json:"sizes"`
 }
 
@@ -226,16 +251,20 @@ type LockProfile struct {
 	State  MetricState `json:"state"`
 	Reason string      `json:"reason,omitempty"`
 	// Samples is the number of samples taken, and FailedSamples the number
-	// that returned an error.
-	Samples       int `json:"samples"`
-	FailedSamples int `json:"failed_samples,omitempty"`
-	// Locks lists each observed lock span.
-	Locks []ObservedLock `json:"locks"`
+	// that returned an error. Both are present only when State is
+	// [MetricMeasured] or [MetricPartial].
+	Samples       *int `json:"samples,omitempty"`
+	FailedSamples *int `json:"failed_samples,omitempty"`
+	// Locks lists each observed lock span. It is empty when State is
+	// neither [MetricMeasured] nor [MetricPartial].
+	Locks []ObservedLock `json:"locks,omitempty"`
 }
 
 // ObservedLock is one continuous run of samples in which a session held or
 // waited for one lock.
 type ObservedLock struct {
+	// PID is the server process ID of the session that held or awaited the
+	// lock.
 	PID      int    `json:"pid"`
 	LockType string `json:"lock_type"`
 	Relation string `json:"relation,omitempty"`
@@ -253,9 +282,10 @@ type ObservedLock struct {
 	// Preexisting reports a relation that existed before the step, which is
 	// a relation application traffic would have been using.
 	Preexisting bool `json:"preexisting,omitempty"`
-	// HeldAfterStatement reports a lock seen while its session was idle
-	// inside an open transaction: the statement that took it had completed
-	// and the transaction had not.
+	// HeldAfterStatement reports a lock seen after the statement that ran
+	// last had completed, while its transaction had not: either the server
+	// showed the session idle in its transaction, or a sample was sent and
+	// answered between two statements of a migration file.
 	HeldAfterStatement bool `json:"held_after_statement,omitempty"`
 	// BlockedBy lists the sessions a waiting session waited for.
 	BlockedBy []int `json:"blocked_by,omitempty"`
@@ -268,16 +298,25 @@ type ObservedLock struct {
 type RewriteProfile struct {
 	State  MetricState `json:"state"`
 	Reason string      `json:"reason,omitempty"`
-	// Count is every table rewrite the server started during the step,
-	// including one in a transaction that rolled back.
-	Count int64 `json:"count"`
+	// Count is every table rewrite the server announced during the step,
+	// including one in a transaction that rolled back. It is present only
+	// when State is [MetricMeasured] or [MetricPartial].
+	Count *int64 `json:"count,omitempty"`
 	// Tables lists the rewrites the server identified.
 	Tables []RewrittenTable `json:"tables,omitempty"`
-	// StorageChanged lists the relations whose physical storage identity
-	// changed across the step. It is evidence of new storage, not of a
-	// rewrite: TRUNCATE, CLUSTER and VACUUM FULL change it too. It is read
-	// from the size snapshots and is empty unless sizes were measured.
-	StorageChanged []string `json:"storage_changed,omitempty"`
+}
+
+// StorageProfile lists the tables, TOAST relations and indexes that existed
+// before a step and have new storage after it. New storage is evidence that
+// the step copied the relation, with or without a rewrite event: a rewrite,
+// CLUSTER, VACUUM FULL, TRUNCATE, REINDEX and SET TABLESPACE all produce it.
+// A relation the step created or dropped is not listed.
+type StorageProfile struct {
+	State  MetricState `json:"state"`
+	Reason string      `json:"reason,omitempty"`
+	// Changed lists the relations by qualified name; a TOAST relation is
+	// named after its table. It is empty when State is not [MetricMeasured].
+	Changed []string `json:"changed,omitempty"`
 }
 
 // RewrittenTable is one table the server rewrote.
@@ -294,10 +333,13 @@ type SizeProfile struct {
 	State  MetricState `json:"state"`
 	Reason string      `json:"reason,omitempty"`
 	// Tables lists every table that existed before or after the step.
-	Tables      []TableSize `json:"tables"`
-	BeforeBytes int64       `json:"before_bytes"`
-	AfterBytes  int64       `json:"after_bytes"`
-	GrowthBytes int64       `json:"growth_bytes"`
+	Tables []TableSize `json:"tables,omitempty"`
+	// BeforeBytes and AfterBytes sum every relation's stored size, and
+	// GrowthBytes is their difference. All three are present only when State
+	// is [MetricMeasured].
+	BeforeBytes *int64 `json:"before_bytes,omitempty"`
+	AfterBytes  *int64 `json:"after_bytes,omitempty"`
+	GrowthBytes *int64 `json:"growth_bytes,omitempty"`
 }
 
 // TableSize is one table's stored size before and after a step. A table
@@ -368,6 +410,8 @@ func (o *ProfileOptions) required(metric ProfileMetric) bool {
 		return o.Limits.MaxBlocking != nil
 	case metric == MetricRewrites:
 		return o.Limits.FailOnRewrite
+	case metric == MetricStorage:
+		return o.Limits.FailOnStorageChange
 	case metric == MetricSizes:
 		return o.Limits.MaxGrowthBytes != nil
 	default:
@@ -393,9 +437,12 @@ func (o *ProfileOptions) Check(dbURL string, cases []Case) error {
 			"%w: profiling needs a PostgreSQL server to create each case's database on, "+
 				"and the default ephemeral test database is SQLite", ErrProfileRefused)
 	}
+	// The dialect reader names the URL it reads --dev-url, which is not the
+	// flag a test run takes, so its refusal is restated here.
 	dialect, err := atlasurl.DialectFromURL(dbURL)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrProfileRefused, err)
+		return fmt.Errorf("%w: profiling measures PostgreSQL only, and the test database URL %s names no engine Ptah knows",
+			ErrProfileRefused, dburldisplay.Format(dbURL))
 	}
 	if _, found := collectors.Lookup(dialect); !found {
 		return fmt.Errorf("%w: profiling measures PostgreSQL only, and the test database is %s",

@@ -166,6 +166,18 @@ func (p *caseProfiler) finishPreparation(ctx context.Context) {
 	}
 }
 
+// finishUnprofiled records a case that stopped before its first profiled
+// step: nothing was fingerprinted, because the rows the step would have run
+// against were never complete.
+func (p *caseProfiler) finishUnprofiled() {
+	if p.prepared {
+		return
+	}
+	p.prepared = true
+	p.profile.Preparation.TablesState = MetricUnavailable
+	p.profile.Preparation.TablesReason = noProfiledStep
+}
+
 // phaseBoundary joins the two phases of a sample that straddles a statement
 // boundary.
 const phaseBoundary = " .. "
@@ -278,10 +290,8 @@ func (p *caseProfiler) measure(
 	sizesErr := errors.Join(beforeErr, afterErr)
 	stepProfile.Locks = lockProfile(samples, before, ctx.Err())
 	stepProfile.Sizes = sizeProfile(before, after, sizesErr)
+	stepProfile.Storage = storageProfile(before, after, sizesErr)
 	stepProfile.Rewrites = p.rewriteProfile(finishCtx, mark, markErr, before, after)
-	if sizesErr == nil {
-		stepProfile.Rewrites.StorageChanged = storageChanged(before, after)
-	}
 	p.profile.Steps = append(p.profile.Steps, stepProfile)
 	return passed, detail
 }
@@ -344,14 +354,15 @@ func keyOf(lock profiling.Lock) lockKey {
 // lockProfile turns samples into lock spans with the bounds the samples
 // support and nothing more.
 func lockProfile(samples []lockSample, before []profiling.Relation, interrupted error) LockProfile {
-	profile := LockProfile{Locks: make([]ObservedLock, 0)}
+	var profile LockProfile
 	var firstErr error
 	var order []lockKey
+	var taken, failed int
 	seen := make(map[lockKey]bool)
 	for _, sample := range samples {
-		profile.Samples++
+		taken++
 		if sample.err != nil {
-			profile.FailedSamples++
+			failed++
 			if firstErr == nil {
 				firstErr = sample.err
 			}
@@ -374,16 +385,19 @@ func lockProfile(samples []lockSample, before []profiling.Relation, interrupted 
 
 	profile.State = MetricMeasured
 	switch {
-	case profile.FailedSamples == profile.Samples:
-		profile.State = MetricFailed
-		profile.Reason = fmt.Sprintf("every one of %d samples failed: %v", profile.Samples, firstErr)
+	case failed == taken:
+		return LockProfile{
+			State:  MetricFailed,
+			Reason: fmt.Sprintf("every one of %d samples failed: %v", taken, firstErr),
+		}
 	case interrupted != nil:
 		profile.State = MetricPartial
 		profile.Reason = "the run was canceled during the step, and sampling stopped with it"
-	case profile.FailedSamples > 0:
+	case failed > 0:
 		profile.State = MetricPartial
-		profile.Reason = fmt.Sprintf("%d of %d samples failed: %v", profile.FailedSamples, profile.Samples, firstErr)
+		profile.Reason = fmt.Sprintf("%d of %d samples failed: %v", failed, taken, firstErr)
 	}
+	profile.Samples, profile.FailedSamples = new(taken), new(failed)
 	return profile
 }
 
@@ -469,7 +483,7 @@ func (p *caseProfiler) rewriteProfile(
 		return RewriteProfile{State: MetricFailed, Reason: err.Error()}
 	}
 	names := relationNames(before, after)
-	profile.Count = rewrites.Count
+	profile.Count = new(rewrites.Count)
 	for _, event := range rewrites.Events {
 		name, found := names[event.Relation]
 		if !found {
@@ -479,11 +493,11 @@ func (p *caseProfiler) rewriteProfile(
 			Table: name, Reasons: event.Reasons, Statement: event.Statement,
 		})
 	}
-	if identified := int64(len(rewrites.Events)); profile.Count > identified {
+	if identified := int64(len(rewrites.Events)); rewrites.Count > identified {
 		profile.State = MetricPartial
 		profile.Reason = fmt.Sprintf(
 			"%d of %d rewrites ran in a transaction that rolled back, so the server identified no table for them",
-			profile.Count-identified, profile.Count)
+			rewrites.Count-identified, rewrites.Count)
 	}
 	return profile
 }
@@ -499,18 +513,18 @@ func relationNames(before, after []profiling.Relation) map[uint32]string {
 }
 
 func displayName(relation profiling.Relation) string {
-	if relation.Kind == profiling.RelationTOAST {
+	switch relation.Kind {
+	case profiling.RelationTOAST:
 		return relation.Table + " (TOAST)"
+	case profiling.RelationIndex:
+		return relation.Name + " (index)"
+	default:
+		return relation.Name
 	}
-	return relation.Name
 }
 
 // storageChanged lists the relations present before and after the step whose
-// storage identity differs.
-//
-// A TOAST relation is matched by the table it belongs to rather than by its
-// own ID: a rewrite builds the table a new TOAST relation and the table keeps
-// it, so the ID changes along with the storage.
+// storage identity differs, matched by [storageKey].
 func storageChanged(before, after []profiling.Relation) []string {
 	prior := make(map[string]profiling.Relation)
 	for _, relation := range before {
@@ -526,17 +540,35 @@ func storageChanged(before, after []profiling.Relation) []string {
 	return changed
 }
 
+// storageKey identifies a relation across a step. A table keeps its ID
+// through a rewrite. A TOAST relation is replaced with the table's new
+// storage, so it is matched by its table. An index can be replaced under its
+// name -- REINDEX CONCURRENTLY, or a rebuild after a column type change --
+// so it is matched by its qualified name.
 func storageKey(relation profiling.Relation) string {
-	if relation.Kind == profiling.RelationTOAST {
+	switch relation.Kind {
+	case profiling.RelationTOAST:
 		return "toast of " + relation.Table
+	case profiling.RelationIndex:
+		return "index " + relation.Table + " " + relation.Name
+	default:
+		return strconv.FormatUint(uint64(relation.ID), 10)
 	}
-	return strconv.FormatUint(uint64(relation.ID), 10)
+}
+
+// storageProfile reports the relations the step gave new storage, read from
+// the same snapshots as the sizes.
+func storageProfile(before, after []profiling.Relation, err error) StorageProfile {
+	if err != nil {
+		return StorageProfile{State: MetricFailed, Reason: err.Error()}
+	}
+	return StorageProfile{State: MetricMeasured, Changed: storageChanged(before, after)}
 }
 
 // sizeProfile compares two snapshots table by table.
 func sizeProfile(before, after []profiling.Relation, err error) SizeProfile {
 	if err != nil {
-		return SizeProfile{State: MetricFailed, Reason: err.Error(), Tables: make([]TableSize, 0)}
+		return SizeProfile{State: MetricFailed, Reason: err.Error()}
 	}
 	profile := SizeProfile{State: MetricMeasured, Tables: make([]TableSize, 0)}
 	beforeTables, beforeOrder := tableBytes(before)
@@ -559,13 +591,15 @@ func sizeProfile(before, after []profiling.Relation, err error) SizeProfile {
 	// Ordered by name rather than by ID, so two runs list the same tables in
 	// the same order although the server numbers them differently.
 	slices.SortStableFunc(profile.Tables, func(a, b TableSize) int { return strings.Compare(a.Table, b.Table) })
+	var beforeBytes, afterBytes int64
 	for _, relation := range before {
-		profile.BeforeBytes += relation.Bytes
+		beforeBytes += relation.Bytes
 	}
 	for _, relation := range after {
-		profile.AfterBytes += relation.Bytes
+		afterBytes += relation.Bytes
 	}
-	profile.GrowthBytes = profile.AfterBytes - profile.BeforeBytes
+	profile.BeforeBytes, profile.AfterBytes = new(beforeBytes), new(afterBytes)
+	profile.GrowthBytes = new(afterBytes - beforeBytes)
 	return profile
 }
 
@@ -615,6 +649,7 @@ func (p *caseProfiler) evaluate() []ProfileViolation {
 		}{
 			MetricLocks:    {step.Locks.State, step.Locks.Reason},
 			MetricRewrites: {step.Rewrites.State, step.Rewrites.Reason},
+			MetricStorage:  {step.Storage.State, step.Storage.Reason},
 			MetricSizes:    {step.Sizes.State, step.Sizes.Reason},
 		}
 		for _, metric := range ProfileMetrics() {
@@ -635,34 +670,46 @@ func (p *caseProfiler) limitViolations(label string, step StepProfile) []Profile
 	limits := p.options.Limits
 	if limit := limits.MaxBlocking; limit != nil {
 		for _, lock := range step.Locks.Locks {
-			if !lock.Granted || !lock.BlocksWrites || !lock.Preexisting {
+			// A waiting request blocks writers too: PostgreSQL queues every
+			// later conflicting request behind it.
+			if !lock.BlocksWrites || !lock.Preexisting {
 				continue
 			}
 			if *limit > 0 && time.Duration(lock.AtLeastNS) <= *limit {
 				continue
 			}
+			state := "held"
+			if !lock.Granted {
+				state = "awaited"
+			}
 			violations = append(violations, ProfileViolation{
 				Step: label, Rule: "max blocking " + limit.String(),
-				Cause: fmt.Sprintf("%s on %s was observed for at least %s", lock.Mode, lock.Relation,
+				Cause: fmt.Sprintf("%s on %s was observed %s for at least %s", lock.Mode, lock.Relation, state,
 					durationText(lock.AtLeastNS)),
 			})
 		}
 	}
-	if limits.FailOnRewrite && step.Rewrites.Count > 0 {
+	if count := step.Rewrites.Count; limits.FailOnRewrite && count != nil && *count > 0 {
 		tables := make([]string, 0, len(step.Rewrites.Tables))
 		for _, table := range step.Rewrites.Tables {
 			tables = append(tables, table.Table)
 		}
-		cause := fmt.Sprintf("%d table rewrite(s)", step.Rewrites.Count)
+		cause := fmt.Sprintf("%d table rewrite(s)", *count)
 		if len(tables) > 0 {
 			cause += ": " + strings.Join(tables, ", ")
 		}
 		violations = append(violations, ProfileViolation{Step: label, Rule: "fail on rewrite", Cause: cause})
 	}
-	if limit := limits.MaxGrowthBytes; limit != nil && step.Sizes.State == MetricMeasured && step.Sizes.GrowthBytes > *limit {
+	if changed := step.Storage.Changed; limits.FailOnStorageChange && len(changed) > 0 {
+		violations = append(violations, ProfileViolation{
+			Step: label, Rule: "fail on storage change",
+			Cause: "new storage for " + strings.Join(changed, ", "),
+		})
+	}
+	if limit, growth := limits.MaxGrowthBytes, step.Sizes.GrowthBytes; limit != nil && growth != nil && *growth > *limit {
 		violations = append(violations, ProfileViolation{
 			Step: label, Rule: "max growth " + formatBytes(*limit),
-			Cause: "stored size grew by " + formatBytes(step.Sizes.GrowthBytes),
+			Cause: "stored size grew by " + formatBytes(*growth),
 		})
 	}
 	return violations

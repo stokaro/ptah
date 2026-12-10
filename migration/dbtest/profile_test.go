@@ -2,6 +2,9 @@ package dbtest_test
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -47,6 +50,11 @@ func TestRunMigrationTest_Profile_FailurePath(t *testing.T) {
 			wantErr: `cannot profile this run: profiling measures PostgreSQL only, and the test database is mysql`,
 		},
 		{
+			name: "an engine Ptah does not know", dbURL: "redshift://user:secret@localhost:1/db", cases: []dbtest.Case{markedCase()},
+			wantErr: `cannot profile this run: profiling measures PostgreSQL only, and the test database URL ` +
+				`redshift://user:\*\*\*@localhost:1/db names no engine Ptah knows`,
+		},
+		{
 			name: "no marked step", dbURL: "postgres://localhost:1/db", cases: []dbtest.Case{unmarked},
 			wantErr: `cannot profile this run: no selected case marks a step with profile: true, so nothing would be measured`,
 		},
@@ -62,7 +70,7 @@ func TestRunMigrationTest_Profile_FailurePath(t *testing.T) {
 		{
 			name: "an unknown metric", dbURL: "postgres://localhost:1/db", cases: []dbtest.Case{markedCase()},
 			profile: dbtest.ProfileOptions{Require: []dbtest.ProfileMetric{"wal"}},
-			wantErr: `cannot profile this run: unknown metric "wal": want locks, rewrites, sizes`,
+			wantErr: `cannot profile this run: unknown metric "wal": want locks, rewrites, storage, sizes`,
 		},
 		{
 			name: "a negative growth limit", dbURL: "postgres://localhost:1/db", cases: []dbtest.Case{markedCase()},
@@ -198,14 +206,16 @@ func profiledReport() *dbtest.Report {
 			},
 			Steps: []dbtest.StepProfile{{
 				Index: 2, Name: "change", Kind: "migrate_to", Outcome: "passed", ElapsedNS: 1_500_000_000,
-				Locks: dbtest.LockProfile{State: dbtest.MetricMeasured, Samples: 150, Locks: []dbtest.ObservedLock{{
+				Locks: dbtest.LockProfile{State: dbtest.MetricMeasured, Samples: new(150), FailedSamples: new(0), Locks: []dbtest.ObservedLock{{
 					PID: 7, LockType: "relation", Relation: "public.orders", Mode: "AccessExclusiveLock", Granted: true,
 					Samples: 140, AtLeastNS: 1_400_000_000, BlocksWrites: true, Preexisting: true,
 					SeenDuring: []string{"0002_widen.up.sql#1"},
 				}}},
 				Rewrites: dbtest.RewriteProfile{State: dbtest.MetricUnavailable, Reason: "needs a superuser"},
-				Sizes: dbtest.SizeProfile{State: dbtest.MetricMeasured, BeforeBytes: 1 << 20, AfterBytes: 2 << 20,
-					GrowthBytes: 1 << 20, Tables: make([]dbtest.TableSize, 0)},
+				Storage: dbtest.StorageProfile{State: dbtest.MetricMeasured,
+					Changed: []string{"public.orders", "public.orders_pkey (index)"}},
+				Sizes: dbtest.SizeProfile{State: dbtest.MetricMeasured, BeforeBytes: new(int64(1 << 20)),
+					AfterBytes: new(int64(2 << 20)), GrowthBytes: new(int64(1 << 20)), Tables: make([]dbtest.TableSize, 0)},
 			}},
 			Violations: []dbtest.ProfileViolation{{Step: `step 2 "change"`, Rule: "require rewrites",
 				Cause: "rewrites is unavailable: needs a superuser"}},
@@ -227,6 +237,7 @@ func TestReport_Profile_HappyPath(t *testing.T) {
 			"not fingerprinted, revision history: public.schema_migrations, public.schema_migrations_log",
 			"AccessExclusiveLock on public.orders held by pid 7, 140 sample(s), at least 1.4s, upper bound open",
 			"stored growth +1.0 MiB (not peak)",
+			"storage: measured, new storage for public.orders, public.orders_pkey (index)",
 			`LIMIT    step 2 "change": require rewrites -- rewrites is unavailable: needs a superuser`,
 		}},
 		{format: "json", want: []string{
@@ -241,6 +252,8 @@ func TestReport_Profile_HappyPath(t *testing.T) {
 			"not fingerprinted, revision history: public.schema_migrations, public.schema_migrations_log",
 			"rewrites: unavailable",
 			"at least 1.4s, upper bound open",
+			"storage: measured, new storage for public.orders, public.orders_pkey (index)",
+			"locks: measured, 150 sample(s)",
 			"LIMIT step 2 &#34;change&#34;: require rewrites",
 		}},
 	}
@@ -254,6 +267,75 @@ func TestReport_Profile_HappyPath(t *testing.T) {
 			for _, want := range test.want {
 				c.Assert(rendered, qt.Contains, want)
 			}
+		})
+	}
+}
+
+// unmeasuredAndMeasuredReport carries two profiled steps: in the first no
+// metric measured anything, and in the second every metric measured zero.
+func unmeasuredAndMeasuredReport() *dbtest.Report {
+	unmeasured := dbtest.StepProfile{
+		Index: 2, Kind: "exec", Outcome: "passed",
+		Locks:    dbtest.LockProfile{State: dbtest.MetricFailed, Reason: "every one of 3 samples failed: x"},
+		Rewrites: dbtest.RewriteProfile{State: dbtest.MetricUnavailable, Reason: "needs a superuser"},
+		Storage:  dbtest.StorageProfile{State: dbtest.MetricFailed, Reason: "x"},
+		Sizes:    dbtest.SizeProfile{State: dbtest.MetricFailed, Reason: "x"},
+	}
+	measured := dbtest.StepProfile{
+		Index: 3, Kind: "exec", Outcome: "passed",
+		Locks:    dbtest.LockProfile{State: dbtest.MetricMeasured, Samples: new(3), FailedSamples: new(0)},
+		Rewrites: dbtest.RewriteProfile{State: dbtest.MetricMeasured, Count: new(int64(0))},
+		Storage:  dbtest.StorageProfile{State: dbtest.MetricMeasured},
+		Sizes: dbtest.SizeProfile{State: dbtest.MetricMeasured,
+			BeforeBytes: new(int64(0)), AfterBytes: new(int64(0)), GrowthBytes: new(int64(0))},
+	}
+	return &dbtest.Report{Cases: []dbtest.CaseResult{{
+		Name: "zeros", Passed: true,
+		Profile: &dbtest.CaseProfile{Steps: []dbtest.StepProfile{unmeasured, measured}},
+	}}}
+}
+
+// TestReport_JSONCarriesNoUnmeasuredZero reads the keys each metric writes. A
+// metric that measured nothing writes its state and reason and no count, so a
+// reader of the JSON cannot take it for a measured zero; a metric that
+// measured zero writes the zero.
+func TestReport_JSONCarriesNoUnmeasuredZero(t *testing.T) {
+	tests := []struct {
+		name   string
+		step   int
+		metric string
+		want   []string
+	}{
+		{name: "failed locks", step: 0, metric: "locks", want: []string{"reason", "state"}},
+		{name: "unavailable rewrites", step: 0, metric: "rewrites", want: []string{"reason", "state"}},
+		{name: "failed storage", step: 0, metric: "storage", want: []string{"reason", "state"}},
+		{name: "failed sizes", step: 0, metric: "sizes", want: []string{"reason", "state"}},
+		{name: "measured locks", step: 1, metric: "locks", want: []string{"failed_samples", "samples", "state"}},
+		{name: "measured rewrites", step: 1, metric: "rewrites", want: []string{"count", "state"}},
+		{name: "measured storage", step: 1, metric: "storage", want: []string{"state"}},
+		{name: "measured sizes", step: 1, metric: "sizes",
+			want: []string{"after_bytes", "before_bytes", "growth_bytes", "state"}},
+	}
+	rendered, err := unmeasuredAndMeasuredReport().JSON()
+	var document struct {
+		Cases []struct {
+			Profile struct {
+				Steps []map[string]json.RawMessage `json:"steps"`
+			} `json:"profile"`
+		} `json:"cases"`
+	}
+	decodeErr := json.Unmarshal([]byte(rendered), &document)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(err, qt.IsNil)
+			c.Assert(decodeErr, qt.IsNil)
+
+			var metric map[string]any
+			c.Assert(json.Unmarshal(document.Cases[0].Profile.Steps[test.step][test.metric], &metric), qt.IsNil)
+			keys := slices.Sorted(maps.Keys(metric))
+
+			c.Assert(keys, qt.DeepEquals, test.want)
 		})
 	}
 }

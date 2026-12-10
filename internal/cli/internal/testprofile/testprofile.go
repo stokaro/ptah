@@ -31,9 +31,18 @@ const (
 	IntervalFlag      = "profile-interval"
 	MaxBlockingFlag   = "profile-max-blocking"
 	FailOnRewriteFlag = "profile-fail-on-rewrite"
+	FailOnStorageFlag = "profile-fail-on-storage-change"
 	MaxGrowthFlag     = "profile-max-growth"
 	RequireFlag       = "profile-require"
 )
+
+// Names returns every profiling flag name, --profile first. Each call returns
+// a new slice.
+func Names() []string {
+	return []string{
+		ProfileFlag, IntervalFlag, MaxBlockingFlag, FailOnRewriteFlag, FailOnStorageFlag, MaxGrowthFlag, RequireFlag,
+	}
+}
 
 // Flags holds the parsed profiling flags of one command.
 type Flags struct {
@@ -41,6 +50,7 @@ type Flags struct {
 	interval      time.Duration
 	maxBlocking   string
 	failOnRewrite bool
+	failOnStorage bool
 	maxGrowth     string
 	require       []string
 }
@@ -54,14 +64,21 @@ func Register(flags *pflag.FlagSet) *Flags {
 	flags.DurationVar(&f.interval, IntervalFlag, dbtest.DefaultProfileInterval,
 		"Time between two lock samples")
 	flags.StringVar(&f.maxBlocking, MaxBlockingFlag, "",
-		"Fail a case whose profiled step held a write-blocking lock on an existing relation longer than this, such as 100ms; 0 fails on any")
+		"Fail a case whose profiled step held or waited for a lock of SHARE mode or stronger on a relation that existed "+
+			"before the step for longer than this, by the observed lower bound, such as 100ms; 0 fails on any. "+
+			"A waiting lock counts, since later writers queue behind it")
 	flags.BoolVar(&f.failOnRewrite, FailOnRewriteFlag, false,
-		"Fail a case whose profiled step rewrote a table")
+		"Fail a case whose profiled step made the server announce a table rewrite through its table_rewrite event, "+
+			"as ALTER TABLE does to change a column type or add a column with a volatile default. "+
+			"CLUSTER, VACUUM FULL, TRUNCATE, REINDEX and SET TABLESPACE announce none; see --"+FailOnStorageFlag)
+	flags.BoolVar(&f.failOnStorage, FailOnStorageFlag, false,
+		"Fail a case whose profiled step gave a table, its TOAST relation or an index that existed before the step "+
+			"new storage: every rewrite, and CLUSTER, VACUUM FULL, TRUNCATE, REINDEX and SET TABLESPACE")
 	flags.StringVar(&f.maxGrowth, MaxGrowthFlag, "",
 		"Fail a case whose profiled step grew stored size by more than this, such as 64MiB")
 	flags.StringArrayVar(&f.require, RequireFlag, nil,
-		"Fail a case whose profiled step could not fully measure this metric: locks, rewrites, sizes or all (repeatable)")
-	for _, name := range []string{ProfileFlag, IntervalFlag, MaxBlockingFlag, FailOnRewriteFlag, MaxGrowthFlag, RequireFlag} {
+		"Fail a case whose profiled step could not fully measure this metric: "+metricNames()+" or all (repeatable)")
+	for _, name := range Names() {
 		_ = cmdflags.DisableEnvBinding(flags, name)
 	}
 	return f
@@ -72,7 +89,7 @@ func Register(flags *pflag.FlagSet) *Flags {
 // limit on a run that measures nothing would pass without checking anything.
 func (f *Flags) Options(flags *pflag.FlagSet) (*dbtest.ProfileOptions, error) {
 	if !f.enabled {
-		for _, name := range []string{IntervalFlag, MaxBlockingFlag, FailOnRewriteFlag, MaxGrowthFlag, RequireFlag} {
+		for _, name := range Names()[1:] {
 			if flags.Changed(name) {
 				return nil, fmt.Errorf("--%s needs --%s", name, ProfileFlag)
 			}
@@ -94,6 +111,7 @@ func (f *Flags) Options(flags *pflag.FlagSet) (*dbtest.ProfileOptions, error) {
 		options.Limits.MaxBlocking = new(limit)
 	}
 	options.Limits.FailOnRewrite = f.failOnRewrite
+	options.Limits.FailOnStorageChange = f.failOnStorage
 	if flags.Changed(MaxGrowthFlag) {
 		limit, err := ParseBytes(f.maxGrowth)
 		if err != nil {
@@ -129,12 +147,21 @@ func parseRequire(values []string) ([]dbtest.ProfileMetric, error) {
 				continue
 			}
 			if !isMetric(name) {
-				return nil, fmt.Errorf("--%s: unknown metric %q: want locks, rewrites, sizes or all", RequireFlag, name)
+				return nil, fmt.Errorf("--%s: unknown metric %q: want %s or all", RequireFlag, name, metricNames())
 			}
 			add(dbtest.ProfileMetric(name))
 		}
 	}
 	return required, nil
+}
+
+// metricNames lists the metric names, comma-separated, in report order.
+func metricNames() string {
+	names := make([]string, 0, len(dbtest.ProfileMetrics()))
+	for _, metric := range dbtest.ProfileMetrics() {
+		names = append(names, string(metric))
+	}
+	return strings.Join(names, ", ")
 }
 
 func isMetric(name string) bool {

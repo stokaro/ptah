@@ -250,6 +250,11 @@ func run(ctx context.Context, out, notice io.Writer, opts options) error {
 	if _, err := fmt.Fprint(out, rendered); err != nil {
 		return fmt.Errorf("write migration test report: %w", err)
 	}
+	for _, warning := range report.Warnings() {
+		if _, err := fmt.Fprintf(notice, "warning: %s\n", warning); err != nil {
+			return fmt.Errorf("write migration test warning: %w", err)
+		}
+	}
 	if report.Failed() {
 		return exitcode.New(1, fmt.Errorf("migration tests failed"))
 	}
