@@ -1,10 +1,12 @@
 package chworkloaddrop_test
 
 import (
+	"errors"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/chworkload"
 	"ptah.run/internal/chworkloaddrop"
 )
 
@@ -62,8 +64,22 @@ func TestCheck_HappyPath(t *testing.T) {
 			sources: []chworkloaddrop.Source{{Name: "1.sql", Statements: []string{"DROP WORKLOAD IF EXISTS gone"}}},
 		},
 		{
-			name:    "statements it cannot read",
-			sources: []chworkloaddrop.Source{{Name: "1.sql", Statements: []string{"CREATE TABLE t (id UInt64) ENGINE = Memory", "SELECT 1"}}},
+			name: "statements that change no entity",
+			sources: []chworkloaddrop.Source{{Name: "1.sql", Statements: []string{
+				"CREATE TABLE t (id UInt64) ENGINE = Memory", "SELECT 1", "DROP WORKLOAD leaf",
+			}}},
+		},
+		{
+			name: "a child moved away under a resource named by a keyword",
+			sources: []chworkloaddrop.Source{{Name: "1.sql", Statements: []string{
+				"CREATE RESOURCE disk (READ ANY DISK)",
+				"CREATE OR REPLACE WORKLOAD member IN leaf SETTINGS max_io_requests = 10 FOR disk",
+				"DROP WORKLOAD member_child", "DROP WORKLOAD team",
+			}}},
+		},
+		{
+			name:    "an unreadable change in a run that drops nothing",
+			sources: []chworkloaddrop.Source{{Name: "1.sql", Statements: []string{"CREATE WORKLOAD w SETTINGS weight = now()"}}},
 		},
 	}
 	for _, test := range tests {
@@ -104,7 +120,26 @@ func TestCheck_FailurePath(t *testing.T) {
 		{
 			name:    "a parent with a child the run created",
 			sources: []chworkloaddrop.Source{{Name: "1.sql", Statements: []string{"CREATE WORKLOAD fresh IN leaf", "DROP WORKLOAD leaf"}}},
-			want:    chworkloaddrop.OrphanError{Source: "1.sql", Noun: "WORKLOAD", Name: "leaf", Dependents: []string{"fresh"}},
+			want:    chworkloaddrop.OrphanError{Source: "1.sql", Noun: "WORKLOAD", Name: "leaf", Dependents: []string{"fresh"}, Created: []string{"fresh"}},
+		},
+		{
+			name:    "a drop on a cluster named by a string",
+			sources: []chworkloaddrop.Source{{Name: "1.sql", Statements: []string{"DROP WORKLOAD member ON CLUSTER '{cluster}'"}}},
+			want:    chworkloaddrop.OrphanError{Source: "1.sql", Noun: "WORKLOAD", Name: "member", Dependents: []string{"member_child"}},
+		},
+		{
+			name: "a child created on a cluster named by a string",
+			sources: []chworkloaddrop.Source{{Name: "1.sql", Statements: []string{
+				"CREATE WORKLOAD newc ON CLUSTER '{cluster}' IN member_child", "DROP WORKLOAD member_child",
+			}}},
+			want: chworkloaddrop.OrphanError{Source: "1.sql", Noun: "WORKLOAD", Name: "member_child", Dependents: []string{"newc"}, Created: []string{"newc"}},
+		},
+		{
+			name: "a parent with a held child and one the run created",
+			sources: []chworkloaddrop.Source{{Name: "1.sql", Statements: []string{
+				"CREATE WORKLOAD in IN member", "DROP WORKLOAD member",
+			}}},
+			want: chworkloaddrop.OrphanError{Source: "1.sql", Noun: "WORKLOAD", Name: "member", Dependents: []string{"in", "member_child"}, Created: []string{"in"}},
 		},
 		{
 			name:    "a resource a workload names",
@@ -123,21 +158,59 @@ func TestCheck_FailurePath(t *testing.T) {
 	}
 }
 
+// A statement that begins as a change to an entity and cannot be read refuses
+// a run that drops one, whether the statement is the drop or a change before
+// it: the check cannot say what it does.
+func TestCheck_RefusesWhatItCannotRead(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		statement string
+	}{
+		{name: "a drop", statement: "DROP WORKLOAD team PARALLEL WITH DROP WORKLOAD leaf"},
+		{name: "a creation before a drop", statement: "CREATE WORKLOAD fresh IN leaf SETTINGS weight = now()"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			sources := []chworkloaddrop.Source{{Name: "2_drop.sql", Statements: []string{test.statement, "DROP WORKLOAD leaf"}}}
+
+			err := chworkloaddrop.Check(server, sources)
+
+			c.Assert(err, qt.ErrorIs, chworkload.ErrUnreadable)
+			unreadable, ok := errors.AsType[*chworkloaddrop.UnreadableError](err)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(unreadable.Source, qt.Equals, "2_drop.sql")
+			c.Assert(unreadable.Statement, qt.Equals, test.statement)
+		})
+	}
+}
+
+func TestUnreadableError_Error(t *testing.T) {
+	c := qt.New(t)
+	_, _, cause := chworkload.ReadChange("CREATE WORKLOAD w SETTINGS weight = now()")
+	err := &chworkloaddrop.UnreadableError{Source: "2_drop.sql", Statement: "CREATE WORKLOAD w\n  SETTINGS weight = now()", Err: cause}
+
+	c.Assert(err.Error(), qt.Equals, `2_drop.sql changes a ClickHouse workload entity in a statement Ptah cannot read, `+
+		`"CREATE WORKLOAD w SETTINGS weight = now()" (cannot read the ClickHouse workload entity statement: syntax error in `+
+		`workload entity statement: expected a literal as a setting value, found "now"); the run drops a workload entity, and `+
+		`without reading every change Ptah cannot tell whether a drop leaves a workload without its parent, so nothing was run`)
+}
+
 func TestOrphanError_Error(t *testing.T) {
 	t.Run("workload", func(t *testing.T) {
 		c := qt.New(t)
-		err := &chworkloaddrop.OrphanError{Source: "2_drop.sql", Noun: "WORKLOAD", Name: "team", Dependents: []string{"member", "member_child"}}
+		err := &chworkloaddrop.OrphanError{Source: "2_drop.sql", Noun: "WORKLOAD", Name: "team", Dependents: []string{"fresh", "member"},
+			Created: []string{"fresh"}}
 
-		c.Assert(err.Error(), qt.Equals, "2_drop.sql drops workload team, and the server holds workloads below it that the run does not "+
-			"drop before it: member, member_child; ClickHouse refuses to drop a workload that has children and runs DDL outside a "+
-			"transaction, so nothing was run. Drop those workloads first in the same migration, or keep team")
+		c.Assert(err.Error(), qt.Equals, "2_drop.sql drops workload team while workloads remain below it at that point of the run: "+
+			"fresh (created by the run), member (held by the server); ClickHouse refuses to drop a workload that has children and "+
+			"runs DDL outside a transaction, so nothing was run. Drop those workloads first in the same migration, or keep team")
 	})
 	t.Run("resource", func(t *testing.T) {
 		c := qt.New(t)
 		err := &chworkloaddrop.OrphanError{Source: "2_drop.sql", Noun: "RESOURCE", Name: "io", Dependents: []string{"team"}}
 
-		c.Assert(err.Error(), qt.Equals, "2_drop.sql drops resource io, and the server holds workloads that name it in their settings, "+
-			"which the run does not drop or replace before it: team; ClickHouse refuses the drop and runs DDL outside a transaction, "+
-			"so nothing was run. Drop or replace those workloads first in the same migration, or keep io")
+		c.Assert(err.Error(), qt.Equals, "2_drop.sql drops resource io while workloads still name it in their settings at that point "+
+			"of the run: team (held by the server); ClickHouse refuses the drop and runs DDL outside a transaction, so nothing was "+
+			"run. Drop or replace those workloads first in the same migration, or keep io")
 	})
 }

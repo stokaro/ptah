@@ -12,6 +12,12 @@
 // every descendant in the way. A drop of a parent after each of its
 // descendants, in the same migration or an earlier one of the run, passes.
 //
+// The check reads every statement that creates, replaces or drops an entity,
+// since a creation can put a child below a parent the run drops later. It
+// fails closed: in a run that drops an entity, a statement that begins as
+// such a change but cannot be read refuses the run, because the check cannot
+// say what it does.
+//
 // The migrator calls [CheckSources] beside its other run checks. [Check] is
 // the same decision over entities and statements the caller supplies.
 package chworkloaddrop
@@ -20,6 +26,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"ptah.run/core/platform"
@@ -43,9 +50,9 @@ type Entity struct {
 	References []string
 }
 
-// OrphanError is a drop the run would make while the server, at that point
-// of the run, still holds entities that name the dropped one. Nothing of the
-// run has been executed when it is returned.
+// OrphanError is a drop the run would make while, at that point of the run,
+// entities still name the dropped one. Nothing of the run has been executed
+// when it is returned.
 type OrphanError struct {
 	// Source is the migration file holding the drop.
 	Source string
@@ -57,49 +64,117 @@ type OrphanError struct {
 	// dropped workload, or every workload whose settings name a dropped
 	// resource.
 	Dependents []string
+	// Created are the dependents that an earlier statement of the run
+	// creates; the server holds the others.
+	Created []string
 }
 
 func (e *OrphanError) Error() string {
 	if e.Noun == "RESOURCE" {
-		return fmt.Sprintf("%s drops resource %s, and the server holds workloads that name it in their settings, which the run "+
-			"does not drop or replace before it: %s; ClickHouse refuses the drop and runs DDL outside a transaction, so nothing "+
-			"was run. Drop or replace those workloads first in the same migration, or keep %s",
-			e.Source, e.Name, strings.Join(e.Dependents, ", "), e.Name)
+		return fmt.Sprintf("%s drops resource %s while workloads still name it in their settings at that point of the run: %s; "+
+			"ClickHouse refuses the drop and runs DDL outside a transaction, so nothing was run. "+
+			"Drop or replace those workloads first in the same migration, or keep %s",
+			e.Source, e.Name, e.dependents(), e.Name)
 	}
-	return fmt.Sprintf("%s drops workload %s, and the server holds workloads below it that the run does not drop before it: "+
-		"%s; ClickHouse refuses to drop a workload that has children and runs DDL outside a transaction, so nothing was run. "+
+	return fmt.Sprintf("%s drops workload %s while workloads remain below it at that point of the run: %s; "+
+		"ClickHouse refuses to drop a workload that has children and runs DDL outside a transaction, so nothing was run. "+
 		"Drop those workloads first in the same migration, or keep %s",
-		e.Source, e.Name, strings.Join(e.Dependents, ", "), e.Name)
+		e.Source, e.Name, e.dependents(), e.Name)
 }
+
+// dependents lists the dependents, each with who holds it.
+func (e *OrphanError) dependents() string {
+	names := make([]string, len(e.Dependents))
+	for i, name := range e.Dependents {
+		names[i] = name + " (held by the server)"
+		if slices.Contains(e.Created, name) {
+			names[i] = name + " (created by the run)"
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+// UnreadableError is a statement of a run that drops a workload entity, which
+// begins as a change to an entity and which the check cannot read. Nothing of
+// the run has been executed when it is returned.
+type UnreadableError struct {
+	// Source is the migration file holding the statement.
+	Source string
+	// Statement is the statement as the file holds it.
+	Statement string
+	// Err is why it cannot be read; it wraps [chworkload.ErrUnreadable].
+	Err error
+}
+
+func (e *UnreadableError) Error() string {
+	return fmt.Sprintf("%s changes a ClickHouse workload entity in a statement Ptah cannot read, %s (%v); the run drops a "+
+		"workload entity, and without reading every change Ptah cannot tell whether a drop leaves a workload without its "+
+		"parent, so nothing was run", e.Source, strconv.Quote(strings.Join(strings.Fields(e.Statement), " ")), e.Err)
+}
+
+func (e *UnreadableError) Unwrap() error { return e.Err }
 
 // Check walks the statements of sources in order over the entities the server
 // holds, applying each CREATE, CREATE OR REPLACE and DROP of a workload
 // entity, and returns an [*OrphanError] for the first drop of an entity that
 // another entity names at that point. A drop of an entity neither the server
-// nor an earlier statement holds is left to the server, and so is every
-// statement [chworkload.ReadChange] cannot read.
+// nor an earlier statement holds is left to the server. A run that drops no
+// entity is not walked; in one that does, a statement that begins as a change
+// to an entity and that [chworkload.ReadChange] cannot read returns an
+// [*UnreadableError].
 func Check(held []Entity, sources []Source) error {
-	state := make(map[string]Entity, len(held))
+	if !dropsAnEntity(sources) {
+		return nil
+	}
+	run := walk{state: make(map[string]Entity, len(held)), created: make(map[string]bool)}
 	for _, entity := range held {
-		state[entity.Name] = entity
+		run.state[entity.Name] = entity
 	}
 	for _, source := range sources {
 		for _, statement := range source.Statements {
-			change, ok := chworkload.ReadChange(statement)
-			if !ok {
-				continue
-			}
-			_, exists := state[change.Name]
-			switch {
-			case change.Drop && exists:
-				if dependents := dependentsOf(state, change.Name); len(dependents) > 0 {
-					return &OrphanError{Source: source.Name, Noun: state[change.Name].Noun, Name: change.Name, Dependents: dependents}
-				}
-				delete(state, change.Name)
-			case !change.Drop && (!change.IfNotExists || !exists):
-				state[change.Name] = Entity{Name: change.Name, Noun: change.Noun, References: change.References}
+			if err := run.apply(source.Name, statement); err != nil {
+				return err
 			}
 		}
+	}
+	return nil
+}
+
+// walk is the state of the entities at one point of a run.
+type walk struct {
+	// state holds every entity by name.
+	state map[string]Entity
+	// created holds the entities an earlier statement of the run created.
+	created map[string]bool
+}
+
+// apply applies one statement of source to the walk, or returns why the run
+// is refused at it.
+func (w *walk) apply(source, statement string) error {
+	change, ok, err := chworkload.ReadChange(statement)
+	if err != nil {
+		return &UnreadableError{Source: source, Statement: statement, Err: err}
+	}
+	if !ok {
+		return nil
+	}
+	_, exists := w.state[change.Name]
+	switch {
+	case change.Drop && exists:
+		if dependents := dependentsOf(w.state, change.Name); len(dependents) > 0 {
+			refusal := &OrphanError{Source: source, Noun: w.state[change.Name].Noun, Name: change.Name, Dependents: dependents}
+			for _, name := range dependents {
+				if w.created[name] {
+					refusal.Created = append(refusal.Created, name)
+				}
+			}
+			return refusal
+		}
+		delete(w.state, change.Name)
+		delete(w.created, change.Name)
+	case !change.Drop && (!change.IfNotExists || !exists):
+		w.created[change.Name] = w.created[change.Name] || !exists
+		w.state[change.Name] = Entity{Name: change.Name, Noun: change.Noun, References: change.References}
 	}
 	return nil
 }
@@ -137,24 +212,47 @@ func dependentsOf(state map[string]Entity, name string) []string {
 
 // CheckSources reads the workload entities of the server conn reaches and
 // runs [Check] over sources. It refuses nothing on another dialect, on a run
-// that drops no workload entity, or where the server does not answer the
-// read, such as one before 24.11 that has no system.workloads: the server
-// then answers each statement as it would without this check.
-func CheckSources(ctx context.Context, conn *dbschema.DatabaseConnection, sources []Source) error {
+// that drops no workload entity, or on a server before 24.11, which holds no
+// entity. Where the server does not answer the read, as for an account that
+// may not read system.resources or system.workloads, it runs [Check] over no
+// held entity and returns a warning naming why the drops of the run went
+// unchecked against the server's entities: the server then answers each drop
+// as it would without this check.
+func CheckSources(ctx context.Context, conn *dbschema.DatabaseConnection, sources []Source) (warning string, err error) {
 	if conn == nil || conn.Info().Dialect != platform.ClickHouse || !dropsAnEntity(sources) {
-		return nil
+		return "", nil
 	}
-	held, ok := readEntities(ctx, conn)
-	if !ok {
-		return nil
+	info := conn.Info()
+	if major, minor, known := releaseLine(info.Version); known && (major < 24 || major == 24 && minor < 11) {
+		return "", nil
 	}
-	return Check(held, sources)
+	held, readErr := readEntities(ctx, conn)
+	if readErr != nil {
+		warning = "Could not read the server's ClickHouse workload entities, so the drops of this run are not checked against " +
+			"them; the server refuses a drop that leaves a workload without its parent only when the drop runs, after the " +
+			"statements before it: " + readErr.Error()
+	}
+	return warning, Check(held, sources)
 }
 
+// releaseLine reads the major and minor release out of a server version such
+// as 24.11.5.49.
+func releaseLine(version string) (major, minor int, known bool) {
+	parts := strings.SplitN(version, ".", 3)
+	if len(parts) < 2 {
+		return 0, 0, false
+	}
+	major, majorErr := strconv.Atoi(parts[0])
+	minor, minorErr := strconv.Atoi(parts[1])
+	return major, minor, majorErr == nil && minorErr == nil
+}
+
+// dropsAnEntity reports a run holding a DROP RESOURCE or DROP WORKLOAD, read
+// or not.
 func dropsAnEntity(sources []Source) bool {
 	return slices.ContainsFunc(sources, func(source Source) bool {
 		return slices.ContainsFunc(source.Statements, func(statement string) bool {
-			change, ok := chworkload.ReadChange(statement)
+			change, ok, _ := chworkload.ReadChange(statement)
 			return ok && change.Drop
 		})
 	})
@@ -162,43 +260,46 @@ func dropsAnEntity(sources []Source) bool {
 
 // readEntities reads every resource and workload the server holds. A
 // workload's references come from its create_query, read with the grammar a
-// declaration is read with, and fall back to its parent column alone where
-// that grammar does not read the statement.
-func readEntities(ctx context.Context, conn *dbschema.DatabaseConnection) ([]Entity, bool) {
+// migration's statement is read with, and fall back to its parent column alone
+// where that grammar does not read the statement.
+func readEntities(ctx context.Context, conn *dbschema.DatabaseConnection) ([]Entity, error) {
 	var held []Entity
 	resources, err := conn.QueryContext(ctx, "SELECT name FROM system.resources")
 	if err != nil {
-		return nil, false
+		return nil, fmt.Errorf("read system.resources: %w", err)
 	}
 	defer func() { _ = resources.Close() }()
 	for resources.Next() {
 		var name string
 		if err := resources.Scan(&name); err != nil {
-			return nil, false
+			return nil, fmt.Errorf("read system.resources: %w", err)
 		}
 		held = append(held, Entity{Name: name, Noun: "RESOURCE"})
 	}
 	if err := resources.Err(); err != nil {
-		return nil, false
+		return nil, fmt.Errorf("read system.resources: %w", err)
 	}
 	workloads, err := conn.QueryContext(ctx, "SELECT name, parent, create_query FROM system.workloads")
 	if err != nil {
-		return nil, false
+		return nil, fmt.Errorf("read system.workloads: %w", err)
 	}
 	defer func() { _ = workloads.Close() }()
 	for workloads.Next() {
 		var name, parent, createQuery string
 		if err := workloads.Scan(&name, &parent, &createQuery); err != nil {
-			return nil, false
+			return nil, fmt.Errorf("read system.workloads: %w", err)
 		}
 		entity := Entity{Name: name, Noun: "WORKLOAD"}
 		if parent != "" {
 			entity.References = []string{parent}
 		}
-		if change, ok := chworkload.ReadChange(createQuery); ok && !change.Drop {
+		if change, ok, err := chworkload.ReadChange(createQuery); ok && err == nil && !change.Drop {
 			entity.References = change.References
 		}
 		held = append(held, entity)
 	}
-	return held, workloads.Err() == nil
+	if err := workloads.Err(); err != nil {
+		return nil, fmt.Errorf("read system.workloads: %w", err)
+	}
+	return held, nil
 }

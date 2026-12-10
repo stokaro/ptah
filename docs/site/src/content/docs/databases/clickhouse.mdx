@@ -2249,13 +2249,28 @@ settings name. ClickHouse runs DDL outside a transaction, so that refusal would
 leave the statements before it applied. `ptah migrations up` and
 `ptah migrations down` therefore read the server's entities before the first
 statement of the run and refuse a run that would drop such an entity, naming
-the entity and every workload in the way. A run that drops the descendants
-first, in the same migration or an earlier one of the run, passes:
+the entity and every workload in the way, and saying which of them the server
+holds and which an earlier statement of the run creates. A run that drops the
+descendants first, in the same migration or an earlier one of the run, passes:
 
 ```sql title="migrations/20240101000002_reports.up.sql"
 DROP WORKLOAD reports;
 DROP WORKLOAD analytics;
 ```
+
+The check reads every statement of the run that creates, replaces or drops an
+entity, in the forms the server accepts: `IF EXISTS` and `IF NOT EXISTS`,
+`ON CLUSTER` with a name or a string such as `'{cluster}'`, comments, and names
+that are keywords, such as `disk` or `for`. A run that drops an entity and holds
+such a statement in a form the check cannot read, `PARALLEL WITH` among them,
+is refused before its first statement, naming the file and the statement.
+
+The check is skipped in two cases. A server before 24.11 holds no entity, so
+there is nothing a drop could leave behind. An account that may not read
+`system.resources` or `system.workloads` gives the check nothing to read; the
+run then prints a warning saying the drops were not checked, and the server
+answers each drop when it runs. Grant `SELECT` on both tables to the account
+that applies migrations to have the run checked.
 
 `ptah migrations generate` writes the rollback of each entity change into the
 down file. A created entity is dropped there, a child before its parent and a

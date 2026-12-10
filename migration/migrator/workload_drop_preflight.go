@@ -16,7 +16,9 @@ import (
 // walked statement by statement over the entities the server holds, so a
 // parent dropped after each of its descendants passes, whether the
 // descendants go in its own file or an earlier one.
-// [chworkloaddrop.CheckSources] refuses nothing it cannot decide.
+// A statement that changes an entity in a form the check cannot read refuses
+// a run that drops one. An account that may not read the server's entities
+// leaves the drops unchecked against them, and the run warns that it does.
 func (m *Migrator) refuseWorkloadDropsThatOrphan(
 	ctx context.Context,
 	migrations []*Migration,
@@ -33,5 +35,9 @@ func (m *Migrator) refuseWorkloadDropsThatOrphan(
 			Statements: splitSQLStatementsForConnection(m.conn, body),
 		})
 	}
-	return chworkloaddrop.CheckSources(ctx, m.conn, sources)
+	warning, err := chworkloaddrop.CheckSources(ctx, m.conn, sources)
+	if warning != "" {
+		m.logger.Warn(warning)
+	}
+	return err
 }

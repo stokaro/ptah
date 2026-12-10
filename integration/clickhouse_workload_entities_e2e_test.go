@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"context"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -174,20 +175,23 @@ func TestApplyClickHouseWorkloadEntitiesE2E(t *testing.T) {
 
 // TestClickHouseWorkloadDropMigrationsE2E runs DROP WORKLOAD written in
 // versioned migrations against a hierarchy an administrator created. A leaf
-// is dropped. A parent whose child no migration drops is refused by Ptah
-// before the first statement of the run, naming the parent and the child, so
-// the table the same migration creates first is not created and the server
-// still holds both workloads. The same migration dropping the child before
-// the parent runs. The workloads hang below one root, so the test runs on
-// 24.11 to 25.x as on 26.x.
+// is dropped, with no warning, since the account reads the server's entities.
+// A parent whose child no migration drops is refused by Ptah before the first
+// statement of the run, naming the parent and the child, so the table the
+// same migration creates first is not created and the server still holds both
+// workloads. So is the same drop written ON CLUSTER with a string literal
+// after a CREATE that puts a second child below the parent: the refusal names
+// the child the run creates beside the held one, and the CREATE does not run.
+// The same migration dropping the child before the parent runs. The workloads
+// hang below one root, so the test runs on 24.11 to 25.x as on 26.x.
 func TestClickHouseWorkloadDropMigrationsE2E(t *testing.T) {
 	c := qt.New(t)
 	url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 	conn := connectDevDialect(c, url)
 	p := "pm" + strconv.FormatInt(time.Now().UnixNano(), 36) + "_"
 	dropWorkloadEntitiesOnCleanup(c, conn, p,
-		"DROP WORKLOAD IF EXISTS "+p+"member", "DROP WORKLOAD IF EXISTS "+p+"team", "DROP WORKLOAD IF EXISTS "+p+"leaf",
-		"DROP WORKLOAD IF EXISTS "+p+"root",
+		"DROP WORKLOAD IF EXISTS "+p+"x", "DROP WORKLOAD IF EXISTS "+p+"member", "DROP WORKLOAD IF EXISTS "+p+"team",
+		"DROP WORKLOAD IF EXISTS "+p+"leaf", "DROP WORKLOAD IF EXISTS "+p+"root",
 	)
 	rebuildExec(c, conn,
 		"CREATE WORKLOAD "+p+"root",
@@ -210,6 +214,7 @@ func TestClickHouseWorkloadDropMigrationsE2E(t *testing.T) {
 	leaf := runPtahIn(c, "migrations", "up", "--db-url", url, "--migrations-dir", dir)
 
 	c.Assert(leaf.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", leaf.Stdout, leaf.Stderr))
+	c.Assert(leaf.Stderr, qt.Not(qt.Contains), uncheckedDrops)
 	c.Assert(catalogReadBack(c, url, reads), qt.DeepEquals, [][]string{{p + "member", p + "root", p + "team"}, {}})
 
 	migration(c, "20240101000002_team.up.sql", "CREATE TABLE marker (id UInt64) ENGINE = MergeTree ORDER BY id;\nDROP WORKLOAD P_team;\n")
@@ -218,8 +223,17 @@ func TestClickHouseWorkloadDropMigrationsE2E(t *testing.T) {
 
 	c.Assert(catalogReadBack(c, url, reads), qt.DeepEquals, [][]string{{p + "member", p + "root", p + "team"}, {}})
 	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
-	c.Assert(refused.Stderr, qt.Contains, "20240101000002_team.up.sql drops workload "+p+"team, and the server holds workloads "+
-		"below it that the run does not drop before it: "+p+"member; ")
+	c.Assert(refused.Stderr, qt.Contains, "20240101000002_team.up.sql drops workload "+p+"team while workloads remain below it "+
+		"at that point of the run: "+p+"member (held by the server); ")
+
+	migration(c, "20240101000002_team.up.sql", "CREATE WORKLOAD P_x IN P_team;\nDROP WORKLOAD P_team ON CLUSTER 'default';\n")
+
+	clustered := runPtahIn(c, "migrations", "up", "--db-url", url, "--migrations-dir", dir)
+
+	c.Assert(catalogReadBack(c, url, reads), qt.DeepEquals, [][]string{{p + "member", p + "root", p + "team"}, {}})
+	c.Assert(clustered.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(clustered.Stderr, qt.Contains, "20240101000002_team.up.sql drops workload "+p+"team while workloads remain below it "+
+		"at that point of the run: "+p+"member (held by the server), "+p+"x (created by the run); ")
 
 	migration(c, "20240101000002_team.up.sql",
 		"CREATE TABLE marker (id UInt64) ENGINE = MergeTree ORDER BY id;\nDROP WORKLOAD P_member;\nDROP WORKLOAD P_team;\n")
@@ -228,6 +242,50 @@ func TestClickHouseWorkloadDropMigrationsE2E(t *testing.T) {
 
 	c.Assert(together.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", together.Stdout, together.Stderr))
 	c.Assert(catalogReadBack(c, url, reads), qt.DeepEquals, [][]string{{p + "root"}, {"marker"}})
+}
+
+// uncheckedDrops is the start of the warning a run that drops a workload
+// entity prints when the account may not read the server's entities.
+const uncheckedDrops = "Could not read the server's ClickHouse workload entities, so the drops of this run are not checked against them"
+
+// TestClickHouseWorkloadDropMigrationsE2E_WarnsWithoutTheCatalogs drops a
+// leaf as an account that may drop workloads and may not read
+// system.resources or system.workloads, as a database-scoped account cannot
+// on 26.11. The drop runs, and the run warns that its drops went unchecked
+// against the server's entities.
+func TestClickHouseWorkloadDropMigrationsE2E_WarnsWithoutTheCatalogs(t *testing.T) {
+	c := qt.New(t)
+	url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	conn := connectDevDialect(c, url)
+	p := "pw" + strconv.FormatInt(time.Now().UnixNano(), 36) + "_"
+	dropWorkloadEntitiesOnCleanup(c, conn, p, "DROP WORKLOAD IF EXISTS "+p+"leaf", "DROP WORKLOAD IF EXISTS "+p+"root")
+	user := p + "user"
+	rebuildExec(c, conn,
+		"CREATE WORKLOAD "+p+"root",
+		"CREATE WORKLOAD "+p+"leaf IN "+p+"root",
+		"CREATE USER "+user+" IDENTIFIED BY 'unchecked'",
+		"GRANT ALL ON "+conn.Info().Schema+".* TO "+user,
+		"GRANT CREATE WORKLOAD, DROP WORKLOAD ON *.* TO "+user,
+	)
+	c.Cleanup(func() {
+		_, err := conn.ExecContext(context.WithoutCancel(c.Context()), "DROP USER IF EXISTS "+user)
+		c.Check(err, qt.IsNil)
+	})
+	parsed, err := neturl.Parse(url)
+	c.Assert(err, qt.IsNil)
+	parsed.User = neturl.UserPassword(user, "unchecked")
+	dir := filepath.Join(c.TempDir(), "migrations")
+	c.Assert(os.MkdirAll(dir, 0o755), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dir, "20240101000001_leaf.up.sql"), []byte("DROP WORKLOAD "+p+"leaf;\n"), 0o600), qt.IsNil)
+
+	dropped := runPtahIn(c, "migrations", "up", "--db-url", parsed.String(), "--migrations-dir", dir)
+
+	c.Assert(dropped.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", dropped.Stdout, dropped.Stderr))
+	c.Assert(dropped.Stderr, qt.Contains, uncheckedDrops)
+	c.Assert(dropped.Stderr, qt.Contains, "SELECT ON system.resources")
+	c.Assert(catalogReadBack(c, url, []string{
+		"SELECT name FROM system.workloads WHERE startsWith(name, '" + p + "') ORDER BY name",
+	}), qt.DeepEquals, [][]string{{p + "root"}})
 }
 
 // TestClickHouseWorkloadMigrationsRoundTripE2E generates versioned
@@ -313,8 +371,8 @@ func TestClickHouseWorkloadMigrationsRoundTripE2E(t *testing.T) {
 	refused := runPtahIn(c, "migrations", "down", "--target", "0", "--confirm", "--db-url", url, "--migrations-dir", dir)
 
 	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
-	c.Assert(refused.Stderr, qt.Contains, first+"_declare.down.sql drops workload "+p+"team, and the server holds workloads "+
-		"below it that the run does not drop before it: "+p+"member; ")
+	c.Assert(refused.Stderr, qt.Contains, first+"_declare.down.sql drops workload "+p+"team while workloads remain below it "+
+		"at that point of the run: "+p+"member (held by the server); ")
 	c.Assert(catalogReadBack(c, url, reads), qt.DeepEquals, [][]string{{
 		p + "leaf: CREATE WORKLOAD " + p + "leaf IN " + p + "team SETTINGS weight = 3",
 		p + "member: CREATE WORKLOAD " + p + "member IN " + p + "team",

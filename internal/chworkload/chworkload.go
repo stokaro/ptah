@@ -33,7 +33,7 @@ type Statement struct {
 
 // Parse reads one `CREATE RESOURCE` or `CREATE WORKLOAD` statement, with an
 // optional trailing semicolon. Keywords take any letter case; a name is a
-// plain identifier or one in backticks or double quotes. A form the model
+// plain identifier, a keyword included, or one in backticks or double quotes. A form the model
 // does not hold is refused with an error wrapping [ErrUnsupportedForm];
 // anything else that is not one of the two statements is refused as a syntax
 // error.
@@ -95,31 +95,42 @@ type Change struct {
 	References []string
 }
 
+// ErrUnreadable marks a statement that begins as one that creates, replaces
+// or drops a workload entity and that [ReadChange] cannot read.
+var ErrUnreadable = errors.New("cannot read the ClickHouse workload entity statement")
+
 // ReadChange reads one statement of a migration that creates, replaces or
-// drops a workload entity, in the forms the server accepts there:
+// drops a workload entity, in the forms the server accepts there, measured on
+// 26.11.9:
 //
 //	CREATE [OR REPLACE] RESOURCE|WORKLOAD [IF NOT EXISTS] name [ON CLUSTER c] ...
 //	DROP RESOURCE|WORKLOAD [IF EXISTS] name [ON CLUSTER c]
 //
-// Unlike [Parse], it reads the resource's definition only as far as its name,
-// since a resource names no other entity. ok is false for every other
-// statement and for one it cannot read, such as a workload whose settings are
-// not in the grammar [Parse] reads.
-func ReadChange(text string) (Change, bool) {
+// A name is any word, a keyword such as disk, in or for included, or a quoted
+// name; a cluster is a name or a string literal such as '{cluster}'; IF NOT
+// EXISTS is no clause after OR REPLACE, where IF is the entity's name. A
+// resource's definition is read only as far as its balanced parentheses,
+// since a resource names no other entity, and a workload setting's value is
+// any literal the server reads there. A comment may stand anywhere.
+//
+// ok is false for every other statement. A statement that begins with DROP
+// RESOURCE, DROP WORKLOAD, or CREATE [OR REPLACE] RESOURCE or WORKLOAD but
+// that ReadChange cannot read returns ok, an error wrapping [ErrUnreadable],
+// and a Change holding only its Noun and Drop, so a caller that decides from
+// these statements can refuse what it cannot decide.
+func ReadChange(text string) (Change, bool, error) {
 	p := &parser{tokens: tokenize(text)}
-	if slices.ContainsFunc(p.tokens, func(t token) bool { return t.kind == tokenInvalid }) {
-		return Change{}, false
-	}
 	var change Change
+	orReplace := false
 	switch {
 	case p.keyword("DROP"):
 		change.Drop = true
+	case p.peekKeyword("CREATE") && p.peekKeywordAt(1, "OR") && p.peekKeywordAt(2, "REPLACE"):
+		p.pos += 3
+		orReplace = true
 	case p.keyword("CREATE"):
-		if p.keyword("OR") && !p.keyword("REPLACE") {
-			return Change{}, false
-		}
 	default:
-		return Change{}, false
+		return Change{}, false, nil
 	}
 	switch {
 	case p.keyword("RESOURCE"):
@@ -127,41 +138,143 @@ func ReadChange(text string) (Change, bool) {
 	case p.keyword("WORKLOAD"):
 		change.Noun = "WORKLOAD"
 	default:
-		return Change{}, false
+		return Change{}, false, nil
 	}
-	if p.keyword("IF") {
-		if !change.Drop && !p.keyword("NOT") || !p.keyword("EXISTS") {
-			return Change{}, false
-		}
-		change.IfNotExists = !change.Drop
+	if err := p.readChange(&change, orReplace); err != nil {
+		return Change{Noun: change.Noun, Drop: change.Drop}, true, fmt.Errorf("%w: %w", ErrUnreadable, err)
 	}
+	return change, true, nil
+}
+
+// readChange reads what follows the noun of a change statement into change.
+func (p *parser) readChange(change *Change, orReplace bool) error {
+	if i := slices.IndexFunc(p.tokens, func(t token) bool { return t.kind == tokenInvalid }); i >= 0 {
+		return fmt.Errorf("syntax error in workload entity statement at %q", p.tokens[i].text)
+	}
+	p.conditional(change, orReplace)
 	name, err := p.name()
 	if err != nil {
-		return Change{}, false
+		return err
 	}
 	change.Name = name
-	if p.keyword("ON") {
-		if !p.keyword("CLUSTER") {
-			return Change{}, false
+	if err := p.onCluster(); err != nil {
+		return err
+	}
+	switch {
+	case change.Drop:
+	case change.Noun == "RESOURCE":
+		if err := p.balancedParentheses(); err != nil {
+			return err
 		}
-		if _, err := p.name(); err != nil {
-			return Change{}, false
+	default:
+		if change.References, err = p.changeReferences(); err != nil {
+			return err
 		}
 	}
-	if change.Drop || change.Noun == "RESOURCE" {
-		return change, true
-	}
-	workload, err := p.workloadBody()
 	p.punct(";")
-	if err != nil || !p.done() {
-		return Change{}, false
+	if !p.done() {
+		return p.fail("unexpected text after the statement")
 	}
-	change.References = chschema.WorkloadEntity{Workload: workload}.References()
-	return change, true
+	return nil
+}
+
+// conditional steps over IF EXISTS on a drop, and IF NOT EXISTS on a
+// creation that replaces nothing, which it records. Elsewhere IF is a name.
+func (p *parser) conditional(change *Change, orReplace bool) {
+	switch {
+	case change.Drop && p.peekKeyword("IF") && p.peekKeywordAt(1, "EXISTS"):
+		p.pos += 2
+	case !change.Drop && !orReplace && p.peekKeyword("IF") && p.peekKeywordAt(1, "NOT") && p.peekKeywordAt(2, "EXISTS"):
+		p.pos += 3
+		change.IfNotExists = true
+	}
+}
+
+// onCluster steps over an ON CLUSTER clause, whose cluster is a name or a
+// string literal.
+func (p *parser) onCluster() error {
+	if !p.keyword("ON") {
+		return nil
+	}
+	if !p.keyword("CLUSTER") {
+		return p.fail("expected CLUSTER after ON")
+	}
+	if cluster := p.current(); p.done() || cluster.kind != tokenString && cluster.kind != tokenQuoted && cluster.kind != tokenWord {
+		return p.fail("expected a cluster name or a string literal")
+	}
+	p.pos++
+	return nil
+}
+
+// balancedParentheses steps over a parenthesized group and every group nested
+// in it.
+func (p *parser) balancedParentheses() error {
+	if !p.punct("(") {
+		return p.fail("expected ( after the resource name")
+	}
+	for depth := 1; depth > 0; {
+		switch {
+		case p.done():
+			return p.fail("expected ) to close the resource definition")
+		case p.punct("("):
+			depth++
+		case p.punct(")"):
+			depth--
+		default:
+			p.pos++
+		}
+	}
+	return nil
+}
+
+// literalWords are the literals the server reads as a setting value that are
+// words rather than numbers or strings.
+var literalWords = map[string]bool{"TRUE": true, "FALSE": true, "NULL": true, "INF": true, "NAN": true}
+
+// changeReferences reads a workload's parent and settings as a migration
+// writes them and returns the names they name, sorted and each once.
+func (p *parser) changeReferences() ([]string, error) {
+	workload := chschema.Workload{}
+	var err error
+	if p.keyword("IN") {
+		if workload.Parent, err = p.name(); err != nil {
+			return nil, err
+		}
+	}
+	if !p.keyword("SETTINGS") {
+		return chschema.WorkloadEntity{Workload: &workload}.References(), nil
+	}
+	for {
+		if setting := p.current(); setting.kind != tokenWord && setting.kind != tokenQuoted || p.done() {
+			return nil, p.fail("expected a setting name")
+		}
+		p.pos++
+		if !p.punct("=") {
+			return nil, p.fail("expected = after a setting name")
+		}
+		if !p.punct("+") {
+			p.punct("-")
+		}
+		value := p.current()
+		if p.done() || value.kind != tokenNumber && value.kind != tokenString && (value.kind != tokenWord || !literalWords[strings.ToUpper(value.text)]) {
+			return nil, p.fail("expected a literal as a setting value")
+		}
+		p.pos++
+		setting := chschema.WorkloadSetting{}
+		if p.keyword("FOR") {
+			if setting.Resource, err = p.name(); err != nil {
+				return nil, err
+			}
+		}
+		workload.Settings = append(workload.Settings, setting)
+		if !p.punct(",") {
+			return chschema.WorkloadEntity{Workload: &workload}.References(), nil
+		}
+	}
 }
 
 func (p *parser) header() (string, error) {
-	if p.keyword("IF") {
+	if p.peekKeyword("IF") && p.peekKeywordAt(1, "NOT") && p.peekKeywordAt(2, "EXISTS") {
 		return "", fmt.Errorf("%w: IF NOT EXISTS leaves an existing entity as it is, so a declaration cannot state it", ErrUnsupportedForm)
 	}
 	name, err := p.name()
@@ -366,7 +479,9 @@ func Quote(name string) string {
 	return sqlident.Quote(platform.ClickHouse, name)
 }
 
-// reserved are the words that end a clause, which a bare name may not be.
+// reserved are the words [Quote] writes in backticks. The server reads each
+// of them bare as a name too, measured on 26.11.9, but quoted it cannot be
+// taken for the clause the word starts.
 var reserved = map[string]bool{
 	"CREATE": true, "RESOURCE": true, "WORKLOAD": true, "IN": true, "SETTINGS": true, "FOR": true,
 	"ON": true, "IF": true, "OR": true, "READ": true, "WRITE": true, "DISK": true, "ANY": true,
@@ -417,8 +532,14 @@ func (p *parser) current() token {
 func (p *parser) done() bool { return p.pos >= len(p.tokens) }
 
 func (p *parser) peekKeyword(word string) bool {
-	token := p.current()
-	return token.kind == tokenWord && strings.EqualFold(token.text, word)
+	return p.peekKeywordAt(0, word)
+}
+
+// peekKeywordAt reports whether the token offset places after the current one
+// is word.
+func (p *parser) peekKeywordAt(offset int, word string) bool {
+	i := p.pos + offset
+	return i < len(p.tokens) && p.tokens[i].kind == tokenWord && strings.EqualFold(p.tokens[i].text, word)
 }
 
 func (p *parser) keyword(word string) bool {
@@ -438,18 +559,15 @@ func (p *parser) punct(text string) bool {
 	return true
 }
 
+// name reads a name: a word, which may be a keyword, since the server reads
+// one as a name wherever a name stands, or a quoted name.
 func (p *parser) name() (string, error) {
 	token := p.current()
-	switch {
-	case token.kind == tokenQuoted:
-		p.pos++
-		return token.text, nil
-	case token.kind == tokenWord && !reserved[strings.ToUpper(token.text)]:
-		p.pos++
-		return token.text, nil
-	default:
+	if p.done() || token.kind != tokenQuoted && token.kind != tokenWord {
 		return "", p.fail("expected a name")
 	}
+	p.pos++
+	return token.text, nil
 }
 
 func (p *parser) fail(message string) error {
@@ -461,7 +579,8 @@ func (p *parser) fail(message string) error {
 }
 
 // tokenize splits text into words, quoted names, numbers, strings and
-// punctuation, skipping white space and comments. A quoted name is returned
+// punctuation, skipping white space and comments: `--` and `#` to the end of
+// the line, which the server reads as comments both, and `/* */`. A quoted name is returned
 // without its quotes; a string keeps them, since the model holds the literal.
 func tokenize(text string) []token {
 	var tokens []token
@@ -492,7 +611,7 @@ func skipIgnored(text string, i int) (int, bool) {
 	switch {
 	case c == ' ' || c == '\t' || c == '\n' || c == '\r':
 		return i + 1, true
-	case strings.HasPrefix(text[i:], "--"):
+	case strings.HasPrefix(text[i:], "--") || c == '#':
 		end := strings.IndexByte(text[i:], '\n')
 		if end < 0 {
 			return len(text), true
@@ -533,7 +652,7 @@ func scanToken(text string, i int) (token, int) {
 	case isWordByte(c) || c >= utf8.RuneSelf:
 		end := wordEnd(text, i)
 		return token{kind: tokenWord, text: text[i:end]}, end
-	case strings.IndexByte("(),=;-", c) >= 0:
+	case strings.IndexByte("(),=;-+", c) >= 0:
 		return token{kind: tokenPunct, text: string(c)}, i + 1
 	default:
 		return invalid, len(text)
