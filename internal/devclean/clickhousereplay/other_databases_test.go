@@ -33,6 +33,13 @@ func TestGuardValidate_FailurePathOtherDatabaseObject(t *testing.T) {
 		{name: "a dictionary named in a string", statement: "INSERT INTO ptah_dev.t SELECT dictGet('prod.http_dict', 'v', toUInt64(1))", wantErr: `clickhouse migration replay rejects prod.http_dict outside the dev database .*`},
 		{name: "a dictionary named by a qualified name", statement: "INSERT INTO ptah_dev.t SELECT dictGetOrDefault(prod.http_dict, 'v', 1, 'x')", wantErr: `clickhouse migration replay rejects prod.http_dict outside the dev database .*`},
 		{name: "a dictionary named by an expression", statement: "INSERT INTO ptah_dev.t SELECT dictHas(concat('pr', 'od.d'), 1)", wantErr: `clickhouse migration replay rejects an object named by concat\('pr','od.d'\) outside the dev database .*`},
+		{
+			// A name computed from the dev database is refused too: the guard does not
+			// evaluate the expression, so it cannot say which database it names.
+			name:      "a dictionary named from the current database",
+			statement: "INSERT INTO ptah_dev.t SELECT dictGetOrDefault(concat(currentDatabase(), '.d'), 'v', id, '') FROM ptah_dev.s",
+			wantErr:   `clickhouse migration replay rejects an object named by concat\(currentDatabase\(\),'.d'\) outside the dev database .*`,
+		},
 		{name: "a Join table", statement: "INSERT INTO ptah_dev.t SELECT joinGet('prod.j', 'v', 1)", wantErr: `clickhouse migration replay rejects prod.j outside the dev database .*`},
 		{name: "the dictionary table function", statement: "INSERT INTO ptah_dev.t SELECT * FROM dictionary('prod.http_dict')", wantErr: `clickhouse migration replay rejects prod.http_dict outside the dev database .*`},
 		{name: "merge over another database", statement: "INSERT INTO ptah_dev.t SELECT * FROM merge('prod', '.*')", wantErr: `clickhouse migration replay rejects database prod outside the dev database .*`},

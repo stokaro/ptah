@@ -609,7 +609,12 @@ do unqualified names and names qualified with the dev database. A shadow replay
 does not rename databases, so a migration that qualifies a read with the
 target's own name reads the target and is refused like any other database;
 write the name unqualified. An argument the replay cannot read as a name, such
-as `REGEXP('pro.*')` or `concat(...)`, is refused too.
+as `REGEXP('pro.*')` or `concat(...)`, is refused too, because the replay
+cannot say which database it names. That holds for a name the statement
+computes from the dev database as well:
+`dictGetOrDefault(concat(currentDatabase(), '.d'), 'v', id, '')` is refused.
+Write the name as a literal, `'d'` or `'dev.d'`, or replay on a run that
+trusts its SQL.
 
 ```text
 clickhouse migration replay rejects prod.url_table outside the dev database because the replay reads it on the dev server, and an object of another database can reach outside the server as a table function does: a URL, S3, MySQL or Distributed table, or a dictionary with an external source; read from objects of the dev database, or replay on a run that trusts its SQL
