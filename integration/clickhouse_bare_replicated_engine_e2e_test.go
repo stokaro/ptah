@@ -21,15 +21,15 @@ import (
 const bareReplicatedSchema = "CREATE TABLE events (id UInt64, ver UInt64) ENGINE = ReplicatedMergeTree ORDER BY id;\n" +
 	"CREATE TABLE versions (id UInt64, ver UInt64) ENGINE = ReplicatedReplacingMergeTree(ver) ORDER BY id;\n"
 
-// replicatedDatabaseEngine is the engine of a Replicated database whose Keeper
+// replicatedDatabaseClause is the engine of a Replicated database whose Keeper
 // path is its own name, for [keeperDatabaseOf].
-const replicatedDatabaseEngine = "Replicated('/clickhouse/databases/{database_name}', '{shard}', '{replica}')"
+const replicatedDatabaseClause = "Replicated('/clickhouse/databases/{database_name}', '{shard}', '{replica}')"
 
 // bareReplicatedDatabase creates a Replicated database, whose Keeper path is
 // its own name, on the ClickHouse server with Keeper, and returns its URL.
 func bareReplicatedDatabase(c *qt.C) string {
 	c.Helper()
-	return keeperDatabaseOf(c, replicatedDatabaseEngine)
+	return keeperDatabaseOf(c, replicatedDatabaseClause)
 }
 
 // keeperDatabaseOf creates a database of engine on the ClickHouse server with

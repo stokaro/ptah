@@ -66,7 +66,7 @@ func TestReadSchemaRecordsReplicaDefaults_HappyPath(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			db := dbtest.Open(t, replicaDefaultsQuery(test.engine, test.settings))
+			db := dbtest.OpenOneConnection(t, replicaDefaultsQuery(test.engine, test.settings))
 			observed, err := clickhouse.NewClickHouseReader(db.SQL, "default").ReadSchemaContext(t.Context())
 			c.Assert(err, qt.IsNil)
 			c.Assert(observed.Tables, qt.HasLen, 1)
@@ -82,7 +82,7 @@ func TestReadSchemaRecordsReplicaDefaults_HappyPath(t *testing.T) {
 // recording none, which would make a bare declaration plan a rebuild.
 func TestReadSchemaRecordsReplicaDefaults_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, replicaDefaultsQuery("ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}') ORDER BY id", nil))
+	db := dbtest.OpenOneConnection(t, replicaDefaultsQuery("ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}') ORDER BY id", nil))
 	observed, err := clickhouse.NewClickHouseReader(db.SQL, "default").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.ErrorMatches, `.*table "events": read the server's default_replica_path and default_replica_name: .*system.server_settings is not readable.*`)
 	c.Assert(observed, qt.IsNil)

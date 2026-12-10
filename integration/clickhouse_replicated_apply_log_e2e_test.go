@@ -33,7 +33,7 @@ func TestSchemaApplyLogsInEveryClickHouseDatabaseEngineE2E(t *testing.T) {
 	}{
 		{
 			name:     "replicated database",
-			database: replicatedDatabaseEngine,
+			database: replicatedDatabaseClause,
 			tables:   "ReplicatedMergeTree",
 			want:     "ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}')",
 		},

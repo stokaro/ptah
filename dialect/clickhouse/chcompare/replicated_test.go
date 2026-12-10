@@ -41,6 +41,10 @@ func TestTableComparison_BareReplicatedEngineMatchesServerDefaults(t *testing.T)
 		{name: "the engine as the server reports it", held: "ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}')", declared: "ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}')", defaults: stockReplicaDefaults},
 		{name: "a server configured with other defaults", held: "ReplicatedMergeTree('/clickhouse/tables/{shard}/app/events', '{replica}_x')", declared: "ReplicatedMergeTree", defaults: configuredReplicaDefaults},
 		{name: "a path with an escaped quote", held: `ReplicatedMergeTree('/clickhouse/tables/o\'brien', '{replica}')`, declared: "ReplicatedMergeTree", defaults: chschema.ReplicaDefaults{Path: "/clickhouse/tables/o'brien", Name: "{replica}"}},
+		{name: "a path with hexadecimal escapes", held: `ReplicatedMergeTree('/clickhouse/tables/\x7Buuid\x7d/{shard}', '{replica}')`, declared: "ReplicatedMergeTree", defaults: stockReplicaDefaults},
+		{name: "a path with escaped slashes and an escaped N", held: `ReplicatedMergeTree('\/clickhouse\/tables/{uuid}\N/{shard}', '{replica}')`, declared: "ReplicatedMergeTree", defaults: stockReplicaDefaults},
+		{name: "a path where the server keeps the backslash", held: `ReplicatedMergeTree('/clickhouse/tables/\%/{shard}', '{replica}')`, declared: "ReplicatedMergeTree", defaults: chschema.ReplicaDefaults{Path: `/clickhouse/tables/\%/{shard}`, Name: "{replica}"}},
+		{name: "a path with control character escapes", held: `ReplicatedMergeTree('/clickhouse/tables/\a\b\e\f\n\r\t\v', '{replica}')`, declared: "ReplicatedMergeTree", defaults: chschema.ReplicaDefaults{Path: "/clickhouse/tables/\a\b\x1b\f\n\r\t\v", Name: "{replica}"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -74,6 +78,9 @@ func TestTableComparison_ReplicatedEngineOutsideServerDefaultsChanges(t *testing
 		{name: "another family member", held: "ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}')", declared: "ReplicatedReplacingMergeTree", defaults: stockReplicaDefaults},
 		{name: "another rollup configuration", held: "ReplicatedGraphiteMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}', 'graphite_rollup')", declared: "ReplicatedGraphiteMergeTree('other_rollup')", defaults: stockReplicaDefaults},
 		{name: "an engine that is not replicated", held: "ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}')", declared: "MergeTree", defaults: stockReplicaDefaults},
+		{name: "an escaped letter that names a control character", held: `ReplicatedMergeTree('/clickhouse/tables/\b', '{replica}')`, declared: "ReplicatedMergeTree", defaults: chschema.ReplicaDefaults{Path: "/clickhouse/tables/b", Name: "{replica}"}},
+		{name: "an escape the server keeps the backslash of", held: `ReplicatedMergeTree('/clickhouse/tables/\{uuid}/{shard}', '{replica}')`, declared: "ReplicatedMergeTree", defaults: stockReplicaDefaults},
+		{name: "a hexadecimal escape without two digits", held: `ReplicatedMergeTree('/clickhouse/tables/\x7/{shard}', '{replica}')`, declared: "ReplicatedMergeTree", defaults: chschema.ReplicaDefaults{Path: "/clickhouse/tables/x7/{shard}", Name: "{replica}"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

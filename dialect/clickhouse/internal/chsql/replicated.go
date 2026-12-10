@@ -2,6 +2,7 @@ package chsql
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"ptah.run/dialect/clickhouse/chschema"
@@ -127,9 +128,11 @@ func literal(argument []string) bool {
 }
 
 // unquoteLiteral returns the text a single-quoted ClickHouse literal spells: a
-// backslash escapes the next character, with the letters the server writes for
-// control characters, and a doubled quote stands for one. A number is returned
-// as written. It reports false for a literal that does not close.
+// backslash and the character after it stand for what [unescaped] says, \x
+// before two hexadecimal digits for one byte, and a doubled quote for one
+// quote. A number is returned as
+// written. It reports false for a literal that does not close and for a \x
+// without two digits, so an engine it cannot read compares as written.
 func unquoteLiteral(token string) (string, bool) {
 	if !strings.HasPrefix(token, "'") {
 		return token, true
@@ -141,9 +144,19 @@ func unquoteLiteral(token string) (string, bool) {
 	var b strings.Builder
 	for i := 0; i < len(body); i++ {
 		switch c := body[i]; {
+		case c == '\\' && i+1 < len(body) && body[i+1] == 'x':
+			if i+3 >= len(body) {
+				return "", false
+			}
+			value, err := strconv.ParseUint(body[i+2:i+4], 16, 8)
+			if err != nil {
+				return "", false
+			}
+			b.WriteByte(byte(value))
+			i += 3
 		case c == '\\' && i+1 < len(body):
 			i++
-			b.WriteByte(controlCharacter(body[i]))
+			b.WriteString(unescaped(body[i]))
 		case c == '\'' && i+1 < len(body) && body[i+1] == '\'':
 			i++
 			b.WriteByte('\'')
@@ -156,19 +169,38 @@ func unquoteLiteral(token string) (string, bool) {
 	return b.String(), true
 }
 
-// controlCharacter returns the character an escape letter stands for, and the
-// letter itself when it names none.
-func controlCharacter(c byte) byte {
+// unescaped returns the text a backslash and the character c stand for, as
+// 24.10 and 26.11 read them: a, b, e, f, n, r, t, v and 0 name control
+// characters, N stands for nothing, a backslash, a quote of any kind, a slash
+// and a control character stand for themselves, and before any other
+// character the server keeps the backslash.
+func unescaped(c byte) string {
 	switch c {
+	case 'a':
+		return "\a"
+	case 'b':
+		return "\b"
+	case 'e':
+		return "\x1b"
+	case 'f':
+		return "\f"
 	case 'n':
-		return '\n'
-	case 't':
-		return '\t'
+		return "\n"
 	case 'r':
-		return '\r'
+		return "\r"
+	case 't':
+		return "\t"
+	case 'v':
+		return "\v"
 	case '0':
-		return 0
-	default:
-		return c
+		return "\x00"
+	case 'N':
+		return ""
+	case '\\', '\'', '"', '`', '/':
+		return string([]byte{c})
 	}
+	if c < 0x20 || c == 0x7f {
+		return string([]byte{c})
+	}
+	return string([]byte{'\\', c})
 }

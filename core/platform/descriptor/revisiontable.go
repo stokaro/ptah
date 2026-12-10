@@ -221,6 +221,17 @@ type RevisionTable struct {
 	AtlasSchema string `json:"atlas_schema,omitempty"`
 }
 
+// DatabaseEngineClause is what {engine} expands to in the schema apply log in
+// a database of engine, as DatabaseEngineQuery reports it: the clause
+// DatabaseEngineClauses states for engine, compared exactly, else
+// EngineClause.
+func (t RevisionTable) DatabaseEngineClause(engine string) string {
+	if clause, found := t.DatabaseEngineClauses[engine]; found {
+		return clause
+	}
+	return t.EngineClause
+}
+
 // repeatableUpdatePlaceholders are the placeholders a RepeatableUpdate
 // template must carry: without one, the statement updates another table,
 // sets nothing the attempt wrote, or updates every row.

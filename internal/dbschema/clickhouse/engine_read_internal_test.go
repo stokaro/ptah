@@ -22,7 +22,7 @@ const engineFullFixture = "ReplacingMergeTree(ver) PARTITION BY toYYYYMM(day) " 
 func TestReadTables_CarriesEveryEngineClause(t *testing.T) {
 	c := qt.New(t)
 
-	db := dbtest.Open(t, engineTableServer)
+	db := dbtest.OpenOneConnection(t, engineTableServer)
 	reader := NewClickHouseReader(db.SQL, "default")
 
 	tables, _, err := reader.readTables(t.Context(), "default")
@@ -121,7 +121,7 @@ func TestReadTables_StatesTheServerDefaultOfAllowNullableKey(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			db := dbtest.Open(t, nullableKeyServer(test.serverDefault))
+			db := dbtest.OpenOneConnection(t, nullableKeyServer(test.serverDefault))
 			reader := NewClickHouseReader(db.SQL, "default")
 
 			tables, _, err := reader.readTables(t.Context(), "default")

@@ -136,3 +136,34 @@ func TestNewRegistry_RevisionTable_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// TestRevisionTable_DatabaseEngineClause_HappyPath reads the clause a table
+// takes in a database of each engine: the one the descriptor states for that
+// engine, compared exactly, else the engine clause every other database takes.
+func TestRevisionTable_DatabaseEngineClause_HappyPath(t *testing.T) {
+	table := descriptor.RevisionTable{
+		EngineClause:          " ENGINE = MergeTree",
+		DatabaseEngineQuery:   "SELECT engine FROM system.databases WHERE name = ?",
+		DatabaseEngineClauses: map[string]string{"Replicated": " ENGINE = ReplicatedMergeTree"},
+	}
+	tests := []struct {
+		name     string
+		table    descriptor.RevisionTable
+		database string
+		want     string
+	}{
+		{name: "a database engine with a clause", table: table, database: "Replicated", want: " ENGINE = ReplicatedMergeTree"},
+		{name: "a database engine without one", table: table, database: "Atomic", want: " ENGINE = MergeTree"},
+		{name: "the engine in another case", table: table, database: "replicated", want: " ENGINE = MergeTree"},
+		{name: "no database engine read", table: table, database: "", want: " ENGINE = MergeTree"},
+		{name: "a table with no database engine clauses", table: descriptor.RevisionTable{EngineClause: " ENGINE=InnoDB"}, database: "Replicated", want: " ENGINE=InnoDB"},
+		{name: "a table that takes no engine", table: descriptor.RevisionTable{}, database: "Replicated", want: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(test.table.DatabaseEngineClause(test.database), qt.Equals, test.want)
+		})
+	}
+}

@@ -32,7 +32,7 @@ func settingsReaderQuery(engine string) dbtest.QueryHandler {
 
 func TestReadSchemaCapturesSettingsAndOnlyInspectedTableCoverage(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, settingsReaderQuery("MergeTree ORDER BY id PRIMARY KEY tuple() SETTINGS index_granularity = 4096"))
+	db := dbtest.OpenOneConnection(t, settingsReaderQuery("MergeTree ORDER BY id PRIMARY KEY tuple() SETTINGS index_granularity = 4096"))
 	observed, err := clickhouse.NewClickHouseReader(db.SQL, "default").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
 	c.Assert(observed.Tables, qt.HasLen, 1)
@@ -55,7 +55,7 @@ func TestReadSchemaCapturesSettingsAndOnlyInspectedTableCoverage(t *testing.T) {
 
 func TestReadSchemaRejectsAnIncompleteSettingsObservation(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, settingsReaderQuery(""))
+	db := dbtest.OpenOneConnection(t, settingsReaderQuery(""))
 	observed, err := clickhouse.NewClickHouseReader(db.SQL, "default").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
 	c.Assert(observed, qt.IsNil)
