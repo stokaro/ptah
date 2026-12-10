@@ -39,6 +39,33 @@ func TestGuardValidate_FailurePathQueryParameterSet(t *testing.T) {
 	}
 }
 
+// A query parameter after another setting is refused whatever that setting's
+// value is: the guard reads the SET's names after each comma outside a
+// parenthesis, so a number the lexer splits where the server reads one, a
+// list, a string holding a comma and a name with no value, which 26.11 reads
+// as set to true, all leave the next name where the guard meets it. Each row
+// is a value and a quoting of the parameter's name after it.
+func TestGuardValidate_FailurePathQueryParameterSetAfterAValue(t *testing.T) {
+	values := []string{
+		"max_threads = 1e-100", "max_threads = 0x2000", "max_threads = 0b101", "max_threads = 1_000",
+		"max_threads = .5", "max_threads = -inf", "max_threads = 0x1.8p3", "max_threads = 1E+3",
+		"max_threads = [1, 2]", "max_threads = (1, 2)", "max_threads = 'a, b'", "max_threads",
+	}
+	names := []string{"param_t", "`param_t`", `"param_t"`, "PARAM_T"}
+	for _, value := range values {
+		for _, name := range names {
+			t.Run(value+" then "+name, func(t *testing.T) {
+				c := qt.New(t)
+
+				err := clickHouseGuard(c).Validate("SET "+value+", "+name+" = 'prod'", replay.Scope{Database: "ptah_dev"})
+
+				c.Assert(err, qt.ErrorIs, replay.ErrRefused)
+				c.Assert(err, qt.ErrorMatches, `clickhouse migration replay rejects query parameter SET because .*`)
+			})
+		}
+	}
+}
+
 // A statement that holds a query parameter placeholder is refused wherever
 // the placeholder stands and wherever its value would come from, on a trusted
 // run too. A materialized view runs its query as it is created, so a
