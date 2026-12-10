@@ -193,3 +193,36 @@ func TestSchemaApplyRefusesASQLServerColumnChangeUnderAnIndex_FailurePath(t *tes
 		})
 	}
 }
+
+// TestSchemaApplyKeepsASQLServerForeignKeyDisabledAcrossAColumnChange_HappyPath
+// widens both ends of fk_p, which the database holds disabled over a row it
+// refuses. SQL Server takes a longer nvarchar under the primary key p_pkey,
+// and the plan drops fk_p ahead of the column changes and adds it back after
+// them. The ADD checks no row and fk_p is disabled again, so it reads back
+// disabled and untrusted and the next diff plans nothing; a plain ADD fails
+// with error 547 on that row.
+func TestSchemaApplyKeepsASQLServerForeignKeyDisabledAcrossAColumnChange_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c,
+		"CREATE TABLE dbo.p (id nvarchar(10) NOT NULL CONSTRAINT p_pkey PRIMARY KEY)",
+		"CREATE TABLE dbo.t (id int NOT NULL CONSTRAINT t_pkey PRIMARY KEY, p_id nvarchar(10) NULL, "+
+			"CONSTRAINT fk_p FOREIGN KEY (p_id) REFERENCES dbo.p (id))",
+		"ALTER TABLE dbo.t NOCHECK CONSTRAINT fk_p",
+		"INSERT INTO dbo.p VALUES (N'a')",
+		"INSERT INTO dbo.t VALUES (1, N'zz')",
+	)
+	document := sqlServerSchemaFile(c,
+		"CREATE TABLE dbo.p (id nvarchar(20) NOT NULL CONSTRAINT p_pkey PRIMARY KEY);\n"+
+			"CREATE TABLE dbo.t (id int NOT NULL CONSTRAINT t_pkey PRIMARY KEY, p_id nvarchar(20) NULL, "+
+			"CONSTRAINT fk_p FOREIGN KEY (p_id) REFERENCES dbo.p (id));\n"+
+			"ALTER TABLE dbo.t NOCHECK CONSTRAINT fk_p;\n",
+	)
+
+	run := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database, "--to", document, "--auto-approve")
+
+	c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+	c.Assert(sqlServerConstraintStates(c, database), qt.DeepEquals, []string{"fk_p 1 1"})
+	again := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "diff", "--from", database, "--to", document)
+	c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
+	c.Assert(again.Stdout, qt.Contains, "Schemas are synced")
+}
