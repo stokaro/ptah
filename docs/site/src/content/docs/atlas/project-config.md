@@ -988,8 +988,9 @@ Error: missing data source handler for "composite_schema"
 
 `data "remote_schema"` names the OCI artifact holding a desired schema. `name`
 is required; `tag` selects a moving tag and defaults to `latest`, and `version`
-selects a write-once tag. Set `PTAH_ATLAS_REGISTRY` to the namespace holding
-them.
+selects a write-once tag. Set `PTAH_ATLAS_REGISTRY`, or the env's
+[`schema.repo` url](#the-repo-block-names-the-storage), to the namespace
+holding them.
 
 ```hcl
 data "remote_schema" "app" {
@@ -1037,7 +1038,9 @@ defaults to `latest`; `version` selects an immutable one. Naming both is
 refused, because a tag moves and a version does not, so a block carrying both
 names two different artifacts.
 
-Set `PTAH_ATLAS_REGISTRY` to the namespace the repository resolves against —
+Set `PTAH_ATLAS_REGISTRY`, or the env's
+[`migration.repo` url](#the-repo-block-names-the-storage), to the namespace the
+repository resolves against —
 for example `registry.example.com/acme`, which makes the block above resolve to
 `oci://registry.example.com/acme/app:latest`. Without it the reference is
 refused rather than guessed. Set `PTAH_ATLAS_REGISTRY_PLAIN_HTTP=1` to reach a
@@ -1108,12 +1111,13 @@ The reference resolves beneath `url`: the block above reads
 `gs://acme-migrations-backup/registry/app:prod`. A `--dir atlas://...` flag
 resolves against the selected env's block the same way.
 
-| Scheme | Root | Credentials |
-| --- | --- | --- |
-| `oci://` | `oci://registry.example.com/acme` | `ptah oci login`, `PTAH_OCI_USERNAME` and `PTAH_OCI_PASSWORD`, or Docker's credential configuration; `PTAH_ATLAS_REGISTRY_PLAIN_HTTP=1` for a local registry |
-| `s3://` | `s3://bucket/path?region=...` | The AWS SDK's default chain: environment, shared configuration and SSO, then instance or task roles. `endpoint` and `use_path_style=true` reach an S3-compatible service |
-| `gs://` | `gs://bucket/path` | Application Default Credentials; `STORAGE_EMULATOR_HOST` reaches an emulator |
-| `azureblob://` | `azureblob://container/path?storage_account=...` | `AZURE_STORAGE_CONNECTION_STRING`; else the account from `storage_account` or `AZURE_STORAGE_ACCOUNT` with `AZURE_STORAGE_KEY` or `AZURE_STORAGE_SAS_TOKEN`; else the Azure SDK's default credential chain |
+An `oci://` root such as `oci://registry.example.com/acme` takes credentials
+from `ptah oci login`, `PTAH_OCI_USERNAME` and `PTAH_OCI_PASSWORD`, or Docker's
+credential configuration, and `PTAH_ATLAS_REGISTRY_PLAIN_HTTP=1` reaches a
+local registry. A bucket root such as `s3://bucket/path?region=...` takes the
+parameters and credentials
+[Store artifacts in object storage](../../operate/object-storage/#choose-a-reference)
+lists.
 
 A root carries no credentials: an `oci://` root with a user name or password,
 or a bucket URL with user information, is refused.
@@ -1146,18 +1150,47 @@ atlas.hcl env.migration.repo at atlas.hcl:5: the repository storage
 does not support; the supported schemes are oci://, s3://, gs:// and azureblob://
 ```
 
-A bucket holds the same OCI artifact a registry does, under
-`<path>/<repository>/blobs/sha256/<digest>` and
-`<path>/<repository>/tags/<tag>`, so an artifact copied between a bucket and a
-registry keeps its digest. A version tag is created with the provider's
-conditional write, and a second push of different content under it is refused.
-`ptah migrations push` publishes to a bucket; see
-[OCI registry artifacts](../../operate/oci-registry/#store-artifacts-in-object-storage).
+**An explicit location takes the backups too.** A `migration.dir` that names
+an `oci://`, `s3://`, `gs://` or `azureblob://` artifact beneath `url` is
+mirrored at the same path in each backup, as the `atlas://` reference naming
+that repository would be. A location outside `url` has no backup.
+
+**The other remote sources read the same blocks.** `data "remote_dir"`
+resolves against the env's `migration.repo`. `env.schema.repo` takes `url` and
+`backup` too, and an `atlas://` desired state or a `data "remote_schema"`
+resolves against it:
+
+```hcl
+data "remote_schema" "app" {
+  name = "app"
+  tag  = "prod"
+}
+
+env "prod" {
+  url = getenv("DATABASE_URL")
+  src = data.remote_schema.app.url
+
+  schema {
+    repo {
+      url    = "gs://acme-schemas/registry"
+      backup = ["oci://ghcr.io/acme"]
+    }
+  }
+}
+```
+
+Both are refused beside `PTAH_ATLAS_REGISTRY` as `migration.repo` is, and both
+resolve when the schema or the directory is read, not when the file is read.
+
+A bucket holds the same OCI artifact a registry does, so an artifact copied
+between a bucket and a registry keeps its digest, and a version tag is created
+with the provider's conditional write. `ptah migrations push` and `ptah schema
+push` publish to a bucket; see
+[Store artifacts in object storage](../../operate/object-storage/).
 
 `name` is type-checked and reported as having no effect.
 `PTAH_ATLAS_STRICT_COMPAT=1` leaves `url` and `backup` unread, as the community
-binary does, and so refuses them as ignored names. `data "remote_dir"` and
-`env.schema.repo` resolve against `PTAH_ATLAS_REGISTRY` only.
+binary does, and so refuses them as ignored names.
 
 ## SQL data source
 

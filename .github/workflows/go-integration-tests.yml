@@ -1183,7 +1183,10 @@ jobs:
           # databases, so integration tests read them directly.
           PTAH_S3_TEST_ENDPOINT: "http://127.0.0.1:8333"
           PTAH_GCS_TEST_EMULATOR_HOST: "127.0.0.1:4443"
-          # Azurite's published development account and key.
+          # Azurite's published development account and key, the same for
+          # every Azurite install and documented by Microsoft; it guards
+          # nothing. The connection string spells it out because the azblob
+          # SDK does not accept the UseDevelopmentStorage=true shorthand.
           PTAH_AZURE_TEST_CONNECTION_STRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;"
         run: |
           command -v dot

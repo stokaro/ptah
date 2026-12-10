@@ -160,11 +160,5 @@
     "check": "page-length",
     "target": "page",
     "reason": "The page is the one contract between Ptah and an executable provider. Source claims, ordering markers and the feature list are read together by a provider author, and a split would separate each rule from the rules it depends on."
-  },
-  {
-    "route": "/operate/oci-registry/",
-    "check": "page-length",
-    "target": "page",
-    "reason": "The page is the one account of where a Ptah artifact lives and how it is published, pinned and read. A bucket holds the same artifact under the same reference grammar, tags and digest pins as a registry, so a separate object storage page would repeat those rules."
   }
 ]

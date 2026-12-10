@@ -1947,6 +1947,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--backup` | `stringArray` | `[]` | `PTAH_BACKUP` | — |
 | `--branch` | `string` | — | `PTAH_BRANCH` | — |
 | `--ca-file` | `string` | — | `PTAH_CA_FILE` | — |
 | `--commit` | `string` | — | `PTAH_COMMIT` | — |
@@ -1972,6 +1973,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--backup` | `stringArray` | `[]` | `PTAH_BACKUP` | — |
 | `--checks` | `string` | — | `PTAH_CHECKS` | — |
 | `--dialect` | `string` | — | `PTAH_DIALECT` | — |
 | `--format` | `string` | `text` | `PTAH_FORMAT` | — |
