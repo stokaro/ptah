@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
@@ -33,6 +35,9 @@ const (
 	gcsMaxUploadBytes = 256 << 20
 	// gcsMaxErrorBytes bounds the error document read from a failed request.
 	gcsMaxErrorBytes = 64 << 10
+	// gcsNoBucketMessage is how the service words a 404 for a bucket that
+	// does not exist; a missing object reads "No such object".
+	gcsNoBucketMessage = "The specified bucket does not exist"
 )
 
 // gcsBucket is a client of the Google Cloud Storage JSON API: objects.get
@@ -59,10 +64,10 @@ func openGCS(ctx context.Context, ref Reference) (Bucket, error) {
 	}
 	credentials, err := google.FindDefaultCredentials(ctx, gcsScope)
 	if err != nil {
-		return nil, fmt.Errorf("find Google Application Default Credentials: %w", err)
+		return nil, fmt.Errorf("%w: find Google Application Default Credentials: %w", errCredentials, err)
 	}
 	return &gcsBucket{
-		client:   oauth2.NewClient(ctx, credentials.TokenSource),
+		client:   oauth2.NewClient(ctx, gcsTokenSource{source: credentials.TokenSource}),
 		endpoint: gcsEndpoint,
 		bucket:   ref.Bucket(),
 	}, nil
@@ -123,9 +128,72 @@ func (b *gcsBucket) upload(ctx context.Context, key string, data []byte, query u
 	return response.Body.Close()
 }
 
-// do sends one request and returns the response when it succeeded, or the
-// service's error classified into this package's sentinels.
+// gcsTokenSource marks a token Application Default Credentials cannot
+// obtain as [errCredentials]. A token endpoint that refuses the connection
+// would otherwise read as an outage of the bucket.
+type gcsTokenSource struct {
+	source oauth2.TokenSource
+}
+
+func (s gcsTokenSource) Token() (*oauth2.Token, error) {
+	token, err := s.source.Token()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errCredentials, err)
+	}
+	return token, nil
+}
+
+// gcsAttempts bounds the requests one operation sends. The service asks
+// clients to retry 408, 429 and server errors with exponential backoff, and
+// every request this client sends is safe to repeat: a read changes nothing,
+// a movable tag is the same write again, and a conditional upload that
+// already landed answers 412, which the caller resolves and compares.
+const gcsAttempts = 3
+
+// gcsBackoff is the delay before the first retry; each later one doubles it.
+const gcsBackoff = 200 * time.Millisecond
+
+// do sends a request, repeating it while the service is unavailable, and
+// returns the response when it succeeded, or the service's error classified
+// into this package's sentinels.
 func (b *gcsBucket) do(ctx context.Context, method, target string, body []byte) (*http.Response, error) {
+	var err error
+	for attempt := range gcsAttempts {
+		if attempt > 0 {
+			if waitErr := gcsWait(ctx, attempt); waitErr != nil {
+				return nil, errors.Join(err, waitErr)
+			}
+		}
+		var response *http.Response
+		response, err = b.send(ctx, method, target, body)
+		if err == nil {
+			return response, nil
+		}
+		if ctx.Err() != nil || !IsUnavailable(err) {
+			return nil, err
+		}
+	}
+	return nil, err
+}
+
+// gcsWait sleeps before retry attempt, with jitter, and returns early with
+// the context's error when it ends first.
+func gcsWait(ctx context.Context, attempt int) error {
+	delay := gcsBackoff << (attempt - 1)
+	// #nosec G404 -- jitter spreads retries between clients; it guards nothing
+	delay += time.Duration(rand.Int64N(int64(delay/2) + 1))
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// send sends one request.
+func (b *gcsBucket) send(ctx context.Context, method, target string, body []byte) (*http.Response, error) {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -140,7 +208,7 @@ func (b *gcsBucket) do(ctx context.Context, method, target string, body []byte) 
 	}
 	response, err := b.client.Do(request)
 	if err != nil {
-		return nil, err
+		return nil, redactURLQueries(err)
 	}
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
 		return response, nil
@@ -175,6 +243,10 @@ func gcsError(response *http.Response) error {
 	}
 	err := &gcsAPIError{Status: response.StatusCode, Message: message}
 	switch status := response.StatusCode; {
+	case status == http.StatusNotFound && strings.Contains(message, gcsNoBucketMessage):
+		// Not a missing object: every key of the reference is missing, and
+		// "no such tag" would send the reader to the wrong cause.
+		return err
 	case status == http.StatusNotFound:
 		return fmt.Errorf("%w: %w", ErrObjectNotFound, err)
 	case status == http.StatusPreconditionFailed:

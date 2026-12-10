@@ -1,6 +1,7 @@
 package artifactstore
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -28,6 +29,9 @@ const (
 // [schemeParameters] lists and refuses every other, because a parameter
 // nothing reads would make the reference address somewhere other than where
 // its author meant and say nothing about it.
+// storageAccountRule says what [storageAccountPattern] accepts.
+const storageAccountRule = "an Azure storage account name is 3 to 24 lowercase letters and digits"
+
 const (
 	// ParamRegion selects the AWS region of an S3 bucket.
 	ParamRegion = "region"
@@ -39,10 +43,13 @@ const (
 	// ParamStorageAccount names the Azure storage account holding the
 	// container.
 	ParamStorageAccount = "storage_account"
+	// ParamProfile selects a profile of the shared AWS configuration and
+	// credentials files for an S3 bucket, as AWS_PROFILE does.
+	ParamProfile = "profile"
 )
 
 var schemeParameters = map[Scheme][]string{
-	SchemeS3:    {ParamEndpoint, ParamRegion, ParamUsePathStyle},
+	SchemeS3:    {ParamEndpoint, ParamProfile, ParamRegion, ParamUsePathStyle},
 	SchemeGCS:   nil,
 	SchemeAzure: {ParamStorageAccount},
 }
@@ -56,7 +63,11 @@ func Schemes() []Scheme {
 var (
 	bucketPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	segmentPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
-	tagPattern     = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
+	// storageAccountPattern is Azure's rule for a storage account name. The
+	// name becomes the host of every request, so a value outside it could
+	// send the credential to a host the author never named.
+	storageAccountPattern = regexp.MustCompile(`^[a-z0-9]{3,24}$`)
+	tagPattern            = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
 )
 
 // Reference names a repository in a bucket, and optionally one artifact in it
@@ -93,15 +104,16 @@ func ParseReference(raw string) (Reference, error) {
 	if err != nil {
 		return Reference{}, err
 	}
+	shown := RedactQuery(raw)
 	if rest == "" {
-		return Reference{}, fmt.Errorf("%w: %q names a bucket and no repository path", ErrInvalidReference, raw)
+		return Reference{}, fmt.Errorf("%w: %q names a bucket and no repository path", ErrInvalidReference, shown)
 	}
 	repository, selector := splitSelector(rest)
-	if err := validatePath(repository, raw); err != nil {
+	if err := validatePath(repository, shown); err != nil {
 		return Reference{}, err
 	}
 	ref.path = repository
-	if err := ref.setSelector(selector, raw); err != nil {
+	if err := ref.setSelector(selector, shown); err != nil {
 		return Reference{}, err
 	}
 	return ref, nil
@@ -115,13 +127,14 @@ func ParseRoot(raw string) (Reference, error) {
 	if err != nil {
 		return Reference{}, err
 	}
+	shown := RedactQuery(raw)
 	if strings.ContainsAny(rest, ":@") {
 		return Reference{}, fmt.Errorf(
 			"%w: %q names a tag or a digest; a storage root names where repositories live, and the reference that reads one names the artifact",
-			ErrInvalidReference, raw)
+			ErrInvalidReference, shown)
 	}
 	if rest != "" {
-		if err := validatePath(rest, raw); err != nil {
+		if err := validatePath(rest, shown); err != nil {
 			return Reference{}, err
 		}
 	}
@@ -129,13 +142,27 @@ func ParseRoot(raw string) (Reference, error) {
 	return ref, nil
 }
 
+// parseLocation reads the scheme, the bucket and the parameters of raw, and
+// returns the path that follows the bucket.
+//
+// No refusal repeats a secret the reference may hold. Credentials in the
+// authority are refused before anything else and never echoed, and every
+// other refusal shows the reference with each query value replaced: a
+// reference copied from a cloud console can carry a shared access signature
+// in its query.
 func parseLocation(raw string) (Reference, string, error) {
+	if carriesUserinfo(raw) {
+		return Reference{}, "", fmt.Errorf(
+			"%w: an object-storage reference carries no credentials; Ptah reads them from the provider's standard credential chain",
+			ErrInvalidReference)
+	}
+	shown := RedactQuery(raw)
 	trimmed := strings.TrimSpace(raw)
 	if trimmed != raw || raw == "" {
-		return Reference{}, "", fmt.Errorf("%w: %q must not be empty or carry surrounding space", ErrInvalidReference, raw)
+		return Reference{}, "", fmt.Errorf("%w: %q must not be empty or carry surrounding space", ErrInvalidReference, shown)
 	}
 	if !IsReference(raw) {
-		return Reference{}, "", fmt.Errorf("%w: %q does not use one of the schemes %s", ErrInvalidReference, raw, schemeList())
+		return Reference{}, "", fmt.Errorf("%w: %q does not use one of the schemes %s", ErrInvalidReference, shown, schemeList())
 	}
 	// The query may be percent-encoded, as [Reference.String] writes it; the
 	// bucket and the key path may not, so what is checked is what is read.
@@ -143,28 +170,38 @@ func parseLocation(raw string) (Reference, string, error) {
 	if strings.ContainsAny(base, `\%`) || strings.ContainsAny(raw, "#\x00") {
 		return Reference{}, "", fmt.Errorf(
 			"%w: %q carries an escape, a backslash, a NUL byte or a fragment, none of which an object key may hold here",
-			ErrInvalidReference, raw)
+			ErrInvalidReference, shown)
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil {
-		return Reference{}, "", fmt.Errorf("%w: %v", ErrInvalidReference, err)
-	}
-	if parsed.User != nil {
-		// The value is not echoed: it can carry a secret.
-		return Reference{}, "", fmt.Errorf(
-			"%w: an object-storage reference carries no credentials; Ptah reads them from the provider's standard credential chain",
-			ErrInvalidReference)
+		return Reference{}, "", fmt.Errorf("%w: %q is not a URL", ErrInvalidReference, shown)
 	}
 	if !bucketPattern.MatchString(parsed.Host) {
-		return Reference{}, "", fmt.Errorf("%w: %q does not name a bucket", ErrInvalidReference, raw)
+		return Reference{}, "", fmt.Errorf("%w: %q does not name a bucket", ErrInvalidReference, shown)
 	}
 	ref := Reference{scheme: Scheme(parsed.Scheme), bucket: parsed.Host}
-	params, err := validateParams(ref.scheme, parsed.RawQuery, raw)
+	params, err := validateParams(ref.scheme, parsed.RawQuery, shown)
 	if err != nil {
 		return Reference{}, "", err
 	}
 	ref.query = params.Encode()
 	return ref, strings.TrimPrefix(parsed.Path, "/"), nil
+}
+
+// carriesUserinfo reports whether the authority of raw -- the text between
+// "://" and the first "/", "?" or "#" -- holds an "@". It reads the text
+// rather than a parsed URL, so a reference that does not parse is still
+// refused without being echoed.
+func carriesUserinfo(raw string) bool {
+	_, rest, found := strings.Cut(raw, "://")
+	if !found {
+		return false
+	}
+	authority := rest
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		authority = rest[:end]
+	}
+	return strings.Contains(authority, "@")
 }
 
 func schemeList() string {
@@ -217,6 +254,8 @@ func (r *Reference) setSelector(selector, raw string) error {
 	return nil
 }
 
+// raw is the reference as a refusal shows it, with its query values
+// replaced.
 func validateParams(scheme Scheme, rawQuery, raw string) (url.Values, error) {
 	values, err := url.ParseQuery(rawQuery)
 	if err != nil {
@@ -239,8 +278,11 @@ func validateParams(scheme Scheme, rawQuery, raw string) (url.Values, error) {
 	}
 	if value := values.Get(ParamEndpoint); value != "" {
 		if err := validateEndpoint(value); err != nil {
-			return nil, fmt.Errorf("%w: %q has %s=%q: %v", ErrInvalidReference, raw, ParamEndpoint, value, err)
+			return nil, fmt.Errorf("%w: %q has an %s that is not usable: %v", ErrInvalidReference, raw, ParamEndpoint, err)
 		}
+	}
+	if value := values.Get(ParamStorageAccount); value != "" && !storageAccountPattern.MatchString(value) {
+		return nil, fmt.Errorf("%w: %q has %s=%q; %s", ErrInvalidReference, raw, ParamStorageAccount, value, storageAccountRule)
 	}
 	return values, nil
 }
@@ -252,11 +294,13 @@ func parameterList(allowed []string) string {
 	return strings.Join(allowed, ", ")
 }
 
+// validateEndpoint says why an endpoint is not usable without repeating it:
+// it can carry credentials.
 func validateEndpoint(value string) error {
 	endpoint, err := url.Parse(value)
 	switch {
 	case err != nil:
-		return err
+		return errors.New("the endpoint is not a URL")
 	case endpoint.Scheme != "http" && endpoint.Scheme != "https":
 		return fmt.Errorf("the endpoint must be an http:// or https:// URL")
 	case endpoint.Host == "":

@@ -1135,11 +1135,20 @@ or remove the repo url
 A block with `backup` and no `url` adds backups to the namespace
 `PTAH_ATLAS_REGISTRY` names.
 
-**A backup serves a read only when the primary cannot answer.** A refused or
-reset connection, a timeout, or a server error moves the read to the next
-store. A store that answers "not found" or "access denied" ends the read, so a
-backup never serves a version the primary does not hold. Every layer is
-checked against its digest, whichever store served it.
+**A backup serves a read only when the primary cannot answer.** A connection
+that cannot be opened or breaks, a request that times out, or a server error,
+408 or 429 moves the read to the next store. Every other answer ends the read:
+"not found" and "access denied", a certificate that does not verify, a
+credential that cannot be obtained or is refused, and a host name that does
+not resolve. So a backup never serves a version the primary does not hold, and
+never hides a configuration error. Every layer is checked against its digest,
+whichever store served it, and a read a backup served prints a warning that
+names the backup and the primary's error:
+
+```text
+warning: s3://acme-migrations/registry/app:prod?region=eu-west-1 was read from the backup
+gs://acme-migrations-backup/registry/app:prod, because the primary did not serve it: ...
+```
 
 **An unsupported scheme is refused while the file is read**, with its line, so
 a pipeline does not fall through to another store:

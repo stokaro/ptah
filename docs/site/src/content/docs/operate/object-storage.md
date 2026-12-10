@@ -44,13 +44,41 @@ is the repository, and the selector is a tag or a manifest digest, as in an
 
 | Scheme | Parameters | Credentials |
 | --- | --- | --- |
-| `s3://` | `region`; `endpoint` and `use_path_style=true` reach an S3-compatible service | The AWS SDK's default chain: environment, shared configuration and SSO, then instance or task roles |
+| `s3://` | `region`; `profile` selects a shared configuration profile; `endpoint` and `use_path_style=true` reach an S3-compatible service | The AWS SDK's default chain: environment, shared configuration and SSO, then instance or task roles |
 | `gs://` | None | Application Default Credentials; `STORAGE_EMULATOR_HOST` reaches an emulator |
-| `azureblob://` | `storage_account` | `AZURE_STORAGE_CONNECTION_STRING`; else the account from `storage_account` or `AZURE_STORAGE_ACCOUNT` with `AZURE_STORAGE_KEY` or `AZURE_STORAGE_SAS_TOKEN`; else the Azure SDK's default credential chain |
+| `azureblob://` | `storage_account`, 3 to 24 lowercase letters and digits | `AZURE_STORAGE_CONNECTION_STRING`; else the account from `storage_account` or `AZURE_STORAGE_ACCOUNT` with `AZURE_STORAGE_KEY` or `AZURE_STORAGE_SAS_TOKEN`; else the Azure SDK's default credential chain |
 
 A repository is stored as `<path>/<repository>/blobs/sha256/<digest>` and
 `<path>/<repository>/tags/<tag>`. Nothing else is written, so a bucket policy
-can scope a pipeline to one repository prefix.
+can scope a pipeline to one repository prefix. This is not the layout Atlas
+writes to a bucket, and Ptah cannot read a bucket Atlas wrote: publish each
+directory again with `ptah migrations push`.
+
+An error never repeats a query value of a reference or a request URL, so a
+shared access signature pasted into a reference, or appended to a request,
+does not reach a log.
+
+## Grant the permissions
+
+A pull reads keys, and a push also writes them. A first push reads keys that
+do not exist yet, so the answer for a missing key has to be "not found":
+
+| Provider | Pull | Push |
+| --- | --- | --- |
+| Amazon S3 | `s3:GetObject` on `<bucket>/<path>/*`, and `s3:ListBucket` on the bucket with an `s3:prefix` condition of `<path>/*` | Also `s3:PutObject` on `<bucket>/<path>/*` |
+| Google Cloud Storage | `storage.objects.get` (`roles/storage.objectViewer`) | Also `storage.objects.create`, and `storage.objects.delete` to overwrite a moving tag (`roles/storage.objectUser`) |
+| Azure Blob Storage | Storage Blob Data Reader, or a SAS with read permission | Storage Blob Data Contributor, or a SAS with read, create and write permissions |
+
+S3 answers `403` rather than `404` for a key that does not exist when the
+credential lacks `s3:ListBucket`, so every first push fails under a policy
+that grants only `s3:GetObject` and `s3:PutObject`. Ptah names the missing
+permission in that error.
+
+A version tag is write-once only where the service honors the conditional
+write: `If-None-Match: *` on S3 and Azure, `ifGenerationMatch=0` on Google
+Cloud Storage. An S3-compatible service that ignores the header overwrites a
+version tag that already exists, and the write-once guarantee is lost. Check
+the service's documentation before you rely on version tags there.
 
 ## Publish and pull
 
@@ -87,13 +115,32 @@ A failed backup write fails the push. A backup missing an artifact is found
 out only when the primary is down, which is the moment it is needed. To
 complete a backup after a failure, run `ptah oci copy` from the primary to it.
 
-On a pull, a backup serves only when the primary cannot answer: a refused or
-reset connection, a timeout, or a server error. A store that answers "not
-found" or "access denied" ends the read, so a backup never serves a version
-the primary does not hold. Every layer is checked against its digest,
-whichever store served it.
+On a pull, a backup serves only when the primary cannot answer: a connection
+that cannot be opened or breaks, a request that times out, or a server error,
+408 or 429. Every other answer ends the read: "not found" and "access denied",
+a certificate that does not verify, a credential that cannot be obtained or is
+refused, and a host name that does not resolve. So a backup never serves a
+version the primary does not hold, and never hides a configuration error.
+Every layer is checked against its digest, whichever store served it.
 
-A pull that names a backup reports which store served it:
+A backup is opened only when a pull reaches it, so a backup the machine has no
+credential for does not fail a pull the primary serves. A push opens every
+backup before it writes anything.
+
+Google Cloud Storage requests that answer `408`, `429` or a server error, or
+whose connection fails, are sent up to three times with a growing delay before
+the store counts as unavailable. The AWS and Azure SDKs retry with their own
+policies, and Ptah keeps Azure from retrying a refusal.
+
+Every surface that reads from a backup, `ptah-compat` included, prints a
+warning that names the backup and the primary's error:
+
+```text
+warning: s3://acme-migrations/team/app:prod?region=eu-west-1 was read from the backup
+gs://acme-migrations-backup/team/app:prod, because the primary did not serve it: ...
+```
+
+A pull that names a backup also reports which store served it:
 
 ```text
 Served by: primary
@@ -101,7 +148,8 @@ Served by: backup gs://acme-migrations-backup/team/app:prod (the primary was una
 ```
 
 `--json` carries the same as `served_by` (`primary` or `backup`) and `backup`,
-the reference that was read. A store found unavailable is not asked again
+the reference that was read, and `source` names the kind of store the primary
+is: `s3`, `gs`, `azureblob`, or `oci` for a registry. A store found unavailable is not asked again
 during the pull, so every read after the fallback came from the store the
 receipt names.
 

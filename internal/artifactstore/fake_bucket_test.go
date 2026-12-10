@@ -17,6 +17,7 @@ type fakeBucket struct {
 	mu       sync.Mutex
 	objects  map[string][]byte
 	failWith error
+	reads    int
 }
 
 func newFakeBucket() *fakeBucket {
@@ -35,6 +36,13 @@ func (b *fakeBucket) keys() []string {
 	return slices.Sorted(maps.Keys(b.objects))
 }
 
+// readCount is the number of reads the bucket was asked, answered or not.
+func (b *fakeBucket) readCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.reads
+}
+
 func (b *fakeBucket) set(key string, data []byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -44,6 +52,7 @@ func (b *fakeBucket) set(key string, data []byte) {
 func (b *fakeBucket) Get(_ context.Context, key string, maxBytes int64) ([]byte, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.reads++
 	if b.failWith != nil {
 		return nil, b.failWith
 	}
@@ -60,6 +69,7 @@ func (b *fakeBucket) Get(_ context.Context, key string, maxBytes int64) ([]byte,
 func (b *fakeBucket) Exists(_ context.Context, key string) (bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.reads++
 	if b.failWith != nil {
 		return false, b.failWith
 	}

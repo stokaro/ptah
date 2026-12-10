@@ -38,6 +38,7 @@ func TestParseArtifactRef_HappyPath(t *testing.T) {
 		raw        string
 		wantString string
 		wantObject bool
+		wantKind   string
 		wantTag    string
 		wantDigest bool
 	}{
@@ -45,6 +46,7 @@ func TestParseArtifactRef_HappyPath(t *testing.T) {
 			name:       "a registry reference",
 			raw:        "oci://ghcr.io/acme/schema:v1",
 			wantString: "oci://ghcr.io/acme/schema:v1",
+			wantKind:   "oci",
 			wantTag:    "v1",
 		},
 		{
@@ -52,6 +54,7 @@ func TestParseArtifactRef_HappyPath(t *testing.T) {
 			raw:        "gs://bucket/acme/schema:v1",
 			wantString: "gs://bucket/acme/schema:v1",
 			wantObject: true,
+			wantKind:   "gs",
 			wantTag:    "v1",
 		},
 		{
@@ -59,6 +62,7 @@ func TestParseArtifactRef_HappyPath(t *testing.T) {
 			raw:        "s3://bucket/acme/schema?region=us-east-1",
 			wantString: "s3://bucket/acme/schema:latest?region=us-east-1",
 			wantObject: true,
+			wantKind:   "s3",
 			wantTag:    "latest",
 		},
 		{
@@ -66,6 +70,7 @@ func TestParseArtifactRef_HappyPath(t *testing.T) {
 			raw:        "azureblob://container/acme/schema@sha256:" + sixtyFourHex,
 			wantString: "azureblob://container/acme/schema@sha256:" + sixtyFourHex,
 			wantObject: true,
+			wantKind:   "azureblob",
 			wantDigest: true,
 		},
 	}
@@ -76,6 +81,7 @@ func TestParseArtifactRef_HappyPath(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(ref.String(), qt.Equals, test.wantString)
 			c.Assert(ref.IsObjectStorage(), qt.Equals, test.wantObject)
+			c.Assert(ref.StoreKind(), qt.Equals, test.wantKind)
 			c.Assert(ref.Tag(), qt.Equals, test.wantTag)
 			c.Assert(ref.IsDigest(), qt.Equals, test.wantDigest)
 		})

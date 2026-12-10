@@ -136,12 +136,16 @@ func TestObjectStorageSchemaBackupE2E(t *testing.T) {
 		out, err := pull(c, "backup.hcl")
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 		c.Assert(out, qt.Contains, "Served by: backup "+served+" (the primary was unavailable)\n")
+		c.Assert(out, qt.Contains, "was read from the backup "+served+", because the primary did not serve it: ")
 
-		document, err := pull(c, "backup-json.hcl", "--json")
-		c.Assert(err, qt.IsNil, qt.Commentf("%s", document))
+		document, diagnostics, err := runInDirStreams(ctx, work, binaries.ptah, nil,
+			"schema", "pull", primary, "--out", filepath.Join(c.TempDir(), "backup-json.hcl"),
+			"--plain-http", "--backup", backup, "--json")
+		c.Assert(err, qt.IsNil, qt.Commentf("%s%s", document, diagnostics))
 		var receipt pullReceipt
 		c.Assert(json.Unmarshal([]byte(document), &receipt), qt.IsNil, qt.Commentf("%s", document))
 		c.Assert(receipt, qt.Equals, pullReceipt{ServedBy: "backup", Backup: served})
+		c.Assert(diagnostics, qt.Contains, "was read from the backup "+served)
 	})
 }
 
@@ -200,13 +204,14 @@ func TestObjectStorageExplicitDirBackupE2E(t *testing.T) {
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 		c.Assert(out, qt.Contains, "Served by: backup "+served+" (the primary was unavailable)\n")
 
-		document, err := runInDir(ctx, work, binaries.ptah, nil,
+		document, diagnostics, err := runInDirStreams(ctx, work, binaries.ptah, nil,
 			"migrations", "pull", namespace+"/app:prod", "--out", filepath.Join(c.TempDir(), "json"),
 			"--plain-http", "--backup", backupRepository, "--json")
-		c.Assert(err, qt.IsNil, qt.Commentf("%s", document))
+		c.Assert(err, qt.IsNil, qt.Commentf("%s%s", document, diagnostics))
 		var receipt pullReceipt
 		c.Assert(json.Unmarshal([]byte(document), &receipt), qt.IsNil, qt.Commentf("%s", document))
 		c.Assert(receipt, qt.Equals, pullReceipt{ServedBy: "backup", Backup: served})
+		c.Assert(diagnostics, qt.Contains, "was read from the backup "+served)
 	})
 
 	t.Run("a location outside the repo url has no backup", func(t *testing.T) {

@@ -103,6 +103,16 @@ func TestResolveIn_FailurePath(t *testing.T) {
 			storage: atlasregistry.Storage{URL: "gs://bucket?region=us"},
 			wantErr: `.*carries the parameter "region", which gs:// does not read.*`,
 		},
+		{
+			name:    "a query on an oci root, whose value is not repeated",
+			storage: atlasregistry.Storage{URL: "oci://ghcr.io/acme?token=SECRET"},
+			wantErr: `the repository storage oci://ghcr.io/acme\?token=REDACTED carries a query or a fragment, .*`,
+		},
+		{
+			name:    "a shared access signature on a bucket root, whose value is not repeated",
+			storage: atlasregistry.Storage{URL: "azureblob://container/registry?sv=2024-11-04&sig=SECRET"},
+			wantErr: `.*"azureblob://container/registry\?sv=REDACTED&sig=REDACTED" carries the parameter "s[vi]g?".*`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -116,6 +116,17 @@ var (
 	// Each table is a warning of its own.
 	UnlockedRoundingScans = &Category{Name: "unlocked-rounding-scan", Each: true}
 
+	// ServedByBackup is an artifact a run read from a backup store because
+	// its primary store was unavailable. The run goes on with what the backup
+	// holds, which matches the primary only while every write reached both,
+	// so the warning is written before the command uses the artifact; see
+	// [Settle]. Its records carry the primary as the "primary" attribute, the
+	// backup as the "backup" attribute and why the primary did not serve as
+	// the "cause" attribute. Each read is a warning of its own, because each
+	// names the store the run trusted in place of the one it was configured
+	// to read.
+	ServedByBackup = &Category{Name: "served-by-backup", Each: true}
+
 	// UnprobedDeclarations is a declaration a probe would spell that is
 	// compared as written instead, because its text could reach past the
 	// place the probe statement writes it in: it leaves a string, quoted name

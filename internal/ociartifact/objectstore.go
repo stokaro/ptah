@@ -3,12 +3,17 @@ package ociartifact
 import (
 	"context"
 	"fmt"
+	"io"
+	"log/slog"
 	"strings"
+	"sync"
 
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/registry"
 
 	"ptah.run/internal/artifactstore"
+	"ptah.run/internal/rundiag"
 )
 
 // IsArtifactRef reports whether raw names an artifact Ptah pulls through this
@@ -101,53 +106,84 @@ func objectPinnedString(object, digest string) string {
 // in object storage rather than in a registry or an image layout.
 func (r Reference) IsObjectStorage() bool { return r.object != "" }
 
+// StoreKind names the kind of store the reference addresses: the
+// object-storage scheme for a bucket (s3, gs or azureblob), and oci for a
+// registry or an image layout, which hold the same OCI layout.
+func (r Reference) StoreKind() string {
+	if r.object == "" {
+		return "oci"
+	}
+	scheme, _, _ := strings.Cut(r.object, "://")
+	return scheme
+}
+
+// backupUse says what an operation does with its backups.
+type backupUse int
+
+const (
+	// backupsForRead opens a backup on its first use. A read reaches a
+	// backup only when every store before it is unavailable, so a backup
+	// that cannot be opened -- a gs:// one on a machine without Application
+	// Default Credentials -- must not fail a read its primary serves.
+	backupsForRead backupUse = iota
+	// backupsForWrite opens every backup before anything is written: a write
+	// goes to every store, and one that cannot be opened is better refused
+	// before the primary changes.
+	backupsForWrite
+)
+
 // withBackups wraps an endpoint with the stores [ClientOptions.Backups]
 // names. Each backup is a repository location; it takes the endpoint's
 // selector, so a push writes the same tag everywhere and a pull reads the
-// same artifact from whichever store answers.
-func (c *Client) withBackups(ctx context.Context, primary copyEndpoint) (copyEndpoint, error) {
+// same artifact from whichever store answers. Every backup reference is
+// parsed here, whatever use says, so a malformed one is refused before any
+// request.
+func (c *Client) withBackups(ctx context.Context, primary copyEndpoint, use backupUse) (copyEndpoint, error) {
 	if len(c.options.Backups) == 0 {
 		return primary, nil
 	}
 	backups := make([]artifactstore.Store, 0, len(c.options.Backups))
 	for _, raw := range c.options.Backups {
-		store, err := c.openBackup(ctx, strings.TrimSpace(raw), primary.selector)
+		name, open, err := c.planBackup(ctx, strings.TrimSpace(raw), primary.selector)
 		if err != nil {
 			return copyEndpoint{}, fmt.Errorf("backup %s: %w", raw, err)
 		}
-		backups = append(backups, store)
+		var target oras.Target = &lazyTarget{open: open}
+		if use == backupsForWrite {
+			if target, err = open(); err != nil {
+				return copyEndpoint{}, fmt.Errorf("backup %s: %w", name, err)
+			}
+		}
+		backups = append(backups, artifactstore.Store{Name: name, Target: target})
 	}
 	mirrored := primary
 	mirrored.target = artifactstore.NewMirror(artifactstore.Store{Name: primary.display, Target: primary.target}, backups...)
 	return mirrored, nil
 }
 
-// openBackup opens one backup repository at selector.
-func (c *Client) openBackup(ctx context.Context, raw, selector string) (artifactstore.Store, error) {
+// planBackup parses one backup repository at selector, and returns its name
+// and how it is opened.
+func (c *Client) planBackup(ctx context.Context, raw, selector string) (string, func() (oras.Target, error), error) {
 	switch {
 	case artifactstore.IsReference(raw):
 		ref, err := artifactstore.ParseReference(raw)
 		if err != nil {
-			return artifactstore.Store{}, err
+			return "", nil, err
 		}
 		if ref.Selector() != "" {
-			return artifactstore.Store{}, errBackupSelector(raw)
+			return "", nil, errBackupSelector(raw)
 		}
 		if ref, err = ref.WithSelector(selector); err != nil {
-			return artifactstore.Store{}, err
+			return "", nil, err
 		}
-		target, err := artifactstore.Open(ctx, ref)
-		if err != nil {
-			return artifactstore.Store{}, err
-		}
-		return artifactstore.Store{Name: ref.String(), Target: target}, nil
+		return ref.String(), func() (oras.Target, error) { return artifactstore.Open(ctx, ref) }, nil
 	case strings.HasPrefix(raw, Scheme):
 		parsed, err := registry.ParseReference(strings.TrimPrefix(raw, Scheme))
 		if err != nil {
-			return artifactstore.Store{}, fmt.Errorf("%w: %v", ErrInvalidReference, err)
+			return "", nil, fmt.Errorf("%w: %v", ErrInvalidReference, err)
 		}
 		if parsed.Reference != "" {
-			return artifactstore.Store{}, errBackupSelector(raw)
+			return "", nil, errBackupSelector(raw)
 		}
 		separator := ":"
 		if strings.Contains(selector, ":") {
@@ -155,18 +191,75 @@ func (c *Client) openBackup(ctx context.Context, raw, selector string) (artifact
 		}
 		ref, err := ParseRef(raw + separator + selector)
 		if err != nil {
-			return artifactstore.Store{}, err
+			return "", nil, err
 		}
-		repository, err := c.repository(ref)
-		if err != nil {
-			return artifactstore.Store{}, err
-		}
-		return artifactstore.Store{Name: ref.String(), Target: repository}, nil
+		return ref.String(), func() (oras.Target, error) { return c.repository(ref) }, nil
 	default:
-		return artifactstore.Store{}, fmt.Errorf(
+		return "", nil, fmt.Errorf(
 			"%w: a backup is an %s repository or an object-storage reference (s3://, gs://, azureblob://)",
 			ErrInvalidReference, Scheme)
 	}
+}
+
+// lazyTarget opens a backup on its first use; see [backupsForRead]. An open
+// that fails is the answer of every later call, so the store is not opened
+// again for each layer of an artifact.
+type lazyTarget struct {
+	open func() (oras.Target, error)
+
+	once   sync.Once
+	target oras.Target
+	err    error
+}
+
+func (l *lazyTarget) get() (oras.Target, error) {
+	l.once.Do(func() {
+		l.target, l.err = l.open()
+		if l.err != nil {
+			l.err = fmt.Errorf("open the backup: %w", l.err)
+		}
+	})
+	return l.target, l.err
+}
+
+func (l *lazyTarget) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
+	target, err := l.get()
+	if err != nil {
+		return nil, err
+	}
+	return target.Fetch(ctx, desc)
+}
+
+func (l *lazyTarget) Exists(ctx context.Context, desc ocispec.Descriptor) (bool, error) {
+	target, err := l.get()
+	if err != nil {
+		return false, err
+	}
+	return target.Exists(ctx, desc)
+}
+
+func (l *lazyTarget) Push(ctx context.Context, expected ocispec.Descriptor, content io.Reader) error {
+	target, err := l.get()
+	if err != nil {
+		return err
+	}
+	return target.Push(ctx, expected, content)
+}
+
+func (l *lazyTarget) Resolve(ctx context.Context, reference string) (ocispec.Descriptor, error) {
+	target, err := l.get()
+	if err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	return target.Resolve(ctx, reference)
+}
+
+func (l *lazyTarget) Tag(ctx context.Context, desc ocispec.Descriptor, reference string) error {
+	target, err := l.get()
+	if err != nil {
+		return err
+	}
+	return target.Tag(ctx, desc, reference)
 }
 
 func errBackupSelector(raw string) error {
@@ -176,14 +269,28 @@ func errBackupSelector(raw string) error {
 }
 
 // servedBackup names the backup that served the reads from target, and is
-// empty when target has no backups or its primary served them.
-func servedBackup(target oras.ReadOnlyTarget) string {
+// empty when target has no backups or its primary served them. When a backup
+// served, it raises a warning for the run ctx carries that names the backup
+// and the error each store before it answered, so no surface reads from a
+// backup in silence: a receipt is printed only by the commands that have one.
+func servedBackup(ctx context.Context, primary string, target oras.ReadOnlyTarget) string {
 	mirror, ok := target.(*artifactstore.Mirror)
 	if !ok {
 		return ""
 	}
-	if name, backup := mirror.ServedBy(); backup {
-		return name
+	backup, cause := mirror.ServedBy()
+	if cause == nil {
+		return ""
 	}
-	return ""
+	// A service error can span several lines; the warning is one.
+	reason := strings.Join(strings.Fields(cause.Error()), " ")
+	_ = rundiag.Warn(ctx, rundiag.Stream(ctx), rundiag.ServedByBackup, rundiag.Record{
+		Key:  primary + "\x00" + backup,
+		Line: fmt.Sprintf("%s was read from the backup %s, because the primary did not serve it: %s", primary, backup, reason),
+		Attrs: []slog.Attr{
+			slog.String("primary", primary), slog.String("backup", backup), slog.String("cause", reason),
+		},
+	})
+	rundiag.Settle(ctx, rundiag.ServedByBackup)
+	return backup
 }

@@ -65,7 +65,14 @@ func TestParseReference_FailurePath(t *testing.T) {
 		raw     string
 		wantErr string
 	}{
-		{name: "a parameter the scheme does not read", raw: "s3://bucket/app?storage_account=x", wantErr: `.*carries the parameter "storage_account", which s3:// does not read; it reads endpoint, region, use_path_style`},
+		{name: "a parameter the scheme does not read", raw: "s3://bucket/app?storage_account=x", wantErr: `.*carries the parameter "storage_account", which s3:// does not read; it reads endpoint, profile, region, use_path_style`},
+		{name: "a profile on Azure", raw: "azureblob://container/app?profile=dev", wantErr: `.*carries the parameter "profile", which azureblob:// does not read; it reads storage_account`},
+		{
+			name:    "a storage account that is not a host label",
+			raw:     "azureblob://container/app?storage_account=127.0.0.1:1%2Fx",
+			wantErr: `.*has storage_account="127.0.0.1:1/x"; an Azure storage account name is 3 to 24 lowercase letters and digits`,
+		},
+		{name: "a storage account too short", raw: "azureblob://container/app?storage_account=ab", wantErr: `.*3 to 24 lowercase letters and digits`},
 		{name: "a parameter on Google Cloud Storage", raw: "gs://bucket/app?region=x", wantErr: `.*which gs:// does not read; it reads no parameters`},
 		{name: "credentials in the reference", raw: "s3://key:secret@bucket/app", wantErr: `.*carries no credentials.*`},
 		{name: "a bucket and no repository", raw: "s3://bucket", wantErr: `.*names a bucket and no repository path`},
@@ -85,6 +92,34 @@ func TestParseReference_FailurePath(t *testing.T) {
 			c.Assert(err, qt.ErrorIs, artifactstore.ErrInvalidReference)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(ref, qt.Equals, artifactstore.Reference{})
+		})
+	}
+}
+
+// TestParseReference_RefusalRepeatsNoSecret holds every refusal to the rule
+// that a value which may be a secret is not echoed. A reference copied from a
+// cloud console carries a shared access signature in its query, and one
+// written by hand can carry an access key in its authority.
+func TestParseReference_RefusalRepeatsNoSecret(t *testing.T) {
+	const endpointUserinfo = "key:SECRET"
+	tests := []struct {
+		name string
+		raw  string
+	}{
+		{name: "an unknown parameter", raw: "azureblob://container/app?sv=2024-11-04&sig=SECRET"},
+		{name: "an escape beside a signature", raw: "azureblob://container/te%2Fams/app?sig=SECRET"},
+		{name: "surrounding space", raw: " azureblob://container/app?sig=SECRET"},
+		{name: "credentials beside an escape", raw: "s3://key:SECRET@bucket/te%2Fams/app"},
+		{name: "credentials in a reference that does not parse", raw: "s3://key:SECRET@bucket/app\x7f"},
+		{name: "credentials in the endpoint", raw: "s3://bucket/app?endpoint=http://" + endpointUserinfo + "@127.0.0.1:9000"},
+		{name: "a malformed tag beside a signature", raw: "azureblob://container/app:-v1?sig=SECRET"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := artifactstore.ParseReference(test.raw)
+			c.Assert(err, qt.ErrorIs, artifactstore.ErrInvalidReference)
+			c.Assert(err.Error(), qt.Not(qt.Contains), "SECRET")
 		})
 	}
 }

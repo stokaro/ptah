@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 	"oras.land/oras-go/v2/errdef"
@@ -26,7 +27,12 @@ type fakeGCS struct {
 	mu          sync.Mutex
 	objects     map[string][]byte
 	conditional []string
-	status      int
+	// status answers every request; next answers the next requests, one
+	// status each, before the fake serves normally again.
+	status   int
+	next     []int
+	noBucket bool
+	requests int
 }
 
 func startFakeGCS(c *qt.C) *fakeGCS {
@@ -44,6 +50,26 @@ func (f *fakeGCS) fail(status int) {
 	f.status = status
 }
 
+func (f *fakeGCS) failNext(statuses ...int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.next = append(f.next, statuses...)
+}
+
+// dropBucket makes every request answer as the service does for a bucket
+// that does not exist.
+func (f *fakeGCS) dropBucket() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.noBucket = true
+}
+
+func (f *fakeGCS) requestCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.requests
+}
+
 func (f *fakeGCS) conditionalWrites() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -53,6 +79,17 @@ func (f *fakeGCS) conditionalWrites() []string {
 func (f *fakeGCS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.requests++
+	if f.noBucket {
+		http.Error(w, `{"error":{"code":404,"message":"The specified bucket does not exist."}}`, http.StatusNotFound)
+		return
+	}
+	if len(f.next) > 0 {
+		status := f.next[0]
+		f.next = f.next[1:]
+		http.Error(w, `{"error":{"message":"backend error"}}`, status)
+		return
+	}
 	if f.status != 0 {
 		http.Error(w, `{"error":{"message":"backend error"}}`, f.status)
 		return
@@ -124,6 +161,33 @@ func TestGCS_HappyPath(t *testing.T) {
 	c.Assert(exists, qt.IsTrue)
 }
 
+func TestGCS_RetriesAnUnavailableService(t *testing.T) {
+	tests := []struct {
+		name     string
+		statuses []int
+	}{
+		{name: "a server error", statuses: []int{http.StatusServiceUnavailable}},
+		{name: "throttling", statuses: []int{http.StatusTooManyRequests}},
+		{name: "a request timeout then a server error", statuses: []int{http.StatusRequestTimeout, http.StatusBadGateway}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			fake := startFakeGCS(c)
+			target := openGCSTarget(c)
+			pushed, err := pushFiles(target, "CREATE TABLE t (id INT);", []string{"prod"}, nil)
+			c.Assert(err, qt.IsNil)
+			fake.failNext(test.statuses...)
+			before := fake.requestCount()
+
+			resolved, err := target.Resolve(context.Background(), "prod")
+			c.Assert(err, qt.IsNil)
+			c.Assert(resolved.Digest, qt.Equals, pushed.Descriptor.Digest)
+			c.Assert(fake.requestCount()-before, qt.Equals, len(test.statuses)+1)
+		})
+	}
+}
+
 func TestGCS_FailurePath(t *testing.T) {
 	t.Run("a version the bucket holds for other content is refused", func(t *testing.T) {
 		c := qt.New(t)
@@ -148,21 +212,45 @@ func TestGCS_FailurePath(t *testing.T) {
 		c.Assert(err, qt.ErrorIs, errdef.ErrNotFound)
 	})
 
-	t.Run("a server error is an outage a backup may serve", func(t *testing.T) {
+	t.Run("a server error three times is an outage a backup may serve", func(t *testing.T) {
 		c := qt.New(t)
 		fake := startFakeGCS(c)
 		fake.fail(http.StatusServiceUnavailable)
 		_, err := openGCSTarget(c).Resolve(context.Background(), "v1")
 		c.Assert(artifactstore.IsUnavailable(err), qt.IsTrue)
 		c.Assert(err, qt.ErrorMatches, `.*Google Cloud Storage answered 503 Service Unavailable: backend error.*`)
+		c.Assert(fake.requestCount(), qt.Equals, 3)
 	})
 
-	t.Run("access denied is not an outage", func(t *testing.T) {
+	t.Run("access denied is not an outage and is not sent again", func(t *testing.T) {
 		c := qt.New(t)
 		fake := startFakeGCS(c)
 		fake.fail(http.StatusForbidden)
 		_, err := openGCSTarget(c).Resolve(context.Background(), "v1")
 		c.Assert(artifactstore.IsUnavailable(err), qt.IsFalse)
 		c.Assert(err, qt.ErrorMatches, `.*Google Cloud Storage answered 403 Forbidden.*`)
+		c.Assert(fake.requestCount(), qt.Equals, 1)
+	})
+
+	t.Run("a bucket that does not exist is not a missing tag", func(t *testing.T) {
+		c := qt.New(t)
+		fake := startFakeGCS(c)
+		fake.dropBucket()
+		_, err := openGCSTarget(c).Resolve(context.Background(), "v1")
+		c.Assert(err, qt.Not(qt.ErrorIs), errdef.ErrNotFound)
+		c.Assert(err, qt.ErrorMatches, `.*Google Cloud Storage answered 404 Not Found: The specified bucket does not exist\..*`)
+	})
+
+	t.Run("a run that ends during the backoff sends nothing more", func(t *testing.T) {
+		c := qt.New(t)
+		fake := startFakeGCS(c)
+		fake.fail(http.StatusServiceUnavailable)
+		// Shorter than the first backoff, longer than a local request.
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		defer cancel()
+		_, err := openGCSTarget(c).Resolve(ctx, "v1")
+		c.Assert(err, qt.ErrorIs, context.DeadlineExceeded)
+		c.Assert(err, qt.ErrorMatches, `(?s).*Google Cloud Storage answered 503.*`)
+		c.Assert(fake.requestCount(), qt.Equals, 1)
 	})
 }

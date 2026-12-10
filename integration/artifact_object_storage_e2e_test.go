@@ -4,15 +4,19 @@ package integration_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -50,6 +54,19 @@ func runInDir(ctx context.Context, dir, binary string, extra []string, args ...s
 	return string(out), err
 }
 
+// runInDirStreams is [runInDir] keeping standard output and standard error
+// apart, for a command whose output is a document and whose warnings are not.
+func runInDirStreams(ctx context.Context, dir, binary string, extra []string, args ...string) (stdout, stderr string, err error) {
+	// #nosec G204 -- the binary is built by the test and the arguments are its own.
+	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), extra...)
+	var out, diagnostics strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &diagnostics
+	err = cmd.Run()
+	return out.String(), diagnostics.String(), err
+}
+
 // tcpProxy forwards connections to an upstream address until Close, after
 // which its address refuses connections the way a stopped server's does.
 type tcpProxy struct {
@@ -59,6 +76,7 @@ type tcpProxy struct {
 	conns    []net.Conn
 	closed   bool
 	wg       sync.WaitGroup
+	accepted atomic.Int64
 }
 
 func startTCPProxy(c *qt.C, upstream string) *tcpProxy {
@@ -77,6 +95,7 @@ func (p *tcpProxy) accept() {
 		if err != nil {
 			return
 		}
+		p.accepted.Add(1)
 		p.wg.Go(func() { p.forward(client) })
 	}
 }
@@ -134,6 +153,9 @@ func (p *tcpProxy) Close() {
 
 func (p *tcpProxy) URL() string { return "http://" + p.listener.Addr().String() }
 
+// Accepted is the number of connections the proxy has accepted.
+func (p *tcpProxy) Accepted() int64 { return p.accepted.Load() }
+
 // endpointHost is the host:port an http:// endpoint names.
 func endpointHost(c *qt.C, endpoint string) string {
 	parsed, err := url.Parse(endpoint)
@@ -185,10 +207,11 @@ func TestObjectStorageNativePushPullE2E(t *testing.T) {
 	tests := []struct {
 		name      string
 		reference string
+		kind      string
 	}{
-		{name: "S3", reference: s3TestRoot(c, s3Endpoint) + "/app:prod" + s3Query(s3Endpoint)},
-		{name: "Google Cloud Storage", reference: gcsTestRoot(c, gcsHost) + "/app:prod"},
-		{name: "Azure Blob Storage", reference: azureTestRoot(c, azureConnection) + "/app:prod"},
+		{name: "S3", reference: s3TestRoot(c, s3Endpoint) + "/app:prod" + s3Query(s3Endpoint), kind: "s3"},
+		{name: "Google Cloud Storage", reference: gcsTestRoot(c, gcsHost) + "/app:prod", kind: "gs"},
+		{name: "Azure Blob Storage", reference: azureTestRoot(c, azureConnection) + "/app:prod", kind: "azureblob"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -205,8 +228,14 @@ func TestObjectStorageNativePushPullE2E(t *testing.T) {
 			c.Assert(pushed, qt.Matches, `(?s).*app@sha256:[0-9a-f]{64}.*\n`)
 
 			out := filepath.Join(work, "pulled")
-			pulled, err := runInDir(ctx, work, binaries.ptah, nil, "migrations", "pull", reference, "--out", out)
-			c.Assert(err, qt.IsNil, qt.Commentf("%s", pulled))
+			pulled, diagnostics, err := runInDirStreams(ctx, work, binaries.ptah, nil,
+				"migrations", "pull", reference, "--out", out, "--json")
+			c.Assert(err, qt.IsNil, qt.Commentf("%s%s", pulled, diagnostics))
+			var receipt struct {
+				Source string `json:"source"`
+			}
+			c.Assert(json.Unmarshal([]byte(pulled), &receipt), qt.IsNil, qt.Commentf("%s", pulled))
+			c.Assert(receipt.Source, qt.Equals, test.kind)
 			body, err := os.ReadFile(filepath.Join(out, "1775000000_step.up.sql"))
 			c.Assert(err, qt.IsNil)
 			c.Assert(string(body), qt.Equals, "CREATE TABLE users (id INTEGER PRIMARY KEY);\n")
@@ -287,6 +316,26 @@ func TestObjectStorageAtlasRepoE2E(t *testing.T) {
 		c.Assert(out, qt.Contains, `uses the scheme "ecr", which Ptah does not support`)
 	})
 
+	// A certificate nothing trusts is an answer about the configuration. The
+	// backup holds the artifact and sits behind a proxy that counts its
+	// connections, so a pull that fell back would succeed and be counted.
+	t.Run("a primary whose certificate does not verify is not replaced by a backup", func(t *testing.T) {
+		c := qt.New(t)
+		untrusted := httptest.NewTLSServer(http.NotFoundHandler())
+		c.Cleanup(untrusted.Close)
+		backupProxy := startTCPProxy(c, endpointHost(c, endpoint))
+		refusing := strings.Replace(primary, s3Query(proxy.URL()), s3Query(untrusted.URL), 1)
+		counted := strings.Replace(backup, s3Query(endpoint), s3Query(backupProxy.URL()), 1)
+		database := filepath.Join(c.TempDir(), "refused.db")
+		writeAtlasProject(c, work, repoProject(database, "prod", refusing, counted))
+
+		out, err := runInDir(ctx, work, binaries.compat, nil, "migrate", "apply", "--env", "prod")
+		c.Assert(err, qt.IsNotNil, qt.Commentf("%s", out))
+		c.Assert(out, qt.Contains, "certificate")
+		c.Assert(out, qt.Not(qt.Contains), "was read from the backup")
+		c.Assert(backupProxy.Accepted(), qt.Equals, int64(0))
+	})
+
 	t.Run("reads from the backup when the primary stops answering", func(t *testing.T) {
 		c := qt.New(t)
 		proxy.Close()
@@ -295,6 +344,10 @@ func TestObjectStorageAtlasRepoE2E(t *testing.T) {
 		out, err := runInDir(ctx, work, binaries.compat, nil, "migrate", "apply", "--env", "prod")
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 		c.Assert(revisionTableVersions(c, database), qt.DeepEquals, []string{"1775000000"})
+		// The compatibility surface prints no receipt, so the warning is how
+		// the operator learns the backup served.
+		c.Assert(out, qt.Matches, `(?s).*warning: .*registry/app:prod.* was read from the backup .*registry/app:prod.*`+
+			`, because the primary did not serve it: .*connection refused.*`)
 	})
 
 	t.Run("fails when the primary stops answering and no backup is declared", func(t *testing.T) {

@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/streaming"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blob"
@@ -50,7 +52,7 @@ func openAzure(_ context.Context, ref Reference) (Bucket, error) {
 	return &azureBucket{blob: func(key string) (*blockblob.Client, error) {
 		client, err := opener(key)
 		if err != nil {
-			return nil, fmt.Errorf("open the Azure Blob Storage client: %w", err)
+			return nil, fmt.Errorf("open the Azure Blob Storage client: %w", redactURLQueries(err))
 		}
 		return client, nil
 	}}, nil
@@ -68,12 +70,15 @@ func azureBlobOpener(ref Reference) (func(key string) (*blockblob.Client, error)
 				azureConnectionStringEnv, account, named)
 		}
 		return func(key string) (*blockblob.Client, error) {
-			return blockblob.NewClientFromConnectionString(connection, container, key, nil)
+			return blockblob.NewClientFromConnectionString(connection, container, key, azureClientOptions())
 		}, nil
 	}
 	account := named
 	if account == "" {
 		account = os.Getenv(azureAccountEnv)
+		if account != "" && !storageAccountPattern.MatchString(account) {
+			return nil, fmt.Errorf("%w: %s is %q; %s", ErrInvalidReference, azureAccountEnv, account, storageAccountRule)
+		}
 	}
 	if account == "" {
 		return nil, fmt.Errorf(
@@ -93,22 +98,54 @@ func azureBlobOpener(ref Reference) (func(key string) (*blockblob.Client, error)
 			return nil, fmt.Errorf("read %s: %w", azureKeyEnv, err)
 		}
 		return func(name string) (*blockblob.Client, error) {
-			return blockblob.NewClientWithSharedKeyCredential(blobURL(name), credential, nil)
+			return blockblob.NewClientWithSharedKeyCredential(blobURL(name), credential, azureClientOptions())
 		}, nil
 	}
 	if token := os.Getenv(azureSASTokenEnv); token != "" {
 		query := strings.TrimPrefix(token, "?")
 		return func(name string) (*blockblob.Client, error) {
-			return blockblob.NewClientWithNoCredential(blobURL(name)+"?"+query, nil)
+			return blockblob.NewClientWithNoCredential(blobURL(name)+"?"+query, azureClientOptions())
 		}, nil
 	}
-	credential, err := azidentity.NewDefaultAzureCredential(nil)
+	chain, err := azidentity.NewDefaultAzureCredential(nil)
 	if err != nil {
-		return nil, fmt.Errorf("open the Azure default credential chain: %w", err)
+		return nil, fmt.Errorf("%w: open the Azure default credential chain: %w", errCredentials, err)
 	}
+	credential := azureCredential{chain: chain}
 	return func(name string) (*blockblob.Client, error) {
-		return blockblob.NewClient(blobURL(name), credential, nil)
+		return blockblob.NewClient(blobURL(name), credential, azureClientOptions())
 	}, nil
+}
+
+// azureClientOptions retries what [IsUnavailable] calls an outage and
+// nothing else. The SDK's default retries every transport error, with
+// growing delays, and a server whose certificate nothing trusts gives the
+// same answer on every attempt.
+func azureClientOptions() *blockblob.ClientOptions {
+	return &blockblob.ClientOptions{ClientOptions: azcore.ClientOptions{
+		Retry: policy.RetryOptions{ShouldRetry: func(response *http.Response, err error) bool {
+			if err != nil {
+				return IsUnavailable(err)
+			}
+			return unavailableStatus(response.StatusCode)
+		}},
+	}}
+}
+
+// azureCredential marks a token the default credential chain cannot obtain
+// as [errCredentials]. A chain whose every source is unavailable, and a token
+// endpoint that cannot be reached, would otherwise read as an outage of the
+// storage account.
+type azureCredential struct {
+	chain azcore.TokenCredential
+}
+
+func (c azureCredential) GetToken(ctx context.Context, options policy.TokenRequestOptions) (azcore.AccessToken, error) {
+	token, err := c.chain.GetToken(ctx, options)
+	if err != nil {
+		return token, fmt.Errorf("%w: %w", errCredentials, err)
+	}
+	return token, nil
 }
 
 // connectionStringAccount returns the AccountName a connection string
@@ -174,10 +211,16 @@ func (b *azureBucket) upload(ctx context.Context, key string, data []byte, optio
 	return classifyAzure(err)
 }
 
+// classifyAzure maps an Azure Blob Storage answer onto this package's
+// sentinels, keeping the SDK error beneath so its message still reaches the
+// operator.
 func classifyAzure(err error) error {
 	if err == nil {
 		return nil
 	}
+	// First, so no branch below returns an error that still prints a
+	// shared access signature.
+	err = redactURLQueries(err)
 	switch {
 	case bloberror.HasCode(err, bloberror.BlobNotFound):
 		return fmt.Errorf("%w: %w", ErrObjectNotFound, err)

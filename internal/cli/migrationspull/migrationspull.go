@@ -127,7 +127,8 @@ func run(cmd *cobra.Command, reference string, opts *options) error {
 		encoder := json.NewEncoder(cmd.OutOrStdout())
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(ociReport{
-			Source: "oci", Reference: result.Artifact.Reference.String(), Digest: result.Artifact.Descriptor.Digest.String(),
+			Source:    result.Artifact.Reference.StoreKind(),
+			Reference: result.Artifact.Reference.String(), Digest: result.Artifact.Descriptor.Digest.String(),
 			Format: string(result.Artifact.DirFormat), Written: []string{result.Output}, Unvalidated: opts.skipValidation,
 			ServedBy: dbcli.ServedBy(opts.backups, result.Artifact.Backup), Backup: result.Artifact.Backup,
 		})
@@ -180,6 +181,8 @@ func pullHTTPS(cmd *cobra.Command, reference string, opts *options) error {
 // ociReport is the --json document of an OCI pull. Unvalidated is present only
 // on a pull that did not read the directory as migrations.
 type ociReport struct {
+	// Source is the kind of store the artifact was pulled from: oci for a
+	// registry or an image layout, or s3, gs or azureblob.
 	Source      string   `json:"source"`
 	Reference   string   `json:"reference"`
 	Digest      string   `json:"digest"`

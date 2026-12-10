@@ -41,6 +41,9 @@ type Mirror struct {
 	mu      sync.Mutex
 	skipped int
 	served  int
+	// passed holds why each store a read passed over was unavailable, in
+	// store order.
+	passed []error
 }
 
 // NewMirror composes primary with backups, in the order a read tries them.
@@ -54,9 +57,12 @@ func (m *Mirror) firstReadable() int {
 	return m.skipped
 }
 
-func (m *Mirror) markUnavailable(index int) {
+func (m *Mirror) markUnavailable(index int, cause error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if index >= m.skipped {
+		m.passed = append(m.passed, cause)
+	}
 	m.skipped = max(m.skipped, index+1)
 }
 
@@ -66,14 +72,22 @@ func (m *Mirror) markServed(index int) {
 	m.served = max(m.served, index)
 }
 
-// ServedBy names the store that answered the reads, and reports whether it
-// is a backup. A store passes a read on only while it is unavailable and is
-// not asked again, so every read after the first fallback came from the store
-// named here. Before any read it names the primary.
-func (m *Mirror) ServedBy() (name string, backup bool) {
+// ServedBy names the store that answered the reads. When that store is a
+// backup, cause is not nil: it joins the error of each store the reads passed
+// over, the primary's first, each prefixed with the store's name, so a caller
+// can say why the primary did not serve. When the primary answered, and before
+// any read, cause is nil and name is the primary's.
+//
+// A store passes a read on only while it is unavailable and is not asked
+// again, so every read after the first fallback came from the store named
+// here.
+func (m *Mirror) ServedBy() (name string, cause error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.stores[m.served].Name, m.served > 0
+	if m.served == 0 {
+		return m.stores[0].Name, nil
+	}
+	return m.stores[m.served].Name, errors.Join(m.passed[:min(m.served, len(m.passed))]...)
 }
 
 // read runs op against each store in turn until one answers. Only an
@@ -88,11 +102,12 @@ func (m *Mirror) read(ctx context.Context, op func(Store) error) error {
 			m.markServed(index)
 			return nil
 		}
-		failures = append(failures, fmt.Errorf("%s: %w", store.Name, err))
+		failure := fmt.Errorf("%s: %w", store.Name, err)
+		failures = append(failures, failure)
 		if ctx.Err() != nil || !IsUnavailable(err) {
 			return errors.Join(failures...)
 		}
-		m.markUnavailable(index)
+		m.markUnavailable(index, failure)
 	}
 	return errors.Join(failures...)
 }

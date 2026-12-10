@@ -30,11 +30,15 @@ type s3Bucket struct {
 
 // openS3 connects with the AWS SDK's default credential chain: environment
 // variables, the shared configuration and credentials files with
-// AWS_PROFILE, web identity, and the container or instance role.
+// AWS_PROFILE or the reference's profile parameter, web identity, and the
+// container or instance role. The chain runs on the first request, not here.
 func openS3(ctx context.Context, ref Reference) (Bucket, error) {
 	var loadOptions []func(*config.LoadOptions) error
 	if region := ref.Param(ParamRegion); region != "" {
 		loadOptions = append(loadOptions, config.WithRegion(region))
+	}
+	if profile := ref.Param(ParamProfile); profile != "" {
+		loadOptions = append(loadOptions, config.WithSharedConfigProfile(profile))
 	}
 	cfg, err := config.LoadDefaultConfig(ctx, loadOptions...)
 	if err != nil {
@@ -42,6 +46,9 @@ func openS3(ctx context.Context, ref Reference) (Bucket, error) {
 	}
 	if cfg.Region == "" {
 		cfg.Region = defaultS3Region
+	}
+	if cfg.Credentials != nil {
+		cfg.Credentials = s3Credentials{provider: cfg.Credentials}
 	}
 	// ParseReference validated the value; the empty string is false.
 	pathStyle, _ := strconv.ParseBool(ref.Param(ParamUsePathStyle))
@@ -57,7 +64,7 @@ func openS3(ctx context.Context, ref Reference) (Bucket, error) {
 func (b *s3Bucket) Get(ctx context.Context, key string, maxBytes int64) ([]byte, error) {
 	output, err := b.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(b.bucket), Key: aws.String(key)})
 	if err != nil {
-		return nil, classifyS3(err)
+		return nil, classifyS3Read(err)
 	}
 	defer func() { _ = output.Body.Close() }()
 	return readBounded(output.Body, maxBytes, key)
@@ -68,7 +75,7 @@ func (b *s3Bucket) Exists(ctx context.Context, key string) (bool, error) {
 	if err == nil {
 		return true, nil
 	}
-	err = classifyS3(err)
+	err = classifyS3Read(err)
 	if errors.Is(err, ErrObjectNotFound) {
 		return false, nil
 	}
@@ -94,20 +101,59 @@ func (b *s3Bucket) PutIfAbsent(ctx context.Context, key string, data []byte) err
 	return classifyS3(err)
 }
 
+// s3Credentials marks a failure of the credential chain as [errCredentials].
+// The SDK reports a chain that found nothing with the error of its last
+// provider, which is usually the instance metadata endpoint refusing a
+// connection; unmarked, that reads as an outage of the bucket.
+type s3Credentials struct {
+	provider aws.CredentialsProvider
+}
+
+func (c s3Credentials) Retrieve(ctx context.Context) (aws.Credentials, error) {
+	credentials, err := c.provider.Retrieve(ctx)
+	if err != nil {
+		return credentials, fmt.Errorf("%w: %w", errCredentials, err)
+	}
+	return credentials, nil
+}
+
+// classifyS3Read is [classifyS3] for a read of one key. S3 answers 403 rather
+// than 404 for a key that does not exist when the credential may not list the
+// bucket, and a first push reads keys that do not exist yet, so a 403 on a
+// read names the permission that is likely missing.
+func classifyS3Read(err error) error {
+	err = classifyS3(err)
+	if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok && response.HTTPStatusCode() == http.StatusForbidden {
+		return fmt.Errorf("%w (S3 answers 403 rather than 404 for a key that does not exist "+
+			"when the credential lacks s3:ListBucket on the bucket)", err)
+	}
+	return err
+}
+
 // classifyS3 maps an S3 answer onto this package's sentinels, keeping the
 // SDK error beneath so its message still reaches the operator.
+//
+// 409 ConditionalRequestConflict answers a conditional write that raced
+// another one for the same key. It joins 412 as [ErrObjectExists], so the
+// caller resolves what the key holds and compares it, as it does when the
+// other writer finished first.
 func classifyS3(err error) error {
 	if err == nil {
 		return nil
 	}
+	err = redactURLQueries(err)
 	var noSuchKey *types.NoSuchKey
 	var notFound *types.NotFound
 	if errors.As(err, &noSuchKey) || errors.As(err, &notFound) {
 		return fmt.Errorf("%w: %w", ErrObjectNotFound, err)
 	}
-	var apiErr smithy.APIError
-	if errors.As(err, &apiErr) && apiErr.ErrorCode() == "NoSuchBucket" {
-		return err
+	if apiErr, ok := errors.AsType[smithy.APIError](err); ok {
+		switch apiErr.ErrorCode() {
+		case "NoSuchBucket":
+			return err
+		case "ConditionalRequestConflict":
+			return fmt.Errorf("%w: %w", ErrObjectExists, err)
+		}
 	}
 	if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok {
 		switch status := response.HTTPStatusCode(); {

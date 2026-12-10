@@ -142,7 +142,7 @@ func (c *Client) Push(ctx context.Context, rawRef string, fsys fs.FS, opts PushO
 	if err != nil {
 		return PushResult{}, err
 	}
-	endpoint, err = c.withBackups(ctx, endpoint)
+	endpoint, err = c.withBackups(ctx, endpoint, backupsForWrite)
 	if err != nil {
 		return PushResult{}, err
 	}
@@ -173,7 +173,7 @@ func (c *Client) Pull(ctx context.Context, rawRef string, opts PullOptions) (Art
 	if err != nil {
 		return Artifact{}, err
 	}
-	endpoint, err = c.withBackups(ctx, endpoint)
+	endpoint, err = c.withBackups(ctx, endpoint, backupsForRead)
 	if err != nil {
 		return Artifact{}, err
 	}
@@ -183,7 +183,7 @@ func (c *Client) Pull(ctx context.Context, rawRef string, opts PullOptions) (Art
 		return Artifact{}, fmt.Errorf("pull %s: %w", endpoint.display, err)
 	}
 	artifact.Reference = endpoint.reference
-	artifact.Backup = servedBackup(endpoint.target)
+	artifact.Backup = servedBackup(ctx, endpoint.display, endpoint.target)
 	return artifact, nil
 }
 

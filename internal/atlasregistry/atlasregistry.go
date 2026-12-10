@@ -346,7 +346,8 @@ func joinOCIRoot(root, repository, selector string) (string, error) {
 			redactReference(root))
 	}
 	if strings.ContainsAny(namespace, "?#") {
-		return "", fmt.Errorf("the repository storage %s carries a query or a fragment, which an OCI namespace has no meaning for", root)
+		return "", fmt.Errorf("the repository storage %s carries a query or a fragment, which an OCI namespace has no meaning for",
+			artifactstore.RedactQuery(root))
 	}
 	parsed, err := registry.ParseReference(namespace + "/" + repository)
 	if err != nil {
@@ -409,7 +410,7 @@ func referenceTag(query url.Values, raw string) (tag string, immutable bool, err
 			return "", false, fmt.Errorf(
 				"atlasregistry: %q carries the query parameter %q, which has no documented meaning here; "+
 					"the supported forms are %s<repository>, ?tag=<tag> and ?version=<version>",
-				raw, name, Scheme)
+				artifactstore.RedactQuery(raw), name, Scheme)
 		}
 	}
 	tagValue := strings.TrimSpace(query.Get("tag"))
