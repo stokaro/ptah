@@ -598,12 +598,15 @@ jobs:
           # read reports every trigger without its WHEN condition. Only the
           # tests that ask for dbtarget.CockroachDB25 use it. It stays on its
           # line: renovate.json freezes the pin, because a newer tag removes
-          # that read's coverage without failing anything.
+          # that read's coverage without failing anything. The node advertises
+          # the port it listens on inside the container: it dials its own
+          # advertised address, and the host's 26258 does not exist there, so
+          # advertising it stops the node before it serves.
           # renovate: datasource=docker depName=cockroachdb/cockroach
           docker run --detach --name ptah-cockroachdb-25 \
             --publish 26258:26257 \
             cockroachdb/cockroach:latest-v25.4 \
-            start-single-node --insecure --advertise-addr=localhost:26258
+            start-single-node --insecure --advertise-addr=localhost:26257
 
           # renovate: datasource=docker depName=yugabytedb/yugabyte
           docker run --detach --name ptah-yugabytedb \
@@ -858,6 +861,11 @@ jobs:
 
           echo "Waiting for CockroachDB 25.4..."
           until docker exec ptah-cockroachdb-25 /cockroach/cockroach sql --insecure --host=127.0.0.1:26257 --execute="SELECT 1"; do
+            if [ "$(docker inspect --format '{{.State.Running}}' ptah-cockroachdb-25)" != true ]; then
+              docker logs ptah-cockroachdb-25 2>&1 | tail -n 40
+              echo "CockroachDB 25.4 exited before it served" >&2
+              exit 1
+            fi
             echo "CockroachDB 25.4 is unavailable - sleeping"
             sleep 2
           done
