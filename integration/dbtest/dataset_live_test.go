@@ -696,6 +696,25 @@ func TestDataset_LoadsANullRateOnANullableDomain(t *testing.T) {
 	}
 }
 
+// TestDataset_LeavesOutAnArrayOfANotNullDomain generates rows that leave out
+// a column whose type is an array of a NOT NULL domain. The domain holds each
+// element, not the column, so the column takes NULL and the load goes ahead.
+func TestDataset_LeavesOutAnArrayOfANotNullDomain(t *testing.T) {
+	schema := "CREATE DOMAIN dn AS integer NOT NULL; CREATE TABLE kinds (id integer PRIMARY KEY, v dn[])"
+	manifest := "tables:\n  - {table: kinds, generate: {rows: 3, columns: [{column: id, sequence: {}}]}}\n"
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			testCase := datasetCase(c, "array of a NOT NULL domain", schema, map[string]string{"dataset.yaml": manifest},
+				scalar("every row holds NULL", "SELECT count(*) FROM kinds WHERE v IS NULL", "3"))
+
+			report := runDataset(c, dbtarget.URL(c, server.engine), nil, testCase)
+
+			c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("report: %s", report.Text()))
+		})
+	}
+}
+
 // TestDataset_LoadsAnEmptyValueInANullableColumnWithADefault is the control
 // for the refusal above: a column that takes NULL stores the empty value as
 // NULL, and its default is not consulted.
