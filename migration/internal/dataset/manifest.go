@@ -362,45 +362,78 @@ func compileMasks(specs []maskSpec) ([]datamask.Mask, error) {
 	return masks, nil
 }
 
-// publicVariables are environment variables whose values are not secret:
-// the operating system or a CI service sets them, and anyone who can read a
-// build log or guess the host knows them. A digest keyed by one is as easy
-// to reverse as an unkeyed one. Every name and prefix is matched without
-// regard to case, as Windows reads them.
+// saltFamily is a set of environment variables a HASH salt may not name,
+// with the reason, which completes the sentence "names a variable ...".
+// Every name and prefix is matched without regard to case, as Windows reads
+// them.
+type saltFamily struct {
+	reason   string
+	names    []string
+	prefixes []string
+}
+
+func (f saltFamily) holds(upper string) bool {
+	return slices.Contains(f.names, upper) ||
+		slices.ContainsFunc(f.prefixes, func(prefix string) bool { return strings.HasPrefix(upper, prefix) })
+}
+
+// refusedSalts are the variables the operating system or a CI service sets.
+// A job token is secret but changes with every job or run, so the digests
+// keyed by it would not repeat; the rest are known to anyone who can read a
+// build log or knows the host, and a digest keyed by one is as easy to
+// reverse as an unkeyed one. The first family that holds a name gives the
+// reason.
 //
-// GitHub Actions sets GITHUB_* and RUNNER_*, GitLab sets GITLAB_* and the
-// CI_* names and families its predefined variables reference lists, and
-// Buildkite sets BUILDKITE_*. A user may name a variable of their own CI_*,
-// so only GitLab's names and families are refused, not the prefix CI_.
-var (
-	publicVariables = []string{
-		"PATH", "HOME", "USER", "USERNAME", "LOGNAME", "SHELL", "PWD", "OLDPWD", "HOSTNAME",
-		"TMPDIR", "TMP", "TEMP", "LANG", "LANGUAGE", "TERM", "USERPROFILE", "COMPUTERNAME",
-		"SYSTEMROOT", "WINDIR", "CI", "BUILDKITE", "KUBECONFIG", "TRIGGER_PAYLOAD",
-		"CHAT_CHANNEL", "CHAT_INPUT", "CHAT_USER_ID",
-		"CI_BUILDS_DIR", "CI_CONFIG_PATH", "CI_DEFAULT_BRANCH", "CI_DEFAULT_BRANCH_SLUG",
-		"CI_DISPOSABLE_ENVIRONMENT", "CI_GITLAB_FIPS_MODE", "CI_HAS_OPEN_REQUIREMENTS",
-		"CI_KUBERNETES_ACTIVE", "CI_OPEN_MERGE_REQUESTS", "CI_REPOSITORY_URL", "CI_SHARED_ENVIRONMENT",
-		"CI_TEMPLATE_REGISTRY_HOST",
-	}
-	publicPrefixes = []string{
-		"LC_", "GITHUB_", "RUNNER_", "GITLAB_", "BUILDKITE_",
-		"CI_API_", "CI_COMMIT_", "CI_CONCURRENT_", "CI_DEBUG_", "CI_DEPENDENCY_PROXY_", "CI_DEPLOY_",
-		"CI_ENVIRONMENT_", "CI_EXTERNAL_PULL_REQUEST_", "CI_JOB_", "CI_MERGE_REQUEST_", "CI_NODE_",
-		"CI_PAGES_", "CI_PIPELINE_", "CI_PROJECT_", "CI_REGISTRY", "CI_RELEASE_", "CI_RUNNER_",
-		"CI_SERVER", "CI_TRIGGER_",
-	}
-)
+// GitHub Actions sets GITHUB_*, RUNNER_* and ACTIONS_*, GitLab sets
+// GITLAB_* and the CI_* names and families its predefined variables reference
+// lists, and Buildkite sets BUILDKITE_*. A user may name a variable of their
+// own CI_*, so only GitLab's names and families are refused, not the prefix
+// CI_.
+var refusedSalts = []saltFamily{
+	{
+		reason: "the CI service sets to a credential that changes with every job or run, so the digests would change with it",
+		names: []string{
+			"CI_JOB_TOKEN", "CI_JOB_JWT", "CI_JOB_JWT_V1", "CI_JOB_JWT_V2", "CI_REGISTRY_PASSWORD",
+			"CI_DEPENDENCY_PROXY_PASSWORD", "GITHUB_TOKEN", "ACTIONS_RUNTIME_TOKEN",
+			"ACTIONS_ID_TOKEN_REQUEST_TOKEN", "BUILDKITE_AGENT_ACCESS_TOKEN",
+		},
+	},
+	{
+		reason: "the operating system sets, whose value anyone who knows the host knows",
+		names: []string{
+			"PATH", "HOME", "USER", "USERNAME", "LOGNAME", "SHELL", "PWD", "OLDPWD", "HOSTNAME",
+			"TMPDIR", "TMP", "TEMP", "LANG", "LANGUAGE", "TERM", "USERPROFILE", "COMPUTERNAME",
+			"SYSTEMROOT", "WINDIR", "KUBECONFIG",
+		},
+		prefixes: []string{"LC_"},
+	},
+	{
+		reason: "the CI service sets, whose value anyone who can read the build log knows",
+		names: []string{
+			"CI", "BUILDKITE", "TRIGGER_PAYLOAD", "CHAT_CHANNEL", "CHAT_INPUT", "CHAT_USER_ID",
+			"CI_BUILDS_DIR", "CI_CONFIG_PATH", "CI_DEFAULT_BRANCH", "CI_DEFAULT_BRANCH_SLUG",
+			"CI_DISPOSABLE_ENVIRONMENT", "CI_GITLAB_FIPS_MODE", "CI_HAS_OPEN_REQUIREMENTS",
+			"CI_KUBERNETES_ACTIVE", "CI_OPEN_MERGE_REQUESTS", "CI_REPOSITORY_URL", "CI_SHARED_ENVIRONMENT",
+			"CI_TEMPLATE_REGISTRY_HOST",
+		},
+		prefixes: []string{
+			"GITHUB_", "RUNNER_", "ACTIONS_", "GITLAB_", "BUILDKITE_",
+			"CI_API_", "CI_COMMIT_", "CI_CONCURRENT_", "CI_DEBUG_", "CI_DEPENDENCY_PROXY_", "CI_DEPLOY_",
+			"CI_ENVIRONMENT_", "CI_EXTERNAL_PULL_REQUEST_", "CI_JOB_", "CI_MERGE_REQUEST_", "CI_NODE_",
+			"CI_PAGES_", "CI_PIPELINE_", "CI_PROJECT_", "CI_REGISTRY", "CI_RELEASE_", "CI_RUNNER_",
+			"CI_SERVER", "CI_TRIGGER_",
+		},
+	},
+}
 
 // readSalt reads a HASH mask's salt from the environment variable name and
 // refuses one that is not a secret: a variable the system sets, or a value
 // too short or too uniform to key a digest.
 func readSalt(name string) (string, error) {
 	upper := strings.ToUpper(name)
-	if slices.Contains(publicVariables, upper) ||
-		slices.ContainsFunc(publicPrefixes, func(prefix string) bool { return strings.HasPrefix(upper, prefix) }) {
-		return "", refusef("salt_env %s names a variable the system or the CI service sets, "+
-			"whose value is not secret; name a variable that holds a secret of its own", name)
+	if index := slices.IndexFunc(refusedSalts, func(f saltFamily) bool { return f.holds(upper) }); index >= 0 {
+		return "", refusef("salt_env %s names a variable %s; name a variable that holds a secret of its own",
+			name, refusedSalts[index].reason)
 	}
 	salt, found := os.LookupEnv(name)
 	switch {
