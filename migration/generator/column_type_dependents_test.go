@@ -457,7 +457,9 @@ func besideTableU(fixture holderFixture) (*schemamodel.Database, *catalog.Databa
 //   - Under the default collation T_N_CHECK is the same name.
 //   - A CHECK of u over a column whose type changes too leaves with the column
 //     changes, and only there.
-//   - A foreign key goes the same way: nothing depends on it.
+//   - A foreign key goes the same way: nothing depends on it. One over a
+//     column whose type changes too leaves with the foreign keys the column
+//     changes take, and only there.
 //   - A unique constraint goes too, after the foreign key c.fk_c over it that
 //     the declaration drops: SQL Server refuses to drop a key a foreign key
 //     references with error 3725.
@@ -505,6 +507,17 @@ func TestColumnTypeChangeUnderACheckNameAnotherTableGivesUp_HappyPath(t *testing
 			}},
 			forward:  []string{"t: drop CK__t__n__4AB81AF0", "u: drop t_n_check", "t: alter n", "t: add t_n_check"},
 			rollback: []string{"t: drop t_n_check", "t: alter n", "t: add (unnamed)", "u: add t_n_check"},
+		},
+		{
+			name: "a foreign key of another table over a column that changes too",
+			fixture: holderFixture{uType: "bigint", held: catalog.Constraint{
+				Name: "t_n_check", Type: "FOREIGN KEY", ColumnName: "m", ColumnNames: []string{"m"},
+				ForeignTable: new("t"), ForeignColumn: new("id"), ForeignColumns: []string{"id"},
+			}},
+			forward: []string{
+				"u: drop t_n_check", "t: drop CK__t__n__4AB81AF0", "t: alter n", "u: alter m", "t: add t_n_check",
+			},
+			rollback: []string{"t: drop t_n_check", "t: alter n", "u: alter m", "t: add (unnamed)", "u: add t_n_check"},
 		},
 		{
 			name: "a unique constraint of another table that a dropped foreign key references",
