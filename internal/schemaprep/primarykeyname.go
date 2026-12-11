@@ -28,15 +28,15 @@ func DerivedPrimaryKeyName(table, dialect string) (string, bool) {
 }
 
 // NameCreatedPrimaryKey answers table with the name its unnamed primary key,
-// which a plan creates, takes past the names a CHECK name passes over in its schema
-// ([NamesBesideChecks]) and the names held answers for the schema
-// ([HeldNamesBesideChecks]): the name Ptah derives ([DerivedPrimaryKeyName])
+// which a plan creates, takes past the names the feature objects of database
+// and the ones held answers hold in the object namespace of its schema
+// ([FeatureNamesBesideChecks], [HeldNamesBesideChecks]): the name Ptah derives ([DerivedPrimaryKeyName])
 // with the first number from 1 that none of them holds. A key declared on its
 // columns is listed on the table too, since a named key is written as a
-// constraint of the table. Measured on SQL Server
-// 2025, CREATE TABLE nt with an unnamed primary key fails with error 2714
-// beside a synonym nt_pkey. The second result is false, and table is returned
-// as it is, where the derived name is free, where table names its key or the server names it
+// constraint of the table. Measured on SQL Server 2025, CREATE TABLE nt with
+// an unnamed primary key fails with error 2714 beside a synonym nt_pkey. The
+// second result is false, and table is returned as it is, where the derived
+// name is free, where table names its key or the server names it
 // ([schemamodel.Table.PrimaryKeyServerNamed]), where it has no primary key,
 // and on a server that names an unnamed key itself.
 //

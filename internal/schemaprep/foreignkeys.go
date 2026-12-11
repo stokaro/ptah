@@ -199,13 +199,16 @@ func schemaForeignKeyNames(beside func(schema string) []string, table schemamode
 }
 
 // namesBesideForeignKeys answers the names a foreign key name Ptah derives
-// for a table of schema passes over on dialect: the names a CHECK name passes
-// over ([NamesBesideChecks]), and the names held answers for the schema
+// for a table of schema passes over on dialect: the names the feature objects
+// of database hold in the object namespace of schema
+// ([FeatureNamesBesideChecks]), and the names held answers for the schema
 // ([HeldNamesBesideChecks]), as a CHECK name passes over both. Measured on
 // SQL Server 2025, ADD CONSTRAINT fk_t_n_check FOREIGN KEY fails with error
-// 2714 beside a synonym fk_t_n_check. A nil held adds nothing.
+// 2714 beside a synonym fk_t_n_check. A table, a view or a routine of the
+// name is left to the validation of the declaration, which refuses it. A nil
+// held adds nothing.
 func namesBesideForeignKeys(database *schemamodel.Database, schema, dialect string, held HeldNamesBesideChecks) []string {
-	names := NamesBesideChecks(database, schema, dialect)
+	names := FeatureNamesBesideChecks(database.FeatureObjects, schema, dialect)
 	if held != nil {
 		names = append(names, held.HeldNamesBesideChecks(schema)...)
 	}
