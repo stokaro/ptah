@@ -37,7 +37,10 @@ const unreadCleanupObjectsQuery = `
 // Objects lists, through q, the objects of schema DropAllTables drops and the
 // reader does not describe, each with the statement that drops it: DROP VIEW
 // for a live or a window view, DROP DICTIONARY for a dictionary and DROP TABLE
-// for every other object.
+// for every other object. The storage table of a materialized view is listed
+// too, as an implicit table its view owns: the plan drops it before the view,
+// in the order DropAllTables drops in ([storagePriority]), and a selection
+// keeps or drops it with its view.
 func (clickHouseCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, schema string) ([]dbreset.CleanupObject, error) {
 	rows, err := q.QueryContext(ctx, unreadCleanupObjectsQuery, schema, schema)
 	if err != nil {
@@ -61,6 +64,23 @@ func (clickHouseCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, 
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate cleanup objects: %w", err)
+	}
+	inventory, err := readCleanupObjects(ctx, q, schema)
+	if err != nil {
+		return nil, err
+	}
+	for _, object := range inventory {
+		if object.owner == "" {
+			continue
+		}
+		objects = append(objects, dbreset.CleanupObject{
+			Kind:      "table",
+			Schema:    object.database,
+			Table:     object.owner,
+			Name:      object.name,
+			Implicit:  true,
+			Statement: object.statement,
+		})
 	}
 	return objects, nil
 }

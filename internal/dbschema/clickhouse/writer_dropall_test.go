@@ -61,8 +61,7 @@ func withUUID(row []driver.Value, uuid string) []driver.Value {
 // dependencies are the three the servers refuse a drop for: the table a
 // dictionary reads (source), the dictionary a Dictionary-engine table reads
 // (lookup_table), and the dictionary a DEFAULT calls with dictGet (enriched).
-// A materialized view's storage table is listed and dropped after its view,
-// where IF EXISTS skips it.
+// A materialized view's storage table is dropped before every view.
 func TestWriterDropAllTables_DropsEveryObjectInDependencyOrder(t *testing.T) {
 	c := qt.New(t)
 	queries := []sqlMockQuery{{
@@ -86,17 +85,17 @@ func TestWriterDropAllTables_DropsEveryObjectInDependencyOrder(t *testing.T) {
 		},
 	}}
 	execs := []sqlMockExec{
-		{sql: "DROP TABLE IF EXISTS `.inner_id.1` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
-		{sql: "DROP VIEW IF EXISTS `live` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
-		{sql: "DROP VIEW IF EXISTS `mv` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
-		{sql: "DROP VIEW IF EXISTS `v` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
-		{sql: "DROP TABLE IF EXISTS `lookup_table` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
-		{sql: "DROP TABLE IF EXISTS `buffered` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
-		{sql: "DROP TABLE IF EXISTS `enriched` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
-		{sql: "DROP DICTIONARY IF EXISTS `lookup` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
-		{sql: "DROP TABLE IF EXISTS `merged` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
-		{sql: "DROP TABLE IF EXISTS `nothing` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
-		{sql: "DROP TABLE IF EXISTS `source` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `ptah_test`.`.inner_id.1` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP VIEW IF EXISTS `ptah_test`.`live` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP VIEW IF EXISTS `ptah_test`.`mv` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP VIEW IF EXISTS `ptah_test`.`v` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `ptah_test`.`lookup_table` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `ptah_test`.`buffered` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `ptah_test`.`enriched` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP DICTIONARY IF EXISTS `ptah_test`.`lookup` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `ptah_test`.`merged` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `ptah_test`.`nothing` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `ptah_test`.`source` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
 	}
 	db := openClickHouseSQLMock(t, c, queries, execs)
 
@@ -125,8 +124,8 @@ func TestWriterDropAllTables_IgnoresADependentInAnotherDatabase(t *testing.T) {
 		},
 	}}
 	execs := []sqlMockExec{
-		{sql: "DROP TABLE IF EXISTS `a_source` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
-		{sql: "DROP TABLE IF EXISTS `z_table` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `ptah_test`.`a_source` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `ptah_test`.`z_table` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
 	}
 	db := openClickHouseSQLMock(t, c, queries, execs)
 
@@ -156,9 +155,9 @@ func TestWriterDropAllTables_QuotesEveryName(t *testing.T) {
 		},
 	}}
 	execs := []sqlMockExec{
-		{sql: "DROP VIEW IF EXISTS `v``_users` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
-		{sql: "DROP TABLE IF EXISTS `a\\\\b` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
-		{sql: "DROP TABLE IF EXISTS `us``ers` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP VIEW IF EXISTS `ptah_test`.`v``_users` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `ptah_test`.`a\\\\b` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `ptah_test`.`us``ers` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
 	}
 	db := openClickHouseSQLMock(t, c, queries, execs)
 

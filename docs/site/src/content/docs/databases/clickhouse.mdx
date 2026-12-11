@@ -309,15 +309,19 @@ The narrower reset used by shadow verification, by the `schema apply` dev
 rehearsal, by checkpoints, by `schema clean` and by `db drop-all` removes every
 table, view and dictionary of the database, whatever its engine: a `Merge`,
 `Buffer`, `Null` or `Distributed` table, a live or a window view, and a
-dictionary, which it drops with `DROP DICTIONARY`. A materialized view goes as
-one object, with `DROP VIEW`, so its inner storage table leaves with it rather
-than being dropped out from under it. An object goes after the objects that
+dictionary, which it drops with `DROP DICTIONARY`. A materialized view goes
+with `DROP VIEW`, after the storage table it owns, which the reset drops first
+(see the drop size limits below). An object goes after the objects that
 need it to load, as the server requires: a dictionary before the table it
 reads, and a table that calls a dictionary with `dictGet` in a `DEFAULT` before
-that dictionary. `db drop-all --dry-run` lists the drops in that order. Unlike
-the database-realm cleanup above, the reset does not
-check other databases first, and it does not verify the database is empty
-afterwards.
+that dictionary.
+
+`db drop-all --dry-run` lists the drops in that order, the storage tables
+included. A scoped `schema clean` runs its plan in the same order, and its
+selectors keep or drop a view's storage table with the view. The dev-database
+replay cleanup above drops in the same order. Unlike that cleanup, the reset
+does not check other databases first, and it does not verify the database is
+empty afterwards.
 
 ### Replicated tables in a replayed history
 
@@ -882,9 +886,13 @@ in production. Ptah's cleanup and the drop of its revision table end each
 the server's configuration sets it. A value in the server's configuration is
 not listed as a changed setting: measured on both lines at 1, without the
 clause the drop of the revision table fails with code 359 and every object
-stays. On 24.10, `DROP VIEW` of a materialized view drops its storage table
-under the server's value whatever the statement's `SETTINGS` say, so the
-cleanup drops that table first.
+stays.
+
+On 24.10, `DROP VIEW` of a materialized view drops its storage table under the
+server's value whatever the statement's `SETTINGS` say, so every cleanup drops
+that table first, with the clause: the reset, a scoped `schema clean` and the
+dev cleanup after a replay. The storage of a view created with `TO INNER UUID`
+is named after the view's own UUID too, and goes the same way.
 
 A session that cannot change either setting,
 because a `READONLY` constraint of the user's settings profile or

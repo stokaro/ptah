@@ -245,20 +245,21 @@ const cleanupObjectsQuery = `
 // configuration can set below what a replay wrote.
 func cleanupDropTail() string {
 	described, _ := platform.Lookup(platform.ClickHouse)
-	if described.Cleanup.DropSettings == "" {
-		return " SYNC"
-	}
-	return " SYNC " + described.Cleanup.DropSettings
+	return described.Cleanup.DropTail()
 }
 
 // cleanupObject is one row of [cleanupObjectsQuery].
 type cleanupObject struct {
+	database  string
 	name      string
 	statement string
 	// kind is the cleanup plan's name for the object's kind: view,
 	// materialized_view, dictionary or table.
-	kind       string
-	priority   int
+	kind     string
+	priority int
+	// owner is the materialized view whose storage table this is, and empty
+	// for every other object.
+	owner      string
 	dependents []string
 }
 
@@ -292,7 +293,10 @@ type cleanupObject struct {
 // the statement's SETTINGS say. Dropped first, the storage leaves the view in
 // system.tables, and measured on server 26.7.3.19 a SELECT from the view then
 // fails with "Table ... does not exist. (UNKNOWN_TABLE)"; the DROP VIEW that
-// follows removes it. Every other storage table, listed too, is skipped by IF
+// follows removes it. A view created with TO INNER UUID names its storage
+// the same way: measured on 24.10 and 26.11, the storage of a view whose UUID
+// is u, created with TO INNER UUID 'i', is ".inner_id.u" and carries the UUID
+// i as its own. Every other storage table, listed too, is skipped by IF
 // EXISTS after DROP VIEW removed it with its view. No other storage name is
 // derived: in an Ordinary database a materialized view "mv" created with TO
 // owns no storage at all, while ".inner.mv" is what a storage-owning view of
@@ -304,9 +308,11 @@ type cleanupObject struct {
 //	CREATE MATERIALIZED VIEW wf9d_ord2.mv TO wf9d_ord2.`.inner.mv` AS SELECT …
 //	-> both accepted; system.tables reports ".inner.mv" MergeTree and "mv" MaterializedView
 //
-// DropDatabaseRealm remains the stronger contract: it refuses rather than
-// proceeding when catalog visibility cannot be proven, and it verifies that
-// the database is empty afterwards.
+// The cleanup catalog's plan, which a scoped cleanup runs, and
+// DropDatabaseRealm drop in this order too, from the same inventory
+// ([readCleanupObjects]). DropDatabaseRealm is the stronger contract: it
+// refuses rather than proceeding when catalog visibility cannot be proven,
+// and it verifies that the database is empty afterwards.
 //
 // Identifiers cannot be bound as parameters; quoteIdent doubles an embedded
 // backtick and backslash, so a name harvested from system.tables is the name
@@ -333,7 +339,9 @@ func (w *Writer) DropAllTables(ctx context.Context) error {
 }
 
 // readCleanupObjects reads [cleanupObjectsQuery] through q, over database, or
-// over the connection's current database where database is empty.
+// over the connection's current database where database is empty. Each object
+// comes with the statement that drops it, qualified with its database, and a
+// materialized view's storage table with the view that owns it.
 func readCleanupObjects(ctx context.Context, q dbreset.Querier, database string) ([]cleanupObject, error) {
 	rows, err := q.QueryContext(ctx, cleanupObjectsQuery, database, database)
 	if err != nil {
@@ -342,7 +350,7 @@ func readCleanupObjects(ctx context.Context, q dbreset.Querier, database string)
 	defer rows.Close()
 
 	var objects []cleanupObject
-	storages := make(map[string]bool)
+	owners := make(map[string]string)
 	for rows.Next() {
 		var database, name, engine, createSQL, uuid string
 		var dependentDatabases, dependentNames []string
@@ -350,12 +358,13 @@ func readCleanupObjects(ctx context.Context, q dbreset.Querier, database string)
 			return nil, fmt.Errorf("clickhouse: scan object to drop: %w", err)
 		}
 		if engine == "MaterializedView" && uuid != zeroUUID {
-			storages[innerStoragePrefix+uuid] = true
+			owners[innerStoragePrefix+uuid] = name
 		}
 		dropKind, priority := cleanupDropKind(engine, createSQL)
 		object := cleanupObject{
+			database:  database,
 			name:      name,
-			statement: "DROP " + dropKind + " IF EXISTS " + quoteIdent(name) + cleanupDropTail(),
+			statement: "DROP " + dropKind + " IF EXISTS " + quoteQualifiedIdent(database, name) + cleanupDropTail(),
 			kind:      cleanupPlanKind(engine, dropKind),
 			priority:  priority,
 		}
@@ -370,8 +379,9 @@ func readCleanupObjects(ctx context.Context, q dbreset.Querier, database string)
 		return nil, fmt.Errorf("clickhouse: iterate objects to drop: %w", err)
 	}
 	for index := range objects {
-		if storages[objects[index].name] {
+		if owner, found := owners[objects[index].name]; found {
 			objects[index].priority = storagePriority
+			objects[index].owner = owner
 		}
 	}
 	return objects, nil
@@ -526,12 +536,18 @@ func (w *Writer) DropDatabaseRealm(ctx context.Context) error {
 		return err
 	}
 
-	objects, err := w.listDatabaseRealmObjects(ctx)
+	if _, err := w.listDatabaseRealmObjects(ctx); err != nil {
+		return err
+	}
+	// The drops are the reset's own, in its order ([cleanupDropOrder]): the
+	// listing above refuses an object the cleanup cannot classify, and the
+	// inventory below says what each object needs dropped before it.
+	objects, err := readCleanupObjects(ctx, w.db, w.schema)
 	if err != nil {
 		return err
 	}
-	for _, object := range orderDatabaseRealmObjects(objects) {
-		if err := w.ExecuteSQL(ctx, object.dropSQL(w.schema)); err != nil {
+	for _, object := range cleanupDropOrder(objects) {
+		if err := w.ExecuteSQL(ctx, object.statement); err != nil {
 			return err
 		}
 	}
@@ -792,61 +808,6 @@ func classifyDatabaseRealmCreateStatement(createSQL string) databaseRealmObjectK
 
 func isDatabaseRealmViewEngine(engine string) bool {
 	return slices.Contains([]string{"LiveView", "MaterializedView", "View", "WindowView"}, engine)
-}
-
-func isDatabaseRealmViewKind(kind databaseRealmObjectKind) bool {
-	switch kind {
-	case databaseRealmObjectView,
-		databaseRealmObjectMaterializedView,
-		databaseRealmObjectLiveView,
-		databaseRealmObjectWindowView:
-		return true
-	case databaseRealmObjectUnknown,
-		databaseRealmObjectDictionary,
-		databaseRealmObjectTable:
-		return false
-	}
-	return false
-}
-
-func orderDatabaseRealmObjects(objects []databaseRealmObject) []databaseRealmObject {
-	ordered := make([]databaseRealmObject, 0, len(objects))
-	for _, object := range objects {
-		if isDatabaseRealmViewKind(object.kind) {
-			ordered = append(ordered, object)
-		}
-	}
-	for _, object := range objects {
-		if object.kind == databaseRealmObjectTable && object.engine == "Dictionary" {
-			ordered = append(ordered, object)
-		}
-	}
-	for _, object := range objects {
-		if object.kind == databaseRealmObjectDictionary {
-			ordered = append(ordered, object)
-		}
-	}
-	for _, object := range objects {
-		if object.kind == databaseRealmObjectTable && object.engine != "Dictionary" {
-			ordered = append(ordered, object)
-		}
-	}
-	return ordered
-}
-
-func (o databaseRealmObject) dropSQL(database string) string {
-	dropKind := "TABLE"
-	switch o.kind {
-	case databaseRealmObjectView,
-		databaseRealmObjectMaterializedView,
-		databaseRealmObjectLiveView,
-		databaseRealmObjectWindowView:
-		dropKind = "VIEW"
-	case databaseRealmObjectDictionary:
-		dropKind = "DICTIONARY"
-	}
-	return "DROP " + dropKind + " IF EXISTS " +
-		quoteQualifiedIdent(database, o.name) + cleanupDropTail()
 }
 
 func describeDatabaseRealmObjects(objects []databaseRealmObject) string {
