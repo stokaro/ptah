@@ -194,7 +194,7 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/telemetry v0.0.0-20261209163622-71384a4e5764 // indirect
 	golang.org/x/time v0.16.0 // indirect
-	golang.org/x/vuln v1.10.0 // indirect
+	golang.org/x/vuln v1.11.0 // indirect
 	golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da // indirect
 	google.golang.org/api v0.317.0 // indirect
 	google.golang.org/genproto v0.0.0-20261208174415-ec42e8b014cb // indirect
