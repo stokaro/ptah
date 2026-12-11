@@ -313,6 +313,7 @@ func nameAddedConstraint(constraint *schemamodel.Constraint, target alterTarget)
 		schema, table := splitQualifiedTable(target.qualified)
 		constraints := constraintNamesInSchema(target.databases, schema)
 		if isCheck(*constraint) {
+			claimNamesBesideChecks(constraints, target.databases, schema, target.sourcePlatform)
 			claimColumnCheckNames(constraints, target.databases, schema, target.sourcePlatform)
 			_, columns := tableColumns(target.databases, target.structName)
 			constraint.Name = claimWrittenCheckName(table, constraint.CheckExpression, columns, constraints, target.sourcePlatform)
@@ -431,6 +432,18 @@ func constraintNamesInSchema(databases []*schemamodel.Database, schema string) p
 		}
 	}
 	return names
+}
+
+// claimNamesBesideChecks claims in names every name the namespace of schema
+// holds beside the constraints on sourcePlatform, in databases
+// ([schemaprep.NamesBesideChecks]): a CHECK the reader names passes over the
+// names a CHECK named after the read passes over.
+func claimNamesBesideChecks(names pgnamespace.Names, databases []*schemamodel.Database, schema, sourcePlatform string) {
+	for _, database := range databases {
+		for _, name := range schemaprep.NamesBesideChecks(database, schema, sourcePlatform) {
+			names.Claim(name)
+		}
+	}
 }
 
 // claimColumnCheckNames claims in names the name each column's own CHECK takes

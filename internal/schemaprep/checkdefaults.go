@@ -96,7 +96,8 @@ func assignCheckNames(ctx context.Context, database *schemamodel.Database, diale
 		return database, nil
 	}
 	namesColumns := writesHashedCheckNames(dialect) && slices.ContainsFunc(database.Fields, unnamedColumnCheck)
-	if !namesColumns && !slices.ContainsFunc(database.Constraints, unnamedCheck) {
+	renames := describe(dialect).objectNamespace.Constraints && slices.ContainsFunc(database.Constraints, derivedCheck)
+	if !namesColumns && !renames && !slices.ContainsFunc(database.Constraints, unnamedCheck) {
 		return database, nil
 	}
 	assigned := *database
@@ -106,6 +107,11 @@ func assignCheckNames(ctx context.Context, database *schemamodel.Database, diale
 		scope := checkNameScope(table, dialect)
 		if takenIn[scope].names == nil {
 			takenIn[scope] = newTakenNames(dialect)
+			// Where the scope is the schema, every name its namespace holds
+			// is in it, as the SQL reader counts them for a CHECK it names.
+			for _, name := range NamesBesideChecks(&assigned, table.Schema, dialect) {
+				takenIn[scope].add(name)
+			}
 		}
 		for name := range declaredConstraintNames(table, assigned.Constraints) {
 			takenIn[scope].add(name)
@@ -113,16 +119,15 @@ func assignCheckNames(ctx context.Context, database *schemamodel.Database, diale
 		for _, name := range declaredMemberNames(table, assigned.Fields) {
 			takenIn[scope].add(name)
 		}
-		// Where the scope is the schema, the table's name is in it too: SQL
-		// Server keeps tables and constraints in sys.objects, and a CHECK
-		// named like a table fails the CREATE with error 2714.
-		if writesHashedCheckNames(dialect) {
-			takenIn[scope].add(tableLeaf(table.Name))
-		}
 	}
 	if namesColumns {
 		assigned.Fields = slices.Clone(database.Fields)
 		nameColumnChecks(&assigned, takenIn, dialect)
+	}
+	// After the columns: the reader passed the table CHECK over the names
+	// the columns' CHECKs take, and the columns keep them.
+	if renames {
+		renameDerivedChecksHeldTwice(&assigned, takenIn, dialect)
 	}
 	for _, table := range assigned.Tables {
 		scope := checkNameScope(table, dialect)
@@ -386,6 +391,54 @@ func AssignConstraintNamesAgainst(
 	ctx context.Context, database *schemamodel.Database, dialect string, pairing CheckPairing,
 ) (*schemamodel.Database, error) {
 	return AssignCheckNamesAgainst(ctx, AssignDefaultForeignKeyNames(database, dialect), dialect, pairing)
+}
+
+// derivedCheck reports a table CHECK whose name Ptah derived rather than the
+// declaration wrote ([schemamodel.Constraint.NameDerived]).
+func derivedCheck(constraint schemamodel.Constraint) bool {
+	return constraint.NameDerived && strings.EqualFold(strings.TrimSpace(constraint.Type), "CHECK") && strings.TrimSpace(constraint.Name) != ""
+}
+
+// renameDerivedChecksHeldTwice gives each derived table CHECK ([derivedCheck])
+// whose name another object of its schema's namespace holds too
+// ([NamesBesideChecks]) the name [WrittenTableCheckName] gives it past every
+// name taken in the scope, and adds that name there. The SQL reader derives
+// the name as it reads the statement that declares the CHECK, past the names
+// the statements before it declare; a table, a view or a constraint a later
+// statement declares can hold it too, and SQL Server refuses the second of
+// the two with error 2714. The tables are read in order, and the CHECKs of
+// each in order.
+func renameDerivedChecksHeldTwice(database *schemamodel.Database, takenIn map[string]takenNames, dialect string) {
+	held := make(map[string]map[string]int)
+	for _, table := range database.Tables {
+		scope := checkNameScope(table, dialect)
+		if held[scope] != nil {
+			continue
+		}
+		held[scope] = make(map[string]int)
+		for _, name := range NamesBesideChecks(database, table.Schema, dialect) {
+			held[scope][strings.ToLower(name)]++
+		}
+	}
+	for _, table := range database.Tables {
+		scope := checkNameScope(table, dialect)
+		var columns []string
+		for _, field := range database.Fields {
+			if field.StructName == table.StructName {
+				columns = append(columns, field.Name)
+			}
+		}
+		for i, constraint := range database.Constraints {
+			key := strings.ToLower(constraint.Name)
+			if !derivedCheck(constraint) || !ConstraintBelongsToTable(constraint, table) || held[scope][key] < 2 {
+				continue
+			}
+			held[scope][key]--
+			name, _ := WrittenTableCheckName(dialect, table.Name, constraint.CheckExpression, columns, takenIn[scope].has)
+			takenIn[scope].add(name)
+			database.Constraints[i].Name = name
+		}
+	}
 }
 
 // unnamedCheck reports a CHECK constraint declared without a name.

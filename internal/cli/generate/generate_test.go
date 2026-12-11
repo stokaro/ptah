@@ -250,12 +250,14 @@ func TestGenerateCommand_EndsEverySQLServerBatch(t *testing.T) {
 }
 
 // TestGenerateCommand_NumbersASQLServerColumnCheckPastTheSchema renders a
-// CHECK nobody named under `<table>_<column>_check`, numbered past every
-// constraint name of the schema, compared without case: a CHECK, a primary
-// key, a unique constraint, a default or a foreign key, and past the name of
-// every table. SQL Server keeps them all per schema: measured on SQL Server 2025, a CHECK on t under a name u
-// holds fails the second CREATE TABLE with error 2714, and so does t_n_check
-// beside T_N_CHECK under the default collation.
+// CHECK nobody named, on a column or on the table, under
+// `<table>_<column>_check`, numbered past every constraint name of the
+// schema, compared without case: a CHECK, a primary key, a unique constraint,
+// a default or a foreign key, and past the name of every table, view,
+// sequence, routine and trigger, declared before the CHECK or after it. SQL
+// Server keeps them all per schema: measured on SQL Server 2025, a CHECK on t
+// under a name u holds fails the second CREATE TABLE with error 2714, and so
+// does t_n_check beside T_N_CHECK under the default collation.
 func TestGenerateCommand_NumbersASQLServerColumnCheckPastTheSchema(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -329,6 +331,54 @@ func TestGenerateCommand_NumbersASQLServerColumnCheckPastTheSchema(t *testing.T)
 			schema: "CREATE TABLE p (id int PRIMARY KEY);\n" +
 				"CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT t_n_check REFERENCES p (id));\n" +
 				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n",
+			want: "[n] int CONSTRAINT [t_n_check1] CHECK (n > 0)",
+		},
+		{
+			name: "tc1: a CHECK of the table beside a name a default of another table holds",
+			schema: "CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT t_n_check DEFAULT 0);\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n int, CHECK (n > 0));\n",
+			want: "CONSTRAINT [t_n_check1] CHECK (n > 0)",
+		},
+		{
+			name: "a CHECK of the table beside the number a default holds",
+			schema: "CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT t_n_check1 DEFAULT 0);\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0), CHECK (n < 100));\n",
+			want: "CONSTRAINT [t_n_check2] CHECK (n < 100)",
+		},
+		{
+			name: "tc3: a CHECK of the table beside the name of a table",
+			schema: "CREATE TABLE t_n_check (id int PRIMARY KEY);\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n int, CHECK (n > 0));\n",
+			want: "CONSTRAINT [t_n_check1] CHECK (n > 0)",
+		},
+		{
+			name: "a CHECK of the table beside a table a later statement declares",
+			schema: "CREATE TABLE t (id int PRIMARY KEY, n int, CHECK (n > 0));\n" +
+				"CREATE TABLE T_N_CHECK (id int PRIMARY KEY);\n",
+			want: "CONSTRAINT [t_n_check1] CHECK (n > 0)",
+		},
+		{
+			name: "v2: a view of the name",
+			schema: "CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n" +
+				"CREATE VIEW t_n_check AS SELECT id FROM t;\n",
+			want: "[n] int CONSTRAINT [t_n_check1] CHECK (n > 0)",
+		},
+		{
+			name: "v3: a sequence of the name",
+			schema: "CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n" +
+				"CREATE SEQUENCE t_n_check START WITH 1;\n",
+			want: "[n] int CONSTRAINT [t_n_check1] CHECK (n > 0)",
+		},
+		{
+			name: "a procedure of the name",
+			schema: "CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n" +
+				"CREATE PROCEDURE t_n_check AS SELECT 1;\n",
+			want: "[n] int CONSTRAINT [t_n_check1] CHECK (n > 0)",
+		},
+		{
+			name: "a trigger of the name",
+			schema: "CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n" +
+				"CREATE TRIGGER t_n_check ON t AFTER INSERT AS SET NOCOUNT ON;\n",
 			want: "[n] int CONSTRAINT [t_n_check1] CHECK (n > 0)",
 		},
 	}

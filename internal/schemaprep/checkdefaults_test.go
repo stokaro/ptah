@@ -251,6 +251,60 @@ func TestAssignDefaultCheckNames_PassesOverKeyAndDefaultNamesOnSQLServer(t *test
 	}
 }
 
+// A column CHECK nobody named, and a table CHECK whose name the SQL reader
+// derived, are numbered past every object SQL Server keeps in the namespace
+// of the schema (schemaprep.NamesBesideChecks): a view, a function, a
+// procedure, a sequence and a trigger, and a table or a default a later
+// statement declares. An object of another schema holds no name here.
+func TestAssignDefaultCheckNames_PassesOverOtherKindsOnSQLServer(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// objects declares the object beside the CHECKs.
+		objects schemamodel.Database
+		// wantColumn and wantTable are the names of t.v's CHECK and of the
+		// table CHECK the reader named t_v_check1.
+		wantColumn, wantTable string
+	}{
+		{name: "a view", objects: schemamodel.Database{Views: []schemamodel.View{{Name: "t_v_check"}}}, wantColumn: "t_v_check2", wantTable: "t_v_check1"},
+		{name: "a view of another schema", objects: schemamodel.Database{Views: []schemamodel.View{{Name: "s2.t_v_check"}}}, wantColumn: "t_v_check", wantTable: "t_v_check1"},
+		{name: "a function", objects: schemamodel.Database{Functions: []schemamodel.Function{{Name: "t_v_check"}}}, wantColumn: "t_v_check2", wantTable: "t_v_check1"},
+		{
+			name:       "a procedure",
+			objects:    schemamodel.Database{Functions: []schemamodel.Function{{Name: "dbo.t_v_check", Kind: schemamodel.FunctionKindProcedure}}},
+			wantColumn: "t_v_check2", wantTable: "t_v_check1",
+		},
+		{name: "a sequence", objects: schemamodel.Database{Sequences: []schemamodel.Sequence{{Name: "t_v_check"}}}, wantColumn: "t_v_check2", wantTable: "t_v_check1"},
+		{name: "a trigger", objects: schemamodel.Database{Triggers: []schemamodel.Trigger{{Name: "t_v_check", Table: "u"}}}, wantColumn: "t_v_check2", wantTable: "t_v_check1"},
+		{
+			name:       "a table holding the table CHECK's name",
+			objects:    schemamodel.Database{Tables: []schemamodel.Table{{StructName: "W", Name: "T_V_CHECK1"}}},
+			wantColumn: "t_v_check", wantTable: "t_v_check2",
+		},
+		{
+			name:       "a default holding the table CHECK's name",
+			objects:    schemamodel.Database{Fields: []schemamodel.Field{{StructName: "U", Name: "n", DefaultConstraintName: "t_v_check1"}}},
+			wantColumn: "t_v_check", wantTable: "t_v_check2",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := checkNamingDatabase(schemamodel.Constraint{
+				StructName: "T", Table: "t", Type: "CHECK", Name: "t_v_check1", NameDerived: true, CheckExpression: "v < 10",
+			})
+			database.Tables = append(database.Tables, test.objects.Tables...)
+			database.Fields = append(database.Fields, test.objects.Fields...)
+			database.Views, database.Functions = test.objects.Views, test.objects.Functions
+			database.Sequences, database.Triggers = test.objects.Sequences, test.objects.Triggers
+
+			assigned := schemaprep.AssignDefaultCheckNames(database, platform.SQLServer)
+
+			c.Assert(assigned.Fields[0].CheckName, qt.Equals, test.wantColumn)
+			c.Assert(assigned.Constraints[0].Name, qt.Equals, test.wantTable)
+			c.Assert(database.Constraints[0].Name, qt.Equals, "t_v_check1")
+		})
+	}
+}
+
 // A server that names a CHECK itself is left to name it, since the comparison
 // looks for the name that server gives; and a schema with nothing to name is
 // the input itself.
