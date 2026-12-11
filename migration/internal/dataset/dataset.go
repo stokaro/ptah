@@ -13,17 +13,21 @@
 //     refuses what would break a key: a mask that is not injective on a key
 //     column, a foreign key whose two sides are masked differently, a
 //     reference cycle, a generated table with no unique source for a key. It
-//     then selects, masks and generates the rows in memory.
+//     then selects, masks and generates the rows in memory, asking the engine
+//     to compare keys as the database compares them and to name every value
+//     the column's type would round or cut, which it refuses.
 //   - [Plan.Load] writes the rows, parents first, through an [Engine].
 //
 // No message the package returns quotes a value read from a file: a refusal
-// names the file, the line, the table and the column.
+// names the file, the line, the table and the column, and an engine reports a
+// database error by its code and the names it carries.
 package dataset
 
 import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 )
 
 // Fixed ceilings on what one manifest may read or produce. A manifest may set
@@ -43,6 +47,9 @@ const (
 	// the digest of a low-cardinality column cheap to reverse by hashing every
 	// candidate.
 	MinSaltBytes = 16
+	// MinSaltDistinctBytes is the fewest different bytes a HASH salt holds,
+	// so a salt of one repeated character is refused however long it is.
+	MinSaltDistinctBytes = 8
 )
 
 // ErrRefused is what every refusal matches with errors.Is: a dataset the
@@ -74,15 +81,40 @@ type Table struct {
 // Column is one column of a [Table].
 type Column struct {
 	Name string
-	// Type is the type name a value is cast to on insert, without length or
-	// precision, so an over-long value fails rather than being truncated.
+	// Type is the column's type as the catalog spells it, with its length,
+	// precision or scale, for messages.
 	Type string
-	// Kind classifies Type for the generators and masks; see the Kind
+	// CastType is the type a value is parsed as on insert: Type without the
+	// length, precision or scale, which the column then applies as an insert
+	// applies it, so a value too long for the column fails rather than being
+	// cut.
+	CastType string
+	// Kind classifies the type for the generators and masks; see the Kind
 	// constants. A type the package does not classify has an empty Kind.
 	Kind Kind
 	// MaxLength is the character limit of a bounded text type, and zero for
 	// an unbounded one.
 	MaxLength int
+	// Scale is the number of decimal digits a Bounded numeric column keeps,
+	// negative for one that rounds to tens or beyond. It means nothing for a
+	// column that is not Bounded.
+	Scale int
+	// Bounded reports a length, precision or scale that can make the stored
+	// value differ from the written one: a numeric scale or a fractional
+	// second precision rounds, and a character or bit length cuts or pads.
+	// The loader refuses a value the column would change; see
+	// [Engine.Changes].
+	Bounded bool
+	// BlankPadded reports a fixed-length character type, which ignores
+	// trailing spaces when it compares, so a mask reads a value without them.
+	BlankPadded bool
+	// Collation is the column's collation, qualified and quoted, and empty
+	// for a type that has none.
+	Collation string
+	// Nondeterministic reports a collation under which two strings that
+	// differ in bytes can be equal, so a mask could give equal keys
+	// different values.
+	Nondeterministic bool
 	// NotNull reports a NOT NULL column.
 	NotNull bool
 	// HasDefault reports a column the server fills when an insert omits it.
@@ -90,6 +122,8 @@ type Column struct {
 	// UniqueDefault reports a default the server makes unique per row: an
 	// identity column or a sequence default.
 	UniqueDefault bool
+	// GeneratedAlways reports an identity column an insert cannot name.
+	GeneratedAlways bool
 	// Computed reports a column the server computes and an insert cannot
 	// name.
 	Computed bool
@@ -134,18 +168,53 @@ type ForeignKey struct {
 }
 
 // Engine is what the loader needs from a database engine. Every call runs in
-// the transaction the load holds, so a failure leaves no row behind.
+// the transaction the load holds, so a failure leaves no row behind. No error
+// an engine returns may quote a value it was given or read: a message names
+// tables, columns, constraints and error codes only.
 type Engine interface {
 	// Describe reads the shape of the table a manifest names, written as
 	// `table` or `schema.table`.
 	Describe(ctx context.Context, tx *sql.Tx, name string) (Table, error)
-	// Insert writes rows into table. Each row holds one value per column, in
-	// the order columns names them; an invalid value is NULL.
+	// Classes compares tuples the way the engine compares keys: it returns
+	// one class per tuple, and two tuples share a class exactly when every
+	// value equals the other under its column's type and collation. Each
+	// tuple holds one value per column, in order, and none is NULL.
+	Classes(ctx context.Context, tx *sql.Tx, columns []Column, tuples [][]string) ([]int64, error)
+	// Changes returns, in ascending order, the indexes of the values that
+	// column would store as a different value: rounded to its scale or
+	// precision, or cut or padded to its length. It is asked only about a
+	// [Column.Bounded] column, and never about a NULL.
+	Changes(ctx context.Context, tx *sql.Tx, column Column, values []string) ([]int, error)
+	// Insert writes rows into table, each holding one value per column in
+	// the order columns names them, with NULL for an invalid value. A
+	// statement the engine refuses is reported as a [*RowError] naming the
+	// rows the statement carried.
 	Insert(ctx context.Context, tx *sql.Tx, table Table, columns []string, rows [][]sql.NullString) error
+	// Advance moves every sequence that numbers one of columns past the
+	// largest value the table holds in that column, or below the smallest
+	// for a descending sequence, so a later insert that takes the default
+	// does not collide with a loaded row. A sequence already past it stays
+	// where it is.
+	Advance(ctx context.Context, tx *sql.Tx, table Table, columns []string) error
 	// Values reads the non-null values of one column of the table named
-	// table, as text, in a stable order, and at most limit of them.
+	// table, as text, ordered by the bytes of that text whatever the
+	// column's collation, and at most limit of them.
 	Values(ctx context.Context, tx *sql.Tx, table, column string, limit int) ([]string, error)
 }
+
+// RowError is a statement [Engine.Insert] could not run, located: First and
+// Last index the first and the last of the rows it carried, so the loader can
+// name the file lines.
+type RowError struct {
+	First, Last int
+	Err         error
+}
+
+func (e *RowError) Error() string {
+	return fmt.Sprintf("rows %d to %d: %v", e.First+1, e.Last+1, e.Err)
+}
+
+func (e *RowError) Unwrap() error { return e.Err }
 
 // Record is what a load did, with no value in it: where the rows came from,
 // how they were chosen and masked, and how many were written.

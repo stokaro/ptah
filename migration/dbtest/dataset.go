@@ -147,11 +147,11 @@ func (r *runner) runDataset(ctx context.Context, step *DatasetStep) (passed bool
 	if loaded == nil || r.datasetEngine == nil {
 		return false, "dataset failed: the run did not read this manifest"
 	}
-	statements, err := r.statements()
-	if err != nil {
-		return false, fmt.Sprintf("dataset failed: %v", err)
-	}
-	record, err := dataset.Apply(ctx, statements, r.datasetEngine, loaded)
+	// The loader composes its own statements, so it runs them in a
+	// transaction on the connection rather than on the handle that carries
+	// the author's SQL to a provider. The engines it has serve database/sql
+	// connections only.
+	record, err := dataset.Apply(ctx, r.conn, r.datasetEngine, loaded)
 	if errors.Is(err, ErrDatasetRefused) {
 		return false, fmt.Sprintf("dataset refused, no row loaded: %v", err)
 	}

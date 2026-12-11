@@ -88,12 +88,12 @@ func TestOpen_FailurePath(t *testing.T) {
 		{
 			name:     "a row ceiling above the fixed one",
 			manifest: "limits: {max_rows: 1000001}\ntables:\n  - {table: t, csv: t.csv}\n",
-			wantErr:  `.*: limits.max_rows must be between 1 and 1000000`,
+			wantErr:  `.*: limits.max_rows must be between 1 and 1000000; 0 or no value keeps 1000000`,
 		},
 		{
 			name:     "a file ceiling above the fixed one",
 			manifest: "limits: {max_file_bytes: 67108865}\ntables:\n  - {table: t, csv: t.csv}\n",
-			wantErr:  `.*: limits.max_file_bytes must be between 1 and 67108864`,
+			wantErr:  `.*: limits.max_file_bytes must be between 1 and 67108864; 0 or no value keeps 67108864`,
 		},
 		{
 			name:     "a file over its byte limit",
@@ -158,6 +158,25 @@ func TestOpen_FailurePath(t *testing.T) {
 			files:    map[string]string{"t.csv": csv},
 			env:      map[string]string{"PTAH_DATASET_TEST_SALT": "short"},
 			wantErr:  `.*: table t: salt_env PTAH_DATASET_TEST_SALT holds fewer than 16 bytes`,
+		},
+		{
+			name:     "a salt variable with too few different bytes",
+			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [email], method: HASH, salt_env: PTAH_DATASET_TEST_SALT}]}\n",
+			files:    map[string]string{"t.csv": csv},
+			env:      map[string]string{"PTAH_DATASET_TEST_SALT": strings.Repeat("abcdefg", 5)},
+			wantErr:  `.*: table t: salt_env PTAH_DATASET_TEST_SALT holds fewer than 8 different bytes`,
+		},
+		{
+			name:     "a salt variable the system sets",
+			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [email], method: HASH, salt_env: PATH}]}\n",
+			files:    map[string]string{"t.csv": csv},
+			wantErr:  `.*: table t: salt_env PATH names a variable the system or the CI service sets, whose value is not secret; .*`,
+		},
+		{
+			name:     "a salt variable a CI service sets",
+			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [email], method: HASH, salt_env: github_sha}]}\n",
+			files:    map[string]string{"t.csv": csv},
+			wantErr:  `.*: table t: salt_env github_sha names a variable the system or the CI service sets, whose value is not secret; .*`,
 		},
 		{
 			name:     "an unknown mask method",

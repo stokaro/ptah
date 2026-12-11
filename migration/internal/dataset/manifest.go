@@ -3,7 +3,6 @@ package dataset
 import (
 	"bytes"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/csv"
 	"encoding/hex"
 	"errors"
@@ -129,7 +128,7 @@ type sourceTable struct {
 	spec tableSpec
 	// header and rows hold a CSV file; line[i] is the file line of rows[i].
 	header []string
-	rows   [][]sql.NullString
+	rows   []row
 	line   []int
 	sha256 string
 	masks  []datamask.Mask
@@ -232,10 +231,10 @@ func readBounded(path string, limit int64, what string) ([]byte, error) {
 
 func (m *manifest) validate() error {
 	if m.Limits.MaxRows < 0 || m.Limits.MaxRows > MaxTableRows {
-		return refusef("limits.max_rows must be between 1 and %d", MaxTableRows)
+		return refusef("limits.max_rows must be between 1 and %d; 0 or no value keeps %d", MaxTableRows, MaxTableRows)
 	}
 	if m.Limits.MaxFileBytes < 0 || m.Limits.MaxFileBytes > MaxFileBytes {
-		return refusef("limits.max_file_bytes must be between 1 and %d", MaxFileBytes)
+		return refusef("limits.max_file_bytes must be between 1 and %d; 0 or no value keeps %d", MaxFileBytes, MaxFileBytes)
 	}
 	if len(m.Tables) == 0 {
 		return refusef("the manifest lists no table")
@@ -349,12 +348,9 @@ func compileMasks(specs []maskSpec) ([]datamask.Mask, error) {
 			Token: spec.Token, KeepRight: spec.KeepRight, Match: spec.Match, With: spec.With,
 		}
 		if spec.SaltEnv != "" {
-			salt, found := os.LookupEnv(spec.SaltEnv)
-			switch {
-			case !found:
-				return nil, refusef("salt_env %s is not set", spec.SaltEnv)
-			case len(salt) < MinSaltBytes:
-				return nil, refusef("salt_env %s holds fewer than %d bytes", spec.SaltEnv, MinSaltBytes)
+			salt, err := readSalt(spec.SaltEnv)
+			if err != nil {
+				return nil, err
 			}
 			mask.Salt = salt
 		}
@@ -364,6 +360,54 @@ func compileMasks(specs []maskSpec) ([]datamask.Mask, error) {
 		masks = append(masks, mask)
 	}
 	return masks, nil
+}
+
+// publicVariables are environment variables whose values are not secret:
+// the operating system or a CI service sets them, and anyone who can read a
+// build log or guess the host knows them. A digest keyed by one is as easy
+// to reverse as an unkeyed one. The prefixes are matched as written, and
+// every name without regard to case, as Windows reads them.
+var (
+	publicVariables = []string{
+		"PATH", "HOME", "USER", "USERNAME", "LOGNAME", "SHELL", "PWD", "OLDPWD", "HOSTNAME",
+		"TMPDIR", "TMP", "TEMP", "LANG", "LANGUAGE", "TERM", "USERPROFILE", "COMPUTERNAME",
+		"SYSTEMROOT", "WINDIR", "CI",
+	}
+	publicPrefixes = []string{"LC_", "GITHUB_", "RUNNER_"}
+)
+
+// readSalt reads a HASH mask's salt from the environment variable name and
+// refuses one that is not a secret: a variable the system sets, or a value
+// too short or too uniform to key a digest.
+func readSalt(name string) (string, error) {
+	upper := strings.ToUpper(name)
+	if slices.Contains(publicVariables, upper) ||
+		slices.ContainsFunc(publicPrefixes, func(prefix string) bool { return strings.HasPrefix(upper, prefix) }) {
+		return "", refusef("salt_env %s names a variable the system or the CI service sets, "+
+			"whose value is not secret; name a variable that holds a secret of its own", name)
+	}
+	salt, found := os.LookupEnv(name)
+	switch {
+	case !found:
+		return "", refusef("salt_env %s is not set", name)
+	case len(salt) < MinSaltBytes:
+		return "", refusef("salt_env %s holds fewer than %d bytes", name, MinSaltBytes)
+	case distinctBytes(salt) < MinSaltDistinctBytes:
+		return "", refusef("salt_env %s holds fewer than %d different bytes", name, MinSaltDistinctBytes)
+	}
+	return salt, nil
+}
+
+func distinctBytes(text string) int {
+	var seen [256]bool
+	count := 0
+	for i := range len(text) {
+		if !seen[text[i]] {
+			seen[text[i]] = true
+			count++
+		}
+	}
+	return count
 }
 
 func (g *generateSpec) validate() error {
@@ -557,6 +601,9 @@ func (t *sourceTable) readRecords(reader *csv.Reader) error {
 	if err != nil {
 		return refusef("csv %s: %v", t.spec.CSV, err)
 	}
+	// A byte order mark is an encoding marker, not part of the first
+	// column's name.
+	header[0] = strings.TrimPrefix(header[0], "\ufeff")
 	seen := make(map[string]bool)
 	for _, column := range header {
 		if column == "" || seen[column] {
@@ -569,6 +616,8 @@ func (t *sourceTable) readRecords(reader *csv.Reader) error {
 	if t.spec.Null != nil {
 		null = *t.spec.Null
 	}
+	// The record's slice is reused; packFields copies the fields out of it.
+	reader.ReuseRecord = true
 	for {
 		record, err := reader.Read()
 		if errors.Is(err, io.EOF) {
@@ -581,11 +630,7 @@ func (t *sourceTable) readRecords(reader *csv.Reader) error {
 			return refusef("csv %s has more than the limit of %d rows", t.spec.CSV, t.maxRows)
 		}
 		line, _ := reader.FieldPos(0)
-		row := make([]sql.NullString, len(record))
-		for i, field := range record {
-			row[i] = sql.NullString{String: field, Valid: field != null}
-		}
-		t.rows = append(t.rows, row)
+		t.rows = append(t.rows, packFields(record, null))
 		t.line = append(t.line, line)
 	}
 }

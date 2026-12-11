@@ -842,10 +842,12 @@ func (dc *DatabaseConnection) QueryRowContext(ctx context.Context, query string,
 
 // BeginTx starts a transaction on the connection's pool.
 //
-// It sits beside Query and Exec above and delegates the same way. The caller
-// that needs it is `ptah-compat script`, whose exec and loop kinds run an
-// operator's statements as one unit: everything or nothing, which is a promise
-// only a transaction can keep (stokaro/ptah#1017).
+// It sits beside Query and Exec above and delegates the same way. Two callers
+// need it, each for a promise only a transaction can keep: `ptah-compat
+// script`, whose exec and loop kinds run an operator's statements as one unit,
+// everything or nothing (stokaro/ptah#1017), and the dataset step of a
+// migration test, which writes rows it composed itself and leaves none behind
+// when it stops. A native connection refuses it.
 //
 // A schema operation should not reach for this. The writer and the executor
 // carry dialect handling, dry-run and the safety gates, and a caller driving a
