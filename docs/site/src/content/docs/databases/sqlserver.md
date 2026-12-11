@@ -882,6 +882,15 @@ Server refuses to drop a key that a foreign key references with error 3725. One 
 schema points at the new key comes back after the new key. The rollback runs the
 same steps the other way.
 
+A foreign key that the schema keeps unchanged over the old columns goes before the
+old key too, and comes back unchanged after the new keys, so the schema gives those
+columns a key of their own, such as a `UNIQUE`. This holds for a foreign key in another
+schema the read covers. The rollback drops that `UNIQUE` before it adds the foreign key back:
+SQL Server binds the foreign key to one of the keys over its columns, so added while
+the `UNIQUE` stands, it may take the `UNIQUE`, and the drop after it fails with error
+3725. A foreign key in a schema the read leaves out is not seen, and the apply fails
+with error 3725; name its schema in `--schemas`.
+
 ## Unique constraints and checks nobody named
 
 A `UNIQUE` on the table with no name, in a SQL schema file, takes
@@ -894,13 +903,23 @@ the server gives it.
 A `CHECK` written on a column with no name takes `<table>_<column>_check`, numbered
 past every name the schema declares, and an unnamed one on the table that reads the
 same column is numbered past it: `n int CHECK (n > 0), CHECK (n < 100)` holds
-`t_n_check` and `t_n_check1`. Constraint names are unique in a schema, so a `CHECK` on
-column `n` of `t` takes `t_n_check1` where another table declares `t_n_check` for a
-`CHECK`, a primary key, a unique constraint, a foreign key or a default, or where a
-table is named `t_n_check`. An index name does not count, because SQL Server keeps
-index names per table. The names compare without case, because the default collation,
-`SQL_Latin1_General_CP1_CI_AS`, refuses `t_n_check` beside `T_N_CHECK` with error 2714.
-Under a case-sensitive collation this only passes over a name that was free.
+`t_n_check` and `t_n_check1`.
+
+SQL Server keeps constraints in one namespace per schema with the tables, views,
+sequences, routines and triggers of the schema. So a `CHECK` on column `n` of `t`,
+written on the column or on the table, takes `t_n_check1` where the schema holds
+`t_n_check` as one of these:
+
+- a `CHECK`, a primary key, a unique constraint, a foreign key or a default of
+  another table;
+- a table, a view or a sequence;
+- a function, a procedure or a trigger.
+
+An index name does not count, because SQL Server keeps index names per table. A
+synonym or a security policy of that name is not counted, and the apply fails with
+error 2714. The names compare without case, because the default collation,
+`SQL_Latin1_General_CP1_CI_AS`, refuses `t_n_check` beside `T_N_CHECK` with error
+2714. Under a case-sensitive collation this only passes over a name that was free.
 
 `schema inspect` writes a `CHECK` the server named as a `check` block with no label.
 The block takes `<table>_check`, numbered `<table>_check_2` and on past every name the
@@ -1164,7 +1183,10 @@ renames the key back, after its own column change has dropped the name.
 
 A default goes with the column changes, before the `CHECK` comes back, so a
 named default that the file drops, or gives another name, frees the name too.
-This holds on any table, the `CHECK`'s own included.
+This holds on any table, the `CHECK`'s own included. A default of a column that
+the file drops goes with its column, so it does not hold the name either; the
+plan for such a file stops at the column removal, which SQL Server plans refuse,
+and the message says so.
 
 Where that name is not free, the plan is refused before any statement runs,
 and the message names the constraint that holds it. The comparison reads every
@@ -1211,7 +1233,11 @@ while the index stands. A computed column takes no change.
 
 A change of nullability is refused the same way where the server refuses it:
 `NULL` to `NOT NULL` under an index or a unique constraint, `NOT NULL` to
-`NULL` under a primary key, and either under a computed column. `NOT NULL` to
+`NULL` under a primary key the file keeps, and either under a computed column.
+A primary key that the file drops goes first, and its column takes `NULL` after
+it. A column that gains a primary key takes `NOT NULL` before the key is added,
+because SQL Server refuses a key over a nullable column with error 8111. The
+rollback of each runs the same steps the other way. `NOT NULL` to
 `NULL` under an index is planned, but its rollback is `NULL` to `NOT NULL`, so
 `migrations generate` refuses it. A `CHECK`, a default and a foreign key take a
 change of nullability in place.
