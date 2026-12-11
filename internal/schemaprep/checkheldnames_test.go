@@ -7,6 +7,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mssql/mssqlschema"
@@ -24,6 +25,21 @@ func synonymObject(schema, name string) schemaext.Object {
 // takes the default, marked as defaulted.
 func policyObject(schema, name string) schemaext.Object {
 	return schemaext.Object{Ref: mssqlschema.SecurityPolicyRef(schema, name), Value: &mssqlschema.DesiredSecurityPolicy{}}
+}
+
+// observedSynonymObject is a synonym schema.name for dbo.u a read found.
+func observedSynonymObject(schema, name string) schemaext.Object {
+	value := &synonym.ObservedSynonym{Synonym: synonym.Synonym{Schema: schema, Name: name, Target: "dbo.u"}}
+	return schemaext.Object{Ref: value.Ref(), Value: value}
+}
+
+// observedPolicyObject is a security policy schema.name a read found, keyed
+// under a connection whose default schema is defaultSchema: an empty schema
+// takes that default, marked as defaulted.
+func observedPolicyObject(defaultSchema, schema, name string) schemaext.Object {
+	semantics := identifier.ForDialect(platform.SQLServer)
+	semantics.DefaultSchema = defaultSchema
+	return schemaext.Object{Ref: mssqlschema.SecurityPolicyRefWith(semantics, schema, name), Value: &mssqlschema.ObservedSecurityPolicy{}}
 }
 
 // liveNamesPairing is a database that holds no CHECK and holds names in the
@@ -136,15 +152,28 @@ func TestAssignConstraintNamesAgainst_PassesOverHeldNames(t *testing.T) {
 // AssignConstraintNamesBeside names the CHECKs as the comparison will, past
 // the names the database's feature objects hold, so the names a comparison
 // asks the server about include the ones it gives; a nil holder names them as
-// AssignDefaultConstraintNames does. The input keeps its names.
+// AssignDefaultConstraintNames does. The input keeps its names. A policy in
+// the default schema of a connection that names another one is in the schema
+// of t, which takes that default too.
 func TestAssignConstraintNamesBeside_HappyPath(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		features []schemaext.Object
 		want     string
 	}{
-		{name: "a live security policy", features: []schemaext.Object{policyObject("", "t_v_check")}, want: "t_v_check1"},
-		{name: "a live synonym of another schema", features: []schemaext.Object{synonymObject("s2", "t_v_check")}, want: "t_v_check"},
+		{name: "a live security policy", features: []schemaext.Object{observedPolicyObject("dbo", "", "t_v_check")}, want: "t_v_check1"},
+		{
+			name:     "a live security policy in the default schema the connection names",
+			features: []schemaext.Object{observedPolicyObject("app", "", "t_v_check")},
+			want:     "t_v_check1",
+		},
+		{
+			name:     "a live security policy of another schema",
+			features: []schemaext.Object{observedPolicyObject("dbo", "s2", "t_v_check")},
+			want:     "t_v_check",
+		},
+		{name: "a live synonym", features: []schemaext.Object{observedSynonymObject("", "t_v_check")}, want: "t_v_check1"},
+		{name: "a live synonym of another schema", features: []schemaext.Object{observedSynonymObject("s2", "t_v_check")}, want: "t_v_check"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
