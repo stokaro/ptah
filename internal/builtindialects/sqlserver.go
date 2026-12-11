@@ -351,7 +351,11 @@ END`,
 				// form an NVARCHAR default takes, measured on SQL Server 2025.
 				NationalStringDefaults: true,
 			},
-			Keys: descriptor.KeyGrammar{IndexKeywords: []string{"KEY", "INDEX"}},
+			// Measured on SQL Server 2025: ADD CONSTRAINT u_b PRIMARY KEY (k)
+			// on a table that holds u_a PRIMARY KEY (id) answers error 1779,
+			// "Table 'u' already has a primary key defined on it".
+			Constraints: descriptor.ConstraintGrammar{PrimaryKeyDroppedFirst: true},
+			Keys:        descriptor.KeyGrammar{IndexKeywords: []string{"KEY", "INDEX"}},
 			// Measured on SQL Server 2025 (17.0.5065.9): CREATE UNIQUE
 			// CLUSTERED INDEX i ON dbo.v (a) indexes a view created WITH
 			// SCHEMABINDING, and sys.indexes reports CLUSTERED for it.

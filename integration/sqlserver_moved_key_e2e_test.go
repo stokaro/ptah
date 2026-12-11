@@ -1,0 +1,135 @@
+//go:build integration
+
+package integration_test
+
+import (
+	"strings"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+)
+
+// The schema k1r holds and declares: u's primary key is t_n_check, on id, and
+// c1 and c2 reference it; the file moves the key to k without a name, drops
+// c1's foreign key and points c2's at k, and widens t.n under a CHECK the
+// server named.
+var (
+	k1rReferences = []string{
+		"CREATE TABLE c1 (id int PRIMARY KEY, u_id int CONSTRAINT fk1 REFERENCES u (id))",
+		"CREATE TABLE c2 (id int PRIMARY KEY, u_id int CONSTRAINT fk2 REFERENCES u (id))",
+		"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))",
+		"INSERT INTO t VALUES (1, 5)",
+	}
+	k1rMoved = "CREATE TABLE u (id int NOT NULL, k int NOT NULL PRIMARY KEY);\n" +
+		"CREATE TABLE c1 (id int PRIMARY KEY, u_id int);\n" +
+		"CREATE TABLE c2 (id int PRIMARY KEY, u_id int CONSTRAINT fk2 REFERENCES u (k));\n"
+)
+
+// TestMigrationsMoveOrRenameASQLServerKey_HappyPath generates, applies and
+// rolls back a migration that moves or renames a primary key, reads the keys,
+// the foreign keys and the CHECKs back after the up and after the down, and
+// finds the database synced with the file after the up and with the held
+// statements after the down.
+//
+//   - A primary key a foreign key references moves to another column, and the
+//     foreign key follows it. SQL Server refuses to drop the key while the
+//     foreign key stands with error 3725, so the foreign key leaves first and
+//     comes back after the new key (stokaro/ptah#7393).
+//   - A primary key moves under another name. SQL Server holds one key per
+//     table and refuses the new one with error 1779 while the old one stands,
+//     so the old key goes first.
+//   - The two remedies the refusal of k1r gives: the CHECK named in the same
+//     change, and the key renamed in a change of its own, then k1r itself; and
+//     the key moved and renamed in the same change.
+func TestMigrationsMoveOrRenameASQLServerKey_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		held     []string
+		document string
+		up       []string
+		down     []string
+	}{
+		{
+			name: "a primary key a foreign key references moves",
+			held: []string{
+				"CREATE TABLE u (id int NOT NULL, k int NOT NULL, CONSTRAINT u_pk PRIMARY KEY (id))",
+				"INSERT INTO u VALUES (1, 1)",
+				"CREATE TABLE c2 (id int PRIMARY KEY, uid int, CONSTRAINT fk2 FOREIGN KEY (uid) REFERENCES u (id))",
+				"INSERT INTO c2 VALUES (1, 1)",
+			},
+			document: "CREATE TABLE u (id int NOT NULL, k int NOT NULL PRIMARY KEY);\n" +
+				"CREATE TABLE c2 (id int PRIMARY KEY, uid int, CONSTRAINT fk2 FOREIGN KEY (uid) REFERENCES u (k));\n",
+			up:   []string{"c2.* PK (id)", "c2.fk2 F -> u (k)", "u.u_pk PK (k)"},
+			down: []string{"c2.* PK (id)", "c2.fk2 F -> u (id)", "u.u_pk PK (id)"},
+		},
+		{
+			name:     "a primary key moves under another name",
+			held:     []string{"CREATE TABLE u (id int NOT NULL, k int NOT NULL, CONSTRAINT u_a PRIMARY KEY (id))"},
+			document: "CREATE TABLE u (id int NOT NULL, k int NOT NULL, CONSTRAINT u_b PRIMARY KEY (k));\n",
+			up:       []string{"u.u_b PK (k)"},
+			down:     []string{"u.u_a PK (id)"},
+		},
+		{
+			name:     "k1r with the CHECK named in the same change",
+			held:     append([]string{"CREATE TABLE u (id int NOT NULL, k int NOT NULL, CONSTRAINT t_n_check PRIMARY KEY (id))"}, k1rReferences...),
+			document: k1rMoved + "CREATE TABLE t (id int PRIMARY KEY, n bigint CONSTRAINT ck_n CHECK (n > 0));\n",
+			up: []string{
+				"c1.* PK (id)", "c2.* PK (id)", "c2.fk2 F -> u (k)", "t.* PK (id)", "t.ck_n C ([n]>(0))", "u.t_n_check PK (k)",
+			},
+			down: []string{
+				"c1.* PK (id)", "c1.fk1 F -> u (id)", "c2.* PK (id)", "c2.fk2 F -> u (id)", "t.* C ([n]>(0))", "t.* PK (id)",
+				"u.t_n_check PK (id)",
+			},
+		},
+		{
+			name: "k1r's key renamed in a change of its own",
+			held: append([]string{"CREATE TABLE u (id int NOT NULL, k int NOT NULL, CONSTRAINT t_n_check PRIMARY KEY (id))"}, k1rReferences...),
+			document: "CREATE TABLE u (id int NOT NULL, k int NOT NULL, CONSTRAINT u_pk2 PRIMARY KEY (id));\n" +
+				"CREATE TABLE c1 (id int PRIMARY KEY, u_id int CONSTRAINT fk1 REFERENCES u (id));\n" +
+				"CREATE TABLE c2 (id int PRIMARY KEY, u_id int CONSTRAINT fk2 REFERENCES u (id));\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n",
+			up: []string{
+				"c1.* PK (id)", "c1.fk1 F -> u (id)", "c2.* PK (id)", "c2.fk2 F -> u (id)", "t.* C ([n]>(0))", "t.* PK (id)",
+				"u.u_pk2 PK (id)",
+			},
+			down: []string{
+				"c1.* PK (id)", "c1.fk1 F -> u (id)", "c2.* PK (id)", "c2.fk2 F -> u (id)", "t.* C ([n]>(0))", "t.* PK (id)",
+				"u.t_n_check PK (id)",
+			},
+		},
+		{
+			name:     "k1r with the key moved under another name in the same change",
+			held:     append([]string{"CREATE TABLE u (id int NOT NULL, k int NOT NULL, CONSTRAINT t_n_check PRIMARY KEY (id))"}, k1rReferences...),
+			document: strings.Replace(k1rMoved, "k int NOT NULL PRIMARY KEY", "k int NOT NULL CONSTRAINT u_pk2 PRIMARY KEY", 1) + "CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
+			up: []string{
+				"c1.* PK (id)", "c2.* PK (id)", "c2.fk2 F -> u (k)", "t.* PK (id)", "t.t_n_check C ([n]>(0))", "u.u_pk2 PK (k)",
+			},
+			down: []string{
+				"c1.* PK (id)", "c1.fk1 F -> u (id)", "c2.* PK (id)", "c2.fk2 F -> u (id)", "t.* C ([n]>(0))", "t.* PK (id)",
+				"u.t_n_check PK (id)",
+			},
+		},
+		{
+			name:     "k1r after its key was renamed",
+			held:     append([]string{"CREATE TABLE u (id int NOT NULL, k int NOT NULL, CONSTRAINT u_pk2 PRIMARY KEY (id))"}, k1rReferences...),
+			document: k1rMoved + "CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
+			up: []string{
+				"c1.* PK (id)", "c2.* PK (id)", "c2.fk2 F -> u (k)", "t.* PK (id)", "t.t_n_check C ([n]>(0))", "u.u_pk2 PK (k)",
+			},
+			down: []string{
+				"c1.* PK (id)", "c1.fk1 F -> u (id)", "c2.* PK (id)", "c2.fk2 F -> u (id)", "t.* C ([n]>(0))", "t.* PK (id)",
+				"u.u_pk2 PK (id)",
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			up, down := sqlServerRoundTrip(c, test.held, test.document, sqlServerConstraintRows, sqlServerConstraintRows)
+
+			c.Assert(up, qt.DeepEquals, test.up)
+			c.Assert(down, qt.DeepEquals, test.down)
+		})
+	}
+}

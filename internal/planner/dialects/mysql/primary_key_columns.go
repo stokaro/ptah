@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/objectlookup"
@@ -229,8 +230,11 @@ func (p *Planner) columnsWithoutKeyOwnedChanges(columns []difftypes.ColumnDiff, 
 // key that go ahead of the additions, for a target that sets
 // Grammar.Constraints.PrimaryKeyDroppedFirst: a table that gains a primary key
 // in the plan and loses its old one under another name. Measured on Oracle Free
-// 23.26, the ADD answers ORA-02260 while the old key stands, and the removal
-// step runs after the additions.
+// 23.26, the ADD answers ORA-02260 while the old key stands, and SQL Server
+// 2025 answers error 1779; the removal step runs after the additions. A key
+// the plan renames in place is not among them
+// ([difftypes.ConstraintAdditionInfo.RenamedFrom]): dropped here, the key is
+// gone before the rename runs.
 func (p *Planner) primaryKeyRemovalsBeforeAdditions(diff *difftypes.SchemaDiff, semantics identifier.Semantics) []difftypes.ConstraintRemovalInfo {
 	if !primaryKeysDroppedFirst.Get(p.targetDialect()) {
 		return nil
@@ -240,11 +244,14 @@ func (p *Planner) primaryKeyRemovalsBeforeAdditions(diff *difftypes.SchemaDiff, 
 		if !strings.EqualFold(info.Type, "PRIMARY KEY") || info.TableName == "" {
 			continue
 		}
+		renamed := slices.ContainsFunc(diff.ConstraintsAdded, func(add difftypes.ConstraintAdditionInfo) bool {
+			return add.RenamedFrom != "" && constraintscope.Identity(semantics, add.TableName, add.RenamedFrom) == info.Identity
+		})
 		replaced := slices.ContainsFunc(diff.ConstraintsAdded, func(add difftypes.ConstraintAdditionInfo) bool {
 			return strings.EqualFold(add.Type, "PRIMARY KEY") && objectlookup.Same(add.TableName, info.TableName, semantics) &&
 				!objectlookup.Contains(diff.TablesAdded.Names(), add.TableName, semantics)
 		})
-		if replaced {
+		if replaced && !renamed {
 			removals = append(removals, info)
 		}
 	}

@@ -1420,6 +1420,45 @@ func (p *Planner) releaseForeignKeysOverMovedKeys(diff *difftypes.SchemaDiff, pl
 	}
 }
 
+// releaseForeignKeysOverDroppedKeys adds to plan, on SQL Server, the foreign
+// keys the diff removes or changes that reference a table whose primary key
+// or unique constraint the diff removes. SQL Server refuses to drop a key a
+// foreign key references with error 3725, and the plan drops a key it moves to
+// other columns at the additions, before the removals, so the foreign keys
+// leave first, with the drops step 4 writes. One the diff changes comes back
+// with the additions, after the key it references: the plan adds keys ahead of
+// foreign keys. A key the diff renames in place keeps its columns and its
+// index, and a foreign key over it stays where it is
+// ([difftypes.ConstraintAdditionInfo.RenamedFrom]).
+func (p *Planner) releaseForeignKeysOverDroppedKeys(diff *difftypes.SchemaDiff, plan *columnTypeForeignKeyPlan) {
+	if diff == nil || p.targetDialect() != platform.SQLServer {
+		return
+	}
+	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	renamed := make(map[constraintHostKey]bool)
+	for _, add := range diff.ConstraintsAdded {
+		if add.RenamedFrom != "" {
+			renamed[constraintscope.Identity(semantics, add.TableName, add.RenamedFrom)] = true
+		}
+	}
+	losesKey := make(map[string]bool)
+	for _, info := range diff.ConstraintsRemoved {
+		kind := strings.ToUpper(strings.TrimSpace(info.Type))
+		if (kind == "PRIMARY KEY" || kind == "UNIQUE") && !renamed[info.Identity] {
+			losesKey[semantics.QualifiedTableIdentityKey(info.TableName)] = true
+		}
+	}
+	for _, info := range diff.ForeignKeysRemovedWithTables {
+		if _, done := plan.dropped[info.Identity]; done || !losesKey[semantics.QualifiedTableIdentityKey(info.ForeignTable)] {
+			continue
+		}
+		plan.drops = append(plan.drops, p.dropConstraintNode(difftypes.ConstraintRemovalInfo{
+			Name: info.Name, TableName: info.TableName, Type: "FOREIGN KEY",
+		}))
+		plan.dropped[info.Identity] = struct{}{}
+	}
+}
+
 // releaseForeignKeysOverColumnKeyDrops adds to plan the foreign keys the diff
 // removes or changes that reference a column alone whose own key the column
 // change drops. They leave ahead of the column changes, where Oracle's
@@ -2326,6 +2365,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	checks := p.planColumnChangeChecks(diff)
 	fkPlan := p.planColumnTypeForeignKeyChanges(diff)
 	p.releaseForeignKeysOverMovedKeys(diff, &fkPlan)
+	p.releaseForeignKeysOverDroppedKeys(diff, &fkPlan)
 	p.releaseForeignKeysOverColumnKeyDrops(diff, &fkPlan)
 	p.releaseForeignKeysOverHeldKeys(diff, &fkPlan)
 	p.releaseForeignKeysOverReplacements(diff, &fkPlan)

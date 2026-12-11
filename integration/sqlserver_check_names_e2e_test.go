@@ -221,6 +221,55 @@ func sqlServerNamedCheckRows(c *qt.C, url string) []string {
 	return checks
 }
 
+// sqlServerConstraintRows lists the keys, foreign keys, CHECKs and defaults
+// of the database outside the migration history, as `<table>.<name> <kind>
+// <columns, condition or column and value>`, sorted. A name the server chose
+// differs from one database to the next and is written as `*`.
+func sqlServerConstraintRows(c *qt.C, url string) []string {
+	c.Helper()
+	rows, err := connectDevDialect(c, url).QueryContext(c.Context(), `
+		SELECT row FROM (
+			SELECT CONCAT(OBJECT_NAME(k.parent_object_id) COLLATE DATABASE_DEFAULT, '.',
+				CASE WHEN k.is_system_named = 1 THEN N'*' ELSE k.name COLLATE DATABASE_DEFAULT END, ' ', k.type COLLATE DATABASE_DEFAULT, ' (',
+				(SELECT STRING_AGG(c.name COLLATE DATABASE_DEFAULT, ',') WITHIN GROUP (ORDER BY ic.key_ordinal)
+					FROM sys.index_columns ic JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+					WHERE ic.object_id = k.parent_object_id AND ic.index_id = k.unique_index_id), ')') AS row,
+				OBJECT_NAME(k.parent_object_id) AS host
+			FROM sys.key_constraints k
+			UNION ALL
+			SELECT CONCAT(OBJECT_NAME(f.parent_object_id) COLLATE DATABASE_DEFAULT, '.', f.name COLLATE DATABASE_DEFAULT, ' F -> ',
+				OBJECT_NAME(f.referenced_object_id) COLLATE DATABASE_DEFAULT, ' (',
+				(SELECT STRING_AGG(c.name COLLATE DATABASE_DEFAULT, ',') WITHIN GROUP (ORDER BY fc.constraint_column_id)
+					FROM sys.foreign_key_columns fc JOIN sys.columns c ON c.object_id = fc.referenced_object_id AND c.column_id = fc.referenced_column_id
+					WHERE fc.constraint_object_id = f.object_id), ')'),
+				OBJECT_NAME(f.parent_object_id)
+			FROM sys.foreign_keys f
+			UNION ALL
+			SELECT CONCAT(OBJECT_NAME(k.parent_object_id) COLLATE DATABASE_DEFAULT, '.',
+				CASE WHEN k.is_system_named = 1 THEN N'*' ELSE k.name COLLATE DATABASE_DEFAULT END, ' C ', k.definition COLLATE DATABASE_DEFAULT),
+				OBJECT_NAME(k.parent_object_id)
+			FROM sys.check_constraints k
+			UNION ALL
+			SELECT CONCAT(OBJECT_NAME(d.parent_object_id) COLLATE DATABASE_DEFAULT, '.',
+				CASE WHEN d.is_system_named = 1 THEN N'*' ELSE d.name COLLATE DATABASE_DEFAULT END, ' D ',
+				COL_NAME(d.parent_object_id, d.parent_column_id) COLLATE DATABASE_DEFAULT, ' ', d.definition COLLATE DATABASE_DEFAULT),
+				OBJECT_NAME(d.parent_object_id)
+			FROM sys.default_constraints d
+		) AS held
+		WHERE host NOT LIKE N'schema[_]migrations%'
+		ORDER BY row`)
+	c.Assert(err, qt.IsNil)
+	defer rows.Close()
+	var held []string
+	for rows.Next() {
+		var row string
+		c.Assert(rows.Scan(&row), qt.IsNil)
+		held = append(held, row)
+	}
+	c.Assert(rows.Err(), qt.IsNil)
+	return held
+}
+
 // sqlServerMigrationRoundTrip builds a database with the held statements,
 // generates the migration of the schema file document against it, applies the
 // migration, and rolls it back. It asserts that each step succeeds and that
@@ -228,6 +277,13 @@ func sqlServerNamedCheckRows(c *qt.C, url string) []string {
 // statements after the down, and answers the CHECKs the up and the down leave,
 // as [sqlServerNamedCheckRows] and [sqlServerCheckRows] write them.
 func sqlServerMigrationRoundTrip(c *qt.C, held []string, document string) (up, down []string) {
+	c.Helper()
+	return sqlServerRoundTrip(c, held, document, sqlServerNamedCheckRows, sqlServerCheckRows)
+}
+
+// sqlServerRoundTrip is [sqlServerMigrationRoundTrip] reading the database
+// after the up with readUp and after the down with readDown.
+func sqlServerRoundTrip(c *qt.C, held []string, document string, readUp, readDown func(*qt.C, string) []string) (up, down []string) {
 	c.Helper()
 	database := sqlServerTableOf(c, held...)
 	file := sqlServerSchemaFile(c, document)
@@ -239,14 +295,14 @@ func sqlServerMigrationRoundTrip(c *qt.C, held []string, document string) (up, d
 	applied := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database,
 		"--migrations-dir", migrations, "--allow-destructive")
 	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
-	up = sqlServerNamedCheckRows(c, database)
+	up = readUp(c, database)
 	again := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "diff", "--from", database, "--to", file)
 	c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
 	c.Assert(again.Stdout, qt.Contains, "Schemas are synced")
 	rolledBack := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "down", "--db-url", database,
 		"--migrations-dir", migrations, "--target", "0", "--confirm")
 	c.Assert(rolledBack.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", rolledBack.Stdout, rolledBack.Stderr))
-	down = sqlServerCheckRows(c, database)
+	down = readDown(c, database)
 	restored := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "diff", "--from", database, "--to", before)
 	c.Assert(restored.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", restored.Stdout, restored.Stderr))
 	c.Assert(restored.Stdout, qt.Contains, "Schemas are synced")
