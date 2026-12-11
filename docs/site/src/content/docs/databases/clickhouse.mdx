@@ -803,9 +803,11 @@ Before it replays a statement, the replay reads the settings the session
 changes, from `system.settings WHERE changed`. It refuses the session when one
 of them is outside the families below, on every run, `PTAH_TRUST_REPLAY_SQL=1`
 included. A setting whose value is the server's default changes nothing and
-replays. A history that needs another setting writes it with `SET` or
-`SETTINGS`. The rules above decide those statements, and production runs them
-the same way.
+replays. The server's default is the value the server is built with, which the
+`default` column of `system.settings` holds, not the value of the server's
+default settings profile. A history that needs another setting writes it with
+`SET` or `SETTINGS`. The rules above decide those statements, and production
+runs them the same way.
 
 The allowed families bound or report the work and change nothing else:
 
@@ -835,10 +837,13 @@ The allowed families bound or report the work and change nothing else:
   profile may set, refuses a table engine that is not replicated in a
   `Replicated` database, and replays too.
 
-The refusal names every refused setting, with its value:
+The refusal names every refused setting. It prints the value of a number, a
+boolean, a span of time or an enumeration, cut to 64 characters, and withholds
+the value of every other type, since a string, a map or a URI can hold a
+password:
 
 ```text
-Error: checkpoint generation failed: the dev session changes settings from the server's defaults, which the dev URL's query string or a settings profile of the connection's user sets, not the history, and the clickhouse replay guard runs a history only under the server's defaults, apart from settings that bound or report the work: flatten_nested = "0", session_timezone = "America/New_York"; remove each from the URL, or give the dev connection a user whose settings profile leaves it at the server's default; a history that needs one sets it with SET or SETTINGS
+Error: checkpoint generation failed: the dev session changes settings from the server's defaults, which the dev URL's query string or a settings profile of the connection's user sets, not the history, and the clickhouse replay guard runs a history only under the server's defaults, apart from settings that bound or report the work: flatten_nested = "0", session_timezone (value withheld); remove each from the URL, or give the dev connection a user whose settings profile leaves it at the server's default; a history that needs one sets it with SET or SETTINGS
 ```
 
 On a managed server, the default settings profile may change a setting outside
@@ -849,7 +854,9 @@ changed, with the default value, and the replay reads it as unchanged.
 Measured on 26.11:
 a user whose profile sets `database_replicated_allow_only_replicated_engine`
 to `0` on a server whose default profile sets `1` lists it as `0`, and the
-replay runs.
+replay runs. Since the default is the built-in one, the replay then runs under
+the server's built-in defaults rather than under the profile production runs
+under.
 
 Some settings change the read itself, and the replay names them where it can:
 

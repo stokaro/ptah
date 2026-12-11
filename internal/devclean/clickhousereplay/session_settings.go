@@ -22,13 +22,29 @@ import (
 // anything else of the session, and refuses each one that does more than
 // bound or report the work ([refuseChangedSettings], [sessionSettingAllowed]).
 //
+// The server's default is the value the server is built with, which the
+// default column of system.settings reads, not the value of the server's
+// default settings profile: on 26.11 with Keeper, whose default profile sets
+// database_replicated_allow_only_replicated_engine to 1, the setting is
+// listed as changed with 1 on a plain connection, and its default reads 0. So
+// on a managed server the replay runs under the built-in defaults rather than
+// the profile production runs under.
+//
 // A setting the URL sets to its default is not listed as changed, and one a
-// settings profile sets to its default is, with that value: measured on 26.11
-// with Keeper, whose default profile sets
-// database_replicated_allow_only_replicated_engine to 1, a user whose own
-// profile sets it to 0, its default, lists it as changed with 0. The session
-// runs under the server's default then, so the guard reads a value equal to
-// the default as unchanged, apart from [hiddenValueSettings].
+// settings profile sets to its default is, with that value: measured on the
+// same server, a user whose own profile sets
+// database_replicated_allow_only_replicated_engine to 0 lists it as changed
+// with 0. The session runs under the server's default then, so the guard
+// reads a value equal to the default as unchanged, apart from
+// [hiddenValueSettings].
+//
+// A refusal prints the value of a setting only where the server's type for it
+// is a number, a boolean, a span of time or an enumeration
+// ([numericSettingTypes], [enumSettingTypes]), cut to
+// [printedValueLength] characters. A value of every other type is withheld:
+// a String, a Map or a URI can hold a credential, and on 24.10
+// format_avro_schema_registry_url = 'http://user:password@host/' lists the
+// password in system.settings, where 26.11 masks it.
 //
 // Some settings change the guard's own read of system.settings. Measured on
 // both lines:
@@ -52,22 +68,29 @@ import (
 //     nothing the read returns.
 
 // changedSettingsQuery reads the hex of additional_table_filters, then a line
-// for each setting the session changes: its name, the hex of its value and
-// the hex of the server's default, which may hold a tab or a line break.
+// for each setting the session changes: its name, the hex of its value, the
+// hex of the server's default, both of which may hold a tab or a line break,
+// and its type.
 const changedSettingsQuery = `SELECT concat(hex(toString(getSetting('additional_table_filters'))), '\n', ` +
-	`arrayStringConcat(groupArray(concat(name, '\t', hex(value), '\t', hex(default))), '\n')) ` +
+	`arrayStringConcat(groupArray(concat(name, '\t', hex(value), '\t', hex(default), '\t', type)), '\n')) ` +
 	`FROM system.settings WHERE changed`
 
 // changedSetting is a setting the session changes from the server's default,
-// with the value the session gives it and the server's default.
+// with the value the session gives it, the server's default and the server's
+// type for it.
 type changedSetting struct {
 	name         string
 	value        string
 	defaultValue string
+	settingType  string
 }
 
-// tableFiltersSetting is the setting the read takes from getSetting.
-const tableFiltersSetting = "additional_table_filters"
+// tableFiltersSetting is the setting the read takes from getSetting, and
+// tableFiltersType its type on both lines.
+const (
+	tableFiltersSetting = "additional_table_filters"
+	tableFiltersType    = "Map"
+)
 
 // readChangedSettings returns the settings session changes, additional_table_filters
 // first when it filters a table. A read with no row is a [*replay.SessionRefusal];
@@ -93,18 +116,24 @@ func readChangedSettings(ctx context.Context, session replay.Session) ([]changed
 	}
 	var settings []changedSetting
 	if string(filters) != "{}" {
-		settings = append(settings, changedSetting{name: tableFiltersSetting, value: string(filters), defaultValue: "{}"})
+		settings = append(settings, changedSetting{
+			name: tableFiltersSetting, value: string(filters), defaultValue: "{}", settingType: tableFiltersType,
+		})
 	}
 	for line := range strings.Lines(lines) {
-		name, rest, named := strings.Cut(strings.TrimSuffix(line, "\n"), "\t")
-		valueHex, defaultHex, valued := strings.Cut(rest, "\t")
-		value, valueErr := hex.DecodeString(valueHex)
-		defaultValue, defaultErr := hex.DecodeString(defaultHex)
-		if !named || !valued || valueErr != nil || defaultErr != nil {
+		fields := strings.Split(strings.TrimSuffix(line, "\n"), "\t")
+		if len(fields) != 4 {
 			return nil, fmt.Errorf("read the settings the dev session changes: the server listed %q", line)
 		}
-		if name != tableFiltersSetting {
-			settings = append(settings, changedSetting{name: name, value: string(value), defaultValue: string(defaultValue)})
+		value, valueErr := hex.DecodeString(fields[1])
+		defaultValue, defaultErr := hex.DecodeString(fields[2])
+		if valueErr != nil || defaultErr != nil {
+			return nil, fmt.Errorf("read the settings the dev session changes: the server listed %q", line)
+		}
+		if fields[0] != tableFiltersSetting {
+			settings = append(settings, changedSetting{
+				name: fields[0], value: string(value), defaultValue: string(defaultValue), settingType: fields[3],
+			})
 		}
 	}
 	return settings, nil
@@ -122,7 +151,7 @@ var hiddenValueSettings = map[string]bool{"limit": true, "offset": true, "page":
 // its SQL included. A setting whose value is the server's default changes
 // nothing, apart from [hiddenValueSettings], whose value the read does not
 // see. The refusal names every refused setting, in the order the server lists
-// them, with its value.
+// them, with its value where [changedSetting.printed] prints it.
 func refuseChangedSettings(ctx context.Context, session replay.Session, scope replay.Scope) error {
 	settings, err := readChangedSettings(ctx, session)
 	if err != nil {
@@ -138,7 +167,7 @@ func refuseChangedSettings(ctx context.Context, session replay.Session, scope re
 			refused = append(refused, setting.name+" (the server lists it and hides its value from this read)")
 			continue
 		}
-		refused = append(refused, fmt.Sprintf("%s = %q", setting.name, setting.value))
+		refused = append(refused, setting.printed())
 	}
 	if len(refused) == 0 {
 		return nil
@@ -149,4 +178,54 @@ func refuseChangedSettings(ctx context.Context, session replay.Session, scope re
 		"or report the work: " + strings.Join(refused, ", ") + "; remove each from the URL, or give the dev " +
 		"connection a user whose settings profile leaves it at the server's default; a history that needs one " +
 		"sets it with SET or SETTINGS"}
+}
+
+// printedValueLength is the most characters of a value a refusal prints.
+const printedValueLength = 64
+
+// printed is how a refusal names the setting: with its value quoted where the
+// server's type for it is a number, a boolean, a span of time or an
+// enumeration, cut to [printedValueLength] characters and followed by an
+// ellipsis where it is longer, and with "(value withheld)" for every other
+// type, a type the guard does not know included.
+func (s changedSetting) printed() string {
+	if !numericSettingTypes[s.settingType] && !enumSettingTypes[s.settingType] {
+		return s.name + " (value withheld)"
+	}
+	if value := []rune(s.value); len(value) > printedValueLength {
+		return fmt.Sprintf("%s = %q...", s.name, string(value[:printedValueLength]))
+	}
+	return fmt.Sprintf("%s = %q", s.name, s.value)
+}
+
+// enumSettingTypes are the setting types whose value is a word, or a list of
+// words, from a set the server holds. Measured with `SELECT DISTINCT type FROM
+// system.settings` on 26.11.2.4 and 24.10.4.191, they are every type of
+// either line that is not one of [numericSettingTypes] and not String, Char,
+// Map, URI or Timezone. A type a later line adds is withheld until it is
+// listed here.
+var enumSettingTypes = map[string]bool{
+	"AggregateFunctionInputFormat": true, "AlterUpdateMode": true, "ArrowCompression": true,
+	"ArrowFlightDescriptorType": true, "ArrowUnsupportedTypes": true, "CapnProtoEnumComparingMode": true,
+	"DateTimeInputFormat": true, "DateTimeOutputFormat": true, "DateTimeOverflowBehavior": true,
+	"DecorrelationJoinKind": true, "DeduplicateInsertMode": true, "DeduplicateInsertSelectMode": true,
+	"DefaultDatabaseEngine": true, "DefaultTableEngine": true, "Dialect": true, "DistributedCacheLogMode": true,
+	"DistributedCachePoolBehaviourOnLimit": true, "DistributedDDLOutputMode": true, "DistributedProductMode": true,
+	"EscapingRule": true, "ExplainQueryPlanDefault": true, "FileLikeEngineDefaultPartitionStrategy": true,
+	"GeoJSONUnsupportedGeometryHandling": true, "GeoToH3ArgumentOrder": true, "HashJoinLayout": true,
+	"IcebergMetadataLogLevel": true, "IdentifierQuotingRule": true, "IdentifierQuotingStyle": true,
+	"InputFormatColumnMatchingCaseSensitivity": true, "IntervalOutputFormat": true, "JemallocProfileFormat": true,
+	"JoinAlgorithm": true, "JoinOrderAlgorithm": true, "JoinOrderConflictDetector": true, "JoinStrictness": true,
+	"LightweightDeleteMode": true, "LightweightMutationProjectionMode": true, "LoadBalancing": true,
+	"LocalFSReadMethod": true, "LogQueriesType": true, "LogsLevel": true, "MsgPackUUIDRepresentation": true,
+	"MySQLDataTypesSupport": true, "ORCCompression": true, "ObjectStorageGranularityLevel": true,
+	"OverflowMode": true, "OverflowModeGroupBy": true, "ParallelReplicasCustomKeyFilterType": true,
+	"ParallelReplicasMode": true, "ParquetCompression": true, "ParquetVersion": true,
+	"QueryCacheNondeterministicFunctionHandling": true, "QueryCacheSystemTableHandling": true,
+	"QueryResultCacheNondeterministicFunctionHandling": true, "QueryResultCacheSystemTableHandling": true,
+	"S3UriStyle": true, "SQLSecurityType": true, "SchemaInferenceMode": true, "SetOperationMode": true,
+	"ShortCircuitFunctionEvaluation": true, "SkipUnavailableShardsMode": true, "SnappyMode": true,
+	"StreamingHandleErrorMode": true, "TextIndexPostingListApplyMode": true,
+	"TextIndexPostingsIntersectionAlgorithm": true, "TotalsMode": true, "TransactionsWaitCSNMode": true,
+	"UniqueKeyProbeImplementation": true, "UpdateParallelMode": true, "VectorSearchFilterStrategy": true,
 }

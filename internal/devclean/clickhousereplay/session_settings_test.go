@@ -43,49 +43,63 @@ func sessionRefusal(listed string) string {
 func TestSessionGuardValidateSession_FailurePathChangedSetting(t *testing.T) {
 	tests := []struct {
 		name    string
-		changed [][3]string
+		changed [][4]string
 		filters string
 		listed  string
 	}{
-		{name: "a Nested column kept", changed: [][3]string{{"flatten_nested", "0", "1"}}, listed: `flatten_nested = "0"`},
-		{name: "a join's columns made Nullable", changed: [][3]string{{"join_use_nulls", "1", "0"}}, listed: `join_use_nulls = "1"`},
-		{name: "inferred columns not Nullable", changed: [][3]string{{"schema_inference_make_columns_nullable", "0", "3"}}, listed: `schema_inference_make_columns_nullable = "0"`},
-		{name: "a CAST that keeps Nullable", changed: [][3]string{{"cast_keep_nullable", "1", "0"}}, listed: `cast_keep_nullable = "1"`},
-		{name: "aggregates of nothing as NULL", changed: [][3]string{{"aggregate_functions_null_for_empty", "1", "0"}}, listed: `aggregate_functions_null_for_empty = "1"`},
-		{name: "a default table engine", changed: [][3]string{{"default_table_engine", "Log", "MergeTree"}}, listed: `default_table_engine = "Log"`},
-		{name: "invalid typed JSON paths skipped", changed: [][3]string{{"type_json_skip_invalid_typed_paths", "1", "0"}}, listed: `type_json_skip_invalid_typed_paths = "1"`},
-		{name: "materialized columns written", changed: [][3]string{{"insert_allow_materialized_columns", "1", "0"}}, listed: `insert_allow_materialized_columns = "1"`},
-		{name: "a date and time input format", changed: [][3]string{{"date_time_input_format", "best_effort", "basic"}}, listed: `date_time_input_format = "best_effort"`},
-		{name: "a session time zone", changed: [][3]string{{"session_timezone", "America/New_York", ""}}, listed: `session_timezone = "America/New_York"`},
-		{name: "a suspicious type allowed", changed: [][3]string{{"allow_suspicious_low_cardinality_types", "1", "0"}}, listed: `allow_suspicious_low_cardinality_types = "1"`},
-		{name: "an experimental type allowed", changed: [][3]string{{"allow_experimental_json_type", "1", "0"}}, listed: `allow_experimental_json_type = "1"`},
-		{name: "a deprecated syntax allowed", changed: [][3]string{{"allow_deprecated_syntax_for_merge_tree", "1", "0"}}, listed: `allow_deprecated_syntax_for_merge_tree = "1"`},
-		{name: "omitted fields not defaulted", changed: [][3]string{{"input_format_defaults_for_omitted_fields", "0", "1"}}, listed: `input_format_defaults_for_omitted_fields = "0"`},
-		{name: "no merge on insert", changed: [][3]string{{"optimize_on_insert", "0", "1"}}, listed: `optimize_on_insert = "0"`},
-		{name: "NULL matched by IN", changed: [][3]string{{"transform_null_in", "1", "0"}}, listed: `transform_null_in = "1"`},
-		{name: "an async insert that does not wait", changed: [][3]string{{"wait_for_async_insert", "0", "1"}}, listed: `wait_for_async_insert = "0"`},
-		{name: "rows dropped as errors", changed: [][3]string{{"input_format_allow_errors_num", "100", "0"}}, listed: `input_format_allow_errors_num = "100"`},
-		{name: "an ALTER that does not wait", changed: [][3]string{{"alter_sync", "0", "1"}}, listed: `alter_sync = "0"`},
-		{name: "a format override", changed: [][3]string{{"input_format", "Values", ""}}, listed: `input_format = "Values"`},
-		{name: "a grammar setting", changed: [][3]string{{"allow_settings_after_format_in_insert", "1", "0"}}, listed: `allow_settings_after_format_in_insert = "1"`},
-		{name: "a dialect", changed: [][3]string{{"dialect", "kusto", "clickhouse"}}, listed: `dialect = "kusto"`},
-		{name: "a result filter", changed: [][3]string{{"additional_result_filter", "1", ""}}, listed: `additional_result_filter = "1"`},
-		{name: "table filters that hide the changed settings", filters: "{'system.settings':'NOT changed'}", listed: `additional_table_filters = "\{'system.settings':'NOT changed'\}"`},
-		{name: "an overflow mode that breaks", changed: [][3]string{{"result_overflow_mode", "break", "throw"}}, listed: `result_overflow_mode = "break"`},
-		{name: "a database other than the URL's", changed: [][3]string{{"database", "prod", ""}}, listed: `database = "prod"`},
-		{name: "limit, whose value the read does not see", changed: [][3]string{{"limit", "0", "0"}}, listed: `limit \(the server lists it and hides its value from this read\)`},
-		{name: "offset, whose value the read does not see", changed: [][3]string{{"offset", "0", "0"}}, listed: `offset \(the server lists it and hides its value from this read\)`},
-		{name: "page, whose value the read does not see", changed: [][3]string{{"page", "0", "0"}}, listed: `page \(the server lists it and hides its value from this read\)`},
+		{name: "a Nested column kept", changed: [][4]string{{"flatten_nested", "0", "1", "Bool"}}, listed: `flatten_nested = "0"`},
+		{name: "a join's columns made Nullable", changed: [][4]string{{"join_use_nulls", "1", "0", "Bool"}}, listed: `join_use_nulls = "1"`},
+		{name: "inferred columns not Nullable", changed: [][4]string{{"schema_inference_make_columns_nullable", "0", "3", "UInt64Auto"}}, listed: `schema_inference_make_columns_nullable = "0"`},
+		{name: "a CAST that keeps Nullable", changed: [][4]string{{"cast_keep_nullable", "1", "0", "Bool"}}, listed: `cast_keep_nullable = "1"`},
+		{name: "aggregates of nothing as NULL", changed: [][4]string{{"aggregate_functions_null_for_empty", "1", "0", "Bool"}}, listed: `aggregate_functions_null_for_empty = "1"`},
+		{name: "a default table engine", changed: [][4]string{{"default_table_engine", "Log", "MergeTree", "DefaultTableEngine"}}, listed: `default_table_engine = "Log"`},
+		{name: "invalid typed JSON paths skipped", changed: [][4]string{{"type_json_skip_invalid_typed_paths", "1", "0", "Bool"}}, listed: `type_json_skip_invalid_typed_paths = "1"`},
+		{name: "materialized columns written", changed: [][4]string{{"insert_allow_materialized_columns", "1", "0", "Bool"}}, listed: `insert_allow_materialized_columns = "1"`},
+		{name: "a date and time input format", changed: [][4]string{{"date_time_input_format", "best_effort", "basic", "DateTimeInputFormat"}}, listed: `date_time_input_format = "best_effort"`},
+		{name: "a session time zone", changed: [][4]string{{"session_timezone", "America/New_York", "", "Timezone"}}, listed: `session_timezone \(value withheld\)`},
+		{name: "a suspicious type allowed", changed: [][4]string{{"allow_suspicious_low_cardinality_types", "1", "0", "Bool"}}, listed: `allow_suspicious_low_cardinality_types = "1"`},
+		{name: "an experimental type allowed", changed: [][4]string{{"allow_experimental_json_type", "1", "0", "Bool"}}, listed: `allow_experimental_json_type = "1"`},
+		{name: "a deprecated syntax allowed", changed: [][4]string{{"allow_deprecated_syntax_for_merge_tree", "1", "0", "Bool"}}, listed: `allow_deprecated_syntax_for_merge_tree = "1"`},
+		{name: "omitted fields not defaulted", changed: [][4]string{{"input_format_defaults_for_omitted_fields", "0", "1", "Bool"}}, listed: `input_format_defaults_for_omitted_fields = "0"`},
+		{name: "no merge on insert", changed: [][4]string{{"optimize_on_insert", "0", "1", "Bool"}}, listed: `optimize_on_insert = "0"`},
+		{name: "NULL matched by IN", changed: [][4]string{{"transform_null_in", "1", "0", "Bool"}}, listed: `transform_null_in = "1"`},
+		{name: "an async insert that does not wait", changed: [][4]string{{"wait_for_async_insert", "0", "1", "Bool"}}, listed: `wait_for_async_insert = "0"`},
+		{name: "rows dropped as errors", changed: [][4]string{{"input_format_allow_errors_num", "100", "0", "UInt64"}}, listed: `input_format_allow_errors_num = "100"`},
+		{name: "an ALTER that does not wait", changed: [][4]string{{"alter_sync", "0", "1", "UInt64"}}, listed: `alter_sync = "0"`},
+		{name: "a format override", changed: [][4]string{{"input_format", "Values", "", "String"}}, listed: `input_format \(value withheld\)`},
+		{name: "a grammar setting", changed: [][4]string{{"allow_settings_after_format_in_insert", "1", "0", "Bool"}}, listed: `allow_settings_after_format_in_insert = "1"`},
+		{name: "a dialect", changed: [][4]string{{"dialect", "kusto", "clickhouse", "Dialect"}}, listed: `dialect = "kusto"`},
+		{name: "a result filter", changed: [][4]string{{"additional_result_filter", "1", "", "String"}}, listed: `additional_result_filter \(value withheld\)`},
+		{name: "table filters that hide the changed settings", filters: "{'system.settings':'NOT changed'}", listed: `additional_table_filters \(value withheld\)`},
+		{name: "an overflow mode that breaks", changed: [][4]string{{"result_overflow_mode", "break", "throw", "OverflowMode"}}, listed: `result_overflow_mode = "break"`},
+		{name: "a database other than the URL's", changed: [][4]string{{"database", "prod", "", "String"}}, listed: `database \(value withheld\)`},
+		{name: "limit, whose value the read does not see", changed: [][4]string{{"limit", "0", "0", "Double"}}, listed: `limit \(the server lists it and hides its value from this read\)`},
+		{name: "offset, whose value the read does not see", changed: [][4]string{{"offset", "0", "0", "Double"}}, listed: `offset \(the server lists it and hides its value from this read\)`},
+		{name: "page, whose value the read does not see", changed: [][4]string{{"page", "0", "0", "Double"}}, listed: `page \(the server lists it and hides its value from this read\)`},
 		{
 			name: "limit, beside what 26.11 lists for its read",
-			changed: [][3]string{
-				{"extremes", "0", "0"}, {"max_result_rows", "0", "0"}, {"max_result_bytes", "0", "0"}, {"limit", "0", "0"}, {"offset", "0", "0"},
-				{"database", "ptah_dev", ""}, {"enable_producing_buckets_out_of_order_in_aggregation", "0", "1"},
+			changed: [][4]string{
+				{"extremes", "0", "0", "Bool"}, {"max_result_rows", "0", "0", "UInt64"}, {"max_result_bytes", "0", "0", "UInt64"}, {"limit", "0", "0", "Double"}, {"offset", "0", "0", "Double"},
+				{"database", "ptah_dev", "", "String"}, {"enable_producing_buckets_out_of_order_in_aggregation", "0", "1", "Bool"},
 			},
 			listed: `limit \(the server lists it and hides its value from this read\), offset \(the server lists it and hides its value from this read\)`,
 		},
-		{name: "extremes on", changed: [][3]string{{"extremes", "1", "0"}, {"limit", "0", "0"}}, listed: `extremes = "1", limit \(.*\)`},
-		{name: "a value with a quote and a line break", changed: [][3]string{{"output_format", "a'b\nc", ""}}, listed: `output_format = "a'b\\nc"`},
+		{name: "extremes on", changed: [][4]string{{"extremes", "1", "0", "Bool"}, {"limit", "0", "0", "Double"}}, listed: `extremes = "1", limit \(.*\)`},
+		{name: "an enumeration value with a quote and a line break", changed: [][4]string{{"dialect", "a'b\nc", "clickhouse", "Dialect"}}, listed: `dialect = "a'b\\nc"`},
+		{
+			name:    "a URL with a user and a password",
+			changed: [][4]string{{"format_avro_schema_registry_url", "http://reguser:S3cretValue@127.0.0.1:9/", "", "URI"}},
+			listed:  `format_avro_schema_registry_url \(value withheld\)`,
+		},
+		{name: "a long string", changed: [][4]string{{"format_schema", strings.Repeat("x", 6000), "", "String"}}, listed: `format_schema \(value withheld\)`},
+		{name: "a string the server types Char", changed: [][4]string{{"format_csv_delimiter", ";", ",", "Char"}}, listed: `format_csv_delimiter \(value withheld\)`},
+		{name: "a type the guard does not know", changed: [][4]string{{"some_new_setting", "x", "y", "SomeNewType"}}, listed: `some_new_setting \(value withheld\)`},
+		{
+			name:    "a long enumeration value, cut",
+			changed: [][4]string{{"join_algorithm", "direct,hash,parallel_hash,full_sorting_merge,grace_hash,partial_merge,prefer_partial_merge", "direct,hash,ie_join", "JoinAlgorithm"}},
+			listed:  `join_algorithm = "direct,hash,parallel_hash,full_sorting_merge,grace_hash,partial_"\.\.\.`,
+		},
+		{name: "a number", changed: [][4]string{{"alter_sync", "0", "1", "UInt64"}}, listed: `alter_sync = "0"`},
 	}
 	for _, trusted := range []bool{false, true} {
 		for _, test := range tests {
@@ -106,75 +120,68 @@ func TestSessionGuardValidateSession_FailurePathChangedSetting(t *testing.T) {
 // in the order the server lists them, and none of the allowed ones.
 func TestSessionGuardValidateSession_FailurePathNamesEverySetting(t *testing.T) {
 	c := qt.New(t)
-	server := printingServer{sent: new([]string), changed: [][3]string{
-		{"database", "ptah_dev", ""}, {"flatten_nested", "0", "1"}, {"max_threads", "2", "auto(18)"},
-		{"session_timezone", "America/New_York", ""}, {"log_comment", "x", ""}, {"limit", "0", "0"},
+	server := printingServer{sent: new([]string), changed: [][4]string{
+		{"database", "ptah_dev", "", "String"}, {"flatten_nested", "0", "1", "Bool"}, {"max_rows_to_read", "1000000", "0", "UInt64"},
+		{"session_timezone", "America/New_York", "", "Timezone"}, {"log_comment", "x", "", "String"}, {"limit", "0", "0", "Double"},
 	}}
 
 	err := validateSession(c, server, replay.Scope{Database: "ptah_dev", TrustedSQL: true})
 
-	c.Assert(err, qt.ErrorMatches, sessionRefusal(`flatten_nested = "0", session_timezone = "America/New_York", `+
+	c.Assert(err, qt.ErrorMatches, sessionRefusal(`flatten_nested = "0", session_timezone \(value withheld\), `+
 		`limit \(the server lists it and hides its value from this read\)`))
 }
 
 // A session that changes only settings that bound or report the work is
-// accepted on every run: the limits with their overflow modes at throw, the
-// timeouts, threads and block size, the transport and reporting settings,
-// database where it names the URL's database, and what a plain connection
-// carries on 26.11 and on the integration suite's server with Keeper.
+// accepted on every run: the limits that add a bound, with their overflow
+// modes at throw, the transport and reporting settings, database where it
+// names the URL's database, and what a plain connection carries on 26.11 and
+// on the integration suite's server with Keeper.
 func TestSessionGuardValidateSession_HappyPathChangedSetting(t *testing.T) {
 	tests := []struct {
 		name    string
-		changed [][3]string
+		changed [][4]string
 		filters string
 	}{
 		{name: "nothing changed"},
 		{
 			name: "a settings profile that sets settings to the server's default",
-			changed: [][3]string{
-				{"join_use_nulls", "0", "0"}, {"database_replicated_allow_only_replicated_engine", "0", "0"},
-				{"session_timezone", "", ""},
+			changed: [][4]string{
+				{"join_use_nulls", "0", "0", "Bool"}, {"database_replicated_allow_only_replicated_engine", "0", "0", "Bool"},
+				{"session_timezone", "", "", "Timezone"},
 			},
 		},
 		{
 			name:    "what 26.11 lists at their defaults for a read under a limit",
-			changed: [][3]string{{"extremes", "0", "0"}, {"max_result_rows", "0", "0"}, {"max_result_bytes", "0", "0"}},
+			changed: [][4]string{{"extremes", "0", "0", "Bool"}, {"max_result_rows", "0", "0", "UInt64"}, {"max_result_bytes", "0", "0", "UInt64"}},
 		},
 		{name: "empty table filters", filters: "{}"},
 		{
 			name:    "what a plain connection changes on 26.11",
-			changed: [][3]string{{"database", "ptah_dev", ""}, {"enable_producing_buckets_out_of_order_in_aggregation", "0", "1"}},
+			changed: [][4]string{{"database", "ptah_dev", "", "String"}, {"enable_producing_buckets_out_of_order_in_aggregation", "0", "1", "Bool"}},
 		},
 		{
 			name: "what a plain connection changes on the server with Keeper",
-			changed: [][3]string{
-				{"database", "ptah_dev", ""}, {"database_replicated_allow_only_replicated_engine", "1", "0"},
-				{"enable_producing_buckets_out_of_order_in_aggregation", "0", "1"},
+			changed: [][4]string{
+				{"database", "ptah_dev", "", "String"}, {"database_replicated_allow_only_replicated_engine", "1", "0", "Bool"},
+				{"enable_producing_buckets_out_of_order_in_aggregation", "0", "1", "Bool"},
 			},
 		},
 		{
 			name: "limits",
-			changed: [][3]string{
-				{"max_execution_time", "60", "0"}, {"max_memory_usage", "10000000000", "0"}, {"max_rows_to_read", "1000", "0"},
-				{"max_query_size", "1048576", "262144"}, {"max_partitions_per_insert_block", "1000", "100"}, {"readonly", "1", "0"},
+			changed: [][4]string{
+				{"max_execution_time", "60", "0", "Seconds"}, {"max_memory_usage", "10000000000", "0", "UInt64"}, {"max_rows_to_read", "1000", "0", "UInt64"},
+				{"max_query_size", "100000", "262144", "UInt64"}, {"max_partitions_per_insert_block", "50", "100", "UInt64"}, {"readonly", "1", "0", "UInt64"},
 			},
 		},
 		{
 			name:    "limits with their overflow modes at throw",
-			changed: [][3]string{{"max_result_rows", "10", "0"}, {"result_overflow_mode", "throw", "throw"}, {"timeout_overflow_mode", "throw", "throw"}},
+			changed: [][4]string{{"max_result_rows", "10", "0", "UInt64"}, {"result_overflow_mode", "throw", "throw", "OverflowMode"}, {"timeout_overflow_mode", "throw", "throw", "OverflowMode"}},
 		},
-		{
-			name: "timeouts, threads and block size",
-			changed: [][3]string{
-				{"max_threads", "2", "auto(18)"}, {"max_insert_threads", "4", "auto(18)"}, {"max_block_size", "7", "65409"},
-				{"receive_timeout", "600", "300"}, {"lock_acquire_timeout", "30", "120"},
-			},
-		},
-		{name: "transport", changed: [][3]string{{"network_compression_method", "zstd", "ZSTD"}, {"max_network_bandwidth", "1000000", "0"}}},
-		{name: "reporting", changed: [][3]string{{"log_comment", "x", ""}, {"send_logs_level", "trace", "fatal"}, {"log_queries", "0", "1"}}},
+		{name: "transport", changed: [][4]string{{"network_compression_method", "zstd", "ZSTD", "String"}, {"max_network_bandwidth", "1000000", "0", "UInt64"}}},
+		{name: "reporting", changed: [][4]string{{"log_comment", "x", "", "String"}, {"send_logs_level", "trace", "fatal", "LogsLevel"}, {"log_queries", "0", "1", "Bool"}}},
 		{
 			name:    "the bounded URL the engine test replays",
-			changed: [][3]string{{"log_comment", "x", ""}, {"max_execution_time", "60", "0"}, {"max_threads", "2", "auto(18)"}},
+			changed: [][4]string{{"log_comment", "x", "", "String"}, {"max_execution_time", "60", "0", "Seconds"}, {"max_partitions_per_insert_block", "50", "100", "UInt64"}},
 		},
 	}
 	for _, trusted := range []bool{false, true} {
@@ -238,9 +245,11 @@ func TestSessionGuardValidateSession_FailurePathUnreadable(t *testing.T) {
 		},
 		{name: "filters that are not hex", text: "{}\n", wantErr: `read the settings the dev session changes: additional_table_filters: .*`},
 		{name: "a line without a value", text: "7B7D\nmax_threads", wantErr: `read the settings the dev session changes: the server listed "max_threads"`},
-		{name: "a value that is not hex", text: "7B7D\nmax_threads\tzz\t30", wantErr: `.*: the server listed "max_threads\\tzz\\t30"`},
+		{name: "a value that is not hex", text: "7B7D\nmax_threads\tzz\t30\tMaxThreads", wantErr: `.*: the server listed "max_threads\\tzz\\t30\\tMaxThreads"`},
 		{name: "a line without a default", text: "7B7D\nmax_threads\t32", wantErr: `.*: the server listed "max_threads\\t32"`},
-		{name: "a default that is not hex", text: "7B7D\nmax_threads\t32\tzz", wantErr: `.*: the server listed "max_threads\\t32\\tzz"`},
+		{name: "a default that is not hex", text: "7B7D\nmax_threads\t32\tzz\tMaxThreads", wantErr: `.*: the server listed "max_threads\\t32\\tzz\\tMaxThreads"`},
+		{name: "a line without a type", text: "7B7D\nmax_threads\t32\t3330", wantErr: `.*: the server listed "max_threads\\t32\\t3330"`},
+		{name: "a line with a field too many", text: "7B7D\nmax_threads\t32\t3330\tMaxThreads\tx", wantErr: `.*: the server listed "max_threads\\t32\\t3330\\tMaxThreads\\tx"`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -254,3 +263,4 @@ func TestSessionGuardValidateSession_FailurePathUnreadable(t *testing.T) {
 		})
 	}
 }
+

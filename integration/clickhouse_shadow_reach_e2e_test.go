@@ -1214,7 +1214,8 @@ func sessionSettingRefusal(listed string) string {
 // before it runs a statement. Under flatten_nested=0 the server keeps the
 // Nested column that it splits into arrays otherwise, and under
 // session_timezone=America/New_York the INSERT stores another instant, so
-// either history replays on the connection as it would run nowhere else.
+// either history replays on the connection as it would run nowhere else. The
+// refusal withholds the value of a setting of a text type.
 func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 	const (
 		nested  = "CREATE TABLE nested_t (n Nested(a UInt8, b String)) ENGINE = MergeTree ORDER BY tuple()"
@@ -1232,7 +1233,7 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 			engine:     dbtarget.ClickHouse,
 			connection: "?input_format=Values",
 			step:       "INSERT INTO local_t FORMAT CSV\n(toString(throwIf(1, 'x')))",
-			wantErr:    sessionSettingRefusal(`input_format = "Values"`),
+			wantErr:    sessionSettingRefusal(`input_format \(value withheld\)`),
 		},
 		{
 			name:       "26.11/settings after the format",
@@ -1267,14 +1268,14 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 			engine:     dbtarget.ClickHouse,
 			connection: "?additional_table_filters=%7B%27system.settings%27%3A%27NOT%20changed%27%7D",
 			step:       "INSERT INTO local_t VALUES ('a')",
-			wantErr:    sessionSettingRefusal(`additional_table_filters = "\{'system.settings':'NOT changed'\}"`),
+			wantErr:    sessionSettingRefusal(`additional_table_filters \(value withheld\)`),
 		},
 		{
 			name:       "24.10/table filters that hide the changed settings",
 			engine:     dbtarget.ClickHouse2410,
 			connection: "?additional_table_filters=%7B%27system.settings%27%3A%27NOT%20changed%27%7D",
 			step:       "INSERT INTO local_t VALUES ('a')",
-			wantErr:    sessionSettingRefusal(`additional_table_filters = "\{'system.settings':'NOT changed'\}"`),
+			wantErr:    sessionSettingRefusal(`additional_table_filters \(value withheld\)`),
 		},
 		{name: "26.11/a Nested column kept", engine: dbtarget.ClickHouse, connection: "?flatten_nested=0", step: nested, wantErr: sessionSettingRefusal(`flatten_nested = "0"`)},
 		{name: "24.10/a Nested column kept", engine: dbtarget.ClickHouse2410, connection: "?flatten_nested=0", step: nested, wantErr: sessionSettingRefusal(`flatten_nested = "0"`)},
@@ -1283,21 +1284,21 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 			engine:     dbtarget.ClickHouse,
 			connection: "?session_timezone=America/New_York",
 			step:       instant,
-			wantErr:    sessionSettingRefusal(`session_timezone = "America/New_York"`),
+			wantErr:    sessionSettingRefusal(`session_timezone \(value withheld\)`),
 		},
 		{
 			name:       "24.10/a session time zone",
 			engine:     dbtarget.ClickHouse2410,
 			connection: "?session_timezone=America/New_York",
 			step:       instant,
-			wantErr:    sessionSettingRefusal(`session_timezone = "America/New_York"`),
+			wantErr:    sessionSettingRefusal(`session_timezone \(value withheld\)`),
 		},
 		{
 			name:       "26.11/every refused setting named, the bounding ones left out",
 			engine:     dbtarget.ClickHouse,
-			connection: "?session_timezone=America/New_York&max_threads=2&flatten_nested=0",
+			connection: "?session_timezone=America/New_York&max_rows_to_read=1000000&flatten_nested=0",
 			step:       nested,
-			wantErr:    sessionSettingRefusal(`flatten_nested = "0", session_timezone = "America/New_York"`),
+			wantErr:    sessionSettingRefusal(`flatten_nested = "0", session_timezone \(value withheld\)`),
 		},
 	}
 

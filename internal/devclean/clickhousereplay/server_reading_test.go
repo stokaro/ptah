@@ -57,12 +57,13 @@ func settingTypeLines(settings map[string]string) string {
 }
 
 // changedSettingLines renders settings as the guard's read of the settings a
-// session changes returns them: the hex of the table filters, then a name and
-// the hex of the value and of the server's default on each line.
-func changedSettingLines(filters string, changed [][3]string) string {
+// session changes returns them: the hex of the table filters, then a name,
+// the hex of the value and of the server's default, and the type on each line.
+func changedSettingLines(filters string, changed [][4]string) string {
 	lines := []string{hex.EncodeToString([]byte(filters))}
 	for _, setting := range changed {
-		lines = append(lines, setting[0]+"\t"+hex.EncodeToString([]byte(setting[1]))+"\t"+hex.EncodeToString([]byte(setting[2])))
+		lines = append(lines, setting[0]+"\t"+hex.EncodeToString([]byte(setting[1]))+"\t"+
+			hex.EncodeToString([]byte(setting[2]))+"\t"+setting[3])
 	}
 	return strings.Join(lines, "\n")
 }
@@ -77,8 +78,8 @@ func typedSessionGuard(c *qt.C) replay.Guard {
 
 // printingServer is a dev session on an Atomic database of a server with one
 // Keeper connection, whose default replica path names the table's UUID. It
-// changes the settings changed lists, each a name, a value and the server's
-// default, and the table filters filters holds, none where it is empty, and
+// changes the settings changed lists, each a name, a value, the server's
+// default and its type, and the table filters filters holds, none where it is empty, and
 // lists the settings of [measuredSettingTypes] and [measuredStorageSettings].
 // Its formatQuery prints printed back for every statement, or, where printed
 // is empty, the statement with its comments taken out, which is how the
@@ -88,7 +89,7 @@ type printingServer struct {
 	printed string
 	err     error
 	sent    *[]string
-	changed [][3]string
+	changed [][4]string
 	filters string
 }
 
