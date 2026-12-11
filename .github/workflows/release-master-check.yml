@@ -15,7 +15,10 @@ jobs:
   goreleaser-check:
     name: goreleaser-check
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # The snapshot build alone takes 13 to 22 minutes on a hosted runner, and
+    # the rest of the job about four. 40 is the release job's limit for the
+    # same payload, so a cancellation here means a hung build.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
