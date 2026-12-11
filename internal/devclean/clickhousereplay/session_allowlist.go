@@ -236,7 +236,7 @@ func (l limit) addsABound(value, defaultValue string) bool {
 // from the server's default ([limit.cutBy]), each with the names of those
 // limits.
 func cutModes(settings []changedSetting) map[string][]string {
-	modes := map[string][]string{}
+	modes := make(map[string][]string)
 	for _, setting := range settings {
 		at := slices.IndexFunc(limits, func(l limit) bool { return l.name == setting.name })
 		if at >= 0 && limits[at].cutBy != "" && setting.value != setting.defaultValue {
