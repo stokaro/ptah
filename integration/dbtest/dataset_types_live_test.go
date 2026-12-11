@@ -125,6 +125,8 @@ func TestDataset_RefusesAValueItsTypeWouldRead(t *testing.T) {
 	const sixDigits = "the type keeps six fractional digits of a second"
 	const binary = "the type stores the nearest binary number, which reads back as another one"
 	const clock = "it names a moment the clock decides when the row is written"
+	const fraction = "the type rounds a fraction of a unit to whole microseconds, " +
+		"and a fraction of a year, a decade, a century or a millennium to whole months"
 	tests := []struct {
 		name       string
 		column     string
@@ -143,10 +145,15 @@ func TestDataset_RefusesAValueItsTypeWouldRead(t *testing.T) {
 			wantReason: `type timestamp with time zone: ` + sixDigits,
 		},
 		{name: "a time with seven fractional digits", column: "time", value: "03:04:05.1234567", wantReason: `type time without time zone: ` + sixDigits},
+		{name: "an interval with seven fractional digits", column: "interval", value: "1.1234567 seconds", wantReason: `type interval: ` + fraction},
+		{name: "an interval with a fraction of a microsecond", column: "interval", value: "0.123456789 days", wantReason: `type interval: ` + fraction},
+		{name: "an interval with a fraction of a month in years", column: "interval", value: "1.01 years", wantReason: `type interval: ` + fraction},
+		{name: "an ISO 8601 interval with a fraction of a microsecond", column: "interval", value: "PT0.12345678M", wantReason: `type interval: ` + fraction},
 		{
-			name: "an interval with seven fractional digits", column: "interval", value: "1.1234567 seconds",
-			wantReason: `type interval: ` + sixDigits + `, and a seventh digit of any of its numbers can name a finer time`,
+			name: "a date past the year 294276 with a time of day", column: "date", value: "300000-01-01 12:00",
+			wantReason: `type date: past the year 294276 a date is checked only in the form YYYY-MM-DD, because the time of day it could name cannot be read there`,
 		},
+		{name: "a real with a ninth digit it does not keep", column: "real", value: "0.100000002", wantReason: `type real: ` + binary},
 		{
 			name: "a timestamp naming a time zone", column: "timestamp", value: "2024-01-02 03:04:05+05",
 			wantReason: `type timestamp without time zone: a timestamp without time zone drops the time zone it names`,
@@ -184,6 +191,49 @@ func TestDataset_RefusesAValueItsTypeWouldRead(t *testing.T) {
 					c.Assert(steps[1].Passed, qt.IsFalse)
 					c.Assert(steps[1].Detail, qt.Matches, `dataset refused, no row loaded: table public.kinds: kinds.csv line 3: column code: `+test.wantReason)
 					c.Assert(steps[2].Passed, qt.IsTrue, qt.Commentf("cleanup: %s", steps[2].Detail))
+				})
+			}
+		})
+	}
+}
+
+// TestDataset_LoadsValuesItsTypeStoresExactly loads one value per type rule
+// that the type stores as written, beside the refusals above: a float written
+// with more digits than its shortest spelling but naming the stored number,
+// an interval fraction that comes to whole microseconds or whole months, and
+// a date past the year 294276, where timestamp ends. Each loads and reads
+// back as the server writes it.
+func TestDataset_LoadsValuesItsTypeStoresExactly(t *testing.T) {
+	tests := []struct {
+		name   string
+		column string
+		value  string
+		want   string
+	}{
+		{name: "a double's 17-digit spelling", column: "double precision", value: "0.10000000000000001", want: "0.1"},
+		{name: "a real's 9-digit spelling", column: "real", value: "0.100000001", want: "0.1"},
+		{name: "a double's exact decimal", column: "double precision", value: "0.1000000000000000055511151231257827021181583404541015625", want: "0.1"},
+		{name: "a fraction of a day in whole microseconds", column: "interval", value: "0.12345678 days", want: "02:57:46.665792"},
+		{name: "an ISO 8601 fraction of a day", column: "interval", value: "P0.12345678D", want: "02:57:46.665792"},
+		{name: "a fraction of a minute in whole microseconds", column: "interval", value: "0.1234567 min", want: "00:00:07.407402"},
+		{name: "a fraction of a decade in whole months", column: "interval", value: "1.5 decades", want: "15 years"},
+		{name: "a date past the year 294276", column: "date", value: "300000-01-01", want: "300000-01-01"},
+		{name: "the last date", column: "date", value: "5874897-12-31", want: "5874897-12-31"},
+	}
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			for _, test := range tests {
+				t.Run(test.name, func(t *testing.T) {
+					c := qt.New(t)
+					schema := "CREATE TABLE kinds (id integer PRIMARY KEY, code " + test.column + ")"
+					testCase := datasetCase(c, test.name, schema, map[string]string{
+						"kinds.csv":    "id,code\n1,\"" + test.value + "\"\n",
+						"dataset.yaml": "tables:\n  - {table: kinds, csv: kinds.csv}\n",
+					}, scalar("the value reads back", "SELECT CAST(code AS text) FROM kinds", test.want))
+
+					report := runDataset(c, dbtarget.URL(c, server.engine), nil, testCase)
+
+					c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("report: %s", report.Text()))
 				})
 			}
 		})

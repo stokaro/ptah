@@ -28,6 +28,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"iter"
 	"slices"
 	"strconv"
 	"strings"
@@ -178,10 +179,12 @@ func underSavepoint(ctx context.Context, tx *sql.Tx, run func() error, succeeded
 
 // locate finds the value a statement over n values failed on: the first k
 // whose prefix of k values fails the same way, found by halving, each try
-// under a savepoint it rolls back. It returns the index of that value, or -1
-// when the failure is not a value's, or when no prefix shorter than all of
-// them fails, as when two values fail only together with one already
-// written. Halving costs about log2(n) statements, run only on a failure.
+// under a savepoint it rolls back. Halving costs about log2(n) statements,
+// run only on a failure. The prefix it settles on runs once more, and only
+// when that fails again is its last value named: a failure that comes and
+// goes, as a trigger's can, is not pinned on a value that did not cause it.
+// It returns -1 when the failure is not a value's or the prefix passed. Where
+// two values fail only together, the value named is the later one.
 func locate(ctx context.Context, tx *sql.Tx, n int, failure error, try func(k int) error) int {
 	if !valueFailure(failure) || n == 0 {
 		return -1
@@ -199,6 +202,9 @@ func locate(ctx context.Context, tx *sql.Tx, n int, failure error, try func(k in
 			low = middle + 1
 		}
 	}
+	if !valueFailure(probe(ctx, tx, func() error { return try(high) })) {
+		return -1
+	}
 	return high - 1
 }
 
@@ -206,7 +212,7 @@ func locate(ctx context.Context, tx *sql.Tx, n int, failure error, try func(k in
 // or naming first to last when index is -1 and the value was not found.
 func located(failure error, index, first, last int) error {
 	if index < 0 {
-		return &dataset.RowError{First: first, Last: last, Err: failure}
+		return &dataset.RowError{First: first, Last: last, Statement: !valueFailure(failure), Err: failure}
 	}
 	return &dataset.RowError{First: first + index, Last: first + index, Err: failure}
 }
@@ -538,12 +544,10 @@ type rule struct {
 // modifier, by pg_type.typname. Each was measured on PostgreSQL 13 and 18
 // under the settings [Engine.Prepare] fixes: money rounds 1.005 to 1.01,
 // real reads 1.00000001 as 1, a time type rounds a seventh fractional digit,
-// a timestamp without time zone drops an offset and a date a time of day,
-// name keeps 63 bytes, "char" one, and the words now, today, tomorrow and
-// yesterday read the clock. An interval keeps six fractional digits of a
-// second too, but fractions of its larger units, such as 1.01 years, round
-// to whole months, days or microseconds with no digit past the sixth to show
-// it; the documentation says they are not checked.
+// an interval rounds a fraction of a unit to whole microseconds and a
+// fraction of a year to whole months, a timestamp without time zone drops an
+// offset and a date a time of day, name keeps 63 bytes, "char" one, and the
+// words now, today, tomorrow and yesterday read the clock.
 func rewrites(base string) []rule {
 	clock := rule{
 		condition: func(x string) string { return x + ` ~* '\m(now|today|tomorrow|yesterday)\M'` },
@@ -553,19 +557,9 @@ func rewrites(base string) []rule {
 		condition: func(x string) string { return x + ` ~ '\.[0-9]{6}[0-9]*[1-9]'` },
 		reason:    "the type keeps six fractional digits of a second",
 	}
-	float := func(name string) rule {
-		return rule{
-			condition: func(x string) string {
-				parsed := "CAST(" + x + " AS " + name + ")"
-				return "CASE WHEN " + parsed + " IN ('Infinity', '-Infinity', 'NaN') THEN false ELSE CAST(CAST(" + parsed +
-					" AS text) AS numeric) <> CAST(" + x + " AS numeric) END"
-			},
-			reason: "the type stores the nearest binary number, which reads back as another one",
-		}
-	}
 	switch base {
 	case "float4", "float8":
-		return []rule{float(base)}
+		return []rule{floatRule(base)}
 	case "money":
 		return []rule{{
 			condition: func(x string) string { return x + ` ~ '\.[0-9]{2}[0-9]*[1-9]'` },
@@ -589,16 +583,12 @@ func rewrites(base string) []rule {
 		return []rule{clock, microseconds}
 	case "interval":
 		return []rule{{
-			condition: microseconds.condition,
-			reason:    "the type keeps six fractional digits of a second, and a seventh digit of any of its numbers can name a finer time",
+			condition: intervalFractions,
+			reason: "the type rounds a fraction of a unit to whole microseconds, " +
+				"and a fraction of a year, a decade, a century or a millennium to whole months",
 		}}
 	case "date":
-		return []rule{clock, {
-			condition: func(x string) string {
-				return "CAST(" + x + " AS timestamp) IS DISTINCT FROM CAST(CAST(" + x + " AS date) AS timestamp)"
-			},
-			reason: "a date drops the time of day it names",
-		}}
+		return dateRules(clock)
 	case "name":
 		return []rule{{
 			condition: func(x string) string {
@@ -613,6 +603,88 @@ func rewrites(base string) []rule {
 		}}
 	}
 	return nil
+}
+
+// floatRule refuses a value a binary float type stores as another number. A
+// float stores the binary number nearest the decimal written, and the value
+// is kept when that number, written with as many significant digits as the
+// decimal has, gives the decimal back: 0.10000000000000001 is the double
+// 0.1 names, while 1.00000001 is not the real 1 reads back as. The shortest
+// text that reads back as the stored number answers most values without
+// to_char, whose EEEE form prints the stored number's exact digits.
+func floatRule(name string) rule {
+	return rule{
+		condition: func(x string) string {
+			parsed := "CAST(" + x + " AS " + name + ")"
+			written := "CAST(" + x + " AS numeric)"
+			digits := "length(rtrim(ltrim(replace(CAST(abs(" + written + ") AS text), '.', ''), '0'), '0'))"
+			return "CASE WHEN " + parsed + " IN ('Infinity', '-Infinity', 'NaN') THEN false" +
+				" WHEN CAST(CAST(" + parsed + " AS text) AS numeric) = " + written + " THEN false" +
+				" ELSE CAST(to_char(" + parsed + ", '9.' || repeat('9', GREATEST(" + digits + ", 1) - 1) || 'EEEE')" +
+				" AS numeric) <> " + written + " END"
+		},
+		reason: "the type stores the nearest binary number, which reads back as another one",
+	}
+}
+
+// The range of timestamp, which the date rule casts through; a date reaches
+// further.
+const timestampDates = "BETWEEN '4714-11-24 BC' AND '294276-12-31'"
+
+// dateRules refuses a date that names a moment the clock decides, and one
+// that names a time of day, which a date drops. The time of day is read by
+// casting to timestamp, whose range ends at the year 294276 where a date's
+// runs on; past it the rule cannot read the time and accepts only the plain
+// form the server writes, YYYY-MM-DD, and infinity.
+func dateRules(clock rule) []rule {
+	return []rule{clock, {
+		condition: func(x string) string {
+			parsed := "CAST(" + x + " AS date)"
+			return "CASE WHEN " + parsed + " " + timestampDates + " THEN CAST(" + x +
+				" AS timestamp) IS DISTINCT FROM CAST(" + parsed + " AS timestamp) ELSE false END"
+		},
+		reason: "a date drops the time of day it names",
+	}, {
+		condition: func(x string) string {
+			parsed := "CAST(" + x + " AS date)"
+			return "CASE WHEN " + parsed + " " + timestampDates + " OR " + parsed +
+				" IN ('infinity', '-infinity') THEN false ELSE btrim(" + x + ") <> CAST(" + parsed + " AS text) END"
+		},
+		reason: "past the year 294276 a date is checked only in the form YYYY-MM-DD, " +
+			"because the time of day it could name cannot be read there",
+	}}
+}
+
+// intervalFractions is the condition that an interval's text writes a
+// fraction the type rounds: each number with a fraction, times the
+// microseconds of the unit after it, or the months of a year, a decade, a
+// century or a millennium, must be whole. A number with no unit after it, or
+// a time's seconds, counts as seconds, and an ISO 8601 interval's designators
+// name its units, M a month before T and a minute after it. A unit the rule
+// does not know keeps no fraction at all.
+func intervalFractions(x string) string {
+	iso := x + ` ~ '^\s*[-+]?P'`
+	return `EXISTS (SELECT 1 FROM (
+		SELECT m[1], lower(left(m[2], 10)) FROM regexp_matches(CASE WHEN ` + iso + ` THEN '' ELSE ` + x + ` END,
+			'([0-9]*\.[0-9]+)\s*([A-Za-z]*)', 'g') AS r(m)
+		UNION ALL SELECT m[1], 'iso date ' || m[2] FROM regexp_matches(CASE WHEN ` + iso + ` THEN split_part(` + x +
+		`, 'T', 1) ELSE '' END, '([0-9]*\.[0-9]+)([A-Z]?)', 'g') AS r(m)
+		UNION ALL SELECT m[1], 'iso time ' || m[2] FROM regexp_matches(CASE WHEN ` + iso + ` THEN split_part(` + x +
+		`, 'T', 2) ELSE '' END, '([0-9]*\.[0-9]+)([A-Z]?)', 'g') AS r(m)
+	) AS f(number, unit) WHERE mod(CAST(f.number AS numeric) * CASE
+		WHEN f.unit IN ('', 'ago', 's', 'sec', 'secs', 'second', 'seconds', 'iso time S', 'iso time ') THEN 1000000
+		WHEN f.unit IN ('us', 'usec', 'usecs', 'usecond', 'useconds', 'microsecon') THEN 1
+		WHEN f.unit IN ('ms', 'msec', 'msecs', 'msecond', 'mseconds', 'millisecon') THEN 1000
+		WHEN f.unit IN ('m', 'min', 'mins', 'minute', 'minutes', 'iso time M') THEN 60000000
+		WHEN f.unit IN ('h', 'hr', 'hrs', 'hour', 'hours', 'iso time H') THEN 3600000000
+		WHEN f.unit IN ('d', 'day', 'days', 'iso date D') THEN 86400000000
+		WHEN f.unit IN ('w', 'week', 'weeks', 'iso date W') THEN 604800000000
+		WHEN f.unit IN ('mon', 'mons', 'month', 'months', 'iso date M') THEN 2592000000000
+		WHEN f.unit IN ('y', 'yr', 'yrs', 'year', 'years', 'iso date Y') THEN 12
+		WHEN f.unit IN ('dec', 'decs', 'decade', 'decades') THEN 120
+		WHEN f.unit IN ('c', 'cent', 'century', 'centuries') THEN 1200
+		WHEN f.unit IN ('mil', 'mils', 'millennia', 'millennium') THEN 12000
+		ELSE 1 END, 1) <> 0)`
 }
 
 // rules lists every rule Changes applies to a column: its modifier, its base
@@ -731,45 +803,114 @@ func baseOf(column dataset.Column) baseType {
 	return baseType{name: name}
 }
 
+// The savepoint a table's rows are written under.
+const (
+	tableSavepoint = "SAVEPOINT ptah_dataset_table"
+	tableRollback  = "ROLLBACK TO SAVEPOINT ptah_dataset_table"
+	tableRelease   = "RELEASE SAVEPOINT ptah_dataset_table"
+)
+
 // Insert implements dataset.Engine. An identity column GENERATED ALWAYS that
 // the dataset writes takes its value with OVERRIDING SYSTEM VALUE, as pg_dump
 // writes it, and [Engine.Advance] moves its sequence past the loaded rows.
-func (Engine) Insert(ctx context.Context, tx *sql.Tx, table dataset.Table, columns []string, rows [][]sql.NullString) error {
-	if len(rows) == 0 {
-		return nil
-	}
+//
+// The rows are written under one savepoint per table, and each statement runs
+// without one of its own. A subtransaction that writes keeps an entry in the
+// backend's cache of subtransaction IDs until the transaction ends, and past
+// 64 the cache overflows: every snapshot taken on the server, and on its
+// standbys, then reads pg_subtrans until the load commits. A savepoint per
+// statement overflows it after 64 statements; one per table keeps it at the
+// number of tables.
+func (Engine) Insert(ctx context.Context, tx *sql.Tx, table dataset.Table, columns []string,
+	batches iter.Seq2[[][]sql.NullString, error],
+) error {
 	statement, err := newInsert(table, columns)
 	if err != nil {
 		return err
 	}
-	batch := max(1, min(maxBatchRows, maxParameters/len(columns)))
-	// Each statement runs under a savepoint. One round trip releases it and
-	// sets the next, since a statement without parameters may carry two.
-	if _, err := tx.ExecContext(ctx, savepoint); err != nil {
+	if _, err := tx.ExecContext(ctx, tableSavepoint); err != nil {
 		return withoutValues(err)
 	}
-	for start := 0; start < len(rows); start += batch {
-		end := min(start+batch, len(rows))
-		run := func(k int) error {
-			query, args := statement.of(rows[start : start+k])
-			_, err := tx.ExecContext(ctx, query, args...)
+	var failed *dataset.RowError
+	written := 0
+	for rows, err := range batches {
+		if err != nil {
 			return err
 		}
-		if failure := withoutValues(run(end - start)); failure != nil {
-			if _, err := tx.ExecContext(ctx, rollback); err != nil {
-				return errors.Join(failure, withoutValues(err))
+		if failed = statement.write(ctx, tx, rows, written); failed != nil {
+			break
+		}
+		written += len(rows)
+	}
+	if failed != nil {
+		return statement.locate(ctx, tx, batches, failed)
+	}
+	_, err = tx.ExecContext(ctx, tableRelease)
+	return withoutValues(err)
+}
+
+// write writes rows, the first of which is the table's row offset, in
+// statements of at most statementRows rows each. It reports the statement
+// the server refused as a [dataset.RowError] naming the rows it carried,
+// with the transaction left failed.
+func (s insert) write(ctx context.Context, tx *sql.Tx, rows [][]sql.NullString, offset int) *dataset.RowError {
+	size := s.statementRows()
+	for start := 0; start < len(rows); start += size {
+		end := min(start+size, len(rows))
+		query, args := s.of(rows[start:end])
+		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+			failure := withoutValues(err)
+			return &dataset.RowError{
+				First: offset + start, Last: offset + end - 1, Statement: !valueFailure(failure), Err: failure,
 			}
-			return located(failure, locate(ctx, tx, end-start, failure, run), start, end-1)
-		}
-		next := release + "; " + savepoint
-		if end == len(rows) {
-			next = release
-		}
-		if _, err := tx.ExecContext(ctx, next); err != nil {
-			return withoutValues(err)
 		}
 	}
 	return nil
+}
+
+// statementRows is the most rows one INSERT statement carries: maxBatchRows,
+// or fewer where that many rows would pass the parameter limit.
+func (s insert) statementRows() int {
+	return max(1, min(maxBatchRows, maxParameters/len(s.casts)))
+}
+
+// locate finds the row a statement failed on, which can depend on the rows
+// written before it, as a trigger that reads the table does. It rolls the
+// table back to its savepoint, writes the rows before the statement again,
+// and halves the statement's rows. A failure no value caused, a pass that
+// fails before it reaches the statement, or a statement that no longer fails
+// is reported as the statement's rows.
+func (s insert) locate(ctx context.Context, tx *sql.Tx, batches iter.Seq2[[][]sql.NullString, error],
+	failed *dataset.RowError,
+) error {
+	if failed.Statement {
+		return failed
+	}
+	if _, err := tx.ExecContext(ctx, tableRollback); err != nil {
+		return errors.Join(failed, withoutValues(err))
+	}
+	var carried [][]sql.NullString
+	written := 0
+	for rows, err := range batches {
+		if err != nil {
+			return errors.Join(failed, err)
+		}
+		before := min(len(rows), failed.First-written)
+		if s.write(ctx, tx, rows[:before], written) != nil {
+			return failed
+		}
+		if before < len(rows) {
+			carried = slices.Clone(rows[before : before+failed.Last-failed.First+1])
+			break
+		}
+		written += len(rows)
+	}
+	index := locate(ctx, tx, len(carried), failed.Err, func(k int) error {
+		query, args := s.of(carried[:k])
+		_, err := tx.ExecContext(ctx, query, args...)
+		return err
+	})
+	return located(failed.Err, index, failed.First, failed.Last)
 }
 
 // insert is the shape of the INSERT statement for one table and its written

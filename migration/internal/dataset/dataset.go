@@ -32,6 +32,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"iter"
 )
 
 // Fixed ceilings on what one manifest may read or produce. A manifest may set
@@ -249,11 +250,15 @@ type Engine interface {
 	// cannot read is reported as a [*RowError] naming its index where the
 	// engine can find it.
 	Changes(ctx context.Context, tx *sql.Tx, column Column, values []string) ([]Change, error)
-	// Insert writes rows into table, each holding one value per column in
-	// the order columns names them, with NULL for an invalid value. A
-	// statement the engine refuses is reported as a [*RowError] naming the
-	// row it refused, or the rows the statement carried.
-	Insert(ctx context.Context, tx *sql.Tx, table Table, columns []string, rows [][]sql.NullString) error
+	// Insert writes the rows batches yields into table, each holding one
+	// value per column in the order columns names them, with NULL for an
+	// invalid value. Ranging over batches again starts from the first row and
+	// yields the same rows, so an engine that rolled the table back can write
+	// them again; a batch stays valid until the next one is asked for. An
+	// error batches yields is returned as it is. A statement the engine
+	// refuses is reported as a [*RowError] counted from the table's first
+	// row, naming the row it refused or the rows the statement carried.
+	Insert(ctx context.Context, tx *sql.Tx, table Table, columns []string, batches iter.Seq2[[][]sql.NullString, error]) error
 	// Finish checks every deferred constraint and trigger against the rows
 	// written, so a failure is reported by the engine rather than by the
 	// commit.
@@ -283,17 +288,24 @@ type Change struct {
 	Reason string
 }
 
-// RowError is a value an engine could not take, located: First and Last
-// index the first and the last of the rows, tuples or values the failing
-// statement carried, and are equal where the engine found the one it
-// refused. The loader turns them into file lines or generated row numbers.
+// RowError is a statement an engine could not run, located: First and Last
+// index the first and the last of the rows, tuples or values the statement
+// carried, and are equal where the engine found the one it refused.
+// Statement reports a failure no value caused, such as a lock timeout, a
+// cancellation or a missing privilege: First and Last then name what the
+// statement carried, not a value among it. The loader turns them into file
+// lines or generated row numbers.
 type RowError struct {
 	First, Last int
+	Statement   bool
 	Err         error
 }
 
 func (e *RowError) Error() string {
-	if e.First == e.Last {
+	switch {
+	case e.Statement:
+		return fmt.Sprintf("the statement carrying rows %d to %d: %v", e.First+1, e.Last+1, e.Err)
+	case e.First == e.Last:
 		return fmt.Sprintf("row %d: %v", e.First+1, e.Err)
 	}
 	return fmt.Sprintf("rows %d to %d: %v", e.First+1, e.Last+1, e.Err)

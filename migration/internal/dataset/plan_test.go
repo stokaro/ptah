@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"slices"
 	"strconv"
@@ -37,11 +38,16 @@ type fakeEngine struct {
 	// unreadable makes Classes and Changes fail on a value, as a server
 	// fails to read one, naming its index.
 	unreadable string
+	// replayed holds, for each table, the rows of a second pass over the
+	// batches, which Insert makes as an engine does when it writes a table
+	// again after a rollback.
+	replayed map[string][][]sql.NullString
 }
 
 func newFakeEngine() *fakeEngine {
 	return &fakeEngine{
 		inserted: make(map[string][][]sql.NullString), columns: make(map[string][]string), refuse: make(map[string]error),
+		replayed: make(map[string][][]sql.NullString),
 	}
 }
 
@@ -130,14 +136,38 @@ func (f *fakeEngine) Changes(_ context.Context, _ *sql.Tx, column dataset.Column
 	return changed, nil
 }
 
-func (f *fakeEngine) Insert(_ context.Context, _ *sql.Tx, table dataset.Table, columns []string, rows [][]sql.NullString) error {
-	f.calls = append(f.calls, "insert "+table.Name)
-	if err := f.refuse[table.Name]; err != nil {
-		return err
+// Insert records one "insert TABLE" call per batch, then passes over the
+// batches a second time into replayed.
+func (f *fakeEngine) Insert(_ context.Context, _ *sql.Tx, table dataset.Table, columns []string,
+	batches iter.Seq2[[][]sql.NullString, error],
+) error {
+	for rows, err := range batches {
+		if err != nil {
+			return err
+		}
+		f.calls = append(f.calls, "insert "+table.Name)
+		if err := f.refuse[table.Name]; err != nil {
+			return err
+		}
+		f.columns[table.Name] = columns
+		f.inserted[table.Name] = append(f.inserted[table.Name], copyRows(rows)...)
 	}
-	f.columns[table.Name] = columns
-	f.inserted[table.Name] = append(f.inserted[table.Name], rows...)
+	for rows, err := range batches {
+		if err != nil {
+			return err
+		}
+		f.replayed[table.Name] = append(f.replayed[table.Name], copyRows(rows)...)
+	}
 	return nil
+}
+
+// copyRows copies a batch, which the loader reuses for the next one.
+func copyRows(rows [][]sql.NullString) [][]sql.NullString {
+	copied := make([][]sql.NullString, len(rows))
+	for i, row := range rows {
+		copied[i] = slices.Clone(row)
+	}
+	return copied
 }
 
 func (f *fakeEngine) Advance(_ context.Context, _ *sql.Tx, table dataset.Table, _ []string) error {
@@ -415,6 +445,29 @@ func TestPlan_GeneratesRepeatably(t *testing.T) {
 	c.Assert(slices.Compact(slices.Sorted(slices.Values(first.column("public.events", "kind")))), qt.DeepEquals, []string{"buy", "view"})
 }
 
+// TestPlan_DrawsTheSameReferencesOnASecondPass passes over a generated
+// table's batches twice, as an engine does when it writes the table again
+// after a rollback, and gets the reference values of the first pass, across
+// more than one batch: a stream that kept drawing would give others.
+func TestPlan_DrawsTheSameReferencesOnASecondPass(t *testing.T) {
+	c := qt.New(t)
+	manifest := "tables:\n  - {table: orders, csv: orders.csv}\n" +
+		"  - table: events\n    generate:\n      rows: 2500\n      columns:\n" +
+		"        - {column: id, sequence: {}}\n" +
+		"        - {column: order_id, reference: {distribution: zipf, s: 1.5}, null_rate: 0.25}\n" +
+		"        - {column: kind, text: {length: 3}}\n"
+	shapes := shopShapes()
+	delete(shapes, "customers")
+	orders := shapes["orders"]
+	orders.ForeignKeys = nil
+	shapes["orders"] = orders
+
+	engine, _ := load(c, manifest, map[string]string{"orders.csv": ordersCSV}, shapes)
+
+	c.Assert(engine.inserted["public.events"], qt.HasLen, 2500)
+	c.Assert(engine.replayed["public.events"], qt.DeepEquals, engine.inserted["public.events"])
+}
+
 // TestPlan_FailurePath covers the refusals that need the tables' shapes. A
 // refusal comes before Load, so no row is written.
 func TestPlan_FailurePath(t *testing.T) {
@@ -585,6 +638,17 @@ func TestPlan_FailurePath(t *testing.T) {
 				}
 			}),
 			wantErr: `table public.customers: c.csv line 3: column id: it lies past the end of a sequence`,
+		},
+		{
+			name:     "an empty value in a column the server numbers",
+			manifest: "tables:\n  - {table: customers, csv: c.csv}\n",
+			files:    map[string]string{"c.csv": "id,email,name\n1,a@example.com,Ada\n,b@example.com,Bob\n"},
+			shapes: reshaped(func(shapes map[string]dataset.Table) {
+				shapes["customers"].Columns[0].HasDefault = true
+				shapes["customers"].Columns[0].UniqueDefault = true
+			}),
+			wantErr: `table public.customers: c.csv line 3: column id is numbered by the server and the value is empty; ` +
+				`leave the column out of the file so the server numbers the rows, or fill it`,
 		},
 		{
 			name:     "a masked key under a nondeterministic index collation",
@@ -814,6 +878,48 @@ func TestPlan_LocatesARefusedInsert(t *testing.T) {
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(err, qt.ErrorIs, refused.Err)
 			c.Assert(record.Tables, qt.HasLen, 0)
+		})
+	}
+}
+
+// TestPlan_NamesTheStatementOfAFailureNoRowCaused names the lines, or the
+// generated rows, a statement carried when the failure was the statement's,
+// such as a lock timeout, rather than a row's among them.
+func TestPlan_NamesTheStatementOfAFailureNoRowCaused(t *testing.T) {
+	refused := &dataset.RowError{First: 1, Last: 2, Statement: true, Err: errors.New("the server refused it with SQLSTATE 55P03")}
+	tests := []struct {
+		name     string
+		manifest string
+		table    string
+		wantErr  string
+	}{
+		{
+			name:     "file rows",
+			manifest: "tables:\n  - {table: orders, csv: orders.csv}\n",
+			table:    "public.orders",
+			wantErr:  `load table public.orders: orders.csv: the statement carrying lines 3 to 4: the server refused it with SQLSTATE 55P03`,
+		},
+		{
+			name:     "generated rows",
+			manifest: "tables:\n  - {table: events, generate: {rows: 5, columns: [{column: id, sequence: {}}, {column: kind, text: {length: 3}}]}}\n",
+			table:    "public.events",
+			wantErr:  `load table public.events: the statement carrying generated rows 2 to 3: the server refused it with SQLSTATE 55P03`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shapes := shopShapes()
+			orders := shapes["orders"]
+			orders.ForeignKeys = nil
+			shapes["orders"] = orders
+			engine := newFakeEngine()
+			engine.refuse[test.table] = refused
+
+			_, err := loadInto(c, engine, test.manifest, map[string]string{"orders.csv": ordersCSV}, shapes)
+
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(err, qt.ErrorIs, refused.Err)
 		})
 	}
 }

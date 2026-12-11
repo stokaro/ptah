@@ -13,10 +13,11 @@ import (
 	"time"
 )
 
-// columnStream is the random stream of one generated column. It depends on
-// the seed, the table and the column alone, so adding a column to a manifest
-// leaves the values of the others as they were.
-func columnStream(seed int64, table, column string) *rand.Rand {
+// columnStream is the random stream of one generated column, with the
+// source it draws from, whose state a caller can save to draw the same values
+// again. It depends on the seed, the table and the column alone, so adding a
+// column to a manifest leaves the values of the others as they were.
+func columnStream(seed int64, table, column string) (*rand.Rand, *rand.PCG) {
 	name := binary.AppendVarint(nil, seed)
 	name = append(name, table...)
 	name = append(name, 0)
@@ -24,8 +25,9 @@ func columnStream(seed int64, table, column string) *rand.Rand {
 	first, second := fnv.New64a(), fnv.New64()
 	first.Write(name)
 	second.Write(name)
+	source := rand.NewPCG(first.Sum64(), second.Sum64())
 	// #nosec G404 -- a seeded stream is the point: the same manifest generates the same rows, and no value here is a secret.
-	return rand.New(rand.NewPCG(first.Sum64(), second.Sum64()))
+	return rand.New(source), source
 }
 
 // zipfWeights returns the cumulative weights of the ranks 0 to n-1 of a zipf
@@ -60,7 +62,7 @@ func (t *plannedTable) generate(seed int64) error {
 	for index, columnSpec := range spec.Columns {
 		t.columns = append(t.columns, columnSpec.Column)
 		column, _ := t.column(columnSpec.Column)
-		stream := columnStream(seed, t.shape.Name, columnSpec.Column)
+		stream, source := columnStream(seed, t.shape.Name, columnSpec.Column)
 		if columnSpec.Reference != nil {
 			foreign := slices.IndexFunc(t.shape.ForeignKeys, func(key ForeignKey) bool {
 				return len(key.Columns) == 1 && key.Columns[0] == columnSpec.Column
@@ -68,7 +70,7 @@ func (t *plannedTable) generate(seed int64) error {
 			t.references = append(t.references, plannedReference{
 				index: index, column: columnSpec.Column,
 				parent: t.shape.ForeignKeys[foreign].Parent, target: t.shape.ForeignKeys[foreign].ParentColumns[0],
-				spec: *columnSpec.Reference, nullRate: columnSpec.NullRate, rng: stream,
+				spec: *columnSpec.Reference, nullRate: columnSpec.NullRate, source: source, rng: stream,
 			})
 			generators = append(generators, generatedColumn{})
 			continue

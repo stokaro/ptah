@@ -187,7 +187,8 @@ func TestDataset_RepeatsItsSelection(t *testing.T) {
 // a shape refused before the load and once per kind of value the server
 // refuses: while it compares keys or checks a column before the load,
 // halfway through the load after the customers were inserted, and at the
-// end, where a deferred constraint trigger refuses a row. A cleanup step
+// end, where a deferred constraint trigger refuses a row. A failure no value
+// causes, a missing privilege, names the statement rather than a row. A cleanup step
 // counts the customers; it reads zero every time, because the refusal comes
 // before the first insert and the failure rolls the transaction back. The
 // server's message quotes the value it refused, so the step reports the
@@ -241,6 +242,11 @@ func TestDataset_LeavesNoRowWhenItStops(t *testing.T) {
 				`the server refused it with SQLSTATE 22(P02|003)`,
 		},
 		{
+			name: "a statement a trigger refuses for want of a privilege", manifest: both, facts: "id,customer_id,note\n1,1,ok\n2,2,deny\n",
+			wantDetail: `dataset failed, no row loaded: load table public.facts: facts.csv: the statement carrying lines 2 to 3: ` +
+				`the server refused it with SQLSTATE 42501`,
+		},
+		{
 			name: "a row a deferred constraint trigger refuses at the end", manifest: both + "  - {table: vetted, csv: vetted.csv}\n",
 			facts:      "id,customer_id\n1,1\n",
 			wantDetail: `dataset failed, no row loaded: check the deferred constraints: the server refused it with SQLSTATE P0001`,
@@ -250,6 +256,9 @@ func TestDataset_LeavesNoRowWhenItStops(t *testing.T) {
 		"CREATE DOMAIN positive AS integer CHECK (VALUE > 0); " +
 		"CREATE TABLE facts (id integer PRIMARY KEY, customer_id integer REFERENCES customers (id), amount integer, mood mood, " +
 		"day date, doc jsonb, tags integer[], note text, score positive, price numeric(10,2)); " +
+		"CREATE FUNCTION deny_fact() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN " +
+		"IF NEW.note = 'deny' THEN RAISE EXCEPTION 'denied' USING ERRCODE = '42501'; END IF; RETURN NEW; END $$; " +
+		"CREATE TRIGGER deny_fact BEFORE INSERT ON facts FOR EACH ROW EXECUTE FUNCTION deny_fact(); " +
 		"CREATE TABLE vetted (id integer PRIMARY KEY, v text); " +
 		"CREATE FUNCTION refuse_vetted() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'deferred bad %', NEW.v; END $$; " +
 		"CREATE CONSTRAINT TRIGGER vetted_check AFTER INSERT ON vetted DEFERRABLE INITIALLY DEFERRED " +
@@ -288,6 +297,159 @@ func TestDataset_LeavesNoRowWhenItStops(t *testing.T) {
 						c.Assert(rendered, qt.Not(qt.Contains), secret, qt.Commentf("format %s", format))
 						c.Assert(rendered, qt.Not(qt.Contains), "0xff", qt.Commentf("format %s", format))
 					}
+				})
+			}
+		})
+	}
+}
+
+// TestDataset_LocatesAFailureThatDependsOnAnEarlierBatch loads 3,000 rows,
+// three statements of 1,000, into a table whose trigger refuses line 2503
+// only while line 11 is in the table. The load writes the table under one
+// savepoint and finds the row by rolling back to it and writing the earlier
+// statements again before it halves the third: halving the third statement
+// alone would never fail, and the report would name the statement's lines.
+func TestDataset_LocatesAFailureThatDependsOnAnEarlierBatch(t *testing.T) {
+	var rows strings.Builder
+	rows.WriteString("id,note\n")
+	for i := 1; i <= 3000; i++ {
+		fmt.Fprintf(&rows, "%d,note %d\n", i, i)
+	}
+	schema := "CREATE TABLE notes (id integer PRIMARY KEY, note text); " +
+		"CREATE FUNCTION refuse_note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN " +
+		"IF NEW.id = 2502 AND EXISTS (SELECT 1 FROM notes WHERE id = 10) THEN RAISE EXCEPTION 'refused %', NEW.note; END IF; " +
+		"RETURN NEW; END $$; " +
+		"CREATE TRIGGER refuse_note BEFORE INSERT ON notes FOR EACH ROW EXECUTE FUNCTION refuse_note()"
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			testCase := datasetCase(c, "notes", schema, map[string]string{
+				"notes.csv": rows.String(), "dataset.yaml": "tables:\n  - {table: notes, csv: notes.csv}\n",
+			})
+			testCase.Cleanup = []dbtest.Step{scalar("no row was written", "SELECT count(*) FROM notes", "0")}
+
+			report := runDataset(c, dbtarget.URL(c, server.engine), nil, testCase)
+
+			steps := report.Cases[0].Steps
+			c.Assert(steps, qt.HasLen, 3)
+			c.Assert(steps[1].Detail, qt.Equals,
+				`dataset failed, no row loaded: load table public.notes: notes.csv line 2503: the server refused it with SQLSTATE P0001`)
+			c.Assert(steps[2].Passed, qt.IsTrue, qt.Commentf("cleanup: %s", steps[2].Detail))
+		})
+	}
+}
+
+// TestDataset_DrawsTheSameReferencesAfterALocatedFailure loads a generated
+// table that draws its references, keeps what it drew, and loads it again
+// with a trigger that refuses generated row 2500, in the third statement,
+// and any row whose drawn reference differs from the first load's. Finding
+// row 2500 writes rows 1 to 2000 again and halves the third statement, so a
+// second pass that drew from where the first left off would be refused at
+// row 1 and the report would name the statement instead.
+func TestDataset_DrawsTheSameReferencesAfterALocatedFailure(t *testing.T) {
+	var parents strings.Builder
+	parents.WriteString("id\n")
+	for i := 1; i <= 50; i++ {
+		fmt.Fprintf(&parents, "%d\n", i)
+	}
+	manifest := "seed: 7\ntables:\n  - {table: parents, csv: parents.csv}\n" +
+		"  - table: children\n    generate:\n      rows: 3000\n      columns:\n" +
+		"        - {column: id, sequence: {}}\n" +
+		"        - {column: parent_id, reference: {distribution: zipf, s: 1.1}, null_rate: 0.2}\n"
+	schema := "CREATE TABLE parents (id integer PRIMARY KEY); " +
+		"CREATE TABLE children (id integer PRIMARY KEY, parent_id integer REFERENCES parents (id))"
+	keep := dbtest.Step{Name: "keep the drawn references", Exec: "CREATE TABLE drawn AS SELECT id, parent_id FROM children; " +
+		"DELETE FROM children; DELETE FROM parents; " +
+		"CREATE FUNCTION refuse_child() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN " +
+		"IF NEW.parent_id IS DISTINCT FROM (SELECT d.parent_id FROM drawn d WHERE d.id = NEW.id) THEN " +
+		"RAISE EXCEPTION 'drawn otherwise' USING ERRCODE = '22000'; END IF; " +
+		"IF NEW.id = 2500 THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$; " +
+		"CREATE TRIGGER refuse_child BEFORE INSERT ON children FOR EACH ROW EXECUTE FUNCTION refuse_child()"}
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			testCase := datasetCase(c, "children", schema, map[string]string{"parents.csv": parents.String(), "dataset.yaml": manifest},
+				scalar("some references are drawn", "SELECT count(DISTINCT parent_id) > 10 FROM children", "true"),
+				keep,
+				dbtest.Step{Name: "load again", Dataset: &dbtest.DatasetStep{Manifest: ""}},
+			)
+			testCase.Steps[4].Dataset.Manifest = testCase.Steps[1].Dataset.Manifest
+
+			report := runDataset(c, dbtarget.URL(c, server.engine), nil, testCase)
+
+			steps := report.Cases[0].Steps
+			c.Assert(steps, qt.HasLen, 5)
+			c.Assert(steps[3].Passed, qt.IsTrue, qt.Commentf("keep: %s", steps[3].Detail))
+			c.Assert(steps[4].Detail, qt.Equals,
+				`dataset failed, no row loaded: load table public.children: generated row 2500: the server refused it with SQLSTATE P0001`)
+		})
+	}
+}
+
+// TestDataset_NamesTheStatementOfAFailureThatDoesNotRepeat loads 3,000 rows
+// into a table whose trigger refuses line 2503 the first time only: it counts
+// with a sequence, which the rollback does not undo. Written again, the third
+// statement passes, so no row is to blame, and the report names the lines the
+// statement carried rather than the last of them.
+func TestDataset_NamesTheStatementOfAFailureThatDoesNotRepeat(t *testing.T) {
+	var rows strings.Builder
+	rows.WriteString("id,note\n")
+	for i := 1; i <= 3000; i++ {
+		fmt.Fprintf(&rows, "%d,note %d\n", i, i)
+	}
+	schema := "CREATE TABLE notes (id integer PRIMARY KEY, note text); CREATE SEQUENCE once; " +
+		"CREATE FUNCTION refuse_once() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN " +
+		"IF NEW.id = 2502 THEN IF nextval('once') = 1 THEN RAISE EXCEPTION 'refused %', NEW.note; END IF; END IF; " +
+		"RETURN NEW; END $$; " +
+		"CREATE TRIGGER refuse_once BEFORE INSERT ON notes FOR EACH ROW EXECUTE FUNCTION refuse_once()"
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			testCase := datasetCase(c, "notes", schema, map[string]string{
+				"notes.csv": rows.String(), "dataset.yaml": "tables:\n  - {table: notes, csv: notes.csv}\n",
+			})
+
+			report := runDataset(c, dbtarget.URL(c, server.engine), nil, testCase)
+
+			steps := report.Cases[0].Steps
+			c.Assert(steps, qt.HasLen, 2)
+			c.Assert(steps[1].Detail, qt.Equals, `dataset failed, no row loaded: load table public.notes: notes.csv: `+
+				`a row between lines 2002 and 3001: the server refused it with SQLSTATE P0001`)
+		})
+	}
+}
+
+// TestDataset_RefusesAnEmptyValueTheServerWouldNumber loads a file whose
+// second row leaves empty a column the server numbers. The insert would write
+// NULL rather than the next number, so the step refuses the line before the
+// first row with the column and the remedy, where the server would report
+// only SQLSTATE 23502.
+func TestDataset_RefusesAnEmptyValueTheServerWouldNumber(t *testing.T) {
+	tests := []struct {
+		name   string
+		column string
+	}{
+		{name: "an identity column", column: "id integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY"},
+		{name: "an identity column generated always", column: "id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY"},
+		{name: "a serial column", column: "id serial PRIMARY KEY"},
+	}
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			for _, test := range tests {
+				t.Run(test.name, func(t *testing.T) {
+					c := qt.New(t)
+					testCase := datasetCase(c, test.name, "CREATE TABLE kinds ("+test.column+", code text)", map[string]string{
+						"kinds.csv":    "id,code\n1,a\n,b\n",
+						"dataset.yaml": "tables:\n  - {table: kinds, csv: kinds.csv}\n",
+					})
+
+					report := runDataset(c, dbtarget.URL(c, server.engine), nil, testCase)
+
+					steps := report.Cases[0].Steps
+					c.Assert(steps, qt.HasLen, 2)
+					c.Assert(steps[1].Detail, qt.Equals, `dataset refused, no row loaded: table public.kinds: kinds.csv line 3: `+
+						`column id is numbered by the server and the value is empty; `+
+						`leave the column out of the file so the server numbers the rows, or fill it`)
 				})
 			}
 		})

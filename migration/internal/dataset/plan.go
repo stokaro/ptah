@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"iter"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -55,7 +56,10 @@ type plannedReference struct {
 	parent, target string
 	spec           referenceSpec
 	nullRate       float64
-	rng            *rand.Rand
+	// rng draws from source, whose state [plannedTable.batches] saves and
+	// restores so a second pass over the rows draws the same values.
+	source *rand.PCG
+	rng    *rand.Rand
 	// values are the parent values the column draws from, and cumulative
 	// their zipf weights; [plannedReference.read] fills both when the load
 	// reaches the table.
@@ -221,46 +225,89 @@ func (p *Plan) Load(ctx context.Context, tx *sql.Tx, engine Engine) (Record, err
 	return record, nil
 }
 
-// load writes the table's rows in batches, drawing reference values as it
-// goes. A row draws the same parent whatever batch it falls in, because each
-// reference column draws from its own stream in row order.
+// load writes the table's rows, drawing reference values as it goes. A row
+// draws the same parent whatever batch it falls in, because each reference
+// column draws from its own stream in row order.
 func (t *plannedTable) load(ctx context.Context, tx *sql.Tx, engine Engine) error {
 	for i := range t.references {
 		if err := t.references[i].read(ctx, tx, engine); err != nil {
 			return err
 		}
 	}
-	batch := make([][]sql.NullString, 0, min(loadBatchRows, len(t.rows)))
-	for start := 0; start < len(t.rows); start += loadBatchRows {
-		batch = batch[:0]
-		for _, packed := range t.rows[start:min(start+loadBatchRows, len(t.rows))] {
-			batch = append(batch, packed.values())
-		}
-		for i := range t.references {
-			if err := t.references[i].draw(batch); err != nil {
-				return err
-			}
-			if err := t.checkDrawn(ctx, session{tx: tx, engine: engine}, &t.references[i], start, batch); err != nil {
-				return err
-			}
-		}
-		if err := engine.Insert(ctx, tx, t.shape, t.columns, batch); err != nil {
-			return t.locate(start, len(batch), err)
-		}
+	err := engine.Insert(ctx, tx, t.shape, t.columns, t.batches(ctx, session{tx: tx, engine: engine}))
+	var drawn *drawError
+	switch {
+	case errors.As(err, &drawn):
+		return drawn.err
+	case err != nil:
+		return t.locate(err)
 	}
 	t.record.RowsLoaded = len(t.rows)
 	return nil
 }
 
+// drawError carries a failure of [plannedTable.batches] through the engine,
+// so the loader reports it as it is rather than as a statement's.
+type drawError struct{ err error }
+
+func (e *drawError) Error() string { return e.err.Error() }
+
+func (e *drawError) Unwrap() error { return e.err }
+
+// batches yields the table's rows in batches of loadBatchRows, with the
+// reference values drawn and checked. Each pass starts from the first row
+// with every reference stream where the first pass found it, so an engine
+// that writes the rows again after a rollback writes the values it wrote the
+// first time.
+func (t *plannedTable) batches(ctx context.Context, s session) iter.Seq2[[][]sql.NullString, error] {
+	states := make([]rand.PCG, len(t.references))
+	for i := range t.references {
+		states[i] = *t.references[i].source
+	}
+	return func(yield func([][]sql.NullString, error) bool) {
+		for i := range t.references {
+			*t.references[i].source = states[i]
+		}
+		batch := make([][]sql.NullString, 0, min(loadBatchRows, len(t.rows)))
+		for start := 0; start < len(t.rows); start += loadBatchRows {
+			batch = batch[:0]
+			for _, packed := range t.rows[start:min(start+loadBatchRows, len(t.rows))] {
+				batch = append(batch, packed.values())
+			}
+			for i := range t.references {
+				err := t.references[i].draw(batch)
+				if err == nil {
+					err = t.checkDrawn(ctx, s, &t.references[i], start, batch)
+				}
+				if err != nil {
+					yield(nil, &drawError{err: err})
+					return
+				}
+			}
+			if !yield(batch, nil) {
+				return
+			}
+		}
+	}
+}
+
 // locate names the file lines, or the generated rows, of a statement the
-// engine refused in the batch that starts at row offset.
-func (t *plannedTable) locate(offset, size int, err error) error {
+// engine refused: the row it found, a row among those the statement carried
+// when it found none, or the statement itself when no value caused the
+// failure.
+func (t *plannedTable) locate(err error) error {
 	var rowErr *RowError
-	if !errors.As(err, &rowErr) || rowErr.First < 0 || rowErr.Last < rowErr.First || rowErr.Last >= size {
+	if !errors.As(err, &rowErr) || rowErr.First < 0 || rowErr.Last < rowErr.First || rowErr.Last >= len(t.rows) {
 		return err
 	}
-	first, last := offset+rowErr.First, offset+rowErr.Last
+	first, last := rowErr.First, rowErr.Last
 	switch {
+	case rowErr.Statement && t.lines == nil:
+		return fmt.Errorf("the statement carrying generated rows %d to %d: %w", first+1, last+1, rowErr.Err)
+	case rowErr.Statement:
+		lines := t.lines[first : last+1]
+		return fmt.Errorf("%s: the statement carrying lines %d to %d: %w", t.source.spec.CSV, slices.Min(lines),
+			slices.Max(lines), rowErr.Err)
 	case t.lines == nil && first == last:
 		return fmt.Errorf("generated row %d: %w", first+1, rowErr.Err)
 	case t.lines == nil:
@@ -273,10 +320,10 @@ func (t *plannedTable) locate(offset, size int, err error) error {
 }
 
 // located returns the index a [RowError] names, with its cause, when it names
-// one value among size, and a nil cause otherwise.
+// one value among size that caused the failure, and a nil cause otherwise.
 func located(err error, size int) (int, error) {
 	var rowErr *RowError
-	if !errors.As(err, &rowErr) || rowErr.First != rowErr.Last || rowErr.First < 0 || rowErr.First >= size {
+	if !errors.As(err, &rowErr) || rowErr.Statement || rowErr.First != rowErr.Last || rowErr.First < 0 || rowErr.First >= size {
 		return 0, nil
 	}
 	return rowErr.First, rowErr.Err
@@ -328,7 +375,15 @@ func (r *plannedReference) draw(batch [][]sql.NullString) error {
 func (t *plannedTable) checkStored(ctx context.Context, s session) error {
 	for index, name := range t.columns {
 		column, _ := t.column(name)
-		if !column.Checked() || slices.ContainsFunc(t.references, func(r plannedReference) bool { return r.index == index }) {
+		if slices.ContainsFunc(t.references, func(r plannedReference) bool { return r.index == index }) {
+			continue
+		}
+		if column.NotNull && column.UniqueDefault {
+			if err := t.checkNumbered(column, index); err != nil {
+				return err
+			}
+		}
+		if !column.Checked() {
 			continue
 		}
 		values := make([]string, 0, min(checkBatchValues, len(t.rows)))
@@ -345,6 +400,21 @@ func (t *plannedTable) checkStored(ctx context.Context, s session) error {
 				return err
 			}
 			values, owners = values[:0], owners[:0]
+		}
+	}
+	return nil
+}
+
+// checkNumbered refuses an empty value in a column the server numbers, an
+// identity column or one whose default draws from a sequence: an insert that
+// names the column writes NULL rather than the next number, and the column
+// refuses it. Only a file can hold one, since a generated NOT NULL column
+// takes no null_rate.
+func (t *plannedTable) checkNumbered(column Column, index int) error {
+	for i, packed := range t.rows {
+		if !packed.value(index).Valid {
+			return refusef("%s: column %s is numbered by the server and the value is empty; "+
+				"leave the column out of the file so the server numbers the rows, or fill it", t.place(i), column.Name)
 		}
 	}
 	return nil
