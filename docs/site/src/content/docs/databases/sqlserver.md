@@ -848,7 +848,10 @@ later file that drops the key could name only the one its dev database held, and
 other database answers that it is not a constraint. So Ptah writes the name:
 `<table>_pkey`. A name the author wrote stays. Where the table's name leaves no room
 within the server's limit of 128 characters, the name is the table's cut short with a
-hash of the whole name in front of the suffix.
+hash of the whole name in front of the suffix. The key of a table the plan creates
+takes `<table>_pkey1` where the schema holds a synonym or a security policy named
+`<table>_pkey` that the plan keeps, described below; a key the database holds keeps
+its name.
 
 `ptah schema inspect`, in HCL, SQL and DBML alike, `ptah db read` and `ptah-compat
 schema inspect` write the name a primary key carries, so a database built from the
@@ -919,12 +922,18 @@ sequences, routines, triggers, synonyms and security policies of the schema. So 
 A synonym or a security policy the database holds counts where the plan keeps it
 without a declaration, as it keeps a security policy a SQL schema file cannot
 describe. One the plan drops, because the source describes every object of its kind
-and leaves it out, does not count: the plan drops it ahead of the column changes, so
-the `CHECK` takes `t_n_check`, and the rollback creates it again after it drops the
-`CHECK`. An index name does not count, because SQL Server keeps index names per
+and leaves it out, does not count: the plan drops it ahead of the statement that adds
+the `CHECK`, a column change or the `CREATE TABLE` of a new table, so the `CHECK`
+takes `t_n_check`. The rollback creates it again after it drops the `CHECK`, alone or
+with its table. An index name does not count, because SQL Server keeps index names per
 table. The names compare without case, because the default collation,
 `SQL_Latin1_General_CP1_CI_AS`, refuses `t_n_check` beside `T_N_CHECK` with error
 2714. Under a case-sensitive collation this only passes over a name that was free.
+
+A foreign key nobody named, `fk_<table>_<column>`, passes over a synonym or a security
+policy of its name the plan keeps and takes a hashed suffix, as `fk_t_n_check_c4743e2c`.
+The primary key of a table the plan creates takes `<table>_pkey1` past one, as the
+primary key names above say.
 
 `schema inspect` writes a `CHECK` the server named as a `check` block with no label.
 The block takes `<table>_check`, numbered `<table>_check_2` and on past every name the

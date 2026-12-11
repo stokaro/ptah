@@ -923,8 +923,9 @@ object namespace of its schema, beside the schema's tables and views; its
 identity order, as values independent of the collection, and nil for the zero
 collection. The caller filters by schema; `Schema.Defaulted` marks a schema the
 target's default fills in. On SQL Server, where constraints share that
-namespace, a CHECK name Ptah derives passes over these names, compared without
-regard to case.
+namespace, a constraint name Ptah derives passes over the names of the objects
+the plan keeps, compared without regard to case; an object the plan drops is
+dropped ahead of the constraint and does not count.
 
 `featureplan.Request.Types` supplies desired and observed type identities and
 references, including unchanged types and types owned by another provider.

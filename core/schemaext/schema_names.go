@@ -6,8 +6,9 @@ import "ptah.run/core/objectidentity"
 // its name in the object namespace of its schema: the namespace in which an
 // engine keeps the tables, views and other named objects of a schema, and
 // refuses a second object of a name. On SQL Server that namespace holds the
-// constraints of the schema's tables too, so a name Ptah derives for an
-// unnamed constraint passes over the names these objects hold. A synonym and
+// constraints of the schema's tables too, so a constraint name Ptah derives
+// passes over the names of the objects the plan keeps; an object the plan
+// drops is dropped ahead of the constraint and does not count. A synonym and
 // a SQL Server security policy are such objects.
 //
 // The method answers for the object as it is and performs no I/O. A value
@@ -35,7 +36,7 @@ type SchemaNameHolder interface {
 // target's default schema. A caller deriving a name compares Name.Source,
 // the spelling the engine holds, under the target's rules for names in that
 // namespace; SQL Server compares them without regard to case under its
-// default collation, and Ptah's CHECK naming does the same.
+// default collation, and Ptah's constraint naming does the same.
 func SchemaNames(objects Objects) []objectidentity.ID {
 	var result []objectidentity.ID
 	for _, ref := range objects.Refs() {
