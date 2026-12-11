@@ -55,6 +55,7 @@ var (
 	notTableChanges = map[string]string{
 		"ColumnKeyNames":    "a planner input off the wire: the name a column's new key takes",
 		"ServerNamedChecks": "a planner input off the wire: the declared name a CHECK the server named answers for",
+		"CheckNameHolders":  "a planner input off the wire: the constraints that hold such a declared name",
 	}
 	notEnumChanges = map[string]string{
 		"Usages": "a planner input off the wire: the columns a value removal converts",
