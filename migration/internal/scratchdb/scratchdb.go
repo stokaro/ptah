@@ -29,9 +29,11 @@ var ErrNoIsolation = errors.New("this dialect has no per-case database isolation
 
 // Scratch is one disposable database and the means to remove it.
 type Scratch struct {
-	url         string
-	dropFrom    string
-	dropCommand string
+	url string
+	// dropFrom is the server URL the database is dropped through, and name
+	// the database; both are empty for a database the server did not create.
+	dropFrom string
+	name     string
 	// release removes what an engine's own isolation provisioned, and is nil
 	// for a database the server created.
 	release func() error
@@ -45,7 +47,8 @@ func (s *Scratch) URL() string {
 	return s.url
 }
 
-// Close removes the database this provisioned.
+// Close removes the database this provisioned. Its error names the database,
+// so a caller can tell the operator what is left on the server.
 //
 // It is safe on a nil receiver and safe to call twice, so a caller may defer it
 // beside the constructor without knowing which path ran.
@@ -58,24 +61,12 @@ func (s *Scratch) Close(ctx context.Context) error {
 		s.release = nil
 		return release()
 	}
-	if s.dropCommand == "" {
+	if s.name == "" {
 		return nil
 	}
-	command, from := s.dropCommand, s.dropFrom
-	s.dropCommand, s.dropFrom = "", ""
-
-	// Dropping runs against the server rather than the database being removed:
-	// an engine refuses to drop the database a session is currently using.
-	connection, err := dbschema.ConnectToDatabase(ctx, from)
-	if err != nil {
-		return fmt.Errorf("connect to drop scratch database: %w", err)
-	}
-	defer connection.Close()
-
-	if _, err := connection.ExecContext(ctx, command); err != nil {
-		return fmt.Errorf("drop scratch database: %w", err)
-	}
-	return nil
+	name, from := s.name, s.dropFrom
+	s.name, s.dropFrom = "", ""
+	return dropDatabase(ctx, from, name)
 }
 
 // Provision creates a disposable database on the server baseURL names.
@@ -190,24 +181,35 @@ func provisionServerDatabase(ctx context.Context, baseURL string) (*Scratch, err
 			dropDatabase(ctx, baseURL, name),
 		)
 	}
-	return &Scratch{
-		url:         scratchURL,
-		dropFrom:    baseURL,
-		dropCommand: "DROP DATABASE " + name,
-	}, nil
+	return &Scratch{url: scratchURL, dropFrom: baseURL, name: name}, nil
 }
 
-// dropDatabase removes a database created moments earlier, for the path where
-// addressing it failed and Close will never run.
+// dropDatabase removes the database name through the server baseURL names.
+//
+// Dropping runs against the server rather than the database being removed:
+// an engine refuses to drop the database a session is currently using. An
+// engine with a removal of its own, which ends the other sessions still
+// connected, is looked up by the dialect the connection reports rather than
+// the one the URL spells, since a postgres:// URL can reach a server that
+// speaks the protocol and refuses PostgreSQL's drop options.
 func dropDatabase(ctx context.Context, baseURL, name string) error {
 	connection, err := dbschema.ConnectToDatabase(ctx, baseURL)
 	if err != nil {
-		return fmt.Errorf("connect to drop scratch database: %w", err)
+		return fmt.Errorf("connect to drop scratch database %s: %w", name, err)
 	}
 	defer connection.Close()
 
+	dialect := platform.NormalizeDialect(connection.Info().Dialect)
+	for _, removal := range isolators.Removals() {
+		if dialect != "" && removal.Dialect == dialect {
+			if err := removal.Drop(ctx, connection, name); err != nil {
+				return fmt.Errorf("drop scratch database %s: %w", name, err)
+			}
+			return nil
+		}
+	}
 	if _, err := connection.ExecContext(ctx, "DROP DATABASE "+name); err != nil {
-		return fmt.Errorf("drop scratch database: %w", err)
+		return fmt.Errorf("drop scratch database %s: %w", name, err)
 	}
 	return nil
 }

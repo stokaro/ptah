@@ -80,6 +80,9 @@ type SchemaOptions struct {
 	// database. It backs the `apply` block of a plan case, and is supplied by
 	// the caller for the same reason.
 	ApplyPlan func(ctx context.Context, conn *dbschema.DatabaseConnection, url string) error
+	// Profile, when non-nil, measures the steps the cases mark with
+	// [Step.Profile]. See [Options.Profile].
+	Profile *ProfileOptions
 }
 
 // RunSchemaTest applies a desired schema — parsed from the Go annotations in
@@ -109,6 +112,9 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 		if err := refuseExternalSteps(opts.Cases); err != nil {
 			return nil, err
 		}
+	}
+	if err := refuseUnprofilableRun(ctx, opts.Profile, opts.DBURL, opts.Cases); err != nil {
+		return nil, err
 	}
 
 	// A run with no desired schema at all is legitimate: a plan case builds its
@@ -141,10 +147,10 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 		_, err := applyDesiredSchema(ctx, conn, schema, opts.Runtime)
 		return err
 	}
-	run := func(ctx context.Context, conn *dbschema.DatabaseConnection, c Case) (CaseResult, error) {
+	run := func(ctx context.Context, target caseTarget, c Case) (CaseResult, error) {
 		r := &runner{
 			runtime:       opts.Runtime,
-			conn:          conn,
+			conn:          target.conn,
 			desiredSchema: schema,
 			seedDir:       opts.SeedDir,
 			resolveSchema: opts.ResolveSchema,
@@ -154,13 +160,16 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 		}
 		r.migrateTo = rejectMigrateToInSchemaTest
 		r.applySchema = r.runApplySchema
-		return r.runCase(ctx, c)
+		return r.runProfiledCase(ctx, opts.Profile, target.url, c)
 	}
 	kind := opts.ReportKind
 	if kind == "" {
 		kind = "SCHEMA"
 	}
-	return runCases(ctx, opts.DBURL, kind, opts.Cases, opts.Parallelism, provision, run)
+	return runCases(ctx, runPlan{
+		dbURL: opts.DBURL, kind: kind, cases: opts.Cases, parallelism: opts.Parallelism,
+		isolateEachCase: opts.Profile != nil,
+	}, provision, run)
 }
 
 func desiredSchemaForMigrationCases(annotations annotation.Set, rootDir string, cases []Case) (*schemamodel.Database, error) {

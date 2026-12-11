@@ -35,7 +35,9 @@ is the honest way to read every claim below.
 
 Ptah cannot see how many rows the table holds, how much traffic it takes, how
 far behind a replica is, or how your application rolls out. Those decide whether
-a statement that is safe in shape is also safe today, and they stay yours.
+a statement that is safe in shape is also safe today, and they stay yours. To
+measure what a change locks and rewrites on rows you prepare, see
+[Profile a migration](../../testing/profile-migrations/).
 
 You need a `ptah` binary ([install Ptah](../../start/install/)), Docker for a
 throwaway PostgreSQL, and about twenty minutes. PostgreSQL is the engine that

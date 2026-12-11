@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/testexternal"
+	"ptah.run/internal/cli/internal/testprofile"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationsnapshot"
@@ -51,6 +52,8 @@ type options struct {
 	report           string
 	runPattern       string
 	migrationsSchema string
+	profileFlags     *testprofile.Flags
+	profile          *dbtest.ProfileOptions
 }
 
 // NewMigrationsTestCommand returns the "test" command for the migrations
@@ -81,8 +84,20 @@ When --db-url is omitted, an ephemeral SQLite database is provisioned in a
 temporary directory and removed afterwards. When --db-url is set it must point
 at a throwaway database, because tests mutate schema and data.
 
+--profile measures the steps marked profile: true on PostgreSQL. Every case
+then runs in a database the run creates on the --db-url server and drops
+afterwards, and steps before the first marked step are recorded as data
+preparation. The report adds the lock samples, table rewrites and stored sizes
+of each marked step; --profile-max-blocking, --profile-fail-on-rewrite,
+--profile-max-growth and --profile-require fail a case on them.
+
 The command exits non-zero if any case fails.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			profile, err := opts.profileFlags.Options(cmd.Flags())
+			if err != nil {
+				return err
+			}
+			opts.profile = profile
 			return run(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), opts)
 		},
 	}
@@ -106,6 +121,7 @@ The command exits non-zero if any case fails.`,
 	flags.StringVar(&opts.report, reportFlag, reportFormatText, "Report format: text, json, or html")
 	flags.StringVar(&opts.runPattern, runFlag, "", "Run only case names matching this Go regular expression")
 	dbcli.RegisterMigrationsSchemaFlag(flags, &opts.migrationsSchema)
+	opts.profileFlags = testprofile.Register(flags)
 
 	cmdutil.ConfigureCommand(cmd)
 	return cmd
@@ -177,6 +193,11 @@ func run(ctx context.Context, out, notice io.Writer, opts options) error {
 	if err := requireMigrationsDirForCases(cases, opts.migrationsDir); err != nil {
 		return err
 	}
+	if opts.profile != nil {
+		if err := opts.profile.Check(opts.dbURL, cases); err != nil {
+			return err
+		}
+	}
 
 	// The test database is provisioned here, after every refusal this verb can
 	// answer from its flags and its cases. A docker:// URL is what the Atlas
@@ -214,6 +235,7 @@ func run(ctx context.Context, out, notice io.Writer, opts options) error {
 		DBURL:           dbURL,
 		DirFormat:       dirFormat,
 		RevisionsSchema: opts.migrationsSchema,
+		Profile:         opts.profile,
 
 		AllowExternalCommands: allowExternal,
 	})
@@ -227,6 +249,11 @@ func run(ctx context.Context, out, notice io.Writer, opts options) error {
 	}
 	if _, err := fmt.Fprint(out, rendered); err != nil {
 		return fmt.Errorf("write migration test report: %w", err)
+	}
+	for _, warning := range report.Warnings() {
+		if _, err := fmt.Fprintf(notice, "warning: %s\n", warning); err != nil {
+			return fmt.Errorf("write migration test warning: %w", err)
+		}
 	}
 	if report.Failed() {
 		return exitcode.New(1, fmt.Errorf("migration tests failed"))
