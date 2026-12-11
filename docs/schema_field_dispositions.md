@@ -79,7 +79,7 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-571 fields are reachable from the desired schema, and each one carries
+572 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
@@ -87,7 +87,7 @@ exactly one disposition.
 | `ddl` | 465 | reaches rendered SQL on at least one target |
 | `comparison` | 40 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
-| `derived` | 15 | computed from other fields rather than authored |
+| `derived` | 16 | computed from other fields rather than authored |
 | `source` | 21 | identifies the source text the declaration was read from |
 | `export` | 13 | what a generated document carries, or reports that it cannot |
 | `data` | 11 | reference or seed rows, which are not DDL |
@@ -597,6 +597,7 @@ migration nobody asked for.
 | `schemamodel.Field.AutoInc` | `ddl` | — |
 | `schemamodel.Field.Check` | `ddl` | — |
 | `schemamodel.Field.CheckName` | `ddl` | — |
+| `schemamodel.Field.CheckNameDerived` | `derived` | set where Ptah names a column CHECK the declaration leaves unnamed on SQL Server, so a comparison can tell a derived name from a written one |
 | `schemamodel.Field.CheckNotEnforced` | `ddl` | — |
 | `schemamodel.Field.Collate` | `ddl` | — |
 | `schemamodel.Field.Comment` | `ddl` | — |
