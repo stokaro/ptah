@@ -358,7 +358,8 @@ func relative(path string) string {
 // in the default one only, so neither contour alone reads every import.
 //
 // A finding both contours report is reported once: the count of each finding
-// is the larger of its two counts.
+// is the larger of its two counts. Each contour reads the tracked files alone
+// ([trackedOnly]).
 func measure(root string) ([]ruleReport, error) {
 	declarations, err := newDeclarationFiles(root)
 	if err != nil {
@@ -368,6 +369,11 @@ func measure(root string) ([]ruleReport, error) {
 	if err != nil {
 		return nil, err
 	}
+	overlay, removeOverlay, err := trackedOnly(root)
+	if err != nil {
+		return nil, err
+	}
+	defer removeOverlay()
 	var reports []ruleReport
 	for _, contour := range []struct {
 		name  string
@@ -376,7 +382,14 @@ func measure(root string) ([]ruleReport, error) {
 		{name: "the default build", flags: nil},
 		{name: "the build tagged " + tags, flags: []string{"-tags=" + tags}},
 	} {
-		measured, err := measureContour(root, declarations, contour.flags)
+		flags := contour.flags
+		if overlay != "" {
+			flags = append(slices.Clone(flags), overlay)
+		}
+		measured, err := measureContour(root, declarations, flags)
+		if err != nil && overlay != "" {
+			return nil, fmt.Errorf("%s, which reads tracked Go files only (git add a new file the tracked ones need): %w", contour.name, err)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", contour.name, err)
 		}

@@ -52,6 +52,13 @@ file behind a tag, such as the `observability` exporter of `internal/cli/cliobs`
 is in the tagged contour only, and a file behind the negated tag is in the
 default one only. A finding both contours report counts once.
 
+Both contours read the Go files git tracks and no other. The gate hands the go
+command an overlay that deletes every untracked Go file, so a scratch file with
+a forbidden import changes nothing, and a new file counts once it is staged. A
+tracked file that needs an untracked one fails to load, and the error says to
+stage it. The selftest plants a forbidden import in an untracked file, requires
+the gate to accept it, and requires the gate to refuse the same file staged.
+
 A fall fails too, until it is recorded with
 `go run ./internal/cmd/boundaries -update`. That reads odd until the alternative
 is written down: a ceiling nobody lowers is not a ratchet, and leaving the old

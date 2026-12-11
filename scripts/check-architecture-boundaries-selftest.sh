@@ -99,6 +99,24 @@ require_acceptance() {
 	accepted+="$id "
 }
 
+# require_untracked_acceptance requires the gate to accept the tree while the
+# file given, which carries a defect, stays out of the index. The gate counts
+# what tracked files declare, so an untracked file changes nothing.
+require_untracked_acceptance() {
+	local what="$1" file="$2"
+	stage
+	if ! git -C "$tree" rm --cached --quiet -- "$file"; then
+		echo "check-architecture-boundaries-selftest: cannot take $file out of the index" >&2
+		exit 1
+	fi
+	if ! (cd "$tree" && bash scripts/check-architecture-boundaries.sh) >"$gate_output" 2>&1; then
+		echo "check-architecture-boundaries-selftest: the gate REFUSED $what" >&2
+		cat "$gate_output" >&2
+		exit 1
+	fi
+	acceptances=$((acceptances + 1))
+}
+
 require_acceptance "the unmodified tree"
 
 # 1. A new forbidden import on a rule recorded at zero. This is the case the
@@ -110,6 +128,22 @@ package planner
 import _ "ptah.run/migration/migrator"
 GO
 require_refusal "planning importing versioned execution" \
+	'rule "pipeline-imports-execution" grew' \
+	'    migration/planner imports migration/migrator'
+rm -f "$target"
+require_acceptance "the repaired tree"
+
+# 1a. The same import in a file git does not track, such as a scratch file or
+#     one a branch has not added yet, changes nothing (stokaro/ptah#7406). The
+#     same file staged is refused, so the acceptance is the index's doing.
+target="$tree/migration/planner/boundaries_selftest_untracked.go"
+cat >"$target" <<'GO'
+package planner
+
+import _ "ptah.run/migration/migrator"
+GO
+require_untracked_acceptance "planning importing versioned execution from an untracked file" "$target"
+require_refusal "the same file once it is staged" \
 	'rule "pipeline-imports-execution" grew' \
 	'    migration/planner imports migration/migrator'
 rm -f "$target"
