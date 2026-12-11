@@ -177,44 +177,92 @@ func underSavepoint(ctx context.Context, tx *sql.Tx, run func() error, succeeded
 	return failure
 }
 
+// sameFailure reports whether err is the failure want: the same SQLSTATE,
+// and the same table, column, constraint and type wherever the server names
+// one. A statement over many values reports one failure, and a prefix of it
+// can fail on another value with another one: a value the server cannot read
+// fails before a CHECK constraint is tested, whatever their order.
+func sameFailure(err, want error) bool {
+	var got, wanted *serverError
+	return errors.As(err, &got) && errors.As(want, &wanted) && *got == *wanted
+}
+
+// finding is what locate settled on: the value at index failed with err, or,
+// with index -1, a value among the first n did, or none did and err is the
+// statement's.
+type finding struct {
+	index, n int
+	err      error
+}
+
+// locateRounds bounds how often locate follows a failure that changed
+// between two runs of the same prefix.
+const locateRounds = 3
+
 // locate finds the value a statement over n values failed on: the first k
-// whose prefix of k values fails the same way, found by halving, each try
-// under a savepoint it rolls back. Halving costs about log2(n) statements,
-// run only on a failure. The prefix it settles on runs once more, and only
-// when that fails again is its last value named: a failure that comes and
-// goes, as a trigger's can, is not pinned on a value that did not cause it.
-// It returns -1 when the failure is not a value's or the prefix passed. Where
+// whose prefix of k values fails with the same failure, found by halving,
+// each try under a savepoint it rolls back. A prefix that fails another way
+// stops before the value, because a statement reports the failure of the
+// value the server meets first, and the whole statement reported this one.
+// Halving costs about log2(n) statements, run only on a failure.
+//
+// The prefix it settles on runs once more, and its last value is named only
+// when that fails the same way again, which makes a failure that comes and
+// goes, as a trigger's can, less likely to be pinned on a value that did not
+// cause it; such a failure can still repeat at the wrong value, and naming the
+// statement's values is the fallback. When the prefix fails another way, that
+// failure is located in the prefix and reported in place of the first. Where
 // two values fail only together, the value named is the later one.
-func locate(ctx context.Context, tx *sql.Tx, n int, failure error, try func(k int) error) int {
-	if !valueFailure(failure) || n == 0 {
-		return -1
+func locate(ctx context.Context, tx *sql.Tx, n int, failure error, try func(k int) error) finding {
+	for range locateRounds {
+		if !valueFailure(failure) || n == 0 {
+			return finding{index: -1, n: n, err: failure}
+		}
+		high, settled := bisect(ctx, tx, n, failure, try)
+		if !settled {
+			return finding{index: -1, n: n, err: failure}
+		}
+		again := probe(ctx, tx, func() error { return try(high) })
+		switch {
+		case sameFailure(again, failure):
+			return finding{index: high - 1, n: n, err: failure}
+		case !valueFailure(again):
+			return finding{index: -1, n: n, err: failure}
+		}
+		n, failure = high, again
 	}
+	return finding{index: -1, n: n, err: failure}
+}
+
+// bisect returns the shortest prefix of the n values that fails with
+// failure, assuming the whole statement does. It reports false when a try
+// fails for a reason no value causes, which leaves the value unknown.
+func bisect(ctx context.Context, tx *sql.Tx, n int, failure error, try func(k int) error) (int, bool) {
 	low, high := 1, n
 	for low < high {
 		middle := low + (high-low)/2
 		err := probe(ctx, tx, func() error { return try(middle) })
 		switch {
-		case valueFailure(err):
+		case sameFailure(err, failure):
 			high = middle
-		case err != nil:
-			return -1
+		case err != nil && !valueFailure(err):
+			return 0, false
 		default:
 			low = middle + 1
 		}
 	}
-	if !valueFailure(probe(ctx, tx, func() error { return try(high) })) {
-		return -1
-	}
-	return high - 1
+	return high, true
 }
 
-// located wraps failure as a [dataset.RowError] naming the value at index,
-// or naming first to last when index is -1 and the value was not found.
-func located(failure error, index, first, last int) error {
-	if index < 0 {
-		return &dataset.RowError{First: first, Last: last, Statement: !valueFailure(failure), Err: failure}
+// located wraps what locate found as a [dataset.RowError] counted from first:
+// the value at its index, or the first n values when it names none.
+func located(found finding, first int) error {
+	if found.index < 0 {
+		return &dataset.RowError{
+			First: first, Last: first + found.n - 1, Statement: !valueFailure(found.err), Err: found.err,
+		}
 	}
-	return &dataset.RowError{First: first + index, Last: first + index, Err: failure}
+	return &dataset.RowError{First: first + found.index, Last: first + found.index, Err: found.err}
 }
 
 // Describe implements dataset.Engine. The name is read the way SQL reads a
@@ -506,11 +554,11 @@ func (Engine) Classes(ctx context.Context, tx *sql.Tx, columns []dataset.Column,
 		return err
 	})
 	if failure != nil {
-		index := locate(ctx, tx, len(tuples), failure, func(k int) error {
+		found := locate(ctx, tx, len(tuples), failure, func(k int) error {
 			_, err := scanInts[int64](tx.QueryContext(ctx, query, arrays(k)...))
 			return err
 		})
-		return nil, located(failure, index, 0, len(tuples)-1)
+		return nil, located(found, 0)
 	}
 	return classes, nil
 }
@@ -740,7 +788,8 @@ func rules(column dataset.Column, base baseType) []rule {
 // type's input rounds or reinterprets it; or when it lies past the end of a
 // sequence that numbers the column. Padding a character value to its length
 // is no change, because character comparison ignores trailing spaces;
-// padding a bit string is one.
+// padding a bit string is one. A value the column's type cannot read is
+// refused with the server's error, located to the value.
 func (Engine) Changes(ctx context.Context, tx *sql.Tx, column dataset.Column, values []string) ([]dataset.Change, error) {
 	if len(values) == 0 {
 		return nil, nil
@@ -749,7 +798,11 @@ func (Engine) Changes(ctx context.Context, tx *sql.Tx, column dataset.Column, va
 	if len(checks) == 0 {
 		return nil, nil
 	}
-	cases := make([]string, 0, len(checks))
+	// The value is parsed first, so a value its type cannot read fails as
+	// its insert would, with the server's SQLSTATE, rather than on a rule
+	// that reads its text: "2.5e1 seconds" is no interval, not a fraction.
+	cases := make([]string, 0, len(checks)+1)
+	cases = append(cases, "WHEN CAST(v.value AS "+column.CastType+") IS NULL THEN NULL")
 	for i, check := range checks {
 		cases = append(cases, "WHEN "+check.condition("v.value")+" THEN "+strconv.Itoa(i))
 	}
@@ -775,7 +828,7 @@ func (Engine) Changes(ctx context.Context, tx *sql.Tx, column dataset.Column, va
 		return rows.Err()
 	}
 	if failure := attempt(ctx, tx, func() error { return run(len(values)) }); failure != nil {
-		return nil, located(failure, locate(ctx, tx, len(values), failure, run), 0, len(values)-1)
+		return nil, located(locate(ctx, tx, len(values), failure, run), 0)
 	}
 	return changes, nil
 }
@@ -878,8 +931,9 @@ func (s insert) statementRows() int {
 // written before it, as a trigger that reads the table does. It rolls the
 // table back to its savepoint, writes the rows before the statement again,
 // and halves the statement's rows. A failure no value caused, a pass that
-// fails before it reaches the statement, or a statement that no longer fails
-// is reported as the statement's rows.
+// fails before it reaches the statement, or a statement that does not fail
+// again is reported as the statement's rows; one that fails another way is
+// reported with the failure the halving found.
 func (s insert) locate(ctx context.Context, tx *sql.Tx, batches iter.Seq2[[][]sql.NullString, error],
 	failed *dataset.RowError,
 ) error {
@@ -905,12 +959,14 @@ func (s insert) locate(ctx context.Context, tx *sql.Tx, batches iter.Seq2[[][]sq
 		}
 		written += len(rows)
 	}
-	index := locate(ctx, tx, len(carried), failed.Err, func(k int) error {
+	if len(carried) == 0 {
+		return failed
+	}
+	return located(locate(ctx, tx, len(carried), failed.Err, func(k int) error {
 		query, args := s.of(carried[:k])
 		_, err := tx.ExecContext(ctx, query, args...)
 		return err
-	})
-	return located(failed.Err, index, failed.First, failed.Last)
+	}), failed.First)
 }
 
 // insert is the shape of the INSERT statement for one table and its written

@@ -651,6 +651,17 @@ func TestPlan_FailurePath(t *testing.T) {
 				`leave the column out of the file so the server numbers the rows, or fill it`,
 		},
 		{
+			name:     "an empty value in a NOT NULL column with a default",
+			manifest: "tables:\n  - {table: customers, csv: c.csv}\n",
+			files:    map[string]string{"c.csv": "id,email,name\n1,a@example.com,Ada\n2,b@example.com,\n"},
+			shapes: reshaped(func(shapes map[string]dataset.Table) {
+				shapes["customers"].Columns[2].NotNull = true
+				shapes["customers"].Columns[2].HasDefault = true
+			}),
+			wantErr: `table public.customers: c.csv line 3: column name is NOT NULL with a default and the value is empty; ` +
+				`leave the column out of the file so the server writes its default, or fill it`,
+		},
+		{
 			name:     "a masked key under a nondeterministic index collation",
 			manifest: "tables:\n  - {table: customers, csv: c.csv, masks: [" + fmt.Sprintf(hash, "email") + "]}\n",
 			files:    map[string]string{"c.csv": customersCSV},

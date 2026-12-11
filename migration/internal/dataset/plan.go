@@ -378,8 +378,8 @@ func (t *plannedTable) checkStored(ctx context.Context, s session) error {
 		if slices.ContainsFunc(t.references, func(r plannedReference) bool { return r.index == index }) {
 			continue
 		}
-		if column.NotNull && column.UniqueDefault {
-			if err := t.checkNumbered(column, index); err != nil {
+		if column.NotNull && column.HasDefault {
+			if err := t.checkDefaulted(column, index); err != nil {
 				return err
 			}
 		}
@@ -405,17 +405,23 @@ func (t *plannedTable) checkStored(ctx context.Context, s session) error {
 	return nil
 }
 
-// checkNumbered refuses an empty value in a column the server numbers, an
-// identity column or one whose default draws from a sequence: an insert that
-// names the column writes NULL rather than the next number, and the column
-// refuses it. Only a file can hold one, since a generated NOT NULL column
-// takes no null_rate.
-func (t *plannedTable) checkNumbered(column Column, index int) error {
+// checkDefaulted refuses an empty value in a NOT NULL column with a default:
+// an insert that names the column writes NULL rather than the default, and
+// the column refuses it. Leaving the column out of the file is what takes
+// the default, so the refusal says so, and for an identity column or a
+// sequence default that the server numbers the rows. Only a file can hold
+// one, since a generated NOT NULL column takes no null_rate.
+func (t *plannedTable) checkDefaulted(column Column, index int) error {
 	for i, packed := range t.rows {
-		if !packed.value(index).Valid {
+		if packed.value(index).Valid {
+			continue
+		}
+		if column.UniqueDefault {
 			return refusef("%s: column %s is numbered by the server and the value is empty; "+
 				"leave the column out of the file so the server numbers the rows, or fill it", t.place(i), column.Name)
 		}
+		return refusef("%s: column %s is NOT NULL with a default and the value is empty; "+
+			"leave the column out of the file so the server writes its default, or fill it", t.place(i), column.Name)
 	}
 	return nil
 }
