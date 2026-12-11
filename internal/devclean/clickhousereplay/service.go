@@ -56,15 +56,17 @@ func (guard) Validate(stmt string, scope replay.Scope) error {
 // ValidateSession refuses a session that changes a setting the guard
 // refuses a SET of under scope, as the dev URL's query string or a settings
 // profile can ([refuseChangedSettings]). Otherwise it reads where session
-// places a table of a bare Replicated MergeTree engine, and the types of the
-// session's settings, and returns the guard that reads the run's statements
-// with them: a value it cannot read there leaves that engine, or every
-// setting, refused, with the reason.
+// places a table of a bare Replicated MergeTree engine, the types of the
+// session's settings and the overflow modes that cut its limits, and returns
+// the guard that reads the run's statements with them: a value it cannot read
+// there leaves that engine, or every setting, refused, with the reason.
 func (guard) ValidateSession(ctx context.Context, session replay.Session, scope replay.Scope) (replay.Guard, error) {
-	if err := refuseChangedSettings(ctx, session, scope); err != nil {
+	cuts, err := refuseChangedSettings(ctx, session, scope)
+	if err != nil {
 		return nil, err
 	}
 	return sessionGuard{
+		cuts:      cuts,
 		placement: readKeeperPlacement(ctx, session),
 		server:    serverReader{ctx: ctx, session: session, settings: readSettingCatalog(ctx, session)},
 	}, nil
@@ -74,6 +76,9 @@ func (guard) ValidateSession(ctx context.Context, session replay.Session, scope 
 // placement it holds, and which reads each statement it accepts on that
 // session too; see server_reading.go.
 type sessionGuard struct {
+	// cuts are the overflow modes the session's limits are cut by
+	// ([refuseCutStatement]).
+	cuts      map[string][]string
 	placement keeperPlacement
 	server    serverReader
 }
@@ -90,6 +95,9 @@ func (g sessionGuard) Validate(stmt string, scope replay.Scope) error {
 		return err
 	}
 	if err := validateClickHouseReplayStatement(tokens, scope, g.placement); err != nil {
+		return err
+	}
+	if err := refuseCutStatement(tokens, g.cuts); err != nil {
 		return err
 	}
 	if err := refuseUntypedSetting(tokens, scope, g.server.settings); err != nil {

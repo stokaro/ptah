@@ -106,6 +106,10 @@ func TestSessionGuardValidateSession_FailurePathChangedSetting(t *testing.T) {
 		{name: "a setting that sets the insert block size", changed: [][4]string{{"max_insert_block_size", "1000", "1048449", "NonZeroUInt64"}}, listed: `max_insert_block_size = "1000"`},
 		{name: "a connection timeout", changed: [][4]string{{"receive_timeout", "600", "300", "Seconds"}}, listed: `receive_timeout = "600"`},
 		{name: "a priority", changed: [][4]string{{"priority", "1", "0", "UInt64"}}, listed: `priority = "1"`},
+		{name: "a user memory limit, which moves the spill thresholds", changed: [][4]string{{"max_memory_usage_for_user", "150000000", "0", "UInt64"}}, listed: `max_memory_usage_for_user = "150000000"`},
+		{name: "a join row limit, which moves a join to the disk", changed: [][4]string{{"max_rows_in_join", "10", "0", "UInt64"}}, listed: `max_rows_in_join = "10"`},
+		{name: "a join byte limit, which moves a join to the disk", changed: [][4]string{{"max_bytes_in_join", "1000", "0", "UInt64"}}, listed: `max_bytes_in_join = "1000"`},
+		{name: "a group limit, which turns off the top-K heap", changed: [][4]string{{"max_rows_to_group_by", "1000000", "0", "UInt64"}}, listed: `max_rows_to_group_by = "1000000"`},
 	}
 	for _, trusted := range []bool{false, true} {
 		for _, test := range tests {
@@ -345,5 +349,109 @@ func TestSessionGuardValidateSession_FailurePathLimit(t *testing.T) {
 				c.Assert(err, qt.ErrorIs, replay.ErrRefused)
 			})
 		}
+	}
+}
+
+// A statement that sets an overflow mode to anything but throw keeps what it
+// has when the limit that mode cuts is reached, and returns success. Under a
+// session that bounds such a limit it stops at the session's bound, where
+// production runs it under the server's default and stores every row, so the
+// guard refuses it on every run. Measured on both lines, an INSERT ... SELECT
+// of 1000000 rows with read_overflow_mode = 'break' stores 65409 of them under
+// max_rows_to_read = 5.
+func TestSessionGuardValidate_FailurePathCutStatement(t *testing.T) {
+	const cut = `clickhouse migration replay rejects %s setting because the dev session bounds %s, so the statement ` +
+		`stops at that bound and keeps what it has, where production runs it under the server's default and keeps ` +
+		`every row; remove the limit from the dev URL or from the settings profile of the connection's user`
+	tests := []struct {
+		name      string
+		changed   [][4]string
+		statement string
+		wantErr   string
+	}{
+		{
+			name:      "a read cut",
+			changed:   [][4]string{{"max_rows_to_read", "5", "0", "UInt64"}},
+			statement: "INSERT INTO t SELECT number FROM numbers(1000000) SETTINGS read_overflow_mode = 'break'",
+			wantErr:   fmt.Sprintf(cut, "read_overflow_mode", "max_rows_to_read"),
+		},
+		{
+			name:      "both read limits",
+			changed:   [][4]string{{"max_rows_to_read", "5", "0", "UInt64"}, {"max_bytes_to_read", "1000", "0", "UInt64"}},
+			statement: "INSERT INTO t SELECT number FROM numbers(1000000) SETTINGS read_overflow_mode = 'break'",
+			wantErr:   fmt.Sprintf(cut, "read_overflow_mode", "max_rows_to_read, max_bytes_to_read"),
+		},
+		{
+			name:      "a time cut in a subquery, written in capitals",
+			changed:   [][4]string{{"max_execution_time", "1", "0", "Seconds"}},
+			statement: "INSERT INTO t SELECT x FROM (SELECT number AS x FROM numbers(10) SETTINGS timeout_overflow_mode = 'BREAK')",
+			wantErr:   fmt.Sprintf(cut, "timeout_overflow_mode", "max_execution_time"),
+		},
+		{
+			name:      "a sort cut",
+			changed:   [][4]string{{"max_rows_to_sort", "10", "0", "UInt64"}},
+			statement: "INSERT INTO t SELECT number FROM numbers(100000) ORDER BY number DESC SETTINGS sort_overflow_mode = 'break'",
+			wantErr:   fmt.Sprintf(cut, "sort_overflow_mode", "max_rows_to_sort"),
+		},
+		{
+			name:      "a distinct cut",
+			changed:   [][4]string{{"max_bytes_in_distinct", "100", "0", "UInt64"}},
+			statement: "INSERT INTO t SELECT DISTINCT number % 1000 FROM numbers(100000) SETTINGS distinct_overflow_mode = 'break'",
+			wantErr:   fmt.Sprintf(cut, "distinct_overflow_mode", "max_bytes_in_distinct"),
+		},
+	}
+	for _, trusted := range []bool{false, true} {
+		for _, test := range tests {
+			t.Run(fmt.Sprintf("%s trusted=%t", test.name, trusted), func(t *testing.T) {
+				c := qt.New(t)
+				guard := sessionGuard(c, printingServer{sent: new([]string), changed: test.changed})
+
+				err := guard.Validate(test.statement, replay.Scope{Database: "ptah_dev", TrustedSQL: trusted})
+
+				c.Assert(err, qt.ErrorMatches, test.wantErr)
+				c.Assert(err, qt.ErrorIs, replay.ErrRefused)
+			})
+		}
+	}
+}
+
+// An overflow mode a statement sets replays where the session bounds no limit
+// that mode cuts: with no limit, with a limit at the server's default, with a
+// limit another mode cuts, with a limit no mode cuts, and with the mode set to
+// throw. Measured on both lines, max_estimated_execution_time does not run
+// under timeout_overflow_mode = 'break', and the statement stores every row,
+// as without the limit. The run trusts its SQL: on one that does not, the
+// type rule refuses a statement that sets an enumeration such as an overflow
+// mode.
+func TestSessionGuardValidate_HappyPathCutStatement(t *testing.T) {
+	const readCut = "INSERT INTO t SELECT number FROM numbers(1000000) SETTINGS read_overflow_mode = 'break'"
+	tests := []struct {
+		name      string
+		changed   [][4]string
+		statement string
+	}{
+		{name: "no limit", statement: readCut},
+		{name: "a limit at the default, from a profile", changed: [][4]string{{"max_rows_to_read", "0", "0", "UInt64"}}, statement: readCut},
+		{name: "a limit another mode cuts", changed: [][4]string{{"max_rows_to_sort", "10", "0", "UInt64"}}, statement: readCut},
+		{
+			name:      "a limit no mode cuts",
+			changed:   [][4]string{{"max_estimated_execution_time", "1", "0", "Seconds"}},
+			statement: "INSERT INTO t SELECT number FROM numbers(3000) WHERE sleepEachRow(0.001) = 0 SETTINGS timeout_overflow_mode = 'break'",
+		},
+		{
+			name:      "the mode set to throw",
+			changed:   [][4]string{{"max_rows_to_read", "5", "0", "UInt64"}},
+			statement: "INSERT INTO t SELECT number FROM numbers(1000000) SETTINGS read_overflow_mode = 'throw'",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			guard := sessionGuard(c, printingServer{sent: new([]string), changed: test.changed})
+
+			err := guard.Validate(test.statement, replay.Scope{Database: "ptah_dev", TrustedSQL: true})
+
+			c.Assert(err, qt.IsNil)
+		})
 	}
 }

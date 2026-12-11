@@ -34,7 +34,8 @@ var measuredSettingTypes = map[string]string{
 	"limit": "Double", "max_block_size": "NonZeroUInt64", "max_execution_time": "Seconds",
 	"max_result_rows": "UInt64", "max_threads": "MaxThreads", "mutations_sync": "UInt64", "offset": "Double",
 	"optimize_on_insert": "Bool", "output_format": "String", "page": "Double", "query_cache_share_between_users": "Bool",
-	"query_cache_ttl": "Seconds", "result_overflow_mode": "OverflowMode",
+	"query_cache_ttl": "Seconds", "result_overflow_mode": "OverflowMode", "read_overflow_mode": "OverflowMode",
+	"sort_overflow_mode": "OverflowMode", "distinct_overflow_mode": "OverflowMode", "timeout_overflow_mode": "OverflowMode",
 	"session_timezone": "Timezone", "use_query_cache": "Bool", "wait_for_async_insert": "Bool",
 }
 

@@ -151,11 +151,12 @@ var hiddenValueSettings = map[string]bool{"limit": true, "offset": true, "page":
 // its SQL included. A setting whose value is the server's default changes
 // nothing, apart from [hiddenValueSettings], whose value the read does not
 // see. The refusal names every refused setting, in the order the server lists
-// them, with its value where [changedSetting.printed] prints it.
-func refuseChangedSettings(ctx context.Context, session replay.Session, scope replay.Scope) error {
+// them, with its value where [changedSetting.printed] prints it. Otherwise it
+// returns the overflow modes that cut the session's limits ([cutModes]).
+func refuseChangedSettings(ctx context.Context, session replay.Session, scope replay.Scope) (map[string][]string, error) {
 	settings, err := readChangedSettings(ctx, session)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var refused []string
 	for _, setting := range settings {
@@ -170,9 +171,9 @@ func refuseChangedSettings(ctx context.Context, session replay.Session, scope re
 		refused = append(refused, setting.printed())
 	}
 	if len(refused) == 0 {
-		return nil
+		return cutModes(settings), nil
 	}
-	return &replay.SessionRefusal{Reason: "the dev session changes settings from the server's defaults, which the " +
+	return nil, &replay.SessionRefusal{Reason: "the dev session changes settings from the server's defaults, which the " +
 		"dev URL's query string or a settings profile of the connection's user sets, not the history, and the " +
 		"clickhouse replay guard runs a history only under the server's defaults, apart from settings that bound " +
 		"or report the work: " + strings.Join(refused, ", ") + "; remove each from the URL, or give the dev " +

@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/platform"
 	"ptah.run/internal/devclean/replay"
+	"ptah.run/internal/lexer"
 )
 
 // The dev connection carries settings the history does not: clickhouse-go
@@ -94,6 +96,10 @@ const (
 type limit struct {
 	name string
 	kind limitKind
+	// cutBy is the overflow mode that a statement sets to break, or any, to
+	// keep what it has when the limit is reached and return success, and is
+	// empty where none does ([refuseCutStatement]).
+	cutBy string
 }
 
 // limits are the settings that bound the work, with what their values mean.
@@ -107,59 +113,87 @@ type limit struct {
 // 100, stores them all. Settings that bound only a distributed query, the
 // timeouts of a connection, and the bounds whose breach a single server does
 // not reach in a measurement are not listed, so their meaning is not guessed.
+//
+// A limit that also decides how a statement runs is not listed either, since
+// a history stores other rows under it than under the server's default.
+// Measured on both lines:
+//
+//   - max_memory_usage_for_user is the user memory the
+//     max_bytes_ratio_before_external_* settings of 26.11 take their share of.
+//     An INSERT ... SELECT of groupArray, any and anyLast over 200000 keys of
+//     6000000 rows spills 4 parts under 150000000 and stores other values than
+//     at the default, the same on each run; 24.10 fails it with code 241.
+//     max_memory_usage feeds no ratio: from 200000000 to 1000000000 the
+//     INSERT spills nothing and stores the default's values, and below that
+//     it fails with code 241.
+//   - max_rows_in_join and max_bytes_in_join move a JOIN whose statement
+//     sets join_algorithm to auto, partial_merge or grace_hash to the disk on
+//     24.10 and return success instead of code 191, and on 26.11 one that
+//     sets partial_merge.
+//   - max_rows_to_group_by turns off the top-K heap of 26.11 for GROUP BY ...
+//     LIMIT without ORDER BY: an INSERT of SELECT k, count() ... GROUP BY k
+//     LIMIT 3 stores the keys 0, 1 and 2 at the default and 73035, 88975 and
+//     93014 under 1000000.
+//
+// The limits on a set, a DISTINCT, a sort and a GROUP BY fail a statement that
+// sets its max_bytes_before_external_* setting to 1 as they fail one that does
+// not, on 26.11, and 24.10 does not know the settings for a set and a
+// DISTINCT (code 115). A statement that sets a limit's overflow mode to break
+// cuts its own result under the limit, which [refuseCutStatement] refuses.
 var limits = []limit{
 	// The server's default is 0, no limit, so any other value adds one. At 1,
 	// or at the value named, each fails the statement named, and at 0 the
-	// statement runs.
-	{"max_memory_usage", maximumLiftedByZero},                // groupArray of 3000000 numbers, code 241
-	{"max_memory_usage_for_user", maximumLiftedByZero},       // groupArray of 3000000 numbers, code 241
-	{"max_rows_to_read", maximumLiftedByZero},                // count() over numbers(1000), code 158
-	{"max_bytes_to_read", maximumLiftedByZero},               // count() over numbers(1000), code 307
-	{"max_rows_to_group_by", maximumLiftedByZero},            // GROUP BY of 1000 keys, code 158
-	{"max_rows_to_sort", maximumLiftedByZero},                // ORDER BY of 1000 rows, code 396
-	{"max_bytes_to_sort", maximumLiftedByZero},               // ORDER BY of 1000 rows, code 396
-	{"max_result_rows", maximumLiftedByZero},                 // SELECT of 100000 rows, code 396
-	{"max_result_bytes", maximumLiftedByZero},                // SELECT of 100000 rows, code 396
-	{"max_rows_in_distinct", maximumLiftedByZero},            // DISTINCT of 1000 rows, code 191
-	{"max_bytes_in_distinct", maximumLiftedByZero},           // DISTINCT of 1000 rows, code 191
-	{"max_rows_in_join", maximumLiftedByZero},                // JOIN of 10 rows, code 191
-	{"max_bytes_in_join", maximumLiftedByZero},               // JOIN of 10 rows, code 191
-	{"max_rows_in_set", maximumLiftedByZero},                 // IN over 10 rows, code 191
-	{"max_bytes_in_set", maximumLiftedByZero},                // IN over 10 rows, code 191
-	{"max_columns_to_read", maximumLiftedByZero},             // SELECT of 2 columns, code 161
-	{"max_temporary_columns", maximumLiftedByZero},           // SELECT of 3 expressions, code 165
-	{"max_temporary_non_const_columns", maximumLiftedByZero}, // SELECT of 3 expressions, code 166
-	{"max_execution_time", maximumLiftedByZero},              // 3 s of sleepEachRow, code 159
-	{"max_estimated_execution_time", maximumLiftedByZero},    // 4 s of sleepEachRow estimated after 1 s, code 160
-	{"max_concurrent_queries_for_user", maximumLiftedByZero}, // SELECT 1 while the user runs another query, code 202
-	{"readonly", maximumLiftedByZero},                        // INSERT, code 164 at 1, 2 and 3
+	// statement runs. Measured on both lines, a statement that sets the
+	// overflow mode named to break stores 65409 of 1000000 rows under
+	// max_rows_to_read = 5, 65409 of 100000 under max_bytes_to_read = 1000 and
+	// max_rows_to_sort = 10, none of 3000 rows of sleepEachRow under
+	// max_execution_time = 1, and on 24.10 none of 1000 under
+	// max_rows_in_distinct = 10, where it stores every row without the limit.
+	{"max_memory_usage", maximumLiftedByZero, ""},                            // groupArray of 3000000 numbers, code 241
+	{"max_rows_to_read", maximumLiftedByZero, "read_overflow_mode"},          // count() over numbers(1000), code 158
+	{"max_bytes_to_read", maximumLiftedByZero, "read_overflow_mode"},         // count() over numbers(1000), code 307
+	{"max_rows_to_sort", maximumLiftedByZero, "sort_overflow_mode"},          // ORDER BY of 1000 rows, code 396
+	{"max_bytes_to_sort", maximumLiftedByZero, "sort_overflow_mode"},         // ORDER BY of 1000 rows, code 396
+	{"max_result_rows", maximumLiftedByZero, "result_overflow_mode"},         // SELECT of 100000 rows, code 396
+	{"max_result_bytes", maximumLiftedByZero, "result_overflow_mode"},        // SELECT of 100000 rows, code 396
+	{"max_rows_in_distinct", maximumLiftedByZero, "distinct_overflow_mode"},  // DISTINCT of 1000 rows, code 191
+	{"max_bytes_in_distinct", maximumLiftedByZero, "distinct_overflow_mode"}, // DISTINCT of 1000 rows, code 191
+	{"max_rows_in_set", maximumLiftedByZero, "set_overflow_mode"},            // IN over 10 rows, code 191
+	{"max_bytes_in_set", maximumLiftedByZero, "set_overflow_mode"},           // IN over 10 rows, code 191
+	{"max_columns_to_read", maximumLiftedByZero, ""},                         // SELECT of 2 columns, code 161
+	{"max_temporary_columns", maximumLiftedByZero, ""},                       // SELECT of 3 expressions, code 165
+	{"max_temporary_non_const_columns", maximumLiftedByZero, ""},             // SELECT of 3 expressions, code 166
+	{"max_execution_time", maximumLiftedByZero, "timeout_overflow_mode"},     // 3 s of sleepEachRow, code 159
+	{"max_estimated_execution_time", maximumLiftedByZero, ""},                // 4 s of sleepEachRow estimated after 1 s, code 160
+	{"max_concurrent_queries_for_user", maximumLiftedByZero, ""},             // SELECT 1 while the user runs another query, code 202
+	{"readonly", maximumLiftedByZero, ""},                                    // INSERT, code 164 at 1, 2 and 3
 	// The speed minimums have one reader, the check that runs once
 	// timeout_before_checking_execution_speed has passed, and a value of 1
 	// lifts nothing it also decides: measured on both lines, the INSERT that
 	// max_estimated_execution_time fails below fails at 1 as at the default.
-	{"min_execution_speed", minimumLiftedByZero},       // 4 s of sleepEachRow at 1e12 rows per second, code 160
-	{"min_execution_speed_bytes", minimumLiftedByZero}, // 4 s of sleepEachRow at 1e15 bytes per second, code 160
+	{"min_execution_speed", minimumLiftedByZero, ""},       // 4 s of sleepEachRow at 1e12 rows per second, code 160
+	{"min_execution_speed_bytes", minimumLiftedByZero, ""}, // 4 s of sleepEachRow at 1e15 bytes per second, code 160
 	// The server's default is a bound, and 0 lifts it: at 0 a statement over
 	// the default runs.
-	{"max_partitions_per_insert_block", maximumLiftedByZero}, // default 100; INSERT of 150 partitions, code 252 at 1 and 100
-	{"max_query_size", maximumLiftedByZero},                  // default 262144; a 300000-byte SELECT, code 62 at the default
-	{"max_ast_elements", maximumLiftedByZero},                // default 50000; an array of 60000 literals, code 168 at the default
-	{"max_subquery_depth", maximumLiftedByZero},              // default 100; 110 nested subqueries, code 162 at the default
+	{"max_partitions_per_insert_block", maximumLiftedByZero, ""}, // default 100; INSERT of 150 partitions, code 252 at 1 and 100
+	{"max_query_size", maximumLiftedByZero, ""},                  // default 262144; a 300000-byte SELECT, code 62 at the default
+	{"max_ast_elements", maximumLiftedByZero, ""},                // default 50000; an array of 60000 literals, code 168 at the default
+	{"max_subquery_depth", maximumLiftedByZero, ""},              // default 100; 110 nested subqueries, code 162 at the default
 	// max_ast_depth and max_parser_depth each refuse 1100 nested calls at
 	// their default of 1000 with code 167; at 0 both, the statement passes
 	// them and stops at the server's stack limit (code 306). At 1 each fails
 	// 5 nested sums, with codes 167 and 306.
-	{"max_ast_depth", maximumLiftedByZero},
-	{"max_parser_depth", maximumLiftedByZero},
+	{"max_ast_depth", maximumLiftedByZero, ""},
+	{"max_parser_depth", maximumLiftedByZero, ""},
 	// Default 1000000; at 1 a SELECT the parser backtracks in fails with code
 	// 718, and at 0 it runs. A statement past the default was not measured,
 	// and a value above 0 is allowed only up to the default, so 0 is refused
 	// whether it lifts the limit or not.
-	{"max_parser_backtracks", maximumLiftedByZero},
+	{"max_parser_backtracks", maximumLiftedByZero, ""},
 	// Default 50000000000 bytes; at 1 a DROP of a table or partition of 1000
 	// rows fails with code 359, and at 0 it runs.
-	{"max_table_size_to_drop", maximumLiftedByZero},
-	{"max_partition_size_to_drop", maximumLiftedByZero},
+	{"max_table_size_to_drop", maximumLiftedByZero, ""},
+	{"max_partition_size_to_drop", maximumLiftedByZero, ""},
 	// Default 10 seconds, the delay before two checks that read it
 	// differently: at 0 the speed minimums run from the start of a statement,
 	// and max_estimated_execution_time does not run at all. Measured on both
@@ -167,14 +201,14 @@ var limits = []limit{
 	// max_estimated_execution_time = 12 fails with code 160 and stores no row
 	// at the default, at 1, at 0.5 and at 0.000001, and stores every row at 0.
 	// The server stores a value under a microsecond as 0.
-	{"timeout_before_checking_execution_speed", maximumLiftedByZero},
+	{"timeout_before_checking_execution_speed", maximumLiftedByZero, ""},
 	// Default 500000, and 0 is the strictest value: at 0 SELECT 1 fails with
 	// code 36 ("Maximum: 0"). Measured on both lines, every statement that
 	// expands past the default fails at 0 too: a SELECT, an INSERT ... SELECT,
 	// a CREATE VIEW and an ALTER TABLE ... UPDATE of 1000000 nodes. What runs at
 	// 0 expands no tree, such as INSERT ... VALUES and DROP, and no other
 	// setting's description names this one on either line.
-	{"max_expanded_ast_elements", maximumStrictestAtZero},
+	{"max_expanded_ast_elements", maximumStrictestAtZero, ""},
 }
 
 // addsABound reports whether value, the session's value of l, bounds the work
@@ -196,6 +230,50 @@ func (l limit) addsABound(value, defaultValue string) bool {
 	default:
 		return given.Sign() > 0 && (server.Sign() <= 0 || given.Cmp(server) <= 0)
 	}
+}
+
+// cutModes are the overflow modes that cut the limits settings sets away
+// from the server's default ([limit.cutBy]), each with the names of those
+// limits.
+func cutModes(settings []changedSetting) map[string][]string {
+	modes := map[string][]string{}
+	for _, setting := range settings {
+		at := slices.IndexFunc(limits, func(l limit) bool { return l.name == setting.name })
+		if at >= 0 && limits[at].cutBy != "" && setting.value != setting.defaultValue {
+			modes[limits[at].cutBy] = append(modes[limits[at].cutBy], setting.name)
+		}
+	}
+	return modes
+}
+
+// refuseCutStatement refuses a statement whose SETTINGS sets an overflow mode
+// of modes to anything but throw, on every run, a run that trusts its SQL
+// included: the session bounds a limit that mode cuts by, so the statement
+// stops at the session's bound and keeps what it has, where production runs it
+// under the server's default and stores every row. A SET of such a mode is
+// refused on every session ([readSettingAssignment]).
+func refuseCutStatement(tokens []lexer.Token, modes map[string][]string) error {
+	if len(modes) == 0 {
+		return nil
+	}
+	tokens = sqlTokens(tokens)
+	for _, list := range settingsLists(tokens) {
+		for _, assignment := range list.assignments {
+			name := strings.ToLower(assignment.name)
+			bounded, ok := modes[name]
+			if !ok || !overflowModeOtherThanThrow(tokens, assignment, name) {
+				continue
+			}
+			return &replay.Refusal{
+				Dialect:   platform.ClickHouse,
+				Operation: name + " setting",
+				Reason: "the dev session bounds " + strings.Join(bounded, ", ") + ", so the statement stops at that " +
+					"bound and keeps what it has, where production runs it under the server's default and keeps every row",
+				Remedy: "remove the limit from the dev URL or from the settings profile of the connection's user",
+			}
+		}
+	}
+	return nil
 }
 
 // overflowModeSettings are allowed only as throw, the server's default. Any

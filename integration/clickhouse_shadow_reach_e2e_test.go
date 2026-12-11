@@ -1231,6 +1231,19 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 		partitions = "CREATE TABLE p (n UInt64) ENGINE = MergeTree PARTITION BY n ORDER BY n AS SELECT number FROM numbers(150)"
 		estimated  = "INSERT INTO local_t SELECT toString(number) FROM numbers(1500000) WHERE sleepEachRow(0.00001) = 0 " +
 			"SETTINGS max_estimated_execution_time = 12, max_threads = 1"
+		// The history that stores other values under max_memory_usage_for_user
+		// = 150000000 on 26.11 than at the default, after spilling 4 parts.
+		spilled = "CREATE TABLE gb (k UInt64, h UInt64, a UInt64, f UInt64) ENGINE = MergeTree ORDER BY k;\n" +
+			"INSERT INTO gb SELECT k, cityHash64(groupArray(v)), any(v), anyLast(v) " +
+			"FROM (SELECT number % 200000 AS k, number AS v FROM numbers(6000000)) GROUP BY k SETTINGS max_threads = 1"
+		// The JOIN that 24.10 moves to the disk under max_rows_in_join = 10 and
+		// runs to success, where 26.11 fails it with code 191.
+		joined = "INSERT INTO local_t SELECT toString(l.number) FROM numbers(100000) AS l " +
+			"ANY LEFT JOIN (SELECT number FROM numbers(5000)) AS r ON l.number = r.number SETTINGS join_algorithm = 'auto'"
+		// The GROUP BY ... LIMIT that stores other keys under max_rows_to_group_by
+		// on 26.11, which turns off the top-K heap.
+		topKeys = "INSERT INTO local_t SELECT toString(k) FROM " +
+			"(SELECT number % 100000 AS k, count() FROM numbers(1000000) GROUP BY k LIMIT 3)"
 		unreadableValue = `the server cannot read a setting value in the URL's query string: check the values of `
 		timeLimit       = `a time limit in the URL's settings `
 		limitInURL      = `a limit in the URL's settings `
@@ -1384,6 +1397,27 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 			connection: "?format_avro_schema_registry_url=http://%5B::1&log_comment=x",
 			step:       "INSERT INTO local_t VALUES ('a')",
 			wantErr:    `(?s).*code: 1000, .*; ` + unreadableValue + `format_avro_schema_registry_url, log_comment\n.*`,
+		},
+		{
+			name:       "26.11/a user memory limit, which moves the spill thresholds",
+			engine:     dbtarget.ClickHouse,
+			connection: "?max_memory_usage_for_user=150000000",
+			step:       spilled,
+			wantErr:    sessionSettingRefusal(`max_memory_usage_for_user = "150000000"`),
+		},
+		{
+			name:       "24.10/a join limit, which moves the join to the disk",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?max_rows_in_join=10",
+			step:       joined,
+			wantErr:    sessionSettingRefusal(`max_rows_in_join = "10"`),
+		},
+		{
+			name:       "26.11/a group limit, which turns off the top-K heap",
+			engine:     dbtarget.ClickHouse,
+			connection: "?max_rows_to_group_by=1000000",
+			step:       topKeys,
+			wantErr:    sessionSettingRefusal(`max_rows_to_group_by = "1000000"`),
 		},
 		{
 			name:       "24.10/a setting this server does not know",
@@ -1695,6 +1729,85 @@ func TestCheckpointShadowReplaysUnderAProfileAtTheDefaultsE2E(t *testing.T) {
 				"migrations", "checkpoint",
 				"--migrations-dir", dir,
 				"--shadow-db", connection,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+		})
+	}
+}
+
+// A statement that sets the overflow mode of a limit the dev URL bounds to
+// break stops at the URL's bound and returns success, keeping what it has, so
+// the replay refuses it, on a run that trusts its SQL too. Measured on both
+// lines, the history stores 65409 of 100000 rows under max_rows_to_sort = 10.
+func TestCheckpointShadowRefusesAStatementCutAtTheSessionLimitE2E(t *testing.T) {
+	const sorted = "INSERT INTO local_t SELECT toString(number) FROM numbers(100000) ORDER BY number DESC " +
+		"SETTINGS sort_overflow_mode = 'break'"
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+		env    []string
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+		{name: "26.11 trusted", engine: dbtarget.ClickHouse, env: []string{"PTAH_TRUST_REPLAY_SQL=1"}},
+		{name: "24.10 trusted", engine: dbtarget.ClickHouse2410, env: []string{"PTAH_TRUST_REPLAY_SQL=1"}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+				{sorted},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(os.Environ(), test.env...)},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow+"?max_rows_to_sort=10",
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, `(?s).*rejects sort_overflow_mode setting because the dev session bounds `+
+				`max_rows_to_sort, so the statement stops at that bound.*`)
+		})
+	}
+}
+
+// The statement a session limit cuts replays on a run that trusts its SQL
+// where the dev URL bounds no limit its overflow mode cuts, and where it
+// bounds one of another mode.
+func TestCheckpointShadowReplaysAStatementWithACutModeE2E(t *testing.T) {
+	const sorted = "INSERT INTO local_t SELECT toString(number) FROM numbers(100000) ORDER BY number DESC " +
+		"SETTINGS sort_overflow_mode = 'break'"
+	tests := []struct {
+		name       string
+		engine     dbtarget.Engine
+		connection string
+	}{
+		{name: "26.11/no limit", engine: dbtarget.ClickHouse},
+		{name: "24.10/no limit", engine: dbtarget.ClickHouse2410},
+		{name: "26.11/a limit of another mode", engine: dbtarget.ClickHouse, connection: "?max_rows_to_read=1000000000"},
+		{name: "24.10/a limit of another mode", engine: dbtarget.ClickHouse2410, connection: "?max_rows_to_read=1000000000"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+				{sorted},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(os.Environ(), "PTAH_TRUST_REPLAY_SQL=1")},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow+test.connection,
 				"--dry-run",
 			)
 
