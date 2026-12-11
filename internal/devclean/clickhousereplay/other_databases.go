@@ -44,6 +44,7 @@ var databaseArgumentFunctions = map[string]bool{
 //     functions and the Merge engine, given as the first of two or more
 //     arguments or as the qualifier of the first, and the dictionary of
 //     dictionary();
+//   - the table a Buffer or an Alias engine reads ([targetEngines]);
 //   - hasColumnInTable given a host, which connects to it.
 //
 // The dev database is the one a qualified name may name, so on a shadow replay
@@ -101,6 +102,8 @@ func calledObject(tokens []lexer.Token, index int, database string) string {
 			return ""
 		}
 		return objectOutside(arguments[0], database)
+	case targetEngines[name] && engineAt(tokens, index):
+		return engineTargetOutside(arguments, database)
 	case name == "hascolumnintable":
 		if len(arguments) > 3 {
 			return "a table on the host hasColumnInTable names"
@@ -116,6 +119,41 @@ func calledObject(tokens []lexer.Token, index int, database string) string {
 		return databaseOutside(arguments[0], database)
 	}
 	return ""
+}
+
+// targetEngines are the table engines, lower case, whose every read is a read
+// of the table their arguments name: Buffer(db, t, ...) and Alias(db, t), and
+// Alias(t), Alias(db.t) or Alias('db.t') with one argument. Measured on both
+// lines with a Distributed table of another database as the target, see
+// remote_reads.go. The names are read in the engine's place alone: an ALIAS
+// column default followed by ( is an expression.
+var targetEngines = map[string]bool{"buffer": true, "alias": true}
+
+// engineAt reports a name at index in an engine's place: after ENGINE or
+// ENGINE =.
+func engineAt(tokens []lexer.Token, index int) bool {
+	return keywordAt(tokens, index-1, "ENGINE") ||
+		index > 1 && tokens[index-1].MatchOperatorValue("=") && keywordAt(tokens, index-2, "ENGINE")
+}
+
+// engineTargetOutside names the table of a database other than database that
+// a [targetEngines] engine reads: the first two arguments are its database and
+// its table, and a single argument names it as db.t, 'db.t' or a bare name of
+// the dev database. A database the guard cannot read as a name is named as
+// [databaseOutside] names it.
+func engineTargetOutside(arguments [][]lexer.Token, database string) string {
+	switch len(arguments) {
+	case 0:
+		return ""
+	case 1:
+		return objectOutside(arguments[0], database)
+	}
+	outside := databaseOutside(arguments[0], database)
+	if outside == "" || len(arguments[0]) != 1 || len(arguments[1]) != 1 ||
+		!isNameToken(arguments[1][0]) && arguments[1][0].Type != lexer.TokenString {
+		return outside
+	}
+	return tokenText(arguments[0][0]) + "." + tokenText(arguments[1][0])
 }
 
 // qualifiedOutside names the object argument names when it is a qualified

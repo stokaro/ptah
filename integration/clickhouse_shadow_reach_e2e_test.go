@@ -2031,10 +2031,13 @@ func remoteNames(database, password, other string) *strings.Replacer {
 // below stores 524288 (26.11) or 458752 (24.10) of 1000000 rows under the dev
 // URL's max_rows_in_distinct = 500000, through remote and through a
 // Distributed table, and the IN stores none of 1000 under max_rows_in_set =
-// 500, each with success. So a run that trusts its SQL refuses a remote call
-// and a Distributed table while the URL bounds a limit an overflow mode cuts,
-// and refuses a read of an object outside the dev database, which can be a
-// Distributed table the history does not create.
+// 500, each with success. A Buffer table over a Distributed table of another
+// database reads through it the same way (458752 rows on 24.10), and so does
+// an Alias table of one on 26.11 (524288 rows; 24.10 has no Alias engine). So
+// a run that trusts its SQL refuses a remote call and a Distributed table
+// while the URL bounds a limit an overflow mode cuts, and refuses a read of an
+// object outside the dev database, which can be a Distributed table the
+// history does not create, directly or through a Buffer or Alias table.
 func TestCheckpointShadowRefusesARemoteReadUnderASessionLimitE2E(t *testing.T) {
 	const (
 		distinct      = "?max_rows_in_distinct=500000"
@@ -2102,6 +2105,21 @@ func TestCheckpointShadowRefusesARemoteReadUnderASessionLimitE2E(t *testing.T) {
 		{
 			name: "24.10/a DISTINCT through a Distributed table of another database", engine: dbtarget.ClickHouse2410, connection: distinct,
 			step:    []string{"INSERT INTO t SELECT DISTINCT x FROM {other}.d"},
+			wantErr: fmt.Sprintf(outsideRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name:   "24.10/a DISTINCT through a Buffer table over a Distributed table of another database",
+			engine: dbtarget.ClickHouse2410, connection: distinct,
+			step: []string{
+				"CREATE TABLE bf (x UInt64) ENGINE = Buffer('{other}', 'd', 1, 10, 100, 10000, 1000000, 10000000, 100000000)",
+				"INSERT INTO t SELECT DISTINCT x FROM bf",
+			},
+			wantErr: fmt.Sprintf(outsideRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name:   "26.11/a DISTINCT through an Alias table of a Distributed table of another database",
+			engine: dbtarget.ClickHouse, connection: distinct,
+			step:    []string{"CREATE TABLE al ENGINE = Alias('{other}', 'd')", "INSERT INTO t SELECT DISTINCT x FROM al"},
 			wantErr: fmt.Sprintf(outsideRefusal, "max_rows_in_distinct"),
 		},
 		{

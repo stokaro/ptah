@@ -30,7 +30,30 @@ import (
 // A table of the dev database is created by the history, so its CREATE shows
 // the call or the engine. An object outside the dev database does not: a
 // Distributed table there, or a view or a Merge table over one, reads on
-// another server the same way.
+// another server the same way. So does a table of the dev database whose
+// engine reads a table of another database: measured with a Distributed table
+// of another database as the target and the profile above, SELECT DISTINCT
+// through Buffer('other', 'd', ...) keeps 458752 rows on 24.10, and through
+// Alias('other', 'd') 524288 rows on 26.11, which is the only line with that
+// engine. Both are read as an object outside the
+// dev database ([targetEngines]).
+//
+// The other engines whose arguments name something carry no such read. Merge
+// is read as merge() is, by its database. Join and Set name no table: they
+// hold the rows an INSERT gives them, and joinGet and IN read those rows on
+// the dev server. Dictionary names a dictionary, which loads from its source
+// outside the session's limits (below). View and MaterializedView read
+// through their SELECT, which the guard reads as a statement, and the TO of a
+// materialized view is a write target. Null names nothing, KeeperMap names a
+// Keeper path and EmbeddedRocksDB keeps its rows on the dev server. The
+// integration engines (MySQL, PostgreSQL, MongoDB, URL, S3, HDFS, Kafka,
+// RabbitMQ, NATS, ODBC, JDBC, SQLite, Redis and the rest) reach another
+// system, not a ClickHouse server under the session's limits: the rows they
+// bring back meet those limits on the dev server, under the session's own
+// overflow modes. A run that does not trust its SQL refuses each of them by
+// name; even pointed at a ClickHouse server's MySQL or PostgreSQL port, the
+// query runs there without the dev session's settings, as it does in
+// production.
 //
 // A dictionary is not such a read: measured on both lines, a dictionary whose
 // ClickHouse source names that user, with or without a host, loads every row
@@ -43,7 +66,9 @@ import (
 // to another server as the user the call names: remote, remoteSecure,
 // cluster and clusterAllReplicas. Every other function of
 // [externalTableFunctions] whose name ends in cluster sends its read to the
-// nodes of a cluster, and [sendsToAnotherServer] reads it too.
+// nodes of a cluster, and [sendsToAnotherServer] reads it too. A table engine
+// that reads through another server is the Distributed engine, or an engine
+// over a table of another database ([targetEngines]).
 var remoteTableFunctions = map[string]bool{
 	"remote": true, "remotesecure": true, "cluster": true, "clusterallreplicas": true,
 }

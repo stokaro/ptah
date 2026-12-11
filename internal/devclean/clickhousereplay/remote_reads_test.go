@@ -107,6 +107,36 @@ func TestSessionGuardValidate_FailurePathRemoteRead(t *testing.T) {
 			wantErr:   fmt.Sprintf(outside, `database prod outside the dev database`, "max_rows_in_set"),
 		},
 		{
+			name:      "a Buffer table over another database, quoted",
+			changed:   distinct,
+			statement: "CREATE TABLE bf (x UInt64) ENGINE = Buffer('prod', 'd', 1, 10, 100, 10000, 1000000, 10000000, 100000000)",
+			wantErr:   fmt.Sprintf(outside, `prod\.d outside the dev database`, "max_rows_in_distinct"),
+		},
+		{
+			name:      "a Buffer table over another database, bare",
+			changed:   distinct,
+			statement: "CREATE TABLE bf (x UInt64) ENGINE Buffer(prod, d, 1, 10, 100, 10000, 1000000, 10000000, 100000000)",
+			wantErr:   fmt.Sprintf(outside, `prod\.d outside the dev database`, "max_rows_in_distinct"),
+		},
+		{
+			name:      "an Alias table of another database's table, two arguments",
+			changed:   distinct,
+			statement: "CREATE TABLE al ENGINE = Alias('prod', 'd')",
+			wantErr:   fmt.Sprintf(outside, `prod\.d outside the dev database`, "max_rows_in_distinct"),
+		},
+		{
+			name:      "an Alias table of another database's table, qualified",
+			changed:   distinct,
+			statement: "CREATE TABLE al ENGINE = alias(prod.d)",
+			wantErr:   fmt.Sprintf(outside, `prod\.d outside the dev database`, "max_rows_in_distinct"),
+		},
+		{
+			name:      "an Alias table of another database's table, as a string",
+			changed:   distinct,
+			statement: "CREATE TABLE al ENGINE = Alias('prod.d')",
+			wantErr:   fmt.Sprintf(outside, `prod\.d outside the dev database`, "max_rows_in_distinct"),
+		},
+		{
 			name:      "a write into another database",
 			changed:   distinct,
 			statement: "INSERT INTO prod.t SELECT x FROM s",
@@ -152,6 +182,26 @@ func TestSessionGuardValidate_HappyPathRemoteRead(t *testing.T) {
 			name:      "a table called distributed under a limit",
 			changed:   [][4]string{{"max_rows_in_distinct", "500000", "0", "UInt64"}},
 			statement: "CREATE TABLE distributed (x UInt64) ENGINE = MergeTree ORDER BY x",
+		},
+		{
+			name:      "a Buffer table over a table of the dev database",
+			changed:   [][4]string{{"max_rows_in_distinct", "500000", "0", "UInt64"}},
+			statement: "CREATE TABLE bf (x UInt64) ENGINE = Buffer(currentDatabase(), 't', 1, 10, 100, 10000, 1000000, 10000000, 100000000)",
+		},
+		{
+			name:      "an Alias table of a table of the dev database",
+			changed:   [][4]string{{"max_rows_in_distinct", "500000", "0", "UInt64"}},
+			statement: "CREATE TABLE al ENGINE = Alias(t)",
+		},
+		{
+			name:      "an Alias table naming the dev database",
+			changed:   [][4]string{{"max_rows_in_distinct", "500000", "0", "UInt64"}},
+			statement: "CREATE TABLE al ENGINE = Alias('ptah_dev', 't')",
+		},
+		{
+			name:      "an ALIAS column under a limit",
+			changed:   [][4]string{{"max_rows_in_distinct", "500000", "0", "UInt64"}},
+			statement: "CREATE TABLE a (x UInt64, y String ALIAS ('prod.d')) ENGINE = MergeTree ORDER BY x",
 		},
 		{
 			name:      "a table called remote under a limit",

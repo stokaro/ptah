@@ -914,8 +914,13 @@ the same read with an `IN` over 1000 rows stores none. The replay refuses
 table functions and the `Distributed` engine.
 
 An object outside the dev database can be such a table, or a view or a `Merge`
-table over one, and its name does not say so. Under such a session, a run that
-trusts its SQL refuses to read or write an object outside the dev database too,
+table over one, and its name does not say so. A `Buffer` or an `Alias` table
+over such a table reads through it: under the same profile and
+`max_rows_in_distinct = 500000`, a `SELECT DISTINCT` through
+`Buffer('other', 'd', ...)` keeps 458752 rows on 24.10, and through
+`Alias('other', 'd')` 524288 rows on 26.11, the only line with that engine.
+Under such a session, a run that trusts its SQL refuses to read or write an
+object outside the dev database too, and a `Buffer` or `Alias` table over one,
 as a run that does not trust it always does. Remove the limits from the dev URL
 to replay such a history. A dictionary is not such a read: one whose
 ClickHouse source names that user loads every row of its source under the
