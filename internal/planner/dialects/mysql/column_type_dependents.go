@@ -148,6 +148,15 @@ func (p *Planner) planColumnChangeChecks(diff *difftypes.SchemaDiff) columnChang
 			plan.holders = append(plan.holders, holder)
 		}
 	}
+	// A key another table renames in place frees the name here rather than
+	// where keys are renamed, and the step that renames keys skips it.
+	for _, rename := range sqlservercolumnchange.RenamedNameHolders(p.targetDialect(), diff, semantics) {
+		plan.drops = append(plan.drops, &ast.AlterTableNode{
+			Name:       rename.TableName,
+			Operations: []ast.AlterOperation{&ast.RenameConstraintOperation{From: rename.RenamedFrom, To: rename.Name}},
+		})
+		plan.dropped[constraintscope.Identity(semantics, rename.TableName, rename.RenamedFrom)] = struct{}{}
+	}
 	return plan
 }
 

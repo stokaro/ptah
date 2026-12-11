@@ -38,6 +38,10 @@ var (
 //   - A primary key moves under another name. SQL Server holds one key per
 //     table and refuses the new one with error 1779 while the old one stands,
 //     so the old key goes first.
+//   - A key the file renames holds the name a CHECK the server named comes
+//     back under on another table. The key is renamed ahead of the column
+//     change. Dropped there instead, the key is gone, and the rename where keys
+//     are renamed renames the CHECK: the up succeeds and leaves u without a key.
 //   - The two remedies the refusal of k1r gives: the CHECK named in the same
 //     change, and the key renamed in a change of its own, then k1r itself; and
 //     the key moved and renamed in the same change.
@@ -68,6 +72,18 @@ func TestMigrationsMoveOrRenameASQLServerKey_HappyPath(t *testing.T) {
 			document: "CREATE TABLE u (id int NOT NULL, k int NOT NULL, CONSTRAINT u_b PRIMARY KEY (k));\n",
 			up:       []string{"u.u_b PK (k)"},
 			down:     []string{"u.u_a PK (id)"},
+		},
+		{
+			name: "a primary key the file renames holds the name of the CHECK",
+			held: []string{
+				"CREATE TABLE u (id int CONSTRAINT t_n_check PRIMARY KEY)",
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))",
+				"INSERT INTO t VALUES (1, 5)",
+			},
+			document: "CREATE TABLE u (id int CONSTRAINT u_pk PRIMARY KEY);\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
+			up:   []string{"t.* PK (id)", "t.t_n_check C ([n]>(0))", "u.u_pk PK (id)"},
+			down: []string{"t.* C ([n]>(0))", "t.* PK (id)", "u.t_n_check PK (id)"},
 		},
 		{
 			name:     "k1r with the CHECK named in the same change",

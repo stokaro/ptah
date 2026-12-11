@@ -3008,6 +3008,12 @@ func (p *Planner) addPrimaryKeyConstraintsWithTables(
 		// renames a key in place ([descriptor.Comparison.PrimaryKeyRenames]) gets
 		// the addition marked, and [Planner.removeConstraints] leaves the old
 		// name's removal to this step.
+		// A key renamed ahead of the column changes, where it held the name a
+		// CHECK comes back under, is renamed once ([Planner.planColumnChangeChecks]).
+		if _, renamedAhead := state.droppedForModify[constraintscope.Identity(state.semantics, add.TableName, add.RenamedFrom)]; add.RenamedFrom != "" && renamedAhead {
+			state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
+			continue
+		}
 		if add.RenamedFrom != "" {
 			result = append(result, &ast.AlterTableNode{
 				Name:       add.TableName,

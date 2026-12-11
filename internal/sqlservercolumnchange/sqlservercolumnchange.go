@@ -310,6 +310,42 @@ func NameHolders(dialect string, diff *difftypes.SchemaDiff, semantics identifie
 	if diff == nil || dialect != platform.SQLServer {
 		return nil
 	}
+	taken := takenNames(dialect, diff, semantics)
+	var holders []difftypes.ConstraintRemovalInfo
+	for _, info := range diff.ConstraintsRemoved {
+		if releasable(diff, info, semantics) && holdsTakenName(info, taken, semantics) {
+			holders = append(holders, info)
+		}
+	}
+	return holders
+}
+
+// RenamedNameHolders answers, in the order diff lists its removals, the
+// additions that rename in place a constraint of one table holding, in the
+// schema of another, the name a CHECK the server named comes back under there
+// ([ReleasedCheckName]). The plan renames such a key ahead of the column
+// changes rather than where it renames keys, after the CHECKs come back:
+// SQL Server refuses the CHECK while the key holds the name, with error 2714,
+// and a plan that dropped the key instead would leave the table without one
+// and rename the CHECK. It answers nil on any other dialect.
+func RenamedNameHolders(dialect string, diff *difftypes.SchemaDiff, semantics identifier.Semantics) []difftypes.ConstraintAdditionInfo {
+	if diff == nil || dialect != platform.SQLServer {
+		return nil
+	}
+	taken := takenNames(dialect, diff, semantics)
+	var renames []difftypes.ConstraintAdditionInfo
+	for _, info := range diff.ConstraintsRemoved {
+		if rename, renamed := renamedAway(diff, info, semantics); renamed && holdsTakenName(info, taken, semantics) {
+			renames = append(renames, rename)
+		}
+	}
+	return renames
+}
+
+// takenNames answers the names the CHECKs the server named that a SQL Server
+// column change takes out of the way come back under, where each differs from
+// the name the server gave, each in the schema of its table.
+func takenNames(dialect string, diff *difftypes.SchemaDiff, semantics identifier.Semantics) []difftypes.ConstraintIdentity {
 	var taken []difftypes.ConstraintIdentity
 	for _, table := range diff.TablesModified {
 		for held, name := range releasedCheckNames(dialect, diff, table, semantics) {
@@ -318,16 +354,16 @@ func NameHolders(dialect string, diff *difftypes.SchemaDiff, semantics identifie
 			}
 		}
 	}
-	var holders []difftypes.ConstraintRemovalInfo
-	for _, info := range diff.ConstraintsRemoved {
-		holder := constraintscope.Identity(semantics, info.TableName, info.Name)
-		if releasable(diff, info, semantics) && slices.ContainsFunc(taken, func(name difftypes.ConstraintIdentity) bool {
-			return holder.Table != name.Table && sameName(holder, name)
-		}) {
-			holders = append(holders, info)
-		}
-	}
-	return holders
+	return taken
+}
+
+// holdsTakenName reports whether info, a constraint diff removes, holds one
+// of taken on a table other than the one that name comes back on.
+func holdsTakenName(info difftypes.ConstraintRemovalInfo, taken []difftypes.ConstraintIdentity, semantics identifier.Semantics) bool {
+	holder := constraintscope.Identity(semantics, info.TableName, info.Name)
+	return slices.ContainsFunc(taken, func(name difftypes.ConstraintIdentity) bool {
+		return holder.Table != name.Table && sameName(holder, name)
+	})
 }
 
 // free reports whether name, the name a CHECK of table is to come back under,
@@ -395,10 +431,13 @@ func nameHolder(diff *difftypes.SchemaDiff, table difftypes.TableDiff, name stri
 
 // fate answers what the plan does with the constraint name of table, which
 // holds the name a CHECK comes back under. released reports that the plan
-// drops it ahead of the column changes, which it does for a constraint of
-// another table (elsewhere) that diff removes and that [releasable] accepts.
-// kept reports that the name stays held past the column changes
-// ([Holder.Kept]).
+// takes it out of the way ahead of the column changes, which it does for a
+// constraint of another table (elsewhere) that diff removes: it drops one
+// [releasable] accepts and renames one diff renames in place
+// ([RenamedNameHolders]). kept reports that the name stays held past the
+// column changes ([Holder.Kept]): the plan keeps the constraint, adds one
+// under its name again, or renames one of the CHECK's own table only where it
+// renames keys, after the CHECKs come back.
 //
 // A constraint of a table the plan drops holds the name until the table goes,
 // after the column changes. The plan cannot drop the table earlier either:
@@ -421,9 +460,12 @@ func fate(diff *difftypes.SchemaDiff, table, name string, elsewhere bool, semant
 		if constraintscope.Identity(semantics, info.TableName, info.Name) != identity {
 			continue
 		}
+		_, renamed := renamedAway(diff, info, semantics)
 		switch {
 		case addedAgain(diff, info, semantics):
 			return false, true
+		case renamed:
+			return elsewhere, !elsewhere
 		case releasable(diff, info, semantics):
 			return elsewhere, false
 		default:
@@ -433,8 +475,26 @@ func fate(diff *difftypes.SchemaDiff, table, name string, elsewhere bool, semant
 	return false, true
 }
 
+// renamedAway answers the addition of diff that renames in place the
+// constraint info removes: a key the declaration gives another name keeps its
+// columns, and the plan renames it with sp_rename rather than dropping it
+// ([difftypes.ConstraintAdditionInfo.RenamedFrom]). The old name stays held
+// until the rename runs.
+func renamedAway(diff *difftypes.SchemaDiff, info difftypes.ConstraintRemovalInfo, semantics identifier.Semantics) (difftypes.ConstraintAdditionInfo, bool) {
+	removed := constraintscope.Identity(semantics, info.TableName, info.Name)
+	for _, add := range diff.ConstraintsAdded {
+		if add.RenamedFrom != "" && constraintscope.Identity(semantics, add.TableName, add.RenamedFrom) == removed {
+			return add, true
+		}
+	}
+	return difftypes.ConstraintAdditionInfo{}, false
+}
+
 // addedAgain reports whether diff adds a constraint under the name info
-// removes, on its table.
+// removes, on its table. A key the declaration renames in place is not added
+// again: diff removes it under its old name and adds it under the new one,
+// with [difftypes.ConstraintAdditionInfo.RenamedFrom] naming the old one, and
+// the plan moves the name away with sp_rename ([renamedAway]).
 func addedAgain(diff *difftypes.SchemaDiff, info difftypes.ConstraintRemovalInfo, semantics identifier.Semantics) bool {
 	removed := constraintscope.Identity(semantics, info.TableName, info.Name)
 	return slices.ContainsFunc(diff.ConstraintsAdded, func(add difftypes.ConstraintAdditionInfo) bool {
@@ -451,13 +511,15 @@ func addedAgain(diff *difftypes.SchemaDiff, info difftypes.ConstraintRemovalInfo
 var releasableTypes = []string{"CHECK", "FOREIGN KEY", "PRIMARY KEY", "UNIQUE"}
 
 // releasable reports whether the plan may drop the constraint info removes
-// ahead of the column changes: it is of a type [releasableTypes] holds, and
-// diff adds nothing under its name on its table again. [NameHolders] drops
-// what this accepts on another table, and [fate] takes what it accepts there
-// for gone, so the two read the one predicate.
+// ahead of the column changes: it is of a type [releasableTypes] holds, diff
+// adds nothing under its name on its table again, and diff does not rename it
+// in place, which keeps it ([renamedAway]). [NameHolders] drops what this
+// accepts on another table, and [fate] takes what it accepts there for gone,
+// so the two read the one predicate.
 func releasable(diff *difftypes.SchemaDiff, info difftypes.ConstraintRemovalInfo, semantics identifier.Semantics) bool {
+	_, renamed := renamedAway(diff, info, semantics)
 	return slices.ContainsFunc(releasableTypes, func(kind string) bool { return strings.EqualFold(info.Type, kind) }) &&
-		!addedAgain(diff, info, semantics)
+		!addedAgain(diff, info, semantics) && !renamed
 }
 
 // sameName reports whether two constraints share a name in one schema. SQL
