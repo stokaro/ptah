@@ -2210,11 +2210,11 @@ type TableDiff struct {
 	ServerNamedChecks map[string]string `json:"-"`
 
 	// CheckNameHolders holds, for each declared name in ServerNamedChecks, the
-	// constraints the database holds under that name in the schema of the
-	// table, other than the paired CHECK, keyed by the declared name. A
-	// default appears as a constraint of type DEFAULT on the table of its
-	// column ([catalog.Column.DefaultConstraintName]). Names compare without
-	// regard to case.
+	// constraints the database holds under that name, keyed by the declared
+	// name. It lists them in every schema, and a planner keeps those in the
+	// schema of the table. A default appears as a constraint of type DEFAULT
+	// on the table of its column ([catalog.Column.DefaultConstraintName]).
+	// Names compare without regard to case.
 	//
 	// The comparison reads the whole database. A constraint of a table the
 	// diff does not change, such as a key the declaration leaves unnamed,

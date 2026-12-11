@@ -10,7 +10,6 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/pgname"
 )
@@ -97,7 +96,7 @@ func recordServerNamedCheck(
 			table.ServerNamedChecks = make(map[string]string)
 		}
 		table.ServerNamedChecks[held.Name] = wanted.Name
-		if holders := checkNameHolders(database, wanted.Name, held, semantics); len(holders) > 0 {
+		if holders := checkNameHolders(database, wanted.Name); len(holders) > 0 {
 			if table.CheckNameHolders == nil {
 				table.CheckNameHolders = make(map[string][]catalog.Constraint)
 			}
@@ -108,30 +107,25 @@ func recordServerNamedCheck(
 }
 
 // checkNameHolders answers, in the order database lists them, the constraints
-// and the named defaults of database that hold name in the schema of the table
-// of held, a CHECK the server named. A default is answered as a constraint of
-// type DEFAULT on the table of its column. Names compare without regard to
-// case, as SQL Server compares them under its default collation, so held is
-// among them where name is its own in another case; a planner takes a CHECK
-// declared under its own name for one it keeps, and reads no holder for it.
-func checkNameHolders(database *catalog.Database, name string, held catalog.Constraint, semantics identifier.Semantics) []catalog.Constraint {
+// and the named defaults of database under name, in any schema. A default is
+// answered as a constraint of type DEFAULT on the table of its column. Names
+// compare without regard to case, as SQL Server compares them under its
+// default collation. Which of them share a schema with the CHECK that comes
+// back under name is the planner's to decide, beside the constraints of the
+// diff it weighs the same way.
+func checkNameHolders(database *catalog.Database, name string) []catalog.Constraint {
 	if database == nil {
 		return nil
 	}
-	wanted := constraintscope.Identity(semantics, held.QualifiedTableName(), name)
-	holds := func(table, holder string) bool {
-		identity := constraintscope.Identity(semantics, table, holder)
-		return identity.Schema == wanted.Schema && strings.EqualFold(identity.Name, wanted.Name)
-	}
 	var holders []catalog.Constraint
 	for _, constraint := range database.Constraints {
-		if holds(constraint.QualifiedTableName(), constraint.Name) {
+		if strings.EqualFold(constraint.Name, name) {
 			holders = append(holders, constraint)
 		}
 	}
 	for _, table := range database.Tables {
 		for _, column := range table.Columns {
-			if column.DefaultConstraintName != "" && holds(table.QualifiedName(), column.DefaultConstraintName) {
+			if column.DefaultConstraintName != "" && strings.EqualFold(column.DefaultConstraintName, name) {
 				holders = append(holders, catalog.Constraint{
 					Name: column.DefaultConstraintName, TableName: table.Name, Schema: table.Schema,
 					Type: "DEFAULT", ColumnName: column.Name,
