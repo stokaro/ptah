@@ -1920,7 +1920,8 @@ func profileUserURL(c *qt.C, adminURL, shadow, settings string) string {
 // A READONLY constraint of the settings profile holds a drop size the
 // cleanup cannot lift: both lines refuse the override with code 452. The
 // session check refuses the session before the history runs, so nothing is
-// left behind, at the default value too.
+// left behind, at the default value too. readonly = 1 holds both drop sizes
+// the same way, and could not apply a history anyway.
 func TestCheckpointShadowRefusesAFixedDropSizeE2E(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -1932,6 +1933,8 @@ func TestCheckpointShadowRefusesAFixedDropSizeE2E(t *testing.T) {
 		{name: "24.10/a table drop size", engine: dbtarget.ClickHouse2410, profile: "max_table_size_to_drop = 1 READONLY", fixed: "max_table_size_to_drop"},
 		{name: "26.11/a partition drop size at its default", engine: dbtarget.ClickHouse, profile: "max_partition_size_to_drop = 50000000000 READONLY", fixed: "max_partition_size_to_drop"},
 		{name: "24.10/a partition drop size at its default", engine: dbtarget.ClickHouse2410, profile: "max_partition_size_to_drop = 50000000000 READONLY", fixed: "max_partition_size_to_drop"},
+		{name: "26.11/readonly", engine: dbtarget.ClickHouse, profile: "readonly = 1", fixed: "max_partition_size_to_drop, max_table_size_to_drop"},
+		{name: "24.10/readonly", engine: dbtarget.ClickHouse2410, profile: "readonly = 1", fixed: "max_partition_size_to_drop, max_table_size_to_drop"},
 	}
 
 	for _, test := range tests {
@@ -1963,7 +1966,11 @@ func TestCheckpointShadowRefusesAFixedDropSizeE2E(t *testing.T) {
 // settings fails that read with code 161, where the connection's first read
 // passes, and the hint names the URL's limit, which the connector reads off the
 // URL, or the settings profile. migrations validate reaches the guard's read
-// before it reads the dev database, which checkpoint checks first.
+// before it reads the dev database, and its --dev-url takes the dev lock, which
+// needs a loopback host. checkpoint cannot reach the same read: its clean check
+// reads 5 columns and its cleanup listing 8 before the replay starts the
+// guard, so every column limit that passes them passes the guard's read too,
+// measured on 26.11 with max_columns_to_read from 4 to 8.
 func TestMigrationsValidateNamesAColumnLimitAtTheGuardReadE2E(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -1996,11 +2003,12 @@ func TestMigrationsValidateNamesAColumnLimitAtTheGuardReadE2E(t *testing.T) {
 
 // Every read of the dev database names the limit of the URL that stops it,
 // and so does a statement of the replay. Each row sets a value of a limit
-// that passes the reads before the one it stops: the clean check reads 4
-// columns and an IN set of 5 rows, the cleanup listing 7 columns, the read of
+// that passes the reads before the one it stops: the clean check reads 5
+// columns and an IN set of 5 rows, the cleanup listing 8 columns, the read of
 // the revision table 10 and the shadow catalog read of the tables 11. On 24.10
 // a memory limit of 1 byte passes every read and stops the INSERT of the first
-// revision, and readonly stops the CREATE of the revision table on both lines.
+// revision, and readonly = 2 stops the CREATE of the revision table on both
+// lines.
 func TestCheckpointNamesTheLimitThatStopsADevReadE2E(t *testing.T) {
 	const (
 		cleanCheck = `check that the dev database is clean: clean check: `
@@ -2057,7 +2065,7 @@ func TestCheckpointNamesTheLimitThatStopsADevReadE2E(t *testing.T) {
 		{
 			name:       "26.11/a column limit at the read of the revision table",
 			engine:     dbtarget.ClickHouse,
-			connection: "?max_columns_to_read=7",
+			connection: "?max_columns_to_read=9",
 			wantErr:    revisions + `code: 161, .*` + inURL + `max_columns_to_read` + orProfile + `the read\n`,
 		},
 		{
@@ -2081,7 +2089,7 @@ func TestCheckpointNamesTheLimitThatStopsADevReadE2E(t *testing.T) {
 		{
 			name:       "26.11/readonly at the revision table",
 			engine:     dbtarget.ClickHouse,
-			connection: "?readonly=1",
+			connection: "?readonly=2",
 			wantErr:    table + `code: 164, .*` + inURL + `readonly` + orProfile + `the statement\n`,
 		},
 	}

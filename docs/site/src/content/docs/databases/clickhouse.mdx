@@ -770,7 +770,8 @@ The other settings of 26.11 whose names speak of a dialect, a parser or a
 syntax replay by their type: the `enable_*_dialect` settings and
 `polyglot_dialect` only enable or tune a value of `dialect`; `max_query_size`,
 `max_parser_depth` and `max_parser_backtracks` are limits whose breach fails
-the statement; `readonly` makes later writes fail, which fails the replay.
+the statement; `readonly` makes later writes fail, which fails the replay, and
+`readonly = 1` is refused with the session (see the drop size limits below).
 
 ### Settings of the dev connection
 
@@ -1033,7 +1034,7 @@ Some settings change the read itself, and the replay names them where it can:
   24.10 (code 396); the clean check, as `max_rows_in_set=4` does (code 191);
   the cleanup listing; or the shadow catalog read, as `max_columns_to_read=10`
   does (code 161). It can stop the write of a revision too, as
-  `max_memory_usage=1` does on 24.10 and `readonly=1` on both lines. Every
+  `max_memory_usage=1` does on 24.10 and `readonly=2` on both lines. Every
   read and statement of the connection runs through the connector, so each of
   these errors names the URL's limits and the profile the same way, and says
   whether the limit stopped a read or a statement. A memory error (code 241)
