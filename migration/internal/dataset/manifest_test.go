@@ -49,11 +49,13 @@ func TestOpen_HappyPath(t *testing.T) {
 
 // TestOpen_AcceptsASaltOfItsOwn reads salts a user can choose: 16 random
 // decimal digits, which the byte rules refuse once in more than a billion
-// draws, and a variable of the user's own whose name starts with CI_, which
-// GitLab does not set.
+// draws, among them one that happens to hold only five different digits, and
+// a variable of the user's own whose name starts with CI_, which GitLab does
+// not set.
 func TestOpen_AcceptsASaltOfItsOwn(t *testing.T) {
 	salts := []struct{ name, variable, value string }{
 		{name: "random digits", variable: "PTAH_DATASET_TEST_SALT", value: "4807136529173480"},
+		{name: "random digits, five of them different", variable: "PTAH_DATASET_TEST_SALT", value: "5205116022515060"},
 		{name: "a user variable named CI_", variable: "CI_MASK_SALT", value: "s3cret-Salt-0123456"},
 	}
 	for _, salt := range salts {
