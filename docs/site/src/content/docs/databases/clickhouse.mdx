@@ -828,28 +828,26 @@ Each value below was measured on 26.11 and 24.10, unless the row says
 otherwise, with a statement that fails or waits under the server's default and
 returns success under the value.
 
-| Setting | Refused value | What the server does |
-| --- | --- | --- |
-| `wait_for_async_insert` | `0` | An `INSERT` returns before its rows are parsed or written, and a row whose `throwIf` fires is dropped. On 26.11 `async_insert` is on by default. |
-| `input_format_allow_errors_num`, `input_format_allow_errors_ratio` | not `0` | An `INSERT` drops the rows it cannot parse and stores the rest. |
-| `input_format_csv_use_default_on_bad_values` | `1` | A CSV value that does not parse is stored as the column's default. |
-| `input_format_csv_skip_first_lines`, `input_format_tsv_skip_first_lines` | not `0` | An `INSERT` drops that many lines of its rows. |
-| `format_regexp_skip_unmatched` | `1` | `FORMAT Regexp` drops a line the expression does not match. |
-| `input_format_ipv4_default_on_conversion_error`, `input_format_ipv6_default_on_conversion_error` | `1` | A row of `VALUES` stores the zero address for a value that does not parse. |
-| `cast_ipv4_ipv6_default_on_conversion_error` | `1` | `CAST` to `IPv4` or `IPv6` returns the zero address for a value that does not parse. |
-| `materialized_views_ignore_errors` | `1` | An `INSERT` succeeds when a materialized view fails, and the view's target misses the rows. |
-| `ignore_materialized_views_with_dropped_target_table` | `1` | An `INSERT` skips a materialized view whose target table is gone. |
-| `materialize_skip_indexes_on_insert` | `0` | An `INSERT` builds no data skipping index, so an index expression that fails fails nothing. |
-| `exclude_materialize_skip_indexes_on_insert` | not empty | The same, for the indexes it names. 26.11 only. |
-| `alter_sync`, `replication_alter_partitions_sync` | `0` | `ALTER` returns before its mutation runs, so a `MODIFY COLUMN` whose conversion fails returns success. |
-| `lightweight_deletes_sync` | `0` | `DELETE FROM` returns before its mutation runs. |
-| `skip_unavailable_shards` | `1` | A read of a shard the server cannot reach returns no rows. Measured on 24.10. |
-| `insert_deduplication_token` | not empty | A replicated table drops each `INSERT` of the session after the first as a duplicate. Measured on 26.11. |
-| `distributed_ddl_task_timeout` | `0` | An `ON CLUSTER` statement returns before a host runs it. Measured on 26.11. |
-| `distributed_ddl_output_mode` | `'never_throw'` | An `ON CLUSTER` statement that fails on a host returns success. Measured on 26.11. |
-| `ignore_drop_queries_probability` | not `0` | `DROP TABLE` returns success and leaves the table. |
-| `create_index_ignore_unique` | `1` | `CREATE UNIQUE INDEX` creates an index that is not unique. |
-| `compatibility_ignore_auto_increment_in_create_table` | `1` | `CREATE TABLE` drops `AUTO_INCREMENT` and creates the column without it. |
+- `wait_for_async_insert`, refused at `0`. An `INSERT` returns before its rows are parsed or written, and a row whose `throwIf` fires is dropped. On 26.11 `async_insert` is on by default.
+- `input_format_allow_errors_num` and `input_format_allow_errors_ratio`, refused at any value other than `0`. An `INSERT` drops the rows it cannot parse and stores the rest.
+- `input_format_csv_use_default_on_bad_values`, refused at `1`. A CSV value that does not parse is stored as the column's default.
+- `input_format_csv_skip_first_lines` and `input_format_tsv_skip_first_lines`, refused at any value other than `0`. An `INSERT` drops that many lines of its rows.
+- `format_regexp_skip_unmatched`, refused at `1`. `FORMAT Regexp` drops a line the expression does not match.
+- `input_format_ipv4_default_on_conversion_error` and `input_format_ipv6_default_on_conversion_error`, refused at `1`. A row of `VALUES` stores the zero address for a value that does not parse.
+- `cast_ipv4_ipv6_default_on_conversion_error`, refused at `1`. `CAST` to `IPv4` or `IPv6` returns the zero address for a value that does not parse.
+- `materialized_views_ignore_errors`, refused at `1`. An `INSERT` succeeds when a materialized view fails, and the view's target misses the rows.
+- `ignore_materialized_views_with_dropped_target_table`, refused at `1`. An `INSERT` skips a materialized view whose target table is gone.
+- `materialize_skip_indexes_on_insert`, refused at `0`. An `INSERT` builds no data skipping index, so an index expression that fails fails nothing.
+- `exclude_materialize_skip_indexes_on_insert`, refused at any value other than an empty string. The same, for the indexes it names. 26.11 only.
+- `alter_sync` and `replication_alter_partitions_sync`, refused at `0`. `ALTER` returns before its mutation runs, so a `MODIFY COLUMN` whose conversion fails returns success.
+- `lightweight_deletes_sync`, refused at `0`. `DELETE FROM` returns before its mutation runs.
+- `skip_unavailable_shards`, refused at `1`. A read of a shard the server cannot reach returns no rows. Measured on 24.10.
+- `insert_deduplication_token`, refused at any value other than an empty string. A replicated table drops each `INSERT` of the session after the first as a duplicate. Measured on 26.11.
+- `distributed_ddl_task_timeout`, refused at `0`. An `ON CLUSTER` statement returns before a host runs it. Measured on 26.11.
+- `distributed_ddl_output_mode`, refused at `'never_throw'`. An `ON CLUSTER` statement that fails on a host returns success. Measured on 26.11.
+- `ignore_drop_queries_probability`, refused at any value other than `0`. `DROP TABLE` returns success and leaves the table.
+- `create_index_ignore_unique`, refused at `1`. `CREATE UNIQUE INDEX` creates an index that is not unique.
+- `compatibility_ignore_auto_increment_in_create_table`, refused at `1`. `CREATE TABLE` drops `AUTO_INCREMENT` and creates the column without it.
 
 ```text
 Error: checkpoint generation failed: the dev session sets wait_for_async_insert to "0", which the dev URL's query string or a settings profile of the connection's user sets, not the history: INSERT returns before the server parses or writes its rows: INSERT ... VALUES (1, toString(throwIf(1, 'x'))) returns success and stores nothing; a replay under it reports success for work the server drops, defers or skips, so it does not show what the history does; remove the setting from the URL or the profile
