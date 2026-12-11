@@ -13,6 +13,18 @@ import (
 	"slices"
 )
 
+// DropSizeSettings are the limits on the size of a dropped table and of a
+// dropped partition. A dev database's cleanup lifts both on each DROP it runs
+// with the ClickHouse descriptor's Cleanup.DropSettings, which names them, so
+// a value the server's configuration sets, which system.settings does not list
+// as changed, leaves nothing behind: measured on 26.11 and 24.10, a server
+// value of 1 for both fails DROP TABLE ... SYNC of a table with a row with
+// code 359, and DROP TABLE, DROP VIEW, DROP DICTIONARY and DROP DATABASE run
+// under the clause. A READONLY constraint of the session's settings profile,
+// or readonly = 1, refuses the override with code 452 on both lines unless it
+// holds the value 0.
+var DropSizeSettings = []string{"max_table_size_to_drop", "max_partition_size_to_drop"}
+
 // Kind says which way a limit's value is stricter and what its 0 means, or
 // that the dev session may not set the limit at all.
 type Kind int
@@ -162,6 +174,12 @@ var limits = []Limit{
 	// tables, which this limit does not bound: measured on both lines at 1,
 	// 1000, 100000 and 10000000, the 30-table history below leaves nothing.
 	{"max_partition_size_to_drop", MaximumLiftedByZero, ""},
+	// Default 50000000000 bytes; at 1 a DROP TABLE of a table with a row fails
+	// with code 359, and at 0 it runs. A history's own DROP keeps the bound,
+	// as in production, and fails loudly at it. Ptah's cleanup and the drop of
+	// its revision tables lift it ([DropSizeSettings]), so the limit leaves
+	// nothing behind.
+	{"max_table_size_to_drop", MaximumLiftedByZero, ""},
 	// Default 10 seconds, the delay before two checks that read it
 	// differently: at 0 the speed minimums run from the start of a statement,
 	// and max_estimated_execution_time does not run at all. Measured on both
@@ -191,28 +209,24 @@ var limits = []Limit{
 	// 26.11 under max_result_rows = 1, so the next run refuses a database that
 	// is not clean.
 	//
-	// The sort limits and max_table_size_to_drop leave the same residue through
-	// Ptah's cleanup, which lists the objects with an ORDER BY and drops each
-	// table whole. Measured on both lines over that 30-table history, each table
-	// holding a row: under max_rows_to_sort from 1 to 30 and under
-	// max_bytes_to_sort = 1 or 1000, Ptah's read of the shadow schema and the
-	// cleanup's listing fail with code 396 and all 31 objects stay; under
-	// max_table_size_to_drop = 1 or 1000, and 5000 on 26.11, the cleanup's DROP
-	// fails with code 359 and 32 objects stay. A SETTINGS clause on Ptah's own
-	// queries lifting them is not complete: a settings profile can hold a limit
-	// as a READONLY constraint, under which both lines refuse the override with
-	// code 452. Every allowed limit was run on both lines over that history at
-	// its smallest value and at larger ones, up to 1000 rows or 10000000 bytes,
-	// and leaves nothing behind: a value low enough fails the run at the
-	// connector's first read, the guard's settings read, the clean check, a
-	// statement of the history or the shadow read, and the cleanup still drops
-	// every object, since it reads system tables, which the read limits do not
-	// count, and max_execution_time does not cut a DROP TABLE ... SYNC.
-	{"max_result_rows", Refused, ""},        // SELECT of 100000 rows, code 396
-	{"max_result_bytes", Refused, ""},       // SELECT of 100000 rows, code 396
-	{"max_rows_to_sort", Refused, ""},       // ORDER BY of 1000 rows, code 396
-	{"max_bytes_to_sort", Refused, ""},      // ORDER BY of 1000 rows, code 396
-	{"max_table_size_to_drop", Refused, ""}, // DROP TABLE of 1000 rows, code 359
+	// The sort limits leave the same residue through Ptah's cleanup, which
+	// lists the objects with an ORDER BY. Measured on both lines over that
+	// 30-table history, each table holding a row: under max_rows_to_sort from 1
+	// to 30 and under max_bytes_to_sort = 1 or 1000, Ptah's read of the shadow
+	// schema and the cleanup's listing fail with code 396 and all 31 objects
+	// stay. A value the default settings profile of the server's users.xml
+	// sets is listed as changed, so the session check refuses it too. Every
+	// allowed limit was run on both lines over that history at its smallest
+	// value and at larger ones, up to 1000 rows or 10000000 bytes: a value low
+	// enough fails the run at the connector's first read, the guard's settings
+	// read, the clean check, a statement of the history or the shadow read,
+	// and the cleanup drops every object, since it reads system tables, which
+	// the read limits do not count, max_execution_time does not cut a DROP
+	// TABLE ... SYNC, and each DROP lifts the drop sizes.
+	{"max_result_rows", Refused, ""},   // SELECT of 100000 rows, code 396
+	{"max_result_bytes", Refused, ""},  // SELECT of 100000 rows, code 396
+	{"max_rows_to_sort", Refused, ""},  // ORDER BY of 1000 rows, code 396
+	{"max_bytes_to_sort", Refused, ""}, // ORDER BY of 1000 rows, code 396
 	//
 	// A limit that also decides how a statement runs stores other rows under
 	// it than under the server's default.

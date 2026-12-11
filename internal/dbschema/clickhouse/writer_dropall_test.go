@@ -17,7 +17,7 @@ import (
 // database.
 const cleanupObjectsQuery = `
 	SELECT database, name, engine, create_table_query,
-	       loading_dependent_database, loading_dependent_table
+	       loading_dependent_database, loading_dependent_table, toString(uuid)
 	FROM system.tables
 	WHERE database = if(? = '', currentDatabase(), ?)
 	  AND is_temporary = 0
@@ -30,7 +30,7 @@ var currentDatabaseArgs = []driver.NamedValue{{Ordinal: 1, Value: ""}, {Ordinal:
 
 // cleanupObjectsColumns are the columns of cleanupObjectsQuery.
 var cleanupObjectsColumns = []string{
-	"database", "name", "engine", "create_table_query", "loading_dependent_database", "loading_dependent_table",
+	"database", "name", "engine", "create_table_query", "loading_dependent_database", "loading_dependent_table", "uuid",
 }
 
 // cleanupRow is one row of cleanupObjectsQuery in database ptah_test.
@@ -39,7 +39,15 @@ func cleanupRow(name, engine, createSQL string, dependents ...string) []driver.V
 	for range dependents {
 		databases = append(databases, "ptah_test")
 	}
-	return []driver.Value{"ptah_test", name, engine, createSQL, databases, append(make([]string, 0), dependents...)}
+	return []driver.Value{
+		"ptah_test", name, engine, createSQL, databases, append(make([]string, 0), dependents...),
+		"00000000-0000-0000-0000-000000000000",
+	}
+}
+
+// withUUID is row with the object's UUID.
+func withUUID(row []driver.Value, uuid string) []driver.Value {
+	return append(row[:len(row)-1:len(row)-1], uuid)
 }
 
 // TestWriterDropAllTables_DropsEveryObjectInDependencyOrder pins what a
@@ -70,7 +78,7 @@ func TestWriterDropAllTables_DropsEveryObjectInDependencyOrder(t *testing.T) {
 				cleanupRow("lookup", "Dictionary", "CREATE DICTIONARY ptah_test.lookup (id UInt64, v String) PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'source')) LIFETIME(0) LAYOUT(FLAT())", "enriched", "lookup_table"),
 				cleanupRow("lookup_table", "Dictionary", "CREATE TABLE ptah_test.lookup_table (id UInt64, v String) ENGINE = Dictionary(ptah_test.lookup)"),
 				cleanupRow("merged", "Merge", "CREATE TABLE ptah_test.merged (id UInt64) ENGINE = Merge(ptah_test, '^source$')"),
-				cleanupRow("mv", "MaterializedView", "CREATE MATERIALIZED VIEW ptah_test.mv (id UInt64) ENGINE = MergeTree ORDER BY id AS SELECT id FROM ptah_test.source"),
+				withUUID(cleanupRow("mv", "MaterializedView", "CREATE MATERIALIZED VIEW ptah_test.mv (id UInt64) ENGINE = MergeTree ORDER BY id AS SELECT id FROM ptah_test.source"), "1"),
 				cleanupRow("nothing", "Null", "CREATE TABLE ptah_test.nothing (id UInt64) ENGINE = Null"),
 				cleanupRow("source", "MergeTree", "CREATE TABLE ptah_test.source (id UInt64, v String) ENGINE = MergeTree ORDER BY id", "lookup"),
 				cleanupRow("v", "View", "CREATE VIEW ptah_test.v AS SELECT id FROM ptah_test.merged"),
@@ -78,17 +86,17 @@ func TestWriterDropAllTables_DropsEveryObjectInDependencyOrder(t *testing.T) {
 		},
 	}}
 	execs := []sqlMockExec{
-		{sql: "DROP VIEW IF EXISTS `live` SYNC"},
-		{sql: "DROP VIEW IF EXISTS `mv` SYNC"},
-		{sql: "DROP VIEW IF EXISTS `v` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `lookup_table` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `.inner_id.1` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `buffered` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `enriched` SYNC"},
-		{sql: "DROP DICTIONARY IF EXISTS `lookup` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `merged` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `nothing` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `source` SYNC"},
+		{sql: "DROP TABLE IF EXISTS `.inner_id.1` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP VIEW IF EXISTS `live` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP VIEW IF EXISTS `mv` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP VIEW IF EXISTS `v` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `lookup_table` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `buffered` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `enriched` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP DICTIONARY IF EXISTS `lookup` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `merged` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `nothing` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `source` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
 	}
 	db := openClickHouseSQLMock(t, c, queries, execs)
 
@@ -111,14 +119,14 @@ func TestWriterDropAllTables_IgnoresADependentInAnotherDatabase(t *testing.T) {
 			Columns: cleanupObjectsColumns,
 			Rows: [][]driver.Value{
 				{"ptah_test", "a_source", "MergeTree", "CREATE TABLE ptah_test.a_source (id UInt64) ENGINE = MergeTree ORDER BY id",
-					[]string{"other"}, []string{"z_table"}},
+					[]string{"other"}, []string{"z_table"}, "00000000-0000-0000-0000-000000000000"},
 				cleanupRow("z_table", "MergeTree", "CREATE TABLE ptah_test.z_table (id UInt64) ENGINE = MergeTree ORDER BY id"),
 			},
 		},
 	}}
 	execs := []sqlMockExec{
-		{sql: "DROP TABLE IF EXISTS `a_source` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `z_table` SYNC"},
+		{sql: "DROP TABLE IF EXISTS `a_source` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `z_table` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
 	}
 	db := openClickHouseSQLMock(t, c, queries, execs)
 
@@ -148,9 +156,9 @@ func TestWriterDropAllTables_QuotesEveryName(t *testing.T) {
 		},
 	}}
 	execs := []sqlMockExec{
-		{sql: "DROP VIEW IF EXISTS `v``_users` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `a\\\\b` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `us``ers` SYNC"},
+		{sql: "DROP VIEW IF EXISTS `v``_users` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `a\\\\b` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `us``ers` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
 	}
 	db := openClickHouseSQLMock(t, c, queries, execs)
 

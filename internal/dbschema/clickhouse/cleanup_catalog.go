@@ -56,7 +56,7 @@ func (clickHouseCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, 
 			Kind:      kind,
 			Schema:    database,
 			Name:      name,
-			Statement: "DROP " + dropKind + " IF EXISTS " + quoteQualifiedIdent(database, name) + " SYNC",
+			Statement: "DROP " + dropKind + " IF EXISTS " + quoteQualifiedIdent(database, name) + cleanupDropTail(),
 		})
 	}
 	if err := rows.Err(); err != nil {

@@ -1615,7 +1615,7 @@ func dropViewCommand(dialect, name string) string {
 // executor cannot run. The descriptor says so with Sync.
 func dropMaterializedViewCommand(dialect, name string) string {
 	if cleanupOf(dialect).Sync {
-		return "DROP VIEW IF EXISTS " + name + " SYNC"
+		return "DROP VIEW IF EXISTS " + name + dropSuffix(dialect)
 	}
 	return "DROP MATERIALIZED VIEW IF EXISTS " + name + " RESTRICT"
 }
@@ -1624,16 +1624,21 @@ func dropTableCommand(dialect, name string) string {
 	return "DROP TABLE IF EXISTS " + name + dropSuffix(dialect)
 }
 
-// dropSuffix is what a DROP TABLE or DROP VIEW ends with on dialect.
+// dropSuffix is what a DROP TABLE or DROP VIEW ends with on dialect: RESTRICT
+// or SYNC, then the dialect's drop settings.
 func dropSuffix(dialect string) string {
-	switch cleanup := cleanupOf(dialect); {
+	cleanup := cleanupOf(dialect)
+	suffix := ""
+	switch {
 	case cleanup.Restrict:
-		return " RESTRICT"
+		suffix = " RESTRICT"
 	case cleanup.Sync:
-		return " SYNC"
-	default:
-		return ""
+		suffix = " SYNC"
 	}
+	if cleanup.DropSettings != "" {
+		suffix += " " + cleanup.DropSettings
+	}
+	return suffix
 }
 
 func isCleanupTableType(tableType string) bool {

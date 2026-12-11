@@ -1789,13 +1789,11 @@ func TestCheckpointShadowReplaysUnderAProfileAtTheDefaultsE2E(t *testing.T) {
 }
 
 // A result limit bounds only Ptah's own reads, which grow with what the
-// history creates, and a sort limit and a table drop size bound Ptah's
-// cleanup, which lists the objects with an ORDER BY and drops each table
-// whole. Measured over this history of 30 tables with a row in each: under
-// max_result_rows = 10 on 24.10, and under each sort limit row below, Ptah's
-// read of the shadow schema and the cleanup fail with code 396 and every
-// object stays; under each drop size row the cleanup's DROP fails with code
-// 359 and every object stays. The session check refuses the limit before the
+// history creates, and a sort limit bounds Ptah's cleanup, which lists the
+// objects with an ORDER BY. Measured over this history of 30 tables with a row
+// in each: under max_result_rows = 10 on 24.10, and under each sort limit row
+// below, Ptah's read of the shadow schema and the cleanup fail with code 396
+// and every object stays. The session check refuses the limit before the
 // history runs, so the database is left as it was.
 func TestCheckpointShadowRefusesALimitThatLeavesResidueE2E(t *testing.T) {
 	tests := []struct {
@@ -1813,11 +1811,6 @@ func TestCheckpointShadowRefusesALimitThatLeavesResidueE2E(t *testing.T) {
 		{name: "24.10/a sort row limit of 10", engine: dbtarget.ClickHouse2410, connection: "?max_rows_to_sort=10", listed: `max_rows_to_sort = "10"`},
 		{name: "26.11/a sort byte limit", engine: dbtarget.ClickHouse, connection: "?max_bytes_to_sort=1000", listed: `max_bytes_to_sort = "1000"`},
 		{name: "24.10/a sort byte limit", engine: dbtarget.ClickHouse2410, connection: "?max_bytes_to_sort=1000", listed: `max_bytes_to_sort = "1000"`},
-		{name: "26.11/a table drop size of 1", engine: dbtarget.ClickHouse, connection: "?max_table_size_to_drop=1", listed: `max_table_size_to_drop = "1"`},
-		{name: "24.10/a table drop size of 1", engine: dbtarget.ClickHouse2410, connection: "?max_table_size_to_drop=1", listed: `max_table_size_to_drop = "1"`},
-		{name: "26.11/a table drop size of 1000", engine: dbtarget.ClickHouse, connection: "?max_table_size_to_drop=1000", listed: `max_table_size_to_drop = "1000"`},
-		{name: "24.10/a table drop size of 1000", engine: dbtarget.ClickHouse2410, connection: "?max_table_size_to_drop=1000", listed: `max_table_size_to_drop = "1000"`},
-		{name: "26.11/a table drop size of 5000", engine: dbtarget.ClickHouse, connection: "?max_table_size_to_drop=5000", listed: `max_table_size_to_drop = "5000"`},
 	}
 
 	for _, test := range tests {
@@ -1842,6 +1835,120 @@ func TestCheckpointShadowRefusesALimitThatLeavesResidueE2E(t *testing.T) {
 
 			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
 			c.Assert(got.Stderr, qt.Matches, `(?s).*the dev session changes settings from the server's defaults.*: `+test.listed+`;.*`)
+			var left uint64
+			err := connectDevDialect(c, adminURL).QueryRowContext(c.Context(),
+				"SELECT count() FROM system.tables WHERE database = ?", databaseNameOf(c, shadow)).Scan(&left)
+			c.Assert(err, qt.IsNil)
+			c.Assert(left, qt.Equals, uint64(0))
+		})
+	}
+}
+
+// dropSizeHistory is a history of 30 tables with a row in each, and a
+// materialized view that stores what one of them is given.
+func dropSizeHistory() [][]string {
+	tables := make([]string, 0, 31)
+	rows := make([]string, 0, 30)
+	for index := range 30 {
+		tables = append(tables, fmt.Sprintf("CREATE TABLE t%d (s String) ENGINE = MergeTree ORDER BY s", index))
+		rows = append(rows, fmt.Sprintf("INSERT INTO t%d VALUES ('a')", index))
+	}
+	tables = append(tables, "CREATE MATERIALIZED VIEW mv ENGINE = MergeTree ORDER BY s AS SELECT s FROM t0")
+	return [][]string{tables, rows}
+}
+
+// The cleanup lifts the limit on a dropped table's size on each DROP, so a
+// value of the URL or of the settings profile, which a history's own DROP
+// keeps, leaves nothing behind. Without the override the cleanup's DROP fails
+// with code 359 under each row and every object stays. A value the server's
+// configuration sets is lifted the same way: measured on both lines with
+// max_table_size_to_drop and max_partition_size_to_drop at 1 in config.d, a
+// checkpoint of tables, views and materialized views holding rows leaves
+// nothing, where the same run without the override fails at the drop of the
+// revision table with code 359 and leaves every object.
+func TestCheckpointShadowLiftsATableDropSizeE2E(t *testing.T) {
+	tests := []struct {
+		name       string
+		engine     dbtarget.Engine
+		connection string
+		profile    string
+	}{
+		{name: "26.11/a table drop size of 1 in the URL", engine: dbtarget.ClickHouse, connection: "?max_table_size_to_drop=1"},
+		{name: "24.10/a table drop size of 1 in the URL", engine: dbtarget.ClickHouse2410, connection: "?max_table_size_to_drop=1"},
+		{name: "26.11/a table drop size of 1000 in the URL", engine: dbtarget.ClickHouse, connection: "?max_table_size_to_drop=1000"},
+		{name: "24.10/a table drop size of 1000 in the URL", engine: dbtarget.ClickHouse2410, connection: "?max_table_size_to_drop=1000"},
+		{name: "26.11/a table drop size of 1 in the profile", engine: dbtarget.ClickHouse, profile: "max_table_size_to_drop = 1"},
+		{name: "24.10/a table drop size of 1 in the profile", engine: dbtarget.ClickHouse2410, profile: "max_table_size_to_drop = 1"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			connection := profileUserURL(c, adminURL, shadow, test.profile)
+			dir := writeStepDirectory(c, dropSizeHistory())
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", connection+test.connection,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			var left uint64
+			err := connectDevDialect(c, adminURL).QueryRowContext(c.Context(),
+				"SELECT count() FROM system.tables WHERE database = ?", databaseNameOf(c, shadow)).Scan(&left)
+			c.Assert(err, qt.IsNil)
+			c.Assert(left, qt.Equals, uint64(0))
+		})
+	}
+}
+
+// profileUserURL is [profileUser] where settings is not empty, and shadow
+// where it is, so a row with no profile creates no user.
+func profileUserURL(c *qt.C, adminURL, shadow, settings string) string {
+	c.Helper()
+	if settings == "" {
+		return shadow
+	}
+	return profileUser(c, adminURL, shadow, settings)
+}
+
+// A READONLY constraint of the settings profile holds a drop size the
+// cleanup cannot lift: both lines refuse the override with code 452. The
+// session check refuses the session before the history runs, so nothing is
+// left behind, at the default value too.
+func TestCheckpointShadowRefusesAFixedDropSizeE2E(t *testing.T) {
+	tests := []struct {
+		name    string
+		engine  dbtarget.Engine
+		profile string
+		fixed   string
+	}{
+		{name: "26.11/a table drop size", engine: dbtarget.ClickHouse, profile: "max_table_size_to_drop = 1 READONLY", fixed: "max_table_size_to_drop"},
+		{name: "24.10/a table drop size", engine: dbtarget.ClickHouse2410, profile: "max_table_size_to_drop = 1 READONLY", fixed: "max_table_size_to_drop"},
+		{name: "26.11/a partition drop size at its default", engine: dbtarget.ClickHouse, profile: "max_partition_size_to_drop = 50000000000 READONLY", fixed: "max_partition_size_to_drop"},
+		{name: "24.10/a partition drop size at its default", engine: dbtarget.ClickHouse2410, profile: "max_partition_size_to_drop = 50000000000 READONLY", fixed: "max_partition_size_to_drop"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, dropSizeHistory())
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", profileUser(c, adminURL, shadow, test.profile),
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, `(?s).*the dev session cannot change `+test.fixed+`, which a READONLY constraint .*`)
 			var left uint64
 			err := connectDevDialect(c, adminURL).QueryRowContext(c.Context(),
 				"SELECT count() FROM system.tables WHERE database = ?", databaseNameOf(c, shadow)).Scan(&left)

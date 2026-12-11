@@ -55,10 +55,10 @@ func TestCleanupCatalogObjects_HappyPath(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(objects, qt.DeepEquals, []dbreset.CleanupObject{
-		{Kind: "view", Schema: "ptah_test", Name: "live", Statement: "DROP VIEW IF EXISTS `ptah_test`.`live` SYNC"},
-		{Kind: "dictionary", Schema: "ptah_test", Name: "lookup", Statement: "DROP DICTIONARY IF EXISTS `ptah_test`.`lookup` SYNC"},
-		{Kind: "table", Schema: "ptah_test", Name: "lookup_table", Statement: "DROP TABLE IF EXISTS `ptah_test`.`lookup_table` SYNC"},
-		{Kind: "table", Schema: "ptah_test", Name: "merged", Statement: "DROP TABLE IF EXISTS `ptah_test`.`merged` SYNC"},
+		{Kind: "view", Schema: "ptah_test", Name: "live", Statement: "DROP VIEW IF EXISTS `ptah_test`.`live` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{Kind: "dictionary", Schema: "ptah_test", Name: "lookup", Statement: "DROP DICTIONARY IF EXISTS `ptah_test`.`lookup` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{Kind: "table", Schema: "ptah_test", Name: "lookup_table", Statement: "DROP TABLE IF EXISTS `ptah_test`.`lookup_table` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{Kind: "table", Schema: "ptah_test", Name: "merged", Statement: "DROP TABLE IF EXISTS `ptah_test`.`merged` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
 	})
 	assertClickHouseSQLMockComplete(c, db, queries, nil)
 }

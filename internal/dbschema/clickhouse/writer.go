@@ -232,12 +232,24 @@ func (w *transactionWriter) IsDryRun() bool { return w.writer.IsDryRun() }
 // for the connection's current database, which DropAllTables cleans.
 const cleanupObjectsQuery = `
 	SELECT database, name, engine, create_table_query,
-	       loading_dependent_database, loading_dependent_table
+	       loading_dependent_database, loading_dependent_table, toString(uuid)
 	FROM system.tables
 	WHERE database = if(? = '', currentDatabase(), ?)
 	  AND is_temporary = 0
 	ORDER BY name
 `
+
+// cleanupDropTail ends every drop of a cleanup: SYNC, so the drop returns
+// once the data is gone, and the descriptor's drop settings, which lift the
+// limits on the size of a dropped table and partition that a server's
+// configuration can set below what a replay wrote.
+func cleanupDropTail() string {
+	described, _ := platform.Lookup(platform.ClickHouse)
+	if described.Cleanup.DropSettings == "" {
+		return " SYNC"
+	}
+	return " SYNC " + described.Cleanup.DropSettings
+}
 
 // cleanupObject is one row of [cleanupObjectsQuery].
 type cleanupObject struct {
@@ -273,17 +285,20 @@ type cleanupObject struct {
 // dependent ([cleanupDropOrder]). A Merge, Buffer or Distributed table and a
 // plain view do not hold the table they read, and drop in any order.
 //
-// Within that order views go first, and as whole objects. A materialized view
-// owns a storage table, and measured on server 26.7.3.19 a DROP TABLE on that
-// ".inner_id.<uuid>" succeeds at exit 0 while leaving the view itself in
-// system.tables, so a SELECT from the view then fails with "Table ... does not
-// exist. (UNKNOWN_TABLE)". DROP VIEW removes the view and its storage
-// together, and the storage table, listed too, is then skipped by IF EXISTS.
-// Nothing is subtracted from the listing by deriving storage names: in an
-// Ordinary database a materialized view "mv" created with TO owns no storage
-// at all, while ".inner.mv" is what a storage-owning view of that name WOULD
-// be called, so a real table spelled that way -- the view's own TO target
-// included -- would be left standing. Measured on 26.7.3.19:
+// Within that order views go first, and as whole objects, after one table: the
+// storage table a materialized view owns in an Atomic database,
+// ".inner_id.<the view's UUID>" ([storagePriority]). 24.10 drops that table
+// under the server's max_table_size_to_drop when DROP VIEW drops it, whatever
+// the statement's SETTINGS say. Dropped first, the storage leaves the view in
+// system.tables, and measured on server 26.7.3.19 a SELECT from the view then
+// fails with "Table ... does not exist. (UNKNOWN_TABLE)"; the DROP VIEW that
+// follows removes it. Every other storage table, listed too, is skipped by IF
+// EXISTS after DROP VIEW removed it with its view. No other storage name is
+// derived: in an Ordinary database a materialized view "mv" created with TO
+// owns no storage at all, while ".inner.mv" is what a storage-owning view of
+// that name WOULD be called, so a real table spelled that way -- the view's
+// own TO target included -- would be dropped before the view reading it.
+// Measured on 26.7.3.19:
 //
 //	CREATE TABLE wf9d_ord2.`.inner.mv` (c UInt64) ENGINE = MergeTree ORDER BY tuple()
 //	CREATE MATERIALIZED VIEW wf9d_ord2.mv TO wf9d_ord2.`.inner.mv` AS SELECT …
@@ -327,16 +342,20 @@ func readCleanupObjects(ctx context.Context, q dbreset.Querier, database string)
 	defer rows.Close()
 
 	var objects []cleanupObject
+	storages := map[string]bool{}
 	for rows.Next() {
-		var database, name, engine, createSQL string
+		var database, name, engine, createSQL, uuid string
 		var dependentDatabases, dependentNames []string
-		if err := rows.Scan(&database, &name, &engine, &createSQL, &dependentDatabases, &dependentNames); err != nil {
+		if err := rows.Scan(&database, &name, &engine, &createSQL, &dependentDatabases, &dependentNames, &uuid); err != nil {
 			return nil, fmt.Errorf("clickhouse: scan object to drop: %w", err)
+		}
+		if engine == "MaterializedView" && uuid != zeroUUID {
+			storages[innerStoragePrefix+uuid] = true
 		}
 		dropKind, priority := cleanupDropKind(engine, createSQL)
 		object := cleanupObject{
 			name:      name,
-			statement: "DROP " + dropKind + " IF EXISTS " + quoteIdent(name) + " SYNC",
+			statement: "DROP " + dropKind + " IF EXISTS " + quoteIdent(name) + cleanupDropTail(),
 			kind:      cleanupPlanKind(engine, dropKind),
 			priority:  priority,
 		}
@@ -350,8 +369,32 @@ func readCleanupObjects(ctx context.Context, q dbreset.Querier, database string)
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("clickhouse: iterate objects to drop: %w", err)
 	}
+	for index := range objects {
+		if storages[objects[index].name] {
+			objects[index].priority = storagePriority
+		}
+	}
 	return objects, nil
 }
+
+// innerStoragePrefix and the UUID of a materialized view name the table that
+// holds its rows in an Atomic database, where the view owns one. zeroUUID is
+// the UUID of every object of an Ordinary database, where the storage is
+// named after the view instead, and is not derived: a real table can carry
+// that name ([Writer.DropAllTables]).
+const (
+	innerStoragePrefix = ".inner_id."
+	zeroUUID           = "00000000-0000-0000-0000-000000000000"
+)
+
+// storagePriority ranks a materialized view's storage table before every
+// view, so the cleanup drops it, under the drop settings, before the view.
+// Measured on 24.10 under a server value of max_table_size_to_drop = 1, DROP
+// VIEW of a materialized view holding a row fails with code 359 on its
+// storage table whatever the statement's SETTINGS say, and DROP TABLE of the
+// storage table under them runs, after which DROP VIEW runs too. 26.11 drops
+// both in either order.
+const storagePriority = -1
 
 // cleanupDropKind returns the word DROP names an object of engine, created by
 // createSQL, with, and the rank of its kind in the drop order: views, tables
@@ -803,7 +846,7 @@ func (o databaseRealmObject) dropSQL(database string) string {
 		dropKind = "DICTIONARY"
 	}
 	return "DROP " + dropKind + " IF EXISTS " +
-		quoteQualifiedIdent(database, o.name) + " SYNC"
+		quoteQualifiedIdent(database, o.name) + cleanupDropTail()
 }
 
 func describeDatabaseRealmObjects(objects []databaseRealmObject) string {

@@ -144,6 +144,10 @@ func clickHouse() descriptor.Dialect {
 			Views:             true,
 			MaterializedViews: true,
 			Sync:              true,
+			// The limits on a dropped table's and partition's size, which
+			// a server's configuration can set below what a replay wrote
+			// (internal/clickhouselimits.DropSizeSettings).
+			DropSettings: "SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0",
 		},
 
 		// Lint: what migration lint reads.

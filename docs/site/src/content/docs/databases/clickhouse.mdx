@@ -866,23 +866,36 @@ history applies, Ptah's read of the shadow schema and the cleanup fail with
 code 396: on 24.10, under `max_result_rows = 10`, a history of 30 tables leaves
 every object behind, and the next run refuses a database that is not clean.
 
-The sort limits, `max_rows_to_sort` and `max_bytes_to_sort`, and
-`max_table_size_to_drop` are refused because Ptah's own cleanup hits them. The
-cleanup lists the objects with an `ORDER BY` and drops each table whole.
+The sort limits, `max_rows_to_sort` and `max_bytes_to_sort`, are refused
+because Ptah's own cleanup hits them: it lists the objects with an `ORDER BY`.
 Measured on both lines over that history, with a row in each table: under
 `max_rows_to_sort` from 1 to 30, or `max_bytes_to_sort = 1000`, the shadow read
-and the cleanup's listing fail with code 396 and all 31 objects stay. Under
-`max_table_size_to_drop = 1000` the cleanup's `DROP` fails with code 359 and
-32 objects stay. A `SETTINGS` clause on Ptah's own queries cannot lift them,
-because a settings profile can hold a limit as a `READONLY` constraint, and
-both lines then refuse the override with code 452.
+and the cleanup's listing fail with code 396 and all 31 objects stay. A value
+that the default settings profile in the server's `users.xml` sets is listed
+as a changed setting, and is refused the same way.
 
-Every allowed limit was run on both lines over that history, at its smallest
-value and at larger ones, and leaves nothing behind. A value low enough fails
-the run at its first read, the guard's settings read, the clean check, the
-cleanup listing, the write of a revision, a statement of the history or the
-shadow read, and the cleanup still drops every object. Each failing read and
-revision write names the URL's limits and the settings profile of the
+`max_table_size_to_drop` is allowed, and a `DROP` of the history keeps it, as
+in production. Ptah's cleanup and the drop of its revision table end each
+`DROP` with `SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop =
+0`, so the limit leaves nothing behind, whether the URL, a settings profile or
+the server's configuration sets it. A value in the server's configuration is
+not listed as a changed setting: measured on both lines at 1, without the
+clause the drop of the revision table fails with code 359 and every object
+stays. On 24.10, `DROP VIEW` of a materialized view drops its storage table
+under the server's value whatever the statement's `SETTINGS` say, so the
+cleanup drops that table first.
+
+A session that cannot change either setting,
+because a `READONLY` constraint of the user's settings profile or
+`readonly = 1` holds it at a value other than 0, is refused before the history
+runs, since both lines refuse the override there with code 452.
+
+Every allowed limit was run on both lines over that history, set in the URL at
+its smallest value and at larger ones, and leaves nothing behind. A value low
+enough fails the run at its first read, the guard's settings read, the clean
+check, the cleanup listing, the write of a revision, a statement of the history
+or the shadow read, and the cleanup still drops every object. Each failing read
+and revision write names the URL's limits and the settings profile of the
 connection's user, where the limit can be set.
 
 An allowed limit can still cut a statement short where the statement sets the

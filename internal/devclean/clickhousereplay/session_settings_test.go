@@ -12,6 +12,8 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/dataext"
+	"ptah.run/core/platform"
+	"ptah.run/internal/clickhouselimits"
 	"ptah.run/internal/devclean/replay"
 )
 
@@ -115,7 +117,6 @@ func TestSessionGuardValidateSession_FailurePathChangedSetting(t *testing.T) {
 		{name: "a result byte limit, which bounds only Ptah's reads", changed: [][4]string{{"max_result_bytes", "1000", "0", "UInt64"}}, listed: `max_result_bytes = "1000"`},
 		{name: "a sort row limit, which Ptah's reads and cleanup hit", changed: [][4]string{{"max_rows_to_sort", "10", "0", "UInt64"}}, listed: `max_rows_to_sort = "10"`},
 		{name: "a sort byte limit, which Ptah's reads and cleanup hit", changed: [][4]string{{"max_bytes_to_sort", "1000", "0", "UInt64"}}, listed: `max_bytes_to_sort = "1000"`},
-		{name: "a table drop size, which Ptah's cleanup hits", changed: [][4]string{{"max_table_size_to_drop", "1", "50000000000", "UInt64"}}, listed: `max_table_size_to_drop = "1"`},
 		{name: "a speed cap, which a statement's time limit turns into a cut", changed: [][4]string{{"max_execution_speed", "200000", "0", "UInt64"}}, listed: `max_execution_speed = "200000"`},
 	}
 	for _, trusted := range []bool{false, true} {
@@ -316,6 +317,7 @@ func TestSessionGuardValidateSession_HappyPathLimit(t *testing.T) {
 		{name: "a maximum 0 lifts, below its default bound", setting: [4]string{"max_partitions_per_insert_block", "50", "100", "UInt64"}},
 		{name: "a maximum 0 lifts, at 1", setting: [4]string{"max_query_size", "1", "262144", "UInt64"}},
 		{name: "a maximum 0 lifts, below a default past 2^53", setting: [4]string{"max_partition_size_to_drop", "9007199254740992", "9007199254740993", "UInt64"}},
+		{name: "a table drop size, which Ptah's cleanup lifts", setting: [4]string{"max_table_size_to_drop", "1", "50000000000", "UInt64"}},
 		{name: "a maximum strictest at 0, at its default", setting: [4]string{"max_expanded_ast_elements", "500000", "500000", "UInt64"}},
 		{name: "a maximum strictest at 0, below its default", setting: [4]string{"max_expanded_ast_elements", "1000", "500000", "UInt64"}},
 		{name: "a maximum strictest at 0, at 0", setting: [4]string{"max_expanded_ast_elements", "0", "500000", "UInt64"}},
@@ -375,6 +377,52 @@ func TestSessionGuardValidateSession_FailurePathLimit(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Ptah's cleanup lifts the drop sizes on each DROP with a SETTINGS clause, so
+// a session that cannot change one, at a value other than 0, is refused on
+// every run: a table larger than the limit would stay behind. The read lists
+// what a READONLY constraint of the profile or readonly = 1 holds.
+func TestSessionGuardValidateSession_FailurePathFixedDropSize(t *testing.T) {
+	const refusal = `the dev session cannot change %s, which a ` +
+		`READONLY constraint of the settings profile of the connection's user, or readonly = 1, holds at a value ` +
+		`other than 0, and Ptah's cleanup lifts it on each DROP with SETTINGS max_table_size_to_drop = 0, ` +
+		`max_partition_size_to_drop = 0, so a table larger than the limit would stay behind after the replay; give ` +
+		`the dev connection a user whose settings profile lets the setting change or holds it at 0`
+	tests := []struct {
+		name  string
+		fixed string
+	}{
+		{name: "the table drop size", fixed: "max_table_size_to_drop"},
+		{name: "both drop sizes", fixed: "max_partition_size_to_drop, max_table_size_to_drop"},
+	}
+	for _, trusted := range []bool{false, true} {
+		for _, test := range tests {
+			t.Run(fmt.Sprintf("%s trusted=%t", test.name, trusted), func(t *testing.T) {
+				c := qt.New(t)
+				server := printingServer{sent: new([]string), fixedDropSizes: test.fixed}
+
+				err := validateSession(c, server, replay.Scope{Database: "ptah_dev", TrustedSQL: trusted})
+
+				c.Assert(err, qt.ErrorMatches, fmt.Sprintf(refusal, test.fixed))
+				c.Assert(err, qt.ErrorIs, replay.ErrRefused)
+			})
+		}
+	}
+}
+
+// The guard refuses a session that cannot change a drop size the cleanup
+// lifts, so the drop sizes it reads are the ones the cleanup's SETTINGS clause
+// sets to 0.
+func TestDropSizesTheGuardReadsAreTheOnesTheCleanupLifts(t *testing.T) {
+	c := qt.New(t)
+	described, ok := platform.Lookup(platform.ClickHouse)
+	c.Assert(ok, qt.IsTrue)
+	lifted := make([]string, 0, len(clickhouselimits.DropSizeSettings))
+	for _, name := range clickhouselimits.DropSizeSettings {
+		lifted = append(lifted, name+" = 0")
+	}
+	c.Assert(described.Cleanup.DropSettings, qt.Equals, "SETTINGS "+strings.Join(lifted, ", "))
 }
 
 // A statement that sets an overflow mode to anything but throw keeps what it

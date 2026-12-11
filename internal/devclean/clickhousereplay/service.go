@@ -55,7 +55,8 @@ func (guard) Validate(stmt string, scope replay.Scope) error {
 
 // ValidateSession refuses a session that changes a setting the guard
 // refuses a SET of under scope, as the dev URL's query string or a settings
-// profile can ([refuseChangedSettings]). Otherwise it reads where session
+// profile can ([refuseChangedSettings]), and one that cannot lift the limits
+// on a dropped table's size for Ptah's cleanup ([refuseFixedDropSizes]). Otherwise it reads where session
 // places a table of a bare Replicated MergeTree engine, the types of the
 // session's settings and the overflow modes that cut its limits, and returns
 // the guard that reads the run's statements with them: a value it cannot read
@@ -63,6 +64,9 @@ func (guard) Validate(stmt string, scope replay.Scope) error {
 func (guard) ValidateSession(ctx context.Context, session replay.Session, scope replay.Scope) (replay.Guard, error) {
 	cuts, err := refuseChangedSettings(ctx, session, scope)
 	if err != nil {
+		return nil, err
+	}
+	if err := refuseFixedDropSizes(ctx, session); err != nil {
 		return nil, err
 	}
 	return sessionGuard{

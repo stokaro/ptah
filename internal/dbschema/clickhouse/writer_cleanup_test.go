@@ -115,15 +115,15 @@ func TestWriterDropDatabaseRealm_DropsPersistentObjectsInDependencyOrder(t *test
 		},
 	)
 	execs := []sqlMockExec{
-		{sql: "DROP VIEW IF EXISTS `analytics``realm`.`events_mv` SYNC"},
-		{sql: "DROP VIEW IF EXISTS `analytics``realm`.`events_view` SYNC"},
-		{sql: "DROP VIEW IF EXISTS `analytics``realm`.`legacy_live` SYNC"},
-		{sql: "DROP VIEW IF EXISTS `analytics``realm`.`windowed` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `analytics``realm`.`dictionary_table` SYNC"},
-		{sql: "DROP DICTIONARY IF EXISTS `analytics``realm`.`lookup` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `analytics``realm`.`.inner_id.mv` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `analytics``realm`.`events``daily` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `analytics``realm`.`queue` SYNC"},
+		{sql: "DROP VIEW IF EXISTS `analytics``realm`.`events_mv` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP VIEW IF EXISTS `analytics``realm`.`events_view` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP VIEW IF EXISTS `analytics``realm`.`legacy_live` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP VIEW IF EXISTS `analytics``realm`.`windowed` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `analytics``realm`.`dictionary_table` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP DICTIONARY IF EXISTS `analytics``realm`.`lookup` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `analytics``realm`.`.inner_id.mv` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `analytics``realm`.`events``daily` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `analytics``realm`.`queue` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
 	}
 	db := openClickHouseSQLMock(t, c, queries, execs)
 	writer := clickhouse.NewClickHouseWriter(db.SQL, database)
@@ -182,7 +182,7 @@ func TestWriterDropDatabaseRealm_VerifiesPersistentObjectsAreGone(t *testing.T) 
 		sqlMockQuery{sql: databaseRealmObjectsQuery, args: queryArgs, result: objectRows},
 	)
 	execs := []sqlMockExec{
-		{sql: "DROP TABLE IF EXISTS `analytics`.`events` SYNC"},
+		{sql: "DROP TABLE IF EXISTS `analytics`.`events` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
 	}
 	db := openClickHouseSQLMock(t, c, queries, execs)
 	writer := clickhouse.NewClickHouseWriter(db.SQL, database)
@@ -457,7 +457,7 @@ func TestWriterDropDatabaseRealm_PostCleanupVisibilityLossFailsClosed(t *testing
 		},
 	)
 	execs := []sqlMockExec{
-		{sql: "DROP TABLE IF EXISTS `analytics`.`events` SYNC"},
+		{sql: "DROP TABLE IF EXISTS `analytics`.`events` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
 	}
 	db := openClickHouseSQLMock(t, c, queries, execs)
 	writer := clickhouse.NewClickHouseWriter(db.SQL, database)
@@ -487,7 +487,7 @@ func TestWriterDropDatabaseRealm_DropFailureStopsBeforeResidualVerification(t *t
 		},
 	)
 	execs := []sqlMockExec{
-		{sql: "DROP TABLE IF EXISTS `analytics`.`events` SYNC", err: dropErr},
+		{sql: "DROP TABLE IF EXISTS `analytics`.`events` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0", err: dropErr},
 	}
 	db := openClickHouseSQLMock(t, c, queries, execs)
 	writer := clickhouse.NewClickHouseWriter(db.SQL, database)

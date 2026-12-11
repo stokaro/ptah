@@ -62,6 +62,12 @@ type Cleanup struct {
 	// returns once the data is gone, and that a materialized view is dropped
 	// with DROP VIEW, the engine's only statement for it.
 	Sync bool `json:"sync,omitempty"`
+	// DropSettings is the SETTINGS clause a cleanup's DROP TABLE and DROP
+	// VIEW end with, after SYNC, and so does the drop of a revision table
+	// after a replay. Empty means none. On ClickHouse it lifts the limits on
+	// the size of a dropped table, which a server's configuration can set below
+	// the size of what a replay wrote.
+	DropSettings string `json:"drop_settings,omitempty"`
 	// ForeignKeyDrop is the clause that drops a foreign key from its table,
 	// "DROP CONSTRAINT" when empty.
 	ForeignKeyDrop string `json:"foreign_key_drop,omitempty"`
