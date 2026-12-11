@@ -192,9 +192,9 @@ func datasetReport() *dbtest.Report {
 						},
 					},
 				}},
-				Tables: []dbtest.TableFingerprint{}, TablesState: dbtest.MetricMeasured,
+				Tables: make([]dbtest.TableFingerprint, 0), TablesState: dbtest.MetricMeasured,
 			},
-			Steps: []dbtest.StepProfile{},
+			Steps: make([]dbtest.StepProfile, 0),
 		},
 	}}}
 }

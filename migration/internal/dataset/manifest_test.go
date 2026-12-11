@@ -3,6 +3,7 @@ package dataset_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -261,9 +262,7 @@ func TestOpen_FailurePath(t *testing.T) {
 				t.Setenv(name, value)
 			}
 			files := map[string]string{"manifest.yaml": test.manifest}
-			for name, body := range test.files {
-				files[name] = body
-			}
+			maps.Copy(files, test.files)
 			path := writeDataset(c, files)
 
 			opened, err := dataset.Open(path)

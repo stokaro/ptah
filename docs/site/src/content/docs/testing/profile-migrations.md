@@ -136,7 +136,7 @@ of 400,000 orders, trimmed to the preparation:
         step 2 "orders" dataset
           manifest datasets/orders.yaml sha256:1739cc36a6373304, seed 7
           public.orders from csv orders.csv sha256:16d3c74c29ff5ae0: 400000 read, sample rows 100000, 100000 loaded, REPLACE(note)
-        table public.orders: 100000 row(s), fingerprint 4eaac31791c641b8
+        table public.orders: 100000 row(s), fingerprint 8090d2f87f239e86
 ```
 
 The same export, manifest and seed load the same rows, so the fingerprint

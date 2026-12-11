@@ -183,9 +183,9 @@ func (r *plannedReference) fill(ctx context.Context, tx *sql.Tx, engine Engine, 
 	if len(values) > MaxTableRows {
 		return fmt.Errorf("column %s references %s, which holds more than %d rows", r.column, r.parent, MaxTableRows)
 	}
-	var zipf *rand.Zipf
+	var cumulative []float64
 	if r.spec.Distribution == distributionZipf && len(values) > 1 {
-		zipf = rand.NewZipf(r.rng, r.spec.S, 1, uint64(len(values)-1))
+		cumulative = zipfWeights(len(values), r.spec.S)
 	}
 	for _, row := range rows {
 		if r.nullRate > 0 && r.rng.Float64() < r.nullRate {
@@ -196,8 +196,9 @@ func (r *plannedReference) fill(ctx context.Context, tx *sql.Tx, engine Engine, 
 		}
 		index := 0
 		switch {
-		case zipf != nil:
-			index = int(zipf.Uint64())
+		case cumulative != nil:
+			index, _ = slices.BinarySearch(cumulative, r.rng.Float64()*cumulative[len(cumulative)-1])
+			index = min(index, len(values)-1)
 		case len(values) > 1:
 			index = r.rng.IntN(len(values))
 		}
@@ -529,7 +530,7 @@ func (t *plannedTable) selectRows(seed int64, byName map[string]*plannedTable) e
 			// Identical rows are told apart by how many came before, which
 			// no file order changes.
 			occurrences[string(key)]++
-			key = binary.AppendUvarint(key, uint64(occurrences[string(key)]))
+			key = binary.AppendVarint(key, int64(occurrences[string(key)]))
 		}
 		rankedRows = append(rankedRows, ranked{index: index, key: key, rank: rank(seed, t.shape.Name, key)})
 	}
@@ -716,7 +717,7 @@ func encodeKey(row []sql.NullString, indexes []int) []byte {
 // rank is a row's place in the selection: a keyed digest of the table and the
 // row key, so the seed decides the order and the file does not.
 func rank(seed int64, table string, key []byte) uint64 {
-	mac := hmac.New(sha256.New, binary.BigEndian.AppendUint64(nil, uint64(seed)))
+	mac := hmac.New(sha256.New, binary.AppendVarint(nil, seed))
 	mac.Write([]byte(table))
 	mac.Write([]byte{0})
 	mac.Write(key)
@@ -739,11 +740,28 @@ func maskRecords(masks []datamask.Mask) []MaskRecord {
 // the seed, the table and the column alone, so adding a column to a manifest
 // leaves the values of the others as they were.
 func columnStream(seed int64, table, column string) *rand.Rand {
-	digest := fnv.New64a()
-	digest.Write([]byte(table))
-	digest.Write([]byte{0})
-	digest.Write([]byte(column))
-	return rand.New(rand.NewPCG(uint64(seed), digest.Sum64()))
+	name := binary.AppendVarint(nil, seed)
+	name = append(name, table...)
+	name = append(name, 0)
+	name = append(name, column...)
+	first, second := fnv.New64a(), fnv.New64()
+	first.Write(name)
+	second.Write(name)
+	// #nosec G404 -- a seeded stream is the point: the same manifest generates the same rows, and no value here is a secret.
+	return rand.New(rand.NewPCG(first.Sum64(), second.Sum64()))
+}
+
+// zipfWeights returns the cumulative weights of the ranks 0 to n-1 of a zipf
+// distribution with skew s, where rank k weighs 1/(k+1)^s. A draw is the
+// first rank whose cumulative weight reaches a uniform point below the total.
+func zipfWeights(n int, s float64) []float64 {
+	cumulative := make([]float64, n)
+	total := 0.0
+	for k := range n {
+		total += math.Pow(float64(k+1), -s)
+		cumulative[k] = total
+	}
+	return cumulative
 }
 
 // generate builds the rows of a generated table, except reference values.

@@ -129,9 +129,7 @@ const (
 func load(c *qt.C, manifest string, files map[string]string, shapes map[string]dataset.Table) (*fakeEngine, dataset.Record) {
 	c.Setenv("PTAH_DATASET_TEST_SALT", testSalt)
 	all := map[string]string{"manifest.yaml": manifest}
-	for name, body := range files {
-		all[name] = body
-	}
+	maps.Copy(all, files)
 	opened, err := dataset.Open(writeDataset(c, all))
 	c.Assert(err, qt.IsNil)
 	plan, err := opened.Plan(shapes)
@@ -451,9 +449,7 @@ func TestPlan_FailurePath(t *testing.T) {
 			c := qt.New(t)
 			c.Setenv("PTAH_DATASET_TEST_SALT", testSalt)
 			files := map[string]string{"manifest.yaml": test.manifest}
-			for name, body := range test.files {
-				files[name] = body
-			}
+			maps.Copy(files, test.files)
 			opened, err := dataset.Open(writeDataset(c, files))
 			c.Assert(err, qt.IsNil)
 			shapes := shopShapes()

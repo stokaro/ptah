@@ -220,9 +220,13 @@ func columnType(table dataset.Table, name string) string {
 
 // Values implements dataset.Engine.
 func (Engine) Values(ctx context.Context, tx *sql.Tx, table, column string, limit int) ([]string, error) {
+	// Both names are quoted: the table by the catalog that described it, the
+	// column by quoteIdent. Only the limit is a value, and it is a parameter.
 	quoted := quoteIdent(column)
-	rows, err := tx.QueryContext(ctx, "SELECT CAST("+quoted+" AS text) FROM "+table+
-		" WHERE "+quoted+" IS NOT NULL ORDER BY "+quoted+" LIMIT $1", limit)
+	query := strings.Join([]string{
+		"SELECT CAST(", quoted, " AS text) FROM ", table, " WHERE ", quoted, " IS NOT NULL ORDER BY ", quoted, " LIMIT $1",
+	}, "")
+	rows, err := tx.QueryContext(ctx, query, limit)
 	if err != nil {
 		return nil, err
 	}
