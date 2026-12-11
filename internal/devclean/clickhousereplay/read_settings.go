@@ -162,11 +162,10 @@ func readSettingAssignment(tokens []lexer.Token) (refusedSetting, bool) {
 			if assignment.value == noValue && grammarSettings[name] == "" && !queryCacheSettings[name] {
 				continue
 			}
+			if refused, ok := braceValueRefusal(tokens, assignment, name); ok {
+				return refused, true
+			}
 			switch {
-			case assignment.value != noValue && placeholderAt(tokens, assignment.value):
-				return refusedSetting{name: name, everyRun: true, placeholder: true}, true
-			case assignment.value != noValue && tokens[assignment.value].MatchOperatorValue("{"):
-				return refusedSetting{name: name, reason: mapValueReason, everyRun: true}, true
 			case grammarSettings[name] != "" && !setToFalse(tokens, assignment):
 				return refusedSetting{name: name, reason: grammarSettings[name], everyRun: true}, true
 			case queryCacheSettings[name] && !setToFalse(tokens, assignment):
@@ -183,6 +182,21 @@ func readSettingAssignment(tokens []lexer.Token) (refusedSetting, bool) {
 		}
 	}
 	return refusedSetting{}, false
+}
+
+// braceValueRefusal refuses an assignment whose value opens with a brace, on
+// every run: a query parameter placeholder ([placeholderAt]), which the server
+// fills in after the guard reads the statement, or a map, which the guard does
+// not read.
+func braceValueRefusal(tokens []lexer.Token, assignment settingAssignment, name string) (refusedSetting, bool) {
+	switch {
+	case assignment.value == noValue || !tokens[assignment.value].MatchOperatorValue("{"):
+		return refusedSetting{}, false
+	case placeholderAt(tokens, assignment.value):
+		return refusedSetting{name: name, everyRun: true, placeholder: true}, true
+	default:
+		return refusedSetting{name: name, reason: mapValueReason, everyRun: true}, true
+	}
 }
 
 // overflowModeOtherThanThrow reports an assignment of an overflow mode, such

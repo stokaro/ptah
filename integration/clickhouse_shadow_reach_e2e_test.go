@@ -1918,12 +1918,13 @@ func TestCheckpointShadowReplaysAProfileSwitchWithoutACutLimitE2E(t *testing.T) 
 // timeout_overflow_mode to break, and a user that may impersonate it, both with
 // every privilege on the database shadow names. It drops both when the test
 // ends, and returns the first user's name and shadow connected as the second.
-func impersonatedUser(c *qt.C, adminURL, shadow string) (string, string) {
+func impersonatedUser(c *qt.C, adminURL, shadow string) (target, connection string) {
 	c.Helper()
 	admin := connectDevDialect(c, adminURL)
 	database := databaseNameOf(c, shadow)
 	profile := cuttingProfile(c, adminURL, shadow)
-	target, impersonator := "ptah_as_"+database, "ptah_by_"+database
+	target = "ptah_as_" + database
+	impersonator := "ptah_by_" + database
 	for _, statement := range []string{
 		"CREATE USER " + target + " IDENTIFIED BY '" + connectingRolePassword + "' SETTINGS PROFILE '" + profile + "'",
 		"CREATE USER " + impersonator + " IDENTIFIED BY '" + connectingRolePassword + "'",
