@@ -15,17 +15,16 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
-	"ptah.run/internal/schemaprep"
 )
 
 // Columns is what the column changes of one table ask of the objects that read
@@ -133,221 +132,119 @@ const maxNameLength = 128
 
 // ReleasedCheckName answers the name the CHECK held on table comes back under
 // when the plan takes it out of the way of a column change, and false where
-// the plan has none to give it. diff is the change table belongs to.
+// the plan has none to give it.
 //
 //   - A CHECK the declaration names under the name the database holds keeps
 //     it.
-//   - A CHECK the server named, CK__t__n__4AB81AF0, answers for a CHECK the
-//     declaration leaves unnamed, and comes back under the name Ptah gives that
-//     declaration: t_n_check for one written on n in a SQL file, t_check for a
-//     check block of the document schema inspect writes, each numbered past
-//     every name the declaration holds. The next plan pairs the two by name,
-//     and the rollback drops a name the plan wrote. Added back unnamed, the
-//     server names it again with a hash no file can know, and the rollback's
-//     drop of the old name fails with error 3728. Where the held CHECKs and
-//     the declarations that answer for them cannot be told apart by their
-//     conditions, or the name is held by another constraint of the table or
-//     is longer than SQL Server takes, there is none.
-//   - A CHECK no declaration names whose declaration is a CHECK the server
-//     named with the same condition comes back as that declaration has it: it
-//     is the rollback of the case above. Unnamed, the server names it again,
-//     as the database held it. One the database held disabled is described
-//     under the name the server gave it, since the statement that disables it
-//     names it, so it comes back under that name.
+//   - A CHECK the server named, CK__t__n__4AB81AF0, comes back under the name
+//     of the declared CHECK the comparison paired it with
+//     ([difftypes.TableDiff.ServerNamedChecks]): t_n_check for one written on
+//     n in a SQL file, t_check for a check block of the document schema
+//     inspect writes. The next plan pairs the two by name, and the rollback
+//     drops a name the plan wrote. Added back unnamed, the server names it
+//     again with a hash no file can know, and the rollback's drop of the old
+//     name fails with error 3728. Where the comparison paired it with no
+//     named declaration, or the name is held by another constraint of the
+//     table or is longer than SQL Server takes, there is none.
+//   - A CHECK the forward plan added back under a name of its own comes back,
+//     on the rollback, as the declaration of the CHECK the server named has
+//     it, which [RestoredCheckNames] records the same way: unnamed, so the
+//     server names it again as the database held it, or, for one the
+//     database held disabled, under the name the server gave it, since the
+//     statement that disables it names it.
 //   - Any other CHECK comes back under its own name.
-func ReleasedCheckName(diff *difftypes.SchemaDiff, table difftypes.TableDiff, held catalog.Constraint, semantics identifier.Semantics) (string, bool) {
+func ReleasedCheckName(table difftypes.TableDiff, held catalog.Constraint) (string, bool) {
 	if declaresName(table, held.Name) {
 		return held.Name, true
 	}
-	if held.GeneratedName {
-		name, found := pairedNames(diff, table, semantics)[held.Name]
-		return name, found
+	declared, paired := table.ServerNamedChecks[held.Name]
+	switch {
+	case paired && held.GeneratedName:
+		return declared, declared != "" && free(table, held, declared)
+	case paired:
+		return declared, true
+	case held.GeneratedName:
+		return "", false
+	default:
+		return held.Name, true
 	}
-	if held.CheckClause != nil {
-		if declared, found := serverNamedDeclaration(table, *held.CheckClause); found {
-			return declared, true
-		}
-	}
-	return held.Name, true
 }
 
 // ProjectReleasedChecks renames, in constraints, each CHECK the server named
 // that a SQL Server column change of table takes out of the way, to the name
 // [ReleasedCheckName] gives it: the table the forward plan leaves holds it
 // under that name. constraints is the projection of table's held
-// constraints, and diff the forward change; on any other dialect constraints
-// is left as it stands.
-func ProjectReleasedChecks(dialect string, diff *difftypes.SchemaDiff, table difftypes.TableDiff, constraints []catalog.Constraint, semantics identifier.Semantics) {
-	if dialect != platform.SQLServer {
-		return
-	}
-	released := ColumnsOf(table, semantics).Released
-	if len(released) == 0 {
-		return
-	}
-	// The name comes from the CHECK as the database holds it, before the
-	// forward plan enables or disables it, as the planner reads it.
-	held := make(map[string]catalog.Constraint, len(table.Current.Constraints))
-	for _, constraint := range table.Current.Constraints {
-		held[constraint.Name] = constraint
-	}
+// constraints; on any other dialect it is left as it stands.
+func ProjectReleasedChecks(dialect string, table difftypes.TableDiff, constraints []catalog.Constraint, semantics identifier.Semantics) {
+	renamed := releasedCheckNames(dialect, table, semantics)
 	for i, constraint := range constraints {
-		original, found := held[constraint.Name]
-		if !found || !original.GeneratedName || !strings.EqualFold(original.Type, "CHECK") || original.CheckClause == nil ||
-			!Reads(*original.CheckClause, released, semantics) {
-			continue
-		}
-		if name, ok := ReleasedCheckName(diff, table, original, semantics); ok {
+		if name, found := renamed[constraint.Name]; found {
 			constraints[i].Name, constraints[i].GeneratedName = name, false
 		}
 	}
 }
 
-// declaredCheck is a CHECK the declaration of a table leaves unnamed, under the
-// name Ptah gives it, with its condition as the declaration writes it.
-type declaredCheck struct {
-	name       string
-	expression string
+// RestoredCheckNames answers the pairing a rollback of the forward change of
+// table reads ([difftypes.TableDiff.ServerNamedChecks]): for each CHECK the
+// server named that a SQL Server column change of table adds back under a
+// name of its own, keyed by that name, the name prior, the declaration of the
+// table before the change, gives the CHECK. A description of a database read
+// leaves such a CHECK unnamed, and names one the server holds disabled. It
+// answers nil on any other dialect and where the change moves no such CHECK.
+func RestoredCheckNames(dialect string, table difftypes.TableDiff, prior schemacapture.TableDeclaration, semantics identifier.Semantics) map[string]string {
+	var restored map[string]string
+	for held, name := range releasedCheckNames(dialect, table, semantics) {
+		if restored == nil {
+			restored = make(map[string]string)
+		}
+		restored[name] = ""
+		if slices.ContainsFunc(prior.Constraints, func(declared schemamodel.Constraint) bool {
+			return declared.ServerNamed && strings.EqualFold(declared.Type, "CHECK") && declared.Name == held
+		}) {
+			restored[name] = held
+		}
+	}
+	return restored
 }
 
-// pairedNames answers, for each CHECK the server named that a column change of
-// table takes out of the way, the name of the declared CHECK it answers for.
-//
-// A declared CHECK answers for one the server named where Ptah named it, it
-// reads a column the change releases, the table does not hold its name, and
-// the change does not add it: the comparison paired the two. Each held CHECK
-// takes the declaration whose condition reads the same once brackets,
-// parentheses, spaces and case are set aside; a held CHECK and a declaration
-// left over alone, one of each, are paired too, for a condition the server
-// spells differently. A CHECK left without a declaration, matched by two, or
-// whose name would be longer than SQL Server takes, has no name in the answer.
-func pairedNames(diff *difftypes.SchemaDiff, table difftypes.TableDiff, semantics identifier.Semantics) map[string]string {
+// releasedCheckNames answers, keyed by the name the server gave it, the name
+// each CHECK the server named that a SQL Server column change of table takes
+// out of the way comes back under ([ReleasedCheckName]). The CHECK is read as
+// the database holds it, before the forward plan enables or disables it, as
+// the planner reads it.
+func releasedCheckNames(dialect string, table difftypes.TableDiff, semantics identifier.Semantics) map[string]string {
+	if dialect != platform.SQLServer {
+		return nil
+	}
 	released := ColumnsOf(table, semantics).Released
-	removed, added := changedNames(diff, table, semantics)
-	var servers []catalog.Constraint
+	if len(released) == 0 {
+		return nil
+	}
+	renamed := make(map[string]string)
 	for _, held := range table.Current.Constraints {
-		if held.GeneratedName && strings.EqualFold(held.Type, "CHECK") && held.CheckClause != nil &&
-			!removed[strings.ToLower(held.Name)] && Reads(*held.CheckClause, released, semantics) {
-			servers = append(servers, held)
-		}
-	}
-	heldNames := make(map[string]bool, len(table.Current.Constraints))
-	for _, constraint := range table.Current.Constraints {
-		heldNames[strings.ToLower(constraint.Name)] = true
-	}
-	var candidates []declaredCheck
-	for _, declared := range unnamedDeclarations(table) {
-		key := strings.ToLower(declared.name)
-		if !heldNames[key] && !added[key] && Reads(declared.expression, released, semantics) {
-			candidates = append(candidates, declared)
-		}
-	}
-	names := matchByCondition(servers, candidates)
-	for held, name := range names {
-		if utf8.RuneCountInString(name) > maxNameLength {
-			delete(names, held)
-		}
-	}
-	return names
-}
-
-// changedNames answers, lowercased, the names of the constraints of table diff
-// removes and adds.
-func changedNames(diff *difftypes.SchemaDiff, table difftypes.TableDiff, semantics identifier.Semantics) (removed, added map[string]bool) {
-	removed, added = make(map[string]bool), make(map[string]bool)
-	if diff == nil {
-		return removed, added
-	}
-	for _, info := range diff.ConstraintsRemoved {
-		if sameTable(info.TableName, table.TableName, semantics) {
-			removed[strings.ToLower(info.Name)] = true
-		}
-	}
-	for _, info := range diff.ConstraintsAdded {
-		if sameTable(info.TableName, table.TableName, semantics) {
-			added[strings.ToLower(info.Name)] = true
-		}
-	}
-	return removed, added
-}
-
-// matchByCondition pairs each held CHECK with the one candidate whose
-// condition reads the same, and the one held CHECK left over with the one
-// candidate left over, as [pairedNames] says. It answers the candidate's name
-// by the held CHECK's.
-func matchByCondition(servers []catalog.Constraint, candidates []declaredCheck) map[string]string {
-	names := make(map[string]string, len(servers))
-	used := make([]bool, len(candidates))
-	var leftServers []catalog.Constraint
-	for _, held := range servers {
-		match := onlyMatch(*held.CheckClause, candidates, used)
-		if match < 0 {
-			leftServers = append(leftServers, held)
+		if !held.GeneratedName || !strings.EqualFold(held.Type, "CHECK") || held.CheckClause == nil ||
+			!Reads(*held.CheckClause, released, semantics) {
 			continue
 		}
-		used[match] = true
-		names[held.Name] = candidates[match].name
+		if name, ok := ReleasedCheckName(table, held); ok {
+			renamed[held.Name] = name
+		}
 	}
-	left := slices.Index(used, false)
-	if len(leftServers) == 1 && left >= 0 && slices.Index(used[left+1:], false) < 0 {
-		names[leftServers[0].Name] = candidates[left].name
-	}
-	return names
+	return renamed
 }
 
-// onlyMatch answers the index of the one candidate not yet used whose
-// condition reads as clause does, and -1 where there is none or more than one.
-func onlyMatch(clause string, candidates []declaredCheck, used []bool) int {
-	match := -1
-	for i, candidate := range candidates {
-		if used[i] || condition(candidate.expression) != condition(clause) {
-			continue
-		}
-		if match >= 0 {
-			return -1
-		}
-		match = i
+// free reports whether name, the name held is to come back under, is short
+// enough for SQL Server and held by no other constraint of table. SQL Server
+// refuses a second constraint of one name in a schema with error 2714 while
+// the first stands, and the plan drops a constraint the declaration leaves
+// out only after the column change.
+func free(table difftypes.TableDiff, held catalog.Constraint, name string) bool {
+	if utf8.RuneCountInString(name) > maxNameLength {
+		return false
 	}
-	return match
-}
-
-// unnamedDeclarations answers the CHECKs the declaration of table leaves
-// unnamed, under the names Ptah gives them on SQL Server: a CHECK written on a
-// column under [schemaprep.ColumnCheckNames], one of the table under the name
-// a read of the declaration gave it ([schemamodel.Constraint.NameDerived]).
-func unnamedDeclarations(table difftypes.TableDiff) []declaredCheck {
-	var declared []declaredCheck
-	names := schemaprep.ColumnCheckNames(table.Desired.Table, table.Desired.Fields, table.Desired.Constraints, platform.SQLServer)
-	for _, field := range table.Desired.Fields {
-		if field.Check != "" && field.CheckName == "" && names[field.Name] != "" {
-			declared = append(declared, declaredCheck{name: names[field.Name], expression: field.Check})
-		}
-	}
-	for _, constraint := range table.Desired.Constraints {
-		if strings.EqualFold(constraint.Type, "CHECK") && constraint.NameDerived && constraint.Name != "" {
-			declared = append(declared, declaredCheck{name: constraint.Name, expression: constraint.CheckExpression})
-		}
-	}
-	return declared
-}
-
-// condition answers a CHECK condition with brackets, double quotes,
-// parentheses and white space removed and the rest lowercased, so a condition
-// a file writes, n > 0, reads as the server's ([n]>(0)).
-func condition(expression string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r == '[' || r == ']' || r == '(' || r == ')' || r == '"' || unicode.IsSpace(r):
-			return -1
-		default:
-			return unicode.ToLower(r)
-		}
-	}, expression)
-}
-
-// sameTable reports whether two spellings of a table name the same table.
-func sameTable(a, b string, semantics identifier.Semantics) bool {
-	return semantics.QualifiedTableIdentityKey(a) == semantics.QualifiedTableIdentityKey(b)
+	return !slices.ContainsFunc(table.Current.Constraints, func(other catalog.Constraint) bool {
+		return other.Name != held.Name && strings.EqualFold(other.Name, name)
+	})
 }
 
 // declaresName reports whether the declaration of table holds a CHECK under
@@ -361,20 +258,6 @@ func declaresName(table difftypes.TableDiff, name string) bool {
 	return slices.ContainsFunc(table.Desired.Fields, func(field schemamodel.Field) bool {
 		return field.Check != "" && strings.EqualFold(field.CheckName, name)
 	})
-}
-
-// serverNamedDeclaration answers the name of the CHECK the server named that
-// the declaration of table describes with the condition clause, empty where it
-// describes the CHECK unnamed, and false where there is not exactly one.
-func serverNamedDeclaration(table difftypes.TableDiff, clause string) (string, bool) {
-	name, found := "", 0
-	for _, declared := range table.Desired.Constraints {
-		if strings.EqualFold(declared.Type, "CHECK") && declared.ServerNamed && condition(declared.CheckExpression) == condition(clause) {
-			name = declared.Name
-			found++
-		}
-	}
-	return name, found == 1
 }
 
 // readColumns answers, in order and once each, the identity keys of the

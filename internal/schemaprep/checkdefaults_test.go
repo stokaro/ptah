@@ -151,6 +151,53 @@ func TestAssignDefaultCheckNames_NamesAnUnnamedCheckOnSQLServer(t *testing.T) {
 	}
 }
 
+// SQL Server keeps constraint names per schema and names a column CHECK nobody
+// named with a hash, so Ptah writes `<table>_<column>_check` on the field and
+// marks it derived, numbered past every name of the schema: measured on SQL
+// Server 2025, t_n_check1 on t beside u's CONSTRAINT t_n_check1 fails with
+// error 2714. A name the column writes is kept, and the input is not modified.
+func TestAssignDefaultCheckNames_NamesAColumnCheckOnSQLServer(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		given []schemamodel.Constraint
+		// columnCheckName is the name column v declares for its CHECK.
+		columnCheckName string
+		want            string
+		wantDerived     bool
+	}{
+		{name: "the table and the column", want: "t_v_check", wantDerived: true},
+		{
+			name:  "a name the table declares is passed over",
+			given: []schemamodel.Constraint{check("t", "t_v_check", "v < 10")},
+			want:  "t_v_check1", wantDerived: true,
+		},
+		{
+			name:  "a name another table of the schema declares is passed over",
+			given: []schemamodel.Constraint{check("u", "t_v_check", "id > 0")},
+			want:  "t_v_check1", wantDerived: true,
+		},
+		{
+			name:  "names on two tables are passed over",
+			given: []schemamodel.Constraint{check("t", "t_v_check", "v < 10"), check("u", "t_v_check1", "id > 0")},
+			want:  "t_v_check2", wantDerived: true,
+		},
+		{name: "a name the column writes is kept", columnCheckName: "c", want: "c"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := checkNamingDatabase(test.given...)
+			database.Fields[0].CheckName = test.columnCheckName
+
+			assigned := schemaprep.AssignDefaultCheckNames(database, platform.SQLServer)
+
+			c.Assert(assigned.Fields[0].CheckName, qt.Equals, test.want)
+			c.Assert(assigned.Fields[0].CheckNameDerived, qt.Equals, test.wantDerived)
+			c.Assert(database.Fields[0].CheckName, qt.Equals, test.columnCheckName)
+			c.Assert(database.Fields[0].CheckNameDerived, qt.IsFalse)
+		})
+	}
+}
+
 // A server that names a CHECK itself is left to name it, since the comparison
 // looks for the name that server gives; and a schema with nothing to name is
 // the input itself.

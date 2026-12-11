@@ -2189,13 +2189,33 @@ type TableDiff struct {
 	// not measured, and in a diff built by hand; a planner then writes the name
 	// the server tries first. It rides off the wire, like Desired.
 	ColumnKeyNames map[string]string `json:"-"`
+
+	// ServerNamedChecks holds, for each CHECK the database holds under a name
+	// the server chose that the comparison pairs with a declared CHECK of
+	// another name, the name of that declared CHECK, keyed by the held name.
+	// The declared name is empty where the declaration leaves the CHECK for
+	// the server to name, as a description of a database read does.
+	//
+	// The comparison decides the pairing, asking the target how it stores a
+	// declared condition where it can. A planner that moves such a CHECK out
+	// of the way of a column change adds it back under the declared name, so
+	// the next comparison pairs the two by name, and it reads the pairing here
+	// rather than recognizing the conditions a second time. SQL Server stores
+	// s IN ('x', 'a') as ([s]='a' OR [s]='x'), and a second recognizer that
+	// compares less exactly than the server pairs that CHECK with a
+	// declaration of s = 'A' OR s = 'X' and swaps the two names.
+	//
+	// It is nil where the comparison pairs no such CHECK, and in a diff built
+	// by hand. It rides off the wire, like ColumnKeyNames.
+	ServerNamedChecks map[string]string `json:"-"`
 }
 
 // HasChanges reports whether the table diff changes anything: a column added,
 // removed or modified, a constraint added or removed, the table's comment, or
-// an owner's change to a subject of the table. TableName, Desired, Current and
-// ColumnKeyNames describe the table a change is made to and are not changes of
-// their own, so a table diff carrying only them reports false. A nil table diff
+// an owner's change to a subject of the table. TableName, Desired, Current,
+// ColumnKeyNames and ServerNamedChecks describe the table a change is made to
+// and are not changes of their own, so a table diff carrying only them reports
+// false. A nil table diff
 // reports false.
 //
 // A comparison lists a table among [SchemaDiff.TablesModified] only when this

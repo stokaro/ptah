@@ -6,6 +6,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/config"
+	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
@@ -66,6 +67,30 @@ func pairGeneratedNameChecks(
 	generated := unmatchedChecks(dbConstraints, genConstraints, serverNamed)
 	pairGeneratedNames(declared, generated, genConstraints, dbConstraints, alike)
 	swapDerivedNameCollisions(genConstraints, dbConstraints, unnamed, serverNamed, alike)
+}
+
+// recordServerNamedCheck records on the modified table of diff that held, a
+// CHECK the server named, answers for wanted, a declared CHECK of another name
+// ([difftypes.TableDiff.ServerNamedChecks]). A planner reads the pairing from
+// there rather than pairing the conditions again; see that field for why. A
+// pair under one name, a held CHECK the author named, and a table the diff
+// does not modify record nothing.
+func recordServerNamedCheck(diff *difftypes.SchemaDiff, wanted schemamodel.Constraint, held catalog.Constraint, semantics identifier.Semantics) {
+	if !held.GeneratedName || !strings.EqualFold(held.Type, "CHECK") || wanted.Name == held.Name {
+		return
+	}
+	key := newQualifiedTableIdentity(held.QualifiedTableName(), semantics)
+	for i := range diff.TablesModified {
+		table := &diff.TablesModified[i]
+		if newQualifiedTableIdentity(table.TableName, semantics) != key {
+			continue
+		}
+		if table.ServerNamedChecks == nil {
+			table.ServerNamedChecks = make(map[string]string)
+		}
+		table.ServerNamedChecks[held.Name] = wanted.Name
+		return
+	}
 }
 
 // swapDerivedNameCollisions settles a declared CHECK whose name Ptah derived

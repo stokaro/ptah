@@ -981,6 +981,96 @@ table "accounts" {
 	c.Assert(db.Constraints[1].CheckExpression, qt.Equals, "length(status) < 64")
 }
 
+// TestParseUnlabeledCheckBlockBesideANamedOne numbers the name of an
+// unlabeled check block past every name the schema of its table declares.
+// Schema inspect describes a SQL Server table holding a CHECK named t_check
+// and one the server named as a labeled and an unlabeled block, and named
+// after its table alone the second repeats the first, so the document could
+// not be read back (stokaro/ptah#7385). SQL Server keeps constraint names per
+// schema, so a name another table declares is passed over too.
+func TestParseUnlabeledCheckBlockBesideANamedOne(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+		want   []string
+	}{
+		{
+			name: "a name the table declares",
+			source: `schema "dbo" {}
+table "t" {
+  schema = schema.dbo
+  column "n" { type = int }
+  column "m" { type = int }
+  check { expr = "([n]>(0))" }
+  check "t_check" { expr = "([m]>(0))" }
+}
+`,
+			want: []string{"dbo.t t_check_2 derived: ([n]>(0))", "dbo.t t_check: ([m]>(0))"},
+		},
+		{
+			name: "a name the table declares in another case",
+			source: `schema "dbo" {}
+table "t" {
+  schema = schema.dbo
+  column "n" { type = int }
+  check "T_CHECK" { expr = "([n]<(9))" }
+  check { expr = "([n]>(0))" }
+  check { expr = "([n]<>(5))" }
+}
+`,
+			want: []string{"dbo.t T_CHECK: ([n]<(9))", "dbo.t t_check_2 derived: ([n]>(0))", "dbo.t t_check_3 derived: ([n]<>(5))"},
+		},
+		{
+			name: "a name another table of the schema declares",
+			source: `schema "dbo" {}
+table "u" {
+  schema = schema.dbo
+  column "m" { type = int }
+  check "t_check" { expr = "([m]>(0))" }
+}
+table "t" {
+  schema = schema.dbo
+  column "n" { type = int }
+  check { expr = "([n]>(0))" }
+}
+`,
+			want: []string{"dbo.u t_check: ([m]>(0))", "dbo.t t_check_2 derived: ([n]>(0))"},
+		},
+		{
+			name: "a name a table of another schema declares",
+			source: `schema "dbo" {}
+schema "app" {}
+table "u" {
+  schema = schema.app
+  column "m" { type = int }
+  check "t_check" { expr = "([m]>(0))" }
+}
+table "t" {
+  schema = schema.dbo
+  column "n" { type = int }
+  check { expr = "([n]>(0))" }
+}
+`,
+			want: []string{"app.u t_check: ([m]>(0))", "dbo.t t_check derived: ([n]>(0))"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			db, err := atlashcl.Parse(t.Context(), []byte(test.source), "schema.hcl")
+
+			c.Assert(err, qt.IsNil)
+			var got []string
+			for _, constraint := range db.Constraints {
+				derived := map[bool]string{true: " derived"}[constraint.NameDerived]
+				got = append(got, constraint.Table+" "+constraint.Name+derived+": "+constraint.CheckExpression)
+			}
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
+
 func TestParseEmptyLiteralDefault(t *testing.T) {
 	c := qt.New(t)
 

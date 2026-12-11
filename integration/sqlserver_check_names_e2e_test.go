@@ -156,11 +156,11 @@ func TestSchemaApplyKeepsUnnamedSQLServerChecksOnOneColumnApart_HappyPath(t *tes
 
 // TestSchemaApplyChangesASQLServerColumnUnderACheckSpelledApart_HappyPath
 // widens n under a CHECK the server named and stores as ([n]>=(1) AND
-// [n]<=(5)), which the file writes as n BETWEEN 1 AND 5. The server pairs the
-// two, though their spellings differ, so the plan adds the CHECK back as
-// t_n_check, the one declaration left over that reads n. A declaration of
-// another column, or one the plan adds, is not a candidate: counted in, two
-// are left over, and the plan is refused. The next plan finds nothing to do.
+// [n]<=(5)), which the file writes as n BETWEEN 1 AND 5. The comparison asks
+// the server how it stores the declaration and pairs the two, though their
+// spellings differ, so the plan adds the CHECK back as t_n_check, the name of
+// the declaration it is paired with. A CHECK on another column, or a new one
+// on n, leaves the pairing as it is. The next plan finds nothing to do.
 func TestSchemaApplyChangesASQLServerColumnUnderACheckSpelledApart_HappyPath(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -196,6 +196,192 @@ func TestSchemaApplyChangesASQLServerColumnUnderACheckSpelledApart_HappyPath(t *
 			again := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "diff", "--from", database, "--to", document)
 			c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
 			c.Assert(again.Stdout, qt.Contains, "Schemas are synced")
+		})
+	}
+}
+
+// sqlServerNamedCheckRows answers the table, the name and the definition of
+// every CHECK in the database at url, as `table name definition` rows in
+// table and name order.
+func sqlServerNamedCheckRows(c *qt.C, url string) []string {
+	c.Helper()
+	rows, err := connectDevDialect(c, url).QueryContext(c.Context(), `
+		SELECT CONCAT(OBJECT_NAME(parent_object_id), ' ', name, ' ', definition)
+		FROM sys.check_constraints ORDER BY OBJECT_NAME(parent_object_id), name`)
+	c.Assert(err, qt.IsNil)
+	defer rows.Close()
+	var checks []string
+	for rows.Next() {
+		var check string
+		c.Assert(rows.Scan(&check), qt.IsNil)
+		checks = append(checks, check)
+	}
+	c.Assert(rows.Err(), qt.IsNil)
+	return checks
+}
+
+// sqlServerMigrationRoundTrip builds a database with the held statements,
+// generates the migration of the schema file document against it, applies the
+// migration, and rolls it back. It asserts that each step succeeds and that
+// the database is synced with document after the up and with the held
+// statements after the down, and answers the CHECKs the up and the down leave,
+// as [sqlServerNamedCheckRows] and [sqlServerCheckRows] write them.
+func sqlServerMigrationRoundTrip(c *qt.C, held []string, document string) (up, down []string) {
+	c.Helper()
+	database := sqlServerTableOf(c, held...)
+	file := sqlServerSchemaFile(c, document)
+	before := sqlServerSchemaFile(c, strings.Join(held, ";\n")+";\n")
+	migrations := filepath.Join(c.TempDir(), "migrations")
+	generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "generate", "--db-url", database,
+		"--schema-file", file, "--migrations-dir", migrations)
+	c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated.Stdout, generated.Stderr))
+	applied := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database,
+		"--migrations-dir", migrations, "--allow-destructive")
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+	up = sqlServerNamedCheckRows(c, database)
+	again := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "diff", "--from", database, "--to", file)
+	c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
+	c.Assert(again.Stdout, qt.Contains, "Schemas are synced")
+	rolledBack := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "down", "--db-url", database,
+		"--migrations-dir", migrations, "--target", "0", "--confirm")
+	c.Assert(rolledBack.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", rolledBack.Stdout, rolledBack.Stderr))
+	down = sqlServerCheckRows(c, database)
+	restored := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "diff", "--from", database, "--to", before)
+	c.Assert(restored.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", restored.Stdout, restored.Stderr))
+	c.Assert(restored.Stdout, qt.Contains, "Schemas are synced")
+	return up, down
+}
+
+// TestMigrationsChangeASQLServerColumnUnderChecksTheServerRespells_HappyPath
+// widens s under two CHECKs the server named, one written on s and one on the
+// table, whose conditions differ only inside their string literals once the
+// server has respelled one: it stores s IN ('x', 'a') as ([s]='a' OR
+// [s]='x'), beside ([s]='A' OR [s]='X') on a case-sensitive collation, and s
+// IN ('z', 'a b') as ([s]='a b' OR [s]='z'), beside ([s]='ab' OR [s]='z').
+// The up adds each CHECK back under the name of the declaration the
+// comparison paired it with, the next plan finds nothing to do, and the down
+// adds both back unnamed. Paired by a rule that folds case or drops spaces,
+// the two names swap and the next plan is not synced.
+func TestMigrationsChangeASQLServerColumnUnderChecksTheServerRespells_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		held     string
+		document string
+		up       []string
+		down     []string
+	}{
+		{
+			name:     "literals apart by case",
+			held:     "CREATE TABLE t (id int PRIMARY KEY, s nvarchar(10) COLLATE Latin1_General_CS_AS NULL CHECK (s IN ('x', 'a')), CHECK (s = 'A' OR s = 'X'))",
+			document: "CREATE TABLE t (id int PRIMARY KEY, s nvarchar(20) COLLATE Latin1_General_CS_AS NULL CHECK (s IN ('x', 'a')), CHECK (s = 'A' OR s = 'X'));\n",
+			up:       []string{"t t_s_check ([s]='a' OR [s]='x')", "t t_s_check1 ([s]='A' OR [s]='X')"},
+			down:     []string{"1 0 0 ([s]='a' OR [s]='x')", "1 0 0 ([s]='A' OR [s]='X')"},
+		},
+		{
+			name:     "literals apart by a space",
+			held:     "CREATE TABLE t (id int PRIMARY KEY, s nvarchar(10) NULL CHECK (s IN ('z', 'a b')), CHECK (s = 'ab' OR s = 'z'))",
+			document: "CREATE TABLE t (id int PRIMARY KEY, s nvarchar(20) NULL CHECK (s IN ('z', 'a b')), CHECK (s = 'ab' OR s = 'z'));\n",
+			up:       []string{"t t_s_check ([s]='a b' OR [s]='z')", "t t_s_check1 ([s]='ab' OR [s]='z')"},
+			down:     []string{"1 0 0 ([s]='a b' OR [s]='z')", "1 0 0 ([s]='ab' OR [s]='z')"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			up, down := sqlServerMigrationRoundTrip(c, []string{test.held}, test.document)
+
+			c.Assert(up, qt.DeepEquals, test.up)
+			c.Assert(down, qt.DeepEquals, test.down)
+		})
+	}
+}
+
+// TestMigrationsNumberASQLServerColumnCheckPastTheSchema_HappyPath names a
+// column CHECK nobody named t_n_check, numbered past every name the schema
+// holds, for a table the file adds and for a column the file changes. SQL
+// Server keeps constraint names per schema: numbered past the names of its
+// own table, the CHECK on t takes the name u holds, the up fails with error
+// 2714, and the comparison of a file that changes t refuses the two CHECKs as
+// one name.
+func TestMigrationsNumberASQLServerColumnCheckPastTheSchema_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		held     []string
+		document string
+		up       []string
+		down     []string
+	}{
+		{
+			name: "a table the file adds",
+			held: []string{"CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT t_n_check1 CHECK (m > 0))"},
+			document: "CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT t_n_check1 CHECK (m > 0));\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, m int, n int CHECK (n > 0), CONSTRAINT t_n_check CHECK (m > 0));\n",
+			up:   []string{"t t_n_check ([m]>(0))", "t t_n_check2 ([n]>(0))", "u t_n_check1 ([m]>(0))"},
+			down: []string{"0 0 0 ([m]>(0))"},
+		},
+		{
+			name: "a column the file changes",
+			held: []string{
+				"CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT t_n_check CHECK (m > 0))",
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))",
+				"INSERT INTO t VALUES (1, 5)",
+			},
+			document: "CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT t_n_check CHECK (m > 0));\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
+			up:   []string{"t t_n_check1 ([n]>(0))", "u t_n_check ([m]>(0))"},
+			down: []string{"0 0 0 ([m]>(0))", "1 0 0 ([n]>(0))"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			up, down := sqlServerMigrationRoundTrip(c, test.held, test.document)
+
+			c.Assert(up, qt.DeepEquals, test.up)
+			c.Assert(down, qt.DeepEquals, test.down)
+		})
+	}
+}
+
+// TestSchemaInspectDescribesASQLServerCheckBesideANamedOne_HappyPath reads a
+// database holding a CHECK the server named beside one the author named
+// t_check back as the document schema inspect writes, and plans the document
+// against the database it came from. The reader numbers the unlabeled check
+// block past every name the schema declares, so the plan finds nothing to do.
+// Named after its table alone, the block repeats t_check, and the document
+// is refused as declaring one constraint twice (stokaro/ptah#7385).
+func TestSchemaInspectDescribesASQLServerCheckBesideANamedOne_HappyPath(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup []string
+	}{
+		{
+			name:  "on the same table",
+			setup: []string{"CREATE TABLE dbo.t (id int PRIMARY KEY, n int CHECK (n > 0), m int, CONSTRAINT t_check CHECK (m > 0))"},
+		},
+		{
+			name: "on another table",
+			setup: []string{
+				"CREATE TABLE dbo.u (id int PRIMARY KEY, m int, CONSTRAINT t_check CHECK (m > 0))",
+				"CREATE TABLE dbo.t (id int PRIMARY KEY, n int CHECK (n > 0))",
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c, test.setup...)
+			inspected := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "inspect", "--db-url", database, "--format", "hcl")
+			c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", inspected.Stderr))
+			document := filepath.Join(c.TempDir(), "schema.hcl")
+			c.Assert(os.WriteFile(document, []byte(inspected.Stdout), 0o600), qt.IsNil)
+
+			compared := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "diff", "--from", database, "--to", document)
+
+			c.Assert(compared.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", compared.Stdout, compared.Stderr))
+			c.Assert(compared.Stdout, qt.Contains, "Schemas are synced")
 		})
 	}
 }

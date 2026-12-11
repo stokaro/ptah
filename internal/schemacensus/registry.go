@@ -361,6 +361,7 @@ var registry = []Entry{
 	{Field: "schemamodel.Field.AutoInc", Disposition: DDL},
 	{Field: "schemamodel.Field.Check", Disposition: DDL},
 	{Field: "schemamodel.Field.CheckName", Disposition: DDL},
+	{Field: "schemamodel.Field.CheckNameDerived", Disposition: Derived, Reason: "set where Ptah names a column CHECK the declaration leaves unnamed on SQL Server, so a comparison can tell a derived name from a written one"},
 	{Field: "schemamodel.Field.CheckNotEnforced", Disposition: DDL},
 	{Field: "schemamodel.Field.Collate", Disposition: DDL},
 	{Field: "schemamodel.Field.Comment", Disposition: DDL},

@@ -881,10 +881,17 @@ A `UNIQUE` on the table with no name, in a SQL schema file, takes
 with no name takes `<table>_<column>_check` when its condition reads one column and
 `<table>_check` otherwise, in a SQL schema file and in a Go entity alike. Each is
 numbered past a name the schema holds. A `CHECK` written on a column with no name
-takes `<table>_<column>_check`, numbered past the names its table declares, and an
+takes `<table>_<column>_check`, numbered past every name the schema declares, and an
 unnamed one on the table that reads the same column is numbered past it:
-`n int CHECK (n > 0), CHECK (n < 100)` holds `t_n_check` and `t_n_check1`. A `UNIQUE`
-written on a column keeps the name the server gives it.
+`n int CHECK (n > 0), CHECK (n < 100)` holds `t_n_check` and `t_n_check1`. Constraint
+names are unique in a schema, so a `CHECK` on column `n` of `t` takes `t_n_check1` where
+another table declares `t_n_check`. A `UNIQUE` written on a column keeps the name the
+server gives it.
+
+`schema inspect` writes a `CHECK` the server named as a `check` block with no label.
+The block takes `<table>_check`, numbered `<table>_check_2` and on past every name the
+schema declares, so a document that holds a `CHECK` named `t_check` and one the server
+named reads back as two constraints.
 
 A table created with an unnamed `CHECK (n > 0)` holds it as `CK__items__n__4CA06362`
 or similar. A declared unnamed `CHECK` whose condition the server stores the same way
@@ -1115,10 +1122,14 @@ A generated rollback does the same. In a migration file the drop is a
 `DROP CONSTRAINT`, so `migrations up` asks for `--allow-destructive`.
 
 A `CHECK` the server named, such as `CK__t__n__4AB81AF0`, comes back under the
-name Ptah gives the unnamed declaration it pairs with: `t_n_check` for one
-written on the column of a SQL file, and `t_check`, `t_check_2` and on for the
-`check` blocks of an HCL document that `schema inspect` wrote (see
+name of the unnamed declaration the comparison pairs it with: `t_n_check` for
+one written on the column of a SQL file, and `t_check`, `t_check_2` and on for
+the `check` blocks of an HCL document that `schema inspect` wrote (see
 [Unique constraints and checks nobody named](#unique-constraints-and-checks-nobody-named)).
+The comparison asks the server how it stores each declared condition and
+compares string literals byte for byte, so two `CHECK`s whose conditions
+differ only in the case or the spaces of a literal keep their own names.
+
 Two such `CHECK`s on the column take two names, and a `CHECK` over more than
 one column comes back too. The next plan pairs each with its declaration and
 plans nothing, and the rollback drops the names and adds each `CHECK` back
@@ -1127,8 +1138,8 @@ the name the server gave when the migration was generated, so it fails with
 error 3728 on a database where the server chose another name, including the
 same database after the rollback.
 
-Where that name is not free, because the table holds it or the plan adds it,
-where it is longer than the 128 characters SQL Server allows, or where no
+Where that name is not free, because another constraint of the table holds
+it, where it is longer than the 128 characters SQL Server allows, or where no
 declaration pairs with the `CHECK`, the plan is refused before any statement
 runs. Name the `CHECK` in a change of its own first.
 

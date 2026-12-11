@@ -168,6 +168,9 @@ func TestEveryTableDiffFieldIsClassified(t *testing.T) {
 		// the change ColumnsAdded or ColumnsModified already carries rather than
 		// being a change of its own (stokaro/ptah#3859).
 		"ColumnKeyNames": false,
+		// The declared name a CHECK the server named answers for, which a
+		// SQL Server column change reads when it moves the CHECK.
+		"ServerNamedChecks": false,
 	}
 
 	// One non-zero value per field kind, so the census exercises the predicate

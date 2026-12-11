@@ -248,3 +248,43 @@ func TestGenerateCommand_EndsEverySQLServerBatch(t *testing.T) {
 	c.Assert(outputStatementContaining(stdout, "CREATE TRIGGER"), qt.Contains, "AS SET NOCOUNT ON;\nGO\n")
 	c.Assert(sqlutil.SplitSQLStatementsForDialect(stdout, "sqlserver"), qt.HasLen, 3)
 }
+
+// TestGenerateCommand_NumbersASQLServerColumnCheckPastTheSchema renders a
+// column CHECK nobody named under `<table>_<column>_check`, numbered past every
+// name of the schema. SQL Server keeps constraint names per schema: measured on
+// SQL Server 2025, numbered past the names of its own table, the CHECK on t
+// took the name u holds, and the second CREATE TABLE failed with error 2714.
+func TestGenerateCommand_NumbersASQLServerColumnCheckPastTheSchema(t *testing.T) {
+	tests := []struct {
+		name   string
+		schema string
+		want   string
+	}{
+		{
+			name: "a name another table holds",
+			schema: "CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT t_n_check CHECK (m > 0));\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
+			want: "[n] bigint CONSTRAINT [t_n_check1] CHECK (n > 0)",
+		},
+		{
+			name: "names the table and another table hold",
+			schema: "CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT t_n_check1 CHECK (m > 0));\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, m int, n int CHECK (n > 0), CONSTRAINT t_n_check CHECK (m > 0));\n",
+			want: "[n] int CONSTRAINT [t_n_check2] CHECK (n > 0)",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			schemaPath := filepath.Join(t.TempDir(), "schema.sql")
+			c.Assert(os.WriteFile(schemaPath, []byte(test.schema), 0o600), qt.IsNil)
+			cmd := generate.NewGenerateCommand()
+			cmd.SetArgs([]string{"--schema-file", schemaPath, "--dialect", "sqlserver"})
+
+			stdout, stderr, err := executeGenerate(c, cmd)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("generate stderr:\n%s", stderr))
+			c.Assert(stdout, qt.Contains, test.want)
+		})
+	}
+}

@@ -32,8 +32,18 @@ import (
 // the one the server holds by the name the server gave it, and the two never
 // pair.
 //
+// On a server that would name a column's CHECK with a hash, each column CHECK
+// the declaration leaves unnamed takes a name first, written on the field
+// ([schemamodel.Field.CheckNameDerived]): `<table>_<column>_check`, numbered
+// `<table>_<column>_check1` and on past the names every table of the schema
+// declares and the names the columns before it took, in the order of the
+// tables. SQL Server keeps constraint names per schema and refuses a second
+// one with error 2714, so a number counted over the table alone gives the
+// CHECK a name another table holds. A render, a plan and a comparison read the
+// name from the field, so all three number it over the same set.
+//
 // The input is not modified; a database that needs no name is returned as it
-// is, and one that does is a copy with its own constraint list.
+// is, and one that does is a copy with its own constraint and field lists.
 func AssignDefaultCheckNames(database *schemamodel.Database, dialect string) *schemamodel.Database {
 	// With no pairing there is nothing to fail, and nothing reads the context.
 	assigned, _ := assignCheckNames(context.Background(), database, dialect, nil)
@@ -86,7 +96,8 @@ func assignCheckNames(ctx context.Context, database *schemamodel.Database, diale
 	if database == nil || !namesTableChecks(dialect) {
 		return database, nil
 	}
-	if !slices.ContainsFunc(database.Constraints, unnamedCheck) {
+	namesColumns := writesHashedCheckNames(dialect) && slices.ContainsFunc(database.Fields, unnamedColumnCheck)
+	if !namesColumns && !slices.ContainsFunc(database.Constraints, unnamedCheck) {
 		return database, nil
 	}
 	assigned := *database
@@ -98,6 +109,18 @@ func assignCheckNames(ctx context.Context, database *schemamodel.Database, diale
 			takenIn[scope] = make(map[string]struct{})
 		}
 		maps.Copy(takenIn[scope], declaredConstraintNames(table, assigned.Constraints))
+		for _, field := range assigned.Fields {
+			if field.StructName == table.StructName && field.Check != "" && field.CheckName != "" {
+				takenIn[scope][field.CheckName] = struct{}{}
+			}
+		}
+	}
+	if namesColumns {
+		assigned.Fields = slices.Clone(database.Fields)
+		nameColumnChecks(&assigned, takenIn, dialect)
+	}
+	for _, table := range assigned.Tables {
+		scope := checkNameScope(table, dialect)
 		for _, name := range ColumnCheckNames(table, assigned.Fields, assigned.Constraints, dialect) {
 			takenIn[scope][name] = struct{}{}
 		}
@@ -112,6 +135,32 @@ func assignCheckNames(ctx context.Context, database *schemamodel.Database, diale
 		nameTableChecks(&assigned, table, taken, dialect)
 	}
 	return &assigned, nil
+}
+
+// unnamedColumnCheck reports a column that declares a CHECK without a name.
+func unnamedColumnCheck(field schemamodel.Field) bool {
+	return field.Check != "" && field.CheckName == ""
+}
+
+// nameColumnChecks writes on each field of database whose CHECK the
+// declaration leaves unnamed the name [AssignDefaultCheckNames] gives it,
+// numbered past the names taken in the scope of its table, and adds the name
+// there. The tables are read in order, and the columns of each in order.
+func nameColumnChecks(database *schemamodel.Database, takenIn map[string]map[string]struct{}, dialect string) {
+	for _, table := range database.Tables {
+		taken := takenIn[checkNameScope(table, dialect)]
+		for i, field := range database.Fields {
+			if field.StructName != table.StructName || !unnamedColumnCheck(field) {
+				continue
+			}
+			name := numberedName(DefaultCheckName(table.Name, field.Name), func(candidate string) bool {
+				_, used := taken[candidate]
+				return used
+			})
+			taken[name] = struct{}{}
+			database.Fields[i].CheckName, database.Fields[i].CheckNameDerived = name, true
+		}
+	}
 }
 
 // namesTableChecks reports whether Ptah writes the name of a table CHECK a

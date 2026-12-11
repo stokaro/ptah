@@ -1,6 +1,7 @@
 package generator_test
 
 import (
+	"cmp"
 	"strings"
 	"testing"
 
@@ -8,12 +9,15 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/config"
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/exprkey"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -205,9 +209,10 @@ func TestColumnTypeChangeUnderAServerNamedCheck_HappyPath(t *testing.T) {
 
 // TestColumnTypeChangeUnderServerNamedChecks_HappyPath changes the type of n
 // under CHECKs the server named, beside other CHECKs of the schema. Each comes
-// back under the name Ptah gives the declaration it answers for, which the
-// declaration numbers past every name it holds, so two never take one name and
-// none takes a name another CHECK holds; the rollback adds each back unnamed.
+// back under the name of the declaration the comparison pairs it with, which
+// Ptah numbers past every name the schema holds, so two never take one name
+// and none takes a name another CHECK holds; the rollback adds each back
+// unnamed.
 //
 //   - Two on n, one written on n and one on the table, as a SQL file reads
 //     them: t_n_check and t_n_check1.
@@ -277,6 +282,93 @@ func TestColumnTypeChangeUnderServerNamedChecks_HappyPath(t *testing.T) {
 
 			c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.DeepEquals, test.forward)
 			c.Assert(columnChangeStatements(plan.Reverse.Nodes), qt.DeepEquals, test.rollback)
+		})
+	}
+}
+
+// addedChecks lists, in plan order, each CHECK nodes add as `name:
+// condition`, with `(unnamed)` for one added without a name.
+func addedChecks(nodes []ast.Node) []string {
+	var added []string
+	for _, node := range nodes {
+		alter, ok := node.(*ast.AlterTableNode)
+		if !ok {
+			continue
+		}
+		for _, operation := range alter.Operations {
+			add, ok := operation.(*ast.AddConstraintOperation)
+			if !ok || add.Constraint.Type != ast.CheckConstraint {
+				continue
+			}
+			name := cmp.Or(add.Constraint.Name, "(unnamed)")
+			added = append(added, name+": "+add.Constraint.Expression)
+		}
+	}
+	return added
+}
+
+// TestColumnTypeChangeUnderChecksTheServerRespells_HappyPath widens s under
+// two CHECKs the server named, one written on s and one on the table, whose
+// conditions differ only inside their string literals once the server has
+// respelled one of them. SQL Server stores s IN ('x', 'a') as ([s]='a' OR
+// [s]='x'), which differs from ([s]='A' OR [s]='X') only in case, and s IN
+// ('z', 'a b') as ([s]='a b' OR [s]='z'), which differs from ([s]='ab' OR
+// [s]='z') only in a space. The comparison pairs each held CHECK through the
+// server's spelling of each declaration, comparing literals byte for byte,
+// and the plan adds each back under the name of the declaration it answers
+// for: paired by a rule that folds case or drops spaces, the two names swap,
+// the next plan is not synced, and the rollback drops names the database does
+// not hold.
+func TestColumnTypeChangeUnderChecksTheServerRespells_HappyPath(t *testing.T) {
+	tests := []struct {
+		name       string
+		column     string
+		table      string
+		heldColumn string
+		heldTable  string
+	}{
+		{
+			name: "literals apart by case", column: "s IN ('x', 'a')", table: "s = 'A' OR s = 'X'",
+			heldColumn: "([s]='a' OR [s]='x')", heldTable: "([s]='A' OR [s]='X')",
+		},
+		{
+			name: "literals apart by a space", column: "s IN ('z', 'a b')", table: "s = 'ab' OR s = 'z'",
+			heldColumn: "([s]='a b' OR [s]='z')", heldTable: "([s]='ab' OR [s]='z')",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired, current := columnSOfType("NVARCHAR(10)", "nvarchar(20)", "", nil, []catalog.Constraint{
+				{Name: "CK__t__s__4AB81AF0", TableName: "t", Type: "CHECK", CheckClause: new(test.heldColumn), GeneratedName: true},
+				{Name: "CK__t__4BAC3F29", TableName: "t", Type: "CHECK", CheckClause: new(test.heldTable), GeneratedName: true},
+			})
+			desired.Fields[1].Check = test.column
+			desired.Constraints = []schemamodel.Constraint{{
+				StructName: "T", Table: "t", Type: "CHECK", Name: "t_s_check1", NameDerived: true, CheckExpression: test.table,
+			}}
+			semantics := identifier.ForDialect(platform.SQLServer)
+			opts := &config.CompareOptions{Dialect: platform.SQLServer, CheckExpressions: map[string]config.CheckExpression{
+				exprkey.Check(semantics, "t", "t_s_check"):  {Expression: test.heldColumn, Resolved: true},
+				exprkey.Check(semantics, "t", "t_s_check1"): {Expression: test.heldTable, Resolved: true},
+			}}
+			runtime := must.Must(builtin.New())
+			caps := capability.ForDialect(platform.SQLServer)
+			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
+				catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, opts, runtime)
+			c.Assert(err, qt.IsNil)
+
+			plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
+				Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: platform.SQLServer, Capabilities: caps,
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(addedChecks(plan.Forward.Nodes), qt.DeepEquals, []string{
+				"t_s_check: " + test.heldColumn, "t_s_check1: " + test.heldTable,
+			})
+			c.Assert(columnChangeStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{
+				"drop t_s_check", "drop t_s_check1", "alter s", "add (unnamed)", "add (unnamed)",
+			})
 		})
 	}
 }

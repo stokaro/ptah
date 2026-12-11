@@ -13,7 +13,7 @@ func declaredPlanningColumn(source schemamodel.Field) (*protocol.DeclaredColumn,
 		source, "Facets", "StructName", "FieldName", "APIName", "APINames", "APIType", "APIExpose", "GeneratedFromEmbedded", "Name", "Type", "TypeRawSQL",
 		"TypeIsDeclaredText", "Nullable", "Primary", "AutoInc", "IdentityGeneration", "IdentityStart", "IdentityIncrement", "IdentityOptions", "Unique",
 		"UniqueExpr", "Default", "DefaultSet", "DefaultExpr", "Foreign", "ForeignKeyName", "ForeignKeyNameDerived", "OnDelete", "OnUpdate", "Deferrable", "Initially",
-		"ForeignKeyMatch", "ForeignKeyNotEnforced", "Enum", "Check", "CheckName", "CheckNotEnforced", "NotNullConstraintName", "GeneratedExpression",
+		"ForeignKeyMatch", "ForeignKeyNotEnforced", "Enum", "Check", "CheckName", "CheckNameDerived", "CheckNotEnforced", "NotNullConstraintName", "GeneratedExpression",
 		"GeneratedKind", "Collate", "Comment",
 	); err != nil {
 		return nil, err

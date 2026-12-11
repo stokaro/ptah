@@ -329,6 +329,14 @@ type Field struct {
 	// MySQL `<table>_chk_<n>` in column order, on MariaDB the column's own
 	// name. Other targets expect `<table>_<column>_check`.
 	CheckName string
+	// CheckNameDerived marks a CheckName that Ptah chose because the
+	// declaration named none, on a server that would otherwise name the CHECK
+	// with a hash no file can know: SQL Server, where the name is
+	// `<table>_<column>_check`, numbered past every constraint name of the
+	// schema. A comparison lets a CHECK the server named satisfy such a
+	// declaration, and a writer of a declaration leaves the name out; a name
+	// the author wrote is never paired with a server-chosen one.
+	CheckNameDerived bool
 	// CheckNotEnforced marks the column-level CHECK as one the server keeps and
 	// does not check. See [ptah.run/core/ast.ConstraintNode.NotEnforced].
 	CheckNotEnforced bool

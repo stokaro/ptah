@@ -33,6 +33,7 @@ func TestTableDiff_HasChangesReadsEveryField(t *testing.T) {
 		"Desired":            false, // the table as declared, which a change is made to
 		"Current":            false, // the table as observed before the change
 		"ColumnKeyNames":     false, // goes with a column change ColumnsAdded or ColumnsModified carries
+		"ServerNamedChecks":  false, // the pairing a column change that moves a CHECK reads
 	}
 
 	// One non-zero value per field kind. A field of a kind not listed here

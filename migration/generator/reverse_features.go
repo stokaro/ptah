@@ -63,6 +63,11 @@ func reverseFeatureChanges(ctx context.Context, forward, reverse *difftypes.Sche
 			return nil, err
 		}
 		reverse.TablesModified[i].Current = current
+		// The rollback adds a CHECK the forward plan named back as the
+		// declaration before the change has it.
+		reverse.TablesModified[i].ServerNamedChecks = sqlservercolumnchange.RestoredCheckNames(
+			dialect, table, reverse.TablesModified[i].Desired, semantics,
+		)
 		projected[semantics.QualifiedTableIdentityKey(table.TableName)] = current
 		offset += count
 	}
@@ -201,7 +206,7 @@ func reverseFeatureTableState(
 	}
 	// A CHECK the server named that a SQL Server column change takes out of
 	// the way comes back under a name Ptah gives it, which the rollback drops.
-	sqlservercolumnchange.ProjectReleasedChecks(dialect, forward, table, constraints, semantics)
+	sqlservercolumnchange.ProjectReleasedChecks(dialect, table, constraints, semantics)
 	current.Constraints = constraints
 	current, unavailable, err := projectConstraintEffects(ctx, forward, table.Current, current, columnConstraints, dialect, caps, runtime)
 	if err != nil {

@@ -37,10 +37,15 @@ import (
 //     `check_qty` (stokaro/ptah#6897).
 //   - SQL Server, whose server names an unnamed CHECK with a hash no file can
 //     know ([descriptor.ConstraintNamingServerHash]): Ptah writes the name,
-//     `<table>_<column>_check`, numbered `<table>_<column>_check1` and on past
-//     the names the table declares and the names of the columns before it, so
+//     `<table>_<column>_check`, numbered `<table>_<column>_check1` and on, so
 //     a second unnamed CHECK on n, written on the table, does not take the
 //     name of the one written on n (stokaro/ptah#7382).
+//     [AssignDefaultCheckNames] writes it on the field, numbered past every
+//     name of the schema, and the field's name is the answer. A declaration
+//     not yet prepared, as the SQL reader holds one while it names the table
+//     CHECKs it reads, is numbered past the names the table declares and the
+//     names of the columns before it; the preparation then numbers each
+//     column's CHECK past the names the reader gave.
 //
 // Measured on MySQL 8.4.11 and MariaDB 11.8.9, a table whose columns `a` and
 // `b` each carry an unnamed CHECK holds `e_chk_1` and `e_chk_2` on MySQL and

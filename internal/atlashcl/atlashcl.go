@@ -249,6 +249,10 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 	// reference carries the function's label and not its schema, and the
 	// function block may sit further down the file.
 	p.resolveTriggerExecuteFunctions()
+	// After the walk, because a name a later block declares is taken too, and
+	// before the redeclaration check, which would refuse the derived name as a
+	// second declaration of the one it repeats.
+	p.numberUnlabeledChecks()
 	// Before Finalize, which folds a repeated declaration into the first one and
 	// is what turned a document the pinned binary refuses into exit 0.
 	if err := p.rejectRedeclarations(); err != nil {
@@ -1970,6 +1974,79 @@ func (p *parser) parseCheck(
 		CheckExpression: expr,
 		Disabled:        disabled,
 	}, nil
+}
+
+// numberUnlabeledChecks numbers the name of each CHECK an unlabeled check
+// block declares ([parser.parseCheck]) past every name the constraints and the
+// column CHECKs of the schema of its table declare, and past the names the
+// blocks before it took: `t_check`, then `t_check_2` and on. A name that
+// collides with none is kept.
+//
+// SQL Server keeps constraint names per schema, and schema inspect writes a
+// CHECK the server named as an unlabeled block beside the CHECKs the author
+// named. Named after its table alone, the block takes `t_check` beside a CHECK
+// the author named `t_check`, and the document cannot be read back
+// (stokaro/ptah#7385). Names compare without case, as SQL Server compares
+// them under its default collation.
+func (p *parser) numberUnlabeledChecks() {
+	tables := make(map[string]schemamodel.Table, len(p.db.Tables))
+	for _, table := range p.db.Tables {
+		tables[table.StructName] = table
+	}
+	taken := make(map[string]map[string]bool)
+	take := func(table, name string) {
+		schema := strings.ToLower(tableSchema(table))
+		if taken[schema] == nil {
+			taken[schema] = make(map[string]bool)
+		}
+		taken[schema][strings.ToLower(name)] = true
+	}
+	for _, constraint := range p.db.Constraints {
+		if !unlabeledCheck(constraint) && constraint.Name != "" {
+			take(constraint.Table, constraint.Name)
+		}
+	}
+	for _, field := range p.db.Fields {
+		if table, ok := tables[field.StructName]; ok && field.Check != "" && field.CheckName != "" {
+			take(table.QualifiedName(), field.CheckName)
+		}
+	}
+	for i, constraint := range p.db.Constraints {
+		if !unlabeledCheck(constraint) {
+			continue
+		}
+		used := taken[strings.ToLower(tableSchema(constraint.Table))]
+		leaf := tableLeaf(constraint.Table)
+		name := constraint.Name
+		for ordinal := 2; used[strings.ToLower(name)]; ordinal++ {
+			name = fmt.Sprintf("%s_check_%d", leaf, ordinal)
+		}
+		take(constraint.Table, name)
+		p.db.Constraints[i].Name = name
+	}
+}
+
+// unlabeledCheck reports a CHECK an unlabeled check block declares, under the
+// name [parser.parseCheck] derives for it.
+func unlabeledCheck(constraint schemamodel.Constraint) bool {
+	return constraint.Type == "CHECK" && constraint.NameDerived
+}
+
+// tableSchema answers the schema of a table name the reader qualified, and
+// empty for a name without one.
+func tableSchema(table string) string {
+	if ref, ok := tableref.Parse(table); ok {
+		return ref.Schema
+	}
+	return ""
+}
+
+// tableLeaf answers the bare name of a table name the reader qualified.
+func tableLeaf(table string) string {
+	if ref, ok := tableref.Parse(table); ok {
+		return ref.Name
+	}
+	return table
 }
 
 func (p *parser) parseColumnsAttr(block *hclsyntax.Block, attrName string) ([]string, error) {

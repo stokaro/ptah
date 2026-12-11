@@ -127,7 +127,7 @@ func (p *Planner) planColumnChangeChecks(diff *difftypes.SchemaDiff) columnChang
 				continue
 			}
 			// A CHECK without a name to come back under is refused up front.
-			name, _ := sqlservercolumnchange.ReleasedCheckName(diff, table, held, semantics)
+			name, _ := sqlservercolumnchange.ReleasedCheckName(table, held)
 			readds, added := heldCheckAddition(table.TableName, held, name, disables)
 			plan.readds = append(plan.readds, readds...)
 			if added != "" && added != held.Name {
@@ -285,11 +285,12 @@ func refuseServerNamedChecks(diff *difftypes.SchemaDiff, table difftypes.TableDi
 			!sqlservercolumnchange.Reads(*held.CheckClause, columns.Released, semantics) {
 			continue
 		}
-		if _, ok := sqlservercolumnchange.ReleasedCheckName(diff, table, held, semantics); !ok {
+		if _, ok := sqlservercolumnchange.ReleasedCheckName(table, held); !ok {
 			return fmt.Errorf(
 				"%w: the type or collation of a column of table %q cannot change while CHECK %q, which the server named, "+
-					"reads it: the plan adds it back only under the name of the declared CHECK it answers for, and finds "+
-					"none that is free, unique and no longer than 128 characters; name the CHECK in a change of its own first",
+					"reads it: the plan adds it back only under the name of the declared CHECK the comparison pairs it with, "+
+					"and finds no such name that another constraint of the table does not hold and that is no longer than "+
+					"128 characters; name the CHECK in a change of its own first",
 				ptaherr.ErrUnsupportedFeature, table.TableName, held.Name,
 			)
 		}
