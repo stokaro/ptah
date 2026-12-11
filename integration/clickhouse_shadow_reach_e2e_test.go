@@ -1782,6 +1782,68 @@ func TestCheckpointShadowRefusesAStatementCutAtTheSessionLimitE2E(t *testing.T) 
 	}
 }
 
+// A switch to a settings profile that sets an overflow mode to break cuts the
+// statements after it under the dev URL's limit as the mode itself does, so
+// the replay refuses it where the URL bounds a limit a mode cuts, on a run that
+// trusts its SQL, in a SET and in a statement's SETTINGS.
+func TestCheckpointShadowRefusesAProfileSwitchUnderASessionLimitE2E(t *testing.T) {
+	const (
+		uncut = "INSERT INTO local_t SELECT toString(number) FROM numbers(3000) WHERE sleepEachRow(0.001) = 0 " +
+			"SETTINGS max_threads = 1, max_block_size = 100"
+		set      = "SET profile = '%[1]s';\n" + uncut
+		settings = uncut + ", profile = '%[1]s'"
+	)
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+		step   string
+	}{
+		{name: "26.11/SET", engine: dbtarget.ClickHouse, step: set},
+		{name: "24.10/SET", engine: dbtarget.ClickHouse2410, step: set},
+		{name: "26.11/SETTINGS", engine: dbtarget.ClickHouse, step: settings},
+		{name: "24.10/SETTINGS", engine: dbtarget.ClickHouse2410, step: settings},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			profile := cuttingProfile(c, adminURL, shadow)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+				{fmt.Sprintf(test.step, profile)},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(os.Environ(), "PTAH_TRUST_REPLAY_SQL=1")},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow+"?max_execution_time=1",
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, `(?s).*rejects profile setting because the dev session bounds `+
+				`max_execution_time, and a settings profile can set their overflow mode to break.*`)
+		})
+	}
+}
+
+// cuttingProfile creates a settings profile that sets timeout_overflow_mode to
+// break, named for the database of shadow, and drops it when the test ends.
+func cuttingProfile(c *qt.C, adminURL, shadow string) string {
+	c.Helper()
+	admin := connectDevDialect(c, adminURL)
+	name := "ptah_cut_" + databaseNameOf(c, shadow)
+	_, err := admin.ExecContext(c.Context(), "CREATE SETTINGS PROFILE "+name+" SETTINGS timeout_overflow_mode = 'break'")
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() {
+		_, dropErr := admin.ExecContext(context.WithoutCancel(c.Context()), "DROP SETTINGS PROFILE IF EXISTS "+name)
+		c.Check(dropErr, qt.IsNil)
+	})
+	return name
+}
+
 // The statement a session limit cuts replays on a run that trusts its SQL
 // where the dev URL bounds no limit its overflow mode cuts, and where it
 // bounds one of another mode.

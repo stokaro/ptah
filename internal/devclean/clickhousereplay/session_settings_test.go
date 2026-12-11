@@ -356,13 +356,22 @@ func TestSessionGuardValidateSession_FailurePathLimit(t *testing.T) {
 // has when the limit that mode cuts is reached, and returns success. Under a
 // session that bounds such a limit it stops at the session's bound, where
 // production runs it under the server's default and stores every row, so the
-// guard refuses it on every run. Measured on both lines, an INSERT ... SELECT
-// of 1000000 rows with read_overflow_mode = 'break' stores 65409 of them under
-// max_rows_to_read = 5.
+// guard refuses it on every run, wherever the statement sets the mode, and
+// also where the statement lifts the limit itself. A switch of the settings
+// profile is refused under such a session too, since the profile can set the
+// mode. Measured on both lines, an INSERT ... SELECT of 1000000 rows with
+// read_overflow_mode = 'break' stores 65409 of them under max_rows_to_read =
+// 5.
 func TestSessionGuardValidate_FailurePathCutStatement(t *testing.T) {
 	const cut = `clickhouse migration replay rejects %s setting because the dev session bounds %s, so the statement ` +
 		`stops at that bound and keeps what it has, where production runs it under the server's default and keeps ` +
-		`every row; remove the limit from the dev URL or from the settings profile of the connection's user`
+		`every row; leave the overflow mode out of the statement, also where the statement sets the limit itself, or ` +
+		`remove the limit from the dev URL or from the settings profile of the connection's user`
+	const profile = `clickhouse migration replay rejects profile setting because the dev session bounds %s, and a ` +
+		`settings profile can set their overflow mode to break, so the statement can stop at that bound and keep what ` +
+		`it has, where production runs it under the server's default and keeps every row; leave the profile out of ` +
+		`the migration, or remove the limits from the dev URL or from the settings profile of the connection's user`
+	readLimit := [][4]string{{"max_rows_to_read", "5", "0", "UInt64"}}
 	tests := []struct {
 		name      string
 		changed   [][4]string
@@ -399,6 +408,87 @@ func TestSessionGuardValidate_FailurePathCutStatement(t *testing.T) {
 			statement: "INSERT INTO t SELECT DISTINCT number % 1000 FROM numbers(100000) SETTINGS distinct_overflow_mode = 'break'",
 			wantErr:   fmt.Sprintf(cut, "distinct_overflow_mode", "max_bytes_in_distinct"),
 		},
+		{
+			name:      "a set cut",
+			changed:   [][4]string{{"max_rows_in_set", "10", "0", "UInt64"}},
+			statement: "INSERT INTO t SELECT number FROM numbers(100000) WHERE number IN (SELECT number FROM numbers(50000)) SETTINGS set_overflow_mode = 'break'",
+			wantErr:   fmt.Sprintf(cut, "set_overflow_mode", "max_rows_in_set"),
+		},
+		{
+			name:      "a cut in a CTE",
+			changed:   readLimit,
+			statement: "INSERT INTO t WITH s AS (SELECT number FROM numbers(1000000) SETTINGS read_overflow_mode = 'break') SELECT number FROM s",
+			wantErr:   fmt.Sprintf(cut, "read_overflow_mode", "max_rows_to_read"),
+		},
+		{
+			name:      "a cut in a UNION branch",
+			changed:   readLimit,
+			statement: "INSERT INTO t SELECT 1 UNION ALL SELECT number FROM numbers(1000000) SETTINGS read_overflow_mode = 'break'",
+			wantErr:   fmt.Sprintf(cut, "read_overflow_mode", "max_rows_to_read"),
+		},
+		{
+			name:      "a cut in a view",
+			changed:   readLimit,
+			statement: "CREATE VIEW v AS SELECT number FROM numbers(1000000) SETTINGS read_overflow_mode = 'break'",
+			wantErr:   fmt.Sprintf(cut, "read_overflow_mode", "max_rows_to_read"),
+		},
+		{
+			name:      "a cut in a materialized view",
+			changed:   readLimit,
+			statement: "CREATE MATERIALIZED VIEW mv ENGINE = MergeTree ORDER BY n AS SELECT number AS n FROM numbers(1000000) SETTINGS read_overflow_mode = 'break'",
+			wantErr:   fmt.Sprintf(cut, "read_overflow_mode", "max_rows_to_read"),
+		},
+		{
+			name:      "a cut in an ALTER UPDATE",
+			changed:   readLimit,
+			statement: "ALTER TABLE t UPDATE n = n + 1 WHERE n IN (SELECT number FROM numbers(1000000)) SETTINGS read_overflow_mode = 'break'",
+			wantErr:   fmt.Sprintf(cut, "read_overflow_mode", "max_rows_to_read"),
+		},
+		{
+			name:      "a cut in a CREATE ... AS SELECT",
+			changed:   readLimit,
+			statement: "CREATE TABLE c ENGINE = MergeTree ORDER BY n AS SELECT number AS n FROM numbers(1000000) SETTINGS read_overflow_mode = 'break'",
+			wantErr:   fmt.Sprintf(cut, "read_overflow_mode", "max_rows_to_read"),
+		},
+		{
+			name:      "a backticked mode",
+			changed:   readLimit,
+			statement: "INSERT INTO t SELECT number FROM numbers(1000000) SETTINGS `read_overflow_mode` = 'break'",
+			wantErr:   fmt.Sprintf(cut, "read_overflow_mode", "max_rows_to_read"),
+		},
+		{
+			name:      "a statement that lifts the limit itself",
+			changed:   readLimit,
+			statement: "INSERT INTO t SELECT number FROM numbers(1000000) SETTINGS max_rows_to_read = 0, read_overflow_mode = 'break'",
+			wantErr:   fmt.Sprintf(cut, "read_overflow_mode", "max_rows_to_read"),
+		},
+		{
+			name:      "a SET of a profile",
+			changed:   readLimit,
+			statement: "SET profile = 'cuts'",
+			wantErr:   fmt.Sprintf(profile, "max_rows_to_read"),
+		},
+		{
+			name:      "a profile in a statement's settings",
+			changed:   readLimit,
+			statement: "INSERT INTO t SELECT number FROM numbers(1000000) SETTINGS profile = 'cuts'",
+			wantErr:   fmt.Sprintf(profile, "max_rows_to_read"),
+		},
+		{
+			name:      "a backticked profile in a subquery",
+			changed:   readLimit,
+			statement: "INSERT INTO t SELECT n FROM (SELECT number AS n FROM numbers(1000000) SETTINGS `profile` = 'cuts')",
+			wantErr:   fmt.Sprintf(profile, "max_rows_to_read"),
+		},
+		{
+			name: "a profile under limits of three modes",
+			changed: [][4]string{
+				{"max_rows_to_read", "5", "0", "UInt64"}, {"max_rows_to_sort", "10", "0", "UInt64"},
+				{"max_execution_time", "60", "0", "Seconds"}, {"max_result_rows", "10", "0", "UInt64"},
+			},
+			statement: "SET profile = 'cuts'",
+			wantErr:   fmt.Sprintf(profile, "max_rows_to_read, max_rows_to_sort, max_execution_time"),
+		},
 	}
 	for _, trusted := range []bool{false, true} {
 		for _, test := range tests {
@@ -418,7 +508,8 @@ func TestSessionGuardValidate_FailurePathCutStatement(t *testing.T) {
 // An overflow mode a statement sets replays where the session bounds no limit
 // that mode cuts: with no limit, with a limit at the server's default, with a
 // limit another mode cuts, with a limit no mode cuts, and with the mode set to
-// throw. Measured on both lines, max_estimated_execution_time does not run
+// throw. So does a switch of the settings profile where the session bounds no
+// limit a mode cuts. Measured on both lines, max_estimated_execution_time does not run
 // under timeout_overflow_mode = 'break', and the statement stores every row,
 // as without the limit. The run trusts its SQL: on one that does not, the
 // type rule refuses a statement that sets an enumeration such as an overflow
@@ -442,6 +533,22 @@ func TestSessionGuardValidate_HappyPathCutStatement(t *testing.T) {
 			name:      "the mode set to throw",
 			changed:   [][4]string{{"max_rows_to_read", "5", "0", "UInt64"}},
 			statement: "INSERT INTO t SELECT number FROM numbers(1000000) SETTINGS read_overflow_mode = 'throw'",
+		},
+		{
+			name:      "a result limit, which cuts no stored row",
+			changed:   [][4]string{{"max_result_rows", "10", "0", "UInt64"}},
+			statement: "INSERT INTO t SELECT number FROM numbers(100000) SETTINGS result_overflow_mode = 'break'",
+		},
+		{name: "a SET of a profile under no limit", statement: "SET profile = 'cuts'"},
+		{
+			name:      "a profile under a limit at the default",
+			changed:   [][4]string{{"max_rows_to_read", "0", "0", "UInt64"}},
+			statement: "INSERT INTO t SELECT number FROM numbers(1000000) SETTINGS profile = 'cuts'",
+		},
+		{
+			name:      "a profile under a limit no mode cuts",
+			changed:   [][4]string{{"max_result_rows", "10", "0", "UInt64"}},
+			statement: "SET profile = 'cuts'",
 		},
 	}
 	for _, test := range tests {

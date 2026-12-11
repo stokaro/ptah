@@ -149,13 +149,18 @@ var limits = []limit{
 	// max_rows_to_sort = 10, none of 3000 rows of sleepEachRow under
 	// max_execution_time = 1, and on 24.10 none of 1000 under
 	// max_rows_in_distinct = 10, where it stores every row without the limit.
+	// The result limits cut nothing a history stores: under max_result_rows =
+	// 10, and under max_result_bytes = 1000, an INSERT ... SELECT of 100000
+	// rows, one from a subquery, a CTE, a JOIN or an IN, a CREATE ... AS
+	// SELECT and an INSERT that feeds a materialized view store every row
+	// with result_overflow_mode at throw and at break, so no mode is named.
 	{"max_memory_usage", maximumLiftedByZero, ""},                            // groupArray of 3000000 numbers, code 241
 	{"max_rows_to_read", maximumLiftedByZero, "read_overflow_mode"},          // count() over numbers(1000), code 158
 	{"max_bytes_to_read", maximumLiftedByZero, "read_overflow_mode"},         // count() over numbers(1000), code 307
 	{"max_rows_to_sort", maximumLiftedByZero, "sort_overflow_mode"},          // ORDER BY of 1000 rows, code 396
 	{"max_bytes_to_sort", maximumLiftedByZero, "sort_overflow_mode"},         // ORDER BY of 1000 rows, code 396
-	{"max_result_rows", maximumLiftedByZero, "result_overflow_mode"},         // SELECT of 100000 rows, code 396
-	{"max_result_bytes", maximumLiftedByZero, "result_overflow_mode"},        // SELECT of 100000 rows, code 396
+	{"max_result_rows", maximumLiftedByZero, ""},                             // SELECT of 100000 rows, code 396
+	{"max_result_bytes", maximumLiftedByZero, ""},                            // SELECT of 100000 rows, code 396
 	{"max_rows_in_distinct", maximumLiftedByZero, "distinct_overflow_mode"},  // DISTINCT of 1000 rows, code 191
 	{"max_bytes_in_distinct", maximumLiftedByZero, "distinct_overflow_mode"}, // DISTINCT of 1000 rows, code 191
 	{"max_rows_in_set", maximumLiftedByZero, "set_overflow_mode"},            // IN over 10 rows, code 191
@@ -246,12 +251,28 @@ func cutModes(settings []changedSetting) map[string][]string {
 	return modes
 }
 
-// refuseCutStatement refuses a statement whose SETTINGS sets an overflow mode
-// of modes to anything but throw, on every run, a run that trusts its SQL
-// included: the session bounds a limit that mode cuts by, so the statement
-// stops at the session's bound and keeps what it has, where production runs it
-// under the server's default and stores every row. A SET of such a mode is
-// refused on every session ([readSettingAssignment]).
+// profileSetting is the name a SET or a SETTINGS switches the settings
+// profile with. system.settings does not list it, and the profile can set any
+// overflow mode: measured on both lines, SET profile to a profile that sets
+// read_overflow_mode to break, under max_rows_to_read = 5, stores 65409 of
+// 1000000 rows of the INSERT ... SELECT that follows. A role carries settings
+// too, which SET ROLE does not apply to the session, and compatibility leaves
+// every overflow mode at throw.
+const profileSetting = "profile"
+
+// IsLimit reports whether name is a setting the dev session may set as a
+// bound of the work ([limits]).
+func IsLimit(name string) bool {
+	return slices.ContainsFunc(limits, func(l limit) bool { return l.name == name })
+}
+
+// refuseCutStatement refuses a statement whose SET or SETTINGS sets an
+// overflow mode of modes to anything but throw, or switches the settings
+// profile ([profileSetting]), on every run, a run that trusts its SQL
+// included: the session bounds a limit that mode cuts, so the statement stops
+// at the session's bound and keeps what it has, where production runs it under
+// the server's default and stores every row. A statement that also sets the
+// limit itself is refused too, since the refusal reads the mode alone.
 func refuseCutStatement(tokens []lexer.Token, modes map[string][]string) error {
 	if len(modes) == 0 {
 		return nil
@@ -260,6 +281,17 @@ func refuseCutStatement(tokens []lexer.Token, modes map[string][]string) error {
 	for _, list := range settingsLists(tokens) {
 		for _, assignment := range list.assignments {
 			name := strings.ToLower(assignment.name)
+			if name == profileSetting {
+				return &replay.Refusal{
+					Dialect:   platform.ClickHouse,
+					Operation: name + " setting",
+					Reason: "the dev session bounds " + strings.Join(boundedLimits(modes), ", ") + ", and a settings " +
+						"profile can set their overflow mode to break, so the statement can stop at that bound and keep " +
+						"what it has, where production runs it under the server's default and keeps every row",
+					Remedy: "leave the profile out of the migration, or remove the limits from the dev URL or from the " +
+						"settings profile of the connection's user",
+				}
+			}
 			bounded, ok := modes[name]
 			if !ok || !overflowModeOtherThanThrow(tokens, assignment, name) {
 				continue
@@ -269,11 +301,23 @@ func refuseCutStatement(tokens []lexer.Token, modes map[string][]string) error {
 				Operation: name + " setting",
 				Reason: "the dev session bounds " + strings.Join(bounded, ", ") + ", so the statement stops at that " +
 					"bound and keeps what it has, where production runs it under the server's default and keeps every row",
-				Remedy: "remove the limit from the dev URL or from the settings profile of the connection's user",
+				Remedy: "leave the overflow mode out of the statement, also where the statement sets the limit itself, " +
+					"or remove the limit from the dev URL or from the settings profile of the connection's user",
 			}
 		}
 	}
 	return nil
+}
+
+// boundedLimits are the limits of modes, in the order of [limits].
+func boundedLimits(modes map[string][]string) []string {
+	var bounded []string
+	for _, l := range limits {
+		if slices.Contains(modes[l.cutBy], l.name) {
+			bounded = append(bounded, l.name)
+		}
+	}
+	return bounded
 }
 
 // overflowModeSettings are allowed only as throw, the server's default. Any

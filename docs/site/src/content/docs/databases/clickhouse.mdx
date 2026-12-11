@@ -859,7 +859,16 @@ limit's overflow mode to `'break'` in its `SETTINGS`: under
 `max_rows_to_sort = 10`, an `INSERT ... SELECT ... ORDER BY` with
 `sort_overflow_mode = 'break'` stores 65409 of 100000 rows and returns success.
 The replay refuses such a statement where the session sets a limit of that
-mode, on every run, `PTAH_TRUST_REPLAY_SQL=1` included.
+mode, on every run, `PTAH_TRUST_REPLAY_SQL=1` included. It reads the mode
+alone, so a statement that also sets the limit itself, such as
+`max_rows_to_read = 0`, is refused too: leave the mode out of the statement.
+
+A switch of the settings profile, `SET profile` or `SETTINGS profile`, is
+refused under such a session as well, since the profile can set the mode:
+under `max_execution_time = 1`, a profile that sets `timeout_overflow_mode`
+to `'break'` leaves an `INSERT` of 3000 rows under `sleepEachRow` with none
+stored. The limits on a result, `max_result_rows` and `max_result_bytes`, cut
+no row a history stores, so their mode is not read.
 
 A setting that splits the work into blocks or threads is refused, since the
 split shows in the stored rows. Measured on both lines, `rowNumberInBlock()`
