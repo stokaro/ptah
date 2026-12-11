@@ -224,16 +224,16 @@ func TestGraph_ReclaimWindow_FailurePath(t *testing.T) {
 	c.Assert(graph, qt.IsNil)
 }
 
-// readAheadGraph is a host's sequence around a read-ahead window: a column
+// readAheadGraph is a host's sequence around its creation window: a column
 // change, a view that reads the object named "read", and the table drops. The
-// span of a dependent create the view reads begins after the column change,
-// and the dependent window lies after the view.
+// creation window lies after the column change, and the dependent window
+// after the view.
 func readAheadGraph(c *qt.C) *featurehost.Graph {
 	c.Helper()
 	read := objectidentity.ID{Kind: objectidentity.KindExtension, Name: objectidentity.Part{Source: "read", Normalized: "read"}}
 	metadata := []featureplan.CommonStep{{}, {Effects: []plangraph.Effect{{Subject: read, Action: plangraph.Read}}}, {}}
 	nodes := []ast.Node{ast.NewComment("changes column"), ast.NewComment("creates view"), ast.NewComment("drop tables")}
-	windows := featurehost.Windows{Creation: 2, Dependent: 2, Removal: 2, ReadAhead: &featurehost.ReadAheadWindow{At: 1}}
+	windows := featurehost.Windows{Creation: 1, Dependent: 2, Removal: 2}
 	return must.Must(featurehost.NewGraph("example.org/host", nodes, metadata, windows))
 }
 
