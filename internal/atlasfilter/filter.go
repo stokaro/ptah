@@ -269,6 +269,9 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 	s.noteUnregisteredVirtualTables(filtered.UnregisteredVirtualTables)
 	filtered.OutOfScope = outOfScopeParts(schema, filtered)
 	filtered.TablesOutOfScope = tablesOutOfScope(schema, filtered)
+	if err := keepHoldersInContext(schema, filtered, target.dialect); err != nil {
+		return nil, err
+	}
 	return filtered, nil
 }
 

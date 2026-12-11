@@ -636,7 +636,7 @@ func ComparedCheckConstraints(
 	var held schemaprep.HeldNamesBesideChecks
 	if database != nil {
 		held = schemaprep.HeldFeatureObjects{
-			Objects: database.FeatureObjects, Declared: desired.FeatureCoverage, Held: database.FeatureCoverage, Dialect: dialect,
+			Objects: database.FeatureObjects, Context: database.PlanningContextObjects, Declared: desired.FeatureCoverage, Dialect: dialect,
 		}
 	}
 	desired = schemaprep.AssignConstraintNamesBeside(desired, dialect, held)

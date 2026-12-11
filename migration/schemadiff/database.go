@@ -1412,18 +1412,20 @@ func collectIdentifierNames(
 // ([schemaprep.AssignConstraintNamesBeside]), and the name the unnamed primary
 // key of each table takes past them where the plan creates the table
 // ([schemaprep.NameCreatedPrimaryKey]). A security policy the declaration
-// leaves to the database keeps its name, so a constraint the comparison names
-// past it takes a name no declaration-only naming gives, and the comparison
+// leaves to the database keeps its name, and so does a holder in the planning
+// context of database, which a selection hid; a constraint the comparison
+// names past one takes a name no declaration-only naming gives, and the comparison
 // has to ask the server about it like any other name it keys: a name it never
 // asked about has no class under the collation, and the check of the objects
 // a plan creates beside the constraints the database keeps reads it as any
 // name. A database with no such object adds nothing.
 func appendConstraintNamesPastHeldObjects(names []string, desired *schemamodel.Database, database *catalog.Database, dialect string) []string {
-	if desired == nil || database == nil || len(schemaext.SchemaNames(database.FeatureObjects)) == 0 {
+	if desired == nil || database == nil ||
+		len(schemaext.SchemaNames(database.FeatureObjects)) == 0 && len(schemaext.SchemaNames(database.PlanningContextObjects)) == 0 {
 		return names
 	}
 	held := schemaprep.HeldFeatureObjects{
-		Objects: database.FeatureObjects, Declared: desired.FeatureCoverage, Held: database.FeatureCoverage, Dialect: dialect,
+		Objects: database.FeatureObjects, Context: database.PlanningContextObjects, Declared: desired.FeatureCoverage, Dialect: dialect,
 	}
 	named := schemaprep.AssignConstraintNamesBeside(desired, dialect, held)
 	for _, field := range named.Fields {

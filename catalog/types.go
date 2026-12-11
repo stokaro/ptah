@@ -61,13 +61,18 @@ type Database struct {
 	FeatureCoverage schemaext.Coverage `json:"feature_coverage,omitzero"`
 	// PlanningContextObjects holds objects that are context for planning
 	// only, and PlanningContextCoverage what the read established about them
-	// across the database. Two reads fill them. A provider's filtered read
-	// fills both with the objects of its planning context kinds that it left
-	// out of its scope. The ClickHouse read fills PlanningContextObjects with
-	// the definition of each row policy it records in FeatureCoverage as not
-	// described, such as one on a view, which the down migration of a plan
-	// that drops the view creates again. A comparison never reads them, so
-	// they neither appear nor disappear in a diff.
+	// across the database. A provider's filtered read fills both with the
+	// objects of its planning context kinds that it left out of its scope.
+	// The ClickHouse read fills PlanningContextObjects with the definition of
+	// each row policy it records in FeatureCoverage as not described, such as
+	// one on a view, which the down migration of a plan that drops the view
+	// creates again. The SQL Server read fills it with the identity of each
+	// security policy it records as not described, and a selection on a
+	// target that keeps constraints in the object namespace of a schema adds
+	// each object it hides that holds a name there
+	// ([ptah.run/core/schemaext.SchemaNameHolder]): a constraint name Ptah
+	// derives passes over both. A comparison never reads them, so they
+	// neither appear nor disappear in a diff.
 	PlanningContextObjects  schemaext.Objects  `json:"planning_context_objects,omitzero"`
 	PlanningContextCoverage schemaext.Coverage `json:"planning_context_coverage,omitzero"`
 	// Facets carries typed settings owned by feature providers.

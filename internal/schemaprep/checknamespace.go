@@ -97,28 +97,32 @@ func NamesBesideChecks(database *schemamodel.Database, schema, dialect string) [
 }
 
 // HeldFeatureObjects is the [HeldNamesBesideChecks] of a database that holds
-// Objects, compared on Dialect with a declaration whose coverage is Declared:
-// the names its feature objects hold in the object namespace of a schema
-// ([FeatureNamesBesideChecks]) past the plan.
+// Objects and keeps Context beside them, compared on Dialect with a
+// declaration whose coverage is Declared: the names its feature objects hold
+// in the object namespace of a schema ([FeatureNamesBesideChecks]) past the
+// plan.
 //
-// A holder whose absence the declaration knows ([schemaext.Complete] or
-// [schemaext.Absent]) and that the read described is dropped by the plan,
-// ahead of a CHECK that takes its name, so its name is free for the CHECK and
-// the next plan derives the same one. Any other holder stays: one the
-// declaration describes is named there too, and the plan keeps one a source
-// cannot describe, such as a security policy beside a SQL schema file, and
-// one the read could not describe.
+// A holder among Objects whose absence the declaration knows
+// ([schemaext.Complete] or [schemaext.Absent]) is dropped by the plan, ahead
+// of a constraint that takes its name, so its name is free for the constraint
+// and the next plan derives the same one. Any other holder among Objects
+// stays: one the declaration describes is named there too, and the plan keeps
+// one a source cannot describe, such as a security policy beside a SQL schema
+// file. Every holder in Context stays, because the comparison does not read
+// it: the planning context of the read ([ptah.run/catalog.Database.PlanningContextObjects]),
+// which holds a holder a selection hides and a security policy the read
+// records without describing it.
 type HeldFeatureObjects struct {
 	Objects  schemaext.Objects
+	Context  schemaext.Objects
 	Declared schemaext.Coverage
-	Held     schemaext.Coverage
 	Dialect  string
 }
 
 // HeldNamesBesideChecks returns the names the feature objects that stay past
 // the plan hold in the object namespace of schema.
 func (h HeldFeatureObjects) HeldNamesBesideChecks(schema string) []string {
-	var kept []objectidentity.ID
+	kept := schemaext.SchemaNames(h.Context)
 	for _, ref := range schemaext.SchemaNames(h.Objects) {
 		if !h.dropped(ref) {
 			kept = append(kept, ref)
@@ -127,14 +131,10 @@ func (h HeldFeatureObjects) HeldNamesBesideChecks(schema string) []string {
 	return namesInSchema(kept, schema, h.Dialect)
 }
 
-// dropped reports whether the plan drops the holder ref: the declaration
-// knows its absence and the read described it.
+// dropped reports whether the plan drops the holder ref the read described:
+// the declaration knows its absence.
 func (h HeldFeatureObjects) dropped(ref objectidentity.ID) bool {
-	kind := schemaext.Kind(ref.Kind)
-	if read, found := h.Held.SubjectKnowledge(kind, ref); found && (read.State == schemaext.Uninspected || read.State == schemaext.Unrepresentable) {
-		return false
-	}
-	switch h.Declared.Lookup(kind, ref).State {
+	switch h.Declared.Lookup(schemaext.Kind(ref.Kind), ref).State {
 	case schemaext.Complete, schemaext.Absent:
 		return true
 	default:

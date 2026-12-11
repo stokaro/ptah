@@ -7,6 +7,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/feature/synonym"
@@ -136,4 +137,38 @@ func TestExcludeDatabase_ASynonymExclusionNamesItsRelation(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(current.FeatureObjects.Len(), qt.Equals, 0)
 	c.Assert(current.Grants, qt.DeepEquals, []catalog.Grant{{Role: "reader", Privilege: "SELECT", ObjectType: "TABLE", Schema: "dbo", ObjectName: "other"}})
+}
+
+// TestScopeDatabase_KeepsASynonymItHidesInThePlanningContext hides the
+// synonym t_n_check from a description on SQL Server, where a constraint name
+// Ptah derives passes over it: an exclusion names it, and an inclusion of
+// another synonym leaves it out. The plan changes nothing the selection hides,
+// so the synonym moves to the planning context, which the comparison does not
+// read and the constraint naming does. On PostgreSQL a synonym holds no name
+// beside a constraint, and the context stays empty.
+func TestScopeDatabase_KeepsASynonymItHidesInThePlanningContext(t *testing.T) {
+	tests := []struct {
+		name  string
+		scope atlasfilter.Scope
+		want  []string
+	}{
+		{name: "an exclusion", scope: atlasfilter.Scope{Exclude: []string{"t_n_check"}, Dialect: platform.SQLServer}, want: []string{"dbo.t_n_check="}},
+		{name: "an inclusion", scope: atlasfilter.Scope{Include: []string{"other"}, Dialect: platform.SQLServer}, want: []string{"dbo.t_n_check="}},
+		{name: "control: another dialect", scope: atlasfilter.Scope{Exclude: []string{"t_n_check"}, Dialect: platform.Postgres}, want: make([]string, 0)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := &catalog.Database{FeatureObjects: must.Must(schemaext.NewObjects(declaredSynonym("dbo", "t_n_check", ""), declaredSynonym("dbo", "other", "")))}
+			scope := test.scope
+			scope.Selections, scope.DefaultSchema = ownerSelections(), "dbo"
+
+			filtered, err := atlasfilter.ScopeDatabase(db, scope)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(synonymNames(c, filtered.FeatureObjects), qt.ContentEquals, []string{"dbo.other="})
+			c.Assert(synonymNames(c, filtered.PlanningContextObjects), qt.ContentEquals, test.want)
+			c.Assert(db.PlanningContextObjects.Refs(), qt.HasLen, 0)
+		})
+	}
 }

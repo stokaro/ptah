@@ -233,7 +233,7 @@ func TablesAndColumnsWithTableContext(
 	// objects the plan keeps hold in its schema; see
 	// [schemaprep.NameCreatedPrimaryKey].
 	held := schemaprep.HeldFeatureObjects{
-		Objects: database.FeatureObjects, Declared: desired.FeatureCoverage, Held: database.FeatureCoverage, Dialect: dialect,
+		Objects: database.FeatureObjects, Context: database.PlanningContextObjects, Declared: desired.FeatureCoverage, Dialect: dialect,
 	}
 	for identity, table := range genTables {
 		if _, exists := dbTables[identity]; !exists {

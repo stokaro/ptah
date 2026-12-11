@@ -920,8 +920,9 @@ sequences, routines, triggers, synonyms and security policies of the schema. So 
 - a synonym or a security policy, declared or held by the database.
 
 A synonym or a security policy the database holds counts where the plan keeps it
-without a declaration, as it keeps a security policy a SQL schema file cannot
-describe. One the plan drops, because the source describes every object of its kind
+without a declaration: a security policy a SQL schema file cannot describe, one whose
+predicate the read cannot read, and an object `--exclude` or `--include` hides from the
+comparison. One the plan drops, because the source describes every object of its kind
 and leaves it out, does not count: the plan drops it ahead of the statement that adds
 the `CHECK`, a column change or the `CREATE TABLE` of a new table, so the `CHECK`
 takes `t_n_check`. The rollback creates it again after it drops the `CHECK`, alone or

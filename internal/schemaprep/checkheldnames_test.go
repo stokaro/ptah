@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
@@ -200,53 +201,44 @@ func TestAssignConstraintNamesBeside_NilHolder(t *testing.T) {
 }
 
 // synonymCoverage is a coverage of representation that claims state for
-// every synonym, and that the read did not inspect each of uninspected.
-func synonymCoverage(c *qt.C, representation schemaext.Representation, state schemaext.KnowledgeState, uninspected ...schemaext.Object) schemaext.Coverage {
+// every synonym.
+func synonymCoverage(c *qt.C, representation schemaext.Representation, state schemaext.KnowledgeState) schemaext.Coverage {
 	c.Helper()
-	subjects := make([]schemaext.SubjectCoverage, 0, len(uninspected))
-	for _, object := range uninspected {
-		subjects = append(subjects, schemaext.SubjectCoverage{Kind: synonym.Kind, Subject: object.Ref,
-			Knowledge: schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the read could not describe it"}})
-	}
 	coverage, err := schemaext.NewCoverage(representation, []schemaext.KindCoverage{{
 		Model:     schemaext.CodecIdentity{Owner: "ptah.run/synonym", Kind: synonym.Kind, Representation: representation, Version: 1, Definition: "fixture-definition"},
 		Knowledge: schemaext.GlobalKnowledge(schemaext.Knowledge{State: state, Reason: "the fixture claims it"}),
-	}}, subjects)
+	}}, nil)
 	c.Assert(err, qt.IsNil)
 	return coverage
 }
 
 // TestHeldFeatureObjects_HappyPath names a CHECK nobody named on t.v beside a
 // live synonym t_v_check that the declaration leaves out. Where the
-// declaration describes every synonym and the read described this one, the
-// plan drops the synonym ahead of the CHECK, so the synonym holds no name and
-// the CHECK takes t_v_check. Where the declaration does not describe synonyms,
-// or the read could not describe this one, the plan keeps it and the CHECK
-// passes over its name.
+// declaration describes every synonym, the plan drops the synonym ahead of
+// the CHECK, so the synonym holds no name and the CHECK takes t_v_check.
+// Where the declaration does not describe synonyms, the plan keeps it and the
+// CHECK passes over its name, and so it does past a synonym in the planning
+// context, which a selection hid from the comparison (zexc, zinc).
 func TestHeldFeatureObjects_HappyPath(t *testing.T) {
 	live := observedSynonymObject("", "t_v_check")
 	tests := []struct {
 		name     string
 		declared schemaext.KnowledgeState
-		skipped  []schemaext.Object
+		objects  []schemaext.Object
+		context  []schemaext.Object
 		want     string
 	}{
-		{name: "a declaration that describes every synonym", declared: schemaext.Complete, want: "t_v_check"},
-		{name: "a declaration that does not describe synonyms", declared: schemaext.Uninspected, want: "t_v_check1"},
-		{
-			name: "a synonym the read could not describe", declared: schemaext.Complete, skipped: []schemaext.Object{live},
-			want: "t_v_check1",
-		},
+		{name: "a declaration that describes every synonym", declared: schemaext.Complete, objects: []schemaext.Object{live}, want: "t_v_check"},
+		{name: "a declaration that does not describe synonyms", declared: schemaext.Uninspected, objects: []schemaext.Object{live}, want: "t_v_check1"},
+		{name: "a synonym the selection hides", declared: schemaext.Complete, context: []schemaext.Object{live}, want: "t_v_check1"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			objects, err := schemaext.NewObjects(live)
-			c.Assert(err, qt.IsNil)
 			held := schemaprep.HeldFeatureObjects{
-				Objects:  objects,
+				Objects:  must.Must(schemaext.NewObjects(test.objects...)),
+				Context:  must.Must(schemaext.NewObjects(test.context...)),
 				Declared: synonymCoverage(c, schemaext.Desired, test.declared),
-				Held:     synonymCoverage(c, schemaext.Observed, schemaext.Complete, test.skipped...),
 				Dialect:  platform.SQLServer,
 			}
 

@@ -171,16 +171,19 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		return nil, err
 	}
 
-	policies, coverage, err := r.readSecurityPolicies(ctx)
+	policies, err := r.readSecurityPolicies(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("sqlserver: read security policies: %w", err)
 	}
 	// The extended properties are already recorded, so the policies join them
 	// rather than replace them.
-	if schema.FeatureObjects, err = schema.FeatureObjects.Merge(policies); err != nil {
+	if schema.FeatureObjects, err = schema.FeatureObjects.Merge(policies.described); err != nil {
 		return nil, fmt.Errorf("sqlserver: record security policies: %w", err)
 	}
-	if schema.FeatureCoverage, err = schema.FeatureCoverage.Combine(coverage); err != nil {
+	if schema.PlanningContextObjects, err = schema.PlanningContextObjects.Merge(policies.undescribed); err != nil {
+		return nil, fmt.Errorf("sqlserver: record security policies: %w", err)
+	}
+	if schema.FeatureCoverage, err = schema.FeatureCoverage.Combine(policies.coverage); err != nil {
 		return nil, fmt.Errorf("sqlserver: record security policies: %w", err)
 	}
 

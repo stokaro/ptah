@@ -606,6 +606,44 @@ func TestMigrationsReleaseASQLServerNameHolderAheadOfTheCheck_HappyPath(t *testi
 	}
 }
 
+// TestMigrationsNumberASQLServerCheckPastASynonymTheSelectionHides_HappyPath
+// changes t.n beside a synonym t_n_check that the run's selection hides from
+// the comparison: one --exclude names (zexc), and one --include t leaves out
+// (zinc). The plan changes nothing the selection hides, so the synonym stays
+// and the CHECK passes over its name. Under t_n_check the up fails with error
+// 2714 and the migration is left dirty.
+func TestMigrationsNumberASQLServerCheckPastASynonymTheSelectionHides_HappyPath(t *testing.T) {
+	held := []string{
+		"CREATE TABLE u (id int PRIMARY KEY)",
+		"CREATE SYNONYM t_n_check FOR dbo.u",
+		"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))",
+		"INSERT INTO t VALUES (1, 5)",
+	}
+	tests := []struct {
+		name      string
+		selection []string
+	}{
+		{name: "zexc: a synonym --exclude names", selection: []string{"--exclude", "t_n_check"}},
+		{name: "zinc: a synonym --include leaves out", selection: []string{"--include", "t"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := slices.Concat(sqlServerSources(c, "CREATE TABLE u (id int PRIMARY KEY);\n"+
+				"CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n", ""), test.selection)
+			restored := slices.Concat(sqlServerSources(c, "CREATE TABLE u (id int PRIMARY KEY);\n"+
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n", ""), test.selection)
+
+			cycle := sqlServerMigrationCycle(c, held, desired, restored)
+
+			c.Assert(cycle.up, qt.DeepEquals, []string{"t t_n_check1 ([n]>(0))"})
+			c.Assert(cycle.down, qt.DeepEquals, []string{"1 0 0 ([n]>(0))"})
+			c.Assert(cycle.holders, qt.DeepEquals, []string{"SYNONYM dbo.t_n_check"})
+			c.Assert(cycle.again, qt.DeepEquals, []string{"t t_n_check1 ([n]>(0))"})
+		})
+	}
+}
+
 // TestMigrationsNameASQLServerCheckPastAForeignKeyName_HappyPath adds t, whose
 // column n_check references u, and fk_t with a CHECK nobody named on n, and
 // runs the migration through a whole cycle (zfkc). The foreign key derives

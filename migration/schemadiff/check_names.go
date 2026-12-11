@@ -67,11 +67,12 @@ type heldCheckPairing struct {
 // HeldNamesBesideChecks returns the names the feature objects of database
 // that stay past the plan hold in the object namespace of schema
 // ([schemaprep.HeldFeatureObjects]), which a CHECK name Ptah derives passes
-// over. A security policy a SQL schema file cannot describe stays; a synonym
-// the declaration leaves out is dropped ahead of the CHECK and holds no name.
+// over. A security policy a SQL schema file cannot describe stays, and so
+// does a holder in the planning context of database; a synonym the
+// declaration leaves out is dropped ahead of the CHECK and holds no name.
 func (p heldCheckPairing) HeldNamesBesideChecks(schema string) []string {
 	return schemaprep.HeldFeatureObjects{
-		Objects: p.database.FeatureObjects, Declared: p.declared, Held: p.database.FeatureCoverage, Dialect: p.dialect,
+		Objects: p.database.FeatureObjects, Context: p.database.PlanningContextObjects, Declared: p.declared, Dialect: p.dialect,
 	}.HeldNamesBesideChecks(schema)
 }
 
