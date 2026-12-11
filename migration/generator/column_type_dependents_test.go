@@ -281,13 +281,10 @@ func TestColumnTypeChangeUnderServerNamedChecks_HappyPath(t *testing.T) {
 	}
 }
 
-// TestColumnTypeChangeUnderAServerNamedCheck_FailurePath refuses to change
-// the type of a column under a CHECK the server named where the name of the
-// declaration it answers for is longer than the 128 characters SQL Server
-// takes: added back unnamed, it would take a name the rollback cannot know,
-// and under the longer name the server refuses it with error 103.
-func TestColumnTypeChangeUnderAServerNamedCheck_FailurePath(t *testing.T) {
-	c := qt.New(t)
+// longNamedTable declares a table of 90 characters with a column of 50 under
+// an unnamed CHECK, widened to bigint, and holds it on int under the CHECK the
+// server named.
+func longNamedTable() (*schemamodel.Database, *catalog.Database) {
 	table, column := strings.Repeat("t", 90), strings.Repeat("c", 50)
 	desired := &schemamodel.Database{
 		Tables: []schemamodel.Table{{StructName: "T", Name: table, PrimaryKey: []string{"id"}}},
@@ -306,19 +303,66 @@ func TestColumnTypeChangeUnderAServerNamedCheck_FailurePath(t *testing.T) {
 			CheckClause: new(column + " > 0"), GeneratedName: true,
 		}},
 	}
-	runtime := must.Must(builtin.New())
-	caps := capability.ForDialect(platform.SQLServer)
-	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
-		catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime)
-	c.Assert(err, qt.IsNil)
+	return desired, current
+}
 
-	plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
-		Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: platform.SQLServer, Capabilities: caps,
-	})
+// heldNameTable declares t with an unnamed CHECK on n, widened to bigint, and
+// holds it on int under the CHECK the server named, beside a UNIQUE named
+// t_n_check on id that the declaration drops.
+func heldNameTable() (*schemamodel.Database, *catalog.Database) {
+	desired := widenedTable()
+	desired.Fields[1].Check = "n > 0"
+	current := heldTable()
+	current.Constraints = []catalog.Constraint{
+		{Name: "CK__t__n__4AB81AF0", TableName: "t", Type: "CHECK", CheckClause: new("n > 0"), GeneratedName: true},
+		{Name: "t_n_check", TableName: "t", Type: "UNIQUE", ColumnName: "id", ColumnNames: []string{"id"}},
+	}
+	return desired, current
+}
 
-	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-	c.Assert(err, qt.ErrorMatches, `.*cannot change while CHECK "CK__tttttttt__ccccc__4AB81AF0", which the server named, reads it.*`)
-	c.Assert(plan, qt.IsNil)
+// TestColumnTypeChangeUnderAServerNamedCheck_FailurePath refuses to change
+// the type of a column under a CHECK the server named where the name of the
+// declaration it answers for is not one the plan can add it back under:
+// longer than the 128 characters SQL Server takes, which it refuses with
+// error 103, or held by another constraint of the table, which it refuses
+// with error 2714 while that constraint stands. Added back unnamed, the CHECK
+// would take a name the rollback cannot know.
+func TestColumnTypeChangeUnderAServerNamedCheck_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		fixture func() (*schemamodel.Database, *catalog.Database)
+		message string
+	}{
+		{
+			name:    "a name longer than 128 characters",
+			fixture: longNamedTable,
+			message: `.*cannot change while CHECK "CK__tttttttt__ccccc__4AB81AF0", which the server named, reads it.*`,
+		},
+		{
+			name:    "a name the table holds",
+			fixture: heldNameTable,
+			message: `.*cannot change while CHECK "CK__t__n__4AB81AF0", which the server named, reads it.*`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired, current := test.fixture()
+			runtime := must.Must(builtin.New())
+			caps := capability.ForDialect(platform.SQLServer)
+			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
+				catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime)
+			c.Assert(err, qt.IsNil)
+
+			plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
+				Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: platform.SQLServer, Capabilities: caps,
+			})
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, test.message)
+			c.Assert(plan, qt.IsNil)
+		})
+	}
 }
 
 // columnSOfType holds `t (id int, s)` with s of heldType, read as the SQL
