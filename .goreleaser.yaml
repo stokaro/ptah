@@ -159,6 +159,9 @@ release:
   # prerelease. GitHub never marks a prerelease as the latest release, so the
   # install script and `releases/latest` keep naming the newest release.
   prerelease: auto
+  # This branch patches an older version, and a newer one is already out.
+  # `releases/latest`, the install script and ptah.run keep naming that one.
+  make_latest: false
 
 # Two registries carry the same images, and GHCR is the documented default.
 #
@@ -177,11 +180,11 @@ release:
 # so the ordinary failure -- a bad or expired token -- stops the run before the
 # first registry has the tag.
 #
-# A reader is given two tags per host, the version and `latest`, and each one
-# resolves to a manifest list covering both architectures. buildx cannot write
-# a manifest list without pushing it, so the list is the product of the push
-# rather than something assembled afterwards from per-architecture tags, and a
-# release publishes no `-amd64` or `-arm64` tag of its own.
+# A reader is given one tag per host, the version, and it resolves to a
+# manifest list covering both architectures. buildx cannot write a manifest
+# list without pushing it, so the list is the product of the push rather than
+# something assembled afterwards from per-architecture tags, and a release
+# publishes no `-amd64` or `-arm64` tag of its own.
 #
 # The manifest list is signed by the release workflow after this push, not
 # here: once per registry, by digest, and only after both registries are proven
@@ -202,15 +205,9 @@ dockers_v2:
       - "ghcr.io/stokaro/ptah"
       - "docker.io/stokaro/ptah"
     tags:
+      # No `latest`: it names the newest release, and this branch releases an
+      # older version.
       - "{{ .Version }}"
-      # `latest` names a release, and a snapshot is not one. A snapshot build
-      # cannot write a manifest list either, so it builds one image per
-      # platform and suffixes each tag with it; an unconditional entry here
-      # would leave a `latest-amd64` on the machine that ran the snapshot,
-      # naming a release that does not exist. A prerelease is not one either:
-      # a reader pulling `latest` gets the newest release, not a candidate for
-      # the next one. An empty tag is dropped.
-      - "{{ if not (or .IsSnapshot .Prerelease) }}latest{{ end }}"
     platforms:
       - linux/amd64
       - linux/arm64
@@ -266,10 +263,9 @@ homebrew_casks:
     # publish phase -- this upload, and the `.Env.HOMEBREW_TAP_TOKEN` lookup
     # above with it -- does not run at all.
     #
-    # `auto` skips the upload for a tag with a prerelease part and for no
-    # other reason. The tap holds one cask, so `brew upgrade` would otherwise
-    # move every reader onto a release candidate.
-    skip_upload: auto
+    # The tap holds one cask, and it names the newest release. This branch
+    # releases an older version, which would replace it.
+    skip_upload: true
     directory: Casks
     # Not a conflict stanza. Homebrew loads the named cask to evaluate a
     # conflict, and `brew install <tap>/<token>` trusts only the token it was

@@ -1,10 +1,11 @@
 name: Docs
 
+# No tag trigger on this branch: a tag's run assembles the whole site with the
+# scripts of the tagged tree, and the ones here are older than the served site.
+# The next documentation deploy from master builds this version with the others.
 on:
   push:
     branches: [master]
-    tags:
-      - 'v*'
   pull_request:
 
 permissions:
