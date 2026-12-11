@@ -32,13 +32,19 @@ func TestCompatCommand_TestVerbsRefuseProfiling_FailurePath(t *testing.T) {
 			name: "migrate test with a limit",
 			args: []string{"migrate", "test", "--profile-fail-on-rewrite"},
 			wantErr: `atlas migrate test does not accept native Ptah flag --profile-fail-on-rewrite; ` +
-				`run ptah migrations test --profile-fail-on-rewrite`,
+				`run ptah migrations test --profile --profile-fail-on-rewrite`,
 		},
 		{
 			name: "migrate test with an inline value",
 			args: []string{"migrate", "test", "--profile-max-blocking=0"},
 			wantErr: `atlas migrate test does not accept native Ptah flag --profile-max-blocking; ` +
-				`run ptah migrations test --profile-max-blocking`,
+				`run ptah migrations test --profile --profile-max-blocking`,
+		},
+		{
+			name: "migrate test with the interval",
+			args: []string{"migrate", "test", "--profile-interval", "1s"},
+			wantErr: `atlas migrate test does not accept native Ptah flag --profile-interval; ` +
+				`run ptah migrations test --profile --profile-interval`,
 		},
 		{
 			name: "schema test --profile",
@@ -50,7 +56,7 @@ func TestCompatCommand_TestVerbsRefuseProfiling_FailurePath(t *testing.T) {
 			name: "schema test with the storage limit",
 			args: []string{"schema", "test", "--profile-fail-on-storage-change"},
 			wantErr: `atlas schema test does not accept native Ptah flag --profile-fail-on-storage-change; ` +
-				`run ptah schema test --profile-fail-on-storage-change`,
+				`run ptah schema test --profile --profile-fail-on-storage-change`,
 		},
 	}
 	for _, test := range tests {

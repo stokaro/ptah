@@ -36,6 +36,16 @@ const (
 	RequireFlag       = "profile-require"
 )
 
+// Invocation is the native command-line spelling that takes the profiling
+// flag name: --profile alone, or --profile and the flag, since every other
+// profiling flag is refused without --profile.
+func Invocation(name string) string {
+	if name == ProfileFlag {
+		return "--" + name
+	}
+	return "--" + ProfileFlag + " --" + name
+}
+
 // Names returns every profiling flag name, --profile first. Each call returns
 // a new slice.
 func Names() []string {
