@@ -600,4 +600,115 @@ require_refusal "dialect debt recorded in the wrong package with the total uncha
 cp "$work_dir/baseline.orig" "$baseline"
 require_acceptance "the restored dialect-name baseline"
 
+# A connector must not link internal/devclean, directly, through a helper
+# package, or from a file only a tagged build compiles. Each import is one
+# finding however many contours compile it, so a count of one pins that the
+# two contours are not added up.
+target="$tree/internal/connector/clickhouseconnect/boundaries_selftest_defect.go"
+cat >"$target" <<'GO'
+package clickhouseconnect
+
+import _ "ptah.run/internal/devclean/replay"
+GO
+require_refusal "a connector importing a replay guard" \
+	'rule "connectors-link-devclean" grew from 0 to 1' \
+	'    internal/connector/clickhouseconnect imports internal/devclean/replay'
+rm -f "$target"
+require_acceptance "the repaired tree"
+
+helper="$tree/internal/boundariesselftestlink"
+mkdir -p "$helper"
+cat >"$helper/link.go" <<'GO'
+package boundariesselftestlink
+
+import _ "ptah.run/internal/devclean/replay"
+GO
+cat >"$target" <<'GO'
+package clickhouseconnect
+
+import _ "ptah.run/internal/boundariesselftestlink"
+GO
+require_refusal "a connector linking a replay guard through a helper package" \
+	'rule "connectors-link-devclean" grew' \
+	'    internal/boundariesselftestlink imports internal/devclean/replay, which internal/connector/clickhouseconnect links'
+rm -f "$target"
+require_acceptance "a helper importing a replay guard that no connector links"
+rm -rf "$helper"
+
+# A package beside internal/devclean whose path only begins with its spelling
+# is not under it, and the root package is.
+helper="$tree/internal/devcleanselftest"
+mkdir -p "$helper"
+cat >"$helper/sibling.go" <<'GO'
+package devcleanselftest
+GO
+cat >"$target" <<'GO'
+package clickhouseconnect
+
+import _ "ptah.run/internal/devcleanselftest"
+GO
+require_acceptance "a connector importing a package that only shares the spelling of internal/devclean"
+rm -f "$target"
+rm -rf "$helper"
+unregistered="$tree/internal/connector/boundariesselftestconnect"
+mkdir -p "$unregistered"
+cat >"$unregistered/connect.go" <<'GO'
+package boundariesselftestconnect
+
+import _ "ptah.run/internal/devclean"
+GO
+require_refusal "a connector importing internal/devclean itself" \
+	'rule "connectors-link-devclean" grew from 0 to 1' \
+	'    internal/connector/boundariesselftestconnect imports internal/devclean'
+rm -rf "$unregistered"
+require_acceptance "the repaired tree"
+
+target="$tree/internal/connector/clickhouseconnect/boundaries_selftest_observability.go"
+cat >"$target" <<'GO'
+//go:build observability
+
+package clickhouseconnect
+
+import _ "ptah.run/internal/devclean/replay"
+GO
+require_refusal "a connector importing a replay guard from a file only a tagged build compiles" \
+	'rule "connectors-link-devclean" grew from 0 to 1' \
+	'    internal/connector/clickhouseconnect imports internal/devclean/replay'
+rm -f "$target"
+require_acceptance "the repaired tree"
+
+# A renderer must not link a comparator, directly or through a helper
+# package.
+target="$tree/engine/builtin/internal/dialects/internal/bufwriter/boundaries_selftest_defect.go"
+cat >"$target" <<'GO'
+package bufwriter
+
+import _ "ptah.run/migration/schemadiff"
+GO
+require_refusal "a renderer importing a comparator" \
+	'rule "renderer-imports-comparator" grew' \
+	'    engine/builtin/internal/dialects/internal/bufwriter imports migration/schemadiff'
+rm -f "$target"
+require_acceptance "the repaired tree"
+
+helper="$tree/internal/boundariesselftestcompare"
+mkdir -p "$helper"
+cat >"$helper/compare.go" <<'GO'
+package boundariesselftestcompare
+
+import _ "ptah.run/migration/schemadiff"
+GO
+cat >"$target" <<'GO'
+package bufwriter
+
+import _ "ptah.run/internal/boundariesselftestcompare"
+GO
+require_refusal "a renderer linking a comparator through a helper package" \
+	'rule "renderer-imports-comparator" grew' \
+	'    internal/boundariesselftestcompare imports migration/schemadiff, which engine/builtin/internal/dialects/internal/bufwriter links'
+rm -f "$target"
+require_acceptance "a helper importing a comparator that no renderer links"
+rm -rf "$helper"
+require_acceptance "the repaired tree"
+
 echo "check-architecture-boundaries-selftest: OK ($refusals refusals, $acceptances acceptances, $reused of them a tree the gate had accepted)"

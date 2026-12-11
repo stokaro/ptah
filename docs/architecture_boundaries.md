@@ -33,18 +33,24 @@ features, database implementations, or external modules.
 | `model-imports-pipeline` | The canonical model (`core/`) must not import comparison, planning or conversion. | 0 |
 | `pipeline-builds-source-description` | A planner or comparator must not construct a source schema description. | 0 |
 | `pipeline-imports-execution` | Planning must not import versioned execution. | 0 |
-| `renderer-imports-comparator` | A renderer must not import a comparator. | 0 |
+| `renderer-imports-comparator` | A renderer must not link a comparator. | 0 |
 | `provider-contracts-import-implementation` | Public provider contracts must not link concrete implementations or a module outside Ptah, apart from the repository's neutral modules released for providers, such as `sqlsyntax`. | 0 |
 | `renderer-consumers-import-builtins` | Selected rendering consumers must not link built-in rendering factories. | 0 |
 | `neutral-packages-link-owners` | Models, contracts, the runtime, orchestration and Go export must not link a concrete dialect, feature or built-in owner. | 0 |
 | `sql-reader-links-owners` | The shared SQL reader must not link a concrete dialect, feature or built-in owner. | 0 |
 | `native-programs-link-atlas-table` | The native programs must not link the Atlas check table, `internal/atlascodes`. | 0 |
-| `connectors-link-devclean` | A database connector must not link the disposable-database cleanup and replay guards, `internal/devclean/`. | 0 |
+| `connectors-link-devclean` | A database connector must not link the disposable-database cleanup and replay guards, `internal/devclean` and the packages under it. | 0 |
 | `shared-packages-name-dialects` | Shared packages must not name a dialect, so that a new engine needs no edit to shared code. | per package, in the JSON |
 
 A count may fall and may never rise. A rule at zero is therefore enforced
 outright: the first violation fails the build. A rule above zero refuses any new
 finding.
+
+The rules read two build contours, as the lint contours do: the default build,
+and the build with every opt-in tag `scripts/list-build-tags.sh` discovers. A
+file behind a tag, such as the `observability` exporter of `internal/cli/cliobs`,
+is in the tagged contour only, and a file behind the negated tag is in the
+default one only. A finding both contours report counts once.
 
 A fall fails too, until it is recorded with
 `go run ./internal/cmd/boundaries -update`. That reads odd until the alternative
@@ -141,17 +147,25 @@ that interprets syntax an owner models moves to the owner instead.
 ### What the connector rule holds
 
 `ptah.run/dbschema`, a package of the stable embedder API, links the database
-connectors under `internal/connector/`. A connector that links a package under
-`internal/devclean/` puts the replay guards into every embedder's build, and
-the first guard that reuses a connector closes an import cycle.
+connectors under `internal/connector/`. A connector that links
+`internal/devclean` or a package under it puts the replay guards into every
+embedder's build, and the first guard that reuses a connector closes an import
+cycle.
 
 `connectors-link-devclean` follows the whole import graph of each package
-under `internal/connector/` and reports every package in it that imports one
-under `internal/devclean/`. The finding names the importer and the connector
-that links it. What both sides need goes into a leaf package that imports
+under `internal/connector/` and reports every package in it that imports
+`internal/devclean` or a package under it. A package whose path only begins
+with that spelling, such as `internal/devcleanup`, is not under it. The finding
+names the importer and the connector that links it.
+`renderer-imports-comparator` follows the graph the same way from each
+renderer to a `schemadiff` package. For both rules, the selftest plants a
+direct import and an import through a helper package, and requires the gate to
+refuse each. It plants a third in a connector file only the tagged contour
+compiles. What both sides need goes into a leaf package that imports
 nothing from either: the ClickHouse limits that the replay guard decides a dev
 session with and that the connector names in a first-read hint live in
-`internal/clickhouselimits`. The count is zero.
+`internal/clickhouselimits`, and the hint both give for a failed read of the
+session lives in `internal/clickhousereadfailure`. The count is zero.
 
 ### What the native Atlas table rule holds
 

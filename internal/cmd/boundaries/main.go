@@ -189,11 +189,13 @@ func rules(c corpus) []rule {
 		},
 		{
 			ID:      "renderer-imports-comparator",
-			Summary: "a renderer must not import a comparator",
+			Summary: "a renderer must not link a comparator",
 			violations: func(pkg *packages.Package) []finding {
-				return importEdges(pkg, func(rel string) bool {
-					return contains("renderer")(rel) || under("engine/builtin")(rel)
-				}, contains("schemadiff"))
+				self := relative(pkg.PkgPath)
+				if self == "" || !contains("renderer")(self) && !under("engine/builtin")(self) {
+					return nil
+				}
+				return linkFindings(pkg, contains("schemadiff"))
 			},
 		},
 		{
@@ -349,12 +351,114 @@ func relative(path string) string {
 	return strings.TrimPrefix(path, modulePath+"/")
 }
 
-// measure loads every package in the module and answers each rule.
+// measure answers each rule over both build contours of the module: the
+// default build, and the build with every opt-in tag the tree uses, as the lint
+// contours read it. A file behind a tag, such as an observability exporter, is
+// in the tagged contour only, and the file it replaces under a negated tag is
+// in the default one only, so neither contour alone reads every import.
+//
+// A finding both contours report is reported once: the count of each finding
+// is the larger of its two counts.
 func measure(root string) ([]ruleReport, error) {
 	declarations, err := newDeclarationFiles(root)
 	if err != nil {
 		return nil, err
 	}
+	tags, err := optInTags(root)
+	if err != nil {
+		return nil, err
+	}
+	var reports []ruleReport
+	for _, contour := range []struct {
+		name  string
+		flags []string
+	}{
+		{name: "the default build", flags: nil},
+		{name: "the build tagged " + tags, flags: []string{"-tags=" + tags}},
+	} {
+		measured, err := measureContour(root, declarations, contour.flags)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", contour.name, err)
+		}
+		reports = mergeReports(reports, measured)
+	}
+	return reports, nil
+}
+
+// optInTags runs scripts/list-build-tags.sh, which discovers the opt-in build
+// tags of the tracked files, and refuses an empty list: the tagged contour
+// would then be the default one again, and a rule could not see a tagged file
+// while the gate stayed green.
+func optInTags(root string) (string, error) {
+	command := exec.Command("bash", filepath.Join(root, "scripts", "list-build-tags.sh"), "--joined")
+	command.Dir = root
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	out, err := command.Output()
+	if err != nil {
+		return "", fmt.Errorf("scripts/list-build-tags.sh: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	tags := strings.TrimSpace(string(out))
+	if tags == "" {
+		return "", fmt.Errorf("scripts/list-build-tags.sh listed no build tag, so no contour reads a tagged file")
+	}
+	return tags, nil
+}
+
+// mergeReports joins the reports of two contours rule by rule. A finding
+// counts as often as the contour that reports it more often does, so an
+// import both contours compile is one finding and a tagged file's import is
+// one more.
+func mergeReports(first, second []ruleReport) []ruleReport {
+	if first == nil {
+		return second
+	}
+	merged := make([]ruleReport, 0, len(first))
+	for index, report := range first {
+		counts := make(map[finding]int)
+		for _, item := range report.Findings {
+			counts[item]++
+		}
+		extra := make(map[finding]int)
+		for _, item := range second[index].Findings {
+			extra[item]++
+		}
+		found := slices.Clone(report.Findings)
+		for item, count := range extra {
+			for range count - counts[item] {
+				found = append(found, item)
+			}
+		}
+		merged = append(merged, newReport(report.Rule, report.Summary, report.Packages != nil, found))
+	}
+	return merged
+}
+
+// newReport sorts found and counts it, in total and, for a per-package rule,
+// package by package.
+func newReport(id, summary string, perPackage bool, found []finding) ruleReport {
+	sort.Slice(found, func(i, j int) bool {
+		if found[i].Package != found[j].Package {
+			return found[i].Package < found[j].Package
+		}
+		if found[i].Detail != found[j].Detail {
+			return found[i].Detail < found[j].Detail
+		}
+		return found[i].Position < found[j].Position
+	})
+	report := ruleReport{Rule: id, Summary: summary, Count: len(found), Findings: found}
+	if perPackage {
+		report.Packages = make(map[string]int)
+		for _, item := range found {
+			report.Packages[item.Package]++
+		}
+	}
+	return report
+}
+
+// measureContour loads every package of the module under flags and answers
+// each rule.
+func measureContour(root string, declarations *declarationFiles, flags []string) ([]ruleReport, error) {
 	config := &packages.Config{
 		Mode: packages.NeedName | packages.NeedImports | packages.NeedDeps |
 			packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedModule,
@@ -362,8 +466,9 @@ func measure(root string) ([]ruleReport, error) {
 		// Tests are excluded on purpose. A test may legitimately build a source
 		// description to feed the stage under test; the rule is about what the
 		// production path does.
-		Tests:     false,
-		ParseFile: declarations.parse,
+		Tests:      false,
+		BuildFlags: flags,
+		ParseFile:  declarations.parse,
 	}
 	loaded, err := packages.Load(config, "./...")
 	if err != nil {
@@ -399,23 +504,7 @@ func measure(root string) ([]ruleReport, error) {
 		for _, pkg := range loaded {
 			found = append(found, r.violations(pkg)...)
 		}
-		sort.Slice(found, func(i, j int) bool {
-			if found[i].Package != found[j].Package {
-				return found[i].Package < found[j].Package
-			}
-			if found[i].Detail != found[j].Detail {
-				return found[i].Detail < found[j].Detail
-			}
-			return found[i].Position < found[j].Position
-		})
-		report := ruleReport{Rule: r.ID, Summary: r.Summary, Count: len(found), Findings: found}
-		if r.perPackage {
-			report.Packages = make(map[string]int)
-			for _, item := range found {
-				report.Packages[item.Package]++
-			}
-		}
-		reports = append(reports, report)
+		reports = append(reports, newReport(r.ID, r.Summary, r.perPackage, found))
 	}
 	return reports, nil
 }
