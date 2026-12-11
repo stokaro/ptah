@@ -189,6 +189,9 @@ type PreparationStep struct {
 	// RowsAffected is what the server reported for an exec step, when the
 	// driver reports it.
 	RowsAffected *int64 `json:"rows_affected,omitempty"`
+	// Dataset identifies what a dataset step loaded, and is nil for every
+	// other step and for a dataset step that failed.
+	Dataset *DatasetRecord `json:"dataset,omitempty"`
 	// Passed reports whether the step passed.
 	Passed bool `json:"passed"`
 }

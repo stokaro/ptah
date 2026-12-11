@@ -21,6 +21,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/engine"
 	"ptah.run/internal/htmlstyle"
+	"ptah.run/migration/internal/dataset"
 	"ptah.run/migration/internal/scratchdb"
 	"ptah.run/migration/internal/shadowdb"
 	"ptah.run/migration/migrationfile"
@@ -510,6 +511,10 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 	if err := refuseUnprofilableRun(ctx, opts.Profile, opts.DBURL, opts.Cases); err != nil {
 		return nil, err
 	}
+	datasets, datasetEngine, err := openDatasets(opts.DBURL, opts.Cases)
+	if err != nil {
+		return nil, err
+	}
 
 	desiredSchema, err := desiredSchemaForMigrationCases(opts.Runtime.Annotations(), opts.RootDir, opts.Cases)
 	if err != nil {
@@ -532,6 +537,8 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 			seedDir:         opts.SeedDir,
 			revisionsSchema: opts.RevisionsSchema,
 			externalTimeout: opts.ExternalTimeout,
+			datasets:        datasets,
+			datasetEngine:   datasetEngine,
 		}
 		r.migrateTo = r.runMigrateTo
 		r.applySchema = r.runApplySchema
@@ -818,6 +825,12 @@ type runner struct {
 	// step, for a profile's record of how the data was prepared.
 	lastRowsAffected *int64
 	lastSeed         *seeder.Result
+	// datasets are the datasets the run read before its first case, by
+	// manifest path, and datasetEngine loads them. Both are nil for a run
+	// without a dataset step. lastDataset records the most recent load.
+	datasets      map[string]*dataset.Dataset
+	datasetEngine dataset.Engine
+	lastDataset   *DatasetRecord
 	// revisionTables names the tables the migrator of the last migrate_to
 	// step keeps its history in, as the migrator quotes them. Their rows
 	// record when each migration was applied, so a profile's fingerprint of
@@ -991,6 +1004,8 @@ func (r *runner) execStep(ctx context.Context, step Step) (passed bool, detail s
 		return r.runExec(ctx, step.Exec)
 	case stepKindSeed:
 		return r.runSeed(ctx, step.Seed)
+	case stepKindDataset:
+		return r.runDataset(ctx, step.Dataset)
 	case stepKindAssert:
 		return r.runAssert(ctx, step.Assert)
 	case stepKindExternal:

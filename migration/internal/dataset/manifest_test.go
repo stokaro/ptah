@@ -1,0 +1,304 @@
+package dataset_test
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/migration/internal/dataset"
+)
+
+// testSalt is long enough for a HASH mask.
+const testSalt = "a-salt-of-at-least-sixteen-bytes"
+
+// writeDataset writes files into a directory of their own and returns the
+// path of manifest.yaml there.
+func writeDataset(c *qt.C, files map[string]string) string {
+	dir := c.TempDir()
+	for name, body := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		c.Assert(os.MkdirAll(filepath.Dir(path), 0o755), qt.IsNil)
+		c.Assert(os.WriteFile(path, []byte(body), 0o600), qt.IsNil)
+	}
+	return filepath.Join(dir, "manifest.yaml")
+}
+
+func TestOpen_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	manifest := "seed: 42\ntables:\n  - table: customers\n    csv: customers.csv\n  - table: events\n    generate:\n" +
+		"      rows: 3\n      columns:\n        - {column: id, sequence: {}}\n"
+	path := writeDataset(c, map[string]string{
+		"manifest.yaml": manifest, "customers.csv": "id,email\n1,a@example.com\n",
+	})
+
+	opened, err := dataset.Open(path)
+
+	c.Assert(err, qt.IsNil)
+	sum := sha256.Sum256([]byte(manifest))
+	c.Assert(opened.SHA256(), qt.Equals, hex.EncodeToString(sum[:]))
+	c.Assert(opened.Seed(), qt.Equals, int64(42))
+	c.Assert(opened.Path(), qt.Equals, path)
+	c.Assert(opened.TableNames(), qt.DeepEquals, []string{"customers", "events"})
+}
+
+// TestOpen_FailurePath covers every refusal [dataset.Open] makes without a
+// database. Each row is one rule; the message names the file, the table and
+// the rule, and never a value of the file.
+func TestOpen_FailurePath(t *testing.T) {
+	csv := "id,email\n1,a@example.com\n2,b@example.com\n"
+	sum := sha256.Sum256([]byte(csv))
+	tests := []struct {
+		name     string
+		manifest string
+		files    map[string]string
+		env      map[string]string
+		wantErr  string
+	}{
+		{
+			name:     "an unknown key",
+			manifest: "tables:\n  - {table: t, csv: t.csv, colour: red}\n",
+			wantErr:  `(?s).*manifest.yaml: parse the manifest: .*field colour not found.*`,
+		},
+		{
+			name:     "two documents",
+			manifest: "tables:\n  - {table: t, csv: t.csv}\n---\nseed: 1\n",
+			wantErr:  `.*manifest.yaml: a manifest is one YAML document`,
+		},
+		{
+			name:     "no table",
+			manifest: "seed: 1\n",
+			wantErr:  `.*manifest.yaml: the manifest lists no table`,
+		},
+		{
+			name:     "a table listed twice",
+			manifest: "tables:\n  - {table: t, csv: t.csv}\n  - {table: t, csv: t.csv}\n",
+			wantErr:  `.*manifest.yaml: table t is listed twice`,
+		},
+		{
+			name:     "neither csv nor generate",
+			manifest: "tables:\n  - {table: t}\n",
+			wantErr:  `.*: table t: a table sets exactly one of csv and generate`,
+		},
+		{
+			name:     "a row ceiling above the fixed one",
+			manifest: "limits: {max_rows: 1000001}\ntables:\n  - {table: t, csv: t.csv}\n",
+			wantErr:  `.*: limits.max_rows must be between 1 and 1000000`,
+		},
+		{
+			name:     "a file ceiling above the fixed one",
+			manifest: "limits: {max_file_bytes: 67108865}\ntables:\n  - {table: t, csv: t.csv}\n",
+			wantErr:  `.*: limits.max_file_bytes must be between 1 and 67108864`,
+		},
+		{
+			name:     "a file over its byte limit",
+			manifest: "limits: {max_file_bytes: 20}\ntables:\n  - {table: t, csv: t.csv}\n",
+			files:    map[string]string{"t.csv": csv},
+			wantErr:  `.*: table t: csv t.csv is 41 bytes, above the limit of 20`,
+		},
+		{
+			name:     "a file over its row limit",
+			manifest: "limits: {max_rows: 1}\ntables:\n  - {table: t, csv: t.csv}\n",
+			files:    map[string]string{"t.csv": csv},
+			wantErr:  `.*: table t: csv t.csv has more than the limit of 1 rows`,
+		},
+		{
+			name:     "generated rows over the row limit",
+			manifest: "limits: {max_rows: 5}\ntables:\n  - table: t\n    generate: {rows: 6, columns: [{column: id, sequence: {}}]}\n",
+			wantErr:  `.*: table t: generate.rows 6 is above the limit of 5 rows`,
+		},
+		{
+			name: "more rows together than one manifest may hold",
+			manifest: "tables:\n" +
+				"  - {table: a, generate: {rows: 1000000, columns: [{column: id, sequence: {}}]}}\n" +
+				"  - {table: b, generate: {rows: 1000000, columns: [{column: id, sequence: {}}]}}\n" +
+				"  - {table: c, generate: {rows: 1, columns: [{column: id, sequence: {}}]}}\n",
+			wantErr: `.*: the tables read or generate more than 2000000 rows together`,
+		},
+		{
+			name:     "a checksum that does not match its pin",
+			manifest: "tables:\n  - {table: t, csv: t.csv, sha256: " + strings.Repeat("0", 64) + "}\n",
+			files:    map[string]string{"t.csv": csv},
+			wantErr:  `.*: table t: t.csv has sha256 ` + hex.EncodeToString(sum[:]) + `, and the manifest pins 0{64}`,
+		},
+		{
+			name:     "a pin that is not a digest",
+			manifest: "tables:\n  - {table: t, csv: t.csv, sha256: abc}\n",
+			wantErr:  `.*: table t: sha256 must be 64 hexadecimal digits`,
+		},
+		{
+			name:     "a salt written in the manifest",
+			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [email], method: HASH, salt: pepper}]}\n",
+			wantErr:  `.*: table t: a salt written in the manifest is in every copy of it; .*salt_env`,
+		},
+		{
+			name:     "a HASH mask without salt_env",
+			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [email], method: HASH}]}\n",
+			wantErr:  `.*: table t: salt_env keys a HASH mask, and a HASH mask needs one`,
+		},
+		{
+			name:     "salt_env on another method",
+			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [email], method: REDACT, salt_env: X}]}\n",
+			wantErr:  `.*: table t: salt_env keys a HASH mask, and a HASH mask needs one`,
+		},
+		{
+			name:     "a salt variable that is not set",
+			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [email], method: HASH, salt_env: PTAH_DATASET_TEST_UNSET}]}\n",
+			files:    map[string]string{"t.csv": csv},
+			wantErr:  `.*: table t: salt_env PTAH_DATASET_TEST_UNSET is not set`,
+		},
+		{
+			name:     "a salt variable that is too short",
+			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [email], method: HASH, salt_env: PTAH_DATASET_TEST_SALT}]}\n",
+			files:    map[string]string{"t.csv": csv},
+			env:      map[string]string{"PTAH_DATASET_TEST_SALT": "short"},
+			wantErr:  `.*: table t: salt_env PTAH_DATASET_TEST_SALT holds fewer than 16 bytes`,
+		},
+		{
+			name:     "an unknown mask method",
+			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [email], method: SHRED}]}\n",
+			files:    map[string]string{"t.csv": csv},
+			wantErr:  `.*: table t: mask \(inline\): unknown method "SHRED"`,
+		},
+		{
+			name:     "a mask naming no column",
+			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{method: REDACT}]}\n",
+			wantErr:  `.*: table t: a mask names no column`,
+		},
+		{
+			name:     "a column under two masks",
+			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [email], method: REDACT}, {columns: [email], method: REDACT}]}\n",
+			wantErr:  `.*: table t: column email is named by two masks`,
+		},
+		{
+			name:     "a mask naming a column the file lacks",
+			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [phone], method: REDACT}]}\n",
+			files:    map[string]string{"t.csv": csv},
+			wantErr:  `.*: table t: a mask names column phone, which t.csv has no header for`,
+		},
+		{
+			name:     "a mask on a generated table",
+			manifest: "tables:\n  - {table: t, generate: {rows: 1, columns: [{column: id, sequence: {}}]}, masks: [{columns: [id], method: REDACT}]}\n",
+			wantErr:  `.*: table t: masks rewrite rows read from a file; a generated table has none`,
+		},
+		{
+			name:     "a file outside the manifest's directory",
+			manifest: "tables:\n  - {table: t, csv: ../t.csv}\n",
+			wantErr:  `.*: table t: open csv ../t.csv: .*`,
+		},
+		{
+			name:     "an absolute file",
+			manifest: "tables:\n  - {table: t, csv: /etc/passwd}\n",
+			wantErr:  `.*: table t: (csv /etc/passwd is absolute; name a file in the manifest's directory|open csv /etc/passwd: .*)`,
+		},
+		{
+			name:     "an empty file",
+			manifest: "tables:\n  - {table: t, csv: t.csv}\n",
+			files:    map[string]string{"t.csv": ""},
+			wantErr:  `.*: table t: csv t.csv is empty; its first line names the columns`,
+		},
+		{
+			name:     "a header naming a column twice",
+			manifest: "tables:\n  - {table: t, csv: t.csv}\n",
+			files:    map[string]string{"t.csv": "id,id\n1,2\n"},
+			wantErr:  `.*: table t: csv t.csv: the header names a column twice or leaves one unnamed`,
+		},
+		{
+			name:     "a row with another number of fields",
+			manifest: "tables:\n  - {table: t, csv: t.csv}\n",
+			files:    map[string]string{"t.csv": "id,email\n1,secret@example.com,extra\n"},
+			wantErr:  `.*: table t: csv t.csv: record on line 2: wrong number of fields`,
+		},
+		{
+			name:     "a sample with both rules",
+			manifest: "tables:\n  - {table: t, csv: t.csv, sample: {rows: 1, fraction: 0.5}}\n",
+			wantErr:  `.*: table t: sample sets exactly one of rows and fraction`,
+		},
+		{
+			name:     "a fraction of zero",
+			manifest: "tables:\n  - {table: t, csv: t.csv, sample: {fraction: 0}}\n",
+			wantErr:  `.*: table t: sample.fraction must be greater than 0 and at most 1`,
+		},
+		{
+			name:     "a sample of a generated table",
+			manifest: "tables:\n  - {table: t, generate: {rows: 1, columns: [{column: id, sequence: {}}]}, sample: {rows: 1}}\n",
+			wantErr:  `.*: table t: sample selects rows of a file; a generated table sets generate.rows instead`,
+		},
+		{
+			name:     "a column with two generators",
+			manifest: "tables:\n  - {table: t, generate: {rows: 1, columns: [{column: id, sequence: {}, uuid: {}}]}}\n",
+			wantErr:  `.*: table t: column id: a generated column sets exactly one of .*`,
+		},
+		{
+			name:     "a null rate above 1",
+			manifest: "tables:\n  - {table: t, generate: {rows: 1, columns: [{column: id, text: {length: 3}, null_rate: 1.5}]}}\n",
+			wantErr:  `.*: table t: column id: null_rate must be between 0 and 1`,
+		},
+		{
+			name:     "choice weights that do not pair with the values",
+			manifest: "tables:\n  - {table: t, generate: {rows: 1, columns: [{column: k, choice: {values: [a, b], weights: [1]}}]}}\n",
+			wantErr:  `.*: table t: column k: choice has 2 values and 1 weights`,
+		},
+		{
+			name:     "a zipf reference without skew",
+			manifest: "tables:\n  - {table: t, generate: {rows: 1, columns: [{column: k, reference: {distribution: zipf}}]}}\n",
+			wantErr:  `.*: table t: column k: a zipf reference needs a finite s above 1`,
+		},
+		{
+			name:     "a normal generator without spread",
+			manifest: "tables:\n  - {table: t, generate: {rows: 1, columns: [{column: k, normal: {mean: 3}}]}}\n",
+			wantErr:  `.*: table t: column k: normal needs a finite mean and a stddev above 0`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			for name, value := range test.env {
+				t.Setenv(name, value)
+			}
+			files := map[string]string{"manifest.yaml": test.manifest}
+			for name, body := range test.files {
+				files[name] = body
+			}
+			path := writeDataset(c, files)
+
+			opened, err := dataset.Open(path)
+
+			c.Assert(err, qt.ErrorIs, dataset.ErrRefused)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(strings.Contains(err.Error(), "@example.com"), qt.IsFalse)
+			c.Assert(opened, qt.IsNil)
+		})
+	}
+}
+
+// TestOpen_ManifestOverItsCeiling reads one byte past the fixed manifest
+// ceiling and refuses the file.
+func TestOpen_ManifestOverItsCeiling(t *testing.T) {
+	c := qt.New(t)
+	path := writeDataset(c, map[string]string{
+		"manifest.yaml": "seed: 1\n#" + strings.Repeat("x", int(dataset.MaxManifestBytes)) + "\n",
+	})
+
+	opened, err := dataset.Open(path)
+
+	c.Assert(err, qt.ErrorIs, dataset.ErrRefused)
+	c.Assert(err, qt.ErrorMatches, `the manifest .*manifest.yaml is larger than 1048576 bytes`)
+	c.Assert(opened, qt.IsNil)
+}
+
+// TestOpen_MissingManifest is not a refusal of a dataset but a file that is
+// not there, and says so with the operating system's error.
+func TestOpen_MissingManifest(t *testing.T) {
+	c := qt.New(t)
+
+	opened, err := dataset.Open(filepath.Join(c.TempDir(), "absent.yaml"))
+
+	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+	c.Assert(err, qt.Not(qt.ErrorIs), dataset.ErrRefused)
+	c.Assert(opened, qt.IsNil)
+}

@@ -116,6 +116,10 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 	if err := refuseUnprofilableRun(ctx, opts.Profile, opts.DBURL, opts.Cases); err != nil {
 		return nil, err
 	}
+	datasets, datasetEngine, err := openDatasets(opts.DBURL, opts.Cases)
+	if err != nil {
+		return nil, err
+	}
 
 	// A run with no desired schema at all is legitimate: a plan case builds its
 	// own starting state from the source its `schema` block names, so there is
@@ -157,6 +161,8 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 			applyPlan:     opts.ApplyPlan,
 
 			externalTimeout: opts.ExternalTimeout,
+			datasets:        datasets,
+			datasetEngine:   datasetEngine,
 		}
 		r.migrateTo = rejectMigrateToInSchemaTest
 		r.applySchema = r.runApplySchema

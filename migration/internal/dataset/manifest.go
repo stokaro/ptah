@@ -1,0 +1,620 @@
+package dataset
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/csv"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	yaml "go.yaml.in/yaml/v3"
+
+	"ptah.run/internal/datamask"
+)
+
+// manifest is the YAML document a dataset step names.
+type manifest struct {
+	Seed   int64       `yaml:"seed"`
+	Limits limits      `yaml:"limits"`
+	Tables []tableSpec `yaml:"tables"`
+}
+
+// limits lowers the fixed ceilings for one manifest.
+type limits struct {
+	MaxRows      int   `yaml:"max_rows"`
+	MaxFileBytes int64 `yaml:"max_file_bytes"`
+}
+
+type tableSpec struct {
+	Table    string        `yaml:"table"`
+	CSV      string        `yaml:"csv"`
+	SHA256   string        `yaml:"sha256"`
+	Null     *string       `yaml:"null"`
+	Sample   *sampleSpec   `yaml:"sample"`
+	Masks    []maskSpec    `yaml:"masks"`
+	Generate *generateSpec `yaml:"generate"`
+}
+
+type sampleSpec struct {
+	Rows     *int     `yaml:"rows"`
+	Fraction *float64 `yaml:"fraction"`
+}
+
+type maskSpec struct {
+	Columns   []string `yaml:"columns"`
+	Method    string   `yaml:"method"`
+	SaltEnv   string   `yaml:"salt_env"`
+	Salt      string   `yaml:"salt"`
+	Token     string   `yaml:"token"`
+	KeepRight int      `yaml:"keep_right"`
+	Match     string   `yaml:"match"`
+	With      string   `yaml:"with"`
+}
+
+type generateSpec struct {
+	Rows    int          `yaml:"rows"`
+	Columns []columnSpec `yaml:"columns"`
+}
+
+type columnSpec struct {
+	Column    string         `yaml:"column"`
+	NullRate  float64        `yaml:"null_rate"`
+	Sequence  *sequenceSpec  `yaml:"sequence"`
+	Uniform   *uniformSpec   `yaml:"uniform"`
+	Normal    *normalSpec    `yaml:"normal"`
+	Choice    *choiceSpec    `yaml:"choice"`
+	Text      *textSpec      `yaml:"text"`
+	UUID      *struct{}      `yaml:"uuid"`
+	Reference *referenceSpec `yaml:"reference"`
+}
+
+type sequenceSpec struct {
+	Start  *int64 `yaml:"start"`
+	Step   *int64 `yaml:"step"`
+	Prefix string `yaml:"prefix"`
+}
+
+type uniformSpec struct {
+	Min string `yaml:"min"`
+	Max string `yaml:"max"`
+}
+
+type normalSpec struct {
+	Mean   float64 `yaml:"mean"`
+	Stddev float64 `yaml:"stddev"`
+}
+
+type choiceSpec struct {
+	Values  []string  `yaml:"values"`
+	Weights []float64 `yaml:"weights"`
+}
+
+type textSpec struct {
+	Length int `yaml:"length"`
+}
+
+type referenceSpec struct {
+	Distribution string  `yaml:"distribution"`
+	S            float64 `yaml:"s"`
+}
+
+// The reference distributions.
+const (
+	distributionUniform = "uniform"
+	distributionZipf    = "zipf"
+)
+
+// Dataset is a manifest and every file it names, read once and validated as
+// far as possible without a database. It is immutable, so several cases may
+// load the same Dataset.
+type Dataset struct {
+	path   string
+	sha256 string
+	seed   int64
+	tables []*sourceTable
+}
+
+// sourceTable is one table entry with its file read.
+type sourceTable struct {
+	spec tableSpec
+	// header and rows hold a CSV file; line[i] is the file line of rows[i].
+	header []string
+	rows   [][]sql.NullString
+	line   []int
+	sha256 string
+	masks  []datamask.Mask
+	// maxRows is the row ceiling the manifest set for this table.
+	maxRows int
+}
+
+// Path returns the manifest path as [Open] received it.
+func (d *Dataset) Path() string { return d.path }
+
+// SHA256 returns the hex digest of the manifest bytes.
+func (d *Dataset) SHA256() string { return d.sha256 }
+
+// Seed returns the selection and generation seed.
+func (d *Dataset) Seed() int64 { return d.seed }
+
+// TableNames returns the table names the manifest lists, as written, in
+// manifest order.
+func (d *Dataset) TableNames() []string {
+	names := make([]string, 0, len(d.tables))
+	for _, table := range d.tables {
+		names = append(names, table.spec.Table)
+	}
+	return names
+}
+
+// Open reads the manifest at path and every CSV file it names, relative to
+// the manifest's directory and confined to it. It refuses, wrapping
+// [ErrRefused], a file over its byte ceiling, a table over its row ceiling, a
+// checksum that does not match its pin, a missing or short salt, and every
+// manifest error that does not need the database to find.
+func Open(path string) (*Dataset, error) {
+	data, err := readBounded(path, MaxManifestBytes, "the manifest")
+	if err != nil {
+		return nil, err
+	}
+	var parsed manifest
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&parsed); err != nil {
+		return nil, refusef("%s: parse the manifest: %v", path, err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, refusef("%s: a manifest is one YAML document", path)
+	}
+	sum := sha256.Sum256(data)
+	dataset := &Dataset{path: path, sha256: hex.EncodeToString(sum[:]), seed: parsed.Seed}
+	if err := parsed.validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, fmt.Errorf("%s: open the manifest directory: %w", path, err)
+	}
+	defer root.Close()
+	total := 0
+	for _, spec := range parsed.Tables {
+		table, err := parsed.openTable(root, spec)
+		if err != nil {
+			return nil, fmt.Errorf("%s: table %s: %w", path, spec.Table, err)
+		}
+		total += table.rowCount()
+		if total > MaxManifestRows {
+			return nil, refusef("%s: the tables read or generate more than %d rows together", path, MaxManifestRows)
+		}
+		dataset.tables = append(dataset.tables, table)
+	}
+	return dataset, nil
+}
+
+// rowCount is the number of rows the table reads or generates.
+func (t *sourceTable) rowCount() int {
+	if t.spec.Generate != nil {
+		return t.spec.Generate.Rows
+	}
+	return len(t.rows)
+}
+
+func refusef(format string, args ...any) error {
+	return &refusal{reason: fmt.Sprintf(format, args...)}
+}
+
+// readBounded reads a whole file that may not exceed limit bytes.
+func readBounded(path string, limit int64, what string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", what, err)
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("read %s %s: %w", what, path, err)
+	}
+	if int64(len(data)) > limit {
+		return nil, refusef("%s %s is larger than %d bytes", what, path, limit)
+	}
+	return data, nil
+}
+
+func (m *manifest) validate() error {
+	if m.Limits.MaxRows < 0 || m.Limits.MaxRows > MaxTableRows {
+		return refusef("limits.max_rows must be between 1 and %d", MaxTableRows)
+	}
+	if m.Limits.MaxFileBytes < 0 || m.Limits.MaxFileBytes > MaxFileBytes {
+		return refusef("limits.max_file_bytes must be between 1 and %d", MaxFileBytes)
+	}
+	if len(m.Tables) == 0 {
+		return refusef("the manifest lists no table")
+	}
+	seen := make(map[string]bool)
+	for _, spec := range m.Tables {
+		name := strings.TrimSpace(spec.Table)
+		if name == "" {
+			return refusef("a table entry names no table")
+		}
+		if seen[name] {
+			return refusef("table %s is listed twice", name)
+		}
+		seen[name] = true
+		if err := spec.validate(); err != nil {
+			return fmt.Errorf("table %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (s *tableSpec) validate() error {
+	if (s.CSV == "") == (s.Generate == nil) {
+		return refusef("a table sets exactly one of csv and generate")
+	}
+	if s.Generate != nil {
+		switch {
+		case s.Sample != nil:
+			return refusef("sample selects rows of a file; a generated table sets generate.rows instead")
+		case len(s.Masks) > 0:
+			return refusef("masks rewrite rows read from a file; a generated table has none")
+		case s.SHA256 != "" || s.Null != nil:
+			return refusef("sha256 and null describe a file; a generated table reads none")
+		}
+		return s.Generate.validate()
+	}
+	if s.SHA256 != "" && !isHexDigest(s.SHA256) {
+		return refusef("sha256 must be 64 hexadecimal digits")
+	}
+	if s.Sample != nil {
+		if err := s.Sample.validate(); err != nil {
+			return err
+		}
+	}
+	return validateMasks(s.Masks)
+}
+
+func isHexDigest(text string) bool {
+	if len(text) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(text)
+	return err == nil
+}
+
+func (s *sampleSpec) validate() error {
+	switch {
+	case (s.Rows == nil) == (s.Fraction == nil):
+		return refusef("sample sets exactly one of rows and fraction")
+	case s.Rows != nil && *s.Rows < 1:
+		return refusef("sample.rows must be at least 1")
+	case s.Fraction != nil && !(*s.Fraction > 0 && *s.Fraction <= 1):
+		return refusef("sample.fraction must be greater than 0 and at most 1")
+	}
+	return nil
+}
+
+// rule renders the selection rule for the record.
+func (s *sampleSpec) rule() string {
+	switch {
+	case s == nil:
+		return ""
+	case s.Rows != nil:
+		return "rows " + strconv.Itoa(*s.Rows)
+	default:
+		return "fraction " + strconv.FormatFloat(*s.Fraction, 'g', -1, 64)
+	}
+}
+
+func validateMasks(masks []maskSpec) error {
+	masked := make(map[string]bool)
+	for _, mask := range masks {
+		if len(mask.Columns) == 0 {
+			return refusef("a mask names no column")
+		}
+		for _, column := range mask.Columns {
+			if masked[column] {
+				return refusef("column %s is named by two masks", column)
+			}
+			masked[column] = true
+		}
+		if mask.Salt != "" {
+			return refusef("a salt written in the manifest is in every copy of it; " +
+				"name an environment variable that holds it with salt_env")
+		}
+		hashed := datamask.Method(mask.Method) == datamask.Hash
+		if hashed != (mask.SaltEnv != "") {
+			return refusef("salt_env keys a HASH mask, and a HASH mask needs one")
+		}
+	}
+	return nil
+}
+
+// compileMasks builds the masks of a table, reading each salt from the
+// environment. A salt is never part of a message.
+func compileMasks(specs []maskSpec) ([]datamask.Mask, error) {
+	masks := make([]datamask.Mask, 0, len(specs))
+	for _, spec := range specs {
+		mask := datamask.Mask{
+			Method: datamask.Method(spec.Method), Columns: spec.Columns,
+			Token: spec.Token, KeepRight: spec.KeepRight, Match: spec.Match, With: spec.With,
+		}
+		if spec.SaltEnv != "" {
+			salt, found := os.LookupEnv(spec.SaltEnv)
+			switch {
+			case !found:
+				return nil, refusef("salt_env %s is not set", spec.SaltEnv)
+			case len(salt) < MinSaltBytes:
+				return nil, refusef("salt_env %s holds fewer than %d bytes", spec.SaltEnv, MinSaltBytes)
+			}
+			mask.Salt = salt
+		}
+		if err := mask.Compile(); err != nil {
+			return nil, &refusal{reason: err.Error()}
+		}
+		masks = append(masks, mask)
+	}
+	return masks, nil
+}
+
+func (g *generateSpec) validate() error {
+	if g.Rows < 1 {
+		return refusef("generate.rows must be at least 1")
+	}
+	if len(g.Columns) == 0 {
+		return refusef("generate lists no column")
+	}
+	seen := make(map[string]bool)
+	for _, column := range g.Columns {
+		if column.Column == "" {
+			return refusef("a generated column has no name")
+		}
+		if seen[column.Column] {
+			return refusef("column %s is generated twice", column.Column)
+		}
+		seen[column.Column] = true
+		if err := column.validate(); err != nil {
+			return fmt.Errorf("column %s: %w", column.Column, err)
+		}
+	}
+	return nil
+}
+
+// generator names the one generator a column sets, or "" with a count above
+// one.
+func (c *columnSpec) generator() (name string, count int) {
+	for _, candidate := range []struct {
+		name string
+		set  bool
+	}{
+		{"sequence", c.Sequence != nil}, {"uniform", c.Uniform != nil}, {"normal", c.Normal != nil},
+		{"choice", c.Choice != nil}, {"text", c.Text != nil}, {"uuid", c.UUID != nil},
+		{"reference", c.Reference != nil},
+	} {
+		if candidate.set {
+			name, count = candidate.name, count+1
+		}
+	}
+	return name, count
+}
+
+func (c *columnSpec) validate() error {
+	if _, count := c.generator(); count != 1 {
+		return refusef("a generated column sets exactly one of sequence, uniform, normal, choice, text, uuid and reference")
+	}
+	if !(c.NullRate >= 0 && c.NullRate <= 1) {
+		return refusef("null_rate must be between 0 and 1")
+	}
+	switch {
+	case c.Sequence != nil && c.Sequence.Step != nil && *c.Sequence.Step == 0:
+		return refusef("sequence.step must not be 0")
+	case c.Uniform != nil && (c.Uniform.Min == "" || c.Uniform.Max == ""):
+		return refusef("uniform needs min and max")
+	case c.Normal != nil && !(c.Normal.Stddev > 0) || c.Normal != nil && math.IsInf(c.Normal.Mean, 0):
+		return refusef("normal needs a finite mean and a stddev above 0")
+	case c.Text != nil && (c.Text.Length < 1 || c.Text.Length > 1000):
+		return refusef("text.length must be between 1 and 1000")
+	case c.Choice != nil:
+		return c.Choice.validate()
+	case c.Reference != nil:
+		return c.Reference.validate()
+	}
+	return nil
+}
+
+func (c *choiceSpec) validate() error {
+	if len(c.Values) == 0 {
+		return refusef("choice lists no value")
+	}
+	if c.Weights == nil {
+		return nil
+	}
+	if len(c.Weights) != len(c.Values) {
+		return refusef("choice has %d values and %d weights", len(c.Values), len(c.Weights))
+	}
+	total := 0.0
+	for _, weight := range c.Weights {
+		if !(weight >= 0) || math.IsInf(weight, 0) {
+			return refusef("a choice weight must be finite and not negative")
+		}
+		total += weight
+	}
+	if !(total > 0) {
+		return refusef("the choice weights sum to 0")
+	}
+	return nil
+}
+
+func (r *referenceSpec) validate() error {
+	switch r.Distribution {
+	case "", distributionUniform:
+		if r.S != 0 {
+			return refusef("reference.s sets the skew of the zipf distribution")
+		}
+	case distributionZipf:
+		if !(r.S > 1) || math.IsInf(r.S, 0) {
+			return refusef("a zipf reference needs a finite s above 1")
+		}
+	default:
+		return refusef("reference.distribution must be uniform or zipf")
+	}
+	return nil
+}
+
+// maxRows is the per-table row ceiling the manifest selects.
+func (m *manifest) maxRows() int {
+	if m.Limits.MaxRows > 0 {
+		return m.Limits.MaxRows
+	}
+	return MaxTableRows
+}
+
+// maxFileBytes is the file ceiling the manifest selects.
+func (m *manifest) maxFileBytes() int64 {
+	if m.Limits.MaxFileBytes > 0 {
+		return m.Limits.MaxFileBytes
+	}
+	return MaxFileBytes
+}
+
+// openTable reads the file of a CSV table, or checks the row count of a
+// generated one.
+func (m *manifest) openTable(root *os.Root, spec tableSpec) (*sourceTable, error) {
+	table := &sourceTable{spec: spec, maxRows: m.maxRows()}
+	if spec.Generate != nil {
+		if spec.Generate.Rows > table.maxRows {
+			return nil, refusef("generate.rows %d is above the limit of %d rows", spec.Generate.Rows, table.maxRows)
+		}
+		return table, nil
+	}
+	masks, err := compileMasks(spec.Masks)
+	if err != nil {
+		return nil, err
+	}
+	table.masks = masks
+	if err := table.readCSV(root, m.maxFileBytes()); err != nil {
+		return nil, err
+	}
+	if spec.SHA256 != "" && !strings.EqualFold(spec.SHA256, table.sha256) {
+		return nil, refusef("%s has sha256 %s, and the manifest pins %s", spec.CSV, table.sha256, strings.ToLower(spec.SHA256))
+	}
+	for _, mask := range spec.Masks {
+		for _, column := range mask.Columns {
+			if !slices.Contains(table.header, column) {
+				return nil, refusef("a mask names column %s, which %s has no header for", column, spec.CSV)
+			}
+		}
+	}
+	return table, nil
+}
+
+// readCSV reads the table's file through the root, within limit bytes and
+// the table's row ceiling, and digests the bytes it read.
+func (t *sourceTable) readCSV(root *os.Root, limit int64) error {
+	name := filepath.FromSlash(t.spec.CSV)
+	if filepath.IsAbs(name) || filepath.VolumeName(name) != "" {
+		return refusef("csv %s is absolute; name a file in the manifest's directory", t.spec.CSV)
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return refusef("open csv %s: %v", t.spec.CSV, err)
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err == nil && info.Size() > limit {
+		return refusef("csv %s is %d bytes, above the limit of %d", t.spec.CSV, info.Size(), limit)
+	}
+	digest := sha256.New()
+	bounded := &limitedReader{reader: io.TeeReader(file, digest), remaining: limit}
+	reader := csv.NewReader(bounded)
+	if err := t.readRecords(reader); err != nil {
+		if bounded.exceeded {
+			return refusef("csv %s is larger than the limit of %d bytes", t.spec.CSV, limit)
+		}
+		return err
+	}
+	if bounded.exceeded {
+		return refusef("csv %s is larger than the limit of %d bytes", t.spec.CSV, limit)
+	}
+	t.sha256 = digestHex(digest)
+	return nil
+}
+
+func digestHex(digest hash.Hash) string { return hex.EncodeToString(digest.Sum(nil)) }
+
+// readRecords reads the header and the rows. A parse error names the line;
+// encoding/csv reports positions, not field text.
+func (t *sourceTable) readRecords(reader *csv.Reader) error {
+	header, err := reader.Read()
+	if errors.Is(err, io.EOF) {
+		return refusef("csv %s is empty; its first line names the columns", t.spec.CSV)
+	}
+	if err != nil {
+		return refusef("csv %s: %v", t.spec.CSV, err)
+	}
+	seen := make(map[string]bool)
+	for _, column := range header {
+		if column == "" || seen[column] {
+			return refusef("csv %s: the header names a column twice or leaves one unnamed", t.spec.CSV)
+		}
+		seen[column] = true
+	}
+	t.header = slices.Clone(header)
+	null := ""
+	if t.spec.Null != nil {
+		null = *t.spec.Null
+	}
+	for {
+		record, err := reader.Read()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return refusef("csv %s: %v", t.spec.CSV, err)
+		}
+		if len(t.rows) == t.maxRows {
+			return refusef("csv %s has more than the limit of %d rows", t.spec.CSV, t.maxRows)
+		}
+		line, _ := reader.FieldPos(0)
+		row := make([]sql.NullString, len(record))
+		for i, field := range record {
+			row[i] = sql.NullString{String: field, Valid: field != null}
+		}
+		t.rows = append(t.rows, row)
+		t.line = append(t.line, line)
+	}
+}
+
+// limitedReader reads at most remaining bytes and records whether the source
+// had more, so a file over its ceiling is refused rather than cut short.
+type limitedReader struct {
+	reader    io.Reader
+	remaining int64
+	exceeded  bool
+}
+
+func (l *limitedReader) Read(p []byte) (int, error) {
+	if l.remaining <= 0 {
+		var probe [1]byte
+		n, err := l.reader.Read(probe[:])
+		if n > 0 {
+			l.exceeded = true
+			return 0, errors.New("file over its byte limit")
+		}
+		return 0, err
+	}
+	if int64(len(p)) > l.remaining {
+		p = p[:l.remaining]
+	}
+	n, err := l.reader.Read(p)
+	l.remaining -= int64(n)
+	return n, err
+}

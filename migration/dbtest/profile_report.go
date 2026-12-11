@@ -72,6 +72,12 @@ func writePreparationText(b *strings.Builder, preparation ProfilePreparation) {
 			fmt.Fprintf(b, ", %s sha256:%s", file.Name, file.SHA256[:min(16, len(file.SHA256))])
 		}
 		b.WriteString("\n")
+		if loaded := step.Dataset; loaded != nil {
+			fmt.Fprintf(b, "          manifest %s sha256:%s, seed %d\n", loaded.Manifest, loaded.SHA256[:min(16, len(loaded.SHA256))], loaded.Seed)
+			for _, table := range loaded.Tables {
+				fmt.Fprintf(b, "          %s\n", datasetTableText(table))
+			}
+		}
 	}
 	if preparation.TablesState != MetricMeasured {
 		fmt.Fprintf(b, "        tables: %s -- %s\n", preparation.TablesState, preparation.TablesReason)
@@ -261,6 +267,7 @@ var profileFuncs = template.FuncMap{
 	"short":          func(digest string) string { return digest[:min(16, len(digest))] },
 	"storage":        storageText,
 	"noprofiledstep": func() string { return noProfiledStep },
+	"datasettable":   datasetTableText,
 }
 
 const profileTemplate = `{{define "profile"}}<div class="profile">
@@ -269,7 +276,8 @@ const profileTemplate = `{{define "profile"}}<div class="profile">
 <div class="note">settings: {{settings .Environment.Settings}}</div>
 <h3>Preparation{{if .Preparation.Baseline}}, baseline migrate_to {{.Preparation.Baseline}}{{end}}</h3>
 <table>{{range .Preparation.Steps}}<tr><td>{{steplabel .Index .Name}}</td><td>{{.Kind}}</td><td>{{if .SHA256}}sha256:{{short .SHA256}}{{end}}{{if .Env}}env {{.Env}}{{end}}{{- /* */ -}}
-{{range .Files}} {{.Name}} sha256:{{short .SHA256}}{{end}}</td><td>{{if .RowsAffected}}{{.RowsAffected}} row(s) affected{{end}}</td></tr>{{end}}
+{{range .Files}} {{.Name}} sha256:{{short .SHA256}}{{end}}</td><td>{{if .RowsAffected}}{{.RowsAffected}} row(s) affected{{end}}</td></tr>{{with .Dataset -}}
+<tr><td></td><td>manifest {{.Manifest}}</td><td>sha256:{{short .SHA256}}, seed {{.Seed}}</td><td></td></tr>{{range .Tables}}<tr><td></td><td colspan="3">{{datasettable .}}</td></tr>{{end}}{{end}}{{end}}
 {{range .Preparation.Tables}}<tr><td>table {{.Table}}</td><td>{{.Rows}} row(s)</td><td>fingerprint {{.Fingerprint}}</td><td></td></tr>{{end}}</table>
 {{if .Preparation.ExcludedTables}}<div class="note">not fingerprinted, revision history: {{join .Preparation.ExcludedTables ", "}}</div>{{end}}
 {{if ne .Preparation.TablesState "measured"}}<div class="state">tables: {{.Preparation.TablesState}} -- {{.Preparation.TablesReason}}</div>{{end}}
