@@ -189,10 +189,22 @@ is refused before the first case.
 
 A value the server refuses is reported by its SQLSTATE, the table, column,
 constraint and type the server names, and its line or generated row. The
-server's own message is left out, because it quotes the value. To find the
-line, the step retries the failed statement on the first rows, then on fewer,
-each try in a savepoint it rolls back; where no single row fails alone, the
-report names the lines of the batch.
+server's own message is left out, because it quotes the value.
+
+A table's rows are written in statements of up to 1,000 rows under one
+savepoint. When a statement fails on a value, the step rolls the table back to
+the savepoint, writes the statements before it again, and retries the failed
+statement on its first rows, then on fewer, each try in a savepoint it rolls
+back. Then it runs the prefix it found once more and names its last row. Two
+rows that fail only together are reported at the later one. When the failure
+does not repeat, the report names the lines of the statement as a row between
+them. A failure no value causes, such as a lock timeout, a cancellation or a
+missing privilege, is reported as the statement carrying those lines, with no
+retry.
+
+The retries run only after a failure, and they roll back nothing outside the
+transaction: a trigger that draws `nextval` or writes through `dblink` does so
+again for every row written again.
 
 The transaction reads values under fixed settings, so a file reads the same on
 every server: `TimeZone` is `UTC`, `DateStyle` is `ISO, MDY`, `IntervalStyle`
@@ -218,27 +230,36 @@ values too, element by element in an array:
 | Type | Value refused |
 | --- | --- |
 | `money` | A nonzero digit past the second decimal |
-| `real`, `double precision` | A number that reads back as another, such as `1.00000001` in `real` |
+| `real`, `double precision` | A number the stored value does not give back at the same number of significant digits, such as `1.00000001` in `real` |
 | `timestamp`, `timestamptz`, `time`, `timetz` | A nonzero digit past the sixth decimal of a second |
-| `interval` | A nonzero digit past the sixth decimal of any number it holds, such as `1.1234567 seconds` |
+| `interval` | A fraction that is not a whole number of microseconds, such as `0.123456789 days`, or of months for a year, decade, century or millennium, such as `1.01 years` |
 | `timestamp`, `time` | A time zone, which the type drops |
-| `date` | A time of day, which the type drops |
+| `date` | A time of day, which the type drops; past the year 294276, any form other than `YYYY-MM-DD` |
 | `date`, `timestamp`, `timestamptz`, `time`, `timetz` | `now`, `today`, `tomorrow` or `yesterday`, which the clock decides |
 | `name` | More than 63 bytes |
 | `"char"` | More than one byte |
 
-A refusal names the line, the column and the reason. With these checks, a
-value of a built-in scalar type is written as the file holds it, or the step is
-refused. Some values are not checked and load as the type reads them: a
-fraction of an interval unit larger than a second, which the type rounds, so
-`1.01 years` is stored as one year; geometric types, ranges and composite
-types; a `jsonb` object that repeats a key, which keeps the last; and
-`tsvector`, which sorts and merges its lexemes.
+A refusal names the line, the column and the reason. A float value loads when
+the stored number, written with as many significant digits as the value has,
+gives the value back, so `0.10000000000000001` loads into `double precision`
+and `0.100000001` into `real`. An interval fraction loads when it comes to a
+whole number of microseconds, so `0.12345678 days` loads, and a fraction with no
+unit after it counts as seconds. A date past the year 294276, where `timestamp`
+ends, cannot have its time of day read, so only its plain form loads there.
+
+With these checks, a value of a built-in scalar type is written as the file
+holds it, or the step is refused. Some values are not checked and load as the
+type reads them: geometric types, ranges and composite types; a `jsonb` object
+that repeats a key, which keeps the last; and `tsvector`, which sorts and merges
+its lexemes.
 
 A computed column takes no value from a file or a generator: leave it out and
 the server fills it. An identity column `GENERATED ALWAYS` that a file or a
 generator writes is written with `OVERRIDING SYSTEM VALUE`, as `pg_dump` writes
-it.
+it. An empty value in an identity column, or in a `NOT NULL` column whose
+default draws from a sequence, is refused before the first row is written: the
+insert would write `NULL`, not the next number. Leave the column out of the file
+so the server numbers the rows, or fill it.
 
 **Sequences.** After the last row and the deferred constraints, each sequence
 that numbers a loaded integer column moves past the largest value loaded, so an
@@ -257,9 +278,12 @@ written. The refusal names the sequence and its type.
 refused above 1 MiB. A file is refused above 64 MiB or 1,000,000 rows, and a
 manifest whose tables read or generate more than 2,000,000 rows together is
 refused. Every file is checksummed as it is read; a `sha256` pin that does not
-match is refused. The step holds the rows in memory while it plans them:
-loading 2,000,000 rows from two 63 MiB files, one masked with `REPLACE` and one
-with `HASH`, peaked at 974 MiB of resident memory.
+match is refused. The step holds the rows in memory while it plans them, and
+the peak depends on the shape. Loading 2,000,000 rows from two 61.7 MiB files,
+each with a `UNIQUE` email masked with `HASH` and a note masked with `REPLACE`,
+peaked at 1,148 MiB of resident memory. Two 63.4 MiB files without a unique
+text column, one note masked with `REPLACE` and one with `HASH`, peaked at
+1,047 MiB.
 
 **Selection.** Each row gets a rank from the seed, the table name and the row's
 key: the primary key, otherwise a unique key whose columns are `NOT NULL`,
@@ -295,12 +319,17 @@ a salt of 16 random decimal digits fails them with probability 7.07e-10. A salt
 written into the manifest is refused, because every copy of the manifest would
 carry it.
 
-A variable the system or a CI service sets is refused too, because its value is
-not secret: `PATH`, `HOME` and names that start with `LC_`; for GitHub Actions,
-names that start with `GITHUB_` or `RUNNER_`; for GitLab, names that start with
-`GITLAB_` and the `CI_` variables GitLab predefines, such as `CI_JOB_TOKEN` and
-`CI_COMMIT_SHA`; and for Buildkite, names that start with `BUILDKITE_`. A
-variable of your own, such as `CI_MASK_SALT`, is accepted.
+A variable the system or a CI service sets is refused too, and the refusal
+says which reason applies. A job token, such as `CI_JOB_TOKEN`,
+`CI_REGISTRY_PASSWORD` or `GITHUB_TOKEN`, is secret but changes with every job
+or run, so the digests would change with it. A variable the system sets, such
+as `PATH`, `HOME` or a name that starts with `LC_`, is known to anyone who
+knows the host. Any other variable a CI service sets is known to anyone who
+can read the build log: for GitHub Actions, names that start with `GITHUB_`,
+`RUNNER_` or `ACTIONS_`; for GitLab, names that start with `GITLAB_` and the
+`CI_` variables GitLab predefines, such as `CI_COMMIT_SHA`; and for Buildkite,
+names that start with `BUILDKITE_`. A variable of your own, such as
+`CI_MASK_SALT`, is accepted.
 
 Masks apply to `text`, `varchar` and `char` columns only; a `char` value is
 masked without its trailing spaces, which the type ignores. A column in a
