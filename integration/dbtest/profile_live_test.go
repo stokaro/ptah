@@ -145,6 +145,7 @@ func TestProfile_RewriteEvidenceHasANoRewriteControl(t *testing.T) {
 func TestProfile_StorageChangesWithoutARewriteEvent(t *testing.T) {
 	const create = "CREATE TABLE t (id integer PRIMARY KEY, v text NOT NULL)"
 	copied := []string{"public.t_pkey (index)", "public.t", "public.t (TOAST)"}
+	nothing := make([]string, 0)
 	tests := []struct {
 		name         string
 		change       string
@@ -161,12 +162,15 @@ func TestProfile_StorageChangesWithoutARewriteEvent(t *testing.T) {
 			wantChanged: []string{"public.t_pkey (index)"}, wantRules: []string{"fail on storage change"}},
 		{name: "a key column type change", change: "ALTER TABLE t ALTER COLUMN id TYPE bigint", wantRewrites: 1,
 			wantChanged: copied, wantRules: []string{"fail on storage change"}},
-		{name: "a constant default", change: "ALTER TABLE t ADD COLUMN r integer DEFAULT 7", wantChanged: []string{}},
-		{name: "a table swapped in under the name",
-			change:      "CREATE TABLE t_new (id integer PRIMARY KEY, v text NOT NULL); ALTER TABLE t RENAME TO t_old; ALTER TABLE t_new RENAME TO t",
-			wantChanged: []string{}},
-		{name: "a table renamed away and created again", change: "ALTER TABLE t RENAME TO t_old; " + create, wantChanged: []string{}},
-		{name: "a table dropped and created again", change: "DROP TABLE t; " + create, wantChanged: []string{}},
+		{name: "a constant default", change: "ALTER TABLE t ADD COLUMN r integer DEFAULT 7", wantChanged: nothing},
+		{
+			name: "a table swapped in under the name",
+			change: "CREATE TABLE t_new (id integer PRIMARY KEY, v text NOT NULL); " +
+				"ALTER TABLE t RENAME TO t_old; ALTER TABLE t_new RENAME TO t",
+			wantChanged: nothing,
+		},
+		{name: "a table renamed away and created again", change: "ALTER TABLE t RENAME TO t_old; " + create, wantChanged: nothing},
+		{name: "a table dropped and created again", change: "DROP TABLE t; " + create, wantChanged: nothing},
 	}
 	for _, server := range profiledServers {
 		t.Run(server.name, func(t *testing.T) {
