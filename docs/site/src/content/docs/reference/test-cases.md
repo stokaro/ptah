@@ -152,7 +152,9 @@ run. These rules decide what a run does and what it reports:
   ends any other session still connected to the case's database. When it
   fails, for example because a superuser's session is connected, the database
   stays on the server and the report and standard error carry a warning naming
-  it; the case keeps its result. The database `--db-url` names is never
+  it; the case keeps its result. A run that ends in an error, such as an
+  interruption, carries the warnings of the cases that ran in its error
+  message. The database `--db-url` names is never
   instrumented. A run without `--db-url`, a
   non-PostgreSQL URL, and a run where no selected case marks a step are refused
   before anything connects. A role with neither `CREATEDB` nor `SUPERUSER` is
@@ -196,8 +198,10 @@ run. These rules decide what a run does and what it reports:
   step and has a new `relfilenode` after it. This covers every rewrite and the
   storage copies that raise no `table_rewrite` event: `CLUSTER`, `VACUUM FULL`,
   `TRUNCATE`, `REINDEX` including `REINDEX CONCURRENTLY`, and `SET TABLESPACE`.
-  An index rebuilt under its own name is matched by that name.
-  `--profile-fail-on-storage-change` reads this metric, which needs no
+  A TOAST relation and an index are matched by the table they belong to, not
+  by its name, so a table renamed away or dropped and created again under the
+  same name copies nothing; an index rebuilt under its own name is matched by
+  that name within its table. `--profile-fail-on-storage-change` reads this metric, which needs no
   superuser.
 - **Sizes.** Heap, index and TOAST bytes of every user table, before and after
   the step. The growth is the stored-size difference, not the peak during the
@@ -205,8 +209,9 @@ run. These rules decide what a run does and what it reports:
 
 Every metric reports one of the states `measured`, `partial`, `unavailable`,
 `unsupported`, or `failed`, with a reason when it is not `measured`. A metric
-that was not measured is never reported as zero: in the JSON report its counts
-and byte totals are absent. `--profile-require` and every
+that was not measured is never reported as zero: in the JSON report its counts,
+byte totals and lists are absent. A measured metric that found nothing writes
+an empty list. `--profile-require` and every
 limit turn a metric that is not `measured` into a case failure. A case that
 exceeds a limit fails with its whole profile in the report, in every `--report`
 format. Without `--profile`, a run and its report are byte for byte the same
