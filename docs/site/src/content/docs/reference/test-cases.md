@@ -179,42 +179,87 @@ tables:
 | `masks` | Masks applied to the columns of a file, described below |
 | `generate` | `rows` and a generator per column, described below; a table sets one of `csv` and `generate` |
 
-The step loads every table in one transaction, parents before children. A step
-that fails leaves no row behind, and the report says whether the dataset was
-refused or the server refused a row. A row the server refuses is reported by
-its SQLSTATE, the table, column, constraint and type the server names, and the
-lines of the batch that carried it, or its generated rows; the server's own
-message is left out, because it quotes the value. The step needs a PostgreSQL
-`--db-url`: the loader reads keys and types from the catalog. Without
-`--db-url`, or with another engine, the run is refused before the first case.
+The step loads every table in one transaction, parents before children. After
+the last row it checks the deferred constraints, so a deferred constraint
+trigger refuses a row before the commit. A step that fails leaves no row
+behind, and the report says whether the dataset was refused or the server
+refused a row. The step needs a PostgreSQL `--db-url`: the loader reads keys
+and types from the catalog. Without `--db-url`, or with another engine, the run
+is refused before the first case.
 
-**Values.** A value is written as the file holds it, or not at all. It is
-parsed as the column's type without its length, precision or scale, and the
-column applies them as an insert does, so a value too long for `char(n)`,
-`varchar(n)` or `bit(n)`, or for an array or a domain of one, fails rather than
-being cut.
+A value the server refuses is reported by its SQLSTATE, the table, column,
+constraint and type the server names, and its line or generated row. The
+server's own message is left out, because it quotes the value. To find the
+line, the step retries the failed statement on the first rows, then on fewer,
+each try in a savepoint it rolls back; where no single row fails alone, the
+report names the lines of the batch.
+
+The transaction reads values under fixed settings, so a file reads the same on
+every server: `TimeZone` is `UTC`, `DateStyle` is `ISO, MDY`, `IntervalStyle`
+is `postgres` and `lc_monetary` is `C`. A `timestamptz` written without an
+offset names that time in UTC, and one written with an offset names the instant
+it states. `01/02/2024` is the second of January.
+
+**Values.** A value is parsed as the column's type without its length,
+precision or scale, and the column applies them as an insert does, so a value
+too long for `char(n)`, `varchar(n)` or `bit(n)`, or for an array or a domain
+of one, fails rather than being cut.
 
 Before the first row is written, the server checks every column that has a
 length, precision or scale, and the step refuses a value the column would store
 differently: rounded to a `numeric` scale or a time precision, padded to a
-`bit(n)` length, or with trailing spaces cut from a `varchar(n)`. The refusal
-names the line, the column and the type. A `char(n)` value shorter than its
-column is padded and loads, because the type ignores trailing spaces. Generated
-numbers are written at the column's scale. A computed column and an identity
-column `GENERATED ALWAYS` take no value from a file or a generator: leave them
-out and the server fills them.
+`bit(n)` length, or with trailing spaces cut from a `varchar(n)`. A `char(n)`
+value shorter than its column is padded and loads, because the type ignores
+trailing spaces. Generated numbers are written at the column's scale.
 
-**Sequences.** After the last row, each sequence behind a loaded integer
-column, a `serial` or an identity column, moves past the largest value loaded,
-so an insert that takes the default does not collide with a loaded row. A
-sequence already past that value stays where it is. A sequence does not roll
-back, so a load that fails as it commits can leave one moved.
+Some types change a value whatever their modifier. The step refuses these
+values too, element by element in an array:
+
+| Type | Value refused |
+| --- | --- |
+| `money` | A nonzero digit past the second decimal |
+| `real`, `double precision` | A number that reads back as another, such as `1.00000001` in `real` |
+| `timestamp`, `timestamptz`, `time`, `timetz` | A nonzero digit past the sixth decimal of a second |
+| `interval` | A nonzero digit past the sixth decimal of any number it holds, such as `1.1234567 seconds` |
+| `timestamp`, `time` | A time zone, which the type drops |
+| `date` | A time of day, which the type drops |
+| `date`, `timestamp`, `timestamptz`, `time`, `timetz` | `now`, `today`, `tomorrow` or `yesterday`, which the clock decides |
+| `name` | More than 63 bytes |
+| `"char"` | More than one byte |
+
+A refusal names the line, the column and the reason. With these checks, a
+value of a built-in scalar type is written as the file holds it, or the step is
+refused. Some values are not checked and load as the type reads them: a
+fraction of an interval unit larger than a second, which the type rounds, so
+`1.01 years` is stored as one year; geometric types, ranges and composite
+types; a `jsonb` object that repeats a key, which keeps the last; and
+`tsvector`, which sorts and merges its lexemes.
+
+A computed column takes no value from a file or a generator: leave it out and
+the server fills it. An identity column `GENERATED ALWAYS` that a file or a
+generator writes is written with `OVERRIDING SYSTEM VALUE`, as `pg_dump` writes
+it.
+
+**Sequences.** After the last row and the deferred constraints, each sequence
+that numbers a loaded integer column moves past the largest value loaded, so an
+insert that takes the default does not collide with a loaded row. The step
+reads the sequences from the catalog's dependencies: the one a `serial` or an
+identity column owns, and any sequence the column's default draws from. A
+sequence two columns share moves past the largest value of both, and a sequence
+already past that value stays where it is. A sequence does not roll back, so a
+load that fails as it commits can leave one moved.
+
+A value past the end of such a sequence, such as `3000000000` in a `bigint`
+column numbered by an `integer` sequence, is refused before the first row is
+written. The refusal names the sequence and its type.
 
 **Bounded input.** The manifest is read once, before the first case, and
 refused above 1 MiB. A file is refused above 64 MiB or 1,000,000 rows, and a
 manifest whose tables read or generate more than 2,000,000 rows together is
 refused. Every file is checksummed as it is read; a `sha256` pin that does not
-match is refused.
+match is refused. The step holds the rows in memory while it plans them:
+loading 2,000,000 rows from two 63 MiB files, one masked with `REPLACE` and one
+with `HASH`, peaked at 974 MiB of resident memory.
 
 **Selection.** Each row gets a rank from the seed, the table name and the row's
 key: the primary key, otherwise a unique key whose columns are `NOT NULL`,
@@ -223,9 +268,10 @@ keeps each row whose rank falls in the lowest share F. The same file, seed and
 manifest select the same rows whatever order the file holds them in, and rows
 are written in key order.
 
-Keys are compared as the server compares them, by type and collation: `1` and
-`01` in an integer key are one key, so two rows holding them in a unique key
-are refused, and a child that writes `01` keeps its parent `1`. A row whose
+Keys are compared as the server compares them, by type and by the collation
+the unique index uses for each column: `1` and `01` in an integer key are one
+key, so two rows holding them in a unique key are refused, and a child that
+writes `01` keeps its parent `1`. A row whose
 foreign key names a parent row the dataset does not load is dropped, so
 sampling a parent table also drops the children of the rows it left out; the
 report counts them. A foreign key to a table outside the manifest is left to
@@ -243,17 +289,26 @@ before the insert. A `NULL` is not masked.
 | `REPLACE` | The value with every match of the regular expression `match` replaced by `with` |
 
 A `HASH` mask needs `salt_env`, and the variable must hold at least 16 bytes,
-with at least 8 different byte values. A salt written into the manifest is
-refused, because every copy of the manifest would carry it. So is a variable
-the system or a CI service sets, such as `PATH`, `HOME` or a name that starts
-with `LC_`, `GITHUB_` or `RUNNER_`, because its value is not secret.
+at least 3 different byte values, and no byte value in more than three quarters
+of it. The rules refuse a constant or near-constant salt and pass a random one:
+a salt of 16 random decimal digits fails them with probability 7.07e-10. A salt
+written into the manifest is refused, because every copy of the manifest would
+carry it.
+
+A variable the system or a CI service sets is refused too, because its value is
+not secret: `PATH`, `HOME` and names that start with `LC_`; for GitHub Actions,
+names that start with `GITHUB_` or `RUNNER_`; for GitLab, names that start with
+`GITLAB_` and the `CI_` variables GitLab predefines, such as `CI_JOB_TOKEN` and
+`CI_COMMIT_SHA`; and for Buildkite, names that start with `BUILDKITE_`. A
+variable of your own, such as `CI_MASK_SALT`, is accepted.
 
 Masks apply to `text`, `varchar` and `char` columns only; a `char` value is
 masked without its trailing spaces, which the type ignores. A column in a
 primary key, a unique key or a foreign key takes only `HASH`, which gives two
-values two digests; its type must hold 64 characters, and its collation must be
-deterministic, because a nondeterministic one holds strings equal that differ
-in bytes and would mask them apart. A foreign key between two files of the
+values two digests; its type must hold 64 characters, and its collation and the
+collation of every unique index on it must be deterministic, because a
+nondeterministic one holds strings equal that differ in bytes and would mask
+them apart. A foreign key between two files of the
 dataset must be masked alike on both sides, with the same salt, so a child
 still names its parent. A table masked with a unique index that has a predicate
 or an expression is refused, because the loader cannot check the masked rows
@@ -271,18 +326,22 @@ on a nullable column. A column left out takes its default.
 | `choice` | One of `values`, by `weights` when set | Integer, numeric, text, boolean, date, timestamp, UUID |
 | `text` | Random letters, `length` characters | Text |
 | `uuid` | A random version 4 UUID | UUID |
-| `reference` | A value the parent table holds, `uniform` or `zipf` with skew `s`; `zipf` ranks the parent values by the bytes of their text, whatever the column's collation | The column of a single-column foreign key |
+| `reference` | A value the parent table holds, `uniform` or `zipf` with skew `s`; `zipf` ranks the parent values by value, or by the bytes of their text for a type with a collation, whatever the server's locale | The column of a single-column foreign key |
 
 Generated values come from the seed and the table and column names, so a
 manifest generates the same rows on every run. A key needs a `sequence` or
 `uuid` column, or an identity column left to the server. A foreign key column
 takes `reference`, which reads the parent's loaded values, so a parent written
-by the same step comes first. A table read from a file cannot reference a
+by the same step comes first. A drawn value is checked against the child column
+like a value from a file: a parent value the child would store as another
+parent's, such as `1.2345` drawn into a `numeric(10,2)` column, is refused at
+the generated row that drew it. A table read from a file cannot reference a
 generated parent, a table cannot reference itself, and a cycle of foreign keys
 is refused.
 
-Every refusal comes before the first row is written, and no message quotes a
-value from a file. A profiled run records the step in its preparation: the
+Every refusal comes before the first row is written, except a refused drawn
+value, which is known only once its parent is written; the transaction rolls
+back either way. No message quotes a value from a file. A profiled run records the step in its preparation: the
 manifest's SHA-256 digest, the seed, and for each table the source, the file
 digest, the rows read, dropped and loaded, the sample rule and the masks. The
 record carries no value and no salt.

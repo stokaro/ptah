@@ -99,14 +99,25 @@ can prepare the rows instead of `exec`; see
 Generated rows have the shape you wrote, not the shape your data has. A
 `dataset` step loads rows you exported instead. It selects them with a seed, so
 every run loads the same rows, and masks them before they reach the database.
-Export the table to CSV:
+Export the table to CSV from the database that holds your data:
 
 ```bash
+mkdir -p datasets
 psql "$PRODUCTION_URL" -c "\copy (SELECT id, customer_id, amount, note FROM orders) TO 'datasets/orders.csv' WITH (FORMAT csv, HEADER)"
 ```
 
+To follow this page without such a database, write a stand-in export of 400,000
+orders from the server you test against. Every fourth order carries a phone
+number in its note. The digests further down are the ones this file gives:
+
+```bash
+mkdir -p datasets
+psql "postgres://postgres:secret@localhost:5432/postgres?sslmode=disable" -c "\copy (SELECT g AS id, g % 5000 AS customer_id, (g * 37) % 10000 AS amount, CASE WHEN g % 4 = 0 THEN 'call +4915' || (10000000 + g) END AS note FROM generate_series(1, 400000) AS g) TO 'datasets/orders.csv' WITH (FORMAT csv, HEADER)"
+```
+
 Write a manifest beside the file. This one keeps 100,000 rows and replaces the
-phone numbers customers write into their notes:
+phone numbers customers write into their notes. Its digest covers every byte,
+the comment line included:
 
 ```yaml
 # datasets/orders.yaml
@@ -119,7 +130,9 @@ tables:
       - {columns: [note], method: REPLACE, match: '\+?[0-9]{6,}', with: '<phone>'}
 ```
 
-Then load it in place of the `orders` step of the test file:
+Then load it in place of the `orders` step of the test file, and run the test
+from the directory that holds `datasets`, `migrations` and `tests`, with the
+`ptah migrations test` command of the [next section](#profile-a-problematic-migration):
 
 ```yaml
       - name: orders
@@ -127,16 +140,16 @@ Then load it in place of the `orders` step of the test file:
           manifest: datasets/orders.yaml
 ```
 
-The profile names the dataset by its digests, never by its rows. On an export
-of 400,000 orders, trimmed to the preparation:
+The profile names the dataset by its digests, never by its rows. On the
+stand-in export, trimmed to the preparation:
 
 ```text
       preparation: 2 step(s), baseline migrate_to 1
         step 1 "baseline" migrate_to
         step 2 "orders" dataset
-          manifest datasets/orders.yaml sha256:1739cc36a6373304, seed 7
-          public.orders from csv orders.csv sha256:16d3c74c29ff5ae0: 400000 read, sample rows 100000, 100000 loaded, REPLACE(note)
-        table public.orders: 100000 row(s), fingerprint 8090d2f87f239e86
+          manifest datasets/orders.yaml sha256:98ee7872cac90d50, seed 7
+          public.orders from csv orders.csv sha256:21c72b2b4ee0872e: 400000 read, sample rows 100000, 100000 loaded, REPLACE(note)
+        table public.orders: 100000 row(s), fingerprint 05dba280fe417300
 ```
 
 The same export, manifest and seed load the same rows, so the fingerprint
