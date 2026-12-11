@@ -1862,9 +1862,9 @@ func dropSizeHistory() [][]string {
 // value of the URL or of the settings profile, which a history's own DROP
 // keeps, leaves nothing behind. Without the override the cleanup's DROP fails
 // with code 359 under each row and every object stays. A value the server's
-// configuration sets is lifted the same way: measured on both lines with
-// max_table_size_to_drop and max_partition_size_to_drop at 1 in config.d, a
-// checkpoint of tables, views and materialized views holding rows leaves
+// configuration sets is lifted the same way, on the servers whose
+// configuration sets max_table_size_to_drop and max_partition_size_to_drop to
+// 1: a checkpoint of tables, views and materialized views holding rows leaves
 // nothing, where the same run without the override fails at the drop of the
 // revision table with code 359 and leaves every object.
 func TestCheckpointShadowLiftsATableDropSizeE2E(t *testing.T) {
@@ -1880,13 +1880,15 @@ func TestCheckpointShadowLiftsATableDropSizeE2E(t *testing.T) {
 		{name: "24.10/a table drop size of 1000 in the URL", engine: dbtarget.ClickHouse2410, connection: "?max_table_size_to_drop=1000"},
 		{name: "26.11/a table drop size of 1 in the profile", engine: dbtarget.ClickHouse, profile: "max_table_size_to_drop = 1"},
 		{name: "24.10/a table drop size of 1 in the profile", engine: dbtarget.ClickHouse2410, profile: "max_table_size_to_drop = 1"},
+		{name: "26.11/both drop sizes of 1 in the server's configuration", engine: dbtarget.ClickHouseDropLimit},
+		{name: "24.10/both drop sizes of 1 in the server's configuration", engine: dbtarget.ClickHouse2410DropLimit},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			adminURL := dbtarget.URL(c, test.engine)
-			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			shadow := createdDevDialectDatabase(c, adminURL, limitedDropDatabase, renameInPath)
 			connection := profileUserURL(c, adminURL, shadow, test.profile)
 			dir := writeStepDirectory(c, dropSizeHistory())
 
@@ -1921,7 +1923,8 @@ func profileUserURL(c *qt.C, adminURL, shadow, settings string) string {
 // cleanup cannot lift: both lines refuse the override with code 452. The
 // session check refuses the session before the history runs, so nothing is
 // left behind, at the default value too. readonly = 1 holds both drop sizes
-// the same way, and could not apply a history anyway.
+// the same way, and could not apply a history anyway. A server whose
+// configuration sets both drop sizes refuses the session the same way.
 func TestCheckpointShadowRefusesAFixedDropSizeE2E(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -1935,13 +1938,21 @@ func TestCheckpointShadowRefusesAFixedDropSizeE2E(t *testing.T) {
 		{name: "24.10/a partition drop size at its default", engine: dbtarget.ClickHouse2410, profile: "max_partition_size_to_drop = 50000000000 READONLY", fixed: "max_partition_size_to_drop"},
 		{name: "26.11/readonly", engine: dbtarget.ClickHouse, profile: "readonly = 1", fixed: "max_partition_size_to_drop, max_table_size_to_drop"},
 		{name: "24.10/readonly", engine: dbtarget.ClickHouse2410, profile: "readonly = 1", fixed: "max_partition_size_to_drop, max_table_size_to_drop"},
+		{
+			name: "26.11/a table drop size of the server's configuration", engine: dbtarget.ClickHouseDropLimit,
+			profile: "max_table_size_to_drop = 1 READONLY", fixed: "max_table_size_to_drop",
+		},
+		{
+			name: "24.10/a table drop size of the server's configuration", engine: dbtarget.ClickHouse2410DropLimit,
+			profile: "max_table_size_to_drop = 1 READONLY", fixed: "max_table_size_to_drop",
+		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			adminURL := dbtarget.URL(c, test.engine)
-			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			shadow := createdDevDialectDatabase(c, adminURL, limitedDropDatabase, renameInPath)
 			dir := writeStepDirectory(c, dropSizeHistory())
 
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
