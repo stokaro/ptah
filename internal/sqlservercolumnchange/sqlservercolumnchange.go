@@ -390,7 +390,8 @@ func free(diff *difftypes.SchemaDiff, table difftypes.TableDiff, name string, se
 // tables diff changes or drops, and of the tables diff does not touch, which
 // the comparison records ([difftypes.TableDiff.CheckNameHolders]), defaults
 // included. Each holds the name unless [fate] finds the plan drops it ahead
-// of the column changes.
+// of the column changes, or, for a default, [defaultLeaves] finds the column
+// changes drop or rename it.
 func nameHolder(diff *difftypes.SchemaDiff, table difftypes.TableDiff, name string, semantics identifier.Semantics) (Holder, bool) {
 	wanted := constraintscope.Identity(semantics, table.TableName, name)
 	candidates := make([]Holder, 0, len(table.Current.Constraints))
@@ -413,6 +414,9 @@ func nameHolder(diff *difftypes.SchemaDiff, table difftypes.TableDiff, name stri
 		}
 	}
 	for _, constraint := range table.CheckNameHolders[name] {
+		if strings.EqualFold(constraint.Type, "DEFAULT") && defaultLeaves(diff, constraint, semantics) {
+			continue
+		}
 		candidates = append(candidates, Holder{Table: constraint.QualifiedTableName(), Name: constraint.Name, Type: constraint.Type})
 	}
 	for _, candidate := range candidates {
@@ -427,6 +431,39 @@ func nameHolder(diff *difftypes.SchemaDiff, table difftypes.TableDiff, name stri
 		}
 	}
 	return Holder{}, false
+}
+
+// defaultLeaves reports whether the plan takes the default held, which holds
+// the name a CHECK comes back under, out of the way ahead of the CHECKs: the
+// declaration drops the default of its column, or names it otherwise, without
+// regard to case. The plan drops or renames a default with the column changes,
+// on whichever table, and adds the CHECKs back after them. A default the
+// declaration leaves unnamed keeps the name it holds.
+func defaultLeaves(diff *difftypes.SchemaDiff, held catalog.Constraint, semantics identifier.Semantics) bool {
+	if diff == nil {
+		return false
+	}
+	holder := constraintscope.Identity(semantics, held.QualifiedTableName(), held.Name)
+	for _, table := range diff.TablesModified {
+		owner := constraintscope.Identity(semantics, table.TableName, held.Name)
+		if owner.Schema != holder.Schema || owner.Table != holder.Table {
+			continue
+		}
+		for _, column := range table.ColumnsModified {
+			if !strings.EqualFold(column.ColumnName, held.ColumnName) {
+				continue
+			}
+			if _, declared, renamed := strings.Cut(column.Changes["default_name"], " -> "); renamed && declared != "" {
+				return !strings.EqualFold(declared, held.Name)
+			}
+			return slices.ContainsFunc([]string{"default", "default_expr"}, func(key string) bool {
+				change, changed := column.Changes[key]
+				_, declared, _ := strings.Cut(change, " -> ")
+				return changed && strings.TrimSpace(declared) == ""
+			})
+		}
+	}
+	return false
 }
 
 // fate answers what the plan does with the constraint name of table, which

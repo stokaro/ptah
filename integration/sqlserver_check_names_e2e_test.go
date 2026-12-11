@@ -486,6 +486,67 @@ func TestMigrationsChangeASQLServerColumnUnderACheckNameAnotherTableGivesUp_Happ
 	}
 }
 
+// TestMigrationsChangeASQLServerColumnBesideADefaultOfTheCheckName_HappyPath
+// widens n under a CHECK the server named, which comes back as t_n_check,
+// where a default holds that name and the file drops the default or gives it
+// another name, on another table or on t. The plan drops or renames a default
+// with the column changes, ahead of the CHECKs that come back, so the up adds
+// t_n_check, the next plan finds nothing to do, and the down adds the default
+// back under t_n_check after its own column change has dropped the CHECK.
+func TestMigrationsChangeASQLServerColumnBesideADefaultOfTheCheckName_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		held     []string
+		document string
+		up       []string
+		down     []string
+	}{
+		{
+			name: "a default of another table the file drops",
+			held: []string{
+				"CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT t_n_check DEFAULT 0)",
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))",
+				"INSERT INTO t VALUES (1, 5)",
+			},
+			document: "CREATE TABLE u (id int PRIMARY KEY, m int);\nCREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
+			up:       []string{"t.* PK (id)", "t.t_n_check C ([n]>(0))", "u.* PK (id)"},
+			down:     []string{"t.* C ([n]>(0))", "t.* PK (id)", "u.* PK (id)", "u.t_n_check D m ((0))"},
+		},
+		{
+			name: "a default of another table the file renames",
+			held: []string{
+				"CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT T_N_CHECK DEFAULT 0)",
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))",
+				"INSERT INTO t VALUES (1, 5)",
+			},
+			document: "CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT u_m_df DEFAULT 0);\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
+			up:   []string{"t.* PK (id)", "t.t_n_check C ([n]>(0))", "u.* PK (id)", "u.u_m_df D m ((0))"},
+			down: []string{"t.* C ([n]>(0))", "t.* PK (id)", "u.* PK (id)", "u.T_N_CHECK D m ((0))"},
+		},
+		{
+			name: "a default of the table the file drops",
+			held: []string{
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0), m int CONSTRAINT t_n_check DEFAULT 0)",
+				"INSERT INTO t VALUES (1, 5, 0)",
+			},
+			document: "CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0), m int);\n",
+			up:       []string{"t.* PK (id)", "t.t_n_check C ([n]>(0))"},
+			down:     []string{"t.* C ([n]>(0))", "t.* PK (id)", "t.t_n_check D m ((0))"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			up, down := sqlServerRoundTrip(c, test.held, test.document, sqlServerConstraintRows, sqlServerConstraintRows)
+
+			c.Assert(up, qt.DeepEquals, test.up)
+			c.Assert(down, qt.DeepEquals, test.down)
+		})
+	}
+}
+
 // TestSchemaApplyRefusesASQLServerCheckNameHeldPastTheColumnChange_FailurePath
 // widens n under a CHECK the server named, which comes back as t_n_check,
 // where another constraint holds that name past the column change. Either the

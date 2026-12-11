@@ -38,7 +38,8 @@ func widenedTable(checks ...schemamodel.Constraint) *schemamodel.Database {
 }
 
 // columnChangeStatements names, in plan order, each statement of nodes that
-// changes a column or adds, drops, renames or disables a constraint. An ADD that checks
+// changes a column, sets or drops its default, or adds, drops, renames or
+// disables a constraint. An ADD that checks
 // no row the table holds is marked unchecked, and one without a name is `add
 // (unnamed)`.
 func columnChangeStatements(nodes []ast.Node) []string {
@@ -65,6 +66,10 @@ func columnChangeStatements(nodes []ast.Node) []string {
 				statements = append(statements, "drop "+op.ConstraintName)
 			case *ast.RenameConstraintOperation:
 				statements = append(statements, "rename "+op.From+" to "+op.To)
+			case *ast.AlterColumnOperation:
+				statements = append(statements, map[ast.AlterColumnAction]string{
+					ast.AlterColumnDropDefault: "drop default ", ast.AlterColumnSetDefault: "set default ",
+				}[op.Action]+op.ColumnName)
 			case *ast.DisableConstraintOperation:
 				statements = append(statements, "disable "+op.ConstraintName)
 			case *ast.ValidateConstraintOperation:
@@ -417,6 +422,9 @@ type holderFixture struct {
 	// defaultName holds u.m with DEFAULT 0 under that name, which the
 	// declaration keeps without a name.
 	defaultName string
+	// declaredDefault is the name the declaration gives the default of u.m,
+	// where defaultName holds one; "-" drops the default.
+	declaredDefault string
 	// held is the constraint u holds, which the declaration drops unless it
 	// declares it without a name. A held constraint without a name is none.
 	held catalog.Constraint
@@ -442,7 +450,7 @@ func besideTableU(fixture holderFixture) (*schemamodel.Database, *catalog.Databa
 		current.Constraints = append(current.Constraints, held)
 	}
 	if fixture.defaultName != "" {
-		current.Tables[1].Columns[1].ColumnDefault = new("((0))")
+		current.Tables[1].Columns[1].ColumnDefault = new("0")
 		current.Tables[1].Columns[1].DefaultConstraintName = fixture.defaultName
 	}
 	if fixture.rekeyed {
@@ -479,8 +487,8 @@ func besideTableU(fixture holderFixture) (*schemamodel.Database, *catalog.Databa
 	m := schemamodel.Field{
 		StructName: "U", Name: "m", Type: fixture.uType, Nullable: !fixture.rekeyed, Unique: fixture.unique, Primary: fixture.rekeyed,
 	}
-	if fixture.defaultName != "" {
-		m.Default, m.DefaultSet = "0", true
+	if fixture.defaultName != "" && fixture.declaredDefault != "-" {
+		m.Default, m.DefaultSet, m.DefaultConstraintName = "0", true, fixture.declaredDefault
 	}
 	id := schemamodel.Field{StructName: "U", Name: "id", Type: "int", Primary: !fixture.keyless && !fixture.rekeyed}
 	desired.Fields = append(desired.Fields, id, m)
@@ -616,6 +624,18 @@ func TestColumnTypeChangeUnderACheckNameAnotherTableGivesUp_HappyPath(t *testing
 			fixture:  holderFixture{schema: "s2", uType: "int", held: check},
 			forward:  []string{"t: drop CK__t__n__4AB81AF0", "t: alter n", "t: add t_n_check", "s2.u: drop t_n_check"},
 			rollback: []string{"t: drop t_n_check", "t: alter n", "t: add (unnamed)", "s2.u: add t_n_check"},
+		},
+		{
+			name:     "a default of another table the declaration drops",
+			fixture:  holderFixture{uType: "int", defaultName: "t_n_check", declaredDefault: "-"},
+			forward:  []string{"t: drop CK__t__n__4AB81AF0", "t: alter n", "u: drop default m", "t: add t_n_check"},
+			rollback: []string{"t: drop t_n_check", "t: alter n", "u: set default m", "t: add (unnamed)"},
+		},
+		{
+			name:     "a default of another table the declaration renames",
+			fixture:  holderFixture{uType: "int", defaultName: "T_N_CHECK", declaredDefault: "u_m_df"},
+			forward:  []string{"t: drop CK__t__n__4AB81AF0", "t: alter n", "u: rename T_N_CHECK to u_m_df", "t: add t_n_check"},
+			rollback: []string{"t: drop t_n_check", "t: alter n", "u: rename u_m_df to T_N_CHECK", "t: add (unnamed)"},
 		},
 		{
 			name:     "a default of a table in another schema that the declaration keeps",
