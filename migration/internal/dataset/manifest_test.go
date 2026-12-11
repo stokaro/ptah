@@ -98,7 +98,7 @@ func TestOpen_FailurePath(t *testing.T) {
 			name:     "a file over its byte limit",
 			manifest: "limits: {max_file_bytes: 20}\ntables:\n  - {table: t, csv: t.csv}\n",
 			files:    map[string]string{"t.csv": csv},
-			wantErr:  `.*: table t: csv t.csv is 41 bytes, above the limit of 20`,
+			wantErr:  `.*: table t: csv t.csv is larger than the limit of 20 bytes`,
 		},
 		{
 			name:     "a file over its row limit",

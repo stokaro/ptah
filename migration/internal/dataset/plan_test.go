@@ -149,26 +149,33 @@ func hmacHex(value string) string {
 }
 
 // TestPlan_MasksBeforeWriting reads what reaches the engine: every masked
-// column carries the mask's output, and no value of a masked column reaches
-// it unmasked.
+// column carries the mask's output, no value of a masked column reaches it
+// unmasked, and a NULL stays NULL: it is not masked, so a mask whose output
+// is wider than its column still loads a column of NULLs.
 func TestPlan_MasksBeforeWriting(t *testing.T) {
 	c := qt.New(t)
 	manifest := "tables:\n  - table: customers\n    csv: customers.csv\n    masks:\n" +
 		"      - {columns: [email], method: HASH, salt_env: PTAH_DATASET_TEST_SALT}\n" +
 		"      - {columns: [name], method: REDACT}\n" +
-		"      - {columns: [phone], method: PARTIAL, keep_right: 2}\n"
+		"      - {columns: [phone], method: PARTIAL, keep_right: 2}\n" +
+		"      - {columns: [code], method: REDACT, token: '[withheld]'}\n"
+	csv := strings.ReplaceAll(strings.Replace(customersCSV, "phone\n", "phone,code\n", 1), "\n", ",\n")
+	csv = strings.Replace(csv, "phone,code,\n", "phone,code\n", 1) + "5,eve@example.com,,,\n"
 
-	engine, record := load(c, manifest, map[string]string{"customers.csv": customersCSV}, shopShapes())
+	engine, record := load(c, manifest, map[string]string{"customers.csv": csv}, shopShapes())
 
 	c.Assert(engine.column("public.customers", "email"), qt.DeepEquals, []string{
 		hmacHex("ada@example.com"), hmacHex("bob@example.com"), hmacHex("cyd@example.com"), hmacHex("dee@example.com"),
+		hmacHex("eve@example.com"),
 	})
-	c.Assert(engine.column("public.customers", "name"), qt.DeepEquals, []string{"***", "***", "***", "***"})
-	c.Assert(engine.column("public.customers", "phone"), qt.DeepEquals, []string{"***01", "***02", "***03", "***04"})
+	c.Assert(engine.column("public.customers", "name"), qt.DeepEquals, []string{"***", "***", "***", "***", "<nil>"})
+	c.Assert(engine.column("public.customers", "phone"), qt.DeepEquals, []string{"***01", "***02", "***03", "***04", "<nil>"})
+	c.Assert(engine.column("public.customers", "code"), qt.DeepEquals, []string{"<nil>", "<nil>", "<nil>", "<nil>", "<nil>"})
 	c.Assert(record.Tables[0].Masks, qt.DeepEquals, []dataset.MaskRecord{
 		{Columns: []string{"email"}, Method: "HASH"},
 		{Columns: []string{"name"}, Method: "REDACT"},
 		{Columns: []string{"phone"}, Method: "PARTIAL", KeepRight: 2},
+		{Columns: []string{"code"}, Method: "REDACT"},
 	})
 	c.Assert(strings.Contains(fmt.Sprint(record), testSalt), qt.IsFalse)
 }

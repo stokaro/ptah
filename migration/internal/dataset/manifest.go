@@ -529,9 +529,6 @@ func (t *sourceTable) readCSV(root *os.Root, limit int64) error {
 		return refusef("open csv %s: %v", t.spec.CSV, err)
 	}
 	defer file.Close()
-	if info, err := file.Stat(); err == nil && info.Size() > limit {
-		return refusef("csv %s is %d bytes, above the limit of %d", t.spec.CSV, info.Size(), limit)
-	}
 	digest := sha256.New()
 	bounded := &limitedReader{reader: io.TeeReader(file, digest), remaining: limit}
 	reader := csv.NewReader(bounded)

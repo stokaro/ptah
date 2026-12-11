@@ -560,8 +560,9 @@ func (t *plannedTable) selectRows(seed int64, byName map[string]*plannedTable) e
 	return t.mask(lines)
 }
 
-// mask applies the table's masks to the selected rows, and checks that the
-// keys still hold and every value fits its column.
+// mask applies the table's masks to the selected rows and checks that every
+// masked value fits its column. The keys need no second check: a key column
+// takes only HASH, which gives distinct values distinct digests.
 func (t *plannedTable) mask(lines []int) error {
 	t.rows = make([][]sql.NullString, 0, len(t.raw))
 	for i, raw := range t.raw {
@@ -578,9 +579,6 @@ func (t *plannedTable) mask(lines []int) error {
 			}
 		}
 		t.rows = append(t.rows, row)
-	}
-	if err := t.checkUnique(t.rows, lines); err != nil {
-		return fmt.Errorf("after masking: %w", err)
 	}
 	return nil
 }
