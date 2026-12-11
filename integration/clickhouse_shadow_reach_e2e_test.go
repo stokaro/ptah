@@ -1212,14 +1212,17 @@ func sessionSettingRefusal(listed string) string {
 // the session, as a SET at the start of the run would, and the replay refuses
 // a session that changes one that does more than bound or report the work,
 // before it runs a statement. Under flatten_nested=0 the server keeps the
-// Nested column that it splits into arrays otherwise, and under
-// session_timezone=America/New_York the INSERT stores another instant, so
-// either history replays on the connection as it would run nowhere else. The
-// refusal withholds the value of a setting of a text type.
+// Nested column that it splits into arrays otherwise, under
+// session_timezone=America/New_York the INSERT stores another instant, and
+// under max_partitions_per_insert_block=0 a CREATE ... AS SELECT of 150
+// partitions, which the server's default of 100 fails with code 252, stores
+// them all, so each history replays on the connection as it would run nowhere
+// else. The refusal withholds the value of a setting of a text type.
 func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 	const (
-		nested  = "CREATE TABLE nested_t (n Nested(a UInt8, b String)) ENGINE = MergeTree ORDER BY tuple()"
-		instant = "INSERT INTO local_t SELECT toString(toUnixTimestamp(toDateTime('2026-01-01 00:00:00')))"
+		nested     = "CREATE TABLE nested_t (n Nested(a UInt8, b String)) ENGINE = MergeTree ORDER BY tuple()"
+		instant    = "INSERT INTO local_t SELECT toString(toUnixTimestamp(toDateTime('2026-01-01 00:00:00')))"
+		partitions = "CREATE TABLE p (n UInt64) ENGINE = MergeTree PARTITION BY n ORDER BY n AS SELECT number FROM numbers(150)"
 	)
 	tests := []struct {
 		name       string
@@ -1299,6 +1302,20 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 			connection: "?session_timezone=America/New_York&max_rows_to_read=1000000&flatten_nested=0",
 			step:       nested,
 			wantErr:    sessionSettingRefusal(`flatten_nested = "0", session_timezone \(value withheld\)`),
+		},
+		{
+			name:       "26.11/a partition bound lifted",
+			engine:     dbtarget.ClickHouse,
+			connection: "?max_partitions_per_insert_block=0",
+			step:       partitions,
+			wantErr:    sessionSettingRefusal(`max_partitions_per_insert_block = "0"`),
+		},
+		{
+			name:       "24.10/a partition bound lifted",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?max_partitions_per_insert_block=0",
+			step:       partitions,
+			wantErr:    sessionSettingRefusal(`max_partitions_per_insert_block = "0"`),
 		},
 	}
 
@@ -1434,9 +1451,10 @@ func TestCheckpointShadowReplaysABOMLedCSVE2E(t *testing.T) {
 // A plain dev connection replays on both lines and on the server with Keeper
 // whose default profile sets database_replicated_allow_only_replicated_engine,
 // and so does one whose query string sets only settings that bound or report
-// the work.
+// the work: a limit the server's default leaves off, a limit below the
+// server's default bound, and a log comment.
 func TestCheckpointShadowReplaysOnABoundedConnectionE2E(t *testing.T) {
-	const bounded = "?max_execution_time=60&max_threads=2&log_comment=x"
+	const bounded = "?max_execution_time=60&max_partitions_per_insert_block=50&log_comment=x"
 	tests := []struct {
 		name       string
 		engine     dbtarget.Engine
@@ -1445,9 +1463,9 @@ func TestCheckpointShadowReplaysOnABoundedConnectionE2E(t *testing.T) {
 		{name: "26.11/a plain connection", engine: dbtarget.ClickHouse},
 		{name: "24.10/a plain connection", engine: dbtarget.ClickHouse2410},
 		{name: "26.11 with Keeper/a plain connection", engine: dbtarget.ClickHouseKeeper},
-		{name: "26.11/limits, threads and a log comment", engine: dbtarget.ClickHouse, connection: bounded},
-		{name: "24.10/limits, threads and a log comment", engine: dbtarget.ClickHouse2410, connection: bounded},
-		{name: "26.11 with Keeper/limits, threads and a log comment", engine: dbtarget.ClickHouseKeeper, connection: bounded},
+		{name: "26.11/limits and a log comment", engine: dbtarget.ClickHouse, connection: bounded},
+		{name: "24.10/limits and a log comment", engine: dbtarget.ClickHouse2410, connection: bounded},
+		{name: "26.11 with Keeper/limits and a log comment", engine: dbtarget.ClickHouseKeeper, connection: bounded},
 	}
 
 	for _, test := range tests {

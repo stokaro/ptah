@@ -1131,10 +1131,12 @@ so do a statement the server reads otherwise than the guard, a
 `allow_settings_after_format_in_insert` or `implicit_select` turned on: the
 guard cannot say where such a statement acts. A `SET` that changes what the guard's own reads
 of the session return, or the format the server reads a statement's rows in,
-and a setting whose value is a map, stay refused too. So does a session whose
-URL or settings profile changes a setting from the server's default, unless
-the setting only bounds or reports the work, such as a limit, a timeout or
-`log_comment`: the setting is not part of the history, and a replay under it,
+and a setting whose value is a map, stay refused too.
+
+A session whose URL or settings profile changes a setting from the server's
+default stays refused as well, unless the setting only bounds or reports the
+work, such as a limit no looser than the server's default or `log_comment`:
+the setting is not part of the history, and a replay under it,
 such as `wait_for_async_insert = 0` or `flatten_nested = 0`, does not show what
 the history does. The [ClickHouse page](../../databases/clickhouse/) lists the
 settings the replay allows.

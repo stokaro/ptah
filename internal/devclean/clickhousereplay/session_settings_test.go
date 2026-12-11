@@ -100,6 +100,12 @@ func TestSessionGuardValidateSession_FailurePathChangedSetting(t *testing.T) {
 			listed:  `join_algorithm = "direct,hash,parallel_hash,full_sorting_merge,grace_hash,partial_"\.\.\.`,
 		},
 		{name: "a number", changed: [][4]string{{"alter_sync", "0", "1", "UInt64"}}, listed: `alter_sync = "0"`},
+		{name: "a setting that sets the threads", changed: [][4]string{{"max_threads", "2", "auto(18)", "MaxThreads"}}, listed: `max_threads = "2"`},
+		{name: "a setting that sets the insert threads", changed: [][4]string{{"max_insert_threads", "8", "auto(18)", "MaxThreads"}}, listed: `max_insert_threads = "8"`},
+		{name: "a setting that sets the block size", changed: [][4]string{{"max_block_size", "3", "65409", "NonZeroUInt64"}}, listed: `max_block_size = "3"`},
+		{name: "a setting that sets the insert block size", changed: [][4]string{{"max_insert_block_size", "1000", "1048449", "NonZeroUInt64"}}, listed: `max_insert_block_size = "1000"`},
+		{name: "a connection timeout", changed: [][4]string{{"receive_timeout", "600", "300", "Seconds"}}, listed: `receive_timeout = "600"`},
+		{name: "a priority", changed: [][4]string{{"priority", "1", "0", "UInt64"}}, listed: `priority = "1"`},
 	}
 	for _, trusted := range []bool{false, true} {
 		for _, test := range tests {
@@ -264,3 +270,78 @@ func TestSessionGuardValidateSession_FailurePathUnreadable(t *testing.T) {
 	}
 }
 
+// A limit is allowed where it adds a bound: at any value above 0 where the
+// server's default is none, and no looser than the default where the default
+// is a bound. A maximum that 0 lifts is allowed at the default and below it,
+// above 0; a maximum strictest at 0 at the default, below it and at 0; a
+// minimum that 0 lifts at the default and above it.
+func TestSessionGuardValidateSession_HappyPathLimit(t *testing.T) {
+	tests := []struct {
+		name    string
+		setting [4]string
+	}{
+		{name: "a maximum 0 lifts, raised from a default of none", setting: [4]string{"max_rows_to_read", "1000", "0", "UInt64"}},
+		{name: "a maximum 0 lifts, at a default of none", setting: [4]string{"max_rows_to_read", "0", "0", "UInt64"}},
+		{name: "a maximum 0 lifts, as a span of time", setting: [4]string{"max_execution_time", "0.5", "0", "Seconds"}},
+		{name: "a maximum 0 lifts, at its default bound", setting: [4]string{"max_partitions_per_insert_block", "100", "100", "UInt64"}},
+		{name: "a maximum 0 lifts, below its default bound", setting: [4]string{"max_partitions_per_insert_block", "50", "100", "UInt64"}},
+		{name: "a maximum 0 lifts, at 1", setting: [4]string{"max_query_size", "1", "262144", "UInt64"}},
+		{name: "a maximum 0 lifts, below a default past 2^53", setting: [4]string{"max_table_size_to_drop", "9007199254740992", "9007199254740993", "UInt64"}},
+		{name: "a maximum strictest at 0, at its default", setting: [4]string{"max_expanded_ast_elements", "500000", "500000", "UInt64"}},
+		{name: "a maximum strictest at 0, below its default", setting: [4]string{"max_expanded_ast_elements", "1000", "500000", "UInt64"}},
+		{name: "a maximum strictest at 0, at 0", setting: [4]string{"timeout_before_checking_execution_speed", "0", "10", "Seconds"}},
+		{name: "a minimum 0 lifts, raised from a default of none", setting: [4]string{"min_execution_speed", "1000", "0", "UInt64"}},
+		{name: "a minimum 0 lifts, at its default bound", setting: [4]string{"min_execution_speed", "1000", "1000", "UInt64"}},
+		{name: "a minimum 0 lifts, above its default bound", setting: [4]string{"min_execution_speed", "5000", "1000", "UInt64"}},
+		{name: "readonly at 2", setting: [4]string{"readonly", "2", "0", "UInt64"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			server := printingServer{sent: new([]string), changed: [][4]string{test.setting}}
+
+			err := validateSession(c, server, replay.Scope{Database: "ptah_dev"})
+
+			c.Assert(err, qt.IsNil)
+		})
+	}
+}
+
+// A limit that lifts or loosens a bound the server's default sets is refused,
+// on every run: a maximum 0 lifts, raised past its default or set to 0 where
+// the default is a bound; a maximum strictest at 0, raised past its default;
+// a minimum 0 lifts, lowered below its default or set to 0 where the default
+// is a bound; and a value that is not a number or is negative.
+func TestSessionGuardValidateSession_FailurePathLimit(t *testing.T) {
+	tests := []struct {
+		name    string
+		setting [4]string
+		listed  string
+	}{
+		{name: "a maximum 0 lifts, raised past its default", setting: [4]string{"max_partitions_per_insert_block", "1000", "100", "UInt64"}, listed: `max_partitions_per_insert_block = "1000"`},
+		{name: "a maximum 0 lifts, at 0 under a default bound", setting: [4]string{"max_partitions_per_insert_block", "0", "100", "UInt64"}, listed: `max_partitions_per_insert_block = "0"`},
+		{name: "a query size raised past its default", setting: [4]string{"max_query_size", "1048576", "262144", "UInt64"}, listed: `max_query_size = "1048576"`},
+		{name: "a drop size at 0", setting: [4]string{"max_table_size_to_drop", "0", "50000000000", "UInt64"}, listed: `max_table_size_to_drop = "0"`},
+		{name: "a maximum 0 lifts, above a default past 2^53", setting: [4]string{"max_table_size_to_drop", "9007199254740993", "9007199254740992", "UInt64"}, listed: `max_table_size_to_drop = "9007199254740993"`},
+		{name: "a maximum strictest at 0, raised past its default", setting: [4]string{"max_expanded_ast_elements", "600000", "500000", "UInt64"}, listed: `max_expanded_ast_elements = "600000"`},
+		{name: "a check delay raised past its default", setting: [4]string{"timeout_before_checking_execution_speed", "20", "10", "Seconds"}, listed: `timeout_before_checking_execution_speed = "20"`},
+		{name: "a minimum 0 lifts, below its default bound", setting: [4]string{"min_execution_speed", "10", "1000", "UInt64"}, listed: `min_execution_speed = "10"`},
+		{name: "a minimum 0 lifts, at 0 under a default bound", setting: [4]string{"min_execution_speed", "0", "1000", "UInt64"}, listed: `min_execution_speed = "0"`},
+		{name: "a negative value", setting: [4]string{"max_rows_to_read", "-1", "0", "Int64"}, listed: `max_rows_to_read = "-1"`},
+		{name: "a value that is not a number", setting: [4]string{"max_rows_to_read", "auto", "0", "UInt64"}, listed: `max_rows_to_read = "auto"`},
+		{name: "a default that is not a number", setting: [4]string{"max_rows_to_read", "1000", "auto", "UInt64"}, listed: `max_rows_to_read = "1000"`},
+	}
+	for _, trusted := range []bool{false, true} {
+		for _, test := range tests {
+			t.Run(fmt.Sprintf("%s trusted=%t", test.name, trusted), func(t *testing.T) {
+				c := qt.New(t)
+				server := printingServer{sent: new([]string), changed: [][4]string{test.setting}}
+
+				err := validateSession(c, server, replay.Scope{Database: "ptah_dev", TrustedSQL: trusted})
+
+				c.Assert(err, qt.ErrorMatches, sessionRefusal(test.listed))
+				c.Assert(err, qt.ErrorIs, replay.ErrRefused)
+			})
+		}
+	}
+}

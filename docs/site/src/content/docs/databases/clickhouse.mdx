@@ -809,26 +809,29 @@ default settings profile. A history that needs another setting writes it with
 `SET` or `SETTINGS`. The rules above decide those statements, and production
 runs them the same way.
 
-The allowed families bound or report the work and change nothing else:
+The allowed families bound or report the work. A limit is allowed only where it
+adds a bound, so a URL cannot lift a bound the server sets by default: under
+`?max_partitions_per_insert_block=0`, an `INSERT` of 150 partitions, which the
+server's default of 100 refuses, stores them all. A statement over a limit fails
+and writes no row. A statement under the limit runs as it would under the
+server's default. What `0` means was measured for each limit on 26.11 and
+24.10: it lifts most limits, and it is the strictest value of
+`max_expanded_ast_elements` and `timeout_before_checking_execution_speed`. Under
+an overflow mode other than `'throw'`, `max_rows_to_read = 5` cuts an
+`INSERT ... SELECT` short and returns success. This list is generated from the
+lists the replay decides with:
 
-- **Limits** whose breach fails the statement, such as `max_execution_time`,
-  `max_memory_usage`, `max_rows_to_read`, `max_result_rows`, `max_query_size`,
-  `max_partitions_per_insert_block` and `readonly`. A statement over a limit
-  fails and writes no row. A statement under it runs as it would without the
-  limit.
-- **Overflow modes**, such as `read_overflow_mode`, at `'throw'` only. Under
-  `'break'`, `max_rows_to_read = 5` cuts an `INSERT ... SELECT` short and
-  returns success.
-- **Timeouts and threads**, such as `connect_timeout`, `receive_timeout`,
-  `lock_acquire_timeout`, `max_threads`, `max_insert_threads`,
-  `max_block_size` and `priority`. `distributed_ddl_task_timeout` is not one of
-  them: at `0`, an `ON CLUSTER` statement returns before a host runs it.
-- **Transport**: `network_compression_method`,
-  `network_zstd_compression_level`, `enable_http_compression` and
-  `max_network_bandwidth`.
-- **Reporting**, such as `log_comment`, `log_queries`, `send_logs_level`,
-  `send_progress_in_http_headers`, `send_profile_events`, and the OpenTelemetry
-  and query profiler settings.
+{/* BEGIN GENERATED CLICKHOUSE DEV SETTINGS */}
+- **Maximums that `0` lifts**, allowed above `0`, and no higher than the server's default where the default is a bound: `max_memory_usage`, `max_memory_usage_for_user`, `max_rows_to_read`, `max_bytes_to_read`, `max_rows_to_group_by`, `max_rows_to_sort`, `max_bytes_to_sort`, `max_result_rows`, `max_result_bytes`, `max_rows_in_distinct`, `max_bytes_in_distinct`, `max_rows_in_join`, `max_bytes_in_join`, `max_rows_in_set`, `max_bytes_in_set`, `max_columns_to_read`, `max_temporary_columns`, `max_temporary_non_const_columns`, `max_execution_time`, `max_estimated_execution_time`, `max_concurrent_queries_for_user`, `readonly`, `max_partitions_per_insert_block`, `max_query_size`, `max_ast_elements`, `max_subquery_depth`, `max_ast_depth`, `max_parser_depth`, `max_parser_backtracks`, `max_table_size_to_drop`, `max_partition_size_to_drop`.
+- **Maximums strictest at `0`**, allowed from `0` up to the server's default: `max_expanded_ast_elements`, `timeout_before_checking_execution_speed`.
+- **Minimums that `0` lifts**, allowed above `0`, and no lower than the server's default where the default is a bound: `min_execution_speed`, `min_execution_speed_bytes`.
+- **Overflow modes**, allowed as `throw` only: `read_overflow_mode`, `read_overflow_mode_leaf`, `group_by_overflow_mode`, `sort_overflow_mode`, `result_overflow_mode`, `distinct_overflow_mode`, `transfer_overflow_mode`, `join_overflow_mode`, `set_overflow_mode`, `timeout_overflow_mode`, `timeout_overflow_mode_leaf`.
+- **Transport**, allowed at any value: `network_compression_method`, `network_zstd_compression_level`, `enable_http_compression`, `http_zlib_compression_level`, `max_network_bandwidth`, `max_network_bandwidth_for_user`.
+- **Reporting**, allowed at any value: `log_comment`, `log_queries`, `log_queries_min_type`, `log_queries_min_query_duration_ms`, `log_queries_cut_to_length`, `log_queries_probability`, `log_query_threads`, `log_query_views`, `log_query_settings`, `log_profile_events`, `log_processors_profiles`, `log_formatted_queries`, `send_logs_level`, `send_logs_source_regexp`, `send_progress_in_http_headers`, `http_headers_progress_interval_ms`, `send_profile_events`, `calculate_text_stack_trace`, `opentelemetry_start_trace_probability`, `opentelemetry_trace_processors`, `query_profiler_real_time_period_ns`, `query_profiler_cpu_time_period_ns`, `memory_profiler_step`, `memory_profiler_sample_probability`.
+{/* END GENERATED CLICKHOUSE DEV SETTINGS */}
+
+Beside the families, these settings replay:
+
 - **`database`**, where it names the database the URL selects.
 - **What a plain connection carries.** On 26.11 the server sets
   `enable_producing_buckets_out_of_order_in_aggregation` to `0` for the
@@ -836,6 +839,18 @@ The allowed families bound or report the work and change nothing else:
   `database_replicated_allow_only_replicated_engine = 1`, which a default
   profile may set, refuses a table engine that is not replicated in a
   `Replicated` database, and replays too.
+
+A setting that splits the work into blocks or threads is refused, since the
+split shows in the stored rows. Measured on both lines, `rowNumberInBlock()`
+stores other values under `max_block_size = 3` and under `max_threads = 1` and
+`16`, and a `ReplacingMergeTree` table filled from `numbers_mt` keeps another
+row per key under `max_threads = 16` than under `1`. On 24.10, a table with
+`non_replicated_deduplication_window = 1000` keeps other rows under
+`max_block_size = 1000`. `max_insert_threads`, `max_insert_block_size` and the
+other block sizes are refused for the same reason. Connection timeouts, the
+limits of a distributed query and `distributed_ddl_task_timeout` are refused
+too: at `0`, `distributed_ddl_task_timeout` returns an `ON CLUSTER` statement
+before a host runs it.
 
 The refusal names every refused setting. It prints the value of a number, a
 boolean, a span of time or an enumeration, cut to 64 characters, and withholds
