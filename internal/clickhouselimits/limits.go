@@ -186,11 +186,11 @@ var limits = []Limit{
 	// CREATE ... AS SELECT and an INSERT that feeds a materialized view store
 	// every row with result_overflow_mode at throw and at break, on both
 	// lines. Ptah's reads of the dev database grow with what the history
-	// creates, and fail with code 396 after it applied: a history of 30 tables
+	// creates, and fail with code 396 once it applies: a history of 30 tables
 	// leaves all 31 objects behind on 24.10 under max_result_rows = 10 and
-	// under max_result_bytes = 1000, and one of 2 tables leaves both on 26.11
-	// under max_result_rows = 1, so the next run refuses a database that is
-	// not clean. Each allowed limit was run at its smallest value that lets
+	// under max_result_bytes = 1000, and a history of 2 tables leaves both on
+	// 26.11 under max_result_rows = 1, so the next run refuses a database that
+	// is not clean. Each allowed limit was run at its smallest value that lets
 	// the run reach the history, over that 30-table history, and leaves
 	// nothing behind: the cleanup lists the objects with one query of a fixed
 	// shape, over system tables, which max_rows_to_read and
