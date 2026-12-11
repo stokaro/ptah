@@ -225,6 +225,24 @@ func isConfinedClickHouseEngine(engine string) bool {
 	}
 }
 
+// identityChangeRefusal refuses EXECUTE AS, on every run. On 26.11 it runs
+// the statements after it, or the statement it holds, as another user, under
+// that user's settings profile, which the guard read the session's settings
+// without ([refuseChangedSettings]). Measured on 26.11: a user whose profile
+// sets read_overflow_mode to break, impersonated under max_rows_to_read = 5,
+// stores 65409 of an INSERT ... SELECT's 1000000 rows with success, in both
+// forms. 24.10 does not parse EXECUTE (code 62), and neither line parses an
+// EXECUTE of anything but AS, nor a SET of user or a CREATE TEMPORARY USER.
+func identityChangeRefusal() error {
+	return &replay.Refusal{
+		Dialect:   platform.ClickHouse,
+		Operation: "EXECUTE AS",
+		Reason: "it runs the statements after it, or the statement it holds, as another user under that user's " +
+			"settings profile, which the guard did not read when it checked the dev session's settings",
+		Remedy: "leave the user change out of the migration, and connect as the user the history needs",
+	}
+}
+
 // rejectClickHouseGlobalMutation refuses a statement by its first words. Under
 // [replay.Scope.TrustedSQL], GRANT, REVOKE, BACKUP, a table snapshot, a FETCH
 // and a database-wide TRUNCATE are not refused; see
@@ -254,6 +272,8 @@ func rejectClickHouseGlobalMutation(tokens []lexer.Token, scope replay.Scope) er
 			clickHouseKeywordSequenceAt(tokens, 1, "DEFAULT", "ROLE") {
 			return replay.Refuse(platform.ClickHouse, "role change")
 		}
+	case "EXECUTE":
+		return identityChangeRefusal()
 	case "TRUNCATE":
 		if !scope.TrustedSQL && (clickHouseKeywordSequenceAt(tokens, 1, "DATABASE") ||
 			clickHouseKeywordSequenceAt(tokens, 1, "ALL") ||

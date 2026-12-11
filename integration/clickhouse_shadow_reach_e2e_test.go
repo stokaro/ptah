@@ -1844,6 +1844,82 @@ func cuttingProfile(c *qt.C, adminURL, shadow string) string {
 	return name
 }
 
+// impersonatedUser creates a user whose settings profile sets
+// timeout_overflow_mode to break, and a user that may impersonate it, both with
+// every privilege on the database shadow names. It drops both when the test
+// ends, and returns the first user's name and shadow connected as the second.
+func impersonatedUser(c *qt.C, adminURL, shadow string) (string, string) {
+	c.Helper()
+	admin := connectDevDialect(c, adminURL)
+	database := databaseNameOf(c, shadow)
+	profile := cuttingProfile(c, adminURL, shadow)
+	target, impersonator := "ptah_as_"+database, "ptah_by_"+database
+	for _, statement := range []string{
+		"CREATE USER " + target + " IDENTIFIED BY '" + connectingRolePassword + "' SETTINGS PROFILE '" + profile + "'",
+		"CREATE USER " + impersonator + " IDENTIFIED BY '" + connectingRolePassword + "'",
+		"GRANT ALL ON " + database + ".* TO " + target,
+		"GRANT ALL ON " + database + ".* TO " + impersonator,
+		"GRANT IMPERSONATE ON " + target + " TO " + impersonator,
+	} {
+		_, err := admin.ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	}
+	c.Cleanup(func() {
+		_, err := admin.ExecContext(context.WithoutCancel(c.Context()), "DROP USER IF EXISTS "+target+", "+impersonator)
+		c.Check(err, qt.IsNil)
+	})
+	return target, connectedAs(c, shadow, impersonator)
+}
+
+// EXECUTE AS runs what follows it as another user, under that user's settings
+// profile, which the replay did not read when it checked the session: under the
+// dev URL's max_execution_time = 1, an impersonated user whose profile sets
+// timeout_overflow_mode to break stores none of an INSERT's rows and returns
+// success. The replay refuses it on every run, in both forms. 24.10 parses
+// neither EXECUTE AS nor GRANT IMPERSONATE.
+func TestCheckpointShadowRefusesExecuteAsE2E(t *testing.T) {
+	const (
+		uncut = "INSERT INTO local_t SELECT toString(number) FROM numbers(3000) WHERE sleepEachRow(0.001) = 0 " +
+			"SETTINGS max_threads = 1, max_block_size = 100"
+		alone   = "EXECUTE AS %[1]s;\n" + uncut
+		holding = "EXECUTE AS %[1]s " + uncut
+	)
+	tests := []struct {
+		name string
+		step string
+		env  []string
+	}{
+		{name: "26.11/alone", step: alone},
+		{name: "26.11/holding the statement", step: holding},
+		{name: "26.11/alone, trusted", step: alone, env: []string{"PTAH_TRUST_REPLAY_SQL=1"}},
+		{name: "26.11/holding the statement, trusted", step: holding, env: []string{"PTAH_TRUST_REPLAY_SQL=1"}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, dbtarget.ClickHouse)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			target, connection := impersonatedUser(c, adminURL, shadow)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+				{fmt.Sprintf(test.step, target)},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(os.Environ(), test.env...)},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", connection+"?max_execution_time=1",
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, `(?s).*rejects EXECUTE AS because it runs the statements after it, or the `+
+				`statement it holds, as another user under that user's settings profile.*`)
+		})
+	}
+}
+
 // The statement a session limit cuts replays on a run that trusts its SQL
 // where the dev URL bounds no limit its overflow mode cuts, and where it
 // bounds one of another mode.

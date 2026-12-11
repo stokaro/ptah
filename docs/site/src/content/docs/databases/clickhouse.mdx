@@ -870,6 +870,16 @@ to `'break'` leaves an `INSERT` of 3000 rows under `sleepEachRow` with none
 stored. The limits on a result, `max_result_rows` and `max_result_bytes`, cut
 no row a history stores, so their mode is not read.
 
+`EXECUTE AS` is refused on every run, with or without such a limit. On 26.11 it
+runs the statements after it, or the statement it holds, as another user,
+under that user's settings profile, which the replay did not read when it
+checked the dev session. Measured on 26.11: impersonating a user whose profile
+sets `read_overflow_mode` to `'break'`, under `max_rows_to_read = 5`, an
+`INSERT ... SELECT` stores 65409 of 1000000 rows and returns success, in both
+forms. 24.10 does not parse `EXECUTE`. `SET ROLE`, `SET ROLE NONE`,
+`SET ROLE DEFAULT` and `SET DEFAULT ROLE` are refused on every run as well.
+Neither line accepts `SET user` or `CREATE TEMPORARY USER`.
+
 A setting that splits the work into blocks or threads is refused, since the
 split shows in the stored rows. Measured on both lines, `rowNumberInBlock()`
 stores other values under `max_block_size = 3` and under `max_threads = 1` and
