@@ -1852,6 +1852,41 @@ func TestCheckpointShadowRefusesALimitThatLeavesResidueE2E(t *testing.T) {
 	}
 }
 
+// A column limit below the 5 columns of the guard's read of the session's
+// settings fails that read with code 161, where the connection's first read
+// passes, and the hint names a limit in the URL's query string or the settings
+// profile. migrations validate reaches the guard's read before it reads the
+// dev database, which checkpoint checks first.
+func TestMigrationsValidateNamesAColumnLimitAtTheGuardReadE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"}})
+			hashed := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "migrations", "hash", "--dir", dir)
+			c.Assert(hashed.ExitCode, qt.Equals, 0, historyComment(hashed))
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "validate",
+				"--dir", dir,
+				"--dev-url", shadow+"?max_columns_to_read=1",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, `(?s).*read the settings the dev session changes: code: 161, .*; a limit in the `+
+				`URL's query string or in the settings profile of the connection's user stopped the read\n.*`)
+		})
+	}
+}
+
 // remoteSource is the first step of a history that reads its table s through
 // another server: s holds 1000000 rows, and t takes what the read returns.
 var remoteSource = []string{

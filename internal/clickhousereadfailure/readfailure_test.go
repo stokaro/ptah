@@ -39,6 +39,12 @@ func TestHint(t *testing.T) {
 			want:   unknownURLLimit,
 		},
 		{
+			name:   "a column limit, the URL unknown",
+			err:    &clickhousedriver.Exception{Code: 161, Message: "Limit for number of columns to read exceeded. Requested: 5, maximum: 1"},
+			origin: clickhousereadfailure.UnknownURL(),
+			want:   unknownURLLimit,
+		},
+		{
 			name:   "an AST depth limit, the URL unknown",
 			err:    &clickhousedriver.Exception{Code: 167, Message: "AST is too deep. Maximum: 10"},
 			origin: clickhousereadfailure.UnknownURL(),

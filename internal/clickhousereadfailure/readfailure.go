@@ -95,8 +95,10 @@ const unreadableEnumValue = "Unexpected value of "
 // max_result_bytes=1, at the first read on 26.11 and at the replay guard's
 // read of system.settings on 24.10, and 241 (MEMORY_LIMIT_EXCEEDED) for
 // max_memory_usage=1 at the guard's read on 26.11, where the first read
-// passes. 167 is max_ast_depth=10 at the guard's read on both lines.
-var limitCodes = []int32{165, 167, 168, 241, 306, 396, 718}
+// passes. 167 is max_ast_depth=10 at the guard's read on both lines, and 161
+// (TOO_MANY_COLUMNS) is max_columns_to_read=1 to 4 there, since that read
+// reads 5 columns, with the first read passing.
+var limitCodes = []int32{161, 165, 167, 168, 241, 306, 396, 718}
 
 // limitMessages tell a limit apart where its code is shared: code 36 with
 // "Query tree is too big" for max_expanded_ast_elements=0, which is also the
