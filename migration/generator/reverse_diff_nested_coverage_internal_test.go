@@ -50,6 +50,11 @@ var nestedCoverageExempt = map[string]string{
 	// Set only on the read's partial revokes, which a rollback carries as the
 	// forward diff holds them: it runs against the same database.
 	"GrantRef.Denied": "the read's partial revokes reach a rollback as they are, marker included",
+	// The holders of the name a CHECK the server named comes back under are
+	// read only for such a CHECK. A rollback adds the CHECK back unnamed, so
+	// the server names it again, or under the name the server gave it before,
+	// and asks no holder either way.
+	"TableDiff.CheckNameHolders": "a rollback adds no CHECK under a name another constraint can hold",
 }
 
 // TestReverseSchemaDiff_NamesEveryFieldOfEveryDiffElement is the half of the

@@ -109,19 +109,19 @@ func recordServerNamedCheck(
 
 // checkNameHolders answers, in the order database lists them, the constraints
 // and the named defaults of database that hold name in the schema of the table
-// of held, a CHECK the server named, other than held. A default is answered as
-// a constraint of type DEFAULT on the table of its column. Names compare
-// without regard to case, as SQL Server compares them under its default
-// collation.
+// of held, a CHECK the server named. A default is answered as a constraint of
+// type DEFAULT on the table of its column. Names compare without regard to
+// case, as SQL Server compares them under its default collation, so held is
+// among them where name is its own in another case; a planner takes a CHECK
+// declared under its own name for one it keeps, and reads no holder for it.
 func checkNameHolders(database *catalog.Database, name string, held catalog.Constraint, semantics identifier.Semantics) []catalog.Constraint {
 	if database == nil {
 		return nil
 	}
 	wanted := constraintscope.Identity(semantics, held.QualifiedTableName(), name)
-	self := constraintscope.Identity(semantics, held.QualifiedTableName(), held.Name)
 	holds := func(table, holder string) bool {
 		identity := constraintscope.Identity(semantics, table, holder)
-		return identity != self && identity.Schema == wanted.Schema && strings.EqualFold(identity.Name, wanted.Name)
+		return identity.Schema == wanted.Schema && strings.EqualFold(identity.Name, wanted.Name)
 	}
 	var holders []catalog.Constraint
 	for _, constraint := range database.Constraints {

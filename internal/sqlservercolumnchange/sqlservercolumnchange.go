@@ -164,7 +164,7 @@ func ReleasedCheckName(diff *difftypes.SchemaDiff, table difftypes.TableDiff, he
 	declared, paired := table.ServerNamedChecks[held.Name]
 	switch {
 	case paired && held.GeneratedName:
-		return declared, declared != "" && free(diff, table, held, declared, semantics)
+		return declared, declared != "" && free(diff, table, declared, semantics)
 	case paired:
 		return declared, true
 	case held.GeneratedName:
@@ -294,7 +294,7 @@ func RefusalOf(diff *difftypes.SchemaDiff, table difftypes.TableDiff, held catal
 		return Refusal{}
 	}
 	refusal := Refusal{Name: declared, TooLong: utf8.RuneCountInString(declared) > maxNameLength}
-	refusal.Holder, _ = nameHolder(diff, table, held, declared, semantics)
+	refusal.Holder, _ = nameHolder(diff, table, declared, semantics)
 	return refusal
 }
 
@@ -330,38 +330,33 @@ func NameHolders(dialect string, diff *difftypes.SchemaDiff, semantics identifie
 	return holders
 }
 
-// free reports whether name, the name held is to come back under on table,
+// free reports whether name, the name a CHECK of table is to come back under,
 // is one SQL Server takes when the CHECK comes back after the column change:
 // at most 128 characters long, and held by no constraint at that point
 // ([nameHolder]).
-func free(diff *difftypes.SchemaDiff, table difftypes.TableDiff, held catalog.Constraint, name string, semantics identifier.Semantics) bool {
+func free(diff *difftypes.SchemaDiff, table difftypes.TableDiff, name string, semantics identifier.Semantics) bool {
 	if utf8.RuneCountInString(name) > maxNameLength {
 		return false
 	}
-	_, taken := nameHolder(diff, table, held, name, semantics)
+	_, taken := nameHolder(diff, table, name, semantics)
 	return !taken
 }
 
-// nameHolder answers the constraint other than held that still holds name in
-// the schema of table when held comes back under it, after the column change,
+// nameHolder answers the constraint that still holds name in the schema of
+// table when a CHECK of table comes back under it, after the column change,
 // and false where none does. SQL Server holds constraint names per schema,
 // without regard to case under the default collation, and refuses a second
-// constraint of a name with error 2714 while the first stands.
+// constraint of a name with error 2714 while the first stands. The CHECK
+// itself never holds name: one declared under its own name, in any case, keeps
+// that name ([declaresName]) and is not asked about.
 //
 // It reads every constraint the database holds: those of table, of the
 // tables diff changes or drops, and of the tables diff does not touch, which
 // the comparison records ([difftypes.TableDiff.CheckNameHolders]), defaults
 // included. Each holds the name unless [fate] finds the plan drops it ahead
 // of the column changes.
-func nameHolder(
-	diff *difftypes.SchemaDiff,
-	table difftypes.TableDiff,
-	held catalog.Constraint,
-	name string,
-	semantics identifier.Semantics,
-) (Holder, bool) {
+func nameHolder(diff *difftypes.SchemaDiff, table difftypes.TableDiff, name string, semantics identifier.Semantics) (Holder, bool) {
 	wanted := constraintscope.Identity(semantics, table.TableName, name)
-	self := constraintscope.Identity(semantics, table.TableName, held.Name)
 	candidates := make([]Holder, 0, len(table.Current.Constraints))
 	for _, constraint := range table.Current.Constraints {
 		candidates = append(candidates, Holder{Table: table.TableName, Name: constraint.Name, Type: constraint.Type})
@@ -386,7 +381,7 @@ func nameHolder(
 	}
 	for _, candidate := range candidates {
 		identity := constraintscope.Identity(semantics, candidate.Table, candidate.Name)
-		if identity == self || !sameName(identity, wanted) {
+		if !sameName(identity, wanted) {
 			continue
 		}
 		released, kept := fate(diff, candidate.Table, candidate.Name, identity.Table != wanted.Table, semantics)

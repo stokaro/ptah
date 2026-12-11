@@ -34,6 +34,7 @@ func TestTableDiff_HasChangesReadsEveryField(t *testing.T) {
 		"Current":            false, // the table as observed before the change
 		"ColumnKeyNames":     false, // goes with a column change ColumnsAdded or ColumnsModified carries
 		"ServerNamedChecks":  false, // the pairing a column change that moves a CHECK reads
+		"CheckNameHolders":   false, // what holds the name of such a pairing, which the same change reads
 	}
 
 	// One non-zero value per field kind. A field of a kind not listed here
@@ -48,9 +49,10 @@ func TestTableDiff_HasChangesReadsEveryField(t *testing.T) {
 		reflect.Pointer: func(fieldType reflect.Type) reflect.Value {
 			return reflect.New(fieldType.Elem())
 		},
+		// One entry makes a map non-empty, whatever its element holds.
 		reflect.Map: func(fieldType reflect.Type) reflect.Value {
 			value := reflect.MakeMap(fieldType)
-			value.SetMapIndex(reflect.ValueOf("email"), reflect.ValueOf("users_email_key"))
+			value.SetMapIndex(reflect.ValueOf("email"), reflect.Zero(fieldType.Elem()))
 			return value
 		},
 		// Desired and Current are made non-zero by naming their table. A
