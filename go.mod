@@ -14,8 +14,8 @@ require (
 	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0
 	github.com/ClickHouse/clickhouse-go/v2 v2.52.0
 	github.com/aws/aws-sdk-go-v2 v1.49.1
-	github.com/aws/aws-sdk-go-v2/config v1.33.29
-	github.com/aws/aws-sdk-go-v2/service/ssm v1.85.0
+	github.com/aws/aws-sdk-go-v2/config v1.33.30
+	github.com/aws/aws-sdk-go-v2/service/ssm v1.85.1
 	github.com/aws/smithy-go v1.29.0
 	github.com/bufbuild/protocompile v0.14.1
 	github.com/frankban/quicktest v1.14.6
@@ -63,7 +63,7 @@ require (
 
 require (
 	cloud.google.com/go v0.123.0 // indirect
-	cloud.google.com/go/auth v0.24.5 // indirect
+	cloud.google.com/go/auth v0.24.6 // indirect
 	cloud.google.com/go/auth/oauth2adapt v0.3.1 // indirect
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
 	cloud.google.com/go/iam v1.15.1 // indirect
@@ -82,18 +82,18 @@ require (
 	github.com/apparentlymart/go-textseg/v15 v15.0.0 // indirect
 	github.com/apparentlymart/go-textseg/v17 v17.0.1 // indirect
 	github.com/atotto/clipboard v0.1.4 // indirect
-	github.com/aws/aws-sdk-go-v2/credentials v1.21.10 // indirect
+	github.com/aws/aws-sdk-go-v2/credentials v1.21.11 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.13 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.16 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.16 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.16 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.28 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.16 // indirect
-	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.52.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.52.1 // indirect
 	github.com/aws/aws-sdk-go-v2/service/signin v1.15.0 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sso v1.40.0 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.45.0 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sts v1.56.0 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sts v1.56.1 // indirect
 	github.com/aymerick/douceur v0.2.0 // indirect
 	github.com/bits-and-blooms/bitset v1.30.0 // indirect
 	github.com/catppuccin/go v0.3.0 // indirect
@@ -160,7 +160,7 @@ require (
 	github.com/mitchellh/go-wordwrap v1.0.1 // indirect
 	github.com/mitchellh/hashstructure/v2 v2.0.2 // indirect
 	github.com/muesli/cancelreader v0.2.2 // indirect
-	github.com/ncruces/go-strftime v1.2.0 // indirect
+	github.com/ncruces/go-strftime v1.2.1 // indirect
 	github.com/oklog/run v1.2.0 // indirect
 	github.com/paulmach/orb v0.14.0 // indirect
 	github.com/pierrec/lz4/v4 v4.1.35 // indirect
@@ -174,7 +174,7 @@ require (
 	github.com/sergi/go-diff v1.4.5 // indirect
 	github.com/shopspring/decimal v1.6.0 // indirect
 	github.com/skeema/knownhosts v1.3.3 // indirect
-	github.com/srwiley/oksvg v0.0.0-20261208180523-8676191e0c1f // indirect
+	github.com/srwiley/oksvg v0.0.0-20261210181853-9c80e0ef424a // indirect
 	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592 // indirect
 	github.com/stokaro/teststyle v0.2.0 // indirect
 	github.com/xanzy/ssh-agent v0.3.3 // indirect
@@ -189,22 +189,22 @@ require (
 	go.opentelemetry.io/otel/log v1.48.0 // indirect
 	go.opentelemetry.io/otel/metric v1.48.0 // indirect
 	go.opentelemetry.io/otel/sdk/metric v1.48.0 // indirect
-	golang.org/x/exp v0.0.0-20261206190424-7640f1e0f9bf // indirect
+	golang.org/x/exp v0.0.0-20261210151726-b1bff2ab1152 // indirect
 	golang.org/x/image v0.49.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/telemetry v0.0.0-20261209163622-71384a4e5764 // indirect
+	golang.org/x/telemetry v0.0.0-20261211134055-24ec0bb290ec // indirect
 	golang.org/x/time v0.16.0 // indirect
-	golang.org/x/vuln v1.10.0 // indirect
+	golang.org/x/vuln v1.11.0 // indirect
 	golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da // indirect
-	google.golang.org/api v0.317.0 // indirect
+	google.golang.org/api v0.318.0 // indirect
 	google.golang.org/genproto v0.0.0-20261208174415-ec42e8b014cb // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261208174415-ec42e8b014cb // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb // indirect
-	google.golang.org/grpc v1.85.1 // indirect
+	google.golang.org/grpc v1.86.0 // indirect
 	gopkg.in/warnings.v0 v0.1.2 // indirect
 	modernc.org/libc v1.83.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
-	modernc.org/memory v1.13.1 // indirect
+	modernc.org/memory v1.13.2 // indirect
 )
 
 tool (
