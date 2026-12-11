@@ -109,6 +109,9 @@ type refusedSetting struct {
 	reason string
 	// everyRun reports a refusal that a run trusting its SQL keeps.
 	everyRun bool
+	// placeholder reports a value that is a query parameter placeholder,
+	// refused for that ([placeholderReason]) rather than for the setting.
+	placeholder bool
 }
 
 const (
@@ -130,7 +133,8 @@ const (
 // clause in tokens ([settingsLists]) and returns the first one the guard
 // refuses:
 //
-//   - a value that is a map, {...}, in a SET or in SETTINGS, on every run;
+//   - a value that is a query parameter placeholder, {name:Type}, or a map,
+//     {...}, in a SET or in SETTINGS, on every run;
 //   - a [sqlTextSettings] or [formatOverrideSettings] setting, in a SET on
 //     every run and in SETTINGS on a run that does not trust its SQL;
 //   - in a SET, page, a [sessionReadSettings] setting or an overflow mode
@@ -159,6 +163,8 @@ func readSettingAssignment(tokens []lexer.Token) (refusedSetting, bool) {
 				continue
 			}
 			switch {
+			case assignment.value != noValue && placeholderAt(tokens, assignment.value):
+				return refusedSetting{name: name, everyRun: true, placeholder: true}, true
 			case assignment.value != noValue && tokens[assignment.value].MatchOperatorValue("{"):
 				return refusedSetting{name: name, reason: mapValueReason, everyRun: true}, true
 			case grammarSettings[name] != "" && !setToFalse(tokens, assignment):
@@ -209,6 +215,9 @@ func refuseReadSetting(tokens []lexer.Token, scope replay.Scope) error {
 	setting, refused := readSettingAssignment(tokens)
 	if !refused || scope.TrustedSQL && !setting.everyRun {
 		return nil
+	}
+	if setting.placeholder {
+		return queryParameterRefusal("query parameter", placeholderReason)
 	}
 	return &replay.Refusal{
 		Dialect:   platform.ClickHouse,

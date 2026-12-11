@@ -14,6 +14,9 @@ import (
 // SET of a setting that cuts or pages what later reads return, and a map
 // value anywhere, are refused on every run.
 func TestGuardValidate_FailurePathReadSetting(t *testing.T) {
+	const placeholderRefusal = `clickhouse migration replay rejects query parameter because the server fills in the ` +
+		`\{name:Type\} placeholder after it parses the statement, .*; write the names and values into the statement ` +
+		`in place of the placeholders`
 	tests := []struct {
 		name      string
 		statement string
@@ -68,6 +71,23 @@ func TestGuardValidate_FailurePathReadSetting(t *testing.T) {
 			statement: "INSERT INTO ptah_dev.t SELECT 1 SETTINGS http_response_headers = {'a': 'b'}",
 			trusted:   true,
 			wantErr:   `clickhouse migration replay rejects http_response_headers setting because its value is a map.*`,
+		},
+		{
+			name:      "a profile placeholder in a statement's SETTINGS on a trusted run",
+			statement: "INSERT INTO ptah_dev.t SELECT 1 SETTINGS profile = {p:String}",
+			trusted:   true,
+			wantErr:   placeholderRefusal,
+		},
+		{
+			name:      "an overflow mode placeholder in a statement's SETTINGS",
+			statement: "INSERT INTO ptah_dev.t SELECT 1 SETTINGS read_overflow_mode = {m:String}",
+			wantErr:   placeholderRefusal,
+		},
+		{
+			name:      "a placeholder with spaces in a SET on a trusted run",
+			statement: "SET max_threads = { n : UInt64 }",
+			trusted:   true,
+			wantErr:   placeholderRefusal,
 		},
 		{
 			name:      "a session limit",

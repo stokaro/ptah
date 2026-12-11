@@ -67,6 +67,13 @@ func refuseQueryParameterSet(tokens []lexer.Token) error {
 	return nil
 }
 
+// placeholderReason says why a statement that holds a placeholder is
+// refused, wherever the placeholder stands: in the statement's SQL, or as the
+// value of a setting ([readSettingAssignment]).
+const placeholderReason = "the server fills in the {name:Type} placeholder after it parses the statement, from " +
+	"values the session or the statement's SETTINGS hold, so neither the guard nor formatQuery reads what the " +
+	"statement acts on"
+
 // refuseQueryParameter refuses a statement that holds a query parameter
 // placeholder ([placeholderAt]) outside the query of a plain view and the rows
 // of an INSERT.
@@ -75,10 +82,7 @@ func refuseQueryParameter(tokens []lexer.Token) error {
 	sql := sqlTokens(tokens)
 	for index := range sql {
 		if placeholderAt(sql, index) && (stored < 0 || index < stored) {
-			return queryParameterRefusal("query parameter",
-				"the server fills in the {name:Type} placeholder after it parses the statement, from "+
-					"values the session or the statement's SETTINGS hold, so neither the guard nor "+
-					"formatQuery reads what the statement acts on")
+			return queryParameterRefusal("query parameter", placeholderReason)
 		}
 	}
 	return nil
