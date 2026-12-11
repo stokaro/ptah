@@ -57,16 +57,22 @@ func TestSessionGuardValidateSession_FailurePathChangedSetting(t *testing.T) {
 			wantErr: `the dev session changes the setting dialect .*: the server reads every later statement of the session in that language, .*`,
 		},
 		{
-			name:    "limit, which reads as 0",
+			name:    "limit, whose value the read does not see",
 			changed: [][3]string{{"limit", "UInt64", "0"}},
 			trusted: true,
-			wantErr: `the dev session changes the setting limit from the server's default \(system.settings reads "0"\).*: it changes what every later read of the session returns, .*`,
+			wantErr: `the dev session changes the setting limit from the server's default \(it is set, and the server hides its value from this read\), .*: it changes what every later read of the session returns, .*`,
+		},
+		{
+			name:    "offset, whose value the read does not see",
+			changed: [][3]string{{"offset", "UInt64", "0"}},
+			trusted: true,
+			wantErr: `the dev session changes the setting offset from the server's default \(it is set, and the server hides its value from this read\), .*: it changes what every later read of the session returns, .*`,
 		},
 		{
 			name:    "page",
-			changed: [][3]string{{"page", "Double", "1"}},
+			changed: [][3]string{{"page", "Double", "0"}},
 			trusted: true,
-			wantErr: `the dev session changes the setting page .*: every later query of the session pages its result: .*`,
+			wantErr: `the dev session changes the setting page from the server's default \(it is set, and the server hides its value from this read\), .*: every later query of the session pages its result: .*`,
 		},
 		{
 			name:    "a result filter",

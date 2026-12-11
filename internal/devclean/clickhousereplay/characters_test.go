@@ -22,8 +22,9 @@ var serverWhitespace = []rune{
 // unreadCharacterPositions are the places a character the server skips hides
 // a token from a reader that does not skip it, %s standing for the
 // character: between FROM and a qualified name, between a function's name and
-// its parenthesis, between a format name and SETTINGS, after VALUES, and in
-// the rows of VALUES and of FORMAT Values, which the server evaluates.
+// its parenthesis, between a format name and SETTINGS or the line break that
+// ends the format's line, after VALUES, and in the rows of VALUES and of
+// FORMAT Values, which the server evaluates.
 var unreadCharacterPositions = []struct {
 	name      string
 	statement string
@@ -34,6 +35,7 @@ var unreadCharacterPositions = []struct {
 		name:      "between a format name and SETTINGS",
 		statement: "INSERT INTO ptah_dev.t FORMAT CSV%sSETTINGS input_format_record_errors_file_path = 'x.log'\n1",
 	},
+	{name: "on a format's line before its line break", statement: "INSERT INTO ptah_dev.t FORMAT CSV \t%s\n1,\"a\""},
 	{name: "after VALUES", statement: "INSERT INTO ptah_dev.t VALUES%sSETTINGS max_threads = 2 (1)"},
 	{
 		name:      "in a row of VALUES",
@@ -116,6 +118,8 @@ func TestGuardValidate_HappyPathUnreadCharacter(t *testing.T) {
 		{name: "in a line comment", statement: "CREATE TABLE ptah_dev.t (n UInt64) ENGINE = MergeTree ORDER BY n -- a%sb"},
 		{name: "in a block comment", statement: "CREATE TABLE ptah_dev.t /* a%sb */ (n UInt64) ENGINE = MergeTree ORDER BY n"},
 		{name: "in CSV rows", statement: "INSERT INTO ptah_dev.t FORMAT CSV\n\"x\",a%sb"},
+		{name: "at the start of CSV rows", statement: "INSERT INTO ptah_dev.t FORMAT CSV\n%s1,\"a\"\n2,\"b\""},
+		{name: "at the start of CSV rows after spaces and a CRLF", statement: "INSERT INTO ptah_dev.t FORMAT CSV \t\r\n%s1,\"a\""},
 		{name: "in TSV rows on the format's line", statement: "INSERT INTO ptah_dev.t FORMAT TSV x%sy"},
 		{name: "between FROM and the dev database on a trusted run", statement: "INSERT INTO ptah_dev.t SELECT * FROM%sptah_dev.s", trusted: true},
 	}

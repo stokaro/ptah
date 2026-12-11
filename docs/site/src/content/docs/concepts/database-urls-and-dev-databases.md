@@ -1134,8 +1134,12 @@ so do a statement the server reads otherwise than the guard, a
 guard cannot say where such a statement acts. A `SET` that changes what the guard's own reads
 of the session return, or the format the server reads a statement's rows in,
 and a setting whose value is a map, stay refused too, and so does a session
-whose URL or settings profile sets one of them; the
-[ClickHouse page](../../databases/clickhouse/) lists them.
+whose URL or settings profile sets one of them. So does a session whose URL or
+settings profile sets a setting under which a statement succeeds while the
+server drops, defers or skips its work, such as `wait_for_async_insert = 0`:
+the setting is not part of the history, and a replay under it does not show
+what the history does. The [ClickHouse page](../../databases/clickhouse/) lists
+them.
 
 On MySQL and MariaDB these refusals hold for a statement as the history writes
 it. The guard does not read the SQL that a statement builds and runs, and

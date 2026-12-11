@@ -1283,6 +1283,99 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 	}
 }
 
+// A setting of the shadow URL under which a statement succeeds while the
+// server drops or defers its work is refused before the replay runs a
+// statement, on a run that trusts its SQL too. Each history fails as written:
+// the INSERT's throwIf fires, or its second CSV row has a field too many.
+// Under async_insert=1&wait_for_async_insert=0 the INSERT returns success and
+// stores nothing, and under input_format_allow_errors_num=100 it stores the
+// first row alone.
+func TestCheckpointShadowRefusesASettingThatHidesFailedWorkE2E(t *testing.T) {
+	const (
+		asyncInsert = "INSERT INTO local_t VALUES (toString(throwIf(1, 'x')))"
+		badCSVRow   = "INSERT INTO local_t FORMAT CSV\n\"a\"\n\"b\",\"c\""
+		asyncErr    = `(?s).*the dev session sets wait_for_async_insert to "0", .*: INSERT returns before the server parses or writes its rows: .*; remove the setting from the URL or the profile.*`
+		errorsErr   = `(?s).*the dev session sets input_format_allow_errors_num to "100", .*: INSERT drops up to that many rows it cannot parse: .*; remove the setting from the URL or the profile.*`
+	)
+	trusted := []string{"PTAH_TRUST_REPLAY_SQL=1"}
+	tests := []struct {
+		name       string
+		engine     dbtarget.Engine
+		connection string
+		insert     string
+		env        []string
+		wantErr    string
+	}{
+		{name: "26.11/an async insert that does not wait", engine: dbtarget.ClickHouse, connection: "?async_insert=1&wait_for_async_insert=0", insert: asyncInsert, wantErr: asyncErr},
+		{name: "24.10/an async insert that does not wait", engine: dbtarget.ClickHouse2410, connection: "?async_insert=1&wait_for_async_insert=0", insert: asyncInsert, wantErr: asyncErr},
+		{name: "26.11/rows dropped as errors", engine: dbtarget.ClickHouse, connection: "?input_format_allow_errors_num=100", insert: badCSVRow, wantErr: errorsErr},
+		{name: "24.10/rows dropped as errors", engine: dbtarget.ClickHouse2410, connection: "?input_format_allow_errors_num=100", insert: badCSVRow, wantErr: errorsErr},
+		{name: "26.11 trusted/an async insert that does not wait", engine: dbtarget.ClickHouse, connection: "?async_insert=1&wait_for_async_insert=0", insert: asyncInsert, env: trusted, wantErr: asyncErr},
+		{name: "24.10 trusted/rows dropped as errors", engine: dbtarget.ClickHouse2410, connection: "?input_format_allow_errors_num=100", insert: badCSVRow, env: trusted, wantErr: errorsErr},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+				{test.insert},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: inlineDiskTimeout, Env: append(os.Environ(), test.env...)},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow+test.connection,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, test.wantErr)
+			c.Assert(got.Stderr, qt.Not(qt.Matches), `(?s).*PTAH_TRUST_REPLAY_SQL.*`)
+		})
+	}
+}
+
+// The server's data starts on the line after the format name, past the
+// spaces and tabs that follow it, so a CSV payload that starts with U+FEFF
+// there is data: the server skips the mark and inserts both rows. The replay
+// reads the format's line alone, replays the history, and the history applied
+// to a database stores both rows.
+func TestCheckpointShadowReplaysABOMLedCSVE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			target := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE people (id UInt64, name String) ENGINE = MergeTree ORDER BY id"},
+				{"INSERT INTO people FORMAT CSV\n\ufeff1,\"a\"\n2,\"b\""},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+			up := runPtahIn(c, "migrations", "up", "--db-url", target, "--migrations-dir", dir)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(up.ExitCode, qt.Equals, 0, historyComment(up))
+			c.Assert(catalogReadBack(c, target, []string{"SELECT concat(toString(id), ',', name) FROM people"}), qt.DeepEquals, [][]string{{"1,a", "2,b"}})
+		})
+	}
+}
+
 // A number the shadow URL's query string sets changes nothing the replay
 // reads, and the history replays on both lines.
 func TestCheckpointShadowReplaysWithANumberOnTheConnectionE2E(t *testing.T) {

@@ -39,9 +39,10 @@ import (
 //     with every row but the changed ones, its own included, so the read takes
 //     the filters from getSetting, which reads the session's value rather than
 //     a table;
-//   - limit, and page with it, read as 0 inside the query that reads them,
-//     since the server applies them to the query's result alone, and are
-//     listed as changed;
+//   - limit, offset and page are listed as changed, and read as 0 inside the
+//     query that reads them, since the server applies them to the query's
+//     result and clears them for the read of system.settings
+//     ([hiddenValueSettings]);
 //   - dialect = 'kusto' or 'prql' fails the read with code 344 on 26.11, which
 //     names enable_kusto_dialect or enable_prql_dialect, and with a syntax
 //     error on 24.10; use_query_cache = 1 fails it with code 719;
@@ -104,10 +105,18 @@ func readChangedSettings(ctx context.Context, session replay.Session) ([]changed
 	return settings, nil
 }
 
+// hiddenValueSettings are the settings whose value the server hides from the
+// guard's read of system.settings: it applies them to the result of the
+// query that reads them and clears them for its source, so the read lists
+// them as changed with the value 0.
+var hiddenValueSettings = map[string]bool{"limit": true, "offset": true, "page": true}
+
 // refuseChangedSettings refuses a run under scope on session when session
-// changes a setting that the guard refuses a SET of, under the same scope: on
-// every run, a setting a SET of which is refused on every run, and on a run
-// that does not trust its SQL, a setting the type rule refuses too
+// changes a setting that lets a statement succeed while the server drops,
+// defers or skips its work, on every run ([fidelitySettings]), or a setting
+// that the guard refuses a SET of, under the same scope: on every run, a
+// setting a SET of which is refused on every run, and on a run that does not
+// trust its SQL, a setting the type rule refuses too
 // ([settingCatalog.refusal]). database is accepted where it names the
 // database the dev URL selects, which is what the URL sets it to.
 func refuseChangedSettings(ctx context.Context, session replay.Session, scope replay.Scope) error {
@@ -119,15 +128,28 @@ func refuseChangedSettings(ctx context.Context, session replay.Session, scope re
 		if setting.name == "database" && setting.value == scope.Database {
 			continue
 		}
+		if fidelity, ok := fidelitySettings[setting.name]; ok && fidelity.refused(setting.value) {
+			return &replay.SessionRefusal{Reason: fmt.Sprintf(
+				"the dev session sets %s to %q, which the dev URL's query string or a settings profile of the "+
+					"connection's user sets, not the history: %s; a replay under it reports success for work the "+
+					"server drops, defers or skips, so it does not show what the history does; remove the setting "+
+					"from the URL or the profile",
+				setting.name, setting.value, fidelity.effect,
+			)}
+		}
 		reason := changedSettingRefusal(setting, scope)
 		if reason == "" {
 			continue
 		}
+		read := fmt.Sprintf("system.settings reads %q", setting.value)
+		if hiddenValueSettings[setting.name] {
+			read = "it is set, and the server hides its value from this read"
+		}
 		return &replay.SessionRefusal{Reason: fmt.Sprintf(
-			"the dev session changes the setting %s from the server's default (system.settings reads %q), "+
+			"the dev session changes the setting %s from the server's default (%s), "+
 				"which the dev URL's query string or a settings profile of the connection's user sets, and the "+
 				"clickhouse replay guard refuses a SET of it: %s; remove the setting from the URL or the profile",
-			setting.name, setting.value, reason,
+			setting.name, read, reason,
 		)}
 	}
 	return nil
