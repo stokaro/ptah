@@ -264,8 +264,8 @@ func TestSessionGuardValidateSession_FailurePathUnreadable(t *testing.T) {
 		{
 			name: "a read a memory limit stops",
 			err:  &clickhousedriver.Exception{Code: 241, Message: "Query memory limit exceeded: would use 1.62 MiB"},
-			wantErr: `read the settings the dev session changes: code: 241, .*; a limit in the URL's query string or in ` +
-				`the settings profile of the connection's user stopped the read`,
+			wantErr: `read the settings the dev session changes: code: 241, .*; max_memory_usage in the URL's query string ` +
+				`or in the settings profile of the connection's user stopped the read`,
 		},
 		{
 			name: "a read a result limit stops",

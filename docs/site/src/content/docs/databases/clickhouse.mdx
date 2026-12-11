@@ -1012,7 +1012,11 @@ Some settings change the read itself, and the replay names them where it can:
   `max_memory_usage=1` does on 24.10 and `readonly=1` on both lines. Every
   read and statement of the connection runs through the connector, so each of
   these errors names the URL's limits and the profile the same way, and says
-  whether the limit stopped a read or a statement.
+  whether the limit stopped a read or a statement. A memory error (code 241)
+  names the setting its message reports: `max_memory_usage` for the query's
+  limit, `max_memory_usage_for_user` for the user's, and the server's own
+  `max_server_memory_usage`, set in its configuration, for the total, which no
+  setting of the URL or the profile raises.
 
 ### Characters between tokens
 

@@ -126,6 +126,28 @@ var limitCodes = []int32{161, 164, 165, 166, 167, 168, 191, 241, 306, 396, 718}
 // Measured on both lines at the first read.
 var limitMessages = []string{"Query tree is too big", "Max query size exceeded"}
 
+// memoryLimitCode is the code the server fails a query with when memory runs
+// out (MEMORY_LIMIT_EXCEEDED), under a limit of the session or of the server.
+const memoryLimitCode = 241
+
+// memoryLimits are the settings a code 241 message names by its spelling.
+// Measured on 26.11 and 24.10: max_memory_usage reads "Query memory limit
+// exceeded" and "Memory limit (for query) exceeded", max_memory_usage_for_user
+// "User memory limit exceeded" and "Memory limit (for user) exceeded", and the
+// server's max_server_memory_usage, set in its configuration, "(total) memory
+// limit exceeded" and "Memory limit (total) exceeded".
+var memoryLimits = []struct {
+	spellings []string
+	setting   string
+}{
+	{spellings: []string{"Query memory limit exceeded", "Memory limit (for query) exceeded"}, setting: "max_memory_usage"},
+	{spellings: []string{"User memory limit exceeded", "Memory limit (for user) exceeded"}, setting: "max_memory_usage_for_user"},
+}
+
+// serverMemorySpellings are the code 241 messages of the server's own memory
+// limit, which no setting of the session raises.
+var serverMemorySpellings = []string{"(total) memory limit exceeded", "Memory limit (total) exceeded"}
+
 // timeLimitCode is the code the server fails a query with when a time limit
 // stops it (TIMEOUT_EXCEEDED). Measured on both lines, max_execution_time =
 // 0.000001 fails the first read with it, from the URL or from a settings
@@ -184,6 +206,8 @@ func Hint(err error, origin Origin) string {
 // time limit or another one. It reports whether exception is a limit's.
 func limitHint(exception *clickhousedriver.Exception, origin Origin, stopped string) (string, bool) {
 	switch {
+	case exception.Code == memoryLimitCode:
+		return memoryHint(exception.Message, origin, stopped), true
 	case exception.Code == timeLimitCode:
 		return "a time limit in " + origin.where(func(name string) bool { return slices.Contains(timeLimitSettings, name) }) +
 			" stopped " + stopped, true
@@ -193,6 +217,28 @@ func limitHint(exception *clickhousedriver.Exception, origin Origin, stopped str
 	default:
 		return "", false
 	}
+}
+
+// memoryHint names the memory limit a code 241 message reports: the server's,
+// which max_server_memory_usage in its configuration sets, or the setting of
+// the query's or the user's limit. A spelling it does not know names the
+// session's limits, as another limit's code does.
+func memoryHint(message string, origin Origin, stopped string) string {
+	if slices.ContainsFunc(serverMemorySpellings, func(spelling string) bool { return strings.Contains(message, spelling) }) {
+		return "the server's memory limit, max_server_memory_usage in its configuration, stopped " + stopped +
+			": no setting of the dev session raises it"
+	}
+	for _, limit := range memoryLimits {
+		if !slices.ContainsFunc(limit.spellings, func(spelling string) bool { return strings.Contains(message, spelling) }) {
+			continue
+		}
+		if !origin.urlKnown {
+			return limit.setting + " in the URL's query string or in " + profileOfTheUser + " stopped " + stopped
+		}
+		return "a limit in " + origin.where(func(name string) bool { return name == limit.setting }) +
+			" stopped " + stopped
+	}
+	return "a limit in " + origin.where(clickhouselimits.IsLimit) + " stopped " + stopped
 }
 
 // where says where a setting that limit reports can be set: in the URL's
