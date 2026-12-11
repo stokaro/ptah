@@ -211,3 +211,58 @@ func TestRunMigrationTest_ACaseDatabaseThatCannotBeDroppedIsAWarning(t *testing.
 		})
 	}
 }
+
+// TestRunMigrationTest_AnUndroppedDatabaseIsNamedWhenALaterCaseFails keeps a
+// superuser's session connected to the first case's database, so its drop
+// fails and becomes a warning, and cancels the run during the second case. A
+// run that ends in an error returns no report, so the error is the only place
+// that can name the database left on the server.
+func TestRunMigrationTest_AnUndroppedDatabaseIsNamedWhenALaterCaseFails(t *testing.T) {
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			for _, run := range isolatedRuns {
+				t.Run(run.name, func(t *testing.T) {
+					c := qt.New(t)
+					serverURL := dbtarget.URL(c, server.engine)
+					role, roleURL := createRole(c, serverURL, "CREATEDB")
+					marker := "ptah-test-foreign-" + randomHex(c)
+					waiting := "ptah-test-waiting-" + randomHex(c)
+					release := make(chan struct{})
+					foreign := background(func(ctx context.Context) error {
+						return foreignSession(ctx, serverURL, marker, nil, release)
+					})
+					ctx, cancel := context.WithCancel(context.Background())
+					defer cancel()
+					canceled := background(func(ctx context.Context) error {
+						return cancelWhen(ctx, roleURL, waiting, "state = 'active'", cancel)
+					})
+
+					report, err := dbtest.RunMigrationTest(ctx, dbtest.Options{
+						Runtime: must.Must(builtin.New()),
+						DBURL:   roleURL,
+						Profile: run.profile,
+						Cases: []dbtest.Case{
+							{Name: "kept", Steps: []dbtest.Step{
+								{Name: "create", Exec: "CREATE TABLE t (id integer)"},
+								{Name: "wait for the session", Exec: sessionConnected(marker)},
+								{Name: "change", Profile: true, Exec: "ALTER TABLE t ADD COLUMN x integer"},
+							}},
+							{Name: "canceled", Parallel: run.parallel, Steps: []dbtest.Step{
+								{Name: "wait", Exec: "/* " + waiting + " */ SELECT pg_sleep(60)"},
+							}},
+						},
+					})
+					close(release)
+
+					c.Assert(<-foreign, qt.IsNil)
+					c.Assert(<-canceled, qt.IsNil)
+					c.Assert(report, qt.IsNil)
+					c.Assert(err, qt.ErrorIs, context.Canceled)
+					left := scratchDatabasesOf(c, serverURL, role)
+					c.Assert(left, qt.HasLen, 1)
+					c.Assert(err.Error(), qt.Contains, `warning: case "kept": drop scratch database `+left[0]+": ")
+				})
+			}
+		})
+	}
+}

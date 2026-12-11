@@ -624,7 +624,7 @@ func runCases(
 		}
 		result, err := runEphemeralCase(ctx, cases[i], dbURL, provision, run)
 		if err != nil {
-			return nil, err
+			return nil, withWarnings(err, append(report.Cases, result))
 		}
 		report.Cases = append(report.Cases, result)
 	}
@@ -642,11 +642,24 @@ func runIsolatedCases(ctx context.Context, plan runPlan, provision provisionFunc
 		}
 		result, err := runEphemeralCase(ctx, plan.cases[i], plan.dbURL, provision, run)
 		if err != nil {
-			return nil, err
+			return nil, withWarnings(err, append(report.Cases, result))
 		}
 		report.Cases = append(report.Cases, result)
 	}
 	return report, nil
+}
+
+// withWarnings joins to err the warnings of the cases that ran, the failed one
+// included. A run that ends in an error returns no report, and each warning
+// names something the run left on the server, such as a database it could not
+// drop; without this the error would be the only trace of the run, and it
+// would not say so.
+func withWarnings(err error, results []CaseResult) error {
+	errs := []error{err}
+	for _, warning := range (&Report{Cases: results}).Warnings() {
+		errs = append(errs, errors.New("warning: "+warning))
+	}
+	return errors.Join(errs...)
 }
 
 func runExplicitCases(
