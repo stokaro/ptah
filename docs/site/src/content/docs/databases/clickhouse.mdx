@@ -968,9 +968,14 @@ The server's own databases, `system`, `INFORMATION_SCHEMA` and
 `information_schema`, are read on the dev server, but a user can create a
 `Distributed` table in `system` or a view in `INFORMATION_SCHEMA`. Under such a
 session the replay reads the tables of those databases whose engine is neither
-a `System` engine nor of the `MergeTree` family, and refuses a read of one.
-These include the server's own views and `Proxy` tables, which the replay
-cannot tell from a user's.
+a `System` engine nor of the `MergeTree` family, and refuses a read of one,
+however the statement names it: after `FROM`, through `loop`, or as the target
+of a `Buffer` or an `Alias` table. `merge()` and a `Merge` table pick tables by
+a pattern, so either over such a database is refused while it holds one of
+those tables. These include the server's own views and `Proxy` tables, which
+the replay cannot tell from a user's: a view a user creates in
+`INFORMATION_SCHEMA` has the same engine, UUID, metadata path and modification
+time as the server's views there.
 
 `EXECUTE AS` is refused on every run, with or without such a limit. On 26.11 it
 runs the statements after it, or the statement it holds, as another user,

@@ -76,9 +76,18 @@ import (
 // While the session bounds a limit an overflow mode cuts, the guard reads
 // the tables of those databases whose engine is neither a System engine nor
 // of the MergeTree family at the start of the session, and refuses a read of
-// one ([catalogTablesQuery]). The server's own tables of other engines, its
-// views and Proxy tables among them, are refused with them: the guard cannot
-// tell them from a user's table of the same engine.
+// one ([catalogTablesQuery]), however the statement names it: in a table
+// position, through loop and the other table functions over one table, and as
+// the target of a Buffer or an Alias table ([reach]). merge() and a Merge
+// table pick tables by a pattern, so over a catalog database either is
+// refused while the session lists any table of it. The server's own tables of
+// other engines, its views and Proxy tables among them, are refused with them:
+// the guard cannot tell them from a user's table of the same engine. Measured
+// on 26.11 and 24.10, a view a user creates in INFORMATION_SCHEMA has the
+// engine of the server's views there, a UUID of zeros, an empty metadata path
+// and a modification time of 1970, as they do, and a user can drop a view of
+// the server there and create another of the same name, so neither a column
+// of system.tables nor a name tells the two apart.
 
 // remoteTableFunctions are the table functions, lower case, that send a query
 // to another server as the user the call names: remote, remoteSecure,
@@ -157,22 +166,6 @@ func writeOutsideDevDatabase(tokens []lexer.Token, database string) (string, err
 		}
 	}
 	return "", nil
-}
-
-// catalogTableRead names the first table of [readableDatabases] that tokens
-// read where a table expression begins and that catalog, the session's list
-// of the tables there no System or MergeTree engine holds, names.
-func catalogTableRead(tokens []lexer.Token, catalog map[string]bool) string {
-	positions := tablePositions(tokens)
-	for index := range tokens {
-		if positions[index] == notATable {
-			continue
-		}
-		if db, name, ok := qualifiedAt(tokens, index); ok && catalog[db+"."+name] {
-			return db + "." + name
-		}
-	}
-	return ""
 }
 
 // describes reports a DESCRIBE statement, which reads no row.
@@ -258,13 +251,8 @@ func refuseRemoteRead(tokens []lexer.Token, reads remoteReads, database string) 
 	default:
 		return refusal(operation, reasonOfWrite, remedyOfWrite)
 	}
-	if object := otherDatabaseObject(tokens, database, cutReads); object != "" {
-		return refusal(object+" outside the dev database", reasonOfOutside, remedyOfObject)
-	}
-	if table := catalogTableRead(tokens, reads.catalog); table != "" {
-		return refusal(table+", a table of the server's catalog the guard cannot tell is local,", reasonOfOutside,
-			remedyOfObject,
-		)
+	if object := otherDatabaseObject(tokens, reach{dev: database, reads: cutReads, catalog: reads.catalog}); object != "" {
+		return refusal(object, reasonOfOutside, remedyOfObject)
 	}
 	return nil
 }

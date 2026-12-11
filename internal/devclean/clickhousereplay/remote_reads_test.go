@@ -104,6 +104,48 @@ func TestSessionGuardValidate_FailurePathRemoteRead(t *testing.T) {
 			),
 		},
 		{
+			name:      "merge over a catalog database that holds a table a user created",
+			changed:   distinct,
+			statement: "INSERT INTO t SELECT DISTINCT x FROM merge('system', '^d$')",
+			wantErr:   fmt.Sprintf(outside, `database system, which holds a table of the server's catalog the guard cannot tell is local,`, "max_rows_in_distinct"),
+		},
+		{
+			name:      "a Merge table over a catalog database that holds a table a user created",
+			changed:   distinct,
+			statement: "CREATE TABLE m (x UInt64) ENGINE = Merge('system', '^d$')",
+			wantErr:   fmt.Sprintf(outside, `database system, which holds a table of the server's catalog the guard cannot tell is local,`, "max_rows_in_distinct"),
+		},
+		{
+			name:      "loop over a table a user created in system",
+			changed:   distinct,
+			statement: "INSERT INTO t SELECT DISTINCT x FROM loop('system', 'd')",
+			wantErr:   fmt.Sprintf(outside, `system\.d, a table of the server's catalog the guard cannot tell is local,`, "max_rows_in_distinct"),
+		},
+		{
+			name:      "an Alias table of a table a user created in system",
+			changed:   distinct,
+			statement: "CREATE TABLE al ENGINE = Alias('system', 'd')",
+			wantErr:   fmt.Sprintf(outside, `system\.d, a table of the server's catalog the guard cannot tell is local,`, "max_rows_in_distinct"),
+		},
+		{
+			name:      "an Alias table of a qualified table a user created in system",
+			changed:   distinct,
+			statement: "CREATE TABLE al ENGINE = Alias(system.d)",
+			wantErr:   fmt.Sprintf(outside, `system\.d, a table of the server's catalog the guard cannot tell is local,`, "max_rows_in_distinct"),
+		},
+		{
+			name:      "a Buffer table over a table a user created in system",
+			changed:   distinct,
+			statement: "CREATE TABLE bf (x UInt64) ENGINE = Buffer('system', 'd', 1, 10, 100, 10000, 1000000, 10000000, 100000000)",
+			wantErr:   fmt.Sprintf(outside, `system\.d, a table of the server's catalog the guard cannot tell is local,`, "max_rows_in_distinct"),
+		},
+		{
+			name:      "a table created as a table a user created in system",
+			changed:   distinct,
+			statement: "CREATE TABLE c AS system.d",
+			wantErr:   fmt.Sprintf(outside, `system\.d, a table of the server's catalog the guard cannot tell is local,`, "max_rows_in_distinct"),
+		},
+		{
 			name:      "a table of another database renamed into the dev database",
 			changed:   distinct,
 			statement: "RENAME TABLE prod.d TO d",
@@ -302,6 +344,16 @@ func TestSessionGuardValidate_HappyPathRemoteRead(t *testing.T) {
 			name:      "a system table of a System engine under a limit",
 			changed:   [][4]string{{"max_rows_in_distinct", "500000", "0", "UInt64"}},
 			statement: "INSERT INTO t SELECT DISTINCT number FROM system.numbers LIMIT 10",
+		},
+		{
+			name:      "an Alias table of a system table the catalog list leaves out under a limit",
+			changed:   [][4]string{{"max_rows_in_distinct", "500000", "0", "UInt64"}},
+			statement: "CREATE TABLE al ENGINE = Alias('system', 'one')",
+		},
+		{
+			name:      "merge over a catalog database that holds no table a user created under a limit",
+			changed:   [][4]string{{"max_rows_in_distinct", "500000", "0", "UInt64"}},
+			statement: "INSERT INTO t SELECT DISTINCT x FROM merge('information_schema', '^t$')",
 		},
 		{
 			name:      "a table called remote under a limit",

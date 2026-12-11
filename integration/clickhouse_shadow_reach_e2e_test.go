@@ -2164,7 +2164,11 @@ func remoteNames(database, password, other string) *strings.Replacer {
 // a run that trusts its SQL refuses a remote call and a Distributed table
 // while the URL bounds a limit an overflow mode cuts, and refuses a read of an
 // object outside the dev database, which can be a Distributed table the
-// history does not create, directly or through a Buffer or Alias table.
+// history does not create, directly or through a Buffer or Alias table. A
+// Distributed table a user created in system is refused the same way however
+// a statement names it: in a table position, through merge, loop or a Merge,
+// Buffer or Alias table, each of which keeps part of the rows on both lines
+// without the refusal.
 func TestCheckpointShadowRefusesARemoteReadUnderASessionLimitE2E(t *testing.T) {
 	const (
 		distinct      = "?max_rows_in_distinct=500000"
@@ -2178,6 +2182,11 @@ func TestCheckpointShadowRefusesARemoteReadUnderASessionLimitE2E(t *testing.T) {
 		catalogRefusal = `(?s).*rejects system\.{other}_d, a table of the server's catalog the guard cannot tell is ` +
 			`local, because the dev session bounds %s, and an object outside the dev database can be a Distributed ` +
 			`table.*`
+		catalogDatabaseRefusal = `(?s).*rejects database system, which holds a table of the server's catalog the ` +
+			`guard cannot tell is local, because the dev session bounds %s, and an object outside the dev database ` +
+			`can be a Distributed table.*`
+		buffer = "CREATE TABLE bf (x UInt64) ENGINE = Buffer('system', '{other}_d', 1, 10, 100, 10000, 1000000, " +
+			"10000000, 100000000)"
 	)
 	tests := []struct {
 		name       string
@@ -2262,6 +2271,60 @@ func TestCheckpointShadowRefusesARemoteReadUnderASessionLimitE2E(t *testing.T) {
 			name: "24.10/a DISTINCT through a Distributed table a user created in system", engine: dbtarget.ClickHouse2410,
 			connection: distinct,
 			step:       []string{"INSERT INTO t SELECT DISTINCT x FROM system.{other}_d"},
+			wantErr:    fmt.Sprintf(catalogRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name: "26.11/a DISTINCT through merge over system", engine: dbtarget.ClickHouse, connection: distinct,
+			step:    []string{"INSERT INTO t SELECT DISTINCT x FROM merge('system', '^{other}_d$')"},
+			wantErr: fmt.Sprintf(catalogDatabaseRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name: "24.10/a DISTINCT through merge over system", engine: dbtarget.ClickHouse2410, connection: distinct,
+			step:    []string{"INSERT INTO t SELECT DISTINCT x FROM merge('system', '^{other}_d$')"},
+			wantErr: fmt.Sprintf(catalogDatabaseRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name: "26.11/a DISTINCT through a Merge table over system", engine: dbtarget.ClickHouse, connection: distinct,
+			step: []string{
+				"CREATE TABLE m (x UInt64) ENGINE = Merge('system', '^{other}_d$')", "INSERT INTO t SELECT DISTINCT x FROM m",
+			},
+			wantErr: fmt.Sprintf(catalogDatabaseRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name: "24.10/a DISTINCT through a Merge table over system", engine: dbtarget.ClickHouse2410, connection: distinct,
+			step: []string{
+				"CREATE TABLE m (x UInt64) ENGINE = Merge('system', '^{other}_d$')", "INSERT INTO t SELECT DISTINCT x FROM m",
+			},
+			wantErr: fmt.Sprintf(catalogDatabaseRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name: "26.11/a DISTINCT through an Alias table of a Distributed table in system", engine: dbtarget.ClickHouse,
+			connection: distinct,
+			step:       []string{"CREATE TABLE al ENGINE = Alias('system', '{other}_d')", "INSERT INTO t SELECT DISTINCT x FROM al"},
+			wantErr:    fmt.Sprintf(catalogRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name:   "26.11/a DISTINCT through an Alias table of a qualified Distributed table in system",
+			engine: dbtarget.ClickHouse, connection: distinct,
+			step:    []string{"CREATE TABLE al ENGINE = Alias(system.{other}_d)", "INSERT INTO t SELECT DISTINCT x FROM al"},
+			wantErr: fmt.Sprintf(catalogRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name: "24.10/a DISTINCT through a Buffer table over a Distributed table in system", engine: dbtarget.ClickHouse2410,
+			connection: distinct,
+			step:       []string{buffer, "INSERT INTO t SELECT DISTINCT x FROM bf"},
+			wantErr:    fmt.Sprintf(catalogRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name: "26.11/a DISTINCT through loop over a Distributed table in system", engine: dbtarget.ClickHouse,
+			connection: distinct,
+			step:       []string{"INSERT INTO t SELECT DISTINCT x FROM loop('system', '{other}_d')"},
+			wantErr:    fmt.Sprintf(catalogRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name: "24.10/a DISTINCT through loop over a Distributed table in system", engine: dbtarget.ClickHouse2410,
+			connection: distinct,
+			step:       []string{"INSERT INTO t SELECT DISTINCT x FROM loop('system', '{other}_d')"},
 			wantErr:    fmt.Sprintf(catalogRefusal, "max_rows_in_distinct"),
 		},
 		{

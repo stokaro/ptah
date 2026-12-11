@@ -32,20 +32,22 @@ var databaseArgumentFunctions = map[string]bool{
 	"timeseriestimeranges": true, "prometheusquery": true, "prometheusqueryrange": true,
 }
 
-// otherDatabaseObject names the first object of a database other than
-// database, the dev database, that tokens read, or returns "" when they read
-// none:
+// otherDatabaseObject names, as the operation a refusal names, the first
+// object tokens read that scope leaves out ([reach]), or returns "" when they
+// read none. Each target below is read as a name, db.t, or as a database whose
+// tables a pattern picks:
 //
 //   - a qualified name where a table expression begins ([tablePositions]),
-//     prod.t after FROM, JOIN, IN, TABLE or DESCRIBE;
+//     prod.t after FROM, JOIN, IN, TABLE or DESCRIBE, or after the AS of a
+//     CREATE TABLE;
 //   - the dictionary or the Join table of dictGet, dictHas, dictIsIn, joinGet
 //     and their relatives, written as 'prod.d' or prod.d;
-//   - the database of merge, loop, the mergeTree* and timeSeries* table
-//     functions and the Merge engine, given as the first of two or more
-//     arguments or as the qualifier of the first, and the dictionary of
-//     dictionary();
+//   - the table of loop and of the mergeTree* and timeSeries* table
+//     functions, given as its database and its name or as db.t, and the
+//     database of merge and of the Merge engine, whose second argument is a
+//     pattern;
 //   - the table a Buffer or an Alias engine reads ([targetEngines]);
-//   - hasColumnInTable given a host, which connects to it.
+//   - the table hasColumnInTable names, or the host it connects to.
 //
 // The dev database is the one a qualified name may name, so on a shadow replay
 // the target database's own name is another database: the shadow does not
@@ -54,18 +56,18 @@ var databaseArgumentFunctions = map[string]bool{
 // naming a database it cannot see; currentDatabase() is the dev database.
 // mergeTreeAnalyzeIndexesUUID names its table by UUID and is refused for the
 // same reason.
-func otherDatabaseObject(tokens []lexer.Token, database string, reads objectReads) string {
+func otherDatabaseObject(tokens []lexer.Token, scope reach) string {
 	positions := tablePositions(tokens)
 	for index, token := range tokens {
 		if positions[index] != notATable {
-			if db, name, ok := qualifiedAt(tokens, index); ok && !readable(db, database) {
-				return db + "." + name
+			if db, name, ok := qualifiedAt(tokens, index); ok && scope.table(db, name) != "" {
+				return scope.table(db, name)
 			}
 		}
 		if !isNameToken(token) || index+1 >= len(tokens) || !tokens[index+1].MatchOperatorValue("(") {
 			continue
 		}
-		if object := calledObject(tokens, index, database, reads); object != "" {
+		if object := calledObject(tokens, index, scope); object != "" {
 			return object
 		}
 	}
@@ -85,10 +87,60 @@ const (
 	cutReads
 )
 
-// readable reports a database a replay may read: the dev database and
-// [readableDatabases].
-func readable(db, database string) bool {
-	return db == database || readableDatabases[db]
+// reach is the one answer to whether a replay may read a target, which every
+// reader of a target in [otherDatabaseObject] asks: a table of the dev
+// database is in reach, a table of another database is not, and a table of
+// [readableDatabases] is unless catalog lists it. A pattern, as merge() and
+// the Merge engine take, reaches every table of its database, so a catalog
+// database is out of reach for a pattern while catalog lists any table of it.
+type reach struct {
+	// dev is the dev database.
+	dev string
+	// reads says which reads are named.
+	reads objectReads
+	// catalog lists the tables of [readableDatabases] that the guard cannot
+	// tell read on the dev server ([catalogTablesQuery]), as database.name. It
+	// is nil where the session bounds no limit an overflow mode cuts, since
+	// only a cut read makes those tables matter.
+	catalog map[string]bool
+}
+
+// The suffixes say why [reach] names a target.
+const (
+	outsideTheDevDatabase = " outside the dev database"
+	catalogTable          = ", a table of the server's catalog the guard cannot tell is local,"
+	catalogDatabase       = ", which holds a table of the server's catalog the guard cannot tell is local,"
+)
+
+// table names the table db.name, with the reason, when a replay may not read
+// it, and returns "" when it may.
+func (r reach) table(db, name string) string {
+	switch {
+	case db == r.dev:
+		return ""
+	case !readableDatabases[db]:
+		return db + "." + name + outsideTheDevDatabase
+	case r.catalog[db+"."+name]:
+		return db + "." + name + catalogTable
+	}
+	return ""
+}
+
+// database names the database db, with the reason, when a replay may not read
+// every table of it a pattern can pick, and returns "" when it may.
+func (r reach) database(db string) string {
+	switch {
+	case db == r.dev:
+		return ""
+	case !readableDatabases[db]:
+		return "database " + db + outsideTheDevDatabase
+	}
+	for table := range r.catalog {
+		if strings.HasPrefix(table, db+".") {
+			return "database " + db + catalogDatabase
+		}
+	}
+	return ""
 }
 
 // qualifiedAt reads db.name at index, both names decoded, and reports false
@@ -101,35 +153,46 @@ func qualifiedAt(tokens []lexer.Token, index int) (database, name string, ok boo
 	return tokenText(tokens[index]), tokenText(tokens[index+2]), true
 }
 
-// calledObject names the object of another database that the call of the
+// calledObject names the object out of scope's reach that the call of the
 // function named at index reads, or returns "".
-func calledObject(tokens []lexer.Token, index int, database string, reads objectReads) string {
+func calledObject(tokens []lexer.Token, index int, scope reach) string {
 	name := strings.ToLower(tokenText(tokens[index]))
 	arguments := callArguments(tokens, index+1)
 	switch {
 	case name == "mergetreeanalyzeindexesuuid":
-		return "a table named by UUID"
+		return "a table named by UUID" + outsideTheDevDatabase
 	case strings.HasPrefix(name, "dictget"), strings.HasPrefix(name, "dicthas"), strings.HasPrefix(name, "dictisin"),
 		strings.HasPrefix(name, "joinget"), name == "dictionary" && namesATableFunction(tokens, index):
-		if len(arguments) == 0 || reads == cutReads {
+		if len(arguments) == 0 || scope.reads == cutReads {
 			return ""
 		}
-		return objectOutside(arguments[0], database)
+		return scope.object(arguments[0])
 	case targetEngines[name] && engineAt(tokens, index):
-		return engineTargetOutside(arguments, database)
-	case name == "hascolumnintable":
-		if len(arguments) > 3 {
-			return "a table on the host hasColumnInTable names"
-		}
-		if len(arguments) == 0 {
+		switch len(arguments) {
+		case 0:
 			return ""
+		case 1:
+			return scope.object(arguments[0])
 		}
-		return databaseOutside(arguments[0], database)
+		return scope.tableArguments(arguments[0], arguments[1])
+	case name == "hascolumnintable":
+		switch len(arguments) {
+		case 0:
+			return ""
+		case 1:
+			return scope.databaseArgument(arguments[0])
+		case 2, 3:
+			return scope.tableArguments(arguments[0], arguments[1])
+		}
+		return "a table on the host hasColumnInTable names" + outsideTheDevDatabase
 	case databaseArgumentFunctions[name] && namesATableFunction(tokens, index) && len(arguments) > 0:
-		if object, qualified := qualifiedOutside(arguments[0], database); qualified || len(arguments) == 1 {
+		if object, qualified := scope.qualified(arguments[0]); qualified || len(arguments) == 1 {
 			return object
 		}
-		return databaseOutside(arguments[0], database)
+		if name == "merge" {
+			return scope.databaseArgument(arguments[0])
+		}
+		return scope.tableArguments(arguments[0], arguments[1])
 	}
 	return ""
 }
@@ -149,36 +212,33 @@ func engineAt(tokens []lexer.Token, index int) bool {
 		index > 1 && tokens[index-1].MatchOperatorValue("=") && keywordAt(tokens, index-2, "ENGINE")
 }
 
-// engineTargetOutside names the table of a database other than database that
-// a [targetEngines] engine reads: the first two arguments are its database and
-// its table, and a single argument names it as db.t, 'db.t' or a bare name of
-// the dev database. A database the guard cannot read as a name is named as
-// [databaseOutside] names it.
-func engineTargetOutside(arguments [][]lexer.Token, database string) string {
-	switch len(arguments) {
-	case 0:
-		return ""
-	case 1:
-		return objectOutside(arguments[0], database)
+// tableArguments names the table a database argument and a table argument
+// name, as Buffer(db, t, ...), loop(db, t) and hasColumnInTable(db, t, c)
+// give it, when scope leaves it out. A table argument that is not a name or a
+// string is read as a pattern over the database ([reach.database]), and a
+// database the guard cannot read as a name is named as [reach.databaseArgument]
+// names it.
+func (r reach) tableArguments(database, table []lexer.Token) string {
+	db, named := r.databaseName(database)
+	switch {
+	case !named:
+		return r.databaseArgument(database)
+	case len(table) == 1 && (isNameToken(table[0]) || table[0].Type == lexer.TokenString):
+		return r.table(db, tokenText(table[0]))
 	}
-	outside := databaseOutside(arguments[0], database)
-	if outside == "" || len(arguments[0]) != 1 || len(arguments[1]) != 1 ||
-		!isNameToken(arguments[1][0]) && arguments[1][0].Type != lexer.TokenString {
-		return outside
-	}
-	return tokenText(arguments[0][0]) + "." + tokenText(arguments[1][0])
+	return r.database(db)
 }
 
-// qualifiedOutside names the object argument names when it is a qualified
-// name, db.name, of a database other than database, and reports whether it is
-// a qualified name at all. merge('^t.*') and loop(t) name a table pattern or a
-// table of the dev database.
-func qualifiedOutside(argument []lexer.Token, database string) (string, bool) {
+// qualified names the object argument names when it is a qualified name,
+// db.name, that scope leaves out, and reports whether it is a qualified name
+// at all. merge('^t.*') and loop(t) name a table pattern or a table of the dev
+// database.
+func (r reach) qualified(argument []lexer.Token) (string, bool) {
 	db, name, qualified := qualifiedAt(argument, 0)
-	if !qualified || len(argument) != 3 || readable(db, database) {
-		return "", qualified && len(argument) == 3
+	if !qualified || len(argument) != 3 {
+		return "", false
 	}
-	return db + "." + name, true
+	return r.table(db, name), true
 }
 
 // namesATableFunction reports a call at index that is not a table's or an
@@ -212,42 +272,47 @@ func callArguments(tokens []lexer.Token, open int) [][]lexer.Token {
 	return append(arguments, tokens[start:closing])
 }
 
-// objectOutside names the object argument names when it is in a database
-// other than database: 'db.name' or db.name. A bare name is the dev
-// database's. It names the argument itself when the guard cannot read it as
-// a name.
-func objectOutside(argument []lexer.Token, database string) string {
+// object names the object argument names when scope leaves it out: 'db.name'
+// or db.name. A bare name is the dev database's. It names the argument itself
+// when the guard cannot read it as a name.
+func (r reach) object(argument []lexer.Token) string {
 	switch {
 	case len(argument) == 1 && argument[0].Type == lexer.TokenString && !strings.HasPrefix(argument[0].Value, `"`):
-		text := tokenText(argument[0])
-		db, name, qualified := strings.Cut(text, ".")
-		if qualified && !readable(db, database) {
-			return db + "." + name
+		if db, name, qualified := strings.Cut(tokenText(argument[0]), "."); qualified {
+			return r.table(db, name)
 		}
 		return ""
 	case len(argument) == 1 && isNameToken(argument[0]):
 		return ""
 	}
-	if object, qualified := qualifiedOutside(argument, database); qualified {
+	if object, qualified := r.qualified(argument); qualified {
 		return object
 	}
 	return unreadArgument(argument)
 }
 
-// databaseOutside names the database argument names when it is not database
-// or a [readableDatabases] database: a string, a name or currentDatabase().
-func databaseOutside(argument []lexer.Token, database string) string {
-	switch {
-	case len(argument) == 1 && (isNameToken(argument[0]) || argument[0].Type == lexer.TokenString):
-		if db := tokenText(argument[0]); !readable(db, database) {
-			return "database " + db
-		}
-		return ""
-	case len(argument) == 3 && isNameToken(argument[0]) && strings.EqualFold(tokenText(argument[0]), "currentDatabase") &&
-		argument[1].MatchOperatorValue("(") && argument[2].MatchOperatorValue(")"):
-		return ""
+// databaseArgument names the database argument names when scope leaves out a
+// pattern over it ([reach.database]), and the argument itself when the guard
+// cannot read it as a database's name.
+func (r reach) databaseArgument(argument []lexer.Token) string {
+	if db, named := r.databaseName(argument); named {
+		return r.database(db)
 	}
 	return unreadArgument(argument)
+}
+
+// databaseName reads argument as the name of a database: a string, a name, or
+// currentDatabase(), which is the dev database. It reports false for an
+// argument it cannot read.
+func (r reach) databaseName(argument []lexer.Token) (string, bool) {
+	switch {
+	case len(argument) == 1 && (isNameToken(argument[0]) || argument[0].Type == lexer.TokenString):
+		return tokenText(argument[0]), true
+	case len(argument) == 3 && isNameToken(argument[0]) && strings.EqualFold(tokenText(argument[0]), "currentDatabase") &&
+		argument[1].MatchOperatorValue("(") && argument[2].MatchOperatorValue(")"):
+		return r.dev, true
+	}
+	return "", false
 }
 
 // unreadArgument names an argument the guard cannot read as a name.
@@ -256,19 +321,19 @@ func unreadArgument(argument []lexer.Token) string {
 	for _, token := range argument {
 		parts = append(parts, token.Value)
 	}
-	return fmt.Sprintf("an object named by %s", strings.Join(parts, ""))
+	return fmt.Sprintf("an object named by %s", strings.Join(parts, "")) + outsideTheDevDatabase
 }
 
 // refuseOtherDatabaseObject refuses a statement that reads an object of a
 // database other than database; see [otherDatabaseObject].
 func refuseOtherDatabaseObject(tokens []lexer.Token, database string) error {
-	object := otherDatabaseObject(tokens, database, everyRead)
+	object := otherDatabaseObject(tokens, reach{dev: database, reads: everyRead})
 	if object == "" {
 		return nil
 	}
 	return &replay.Refusal{
 		Dialect:   platform.ClickHouse,
-		Operation: object + " outside the dev database",
+		Operation: object,
 		Reason: "the replay reads it on the dev server, and an object of another database can reach outside the " +
 			"server as a table function does: a URL, S3, MySQL or Distributed table, or a dictionary with an " +
 			"external source",
