@@ -430,23 +430,29 @@ func AssignConstraintNamesAgainst(
 // AssignConstraintNamesBeside is [AssignDefaultConstraintNames] past the names
 // held answers as well ([HeldNamesBesideChecks]): the names a comparison with
 // the database held describes gives the CHECKs it pairs with no CHECK the
-// database holds. A comparison asks the server about the names it compares
-// before it pairs the CHECKs, so the names it asks about include these. A nil
-// held is AssignDefaultConstraintNames. The input is not modified.
+// database holds. A nil held is AssignDefaultConstraintNames. The input is not
+// modified.
+//
+// A comparison reads these names twice before it pairs the CHECKs: once to
+// collect the names it asks the server about, and once for the set of CHECKs
+// whose spelling it asks the server for. Both call this function, because
+// the two reads must agree. Named in two places, a CHECK named before the
+// foreign keys takes fk_t_n_check, which the foreign key on t.n_check
+// derives, while the plan names the foreign key first and the CHECK
+// fk_t_n_check1, and every later plan drops and adds the CHECK again.
+//
+// The plan itself names the CHECKs with [AssignConstraintNamesAgainst] and
+// the pairing of the compared database, not with this function: a CHECK the
+// pairing matches with one the database holds keeps the held name, which a
+// pairing that holds no CHECK cannot know.
 func AssignConstraintNamesBeside(database *schemamodel.Database, dialect string, held HeldNamesBesideChecks) *schemamodel.Database {
-	return AssignCheckNamesBeside(AssignDefaultForeignKeyNames(database, dialect), dialect, held)
-}
-
-// AssignCheckNamesBeside is [AssignDefaultCheckNames] past the names held
-// answers as well, as [AssignConstraintNamesBeside] names the CHECKs. A nil
-// held is AssignDefaultCheckNames. The input is not modified.
-func AssignCheckNamesBeside(database *schemamodel.Database, dialect string, held HeldNamesBesideChecks) *schemamodel.Database {
+	named := AssignDefaultForeignKeyNames(database, dialect)
 	if held == nil {
-		return AssignDefaultCheckNames(database, dialect)
+		return AssignDefaultCheckNames(named, dialect)
 	}
 	// A pairing with no held CHECK never asks Match, which is the only call
 	// that can fail or block.
-	named, _ := assignCheckNames(context.Background(), database, dialect, heldNamesOnly{held: held})
+	named, _ = assignCheckNames(context.Background(), named, dialect, heldNamesOnly{held: held})
 	return named
 }
 

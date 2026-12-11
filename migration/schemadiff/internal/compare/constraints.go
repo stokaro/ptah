@@ -610,8 +610,9 @@ func comparedDeclaredConstraint(
 // declared ones, and the ones it synthesizes from a column's check and a
 // table's checks list. They are ordered by table and name. A table CHECK
 // desired leaves unnamed is returned under the name the comparison gives it
-// ([schemaprep.AssignCheckNamesBeside]), past the names the feature objects
-// of database hold, whether or not the caller named it first: the resolver
+// ([schemaprep.AssignConstraintNamesBeside]), past the names the foreign keys
+// take and the feature objects of database hold, whether or not the caller
+// named it first: the resolver
 // reads this set before the comparison names the CHECKs,
 // and keys each answer by name. Read unnamed, SQL Server's CHECK (n > 0) on
 // items is never asked about, and the comparison finds items_n_check, which
@@ -638,7 +639,7 @@ func ComparedCheckConstraints(
 			Objects: database.FeatureObjects, Declared: desired.FeatureCoverage, Held: database.FeatureCoverage, Dialect: dialect,
 		}
 	}
-	desired = schemaprep.AssignCheckNamesBeside(desired, dialect, held)
+	desired = schemaprep.AssignConstraintNamesBeside(desired, dialect, held)
 	var checks []schemamodel.Constraint
 	for _, constraint := range declaredAndCheckConstraints(desired, database, dialect, semantics) {
 		if strings.EqualFold(constraint.Type, "CHECK") {

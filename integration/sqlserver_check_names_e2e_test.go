@@ -606,6 +606,29 @@ func TestMigrationsReleaseASQLServerNameHolderAheadOfTheCheck_HappyPath(t *testi
 	}
 }
 
+// TestMigrationsNameASQLServerCheckPastAForeignKeyName_HappyPath adds t, whose
+// column n_check references u, and fk_t with a CHECK nobody named on n, and
+// runs the migration through a whole cycle (zfkc). The foreign key derives
+// fk_t_n_check, the CHECK derives the same name, and SQL Server keeps
+// constraint names per schema, so the CHECK takes fk_t_n_check1. The plan
+// after each up is synced. Asked about under fk_t_n_check, a name the
+// comparison gives it before it names the foreign keys, the CHECK on the
+// server is never matched, and every later plan drops and adds it again.
+func TestMigrationsNameASQLServerCheckPastAForeignKeyName_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	held := "CREATE TABLE u (id int PRIMARY KEY);\n"
+	desired := sqlServerSources(c, held+
+		"CREATE TABLE t (id int PRIMARY KEY, n_check int REFERENCES u (id));\n"+
+		"CREATE TABLE fk_t (id int PRIMARY KEY, n int CHECK (n > 0));\n", "")
+
+	cycle := sqlServerMigrationCycle(c, []string{"CREATE TABLE u (id int PRIMARY KEY)"}, desired, sqlServerSources(c, held, ""))
+
+	c.Assert(cycle.up, qt.DeepEquals, []string{"fk_t fk_t_n_check1 ([n]>(0))"})
+	c.Assert(cycle.down, qt.IsNil)
+	c.Assert(cycle.holders, qt.IsNil)
+	c.Assert(cycle.again, qt.DeepEquals, cycle.up)
+}
+
 // sqlServerCheckedTable is a Go source of the table t with a CHECK nobody
 // named on n, of type n, under the annotation above when it is not empty.
 func sqlServerCheckedTable(n, above string) string {
