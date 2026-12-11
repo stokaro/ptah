@@ -92,18 +92,23 @@ type Beginner interface {
 
 // Apply loads d through engine in one transaction: it reads each table's shape,
 // plans the rows, and writes them. A refusal, wrapping [ErrRefused], comes
-// before the first row is written; any other failure rolls the transaction
-// back. Either way no row stays behind.
+// before the first row is written, except for a generated reference value its
+// column would change, which is known only once the parent is written; any
+// other failure rolls the transaction back. Either way no row stays behind.
+// Every error of the transaction itself passes through [Engine.Redact].
 func Apply(ctx context.Context, db Beginner, engine Engine, d *Dataset) (record Record, err error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return Record{}, fmt.Errorf("begin the dataset transaction: %w", err)
+		return Record{}, fmt.Errorf("begin the dataset transaction: %w", engine.Redact(err))
 	}
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, ignoreDone(tx.Rollback()))
+			err = errors.Join(err, engine.Redact(ignoreDone(tx.Rollback())))
 		}
 	}()
+	if err := engine.Prepare(ctx, tx); err != nil {
+		return Record{}, fmt.Errorf("prepare the dataset transaction: %w", err)
+	}
 	shapes := make(map[string]Table, len(d.tables))
 	for _, name := range d.TableNames() {
 		shape, err := engine.Describe(ctx, tx, name)
@@ -121,7 +126,7 @@ func Apply(ctx context.Context, db Beginner, engine Engine, d *Dataset) (record 
 		return Record{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return Record{}, fmt.Errorf("commit the dataset: %w", err)
+		return Record{}, fmt.Errorf("commit the dataset: %w", engine.Redact(err))
 	}
 	return record, nil
 }
@@ -192,9 +197,11 @@ func (d *Dataset) Plan(ctx context.Context, tx *sql.Tx, engine Engine, shapes ma
 
 // Load writes the planned rows, parents first, in tx. It fills each generated
 // reference column from the rows its parent holds at that point, the rows
-// this load wrote included. Once every table is written it advances the
-// sequences that number the written columns: a sequence does not roll back
-// with the transaction, so it moves last.
+// this load wrote included, and refuses a drawn value its column would store
+// differently. Once every table is written it has the engine check the
+// deferred constraints, then advances the sequences that number the written
+// columns: a sequence does not roll back with the transaction, so it moves
+// last.
 func (p *Plan) Load(ctx context.Context, tx *sql.Tx, engine Engine) (Record, error) {
 	record := Record{Manifest: p.dataset.path, SHA256: p.dataset.sha256, Seed: p.dataset.seed}
 	for _, table := range p.tables {
@@ -202,6 +209,9 @@ func (p *Plan) Load(ctx context.Context, tx *sql.Tx, engine Engine) (Record, err
 			return Record{}, fmt.Errorf("load table %s: %w", table.shape.Name, err)
 		}
 		record.Tables = append(record.Tables, table.record)
+	}
+	if err := engine.Finish(ctx, tx); err != nil {
+		return Record{}, fmt.Errorf("check the deferred constraints: %w", err)
 	}
 	for _, table := range p.tables {
 		if err := engine.Advance(ctx, tx, table.shape, table.columns); err != nil {
@@ -230,6 +240,9 @@ func (t *plannedTable) load(ctx context.Context, tx *sql.Tx, engine Engine) erro
 			if err := t.references[i].draw(batch); err != nil {
 				return err
 			}
+			if err := t.checkDrawn(ctx, session{tx: tx, engine: engine}, &t.references[i], start, batch); err != nil {
+				return err
+			}
 		}
 		if err := engine.Insert(ctx, tx, t.shape, t.columns, batch); err != nil {
 			return t.locate(start, len(batch), err)
@@ -247,11 +260,26 @@ func (t *plannedTable) locate(offset, size int, err error) error {
 		return err
 	}
 	first, last := offset+rowErr.First, offset+rowErr.Last
-	if t.lines == nil {
+	switch {
+	case t.lines == nil && first == last:
+		return fmt.Errorf("generated row %d: %w", first+1, rowErr.Err)
+	case t.lines == nil:
 		return fmt.Errorf("a row among generated rows %d to %d: %w", first+1, last+1, rowErr.Err)
+	case first == last:
+		return fmt.Errorf("%s line %d: %w", t.source.spec.CSV, t.lines[first], rowErr.Err)
 	}
 	lines := t.lines[first : last+1]
 	return fmt.Errorf("%s: a row between lines %d and %d: %w", t.source.spec.CSV, slices.Min(lines), slices.Max(lines), rowErr.Err)
+}
+
+// located returns the index a [RowError] names, with its cause, when it names
+// one value among size, and a nil cause otherwise.
+func located(err error, size int) (int, error) {
+	var rowErr *RowError
+	if !errors.As(err, &rowErr) || rowErr.First != rowErr.Last || rowErr.First < 0 || rowErr.First >= size {
+		return 0, nil
+	}
+	return rowErr.First, rowErr.Err
 }
 
 // read reads the parent values the column draws from.
@@ -293,13 +321,14 @@ func (r *plannedReference) draw(batch [][]sql.NullString) error {
 }
 
 // checkStored refuses a value its column would store as a different value,
-// asking the engine about every bounded column the plan writes. A reference
-// column is left out: its values come from the parent column, which holds
-// them already.
+// asking the engine about every checked column the plan writes. A reference
+// column is left out here because its values are drawn only when the load
+// reaches the table; [plannedTable.checkDrawn] checks them against this
+// column, whose type can be narrower than the parent's.
 func (t *plannedTable) checkStored(ctx context.Context, s session) error {
 	for index, name := range t.columns {
 		column, _ := t.column(name)
-		if !column.Bounded || slices.ContainsFunc(t.references, func(r plannedReference) bool { return r.index == index }) {
+		if !column.Checked() || slices.ContainsFunc(t.references, func(r plannedReference) bool { return r.index == index }) {
 			continue
 		}
 		values := make([]string, 0, min(checkBatchValues, len(t.rows)))
@@ -326,22 +355,64 @@ func (t *plannedTable) checkBatch(ctx context.Context, s session, column Column,
 		return nil
 	}
 	changed, err := s.engine.Changes(ctx, s.tx, column, values)
+	if index, cause := located(err, len(owners)); cause != nil {
+		return fmt.Errorf("%s: column %s: %w", t.place(owners[index]), column.Name, cause)
+	}
 	if err != nil {
 		return fmt.Errorf("check column %s against type %s: %w", column.Name, column.Type, err)
 	}
 	if len(changed) == 0 {
 		return nil
 	}
-	if changed[0] < 0 || changed[0] >= len(owners) {
-		return fmt.Errorf("the engine named value %d of %d", changed[0], len(owners))
+	if changed[0].Index < 0 || changed[0].Index >= len(owners) {
+		return fmt.Errorf("the engine named value %d of %d", changed[0].Index, len(owners))
 	}
-	row := owners[changed[0]]
+	return refusef("%s: column %s: %s", t.place(owners[changed[0].Index]), column.Name, changed[0].Reason)
+}
+
+// place names a planned row: its file line, or its generated row number.
+func (t *plannedTable) place(row int) string {
 	if t.lines == nil {
-		return refusef("row %d: type %s would store the generated value of column %s rounded, cut or padded",
-			row+1, column.Type, column.Name)
+		return fmt.Sprintf("generated row %d", row+1)
 	}
-	return refusef("%s line %d: type %s would store the value of column %s rounded, cut or padded",
-		t.source.spec.CSV, t.lines[row], column.Type, column.Name)
+	return fmt.Sprintf("%s line %d", t.source.spec.CSV, t.lines[row])
+}
+
+// checkDrawn refuses a value a reference column drew that the column would
+// store differently from the parent's text: a child numeric(10,2) drawing
+// 1.2345 from a numeric(12,4) parent would store 1.23, which names another
+// parent or none. The batch starts at row offset.
+func (t *plannedTable) checkDrawn(ctx context.Context, s session, r *plannedReference, offset int, batch [][]sql.NullString) error {
+	column, _ := t.column(r.column)
+	if !column.Checked() {
+		return nil
+	}
+	values := make([]string, 0, len(batch))
+	owners := make([]int, 0, len(batch))
+	for i, row := range batch {
+		if row[r.index].Valid {
+			values = append(values, row[r.index].String)
+			owners = append(owners, offset+i)
+		}
+	}
+	if len(values) == 0 {
+		return nil
+	}
+	changed, err := s.engine.Changes(ctx, s.tx, column, values)
+	if index, cause := located(err, len(owners)); cause != nil {
+		return fmt.Errorf("generated row %d: column %s, drawn from %s: %w", owners[index]+1, column.Name, r.parent, cause)
+	}
+	if err != nil {
+		return fmt.Errorf("check column %s against type %s: %w", column.Name, column.Type, err)
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	if changed[0].Index < 0 || changed[0].Index >= len(owners) {
+		return fmt.Errorf("the engine named value %d of %d", changed[0].Index, len(owners))
+	}
+	return refusef("generated row %d: column %s, drawn from %s.%s: %s", owners[changed[0].Index]+1, column.Name,
+		r.parent, r.target, changed[0].Reason)
 }
 
 func (t *plannedTable) column(name string) (Column, bool) {
@@ -398,9 +469,6 @@ func (t *plannedTable) checkColumns() error {
 			return refusef("the table has no column %s", name)
 		case column.Computed:
 			return refusef("column %s is computed by the server, and an insert cannot name it", name)
-		case column.GeneratedAlways:
-			return refusef("column %s is an identity column GENERATED ALWAYS, and an insert cannot name it; "+
-				"leave it out and the server numbers the rows", name)
 		}
 	}
 	for _, column := range t.shape.Columns {
@@ -514,6 +582,9 @@ func (t *plannedTable) checkKeys(byName map[string]*plannedTable) error {
 				continue
 			}
 			column, _ := t.column(name)
+			folding := slices.IndexFunc(t.shape.Keys, func(key Key) bool {
+				return key.Nondeterministic && slices.Contains(key.Columns, name)
+			})
 			switch {
 			case mask.Method != datamask.Hash:
 				return refusef("column %s is part of a key, and a %s mask can give two rows one value; mask it with HASH",
@@ -525,6 +596,10 @@ func (t *plannedTable) checkKeys(byName map[string]*plannedTable) error {
 				return refusef("column %s is part of a key, and its collation %s is nondeterministic: "+
 					"two values it holds equal can differ in bytes, and a mask gives them different values",
 					name, column.Collation)
+			case folding >= 0:
+				return refusef("column %s is part of key %s, whose collation is nondeterministic: "+
+					"two values it holds equal can differ in bytes, and a mask gives them different values",
+					name, t.shape.Keys[folding].Name)
 			}
 		}
 	}

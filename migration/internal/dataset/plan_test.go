@@ -29,11 +29,14 @@ import (
 type fakeEngine struct {
 	inserted map[string][][]sql.NullString
 	columns  map[string][]string
-	// calls lists the Insert and Advance calls in order, as "insert TABLE"
-	// and "advance TABLE".
+	// calls lists the Prepare, Insert, Finish and Advance calls in order, as
+	// "prepare", "insert TABLE", "finish" and "advance TABLE".
 	calls []string
 	// refuse makes Insert into a table fail with the error given.
 	refuse map[string]error
+	// unreadable makes Classes and Changes fail on a value, as a server
+	// fails to read one, naming its index.
+	unreadable string
 }
 
 func newFakeEngine() *fakeEngine {
@@ -42,11 +45,42 @@ func newFakeEngine() *fakeEngine {
 	}
 }
 
+func (f *fakeEngine) Prepare(context.Context, *sql.Tx) error {
+	f.calls = append(f.calls, "prepare")
+	return nil
+}
+
+func (f *fakeEngine) Finish(context.Context, *sql.Tx) error {
+	f.calls = append(f.calls, "finish")
+	return nil
+}
+
+func (f *fakeEngine) Redact(err error) error { return err }
+
+// unreadableError names the index of the first value the fake engine cannot
+// read, as a server engine locates one.
+func (f *fakeEngine) unreadableError(values []string) error {
+	if f.unreadable == "" {
+		return nil
+	}
+	if index := slices.Index(values, f.unreadable); index >= 0 {
+		return &dataset.RowError{First: index, Last: index, Err: errors.New("the server refused it with SQLSTATE 22P02")}
+	}
+	return nil
+}
+
 func (f *fakeEngine) Describe(context.Context, *sql.Tx, string) (dataset.Table, error) {
 	return dataset.Table{}, fmt.Errorf("the fake engine describes nothing")
 }
 
 func (f *fakeEngine) Classes(_ context.Context, _ *sql.Tx, columns []dataset.Column, tuples [][]string) ([]int64, error) {
+	firsts := make([]string, 0, len(tuples))
+	for _, tuple := range tuples {
+		firsts = append(firsts, tuple[0])
+	}
+	if err := f.unreadableError(firsts); err != nil {
+		return nil, err
+	}
 	classes := make([]int64, 0, len(tuples))
 	seen := make(map[string]int64)
 	for _, tuple := range tuples {
@@ -60,6 +94,9 @@ func (f *fakeEngine) Classes(_ context.Context, _ *sql.Tx, columns []dataset.Col
 			if columns[i].BlankPadded {
 				normalized[i] = strings.TrimRight(value, " ")
 			}
+			if columns[i].Collation == `"ci"` {
+				normalized[i] = strings.ToLower(value)
+			}
 		}
 		key := strings.Join(normalized, "\x00")
 		if _, found := seen[key]; !found {
@@ -70,13 +107,24 @@ func (f *fakeEngine) Classes(_ context.Context, _ *sql.Tx, columns []dataset.Col
 	return classes, nil
 }
 
-func (f *fakeEngine) Changes(_ context.Context, _ *sql.Tx, column dataset.Column, values []string) ([]int, error) {
-	var changed []int
+func (f *fakeEngine) Changes(_ context.Context, _ *sql.Tx, column dataset.Column, values []string) ([]dataset.Change, error) {
+	if err := f.unreadableError(values); err != nil {
+		return nil, err
+	}
+	var changed []dataset.Change
 	for i, value := range values {
 		_, decimals, _ := strings.Cut(value, ".")
 		tooLong := column.MaxLength > 0 && utf8.RuneCountInString(value) > column.MaxLength
-		if tooLong || column.Kind == dataset.KindNumeric && len(decimals) > column.Scale {
-			changed = append(changed, i)
+		rounded := column.Bounded && column.Kind == dataset.KindNumeric && len(decimals) > column.Scale
+		number, err := strconv.ParseInt(value, 10, 64)
+		pastSequence := err == nil && slices.ContainsFunc(column.Sequences, func(s dataset.Sequence) bool { return number > s.Max })
+		switch {
+		case tooLong || rounded:
+			changed = append(changed, dataset.Change{Index: i, Reason: "type " + column.Type + " would store it rounded, cut or padded"})
+		case column.Rewrites && strings.EqualFold(value, "now"):
+			changed = append(changed, dataset.Change{Index: i, Reason: "it names a moment the clock decides"})
+		case pastSequence:
+			changed = append(changed, dataset.Change{Index: i, Reason: "it lies past the end of a sequence"})
 		}
 	}
 	return changed, nil
@@ -516,7 +564,7 @@ func TestPlan_FailurePath(t *testing.T) {
 			name:     "a value its column would cut",
 			manifest: "tables:\n  - {table: customers, csv: c.csv}\n",
 			files:    map[string]string{"c.csv": "id,email,code\n1,a@example.com,abc\n2,b@example.com,abcdef\n"},
-			wantErr:  `table public.customers: c.csv line 3: type character varying\(5\) would store the value of column code rounded, cut or padded`,
+			wantErr:  `table public.customers: c.csv line 3: column code: type character varying\(5\) would store it rounded, cut or padded`,
 		},
 		{
 			name: "a generated value its column would round",
@@ -525,15 +573,28 @@ func TestPlan_FailurePath(t *testing.T) {
 			shapes: reshaped(func(shapes map[string]dataset.Table) {
 				shapes["events"].Columns[3] = dataset.Column{Name: "score", Type: "numeric(6,2)", Kind: dataset.KindNumeric, Bounded: true, Scale: 2}
 			}),
-			wantErr: `table public.events: row \d: type numeric\(6,2\) would store the generated value of column score rounded, cut or padded`,
+			wantErr: `table public.events: generated row \d: column score: type numeric\(6,2\) would store it rounded, cut or padded`,
 		},
 		{
-			name:     "an identity column GENERATED ALWAYS",
-			manifest: "tables:\n  - {table: events, generate: {rows: 1, columns: [{column: id, sequence: {}}, {column: kind, text: {length: 3}}]}}\n",
+			name:     "a value past the end of the sequence that numbers its column",
+			manifest: "tables:\n  - {table: customers, csv: c.csv}\n",
+			files:    map[string]string{"c.csv": "id,email\n1,a@example.com\n3000000000,b@example.com\n"},
 			shapes: reshaped(func(shapes map[string]dataset.Table) {
-				shapes["events"].Columns[0].GeneratedAlways = true
+				shapes["customers"].Columns[0].Sequences = []dataset.Sequence{
+					{Name: "public.customers_id_seq", Type: "integer", Ascending: true, Min: 1, Max: 2147483647},
+				}
 			}),
-			wantErr: `table public.events: column id is an identity column GENERATED ALWAYS, and an insert cannot name it; .*`,
+			wantErr: `table public.customers: c.csv line 3: column id: it lies past the end of a sequence`,
+		},
+		{
+			name:     "a masked key under a nondeterministic index collation",
+			manifest: "tables:\n  - {table: customers, csv: c.csv, masks: [" + fmt.Sprintf(hash, "email") + "]}\n",
+			files:    map[string]string{"c.csv": customersCSV},
+			shapes: reshaped(func(shapes map[string]dataset.Table) {
+				shapes["customers"].Keys[1].Collations = []string{`public."case_insensitive"`}
+				shapes["customers"].Keys[1].Nondeterministic = true
+			}),
+			wantErr: `table public.customers: column email is part of key customers_email_key, whose collation is nondeterministic: .*`,
 		},
 		{
 			name:     "a masked foreign key whose parent the dataset does not load",
@@ -710,7 +771,7 @@ func TestPlan_LoadsInBatchesAndAdvancesSequencesLast(t *testing.T) {
 
 	c.Assert(engine.calls, qt.DeepEquals, []string{
 		"insert public.customers", "insert public.events", "insert public.events", "insert public.events",
-		"advance public.customers", "advance public.events",
+		"finish", "advance public.customers", "advance public.events",
 	})
 	c.Assert(engine.column("public.events", "id")[2499], qt.Equals, "2500")
 }
@@ -755,4 +816,176 @@ func TestPlan_LocatesARefusedInsert(t *testing.T) {
 			c.Assert(record.Tables, qt.HasLen, 0)
 		})
 	}
+}
+
+// TestPlan_LocatesTheRowAnEngineRefused names the one file line, or the one
+// generated row, when the engine found the row it refused.
+func TestPlan_LocatesTheRowAnEngineRefused(t *testing.T) {
+	refused := &dataset.RowError{First: 2, Last: 2, Err: errors.New("the server refused it with SQLSTATE 23514")}
+	tests := []struct {
+		name     string
+		manifest string
+		table    string
+		wantErr  string
+	}{
+		{
+			name:     "a file row",
+			manifest: "tables:\n  - {table: orders, csv: orders.csv}\n",
+			table:    "public.orders",
+			wantErr:  `load table public.orders: orders.csv line 4: the server refused it with SQLSTATE 23514`,
+		},
+		{
+			name:     "a generated row",
+			manifest: "tables:\n  - {table: events, generate: {rows: 5, columns: [{column: id, sequence: {}}, {column: kind, text: {length: 3}}]}}\n",
+			table:    "public.events",
+			wantErr:  `load table public.events: generated row 3: the server refused it with SQLSTATE 23514`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shapes := shopShapes()
+			orders := shapes["orders"]
+			orders.ForeignKeys = nil
+			shapes["orders"] = orders
+			engine := newFakeEngine()
+			engine.refuse[test.table] = refused
+
+			_, err := loadInto(c, engine, test.manifest, map[string]string{"orders.csv": ordersCSV}, shapes)
+
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+		})
+	}
+}
+
+// TestPlan_LocatesAValueTheEngineCannotRead names the file line of a value
+// the engine failed on while it compared keys or checked a column, which a
+// server reports with no row.
+func TestPlan_LocatesAValueTheEngineCannotRead(t *testing.T) {
+	tests := []struct {
+		name       string
+		manifest   string
+		files      map[string]string
+		unreadable string
+		wantErr    string
+	}{
+		{
+			name:       "a key value",
+			manifest:   "tables:\n  - {table: customers, csv: c.csv}\n",
+			files:      map[string]string{"c.csv": "id,email\n1,a@example.com\n2,b@example.com\nKEYSECRET,c@example.com\n"},
+			unreadable: "KEYSECRET",
+			wantErr:    `table public.customers: c.csv line 4: key customers_pkey: the server refused it with SQLSTATE 22P02`,
+		},
+		{
+			name:       "a checked value",
+			manifest:   "tables:\n  - {table: customers, csv: c.csv}\n",
+			files:      map[string]string{"c.csv": "id,email,code\n1,a@example.com,ab\n2,b@example.com,VALSECRET\n"},
+			unreadable: "VALSECRET",
+			wantErr:    `table public.customers: c.csv line 3: column code: the server refused it with SQLSTATE 22P02`,
+		},
+		{
+			name:       "a child's foreign key value",
+			manifest:   "tables:\n  - {table: customers, csv: c.csv}\n  - {table: orders, csv: o.csv}\n",
+			files:      map[string]string{"c.csv": customersCSV, "o.csv": "id,customer_id,amount\n10,1,5\n11,FKSECRET,6\n"},
+			unreadable: "FKSECRET",
+			wantErr:    `table public.orders: o.csv line 3: foreign key orders_customer_id_fkey: the server refused it with SQLSTATE 22P02`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			files := map[string]string{"manifest.yaml": test.manifest}
+			maps.Copy(files, test.files)
+			opened, err := dataset.Open(writeDataset(c, files))
+			c.Assert(err, qt.IsNil)
+			engine := newFakeEngine()
+			engine.unreadable = test.unreadable
+
+			plan, err := opened.Plan(context.Background(), nil, engine, shopShapes())
+
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(err.Error(), qt.Not(qt.Contains), test.unreadable)
+			c.Assert(plan, qt.IsNil)
+		})
+	}
+}
+
+// TestPlan_WritesAnIdentityColumnGeneratedAlways loads a file that names an
+// identity column GENERATED ALWAYS: the engine overrides the server's
+// numbering, so the loader writes the values as the file holds them.
+func TestPlan_WritesAnIdentityColumnGeneratedAlways(t *testing.T) {
+	c := qt.New(t)
+	shapes := reshaped(func(shapes map[string]dataset.Table) {
+		shapes["customers"].Columns[0].GeneratedAlways = true
+	})
+
+	engine, record := load(c, "tables:\n  - {table: customers, csv: customers.csv}\n", map[string]string{"customers.csv": customersCSV}, shapes)
+
+	c.Assert(engine.column("public.customers", "id"), qt.DeepEquals, []string{"1", "2", "3", "4"})
+	c.Assert(record.Tables[0].RowsLoaded, qt.Equals, 4)
+}
+
+// TestPlan_ComparesKeysUnderTheIndexCollation loads two emails that differ
+// in case into a column whose unique index compares them case-insensitively,
+// which refuses them as one key; the control without the index collation
+// loads both.
+func TestPlan_ComparesKeysUnderTheIndexCollation(t *testing.T) {
+	csv := "id,email\n1,ada@example.com\n2,ADA@example.com\n"
+	underIndex := reshaped(func(shapes map[string]dataset.Table) {
+		shapes["customers"].Keys[1].Collations = []string{`"ci"`}
+	})
+	t.Run("the index collation", func(t *testing.T) {
+		c := qt.New(t)
+		c.Setenv("PTAH_DATASET_TEST_SALT", testSalt)
+		opened, err := dataset.Open(writeDataset(c, map[string]string{
+			"manifest.yaml": "tables:\n  - {table: customers, csv: c.csv}\n", "c.csv": csv,
+		}))
+		c.Assert(err, qt.IsNil)
+
+		plan, err := opened.Plan(context.Background(), nil, newFakeEngine(), underIndex)
+
+		c.Assert(err, qt.ErrorMatches, `table public.customers: c.csv lines 2 and 3 have the same value of key customers_email_key`)
+		c.Assert(plan, qt.IsNil)
+	})
+	t.Run("the column collation", func(t *testing.T) {
+		c := qt.New(t)
+
+		engine, _ := load(c, "tables:\n  - {table: customers, csv: c.csv}\n", map[string]string{"c.csv": csv}, shopShapes())
+
+		c.Assert(engine.column("public.customers", "id"), qt.DeepEquals, []string{"1", "2"})
+	})
+}
+
+// TestPlan_ChecksDrawnReferenceValues draws a reference into a column
+// narrower than its parent's: a parent value with four decimals would be
+// stored rounded in the child's two, naming another parent, so the load is
+// refused at the row that drew it.
+func TestPlan_ChecksDrawnReferenceValues(t *testing.T) {
+	c := qt.New(t)
+	shapes := map[string]dataset.Table{
+		"prices": {
+			Name:    "public.prices",
+			Columns: []dataset.Column{{Name: "amount", Type: "numeric(12,4)", Kind: dataset.KindNumeric, Bounded: true, Scale: 4, NotNull: true}},
+			Keys:    []dataset.Key{{Name: "prices_pkey", Columns: []string{"amount"}, Primary: true}},
+		},
+		"sales": {
+			Name: "public.sales",
+			Columns: []dataset.Column{
+				{Name: "id", Type: "integer", Kind: dataset.KindInteger, NotNull: true},
+				{Name: "amount", Type: "numeric(10,2)", Kind: dataset.KindNumeric, Bounded: true, Scale: 2},
+			},
+			Keys: []dataset.Key{{Name: "sales_pkey", Columns: []string{"id"}, Primary: true}},
+			ForeignKeys: []dataset.ForeignKey{
+				{Name: "sales_amount_fkey", Columns: []string{"amount"}, Parent: "public.prices", ParentColumns: []string{"amount"}},
+			},
+		},
+	}
+	manifest := "tables:\n  - {table: prices, csv: prices.csv}\n" +
+		"  - {table: sales, generate: {rows: 20, columns: [{column: id, sequence: {}}, {column: amount, reference: {}}]}}\n"
+
+	_, err := loadInto(c, newFakeEngine(), manifest, map[string]string{"prices.csv": "amount\n1.2345\n1.23\n"}, shapes)
+
+	c.Assert(err, qt.ErrorIs, dataset.ErrRefused)
+	c.Assert(err, qt.ErrorMatches, `load table public.sales: generated row \d+: column amount, drawn from public.prices.amount: `+
+		`type numeric\(10,2\) would store it rounded, cut or padded`)
 }

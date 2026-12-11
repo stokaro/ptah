@@ -139,7 +139,10 @@ func (t *plannedTable) checkUnique(ctx context.Context, s session) error {
 			continue
 		}
 		tuples, owners := keyTuples(t.source.rows, indexes)
-		classes, err := s.classes(ctx, t.columnsNamed(key.Columns), tuples)
+		classes, err := s.classes(ctx, t.keyColumnsOf(key), tuples)
+		if index, cause := located(err, len(owners)); cause != nil {
+			return fmt.Errorf("%s line %d: key %s: %w", t.source.spec.CSV, t.source.line[owners[index]], key.Name, cause)
+		}
 		if err != nil {
 			return fmt.Errorf("compare the values of key %s: %w", key.Name, err)
 		}
@@ -153,6 +156,18 @@ func (t *plannedTable) checkUnique(ctx context.Context, s session) error {
 		}
 	}
 	return nil
+}
+
+// keyColumnsOf returns the shapes of a key's columns, each under the
+// collation the index compares it with.
+func (t *plannedTable) keyColumnsOf(key Key) []Column {
+	columns := t.columnsNamed(key.Columns)
+	for i := range columns {
+		if i < len(key.Collations) && key.Collations[i] != "" {
+			columns[i].Collation = key.Collations[i]
+		}
+	}
+	return columns
 }
 
 // keyTuples returns the values at indexes of every row with no NULL among
@@ -231,12 +246,20 @@ func (t *plannedTable) withParents(ctx context.Context, s session, byName map[st
 		if indexes == nil {
 			continue
 		}
-		parentTuples, _ := keyTuples(parent.raw, parent.headerIndexes(foreign.ParentColumns))
+		parentTuples, parentOwners := keyTuples(parent.raw, parent.headerIndexes(foreign.ParentColumns))
 		childTuples, owners := keyTuples(t.source.rows, indexes)
 		if len(childTuples) == 0 {
 			continue
 		}
 		classes, err := s.classes(ctx, parent.columnsNamed(foreign.ParentColumns), append(parentTuples, childTuples...))
+		if index, cause := located(err, len(parentTuples)+len(childTuples)); cause != nil {
+			if index < len(parentTuples) {
+				return nil, fmt.Errorf("%s line %d: foreign key %s: %w", parent.source.spec.CSV,
+					parent.lines[parentOwners[index]], foreign.Name, cause)
+			}
+			return nil, fmt.Errorf("%s line %d: foreign key %s: %w", t.source.spec.CSV,
+				t.source.line[owners[index-len(parentTuples)]], foreign.Name, cause)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("match foreign key %s: %w", foreign.Name, err)
 		}

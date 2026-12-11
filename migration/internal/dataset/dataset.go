@@ -15,12 +15,16 @@
 //     reference cycle, a generated table with no unique source for a key. It
 //     then selects, masks and generates the rows in memory, asking the engine
 //     to compare keys as the database compares them and to name every value
-//     the column's type would round or cut, which it refuses.
-//   - [Plan.Load] writes the rows, parents first, through an [Engine].
+//     the column would store differently from how it is written, which it
+//     refuses.
+//   - [Plan.Load] writes the rows, parents first, through an [Engine], checks
+//     the deferred constraints, and moves the sequences past the rows.
 //
 // No message the package returns quotes a value read from a file: a refusal
 // names the file, the line, the table and the column, and an engine reports a
-// database error by its code and the names it carries.
+// database error by its code and the names it carries. A value the database
+// refuses is located to its line, or its generated row, where the engine can
+// tell which one it was.
 package dataset
 
 import (
@@ -120,6 +124,15 @@ type Column struct {
 	// The loader refuses a value the column would change; see
 	// [Engine.Changes].
 	Bounded bool
+	// Rewrites reports a type whose input can store a value other than the
+	// one written, whatever its modifier: a binary float or money rounds,
+	// a time type keeps microseconds, a timestamp without a time zone drops
+	// an offset. The loader asks [Engine.Changes] about such a column too.
+	Rewrites bool
+	// Sequences lists the sequences that number the column: the one it owns,
+	// as a serial or an identity column does, and any its default draws
+	// from.
+	Sequences []Sequence
 	// BlankPadded reports a fixed-length character type, which ignores
 	// trailing spaces when it compares, so a mask reads a value without them.
 	BlankPadded bool
@@ -137,11 +150,31 @@ type Column struct {
 	// UniqueDefault reports a default the server makes unique per row: an
 	// identity column or a sequence default.
 	UniqueDefault bool
-	// GeneratedAlways reports an identity column an insert cannot name.
+	// GeneratedAlways reports an identity column an insert names only by
+	// overriding the server's numbering, which the engine does when the
+	// dataset writes the column.
 	GeneratedAlways bool
 	// Computed reports a column the server computes and an insert cannot
 	// name.
 	Computed bool
+}
+
+// Checked reports whether the loader asks [Engine.Changes] about the
+// column's values.
+func (c Column) Checked() bool { return c.Bounded || c.Rewrites || len(c.Sequences) > 0 }
+
+// Sequence is a sequence that numbers a column. Its range is part of the
+// shape: a value past the end it counts towards cannot be the sequence's
+// position, so the loader refuses one before it writes a row.
+type Sequence struct {
+	// Name is the qualified name, quoted where the engine needs quotes.
+	Name string
+	// Type is the sequence's data type, for messages.
+	Type string
+	// Ascending reports a sequence that counts up.
+	Ascending bool
+	// Min and Max are the smallest and largest value it gives.
+	Min, Max int64
 }
 
 // Kind classifies a column type.
@@ -164,6 +197,13 @@ type Key struct {
 	Name    string
 	Columns []string
 	Primary bool
+	// Collations holds, for each column, the collation the index compares it
+	// under where that differs from the column's own, qualified and quoted,
+	// and empty otherwise.
+	Collations []string
+	// Nondeterministic reports an index collation under which two strings
+	// that differ in bytes can be equal.
+	Nondeterministic bool
 	// Conditional reports an index with a predicate or an expression column,
 	// which the loader cannot evaluate in memory.
 	Conditional bool
@@ -187,45 +227,75 @@ type ForeignKey struct {
 // an engine returns may quote a value it was given or read: a message names
 // tables, columns, constraints and error codes only.
 type Engine interface {
+	// Prepare sets up the transaction before the first question: the
+	// session settings a value is read under, so a load reads the same file
+	// the same way on every server.
+	Prepare(ctx context.Context, tx *sql.Tx) error
 	// Describe reads the shape of the table a manifest names, written as
 	// `table` or `schema.table`.
 	Describe(ctx context.Context, tx *sql.Tx, name string) (Table, error)
 	// Classes compares tuples the way the engine compares keys: it returns
 	// one class per tuple, and two tuples share a class exactly when every
 	// value equals the other under its column's type and collation. Each
-	// tuple holds one value per column, in order, and none is NULL.
+	// tuple holds one value per column, in order, and none is NULL. A value
+	// the engine cannot read is reported as a [*RowError] naming its tuple
+	// where the engine can find it.
 	Classes(ctx context.Context, tx *sql.Tx, columns []Column, tuples [][]string) ([]int64, error)
-	// Changes returns, in ascending order, the indexes of the values that
-	// column would store as a different value: rounded to its scale or
-	// precision, or cut or padded to its length. It is asked only about a
-	// [Column.Bounded] column, and never about a NULL.
-	Changes(ctx context.Context, tx *sql.Tx, column Column, values []string) ([]int, error)
+	// Changes returns, in ascending order of index, the values the column
+	// would store differently from how they are written, or could not number:
+	// rounded, cut or padded to its type, read from the clock, or past the
+	// end of a sequence that numbers it. It is asked only about a
+	// [Column.Checked] column, and never about a NULL. A value the engine
+	// cannot read is reported as a [*RowError] naming its index where the
+	// engine can find it.
+	Changes(ctx context.Context, tx *sql.Tx, column Column, values []string) ([]Change, error)
 	// Insert writes rows into table, each holding one value per column in
 	// the order columns names them, with NULL for an invalid value. A
 	// statement the engine refuses is reported as a [*RowError] naming the
-	// rows the statement carried.
+	// row it refused, or the rows the statement carried.
 	Insert(ctx context.Context, tx *sql.Tx, table Table, columns []string, rows [][]sql.NullString) error
+	// Finish checks every deferred constraint and trigger against the rows
+	// written, so a failure is reported by the engine rather than by the
+	// commit.
+	Finish(ctx context.Context, tx *sql.Tx) error
 	// Advance moves every sequence that numbers one of columns past the
 	// largest value the table holds in that column, or below the smallest
 	// for a descending sequence, so a later insert that takes the default
 	// does not collide with a loaded row. A sequence already past it stays
-	// where it is.
+	// where it is, so a sequence two columns share ends past both.
 	Advance(ctx context.Context, tx *sql.Tx, table Table, columns []string) error
 	// Values reads the non-null values of one column of the table named
-	// table, as text, ordered by the bytes of that text whatever the
-	// column's collation, and at most limit of them.
+	// table, as text, at most limit of them, in an order that does not
+	// depend on the server: by value for a type without a collation, and by
+	// the bytes of the text for one with a collation.
 	Values(ctx context.Context, tx *sql.Tx, table, column string, limit int) ([]string, error)
+	// Redact returns an error of the engine's driver without any value it
+	// may quote. The loader passes it every error of a call it makes on the
+	// transaction itself: begin, commit and rollback.
+	Redact(err error) error
 }
 
-// RowError is a statement [Engine.Insert] could not run, located: First and
-// Last index the first and the last of the rows it carried, so the loader can
-// name the file lines.
+// Change is a value [Engine.Changes] names: its index among the values asked
+// about, and why the column would not store it as written, in words that
+// quote no value.
+type Change struct {
+	Index  int
+	Reason string
+}
+
+// RowError is a value an engine could not take, located: First and Last
+// index the first and the last of the rows, tuples or values the failing
+// statement carried, and are equal where the engine found the one it
+// refused. The loader turns them into file lines or generated row numbers.
 type RowError struct {
 	First, Last int
 	Err         error
 }
 
 func (e *RowError) Error() string {
+	if e.First == e.Last {
+		return fmt.Sprintf("row %d: %v", e.First+1, e.Err)
+	}
 	return fmt.Sprintf("rows %d to %d: %v", e.First+1, e.Last+1, e.Err)
 }
 

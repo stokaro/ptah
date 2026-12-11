@@ -106,11 +106,124 @@ func TestDataset_RefusesAValueItsColumnWouldChange(t *testing.T) {
 					steps := report.Cases[0].Steps
 					c.Assert(steps, qt.HasLen, 3)
 					c.Assert(steps[1].Passed, qt.IsFalse)
-					c.Assert(steps[1].Detail, qt.Matches, `dataset refused, no row loaded: table public.kinds: kinds.csv line 3: type `+
-						test.wantType+` would store the value of column code rounded, cut or padded`)
+					c.Assert(steps[1].Detail, qt.Matches, `dataset refused, no row loaded: table public.kinds: kinds.csv line 3: column code: type `+
+						test.wantType+` would store it rounded, cut or padded`)
 					c.Assert(steps[2].Passed, qt.IsTrue, qt.Commentf("cleanup: %s", steps[2].Detail))
 				})
 			}
+		})
+	}
+}
+
+// TestDataset_RefusesAValueItsTypeWouldRead loads one value per way a type
+// reads a value other than the one written, whatever its column's modifier:
+// money and floats round, time types keep six fractional digits, a type
+// without a time zone drops one and a date drops a time of day, name and
+// "char" cut, and a few words read the clock. Each is refused before the
+// first insert with the line, the column and the reason, and leaves no row.
+func TestDataset_RefusesAValueItsTypeWouldRead(t *testing.T) {
+	const sixDigits = "the type keeps six fractional digits of a second"
+	const binary = "the type stores the nearest binary number, which reads back as another one"
+	const clock = "it names a moment the clock decides when the row is written"
+	tests := []struct {
+		name       string
+		column     string
+		value      string
+		wantReason string
+	}{
+		{name: "money past a cent", column: "money", value: "1.005", wantReason: `type money: money keeps two decimal digits`},
+		{name: "a real past its precision", column: "real", value: "1.00000001", wantReason: `type real: ` + binary},
+		{name: "a double past its precision", column: "double precision", value: "0.12345678901234567", wantReason: `type double precision: ` + binary},
+		{
+			name: "a timestamp with seven fractional digits", column: "timestamp", value: "2024-01-02 03:04:05.1234567",
+			wantReason: `type timestamp without time zone: ` + sixDigits,
+		},
+		{
+			name: "a timestamp with time zone with seven fractional digits", column: "timestamptz", value: "2024-01-02 03:04:05.1234567+00",
+			wantReason: `type timestamp with time zone: ` + sixDigits,
+		},
+		{name: "a time with seven fractional digits", column: "time", value: "03:04:05.1234567", wantReason: `type time without time zone: ` + sixDigits},
+		{name: "an interval with seven fractional digits", column: "interval", value: "1.1234567 seconds", wantReason: `type interval: ` + sixDigits},
+		{
+			name: "a timestamp naming a time zone", column: "timestamp", value: "2024-01-02 03:04:05+05",
+			wantReason: `type timestamp without time zone: a timestamp without time zone drops the time zone it names`,
+		},
+		{
+			name: "a time naming a time zone", column: "time", value: "03:04:05+05",
+			wantReason: `type time without time zone: a time without time zone drops the time zone it names`,
+		},
+		{name: "a date with a time of day", column: "date", value: "2024-01-02 10:00", wantReason: `type date: a date drops the time of day it names`},
+		{name: "a date read from the clock", column: "date", value: "today", wantReason: `type date: ` + clock},
+		{name: "a timestamp read from the clock", column: "timestamptz", value: "now", wantReason: `type timestamp with time zone: ` + clock},
+		{name: "a name past 63 bytes", column: "name", value: strings.Repeat("n", 64), wantReason: `type name: the type keeps the first 63 bytes`},
+		{name: `a "char" past one byte`, column: `"char"`, value: "ab", wantReason: `type "char": the type "char" keeps one byte`},
+		{
+			name: "an array element past its precision", column: "real[]", value: "{1,1.00000001}",
+			wantReason: `type real\[\], an element: ` + binary,
+		},
+	}
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			for _, test := range tests {
+				t.Run(test.name, func(t *testing.T) {
+					c := qt.New(t)
+					schema := "CREATE TABLE kinds (id integer PRIMARY KEY, code " + test.column + ")"
+					testCase := datasetCase(c, test.name, schema, map[string]string{
+						"kinds.csv":    "id,code\n1,\n2,\"" + test.value + "\"\n",
+						"dataset.yaml": "tables:\n  - {table: kinds, csv: kinds.csv}\n",
+					})
+					testCase.Cleanup = []dbtest.Step{scalar("no row was written", "SELECT count(*) FROM kinds", "0")}
+
+					report := runDataset(c, dbtarget.URL(c, server.engine), nil, testCase)
+
+					steps := report.Cases[0].Steps
+					c.Assert(steps, qt.HasLen, 3)
+					c.Assert(steps[1].Passed, qt.IsFalse)
+					c.Assert(steps[1].Detail, qt.Matches, `dataset refused, no row loaded: table public.kinds: kinds.csv line 3: column code: `+test.wantReason)
+					c.Assert(steps[2].Passed, qt.IsTrue, qt.Commentf("cleanup: %s", steps[2].Detail))
+				})
+			}
+		})
+	}
+}
+
+// TestDataset_ReadsValuesTheSameOnEveryServer loads values whose reading
+// depends on session settings into a database whose own settings read them
+// otherwise: a time zone of Asia/Tokyo and a day-first date style. The load
+// fixes UTC and month-first dates, so a timestamp with time zone written
+// without an offset names that time in UTC, one written with an offset names
+// the instant it states, and 01/02/2024 is the second of January. Values the
+// types store exactly load as written.
+func TestDataset_ReadsValuesTheSameOnEveryServer(t *testing.T) {
+	schema := "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET TimeZone = %L', current_database(), 'Asia/Tokyo'); " +
+		"EXECUTE format('ALTER DATABASE %I SET DateStyle = %L', current_database(), 'SQL, DMY'); END $$; " +
+		"SET TimeZone = 'Asia/Tokyo'; SET DateStyle = 'SQL, DMY'; " +
+		"CREATE TABLE moments (id integer PRIMARY KEY, at timestamptz, day date, price money, ratio real, span interval, " +
+		"fine timestamp(6))"
+	csv := "id,at,day,price,ratio,span,fine\n" +
+		"1,2024-01-02 03:04:05,01/02/2024,1.01,0.1,1 day 02:00:00.5,2024-01-02 03:04:05.1234560\n" +
+		"2,2024-01-02 03:04:05+05,2024-01-02,\"$1,234.50\",Infinity,-1 hours,2024-01-02 03:04:05\n"
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			testCase := datasetCase(c, "settings", schema,
+				map[string]string{"moments.csv": csv, "dataset.yaml": "tables:\n  - {table: moments, csv: moments.csv}\n"},
+				scalar("a timestamp names UTC, or the offset it states",
+					"SELECT string_agg(to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), ',' ORDER BY id) FROM moments",
+					"2024-01-02 03:04:05,2024-01-01 22:04:05"),
+				scalar("a date reads month first", "SELECT string_agg(to_char(day, 'YYYY-MM-DD'), ',' ORDER BY id) FROM moments",
+					"2024-01-02,2024-01-02"),
+				scalar("money keeps its cents", "SELECT string_agg((price::numeric)::text, ',' ORDER BY id) FROM moments", "1.01,1234.50"),
+				scalar("a real keeps its shortest text", "SELECT string_agg(ratio::text, ',' ORDER BY id) FROM moments", "0.1,Infinity"),
+				scalar("an interval keeps its parts",
+					"SELECT string_agg(extract(epoch FROM span)::numeric(12,1)::text, ',' ORDER BY id) FROM moments", "93600.5,-3600.0"),
+				scalar("a seventh digit of zero is exact",
+					"SELECT string_agg(to_char(fine, 'HH24:MI:SS.US'), ',' ORDER BY id) FROM moments", "03:04:05.123456,03:04:05.000000"),
+			)
+
+			report := runDataset(c, dbtarget.URL(c, server.engine), nil, testCase)
+
+			c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("report: %s", report.Text()))
 		})
 	}
 }
@@ -149,23 +262,40 @@ func TestDataset_MasksAFixedLengthKey(t *testing.T) {
 	}
 }
 
-// TestDataset_AdvancesSequences loads explicit ids into a serial column and
-// an identity column, then inserts a row into each that takes the default.
-// The fresh sequence moves past the loaded ids; the one already past them
-// stays where it was.
+// TestDataset_AdvancesSequences loads explicit ids into a serial column, an
+// identity column, an identity column GENERATED ALWAYS that a child
+// references, and two tables whose defaults draw from one sequence neither
+// owns, then inserts a row into each that takes the default. A fresh
+// sequence moves past the loaded ids, the shared one past the largest id of
+// both tables, and the one already past them stays where it was.
 func TestDataset_AdvancesSequences(t *testing.T) {
 	schema := "CREATE TABLE notes (id serial PRIMARY KEY, v text); " +
 		"CREATE TABLE tickets (id integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, v text); " +
+		"CREATE TABLE owners (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, v text); " +
+		"CREATE TABLE pets (id integer PRIMARY KEY, owner integer NOT NULL REFERENCES owners (id)); " +
+		"CREATE SEQUENCE shared_ids; " +
+		"CREATE TABLE left_side (id bigint PRIMARY KEY DEFAULT nextval('shared_ids'), v text); " +
+		"CREATE TABLE right_side (id bigint PRIMARY KEY DEFAULT nextval('shared_ids'), v text); " +
 		"SELECT setval('notes_id_seq', 100)"
 	rows := "id,v\n1,a\n2,b\n3,c\n"
-	manifest := "tables:\n  - {table: notes, csv: rows.csv}\n  - {table: tickets, csv: rows.csv}\n"
+	manifest := "tables:\n  - {table: notes, csv: rows.csv}\n  - {table: tickets, csv: rows.csv}\n" +
+		"  - {table: owners, csv: rows.csv}\n  - {table: pets, csv: pets.csv}\n" +
+		"  - {table: left_side, csv: rows.csv}\n  - {table: right_side, csv: more.csv}\n"
+	files := map[string]string{
+		"rows.csv": rows, "pets.csv": "id,owner\n1,3\n2,1\n", "more.csv": "id,v\n5,x\n7,y\n", "dataset.yaml": manifest,
+	}
 	for _, server := range profiledServers {
 		t.Run(server.name, func(t *testing.T) {
 			c := qt.New(t)
-			testCase := datasetCase(c, "sequences", schema, map[string]string{"rows.csv": rows, "dataset.yaml": manifest},
-				dbtest.Step{Name: "insert by default", Exec: "INSERT INTO notes (v) VALUES ('d'); INSERT INTO tickets (v) VALUES ('d')"},
+			testCase := datasetCase(c, "sequences", schema, files,
+				dbtest.Step{Name: "insert by default", Exec: "INSERT INTO notes (v) VALUES ('d'); INSERT INTO tickets (v) VALUES ('d'); " +
+					"INSERT INTO owners (v) VALUES ('d'); INSERT INTO left_side (v) VALUES ('d'); INSERT INTO right_side (v) VALUES ('d')"},
 				scalar("the identity continues after the loaded ids", "SELECT id FROM tickets WHERE v = 'd'", "4"),
 				scalar("a sequence already past them stays", "SELECT id FROM notes WHERE v = 'd'", "101"),
+				scalar("an identity GENERATED ALWAYS keeps the loaded ids", "SELECT string_agg(id::text, ',' ORDER BY id) FROM owners", "1,2,3,4"),
+				scalar("its children keep their owners", "SELECT string_agg(owner::text, ',' ORDER BY id) FROM pets", "3,1"),
+				scalar("a shared sequence passes the largest id of both tables",
+					"SELECT (SELECT id FROM left_side WHERE v = 'd') || ',' || (SELECT id FROM right_side WHERE v = 'd')", "8,9"),
 			)
 
 			report := runDataset(c, dbtarget.URL(c, server.engine), nil, testCase)
@@ -204,6 +334,72 @@ func TestDataset_ReferencesIgnoreTheCollation(t *testing.T) {
 	}
 }
 
+// TestDataset_ReferencesRankIntegersByValue generates a zipf reference into
+// integer parents -3 to 16. They are ranked by value, so -3 is the parent
+// drawn most often; ranked by the bytes of their text, -1 would be, since a
+// minus sign sorts before every digit and 1 before 3.
+func TestDataset_ReferencesRankIntegersByValue(t *testing.T) {
+	var parents strings.Builder
+	parents.WriteString("id\n")
+	for id := -3; id <= 16; id++ {
+		fmt.Fprintf(&parents, "%d\n", id)
+	}
+	manifest := "tables:\n  - {table: parents, csv: parents.csv}\n  - table: uses\n    generate:\n      rows: 200\n      columns:\n" +
+		"        - {column: id, sequence: {}}\n        - {column: parent, reference: {distribution: zipf, s: 1.5}}\n"
+	schema := "CREATE TABLE parents (id integer PRIMARY KEY); CREATE TABLE uses (id integer PRIMARY KEY, parent integer REFERENCES parents (id))"
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			testCase := datasetCase(c, "ranks", schema, map[string]string{"parents.csv": parents.String(), "dataset.yaml": manifest},
+				scalar("the three parents drawn most often", "SELECT string_agg(parent::text, ',' ORDER BY n DESC, parent) "+
+					"FROM (SELECT parent, count(*) AS n FROM uses GROUP BY parent ORDER BY n DESC, parent LIMIT 3) top", "-3,-2,-1"),
+			)
+
+			report := runDataset(c, dbtarget.URL(c, server.engine), nil, testCase)
+
+			c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("report: %s", report.Text()))
+		})
+	}
+}
+
+// TestDataset_ChecksDrawnReferenceValues generates references into a
+// numeric(10,2) column from a numeric(12,4) parent holding 1.2345 and 1.23.
+// The child would store 1.2345 as 1.23, which names the other parent, so the
+// load is refused at the generated row that drew it and leaves no row; the
+// control draws only from 1.23 and loads.
+func TestDataset_ChecksDrawnReferenceValues(t *testing.T) {
+	schema := "CREATE TABLE prices (amount numeric(12,4) PRIMARY KEY); " +
+		"CREATE TABLE sales (id integer PRIMARY KEY, amount numeric(10,2) REFERENCES prices (amount))"
+	manifest := "tables:\n  - {table: prices, csv: prices.csv}\n  - table: sales\n    generate:\n      rows: 20\n      columns:\n" +
+		"        - {column: id, sequence: {}}\n        - {column: amount, reference: {}}\n"
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			t.Run("a parent the child would round", func(t *testing.T) {
+				c := qt.New(t)
+				testCase := datasetCase(c, "drawn", schema, map[string]string{"prices.csv": "amount\n1.2345\n1.23\n", "dataset.yaml": manifest})
+				testCase.Cleanup = []dbtest.Step{scalar("no row was written", "SELECT count(*) FROM prices", "0")}
+
+				report := runDataset(c, dbtarget.URL(c, server.engine), nil, testCase)
+
+				steps := report.Cases[0].Steps
+				c.Assert(steps, qt.HasLen, 3)
+				c.Assert(steps[1].Detail, qt.Matches, `dataset refused, no row loaded: load table public.sales: generated row \d+: `+
+					`column amount, drawn from public.prices.amount: type numeric\(10,2\) would store it rounded, cut or padded`)
+				c.Assert(steps[2].Passed, qt.IsTrue, qt.Commentf("cleanup: %s", steps[2].Detail))
+			})
+			t.Run("parents the child stores as written", func(t *testing.T) {
+				c := qt.New(t)
+				testCase := datasetCase(c, "drawn", schema, map[string]string{"prices.csv": "amount\n1.23\n", "dataset.yaml": manifest},
+					scalar("every sale names the parent", "SELECT count(*) FROM sales WHERE amount = 1.23", "20"))
+
+				report := runDataset(c, dbtarget.URL(c, server.engine), nil, testCase)
+
+				c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("report: %s", report.Text()))
+			})
+		})
+	}
+}
+
 // TestDataset_ReadsTheCatalog_HappyPath loads three tables whose catalog
 // shape decides that the load may go ahead: an omitted identity column makes
 // generated rows unique, a column an index only includes is not a key and
@@ -237,10 +433,11 @@ func TestDataset_ReadsTheCatalog_HappyPath(t *testing.T) {
 
 // TestDataset_ReadsTheCatalog_FailurePath refuses, before the first insert,
 // a dataset that breaks a rule only the catalog can tell: a key column too
-// short for a digest, an expression index, a computed column, an identity
-// column GENERATED ALWAYS, an index that includes a column it does not key
-// on, a key written twice in two spellings, and a nondeterministic collation
-// under a masked key.
+// short for a digest, an expression index, a computed column, an index that
+// includes a column it does not key on, a key written twice in two
+// spellings, two values a unique index's own collation holds equal, a
+// nondeterministic collation under a masked key, and a value past the end of
+// the sequence that numbers its column.
 func TestDataset_ReadsTheCatalog_FailurePath(t *testing.T) {
 	hash := "{columns: [%s], method: HASH, salt_env: PTAH_DATASET_LIVE_SALT}"
 	tests := []struct {
@@ -271,12 +468,6 @@ func TestDataset_ReadsTheCatalog_FailurePath(t *testing.T) {
 			wantDetail: `table public.r: column b is computed by the server, and an insert cannot name it`,
 		},
 		{
-			name:       "an identity column GENERATED ALWAYS",
-			schema:     "CREATE TABLE r (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, a integer)",
-			csv:        "id,a\n1,1\n",
-			wantDetail: `table public.r: column id is an identity column GENERATED ALWAYS, and an insert cannot name it; .*`,
-		},
-		{
 			name:       "a key repeated beside an included column",
 			schema:     "CREATE TABLE r (id integer PRIMARY KEY, a integer, b text); CREATE UNIQUE INDEX r_a ON r (a) INCLUDE (b)",
 			csv:        "id,a,b\n1,1,x\n2,1,y\n",
@@ -295,6 +486,28 @@ func TestDataset_ReadsTheCatalog_FailurePath(t *testing.T) {
 			csv:        "id,code\n1,a\n",
 			masks:      fmt.Sprintf(hash, "code"),
 			wantDetail: `table public.r: column code is part of a key, and its collation public.folded is nondeterministic: .*`,
+		},
+		{
+			name: "two values a unique index's collation holds equal",
+			schema: "CREATE COLLATION folded (provider = icu, locale = 'und-u-ks-level2', deterministic = false); " +
+				"CREATE TABLE r (id integer PRIMARY KEY, code text); CREATE UNIQUE INDEX r_code ON r (code COLLATE folded)",
+			csv:        "id,code\n1,abc\n2,ABC\n",
+			wantDetail: `table public.r: r.csv lines 2 and 3 have the same value of key r_code`,
+		},
+		{
+			name: "a masked key under a unique index's nondeterministic collation",
+			schema: "CREATE COLLATION folded (provider = icu, locale = 'und-u-ks-level2', deterministic = false); " +
+				"CREATE TABLE r (id integer PRIMARY KEY, code text); CREATE UNIQUE INDEX r_code ON r (code COLLATE folded)",
+			csv:        "id,code\n1,a\n",
+			masks:      fmt.Sprintf(hash, "code"),
+			wantDetail: `table public.r: column code is part of key r_code, whose collation is nondeterministic: .*`,
+		},
+		{
+			name:   "a value past the end of the sequence that numbers its column",
+			schema: "CREATE SEQUENCE r_seq AS integer; CREATE TABLE r (id bigint PRIMARY KEY DEFAULT nextval('r_seq'))",
+			csv:    "id\n1\n3000000000\n",
+			wantDetail: `table public.r: r.csv line 3: column id: it lies past 2147483647, the largest value of sequence public.r_seq ` +
+				`of type integer, which numbers the column`,
 		},
 	}
 	for _, server := range profiledServers {

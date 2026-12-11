@@ -185,18 +185,19 @@ func TestDataset_RepeatsItsSelection(t *testing.T) {
 
 // TestDataset_LeavesNoRowWhenItStops runs a dataset step that stops, once on
 // a shape refused before the load and once per kind of value the server
-// refuses, halfway through the load, after the customers were inserted. A
-// cleanup step counts the customers; it reads zero every time, because the
-// refusal comes before the first insert and the failure rolls the
-// transaction back. The server's message quotes the value it refused, so the
-// step reports the SQLSTATE and the lines instead, and no report format
-// carries the value.
+// refuses: while it compares keys or checks a column before the load,
+// halfway through the load after the customers were inserted, and at the
+// end, where a deferred constraint trigger refuses a row. A cleanup step
+// counts the customers; it reads zero every time, because the refusal comes
+// before the first insert and the failure rolls the transaction back. The
+// server's message quotes the value it refused, so the step reports the
+// SQLSTATE and the line instead, and no report format carries the value.
 func TestDataset_LeavesNoRowWhenItStops(t *testing.T) {
 	const secret = "SECRET-VALUE-4711"
 	customers := "id,email\n1,a@example.com\n2,b@example.com\n"
 	both := "tables:\n  - {table: customers, csv: customers.csv}\n  - {table: facts, csv: facts.csv}\n"
 	refusedBy := func(code string) string {
-		return `dataset failed, no row loaded: load table public.facts: facts.csv: a row between lines 2 and 3: ` +
+		return `dataset failed, no row loaded: load table public.facts: facts.csv line 3: ` +
 			`the server refused it with SQLSTATE ` + code + `.*`
 	}
 	tests := []struct {
@@ -213,21 +214,55 @@ func TestDataset_LeavesNoRowWhenItStops(t *testing.T) {
 		},
 		{name: "an integer", manifest: both, facts: "id,customer_id,amount\n1,1,5\n2,2," + secret + "\n", wantDetail: refusedBy("22P02")},
 		{name: "an enum label", manifest: both, facts: "id,customer_id,mood\n1,1,calm\n2,2," + secret + "\n", wantDetail: refusedBy("22P02")},
-		{name: "a date", manifest: both, facts: "id,customer_id,day\n1,1,2024-01-02\n2,2," + secret + "\n", wantDetail: refusedBy("22007")},
+		{
+			name: "a date", manifest: both, facts: "id,customer_id,day\n1,1,2024-01-02\n2,2," + secret + "\n",
+			wantDetail: `dataset failed, no row loaded: table public.facts: facts.csv line 3: column day: the server refused it with SQLSTATE 22007`,
+		},
 		{name: "a JSON document", manifest: both, facts: "id,customer_id,doc\n1,1,{}\n2,2," + secret + "\n", wantDetail: refusedBy("22P02")},
 		{name: "an array", manifest: both, facts: "id,customer_id,tags\n1,1,{1}\n2,2,{" + secret + "}\n", wantDetail: refusedBy("22P02")},
 		{name: "text that is not UTF-8", manifest: both, facts: "id,customer_id,note\n1,1,ok\n2,2,\xff\xfe" + secret + "\n", wantDetail: refusedBy("22021")},
+		{
+			name: "a value a domain check refuses", manifest: both, facts: "id,customer_id,score\n1,1,5\n2,2,-5\n",
+			wantDetail: refusedBy("23514"),
+		},
+		{
+			name: "a key the server cannot read", manifest: both, facts: "id,customer_id\n1,1\n" + secret + ",2\n",
+			wantDetail: `dataset failed, no row loaded: table public.facts: facts.csv line 3: key facts_pkey: ` +
+				`the server refused it with SQLSTATE 22P02`,
+		},
+		{
+			name: "a number the server cannot read", manifest: both, facts: "id,customer_id,price\n1,1,1.50\n2,2," + secret + "\n",
+			wantDetail: `dataset failed, no row loaded: table public.facts: facts.csv line 3: column price: ` +
+				`the server refused it with SQLSTATE 22P02`,
+		},
+		{
+			name: "an infinite number in a column with a scale", manifest: both, facts: "id,customer_id,price\n1,1,1.50\n2,2,Infinity\n",
+			wantDetail: `dataset failed, no row loaded: table public.facts: facts.csv line 3: column price: ` +
+				`the server refused it with SQLSTATE 22(P02|003)`,
+		},
+		{
+			name: "a row a deferred constraint trigger refuses at the end", manifest: both + "  - {table: vetted, csv: vetted.csv}\n",
+			facts:      "id,customer_id\n1,1\n",
+			wantDetail: `dataset failed, no row loaded: check the deferred constraints: the server refused it with SQLSTATE P0001`,
+		},
 	}
 	schema := shopSchema.Exec + "; CREATE TABLE products (sku integer PRIMARY KEY); CREATE TYPE mood AS ENUM ('calm'); " +
+		"CREATE DOMAIN positive AS integer CHECK (VALUE > 0); " +
 		"CREATE TABLE facts (id integer PRIMARY KEY, customer_id integer REFERENCES customers (id), amount integer, mood mood, " +
-		"day date, doc jsonb, tags integer[], note text)"
+		"day date, doc jsonb, tags integer[], note text, score positive, price numeric(10,2)); " +
+		"CREATE TABLE vetted (id integer PRIMARY KEY, v text); " +
+		"CREATE FUNCTION refuse_vetted() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'deferred bad %', NEW.v; END $$; " +
+		"CREATE CONSTRAINT TRIGGER vetted_check AFTER INSERT ON vetted DEFERRABLE INITIALLY DEFERRED " +
+		"FOR EACH ROW EXECUTE FUNCTION refuse_vetted()"
 	for _, server := range profiledServers {
 		t.Run(server.name, func(t *testing.T) {
 			for _, test := range tests {
 				t.Run(test.name, func(t *testing.T) {
 					c := qt.New(t)
 					dir := c.TempDir()
-					for name, body := range map[string]string{"customers.csv": customers, "facts.csv": test.facts, "shop.yaml": test.manifest} {
+					for name, body := range map[string]string{
+						"customers.csv": customers, "facts.csv": test.facts, "vetted.csv": "id,v\n1," + secret + "\n", "shop.yaml": test.manifest,
+					} {
 						c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)
 					}
 					testCase := dbtest.Case{
