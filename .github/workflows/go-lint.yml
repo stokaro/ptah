@@ -288,7 +288,9 @@ jobs:
           scripts/check-public-api-selftest.sh
           scripts/check-public-api.sh
       - name: Check public Go API released baseline
-        run: scripts/check-public-api-released.sh --require-baseline
+        # The script's default is the newest tag, which is a later minor than the
+        # one this branch patches.
+        run: scripts/check-public-api-released.sh --require-baseline --baseline-ref v0.35.1
       - name: Check public Go API docs sync
         run: |
           set -euo pipefail
