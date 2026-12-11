@@ -439,6 +439,11 @@ func nameHolder(diff *difftypes.SchemaDiff, table difftypes.TableDiff, name stri
 // plan drops or renames a default with the column changes,
 // on whichever table, and adds the CHECKs back after them. A default the
 // declaration leaves unnamed keeps the name it holds.
+//
+// A default whose column the declaration drops leaves too, with its column.
+// The SQL Server planner refuses that drop, and says why; counted as kept,
+// the default would be refused here first, under a reason that is not the
+// one that stops the plan.
 func defaultLeaves(diff *difftypes.SchemaDiff, held catalog.Constraint, semantics identifier.Semantics) bool {
 	if diff == nil {
 		return false
@@ -448,6 +453,11 @@ func defaultLeaves(diff *difftypes.SchemaDiff, held catalog.Constraint, semantic
 		owner := constraintscope.Identity(semantics, table.TableName, held.Name)
 		if owner.Schema != holder.Schema || owner.Table != holder.Table {
 			continue
+		}
+		if slices.ContainsFunc(table.ColumnsRemoved, func(field schemamodel.Field) bool {
+			return semantics.ColumnIdentityKey(field.Name) == semantics.ColumnIdentityKey(held.ColumnName)
+		}) {
+			return true
 		}
 		for _, column := range table.ColumnsModified {
 			if !strings.EqualFold(column.ColumnName, held.ColumnName) {
