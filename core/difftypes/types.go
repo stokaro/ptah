@@ -2208,6 +2208,24 @@ type TableDiff struct {
 	// It is nil where the comparison pairs no such CHECK, and in a diff built
 	// by hand. It rides off the wire, like ColumnKeyNames.
 	ServerNamedChecks map[string]string `json:"-"`
+
+	// CheckNameHolders holds, for each declared name in ServerNamedChecks, the
+	// constraints the database holds under that name in the schema of the
+	// table, other than the paired CHECK, keyed by the declared name. A
+	// default appears as a constraint of type DEFAULT on the table of its
+	// column ([catalog.Column.DefaultConstraintName]). Names compare without
+	// regard to case.
+	//
+	// The comparison reads the whole database. A constraint of a table the
+	// diff does not change, such as a key the declaration leaves unnamed,
+	// which keeps the name the database gave it, is in no other field, and
+	// SQL Server refuses a second constraint of a name in a schema with error
+	// 2714. A planner that adds such a CHECK back under the declared name
+	// reads the holders here.
+	//
+	// It is nil where no constraint holds a declared name, and in a diff built
+	// by hand. It rides off the wire, like ServerNamedChecks.
+	CheckNameHolders map[string][]catalog.Constraint `json:"-"`
 }
 
 // HasChanges reports whether the table diff changes anything: a column added,

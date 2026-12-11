@@ -400,7 +400,21 @@ type holderFixture struct {
 	// referenced adds c (id, u_m), held with fk_c over u(m), which the
 	// declaration drops, and kept otherwise.
 	referenced bool
-	// held is the constraint u holds, which the declaration drops.
+	// referencingType is the type the declaration gives c.u_m, held as int;
+	// int where it is empty.
+	referencingType string
+	// keyless leaves u's primary key out of the declaration.
+	keyless bool
+	// rekeyed holds u.m NOT NULL and declares u's primary key on m, without a
+	// name, rather than on id.
+	rekeyed bool
+	// unique declares u.m UNIQUE, without a name.
+	unique bool
+	// defaultName holds u.m with DEFAULT 0 under that name, which the
+	// declaration keeps without a name.
+	defaultName string
+	// held is the constraint u holds, which the declaration drops unless it
+	// declares it without a name. A held constraint without a name is none.
 	held catalog.Constraint
 }
 
@@ -415,11 +429,20 @@ func besideTableU(fixture holderFixture) (*schemamodel.Database, *catalog.Databa
 		{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true},
 		{Name: "m", DataType: "int", IsNullable: "YES"},
 	}})
-	held := fixture.held
-	held.TableName, held.Schema = "u", fixture.schema
 	current.Constraints = []catalog.Constraint{
 		{Name: "CK__t__n__4AB81AF0", TableName: "t", Type: "CHECK", CheckClause: new("n > 0"), GeneratedName: true},
-		held,
+	}
+	if fixture.held.Name != "" {
+		held := fixture.held
+		held.TableName, held.Schema = "u", fixture.schema
+		current.Constraints = append(current.Constraints, held)
+	}
+	if fixture.defaultName != "" {
+		current.Tables[1].Columns[1].ColumnDefault = new("((0))")
+		current.Tables[1].Columns[1].DefaultConstraintName = fixture.defaultName
+	}
+	if fixture.rekeyed {
+		current.Tables[1].Columns[1].IsNullable = "NO"
 	}
 	if fixture.referenced {
 		current.Tables = append(current.Tables, catalog.Table{Name: "c", Columns: []catalog.Column{
@@ -433,17 +456,28 @@ func besideTableU(fixture holderFixture) (*schemamodel.Database, *catalog.Databa
 		desired.Tables = append(desired.Tables, schemamodel.Table{StructName: "C", Name: "c", PrimaryKey: []string{"id"}})
 		desired.Fields = append(desired.Fields,
 			schemamodel.Field{StructName: "C", Name: "id", Type: "int", Primary: true},
-			schemamodel.Field{StructName: "C", Name: "u_m", Type: "int", Nullable: true},
+			schemamodel.Field{StructName: "C", Name: "u_m", Type: cmp.Or(fixture.referencingType, "int"), Nullable: true},
 		)
 	}
 	if fixture.uType == "" {
 		return desired, current
 	}
-	desired.Tables = append(desired.Tables, schemamodel.Table{StructName: "U", Name: "u", Schema: fixture.schema, PrimaryKey: []string{"id"}})
-	desired.Fields = append(desired.Fields,
-		schemamodel.Field{StructName: "U", Name: "id", Type: "int", Primary: true},
-		schemamodel.Field{StructName: "U", Name: "m", Type: fixture.uType, Nullable: true},
-	)
+	key := []string{"id"}
+	if fixture.keyless {
+		key = nil
+	}
+	if fixture.rekeyed {
+		key = []string{"m"}
+	}
+	desired.Tables = append(desired.Tables, schemamodel.Table{StructName: "U", Name: "u", Schema: fixture.schema, PrimaryKey: key})
+	m := schemamodel.Field{
+		StructName: "U", Name: "m", Type: fixture.uType, Nullable: !fixture.rekeyed, Unique: fixture.unique, Primary: fixture.rekeyed,
+	}
+	if fixture.defaultName != "" {
+		m.Default, m.DefaultSet = "0", true
+	}
+	id := schemamodel.Field{StructName: "U", Name: "id", Type: "int", Primary: !fixture.keyless && !fixture.rekeyed}
+	desired.Fields = append(desired.Fields, id, m)
 	return desired, current
 }
 
@@ -462,9 +496,12 @@ func besideTableU(fixture holderFixture) (*schemamodel.Database, *catalog.Databa
 //     changes take, and only there.
 //   - A unique constraint goes too, after the foreign key c.fk_c over it that
 //     the declaration drops: SQL Server refuses to drop a key a foreign key
-//     references with error 3725.
+//     references with error 3725. Where c.u_m changes type too, the column
+//     changes drop c.fk_c already, and the plan drops it once.
+//   - A primary key goes the same way.
 //   - In another schema, u's CHECK holds another name, and goes with the
-//     removals after the ADD.
+//     removals after the ADD. A default of u there holds another name too,
+//     and stays.
 //
 // The rollback adds t's CHECK back unnamed after its column change and u's
 // constraint after that, once t_n_check is free again, then c.fk_c. Left with
@@ -530,10 +567,36 @@ func TestColumnTypeChangeUnderACheckNameAnotherTableGivesUp_HappyPath(t *testing
 			rollback: []string{"t: drop t_n_check", "t: alter n", "t: add (unnamed)", "u: add t_n_check", "c: add fk_c"},
 		},
 		{
+			name: "a unique constraint of another table under a dropped foreign key over a column that changes too",
+			fixture: holderFixture{uType: "int", referenced: true, referencingType: "bigint", held: catalog.Constraint{
+				Name: "t_n_check", Type: "UNIQUE", ColumnName: "m", ColumnNames: []string{"m"},
+			}},
+			forward: []string{
+				"c: drop fk_c", "t: drop CK__t__n__4AB81AF0", "u: drop t_n_check", "c: alter u_m", "t: alter n", "t: add t_n_check",
+			},
+			rollback: []string{
+				"t: drop t_n_check", "c: alter u_m", "t: alter n", "t: add (unnamed)", "u: add t_n_check", "c: add fk_c",
+			},
+		},
+		{
+			name: "a primary key of another table",
+			fixture: holderFixture{uType: "int", keyless: true, held: catalog.Constraint{
+				Name: "t_n_check", Type: "PRIMARY KEY", ColumnName: "id", ColumnNames: []string{"id"},
+			}},
+			forward:  []string{"t: drop CK__t__n__4AB81AF0", "u: drop t_n_check", "t: alter n", "t: add t_n_check"},
+			rollback: []string{"t: drop t_n_check", "t: alter n", "t: add (unnamed)", "u: add t_n_check"},
+		},
+		{
 			name:     "a CHECK of a table in another schema",
 			fixture:  holderFixture{schema: "s2", uType: "int", held: check},
 			forward:  []string{"t: drop CK__t__n__4AB81AF0", "t: alter n", "t: add t_n_check", "s2.u: drop t_n_check"},
 			rollback: []string{"t: drop t_n_check", "t: alter n", "t: add (unnamed)", "s2.u: add t_n_check"},
+		},
+		{
+			name:     "a default of a table in another schema that the declaration keeps",
+			fixture:  holderFixture{schema: "s2", uType: "int", defaultName: "t_n_check"},
+			forward:  []string{"t: drop CK__t__n__4AB81AF0", "t: alter n", "t: add t_n_check"},
+			rollback: []string{"t: drop t_n_check", "t: alter n", "t: add (unnamed)"},
 		},
 	}
 	for _, test := range tests {
@@ -595,8 +658,12 @@ func heldNameTable() (*schemamodel.Database, *catalog.Database) {
 // error 103, or held where the CHECK comes back, which it refuses with error
 // 2714. Another constraint of the table holds it there, and so does a CHECK
 // of a table the declaration drops, since the plan drops the table only after
-// the column change. The refusal names the name and its holder, and a remedy
-// that works: giving the CHECK the held name fails with error 2714 too. Added
+// the column change. A key or a default of a table the diff leaves alone holds
+// it past the change, since the declaration leaves it unnamed and so keeps the
+// name the database holds, and so does a key the declaration drops and adds
+// back under its name. The refusal names the name and its holder, and a
+// remedy that works for that holder: giving the CHECK the held name fails with
+// error 2714 too, and dropping a holder whose name stays frees nothing. Added
 // back unnamed, the CHECK would take a name the rollback cannot know.
 func TestColumnTypeChangeUnderAServerNamedCheck_FailurePath(t *testing.T) {
 	tests := []struct {
@@ -626,6 +693,52 @@ func TestColumnTypeChangeUnderAServerNamedCheck_FailurePath(t *testing.T) {
 			message: `.*cannot change while CHECK "CK__t__n__4AB81AF0", which the server named, reads it: ` +
 				`it comes back as "t_n_check", which CHECK constraint "t_n_check" of table "u" holds until after the column change; ` +
 				`give the CHECK a name no constraint in the schema holds, or drop that constraint in a change of its own first`,
+		},
+		{
+			name: "a name a primary key of a table the declaration keeps holds",
+			fixture: func() (*schemamodel.Database, *catalog.Database) {
+				return besideTableU(holderFixture{uType: "int", held: catalog.Constraint{
+					Name: "t_n_check", Type: "PRIMARY KEY", ColumnName: "id", ColumnNames: []string{"id"},
+				}})
+			},
+			message: `.*cannot change while CHECK "CK__t__n__4AB81AF0", which the server named, reads it: ` +
+				`it comes back as "t_n_check", which PRIMARY KEY constraint "t_n_check" of table "u" holds past the column change; ` +
+				`give the CHECK a name no constraint in the schema holds, in the same change, ` +
+				`or give that constraint another name in a change of its own first`,
+		},
+		{
+			name: "a name a unique constraint of a table the declaration keeps holds",
+			fixture: func() (*schemamodel.Database, *catalog.Database) {
+				return besideTableU(holderFixture{uType: "int", unique: true, held: catalog.Constraint{
+					Name: "t_n_check", Type: "UNIQUE", ColumnName: "m", ColumnNames: []string{"m"},
+				}})
+			},
+			message: `.*cannot change while CHECK "CK__t__n__4AB81AF0", which the server named, reads it: ` +
+				`it comes back as "t_n_check", which UNIQUE constraint "t_n_check" of table "u" holds past the column change; ` +
+				`give the CHECK a name no constraint in the schema holds, in the same change, ` +
+				`or give that constraint another name in a change of its own first`,
+		},
+		{
+			name: "a name a default of a table the declaration keeps holds in another case",
+			fixture: func() (*schemamodel.Database, *catalog.Database) {
+				return besideTableU(holderFixture{uType: "int", defaultName: "T_N_CHECK"})
+			},
+			message: `.*cannot change while CHECK "CK__t__n__4AB81AF0", which the server named, reads it: ` +
+				`it comes back as "t_n_check", which DEFAULT constraint "T_N_CHECK" of table "u" holds past the column change; ` +
+				`give the CHECK a name no constraint in the schema holds, in the same change, ` +
+				`or give that constraint another name in a change of its own first`,
+		},
+		{
+			name: "a name a primary key the declaration adds back holds",
+			fixture: func() (*schemamodel.Database, *catalog.Database) {
+				return besideTableU(holderFixture{uType: "int", rekeyed: true, held: catalog.Constraint{
+					Name: "t_n_check", Type: "PRIMARY KEY", ColumnName: "id", ColumnNames: []string{"id"},
+				}})
+			},
+			message: `.*cannot change while CHECK "CK__t__n__4AB81AF0", which the server named, reads it: ` +
+				`it comes back as "t_n_check", which PRIMARY KEY constraint "t_n_check" of table "u" holds past the column change; ` +
+				`give the CHECK a name no constraint in the schema holds, in the same change, ` +
+				`or give that constraint another name in a change of its own first`,
 		},
 	}
 	for _, test := range tests {

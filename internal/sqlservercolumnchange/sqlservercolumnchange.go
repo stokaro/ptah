@@ -259,7 +259,10 @@ type Refusal struct {
 	// declaration.
 	Name string
 	// TooLong reports that Name is longer than the 128 characters SQL Server
-	// takes for a constraint.
+	// takes for a constraint. A comparison over a connection refuses such a
+	// name before a plan exists, whether a SQL file, an HCL file or Go
+	// entities declare it. A diff compared without one, from a catalog read
+	// earlier, reaches the planner with it.
 	TooLong bool
 	// Holder is the constraint that still holds Name when the CHECK comes
 	// back, where one does ([free]). Its Name is empty where none does.
@@ -272,8 +275,14 @@ type Holder struct {
 	Table string
 	// Name is the name of the constraint as the database holds it.
 	Name string
-	// Type is the type of the constraint, such as CHECK or UNIQUE.
+	// Type is the type of the constraint, such as CHECK, UNIQUE or DEFAULT.
 	Type string
+	// Kept reports that the name stays held past the column change: the plan
+	// keeps the constraint, or drops it and adds a constraint under its name
+	// again. Dropping it in a change of its own then frees nothing. Where Kept
+	// is false, the plan drops the constraint, or its table, only after the
+	// column change.
+	Kept bool
 }
 
 // RefusalOf answers why [ReleasedCheckName] gives held, a CHECK of table, no
@@ -339,13 +348,11 @@ func free(diff *difftypes.SchemaDiff, table difftypes.TableDiff, held catalog.Co
 // without regard to case under the default collation, and refuses a second
 // constraint of a name with error 2714 while the first stands.
 //
-// Another constraint of table holds the name, whatever the plan does with it.
-// A constraint of another table holds it unless the plan removes it
-// ([releasable]): [NameHolders] drops that one ahead of the column changes. A
-// constraint of a table the plan drops holds it, because the table goes only
-// after the column changes. The plan cannot drop the table earlier either:
-// its rollback creates the table, constraint included, before the rollback's
-// own column change drops the CHECK that took the name.
+// It reads every constraint the database holds: those of table, of the
+// tables diff changes or drops, and of the tables diff does not touch, which
+// the comparison records ([difftypes.TableDiff.CheckNameHolders]), defaults
+// included. Each holds the name unless [fate] finds the plan drops it ahead
+// of the column changes.
 func nameHolder(
 	diff *difftypes.SchemaDiff,
 	table difftypes.TableDiff,
@@ -353,39 +360,91 @@ func nameHolder(
 	name string,
 	semantics identifier.Semantics,
 ) (Holder, bool) {
-	for _, other := range table.Current.Constraints {
-		if other.Name != held.Name && strings.EqualFold(other.Name, name) {
-			return Holder{Table: table.TableName, Name: other.Name, Type: other.Type}, true
-		}
-	}
-	if diff == nil {
-		return Holder{}, false
-	}
 	wanted := constraintscope.Identity(semantics, table.TableName, name)
-	holds := func(tableName, holderName string) bool {
-		holder := constraintscope.Identity(semantics, tableName, holderName)
-		return holder.Table != wanted.Table && sameName(holder, wanted)
+	self := constraintscope.Identity(semantics, table.TableName, held.Name)
+	candidates := make([]Holder, 0, len(table.Current.Constraints))
+	for _, constraint := range table.Current.Constraints {
+		candidates = append(candidates, Holder{Table: table.TableName, Name: constraint.Name, Type: constraint.Type})
 	}
-	for _, other := range diff.TablesModified {
-		for _, constraint := range other.Current.Constraints {
-			if holds(other.TableName, constraint.Name) && !removedReleasable(diff, other.TableName, constraint.Name, semantics) {
-				return Holder{Table: other.TableName, Name: constraint.Name, Type: constraint.Type}, true
+	if diff != nil {
+		for _, other := range diff.TablesModified {
+			for _, constraint := range other.Current.Constraints {
+				candidates = append(candidates, Holder{Table: other.TableName, Name: constraint.Name, Type: constraint.Type})
+			}
+		}
+		for _, info := range diff.ConstraintsRemoved {
+			candidates = append(candidates, Holder{Table: info.TableName, Name: info.Name, Type: info.Type})
+		}
+		for _, removed := range diff.TablesRemoved {
+			for _, constraint := range removed.Current.Constraints {
+				candidates = append(candidates, Holder{Table: removed.Name, Name: constraint.Name, Type: constraint.Type})
 			}
 		}
 	}
-	for _, info := range diff.ConstraintsRemoved {
-		if holds(info.TableName, info.Name) && !releasable(diff, info, semantics) {
-			return Holder{Table: info.TableName, Name: info.Name, Type: info.Type}, true
-		}
+	for _, constraint := range table.CheckNameHolders[name] {
+		candidates = append(candidates, Holder{Table: constraint.QualifiedTableName(), Name: constraint.Name, Type: constraint.Type})
 	}
-	for _, removed := range diff.TablesRemoved {
-		for _, constraint := range removed.Current.Constraints {
-			if holds(removed.Name, constraint.Name) {
-				return Holder{Table: removed.Name, Name: constraint.Name, Type: constraint.Type}, true
-			}
+	for _, candidate := range candidates {
+		identity := constraintscope.Identity(semantics, candidate.Table, candidate.Name)
+		if identity == self || !sameName(identity, wanted) {
+			continue
+		}
+		released, kept := fate(diff, candidate.Table, candidate.Name, identity.Table != wanted.Table, semantics)
+		if !released {
+			candidate.Kept = kept
+			return candidate, true
 		}
 	}
 	return Holder{}, false
+}
+
+// fate answers what the plan does with the constraint name of table, which
+// holds the name a CHECK comes back under. released reports that the plan
+// drops it ahead of the column changes, which it does for a constraint of
+// another table (elsewhere) that diff removes and that [releasable] accepts.
+// kept reports that the name stays held past the column changes
+// ([Holder.Kept]).
+//
+// A constraint of a table the plan drops holds the name until the table goes,
+// after the column changes. The plan cannot drop the table earlier either:
+// its rollback creates the table, constraint included, before the rollback's
+// own column change drops the CHECK that took the name. Another constraint of
+// the CHECK's own table is not released either, whatever the plan does with
+// it.
+func fate(diff *difftypes.SchemaDiff, table, name string, elsewhere bool, semantics identifier.Semantics) (released, kept bool) {
+	if diff == nil {
+		return false, true
+	}
+	identity := constraintscope.Identity(semantics, table, name)
+	if slices.ContainsFunc(diff.TablesRemoved, func(removed difftypes.TableRemoval) bool {
+		dropped := constraintscope.Identity(semantics, removed.Name, name)
+		return dropped.Schema == identity.Schema && dropped.Table == identity.Table
+	}) {
+		return false, false
+	}
+	for _, info := range diff.ConstraintsRemoved {
+		if constraintscope.Identity(semantics, info.TableName, info.Name) != identity {
+			continue
+		}
+		switch {
+		case addedAgain(diff, info, semantics):
+			return false, true
+		case releasable(diff, info, semantics):
+			return elsewhere, false
+		default:
+			return false, false
+		}
+	}
+	return false, true
+}
+
+// addedAgain reports whether diff adds a constraint under the name info
+// removes, on its table.
+func addedAgain(diff *difftypes.SchemaDiff, info difftypes.ConstraintRemovalInfo, semantics identifier.Semantics) bool {
+	removed := constraintscope.Identity(semantics, info.TableName, info.Name)
+	return slices.ContainsFunc(diff.ConstraintsAdded, func(add difftypes.ConstraintAdditionInfo) bool {
+		return constraintscope.Identity(semantics, add.TableName, add.Name) == removed
+	})
 }
 
 // releasableTypes are the constraint types a plan may drop ahead of the column
@@ -399,25 +458,11 @@ var releasableTypes = []string{"CHECK", "FOREIGN KEY", "PRIMARY KEY", "UNIQUE"}
 // releasable reports whether the plan may drop the constraint info removes
 // ahead of the column changes: it is of a type [releasableTypes] holds, and
 // diff adds nothing under its name on its table again. [NameHolders] drops
-// what this accepts, and [nameHolder] takes what it accepts for gone, so the
-// two read the one predicate.
+// what this accepts on another table, and [fate] takes what it accepts there
+// for gone, so the two read the one predicate.
 func releasable(diff *difftypes.SchemaDiff, info difftypes.ConstraintRemovalInfo, semantics identifier.Semantics) bool {
-	if !slices.ContainsFunc(releasableTypes, func(kind string) bool { return strings.EqualFold(info.Type, kind) }) {
-		return false
-	}
-	removed := constraintscope.Identity(semantics, info.TableName, info.Name)
-	return !slices.ContainsFunc(diff.ConstraintsAdded, func(add difftypes.ConstraintAdditionInfo) bool {
-		return constraintscope.Identity(semantics, add.TableName, add.Name) == removed
-	})
-}
-
-// removedReleasable reports whether diff removes the constraint name of table
-// as one the plan may drop ahead of the column changes ([releasable]).
-func removedReleasable(diff *difftypes.SchemaDiff, table, name string, semantics identifier.Semantics) bool {
-	held := constraintscope.Identity(semantics, table, name)
-	return slices.ContainsFunc(diff.ConstraintsRemoved, func(info difftypes.ConstraintRemovalInfo) bool {
-		return constraintscope.Identity(semantics, info.TableName, info.Name) == held && releasable(diff, info, semantics)
-	})
+	return slices.ContainsFunc(releasableTypes, func(kind string) bool { return strings.EqualFold(info.Type, kind) }) &&
+		!addedAgain(diff, info, semantics)
 }
 
 // sameName reports whether two constraints share a name in one schema. SQL

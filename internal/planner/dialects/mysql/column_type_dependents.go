@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/sqlservercolumnchange"
+	"ptah.run/internal/tableref"
 )
 
 // columnChangeChecks holds the CHECK constraints that a column type or
@@ -306,10 +307,11 @@ func refuseServerNamedChecks(diff *difftypes.SchemaDiff, table difftypes.TableDi
 
 // serverNamedCheckRefusal is the refusal of a change of a column of table
 // under check, a CHECK the server named, for the reason refusal gives. The
-// remedy differs by reason. A name another constraint holds frees up when the
-// CHECK gets a name of its own in the same change, or when that constraint
-// goes first; giving the CHECK the held name fails with error 2714, like the
-// plan.
+// remedy differs by reason. A CHECK given a name of its own in the same change
+// takes that name. A holder the plan drops after the column change frees the
+// name when it goes in a change of its own first. A holder whose name stays
+// ([sqlservercolumnchange.Holder.Kept]) frees it only under another name.
+// Giving the CHECK the held name fails with error 2714, like the plan.
 func serverNamedCheckRefusal(table, check string, refusal sqlservercolumnchange.Refusal) error {
 	switch {
 	case refusal.Name == "":
@@ -326,15 +328,39 @@ func serverNamedCheckRefusal(table, check string, refusal sqlservercolumnchange.
 				"give the CHECK a shorter name in the same change",
 			ptaherr.ErrUnsupportedFeature, table, check, refusal.Name,
 		)
+	case refusal.Holder.Kept:
+		return fmt.Errorf(
+			"%w: the type or collation of a column of table %q cannot change while CHECK %q, which the server named, "+
+				"reads it: it comes back as %q, which %s constraint %q of table %q holds past the column change; "+
+				"give the CHECK a name no constraint in the schema holds, in the same change, "+
+				"or give that constraint another name in a change of its own first",
+			ptaherr.ErrUnsupportedFeature, table, check, refusal.Name,
+			strings.ToUpper(refusal.Holder.Type), refusal.Holder.Name, spelledLike(table, refusal.Holder.Table),
+		)
 	default:
 		return fmt.Errorf(
 			"%w: the type or collation of a column of table %q cannot change while CHECK %q, which the server named, "+
 				"reads it: it comes back as %q, which %s constraint %q of table %q holds until after the column change; "+
 				"give the CHECK a name no constraint in the schema holds, or drop that constraint in a change of its own first",
 			ptaherr.ErrUnsupportedFeature, table, check, refusal.Name,
-			strings.ToUpper(refusal.Holder.Type), refusal.Holder.Name, refusal.Holder.Table,
+			strings.ToUpper(refusal.Holder.Type), refusal.Holder.Name, spelledLike(table, refusal.Holder.Table),
 		)
 	}
+}
+
+// spelledLike spells holder, a table in the schema of table, the way table is
+// spelled: with the schema of table where table carries one, and bare where
+// it does not. A table a plan drops reaches the plan as the database names
+// it, schema included, and one a file changes as the file names it.
+func spelledLike(table, holder string) string {
+	ref, ok := tableref.Parse(holder)
+	if !ok {
+		return holder
+	}
+	if spelled, qualified := tableref.Parse(table); qualified && spelled.Qualified {
+		return tableref.Canonical(spelled.Schema, ref.Name)
+	}
+	return tableref.Canonical("", ref.Name)
 }
 
 // releaseForeignKeysOverNameHolders adds to plan the foreign keys the diff

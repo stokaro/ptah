@@ -1151,12 +1151,24 @@ reference its table. The rollback adds the other table's constraint back after
 its own column change has dropped the name.
 
 Where that name is not free, the plan is refused before any statement runs,
-and the message names the constraint that holds it. Another constraint of the
-same table can hold it, or a constraint of a table that the file drops. Give
-the `CHECK` a name that no constraint in the schema holds, in the same change,
-or drop the holder in a change of its own first. Giving the `CHECK` the name
-that the holder has does not help. A name longer than the 128 characters SQL Server
-allows is refused too, and so is a `CHECK` that no declaration pairs with.
+and the message names the constraint that holds it. The comparison reads every
+constraint and every named default in the schema, including those of tables
+the file does not change. Some holders go only after the column change:
+another constraint of the same table, or a constraint of a table that the file
+drops. For those, give the `CHECK` a name that no constraint in the schema
+holds, in the same change, or drop the holder in a change of its own first.
+
+Other holders keep the name past the change. One is a key or a default that
+the file declares without a name, because the plan keeps the name the
+database gave it. Another is a key that the file drops and adds back under
+the same name. For those, give the `CHECK` another name in the same change,
+or give the holder another name in a change of its own first. Giving the
+`CHECK` the name that the holder has does not help.
+
+A name longer than the 128 characters SQL Server allows is refused too, and so
+is a `CHECK` that no declaration pairs with. A table excluded with
+`--exclude` is not read, so a constraint of that table that holds the name is
+not seen, and the apply fails with error 2714 (stokaro/ptah#7391).
 
 One the database holds disabled comes back disabled as `t_n_check` too, and a
 plan that enables or disables it names `t_n_check`. A schema file can disable

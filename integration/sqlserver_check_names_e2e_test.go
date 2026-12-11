@@ -432,12 +432,16 @@ func TestMigrationsChangeASQLServerColumnUnderACheckNameAnotherTableGivesUp_Happ
 
 // TestSchemaApplyRefusesASQLServerCheckNameHeldPastTheColumnChange_FailurePath
 // widens n under a CHECK the server named, which comes back as t_n_check,
-// where a constraint the plan drops only after the column change holds that
-// name: a unique constraint of t that the file drops, or a CHECK of a table
-// the file drops. The rollback of the second would create u with its CHECK
-// before its own column change frees the name. The plan is refused before any
-// statement runs, naming the holder, and the database keeps its CHECKs and n
-// its type. Planned, the ADD fails with error 2714.
+// where another constraint holds that name past the column change. Either the
+// plan drops it only after the change -- a unique constraint of t that the
+// file drops, or a CHECK of a table the file drops, whose rollback would
+// create u with its CHECK before its own column change frees the name -- or
+// the name stays: a key or a default of a table the file does not change,
+// which the file declares without a name and so keeps under the name the
+// database holds, or a key the file drops and adds back under its name. The
+// plan is refused before any statement runs, naming the holder and a remedy
+// that works for it, and the database keeps its CHECKs and n its type.
+// Planned, the ADD fails with error 2714.
 func TestSchemaApplyRefusesASQLServerCheckNameHeldPastTheColumnChange_FailurePath(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -452,7 +456,7 @@ func TestSchemaApplyRefusesASQLServerCheckNameHeldPastTheColumnChange_FailurePat
 				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0), CONSTRAINT t_n_check UNIQUE (id))",
 			},
 			document: "CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
-			want:     `which UNIQUE constraint "t_n_check" of table "t" holds until after the column change`,
+			want:     `which UNIQUE constraint "t_n_check" of table "t" holds until after the column change; ` + dropFirst,
 			checks:   []string{"1 0 0 ([n]>(0))"},
 		},
 		{
@@ -462,8 +466,54 @@ func TestSchemaApplyRefusesASQLServerCheckNameHeldPastTheColumnChange_FailurePat
 				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))",
 			},
 			document: "CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
-			want:     `which CHECK constraint "t_n_check" of table "dbo.u" holds until after the column change`,
+			want:     `which CHECK constraint "t_n_check" of table "u" holds until after the column change; ` + dropFirst,
 			checks:   []string{"0 0 0 ([m]>(0))", "1 0 0 ([n]>(0))"},
+		},
+		{
+			name: "a primary key of a table the file keeps",
+			held: []string{
+				"CREATE TABLE u (id int CONSTRAINT t_n_check PRIMARY KEY)",
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))",
+				"INSERT INTO t VALUES (1, 5)",
+			},
+			document: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
+			want:     `which PRIMARY KEY constraint "t_n_check" of table "u" holds past the column change; ` + renameFirst,
+			checks:   []string{"1 0 0 ([n]>(0))"},
+		},
+		{
+			name: "a unique constraint of a table the file keeps",
+			held: []string{
+				"CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT t_n_check UNIQUE)",
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))",
+			},
+			document: "CREATE TABLE u (id int PRIMARY KEY, m int UNIQUE);\nCREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
+			want:     `which UNIQUE constraint "t_n_check" of table "u" holds past the column change; ` + renameFirst,
+			checks:   []string{"1 0 0 ([n]>(0))"},
+		},
+		{
+			name: "a default of a table the file keeps",
+			held: []string{
+				"CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT t_n_check DEFAULT 0)",
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))",
+			},
+			document: "CREATE TABLE u (id int PRIMARY KEY, m int DEFAULT 0);\nCREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
+			want:     `which DEFAULT constraint "t_n_check" of table "u" holds past the column change; ` + renameFirst,
+			checks:   []string{"1 0 0 ([n]>(0))"},
+		},
+		{
+			name: "a primary key the file adds back under its name",
+			held: []string{
+				"CREATE TABLE u (id int NOT NULL, k int NOT NULL, CONSTRAINT t_n_check PRIMARY KEY (id))",
+				"CREATE TABLE c1 (id int PRIMARY KEY, u_id int CONSTRAINT fk1 REFERENCES u (id))",
+				"CREATE TABLE c2 (id int PRIMARY KEY, u_id int CONSTRAINT fk2 REFERENCES u (id))",
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))",
+			},
+			document: "CREATE TABLE u (id int NOT NULL, k int NOT NULL PRIMARY KEY);\n" +
+				"CREATE TABLE c1 (id int PRIMARY KEY, u_id int);\n" +
+				"CREATE TABLE c2 (id int PRIMARY KEY, u_id int CONSTRAINT fk2 REFERENCES u (k));\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
+			want:   `which PRIMARY KEY constraint "t_n_check" of table "u" holds past the column change; ` + renameFirst,
+			checks: []string{"1 0 0 ([n]>(0))"},
 		},
 	}
 	for _, test := range tests {
@@ -475,13 +525,21 @@ func TestSchemaApplyRefusesASQLServerCheckNameHeldPastTheColumnChange_FailurePat
 			run := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database, "--to", document, "--auto-approve")
 
 			c.Assert(run.ExitCode, qt.Not(qt.Equals), 0)
-			c.Assert(run.Stderr, qt.Contains, `it comes back as "t_n_check", `+test.want+
-				"; give the CHECK a name no constraint in the schema holds, or drop that constraint in a change of its own first")
+			c.Assert(run.Stderr, qt.Contains, `it comes back as "t_n_check", `+test.want)
 			c.Assert(sqlServerCheckRows(c, database), qt.DeepEquals, test.checks)
 			c.Assert(sqlServerColumnType(c, database), qt.Equals, "int")
 		})
 	}
 }
+
+// The remedies a refusal of a CHECK name held past a column change gives: a
+// holder the plan drops after the change frees the name when it goes first,
+// and one whose name stays frees it only under another name.
+const (
+	dropFirst   = "give the CHECK a name no constraint in the schema holds, or drop that constraint in a change of its own first"
+	renameFirst = "give the CHECK a name no constraint in the schema holds, in the same change, " +
+		"or give that constraint another name in a change of its own first"
+)
 
 // TestSchemaInspectDescribesASQLServerCheckBesideANamedOne_HappyPath reads a
 // database holding a CHECK the server named beside one the author named

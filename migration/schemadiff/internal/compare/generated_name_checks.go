@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/pgname"
 )
@@ -71,11 +72,18 @@ func pairGeneratedNameChecks(
 
 // recordServerNamedCheck records on the modified table of diff that held, a
 // CHECK the server named, answers for wanted, a declared CHECK of another name
-// ([difftypes.TableDiff.ServerNamedChecks]). A planner reads the pairing from
-// there rather than pairing the conditions again; see that field for why. A
-// pair under one name, a held CHECK the author named, and a table the diff
-// does not modify record nothing.
-func recordServerNamedCheck(diff *difftypes.SchemaDiff, wanted schemamodel.Constraint, held catalog.Constraint, semantics identifier.Semantics) {
+// ([difftypes.TableDiff.ServerNamedChecks]), and which constraints of database
+// hold that name ([difftypes.TableDiff.CheckNameHolders]). A planner reads the
+// pairing from there rather than pairing the conditions again; see that field
+// for why. A pair under one name, a held CHECK the author named, and a table
+// the diff does not modify record nothing.
+func recordServerNamedCheck(
+	diff *difftypes.SchemaDiff,
+	wanted schemamodel.Constraint,
+	held catalog.Constraint,
+	database *catalog.Database,
+	semantics identifier.Semantics,
+) {
 	if !held.GeneratedName || !strings.EqualFold(held.Type, "CHECK") || wanted.Name == held.Name {
 		return
 	}
@@ -89,8 +97,49 @@ func recordServerNamedCheck(diff *difftypes.SchemaDiff, wanted schemamodel.Const
 			table.ServerNamedChecks = make(map[string]string)
 		}
 		table.ServerNamedChecks[held.Name] = wanted.Name
+		if holders := checkNameHolders(database, wanted.Name, held, semantics); len(holders) > 0 {
+			if table.CheckNameHolders == nil {
+				table.CheckNameHolders = make(map[string][]catalog.Constraint)
+			}
+			table.CheckNameHolders[wanted.Name] = holders
+		}
 		return
 	}
+}
+
+// checkNameHolders answers, in the order database lists them, the constraints
+// and the named defaults of database that hold name in the schema of the table
+// of held, a CHECK the server named, other than held. A default is answered as
+// a constraint of type DEFAULT on the table of its column. Names compare
+// without regard to case, as SQL Server compares them under its default
+// collation.
+func checkNameHolders(database *catalog.Database, name string, held catalog.Constraint, semantics identifier.Semantics) []catalog.Constraint {
+	if database == nil {
+		return nil
+	}
+	wanted := constraintscope.Identity(semantics, held.QualifiedTableName(), name)
+	self := constraintscope.Identity(semantics, held.QualifiedTableName(), held.Name)
+	holds := func(table, holder string) bool {
+		identity := constraintscope.Identity(semantics, table, holder)
+		return identity != self && identity.Schema == wanted.Schema && strings.EqualFold(identity.Name, wanted.Name)
+	}
+	var holders []catalog.Constraint
+	for _, constraint := range database.Constraints {
+		if holds(constraint.QualifiedTableName(), constraint.Name) {
+			holders = append(holders, constraint)
+		}
+	}
+	for _, table := range database.Tables {
+		for _, column := range table.Columns {
+			if column.DefaultConstraintName != "" && holds(table.QualifiedName(), column.DefaultConstraintName) {
+				holders = append(holders, catalog.Constraint{
+					Name: column.DefaultConstraintName, TableName: table.Name, Schema: table.Schema,
+					Type: "DEFAULT", ColumnName: column.Name,
+				})
+			}
+		}
+	}
+	return holders
 }
 
 // swapDerivedNameCollisions settles a declared CHECK whose name Ptah derived
