@@ -225,7 +225,7 @@ func rules(c corpus) []rule {
 		},
 		{
 			ID:         "connectors-link-devclean",
-			Summary:    "a database connector must not link the disposable-database cleanup and replay guards, internal/devclean/",
+			Summary:    "a database connector must not link the disposable-database cleanup and replay guards, internal/devclean and the packages under it",
 			violations: connectorDevcleanLinks,
 		},
 		{
