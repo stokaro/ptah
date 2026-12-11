@@ -29,11 +29,16 @@ import (
 //     does not drop them a second time.
 //   - renamed maps each CHECK that comes back under another name to that
 //     name, so the plan's later statements that name it find it.
+//   - holders are the CHECKs the diff removes from another table that hold a
+//     name a CHECK comes back under ([sqlservercolumnchange.NameHolders]),
+//     but those dropped here. The plan releases them with the keys it drops
+//     ahead of the column changes.
 type columnChangeChecks struct {
 	drops     []ast.Node
 	readds    []ast.Node
 	dropped   map[constraintHostKey]struct{}
 	renamed   map[constraintHostKey]string
+	holders   []difftypes.ConstraintRemovalInfo
 	semantics identifier.Semantics
 }
 
@@ -127,12 +132,17 @@ func (p *Planner) planColumnChangeChecks(diff *difftypes.SchemaDiff) columnChang
 				continue
 			}
 			// A CHECK without a name to come back under is refused up front.
-			name, _ := sqlservercolumnchange.ReleasedCheckName(table, held)
+			name, _ := sqlservercolumnchange.ReleasedCheckName(diff, table, held, semantics)
 			readds, added := heldCheckAddition(table.TableName, held, name, disables)
 			plan.readds = append(plan.readds, readds...)
 			if added != "" && added != held.Name {
 				plan.renamed[identity] = added
 			}
+		}
+	}
+	for _, holder := range sqlservercolumnchange.NameHolders(p.targetDialect(), diff, semantics) {
+		if _, dropped := plan.dropped[constraintscope.Identity(semantics, holder.TableName, holder.Name)]; !dropped {
+			plan.holders = append(plan.holders, holder)
 		}
 	}
 	return plan
@@ -285,12 +295,12 @@ func refuseServerNamedChecks(diff *difftypes.SchemaDiff, table difftypes.TableDi
 			!sqlservercolumnchange.Reads(*held.CheckClause, columns.Released, semantics) {
 			continue
 		}
-		if _, ok := sqlservercolumnchange.ReleasedCheckName(table, held); !ok {
+		if _, ok := sqlservercolumnchange.ReleasedCheckName(diff, table, held, semantics); !ok {
 			return fmt.Errorf(
 				"%w: the type or collation of a column of table %q cannot change while CHECK %q, which the server named, "+
 					"reads it: the plan adds it back only under the name of the declared CHECK the comparison pairs it with, "+
-					"and finds no such name that another constraint of the table does not hold and that is no longer than "+
-					"128 characters; name the CHECK in a change of its own first",
+					"and finds no such name that is no longer than 128 characters and that no constraint the plan keeps "+
+					"past the column change holds; name the CHECK in a change of its own first",
 				ptaherr.ErrUnsupportedFeature, table.TableName, held.Name,
 			)
 		}

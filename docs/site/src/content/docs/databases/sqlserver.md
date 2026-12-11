@@ -1142,10 +1142,18 @@ the name the server gave when the migration was generated, so it fails with
 error 3728 on a database where the server chose another name, including the
 same database after the rollback.
 
-Where that name is not free, because another constraint of the table holds
-it, where it is longer than the 128 characters SQL Server allows, or where no
-declaration pairs with the `CHECK`, the plan is refused before any statement
-runs. Name the `CHECK` in a change of its own first.
+SQL Server holds constraint names per schema, so a `CHECK` of another table
+can hold that name. Where the file removes that `CHECK`, the plan drops it
+before the column change, so the name is free when the `CHECK` comes back. The
+rollback adds the other table's `CHECK` back after its own column change has
+dropped the name.
+
+Where that name is not free, the plan is refused before any statement runs.
+This is the case where another constraint of the table holds it, where a key
+or foreign key that the file removes from another table holds it, or where a
+table that the file drops holds it. It is refused too where the name is longer
+than the 128 characters SQL Server allows, or where no declaration pairs with
+the `CHECK`. Name the `CHECK` in a change of its own first.
 
 One the database holds disabled comes back disabled as `t_n_check` too, and a
 plan that enables or disables it names `t_n_check`. A schema file can disable

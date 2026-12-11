@@ -362,6 +362,37 @@ func TestMigrationsNumberASQLServerColumnCheckPastTheSchema_HappyPath(t *testing
 	}
 }
 
+// TestMigrationsChangeASQLServerColumnUnderACheckNameAnotherTableGivesUp_HappyPath
+// widens n under a CHECK the server named, which comes back as t_n_check,
+// while u holds a CHECK of that name that the file drops. SQL Server holds
+// constraint names per schema, without regard to case under the default
+// collation, so the up drops u's CHECK ahead of the column change, the next
+// plan finds nothing to do, and the down adds u's CHECK back after its own
+// column change has dropped t_n_check. Dropped with the removals, after the
+// column change, u's CHECK still holds the name when t's comes back: the ADD
+// fails with error 2714 and the migration is left dirty.
+func TestMigrationsChangeASQLServerColumnUnderACheckNameAnotherTableGivesUp_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		held string
+	}{
+		{name: "in the same case", held: "CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT t_n_check CHECK (m > 0))"},
+		{name: "in another case", held: "CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT T_N_CHECK CHECK (m > 0))"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			held := []string{test.held, "CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))", "INSERT INTO t VALUES (1, 5)"}
+
+			up, down := sqlServerMigrationRoundTrip(c, held, "CREATE TABLE u (id int PRIMARY KEY, m int);\n"+
+				"CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n")
+
+			c.Assert(up, qt.DeepEquals, []string{"t t_n_check ([n]>(0))"})
+			c.Assert(down, qt.DeepEquals, []string{"0 0 0 ([m]>(0))", "1 0 0 ([n]>(0))"})
+		})
+	}
+}
+
 // TestSchemaInspectDescribesASQLServerCheckBesideANamedOne_HappyPath reads a
 // database holding a CHECK the server named beside one the author named
 // t_check back as the document schema inspect writes, and plans the document

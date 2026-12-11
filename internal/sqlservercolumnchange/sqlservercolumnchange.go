@@ -23,6 +23,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 )
@@ -144,8 +145,7 @@ const maxNameLength = 128
 //     drops a name the plan wrote. Added back unnamed, the server names it
 //     again with a hash no file can know, and the rollback's drop of the old
 //     name fails with error 3728. Where the comparison paired it with no
-//     named declaration, or the name is held by another constraint of the
-//     table or is longer than SQL Server takes, there is none.
+//     named declaration, or the name is not free ([free]), there is none.
 //   - A CHECK the forward plan added back under a name of its own comes back,
 //     on the rollback, as the declaration of the CHECK the server named has
 //     it, which [RestoredCheckNames] records the same way: unnamed, so the
@@ -153,14 +153,17 @@ const maxNameLength = 128
 //     database held disabled, under the name the server gave it, since the
 //     statement that disables it names it.
 //   - Any other CHECK comes back under its own name.
-func ReleasedCheckName(table difftypes.TableDiff, held catalog.Constraint) (string, bool) {
+//
+// diff is the change table belongs to: a constraint of another table can hold
+// the name.
+func ReleasedCheckName(diff *difftypes.SchemaDiff, table difftypes.TableDiff, held catalog.Constraint, semantics identifier.Semantics) (string, bool) {
 	if declaresName(table, held.Name) {
 		return held.Name, true
 	}
 	declared, paired := table.ServerNamedChecks[held.Name]
 	switch {
 	case paired && held.GeneratedName:
-		return declared, declared != "" && free(table, held, declared)
+		return declared, declared != "" && free(diff, table, held, declared, semantics)
 	case paired:
 		return declared, true
 	case held.GeneratedName:
@@ -174,9 +177,16 @@ func ReleasedCheckName(table difftypes.TableDiff, held catalog.Constraint) (stri
 // that a SQL Server column change of table takes out of the way, to the name
 // [ReleasedCheckName] gives it: the table the forward plan leaves holds it
 // under that name. constraints is the projection of table's held
-// constraints; on any other dialect it is left as it stands.
-func ProjectReleasedChecks(dialect string, table difftypes.TableDiff, constraints []catalog.Constraint, semantics identifier.Semantics) {
-	renamed := releasedCheckNames(dialect, table, semantics)
+// constraints, and diff the change table belongs to; on any other dialect it
+// is left as it stands.
+func ProjectReleasedChecks(
+	dialect string,
+	diff *difftypes.SchemaDiff,
+	table difftypes.TableDiff,
+	constraints []catalog.Constraint,
+	semantics identifier.Semantics,
+) {
+	renamed := releasedCheckNames(dialect, diff, table, semantics)
 	for i, constraint := range constraints {
 		if name, found := renamed[constraint.Name]; found {
 			constraints[i].Name, constraints[i].GeneratedName = name, false
@@ -188,12 +198,19 @@ func ProjectReleasedChecks(dialect string, table difftypes.TableDiff, constraint
 // table reads ([difftypes.TableDiff.ServerNamedChecks]): for each CHECK the
 // server named that a SQL Server column change of table adds back under a
 // name of its own, keyed by that name, the name prior, the declaration of the
-// table before the change, gives the CHECK. A description of a database read
+// table before the change, gives the CHECK; diff is the forward change table
+// belongs to. A description of a database read
 // leaves such a CHECK unnamed, and names one the server holds disabled. It
 // answers nil on any other dialect and where the change moves no such CHECK.
-func RestoredCheckNames(dialect string, table difftypes.TableDiff, prior schemacapture.TableDeclaration, semantics identifier.Semantics) map[string]string {
+func RestoredCheckNames(
+	dialect string,
+	diff *difftypes.SchemaDiff,
+	table difftypes.TableDiff,
+	prior schemacapture.TableDeclaration,
+	semantics identifier.Semantics,
+) map[string]string {
 	var restored map[string]string
-	for held, name := range releasedCheckNames(dialect, table, semantics) {
+	for held, name := range releasedCheckNames(dialect, diff, table, semantics) {
 		if restored == nil {
 			restored = make(map[string]string)
 		}
@@ -212,7 +229,7 @@ func RestoredCheckNames(dialect string, table difftypes.TableDiff, prior schemac
 // out of the way comes back under ([ReleasedCheckName]). The CHECK is read as
 // the database holds it, before the forward plan enables or disables it, as
 // the planner reads it.
-func releasedCheckNames(dialect string, table difftypes.TableDiff, semantics identifier.Semantics) map[string]string {
+func releasedCheckNames(dialect string, diff *difftypes.SchemaDiff, table difftypes.TableDiff, semantics identifier.Semantics) map[string]string {
 	if dialect != platform.SQLServer {
 		return nil
 	}
@@ -226,25 +243,122 @@ func releasedCheckNames(dialect string, table difftypes.TableDiff, semantics ide
 			!Reads(*held.CheckClause, released, semantics) {
 			continue
 		}
-		if name, ok := ReleasedCheckName(table, held); ok {
+		if name, ok := ReleasedCheckName(diff, table, held, semantics); ok {
 			renamed[held.Name] = name
 		}
 	}
 	return renamed
 }
 
-// free reports whether name, the name held is to come back under, is short
-// enough for SQL Server and held by no other constraint of table. SQL Server
-// refuses a second constraint of one name in a schema with error 2714 while
-// the first stands, and the plan drops a constraint the declaration leaves
-// out only after the column change.
-func free(table difftypes.TableDiff, held catalog.Constraint, name string) bool {
+// NameHolders answers, in the order diff lists its removals, the CHECKs diff
+// removes from one table that hold, in the schema of another, the name a CHECK
+// the server named comes back under there ([ReleasedCheckName]). A plan drops
+// each ahead of the column changes: SQL Server holds constraint names per
+// schema and refuses the second of a name with error 2714, and the plan drops
+// the constraints the declaration leaves out only after the column changes add
+// their CHECKs back. It answers nil on any other dialect.
+func NameHolders(dialect string, diff *difftypes.SchemaDiff, semantics identifier.Semantics) []difftypes.ConstraintRemovalInfo {
+	if diff == nil || dialect != platform.SQLServer {
+		return nil
+	}
+	var taken []difftypes.ConstraintIdentity
+	for _, table := range diff.TablesModified {
+		for held, name := range releasedCheckNames(dialect, diff, table, semantics) {
+			if name != held {
+				taken = append(taken, constraintscope.Identity(semantics, table.TableName, name))
+			}
+		}
+	}
+	var holders []difftypes.ConstraintRemovalInfo
+	for _, info := range diff.ConstraintsRemoved {
+		holder := constraintscope.Identity(semantics, info.TableName, info.Name)
+		if releasable(diff, info, semantics) && slices.ContainsFunc(taken, func(name difftypes.ConstraintIdentity) bool {
+			return holder.Table != name.Table && sameName(holder, name)
+		}) {
+			holders = append(holders, info)
+		}
+	}
+	return holders
+}
+
+// free reports whether name, the name held is to come back under on table,
+// is one SQL Server takes when the CHECK comes back after the column change.
+// The name is at most 128 characters long, and no other constraint holds it
+// in the schema of table at that point. SQL Server holds constraint names per
+// schema, without regard to case under the default collation, and refuses a
+// second constraint of a name with error 2714 while the first stands.
+//
+// Another constraint of table holds the name, whatever the plan does with it.
+// A constraint of another table holds it unless it is a CHECK the plan
+// removes, which [NameHolders] drops ahead of the column changes. A
+// constraint of a table the plan drops holds it, because the table goes only
+// after the column changes, and its rollback creates the table, CHECK
+// included, before the rollback's own column change drops the CHECK that
+// took the name.
+func free(diff *difftypes.SchemaDiff, table difftypes.TableDiff, held catalog.Constraint, name string, semantics identifier.Semantics) bool {
 	if utf8.RuneCountInString(name) > maxNameLength {
 		return false
 	}
-	return !slices.ContainsFunc(table.Current.Constraints, func(other catalog.Constraint) bool {
+	if slices.ContainsFunc(table.Current.Constraints, func(other catalog.Constraint) bool {
 		return other.Name != held.Name && strings.EqualFold(other.Name, name)
+	}) {
+		return false
+	}
+	if diff == nil {
+		return true
+	}
+	wanted := constraintscope.Identity(semantics, table.TableName, name)
+	holds := func(tableName, holderName string) bool {
+		holder := constraintscope.Identity(semantics, tableName, holderName)
+		return holder.Table != wanted.Table && sameName(holder, wanted)
+	}
+	for _, other := range diff.TablesModified {
+		if slices.ContainsFunc(other.Current.Constraints, func(constraint catalog.Constraint) bool {
+			return holds(other.TableName, constraint.Name) && !removedCheck(diff, other.TableName, constraint.Name, semantics)
+		}) {
+			return false
+		}
+	}
+	if slices.ContainsFunc(diff.ConstraintsRemoved, func(info difftypes.ConstraintRemovalInfo) bool {
+		return holds(info.TableName, info.Name) && !releasable(diff, info, semantics)
+	}) {
+		return false
+	}
+	return !slices.ContainsFunc(diff.TablesRemoved, func(removed difftypes.TableRemoval) bool {
+		return slices.ContainsFunc(removed.Current.Constraints, func(constraint catalog.Constraint) bool {
+			return holds(removed.Name, constraint.Name)
+		})
 	})
+}
+
+// releasable reports whether the plan may drop the constraint info removes
+// ahead of the column changes: it is a CHECK, which nothing else depends on,
+// and diff adds nothing under its name on its table again. [NameHolders]
+// drops what this accepts, and [free] takes what it accepts for free, so the
+// two read the one predicate.
+func releasable(diff *difftypes.SchemaDiff, info difftypes.ConstraintRemovalInfo, semantics identifier.Semantics) bool {
+	if !strings.EqualFold(info.Type, "CHECK") {
+		return false
+	}
+	removed := constraintscope.Identity(semantics, info.TableName, info.Name)
+	return !slices.ContainsFunc(diff.ConstraintsAdded, func(add difftypes.ConstraintAdditionInfo) bool {
+		return constraintscope.Identity(semantics, add.TableName, add.Name) == removed
+	})
+}
+
+// removedCheck reports whether diff removes the constraint name of table as a
+// CHECK the plan may drop ahead of the column changes ([releasable]).
+func removedCheck(diff *difftypes.SchemaDiff, table, name string, semantics identifier.Semantics) bool {
+	held := constraintscope.Identity(semantics, table, name)
+	return slices.ContainsFunc(diff.ConstraintsRemoved, func(info difftypes.ConstraintRemovalInfo) bool {
+		return constraintscope.Identity(semantics, info.TableName, info.Name) == held && releasable(diff, info, semantics)
+	})
+}
+
+// sameName reports whether two constraints share a name in one schema. SQL
+// Server compares names without regard to case under its default collation.
+func sameName(a, b difftypes.ConstraintIdentity) bool {
+	return a.Schema == b.Schema && strings.EqualFold(a.Name, b.Name)
 }
 
 // declaresName reports whether the declaration of table holds a CHECK under

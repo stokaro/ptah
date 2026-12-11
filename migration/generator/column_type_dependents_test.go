@@ -373,6 +373,106 @@ func TestColumnTypeChangeUnderChecksTheServerRespells_HappyPath(t *testing.T) {
 	}
 }
 
+// tableStatements names, in plan order, each statement of nodes that
+// [columnChangeStatements] names, behind the table it changes.
+func tableStatements(nodes []ast.Node) []string {
+	var statements []string
+	for _, node := range nodes {
+		alter, ok := node.(*ast.AlterTableNode)
+		if !ok {
+			continue
+		}
+		for _, statement := range columnChangeStatements([]ast.Node{alter}) {
+			statements = append(statements, alter.Name+": "+statement)
+		}
+	}
+	return statements
+}
+
+// besideTableU declares t with an unnamed CHECK on n, widened to bigint, and
+// holds it on int under the CHECK the server named, beside u (id, m int)
+// holding the constraints given. Where uType is not empty, the declaration
+// keeps u, without a constraint and with m of uType; where it is empty, the
+// declaration drops u.
+func besideTableU(uType string, held ...catalog.Constraint) (*schemamodel.Database, *catalog.Database) {
+	desired := widenedTable()
+	desired.Fields[1].Check = "n > 0"
+	current := heldTable()
+	current.Tables = append(current.Tables, catalog.Table{Name: "u", Columns: []catalog.Column{
+		{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true},
+		{Name: "m", DataType: "int", IsNullable: "YES"},
+	}})
+	current.Constraints = []catalog.Constraint{
+		{Name: "CK__t__n__4AB81AF0", TableName: "t", Type: "CHECK", CheckClause: new("n > 0"), GeneratedName: true},
+	}
+	for _, constraint := range held {
+		constraint.TableName = "u"
+		current.Constraints = append(current.Constraints, constraint)
+	}
+	if uType == "" {
+		return desired, current
+	}
+	desired.Tables = append(desired.Tables, schemamodel.Table{StructName: "U", Name: "u", PrimaryKey: []string{"id"}})
+	desired.Fields = append(desired.Fields,
+		schemamodel.Field{StructName: "U", Name: "id", Type: "int", Primary: true},
+		schemamodel.Field{StructName: "U", Name: "m", Type: uType, Nullable: true},
+	)
+	return desired, current
+}
+
+// TestColumnTypeChangeUnderACheckNameAnotherTableGivesUp_HappyPath changes
+// the type of n under a CHECK the server named, which comes back as t_n_check,
+// while u holds a CHECK of that name that the declaration drops. SQL Server
+// holds constraint names per schema and refuses a second t_n_check with error
+// 2714 while u's stands, so u's CHECK goes ahead of the column change, once,
+// and the removals after the column change leave it alone. Under the default
+// collation T_N_CHECK is the same name. A CHECK of u over a column whose type
+// changes too leaves with the column changes, and only there. The rollback
+// adds t's CHECK back unnamed after its column change and u's after that, once
+// t_n_check is free again. Left with the removals, u's drop runs after the ADD,
+// which fails.
+func TestColumnTypeChangeUnderACheckNameAnotherTableGivesUp_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		uType    string
+		held     catalog.Constraint
+		forward  []string
+		rollback []string
+	}{
+		{
+			name: "a CHECK of another table", uType: "int",
+			held:     catalog.Constraint{Name: "t_n_check", Type: "CHECK", CheckClause: new("m > 0")},
+			forward:  []string{"t: drop CK__t__n__4AB81AF0", "u: drop t_n_check", "t: alter n", "t: add t_n_check"},
+			rollback: []string{"t: drop t_n_check", "t: alter n", "t: add (unnamed)", "u: add t_n_check"},
+		},
+		{
+			name: "a CHECK of another table in another case", uType: "int",
+			held:     catalog.Constraint{Name: "T_N_CHECK", Type: "CHECK", CheckClause: new("m > 0")},
+			forward:  []string{"t: drop CK__t__n__4AB81AF0", "u: drop T_N_CHECK", "t: alter n", "t: add t_n_check"},
+			rollback: []string{"t: drop t_n_check", "t: alter n", "t: add (unnamed)", "u: add T_N_CHECK"},
+		},
+		{
+			name: "a CHECK of another table over a column that changes too", uType: "bigint",
+			held: catalog.Constraint{Name: "t_n_check", Type: "CHECK", CheckClause: new("m > 0")},
+			forward: []string{
+				"t: drop CK__t__n__4AB81AF0", "u: drop t_n_check", "t: alter n", "u: alter m", "t: add t_n_check",
+			},
+			rollback: []string{"t: drop t_n_check", "t: alter n", "u: alter m", "t: add (unnamed)", "u: add t_n_check"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired, current := besideTableU(test.uType, test.held)
+
+			plan := planBothWays(c, platform.SQLServer, desired, current)
+
+			c.Assert(tableStatements(plan.Forward.Nodes), qt.DeepEquals, test.forward)
+			c.Assert(tableStatements(plan.Reverse.Nodes), qt.DeepEquals, test.rollback)
+		})
+	}
+}
+
 // longNamedTable declares a table of 90 characters with a column of 50 under
 // an unnamed CHECK, widened to bigint, and holds it on int under the CHECK the
 // server named.
@@ -416,9 +516,11 @@ func heldNameTable() (*schemamodel.Database, *catalog.Database) {
 // the type of a column under a CHECK the server named where the name of the
 // declaration it answers for is not one the plan can add it back under:
 // longer than the 128 characters SQL Server takes, which it refuses with
-// error 103, or held by another constraint of the table, which it refuses
-// with error 2714 while that constraint stands. Added back unnamed, the CHECK
-// would take a name the rollback cannot know.
+// error 103, or held where the CHECK comes back, which it refuses with error
+// 2714. Another constraint of the table holds it there, and so do a key
+// another table gives up and a CHECK of a table the declaration drops, since
+// the plan drops either only after the column change. Added back unnamed, the
+// CHECK would take a name the rollback cannot know.
 func TestColumnTypeChangeUnderAServerNamedCheck_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -433,6 +535,20 @@ func TestColumnTypeChangeUnderAServerNamedCheck_FailurePath(t *testing.T) {
 		{
 			name:    "a name the table holds",
 			fixture: heldNameTable,
+			message: `.*cannot change while CHECK "CK__t__n__4AB81AF0", which the server named, reads it.*`,
+		},
+		{
+			name: "a name a key another table gives up holds",
+			fixture: func() (*schemamodel.Database, *catalog.Database) {
+				return besideTableU("int", catalog.Constraint{Name: "t_n_check", Type: "UNIQUE", ColumnName: "m", ColumnNames: []string{"m"}})
+			},
+			message: `.*cannot change while CHECK "CK__t__n__4AB81AF0", which the server named, reads it.*`,
+		},
+		{
+			name: "a name a table the declaration drops holds",
+			fixture: func() (*schemamodel.Database, *catalog.Database) {
+				return besideTableU("", catalog.Constraint{Name: "t_n_check", Type: "CHECK", CheckClause: new("m > 0")})
+			},
 			message: `.*cannot change while CHECK "CK__t__n__4AB81AF0", which the server named, reads it.*`,
 		},
 	}

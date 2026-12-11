@@ -2336,13 +2336,16 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// the column's key `x_2`, and the next comparison plans the key again.
 	// Steps 6 and 6.7 skip what this drops.
 	// A holder a foreign key still stands on goes in the statement that gives the
-	// column its key instead; see [columnKeyHolders].
+	// column its key instead; see [columnKeyHolders]. A removed CHECK of another
+	// table that holds the name a CHECK of step 4.05 comes back under goes here
+	// too, on SQL Server, where constraint names are per schema.
 	nameHolders := keyrelease.Find(diff, p.targetDialect())
 	released := nameHolders.
 		With(keyrelease.PrimaryKeysUnderColumnChanges(diff, p.targetDialect())).
 		With(keyrelease.UnderColumnDrops(diff, p.targetDialect())).
 		With(keyrelease.UnderColumnKeys(diff, p.targetDialect())).
-		With(p.primaryKeysUnderColumnDrops(diff))
+		With(p.primaryKeysUnderColumnDrops(diff)).
+		With(keyrelease.Releases{Constraints: checks.holders})
 	uniquesRebuilt := p.uniquesRebuiltAsIndexes(diff, released)
 	released = released.With(keyrelease.NamesIndexesTake(diff, p.targetDialect()).Without(uniquesRebuilt))
 	autoIncrement := p.autoIncrementKeysOf(diff)
