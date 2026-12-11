@@ -195,8 +195,8 @@ type finding struct {
 	err      error
 }
 
-// locateRounds bounds how often locate follows a failure that changed
-// between two runs of the same prefix.
+// locateRounds bounds the searches locate runs: one for the statement's
+// failure and one for each other failure a confirming run meets.
 const locateRounds = 3
 
 // locate finds the value a statement over n values failed on: the first k
@@ -209,10 +209,15 @@ const locateRounds = 3
 // The prefix it settles on runs once more, and its last value is named only
 // when that fails the same way again, which makes a failure that comes and
 // goes, as a trigger's can, less likely to be pinned on a value that did not
-// cause it; such a failure can still repeat at the wrong value, and naming the
-// statement's values is the fallback. When the prefix fails another way, that
-// failure is located in the prefix and reported in place of the first. Where
-// two values fail only together, the value named is the later one.
+// cause it. It can still be: a failure that repeats at another value is named
+// there, and one whose SQLSTATE changes between runs moves the halving past
+// its value, so a later value is named. When the prefix fails another way,
+// that failure is searched for in the prefix and reported in place of the
+// first, for at most locateRounds searches. When the last search ends
+// without a value, or its prefix passes, the finding names the values of the
+// prefix searched last: the statement's for the first search, a shorter one
+// after. Where two values fail only together, the value named is the later
+// one.
 func locate(ctx context.Context, tx *sql.Tx, n int, failure error, try func(k int) error) finding {
 	for range locateRounds {
 		if !valueFailure(failure) || n == 0 {
@@ -235,8 +240,10 @@ func locate(ctx context.Context, tx *sql.Tx, n int, failure error, try func(k in
 }
 
 // bisect returns the shortest prefix of the n values that fails with
-// failure, assuming the whole statement does. It reports false when a try
-// fails for a reason no value causes, which leaves the value unknown.
+// failure, assuming the whole statement does and that a value fails the same
+// way on every run; a failure whose SQLSTATE changes between runs moves it
+// past the value. It reports false when a try fails for a reason no value
+// causes, which leaves the value unknown.
 func bisect(ctx context.Context, tx *sql.Tx, n int, failure error, try func(k int) error) (int, bool) {
 	low, high := 1, n
 	for low < high {
@@ -932,8 +939,10 @@ func (s insert) statementRows() int {
 // table back to its savepoint, writes the rows before the statement again,
 // and halves the statement's rows. A failure no value caused, a pass that
 // fails before it reaches the statement, or a statement that does not fail
-// again is reported as the statement's rows; one that fails another way is
-// reported with the failure the halving found.
+// again is reported as the statement's rows. A prefix whose confirming run
+// fails another way is searched again for that failure, which is reported in
+// place of the first; when no row is named after such a search, the rows of
+// the shorter prefix searched last are.
 func (s insert) locate(ctx context.Context, tx *sql.Tx, batches iter.Seq2[[][]sql.NullString, error],
 	failed *dataset.RowError,
 ) error {

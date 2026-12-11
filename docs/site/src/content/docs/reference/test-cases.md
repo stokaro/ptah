@@ -199,19 +199,24 @@ back. A try counts only when it fails the same way: the same SQLSTATE, and the
 same table, column, constraint and type where the server names them. A
 statement with a value its type cannot read and a value a `CHECK` refuses fails
 on the unreadable value wherever the two stand, so the step names that line.
-Then it runs the prefix it found once more and names its last row. If that run
-fails another way, the step finds the row of that failure and reports it with
-its own SQLSTATE. Two rows that fail only together are reported at the later
-one.
+
+Then the step runs the prefix it found once more and names its last row. If
+that run fails another way, the step searches that prefix for the row of the
+new failure and reports it with its own SQLSTATE. It searches at most three
+times: once for the statement's failure and once for each other failure a
+confirming run meets. Two rows that fail only together are reported at the
+later one.
 
 The second run makes a failure that comes and goes, such as one a trigger
 decides by a sequence or the clock, less likely to be named at a row that did
-not cause it, but it can still be: a failure that happens to repeat at another
-row is reported there. When the failure does not repeat, the report names the
-lines of the statement as a row between them, which is the fallback whenever no
-row can be named. A failure no value causes, such as a lock timeout, a
-cancellation or a missing privilege, is reported as the statement carrying
-those lines, with no retry.
+not cause it, but it can still be. A failure that happens to repeat at another
+row is reported there, and a failure whose SQLSTATE changes from run to run can
+be named at a later row than the one that raised it. When the failure does not
+repeat, or a third search ends without a row, the report names the lines of the
+prefix searched last as a row between them: the statement's lines after the
+first search, and a shorter range, such as lines 2 and 980, after a later one. A
+failure no value causes, such as a lock timeout, a cancellation or a missing
+privilege, is reported at the lines of the statement that met it, with no retry.
 
 The retries run only after a failure, and they roll back nothing outside the
 transaction: a trigger that draws `nextval` or writes through `dblink` does so
