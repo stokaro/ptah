@@ -45,6 +45,24 @@ func TestHint(t *testing.T) {
 			want:   unknownURLLimit,
 		},
 		{
+			name:   "a set limit, its setting in the URL",
+			err:    &clickhousedriver.Exception{Code: 191, Message: "Limit for rows or bytes in set exceeded, max rows: 1.00, current rows: 2.00"},
+			origin: clickhousereadfailure.FromURL([]string{"max_rows_in_set"}),
+			want:   "a limit in the URL's settings max_rows_in_set or in " + profile + " stopped the read",
+		},
+		{
+			name:   "a temporary column limit, its setting in the URL",
+			err:    &clickhousedriver.Exception{Code: 166, Message: "Too many temporary non-const columns:\nname. Maximum: 1"},
+			origin: clickhousereadfailure.FromURL([]string{"log_comment", "max_temporary_non_const_columns"}),
+			want:   "a limit in the URL's settings max_temporary_non_const_columns or in " + profile + " stopped the read",
+		},
+		{
+			name:   "readonly, set in the URL",
+			err:    &clickhousedriver.Exception{Code: 164, Message: "ptah_user: Cannot execute query in readonly mode"},
+			origin: clickhousereadfailure.FromURL([]string{"readonly"}),
+			want:   "a limit in the URL's settings readonly or in " + profile + " stopped the read",
+		},
+		{
 			name:   "an AST depth limit, the URL unknown",
 			err:    &clickhousedriver.Exception{Code: 167, Message: "AST is too deep. Maximum: 10"},
 			origin: clickhousereadfailure.UnknownURL(),

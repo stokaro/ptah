@@ -879,9 +879,11 @@ both lines then refuse the override with code 452.
 
 Every allowed limit was run on both lines over that history, at its smallest
 value and at larger ones, and leaves nothing behind. A value low enough fails
-the run at its first read, the guard's settings read, the clean check, a
-statement of the history or the shadow read, and the cleanup still drops every
-object.
+the run at its first read, the guard's settings read, the clean check, the
+cleanup listing, the write of a revision, a statement of the history or the
+shadow read, and the cleanup still drops every object. Each failing read and
+revision write names the URL's limits and the settings profile of the
+connection's user, where the limit can be set.
 
 An allowed limit can still cut a statement short where the statement sets the
 limit's overflow mode to `'break'` in its `SETTINGS`: under
@@ -983,11 +985,16 @@ Some settings change the read itself, and the replay names them where it can:
   well. The error then names the URL's settings that are limits, those the
   replay refuses included, and the settings profile of the connection's user,
   where such a limit can be set too. Where the URL sets no limit, it names the
-  profile alone. A limit can pass the first read and stop the replay's read
-  of the session's settings, as `max_memory_usage=1` does on 26.11 (code 241)
-  and `max_result_bytes=1` on 24.10 (code 396). That error says the same, and
-  names the URL's query string and the profile, since the replay does not hold
-  the URL.
+  profile alone. A limit can pass the first read and stop a later read of
+  the dev connection: the replay's read of the session's settings, as
+  `max_memory_usage=1` does on 26.11 (code 241) and `max_result_bytes=1` on
+  24.10 (code 396); the clean check, as `max_rows_in_set=4` does (code 191);
+  the cleanup listing; or the shadow catalog read, as `max_columns_to_read=10`
+  does (code 161). It can stop the write of a revision too, as
+  `max_memory_usage=1` does on 24.10 and `readonly=1` on both lines. Every
+  read and statement of the connection runs through the connector, so each of
+  these errors names the URL's limits and the profile the same way, and says
+  whether the limit stopped a read or a statement.
 
 ### Characters between tokens
 

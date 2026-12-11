@@ -30,12 +30,23 @@ type Service struct {
 	connector.Base
 }
 
-// Open opens the pool through clickhouse-go.
+// Open opens the pool through clickhouse-go, behind a connector that names
+// the limit stopping any read of the pool: the clean check, the shadow catalog
+// read, the revision reads and the cleanup listing each read through it, and
+// none of them has to remember the hint ([clickhousereadfailure.Connector]).
 func (Service) Open(ctx context.Context, request connector.Request) (*connector.Pool, error) {
-	db, err := connector.OpenDB(request.Dialect.Driver, convertClickHouseURL(request.URL))
+	dsn := convertClickHouseURL(request.URL)
+	registered, err := connector.OpenDB(request.Dialect.Driver, dsn)
 	if err != nil {
 		return nil, err
 	}
+	// sql.Open connects nothing, so the pool it returns serves only to
+	// reach the driver registered under the dialect's name.
+	clickhouseDriver := registered.Driver()
+	_ = registered.Close()
+	db := sql.OpenDB(clickhousereadfailure.Connector(
+		clickhouseDriver, dsn, clickhousereadfailure.FromURL(urlSettings(request.URL)),
+	))
 	if err := connector.Ping(ctx, db); err != nil {
 		return nil, err
 	}
@@ -86,8 +97,8 @@ func (Service) Describe(
 	db := opened.DB
 	var version string
 	if err := db.QueryRowContext(ctx, "SELECT version()").Scan(&version); err != nil {
-		hint := clickhousereadfailure.Hint(err, clickhousereadfailure.FromURL(urlSettings(request.URL)))
-		return info, fmt.Errorf("failed to get ClickHouse version: %w; %s", err, hint)
+		annotated := clickhousereadfailure.Annotate(err, clickhousereadfailure.FromURL(urlSettings(request.URL)))
+		return info, fmt.Errorf("failed to get ClickHouse version: %w", annotated)
 	}
 	info.Version = version
 

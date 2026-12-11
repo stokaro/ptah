@@ -1248,7 +1248,6 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 		timeLimit       = `a time limit in the URL's settings `
 		limitInURL      = `a limit in the URL's settings `
 		orProfile       = ` or in the settings profile of the connection's user stopped the read`
-		limitUnknownURL = `a limit in the URL's query string or in the settings profile of the connection's user stopped the read`
 	)
 	tests := []struct {
 		name       string
@@ -1397,21 +1396,21 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 			engine:     dbtarget.ClickHouse2410,
 			connection: "?max_result_bytes=1&log_comment=x",
 			step:       "INSERT INTO local_t VALUES ('a')",
-			wantErr:    `(?s).*read the settings the dev session changes: code: 396, .*; ` + limitUnknownURL + `\n.*`,
+			wantErr:    `(?s).*read the settings the dev session changes: code: 396, .*; ` + limitInURL + `max_result_bytes` + orProfile + `\n.*`,
 		},
 		{
 			name:       "26.11/a memory limit the read of the session's settings exceeds",
 			engine:     dbtarget.ClickHouse,
 			connection: "?max_memory_usage=1",
 			step:       "INSERT INTO local_t VALUES ('a')",
-			wantErr:    `(?s).*read the settings the dev session changes: code: 241, .*; ` + limitUnknownURL + `\n.*`,
+			wantErr:    `(?s).*read the settings the dev session changes: code: 241, .*; ` + limitInURL + `max_memory_usage` + orProfile + `\n.*`,
 		},
 		{
 			name:       "24.10/an AST depth limit the read of the session's settings exceeds",
 			engine:     dbtarget.ClickHouse2410,
 			connection: "?max_ast_depth=10",
 			step:       "INSERT INTO local_t VALUES ('a')",
-			wantErr:    `(?s).*read the settings the dev session changes: code: 167, .*; ` + limitUnknownURL + `\n.*`,
+			wantErr:    `(?s).*read the settings the dev session changes: code: 167, .*; ` + limitInURL + `max_ast_depth` + orProfile + `\n.*`,
 		},
 		{
 			name:       "24.10/a limit the first read exceeds, under the code of a value the server cannot read",
@@ -1854,9 +1853,9 @@ func TestCheckpointShadowRefusesALimitThatLeavesResidueE2E(t *testing.T) {
 
 // A column limit below the 5 columns of the guard's read of the session's
 // settings fails that read with code 161, where the connection's first read
-// passes, and the hint names a limit in the URL's query string or the settings
-// profile. migrations validate reaches the guard's read before it reads the
-// dev database, which checkpoint checks first.
+// passes, and the hint names the URL's limit, which the connector reads off the
+// URL, or the settings profile. migrations validate reaches the guard's read
+// before it reads the dev database, which checkpoint checks first.
 func TestMigrationsValidateNamesAColumnLimitAtTheGuardReadE2E(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -1882,7 +1881,118 @@ func TestMigrationsValidateNamesAColumnLimitAtTheGuardReadE2E(t *testing.T) {
 
 			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
 			c.Assert(got.Stderr, qt.Matches, `(?s).*read the settings the dev session changes: code: 161, .*; a limit in the `+
-				`URL's query string or in the settings profile of the connection's user stopped the read\n.*`)
+				`URL's settings max_columns_to_read or in the settings profile of the connection's user stopped the read\n.*`)
+		})
+	}
+}
+
+// Every read of the dev database names the limit of the URL that stops it,
+// and so does a statement of the replay. Each row sets a value of a limit
+// that passes the reads before the one it stops: the clean check reads 4
+// columns and an IN set of 5 rows, the cleanup listing 7 columns, the read of
+// the revision table 10 and the shadow catalog read of the tables 11. On 24.10
+// a memory limit of 1 byte passes every read and stops the INSERT of the first
+// revision, and readonly stops the CREATE of the revision table on both lines.
+func TestCheckpointNamesTheLimitThatStopsADevReadE2E(t *testing.T) {
+	const (
+		cleanCheck = `check that the dev database is clean: clean check: `
+		listing    = `empty the database before the replay: clickhouse: list objects to drop: `
+		revisions  = `replay migrations: `
+		shadowRead = `read shadow schema: clickhouse: read tables: `
+		revision   = `replay migrations: failed to record pending migration 1: clickhouse: SQL execution failed: `
+		table      = `replay migrations: failed to initialize migrations table: failed to create migrations table .*: `
+		inURL      = `; a limit in the URL's settings `
+		orProfile  = ` or in the settings profile of the connection's user stopped `
+	)
+	tests := []struct {
+		name       string
+		engine     dbtarget.Engine
+		connection string
+		wantErr    string
+	}{
+		{
+			name:       "26.11/a column limit at the clean check",
+			engine:     dbtarget.ClickHouse,
+			connection: "?max_columns_to_read=1",
+			wantErr:    cleanCheck + `code: 161, .*` + inURL + `max_columns_to_read` + orProfile + `the read\n`,
+		},
+		{
+			name:       "24.10/a column limit at the clean check",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?max_columns_to_read=1",
+			wantErr:    cleanCheck + `code: 161, .*` + inURL + `max_columns_to_read` + orProfile + `the read\n`,
+		},
+		{
+			name:       "26.11/a set limit at the clean check",
+			engine:     dbtarget.ClickHouse,
+			connection: "?max_rows_in_set=4",
+			wantErr:    cleanCheck + `code: 191, .*` + inURL + `max_rows_in_set` + orProfile + `the read\n`,
+		},
+		{
+			name:       "24.10/a set limit at the clean check",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?max_rows_in_set=4",
+			wantErr:    cleanCheck + `code: 191, .*` + inURL + `max_rows_in_set` + orProfile + `the read\n`,
+		},
+		{
+			name:       "26.11/a temporary column limit at the clean check",
+			engine:     dbtarget.ClickHouse,
+			connection: "?max_temporary_non_const_columns=1",
+			wantErr:    cleanCheck + `code: 166, .*` + inURL + `max_temporary_non_const_columns` + orProfile + `the read\n`,
+		},
+		{
+			name:       "24.10/a column limit at the cleanup listing",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?max_columns_to_read=5",
+			wantErr:    listing + `code: 161, .*` + inURL + `max_columns_to_read` + orProfile + `the read\n`,
+		},
+		{
+			name:       "26.11/a column limit at the read of the revision table",
+			engine:     dbtarget.ClickHouse,
+			connection: "?max_columns_to_read=7",
+			wantErr:    revisions + `code: 161, .*` + inURL + `max_columns_to_read` + orProfile + `the read\n`,
+		},
+		{
+			name:       "26.11/a column limit at the shadow catalog read",
+			engine:     dbtarget.ClickHouse,
+			connection: "?max_columns_to_read=10",
+			wantErr:    shadowRead + `code: 161, .*` + inURL + `max_columns_to_read` + orProfile + `the read\n`,
+		},
+		{
+			name:       "24.10/a column limit at the shadow catalog read",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?max_columns_to_read=10",
+			wantErr:    shadowRead + `code: 161, .*` + inURL + `max_columns_to_read` + orProfile + `the read\n`,
+		},
+		{
+			name:       "24.10/a memory limit at the write of a revision",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?max_memory_usage=1",
+			wantErr:    revision + `code: 241, .*` + inURL + `max_memory_usage` + orProfile + `the statement\nSQL: INSERT INTO `,
+		},
+		{
+			name:       "26.11/readonly at the revision table",
+			engine:     dbtarget.ClickHouse,
+			connection: "?readonly=1",
+			wantErr:    table + `code: 164, .*` + inURL + `readonly` + orProfile + `the statement\n`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"}})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow+test.connection,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, `(?s).*checkpoint generation failed: `+test.wantErr+`.*`)
 		})
 	}
 }

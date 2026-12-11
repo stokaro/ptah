@@ -96,7 +96,9 @@ const (
 // readChangedSettings returns the settings session changes, additional_table_filters
 // first when it filters a table. A read with no row is a [*replay.SessionRefusal];
 // a failed read is an error that says which setting fails it, as the
-// connector's first read does ([clickhousereadfailure.Hint]).
+// connector's first read does ([clickhousereadfailure.Annotate]). A limit that
+// stops it is named once: where the connector already named it with the URL's
+// settings, which this read does not hold, the error stays as it is.
 func readChangedSettings(ctx context.Context, session replay.Session) ([]changedSetting, error) {
 	var text string
 	err := session.QueryRowContext(ctx, changedSettingsQuery).Scan(&text)
@@ -107,8 +109,8 @@ func readChangedSettings(ctx context.Context, session replay.Session) ([]changed
 			"such as offset, page or additional_result_filter; remove it from the URL or the profile"}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read the settings the dev session changes: %w; %s", err,
-			clickhousereadfailure.Hint(err, clickhousereadfailure.UnknownURL()))
+		return nil, fmt.Errorf("read the settings the dev session changes: %w",
+			clickhousereadfailure.Annotate(err, clickhousereadfailure.UnknownURL()))
 	}
 	filtersHex, lines, _ := strings.Cut(text, "\n")
 	filters, err := hex.DecodeString(filtersHex)

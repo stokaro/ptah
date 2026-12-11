@@ -3,7 +3,12 @@
 // know, a value it cannot read, or one that refuses or empties every query.
 // The connector's first read of a connection and the replay guard's read of
 // the session's settings both explain their failures with [Hint], so the two
-// cannot name different causes for one error.
+// cannot name different causes for one error. Every other read of a
+// connection the connector opens names the limit that stops it through
+// [Connector], which applies [Explain] below every caller: the clean check,
+// the shadow catalog read, the revision reads and the cleanup listing cannot
+// each be left to remember it. A statement the connector runs without rows,
+// such as the write of a revision, names the limit that stops it the same way.
 //
 // The package imports clickhouse-go for its exception type and
 // internal/clickhouselimits for the limit names, and nothing that imports a
@@ -98,7 +103,21 @@ const unreadableEnumValue = "Unexpected value of "
 // passes. 167 is max_ast_depth=10 at the guard's read on both lines, and 161
 // (TOO_MANY_COLUMNS) is max_columns_to_read=1 to 4 there, since that read
 // reads 5 columns, with the first read passing.
-var limitCodes = []int32{161, 165, 167, 168, 241, 306, 396, 718}
+//
+// The reads of the dev database fail with codes of their own, measured on
+// both lines with a checkpoint of a history of 30 tables. 161 is
+// max_columns_to_read=1 to 4 at the clean check, whose reads take 4 and 5
+// columns, 5 and 6 at the cleanup listing, which reads 7, 7 to 9 at the read
+// of the revision table, which reads 10, and 10 at the shadow catalog read of
+// the tables, which reads 11. 191 (SET_SIZE_LIMIT_EXCEEDED) is
+// max_rows_in_set=1 to 4 at the clean check, whose IN set holds 5 rows, and
+// max_bytes_in_set up to 10000 on 26.11 and 6000 on 24.10 there; no value
+// that passes the clean check stops a later read. 166
+// (TOO_MANY_TEMPORARY_NON_CONST_COLUMNS) is max_temporary_non_const_columns=1
+// at the clean check and 10 at the guard's read. 164 (READONLY) is readonly=1
+// or 2 at the CREATE of the revision table, where every read before it
+// passes, and the server's message names no setting.
+var limitCodes = []int32{161, 164, 165, 166, 167, 168, 191, 241, 306, 396, 718}
 
 // limitMessages tell a limit apart where its code is shared: code 36 with
 // "Query tree is too big" for max_expanded_ast_elements=0, which is also the
@@ -145,22 +164,34 @@ func Hint(err error, origin Origin) string {
 	if !errors.As(err, &exception) {
 		return readSettingsHint
 	}
+	if hint, ok := limitHint(exception, origin, "the read"); ok {
+		return hint
+	}
 	switch {
 	case exception.Code == unknownSettingCode:
 		if match := unknownSettingName.FindStringSubmatch(exception.Message); match != nil {
 			return "the URL's query string names " + match[1] + ", a setting this server does not know: remove it from the URL"
 		}
 		return "the URL's query string names a setting this server does not know: remove it from the URL"
-	case exception.Code == timeLimitCode:
-		return "a time limit in " + origin.where(func(name string) bool { return slices.Contains(timeLimitSettings, name) }) +
-			" stopped the read"
-	case slices.Contains(limitCodes, exception.Code) ||
-		slices.ContainsFunc(limitMessages, func(message string) bool { return strings.Contains(exception.Message, message) }):
-		return "a limit in " + origin.where(clickhouselimits.IsLimit) + " stopped the read"
 	case slices.Contains(unreadableValueCodes, exception.Code) || strings.HasPrefix(exception.Message, unreadableEnumValue):
 		return origin.unreadableValue()
 	default:
 		return readSettingsHint
+	}
+}
+
+// limitHint names the limit that stopped stopped, a read or a statement: a
+// time limit or another one. It reports whether exception is a limit's.
+func limitHint(exception *clickhousedriver.Exception, origin Origin, stopped string) (string, bool) {
+	switch {
+	case exception.Code == timeLimitCode:
+		return "a time limit in " + origin.where(func(name string) bool { return slices.Contains(timeLimitSettings, name) }) +
+			" stopped " + stopped, true
+	case slices.Contains(limitCodes, exception.Code) ||
+		slices.ContainsFunc(limitMessages, func(message string) bool { return strings.Contains(exception.Message, message) }):
+		return "a limit in " + origin.where(clickhouselimits.IsLimit) + " stopped " + stopped, true
+	default:
+		return "", false
 	}
 }
 
