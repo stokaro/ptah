@@ -72,6 +72,7 @@ sets exactly one action:
 | `apply_schema` | `true` | Additively converge the selected desired schema using the live target |
 | `seed` | Mapping with required `env`; optional `dir` overrides `--seed-dir` | Both |
 | `exec` | SQL string | Both |
+| `dataset` | Mapping with required `manifest`, a path relative to the working directory; see [Datasets](#datasets) | Both, on PostgreSQL |
 | `assert` | Mapping with `query` and one condition | Both |
 
 Assertion conditions are `row_count` (a non-negative integer), `scalar`, and
@@ -138,6 +139,116 @@ error which selector names that source exactly. HCL files also accept repeatable
 `variable` blocks: a supplied value wins over a `default` and satisfies a block
 that has none, and a block with neither is refused by name.
 
+## Datasets
+
+A `dataset` step loads rows from local files into the test database. Its
+manifest names each table, the CSV file or the generator that fills it, the
+rows to keep, and the masks to apply before a row is written:
+
+```yaml
+# datasets/shop.yaml
+seed: 7
+tables:
+  - table: customers
+    csv: customers.csv
+    sample: {rows: 50}
+    masks:
+      - {columns: [email], method: HASH, salt_env: SHOP_MASK_SALT}
+      - {columns: [name], method: REDACT}
+      - {columns: [phone], method: PARTIAL, keep_right: 2}
+  - table: orders
+    csv: orders.csv
+  - table: events
+    generate:
+      rows: 300
+      columns:
+        - {column: order_id, reference: {distribution: zipf, s: 1.2}}
+        - {column: kind, choice: {values: [view, buy], weights: [4, 1]}}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `seed` | Integer that keys row selection and generation; default `0` |
+| `limits.max_rows` | Lowers the row ceiling of every table in this manifest |
+| `limits.max_file_bytes` | Lowers the size ceiling of every file in this manifest |
+| `table` | Table name, schema-qualified or found through the session's `search_path` |
+| `csv` | A CSV file with a header row, relative to the manifest's directory; a path that leaves the directory is refused |
+| `sha256` | Optional digest the file must have |
+| `null` | Field text read as `NULL`; default the empty field, which also reads a quoted empty field `""` as `NULL`, so set a marker such as `\N` when the two differ |
+| `sample` | `rows: N` keeps N rows, `fraction: F` keeps about F of them; default every row |
+| `masks` | Masks applied to the columns of a file, described below |
+| `generate` | `rows` and a generator per column, described below; a table sets one of `csv` and `generate` |
+
+The step loads every table in one transaction, parents before children. A
+step that fails leaves no row behind, and the report says whether the dataset
+was refused or the server refused a row. The step needs a PostgreSQL
+`--db-url`: the loader reads keys and types from the catalog. Without
+`--db-url`, or with another engine, the run is refused before the first case.
+
+**Bounded input.** The manifest is read once, before the first case, and
+refused above 1 MiB. A file is refused above 64 MiB or 1,000,000 rows, and a
+manifest whose tables read or generate more than 2,000,000 rows together is
+refused. Every file is checksummed as it is read; a `sha256` pin that does not
+match is refused.
+
+**Selection.** Each row gets a rank from the seed, the table name and the row's
+key: the primary key, otherwise a unique key whose columns are `NOT NULL`,
+otherwise the whole row. `rows: N` keeps the N lowest ranks, and `fraction: F`
+keeps each row whose rank falls in the lowest share F. The same file, seed and
+manifest select the same rows whatever order the file holds them in, and rows
+are written in key order. A row whose foreign key names a parent row the
+dataset does not load is dropped, so sampling a parent table also drops the
+children of the rows it left out; the report counts them. A foreign key to a
+table outside the manifest is left to the server.
+
+**Masks.** A mask rewrites the values of the columns it names, in memory,
+before the insert. A `NULL` is not masked.
+
+| Method | Value written |
+| --- | --- |
+| `REDACT` | `token`, default `***` |
+| `PARTIAL` | `token` followed by the last `keep_right` characters; a value no longer than `keep_right` is redacted whole |
+| `HASH` | Hex HMAC-SHA256 of the value, keyed by the environment variable `salt_env` names |
+| `REPLACE` | The value with every match of the regular expression `match` replaced by `with` |
+
+A `HASH` mask needs `salt_env`, and the variable must hold at least 16 bytes. A
+salt written into the manifest is refused, because every copy of the manifest
+would carry it. Masks apply to `text`, `varchar` and `char` columns only. A column in a primary key, a
+unique key or a foreign key takes only `HASH`, which gives two values two
+digests, and its type must hold 64 characters. A foreign key between two
+files of the dataset must be masked alike on both sides, with the same salt,
+so a child still names its parent. A table masked with a unique index that has
+a predicate or an expression is refused, because the loader cannot check the
+masked rows against it.
+
+**Generators.** A generated table writes `rows` rows. Each column the table
+fills names one generator, and may add `null_rate`, the share of `NULL` values,
+on a nullable column. A column left out takes its default.
+
+| Generator | Writes | Column types |
+| --- | --- | --- |
+| `sequence` | `start`, then every `step`; `prefix` makes text | Integer, text |
+| `uniform` | A value between `min` and `max` | Integer, numeric, date, timestamp |
+| `normal` | A value around `mean` with deviation `stddev` | Integer, numeric |
+| `choice` | One of `values`, by `weights` when set | Integer, numeric, text, boolean, date, timestamp, UUID |
+| `text` | Random letters, `length` characters | Text |
+| `uuid` | A random version 4 UUID | UUID |
+| `reference` | A value the parent table holds, `uniform` or `zipf` with skew `s` | The column of a single-column foreign key |
+
+Generated values come from the seed and the table and column names, so a
+manifest generates the same rows on every run. A key needs a `sequence` or
+`uuid` column, or an identity column left to the server. A foreign key column
+takes `reference`, which reads the parent's loaded values, so a parent written
+by the same step comes first. A table read from a file cannot reference a
+generated parent, a table cannot reference itself, and a cycle of foreign keys
+is refused.
+
+Every refusal comes before the first row is written, and no message quotes a
+value from a file. A profiled run records the step in its preparation: the
+manifest's SHA-256 digest, the seed, and for each table the source, the file
+digest, the rows read, dropped and loaded, the sample rule and the masks. The
+record carries no value and no salt.
+
 ## Profiling
 
 `--profile` measures the steps marked `profile: true` on PostgreSQL 13 and
@@ -162,8 +273,9 @@ run. These rules decide what a run does and what it reports:
   the role.
 - **Preparation.** Steps that are not marked are preparation and are not
   measured. The report records each one: the SQL digest and the row count of an
-  `exec` step, the environment and file checksums of a `seed` step, and the
-  version a `migrate_to` step reached. Before the first marked step, the report
+  `exec` step, the environment and file checksums of a `seed` step, the
+  version a `migrate_to` step reached, and the identity of a `dataset` step
+  that [Datasets](#datasets) describes. Before the first marked step, the report
   records each user table's row count and a fingerprint of its rows. A case
   that stops before its first marked step has no fingerprint, and the report
   says the marked step did not run.

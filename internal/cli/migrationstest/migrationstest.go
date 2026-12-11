@@ -74,6 +74,8 @@ named, ordered list of steps; each step performs exactly one action:
   - apply_schema: apply the desired schema under --root-dir.
   - seed:       apply environment-scoped SQL seed files.
   - exec:       run raw SQL.
+  - dataset:    load the rows a manifest names, sampled, masked, or
+                generated, in one transaction (PostgreSQL only).
   - assert:     run a query and check one of row_count, scalar, or
                 error_contains.
 

@@ -94,6 +94,58 @@ such values in the preparation step when you need to compare runs. Seed steps
 can prepare the rows instead of `exec`; see
 [Database test commands](../../reference/test-cases/).
 
+### Prepare the data from a masked sample
+
+Generated rows have the shape you wrote, not the shape your data has. A
+`dataset` step loads rows you exported instead. It selects them with a seed, so
+every run loads the same rows, and masks them before they reach the database.
+Export the table to CSV:
+
+```bash
+psql "$PRODUCTION_URL" -c "\copy (SELECT id, customer_id, amount, note FROM orders) TO 'datasets/orders.csv' WITH (FORMAT csv, HEADER)"
+```
+
+Write a manifest beside the file. This one keeps 100,000 rows and replaces the
+phone numbers customers write into their notes:
+
+```yaml
+# datasets/orders.yaml
+seed: 7
+tables:
+  - table: orders
+    csv: orders.csv
+    sample: {rows: 100000}
+    masks:
+      - {columns: [note], method: REPLACE, match: '\+?[0-9]{6,}', with: '<phone>'}
+```
+
+Then load it in place of the `orders` step of the test file:
+
+```yaml
+      - name: orders
+        dataset:
+          manifest: datasets/orders.yaml
+```
+
+The profile names the dataset by its digests, never by its rows. On an export
+of 400,000 orders, trimmed to the preparation:
+
+```text
+      preparation: 2 step(s), baseline migrate_to 1
+        step 1 "baseline" migrate_to
+        step 2 "orders" dataset
+          manifest datasets/orders.yaml sha256:1739cc36a6373304, seed 7
+          public.orders from csv orders.csv sha256:16d3c74c29ff5ae0: 400000 read, sample rows 100000, 100000 loaded, REPLACE(note)
+        table public.orders: 100000 row(s), fingerprint 4eaac31791c641b8
+```
+
+The same export, manifest and seed load the same rows, so the fingerprint
+repeats; another seed selects other rows. Before it writes a row, the step
+refuses a dataset that sampling or masking would break, such as a mask that
+could give two rows one key. [Datasets](../../reference/test-cases/#datasets)
+lists those rules, the size limits, and the generators that fill a table
+without an export.
+
 ## Profile a problematic migration
 
 The change adds a column whose default is a new random UUID for every row:
