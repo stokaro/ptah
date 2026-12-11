@@ -390,7 +390,7 @@ func measure(root string) ([]ruleReport, error) {
 // would then be the default one again, and a rule could not see a tagged file
 // while the gate stayed green.
 func optInTags(root string) (string, error) {
-	command := exec.Command("bash", filepath.Join(root, "scripts", "list-build-tags.sh"), "--joined")
+	command := exec.Command("bash", "scripts/list-build-tags.sh", "--joined")
 	command.Dir = root
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
@@ -429,14 +429,17 @@ func mergeReports(first, second []ruleReport) []ruleReport {
 				found = append(found, item)
 			}
 		}
-		merged = append(merged, newReport(report.Rule, report.Summary, report.Packages != nil, found))
+		next := newReport(report.Rule, report.Summary, found)
+		if report.Packages != nil {
+			next = next.byPackage()
+		}
+		merged = append(merged, next)
 	}
 	return merged
 }
 
-// newReport sorts found and counts it, in total and, for a per-package rule,
-// package by package.
-func newReport(id, summary string, perPackage bool, found []finding) ruleReport {
+// newReport sorts found and counts it.
+func newReport(id, summary string, found []finding) ruleReport {
 	sort.Slice(found, func(i, j int) bool {
 		if found[i].Package != found[j].Package {
 			return found[i].Package < found[j].Package
@@ -446,14 +449,17 @@ func newReport(id, summary string, perPackage bool, found []finding) ruleReport 
 		}
 		return found[i].Position < found[j].Position
 	})
-	report := ruleReport{Rule: id, Summary: summary, Count: len(found), Findings: found}
-	if perPackage {
-		report.Packages = make(map[string]int)
-		for _, item := range found {
-			report.Packages[item.Package]++
-		}
+	return ruleReport{Rule: id, Summary: summary, Count: len(found), Findings: found}
+}
+
+// byPackage returns the report with its findings counted package by package,
+// as a per-package rule records them.
+func (r ruleReport) byPackage() ruleReport {
+	r.Packages = make(map[string]int)
+	for _, item := range r.Findings {
+		r.Packages[item.Package]++
 	}
-	return report
+	return r
 }
 
 // measureContour loads every package of the module under flags and answers
@@ -504,7 +510,11 @@ func measureContour(root string, declarations *declarationFiles, flags []string)
 		for _, pkg := range loaded {
 			found = append(found, r.violations(pkg)...)
 		}
-		reports = append(reports, newReport(r.ID, r.Summary, r.perPackage, found))
+		report := newReport(r.ID, r.Summary, found)
+		if r.perPackage {
+			report = report.byPackage()
+		}
+		reports = append(reports, report)
 	}
 	return reports, nil
 }
