@@ -1247,7 +1247,8 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 		unreadableValue = `the server cannot read a setting value in the URL's query string: check the values of `
 		timeLimit       = `a time limit in the URL's settings `
 		limitInURL      = `a limit in the URL's settings `
-		orProfile       = ` or in the settings profile of the connection's user stopped the first read`
+		orProfile       = ` or in the settings profile of the connection's user stopped the read`
+		limitUnknownURL = `a limit in the URL's query string or in the settings profile of the connection's user stopped the read`
 	)
 	tests := []struct {
 		name       string
@@ -1383,6 +1384,34 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 			connection: "?max_execution_time=0.000001",
 			step:       "INSERT INTO local_t VALUES ('a')",
 			wantErr:    `(?s).*code: 159, .*; ` + timeLimit + `max_execution_time` + orProfile + `\n.*`,
+		},
+		{
+			name:       "26.11/a result limit the first read exceeds",
+			engine:     dbtarget.ClickHouse,
+			connection: "?max_result_bytes=1&log_comment=x",
+			step:       "INSERT INTO local_t VALUES ('a')",
+			wantErr:    `(?s).*failed to get ClickHouse version: code: 396, .*; ` + limitInURL + `max_result_bytes` + orProfile + `\n.*`,
+		},
+		{
+			name:       "24.10/a result limit the read of the session's settings exceeds",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?max_result_bytes=1&log_comment=x",
+			step:       "INSERT INTO local_t VALUES ('a')",
+			wantErr:    `(?s).*read the settings the dev session changes: code: 396, .*; ` + limitUnknownURL + `\n.*`,
+		},
+		{
+			name:       "26.11/a memory limit the read of the session's settings exceeds",
+			engine:     dbtarget.ClickHouse,
+			connection: "?max_memory_usage=1",
+			step:       "INSERT INTO local_t VALUES ('a')",
+			wantErr:    `(?s).*read the settings the dev session changes: code: 241, .*; ` + limitUnknownURL + `\n.*`,
+		},
+		{
+			name:       "24.10/an AST depth limit the read of the session's settings exceeds",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?max_ast_depth=10",
+			step:       "INSERT INTO local_t VALUES ('a')",
+			wantErr:    `(?s).*read the settings the dev session changes: code: 167, .*; ` + limitUnknownURL + `\n.*`,
 		},
 		{
 			name:       "24.10/a limit the first read exceeds, under the code of a value the server cannot read",
@@ -1676,25 +1705,25 @@ func TestCheckpointShadowReportsAProfileLimitE2E(t *testing.T) {
 			name:     "26.11/a time limit",
 			engine:   dbtarget.ClickHouse,
 			settings: "max_execution_time = 0.000001",
-			wantErr:  `(?s).*code: 159, .*; a time limit in the settings profile of the connection's user stopped the first read\n.*`,
+			wantErr:  `(?s).*code: 159, .*; a time limit in the settings profile of the connection's user stopped the read\n.*`,
 		},
 		{
 			name:     "24.10/a time limit",
 			engine:   dbtarget.ClickHouse2410,
 			settings: "max_execution_time = 0.000001",
-			wantErr:  `(?s).*code: 159, .*; a time limit in the settings profile of the connection's user stopped the first read\n.*`,
+			wantErr:  `(?s).*code: 159, .*; a time limit in the settings profile of the connection's user stopped the read\n.*`,
 		},
 		{
 			name:     "26.11/a limit on the query",
 			engine:   dbtarget.ClickHouse,
 			settings: "max_ast_elements = 1",
-			wantErr:  `(?s).*code: 168, .*; a limit in the settings profile of the connection's user stopped the first read\n.*`,
+			wantErr:  `(?s).*code: 168, .*; a limit in the settings profile of the connection's user stopped the read\n.*`,
 		},
 		{
 			name:     "24.10/a limit on the query",
 			engine:   dbtarget.ClickHouse2410,
 			settings: "max_ast_elements = 1",
-			wantErr:  `(?s).*code: 168, .*; a limit in the settings profile of the connection's user stopped the first read\n.*`,
+			wantErr:  `(?s).*code: 168, .*; a limit in the settings profile of the connection's user stopped the read\n.*`,
 		},
 	}
 
@@ -1756,6 +1785,98 @@ func TestCheckpointShadowReplaysUnderAProfileAtTheDefaultsE2E(t *testing.T) {
 			)
 
 			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+		})
+	}
+}
+
+// A result limit bounds only Ptah's own reads, which grow with what the
+// history creates: measured, under max_result_rows = 10 a history of 30
+// tables applies on 24.10, Ptah's read of the shadow schema and the cleanup
+// fail with code 396, and every object stays. The session check refuses the
+// limit before the history runs, so the database is left as it was.
+func TestCheckpointShadowRefusesAResultLimitAndLeavesNothingE2E(t *testing.T) {
+	tests := []struct {
+		name       string
+		engine     dbtarget.Engine
+		connection string
+		listed     string
+	}{
+		{name: "26.11/a result row limit", engine: dbtarget.ClickHouse, connection: "?max_result_rows=1", listed: `max_result_rows = "1"`},
+		{name: "24.10/a result row limit", engine: dbtarget.ClickHouse2410, connection: "?max_result_rows=10", listed: `max_result_rows = "10"`},
+		{name: "24.10/a result byte limit", engine: dbtarget.ClickHouse2410, connection: "?max_result_bytes=10000", listed: `max_result_bytes = "10000"`},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			tables := make([]string, 0, 30)
+			for index := range 30 {
+				tables = append(tables, fmt.Sprintf("CREATE TABLE t%d (s String) ENGINE = MergeTree ORDER BY s", index))
+			}
+			dir := writeStepDirectory(c, [][]string{tables, {"INSERT INTO t0 VALUES ('a')"}})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow+test.connection,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, `(?s).*the dev session changes settings from the server's defaults.*: `+test.listed+`;.*`)
+			var left uint64
+			err := connectDevDialect(c, adminURL).QueryRowContext(c.Context(),
+				"SELECT count() FROM system.tables WHERE database = ?", databaseNameOf(c, shadow)).Scan(&left)
+			c.Assert(err, qt.IsNil)
+			c.Assert(left, qt.Equals, uint64(0))
+		})
+	}
+}
+
+// A read from another server does not bring that server's overflow modes
+// into the statement: the server running the statement checks the session's
+// limit on what it receives, under the session's mode, throw. As a user whose
+// profile sets read_overflow_mode to break, a remote read of the shadow's own
+// table through the server's address fails with code 158 under the dev URL's
+// max_rows_to_read = 5, on a run that trusts its SQL, rather than storing
+// part of the table.
+func TestCheckpointShadowFailsARemoteReadUnderASessionLimitE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			database := databaseNameOf(c, shadow)
+			profileUser(c, adminURL, shadow, "read_overflow_mode = 'break'")
+			dir := writeStepDirectory(c, [][]string{
+				{
+					"CREATE TABLE source_t (n UInt64) ENGINE = MergeTree ORDER BY n",
+					"INSERT INTO source_t VALUES (1), (2), (3), (4), (5), (6), (7), (8), (9), (10)",
+					"CREATE TABLE local_t (n UInt64) ENGINE = MergeTree ORDER BY n",
+				},
+				{fmt.Sprintf("INSERT INTO local_t SELECT n FROM remote('127.0.0.1:9000', %[1]s.source_t, 'ptah_%[1]s', '%[2]s')",
+					database, connectingRolePassword)},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(os.Environ(), "PTAH_TRUST_REPLAY_SQL=1")},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow+"?max_rows_to_read=5",
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, `(?s).*code: 158, .*max_rows_to_read.*`)
 		})
 	}
 }

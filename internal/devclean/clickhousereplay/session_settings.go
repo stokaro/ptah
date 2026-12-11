@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"ptah.run/internal/clickhousereadfailure"
 	"ptah.run/internal/devclean/replay"
 )
 
@@ -94,7 +95,8 @@ const (
 
 // readChangedSettings returns the settings session changes, additional_table_filters
 // first when it filters a table. A read with no row is a [*replay.SessionRefusal];
-// a failed read is an error that names the settings that fail it.
+// a failed read is an error that says which setting fails it, as the
+// connector's first read does ([clickhousereadfailure.Hint]).
 func readChangedSettings(ctx context.Context, session replay.Session) ([]changedSetting, error) {
 	var text string
 	err := session.QueryRowContext(ctx, changedSettingsQuery).Scan(&text)
@@ -105,9 +107,8 @@ func readChangedSettings(ctx context.Context, session replay.Session) ([]changed
 			"such as offset, page or additional_result_filter; remove it from the URL or the profile"}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read the settings the dev session changes: %w; the server refuses this read and "+
-			"every later one when the dev URL's query string or a settings profile of the connection's user sets "+
-			"dialect to anything but clickhouse, or sets use_query_cache: remove the setting from the URL or the profile", err)
+		return nil, fmt.Errorf("read the settings the dev session changes: %w; %s", err,
+			clickhousereadfailure.Hint(err, clickhousereadfailure.UnknownURL()))
 	}
 	filtersHex, lines, _ := strings.Cut(text, "\n")
 	filters, err := hex.DecodeString(filtersHex)

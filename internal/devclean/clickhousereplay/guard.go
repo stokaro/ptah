@@ -230,8 +230,10 @@ func isConfinedClickHouseEngine(engine string) bool {
 // that user's settings profile, which the guard read the session's settings
 // without ([refuseChangedSettings]). Measured on 26.11: a user whose profile
 // sets read_overflow_mode to break, impersonated under max_rows_to_read = 5,
-// stores 65409 of an INSERT ... SELECT's 1000000 rows with success, in both
-// forms. 24.10 does not parse EXECUTE (code 62), and neither line parses an
+// stores 65409 of the 1000000 rows of an INSERT ... SELECT from numbers()
+// with success, in both forms. From a MergeTree table of 1000000 rows it
+// stores a count that varies by run, as the reads of the parts end: 983040,
+// 754240 and 754240 in three runs. 24.10 does not parse EXECUTE (code 62), and neither line parses an
 // EXECUTE of anything but AS, nor a SET of user or a CREATE TEMPORARY USER.
 func identityChangeRefusal() error {
 	return &replay.Refusal{

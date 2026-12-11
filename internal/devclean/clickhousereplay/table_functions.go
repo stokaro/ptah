@@ -38,6 +38,17 @@ var localTableFunctions = map[string]bool{
 	"view": true, "viewexplain": true, "viewifpermitted": true, "zeros": true, "zeros_mt": true,
 }
 
+// A read from another server does not carry that server's overflow modes
+// into the statement, so the cut rule ([refuseCutStatement]) has nothing to
+// refuse in remote, remoteSecure, cluster, clusterAllReplicas or a Distributed
+// table on a run that trusts its SQL. Measured on both lines over the
+// server's own address: as a user whose profile sets read_overflow_mode and
+// timeout_overflow_mode to break, an INSERT ... SELECT of 1000000 rows through
+// each fails with code 158 under the session's max_rows_to_read = 5, and a
+// remote read of 3000 rows under sleepEachRow fails with code 159 under
+// max_execution_time = 1. The server that runs the statement checks the
+// session's limits on what it receives, under the session's own mode, throw.
+//
 // externalTableFunctions are the other table functions of 26.11 and 24.10,
 // lower-cased: object storage, file systems, other servers and databases,
 // programs, and the few whose reach the guard has not measured (eval,

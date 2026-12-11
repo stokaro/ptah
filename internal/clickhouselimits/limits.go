@@ -120,18 +120,11 @@ var limits = []Limit{
 	// max_rows_to_sort = 10, none of 3000 rows of sleepEachRow under
 	// max_execution_time = 1, and on 24.10 none of 1000 under
 	// max_rows_in_distinct = 10, where it stores every row without the limit.
-	// The result limits cut nothing a history stores: under max_result_rows =
-	// 10, and under max_result_bytes = 1000, an INSERT ... SELECT of 100000
-	// rows, one from a subquery, a CTE, a JOIN or an IN, a CREATE ... AS
-	// SELECT and an INSERT that feeds a materialized view store every row
-	// with result_overflow_mode at throw and at break, so no mode is named.
 	{"max_memory_usage", MaximumLiftedByZero, ""},                            // groupArray of 3000000 numbers, code 241
 	{"max_rows_to_read", MaximumLiftedByZero, "read_overflow_mode"},          // count() over numbers(1000), code 158
 	{"max_bytes_to_read", MaximumLiftedByZero, "read_overflow_mode"},         // count() over numbers(1000), code 307
 	{"max_rows_to_sort", MaximumLiftedByZero, "sort_overflow_mode"},          // ORDER BY of 1000 rows, code 396
 	{"max_bytes_to_sort", MaximumLiftedByZero, "sort_overflow_mode"},         // ORDER BY of 1000 rows, code 396
-	{"max_result_rows", MaximumLiftedByZero, ""},                             // SELECT of 100000 rows, code 396
-	{"max_result_bytes", MaximumLiftedByZero, ""},                            // SELECT of 100000 rows, code 396
 	{"max_rows_in_distinct", MaximumLiftedByZero, "distinct_overflow_mode"},  // DISTINCT of 1000 rows, code 191
 	{"max_bytes_in_distinct", MaximumLiftedByZero, "distinct_overflow_mode"}, // DISTINCT of 1000 rows, code 191
 	{"max_rows_in_set", MaximumLiftedByZero, "set_overflow_mode"},            // IN over 10 rows, code 191
@@ -185,8 +178,29 @@ var limits = []Limit{
 	// 0 expands no tree, such as INSERT ... VALUES and DROP, and no other
 	// setting's description names this one on either line.
 	{"max_expanded_ast_elements", MaximumStrictestAtZero, ""},
-	// The limits below are [Refused]. A limit that also decides how a statement
-	// runs stores other rows under it than under the server's default.
+	// The limits below are [Refused].
+	//
+	// The result limits bound only the reads of Ptah itself. Under
+	// max_result_rows = 10, and under max_result_bytes = 1000, an INSERT ...
+	// SELECT of 100000 rows, one from a subquery, a CTE, a JOIN or an IN, a
+	// CREATE ... AS SELECT and an INSERT that feeds a materialized view store
+	// every row with result_overflow_mode at throw and at break, on both
+	// lines. Ptah's reads of the dev database grow with what the history
+	// creates, and fail with code 396 after it applied: a history of 30 tables
+	// leaves all 31 objects behind on 24.10 under max_result_rows = 10 and
+	// under max_result_bytes = 1000, and one of 2 tables leaves both on 26.11
+	// under max_result_rows = 1, so the next run refuses a database that is
+	// not clean. Each allowed limit was run at its smallest value that lets
+	// the run reach the history, over that 30-table history, and leaves
+	// nothing behind: the cleanup lists the objects with one query of a fixed
+	// shape, over system tables, which max_rows_to_read and
+	// max_bytes_to_read do not count, and max_execution_time does not cut a
+	// DROP TABLE ... SYNC.
+	{"max_result_rows", Refused, ""},  // SELECT of 100000 rows, code 396
+	{"max_result_bytes", Refused, ""}, // SELECT of 100000 rows, code 396
+	//
+	// A limit that also decides how a statement runs stores other rows under
+	// it than under the server's default.
 	// Measured on both lines:
 	//
 	//   - max_memory_usage_for_user is the user memory the
@@ -225,11 +239,18 @@ var limits = []Limit{
 	{"max_temporary_data_on_disk_size_for_query", Refused, ""},
 	{"max_partitions_to_read", Refused, ""},
 	{"lock_acquire_timeout", Refused, ""},
-	// These bound what other sessions do, the server's other users included,
-	// or slow the work rather than fail it.
+	// These bound what other sessions do, the server's other users included.
 	{"max_concurrent_queries_for_all_users", Refused, ""},
 	{"max_sessions_for_user", Refused, ""},
 	{"max_memory_usage_for_all_queries", Refused, ""},
+	// A speed cap slows a statement down to it, so a statement's own
+	// max_execution_time then fails it with code 159, or cuts it to no row
+	// with success under timeout_overflow_mode = 'break'. Measured on both
+	// lines: under max_execution_speed = 200000 and
+	// timeout_before_checking_execution_speed = 0.001, an INSERT ... SELECT of
+	// 1000000 rows with max_execution_time = 2 and max_block_size = 1000
+	// fails with code 159, and with timeout_overflow_mode = 'break' it runs
+	// for 2 s and stores no row. Without the cap it stores every row.
 	{"max_execution_speed", Refused, ""},
 	{"max_execution_speed_bytes", Refused, ""},
 }

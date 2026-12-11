@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/dataext"
@@ -110,6 +111,9 @@ func TestSessionGuardValidateSession_FailurePathChangedSetting(t *testing.T) {
 		{name: "a join row limit, which moves a join to the disk", changed: [][4]string{{"max_rows_in_join", "10", "0", "UInt64"}}, listed: `max_rows_in_join = "10"`},
 		{name: "a join byte limit, which moves a join to the disk", changed: [][4]string{{"max_bytes_in_join", "1000", "0", "UInt64"}}, listed: `max_bytes_in_join = "1000"`},
 		{name: "a group limit, which turns off the top-K heap", changed: [][4]string{{"max_rows_to_group_by", "1000000", "0", "UInt64"}}, listed: `max_rows_to_group_by = "1000000"`},
+		{name: "a result row limit, which bounds only Ptah's reads", changed: [][4]string{{"max_result_rows", "10", "0", "UInt64"}}, listed: `max_result_rows = "10"`},
+		{name: "a result byte limit, which bounds only Ptah's reads", changed: [][4]string{{"max_result_bytes", "1000", "0", "UInt64"}}, listed: `max_result_bytes = "1000"`},
+		{name: "a speed cap, which a statement's time limit turns into a cut", changed: [][4]string{{"max_execution_speed", "200000", "0", "UInt64"}}, listed: `max_execution_speed = "200000"`},
 	}
 	for _, trusted := range []bool{false, true} {
 		for _, test := range tests {
@@ -185,7 +189,7 @@ func TestSessionGuardValidateSession_HappyPathChangedSetting(t *testing.T) {
 		},
 		{
 			name:    "limits with their overflow modes at throw",
-			changed: [][4]string{{"max_result_rows", "10", "0", "UInt64"}, {"result_overflow_mode", "throw", "throw", "OverflowMode"}, {"timeout_overflow_mode", "throw", "throw", "OverflowMode"}},
+			changed: [][4]string{{"max_rows_to_sort", "10", "0", "UInt64"}, {"sort_overflow_mode", "throw", "throw", "OverflowMode"}, {"timeout_overflow_mode", "throw", "throw", "OverflowMode"}},
 		},
 		{name: "transport", changed: [][4]string{{"network_compression_method", "zstd", "ZSTD", "String"}, {"max_network_bandwidth", "1000000", "0", "UInt64"}}},
 		{name: "reporting", changed: [][4]string{{"log_comment", "x", "", "String"}, {"send_logs_level", "trace", "fatal", "LogsLevel"}, {"log_queries", "0", "1", "Bool"}}},
@@ -249,9 +253,27 @@ func TestSessionGuardValidateSession_FailurePathUnreadable(t *testing.T) {
 		{
 			name: "a failed read",
 			err:  errors.New("code: 344, message: Support for the Kusto Query Language (KQL) is disabled"),
-			wantErr: `read the settings the dev session changes: code: 344, .*; the server refuses this read and every later ` +
-				`one when the dev URL's query string or a settings profile of the connection's user sets dialect to ` +
-				`anything but clickhouse, or sets use_query_cache: remove the setting from the URL or the profile`,
+			wantErr: `read the settings the dev session changes: code: 344, .*; the server refuses or empties every query ` +
+				`of a session whose URL query string or settings profile sets dialect to anything but clickhouse, ` +
+				`use_query_cache, offset, page or additional_result_filter: remove the setting from the URL or the profile`,
+		},
+		{
+			name: "a read a memory limit stops",
+			err:  &clickhousedriver.Exception{Code: 241, Message: "Query memory limit exceeded: would use 1.62 MiB"},
+			wantErr: `read the settings the dev session changes: code: 241, .*; a limit in the URL's query string or in ` +
+				`the settings profile of the connection's user stopped the read`,
+		},
+		{
+			name: "a read a result limit stops",
+			err:  &clickhousedriver.Exception{Code: 396, Message: "Limit for result exceeded, max bytes: 1.00 B"},
+			wantErr: `read the settings the dev session changes: code: 396, .*; a limit in the URL's query string or in ` +
+				`the settings profile of the connection's user stopped the read`,
+		},
+		{
+			name: "a read a time limit stops",
+			err:  &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded: elapsed 1.538 ms, maximum: 1 ms"},
+			wantErr: `read the settings the dev session changes: code: 159, .*; a time limit in the URL's query string or ` +
+				`in the settings profile of the connection's user stopped the read`,
 		},
 		{name: "filters that are not hex", text: "{}\n", wantErr: `read the settings the dev session changes: additional_table_filters: .*`},
 		{name: "a line without a value", text: "7B7D\nmax_threads", wantErr: `read the settings the dev session changes: the server listed "max_threads"`},
@@ -484,7 +506,7 @@ func TestSessionGuardValidate_FailurePathCutStatement(t *testing.T) {
 			name: "a profile under limits of three modes",
 			changed: [][4]string{
 				{"max_rows_to_read", "5", "0", "UInt64"}, {"max_rows_to_sort", "10", "0", "UInt64"},
-				{"max_execution_time", "60", "0", "Seconds"}, {"max_result_rows", "10", "0", "UInt64"},
+				{"max_execution_time", "60", "0", "Seconds"}, {"max_memory_usage", "10000000000", "0", "UInt64"},
 			},
 			statement: "SET profile = 'cuts'",
 			wantErr:   fmt.Sprintf(profile, "max_rows_to_read, max_rows_to_sort, max_execution_time"),
@@ -534,11 +556,6 @@ func TestSessionGuardValidate_HappyPathCutStatement(t *testing.T) {
 			changed:   [][4]string{{"max_rows_to_read", "5", "0", "UInt64"}},
 			statement: "INSERT INTO t SELECT number FROM numbers(1000000) SETTINGS read_overflow_mode = 'throw'",
 		},
-		{
-			name:      "a result limit, which cuts no stored row",
-			changed:   [][4]string{{"max_result_rows", "10", "0", "UInt64"}},
-			statement: "INSERT INTO t SELECT number FROM numbers(100000) SETTINGS result_overflow_mode = 'break'",
-		},
 		{name: "a SET of a profile under no limit", statement: "SET profile = 'cuts'"},
 		{
 			name:      "a profile under a limit at the default",
@@ -547,7 +564,7 @@ func TestSessionGuardValidate_HappyPathCutStatement(t *testing.T) {
 		},
 		{
 			name:      "a profile under a limit no mode cuts",
-			changed:   [][4]string{{"max_result_rows", "10", "0", "UInt64"}},
+			changed:   [][4]string{{"max_memory_usage", "10000000000", "0", "UInt64"}},
 			statement: "SET profile = 'cuts'",
 		},
 	}
