@@ -113,7 +113,7 @@ func Provision(ctx context.Context, baseURL string) (*Scratch, error) {
 		return &Scratch{url: url, release: release}, nil
 	}
 	if createsDatabases(dialect) {
-		return provisionServerDatabase(ctx, baseURL)
+		return provisionServerDatabase(ctx, baseURL, dialect)
 	}
 	return nil, fmt.Errorf("%w: %s", ErrNoIsolation, dialect)
 }
@@ -162,11 +162,16 @@ func createsDatabases(dialect string) bool {
 // The name carries random bytes rather than a counter, because two runs of a
 // suite against one server overlap in continuous integration and a counter
 // would collide between them rather than within one of them.
-func provisionServerDatabase(ctx context.Context, baseURL string) (*Scratch, error) {
+func provisionServerDatabase(ctx context.Context, baseURL, dialect string) (*Scratch, error) {
 	name, err := scratchName()
 	if err != nil {
 		return nil, err
 	}
+	// The drop ends as every drop of the engine's cleanup does
+	// ([descriptor.Cleanup.DropTail]), so a scratch database goes the way the
+	// cleanup drops one.
+	described, _ := platform.Lookup(dialect)
+	dropCommand := "DROP DATABASE " + name + described.Cleanup.DropTail()
 
 	connection, err := dbschema.ConnectToDatabase(ctx, baseURL)
 	if err != nil {
@@ -187,26 +192,26 @@ func provisionServerDatabase(ctx context.Context, baseURL string) (*Scratch, err
 	if err != nil {
 		return nil, errors.Join(
 			fmt.Errorf("address the scratch database %q: %w", name, err),
-			dropDatabase(ctx, baseURL, name),
+			dropDatabase(ctx, baseURL, dropCommand),
 		)
 	}
 	return &Scratch{
 		url:         scratchURL,
 		dropFrom:    baseURL,
-		dropCommand: "DROP DATABASE " + name,
+		dropCommand: dropCommand,
 	}, nil
 }
 
-// dropDatabase removes a database created moments earlier, for the path where
-// addressing it failed and Close will never run.
-func dropDatabase(ctx context.Context, baseURL, name string) error {
+// dropDatabase runs command, the drop of a database created moments earlier,
+// for the path where addressing it failed and Close will never run.
+func dropDatabase(ctx context.Context, baseURL, command string) error {
 	connection, err := dbschema.ConnectToDatabase(ctx, baseURL)
 	if err != nil {
 		return fmt.Errorf("connect to drop scratch database: %w", err)
 	}
 	defer connection.Close()
 
-	if _, err := connection.ExecContext(ctx, "DROP DATABASE "+name); err != nil {
+	if _, err := connection.ExecContext(ctx, command); err != nil {
 		return fmt.Errorf("drop scratch database: %w", err)
 	}
 	return nil

@@ -1558,7 +1558,7 @@ func dropCommand(dialect string, object Object) string {
 		return dropForeignKeyCommand(dialect, object)
 	case ObjectTypeSchema:
 		if cleanupOf(dialect).DropsDatabases {
-			return "DROP DATABASE " + sqlident.Quote(dialect, object.Name)
+			return "DROP DATABASE " + sqlident.Quote(dialect, object.Name) + cleanupOf(dialect).DropTail()
 		}
 		return ""
 	case ObjectTypeFunction:
@@ -1625,20 +1625,14 @@ func dropTableCommand(dialect, name string) string {
 }
 
 // dropSuffix is what a DROP TABLE or DROP VIEW ends with on dialect: RESTRICT
-// or SYNC, then the dialect's drop settings.
+// where a drop refuses dependents, and otherwise the end of every drop of the
+// dialect's cleanup ([descriptor.Cleanup.DropTail]).
 func dropSuffix(dialect string) string {
 	cleanup := cleanupOf(dialect)
-	suffix := ""
-	switch {
-	case cleanup.Restrict:
-		suffix = " RESTRICT"
-	case cleanup.Sync:
-		suffix = " SYNC"
+	if cleanup.Restrict {
+		return " RESTRICT"
 	}
-	if cleanup.DropSettings != "" {
-		suffix += " " + cleanup.DropSettings
-	}
-	return suffix
+	return cleanup.DropTail()
 }
 
 func isCleanupTableType(tableType string) bool {

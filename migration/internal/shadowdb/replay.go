@@ -124,14 +124,8 @@ func DropMigrationMetadata(
 	// runs, minutes after the replay has handed the shadow database back.
 	// The drop settings lift a limit a server's configuration can set on the
 	// size of a dropped table, as the dev database cleanup lifts it.
-	suffix := ""
 	described, _ := platform.Lookup(conn.Info().Dialect)
-	if described.Cleanup.Sync {
-		suffix = " SYNC"
-	}
-	if described.Cleanup.DropSettings != "" {
-		suffix += " " + described.Cleanup.DropSettings
-	}
+	suffix := described.Cleanup.DropTail()
 	for _, identifier := range tableIdentifiers {
 		if identifier == "" {
 			continue

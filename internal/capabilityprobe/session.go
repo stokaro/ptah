@@ -265,11 +265,18 @@ func namespaceSQL(dialect, namespace string) (enter []string, leave string) {
 		// cleanup row reporting a no-op reads as a cleanup that ran.
 		return nil, ""
 	}
+	// The drop ends as every drop of the engine's cleanup does
+	// (descriptor.Cleanup.DropTail): on ClickHouse with the settings that
+	// lift a limit the server's configuration sets on the size of a dropped
+	// table, which the rows a plan writes exceed. Measured on 24.10 and 26.11
+	// with both limits at 1, DROP DATABASE of a database holding a row fails
+	// with code 359 and leaves it, and with the settings removes it.
+	described, _ := platform.Lookup(dialect)
 	return []string{
 			"CREATE DATABASE " + namespace,
 			"USE " + namespace,
 		},
-		"DROP DATABASE " + namespace
+		"DROP DATABASE " + namespace + described.Cleanup.DropTail()
 }
 
 // namespaceIsolatesTheRun reports whether entering the throwaway namespace
@@ -341,7 +348,8 @@ func (s *session) confirmNamespace(ctx context.Context) ([]Attempt, error) {
 		count, asked = s.query(ctx, sentinelLocationSQL(s.dialect, s.namespace))
 		attempts = append(attempts, asked)
 	}
-	dropped := s.exec(ctx, "DROP TABLE "+sentinelTable)
+	described, _ := platform.Lookup(s.dialect)
+	dropped := s.exec(ctx, "DROP TABLE "+sentinelTable+described.Cleanup.DropTail())
 	attempts = append(attempts, dropped)
 
 	if !asked.Accepted {
