@@ -25,8 +25,11 @@ var ErrDatasetRefused = dataset.ErrRefused
 // manifest's seed, and masked before they are written. The step runs on
 // PostgreSQL, because it reads keys and types from the server's catalog.
 //
-// The run reads the manifest and every file it names once, before the first
-// case, and every step that names the manifest loads those bytes.
+// The run reads and validates the manifest and every file it names before
+// the first case, and keeps only their digests. Each step that names the
+// manifest reads the files again and holds their rows while it loads them;
+// a manifest or file whose bytes differ from the validated ones is refused
+// before the step writes a row.
 type DatasetStep struct {
 	// Manifest is the manifest file's path, relative to the working
 	// directory. The files it names are relative to the manifest.
@@ -83,12 +86,14 @@ type DatasetMask struct {
 	KeepRight int      `json:"keep_right,omitempty"`
 }
 
-// openDatasets reads the dataset of every dataset step in cases, once per
-// manifest path, and refuses the run when one cannot be loaded or the test
-// database is on an engine the loader does not serve. It returns nil for a
-// run without a dataset step, which then runs exactly as before.
-func openDatasets(dbURL string, cases []Case) (map[string]*dataset.Dataset, dataset.Engine, error) {
-	var datasets map[string]*dataset.Dataset
+// openDatasets validates the dataset of every dataset step in cases, once
+// per manifest path, and refuses the run when one cannot be loaded or the
+// test database is on an engine the loader does not serve. It keeps the pin
+// of each and lets its rows go, so a run holds the rows of one dataset at a
+// time. It returns nil for a run without a dataset step, which then runs
+// exactly as before.
+func openDatasets(dbURL string, cases []Case) (map[string]dataset.Pin, dataset.Engine, error) {
+	var datasets map[string]dataset.Pin
 	var engine dataset.Engine
 	for caseIndex := range cases {
 		steps := append(append([]Step(nil), cases[caseIndex].Steps...), cases[caseIndex].Cleanup...)
@@ -105,7 +110,7 @@ func openDatasets(dbURL string, cases []Case) (map[string]*dataset.Dataset, data
 				if err != nil {
 					return nil, nil, err
 				}
-				engine, datasets = found, make(map[string]*dataset.Dataset)
+				engine, datasets = found, make(map[string]dataset.Pin)
 			}
 			path := strings.TrimSpace(step.Dataset.Manifest)
 			if _, read := datasets[path]; read {
@@ -115,7 +120,7 @@ func openDatasets(dbURL string, cases []Case) (map[string]*dataset.Dataset, data
 			if err != nil {
 				return nil, nil, fmt.Errorf("%w: test case %q, %s: %s", ErrDatasetRefused, cases[caseIndex].Name, label, err.Error())
 			}
-			datasets[path] = opened
+			datasets[path] = opened.Pin()
 		}
 	}
 	return datasets, engine, nil
@@ -140,18 +145,22 @@ func datasetEngine(dbURL string) (dataset.Engine, error) {
 	return engine, nil
 }
 
-// runDataset loads the step's dataset in one transaction.
+// runDataset reads the step's dataset again and loads it in one transaction.
 func (r *runner) runDataset(ctx context.Context, step *DatasetStep) (passed bool, detail string) {
 	r.lastDataset = nil
-	loaded := r.datasets[strings.TrimSpace(step.Manifest)]
-	if loaded == nil || r.datasetEngine == nil {
+	pin, read := r.datasets[strings.TrimSpace(step.Manifest)]
+	if !read || r.datasetEngine == nil {
 		return false, "dataset failed: the run did not read this manifest"
 	}
-	// The loader composes its own statements, so it runs them in a
-	// transaction on the connection rather than on the handle that carries
-	// the author's SQL to a provider. The engines it has serve database/sql
-	// connections only.
-	record, err := dataset.Apply(ctx, r.conn, r.datasetEngine, loaded)
+	loaded, err := dataset.Reopen(pin)
+	var record dataset.Record
+	if err == nil {
+		// The loader composes its own statements, so it runs them in a
+		// transaction on the connection rather than on the handle that
+		// carries the author's SQL to a provider. The engines it has serve
+		// database/sql connections only.
+		record, err = dataset.Apply(ctx, r.conn, r.datasetEngine, loaded)
+	}
 	if errors.Is(err, ErrDatasetRefused) {
 		return false, fmt.Sprintf("dataset refused, no row loaded: %v", err)
 	}

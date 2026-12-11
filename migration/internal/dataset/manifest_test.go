@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/google/go-cmp/cmp"
 
 	"ptah.run/migration/internal/dataset"
 )
@@ -395,4 +396,63 @@ func TestOpen_MissingManifest(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 	c.Assert(err, qt.Not(qt.ErrorIs), dataset.ErrRefused)
 	c.Assert(opened, qt.IsNil)
+}
+
+// pinnedManifest names a file and a generated table, so a pin carries a file
+// digest and an empty one.
+const pinnedManifest = "seed: 3\ntables:\n  - table: customers\n    csv: customers.csv\n  - table: events\n    generate:\n" +
+	"      rows: 2\n      columns:\n        - {column: id, sequence: {}}\n"
+
+// TestReopen_HappyPath reads a pinned dataset again from unchanged bytes,
+// including a file rewritten with the same bytes, and gets the dataset the
+// pin was taken from.
+func TestReopen_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	path := writeDataset(c, map[string]string{"manifest.yaml": pinnedManifest, "customers.csv": "id,email\n1,a@example.com\n"})
+	opened, err := dataset.Open(path)
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(filepath.Dir(path), "customers.csv"), []byte("id,email\n1,a@example.com\n"), 0o600), qt.IsNil)
+
+	reopened, err := dataset.Reopen(opened.Pin())
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(reopened.SHA256(), qt.Equals, opened.SHA256())
+	c.Assert(reopened.Pin(), qt.CmpEquals(cmp.AllowUnexported(dataset.Pin{})), opened.Pin())
+}
+
+// TestReopen_FailurePath changes the bytes a pin was taken from and expects
+// a refusal that names what changed.
+func TestReopen_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		file    string
+		body    string
+		wantErr string
+	}{
+		{
+			name: "a file", file: "customers.csv", body: "id,email\n1,b@example.com\n",
+			wantErr: `.*manifest.yaml: table customers: customers.csv changed after the run validated it: ` +
+				`it has sha256 [0-9a-f]{64}, and the run validated [0-9a-f]{64}`,
+		},
+		{
+			name: "the manifest", file: "manifest.yaml", body: strings.Replace(pinnedManifest, "seed: 3", "seed: 4", 1),
+			wantErr: `.*manifest.yaml: the manifest changed after the run validated it: ` +
+				`it has sha256 [0-9a-f]{64}, and the run validated [0-9a-f]{64}`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			path := writeDataset(c, map[string]string{"manifest.yaml": pinnedManifest, "customers.csv": "id,email\n1,a@example.com\n"})
+			opened, err := dataset.Open(path)
+			c.Assert(err, qt.IsNil)
+			c.Assert(os.WriteFile(filepath.Join(filepath.Dir(path), test.file), []byte(test.body), 0o600), qt.IsNil)
+
+			reopened, err := dataset.Reopen(opened.Pin())
+
+			c.Assert(err, qt.ErrorIs, dataset.ErrRefused)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(reopened, qt.IsNil)
+		})
+	}
 }

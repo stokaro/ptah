@@ -825,10 +825,10 @@ type runner struct {
 	// step, for a profile's record of how the data was prepared.
 	lastRowsAffected *int64
 	lastSeed         *seeder.Result
-	// datasets are the datasets the run read before its first case, by
+	// datasets pin the datasets the run validated before its first case, by
 	// manifest path, and datasetEngine loads them. Both are nil for a run
 	// without a dataset step. lastDataset records the most recent load.
-	datasets      map[string]*dataset.Dataset
+	datasets      map[string]dataset.Pin
 	datasetEngine dataset.Engine
 	lastDataset   *DatasetRecord
 	// revisionTables names the tables the migrator of the last migrate_to

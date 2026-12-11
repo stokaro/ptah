@@ -200,6 +200,47 @@ func Open(path string) (*Dataset, error) {
 	return dataset, nil
 }
 
+// Pin names a dataset by its bytes without holding its rows: the manifest
+// path, the manifest's digest, and the digest of every file it read. A run
+// validates each dataset before its first case and keeps the Pin, so it
+// holds the rows of one dataset at a time; [Reopen] reads them again.
+type Pin struct {
+	path   string
+	sha256 string
+	files  []string
+}
+
+// Pin returns the dataset's path and digests.
+func (d *Dataset) Pin() Pin {
+	files := make([]string, len(d.tables))
+	for i, table := range d.tables {
+		files[i] = table.sha256
+	}
+	return Pin{path: d.path, sha256: d.sha256, files: files}
+}
+
+// Reopen reads the dataset the pin names again, as [Open] does, and refuses
+// it, wrapping [ErrRefused], when the manifest or a file it names holds other
+// bytes than the ones the pin was taken from.
+func Reopen(pin Pin) (*Dataset, error) {
+	opened, err := Open(pin.path)
+	if err != nil {
+		return nil, err
+	}
+	if opened.sha256 != pin.sha256 {
+		return nil, refusef("%s: the manifest changed after the run validated it: it has sha256 %s, and the run validated %s",
+			pin.path, opened.sha256, pin.sha256)
+	}
+	// The manifest is the one validated, so it lists the same tables.
+	for i, table := range opened.tables {
+		if table.sha256 != pin.files[i] {
+			return nil, refusef("%s: table %s: %s changed after the run validated it: it has sha256 %s, and the run validated %s",
+				pin.path, table.spec.Table, table.spec.CSV, table.sha256, pin.files[i])
+		}
+	}
+	return opened, nil
+}
+
 // rowCount is the number of rows the table reads or generates.
 func (t *sourceTable) rowCount() int {
 	if t.spec.Generate != nil {
