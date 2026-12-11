@@ -1400,11 +1400,15 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 			wantErr:    `(?s).*read the settings the dev session changes: code: 396, .*; ` + limitInURL + `max_result_bytes` + orProfile + `\n.*`,
 		},
 		{
-			name:       "26.11/a memory limit the read of the session's settings exceeds",
+			// How much the version read allocates depends on the server's
+			// build and host, so a limit of one byte stops either that read or
+			// the read of the session's settings. Either way the hint names the
+			// setting.
+			name:       "26.11/a memory limit the first reads exceed",
 			engine:     dbtarget.ClickHouse,
 			connection: "?max_memory_usage=1",
 			step:       "INSERT INTO local_t VALUES ('a')",
-			wantErr:    `(?s).*read the settings the dev session changes: code: 241, .*; ` + limitInURL + `max_memory_usage` + orProfile + `\n.*`,
+			wantErr:    `(?s).*(failed to get ClickHouse version|read the settings the dev session changes): code: 241, .*; ` + limitInURL + `max_memory_usage` + orProfile + `\n.*`,
 		},
 		{
 			name:       "24.10/an AST depth limit the read of the session's settings exceeds",
