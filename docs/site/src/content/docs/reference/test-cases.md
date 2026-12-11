@@ -195,12 +195,23 @@ A table's rows are written in statements of up to 1,000 rows under one
 savepoint. When a statement fails on a value, the step rolls the table back to
 the savepoint, writes the statements before it again, and retries the failed
 statement on its first rows, then on fewer, each try in a savepoint it rolls
-back. Then it runs the prefix it found once more and names its last row. Two
-rows that fail only together are reported at the later one. When the failure
-does not repeat, the report names the lines of the statement as a row between
-them. A failure no value causes, such as a lock timeout, a cancellation or a
-missing privilege, is reported as the statement carrying those lines, with no
-retry.
+back. A try counts only when it fails the same way: the same SQLSTATE, and the
+same table, column, constraint and type where the server names them. A
+statement with a value its type cannot read and a value a `CHECK` refuses fails
+on the unreadable value wherever the two stand, so the step names that line.
+Then it runs the prefix it found once more and names its last row. If that run
+fails another way, the step finds the row of that failure and reports it with
+its own SQLSTATE. Two rows that fail only together are reported at the later
+one.
+
+The second run makes a failure that comes and goes, such as one a trigger
+decides by a sequence or the clock, less likely to be named at a row that did
+not cause it, but it can still be: a failure that happens to repeat at another
+row is reported there. When the failure does not repeat, the report names the
+lines of the statement as a row between them, which is the fallback whenever no
+row can be named. A failure no value causes, such as a lock timeout, a
+cancellation or a missing privilege, is reported as the statement carrying
+those lines, with no retry.
 
 The retries run only after a failure, and they roll back nothing outside the
 transaction: a trigger that draws `nextval` or writes through `dblink` does so
@@ -215,7 +226,9 @@ it states. `01/02/2024` is the second of January.
 **Values.** A value is parsed as the column's type without its length,
 precision or scale, and the column applies them as an insert does, so a value
 too long for `char(n)`, `varchar(n)` or `bit(n)`, or for an array or a domain
-of one, fails rather than being cut.
+of one, fails rather than being cut. A value the type cannot read, such as
+`2.5e1 seconds` for an `interval`, fails with the server's SQLSTATE at its line
+before any check below reads it.
 
 Before the first row is written, the server checks every column that has a
 length, precision or scale, and the step refuses a value the column would store
@@ -256,10 +269,11 @@ its lexemes.
 A computed column takes no value from a file or a generator: leave it out and
 the server fills it. An identity column `GENERATED ALWAYS` that a file or a
 generator writes is written with `OVERRIDING SYSTEM VALUE`, as `pg_dump` writes
-it. An empty value in an identity column, or in a `NOT NULL` column whose
-default draws from a sequence, is refused before the first row is written: the
-insert would write `NULL`, not the next number. Leave the column out of the file
-so the server numbers the rows, or fill it.
+it. An empty value in a `NOT NULL` column with a default, an identity column
+among them, is refused before the first row is written: the insert would write
+`NULL`, not the default. Leave the column out of the file so the server writes
+its default, or numbers the rows of an identity column or a sequence default,
+or fill it.
 
 **Sequences.** After the last row and the deferred constraints, each sequence
 that numbers a loaded integer column moves past the largest value loaded, so an
@@ -274,16 +288,22 @@ A value past the end of such a sequence, such as `3000000000` in a `bigint`
 column numbered by an `integer` sequence, is refused before the first row is
 written. The refusal names the sequence and its type.
 
-**Bounded input.** The manifest is read once, before the first case, and
-refused above 1 MiB. A file is refused above 64 MiB or 1,000,000 rows, and a
-manifest whose tables read or generate more than 2,000,000 rows together is
-refused. Every file is checksummed as it is read; a `sha256` pin that does not
-match is refused. The step holds the rows in memory while it plans them, and
-the peak depends on the shape. Loading 2,000,000 rows from two 61.7 MiB files,
-each with a `UNIQUE` email masked with `HASH` and a note masked with `REPLACE`,
-peaked at 1,148 MiB of resident memory. Two 63.4 MiB files without a unique
-text column, one note masked with `REPLACE` and one with `HASH`, peaked at
-1,047 MiB.
+**Bounded input.** A manifest is refused above 1 MiB. A file is refused above
+64 MiB or 1,000,000 rows, and a manifest whose tables read or generate more
+than 2,000,000 rows together is refused. Every file is checksummed as it is
+read; a `sha256` pin that does not match is refused.
+
+Before the first case the run reads every manifest and file a `dataset` step
+names, checks them, keeps their digests and lets the rows go. Each step reads
+its manifest and files again, refuses one whose digest differs from the one
+checked before it writes a row, and holds the rows only while it plans and
+loads them. A run therefore holds the rows of one dataset at a time, however
+many manifests it names, and reading a dataset again costs each step one to
+two seconds for 2,000,000 rows. The peak depends on the shape. Loading 2,000,000
+rows from two 57.1 MiB files, each with a `UNIQUE` email masked with `HASH` and
+a note masked with `REPLACE`, peaked at 929 MiB of resident memory. Two 62.9
+MiB files with only a note, masked with `REPLACE` in one and `HASH` in the
+other, peaked at 876 MiB, and at 873 MiB for three such manifests in one run.
 
 **Selection.** Each row gets a rank from the seed, the table name and the row's
 key: the primary key, otherwise a unique key whose columns are `NOT NULL`,
