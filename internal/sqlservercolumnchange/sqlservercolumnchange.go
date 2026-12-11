@@ -435,8 +435,8 @@ func nameHolder(diff *difftypes.SchemaDiff, table difftypes.TableDiff, name stri
 
 // defaultLeaves reports whether the plan takes the default held, which holds
 // the name a CHECK comes back under, out of the way ahead of the CHECKs: the
-// declaration drops the default of its column, or names it otherwise, without
-// regard to case. The plan drops or renames a default with the column changes,
+// declaration drops the default of its column, or gives it another name. The
+// plan drops or renames a default with the column changes,
 // on whichever table, and adds the CHECKs back after them. A default the
 // declaration leaves unnamed keeps the name it holds.
 func defaultLeaves(diff *difftypes.SchemaDiff, held catalog.Constraint, semantics identifier.Semantics) bool {
@@ -453,8 +453,11 @@ func defaultLeaves(diff *difftypes.SchemaDiff, held catalog.Constraint, semantic
 			if !strings.EqualFold(column.ColumnName, held.ColumnName) {
 				continue
 			}
+			// A name the declaration gives the default is never the name the
+			// CHECK comes back under: a derived CHECK name is numbered past
+			// every name the schema declares, in any case.
 			if _, declared, renamed := strings.Cut(column.Changes["default_name"], " -> "); renamed && declared != "" {
-				return !strings.EqualFold(declared, held.Name)
+				return true
 			}
 			return slices.ContainsFunc([]string{"default", "default_expr"}, func(key string) bool {
 				change, changed := column.Changes[key]
