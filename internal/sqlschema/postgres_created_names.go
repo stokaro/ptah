@@ -213,6 +213,7 @@ func nameConstraintsForTheServer(database, base *schemamodel.Database, table sch
 		names.constraints.Claim(constraints[i].Name)
 		names.relations.Claim(constraints[i].Name)
 	}
+	claimColumnCheckNames(names.constraints, []*schemamodel.Database{database, base}, table.Schema, sourcePlatform)
 	columns := make([]string, 0, len(database.Fields)-created.fields)
 	for _, field := range database.Fields[created.fields:] {
 		columns = append(columns, field.Name)

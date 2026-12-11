@@ -127,7 +127,7 @@ func (p *Planner) planColumnChangeChecks(diff *difftypes.SchemaDiff) columnChang
 				continue
 			}
 			// A CHECK without a name to come back under is refused up front.
-			name, _ := sqlservercolumnchange.ReleasedCheckName(table, held, semantics)
+			name, _ := sqlservercolumnchange.ReleasedCheckName(diff, table, held, semantics)
 			readds, added := heldCheckAddition(table.TableName, held, name, disables)
 			plan.readds = append(plan.readds, readds...)
 			if added != "" && added != held.Name {
@@ -147,7 +147,7 @@ func (p *Planner) refuseColumnChangeDependents(diff *difftypes.SchemaDiff) error
 	}
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
 	for _, table := range diff.TablesModified {
-		if err := refuseTableColumnChangeDependents(table, semantics); err != nil {
+		if err := refuseTableColumnChangeDependents(diff, table, semantics); err != nil {
 			return err
 		}
 	}
@@ -183,10 +183,10 @@ func heldCheckAddition(table string, held catalog.Constraint, name string, disab
 // ALTER COLUMN with Msg 5074 and Msg 4922 while one stands, so the refusal
 // comes before any statement runs rather than in the middle of the migration.
 //
-// A CHECK the server named over more than one column is refused too. The plan
-// moves it, but it has no name to come back under that a rollback could drop
-// ([sqlservercolumnchange.ReleasedCheckName]).
-func refuseTableColumnChangeDependents(table difftypes.TableDiff, semantics identifier.Semantics) error {
+// A CHECK the server named that the plan moves but has no name to add back
+// under is refused too: added back unnamed, it takes a name the rollback
+// cannot know ([sqlservercolumnchange.ReleasedCheckName]).
+func refuseTableColumnChangeDependents(diff *difftypes.SchemaDiff, table difftypes.TableDiff, semantics identifier.Semantics) error {
 	columns := sqlservercolumnchange.ColumnsOf(table, semantics)
 	if len(columns.ComputedBlocked) == 0 {
 		return nil
@@ -197,7 +197,7 @@ func refuseTableColumnChangeDependents(table difftypes.TableDiff, semantics iden
 	if err := refuseComputedDependents(table, columns, semantics); err != nil {
 		return err
 	}
-	return refuseServerNamedChecks(table, columns, semantics)
+	return refuseServerNamedChecks(diff, table, columns, semantics)
 }
 
 // refuseDependent is the refusal of a change of column of table while the
@@ -272,18 +272,24 @@ func refuseComputedDependents(table difftypes.TableDiff, columns sqlservercolumn
 }
 
 // refuseServerNamedChecks refuses a change that releases a CHECK the server
-// named over more than one column of table.
-func refuseServerNamedChecks(table difftypes.TableDiff, columns sqlservercolumnchange.Columns, semantics identifier.Semantics) error {
+// named of table, which the diff keeps, where the plan has no name to add it
+// back under.
+func refuseServerNamedChecks(diff *difftypes.SchemaDiff, table difftypes.TableDiff, columns sqlservercolumnchange.Columns, semantics identifier.Semantics) error {
+	removed := make(map[constraintHostKey]bool, len(diff.ConstraintsRemoved))
+	for _, info := range diff.ConstraintsRemoved {
+		removed[info.Identity] = true
+	}
 	for _, held := range table.Current.Constraints {
 		if !held.GeneratedName || !strings.EqualFold(held.Type, "CHECK") || held.CheckClause == nil ||
+			removed[constraintscope.Identity(semantics, table.TableName, held.Name)] ||
 			!sqlservercolumnchange.Reads(*held.CheckClause, columns.Released, semantics) {
 			continue
 		}
-		if _, ok := sqlservercolumnchange.ReleasedCheckName(table, held, semantics); !ok {
+		if _, ok := sqlservercolumnchange.ReleasedCheckName(diff, table, held, semantics); !ok {
 			return fmt.Errorf(
 				"%w: the type or collation of a column of table %q cannot change while CHECK %q, which the server named, "+
-					"reads it: the plan adds such a CHECK back under a name of its own only where it reads one column; "+
-					"name the CHECK in a change of its own first",
+					"reads it: the plan adds it back only under the name of the declared CHECK it answers for, and finds "+
+					"none that is free, unique and no longer than 128 characters; name the CHECK in a change of its own first",
 				ptaherr.ErrUnsupportedFeature, table.TableName, held.Name,
 			)
 		}

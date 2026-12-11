@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -125,35 +127,44 @@ func Reads(expression string, columns map[string]bool, semantics identifier.Sema
 	return len(readColumns(expression, func(key string) bool { return columns[key] }, semantics)) > 0
 }
 
+// maxNameLength is the longest name SQL Server takes for a constraint, in
+// characters. A longer one is refused with error 103.
+const maxNameLength = 128
+
 // ReleasedCheckName answers the name the CHECK held on table comes back under
 // when the plan takes it out of the way of a column change, and false where
-// the plan has none to give it.
+// the plan has none to give it. diff is the change table belongs to.
 //
-//   - A CHECK the server named, CK__t__n__4AB81AF0, comes back under the name
-//     Ptah gives an unnamed CHECK on its column, t_n_check: the one the
-//     comparison pairs an unnamed declaration with, and one a rollback can
-//     drop. Added back unnamed, the server names it again with a hash no file
-//     can know, and the rollback's drop of the old name fails with error 3728.
-//     A CHECK the server named over more than one column has no such name.
-//     One the database holds disabled takes the same name: the plan's
-//     statements that enable or disable it name the CHECK the plan adds back.
-//   - A CHECK under that derived name whose declaration is a CHECK the server
-//     named on the same column comes back as that declaration has it: it is
-//     the rollback of the case above. Unnamed, the server names it again, as
-//     the database held it. One the database held disabled is described under
-//     the name the server gave it, since the statement that disables it names
-//     it, so it comes back under that name and the rollback's disable finds it.
+//   - A CHECK the declaration names under the name the database holds keeps
+//     it.
+//   - A CHECK the server named, CK__t__n__4AB81AF0, answers for a CHECK the
+//     declaration leaves unnamed, and comes back under the name Ptah gives that
+//     declaration: t_n_check for one written on n in a SQL file, t_check for a
+//     check block of the document schema inspect writes, each numbered past
+//     every name the declaration holds. The next plan pairs the two by name,
+//     and the rollback drops a name the plan wrote. Added back unnamed, the
+//     server names it again with a hash no file can know, and the rollback's
+//     drop of the old name fails with error 3728. Where the held CHECKs and
+//     the declarations that answer for them cannot be told apart by their
+//     conditions, or the name is held by another constraint of the table or
+//     is longer than SQL Server takes, there is none.
+//   - A CHECK no declaration names whose declaration is a CHECK the server
+//     named with the same condition comes back as that declaration has it: it
+//     is the rollback of the case above. Unnamed, the server names it again,
+//     as the database held it. One the database held disabled is described
+//     under the name the server gave it, since the statement that disables it
+//     names it, so it comes back under that name.
 //   - Any other CHECK comes back under its own name.
-func ReleasedCheckName(table difftypes.TableDiff, held catalog.Constraint, semantics identifier.Semantics) (string, bool) {
-	column, single := singleColumn(table, held, semantics)
-	if held.GeneratedName {
-		if !single {
-			return "", false
-		}
-		return schemaprep.DefaultCheckName(table.TableName, column), true
+func ReleasedCheckName(diff *difftypes.SchemaDiff, table difftypes.TableDiff, held catalog.Constraint, semantics identifier.Semantics) (string, bool) {
+	if declaresName(table, held.Name) {
+		return held.Name, true
 	}
-	if single && held.Name == schemaprep.DefaultCheckName(table.TableName, column) {
-		if declared, found := serverNamedDeclaration(table, column, held.Name, semantics); found {
+	if held.GeneratedName {
+		name, found := pairedNames(diff, table, semantics)[held.Name]
+		return name, found
+	}
+	if held.CheckClause != nil {
+		if declared, found := serverNamedDeclaration(table, *held.CheckClause); found {
 			return declared, true
 		}
 	}
@@ -164,8 +175,9 @@ func ReleasedCheckName(table difftypes.TableDiff, held catalog.Constraint, seman
 // that a SQL Server column change of table takes out of the way, to the name
 // [ReleasedCheckName] gives it: the table the forward plan leaves holds it
 // under that name. constraints is the projection of table's held
-// constraints; on any other dialect it is left as it stands.
-func ProjectReleasedChecks(dialect string, table difftypes.TableDiff, constraints []catalog.Constraint, semantics identifier.Semantics) {
+// constraints, and diff the forward change; on any other dialect constraints
+// is left as it stands.
+func ProjectReleasedChecks(dialect string, diff *difftypes.SchemaDiff, table difftypes.TableDiff, constraints []catalog.Constraint, semantics identifier.Semantics) {
 	if dialect != platform.SQLServer {
 		return
 	}
@@ -185,57 +197,184 @@ func ProjectReleasedChecks(dialect string, table difftypes.TableDiff, constraint
 			!Reads(*original.CheckClause, released, semantics) {
 			continue
 		}
-		if name, ok := ReleasedCheckName(table, original, semantics); ok {
+		if name, ok := ReleasedCheckName(diff, table, original, semantics); ok {
 			constraints[i].Name, constraints[i].GeneratedName = name, false
 		}
 	}
 }
 
-// singleColumn answers the column of table the CHECK held reads, as the table
-// spells it, where it reads exactly one.
-func singleColumn(table difftypes.TableDiff, held catalog.Constraint, semantics identifier.Semantics) (string, bool) {
-	if held.CheckClause == nil {
-		return "", false
+// declaredCheck is a CHECK the declaration of a table leaves unnamed, under the
+// name Ptah gives it, with its condition as the declaration writes it.
+type declaredCheck struct {
+	name       string
+	expression string
+}
+
+// pairedNames answers, for each CHECK the server named that a column change of
+// table takes out of the way, the name of the declared CHECK it answers for.
+//
+// A declared CHECK answers for one the server named where Ptah named it, it
+// reads a column the change releases, the table does not hold its name, and
+// the change does not add it: the comparison paired the two. Each held CHECK
+// takes the declaration whose condition reads the same once brackets,
+// parentheses, spaces and case are set aside; a held CHECK and a declaration
+// left over alone, one of each, are paired too, for a condition the server
+// spells differently. A CHECK left without a declaration, matched by two, or
+// whose name would be longer than SQL Server takes, has no name in the answer.
+func pairedNames(diff *difftypes.SchemaDiff, table difftypes.TableDiff, semantics identifier.Semantics) map[string]string {
+	released := ColumnsOf(table, semantics).Released
+	removed, added := changedNames(diff, table, semantics)
+	var servers []catalog.Constraint
+	for _, held := range table.Current.Constraints {
+		if held.GeneratedName && strings.EqualFold(held.Type, "CHECK") && held.CheckClause != nil &&
+			!removed[strings.ToLower(held.Name)] && Reads(*held.CheckClause, released, semantics) {
+			servers = append(servers, held)
+		}
 	}
-	spelled := make(map[string]string, len(table.Current.Table.Columns))
-	for _, column := range table.Current.Table.Columns {
-		spelled[semantics.ColumnIdentityKey(column.Name)] = column.Name
+	heldNames := make(map[string]bool, len(table.Current.Constraints))
+	for _, constraint := range table.Current.Constraints {
+		heldNames[strings.ToLower(constraint.Name)] = true
 	}
-	read := readColumns(*held.CheckClause, func(key string) bool { return spelled[key] != "" }, semantics)
-	if len(read) != 1 {
-		return "", false
+	var candidates []declaredCheck
+	for _, declared := range unnamedDeclarations(table) {
+		key := strings.ToLower(declared.name)
+		if !heldNames[key] && !added[key] && Reads(declared.expression, released, semantics) {
+			candidates = append(candidates, declared)
+		}
 	}
-	return spelled[read[0]], true
+	names := matchByCondition(servers, candidates)
+	for held, name := range names {
+		if utf8.RuneCountInString(name) > maxNameLength {
+			delete(names, held)
+		}
+	}
+	return names
+}
+
+// changedNames answers, lowercased, the names of the constraints of table diff
+// removes and adds.
+func changedNames(diff *difftypes.SchemaDiff, table difftypes.TableDiff, semantics identifier.Semantics) (removed, added map[string]bool) {
+	removed, added = make(map[string]bool), make(map[string]bool)
+	if diff == nil {
+		return removed, added
+	}
+	for _, info := range diff.ConstraintsRemoved {
+		if sameTable(info.TableName, table.TableName, semantics) {
+			removed[strings.ToLower(info.Name)] = true
+		}
+	}
+	for _, info := range diff.ConstraintsAdded {
+		if sameTable(info.TableName, table.TableName, semantics) {
+			added[strings.ToLower(info.Name)] = true
+		}
+	}
+	return removed, added
+}
+
+// matchByCondition pairs each held CHECK with the one candidate whose
+// condition reads the same, and the one held CHECK left over with the one
+// candidate left over, as [pairedNames] says. It answers the candidate's name
+// by the held CHECK's.
+func matchByCondition(servers []catalog.Constraint, candidates []declaredCheck) map[string]string {
+	names := make(map[string]string, len(servers))
+	used := make([]bool, len(candidates))
+	var leftServers []catalog.Constraint
+	for _, held := range servers {
+		match := onlyMatch(*held.CheckClause, candidates, used)
+		if match < 0 {
+			leftServers = append(leftServers, held)
+			continue
+		}
+		used[match] = true
+		names[held.Name] = candidates[match].name
+	}
+	left := slices.Index(used, false)
+	if len(leftServers) == 1 && left >= 0 && slices.Index(used[left+1:], false) < 0 {
+		names[leftServers[0].Name] = candidates[left].name
+	}
+	return names
+}
+
+// onlyMatch answers the index of the one candidate not yet used whose
+// condition reads as clause does, and -1 where there is none or more than one.
+func onlyMatch(clause string, candidates []declaredCheck, used []bool) int {
+	match := -1
+	for i, candidate := range candidates {
+		if used[i] || condition(candidate.expression) != condition(clause) {
+			continue
+		}
+		if match >= 0 {
+			return -1
+		}
+		match = i
+	}
+	return match
+}
+
+// unnamedDeclarations answers the CHECKs the declaration of table leaves
+// unnamed, under the names Ptah gives them on SQL Server: a CHECK written on a
+// column under [schemaprep.ColumnCheckNames], one of the table under the name
+// a read of the declaration gave it ([schemamodel.Constraint.NameDerived]).
+func unnamedDeclarations(table difftypes.TableDiff) []declaredCheck {
+	var declared []declaredCheck
+	names := schemaprep.ColumnCheckNames(table.Desired.Table, table.Desired.Fields, table.Desired.Constraints, platform.SQLServer)
+	for _, field := range table.Desired.Fields {
+		if field.Check != "" && field.CheckName == "" && names[field.Name] != "" {
+			declared = append(declared, declaredCheck{name: names[field.Name], expression: field.Check})
+		}
+	}
+	for _, constraint := range table.Desired.Constraints {
+		if strings.EqualFold(constraint.Type, "CHECK") && constraint.NameDerived && constraint.Name != "" {
+			declared = append(declared, declaredCheck{name: constraint.Name, expression: constraint.CheckExpression})
+		}
+	}
+	return declared
+}
+
+// condition answers a CHECK condition with brackets, double quotes,
+// parentheses and white space removed and the rest lowercased, so a condition
+// a file writes, n > 0, reads as the server's ([n]>(0)).
+func condition(expression string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '[' || r == ']' || r == '(' || r == ')' || r == '"' || unicode.IsSpace(r):
+			return -1
+		default:
+			return unicode.ToLower(r)
+		}
+	}, expression)
+}
+
+// sameTable reports whether two spellings of a table name the same table.
+func sameTable(a, b string, semantics identifier.Semantics) bool {
+	return semantics.QualifiedTableIdentityKey(a) == semantics.QualifiedTableIdentityKey(b)
+}
+
+// declaresName reports whether the declaration of table holds a CHECK under
+// name.
+func declaresName(table difftypes.TableDiff, name string) bool {
+	if slices.ContainsFunc(table.Desired.Constraints, func(declared schemamodel.Constraint) bool {
+		return strings.EqualFold(declared.Type, "CHECK") && !declared.NameDerived && strings.EqualFold(declared.Name, name)
+	}) {
+		return true
+	}
+	return slices.ContainsFunc(table.Desired.Fields, func(field schemamodel.Field) bool {
+		return field.Check != "" && strings.EqualFold(field.CheckName, name)
+	})
 }
 
 // serverNamedDeclaration answers the name of the CHECK the server named that
-// the declaration of table holds over column alone, empty where it describes
-// the CHECK unnamed, and false where it holds none or a CHECK named name.
-func serverNamedDeclaration(table difftypes.TableDiff, column, name string, semantics identifier.Semantics) (string, bool) {
-	key := semantics.ColumnIdentityKey(column)
-	declaredName, found := "", false
+// the declaration of table describes with the condition clause, empty where it
+// describes the CHECK unnamed, and false where there is not exactly one.
+func serverNamedDeclaration(table difftypes.TableDiff, clause string) (string, bool) {
+	name, found := "", 0
 	for _, declared := range table.Desired.Constraints {
-		if !strings.EqualFold(declared.Type, "CHECK") {
-			continue
-		}
-		if declared.Name == name {
-			return "", false
-		}
-		if declared.ServerNamed && slices.Equal(readColumns(declared.CheckExpression, func(candidate string) bool {
-			return declaresField(table, candidate, semantics)
-		}, semantics), []string{key}) {
-			declaredName, found = declared.Name, true
+		if strings.EqualFold(declared.Type, "CHECK") && declared.ServerNamed && condition(declared.CheckExpression) == condition(clause) {
+			name = declared.Name
+			found++
 		}
 	}
-	return declaredName, found
-}
-
-// declaresField reports whether the declaration of table holds the column
-// whose identity key is key.
-func declaresField(table difftypes.TableDiff, key string, semantics identifier.Semantics) bool {
-	return slices.ContainsFunc(table.Desired.Fields, func(field schemamodel.Field) bool {
-		return semantics.ColumnIdentityKey(field.Name) == key
-	})
+	return name, found == 1
 }
 
 // readColumns answers, in order and once each, the identity keys of the

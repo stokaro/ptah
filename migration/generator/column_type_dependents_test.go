@@ -168,16 +168,17 @@ func TestColumnTypeChangeUnderAServerNamedCheck_HappyPath(t *testing.T) {
 		name     string
 		disabled bool
 		declared []schemamodel.Constraint
+		column   string
 		forward  []string
 		rollback []string
 	}{
 		{
-			name:     "enabled",
+			name: "enabled", column: "n > 1",
 			forward:  []string{"drop CK__t__n__4AB81AF0", "alter n", "add t_n_check"},
 			rollback: []string{"drop t_n_check", "alter n", "add (unnamed)"},
 		},
 		{
-			name: "disabled", disabled: true,
+			name: "disabled", disabled: true, column: "n > 1",
 			forward:  []string{"drop CK__t__n__4AB81AF0", "alter n", "add t_n_check unchecked", "disable t_n_check", "validate t_n_check"},
 			rollback: []string{"drop t_n_check", "alter n", "add CK__t__n__4AB81AF0 unchecked", "disable CK__t__n__4AB81AF0"},
 		},
@@ -192,7 +193,7 @@ func TestColumnTypeChangeUnderAServerNamedCheck_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			desired := widenedTable(test.declared...)
-			desired.Fields[1].Check = "n > 1"
+			desired.Fields[1].Check = test.column
 
 			plan := planBothWays(c, platform.SQLServer, desired, serverNamedCheck("n > 1", test.disabled))
 
@@ -202,14 +203,109 @@ func TestColumnTypeChangeUnderAServerNamedCheck_HappyPath(t *testing.T) {
 	}
 }
 
+// TestColumnTypeChangeUnderServerNamedChecks_HappyPath changes the type of n
+// under CHECKs the server named, beside other CHECKs of the schema. Each comes
+// back under the name Ptah gives the declaration it answers for, which the
+// declaration numbers past every name it holds, so two never take one name and
+// none takes a name another CHECK holds; the rollback adds each back unnamed.
+//
+//   - Two on n, one written on n and one on the table, as a SQL file reads
+//     them: t_n_check and t_n_check1.
+//   - One beside a CHECK named t_n_check on id: the declaration of n's CHECK
+//     takes t_n_check1.
+//   - One over n and id, declared on the table: t_check.
+//
+// A new CHECK the declaration names t_n_check beside one the server named is
+// measured on the server: without the names a read of the server resolves,
+// the rollback's projection takes every addition beside a held constraint for
+// a conflict.
+func TestColumnTypeChangeUnderServerNamedChecks_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		held     []catalog.Constraint
+		checks   []schemamodel.Constraint
+		column   string
+		forward  []string
+		rollback []string
+	}{
+		{
+			name: "two on one column",
+			held: []catalog.Constraint{
+				{Name: "CK__t__n__4AB81AF0", Type: "CHECK", CheckClause: new("n > 0"), GeneratedName: true},
+				{Name: "CK__t__n__4BAC3F29", Type: "CHECK", CheckClause: new("n < 100"), GeneratedName: true},
+			},
+			checks: []schemamodel.Constraint{{Name: "t_n_check1", NameDerived: true, CheckExpression: "n < 100"}},
+			column: "n > 0",
+			forward: []string{
+				"drop CK__t__n__4AB81AF0", "drop CK__t__n__4BAC3F29", "alter n", "add t_n_check", "add t_n_check1",
+			},
+			rollback: []string{"drop t_n_check", "drop t_n_check1", "alter n", "add (unnamed)", "add (unnamed)"},
+		},
+		{
+			name: "beside a CHECK named t_n_check on another column",
+			held: []catalog.Constraint{
+				{Name: "CK__t__n__4AB81AF0", Type: "CHECK", CheckClause: new("n > 0"), GeneratedName: true},
+				{Name: "t_n_check", Type: "CHECK", CheckClause: new("id > 0")},
+			},
+			checks:   []schemamodel.Constraint{{Name: "t_n_check", CheckExpression: "id > 0"}},
+			column:   "n > 0",
+			forward:  []string{"drop CK__t__n__4AB81AF0", "alter n", "add t_n_check1"},
+			rollback: []string{"drop t_n_check1", "alter n", "add (unnamed)"},
+		},
+		{
+			name: "over two columns",
+			held: []catalog.Constraint{
+				{Name: "CK__t__4AB81AF0", Type: "CHECK", CheckClause: new("n > id"), GeneratedName: true},
+			},
+			checks:   []schemamodel.Constraint{{Name: "t_check", NameDerived: true, CheckExpression: "n > id"}},
+			forward:  []string{"drop CK__t__4AB81AF0", "alter n", "add t_check"},
+			rollback: []string{"drop t_check", "alter n", "add (unnamed)"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := widenedTable(test.checks...)
+			desired.Fields[1].Check = test.column
+			current := heldTable()
+			current.Constraints = test.held
+			for i := range current.Constraints {
+				current.Constraints[i].TableName = "t"
+			}
+
+			plan := planBothWays(c, platform.SQLServer, desired, current)
+
+			c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.DeepEquals, test.forward)
+			c.Assert(columnChangeStatements(plan.Reverse.Nodes), qt.DeepEquals, test.rollback)
+		})
+	}
+}
+
 // TestColumnTypeChangeUnderAServerNamedCheck_FailurePath refuses to change
-// the type of n under a CHECK the server named that reads n and id: no name
-// Ptah gives an unnamed CHECK pairs with it, so added back unnamed it would
-// take a name the rollback cannot know.
+// the type of a column under a CHECK the server named where the name of the
+// declaration it answers for is longer than the 128 characters SQL Server
+// takes: added back unnamed, it would take a name the rollback cannot know,
+// and under the longer name the server refuses it with error 103.
 func TestColumnTypeChangeUnderAServerNamedCheck_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	desired := widenedTable(schemamodel.Constraint{CheckExpression: "n > id"})
-	current := serverNamedCheck("n > id", false)
+	table, column := strings.Repeat("t", 90), strings.Repeat("c", 50)
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "T", Name: table, PrimaryKey: []string{"id"}}},
+		Fields: []schemamodel.Field{
+			{StructName: "T", Name: "id", Type: "int", Primary: true},
+			{StructName: "T", Name: column, Type: "bigint", Nullable: true, Check: column + " > 0"},
+		},
+	}
+	current := &catalog.Database{
+		Tables: []catalog.Table{{Name: table, Columns: []catalog.Column{
+			{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true},
+			{Name: column, DataType: "int", IsNullable: "YES"},
+		}}},
+		Constraints: []catalog.Constraint{{
+			Name: "CK__tttttttt__ccccc__4AB81AF0", TableName: table, Type: "CHECK",
+			CheckClause: new(column + " > 0"), GeneratedName: true,
+		}},
+	}
 	runtime := must.Must(builtin.New())
 	caps := capability.ForDialect(platform.SQLServer)
 	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
@@ -221,7 +317,7 @@ func TestColumnTypeChangeUnderAServerNamedCheck_FailurePath(t *testing.T) {
 	})
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-	c.Assert(err, qt.ErrorMatches, `.*cannot change while CHECK "CK__t__n__4AB81AF0", which the server named, reads it.*`)
+	c.Assert(err, qt.ErrorMatches, `.*cannot change while CHECK "CK__tttttttt__ccccc__4AB81AF0", which the server named, reads it.*`)
 	c.Assert(plan, qt.IsNil)
 }
 

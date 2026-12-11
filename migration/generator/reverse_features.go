@@ -201,7 +201,7 @@ func reverseFeatureTableState(
 	}
 	// A CHECK the server named that a SQL Server column change takes out of
 	// the way comes back under a name Ptah gives it, which the rollback drops.
-	sqlservercolumnchange.ProjectReleasedChecks(dialect, table, constraints, semantics)
+	sqlservercolumnchange.ProjectReleasedChecks(dialect, forward, table, constraints, semantics)
 	current.Constraints = constraints
 	current, unavailable, err := projectConstraintEffects(ctx, forward, table.Current, current, columnConstraints, dialect, caps, runtime)
 	if err != nil {

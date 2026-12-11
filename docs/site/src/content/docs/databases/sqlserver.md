@@ -880,8 +880,11 @@ A `UNIQUE` on the table with no name, in a SQL schema file, takes
 `<table>_<columns>_key`, for the same reason as a primary key. A `CHECK` on the table
 with no name takes `<table>_<column>_check` when its condition reads one column and
 `<table>_check` otherwise, in a SQL schema file and in a Go entity alike. Each is
-numbered past a name the schema holds. A `UNIQUE` written on a column keeps the name
-the server gives it.
+numbered past a name the schema holds. A `CHECK` written on a column with no name
+takes `<table>_<column>_check`, numbered past the names its table declares, and an
+unnamed one on the table that reads the same column is numbered past it:
+`n int CHECK (n > 0), CHECK (n < 100)` holds `t_n_check` and `t_n_check1`. A `UNIQUE`
+written on a column keeps the name the server gives it.
 
 A table created with an unnamed `CHECK (n > 0)` holds it as `CK__items__n__4CA06362`
 or similar. A declared unnamed `CHECK` whose condition the server stores the same way
@@ -1111,14 +1114,23 @@ the state the database holds it in. A disabled one is added back with
 A generated rollback does the same. In a migration file the drop is a
 `DROP CONSTRAINT`, so `migrations up` asks for `--allow-destructive`.
 
-A `CHECK` the server named on one column, such as `CK__t__n__4AB81AF0`, comes
-back under the name Ptah gives an unnamed `CHECK` on that column, `t_n_check`.
-The next plan pairs it with the unnamed declaration and plans nothing, and the
-rollback drops `t_n_check` and adds the `CHECK` back unnamed, so the server
-names it again. The up of a generated migration drops the name the server
-gave when the migration was generated, so it fails with error 3728 on a
-database where the server chose another name, including the same database
-after the rollback.
+A `CHECK` the server named, such as `CK__t__n__4AB81AF0`, comes back under the
+name Ptah gives the unnamed declaration it pairs with: `t_n_check` for one
+written on the column of a SQL file, and `t_check`, `t_check_2` and on for the
+`check` blocks of an HCL document that `schema inspect` wrote (see
+[Unique constraints and checks nobody named](#unique-constraints-and-checks-nobody-named)).
+Two such `CHECK`s on the column take two names, and a `CHECK` over more than
+one column comes back too. The next plan pairs each with its declaration and
+plans nothing, and the rollback drops the names and adds each `CHECK` back
+unnamed, so the server names it again. The up of a generated migration drops
+the name the server gave when the migration was generated, so it fails with
+error 3728 on a database where the server chose another name, including the
+same database after the rollback.
+
+Where that name is not free, because the table holds it or the plan adds it,
+where it is longer than the 128 characters SQL Server allows, or where no
+declaration pairs with the `CHECK`, the plan is refused before any statement
+runs. Name the `CHECK` in a change of its own first.
 
 One the database holds disabled comes back disabled as `t_n_check` too, and a
 plan that enables or disables it names `t_n_check`. A schema file can disable
@@ -1128,11 +1140,9 @@ the column change dropped. The rollback drops `t_n_check` and adds the `CHECK`
 back disabled under the name the server gave it, `CK__t__n__4AB81AF0`, since
 the statement that disables it has to name it. The server then reports that
 name as chosen by a user, so a later plan pairs it with a file that names
-`CK__t__n__4AB81AF0` and replaces it for a file that names `t_n_check`. A
-second up of the same migration succeeds, because the name it drops exists.
-
-A plan that changes a column under a `CHECK` the server named over more than
-one column is refused: no name Ptah gives pairs with that `CHECK`.
+`CK__t__n__4AB81AF0`, and replaces it for a file that names `t_n_check` or
+leaves the `CHECK` unnamed, since Ptah gives an unnamed declaration that name.
+A second up of the same migration succeeds, because the name it drops exists.
 
 An index, a primary key, a unique constraint or a computed column over the
 column blocks a change of its type or collation too, and the plan does not

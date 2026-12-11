@@ -98,3 +98,42 @@ func TestRead_SQLServerUnnamedCheckNames_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// TestRead_SQLServerColumnCheckNames_HappyPath names an unnamed CHECK written
+// on a column of a schema file read for SQL Server beside a CHECK of the table
+// on the same column, or beside a CHECK named as the column's CHECK would be.
+// The two take two names, the one written on the column first: with one name,
+// a plan against the database drops one of the CHECKs the file declares, and
+// the file fails on an empty database with error 2714 (stokaro/ptah#7382).
+func TestRead_SQLServerColumnCheckNames_HappyPath(t *testing.T) {
+	tests := []struct {
+		name   string
+		sql    string
+		column string
+		table  []string
+	}{
+		{
+			name:   "a CHECK of the table on the same column",
+			sql:    "CREATE TABLE items (id INT PRIMARY KEY, n INT CHECK (n > 0), m INT, CHECK (n < 9));",
+			column: "items_n_check",
+			table:  []string{"items items_n_check1: n < 9"},
+		},
+		{
+			name:   "a CHECK named as the column's CHECK would be",
+			sql:    "CREATE TABLE items (id INT PRIMARY KEY, n INT CHECK (n > 0), m INT, CONSTRAINT items_n_check CHECK (m > 0));",
+			column: "items_n_check1",
+			table:  []string{"items items_n_check: m > 0"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			read, _, err := sqlschema.Read([]byte(test.sql), platform.SQLServer)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(tableCheckNames(&read), qt.DeepEquals, test.table)
+			c.Assert(schemaprep.ColumnCheckNames(read.Tables[0], read.Fields, read.Constraints, platform.SQLServer)["n"], qt.Equals, test.column)
+		})
+	}
+}

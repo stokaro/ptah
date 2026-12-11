@@ -2,6 +2,7 @@ package schemaprep
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"ptah.run/core/platform/descriptor"
@@ -34,6 +35,12 @@ import (
 //     the condition references, numbered past the names taken so far.
 //     Measured on v26.4.1, `qty int8 CHECK (is_pos(qty))` on `orders` is
 //     `check_qty` (stokaro/ptah#6897).
+//   - SQL Server, whose server names an unnamed CHECK with a hash no file can
+//     know ([descriptor.ConstraintNamingServerHash]): Ptah writes the name,
+//     `<table>_<column>_check`, numbered `<table>_<column>_check1` and on past
+//     the names the table declares and the names of the columns before it, so
+//     a second unnamed CHECK on n, written on the table, does not take the
+//     name of the one written on n (stokaro/ptah#7382).
 //
 // Measured on MySQL 8.4.11 and MariaDB 11.8.9, a table whose columns `a` and
 // `b` each carry an unnamed CHECK holds `e_chk_1` and `e_chk_2` on MySQL and
@@ -87,6 +94,13 @@ func ColumnCheckNames(
 			})
 			taken[name] = struct{}{}
 			names[field.Name] = name
+		case target.constraintNaming == descriptor.ConstraintNamingServerHash:
+			name := numberedName(DefaultCheckName(table.Name, field.Name), func(candidate string) bool {
+				_, used := taken[candidate]
+				return used
+			})
+			taken[name] = struct{}{}
+			names[field.Name] = name
 		case target.constraintNaming == descriptor.ConstraintNamingTableColumnsSuffix:
 			name := pgname.Check(leaf, field.Check, columns, func(candidate string) bool {
 				_, used := taken[candidate]
@@ -99,6 +113,25 @@ func ColumnCheckNames(
 		}
 	}
 	return names
+}
+
+// WrittenColumnCheckNames answers, by column name, the names Ptah writes for
+// the CHECKs the columns of table declare without one, on a server that would
+// otherwise name each with a hash that differs from one database to the next
+// ([descriptor.ConstraintNamingServerHash]). They are the names
+// [ColumnCheckNames] gives, so the statement that creates a CHECK and the
+// comparison that looks for it agree. Every other dialect answers nil, because
+// its server names the CHECK the way the comparison predicts.
+func WrittenColumnCheckNames(
+	table schemamodel.Table,
+	fields []schemamodel.Field,
+	declared []schemamodel.Constraint,
+	dialect string,
+) map[string]string {
+	if !writesHashedCheckNames(dialect) {
+		return nil
+	}
+	return ColumnCheckNames(table, fields, declared, dialect)
 }
 
 // TableCheckConstraints returns the model constraints declared by a table's
@@ -187,6 +220,16 @@ func tableCheckConstraintName(tableName string, ordinal int) string {
 		return leaf + "_check"
 	}
 	return fmt.Sprintf("%s_check%d", leaf, ordinal)
+}
+
+// numberedName answers base, or base followed by 1, 2 and on, the first that
+// taken answers false for.
+func numberedName(base string, taken func(string) bool) string {
+	name := base
+	for number := 1; taken(name); number++ {
+		name = base + strconv.Itoa(number)
+	}
+	return name
 }
 
 // DefaultCheckName is the name a column's unnamed CHECK takes on a target that

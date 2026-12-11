@@ -998,6 +998,13 @@ func foldsIntoPrimaryKey(fold schemaprep.IndexConstraintFold, constraints []sche
 // entries -- a column's own check lives on the column, and this runs before any
 // explicit constraint is added -- so replacing the whole set is exactly the
 // set this function owns.
+//
+// A column's unnamed CHECK takes its name here too, on a target where Ptah
+// writes it ([schemaprep.WrittenColumnCheckNames]). The name is numbered past
+// the names the table declares, which the column conversion cannot see: a
+// column CHECK named t_n_check beside a declared t_n_check is refused by the
+// server with error 2714, and one named apart from the comparison is planned
+// again on every run (stokaro/ptah#7382).
 func replaceSynthesizedTableChecks(
 	createTable *ast.CreateTableNode,
 	table schemamodel.Table,
@@ -1016,6 +1023,12 @@ func replaceSynthesizedTableChecks(
 
 	for _, check := range schemaprep.TableCheckConstraints(table, fields, declared, targetPlatform) {
 		createTable.AddConstraint(FromConstraint(check))
+	}
+	names := schemaprep.WrittenColumnCheckNames(table, fields, declared, targetPlatform)
+	for _, column := range createTable.Columns {
+		if name := names[column.Name]; name != "" && column.Check != "" && column.CheckName == "" {
+			column.SetCheckName(name)
+		}
 	}
 }
 
