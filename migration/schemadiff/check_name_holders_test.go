@@ -64,7 +64,7 @@ func TestCompareWithDatabase_CheckNameHolders_HappyPath(t *testing.T) {
 		want    map[string][]string
 	}{
 		{name: "SQL Server", dialect: "sqlserver", schema: "dbo", want: map[string][]string{"t_n_check": {"u.t_n_check"}}},
-		{name: "PostgreSQL", dialect: "postgres", schema: "public", want: map[string][]string{}},
+		{name: "PostgreSQL", dialect: "postgres", schema: "public", want: make(map[string][]string)},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
