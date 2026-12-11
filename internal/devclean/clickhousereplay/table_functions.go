@@ -38,16 +38,10 @@ var localTableFunctions = map[string]bool{
 	"view": true, "viewexplain": true, "viewifpermitted": true, "zeros": true, "zeros_mt": true,
 }
 
-// A read from another server does not carry that server's overflow modes
-// into the statement, so the cut rule ([refuseCutStatement]) has nothing to
-// refuse in remote, remoteSecure, cluster, clusterAllReplicas or a Distributed
-// table on a run that trusts its SQL. Measured on both lines over the
-// server's own address: as a user whose profile sets read_overflow_mode and
-// timeout_overflow_mode to break, an INSERT ... SELECT of 1000000 rows through
-// each fails with code 158 under the session's max_rows_to_read = 5, and a
-// remote read of 3000 rows under sleepEachRow fails with code 159 under
-// max_execution_time = 1. The server that runs the statement checks the
-// session's limits on what it receives, under the session's own mode, throw.
+// A read through another server carries the session's limits there, where the
+// settings profile of the user the call names decides their overflow modes,
+// so on every run the guard refuses it while the session bounds a limit a mode
+// cuts ([refuseRemoteRead]).
 //
 // externalTableFunctions are the other table functions of 26.11 and 24.10,
 // lower-cased: object storage, file systems, other servers and databases,
@@ -97,6 +91,16 @@ var externalTableFunctions = map[string]bool{
 // `values` and a backticked `V\x61lues` evaluate the rows on both lines. Rows
 // in any other format are data.
 func externalTableFunction(tokens []lexer.Token) string {
+	return tableFunctionCall(tokens, func(lower string, inTableExpression bool) bool {
+		return externalTableFunctions[lower] || !localTableFunctions[lower] && inTableExpression
+	})
+}
+
+// tableFunctionCall names the first table function call in tokens whose
+// lower-case name match reports, given whether the call is where a table
+// expression begins, or returns "". It reads calls as [externalTableFunction]
+// describes.
+func tableFunctionCall(tokens []lexer.Token, match func(lower string, inTableExpression bool) bool) string {
 	if end, ok := insertHeaderEnd(tokens); ok && !evaluatesRows(tokens, end) {
 		tokens = tokens[:end+1]
 	}
@@ -110,8 +114,7 @@ func externalTableFunction(tokens []lexer.Token) string {
 			continue
 		}
 		name := tokenText(token)
-		lower := strings.ToLower(name)
-		if externalTableFunctions[lower] || !localTableFunctions[lower] && positions[index] == tableExpression {
+		if match(strings.ToLower(name), positions[index] == tableExpression) {
 			return name
 		}
 	}

@@ -1835,14 +1835,161 @@ func TestCheckpointShadowRefusesAResultLimitAndLeavesNothingE2E(t *testing.T) {
 	}
 }
 
-// A read from another server does not bring that server's overflow modes
-// into the statement: the server running the statement checks the session's
-// limit on what it receives, under the session's mode, throw. As a user whose
-// profile sets read_overflow_mode to break, a remote read of the shadow's own
-// table through the server's address fails with code 158 under the dev URL's
-// max_rows_to_read = 5, on a run that trusts its SQL, rather than storing
-// part of the table.
-func TestCheckpointShadowFailsARemoteReadUnderASessionLimitE2E(t *testing.T) {
+// remoteSource is the first step of a history that reads its table s through
+// another server: s holds 1000000 rows, and t takes what the read returns.
+var remoteSource = []string{
+	"CREATE TABLE s (x UInt64) ENGINE = MergeTree ORDER BY x",
+	"INSERT INTO s SELECT number FROM numbers(1000000)",
+	"CREATE TABLE t (x UInt64) ENGINE = MergeTree ORDER BY x",
+}
+
+// remoteDistinct and remoteIn read s of database {db} through remote, over a
+// connection to the server's own address as user {user} with password
+// {password}. prefer_localhost_replica = 0 makes the call connect: at its
+// default of 1 the server runs a remote call to its own address locally, as
+// the calling user, and ignores the user the call names.
+const (
+	remoteDistinct = "INSERT INTO t SELECT DISTINCT x FROM remote('127.0.0.1:9000', {db}.s, '{user}', '{password}') " +
+		"SETTINGS prefer_localhost_replica = 0"
+	remoteIn = "INSERT INTO t SELECT x FROM remote('127.0.0.1:9000', {db}.s, '{user}', '{password}') " +
+		"WHERE x IN (SELECT number FROM numbers(1000)) SETTINGS prefer_localhost_replica = 0"
+)
+
+// remoteNames fills the placeholders of a remote read's step: {db} is the dev
+// database, {user} and {password} the remote user's, and {other} another
+// database.
+func remoteNames(database, password, other string) *strings.Replacer {
+	return strings.NewReplacer("{db}", database, "{user}", "ptah_"+database, "{password}", password, "{other}", other)
+}
+
+// A read through another server runs there as the user the call or the
+// cluster names, under the dev session's limits and the overflow modes of that
+// user's settings profile. Measured on both lines, as a user whose profile
+// sets distinct_overflow_mode and set_overflow_mode to break, the DISTINCT
+// below stores 524288 (26.11) or 458752 (24.10) of 1000000 rows under the dev
+// URL's max_rows_in_distinct = 500000, through remote and through a
+// Distributed table, and the IN stores none of 1000 under max_rows_in_set =
+// 500, each with success. So a run that trusts its SQL refuses a remote call
+// and a Distributed table while the URL bounds a limit an overflow mode cuts,
+// and refuses a read of an object outside the dev database, which can be a
+// Distributed table the history does not create.
+func TestCheckpointShadowRefusesARemoteReadUnderASessionLimitE2E(t *testing.T) {
+	const (
+		distinct      = "?max_rows_in_distinct=500000"
+		set           = "?max_rows_in_set=500"
+		remoteRefusal = `(?s).*rejects remote table function because the dev session bounds %s, and the read runs on ` +
+			`another server under that bound.*`
+		engineRefusal = `(?s).*rejects Distributed engine because the dev session bounds %s, and the read runs on ` +
+			`another server under that bound.*`
+		outsideRefusal = `(?s).*rejects {other}\.d outside the dev database because the dev session bounds %s, and an ` +
+			`object outside the dev database can be a Distributed table.*`
+	)
+	tests := []struct {
+		name       string
+		engine     dbtarget.Engine
+		connection string
+		// step is the second step, filled by [remoteNames].
+		step    []string
+		wantErr string
+	}{
+		{
+			name: "26.11/a DISTINCT through remote", engine: dbtarget.ClickHouse, connection: distinct,
+			step:    []string{remoteDistinct},
+			wantErr: fmt.Sprintf(remoteRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name: "24.10/a DISTINCT through remote", engine: dbtarget.ClickHouse2410, connection: distinct,
+			step:    []string{remoteDistinct},
+			wantErr: fmt.Sprintf(remoteRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name: "26.11/an IN through remote", engine: dbtarget.ClickHouse, connection: set,
+			step:    []string{remoteIn},
+			wantErr: fmt.Sprintf(remoteRefusal, "max_rows_in_set"),
+		},
+		{
+			name: "24.10/an IN through remote", engine: dbtarget.ClickHouse2410, connection: set,
+			step:    []string{remoteIn},
+			wantErr: fmt.Sprintf(remoteRefusal, "max_rows_in_set"),
+		},
+		{
+			name: "26.11/a DISTINCT through a Distributed table of the history", engine: dbtarget.ClickHouse, connection: distinct,
+			step:    []string{"CREATE TABLE d (x UInt64) ENGINE = Distributed(default, {db}, s)", "INSERT INTO t SELECT DISTINCT x FROM d"},
+			wantErr: fmt.Sprintf(engineRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name: "24.10/a DISTINCT through a Distributed table of the history", engine: dbtarget.ClickHouse2410, connection: distinct,
+			step:    []string{"CREATE TABLE d (x UInt64) ENGINE = Distributed(default, {db}, s)", "INSERT INTO t SELECT DISTINCT x FROM d"},
+			wantErr: fmt.Sprintf(engineRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name: "26.11/an IN through a Distributed table of the history", engine: dbtarget.ClickHouse, connection: set,
+			step:    []string{"CREATE TABLE d (x UInt64) ENGINE = Distributed(default, {db}, s)", "INSERT INTO t SELECT x FROM d WHERE x IN (SELECT number FROM numbers(1000))"},
+			wantErr: fmt.Sprintf(engineRefusal, "max_rows_in_set"),
+		},
+		{
+			name: "24.10/an IN through a Distributed table of the history", engine: dbtarget.ClickHouse2410, connection: set,
+			step:    []string{"CREATE TABLE d (x UInt64) ENGINE = Distributed(default, {db}, s)", "INSERT INTO t SELECT x FROM d WHERE x IN (SELECT number FROM numbers(1000))"},
+			wantErr: fmt.Sprintf(engineRefusal, "max_rows_in_set"),
+		},
+		{
+			name: "26.11/a DISTINCT through a Distributed table of another database", engine: dbtarget.ClickHouse, connection: distinct,
+			step:    []string{"INSERT INTO t SELECT DISTINCT x FROM {other}.d"},
+			wantErr: fmt.Sprintf(outsideRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name: "24.10/a DISTINCT through a Distributed table of another database", engine: dbtarget.ClickHouse2410, connection: distinct,
+			step:    []string{"INSERT INTO t SELECT DISTINCT x FROM {other}.d"},
+			wantErr: fmt.Sprintf(outsideRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name: "26.11/an IN through a Distributed table of another database", engine: dbtarget.ClickHouse, connection: set,
+			step:    []string{"INSERT INTO t SELECT x FROM {other}.d WHERE x IN (SELECT number FROM numbers(1000))"},
+			wantErr: fmt.Sprintf(outsideRefusal, "max_rows_in_set"),
+		},
+		{
+			name: "24.10/an IN through a Distributed table of another database", engine: dbtarget.ClickHouse2410, connection: set,
+			step:    []string{"INSERT INTO t SELECT x FROM {other}.d WHERE x IN (SELECT number FROM numbers(1000))"},
+			wantErr: fmt.Sprintf(outsideRefusal, "max_rows_in_set"),
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			database := databaseNameOf(c, shadow)
+			other := databaseNameOf(c, createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath))
+			_, err := connectDevDialect(c, adminURL).ExecContext(c.Context(),
+				fmt.Sprintf("CREATE TABLE %s.d (x UInt64) ENGINE = Distributed(default, %s, s)", other, database))
+			c.Assert(err, qt.IsNil)
+			profileUser(c, adminURL, shadow, "distinct_overflow_mode = 'break', set_overflow_mode = 'break'")
+			names := remoteNames(database, connectingRolePassword, other)
+			step := make([]string, 0, len(test.step))
+			for _, statement := range test.step {
+				step = append(step, names.Replace(statement))
+			}
+			dir := writeStepDirectory(c, [][]string{remoteSource, step})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(os.Environ(), "PTAH_TRUST_REPLAY_SQL=1")},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow+test.connection,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, names.Replace(test.wantErr))
+		})
+	}
+}
+
+// The remote read above connects as the user it names: with a wrong password
+// the server refuses it with code 516 (AUTHENTICATION_FAILED), on a run that
+// trusts its SQL and whose URL bounds no limit. At the default
+// prefer_localhost_replica of 1 the same call returns every row.
+func TestCheckpointShadowFailsARemoteReadWithAWrongPasswordE2E(t *testing.T) {
 	tests := []struct {
 		name   string
 		engine dbtarget.Engine
@@ -1857,26 +2004,67 @@ func TestCheckpointShadowFailsARemoteReadUnderASessionLimitE2E(t *testing.T) {
 			adminURL := dbtarget.URL(c, test.engine)
 			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 			database := databaseNameOf(c, shadow)
-			profileUser(c, adminURL, shadow, "read_overflow_mode = 'break'")
+			profileUser(c, adminURL, shadow, "distinct_overflow_mode = 'break'")
 			dir := writeStepDirectory(c, [][]string{
-				{
-					"CREATE TABLE source_t (n UInt64) ENGINE = MergeTree ORDER BY n",
-					"INSERT INTO source_t VALUES (1), (2), (3), (4), (5), (6), (7), (8), (9), (10)",
-					"CREATE TABLE local_t (n UInt64) ENGINE = MergeTree ORDER BY n",
-				},
-				{fmt.Sprintf("INSERT INTO local_t SELECT n FROM remote('127.0.0.1:9000', %[1]s.source_t, 'ptah_%[1]s', '%[2]s')",
-					database, connectingRolePassword)},
+				remoteSource,
+				{remoteNames(database, "wrong", "").Replace(remoteDistinct)},
 			})
 
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(os.Environ(), "PTAH_TRUST_REPLAY_SQL=1")},
 				"migrations", "checkpoint",
 				"--migrations-dir", dir,
-				"--shadow-db", shadow+"?max_rows_to_read=5",
+				"--shadow-db", shadow,
 				"--dry-run",
 			)
 
 			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
-			c.Assert(got.Stderr, qt.Matches, `(?s).*code: 158, .*max_rows_to_read.*`)
+			c.Assert(got.Stderr, qt.Matches, `(?s).*code: 516, .*`)
+		})
+	}
+}
+
+// A run that trusts its SQL replays a read through another server, and a read
+// of another database, where the dev URL bounds no limit an overflow mode cuts:
+// with no limit, and with a memory limit, which no mode cuts.
+func TestCheckpointShadowReplaysARemoteReadWithoutACutLimitE2E(t *testing.T) {
+	tests := []struct {
+		name       string
+		engine     dbtarget.Engine
+		connection string
+	}{
+		{name: "26.11/no limit", engine: dbtarget.ClickHouse},
+		{name: "24.10/no limit", engine: dbtarget.ClickHouse2410},
+		{name: "26.11/a memory limit", engine: dbtarget.ClickHouse, connection: "?max_memory_usage=10000000000"},
+		{name: "24.10/a memory limit", engine: dbtarget.ClickHouse2410, connection: "?max_memory_usage=10000000000"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			database := databaseNameOf(c, shadow)
+			other := databaseNameOf(c, createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath))
+			_, err := connectDevDialect(c, adminURL).ExecContext(c.Context(),
+				fmt.Sprintf("CREATE TABLE %s.o (x UInt64) ENGINE = MergeTree ORDER BY x", other))
+			c.Assert(err, qt.IsNil)
+			profileUser(c, adminURL, shadow, "distinct_overflow_mode = 'break'")
+			dir := writeStepDirectory(c, [][]string{
+				remoteSource,
+				{
+					remoteNames(database, connectingRolePassword, other).Replace(remoteDistinct),
+					fmt.Sprintf("INSERT INTO t SELECT x FROM %s.o", other),
+				},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(os.Environ(), "PTAH_TRUST_REPLAY_SQL=1")},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow+test.connection,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
 		})
 	}
 }

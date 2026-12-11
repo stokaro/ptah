@@ -881,13 +881,28 @@ A switch of the settings profile, `SET profile` or `SETTINGS profile`, is
 refused under such a session as well, since the profile can set the mode:
 under `max_execution_time = 1`, a profile that sets `timeout_overflow_mode`
 to `'break'` leaves an `INSERT` of 3000 rows under `sleepEachRow` with none
-stored. A read from another server, through `remote`, `remoteSecure`,
-`cluster`, `clusterAllReplicas` or a `Distributed` table, cuts nothing on a
-run that trusts its SQL, even as a user whose profile sets the mode to
-`'break'`: the server that runs the statement checks the limit under its own
-mode, `'throw'`, and fails the statement with code 158 under
-`max_rows_to_read = 5` and code 159 under `max_execution_time = 1`, measured on
-both lines.
+stored.
+
+A read through another server is refused under such a session for the same
+reason, on every run. The read runs there as the user that the call or the
+cluster names, under the session's limits and that user's profile, which the
+replay did not read. Measured on both lines, as a user whose profile sets
+`distinct_overflow_mode` and `set_overflow_mode` to `'break'`, with
+`prefer_localhost_replica = 0` in the statement: under
+`max_rows_in_distinct = 500000`, an `INSERT ... SELECT DISTINCT` of 1000000
+rows through `remote`, or through a `Distributed` table, stores 524288 rows on
+26.11 and 458752 on 24.10 and returns success. Under `max_rows_in_set = 500`,
+the same read with an `IN` over 1000 rows stores none. The replay refuses
+`remote`, `remoteSecure`, `cluster`, `clusterAllReplicas`, the other `*Cluster`
+table functions and the `Distributed` engine.
+
+An object outside the dev database can be such a table, or a view or a `Merge`
+table over one, and its name does not say so. Under such a session, a run that
+trusts its SQL refuses to read or write an object outside the dev database too,
+as a run that does not trust it always does. Remove the limits from the dev URL
+to replay such a history. A dictionary is not such a read: one whose
+ClickHouse source names that user loads every row of its source under the
+session's limits.
 
 `EXECUTE AS` is refused on every run, with or without such a limit. On 26.11 it
 runs the statements after it, or the statement it holds, as another user,

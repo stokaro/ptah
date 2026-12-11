@@ -100,6 +100,9 @@ func (g sessionGuard) Validate(stmt string, scope replay.Scope) error {
 	if err := refuseCutStatement(tokens, g.cuts); err != nil {
 		return err
 	}
+	if err := refuseRemoteRead(tokens, g.cuts, scope.Database); err != nil {
+		return err
+	}
 	if err := refuseUntypedSetting(tokens, scope, g.server.settings); err != nil {
 		return err
 	}
