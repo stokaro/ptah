@@ -288,10 +288,11 @@ line.
 that numbers a loaded integer column moves past the largest value loaded, so an
 insert that takes the default does not collide with a loaded row. The step
 reads the sequences from the catalog's dependencies: the one a `serial` or an
-identity column owns, and any sequence the column's default draws from. A
-sequence two columns share moves past the largest value of both, and a sequence
-already past that value stays where it is. A sequence does not roll back, so a
-load that fails as it commits can leave one moved.
+identity column owns, and any sequence the column's default draws from,
+including a default the column takes from its domain. A sequence two columns
+share moves past the largest value of both, and a sequence already past that
+value stays where it is. A sequence does not roll back, so a load that fails as
+it commits can leave one moved.
 
 A value past the end of such a sequence, such as `3000000000` in a `bigint`
 column numbered by an `integer` sequence, is refused before the first row is

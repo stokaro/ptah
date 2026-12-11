@@ -315,6 +315,53 @@ func TestDataset_MasksAFixedLengthKey(t *testing.T) {
 	}
 }
 
+// TestDataset_AdvancesTheSequenceOfADomainDefault loads ids 1 to 3 into a
+// column whose default comes from its domain and draws from a sequence, then
+// inserts a row that takes the default: the sequence has moved past the
+// loaded ids, through a domain over that domain too. A column whose own
+// DEFAULT NULL replaces the domain's draws nothing, and the load leaves the
+// sequence where it was.
+func TestDataset_AdvancesTheSequenceOfADomainDefault(t *testing.T) {
+	const domain = "CREATE SEQUENCE s; CREATE DOMAIN ds AS bigint NOT NULL DEFAULT nextval('s'); "
+	tests := []struct {
+		name   string
+		schema string
+		query  string
+		want   string
+	}{
+		{
+			name:   "a domain whose default draws from a sequence",
+			schema: domain + "CREATE TABLE kinds (id ds PRIMARY KEY, v integer)",
+			query:  "INSERT INTO kinds (v) VALUES (4) RETURNING id", want: "4",
+		},
+		{
+			name:   "a domain over that domain",
+			schema: domain + "CREATE DOMAIN dso AS ds; CREATE TABLE kinds (id dso PRIMARY KEY, v integer)",
+			query:  "INSERT INTO kinds (v) VALUES (4) RETURNING id", want: "4",
+		},
+		{
+			name:   "a column DEFAULT NULL over that domain",
+			schema: domain + "CREATE TABLE kinds (v integer PRIMARY KEY, id ds DEFAULT NULL)",
+			query:  "SELECT nextval('s')", want: "1",
+		},
+	}
+	files := map[string]string{"kinds.csv": "id,v\n1,1\n2,2\n3,3\n", "dataset.yaml": "tables:\n  - {table: kinds, csv: kinds.csv}\n"}
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			for _, test := range tests {
+				t.Run(test.name, func(t *testing.T) {
+					c := qt.New(t)
+					testCase := datasetCase(c, test.name, test.schema, files, scalar("the next value", test.query, test.want))
+
+					report := runDataset(c, dbtarget.URL(c, server.engine), nil, testCase)
+
+					c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("report: %s", report.Text()))
+				})
+			}
+		})
+	}
+}
+
 // TestDataset_AdvancesSequences loads explicit ids into a serial column, an
 // identity column, an identity column GENERATED ALWAYS that a child
 // references, and two tables whose defaults draw from one sequence neither

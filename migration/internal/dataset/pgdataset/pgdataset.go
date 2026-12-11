@@ -404,7 +404,12 @@ func numericScale(typmod int) int {
 // sequencesQuery reads the sequences that number each column: one the column
 // owns, as a serial column (dependency type a) or an identity column (i)
 // does, and one its default expression depends on, as a DEFAULT nextval(...)
-// on a sequence another column owns does.
+// on a sequence another column owns does. A column without a default of its
+// own takes its type's, so a sequence its domain's default depends on numbers
+// it too. The server records that dependency on every domain that carries
+// the default, a domain over one whose default it copied included, so the
+// column's own type is the only one to read; a column whose own default
+// replaces the domain's, DEFAULT NULL among them, takes none of it.
 const sequencesQuery = `SELECT a.attname, quote_ident(sn.nspname) || '.' || quote_ident(sc.relname),
 		format_type(s.seqtypid, NULL), s.seqincrement > 0, s.seqmin, s.seqmax
 	FROM pg_attribute a
@@ -417,6 +422,10 @@ const sequencesQuery = `SELECT a.attname, quote_ident(sn.nspname) || '.' || quot
 		JOIN pg_depend d ON d.classid = 'pg_attrdef'::regclass AND d.objid = ad.oid
 			AND d.refclassid = 'pg_class'::regclass
 		WHERE ad.adrelid = a.attrelid AND ad.adnum = a.attnum
+		UNION
+		SELECT d.refobjid FROM pg_depend d
+		WHERE NOT a.atthasdef AND d.classid = 'pg_type'::regclass AND d.objid = a.atttypid
+			AND d.refclassid = 'pg_class'::regclass
 	) x
 	JOIN pg_class sc ON sc.oid = x.seq AND sc.relkind = 'S'
 	JOIN pg_namespace sn ON sn.oid = sc.relnamespace
