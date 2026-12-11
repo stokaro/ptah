@@ -47,6 +47,32 @@ func TestOpen_HappyPath(t *testing.T) {
 	c.Assert(opened.TableNames(), qt.DeepEquals, []string{"customers", "events"})
 }
 
+// TestOpen_AcceptsASaltOfItsOwn reads salts a user can choose: 16 random
+// decimal digits, which the byte rules refuse once in more than a billion
+// draws, and a variable of the user's own whose name starts with CI_, which
+// GitLab does not set.
+func TestOpen_AcceptsASaltOfItsOwn(t *testing.T) {
+	salts := []struct{ name, variable, value string }{
+		{name: "random digits", variable: "PTAH_DATASET_TEST_SALT", value: "4807136529173480"},
+		{name: "a user variable named CI_", variable: "CI_MASK_SALT", value: "s3cret-Salt-0123456"},
+	}
+	for _, salt := range salts {
+		t.Run(salt.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Setenv(salt.variable, salt.value)
+			path := writeDataset(c, map[string]string{
+				"manifest.yaml": "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [email], method: HASH, salt_env: " + salt.variable + "}]}\n",
+				"t.csv":         "id,email\n1,a@example.com\n",
+			})
+
+			opened, err := dataset.Open(path)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(opened.TableNames(), qt.DeepEquals, []string{"t"})
+		})
+	}
+}
+
 // TestOpen_FailurePath covers every refusal [dataset.Open] makes without a
 // database. Each row is one rule; the message names the file, the table and
 // the rule, and never a value of the file.
@@ -163,8 +189,29 @@ func TestOpen_FailurePath(t *testing.T) {
 			name:     "a salt variable with too few different bytes",
 			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [email], method: HASH, salt_env: PTAH_DATASET_TEST_SALT}]}\n",
 			files:    map[string]string{"t.csv": csv},
-			env:      map[string]string{"PTAH_DATASET_TEST_SALT": strings.Repeat("abcdefg", 5)},
-			wantErr:  `.*: table t: salt_env PTAH_DATASET_TEST_SALT holds fewer than 8 different bytes`,
+			env:      map[string]string{"PTAH_DATASET_TEST_SALT": strings.Repeat("ab", 10)},
+			wantErr:  `.*: table t: salt_env PTAH_DATASET_TEST_SALT holds fewer than 3 different bytes`,
+		},
+		{
+			name:     "a near-constant salt",
+			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [email], method: HASH, salt_env: PTAH_DATASET_TEST_SALT}]}\n",
+			files:    map[string]string{"t.csv": csv},
+			env:      map[string]string{"PTAH_DATASET_TEST_SALT": strings.Repeat("a", 13) + "bcd"},
+			wantErr:  `.*: table t: salt_env PTAH_DATASET_TEST_SALT repeats one byte in more than 3/4 of it`,
+		},
+		{
+			name:     "a salt variable GitLab sets",
+			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [email], method: HASH, salt_env: CI_JOB_TOKEN}]}\n",
+			files:    map[string]string{"t.csv": csv},
+			env:      map[string]string{"CI_JOB_TOKEN": "glcbt-0123456789abcdef"},
+			wantErr:  `.*: table t: salt_env CI_JOB_TOKEN names a variable the system or the CI service sets, whose value is not secret; .*`,
+		},
+		{
+			name:     "a salt variable Buildkite sets",
+			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [email], method: HASH, salt_env: BUILDKITE_COMMIT}]}\n",
+			files:    map[string]string{"t.csv": csv},
+			env:      map[string]string{"BUILDKITE_COMMIT": "0123456789abcdef0123"},
+			wantErr:  `.*: table t: salt_env BUILDKITE_COMMIT names a variable the system or the CI service sets, whose value is not secret; .*`,
 		},
 		{
 			name:     "a salt variable the system sets",

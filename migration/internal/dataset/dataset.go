@@ -48,8 +48,23 @@ const (
 	// candidate.
 	MinSaltBytes = 16
 	// MinSaltDistinctBytes is the fewest different bytes a HASH salt holds,
-	// so a salt of one repeated character is refused however long it is.
-	MinSaltDistinctBytes = 8
+	// so a salt of one or two repeated characters is refused however long it
+	// is.
+	//
+	// The floor is set so that a random salt passes. Of the 10^16 salts of 16
+	// decimal digits, 2,949,040 hold fewer than 3 different digits, and
+	// 7,067,440 fail this rule or [maxSaltShareNum]/[maxSaltShareDen], one
+	// digit filling 13 or more of the 16: a salt drawn uniformly is refused
+	// with probability 7.07e-10. A floor of 4 would refuse one in about two
+	// million (5.1e-7), and 8 refuses 24% of them.
+	MinSaltDistinctBytes = 3
+)
+
+// A HASH salt in which one byte value fills more than maxSaltShareNum /
+// maxSaltShareDen of it is near-constant and refused, whatever else it holds.
+const (
+	maxSaltShareNum = 3
+	maxSaltShareDen = 4
 )
 
 // ErrRefused is what every refusal matches with errors.Is: a dataset the

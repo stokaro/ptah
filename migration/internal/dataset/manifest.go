@@ -365,15 +365,31 @@ func compileMasks(specs []maskSpec) ([]datamask.Mask, error) {
 // publicVariables are environment variables whose values are not secret:
 // the operating system or a CI service sets them, and anyone who can read a
 // build log or guess the host knows them. A digest keyed by one is as easy
-// to reverse as an unkeyed one. The prefixes are matched as written, and
-// every name without regard to case, as Windows reads them.
+// to reverse as an unkeyed one. Every name and prefix is matched without
+// regard to case, as Windows reads them.
+//
+// GitHub Actions sets GITHUB_* and RUNNER_*, GitLab sets GITLAB_* and the
+// CI_* names and families its predefined variables reference lists, and
+// Buildkite sets BUILDKITE_*. A user may name a variable of their own CI_*,
+// so only GitLab's names and families are refused, not the prefix CI_.
 var (
 	publicVariables = []string{
 		"PATH", "HOME", "USER", "USERNAME", "LOGNAME", "SHELL", "PWD", "OLDPWD", "HOSTNAME",
 		"TMPDIR", "TMP", "TEMP", "LANG", "LANGUAGE", "TERM", "USERPROFILE", "COMPUTERNAME",
-		"SYSTEMROOT", "WINDIR", "CI",
+		"SYSTEMROOT", "WINDIR", "CI", "BUILDKITE", "KUBECONFIG", "TRIGGER_PAYLOAD",
+		"CHAT_CHANNEL", "CHAT_INPUT", "CHAT_USER_ID",
+		"CI_BUILDS_DIR", "CI_CONFIG_PATH", "CI_DEFAULT_BRANCH", "CI_DEFAULT_BRANCH_SLUG",
+		"CI_DISPOSABLE_ENVIRONMENT", "CI_GITLAB_FIPS_MODE", "CI_HAS_OPEN_REQUIREMENTS",
+		"CI_KUBERNETES_ACTIVE", "CI_OPEN_MERGE_REQUESTS", "CI_REPOSITORY_URL", "CI_SHARED_ENVIRONMENT",
+		"CI_TEMPLATE_REGISTRY_HOST",
 	}
-	publicPrefixes = []string{"LC_", "GITHUB_", "RUNNER_"}
+	publicPrefixes = []string{
+		"LC_", "GITHUB_", "RUNNER_", "GITLAB_", "BUILDKITE_",
+		"CI_API_", "CI_COMMIT_", "CI_CONCURRENT_", "CI_DEBUG_", "CI_DEPENDENCY_PROXY_", "CI_DEPLOY_",
+		"CI_ENVIRONMENT_", "CI_EXTERNAL_PULL_REQUEST_", "CI_JOB_", "CI_MERGE_REQUEST_", "CI_NODE_",
+		"CI_PAGES_", "CI_PIPELINE_", "CI_PROJECT_", "CI_REGISTRY", "CI_RELEASE_", "CI_RUNNER_",
+		"CI_SERVER", "CI_TRIGGER_",
+	}
 )
 
 // readSalt reads a HASH mask's salt from the environment variable name and
@@ -392,22 +408,29 @@ func readSalt(name string) (string, error) {
 		return "", refusef("salt_env %s is not set", name)
 	case len(salt) < MinSaltBytes:
 		return "", refusef("salt_env %s holds fewer than %d bytes", name, MinSaltBytes)
-	case distinctBytes(salt) < MinSaltDistinctBytes:
+	}
+	distinct, most := byteCounts(salt)
+	switch {
+	case distinct < MinSaltDistinctBytes:
 		return "", refusef("salt_env %s holds fewer than %d different bytes", name, MinSaltDistinctBytes)
+	case most*maxSaltShareDen > len(salt)*maxSaltShareNum:
+		return "", refusef("salt_env %s repeats one byte in more than %d/%d of it", name, maxSaltShareNum, maxSaltShareDen)
 	}
 	return salt, nil
 }
 
-func distinctBytes(text string) int {
-	var seen [256]bool
-	count := 0
+// byteCounts returns how many different bytes text holds and how often the
+// most frequent of them occurs.
+func byteCounts(text string) (distinct, most int) {
+	var counts [256]int
 	for i := range len(text) {
-		if !seen[text[i]] {
-			seen[text[i]] = true
-			count++
+		counts[text[i]]++
+		if counts[text[i]] == 1 {
+			distinct++
 		}
+		most = max(most, counts[text[i]])
 	}
-	return count
+	return distinct, most
 }
 
 func (g *generateSpec) validate() error {
