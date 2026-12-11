@@ -1389,7 +1389,7 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 			engine:     dbtarget.ClickHouse2410,
 			connection: "?max_expanded_ast_elements=0&log_comment=x",
 			step:       "INSERT INTO local_t VALUES ('a')",
-			wantErr:    `(?s).*code: 36, .*; ` + limitInURL + `log_comment, max_expanded_ast_elements` + orProfile + `\n.*`,
+			wantErr:    `(?s).*code: 36, .*; ` + limitInURL + `max_expanded_ast_elements` + orProfile + `\n.*`,
 		},
 		{
 			name:       "24.10/a URI the server cannot parse",

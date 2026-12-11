@@ -124,7 +124,19 @@ func TestServiceDescribe_FailurePathVersionRead(t *testing.T) {
 			name:    "an expansion limit, under the code of a value the server cannot read",
 			url:     bareDSN + "?max_expanded_ast_elements=0&log_comment=x",
 			err:     &clickhousedriver.Exception{Code: 36, Message: "Query tree is too big. Maximum: 0"},
-			wantErr: `failed to get ClickHouse version: code: 36, .*; ` + limitHint + `log_comment, max_expanded_ast_elements or in ` + profile + ` stopped the first read`,
+			wantErr: `failed to get ClickHouse version: code: 36, .*; ` + limitHint + `max_expanded_ast_elements or in ` + profile + ` stopped the first read`,
+		},
+		{
+			name:    "a limit on a URL whose settings are none of them limits",
+			url:     bareDSN + "?log_comment=x&send_logs_level=none",
+			err:     &clickhousedriver.Exception{Code: 167, Message: "AST is too deep. Maximum: 1"},
+			wantErr: `failed to get ClickHouse version: code: 167, .*; ` + limitHint + `log_comment, send_logs_level or in ` + profile + ` stopped the first read`,
+		},
+		{
+			name:    "two limits among the URL's settings",
+			url:     bareDSN + "?max_ast_depth=1&log_comment=x&max_parser_depth=1",
+			err:     &clickhousedriver.Exception{Code: 167, Message: "AST is too deep. Maximum: 1"},
+			wantErr: `failed to get ClickHouse version: code: 167, .*; ` + limitHint + `max_ast_depth, max_parser_depth or in ` + profile + ` stopped the first read`,
 		},
 		{
 			name: "a query size limit, under the code of a syntax error",

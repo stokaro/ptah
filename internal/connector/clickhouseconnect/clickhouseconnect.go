@@ -19,6 +19,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/internal/connector"
 	"ptah.run/internal/dbschema/clickhouse"
+	"ptah.run/internal/devclean/clickhousereplay"
 	"ptah.run/internal/sqlrunner"
 )
 
@@ -157,8 +158,8 @@ func urlSettings(dbURL string) []string {
 //     to create a profile that does;
 //   - a time limit, in the URL's time limits where it sets one and in the
 //     settings profile of the connection's user;
-//   - another limit the read exceeds, in the URL's settings and in the
-//     settings profile;
+//   - another limit the read exceeds, in the URL's limits ([urlLimits]) and
+//     in the settings profile;
 //   - a setting value the server cannot read, with the URL's settings named;
 //   - otherwise one of the settings [readSettingsHint] names.
 //
@@ -181,7 +182,7 @@ func readFailureHint(err error, settings []string) string {
 		return "a time limit in " + inURLOrProfile(timeLimits) + " stopped the first read"
 	case slices.Contains(limitCodes, exception.Code) ||
 		slices.ContainsFunc(limitMessages, func(message string) bool { return strings.Contains(exception.Message, message) }):
-		return "a limit in " + inURLOrProfile(settings) + " stopped the first read"
+		return "a limit in " + inURLOrProfile(urlLimits(settings)) + " stopped the first read"
 	case len(settings) > 0 && (slices.Contains(unreadableValueCodes, exception.Code) ||
 		strings.HasPrefix(exception.Message, unreadableEnumValue)):
 		return "the server cannot read a setting value in the URL's query string: check the values of " +
@@ -189,6 +190,18 @@ func readFailureHint(err error, settings []string) string {
 	default:
 		return readSettingsHint
 	}
+}
+
+// urlLimits are the settings of settings that the dev session guard allows as
+// a bound of the work ([clickhousereplay.IsLimit]), or all of settings where
+// none is: one list decides what a limit is for both, so the hint cannot name
+// a setting the guard does not read as one.
+func urlLimits(settings []string) []string {
+	limits := slices.DeleteFunc(slices.Clone(settings), func(name string) bool { return !clickhousereplay.IsLimit(name) })
+	if len(limits) == 0 {
+		return settings
+	}
+	return limits
 }
 
 // inURLOrProfile says where a limit that stops the first read is set: in the
