@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -23,174 +24,170 @@ func validateSession(c *qt.C, server replay.Session, scope replay.Scope) error {
 	return err
 }
 
-// A session that changes a setting the guard refuses a SET of is refused
-// before any statement is read: the dev URL's query string or a settings
-// profile sets it for every statement. A refusal that holds for a SET on every
-// run holds on a run that trusts its SQL too.
+// sessionRefusal is the pattern of the refusal of a session that changes
+// the settings listed, as the refusal names them.
+func sessionRefusal(listed string) string {
+	return `the dev session changes settings from the server's defaults, which the dev URL's query string or a ` +
+		`settings profile of the connection's user sets, not the history, and the clickhouse replay guard runs a ` +
+		`history only under the server's defaults, apart from settings that bound or report the work: ` + listed +
+		`; remove each from the URL, or give the dev connection a user whose settings profile leaves it at the ` +
+		`server's default; a history that needs one sets it with SET or SETTINGS`
+}
+
+// A session that changes a setting that does more than bound or report the
+// work is refused before any statement is read, on every run, a run that
+// trusts its SQL included: the dev URL's query string or a settings profile
+// sets it, not the history. The rows hold a setting of each family that
+// changes what a history does, the settings a SET of which is refused, and
+// the allowed names with a value outside what they allow.
 func TestSessionGuardValidateSession_FailurePathChangedSetting(t *testing.T) {
 	tests := []struct {
 		name    string
 		changed [][3]string
 		filters string
-		trusted bool
-		wantErr string
+		listed  string
 	}{
+		{name: "a Nested column kept", changed: [][3]string{{"flatten_nested", "0", "1"}}, listed: `flatten_nested = "0"`},
+		{name: "a join's columns made Nullable", changed: [][3]string{{"join_use_nulls", "1", "0"}}, listed: `join_use_nulls = "1"`},
+		{name: "inferred columns not Nullable", changed: [][3]string{{"schema_inference_make_columns_nullable", "0", "3"}}, listed: `schema_inference_make_columns_nullable = "0"`},
+		{name: "a CAST that keeps Nullable", changed: [][3]string{{"cast_keep_nullable", "1", "0"}}, listed: `cast_keep_nullable = "1"`},
+		{name: "aggregates of nothing as NULL", changed: [][3]string{{"aggregate_functions_null_for_empty", "1", "0"}}, listed: `aggregate_functions_null_for_empty = "1"`},
+		{name: "a default table engine", changed: [][3]string{{"default_table_engine", "Log", "MergeTree"}}, listed: `default_table_engine = "Log"`},
+		{name: "invalid typed JSON paths skipped", changed: [][3]string{{"type_json_skip_invalid_typed_paths", "1", "0"}}, listed: `type_json_skip_invalid_typed_paths = "1"`},
+		{name: "materialized columns written", changed: [][3]string{{"insert_allow_materialized_columns", "1", "0"}}, listed: `insert_allow_materialized_columns = "1"`},
+		{name: "a date and time input format", changed: [][3]string{{"date_time_input_format", "best_effort", "basic"}}, listed: `date_time_input_format = "best_effort"`},
+		{name: "a session time zone", changed: [][3]string{{"session_timezone", "America/New_York", ""}}, listed: `session_timezone = "America/New_York"`},
+		{name: "a suspicious type allowed", changed: [][3]string{{"allow_suspicious_low_cardinality_types", "1", "0"}}, listed: `allow_suspicious_low_cardinality_types = "1"`},
+		{name: "an experimental type allowed", changed: [][3]string{{"allow_experimental_json_type", "1", "0"}}, listed: `allow_experimental_json_type = "1"`},
+		{name: "a deprecated syntax allowed", changed: [][3]string{{"allow_deprecated_syntax_for_merge_tree", "1", "0"}}, listed: `allow_deprecated_syntax_for_merge_tree = "1"`},
+		{name: "omitted fields not defaulted", changed: [][3]string{{"input_format_defaults_for_omitted_fields", "0", "1"}}, listed: `input_format_defaults_for_omitted_fields = "0"`},
+		{name: "no merge on insert", changed: [][3]string{{"optimize_on_insert", "0", "1"}}, listed: `optimize_on_insert = "0"`},
+		{name: "NULL matched by IN", changed: [][3]string{{"transform_null_in", "1", "0"}}, listed: `transform_null_in = "1"`},
+		{name: "an async insert that does not wait", changed: [][3]string{{"wait_for_async_insert", "0", "1"}}, listed: `wait_for_async_insert = "0"`},
+		{name: "rows dropped as errors", changed: [][3]string{{"input_format_allow_errors_num", "100", "0"}}, listed: `input_format_allow_errors_num = "100"`},
+		{name: "an ALTER that does not wait", changed: [][3]string{{"alter_sync", "0", "1"}}, listed: `alter_sync = "0"`},
+		{name: "a format override", changed: [][3]string{{"input_format", "Values", ""}}, listed: `input_format = "Values"`},
+		{name: "a grammar setting", changed: [][3]string{{"allow_settings_after_format_in_insert", "1", "0"}}, listed: `allow_settings_after_format_in_insert = "1"`},
+		{name: "a dialect", changed: [][3]string{{"dialect", "kusto", "clickhouse"}}, listed: `dialect = "kusto"`},
+		{name: "a result filter", changed: [][3]string{{"additional_result_filter", "1", ""}}, listed: `additional_result_filter = "1"`},
+		{name: "table filters that hide the changed settings", filters: "{'system.settings':'NOT changed'}", listed: `additional_table_filters = "\{'system.settings':'NOT changed'\}"`},
+		{name: "an overflow mode that breaks", changed: [][3]string{{"result_overflow_mode", "break", "throw"}}, listed: `result_overflow_mode = "break"`},
+		{name: "a database other than the URL's", changed: [][3]string{{"database", "prod", ""}}, listed: `database = "prod"`},
+		{name: "limit, whose value the read does not see", changed: [][3]string{{"limit", "0", "0"}}, listed: `limit \(the server lists it and hides its value from this read\)`},
+		{name: "offset, whose value the read does not see", changed: [][3]string{{"offset", "0", "0"}}, listed: `offset \(the server lists it and hides its value from this read\)`},
+		{name: "page, whose value the read does not see", changed: [][3]string{{"page", "0", "0"}}, listed: `page \(the server lists it and hides its value from this read\)`},
 		{
-			name:    "a format override",
-			changed: [][3]string{{"input_format", "String", "Values"}},
-			trusted: true,
-			wantErr: `the dev session changes the setting input_format from the server's default \(system.settings reads "Values"\), ` +
-				`which the dev URL's query string or a settings profile of the connection's user sets, and the clickhouse ` +
-				`replay guard refuses a SET of it: it replaces the format the statement names, .*; remove the setting ` +
-				`from the URL or the profile`,
-		},
-		{
-			name:    "a grammar setting",
-			changed: [][3]string{{"allow_settings_after_format_in_insert", "Bool", "1"}},
-			trusted: true,
-			wantErr: `the dev session changes the setting allow_settings_after_format_in_insert .*: the server reads a SETTINGS list after .*`,
-		},
-		{
-			name:    "a dialect",
-			changed: [][3]string{{"dialect", "Dialect", "kusto"}},
-			trusted: true,
-			wantErr: `the dev session changes the setting dialect .*: the server reads every later statement of the session in that language, .*`,
-		},
-		{
-			name:    "limit, whose value the read does not see",
-			changed: [][3]string{{"limit", "UInt64", "0"}},
-			trusted: true,
-			wantErr: `the dev session changes the setting limit from the server's default \(it is set, and the server hides its value from this read\), .*: it changes what every later read of the session returns, .*`,
-		},
-		{
-			name:    "offset, whose value the read does not see",
-			changed: [][3]string{{"offset", "UInt64", "0"}},
-			trusted: true,
-			wantErr: `the dev session changes the setting offset from the server's default \(it is set, and the server hides its value from this read\), .*: it changes what every later read of the session returns, .*`,
-		},
-		{
-			name:    "page",
-			changed: [][3]string{{"page", "Double", "0"}},
-			trusted: true,
-			wantErr: `the dev session changes the setting page from the server's default \(it is set, and the server hides its value from this read\), .*: every later query of the session pages its result: .*`,
-		},
-		{
-			name:    "a result filter",
-			changed: [][3]string{{"additional_result_filter", "String", "1"}},
-			trusted: true,
-			wantErr: `the dev session changes the setting additional_result_filter .*: the server reads its value as SQL, .*`,
-		},
-		{
-			name:    "table filters that hide the changed settings",
-			filters: "{'system.settings':'NOT changed'}",
-			trusted: true,
-			wantErr: `the dev session changes the setting additional_table_filters from the server's default ` +
-				`\(system.settings reads "\{'system.settings':'NOT changed'\}"\), .*: its value is a map, .*`,
-		},
-		{
-			name:    "an overflow mode that breaks",
-			changed: [][3]string{{"result_overflow_mode", "OverflowMode", "break"}},
-			trusted: true,
-			wantErr: `the dev session changes the setting result_overflow_mode .*: it changes what every later read .*`,
-		},
-		{
-			name:    "a database other than the URL's",
-			changed: [][3]string{{"database", "String", "prod"}},
-			trusted: true,
-			wantErr: `the dev session changes the setting database from the server's default \(system.settings reads "prod"\).*: the server reads its value as SQL, or as the name of a table or a database, .*`,
-		},
-		{
-			name:    "a map",
-			changed: [][3]string{{"some_map", "Map(String, String)", "{'a':'b'}"}},
-			trusted: true,
-			wantErr: `the dev session changes the setting some_map .*: its value is a map, which the guard does not read: .*`,
-		},
-		{
-			name:    "a text setting, by its type",
-			changed: [][3]string{{"format_schema_source", "String", "query"}},
-			wantErr: `the dev session changes the setting format_schema_source .*: its type on the server is String, and a run ` +
-				`that does not trust its SQL accepts .*`,
-		},
-		{
-			name:    "an errors file, by its type",
-			changed: [][3]string{{"input_format_record_errors_file_path", "String", "x.log"}},
-			wantErr: `the dev session changes the setting input_format_record_errors_file_path .*: its type on the server is String, .*`,
-		},
-		{
-			name:    "an enumeration, by its type",
-			changed: [][3]string{{"default_table_engine", "DefaultTableEngine", "Log"}},
-			wantErr: `the dev session changes the setting default_table_engine .*: its type on the server is DefaultTableEngine, .*`,
-		},
-		{
-			name:    "the query cache",
-			changed: [][3]string{{"use_query_cache", "Bool", "1"}},
-			wantErr: `the dev session changes the setting use_query_cache .*: it lets the server keep the statement's result .*`,
-		},
-		{
-			name: "the refused setting after accepted ones",
+			name: "limit, beside what 26.11 lists for its read",
 			changed: [][3]string{
-				{"database", "String", "ptah_dev"}, {"max_execution_time", "Seconds", "60"},
-				{"implicit_select", "Bool", "true"},
+				{"extremes", "0", "0"}, {"max_result_rows", "0", "0"}, {"max_result_bytes", "0", "0"}, {"limit", "0", "0"}, {"offset", "0", "0"},
+				{"database", "ptah_dev", ""}, {"enable_producing_buckets_out_of_order_in_aggregation", "0", "1"},
 			},
-			trusted: true,
-			wantErr: `the dev session changes the setting implicit_select .*: the server runs a statement that begins with an expression .*`,
+			listed: `limit \(the server lists it and hides its value from this read\), offset \(the server lists it and hides its value from this read\)`,
 		},
-		{
-			name:    "a value with a quote and a line break",
-			changed: [][3]string{{"output_format", "String", "a'b\nc"}},
-			trusted: true,
-			wantErr: `the dev session changes the setting output_format from the server's default \(system.settings reads "a'b\\nc"\).*: it replaces the format .*`,
-		},
+		{name: "extremes on", changed: [][3]string{{"extremes", "1", "0"}, {"limit", "0", "0"}}, listed: `extremes = "1", limit \(.*\)`},
+		{name: "a value with a quote and a line break", changed: [][3]string{{"output_format", "a'b\nc", ""}}, listed: `output_format = "a'b\\nc"`},
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			server := printingServer{sent: new([]string), changed: test.changed, filters: test.filters}
+	for _, trusted := range []bool{false, true} {
+		for _, test := range tests {
+			t.Run(fmt.Sprintf("%s trusted=%t", test.name, trusted), func(t *testing.T) {
+				c := qt.New(t)
+				server := printingServer{sent: new([]string), changed: test.changed, filters: test.filters}
 
-			err := validateSession(c, server, replay.Scope{Database: "ptah_dev", TrustedSQL: test.trusted})
+				err := validateSession(c, server, replay.Scope{Database: "ptah_dev", TrustedSQL: trusted})
 
-			c.Assert(err, qt.ErrorMatches, test.wantErr)
-			c.Assert(err, qt.ErrorIs, replay.ErrRefused)
-		})
+				c.Assert(err, qt.ErrorMatches, sessionRefusal(test.listed))
+				c.Assert(err, qt.ErrorIs, replay.ErrRefused)
+			})
+		}
 	}
 }
 
-// A session that changes only settings a SET of which the guard accepts is
-// accepted, as is one whose refused settings a run that trusts its SQL
-// accepts a SET of.
+// The refusal names every setting the session changes that is not allowed,
+// in the order the server lists them, and none of the allowed ones.
+func TestSessionGuardValidateSession_FailurePathNamesEverySetting(t *testing.T) {
+	c := qt.New(t)
+	server := printingServer{sent: new([]string), changed: [][3]string{
+		{"database", "ptah_dev", ""}, {"flatten_nested", "0", "1"}, {"max_threads", "2", "auto(18)"},
+		{"session_timezone", "America/New_York", ""}, {"log_comment", "x", ""}, {"limit", "0", "0"},
+	}}
+
+	err := validateSession(c, server, replay.Scope{Database: "ptah_dev", TrustedSQL: true})
+
+	c.Assert(err, qt.ErrorMatches, sessionRefusal(`flatten_nested = "0", session_timezone = "America/New_York", `+
+		`limit \(the server lists it and hides its value from this read\)`))
+}
+
+// A session that changes only settings that bound or report the work is
+// accepted on every run: the limits with their overflow modes at throw, the
+// timeouts, threads and block size, the transport and reporting settings,
+// database where it names the URL's database, and what a plain connection
+// carries on 26.11 and on the integration suite's server with Keeper.
 func TestSessionGuardValidateSession_HappyPathChangedSetting(t *testing.T) {
 	tests := []struct {
 		name    string
 		changed [][3]string
 		filters string
-		trusted bool
 	}{
 		{name: "nothing changed"},
 		{
-			name: "what a plain URL changes on 26.11",
+			name: "a settings profile that sets settings to the server's default",
 			changed: [][3]string{
-				{"database", "String", "ptah_dev"}, {"enable_producing_buckets_out_of_order_in_aggregation", "Bool", "0"},
+				{"join_use_nulls", "0", "0"}, {"database_replicated_allow_only_replicated_engine", "0", "0"},
+				{"session_timezone", "", ""},
 			},
 		},
-		{name: "a number", changed: [][3]string{{"max_execution_time", "Seconds", "60"}}},
-		{name: "readonly", changed: [][3]string{{"readonly", "UInt64", "1"}}},
-		{name: "a listed text setting", changed: [][3]string{{"date_time_input_format", "DateTimeInputFormat", "best_effort"}}},
-		{name: "a grammar setting turned off", changed: [][3]string{{"implicit_select", "Bool", "0"}}},
-		{name: "the query cache turned off", changed: [][3]string{{"use_query_cache", "Bool", "false"}}},
-		{name: "an overflow mode that throws", changed: [][3]string{{"read_overflow_mode", "OverflowMode", "throw"}}, trusted: true},
+		{
+			name:    "what 26.11 lists at their defaults for a read under a limit",
+			changed: [][3]string{{"extremes", "0", "0"}, {"max_result_rows", "0", "0"}, {"max_result_bytes", "0", "0"}},
+		},
 		{name: "empty table filters", filters: "{}"},
-		{name: "a text setting on a trusted run", changed: [][3]string{{"format_schema_source", "String", "query"}}, trusted: true},
-		{name: "the query cache on a trusted run", changed: [][3]string{{"use_query_cache", "Bool", "1"}}, trusted: true},
+		{
+			name:    "what a plain connection changes on 26.11",
+			changed: [][3]string{{"database", "ptah_dev", ""}, {"enable_producing_buckets_out_of_order_in_aggregation", "0", "1"}},
+		},
+		{
+			name: "what a plain connection changes on the server with Keeper",
+			changed: [][3]string{
+				{"database", "ptah_dev", ""}, {"database_replicated_allow_only_replicated_engine", "1", "0"},
+				{"enable_producing_buckets_out_of_order_in_aggregation", "0", "1"},
+			},
+		},
+		{
+			name: "limits",
+			changed: [][3]string{
+				{"max_execution_time", "60", "0"}, {"max_memory_usage", "10000000000", "0"}, {"max_rows_to_read", "1000", "0"},
+				{"max_query_size", "1048576", "262144"}, {"max_partitions_per_insert_block", "1000", "100"}, {"readonly", "1", "0"},
+			},
+		},
+		{
+			name:    "limits with their overflow modes at throw",
+			changed: [][3]string{{"max_result_rows", "10", "0"}, {"result_overflow_mode", "throw", "throw"}, {"timeout_overflow_mode", "throw", "throw"}},
+		},
+		{
+			name: "timeouts, threads and block size",
+			changed: [][3]string{
+				{"max_threads", "2", "auto(18)"}, {"max_insert_threads", "4", "auto(18)"}, {"max_block_size", "7", "65409"},
+				{"receive_timeout", "600", "300"}, {"lock_acquire_timeout", "30", "120"},
+			},
+		},
+		{name: "transport", changed: [][3]string{{"network_compression_method", "zstd", "ZSTD"}, {"max_network_bandwidth", "1000000", "0"}}},
+		{name: "reporting", changed: [][3]string{{"log_comment", "x", ""}, {"send_logs_level", "trace", "fatal"}, {"log_queries", "0", "1"}}},
+		{
+			name:    "the bounded URL the engine test replays",
+			changed: [][3]string{{"log_comment", "x", ""}, {"max_execution_time", "60", "0"}, {"max_threads", "2", "auto(18)"}},
+		},
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			server := printingServer{sent: new([]string), changed: test.changed, filters: test.filters}
+	for _, trusted := range []bool{false, true} {
+		for _, test := range tests {
+			t.Run(fmt.Sprintf("%s trusted=%t", test.name, trusted), func(t *testing.T) {
+				c := qt.New(t)
+				server := printingServer{sent: new([]string), changed: test.changed, filters: test.filters}
 
-			err := validateSession(c, server, replay.Scope{Database: "ptah_dev", TrustedSQL: test.trusted})
+				err := validateSession(c, server, replay.Scope{Database: "ptah_dev", TrustedSQL: trusted})
 
-			c.Assert(err, qt.IsNil)
-		})
+				c.Assert(err, qt.IsNil)
+			})
+		}
 	}
 }
 
@@ -240,8 +237,10 @@ func TestSessionGuardValidateSession_FailurePathUnreadable(t *testing.T) {
 				`anything but clickhouse, or sets use_query_cache: remove the setting from the URL or the profile`,
 		},
 		{name: "filters that are not hex", text: "{}\n", wantErr: `read the settings the dev session changes: additional_table_filters: .*`},
-		{name: "a line without a type", text: "7B7D\nmax_threads", wantErr: `read the settings the dev session changes: the server listed "max_threads"`},
-		{name: "a value that is not hex", text: "7B7D\nmax_threads\tMaxThreads\t2", wantErr: `.*: the server listed "max_threads\\tMaxThreads\\t2"`},
+		{name: "a line without a value", text: "7B7D\nmax_threads", wantErr: `read the settings the dev session changes: the server listed "max_threads"`},
+		{name: "a value that is not hex", text: "7B7D\nmax_threads\tzz\t30", wantErr: `.*: the server listed "max_threads\\tzz\\t30"`},
+		{name: "a line without a default", text: "7B7D\nmax_threads\t32", wantErr: `.*: the server listed "max_threads\\t32"`},
+		{name: "a default that is not hex", text: "7B7D\nmax_threads\t32\tzz", wantErr: `.*: the server listed "max_threads\\t32\\tzz"`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

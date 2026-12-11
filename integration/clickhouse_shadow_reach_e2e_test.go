@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"slices"
@@ -1079,13 +1080,13 @@ func TestCheckpointShadowRefusesSettingsAfterTheFormatE2E(t *testing.T) {
 			name:       "the setting on the connection, rows after FORMAT",
 			connection: "?allow_settings_after_format_in_insert=1",
 			rows:       "FORMAT CSV SETTINGS %s\n\"a\"\n1",
-			wantErr:    `(?s).*the dev session changes the setting allow_settings_after_format_in_insert .*`,
+			wantErr:    sessionSettingRefusal(`allow_settings_after_format_in_insert = "1"`),
 		},
 		{
 			name:       "the setting on the connection, rows after VALUES",
 			connection: "?allow_settings_after_format_in_insert=1",
 			rows:       "VALUES SETTINGS %s ('a'), ('1')",
-			wantErr:    `(?s).*the dev session changes the setting allow_settings_after_format_in_insert .*`,
+			wantErr:    sessionSettingRefusal(`allow_settings_after_format_in_insert = "1"`),
 		},
 	}
 
@@ -1199,65 +1200,104 @@ func TestCheckpointShadowRefusesAnUnreadCharacterE2E(t *testing.T) {
 	}
 }
 
+// sessionSettingRefusal is the pattern of the replay's refusal of a dev
+// session that changes the settings listed, as the refusal names them.
+func sessionSettingRefusal(listed string) string {
+	return `(?s).*the dev session changes settings from the server's defaults, .*: ` + listed +
+		`; remove each from the URL, or give the dev connection a user whose settings profile leaves it at the ` +
+		`server's default; a history that needs one sets it with SET or SETTINGS.*`
+}
+
 // A setting the shadow URL's query string sets holds for every statement of
 // the session, as a SET at the start of the run would, and the replay refuses
-// a session that changes one it refuses a SET of, before it runs a statement.
+// a session that changes one that does more than bound or report the work,
+// before it runs a statement. Under flatten_nested=0 the server keeps the
+// Nested column that it splits into arrays otherwise, and under
+// session_timezone=America/New_York the INSERT stores another instant, so
+// either history replays on the connection as it would run nowhere else.
 func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
+	const (
+		nested  = "CREATE TABLE nested_t (n Nested(a UInt8, b String)) ENGINE = MergeTree ORDER BY tuple()"
+		instant = "INSERT INTO local_t SELECT toString(toUnixTimestamp(toDateTime('2026-01-01 00:00:00')))"
+	)
 	tests := []struct {
 		name       string
 		engine     dbtarget.Engine
 		connection string
-		insert     string
+		step       string
 		wantErr    string
 	}{
 		{
 			name:       "26.11/a format override",
 			engine:     dbtarget.ClickHouse,
 			connection: "?input_format=Values",
-			insert:     "INSERT INTO local_t FORMAT CSV\n(toString(throwIf(1, 'x')))",
-			wantErr:    `(?s).*the dev session changes the setting input_format from the server's default \(system.settings reads "Values"\).*`,
+			step:       "INSERT INTO local_t FORMAT CSV\n(toString(throwIf(1, 'x')))",
+			wantErr:    sessionSettingRefusal(`input_format = "Values"`),
 		},
 		{
 			name:       "26.11/settings after the format",
 			engine:     dbtarget.ClickHouse,
 			connection: "?allow_settings_after_format_in_insert=1",
-			insert:     "INSERT INTO local_t VALUES ('a')",
-			wantErr:    `(?s).*the dev session changes the setting allow_settings_after_format_in_insert .*`,
+			step:       "INSERT INTO local_t VALUES ('a')",
+			wantErr:    sessionSettingRefusal(`allow_settings_after_format_in_insert = "1"`),
 		},
 		{
 			name:       "24.10/settings after the format",
 			engine:     dbtarget.ClickHouse2410,
 			connection: "?allow_settings_after_format_in_insert=1",
-			insert:     "INSERT INTO local_t VALUES ('a')",
-			wantErr:    `(?s).*the dev session changes the setting allow_settings_after_format_in_insert .*`,
+			step:       "INSERT INTO local_t VALUES ('a')",
+			wantErr:    sessionSettingRefusal(`allow_settings_after_format_in_insert = "1"`),
 		},
 		{
 			name:       "26.11/an offset that empties every read",
 			engine:     dbtarget.ClickHouse,
 			connection: "?offset=1",
-			insert:     "INSERT INTO local_t VALUES ('a')",
+			step:       "INSERT INTO local_t VALUES ('a')",
 			wantErr:    `(?s).*sql: no rows in result set; the server refuses or empties every query of a session whose URL .*offset.*`,
 		},
 		{
 			name:       "24.10/another dialect",
 			engine:     dbtarget.ClickHouse2410,
 			connection: "?dialect=kusto",
-			insert:     "INSERT INTO local_t VALUES ('a')",
+			step:       "INSERT INTO local_t VALUES ('a')",
 			wantErr:    `(?s).*code: 62, .*; the server refuses or empties every query of a session whose URL query string or settings profile sets dialect .*`,
 		},
 		{
 			name:       "26.11/table filters that hide the changed settings",
 			engine:     dbtarget.ClickHouse,
 			connection: "?additional_table_filters=%7B%27system.settings%27%3A%27NOT%20changed%27%7D",
-			insert:     "INSERT INTO local_t VALUES ('a')",
-			wantErr:    `(?s).*the dev session changes the setting additional_table_filters .*`,
+			step:       "INSERT INTO local_t VALUES ('a')",
+			wantErr:    sessionSettingRefusal(`additional_table_filters = "\{'system.settings':'NOT changed'\}"`),
 		},
 		{
 			name:       "24.10/table filters that hide the changed settings",
 			engine:     dbtarget.ClickHouse2410,
 			connection: "?additional_table_filters=%7B%27system.settings%27%3A%27NOT%20changed%27%7D",
-			insert:     "INSERT INTO local_t VALUES ('a')",
-			wantErr:    `(?s).*the dev session changes the setting additional_table_filters .*`,
+			step:       "INSERT INTO local_t VALUES ('a')",
+			wantErr:    sessionSettingRefusal(`additional_table_filters = "\{'system.settings':'NOT changed'\}"`),
+		},
+		{name: "26.11/a Nested column kept", engine: dbtarget.ClickHouse, connection: "?flatten_nested=0", step: nested, wantErr: sessionSettingRefusal(`flatten_nested = "0"`)},
+		{name: "24.10/a Nested column kept", engine: dbtarget.ClickHouse2410, connection: "?flatten_nested=0", step: nested, wantErr: sessionSettingRefusal(`flatten_nested = "0"`)},
+		{
+			name:       "26.11/a session time zone",
+			engine:     dbtarget.ClickHouse,
+			connection: "?session_timezone=America/New_York",
+			step:       instant,
+			wantErr:    sessionSettingRefusal(`session_timezone = "America/New_York"`),
+		},
+		{
+			name:       "24.10/a session time zone",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?session_timezone=America/New_York",
+			step:       instant,
+			wantErr:    sessionSettingRefusal(`session_timezone = "America/New_York"`),
+		},
+		{
+			name:       "26.11/every refused setting named, the bounding ones left out",
+			engine:     dbtarget.ClickHouse,
+			connection: "?session_timezone=America/New_York&max_threads=2&flatten_nested=0",
+			step:       nested,
+			wantErr:    sessionSettingRefusal(`flatten_nested = "0", session_timezone = "America/New_York"`),
 		},
 	}
 
@@ -1267,7 +1307,7 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 			dir := writeStepDirectory(c, [][]string{
 				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
-				{test.insert},
+				{test.step},
 			})
 
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: inlineDiskTimeout},
@@ -1285,17 +1325,22 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 
 // A setting of the shadow URL under which a statement succeeds while the
 // server drops or defers its work is refused before the replay runs a
-// statement, on a run that trusts its SQL too. Each history fails as written:
-// the INSERT's throwIf fires, or its second CSV row has a field too many.
-// Under async_insert=1&wait_for_async_insert=0 the INSERT returns success and
-// stores nothing, and under input_format_allow_errors_num=100 it stores the
-// first row alone.
+// statement, on a run that trusts its SQL too, like any setting that does more
+// than bound or report the work. Each history fails as written: the INSERT's
+// throwIf fires, or its second CSV row has a field too many. Under
+// async_insert=1&wait_for_async_insert=0 the INSERT returns success and stores
+// nothing, and under input_format_allow_errors_num=100 it stores the first row
+// alone. async_insert is on by default on 26.11, so that line lists only
+// wait_for_async_insert as changed.
 func TestCheckpointShadowRefusesASettingThatHidesFailedWorkE2E(t *testing.T) {
 	const (
 		asyncInsert = "INSERT INTO local_t VALUES (toString(throwIf(1, 'x')))"
 		badCSVRow   = "INSERT INTO local_t FORMAT CSV\n\"a\"\n\"b\",\"c\""
-		asyncErr    = `(?s).*the dev session sets wait_for_async_insert to "0", .*: INSERT returns before the server parses or writes its rows: .*; remove the setting from the URL or the profile.*`
-		errorsErr   = `(?s).*the dev session sets input_format_allow_errors_num to "100", .*: INSERT drops up to that many rows it cannot parse: .*; remove the setting from the URL or the profile.*`
+	)
+	var (
+		async2611Err = sessionSettingRefusal(`wait_for_async_insert = "0"`)
+		async2410Err = sessionSettingRefusal(`async_insert = "1", wait_for_async_insert = "0"`)
+		errorsErr    = sessionSettingRefusal(`input_format_allow_errors_num = "100"`)
 	)
 	trusted := []string{"PTAH_TRUST_REPLAY_SQL=1"}
 	tests := []struct {
@@ -1306,11 +1351,11 @@ func TestCheckpointShadowRefusesASettingThatHidesFailedWorkE2E(t *testing.T) {
 		env        []string
 		wantErr    string
 	}{
-		{name: "26.11/an async insert that does not wait", engine: dbtarget.ClickHouse, connection: "?async_insert=1&wait_for_async_insert=0", insert: asyncInsert, wantErr: asyncErr},
-		{name: "24.10/an async insert that does not wait", engine: dbtarget.ClickHouse2410, connection: "?async_insert=1&wait_for_async_insert=0", insert: asyncInsert, wantErr: asyncErr},
+		{name: "26.11/an async insert that does not wait", engine: dbtarget.ClickHouse, connection: "?async_insert=1&wait_for_async_insert=0", insert: asyncInsert, wantErr: async2611Err},
+		{name: "24.10/an async insert that does not wait", engine: dbtarget.ClickHouse2410, connection: "?async_insert=1&wait_for_async_insert=0", insert: asyncInsert, wantErr: async2410Err},
 		{name: "26.11/rows dropped as errors", engine: dbtarget.ClickHouse, connection: "?input_format_allow_errors_num=100", insert: badCSVRow, wantErr: errorsErr},
 		{name: "24.10/rows dropped as errors", engine: dbtarget.ClickHouse2410, connection: "?input_format_allow_errors_num=100", insert: badCSVRow, wantErr: errorsErr},
-		{name: "26.11 trusted/an async insert that does not wait", engine: dbtarget.ClickHouse, connection: "?async_insert=1&wait_for_async_insert=0", insert: asyncInsert, env: trusted, wantErr: asyncErr},
+		{name: "26.11 trusted/an async insert that does not wait", engine: dbtarget.ClickHouse, connection: "?async_insert=1&wait_for_async_insert=0", insert: asyncInsert, env: trusted, wantErr: async2611Err},
 		{name: "24.10 trusted/rows dropped as errors", engine: dbtarget.ClickHouse2410, connection: "?input_format_allow_errors_num=100", insert: badCSVRow, env: trusted, wantErr: errorsErr},
 	}
 
@@ -1385,15 +1430,23 @@ func TestCheckpointShadowReplaysABOMLedCSVE2E(t *testing.T) {
 	}
 }
 
-// A number the shadow URL's query string sets changes nothing the replay
-// reads, and the history replays on both lines.
-func TestCheckpointShadowReplaysWithANumberOnTheConnectionE2E(t *testing.T) {
+// A plain dev connection replays on both lines and on the server with Keeper
+// whose default profile sets database_replicated_allow_only_replicated_engine,
+// and so does one whose query string sets only settings that bound or report
+// the work.
+func TestCheckpointShadowReplaysOnABoundedConnectionE2E(t *testing.T) {
+	const bounded = "?max_execution_time=60&max_threads=2&log_comment=x"
 	tests := []struct {
-		name   string
-		engine dbtarget.Engine
+		name       string
+		engine     dbtarget.Engine
+		connection string
 	}{
-		{name: "26.11", engine: dbtarget.ClickHouse},
-		{name: "24.10", engine: dbtarget.ClickHouse2410},
+		{name: "26.11/a plain connection", engine: dbtarget.ClickHouse},
+		{name: "24.10/a plain connection", engine: dbtarget.ClickHouse2410},
+		{name: "26.11 with Keeper/a plain connection", engine: dbtarget.ClickHouseKeeper},
+		{name: "26.11/limits, threads and a log comment", engine: dbtarget.ClickHouse, connection: bounded},
+		{name: "24.10/limits, threads and a log comment", engine: dbtarget.ClickHouse2410, connection: bounded},
+		{name: "26.11 with Keeper/limits, threads and a log comment", engine: dbtarget.ClickHouseKeeper, connection: bounded},
 	}
 
 	for _, test := range tests {
@@ -1408,7 +1461,109 @@ func TestCheckpointShadowReplaysWithANumberOnTheConnectionE2E(t *testing.T) {
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
 				"migrations", "checkpoint",
 				"--migrations-dir", dir,
-				"--shadow-db", shadow+"?max_execution_time=60",
+				"--shadow-db", shadow+test.connection,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+		})
+	}
+}
+
+// profileUser creates a settings profile that sets settings, and a user with
+// it who holds every privilege on the database shadow names, drops both when
+// the test ends, and returns shadow connected as that user: a user and a
+// profile outlive the database.
+func profileUser(c *qt.C, adminURL, shadow, settings string) string {
+	c.Helper()
+	admin := connectDevDialect(c, adminURL)
+	database := databaseNameOf(c, shadow)
+	name := "ptah_" + database
+	for _, statement := range []string{
+		"CREATE SETTINGS PROFILE " + name + " SETTINGS " + settings,
+		"CREATE USER " + name + " IDENTIFIED BY '" + connectingRolePassword + "' SETTINGS PROFILE '" + name + "'",
+		"GRANT ALL ON " + database + ".* TO " + name,
+	} {
+		_, err := admin.ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	}
+	c.Cleanup(func() {
+		_, userErr := admin.ExecContext(context.WithoutCancel(c.Context()), "DROP USER IF EXISTS "+name)
+		_, profileErr := admin.ExecContext(context.WithoutCancel(c.Context()), "DROP SETTINGS PROFILE IF EXISTS "+name)
+		c.Check(userErr, qt.IsNil)
+		c.Check(profileErr, qt.IsNil)
+	})
+	return connectedAs(c, shadow, name)
+}
+
+// A settings profile of the dev connection's user that sets a setting outside
+// the bounding families refuses the session as the URL's query string does,
+// before the replay runs a statement.
+func TestCheckpointShadowRefusesAProfileSettingE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+		{name: "26.11 with Keeper", engine: dbtarget.ClickHouseKeeper},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			connection := profileUser(c, adminURL, shadow, "join_use_nulls = 1")
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+				{"INSERT INTO local_t VALUES ('a')"},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", connection,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, sessionSettingRefusal(`join_use_nulls = "1"`))
+		})
+	}
+}
+
+// A settings profile that sets a setting to the server's default leaves the
+// session under that default, and the server lists the setting as changed
+// with it. The history replays: on the server with Keeper, whose default
+// profile sets database_replicated_allow_only_replicated_engine to 1, a user's
+// own profile that sets it back to 0 is the remedy the refusal gives.
+func TestCheckpointShadowReplaysUnderAProfileAtTheDefaultsE2E(t *testing.T) {
+	const atDefaults = "join_use_nulls = 0, flatten_nested = 1, database_replicated_allow_only_replicated_engine = 0"
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+		{name: "26.11 with Keeper", engine: dbtarget.ClickHouseKeeper},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			connection := profileUser(c, adminURL, shadow, atDefaults)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+				{"INSERT INTO local_t VALUES ('a')"},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", connection,
 				"--dry-run",
 			)
 

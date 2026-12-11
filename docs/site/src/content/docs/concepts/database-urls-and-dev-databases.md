@@ -1108,9 +1108,7 @@ accepts:
   type on the server is not a number, a boolean or a span of time, the query
   cache turned on, `INSERT` rows that begin with the word `SETTINGS`, a space
   or a format character outside ASCII between tokens, `BACKUP`, `FREEZE`,
-  `UNFREEZE`, `FETCH PARTITION` and `FETCH PART`, and `INTO OUTFILE`. The dev
-  URL's query string and the user's settings profile are held to the same
-  rules as a `SET`;
+  `UNFREEZE`, `FETCH PARTITION` and `FETCH PART`, and `INTO OUTFILE`;
 - on SQLite, `VACUUM INTO`.
 
 A refusal that protects the run itself stays under trust. That covers a
@@ -1133,13 +1131,13 @@ so do a statement the server reads otherwise than the guard, a
 `allow_settings_after_format_in_insert` or `implicit_select` turned on: the
 guard cannot say where such a statement acts. A `SET` that changes what the guard's own reads
 of the session return, or the format the server reads a statement's rows in,
-and a setting whose value is a map, stay refused too, and so does a session
-whose URL or settings profile sets one of them. So does a session whose URL or
-settings profile sets a setting under which a statement succeeds while the
-server drops, defers or skips its work, such as `wait_for_async_insert = 0`:
-the setting is not part of the history, and a replay under it does not show
-what the history does. The [ClickHouse page](../../databases/clickhouse/) lists
-them.
+and a setting whose value is a map, stay refused too. So does a session whose
+URL or settings profile changes a setting from the server's default, unless
+the setting only bounds or reports the work, such as a limit, a timeout or
+`log_comment`: the setting is not part of the history, and a replay under it,
+such as `wait_for_async_insert = 0` or `flatten_nested = 0`, does not show what
+the history does. The [ClickHouse page](../../databases/clickhouse/) lists the
+settings the replay allows.
 
 On MySQL and MariaDB these refusals hold for a statement as the history writes
 it. The guard does not read the SQL that a statement builds and runs, and

@@ -777,28 +777,79 @@ the statement; `readonly` makes later writes fail, which fails the replay.
 A setting in the dev URL's query string holds for every statement of the
 session, as a `SET` at the start of the replay would: the ClickHouse driver
 sends each query parameter it does not know to the server as a setting. A
-settings profile of the connection's user does the same. Measured on 26.11, a
-shadow URL that ends in `?input_format=Values` makes the server evaluate the
-rows of `INSERT INTO t FORMAT CSV` as SQL.
+settings profile of the connection's user does the same. Production runs the
+history under its own settings, so a replay under other settings does not show
+what the history does. Measured on 26.11 and 24.10:
+
+- `?flatten_nested=0` keeps a `Nested` column that the server otherwise splits
+  into arrays;
+- `?session_timezone=America/New_York` stores another instant for
+  `toDateTime('2026-01-01 00:00:00')`;
+- `?async_insert=1&wait_for_async_insert=0` returns success for an `INSERT`
+  whose `throwIf` fires, and stores nothing;
+- `?input_format_allow_errors_num=100` drops the rows an `INSERT` cannot parse;
+- `?alter_sync=0` returns an `ALTER` before its mutation runs, so a conversion
+  that fails returns success;
+- `?ignore_drop_queries_probability=1` returns success for `DROP TABLE` and
+  keeps the table;
+- on 26.11, `?input_format=Values` makes the server evaluate the rows of
+  `INSERT INTO t FORMAT CSV` as SQL.
+
+More than 150 settings of 26.11 change a column's type, a format's defaults, a
+function's result or what an `INSERT` accepts. So the replay does not keep a
+list of the settings it refuses. It keeps a list of the settings it allows.
 
 Before it replays a statement, the replay reads the settings the session
-changes from the server's defaults, `SELECT name, value, type FROM
-system.settings WHERE changed`, and decides each one as it decides a `SET` of
-it. A setting a `SET` of which is refused on every run refuses the session on
-every run, `PTAH_TRUST_REPLAY_SQL=1` included: the text, format, read and
-grammar settings above, a `dialect` other than `'clickhouse'`, and a map. On a
-run that does not trust its SQL, the type rule and the query cache refusal
-apply too. `database` replays where it names the database the URL selects,
-which is the value the URL gives it.
+changes, from `system.settings WHERE changed`. It refuses the session when one
+of them is outside the families below, on every run, `PTAH_TRUST_REPLAY_SQL=1`
+included. A setting whose value is the server's default changes nothing and
+replays. A history that needs another setting writes it with `SET` or
+`SETTINGS`. The rules above decide those statements, and production runs them
+the same way.
+
+The allowed families bound or report the work and change nothing else:
+
+- **Limits** whose breach fails the statement, such as `max_execution_time`,
+  `max_memory_usage`, `max_rows_to_read`, `max_result_rows`, `max_query_size`,
+  `max_partitions_per_insert_block` and `readonly`. A statement over a limit
+  fails and writes no row. A statement under it runs as it would without the
+  limit.
+- **Overflow modes**, such as `read_overflow_mode`, at `'throw'` only. Under
+  `'break'`, `max_rows_to_read = 5` cuts an `INSERT ... SELECT` short and
+  returns success.
+- **Timeouts and threads**, such as `connect_timeout`, `receive_timeout`,
+  `lock_acquire_timeout`, `max_threads`, `max_insert_threads`,
+  `max_block_size` and `priority`. `distributed_ddl_task_timeout` is not one of
+  them: at `0`, an `ON CLUSTER` statement returns before a host runs it.
+- **Transport**: `network_compression_method`,
+  `network_zstd_compression_level`, `enable_http_compression` and
+  `max_network_bandwidth`.
+- **Reporting**, such as `log_comment`, `log_queries`, `send_logs_level`,
+  `send_progress_in_http_headers`, `send_profile_events`, and the OpenTelemetry
+  and query profiler settings.
+- **`database`**, where it names the database the URL selects.
+- **What a plain connection carries.** On 26.11 the server sets
+  `enable_producing_buckets_out_of_order_in_aggregation` to `0` for the
+  driver's connection; 24.10 changes nothing.
+  `database_replicated_allow_only_replicated_engine = 1`, which a default
+  profile may set, refuses a table engine that is not replicated in a
+  `Replicated` database, and replays too.
+
+The refusal names every refused setting, with its value:
 
 ```text
-the dev session changes the setting input_format from the server's default (system.settings reads "Values"), which the dev URL's query string or a settings profile of the connection's user sets, and the clickhouse replay guard refuses a SET of it: it replaces the format the statement names, so the server reads the statement's rows in a format the guard did not read them with: with input_format = 'Values', the rows of FORMAT CSV are SQL expressions the server evaluates; remove the setting from the URL or the profile
+Error: checkpoint generation failed: the dev session changes settings from the server's defaults, which the dev URL's query string or a settings profile of the connection's user sets, not the history, and the clickhouse replay guard runs a history only under the server's defaults, apart from settings that bound or report the work: flatten_nested = "0", session_timezone = "America/New_York"; remove each from the URL, or give the dev connection a user whose settings profile leaves it at the server's default; a history that needs one sets it with SET or SETTINGS
 ```
 
-A plain URL changes no setting on 24.10. On 26.11 it changes `database`, and
-`enable_producing_buckets_out_of_order_in_aggregation`, a boolean the server
-sets for the driver's connection; both replay. A number in the query string,
-such as `?max_execution_time=60`, replays.
+On a managed server, the default settings profile may change a setting outside
+these families, and every user inherits it, a user with a profile of its own
+included. Give the dev connection a user whose own settings profile sets the
+setting back to the server's default. The server then lists the setting as
+changed, with the default value, and the replay reads it as unchanged.
+Measured on 26.11:
+a user whose profile sets `database_replicated_allow_only_replicated_engine`
+to `0` on a server whose default profile sets `1` lists it as `0`, and the
+replay runs.
 
 Some settings change the read itself, and the replay names them where it can:
 
@@ -807,59 +858,12 @@ Some settings change the read itself, and the replay names them where it can:
   that sets it;
 - `limit`, `offset` and `page` read as `0` inside the query that reads them,
   since the server applies them to that query's result, so the refusal says
-  that the setting is set and that the server hides its value from the read;
+  that the server lists the setting and hides its value. With `limit` set, the
+  server lists `offset` too;
 - `offset`, `page` and `additional_result_filter = '0'` leave every read with
   no row, and `dialect` and `use_query_cache` make the server refuse every
   read. The connection's first read, of the server's version, then fails, and
   the error names these settings.
-
-### Settings that hide failed work
-
-A setting of the dev URL's query string or of the user's settings profile is
-not part of the history: production runs the history under its own settings.
-Some settings let a statement succeed while the server drops, defers or skips
-the work it asks for, and a replay under one of them reports success for a
-history that fails as written. The replay refuses a dev session that sets one
-on every run, `PTAH_TRUST_REPLAY_SQL=1` included. A history that writes the
-setting in its own `SET` or `SETTINGS` keeps it, because production runs that
-statement the same way.
-
-Each value below was measured on 26.11 and 24.10, unless the row says
-otherwise, with a statement that fails or waits under the server's default and
-returns success under the value.
-
-- `wait_for_async_insert`, refused at `0`. An `INSERT` returns before its rows are parsed or written, and a row whose `throwIf` fires is dropped. On 26.11 `async_insert` is on by default.
-- `input_format_allow_errors_num` and `input_format_allow_errors_ratio`, refused at any value other than `0`. An `INSERT` drops the rows it cannot parse and stores the rest.
-- `input_format_csv_use_default_on_bad_values`, refused at `1`. A CSV value that does not parse is stored as the column's default.
-- `input_format_csv_skip_first_lines` and `input_format_tsv_skip_first_lines`, refused at any value other than `0`. An `INSERT` drops that many lines of its rows.
-- `format_regexp_skip_unmatched`, refused at `1`. `FORMAT Regexp` drops a line the expression does not match.
-- `input_format_ipv4_default_on_conversion_error` and `input_format_ipv6_default_on_conversion_error`, refused at `1`. A row of `VALUES` stores the zero address for a value that does not parse.
-- `cast_ipv4_ipv6_default_on_conversion_error`, refused at `1`. `CAST` to `IPv4` or `IPv6` returns the zero address for a value that does not parse.
-- `materialized_views_ignore_errors`, refused at `1`. An `INSERT` succeeds when a materialized view fails, and the view's target misses the rows.
-- `ignore_materialized_views_with_dropped_target_table`, refused at `1`. An `INSERT` skips a materialized view whose target table is gone.
-- `materialize_skip_indexes_on_insert`, refused at `0`. An `INSERT` builds no data skipping index, so an index expression that fails fails nothing.
-- `exclude_materialize_skip_indexes_on_insert`, refused at any value other than an empty string. The same, for the indexes it names. 26.11 only.
-- `alter_sync` and `replication_alter_partitions_sync`, refused at `0`. `ALTER` returns before its mutation runs, so a `MODIFY COLUMN` whose conversion fails returns success.
-- `lightweight_deletes_sync`, refused at `0`. `DELETE FROM` returns before its mutation runs.
-- `skip_unavailable_shards`, refused at `1`. A read of a shard the server cannot reach returns no rows. Measured on 24.10.
-- `insert_deduplication_token`, refused at any value other than an empty string. A replicated table drops each `INSERT` of the session after the first as a duplicate. Measured on 26.11.
-- `distributed_ddl_task_timeout`, refused at `0`. An `ON CLUSTER` statement returns before a host runs it. Measured on 26.11.
-- `distributed_ddl_output_mode`, refused at `'never_throw'`. An `ON CLUSTER` statement that fails on a host returns success. Measured on 26.11.
-- `ignore_drop_queries_probability`, refused at any value other than `0`. `DROP TABLE` returns success and leaves the table.
-- `create_index_ignore_unique`, refused at `1`. `CREATE UNIQUE INDEX` creates an index that is not unique.
-- `compatibility_ignore_auto_increment_in_create_table`, refused at `1`. `CREATE TABLE` drops `AUTO_INCREMENT` and creates the column without it.
-
-```text
-Error: checkpoint generation failed: the dev session sets wait_for_async_insert to "0", which the dev URL's query string or a settings profile of the connection's user sets, not the history: INSERT returns before the server parses or writes its rows: INSERT ... VALUES (1, toString(throwIf(1, 'x'))) returns success and stores nothing; a replay under it reports success for work the server drops, defers or skips, so it does not show what the history does; remove the setting from the URL or the profile
-```
-
-Other values of these settings replay, such as `alter_sync = 2`. So does
-`async_insert = 1` with `wait_for_async_insert = 1`, under which a row that
-fails still fails the `INSERT`. `throw_on_max_partitions_per_insert_block = 0`,
-`throw_if_no_data_to_insert = 0` and the `*_skip_trailing_empty_lines`
-settings let a statement succeed that fails under the default, but the server
-writes every row, as it does under a raised limit, which the URL may set too.
-An overflow mode other than `'throw'` is refused by the rule for a `SET` of it.
 
 ### Characters between tokens
 
