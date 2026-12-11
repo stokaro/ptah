@@ -269,7 +269,7 @@ func TestOpen_FailurePath(t *testing.T) {
 
 			c.Assert(err, qt.ErrorIs, dataset.ErrRefused)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
-			c.Assert(strings.Contains(err.Error(), "@example.com"), qt.IsFalse)
+			c.Assert(err.Error(), qt.Not(qt.Contains), "@example.com")
 			c.Assert(opened, qt.IsNil)
 		})
 	}

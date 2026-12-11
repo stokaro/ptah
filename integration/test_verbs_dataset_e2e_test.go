@@ -150,14 +150,14 @@ func TestMigrationsTestDataset_ProfilesOverAMaskedSample(t *testing.T) {
 			c.Assert(loaded.Tables[0].Masks[0].Method, qt.Equals, "HASH")
 			c.Assert(loaded.Tables[1].RowsLoaded, qt.Equals, preparation.Tables[1].Rows)
 			c.Assert(loaded.Tables[1].RowsLoaded <= 10, qt.IsTrue)
-			c.Assert(strings.Contains(stdout, "example.com"), qt.IsFalse)
-			c.Assert(strings.Contains(stdout, "e2e-dataset-salt"), qt.IsFalse)
+			c.Assert(stdout, qt.Not(qt.Contains), "example.com")
+			c.Assert(stdout, qt.Not(qt.Contains), "e2e-dataset-salt")
 
 			text, _, _, err := runDatasetMigrationsTest(c, server.engine, "text")
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(text, qt.Contains, "public.customers from csv customers.csv sha256:")
-			c.Assert(strings.Contains(text, "example.com"), qt.IsFalse)
+			c.Assert(text, qt.Not(qt.Contains), "example.com")
 		})
 	}
 }

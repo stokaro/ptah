@@ -148,8 +148,8 @@ func TestDataset_LoadsSampledMaskedRowsThatKeepTheirKeys(t *testing.T) {
 			for _, format := range []string{"text", "json", "html"} {
 				rendered, err := report.Render(format)
 				c.Assert(err, qt.IsNil)
-				c.Assert(strings.Contains(rendered, "example.com"), qt.IsFalse, qt.Commentf("format %s", format))
-				c.Assert(strings.Contains(rendered, datasetSalt), qt.IsFalse, qt.Commentf("format %s", format))
+				c.Assert(rendered, qt.Not(qt.Contains), "example.com", qt.Commentf("format %s", format))
+				c.Assert(rendered, qt.Not(qt.Contains), datasetSalt, qt.Commentf("format %s", format))
 			}
 		})
 	}

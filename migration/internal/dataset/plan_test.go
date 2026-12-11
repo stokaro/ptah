@@ -175,7 +175,7 @@ func TestPlan_MasksBeforeWriting(t *testing.T) {
 		{Columns: []string{"phone"}, Method: "PARTIAL", KeepRight: 2},
 		{Columns: []string{"code"}, Method: "REDACT"},
 	})
-	c.Assert(strings.Contains(fmt.Sprint(record), testSalt), qt.IsFalse)
+	c.Assert(fmt.Sprint(record), qt.Not(qt.Contains), testSalt)
 }
 
 // TestPlan_SelectionIgnoresFileOrder samples the same rows from two files
@@ -211,13 +211,11 @@ func TestPlan_KeepsOnlyChildrenOfKeptParents(t *testing.T) {
 
 	kept := engine.column("public.customers", "id")
 	c.Assert(kept, qt.HasLen, 2)
-	var want []string
+	var customerIDs []string
 	for _, line := range strings.Split(strings.TrimSpace(ordersCSV), "\n")[1:] {
-		fields := strings.Split(line, ",")
-		if slices.Contains(kept, fields[1]) {
-			want = append(want, fields[1])
-		}
+		customerIDs = append(customerIDs, strings.Split(line, ",")[1])
 	}
+	want := slices.DeleteFunc(customerIDs, func(id string) bool { return !slices.Contains(kept, id) })
 	got := engine.column("public.orders", "customer_id")
 	slices.Sort(got)
 	slices.Sort(want)
@@ -240,7 +238,7 @@ func TestPlan_MaskedForeignKeysStillJoin(t *testing.T) {
 
 	parents := engine.column("public.customers", "email")
 	for _, child := range engine.column("public.orders", "customer_email") {
-		c.Assert(slices.Contains(parents, child), qt.IsTrue)
+		c.Assert(parents, qt.Contains, child)
 	}
 	c.Assert(engine.column("public.orders", "customer_email"), qt.DeepEquals,
 		[]string{hmacHex("ada@example.com"), hmacHex("bob@example.com")})
@@ -277,14 +275,11 @@ func TestPlan_GeneratesRepeatably(t *testing.T) {
 	c.Assert(ids[0], qt.Equals, "100")
 	c.Assert(ids[199], qt.Equals, "498")
 	orderIDs := first.column("public.events", "order_id")
-	nulls := 0
-	for _, value := range orderIDs {
-		if value == "<nil>" {
-			nulls++
-			continue
-		}
-		c.Assert(slices.Contains([]string{"10", "11", "12", "13", "14"}, value), qt.IsTrue)
+	referenced := slices.DeleteFunc(slices.Clone(orderIDs), func(value string) bool { return value == "<nil>" })
+	for _, value := range referenced {
+		c.Assert([]string{"10", "11", "12", "13", "14"}, qt.Contains, value)
 	}
+	nulls := len(orderIDs) - len(referenced)
 	c.Assert(nulls > 20 && nulls < 80, qt.IsTrue, qt.Commentf("%d NULLs of 200 at a rate of 0.25", nulls))
 	for _, value := range first.column("public.events", "at") {
 		c.Assert(value, qt.Matches, `2024-01-\d\dT\d\d:\d\d:\d\dZ`)
@@ -459,7 +454,7 @@ func TestPlan_FailurePath(t *testing.T) {
 
 			c.Assert(err, qt.ErrorIs, dataset.ErrRefused)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
-			c.Assert(strings.Contains(err.Error(), "@example.com"), qt.IsFalse)
+			c.Assert(err.Error(), qt.Not(qt.Contains), "@example.com")
 			c.Assert(plan, qt.IsNil)
 		})
 	}
