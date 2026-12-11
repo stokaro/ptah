@@ -389,81 +389,144 @@ func tableStatements(nodes []ast.Node) []string {
 	return statements
 }
 
+// holderFixture describes, for [besideTableU], a table u beside t that holds
+// a constraint.
+type holderFixture struct {
+	// schema is the schema of u, the default one where it is empty.
+	schema string
+	// uType is the type the declaration gives u.m, held as int. Where it is
+	// empty, the declaration drops u.
+	uType string
+	// referenced adds c (id, u_m), held with fk_c over u(m), which the
+	// declaration drops, and kept otherwise.
+	referenced bool
+	// held is the constraint u holds, which the declaration drops.
+	held catalog.Constraint
+}
+
 // besideTableU declares t with an unnamed CHECK on n, widened to bigint, and
-// holds it on int under the CHECK the server named, beside u (id, m int)
-// holding the constraints given. Where uType is not empty, the declaration
-// keeps u, without a constraint and with m of uType; where it is empty, the
-// declaration drops u.
-func besideTableU(uType string, held ...catalog.Constraint) (*schemamodel.Database, *catalog.Database) {
+// holds it on int under the CHECK the server named, beside u (id, m int) as
+// fixture describes it.
+func besideTableU(fixture holderFixture) (*schemamodel.Database, *catalog.Database) {
 	desired := widenedTable()
 	desired.Fields[1].Check = "n > 0"
 	current := heldTable()
-	current.Tables = append(current.Tables, catalog.Table{Name: "u", Columns: []catalog.Column{
+	current.Tables = append(current.Tables, catalog.Table{Name: "u", Schema: fixture.schema, Columns: []catalog.Column{
 		{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true},
 		{Name: "m", DataType: "int", IsNullable: "YES"},
 	}})
+	held := fixture.held
+	held.TableName, held.Schema = "u", fixture.schema
 	current.Constraints = []catalog.Constraint{
 		{Name: "CK__t__n__4AB81AF0", TableName: "t", Type: "CHECK", CheckClause: new("n > 0"), GeneratedName: true},
+		held,
 	}
-	for _, constraint := range held {
-		constraint.TableName = "u"
-		current.Constraints = append(current.Constraints, constraint)
+	if fixture.referenced {
+		current.Tables = append(current.Tables, catalog.Table{Name: "c", Columns: []catalog.Column{
+			{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true},
+			{Name: "u_m", DataType: "int", IsNullable: "YES"},
+		}})
+		current.Constraints = append(current.Constraints, catalog.Constraint{
+			Name: "fk_c", TableName: "c", Type: "FOREIGN KEY", ColumnName: "u_m", ColumnNames: []string{"u_m"},
+			ForeignTable: new("u"), ForeignColumn: new("m"), ForeignColumns: []string{"m"},
+		})
+		desired.Tables = append(desired.Tables, schemamodel.Table{StructName: "C", Name: "c", PrimaryKey: []string{"id"}})
+		desired.Fields = append(desired.Fields,
+			schemamodel.Field{StructName: "C", Name: "id", Type: "int", Primary: true},
+			schemamodel.Field{StructName: "C", Name: "u_m", Type: "int", Nullable: true},
+		)
 	}
-	if uType == "" {
+	if fixture.uType == "" {
 		return desired, current
 	}
-	desired.Tables = append(desired.Tables, schemamodel.Table{StructName: "U", Name: "u", PrimaryKey: []string{"id"}})
+	desired.Tables = append(desired.Tables, schemamodel.Table{StructName: "U", Name: "u", Schema: fixture.schema, PrimaryKey: []string{"id"}})
 	desired.Fields = append(desired.Fields,
 		schemamodel.Field{StructName: "U", Name: "id", Type: "int", Primary: true},
-		schemamodel.Field{StructName: "U", Name: "m", Type: uType, Nullable: true},
+		schemamodel.Field{StructName: "U", Name: "m", Type: fixture.uType, Nullable: true},
 	)
 	return desired, current
 }
 
 // TestColumnTypeChangeUnderACheckNameAnotherTableGivesUp_HappyPath changes
 // the type of n under a CHECK the server named, which comes back as t_n_check,
-// while u holds a CHECK of that name that the declaration drops. SQL Server
-// holds constraint names per schema and refuses a second t_n_check with error
-// 2714 while u's stands, so u's CHECK goes ahead of the column change, once,
-// and the removals after the column change leave it alone. Under the default
-// collation T_N_CHECK is the same name. A CHECK of u over a column whose type
-// changes too leaves with the column changes, and only there. The rollback
-// adds t's CHECK back unnamed after its column change and u's after that, once
-// t_n_check is free again. Left with the removals, u's drop runs after the ADD,
-// which fails.
+// while u holds a constraint of that name that the declaration drops. SQL
+// Server holds constraint names per schema and refuses a second t_n_check
+// with error 2714 while u's stands, so u's constraint goes ahead of the column
+// change, once, and the removals after the column change leave it alone.
+//
+//   - Under the default collation T_N_CHECK is the same name.
+//   - A CHECK of u over a column whose type changes too leaves with the column
+//     changes, and only there.
+//   - A foreign key goes the same way: nothing depends on it.
+//   - A unique constraint goes too, after the foreign key c.fk_c over it that
+//     the declaration drops: SQL Server refuses to drop a key a foreign key
+//     references with error 3725.
+//   - In another schema, u's CHECK holds another name, and goes with the
+//     removals after the ADD.
+//
+// The rollback adds t's CHECK back unnamed after its column change and u's
+// constraint after that, once t_n_check is free again, then c.fk_c. Left with
+// the removals, u's drop runs after the ADD, which fails.
 func TestColumnTypeChangeUnderACheckNameAnotherTableGivesUp_HappyPath(t *testing.T) {
+	check := catalog.Constraint{Name: "t_n_check", Type: "CHECK", CheckClause: new("m > 0")}
 	tests := []struct {
 		name     string
-		uType    string
-		held     catalog.Constraint
+		fixture  holderFixture
 		forward  []string
 		rollback []string
 	}{
 		{
-			name: "a CHECK of another table", uType: "int",
-			held:     catalog.Constraint{Name: "t_n_check", Type: "CHECK", CheckClause: new("m > 0")},
+			name:     "a CHECK of another table",
+			fixture:  holderFixture{uType: "int", held: check},
 			forward:  []string{"t: drop CK__t__n__4AB81AF0", "u: drop t_n_check", "t: alter n", "t: add t_n_check"},
 			rollback: []string{"t: drop t_n_check", "t: alter n", "t: add (unnamed)", "u: add t_n_check"},
 		},
 		{
-			name: "a CHECK of another table in another case", uType: "int",
-			held:     catalog.Constraint{Name: "T_N_CHECK", Type: "CHECK", CheckClause: new("m > 0")},
+			name: "a CHECK of another table in another case",
+			fixture: holderFixture{uType: "int", held: catalog.Constraint{
+				Name: "T_N_CHECK", Type: "CHECK", CheckClause: new("m > 0"),
+			}},
 			forward:  []string{"t: drop CK__t__n__4AB81AF0", "u: drop T_N_CHECK", "t: alter n", "t: add t_n_check"},
 			rollback: []string{"t: drop t_n_check", "t: alter n", "t: add (unnamed)", "u: add T_N_CHECK"},
 		},
 		{
-			name: "a CHECK of another table over a column that changes too", uType: "bigint",
-			held: catalog.Constraint{Name: "t_n_check", Type: "CHECK", CheckClause: new("m > 0")},
+			name:    "a CHECK of another table over a column that changes too",
+			fixture: holderFixture{uType: "bigint", held: check},
 			forward: []string{
 				"t: drop CK__t__n__4AB81AF0", "u: drop t_n_check", "t: alter n", "u: alter m", "t: add t_n_check",
 			},
 			rollback: []string{"t: drop t_n_check", "t: alter n", "u: alter m", "t: add (unnamed)", "u: add t_n_check"},
 		},
+		{
+			name: "a foreign key of another table",
+			fixture: holderFixture{uType: "int", held: catalog.Constraint{
+				Name: "t_n_check", Type: "FOREIGN KEY", ColumnName: "m", ColumnNames: []string{"m"},
+				ForeignTable: new("t"), ForeignColumn: new("id"), ForeignColumns: []string{"id"},
+			}},
+			forward:  []string{"t: drop CK__t__n__4AB81AF0", "u: drop t_n_check", "t: alter n", "t: add t_n_check"},
+			rollback: []string{"t: drop t_n_check", "t: alter n", "t: add (unnamed)", "u: add t_n_check"},
+		},
+		{
+			name: "a unique constraint of another table that a dropped foreign key references",
+			fixture: holderFixture{uType: "int", referenced: true, held: catalog.Constraint{
+				Name: "t_n_check", Type: "UNIQUE", ColumnName: "m", ColumnNames: []string{"m"},
+			}},
+			forward: []string{
+				"c: drop fk_c", "t: drop CK__t__n__4AB81AF0", "u: drop t_n_check", "t: alter n", "t: add t_n_check",
+			},
+			rollback: []string{"t: drop t_n_check", "t: alter n", "t: add (unnamed)", "u: add t_n_check", "c: add fk_c"},
+		},
+		{
+			name:     "a CHECK of a table in another schema",
+			fixture:  holderFixture{schema: "s2", uType: "int", held: check},
+			forward:  []string{"t: drop CK__t__n__4AB81AF0", "t: alter n", "t: add t_n_check", "s2.u: drop t_n_check"},
+			rollback: []string{"t: drop t_n_check", "t: alter n", "t: add (unnamed)", "s2.u: add t_n_check"},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			desired, current := besideTableU(test.uType, test.held)
+			desired, current := besideTableU(test.fixture)
 
 			plan := planBothWays(c, platform.SQLServer, desired, current)
 
@@ -517,10 +580,11 @@ func heldNameTable() (*schemamodel.Database, *catalog.Database) {
 // declaration it answers for is not one the plan can add it back under:
 // longer than the 128 characters SQL Server takes, which it refuses with
 // error 103, or held where the CHECK comes back, which it refuses with error
-// 2714. Another constraint of the table holds it there, and so do a key
-// another table gives up and a CHECK of a table the declaration drops, since
-// the plan drops either only after the column change. Added back unnamed, the
-// CHECK would take a name the rollback cannot know.
+// 2714. Another constraint of the table holds it there, and so does a CHECK
+// of a table the declaration drops, since the plan drops the table only after
+// the column change. The refusal names the name and its holder, and a remedy
+// that works: giving the CHECK the held name fails with error 2714 too. Added
+// back unnamed, the CHECK would take a name the rollback cannot know.
 func TestColumnTypeChangeUnderAServerNamedCheck_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -530,26 +594,25 @@ func TestColumnTypeChangeUnderAServerNamedCheck_FailurePath(t *testing.T) {
 		{
 			name:    "a name longer than 128 characters",
 			fixture: longNamedTable,
-			message: `.*cannot change while CHECK "CK__tttttttt__ccccc__4AB81AF0", which the server named, reads it.*`,
+			message: `.*cannot change while CHECK "CK__tttttttt__ccccc__4AB81AF0", which the server named, reads it: ` +
+				`it comes back as "t{90}_c{50}_check", which is longer than the 128 characters SQL Server takes for a constraint; ` +
+				`give the CHECK a shorter name in the same change`,
 		},
 		{
 			name:    "a name the table holds",
 			fixture: heldNameTable,
-			message: `.*cannot change while CHECK "CK__t__n__4AB81AF0", which the server named, reads it.*`,
-		},
-		{
-			name: "a name a key another table gives up holds",
-			fixture: func() (*schemamodel.Database, *catalog.Database) {
-				return besideTableU("int", catalog.Constraint{Name: "t_n_check", Type: "UNIQUE", ColumnName: "m", ColumnNames: []string{"m"}})
-			},
-			message: `.*cannot change while CHECK "CK__t__n__4AB81AF0", which the server named, reads it.*`,
+			message: `.*cannot change while CHECK "CK__t__n__4AB81AF0", which the server named, reads it: ` +
+				`it comes back as "t_n_check", which UNIQUE constraint "t_n_check" of table "t" holds until after the column change; ` +
+				`give the CHECK a name no constraint in the schema holds, or drop that constraint in a change of its own first`,
 		},
 		{
 			name: "a name a table the declaration drops holds",
 			fixture: func() (*schemamodel.Database, *catalog.Database) {
-				return besideTableU("", catalog.Constraint{Name: "t_n_check", Type: "CHECK", CheckClause: new("m > 0")})
+				return besideTableU(holderFixture{held: catalog.Constraint{Name: "t_n_check", Type: "CHECK", CheckClause: new("m > 0")}})
 			},
-			message: `.*cannot change while CHECK "CK__t__n__4AB81AF0", which the server named, reads it.*`,
+			message: `.*cannot change while CHECK "CK__t__n__4AB81AF0", which the server named, reads it: ` +
+				`it comes back as "t_n_check", which CHECK constraint "t_n_check" of table "u" holds until after the column change; ` +
+				`give the CHECK a name no constraint in the schema holds, or drop that constraint in a change of its own first`,
 		},
 	}
 	for _, test := range tests {

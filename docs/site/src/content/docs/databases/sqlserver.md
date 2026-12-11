@@ -1142,18 +1142,21 @@ the name the server gave when the migration was generated, so it fails with
 error 3728 on a database where the server chose another name, including the
 same database after the rollback.
 
-SQL Server holds constraint names per schema, so a `CHECK` of another table
-can hold that name. Where the file removes that `CHECK`, the plan drops it
-before the column change, so the name is free when the `CHECK` comes back. The
-rollback adds the other table's `CHECK` back after its own column change has
-dropped the name.
+SQL Server holds constraint names per schema, so a constraint of another
+table can hold that name. Where the file removes that constraint, the plan
+drops it before the column change, so the name is free when the `CHECK` comes
+back. This holds for a `CHECK`, a foreign key, a unique constraint and a
+primary key. A key goes after the foreign keys that the file removes and that
+reference its table. The rollback adds the other table's constraint back after
+its own column change has dropped the name.
 
-Where that name is not free, the plan is refused before any statement runs.
-This is the case where another constraint of the table holds it, where a key
-or foreign key that the file removes from another table holds it, or where a
-table that the file drops holds it. It is refused too where the name is longer
-than the 128 characters SQL Server allows, or where no declaration pairs with
-the `CHECK`. Name the `CHECK` in a change of its own first.
+Where that name is not free, the plan is refused before any statement runs,
+and the message names the constraint that holds it. Another constraint of the
+same table can hold it, or a constraint of a table that the file drops. Give
+the `CHECK` a name that no constraint in the schema holds, in the same change,
+or drop the holder in a change of its own first. Giving the `CHECK` the name
+that the holder has does not help. A name longer than the 128 characters SQL Server
+allows is refused too, and so is a `CHECK` that no declaration pairs with.
 
 One the database holds disabled comes back disabled as `t_n_check` too, and a
 plan that enables or disables it names `t_n_check`. A schema file can disable

@@ -5,6 +5,7 @@ package integration_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -364,31 +365,120 @@ func TestMigrationsNumberASQLServerColumnCheckPastTheSchema_HappyPath(t *testing
 
 // TestMigrationsChangeASQLServerColumnUnderACheckNameAnotherTableGivesUp_HappyPath
 // widens n under a CHECK the server named, which comes back as t_n_check,
-// while u holds a CHECK of that name that the file drops. SQL Server holds
-// constraint names per schema, without regard to case under the default
-// collation, so the up drops u's CHECK ahead of the column change, the next
-// plan finds nothing to do, and the down adds u's CHECK back after its own
-// column change has dropped t_n_check. Dropped with the removals, after the
-// column change, u's CHECK still holds the name when t's comes back: the ADD
-// fails with error 2714 and the migration is left dirty.
+// while u holds a constraint of that name that the file drops: a CHECK, in
+// either case, a foreign key, or a unique constraint, alone or under a foreign
+// key c.fk_c that the file drops too. SQL Server holds constraint names per
+// schema, without regard to case under the default collation, so the up drops
+// u's constraint ahead of the column change, after c.fk_c, the next plan
+// finds nothing to do, and the down adds u's constraint back after its own
+// column change has dropped t_n_check, then c.fk_c. Dropped with the
+// removals, after the column change, u's constraint still holds the name when
+// t's CHECK comes back: the ADD fails with error 2714 and the migration is
+// left dirty. Dropped ahead without c.fk_c, the unique constraint is refused
+// with error 3725.
 func TestMigrationsChangeASQLServerColumnUnderACheckNameAnotherTableGivesUp_HappyPath(t *testing.T) {
 	tests := []struct {
-		name string
-		held string
+		name     string
+		held     []string
+		document string
+		down     []string
 	}{
-		{name: "in the same case", held: "CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT t_n_check CHECK (m > 0))"},
-		{name: "in another case", held: "CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT T_N_CHECK CHECK (m > 0))"},
+		{
+			name:     "a CHECK in the same case",
+			held:     []string{"CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT t_n_check CHECK (m > 0))"},
+			document: "CREATE TABLE u (id int PRIMARY KEY, m int);\n",
+			down:     []string{"0 0 0 ([m]>(0))", "1 0 0 ([n]>(0))"},
+		},
+		{
+			name:     "a CHECK in another case",
+			held:     []string{"CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT T_N_CHECK CHECK (m > 0))"},
+			document: "CREATE TABLE u (id int PRIMARY KEY, m int);\n",
+			down:     []string{"0 0 0 ([m]>(0))", "1 0 0 ([n]>(0))"},
+		},
+		{
+			name:     "a foreign key",
+			held:     []string{"CREATE TABLE p (id int PRIMARY KEY)", "CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT t_n_check FOREIGN KEY (m) REFERENCES p (id))"},
+			document: "CREATE TABLE p (id int PRIMARY KEY);\nCREATE TABLE u (id int PRIMARY KEY, m int);\n",
+			down:     []string{"1 0 0 ([n]>(0))"},
+		},
+		{
+			name:     "a unique constraint",
+			held:     []string{"CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT t_n_check UNIQUE (m))"},
+			document: "CREATE TABLE u (id int PRIMARY KEY, m int);\n",
+			down:     []string{"1 0 0 ([n]>(0))"},
+		},
+		{
+			name: "a unique constraint under a foreign key the file drops",
+			held: []string{
+				"CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT t_n_check UNIQUE (m))",
+				"CREATE TABLE c (id int PRIMARY KEY, u_m int, CONSTRAINT fk_c FOREIGN KEY (u_m) REFERENCES u (m))",
+			},
+			document: "CREATE TABLE u (id int PRIMARY KEY, m int);\nCREATE TABLE c (id int PRIMARY KEY, u_m int);\n",
+			down:     []string{"1 0 0 ([n]>(0))"},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			held := []string{test.held, "CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))", "INSERT INTO t VALUES (1, 5)"}
+			held := slices.Concat(test.held, []string{"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))", "INSERT INTO t VALUES (1, 5)"})
 
-			up, down := sqlServerMigrationRoundTrip(c, held, "CREATE TABLE u (id int PRIMARY KEY, m int);\n"+
-				"CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n")
+			up, down := sqlServerMigrationRoundTrip(c, held, test.document+"CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n")
 
 			c.Assert(up, qt.DeepEquals, []string{"t t_n_check ([n]>(0))"})
-			c.Assert(down, qt.DeepEquals, []string{"0 0 0 ([m]>(0))", "1 0 0 ([n]>(0))"})
+			c.Assert(down, qt.DeepEquals, test.down)
+		})
+	}
+}
+
+// TestSchemaApplyRefusesASQLServerCheckNameHeldPastTheColumnChange_FailurePath
+// widens n under a CHECK the server named, which comes back as t_n_check,
+// where a constraint the plan drops only after the column change holds that
+// name: a unique constraint of t that the file drops, or a CHECK of a table
+// the file drops. The rollback of the second would create u with its CHECK
+// before its own column change frees the name. The plan is refused before any
+// statement runs, naming the holder, and the database keeps its CHECKs and n
+// its type. Planned, the ADD fails with error 2714.
+func TestSchemaApplyRefusesASQLServerCheckNameHeldPastTheColumnChange_FailurePath(t *testing.T) {
+	tests := []struct {
+		name     string
+		held     []string
+		document string
+		want     string
+		checks   []string
+	}{
+		{
+			name: "a unique constraint of the table",
+			held: []string{
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0), CONSTRAINT t_n_check UNIQUE (id))",
+			},
+			document: "CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
+			want:     `which UNIQUE constraint "t_n_check" of table "t" holds until after the column change`,
+			checks:   []string{"1 0 0 ([n]>(0))"},
+		},
+		{
+			name: "a CHECK of a table the file drops",
+			held: []string{
+				"CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT t_n_check CHECK (m > 0))",
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))",
+			},
+			document: "CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
+			want:     `which CHECK constraint "t_n_check" of table "dbo.u" holds until after the column change`,
+			checks:   []string{"0 0 0 ([m]>(0))", "1 0 0 ([n]>(0))"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c, test.held...)
+			document := sqlServerSchemaFile(c, test.document)
+
+			run := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database, "--to", document, "--auto-approve")
+
+			c.Assert(run.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(run.Stderr, qt.Contains, `it comes back as "t_n_check", `+test.want+
+				"; give the CHECK a name no constraint in the schema holds, or drop that constraint in a change of its own first")
+			c.Assert(sqlServerCheckRows(c, database), qt.DeepEquals, test.checks)
+			c.Assert(sqlServerColumnType(c, database), qt.Equals, "int")
 		})
 	}
 }

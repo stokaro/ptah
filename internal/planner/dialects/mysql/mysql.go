@@ -2318,17 +2318,23 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// to addNewConstraints, which runs after the modifications; fkPlan.dropped
 	// tells that machinery — and removeConstraints — to suppress their own now
 	// redundant drop of the same (table, name).
+	//
+	// On SQL Server the CHECKs over a column whose type or collation changes
+	// are planned first: a key that holds the name one of them comes back
+	// under, and that step 4a drops, takes the foreign keys the diff removes
+	// that reference its table along with the drops here.
+	checks := p.planColumnChangeChecks(diff)
 	fkPlan := p.planColumnTypeForeignKeyChanges(diff)
 	p.releaseForeignKeysOverMovedKeys(diff, &fkPlan)
 	p.releaseForeignKeysOverColumnKeyDrops(diff, &fkPlan)
 	p.releaseForeignKeysOverHeldKeys(diff, &fkPlan)
 	p.releaseForeignKeysOverReplacements(diff, &fkPlan)
+	checks.holders = p.releaseForeignKeysOverNameHolders(diff, &fkPlan, checks.holders)
 	result = append(result, fkPlan.drops...)
 
 	// 4.05. On SQL Server, the CHECKs over a column whose type or collation
 	// changes leave ahead of the column changes and come back after them; see
 	// [Planner.planColumnChangeChecks].
-	checks := p.planColumnChangeChecks(diff)
 	result = append(result, checks.drops...)
 
 	// 4a. Drop a removed key that holds the name a column's own UNIQUE takes,
@@ -2336,9 +2342,9 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// the column's key `x_2`, and the next comparison plans the key again.
 	// Steps 6 and 6.7 skip what this drops.
 	// A holder a foreign key still stands on goes in the statement that gives the
-	// column its key instead; see [columnKeyHolders]. A removed CHECK of another
-	// table that holds the name a CHECK of step 4.05 comes back under goes here
-	// too, on SQL Server, where constraint names are per schema.
+	// column its key instead; see [columnKeyHolders]. A removed constraint of
+	// another table that holds the name a CHECK of step 4.05 comes back under
+	// goes here too, on SQL Server, where constraint names are per schema.
 	nameHolders := keyrelease.Find(diff, p.targetDialect())
 	released := nameHolders.
 		With(keyrelease.PrimaryKeysUnderColumnChanges(diff, p.targetDialect())).

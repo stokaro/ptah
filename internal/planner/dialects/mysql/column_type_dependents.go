@@ -29,10 +29,12 @@ import (
 //     does not drop them a second time.
 //   - renamed maps each CHECK that comes back under another name to that
 //     name, so the plan's later statements that name it find it.
-//   - holders are the CHECKs the diff removes from another table that hold a
-//     name a CHECK comes back under ([sqlservercolumnchange.NameHolders]),
-//     but those dropped here. The plan releases them with the keys it drops
-//     ahead of the column changes.
+//   - holders are the constraints the diff removes from another table that
+//     hold a name a CHECK comes back under
+//     ([sqlservercolumnchange.NameHolders]), but those dropped here and the
+//     foreign keys [Planner.releaseForeignKeysOverNameHolders] finds dropped
+//     already. The plan releases them with the keys it drops ahead of the
+//     column changes.
 type columnChangeChecks struct {
 	drops     []ast.Node
 	readds    []ast.Node
@@ -283,7 +285,7 @@ func refuseComputedDependents(table difftypes.TableDiff, columns sqlservercolumn
 
 // refuseServerNamedChecks refuses a change that releases a CHECK the server
 // named of table, which the diff keeps, where the plan has no name to add it
-// back under.
+// back under ([serverNamedCheckRefusal]).
 func refuseServerNamedChecks(diff *difftypes.SchemaDiff, table difftypes.TableDiff, columns sqlservercolumnchange.Columns, semantics identifier.Semantics) error {
 	removed := make(map[constraintHostKey]bool, len(diff.ConstraintsRemoved))
 	for _, info := range diff.ConstraintsRemoved {
@@ -296,14 +298,79 @@ func refuseServerNamedChecks(diff *difftypes.SchemaDiff, table difftypes.TableDi
 			continue
 		}
 		if _, ok := sqlservercolumnchange.ReleasedCheckName(diff, table, held, semantics); !ok {
-			return fmt.Errorf(
-				"%w: the type or collation of a column of table %q cannot change while CHECK %q, which the server named, "+
-					"reads it: the plan adds it back only under the name of the declared CHECK the comparison pairs it with, "+
-					"and finds no such name that is no longer than 128 characters and that no constraint the plan keeps "+
-					"past the column change holds; name the CHECK in a change of its own first",
-				ptaherr.ErrUnsupportedFeature, table.TableName, held.Name,
-			)
+			return serverNamedCheckRefusal(table.TableName, held.Name, sqlservercolumnchange.RefusalOf(diff, table, held, semantics))
 		}
 	}
 	return nil
+}
+
+// serverNamedCheckRefusal is the refusal of a change of a column of table
+// under check, a CHECK the server named, for the reason refusal gives. The
+// remedy differs by reason. A name another constraint holds frees up when the
+// CHECK gets a name of its own in the same change, or when that constraint
+// goes first; giving the CHECK the held name fails with error 2714, like the
+// plan.
+func serverNamedCheckRefusal(table, check string, refusal sqlservercolumnchange.Refusal) error {
+	switch {
+	case refusal.Name == "":
+		return fmt.Errorf(
+			"%w: the type or collation of a column of table %q cannot change while CHECK %q, which the server named, "+
+				"reads it: no named declaration pairs with it, so the plan has no name to add it back under; "+
+				"name the CHECK in a change of its own first",
+			ptaherr.ErrUnsupportedFeature, table, check,
+		)
+	case refusal.TooLong:
+		return fmt.Errorf(
+			"%w: the type or collation of a column of table %q cannot change while CHECK %q, which the server named, "+
+				"reads it: it comes back as %q, which is longer than the 128 characters SQL Server takes for a constraint; "+
+				"give the CHECK a shorter name in the same change",
+			ptaherr.ErrUnsupportedFeature, table, check, refusal.Name,
+		)
+	default:
+		return fmt.Errorf(
+			"%w: the type or collation of a column of table %q cannot change while CHECK %q, which the server named, "+
+				"reads it: it comes back as %q, which %s constraint %q of table %q holds until after the column change; "+
+				"give the CHECK a name no constraint in the schema holds, or drop that constraint in a change of its own first",
+			ptaherr.ErrUnsupportedFeature, table, check, refusal.Name,
+			strings.ToUpper(refusal.Holder.Type), refusal.Holder.Name, refusal.Holder.Table,
+		)
+	}
+}
+
+// releaseForeignKeysOverNameHolders adds to plan the foreign keys the diff
+// removes that reference the table of a primary key or a unique constraint
+// among holders, and answers holders without the foreign keys plan drops
+// already. Step 4a drops holders ahead of the column changes
+// ([sqlservercolumnchange.NameHolders]), and SQL Server refuses to drop a key
+// a foreign key still references with error 3725. A foreign key the diff
+// keeps over such a key leaves the declaration without the key it
+// references, which the server refuses wherever the drop goes.
+func (p *Planner) releaseForeignKeysOverNameHolders(
+	diff *difftypes.SchemaDiff,
+	plan *columnTypeForeignKeyPlan,
+	holders []difftypes.ConstraintRemovalInfo,
+) []difftypes.ConstraintRemovalInfo {
+	if len(holders) == 0 {
+		return holders
+	}
+	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	keyed := make(map[string]bool)
+	for _, holder := range holders {
+		if kind := strings.ToUpper(holder.Type); kind == "PRIMARY KEY" || kind == "UNIQUE" {
+			keyed[semantics.QualifiedTableIdentityKey(holder.TableName)] = true
+		}
+	}
+	for _, info := range diff.ForeignKeysRemovedWithTables {
+		if _, done := plan.dropped[info.Identity]; done || !keyed[semantics.QualifiedTableIdentityKey(info.ForeignTable)] {
+			continue
+		}
+		plan.drops = append(plan.drops, p.dropConstraintNode(difftypes.ConstraintRemovalInfo{
+			Name: info.Name, TableName: info.TableName, Type: "FOREIGN KEY",
+		}))
+		plan.dropped[info.Identity] = struct{}{}
+	}
+	return slices.DeleteFunc(holders, func(holder difftypes.ConstraintRemovalInfo) bool {
+		_, dropped := plan.dropped[holder.Identity]
+		return dropped
+	})
 }
