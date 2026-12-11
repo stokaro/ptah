@@ -874,6 +874,14 @@ to the name the server chose, since rebuilding it would stop at a foreign key ov
 it. The server then marks that name as a user's, `is_system_named` 0, and a schema
 that names no key still pairs with it.
 
+A schema that moves the primary key to other columns drops the old key before it
+adds the new one, under the same name or another: SQL Server holds one primary key
+per table and refuses a second with error 1779. A foreign key over the old key that
+the schema drops, or points at the new key, goes before the old key, because SQL
+Server refuses to drop a key that a foreign key references with error 3725. One the
+schema points at the new key comes back after the new key. The rollback runs the
+same steps the other way.
+
 ## Unique constraints and checks nobody named
 
 A `UNIQUE` on the table with no name, in a SQL schema file, takes
@@ -887,8 +895,10 @@ A `CHECK` written on a column with no name takes `<table>_<column>_check`, numbe
 past every name the schema declares, and an unnamed one on the table that reads the
 same column is numbered past it: `n int CHECK (n > 0), CHECK (n < 100)` holds
 `t_n_check` and `t_n_check1`. Constraint names are unique in a schema, so a `CHECK` on
-column `n` of `t` takes `t_n_check1` where another table declares `t_n_check`. The
-names compare without case, because the default collation,
+column `n` of `t` takes `t_n_check1` where another table declares `t_n_check` for a
+`CHECK`, a primary key, a unique constraint, a foreign key or a default, or where a
+table is named `t_n_check`. An index name does not count, because SQL Server keeps
+index names per table. The names compare without case, because the default collation,
 `SQL_Latin1_General_CP1_CI_AS`, refuses `t_n_check` beside `T_N_CHECK` with error 2714.
 Under a case-sensitive collation this only passes over a name that was free.
 
@@ -1147,8 +1157,14 @@ table can hold that name. Where the file removes that constraint, the plan
 drops it before the column change, so the name is free when the `CHECK` comes
 back. This holds for a `CHECK`, a foreign key, a unique constraint and a
 primary key. A key goes after the foreign keys that the file removes and that
-reference its table. The rollback adds the other table's constraint back after
-its own column change has dropped the name.
+reference its table. A primary key of another table that the file renames is
+renamed before the column change instead, with `sp_rename`, so the key and its
+foreign keys stay. The rollback adds the other table's constraint back, or
+renames the key back, after its own column change has dropped the name.
+
+A default goes with the column changes, before the `CHECK` comes back, so a
+named default that the file drops, or gives another name, frees the name too.
+This holds on any table, the `CHECK`'s own included.
 
 Where that name is not free, the plan is refused before any statement runs,
 and the message names the constraint that holds it. The comparison reads every
@@ -1161,7 +1177,9 @@ holds, in the same change, or drop the holder in a change of its own first.
 Other holders keep the name past the change. One is a key or a default that
 the file declares without a name, because the plan keeps the name the
 database gave it. Another is a key that the file drops and adds back under
-the same name. For those, give the `CHECK` another name in the same change,
+the same name. A primary key of the same table that the file renames keeps
+its name until the end of the plan, because the plan renames keys after the
+`CHECK`s come back. For those, give the `CHECK` another name in the same change,
 or give the holder another name in a change of its own first. Giving the
 `CHECK` the name that the holder has does not help.
 
