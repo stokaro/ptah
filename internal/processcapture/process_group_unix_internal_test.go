@@ -16,12 +16,16 @@ import (
 )
 
 // scriptedKill answers each group kill with the next error of answers and
-// records what it was asked.
+// records what it was asked. Its clock starts at a fixed instant and moves
+// only when it pauses: by the pause asked for, or by pauseTakes when that is
+// longer, as a pause does on a loaded machine.
 type scriptedKill struct {
-	answers []error
-	pids    []int
-	signals []syscall.Signal
-	pauses  []time.Duration
+	answers    []error
+	pauseTakes time.Duration
+	clock      time.Time
+	pids       []int
+	signals    []syscall.Signal
+	pauses     []time.Duration
 }
 
 func (k *scriptedKill) kill(pid int, sig syscall.Signal) error {
@@ -30,7 +34,12 @@ func (k *scriptedKill) kill(pid int, sig syscall.Signal) error {
 	return k.answers[len(k.pids)-1]
 }
 
-func (k *scriptedKill) pause(d time.Duration) { k.pauses = append(k.pauses, d) }
+func (k *scriptedKill) now() time.Time { return k.clock }
+
+func (k *scriptedKill) pause(d time.Duration) {
+	k.pauses = append(k.pauses, d)
+	k.clock = k.clock.Add(max(d, k.pauseTakes))
+}
 
 func TestKillGroup_HappyPath(t *testing.T) {
 	tests := []struct {
@@ -63,7 +72,7 @@ func TestKillGroup_HappyPath(t *testing.T) {
 			c := qt.New(t)
 			k := &scriptedKill{answers: tt.answers}
 
-			err := killGroup(k.kill, 42, tt.retryFor, k.pause)
+			err := killGroup(k.kill, 42, tt.retryFor, k.now, k.pause)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(k.pids, qt.DeepEquals, slices.Repeat([]int{-42}, tt.wantCalls))
@@ -79,6 +88,7 @@ func TestKillGroup_FailurePath(t *testing.T) {
 		name       string
 		answers    []error
 		retryFor   time.Duration
+		pauseTakes time.Duration
 		wantErr    error
 		wantCalls  int
 		wantPauses int
@@ -98,6 +108,15 @@ func TestKillGroup_FailurePath(t *testing.T) {
 			wantPauses: 3,
 		},
 		{
+			name:       "a member it may not signal, on a machine whose pauses overrun",
+			answers:    slices.Repeat([]error{syscall.EPERM}, 40),
+			retryFor:   30 * time.Millisecond,
+			pauseTakes: 10 * time.Millisecond,
+			wantErr:    syscall.EPERM,
+			wantCalls:  4,
+			wantPauses: 3,
+		},
+		{
 			name:      "another error",
 			answers:   []error{syscall.EINVAL},
 			retryFor:  time.Second,
@@ -108,9 +127,9 @@ func TestKillGroup_FailurePath(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			k := &scriptedKill{answers: tt.answers}
+			k := &scriptedKill{answers: tt.answers, pauseTakes: tt.pauseTakes}
 
-			err := killGroup(k.kill, 42, tt.retryFor, k.pause)
+			err := killGroup(k.kill, 42, tt.retryFor, k.now, k.pause)
 
 			c.Assert(err, qt.ErrorIs, tt.wantErr)
 			c.Assert(k.pids, qt.HasLen, tt.wantCalls)

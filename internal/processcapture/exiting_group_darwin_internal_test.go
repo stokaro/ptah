@@ -19,7 +19,7 @@ func TestKillGroup_OutlastsAnExitingGroupOnDarwin(t *testing.T) {
 	c := qt.New(t)
 	k := &scriptedKill{answers: append(slices.Repeat([]error{syscall.EPERM}, 36), syscall.ESRCH)}
 
-	err := killGroup(k.kill, 42, exitingGroupRetry, k.pause)
+	err := killGroup(k.kill, 42, exitingGroupRetry, k.now, k.pause)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(k.pids, qt.HasLen, 37)

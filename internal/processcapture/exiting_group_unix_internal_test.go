@@ -19,7 +19,7 @@ func TestKillGroup_ReportsEPERMAtOnceOutsideDarwin(t *testing.T) {
 	c := qt.New(t)
 	k := &scriptedKill{answers: []error{syscall.EPERM}}
 
-	err := killGroup(k.kill, 42, exitingGroupRetry, k.pause)
+	err := killGroup(k.kill, 42, exitingGroupRetry, k.now, k.pause)
 
 	c.Assert(err, qt.ErrorIs, syscall.EPERM)
 	c.Assert(k.pauses, qt.HasLen, 0)
