@@ -5,6 +5,7 @@ package integration_test
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -2155,6 +2156,9 @@ func TestCheckpointShadowRefusesARemoteReadUnderASessionLimitE2E(t *testing.T) {
 			`another server under that bound.*`
 		outsideRefusal = `(?s).*rejects {other}\.d outside the dev database because the dev session bounds %s, and an ` +
 			`object outside the dev database can be a Distributed table.*`
+		catalogRefusal = `(?s).*rejects system\.{other}_d, a table of the server's catalog the guard cannot tell is ` +
+			`local, because the dev session bounds %s, and an object outside the dev database can be a Distributed ` +
+			`table.*`
 	)
 	tests := []struct {
 		name       string
@@ -2230,6 +2234,18 @@ func TestCheckpointShadowRefusesARemoteReadUnderASessionLimitE2E(t *testing.T) {
 			wantErr: fmt.Sprintf(outsideRefusal, "max_rows_in_distinct"),
 		},
 		{
+			name: "26.11/a DISTINCT through a Distributed table a user created in system", engine: dbtarget.ClickHouse,
+			connection: distinct,
+			step:       []string{"INSERT INTO t SELECT DISTINCT x FROM system.{other}_d"},
+			wantErr:    fmt.Sprintf(catalogRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name: "24.10/a DISTINCT through a Distributed table a user created in system", engine: dbtarget.ClickHouse2410,
+			connection: distinct,
+			step:       []string{"INSERT INTO t SELECT DISTINCT x FROM system.{other}_d"},
+			wantErr:    fmt.Sprintf(catalogRefusal, "max_rows_in_distinct"),
+		},
+		{
 			name: "26.11/an IN through a Distributed table of another database", engine: dbtarget.ClickHouse, connection: set,
 			step:    []string{"INSERT INTO t SELECT x FROM {other}.d WHERE x IN (SELECT number FROM numbers(1000))"},
 			wantErr: fmt.Sprintf(outsideRefusal, "max_rows_in_set"),
@@ -2248,9 +2264,17 @@ func TestCheckpointShadowRefusesARemoteReadUnderASessionLimitE2E(t *testing.T) {
 			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 			database := databaseNameOf(c, shadow)
 			other := databaseNameOf(c, createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath))
-			_, err := connectDevDialect(c, adminURL).ExecContext(c.Context(),
+			admin := connectDevDialect(c, adminURL)
+			_, err := admin.ExecContext(c.Context(),
 				fmt.Sprintf("CREATE TABLE %s.d (x UInt64) ENGINE = Distributed(default, %s, s)", other, database))
 			c.Assert(err, qt.IsNil)
+			_, err = admin.ExecContext(c.Context(),
+				fmt.Sprintf("CREATE TABLE system.%s_d (x UInt64) ENGINE = Distributed(default, %s, s)", other, database))
+			c.Assert(err, qt.IsNil)
+			c.Cleanup(func() {
+				_, dropErr := admin.ExecContext(context.WithoutCancel(c.Context()), "DROP TABLE IF EXISTS system."+other+"_d SYNC")
+				c.Check(dropErr, qt.IsNil)
+			})
 			profileUser(c, adminURL, shadow, "distinct_overflow_mode = 'break', set_overflow_mode = 'break'")
 			names := remoteNames(database, connectingRolePassword, other)
 			step := make([]string, 0, len(test.step))
@@ -2268,6 +2292,72 @@ func TestCheckpointShadowRefusesARemoteReadUnderASessionLimitE2E(t *testing.T) {
 
 			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
 			c.Assert(got.Stderr, qt.Matches, names.Replace(test.wantErr))
+		})
+	}
+}
+
+// A run that trusts its SQL replays, under a limit an overflow mode cuts, a
+// read the guard can tell runs on the dev server: a parameterized view of the
+// dev database, called with or without its database, which the server does
+// not list as a table function, and a dictionary of another database, which
+// loads every row of its source or fails.
+func TestCheckpointShadowReplaysALocalReadUnderACutLimitE2E(t *testing.T) {
+	const (
+		view          = "INSERT INTO t SELECT DISTINCT x FROM pv(p = 1000)"
+		qualifiedView = "INSERT INTO t SELECT DISTINCT x FROM {db}.pv(p = 1000)"
+		dictionary    = "INSERT INTO t SELECT DISTINCT dictGet('{other}.dict', 'v', toUInt64(1)) FROM s"
+	)
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+		step   []string
+	}{
+		{name: "26.11/a parameterized view", engine: dbtarget.ClickHouse, step: []string{view}},
+		{name: "24.10/a parameterized view", engine: dbtarget.ClickHouse2410, step: []string{view}},
+		{name: "26.11/a parameterized view, qualified", engine: dbtarget.ClickHouse, step: []string{qualifiedView}},
+		{name: "24.10/a parameterized view, qualified", engine: dbtarget.ClickHouse2410, step: []string{qualifiedView}},
+		{name: "26.11/a dictionary of another database", engine: dbtarget.ClickHouse, step: []string{dictionary}},
+		{name: "24.10/a dictionary of another database", engine: dbtarget.ClickHouse2410, step: []string{dictionary}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			database := databaseNameOf(c, shadow)
+			other := databaseNameOf(c, createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath))
+			admin := connectDevDialect(c, adminURL)
+			parsed, err := url.Parse(adminURL)
+			c.Assert(err, qt.IsNil)
+			password, _ := parsed.User.Password()
+			for _, statement := range []string{
+				"CREATE TABLE " + other + ".src (id UInt64, v UInt64) ENGINE = MergeTree ORDER BY id",
+				"INSERT INTO " + other + ".src VALUES (1, 7)",
+				"CREATE DICTIONARY " + other + ".dict (id UInt64, v UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'src' DB '" +
+					other + "' USER '" + parsed.User.Username() + "' PASSWORD '" + password + "')) LAYOUT(FLAT()) LIFETIME(0)",
+			} {
+				_, err := admin.ExecContext(c.Context(), statement)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+			}
+			names := remoteNames(database, connectingRolePassword, other)
+			step := make([]string, 0, len(test.step))
+			for _, statement := range test.step {
+				step = append(step, names.Replace(statement))
+			}
+			dir := writeStepDirectory(c, [][]string{
+				append(slices.Clone(remoteSource), "CREATE VIEW pv AS SELECT x FROM s WHERE x < {p:UInt64}"),
+				step,
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(os.Environ(), "PTAH_TRUST_REPLAY_SQL=1")},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow+"?max_rows_in_distinct=500000",
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
 		})
 	}
 }

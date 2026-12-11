@@ -56,9 +56,11 @@ func (guard) Validate(stmt string, scope replay.Scope) error {
 // ValidateSession refuses a session that changes a setting the guard
 // refuses a SET of under scope, as the dev URL's query string or a settings
 // profile can ([refuseChangedSettings]), and one that cannot lift the limits
-// on a dropped table's size for Ptah's cleanup ([refuseFixedDropSizes]). Otherwise it reads where session
-// places a table of a bare Replicated MergeTree engine, the types of the
-// session's settings and the overflow modes that cut its limits, and returns
+// on a dropped table's size for Ptah's cleanup ([refuseFixedDropSizes]).
+// Otherwise it reads where session places a table of a bare Replicated
+// MergeTree engine, the types of the session's settings and the overflow
+// modes that cut its limits, with the server's table functions and catalog
+// tables where there are any ([readRemoteReads]), and returns
 // the guard that reads the run's statements with them: a value it cannot read
 // there leaves that engine, or every setting, refused, with the reason.
 func (guard) ValidateSession(ctx context.Context, session replay.Session, scope replay.Scope) (replay.Guard, error) {
@@ -69,8 +71,12 @@ func (guard) ValidateSession(ctx context.Context, session replay.Session, scope 
 	if err := refuseFixedDropSizes(ctx, session); err != nil {
 		return nil, err
 	}
+	reads, err := readRemoteReads(ctx, session, cuts)
+	if err != nil {
+		return nil, err
+	}
 	return sessionGuard{
-		cuts:      cuts,
+		reads:     reads,
 		placement: readKeeperPlacement(ctx, session),
 		server:    serverReader{ctx: ctx, session: session, settings: readSettingCatalog(ctx, session)},
 	}, nil
@@ -80,9 +86,10 @@ func (guard) ValidateSession(ctx context.Context, session replay.Session, scope 
 // placement it holds, and which reads each statement it accepts on that
 // session too; see server_reading.go.
 type sessionGuard struct {
-	// cuts are the overflow modes the session's limits are cut by
-	// ([refuseCutStatement]).
-	cuts      map[string][]string
+	// reads hold the overflow modes the session's limits are cut by
+	// ([refuseCutStatement]), and what the guard reads of the server where
+	// there are any ([refuseRemoteRead]).
+	reads     remoteReads
 	placement keeperPlacement
 	server    serverReader
 }
@@ -101,10 +108,10 @@ func (g sessionGuard) Validate(stmt string, scope replay.Scope) error {
 	if err := validateClickHouseReplayStatement(tokens, scope, g.placement); err != nil {
 		return err
 	}
-	if err := refuseCutStatement(tokens, g.cuts); err != nil {
+	if err := refuseCutStatement(tokens, g.reads.modes); err != nil {
 		return err
 	}
-	if err := refuseRemoteRead(tokens, g.cuts, scope.Database); err != nil {
+	if err := refuseRemoteRead(tokens, g.reads, scope.Database); err != nil {
 		return err
 	}
 	if err := refuseUntypedSetting(tokens, scope, g.server.settings); err != nil {

@@ -95,6 +95,10 @@ type printingServer struct {
 	// fixedDropSizes is what the session's read of the drop sizes it cannot
 	// change returns.
 	fixedDropSizes string
+	// tableFunctions and catalog are what the reads of the server's table
+	// functions and of its catalog's tables return, one name per line.
+	tableFunctions string
+	catalog        string
 }
 
 func (s printingServer) QueryRowContext(_ context.Context, query string, args ...any) dataext.Row {
@@ -107,6 +111,10 @@ func (s printingServer) QueryRowContext(_ context.Context, query string, args ..
 			printed = strings.TrimSpace(sqlutil.StripCommentsForSession(statement, "clickhouse", capability.Capabilities{}))
 		}
 		return answer{text: printed, err: s.err}
+	case strings.Contains(query, "system.table_functions"):
+		return answer{text: s.tableFunctions}
+	case strings.Contains(query, "NOT startsWith(engine, 'System')"):
+		return answer{text: s.catalog}
 	case strings.Contains(query, "readonly != 0"):
 		return answer{text: s.fixedDropSizes}
 	case strings.Contains(query, "WHERE changed"):

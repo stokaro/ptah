@@ -54,7 +54,7 @@ var databaseArgumentFunctions = map[string]bool{
 // naming a database it cannot see; currentDatabase() is the dev database.
 // mergeTreeAnalyzeIndexesUUID names its table by UUID and is refused for the
 // same reason.
-func otherDatabaseObject(tokens []lexer.Token, database string) string {
+func otherDatabaseObject(tokens []lexer.Token, database string, reads objectReads) string {
 	positions := tablePositions(tokens)
 	for index, token := range tokens {
 		if positions[index] != notATable {
@@ -65,12 +65,25 @@ func otherDatabaseObject(tokens []lexer.Token, database string) string {
 		if !isNameToken(token) || index+1 >= len(tokens) || !tokens[index+1].MatchOperatorValue("(") {
 			continue
 		}
-		if object := calledObject(tokens, index, database); object != "" {
+		if object := calledObject(tokens, index, database, reads); object != "" {
 			return object
 		}
 	}
 	return ""
 }
+
+// objectReads says which reads of an object of another database
+// [otherDatabaseObject] names.
+type objectReads int
+
+const (
+	// everyRead names every read, for a run that does not trust its SQL.
+	everyRead objectReads = iota
+	// cutReads leaves out a read of a dictionary or a Join table through
+	// dictGet, dictHas, dictIsIn, joinGet, dictionary() and their relatives,
+	// which no overflow mode of the session cuts (see remote_reads.go).
+	cutReads
+)
 
 // readable reports a database a replay may read: the dev database and
 // [readableDatabases].
@@ -90,7 +103,7 @@ func qualifiedAt(tokens []lexer.Token, index int) (database, name string, ok boo
 
 // calledObject names the object of another database that the call of the
 // function named at index reads, or returns "".
-func calledObject(tokens []lexer.Token, index int, database string) string {
+func calledObject(tokens []lexer.Token, index int, database string, reads objectReads) string {
 	name := strings.ToLower(tokenText(tokens[index]))
 	arguments := callArguments(tokens, index+1)
 	switch {
@@ -98,7 +111,7 @@ func calledObject(tokens []lexer.Token, index int, database string) string {
 		return "a table named by UUID"
 	case strings.HasPrefix(name, "dictget"), strings.HasPrefix(name, "dicthas"), strings.HasPrefix(name, "dictisin"),
 		strings.HasPrefix(name, "joinget"), name == "dictionary" && namesATableFunction(tokens, index):
-		if len(arguments) == 0 {
+		if len(arguments) == 0 || reads == cutReads {
 			return ""
 		}
 		return objectOutside(arguments[0], database)
@@ -249,7 +262,7 @@ func unreadArgument(argument []lexer.Token) string {
 // refuseOtherDatabaseObject refuses a statement that reads an object of a
 // database other than database; see [otherDatabaseObject].
 func refuseOtherDatabaseObject(tokens []lexer.Token, database string) error {
-	object := otherDatabaseObject(tokens, database)
+	object := otherDatabaseObject(tokens, database, everyRead)
 	if object == "" {
 		return nil
 	}

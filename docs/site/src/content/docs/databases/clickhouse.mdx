@@ -926,18 +926,42 @@ the same read with an `IN` over 1000 rows stores none. The replay refuses
 `remote`, `remoteSecure`, `cluster`, `clusterAllReplicas`, the other `*Cluster`
 table functions and the `Distributed` engine.
 
+At the start of such a session the replay reads the server's table functions
+from `system.table_functions`. A call it does not classify, of a name the
+server lists, is refused because the replay cannot tell what the function
+reads. A call of a name the server does not list is a parameterized view of
+the dev database, and `pv(p = 1)` replays as `dev.pv(p = 1)` does.
+
 An object outside the dev database can be such a table, or a view or a `Merge`
 table over one, and its name does not say so. A `Buffer` or an `Alias` table
 over such a table reads through it: under the same profile and
 `max_rows_in_distinct = 500000`, a `SELECT DISTINCT` through
 `Buffer('other', 'd', ...)` keeps 458752 rows on 24.10, and through
 `Alias('other', 'd')` 524288 rows on 26.11, the only line with that engine.
-Under such a session, a run that trusts its SQL refuses to read or write an
-object outside the dev database too, and a `Buffer` or `Alias` table over one,
-as a run that does not trust it always does. Remove the limits from the dev URL
-to replay such a history. A dictionary is not such a read: one whose
-ClickHouse source names that user loads every row of its source under the
-session's limits.
+Under such a session, a run that trusts its SQL refuses to read an object
+outside the dev database too, and a `Buffer` or `Alias` table over one, as a run
+that does not trust it always does.
+
+It refuses a write to such an object as well (`INSERT INTO other.t`, a materialized view's `TO other.t`,
+`MOVE PARTITION ... TO TABLE other.t`), since a `Distributed` table sends the
+rows to another server, and a `RENAME` or an `EXCHANGE` with such an object,
+which brings it into the dev database. Remove the limits from the dev URL to
+replay such a history.
+
+A dictionary is not such a read: one whose ClickHouse source names that user
+loads every row of its source under the session's limits, or fails. So
+`dictGet`, `dictHas`, `dictIsIn` and `dictionary()` replay under such a session
+for a dictionary of another database, and so do `joinGet` over a `Join` table,
+which holds its rows on the dev server, and `DESCRIBE TABLE other.t`, which
+reads no row.
+
+The server's own databases, `system`, `INFORMATION_SCHEMA` and
+`information_schema`, are read on the dev server, but a user can create a
+`Distributed` table in `system` or a view in `INFORMATION_SCHEMA`. Under such a
+session the replay reads the tables of those databases whose engine is neither
+a `System` engine nor of the `MergeTree` family, and refuses a read of one.
+These include the server's own views and `Proxy` tables, which the replay
+cannot tell from a user's.
 
 `EXECUTE AS` is refused on every run, with or without such a limit. On 26.11 it
 runs the statements after it, or the statement it holds, as another user,
