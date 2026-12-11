@@ -267,6 +267,13 @@ func TestAssignDefaultCheckNames_PassesOverOtherKindsOnSQLServer(t *testing.T) {
 	}{
 		{name: "a view", objects: schemamodel.Database{Views: []schemamodel.View{{Name: "t_v_check"}}}, wantColumn: "t_v_check2", wantTable: "t_v_check1"},
 		{name: "a view of another schema", objects: schemamodel.Database{Views: []schemamodel.View{{Name: "s2.t_v_check"}}}, wantColumn: "t_v_check", wantTable: "t_v_check1"},
+		{
+			// zcase: SQL Server compares schema names under the database
+			// collation, so DBO is the schema t is in.
+			name:       "a view of the default schema spelled in another case",
+			objects:    schemamodel.Database{Views: []schemamodel.View{{Name: "DBO.t_v_check"}}},
+			wantColumn: "t_v_check2", wantTable: "t_v_check1",
+		},
 		{name: "a function", objects: schemamodel.Database{Functions: []schemamodel.Function{{Name: "t_v_check"}}}, wantColumn: "t_v_check2", wantTable: "t_v_check1"},
 		{
 			name:       "a procedure",
