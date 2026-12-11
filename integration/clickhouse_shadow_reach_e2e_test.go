@@ -1867,6 +1867,53 @@ func cuttingProfile(c *qt.C, adminURL, shadow string) string {
 	return name
 }
 
+// A switch to a settings profile that sets an overflow mode to break replays
+// on a run that trusts its SQL where the dev URL bounds no limit the mode
+// cuts: with no limit, and under a limit no mode cuts, in a SET and in a
+// statement's SETTINGS.
+func TestCheckpointShadowReplaysAProfileSwitchWithoutACutLimitE2E(t *testing.T) {
+	const (
+		uncut = "INSERT INTO local_t SELECT toString(number) FROM numbers(3000) WHERE sleepEachRow(0.001) = 0 " +
+			"SETTINGS max_threads = 1, max_block_size = 100"
+		set      = "SET profile = '%[1]s';\n" + uncut
+		settings = uncut + ", profile = '%[1]s'"
+		uncutBy  = "?max_partitions_per_insert_block=50"
+	)
+	tests := []struct {
+		name       string
+		engine     dbtarget.Engine
+		step       string
+		connection string
+	}{
+		{name: "26.11/SET with no limit", engine: dbtarget.ClickHouse, step: set},
+		{name: "24.10/SET with no limit", engine: dbtarget.ClickHouse2410, step: set},
+		{name: "26.11/SETTINGS under a limit no mode cuts", engine: dbtarget.ClickHouse, step: settings, connection: uncutBy},
+		{name: "24.10/SETTINGS under a limit no mode cuts", engine: dbtarget.ClickHouse2410, step: settings, connection: uncutBy},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			profile := cuttingProfile(c, adminURL, shadow)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+				{fmt.Sprintf(test.step, profile)},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(os.Environ(), "PTAH_TRUST_REPLAY_SQL=1")},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow+test.connection,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+		})
+	}
+}
+
 // impersonatedUser creates a user whose settings profile sets
 // timeout_overflow_mode to break, and a user that may impersonate it, both with
 // every privilege on the database shadow names. It drops both when the test
