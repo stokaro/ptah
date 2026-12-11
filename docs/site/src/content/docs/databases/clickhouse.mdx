@@ -833,15 +833,14 @@ lists the replay decides with:
 - **Reporting**, allowed at any value: `log_comment`, `log_queries`, `log_queries_min_type`, `log_queries_min_query_duration_ms`, `log_queries_cut_to_length`, `log_queries_probability`, `log_query_threads`, `log_query_views`, `log_query_settings`, `log_profile_events`, `log_processors_profiles`, `log_formatted_queries`, `send_logs_level`, `send_logs_source_regexp`, `send_progress_in_http_headers`, `http_headers_progress_interval_ms`, `send_profile_events`, `calculate_text_stack_trace`, `opentelemetry_start_trace_probability`, `opentelemetry_trace_processors`, `query_profiler_real_time_period_ns`, `query_profiler_cpu_time_period_ns`, `memory_profiler_step`, `memory_profiler_sample_probability`.
 {/* END GENERATED CLICKHOUSE DEV SETTINGS */}
 
-Beside the families, these settings replay:
+Beside the families, the database the URL selects and the settings a plain
+connection carries replay:
 
+{/* BEGIN GENERATED CLICKHOUSE DEV CONNECTION SETTINGS */}
 - **`database`**, where it names the database the URL selects.
-- **What a plain connection carries.** On 26.11 the server sets
-  `enable_producing_buckets_out_of_order_in_aggregation` to `0` for the
-  driver's connection; 24.10 changes nothing.
-  `database_replicated_allow_only_replicated_engine = 1`, which a default
-  profile may set, refuses a table engine that is not replicated in a
-  `Replicated` database, and replays too.
+- **`enable_producing_buckets_out_of_order_in_aggregation`** at `0`: the server sets it for the driver's connection on 26.11, and 24.10 changes nothing.
+- **`database_replicated_allow_only_replicated_engine`** at `1`: a default profile may set it, and it refuses a table engine that is not replicated in a `Replicated` database.
+{/* END GENERATED CLICKHOUSE DEV CONNECTION SETTINGS */}
 
 A setting that splits the work into blocks or threads is refused, since the
 split shows in the stored rows. Measured on both lines, `rowNumberInBlock()`

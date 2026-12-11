@@ -119,6 +119,15 @@ func targets() []docsync.Target {
 			Render: clickhousereplay.WriteSessionSettingsMarkdown,
 		},
 		{
+			// The settings of a ClickHouse dev session allowed outside the
+			// families, read from the values the guard compares with, so a
+			// setting the code allows is on the page.
+			Name: "the ClickHouse dev connection settings outside the families", Path: "docs/site/src/content/docs/databases/clickhouse.mdx",
+			Begin: "{/* BEGIN GENERATED CLICKHOUSE DEV CONNECTION SETTINGS */}", End: "{/* END GENERATED CLICKHOUSE DEV CONNECTION SETTINGS */}",
+			Source: "internal/devclean/clickhousereplay/session_allowlist.go",
+			Render: clickhousereplay.WriteConnectionSettingsMarkdown,
+		},
+		{
 			// A whole generated document, read by tools that do not build
 			// Ptah: Ptah Operator keeps its closed vocabulary of drift
 			// findings from it.

@@ -234,37 +234,49 @@ var reportingSettings = []string{
 	"memory_profiler_step", "memory_profiler_sample_probability",
 }
 
-// connectionSettings are the settings, with their values, that a plain Ptah
-// dev connection carries. Ptah's connector passes the URL to clickhouse-go
+// databaseSetting selects the session's database, and is allowed where it
+// names the database the dev URL selects.
+const databaseSetting = "database"
+
+// connectionSetting is a setting a plain Ptah dev connection carries, with
+// its value there and what sets it, as the ClickHouse page prints it.
+type connectionSetting struct {
+	name, value, reason string
+}
+
+// connectionSettings are the settings a plain Ptah dev connection carries
+// besides [databaseSetting]. Ptah's connector passes the URL to clickhouse-go
 // and sets none of its own. Measured over clickhouse-go with no query string,
-// 24.10 changes nothing, and 26.11 changes database and
-// enable_producing_buckets_out_of_order_in_aggregation to 0, which the server
-// sets for the driver's connection.
-// database_replicated_allow_only_replicated_engine = 1 is the default profile
-// of the server with Keeper that the integration suite runs, which refuses a
-// table engine that is not replicated in a Replicated database. The other
-// value of each is the server's default, which changes nothing. database is
-// allowed where it names the database the dev URL selects
-// ([sessionSettingAllowed]).
-var connectionSettings = map[string]string{
-	"enable_producing_buckets_out_of_order_in_aggregation": "0",
-	"database_replicated_allow_only_replicated_engine":     "1",
+// 24.10 changes nothing and 26.11 changes database and the first setting
+// here. The second is set by the default profile of the server with Keeper
+// that the integration suite runs. The other value of each is the server's
+// default, which changes nothing.
+var connectionSettings = []connectionSetting{
+	{
+		name: "enable_producing_buckets_out_of_order_in_aggregation", value: "0",
+		reason: "the server sets it for the driver's connection on 26.11, and 24.10 changes nothing",
+	},
+	{
+		name: "database_replicated_allow_only_replicated_engine", value: "1",
+		reason: "a default profile may set it, and it refuses a table engine that is not replicated in a " +
+			"`Replicated` database",
+	},
 }
 
 // sessionSettingAllowed reports a setting the session changes that only
 // bounds or reports the work, under scope: one of [limits] where it adds a
 // bound, an overflow mode set to throw, one of [transportSettings] and
-// [reportingSettings] at any value, a value of [connectionSettings], and
-// database where it names the database the dev URL selects.
+// [reportingSettings] at any value, one of [connectionSettings] at its value,
+// and [databaseSetting] where it names the database the dev URL selects.
 func sessionSettingAllowed(setting changedSetting, scope replay.Scope) bool {
-	if value, ok := connectionSettings[setting.name]; ok {
-		return setting.value == value
+	if at := slices.IndexFunc(connectionSettings, func(s connectionSetting) bool { return s.name == setting.name }); at >= 0 {
+		return setting.value == connectionSettings[at].value
 	}
 	if at := slices.IndexFunc(limits, func(l limit) bool { return l.name == setting.name }); at >= 0 {
 		return limits[at].addsABound(setting.value, setting.defaultValue)
 	}
 	switch {
-	case setting.name == "database":
+	case setting.name == databaseSetting:
 		return setting.value == scope.Database
 	case slices.Contains(overflowModeSettings, setting.name):
 		return setting.value == "throw"
@@ -303,6 +315,20 @@ func WriteSessionSettingsMarkdown(w io.Writer) error {
 	family("**Overflow modes**, allowed as `throw` only", overflowModeSettings)
 	family("**Transport**, allowed at any value", transportSettings)
 	family("**Reporting**, allowed at any value", reportingSettings)
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// WriteConnectionSettingsMarkdown writes the settings a ClickHouse dev
+// connection may change from the server's default outside the families of
+// [WriteSessionSettingsMarkdown]: the database the URL selects, and what a
+// plain connection carries, with the value allowed and what sets it.
+func WriteConnectionSettingsMarkdown(w io.Writer) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "- **`%s`**, where it names the database the URL selects.\n", databaseSetting)
+	for _, setting := range connectionSettings {
+		fmt.Fprintf(&b, "- **`%s`** at `%s`: %s.\n", setting.name, setting.value, setting.reason)
+	}
 	_, err := io.WriteString(w, b.String())
 	return err
 }
