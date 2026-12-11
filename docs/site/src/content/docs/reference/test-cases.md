@@ -291,8 +291,11 @@ reads the sequences from the catalog's dependencies: the one a `serial` or an
 identity column owns, and any sequence the column's default draws from,
 including a default the column takes from its domain. A sequence two columns
 share moves past the largest value of both, and a sequence already past that
-value stays where it is. A sequence does not roll back, so a load that fails as
-it commits can leave one moved.
+value stays where it is. A default that records no dependency is not read: one
+that names its sequence as text, such as `nextval('s'::text)`, or reaches it
+through a function, leaves that sequence where it is, so move it after the load
+with `setval`. A sequence does not roll back, so a load that fails as it
+commits can leave one moved.
 
 A value past the end of such a sequence, such as `3000000000` in a `bigint`
 column numbered by an `integer` sequence, is refused before the first row is
