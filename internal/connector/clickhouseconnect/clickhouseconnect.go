@@ -5,8 +5,12 @@ package clickhouseconnect
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
+
+	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
@@ -71,6 +75,33 @@ const readSettingsHint = "the server refuses or empties every query of a session
 	"settings profile sets dialect to anything but clickhouse, use_query_cache, offset, page or " +
 	"additional_result_filter: remove the setting from the URL or the profile"
 
+// unknownSettingCode is the code the server fails a query with when the
+// session sends a setting the server does not know (UNKNOWN_SETTING).
+// Measured on 24.10, a URL that ends in ?insert_select_deduplicate=auto, a
+// setting 26.11 has, fails the connection's first read with it, and both
+// lines fail it for a name neither has.
+const unknownSettingCode = 115
+
+// unknownSettingName reads the setting's name out of the server's message,
+// which both lines word as "Unknown setting 'insert_select_deduplicate'".
+var unknownSettingName = regexp.MustCompile(`Unknown setting '([^']+)'`)
+
+// readFailureHint says what makes the first read of a session fail: a setting
+// in the URL's query string that the server does not know, named where the
+// server's message names it, or one of the settings [readSettingsHint] names.
+// A settings profile cannot hold an unknown setting, since the server refuses
+// to create one that does.
+func readFailureHint(err error) string {
+	var exception *clickhousedriver.Exception
+	if !errors.As(err, &exception) || exception.Code != unknownSettingCode {
+		return readSettingsHint
+	}
+	if match := unknownSettingName.FindStringSubmatch(exception.Message); match != nil {
+		return "the URL's query string names " + match[1] + ", a setting this server does not know: remove it from the URL"
+	}
+	return "the URL's query string names a setting this server does not know: remove it from the URL"
+}
+
 // Describe reads the version and the database the URL selects, or the
 // session's current one when the URL names none.
 func (Service) Describe(
@@ -82,7 +113,7 @@ func (Service) Describe(
 	db := opened.DB
 	var version string
 	if err := db.QueryRowContext(ctx, "SELECT version()").Scan(&version); err != nil {
-		return info, fmt.Errorf("failed to get ClickHouse version: %w; %s", err, readSettingsHint)
+		return info, fmt.Errorf("failed to get ClickHouse version: %w; %s", err, readFailureHint(err))
 	}
 	info.Version = version
 

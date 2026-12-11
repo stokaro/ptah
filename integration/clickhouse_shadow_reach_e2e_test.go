@@ -1217,7 +1217,9 @@ func sessionSettingRefusal(listed string) string {
 // under max_partitions_per_insert_block=0 a CREATE ... AS SELECT of 150
 // partitions, which the server's default of 100 fails with code 252, stores
 // them all, so each history replays on the connection as it would run nowhere
-// else. The refusal withholds the value of a setting of a text type.
+// else. The refusal withholds the value of a setting of a text type, and a
+// setting the server does not know fails the connection's first read, which
+// names it.
 func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 	const (
 		nested     = "CREATE TABLE nested_t (n Nested(a UInt8, b String)) ENGINE = MergeTree ORDER BY tuple()"
@@ -1316,6 +1318,14 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 			connection: "?max_partitions_per_insert_block=0",
 			step:       partitions,
 			wantErr:    sessionSettingRefusal(`max_partitions_per_insert_block = "0"`),
+		},
+		{
+			name:       "24.10/a setting this server does not know",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?insert_select_deduplicate=auto",
+			step:       "INSERT INTO local_t VALUES ('a')",
+			wantErr: `(?s).*code: 115, .*; the URL's query string names insert_select_deduplicate, a setting this ` +
+				`server does not know: remove it from the URL.*`,
 		},
 	}
 

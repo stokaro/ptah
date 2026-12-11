@@ -885,7 +885,9 @@ Some settings change the read itself, and the replay names them where it can:
 - `offset`, `page` and `additional_result_filter = '0'` leave every read with
   no row, and `dialect` and `use_query_cache` make the server refuse every
   read. The connection's first read, of the server's version, then fails, and
-  the error names these settings.
+  the error names these settings. A setting the server does not know, such as
+  `insert_select_deduplicate` on 24.10, fails that read too, and the error
+  names the setting.
 
 ### Characters between tokens
 
