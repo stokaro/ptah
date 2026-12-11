@@ -39,10 +39,11 @@ func connectorDevcleanLinks(pkg *packages.Package) []finding {
 		visited[dependency.PkgPath] = true
 		for path, imported := range dependency.Imports {
 			if target := relative(path); strings.HasPrefix(target, devcleanRoot) {
-				found = append(found, finding{
-					Package: relative(dependency.PkgPath),
-					Detail:  "imports " + target + ", which " + self + " links",
-				})
+				detail := "imports " + target
+				if dependency != pkg {
+					detail += ", which " + self + " links"
+				}
+				found = append(found, finding{Package: relative(dependency.PkgPath), Detail: detail})
 				continue
 			}
 			visit(imported)
