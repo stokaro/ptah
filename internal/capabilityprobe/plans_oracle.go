@@ -7,6 +7,12 @@ import (
 	"ptah.run/core/platform/capability"
 )
 
+// oracleNoCheckReason is why the Oracle plan declares
+// [capability.DisabledConstraints] rather than asks it.
+const oracleNoCheckReason = "the key names SQL Server's NOCHECK CONSTRAINT; this server spells the same idea as " +
+	"DISABLE CONSTRAINT, which Ptah reads and plans enabled again but no declaration states, so a refusal would " +
+	"answer a different question"
+
 // oraclePlan is the statement table for Oracle.
 //
 // Three of its experiments use [all] rather than [acceptance], and the reason
@@ -274,7 +280,7 @@ func oraclePlan() plan {
 		),
 	}
 
-	return plan{experiments: experiments, undecided: withoutColumnPosition(map[capability.Capability]string{
+	return plan{experiments: experiments, undecided: withoutNoCheck(withoutColumnPosition(map[capability.Capability]string{
 		capability.AlterTableAlgorithmLock: "the key names the MySQL-family ALGORITHM and LOCK clauses; " +
 			"this server spells its own online-redefinition machinery as a package, so a refusal would " +
 			"answer a different question",
@@ -305,7 +311,7 @@ func oraclePlan() plan {
 		capability.MigrationStatementTimeout: runtimePolicyReason,
 		capability.ShowRoutinePrivilege: "the key names a MySQL global privilege. The probe connects as one account and " +
 			"cannot ask whether a privilege exists without granting it, and Oracle has no SHOW_ROUTINE at all",
-	})}
+	}), oracleNoCheckReason)}
 }
 
 // oracleKeepSequenceGrants decides CatalogKeepSequenceGrants: every Oracle

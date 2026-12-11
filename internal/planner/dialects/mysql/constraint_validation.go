@@ -40,6 +40,45 @@ func validateConstraints(result []ast.Node, diff *difftypes.SchemaDiff) []ast.No
 	return result
 }
 
+// disableConstraints disables each CHECK and foreign key the declaration
+// disables and the plan leaves enabled otherwise, as one statement on its
+// table, which SQL Server writes NOCHECK CONSTRAINT. The comparison reports
+// one only for a declaration a target with
+// [capability.DisabledConstraints] accepts. It runs after every constraint
+// the plan adds, with a new table or alone, so the constraint exists.
+//
+// The plan's ADD of a constraint it disables here is marked
+// [ast.AddConstraintOperation.Disabled], so it checks no row the table
+// holds: a row the constraint refuses fails a checked ADD although the
+// constraint ends disabled, and a rollback that restores a constraint the
+// database held disabled meets exactly such rows.
+func disableConstraints(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
+	type member struct{ table, name string }
+	disables := make(map[member]bool, len(diff.ConstraintsDisabled))
+	for _, disabled := range diff.ConstraintsDisabled {
+		disables[member{disabled.TableName, disabled.Name}] = true
+	}
+	for _, node := range result {
+		alter, ok := node.(*ast.AlterTableNode)
+		if !ok {
+			continue
+		}
+		for _, operation := range alter.Operations {
+			if add, ok := operation.(*ast.AddConstraintOperation); ok && add.Constraint != nil &&
+				disables[member{alter.Name, add.Constraint.Name}] {
+				add.Disabled = true
+			}
+		}
+	}
+	for _, disabled := range diff.ConstraintsDisabled {
+		result = append(result, &ast.AlterTableNode{
+			Name:       disabled.TableName,
+			Operations: []ast.AlterOperation{&ast.DisableConstraintOperation{ConstraintName: disabled.Name}},
+		})
+	}
+	return result
+}
+
 // checksAddedFirst holds each descriptor's CheckAddedFirst.
 var checksAddedFirst = descriptortable.New(func(described descriptor.Dialect) bool {
 	return described.Grammar.Constraints.CheckAddedFirst

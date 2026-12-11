@@ -1273,6 +1273,16 @@ const (
 	// (stokaro/ptah#3853).
 	NotEnforcedForeignKeys Capability = "not_enforced_foreign_keys"
 
+	// DisabledConstraints marks support for a CHECK or foreign key the server
+	// keeps and checks no row against until it is enabled again, which a
+	// declaration states and a plan writes as ALTER TABLE ... NOCHECK
+	// CONSTRAINT. SQL Server records it in is_disabled of
+	// sys.check_constraints and sys.foreign_keys, measured on 2025. Oracle
+	// reads a DISABLEd constraint, and Ptah plans it enabled again, but no
+	// declaration states one there, so the key is false. No other engine
+	// keeps a constraint it does not check apart from NOT ENFORCED.
+	DisabledConstraints Capability = "disabled_constraints"
+
 	// PublicationSchemas marks support for a logical replication publication
 	// that publishes every table of a schema, CREATE PUBLICATION ... FOR
 	// TABLES IN SCHEMA, which PostgreSQL grew in 15. PostgreSQL 13 and 14
@@ -2479,6 +2489,9 @@ var registry = map[Capability]spec{
 	NotEnforcedForeignKeys: {
 		doc: "foreign keys declared NOT ENFORCED, kept and not checked (PostgreSQL 18+)",
 	},
+	DisabledConstraints: {
+		doc: "CHECK constraints and foreign keys declared disabled, kept and not checked until enabled (SQL Server NOCHECK CONSTRAINT)",
+	},
 	PublicationSchemas: {
 		doc: "a logical replication publication FOR TABLES IN SCHEMA, publishing every table of a schema (PostgreSQL 15+)",
 	},
@@ -3016,6 +3029,7 @@ func buildMySQL84() Capabilities {
 		DeferrableKeys:                  false,
 		NotEnforcedChecks:               true,
 		NotEnforcedForeignKeys:          false,
+		DisabledConstraints:             false,
 		PublicationSchemas:              false,
 		PublicationGeneratedColumns:     false,
 		ForeignKeyMatchFull:             true,
@@ -3372,6 +3386,7 @@ func buildMariaDB1011() Capabilities {
 		DeferrableKeys:                  false,
 		NotEnforcedChecks:               false,
 		NotEnforcedForeignKeys:          false,
+		DisabledConstraints:             false,
 		PublicationSchemas:              false,
 		PublicationGeneratedColumns:     false,
 		ForeignKeyMatchFull:             false,
@@ -3626,6 +3641,7 @@ func buildPostgres16() Capabilities {
 		DeferrableKeys:                  true,
 		NotEnforcedChecks:               false,
 		NotEnforcedForeignKeys:          false,
+		DisabledConstraints:             false,
 		PublicationSchemas:              true,
 		PublicationGeneratedColumns:     false,
 		ForeignKeyMatchFull:             true,
@@ -4031,6 +4047,7 @@ func buildClickHouse24() Capabilities {
 		DeferrableKeys:                  false,
 		NotEnforcedChecks:               false,
 		NotEnforcedForeignKeys:          false,
+		DisabledConstraints:             false,
 		PublicationSchemas:              false,
 		PublicationGeneratedColumns:     false,
 		ForeignKeyMatchFull:             false,
@@ -4326,6 +4343,7 @@ func buildSQLite3() Capabilities {
 		DeferrableKeys:                  false,
 		NotEnforcedChecks:               false,
 		NotEnforcedForeignKeys:          false,
+		DisabledConstraints:             false,
 		PublicationSchemas:              false,
 		PublicationGeneratedColumns:     false,
 		ForeignKeyMatchFull:             false,
@@ -4673,6 +4691,7 @@ func buildSQLServer2022() Capabilities {
 		DeferrableKeys:                  false,
 		NotEnforcedChecks:               false,
 		NotEnforcedForeignKeys:          false,
+		DisabledConstraints:             true,
 		PublicationSchemas:              false,
 		PublicationGeneratedColumns:     false,
 		ForeignKeyMatchFull:             false,
@@ -5342,6 +5361,7 @@ func buildOracle23() Capabilities {
 		DeferrableKeys:              true,
 		NotEnforcedChecks:           false,
 		NotEnforcedForeignKeys:      false,
+		DisabledConstraints:         false,
 		PublicationSchemas:          false,
 		PublicationGeneratedColumns: false,
 		ForeignKeyMatchFull:         false,

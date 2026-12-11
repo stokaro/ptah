@@ -61,7 +61,14 @@ func StartSchemaArtifactRegistry(c *qt.C, repository, tag string, db *schemamode
 	mux.HandleFunc("/v2/"+repository+"/manifests/{reference}", func(
 		writer http.ResponseWriter, request *http.Request,
 	) {
-		descriptor, ok := store.tag(request.PathValue("reference"))
+		reference := request.PathValue("reference")
+		// A manifest is asked for by digest too, as a client does once it has
+		// resolved the tag.
+		if wanted, err := digest.Parse(reference); err == nil {
+			serve(writer, wanted)
+			return
+		}
+		descriptor, ok := store.tag(reference)
 		if !ok {
 			http.Error(writer, "manifest unknown", http.StatusNotFound)
 			return

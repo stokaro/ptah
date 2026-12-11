@@ -122,6 +122,17 @@
       "enabled": false
     },
     {
+      "description": "The ptah-cockroachdb-25 integration server is pinned to the 25.4 line deliberately: 25.4 has no pg_get_triggerdef, so a read reports every trigger without its WHEN condition, and the tests that ask for dbtarget.CockroachDB25 prove a plan never writes such a trigger without its condition. A newer tag removes that coverage without failing anything. Matching on the current value freezes only that pin; the tag names a line, so the server still takes each 25.4 patch release.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "cockroachdb/cockroach"
+      ],
+      "matchCurrentValue": "latest-v25.4",
+      "enabled": false
+    },
+    {
       "description": "The mariadb and mariadb-dev integration services and docker-compose.yaml run 12.3, the newest MariaDB LTS line, which the 12.3 cell certifies. MariaDB 13.0 is a rolling release: the vendor ships no further fix release for it and replaces it with the next rolling release, so it is not a line a certified cell can stand on and must not displace 12.3. The next LTS line, 13.3, gets a cell and a service by hand, as the database server rule above describes. Matching on the current value freezes only that pin; the tag names a line, so the server still takes each 12.3 patch release.",
       "matchDatasources": [
         "docker"

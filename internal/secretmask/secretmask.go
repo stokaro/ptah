@@ -286,7 +286,7 @@ var passwordParameterWords = []string{"passhash", "passwd", "password", "pwd"}
 
 // secretParameterWords mark a parameter as a secret wherever they stand in its
 // name, unless its value is one of [flagValues].
-var secretParameterWords = []string{"credential", "jwt", "key", "secret", "token"}
+var secretParameterWords = []string{"credential", "jwt", "key", "secret", "signature", "token"}
 
 // flagValues are the spellings of a boolean a driver's flag takes, compared in
 // any letter case. A flag says whether to do something, and holds no secret
@@ -308,8 +308,9 @@ func IsFlagValue(value string) bool {
 // counts whatever its value, and so does one ending in `pass`, as go-ora's `OS
 // PASS` does; `passfile` names a file of passwords and does not. A name that
 // holds `key` anywhere counts, as `sslkey`, `keyfile` and `encryption_key_b64`
-// do, and so does one that holds `secret`, `token`, `jwt` or `credential`,
-// unless value is a boolean: `allowPublicKeyRetrieval=true` and
+// do, and so does one that holds `secret`, `signature`, `token`, `jwt` or
+// `credential`, or is `sig`, the signature of an Azure shared access
+// signature, unless value is a boolean: `allowPublicKeyRetrieval=true` and
 // `_foreign_keys=false` are flags, and a value such as "false" taken for a
 // secret would be taken out of every message. Otherwise it errs on the wide
 // side: an engine's parameter a narrower list missed prints its value, and
@@ -322,7 +323,7 @@ func IsSecretParameter(key, value string) bool {
 	case IsFlagValue(value):
 		return false
 	default:
-		return name == "sslcert" || holdsAnyOf(name, secretParameterWords)
+		return name == "sslcert" || name == "sig" || holdsAnyOf(name, secretParameterWords)
 	}
 }
 

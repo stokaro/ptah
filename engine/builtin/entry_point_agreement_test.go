@@ -232,6 +232,7 @@ func nodeKindZeroValues() map[string]ast.Node {
 		"StatementList":                           &ast.StatementList{},
 		"UpsertNode":                              &ast.UpsertNode{},
 		"ValidateConstraintOperation":             &ast.ValidateConstraintOperation{},
+		"DisableConstraintOperation":              &ast.DisableConstraintOperation{},
 		"AlterConstraintOperation":                &ast.AlterConstraintOperation{},
 	}
 }

@@ -161,6 +161,7 @@ var namelessSubjects = []subjectRow{
 var partNodes = []ast.Node{
 	&ast.AddColumnOperation{}, &ast.AddConstraintOperation{}, &ast.AddEnumValueOperation{},
 	&ast.AddIndexOperation{}, &ast.AlterColumnOperation{}, &ast.AlterConstraintOperation{},
+	&ast.DisableConstraintOperation{},
 	&ast.AlterGeneratedColumnExpressionOperation{}, &ast.AlterIndexVisibilityOperation{},
 	&ast.ColumnNode{}, &ast.ConstraintNode{}, &ast.DropColumnOperation{}, &ast.DropConstraintOperation{},
 	&ast.EnumTypeDef{}, &ast.ModifyColumnOperation{}, &ast.RenameColumnOperation{},

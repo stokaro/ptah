@@ -182,6 +182,7 @@ own measurement conditions.
 | [A column change a row does not fit, on a MySQL session without a strict mode](#a-column-change-a-row-does-not-fit-on-a-mysql-session-without-a-strict-mode) | runs the plan under a strict mode, so the server refuses the change, the row keeps its value, and the run exits `1` naming the column | applies the change, the server rewrites the row, and the run exits `0` |
 | [A drop that would remove an excluded object](#a-drop-that-would-remove-an-excluded-object) | refuses `schema apply` and `migrate diff`, and warns on `schema diff`, naming the object | drops the table or the database with the object in it (v1.4.0) |
 | [A type change that rounds stored values](#a-type-change-that-rounds-stored-values) | refuses a type change that rounds or cuts stored values while a row holds a value it would change, and names each column, unless `PTAH_ALLOW_VALUE_ROUNDING=1` | applies the change, the server rounds each value, and the run exits `0` |
+| [A `primary_key` block label](#a-primary_key-block-label) | reads the label as the key's name, plans a rename where the server's name differs, and refuses a label other than `PRIMARY` on MySQL and MariaDB | accepts the label and drops it |
 
 ## A `--config` selection naming more than one file
 
@@ -2611,6 +2612,43 @@ omission, because the omission loses a table the database holds.
 **Evidence.** `integration/mariadb_system_versioned_table_e2e_test.go`
 
 **Tracking.** [`stokaro/ptah#6680`](https://github.com/stokaro/ptah/issues/6680)
+
+## A `primary_key` block label
+
+**Type.** Divergence: a defect not copied
+
+**Current boundary.** A label on an HCL `primary_key` block is the key's
+name, as a label on a `check` or an `index` block is that object's name. On
+PostgreSQL `schema diff` and `schema apply` plan a rename where the server
+named the key otherwise. SQLite compares no primary key name, so a label there
+plans nothing over a key named otherwise, as on the binary. MySQL
+and MariaDB name every primary key `PRIMARY`, so a label that spells another
+name is refused before anything is planned: `primary_key label "items_pk":
+mysql names every primary key PRIMARY, so the key cannot carry the name;
+remove the label`. A block takes one label at most.
+
+Measured on 2026-12-10 with a file declaring `items (id int NOT NULL)` and
+`primary_key "items_pk" { columns = [column.id] }`, against PostgreSQL 18
+holding `items (id int PRIMARY KEY)`, whose key the server named
+`items_pkey`, and against MariaDB 11.8 holding the same table:
+
+| Command | Pinned community binary v1.4.0 | `ptah-compat` |
+| --- | --- | --- |
+| `schema diff` on PostgreSQL | `Schemas are synced, no changes to be made.` | `ALTER TABLE "public"."items" RENAME CONSTRAINT "items_pkey" TO "items_pk";` |
+| `schema diff` on PostgreSQL, empty database | creates the table with an unnamed `PRIMARY KEY ("id")` | creates the table with `CONSTRAINT "items_pk" PRIMARY KEY ("id")` |
+| `schema diff` on MariaDB | `Schemas are synced, no changes to be made.` | exit `1`, the refusal above |
+
+The binary drops a name the author wrote, so a later statement that names the
+key, such as `ALTER TABLE items DROP CONSTRAINT items_pk`, fails against a
+database the binary built. On MySQL and MariaDB the name cannot exist, and
+refusing the label says so where the binary keeps silent.
+`PTAH_ATLAS_STRICT_COMPAT=1` keeps both: it refuses capabilities the binary
+lacks, and does not reproduce a defect.
+
+**Evidence.** `internal/atlashcl/primary_key_label_test.go`,
+`integration/atlas_primary_key_label_e2e_test.go`
+
+**Tracking.** [`stokaro/ptah#7351`](https://github.com/stokaro/ptah/issues/7351)
 
 ## Not on this page
 

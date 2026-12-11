@@ -1969,6 +1969,11 @@ every other verb that provisions one. Without it a SQLite database is created
 per case and removed afterwards. `--run` filters cases by name, and a filter
 matching nothing is refused rather than reported as a pass.
 
+A `schema` snapshot is read as the dialect of the server the dev database
+answers with, not the dialect its URL scheme names. A `postgres://` URL that
+reaches CockroachDB reads a snapshot holding a `NOT VISIBLE` index, and a
+`mysql://` URL that reaches MariaDB reads one holding an `IGNORED` index.
+
 `test "schema"` and `test "migrate"` cases in the same files are left to
 `schema test` and `migrate test`.
 

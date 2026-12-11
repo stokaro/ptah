@@ -61,6 +61,10 @@ type ComparisonRequest struct {
 	// definitions to attached-setting comparisons; see ConstraintContext.
 	DesiredConstraints []ConstraintContext
 	CurrentConstraints []ConstraintContext
+	// DesiredOrigin and CurrentOrigin say where each side was read from. The
+	// runtime gives both to every object comparison; see
+	// [ObjectComparisonRequest.DesiredOrigin].
+	DesiredOrigin, CurrentOrigin Origin
 }
 
 // ComparisonResult joins the selected object and facet owners' replies. No

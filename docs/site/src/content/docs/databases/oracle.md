@@ -713,6 +713,9 @@ validates it. Or leave the constraint out of the comparison by its stored name,
 `--exclude 'ORDERS.CK_QTY[type=check]'` for a `CHECK` or `[type=foreign_key]`
 for a foreign key, and the apply leaves it unvalidated.
 
+A generated rollback leaves enabled a constraint its migration enabled, since
+no plan on Oracle disables a constraint.
+
 ## Functions and procedures
 
 **Functions and procedures** are rendered, read back and planned on both lines.

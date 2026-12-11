@@ -171,21 +171,22 @@ func TestPlanner_OracleLeavesAKeyAdditionAndAKeyRemovalAlone(t *testing.T) {
 	}
 }
 
-// SQL Server shares the planner and its ordering is not measured with Oracle's:
-// the addition still comes first.
-func TestPlanner_OracleKeyOrderStaysOffTheSQLServerPlan_HappyPath(t *testing.T) {
+// SQL Server shares the planner and holds one key per table too: measured on
+// SQL Server 2025, ADD PRIMARY KEY on a table that holds a key answers error
+// 1779, whatever either key is named. The old key goes first there as well.
+func TestPlanner_SQLServerKeyOrder_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
 	statements := alterStatements(c, "sqlserver", keyReplacement())
 
 	c.Assert(statements, qt.HasLen, 2)
-	c.Assert(statements[0], qt.Contains, "ADD CONSTRAINT")
-	c.Assert(statements[1], qt.Contains, "DROP CONSTRAINT")
+	c.Assert(statements[0], qt.Contains, "DROP CONSTRAINT")
+	c.Assert(statements[1], qt.Contains, "ADD CONSTRAINT")
 }
 
 // A column's own key flag has no statement on SQL Server, which refuses the
-// change as before, and no DROP PRIMARY KEY is written for it.
-func TestPlanner_OracleKeyOrderStaysOffTheSQLServerPlan_FailurePath(t *testing.T) {
+// change, and no DROP PRIMARY KEY is written for it.
+func TestPlanner_SQLServerKeyOrder_FailurePath(t *testing.T) {
 	c := qt.New(t)
 
 	statements, err := planFor(c, "sqlserver", keyLoss(schemamodel.Field{}, true, nil))

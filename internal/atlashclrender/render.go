@@ -1141,6 +1141,9 @@ func (r *renderer) renderAtlasConstraint(constraint schemamodel.Constraint) bool
 			r.linef(`  check %s {`, quote(constraint.Name))
 		}
 		r.stringAttr(2, "expr", constraint.CheckExpression)
+		if constraint.Disabled {
+			r.rawAttr(2, "disabled", "true")
+		}
 		r.line("  }")
 		return true
 	case "UNIQUE":
@@ -1169,7 +1172,10 @@ func (r *renderer) renderAtlasConstraint(constraint schemamodel.Constraint) bool
 			constraint.ForeignColumnsOrDefault(),
 			constraint.OnDelete,
 			constraint.OnUpdate,
-			foreignKeyDeferral{deferrable: constraint.Deferrable, initially: constraint.Initially, period: constraint.Period},
+			foreignKeyDeferral{
+				deferrable: constraint.Deferrable, initially: constraint.Initially, period: constraint.Period,
+				disabled: constraint.Disabled,
+			},
 		)
 		return true
 	case "PRIMARY KEY":
@@ -1216,6 +1222,9 @@ func (r *renderer) renderPtahConstraint(constraint schemamodel.Constraint) {
 	r.stringAttr(2, "on_delete", constraint.OnDelete)
 	r.stringAttr(2, "on_update", constraint.OnUpdate)
 	r.stringAttr(2, "comment", constraint.Comment)
+	if constraint.Disabled {
+		r.rawAttr(2, "disabled", "true")
+	}
 	r.line("  }")
 }
 
@@ -1277,6 +1286,9 @@ type foreignKeyDeferral struct {
 	// period is PERIOD on the last column of each side, which is not a
 	// deferral and rides here for the same reason the deferral does.
 	period bool
+	// disabled is a key the server keeps and checks no row against, which
+	// rides here for the same reason.
+	disabled bool
 }
 
 func (r *renderer) renderForeignKey(
@@ -1301,6 +1313,9 @@ func (r *renderer) renderForeignKey(
 	r.stringAttr(2, "initially", deferral.initially)
 	if deferral.period {
 		r.rawAttr(2, "period", "true")
+	}
+	if deferral.disabled {
+		r.rawAttr(2, "disabled", "true")
 	}
 	r.line("  }")
 }

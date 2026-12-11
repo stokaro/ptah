@@ -112,6 +112,12 @@ anything is read, and is never inspected or planned as PostgreSQL.
   is refused as it is on PostgreSQL: YugabyteDB 2026.1 also stores the moment
   the table is created. CockroachDB keeps the string, so it is accepted
   there.
+  An unnamed `CHECK`, `UNIQUE` or foreign key takes the name PostgreSQL gives
+  it, numbered and cut the same way, so a SQL file read for YugabyteDB names
+  it as the server does and pairs with the constraint the server named; see
+  [Unnamed constraints in a SQL file](../postgresql/#unnamed-constraints-in-a-sql-file).
+  A `NOT NULL` takes no name, as on PostgreSQL 17 and earlier. Measured on
+  2025.2.9.1 and 2026.1.2.
 
 CockroachDB and YugabyteDB open a transaction around a migration body, and a
 schema statement does not wait for it to end. See
@@ -471,9 +477,21 @@ than build it visible.
 A trigger's `WHEN` condition is read through `pg_get_triggerdef`, which
 CockroachDB 25.4 does not have. On that line Ptah reads each trigger without
 its condition and does not compare one, so a declared condition is neither
-reported as missing nor planned again. CockroachDB 26.2 and 26.3 have the
-function and print the condition without the outer parentheses and with each
-constant annotated, `(new).a > 0:::INT8`; the comparison drops the annotation.
+reported as missing nor planned again.
+
+A 25.4 read used as the desired schema, such as `--to` on `schema diff` or
+`schema apply`, carries the same mark. Its condition is not compared, so a
+trigger the other side holds with a condition is not replaced by one without
+it. A plan that would create or replace such a trigger, because the other side
+lacks it or another clause differs, is refused: the statement could not state
+the condition, and a trigger without `WHEN` fires on every row. Read the
+desired schema from a line that has the function, or state the trigger in a
+schema file. A rollback generated against a 25.4 database is held to the same
+rule.
+
+CockroachDB 26.2 and 26.3 have the function and print the condition without
+the outer parentheses and with each constant annotated, `(new).a > 0:::INT8`;
+the comparison drops the annotation.
 Every YugabyteDB line prints the condition as PostgreSQL does.
 
 CockroachDB takes a condition on a row value written as `(NEW).a`, and refuses
@@ -502,6 +520,33 @@ statement written from a read names the relations of the database it runs on.
 A qualifier that names another database stays. PostgreSQL and YugabyteDB store
 a body as it is written.
 
+A comparison asks the server how it stores a declared body only on a
+connection to the side the plan changes. `schema diff --from <database> --to
+schema.sql` and `schema apply` ask the database and need no dev database.
+`schema diff --from schema.sql --to <database>` has no database on the
+`--from` side, so without `--dev-url` it compares the file's body as written
+with the read's rewrite, and plans `CREATE OR REPLACE FUNCTION` for a routine
+both hold. With `--dev-url` the file is replayed on the dev database, both
+bodies are the server's, and the diff reports the schemas synced.
+
+## Schema public
+
+A schema file is read as the database the server builds from it, schema
+`public` included. Every CockroachDB database holds `public` with `CREATE` and
+`USAGE` for `PUBLIC` and no comment. A YugabyteDB 2025.2 or 2026.1 database
+holds it as PostgreSQL 15 does, with `USAGE` for `PUBLIC` and the comment
+`standard public schema`. A file that leaves these to the server compares
+equal to a database that holds them, so a diff from the file plans no `GRANT`
+or `COMMENT ON SCHEMA` for them. Measured on CockroachDB v25.4 and v26.4.2 and
+on YugabyteDB 2025.2.9.1 and 2026.1.2.
+
+YugabyteDB 2024.2, whose engine is PostgreSQL 11, holds `public` with `CREATE`
+and `USAGE` for `PUBLIC` and no comment. Ptah reads the newer lines' state for
+every YugabyteDB release, as it reads PostgreSQL 15's for PostgreSQL 14 and
+earlier, so a diff from a file to a 2024.2 database plans
+`GRANT CREATE ON SCHEMA "public" TO PUBLIC` for a privilege both hold.
+Measured on 2024.2.9.1.
+
 ## YugabyteDB's own extensions
 
 Every YugabyteDB database starts with extensions the server installs into
@@ -512,7 +557,10 @@ on both, and YugabyteDB refuses `DROP EXTENSION` for either one.
 A comparison never plans the removal of these extensions, whatever the ignore
 list holds, so a declaration that does not name them applies. Only the removal
 is withheld: a declaration that names `postgres_fdw` creates it on a line that
-does not install it.
+does not install it. A schema file diffed to a database, as the `--from` side,
+is read with them, in `pg_catalog` at the version and with the comment the
+server gives, so the diff plans no `CREATE EXTENSION` for them. Measured on
+2024.2.9.1 and 2026.1.2.
 
 ## A column's size
 

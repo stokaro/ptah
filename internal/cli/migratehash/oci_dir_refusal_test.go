@@ -43,6 +43,10 @@ func TestHash_RefusesOCIDirectoryByName(t *testing.T) {
 			name: "no selector",
 			dir:  "oci://registry.example:5000/team/app",
 		},
+		{
+			name: "object storage",
+			dir:  "s3://bucket/team/app:release?region=us-east-1",
+		},
 	}
 
 	for _, tt := range tests {
@@ -52,7 +56,7 @@ func TestHash_RefusesOCIDirectoryByName(t *testing.T) {
 
 			c.Assert(err, qt.IsNotNil)
 			c.Assert(err.Error(), qt.Contains, "cannot hash "+tt.dir)
-			c.Assert(err.Error(), qt.Contains, "an OCI artifact is immutable")
+			c.Assert(err.Error(), qt.Contains, "an artifact is immutable")
 			c.Assert(err.Error(), qt.Contains, "ptah migrations push")
 			c.Assert(err.Error(), qt.Not(qt.Contains), "no such file or directory")
 			// Unchanged from the stat failure this replaces: the refusal is a

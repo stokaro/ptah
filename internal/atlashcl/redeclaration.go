@@ -325,9 +325,10 @@ func (p *parser) rejectRedeclarations() error {
 // pinned binary merges two `unique` blocks sharing a label into one and exits 0.
 // Two more are exempt:
 //
-//   - `primary_key` carries no name, and the pinned binary merges two of them
-//     into one at exit 0 (measured). A table's second primary key is a
-//     structural mistake this ledger is the wrong place to name.
+//   - `primary_key` is the table's one key whatever its label says, and the
+//     pinned binary merges two of them into one at exit 0 (measured). A
+//     table's second primary key is a structural mistake this ledger is the
+//     wrong place to name.
 //   - `platform` is Ptah's own dialect-override block, and it already refuses a
 //     duplicated override key inside one dialect with its own error, so a
 //     collision is named where the keys are.

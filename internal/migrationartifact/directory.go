@@ -24,6 +24,9 @@ type DirectoryPushOptions struct {
 	Version   string
 	DirFormat migrationfile.DirFormat
 	PlainHTTP bool
+	// Backups are the repositories the push mirrors to; see
+	// [ociartifact.ClientOptions.Backups].
+	Backups   []string
 	VerifySum bool
 	Now       func() time.Time
 	// Latest moves the latest alias onto this push. It is opt-in because a
@@ -48,6 +51,9 @@ type DirectoryPullOptions struct {
 	Reference string
 	Output    string
 	PlainHTTP bool
+	// Backups are the repositories the pull falls back to; see
+	// [ociartifact.ClientOptions.Backups].
+	Backups []string
 	// SkipValidation writes the directory without reading it as migrations;
 	// see [PullUnvalidated].
 	SkipValidation bool
@@ -72,7 +78,7 @@ func PushDirectory(ctx context.Context, opts DirectoryPushOptions) (DirectoryPus
 	if err != nil {
 		return DirectoryPushResult{}, err
 	}
-	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: opts.PlainHTTP})
+	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: opts.PlainHTTP, Backups: opts.Backups})
 	if err != nil {
 		return DirectoryPushResult{}, err
 	}
@@ -129,7 +135,7 @@ func PullDirectory(ctx context.Context, opts DirectoryPullOptions) (DirectoryPul
 	if err := validateAbsentOutput(output); err != nil {
 		return DirectoryPullResult{}, err
 	}
-	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: opts.PlainHTTP})
+	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: opts.PlainHTTP, Backups: opts.Backups})
 	if err != nil {
 		return DirectoryPullResult{}, err
 	}

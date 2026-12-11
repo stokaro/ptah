@@ -47,11 +47,16 @@ func TriggersWithDialect(
 // (see [config.CompareOptions.TriggerConditions]). The dialect says where a
 // string in a condition or a body ends.
 //
-// A condition is compared unless the current trigger says the read could not
-// report it, [catalog.Trigger.WhenUnread]: comparing it would plan the
-// declared one again on every run and still leave the server's unread. The
-// fact belongs to the read, not to the target's release line, so a current
-// side a document states has its condition compared on every line.
+// A condition is compared unless either side says the read it came from could
+// not report it, [catalog.Trigger.WhenUnread] and
+// [schemamodel.Trigger.WhenUnread]. On the current side, comparing it would
+// plan the declared one again on every run and still leave the server's
+// unread. On the desired side, it would plan the trigger without its
+// condition, and a trigger without WHEN fires on every row. The fact belongs
+// to the read, not to the target's release line, so a side a document states
+// has its condition compared on every line. A trigger the plan still has to
+// write, because it is new or another clause differs, is refused by the
+// planner rather than written without the condition.
 func TriggersWithSemanticsAndConditions(
 	desired *schemamodel.Database,
 	database *catalog.Database,
@@ -109,7 +114,7 @@ func TriggersWithSemanticsAndConditions(
 			canonical.When = resolved.Condition
 		}
 		triggerDiff := TriggerDefinitions(canonical, database.Triggers[index], dialect, semantics)
-		if database.Triggers[index].WhenUnread {
+		if database.Triggers[index].WhenUnread || declared.WhenUnread {
 			delete(triggerDiff.Changes, "when")
 		}
 		if ordered && canonical.Follows != "" && !heldOrder[position] && semantics.TableIdentityKey(canonical.Follows) !=

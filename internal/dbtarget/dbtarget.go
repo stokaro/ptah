@@ -297,6 +297,14 @@ const (
 	// VIEW drops it, whatever the statement's settings say, where 26.11 lifts
 	// it.
 	ClickHouse2410DropLimit
+	// CockroachDB25 is a CockroachDB 25.4 server, reached with an account
+	// that may create and drop databases.
+	//
+	// It is an engine of its own because the release line is what it is for.
+	// The 25.4 line has no pg_get_triggerdef, so a read reports every trigger
+	// without its WHEN condition, and a test pointed at CockroachDB, which
+	// runs a line that has the function, never reaches that read.
+	CockroachDB25
 )
 
 // source is where one engine's address comes from.
@@ -380,6 +388,10 @@ var sources = map[Engine]source{
 	CockroachDB: {
 		canonical: "COCKROACHDB_URL",
 		synonyms:  []string{"COCKROACHDB_TEST_DSN"},
+		scheme:    []string{"postgres", "postgresql", "cockroachdb"},
+	},
+	CockroachDB25: {
+		canonical: "COCKROACHDB_25_TEST_URL",
 		scheme:    []string{"postgres", "postgresql", "cockroachdb"},
 	},
 	YugabyteDB: {
@@ -605,6 +617,7 @@ var engineNames = map[Engine]string{
 	ClickHouse2410:         "ClickHouse 24.10 server",
 	SQLServer:              "SQL Server",
 	CockroachDB:            "CockroachDB",
+	CockroachDB25:          "CockroachDB 25.4 server",
 	YugabyteDB:             "YugabyteDB",
 	Oracle:                 "Oracle",
 	OracleDev:              "Oracle account used as a dev database",
@@ -787,6 +800,7 @@ func Engines() []Engine {
 		MariaDBRefoldedServer, ClickHouse2410, PostgreSQLRefusingPool, MySQLCleanup, PostgreSQLRealmDev,
 		MySQLPartialRevokesServer, MySQLGTIDServer, Oracle23, OracleAdmin23, ClickHouseKeeper,
 		ClickHouseDropLimit, ClickHouse2410DropLimit,
+		CockroachDB25,
 	}
 }
 

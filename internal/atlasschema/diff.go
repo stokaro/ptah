@@ -29,6 +29,7 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
 	"ptah.run/engine"
+	"ptah.run/feature/pgextension"
 	"ptah.run/internal/atlaschange"
 	"ptah.run/internal/atlascheckform"
 	"ptah.run/internal/atlasfilter"
@@ -850,7 +851,10 @@ func diffResolvedStates(
 	}
 	to, toReport, toErr := toSide.schema, toSide.report, toSide.selectionErr
 	applyExtensionSupportCoverage(to, fromSide.selection, toSide.selection)
-	fromSide = withDocumentBaseline(fromState, fromSide, dialect)
+	fromSide, baselineErr := withDocumentBaseline(fromState, fromSide, dialect)
+	if baselineErr != nil {
+		return comparedDiff{}, baselineErr
+	}
 	if err := checkDiffSelections(fromErr, toErr, fromReport, toReport, opts); err != nil {
 		return comparedDiff{}, err
 	}
@@ -869,6 +873,7 @@ func diffResolvedStates(
 	// CREATE DATABASE and DROP DATABASE (stokaro/ptah#3789).
 	compareOpts.ServerSchemas = comparesTwoServers(fromState, toState)
 	compareOpts.DesiredGrantsComplete = desiredGrantsComplete(toState, opts)
+	compareOpts.DesiredOrigin, compareOpts.CurrentOrigin = stateOrigin(toState), stateOrigin(fromState)
 	compareOpts.DesiredReadGrants = desiredReadGrants(toState, opts)
 
 	// Offline comparisons have no live target metadata, so this adapter applies
@@ -1597,7 +1602,7 @@ func withMaterializedFromSource(
 // materializedState creates a declared state on the dev database, reads it
 // back and returns what was read, with the declaration's coverage record. A
 // declaration loaded for another dialect than the dev server's is loaded
-// again for the server's ([loadedForAnotherDialect]).
+// again for the server's ([LoadedForAnotherDialect]).
 func materializedState(
 	ctx context.Context,
 	service renderer.SchemaService,
@@ -1624,7 +1629,7 @@ func materializedState(
 	if err := devlock.EnsureDistinct(ctx, devConn, opts.Protected...); err != nil {
 		return atlassource.State{}, err
 	}
-	if server := devConn.Info().Dialect; loadedForAnotherDialect(opts.Dialect, server) {
+	if server := devConn.Info().Dialect; LoadedForAnotherDialect(opts.Dialect, server) {
 		reload := opts
 		reload.Dialect = server
 		declared, err = resolveDiffSource(ctx, set, reload)
@@ -2023,11 +2028,28 @@ func withLiveKeys(scope atlasfilter.Scope, side, other atlassource.State) atlasf
 // for the database a server builds from the document, default schema
 // included. See [goschematodb.WithDefaultSchemaBaseline]. A side read from a
 // server already holds it.
-func withDocumentBaseline(state atlassource.State, side scopedDiffState, dialect string) scopedDiffState {
-	if state.DB == nil {
-		side.database = goschematodb.WithDefaultSchemaBaseline(side.database, side.schema, dialect)
+//
+// The extensions the server installs in every database are part of that
+// baseline too (see [pgextension.WithServerInstalled]), added here rather than
+// in goschematodb because a neutral package links the conversion and may not
+// link an owner.
+func withDocumentBaseline(state atlassource.State, side scopedDiffState, dialect string) (scopedDiffState, error) {
+	if state.DB != nil {
+		return side, nil
 	}
-	return side
+	side.database = goschematodb.WithDefaultSchemaBaseline(side.database, side.schema, dialect)
+	described, _ := platform.Lookup(dialect)
+	if side.database == nil || len(described.Conversion.ServerExtensions) == 0 {
+		return side, nil
+	}
+	objects, err := pgextension.WithServerInstalled(side.database.FeatureObjects, described.Conversion.ServerExtensions)
+	if err != nil {
+		return scopedDiffState{}, fmt.Errorf("add the extensions the server installs: %w", err)
+	}
+	database := *side.database
+	database.FeatureObjects = objects
+	side.database = &database
+	return side, nil
 }
 
 // plannedServer resolves the server a diff of desired with the --from side
@@ -2074,7 +2096,7 @@ func withDevCharsetFacts(
 	}
 	database.DatabasePath = side.database.DatabasePath
 	side.database = database
-	return withDocumentBaseline(state, side, dialect), nil
+	return withDocumentBaseline(state, side, dialect)
 }
 
 // scopeDiffState projects one resolved comparison side without asking either
@@ -2319,6 +2341,17 @@ func setDiffRoot(ctx context.Context, dialect, devURL string, current *catalog.D
 // migration directory is not one; see [DiffOptions.ToReplaysMigrations].
 func desiredGrantsComplete(toState atlassource.State, opts DiffOptions) bool {
 	return toState.Kind == atlassource.KindDatabase && !opts.ToReplaysMigrations
+}
+
+// stateOrigin is where a comparison side was read from: a database, which
+// includes a migration directory replayed on the dev database, or a schema
+// document, which carries no read ([atlassource.State.DB] is nil, as
+// [withDocumentBaseline] reads it).
+func stateOrigin(state atlassource.State) schemaext.Origin {
+	if state.DB != nil {
+		return schemaext.OriginRead
+	}
+	return schemaext.OriginDocument
 }
 
 // desiredReadGrants is the grants of the read behind a desired state that holds

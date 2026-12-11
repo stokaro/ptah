@@ -53,7 +53,9 @@ var notChanges = map[string]string{
 // modified table and a modified enum type.
 var (
 	notTableChanges = map[string]string{
-		"ColumnKeyNames": "a planner input off the wire: the name a column's new key takes",
+		"ColumnKeyNames":    "a planner input off the wire: the name a column's new key takes",
+		"ServerNamedChecks": "a planner input off the wire: the declared name a CHECK the server named answers for",
+		"CheckNameHolders":  "a planner input off the wire: the constraints that hold such a declared name",
 	}
 	notEnumChanges = map[string]string{
 		"Usages": "a planner input off the wire: the columns a value removal converts",
@@ -388,6 +390,11 @@ func TestClassifySchemaDiff_NamesEveryKindOfChange(t *testing.T) {
 			name: "a constraint the database holds NOT VALID",
 			diff: &difftypes.SchemaDiff{ConstraintsValidated: []difftypes.ConstraintValidation{{TableName: "users", Name: "chk_age"}}},
 			want: safety.Finding{Category: "constraints_validated", Count: 1, Severity: safety.Warning},
+		},
+		{
+			name: "a constraint the declaration disables",
+			diff: &difftypes.SchemaDiff{ConstraintsDisabled: []difftypes.ConstraintValidation{{TableName: "users", Name: "chk_age"}}},
+			want: safety.Finding{Category: "constraints_disabled", Count: 1, Severity: safety.Warning},
 		},
 		{
 			name: "a table's comment",

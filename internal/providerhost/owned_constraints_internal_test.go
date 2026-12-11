@@ -96,6 +96,22 @@ func TestOwnedLifecycleConstraintsOfCreatedAndRemovedTables_HappyPath(t *testing
 	}
 }
 
+// everyWirePlanner plans for a provider that carries every wire the host
+// offers.
+func everyWirePlanner() commonPlanner {
+	return commonPlanner{
+		target: "fixture", commonTables: true, assessParents: true, commonObjects: true, namespaces: true,
+		observedKeys: true, keys: true, observedConstraints: true, constraints: true, observedUnique: true,
+	}
+}
+
+// withState is main.records as the comparison prepares it, changed by state.
+func withState(state func(*difftypes.SchemaDiff)) *difftypes.SchemaDiff {
+	diff := preparedRecords()
+	state(diff)
+	return diff
+}
+
 // Each planner meets a constraint change of a kept table that it cannot hand
 // to an owner, and refuses it rather than plan the table as if nothing
 // changed.
@@ -126,6 +142,17 @@ func TestConstraintChangeWithoutAnOwnerThatPlansIt_FailurePath(t *testing.T) {
 			&difftypes.SchemaDiff{IdentifierSemantics: new(ownedIndexRules()), TablesAdded: difftypes.TableChanges{{Name: "main.records", Table: schemamodel.Table{Name: "records", Schema: "main"}}},
 				ConstraintsAdded: recordsForeignKey()},
 			`.*does not support changing constraint records_owner_fk of table main\.records on the fixture engine, whose provider does not plan it`},
+		// No provider wire carries a constraint's enabled state, so a disable
+		// or an enable the comparison records is refused before any provider
+		// is asked, by a planner that carries every other wire too. Sent on, a
+		// provider that does not read the field would plan the table as if
+		// nothing changed.
+		{"a disable", everyWirePlanner(), withState(func(diff *difftypes.SchemaDiff) {
+			diff.ConstraintsDisabled = []difftypes.ConstraintValidation{{TableName: "main.records", Name: "records_owner_fk"}}
+		}), `.*does not support SchemaDiff\.ConstraintsDisabled`},
+		{"a validation", everyWirePlanner(), withState(func(diff *difftypes.SchemaDiff) {
+			diff.ConstraintsValidated = []difftypes.ConstraintValidation{{TableName: "main.records", Name: "records_owner_fk", HeldDisabled: true}}
+		}), `.*does not support SchemaDiff\.ConstraintsValidated`},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)

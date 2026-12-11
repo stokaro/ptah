@@ -33,12 +33,21 @@ func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 		EmptyPolicyRolesArePublic: true,
 		AutoIncrementIdentity:     true,
 	}
-	// PostgreSQL states the schema every database is created with, measured
-	// on 18.6. The other members of the family were not measured, and state
-	// nothing.
+	// PostgreSQL, YugabyteDB and CockroachDB state the schema every database
+	// is created with, measured on PostgreSQL 18.6, on YugabyteDB 2026.1.2,
+	// which holds what PostgreSQL does, and on CockroachDB v25.4 and v26.4.2,
+	// which gives PUBLIC CREATE as well and no comment.
 	postgres := postgresFamily
 	postgres.DefaultSchemaUsage = true
 	postgres.DefaultSchemaComment = "standard public schema"
+	cockroach := postgresFamily
+	cockroach.DefaultSchemaUsage = true
+	cockroach.DefaultSchemaCreate = true
+	// YugabyteDB installs extensions of its own in every database: measured
+	// on 2024.2.9.1, which installs pg_stat_statements, and 2026.1.2, which
+	// installs postgres_fdw as well.
+	yugabyte := postgres
+	yugabyte.ServerExtensions = []string{"pg_stat_statements", "postgres_fdw"}
 	mysqlFamily := descriptor.Conversion{
 		PropertyShortcuts:    true,
 		SerialForeignKeyType: "INT",
@@ -47,8 +56,8 @@ func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 	}
 	want := map[string]descriptor.Conversion{
 		platform.Postgres:    postgres,
-		platform.CockroachDB: postgresFamily,
-		platform.YugabyteDB:  postgresFamily,
+		platform.CockroachDB: cockroach,
+		platform.YugabyteDB:  yugabyte,
 		platform.MySQL:       mysqlFamily,
 		platform.MariaDB:     mysqlFamily,
 		platform.ClickHouse:  {RowPolicyOwned: true},

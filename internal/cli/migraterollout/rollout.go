@@ -210,7 +210,7 @@ again only with --retry-failed. Targets the run never started run in turn.`,
 func registerRunFlags(cmd *cobra.Command, opts *runOptions) {
 	flags := cmd.Flags()
 	flags.StringVar(&opts.definition, definitionFlag, "", "Path to the rollout definition, a YAML file (required)")
-	flags.StringVar(&opts.migrationsDir, migrationsDirFlag, "", "Local directory or oci:// reference holding the migration release (required)")
+	flags.StringVar(&opts.migrationsDir, migrationsDirFlag, "", "Local directory, or an oci://, s3://, gs:// or azureblob:// reference holding the migration release (required)")
 	flags.StringVar(&opts.stateFile, stateFileFlag, "", "Path to the rollout state file, which records every stage and target outcome (required)")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	flags.BoolVar(&opts.jsonOutput, jsonFlag, false, "Print the rollout state as one JSON document; progress goes to standard error")

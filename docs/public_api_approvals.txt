@@ -1145,3 +1145,18 @@ v0.39.1 ptah.run/config/projectconfig
 # Claim no longer comparable with ==; nothing in Ptah compares a Claim by
 # value. Pre-v1, so no compatibility is owed.
 v0.40.0 ptah.run/core/sqlext
+
+# dbtest.SchemaOptions.ResolveSchema receives the context and the connection
+# a plan case runs on, as ApplyPlan does, so a `schema` snapshot is read as the
+# dialect of the server the connection reached rather than the one its URL
+# scheme names: a postgres:// URL may reach CockroachDB and a mysql:// URL
+# MariaDB (stokaro/ptah#7343). Pre-v1, so no compatibility is owed.
+v0.40.0 ptah.run/migration/dbtest
+
+# descriptor.Conversion carries ServerExtensions, the extensions a server
+# installs in every database it creates, so a document compared with a
+# YugabyteDB database is read with pg_stat_statements and postgres_fdw rather
+# than planning CREATE EXTENSION for them (stokaro/ptah#7361). The slice field
+# makes Conversion not comparable with ==; nothing in Ptah compares a
+# Conversion by value. Pre-v1, so no compatibility is owed.
+v0.40.0 ptah.run/core/platform/descriptor

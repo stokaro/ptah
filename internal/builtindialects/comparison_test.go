@@ -52,6 +52,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 	want := map[string]descriptor.Comparison{
 		"postgres": {
 			QuotedNamesKeepCase:            true,
+			OperatorPrecedence:             "postgres-operators",
 			DeclaredSchemas:                true,
 			TimePrecision:                  descriptor.TimePrecision{Compared: true, Default: 6},
 			BareTypes:                      postgresMoney,
@@ -72,6 +73,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 		},
 		"cockroachdb": {
 			QuotedNamesKeepCase:            true,
+			OperatorPrecedence:             "postgres-operators",
 			DeclaredSchemas:                true,
 			TimePrecision:                  descriptor.TimePrecision{Compared: true, Default: 6},
 			BareTypes:                      postgresFloats,
@@ -97,6 +99,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 		},
 		"yugabytedb": {
 			QuotedNamesKeepCase:  true,
+			OperatorPrecedence:   "postgres-operators",
 			DeclaredSchemas:      true,
 			TimePrecision:        descriptor.TimePrecision{Compared: true, Default: 6},
 			BareTypes:            postgresMoney,
@@ -142,6 +145,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			ViewChangeDropsIndexes:         true,
 			PrimaryKeyRenames:              true,
 			CheckRenames:                   true,
+			ForeignKeyHoldsItsKey:          true,
 			SharedObjectNamespace: descriptor.ObjectNamespace{
 				Tables: true, Views: true, Routines: true, Sequences: true, Constraints: true, Triggers: true,
 			},

@@ -637,11 +637,50 @@ jobs:
             cockroachdb/cockroach:v26.4.2 \
             start-single-node --insecure --advertise-addr=localhost:26257
 
+          # The CockroachDB 25.4 line, which has no pg_get_triggerdef, so a
+          # read reports every trigger without its WHEN condition. Only the
+          # tests that ask for dbtarget.CockroachDB25 use it. It stays on its
+          # line: renovate.json freezes the pin, because a newer tag removes
+          # that read's coverage without failing anything. The node advertises
+          # the port it listens on inside the container: it dials its own
+          # advertised address, and the host's 26258 does not exist there, so
+          # advertising it stops the node before it serves.
+          # renovate: datasource=docker depName=cockroachdb/cockroach
+          docker run --detach --name ptah-cockroachdb-25 \
+            --publish 26258:26257 \
+            cockroachdb/cockroach:latest-v25.4 \
+            start-single-node --insecure --advertise-addr=localhost:26257
+
           # renovate: datasource=docker depName=yugabytedb/yugabyte
           docker run --detach --name ptah-yugabytedb \
             --publish 5433:5433 \
             yugabytedb/yugabyte:2026.1.2.0-b137 \
             bash -lc 'ip=$(hostname -i); ip=${ip%% *}; exec bin/yugabyted start --daemon=false --advertise_address=$ip --ui=false'
+
+      # Object storage emulators for the artifact backends. Each takes server
+      # arguments, which a service container cannot pass. SeaweedFS answers
+      # the S3 API; its volume size limit keeps the buckets a run creates
+      # within the runner's disk.
+      - name: Start object storage emulators
+        run: |
+          # renovate: datasource=docker depName=chrislusf/seaweedfs
+          docker run --detach --name ptah-s3 \
+            --publish 8333:8333 \
+            chrislusf/seaweedfs:4.57 \
+            server -s3 -s3.port=8333 -dir=/data -ip.bind=0.0.0.0 \
+            -master.volumeSizeLimitMB=64 -volume.max=0
+
+          # renovate: datasource=docker depName=fsouza/fake-gcs-server
+          docker run --detach --name ptah-gcs \
+            --publish 4443:4443 \
+            fsouza/fake-gcs-server:1.56.1 \
+            -scheme http -port 4443 -public-host 127.0.0.1:4443 -external-url http://127.0.0.1:4443
+
+          # renovate: datasource=docker depName=mcr.microsoft.com/azure-storage/azurite
+          docker run --detach --name ptah-azurite \
+            --publish 10000:10000 \
+            mcr.microsoft.com/azure-storage/azurite:3.38.0 \
+            azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck --loose
 
       # A server per MySQL-family release line started with
       # --lower-case-table-names=1, which folds the database name a URL
@@ -872,6 +911,18 @@ jobs:
           done
           echo "CockroachDB is ready!"
 
+          echo "Waiting for CockroachDB 25.4..."
+          until docker exec ptah-cockroachdb-25 /cockroach/cockroach sql --insecure --host=127.0.0.1:26257 --execute="SELECT 1"; do
+            if [ "$(docker inspect --format '{{.State.Running}}' ptah-cockroachdb-25)" != true ]; then
+              docker logs ptah-cockroachdb-25 2>&1 | tail -n 40
+              echo "CockroachDB 25.4 exited before it served" >&2
+              exit 1
+            fi
+            echo "CockroachDB 25.4 is unavailable - sleeping"
+            sleep 2
+          done
+          echo "CockroachDB 25.4 is ready!"
+
           echo "Waiting for YugabyteDB..."
           until docker exec ptah-yugabytedb bash -lc 'ip=$(hostname -i); ip=${ip%% *}; bin/ysqlsh -h "$ip" -p 5433 -U yugabyte -d yugabyte -c "SELECT 1"'; do
             echo "YugabyteDB is unavailable - sleeping"
@@ -885,6 +936,27 @@ jobs:
             sleep 2
           done
           echo "OCI registry is ready!"
+
+          echo "Waiting for the S3 emulator..."
+          until curl --silent --output /dev/null http://127.0.0.1:8333/; do
+            echo "The S3 emulator is unavailable - sleeping"
+            sleep 2
+          done
+          echo "The S3 emulator is ready!"
+
+          echo "Waiting for the Google Cloud Storage emulator..."
+          until curl --silent --fail --output /dev/null "http://127.0.0.1:4443/storage/v1/b?project=ptah"; do
+            echo "The Google Cloud Storage emulator is unavailable - sleeping"
+            sleep 2
+          done
+          echo "The Google Cloud Storage emulator is ready!"
+
+          echo "Waiting for the Azure Blob Storage emulator..."
+          until curl --silent --output /dev/null "http://127.0.0.1:10000/devstoreaccount1?comp=list"; do
+            echo "The Azure Blob Storage emulator is unavailable - sleeping"
+            sleep 2
+          done
+          echo "The Azure Blob Storage emulator is ready!"
 
       # MySQL refuses CREATE FUNCTION from a user without SUPER while binary
       # logging is on, whatever the statement says: measured on mysql:26.7 with
@@ -1172,6 +1244,7 @@ jobs:
           CLICKHOUSE_24_10_DROP_LIMIT_TEST_URL: "clickhouse://ptah_user:ptah_password@localhost:9004/ptah_test"
           COCKROACHDB_TEST_DSN: "postgresql://root@localhost:26257/defaultdb?sslmode=disable"
           COCKROACHDB_URL: "cockroachdb://root@localhost:26257/defaultdb?sslmode=disable"
+          COCKROACHDB_25_TEST_URL: "cockroachdb://root@localhost:26258/defaultdb?sslmode=disable"
           YUGABYTEDB_TEST_DSN: "postgresql://yugabyte@localhost:5433/yugabyte?sslmode=disable"
           YUGABYTEDB_URL: "yugabytedb://yugabyte@localhost:5433/yugabyte?sslmode=disable"
           SQLSERVER_TEST_DSN: "sqlserver://sa:P%40ssw0rd-ptah-2026@localhost:1433?database=master&encrypt=disable"
@@ -1214,6 +1287,15 @@ jobs:
           ORACLE_ADMIN_23_TEST_URL: "oracle://system:ptah_password@localhost:1521/FREEPDB1"
           PTAH_SQLSERVER_TEST_URL: "sqlserver://sa:P%40ssw0rd-ptah-2026@localhost:1433?database=master&encrypt=disable"
           PTAH_OCI_TEST_REGISTRY: "127.0.0.1:5000"
+          # The artifact object storage emulators. They name services, not
+          # databases, so integration tests read them directly.
+          PTAH_S3_TEST_ENDPOINT: "http://127.0.0.1:8333"
+          PTAH_GCS_TEST_EMULATOR_HOST: "127.0.0.1:4443"
+          # Azurite's published development account and key, the same for
+          # every Azurite install and documented by Microsoft; it guards
+          # nothing. The connection string spells it out because the azblob
+          # SDK does not accept the UseDevelopmentStorage=true shorthand.
+          PTAH_AZURE_TEST_CONNECTION_STRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;"
         run: |
           command -v dot
           go run ./internal/cmd/testcontour \

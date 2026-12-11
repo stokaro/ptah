@@ -10,6 +10,7 @@ sourceOfTruth:
   - "internal/cli/migrationspush"
   - "internal/cli/migrationspull"
   - "internal/schemaartifact"
+  - "internal/artifactstore"
 generated: false
 searchAliases:
   - "OCI schema source"
@@ -33,9 +34,10 @@ owns:
 ---
 
 Ptah can store migration directories and desired schemas as OCI 1.1 artifacts
-in GHCR, ECR, GAR, Harbor, Docker Hub, a local `registry:2`, or another
-OCI-compliant registry. Authentication comes from the Docker credential store;
-there is no Ptah account or Ptah-specific registry token.
+in GHCR, ECR, GAR, Harbor, Docker Hub, a local `registry:2`, another
+OCI-compliant registry, or [object storage](../object-storage/). Registry
+authentication comes from the Docker credential store; there is no Ptah
+account or Ptah-specific registry token.
 
 This is a native Ptah workflow. It does not implement Atlas Cloud or the
 `atlas://` scheme.

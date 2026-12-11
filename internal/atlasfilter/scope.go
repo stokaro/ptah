@@ -769,8 +769,15 @@ func ScopeDatabaseSelectionReport(
 	scope Scope,
 ) (*catalog.Database, ScopeReports, error) {
 	held := func(db *catalog.Database) []heldName { return heldDatabaseNames(db, scope.DefaultSchema) }
-	return scopeReport(db, scope, ExcludeDatabaseScopeReport,
+	filtered, reports, err := scopeReport(db, scope, ExcludeDatabaseScopeReport,
 		(*scopeSelection).projectDatabase, validateDatabaseScope, held)
+	if err != nil {
+		return filtered, reports, err
+	}
+	if err := keepHoldersInContext(db, filtered, scope.Dialect); err != nil {
+		return nil, ScopeReports{}, err
+	}
+	return filtered, reports, nil
 }
 
 // scopeSelection carries the parsed positive selection during one projection.

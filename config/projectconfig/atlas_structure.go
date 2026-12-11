@@ -1,6 +1,7 @@
 package projectconfig
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -292,6 +293,23 @@ func atlasNamingStructure() atlasBodyStructure {
 			"check":       pattern,
 		},
 	}
+}
+
+// withRepoStorage adds the env.migration.repo and env.schema.repo names the
+// default surface reads, `url` and `backup`, to what the pinned community
+// binary decodes there. A run that leaves them unread, as the strict policy
+// does, keeps reporting them as ignored in every env.
+func withRepoStorage(structure atlasBodyStructure) atlasBodyStructure {
+	structure.blocks = maps.Clone(structure.blocks)
+	for _, scope := range []string{"migration", "schema"} {
+		block := structure.blocks[scope]
+		repo := block.body.blocks["repo"]
+		repo.body.attributes = append(slices.Clone(repo.body.attributes), "backup", "url")
+		block.body.blocks = maps.Clone(block.body.blocks)
+		block.body.blocks["repo"] = repo
+		structure.blocks[scope] = block
+	}
+	return structure
 }
 
 func atlasTolerantLeafStructure(attributes ...string) atlasBodyStructure {
@@ -753,6 +771,9 @@ func emptyAtlasStructValue(value cty.Value) bool {
 
 func (p atlasParser) validateAtlasEnvStructures(envs []atlasEnvBlock) error {
 	structure := atlasEnvBodyStructure()
+	if !p.ignoreRepoStorage {
+		structure = withRepoStorage(structure)
+	}
 	for _, env := range envs {
 		if err := p.validateAtlasBodyStructure("env", env.block.Body, structure); err != nil {
 			return err

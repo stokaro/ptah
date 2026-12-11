@@ -63,7 +63,17 @@ type Conversion struct {
 	// DefaultSchemaUsage reports that the server creates every database's
 	// default schema with USAGE for PUBLIC, which a read reports.
 	DefaultSchemaUsage bool `json:"default_schema_usage,omitempty"`
+	// DefaultSchemaCreate reports that the server creates every database's
+	// default schema with CREATE for PUBLIC as well, which a read reports.
+	DefaultSchemaCreate bool `json:"default_schema_create,omitempty"`
 	// DefaultSchemaComment is the comment the server creates every
 	// database's default schema with, which a read reports. Empty means none.
 	DefaultSchemaComment string `json:"default_schema_comment,omitempty"`
+	// ServerExtensions names the extensions the server installs into
+	// pg_catalog in every database it creates, which a read reports. A
+	// comparison never plans their removal, and a document is read with the
+	// ones it does not state. Where release lines install different sets, it
+	// names every extension any of them installs: one a line does not install
+	// is never planned away either way.
+	ServerExtensions []string `json:"server_extensions,omitempty"`
 }

@@ -267,6 +267,7 @@ export const sidebar = [
       { slug: 'operate/advisory-source' },
       { slug: 'operate/trace-migrations' },
       { slug: 'operate/oci-registry', label: 'Use OCI registries' },
+      { slug: 'operate/object-storage', label: 'Use object storage' },
       { slug: 'operate/git-sources', label: 'Pull from Git' },
       { slug: 'operate/https-sources', label: 'Pull from HTTPS' },
       { slug: 'operate/kubernetes-operator' },

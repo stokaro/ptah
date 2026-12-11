@@ -291,6 +291,9 @@ func clickHousePlan() plan {
 		capability.InstantAddColumnAnyPosition: "the key names a MySQL-family column placed before existing " +
 			"ones with ALGORITHM=INSTANT; this server places a column with FIRST or AFTER as a metadata change " +
 			"and takes no ALGORITHM clause, so a refusal would answer a different question",
+		capability.DisabledConstraints: "the key names SQL Server's NOCHECK CONSTRAINT on a CHECK or a " +
+			"foreign key; this server has no foreign key and only adds or drops a CHECK, so a refusal would " +
+			"answer a different question",
 		capability.AddConstraintNotValid: "the key names PostgreSQL's NOT VALID constraint and the " +
 			"statement that validates it; this server has neither spelling, so a refusal would answer " +
 			"a different question",

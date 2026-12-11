@@ -176,6 +176,7 @@ func TestCompare_GeneratedNameForeignKey_Disabled(t *testing.T) {
 	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
 	c.Assert(diff.ConstraintsValidated, qt.DeepEquals, []difftypes.ConstraintValidation{{
 		TableName: "APP.KIDS", Name: "SYS_C009299", Type: "FOREIGN KEY", GeneratedName: true, Columns: []string{"X", "Y"},
+		HeldDisabled: true,
 	}})
 }
 

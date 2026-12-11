@@ -56,6 +56,9 @@ type Reference struct {
 	tag        string
 	digest     bool
 	layout     string
+	// object is the canonical object-storage reference, for an artifact kept
+	// in a bucket rather than a registry. See [Reference.IsObjectStorage].
+	object string
 }
 
 // layoutReference is the reference a layout endpoint reports having written to.
@@ -185,6 +188,9 @@ func (r Reference) Tag() string {
 // PinnedString renders the canonical oci:// form that selects digest exactly,
 // which is the reference an operator should adopt to stop depending on a tag.
 func (r Reference) PinnedString(digest string) string {
+	if r.object != "" {
+		return objectPinnedString(r.object, digest)
+	}
 	return Scheme + r.repositoryName() + "@" + digest
 }
 
@@ -194,6 +200,9 @@ func (r Reference) PinnedString(digest string) string {
 func (r Reference) String() string {
 	if r.layout != "" {
 		return r.layout
+	}
+	if r.object != "" {
+		return r.object
 	}
 	if !r.digest {
 		return Scheme + r.repositoryName() + ":" + r.selector

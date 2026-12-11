@@ -1254,7 +1254,10 @@ func isCalledName(token lexer.Token) bool {
 // MySQL stores `(2 * 3 + 1)` as `((2 * 3) + 1)`, and ClickHouse stores the
 // tuple `(1,'x')` as `(1, 'x')`; without the reading every apply plans the
 // column again. Either side the precedence cannot read leaves both as
-// written, without the outer parentheses.
+// written, without the outer parentheses, and so do two that read apart
+// under a precedence that does not refute ([precedence.Refutes]): PostgreSQL
+// stores `1 + 2 * 3` as `(1 + (2 * 3))`, and `nextval('s')` as
+// `nextval('s'::regclass)`, which the comparison after this one settles.
 func comparableExpressionDefaults(genCol schemamodel.Field, declared, reported, typeName, dialect string) (comparedDeclared, comparedReported string) {
 	if comparisonOf(dialect).DoubleQuotedStrings {
 		declared, reported = quotesDoubled(declared), quotesDoubled(reported)
@@ -1288,7 +1291,7 @@ func comparableExpressionDefaults(genCol schemamodel.Field, declared, reported, 
 	if scheme := comparisonOf(dialect).OperatorPrecedence; scheme != "" {
 		groupedDeclared, declaredRead := precedence.Canonical(declared, scheme, lexing)
 		groupedReported, reportedRead := precedence.Canonical(reported, scheme, lexing)
-		if declaredRead && reportedRead {
+		if declaredRead && reportedRead && (groupedDeclared == groupedReported || precedence.Refutes(scheme)) {
 			return groupedDeclared, groupedReported
 		}
 	}
@@ -2578,9 +2581,11 @@ func generatedColumnDiff(
 	// MySQL 26.10 and MariaDB 12.3 store a string in the expression with a
 	// backslash before a quote, and MySQL with the session's introducer, so
 	// without the reading by grouping a column with a string in its
-	// expression is modified on every apply.
+	// expression is modified on every apply. Two forms a server printed are
+	// compared byte for byte, as above, and not read by grouping.
+	serverSpelled := resolution != nil && resolution.Resolved
 	sameExpression := genExpr == dbExpr ||
-		dbCol.GeneratedExpression != nil && expressionsGroupAlike(declared, *dbCol.GeneratedExpression, dialect)
+		!serverSpelled && dbCol.GeneratedExpression != nil && expressionsGroupAlike(declared, *dbCol.GeneratedExpression, dialect)
 	if sameExpression && genKind == dbKind {
 		return ""
 	}

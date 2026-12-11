@@ -24,6 +24,7 @@ import (
 
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
+	"ptah.run/internal/atlasregistry"
 )
 
 const (
@@ -203,6 +204,14 @@ type MigrationDirectorySource struct {
 	// a literal `oci:/registry/repo:tag` directory and report success while the
 	// registry stayed unchanged (stokaro/ptah#1210).
 	ReadOnly bool
+	// Refusal, when not nil, is why no verb may use the directory: every read
+	// of FileSystem fails with it, and a writing verb returns it in place of
+	// the read-only refusal. The strict compatibility policy sets it for a
+	// directory the community binary does not read.
+	Refusal error
+	// reference is the `atlas://` reference a `data "remote_dir"` block
+	// names, read through the selected env's repo block once it is parsed.
+	reference string
 }
 
 // MigrationDirectoryFS returns the immutable filesystem produced for a
@@ -713,7 +722,8 @@ type SchemaConfig struct {
 }
 
 // SchemaRepoConfig holds Atlas env.schema.repo settings: the name of the schema
-// repository a hosted registry would store the desired state under.
+// repository a hosted registry would store the desired state under, and the
+// storage the env's `atlas://` desired state is read from.
 //
 // The name is decoded and type-checked because the pinned community binary
 // decodes it -- `repo { name = 1 }` is refused with `value of attr "name"
@@ -728,6 +738,11 @@ type SchemaConfig struct {
 // nothing is exact parity, not silent non-enforcement.
 type SchemaRepoConfig struct {
 	Name string
+	// Storage is what the block's `url` and `backup` name for the env's
+	// `atlas://` schema sources and `data "remote_schema"` blocks. It is nil
+	// when the block names none, and a reference then resolves against
+	// PTAH_ATLAS_REGISTRY.
+	Storage *RepoStorage
 }
 
 // SchemaModeConfig holds Atlas env.schema.mode settings.
@@ -791,6 +806,34 @@ type MigrationConfig struct {
 	// Log is the append-only record of migration operations. It is a
 	// tri-state so an explicit false can turn off what is on by default.
 	Log ConfigBool
+	// Repo is the storage the env's atlas.hcl `migration.repo` block names
+	// for its `atlas://` migration directory. It is nil when the block names
+	// none, and an `atlas://` reference then resolves against
+	// PTAH_ATLAS_REGISTRY.
+	Repo *RepoStorage
+}
+
+// RepoStorage holds the `url` and `backup` attributes of an atlas.hcl
+// env.migration.repo or env.schema.repo block. A URL and PTAH_ATLAS_REGISTRY
+// together are refused when an `atlas://` reference is resolved, rather than
+// one taking precedence.
+type RepoStorage struct {
+	// URL is the storage root repositories are read from: an oci://
+	// namespace or an s3://, gs:// or azureblob:// bucket.
+	URL string
+	// Backups are storage roots read from, in order, when URL is
+	// unavailable.
+	Backups []string
+}
+
+// storage returns the repo block as the `atlas://` resolver reads it. A nil
+// block names no storage, and a reference then resolves against
+// PTAH_ATLAS_REGISTRY.
+func (c *RepoStorage) storage() atlasregistry.Storage {
+	if c == nil {
+		return atlasregistry.Storage{}
+	}
+	return atlasregistry.Storage{URL: c.URL, Backups: slices.Clone(c.Backups)}
 }
 
 // MigrationLogEnabled reports whether the project keeps the operation log. It
@@ -1396,6 +1439,9 @@ func mergeSchema(
 		overridePresence,
 		resultPresence,
 	)
+	if override.Repo.Storage != nil {
+		result.Repo.Storage = override.Repo.Storage
+	}
 	result.Mode.Funcs = mergeBool(result.Mode.Funcs, override.Mode.Funcs)
 	result.Mode.Objects = mergeBool(result.Mode.Objects, override.Mode.Objects)
 	result.Mode.Permissions = mergeBool(result.Mode.Permissions, override.Mode.Permissions)
@@ -1437,6 +1483,9 @@ func mergeMigration(
 ) MigrationConfig {
 	result := base
 	result.Log = mergeBool(result.Log, override.Log)
+	if override.Repo != nil {
+		result.Repo = override.Repo
+	}
 	result.Dir = mergeStringValue(base.Dir, override.Dir, fieldMigrationDir, overridePresence, resultPresence)
 	result.Format = mergeStringValue(
 		base.Format,

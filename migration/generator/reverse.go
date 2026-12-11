@@ -294,12 +294,10 @@ func reverseSchemaDiffWithPrior(
 		// A comment transition carries both of its states, as an object's
 		// does, so the reversal swaps them.
 		ConstraintCommentsChanged: reverseConstraintComments(diff.ConstraintCommentsChanged),
-		// A validation has no reverse statement: PostgreSQL has no way to mark
-		// a validated constraint NOT VALID again short of dropping it, and the
-		// rows the validation checked satisfy the constraint whether it is
-		// marked or not. A declaration that allowed NOT VALID is satisfied by
-		// the validated constraint the rollback leaves.
-		ConstraintsValidated: nil,
+		// A rollback validates what the change disabled and disables what it
+		// enabled; each function says which constraints it leaves out.
+		ConstraintsValidated: reverseConstraintDisables(diff),
+		ConstraintsDisabled:  reverseConstraintEnables(diff.ConstraintsValidated, caps),
 	}
 	// A re-created table brings its own primary key and field-level foreign keys
 	// back with it, so listing those a second time as constraint additions is
@@ -331,6 +329,8 @@ func reverseSchemaDiffWithPrior(
 	reversed.ConstraintsAdded = append(reversed.ConstraintsAdded,
 		reverseUnnamedPrimaryKeyLosses(diff, dbSchema, dialect, semantics)...)
 	renameKeysBack(reversed.ConstraintsAdded, diff.ConstraintsAdded, semantics)
+	reversed.ConstraintsDisabled = append(reversed.ConstraintsDisabled,
+		restoredDisables(reversed.ConstraintsAdded, dbSchema, caps)...)
 	// Last of the constraint additions, so these read every key they restore.
 	reversed.ConstraintsRemoved = append(reversed.ConstraintsRemoved,
 		reverseColumnKeyRemovals(diff, reversed.ConstraintsAdded, dialect, semantics)...)
@@ -632,4 +632,52 @@ func reverseRoleMembershipChanges(changes []difftypes.RoleMembershipChange) []di
 		})
 	}
 	return reversed
+}
+
+// reverseConstraintDisables is what a rollback validates: each constraint the
+// change disables while the database keeps it. The validation enables the
+// constraint and checks every row again, which fails on a row the table took
+// while it was disabled, as re-adding a dropped constraint does.
+//
+// A constraint the change adds disabled, alone, with its table or in place of
+// one of its name, is not here: the rollback drops it, and the MySQL-family
+// planner validates before it drops, so the validation would fail on such a
+// row and the drop would never run.
+func reverseConstraintDisables(diff *difftypes.SchemaDiff) []difftypes.ConstraintValidation {
+	type member struct{ table, name string }
+	added := make(map[member]bool, len(diff.ConstraintsAdded))
+	for _, add := range diff.ConstraintsAdded {
+		added[member{add.TableName, add.Name}] = true
+	}
+	var validations []difftypes.ConstraintValidation
+	for _, disabled := range diff.ConstraintsDisabled {
+		if !added[member{disabled.TableName, disabled.Name}] {
+			validations = append(validations, disabled)
+		}
+	}
+	return validations
+}
+
+// reverseConstraintEnables is what a rollback disables: each constraint the
+// change enables that the database holds disabled, on a target with
+// [capability.DisabledConstraints]. Oracle reads a disabled constraint and a
+// plan enables it, but no plan there disables one, so its rollback leaves the
+// constraint enabled rather than carry a disable the planner refuses.
+//
+// A validation of a constraint the database holds only unvalidated has no
+// reverse statement: PostgreSQL has no way to mark a validated constraint
+// NOT VALID again short of dropping it, and the rows the validation checked
+// satisfy the constraint whether it is marked or not.
+func reverseConstraintEnables(validated []difftypes.ConstraintValidation, caps capability.Capabilities) []difftypes.ConstraintValidation {
+	if !caps.Has(capability.DisabledConstraints) {
+		return nil
+	}
+	var disables []difftypes.ConstraintValidation
+	for _, validation := range validated {
+		if validation.HeldDisabled {
+			validation.HeldDisabled = false
+			disables = append(disables, validation)
+		}
+	}
+	return disables
 }

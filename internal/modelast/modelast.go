@@ -998,6 +998,13 @@ func foldsIntoPrimaryKey(fold schemaprep.IndexConstraintFold, constraints []sche
 // entries -- a column's own check lives on the column, and this runs before any
 // explicit constraint is added -- so replacing the whole set is exactly the
 // set this function owns.
+//
+// A column's unnamed CHECK takes its name here too, on a target where Ptah
+// writes it ([schemaprep.WrittenColumnCheckNames]). The name is numbered past
+// the names the table declares, which the column conversion cannot see: a
+// column CHECK named t_n_check beside a declared t_n_check is refused by the
+// server with error 2714, and one named apart from the comparison is planned
+// again on every run (stokaro/ptah#7382).
 func replaceSynthesizedTableChecks(
 	createTable *ast.CreateTableNode,
 	table schemamodel.Table,
@@ -1016,6 +1023,12 @@ func replaceSynthesizedTableChecks(
 
 	for _, check := range schemaprep.TableCheckConstraints(table, fields, declared, targetPlatform) {
 		createTable.AddConstraint(FromConstraint(check))
+	}
+	names := schemaprep.WrittenColumnCheckNames(table, fields, declared, targetPlatform)
+	for _, column := range createTable.Columns {
+		if name := names[column.Name]; name != "" && column.Check != "" && column.CheckName == "" {
+			column.SetCheckName(name)
+		}
 	}
 }
 
@@ -1406,6 +1419,31 @@ func appendTableForeignKeyConstraintStatements(
 				Operations: []ast.AlterOperation{
 					&ast.AddConstraintOperation{Constraint: node},
 				},
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// appendDisabledConstraintStatements disables each CHECK and foreign key the
+// schema declares disabled, after the statements that create them, on the
+// table that holds it. Only a target with [capability.DisabledConstraints]
+// meets one: schema validation refuses the declaration elsewhere.
+func appendDisabledConstraintStatements(
+	visit func(ast.Node) error,
+	tables []schemamodel.Table,
+	constraints []schemamodel.Constraint,
+) error {
+	for _, table := range tables {
+		for _, constraint := range constraints {
+			if !constraint.Disabled || !schemaprep.ConstraintBelongsToTable(constraint, table) {
+				continue
+			}
+			if err := visit(&ast.AlterTableNode{
+				Name:       table.QualifiedName(),
+				Operations: []ast.AlterOperation{&ast.DisableConstraintOperation{ConstraintName: constraint.Name}},
 			}); err != nil {
 				return err
 			}
@@ -1839,6 +1877,12 @@ func walkCommonDatabase(
 		if err := appendForeignKeyConstraintStatements(visit, database.Tables, allFields, database.Constraints, targetPlatform); err != nil {
 			return err
 		}
+	}
+
+	// 8a. Disable each constraint the schema declares disabled, once every
+	// constraint exists.
+	if err := appendDisabledConstraintStatements(visit, database.Tables, database.Constraints); err != nil {
+		return err
 	}
 
 	// 9. Everything that needs the tables to exist first.

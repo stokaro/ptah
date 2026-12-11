@@ -6,6 +6,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/config"
+	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
@@ -32,10 +33,9 @@ import (
 // ([serverShapedCheckName]), takes the key of an unnamed declared CHECK of the
 // same table whose condition is the same ([checkExpressionsAlike]) and whose
 // enforcement and deferral are the same, where neither has a counterpart of
-// its own. One the server keeps
-// disabled pairs too, and the comparison plans it enabled. A declared
-// condition that differs keeps its own key, so the new CHECK is added and the
-// old one dropped after it. A CHECK the author named is never paired this
+// its own. One the server keeps disabled pairs too, and the comparison plans
+// it enabled. A declared condition that differs keeps its own key, so the new
+// CHECK is added and the old one dropped after it. A CHECK the author named is never paired this
 // way: its name is part of what was declared, and a dialect that renames a
 // CHECK in place renames the server's to it ([renamedServerNamedChecks]).
 //
@@ -53,16 +53,145 @@ func pairGeneratedNameChecks(
 	checks map[string]config.CheckExpression,
 	semantics identifier.Semantics,
 ) {
-	declared := unmatchedChecks(genConstraints, dbConstraints, func(constraint schemamodel.Constraint) bool {
+	unnamed := func(constraint schemamodel.Constraint) bool {
 		return (strings.TrimSpace(constraint.Name) == "" || constraint.NameDerived) && strings.TrimSpace(constraint.CheckExpression) != ""
-	})
-	generated := unmatchedChecks(dbConstraints, genConstraints, func(constraint catalog.Constraint) bool {
+	}
+	serverNamed := func(constraint catalog.Constraint) bool {
 		return strings.TrimSpace(getStringValue(constraint.CheckClause)) != "" &&
 			(constraint.GeneratedName || serverShapedCheckName(constraint, heldColumns(database, constraint), dialect))
-	})
-	pairGeneratedNames(declared, generated, genConstraints, dbConstraints, func(wanted schemamodel.Constraint, held catalog.Constraint) bool {
+	}
+	alike := func(wanted schemamodel.Constraint, held catalog.Constraint) bool {
 		return sameCheck(wanted, held, dialect, checks, semantics)
-	})
+	}
+	declared := unmatchedChecks(genConstraints, dbConstraints, unnamed)
+	generated := unmatchedChecks(dbConstraints, genConstraints, serverNamed)
+	pairGeneratedNames(declared, generated, genConstraints, dbConstraints, alike)
+	swapDerivedNameCollisions(genConstraints, dbConstraints, unnamed, serverNamed, alike)
+}
+
+// recordServerNamedCheck records on the modified table of diff that held, a
+// CHECK the server named, answers for wanted, a declared CHECK of another name
+// ([difftypes.TableDiff.ServerNamedChecks]). A planner reads the pairing from
+// there rather than pairing the conditions again; see that field for why. A
+// pair under one name, a held CHECK the author named, and a table the diff
+// does not modify record nothing.
+//
+// On a dialect that keeps the constraint names of a schema in one namespace
+// ([descriptor.Comparison.SharedObjectNamespace]) it records which
+// constraints of database hold that name too
+// ([difftypes.TableDiff.CheckNameHolders]). Elsewhere a constraint of another
+// table holds no name a CHECK of this one takes, and a planner that cannot
+// read the field, such as a provider's, would refuse the diff for it.
+func recordServerNamedCheck(
+	diff *difftypes.SchemaDiff,
+	wanted schemamodel.Constraint,
+	held catalog.Constraint,
+	database *catalog.Database,
+	dialect string,
+	semantics identifier.Semantics,
+) {
+	if !held.GeneratedName || !strings.EqualFold(held.Type, "CHECK") || wanted.Name == held.Name {
+		return
+	}
+	key := newQualifiedTableIdentity(held.QualifiedTableName(), semantics)
+	for i := range diff.TablesModified {
+		table := &diff.TablesModified[i]
+		if newQualifiedTableIdentity(table.TableName, semantics) != key {
+			continue
+		}
+		if table.ServerNamedChecks == nil {
+			table.ServerNamedChecks = make(map[string]string)
+		}
+		table.ServerNamedChecks[held.Name] = wanted.Name
+		if !comparisonOf(dialect).SharedObjectNamespace.Constraints {
+			return
+		}
+		if holders := checkNameHolders(database, wanted.Name); len(holders) > 0 {
+			if table.CheckNameHolders == nil {
+				table.CheckNameHolders = make(map[string][]catalog.Constraint)
+			}
+			table.CheckNameHolders[wanted.Name] = holders
+		}
+		return
+	}
+}
+
+// checkNameHolders answers, in the order database lists them, the constraints
+// and the named defaults of database under name, in any schema. A default is
+// answered as a constraint of type DEFAULT on the table of its column. Names
+// compare without regard to case, as SQL Server compares them under its
+// default collation. Which of them share a schema with the CHECK that comes
+// back under name is the planner's to decide, beside the constraints of the
+// diff it weighs the same way.
+func checkNameHolders(database *catalog.Database, name string) []catalog.Constraint {
+	if database == nil {
+		return nil
+	}
+	var holders []catalog.Constraint
+	for _, constraint := range database.Constraints {
+		if strings.EqualFold(constraint.Name, name) {
+			holders = append(holders, constraint)
+		}
+	}
+	for _, table := range database.Tables {
+		for _, column := range table.Columns {
+			if column.DefaultConstraintName != "" && strings.EqualFold(column.DefaultConstraintName, name) {
+				holders = append(holders, catalog.Constraint{
+					Name: column.DefaultConstraintName, TableName: table.Name, Schema: table.Schema,
+					Type: "DEFAULT", ColumnName: column.Name,
+				})
+			}
+		}
+	}
+	return holders
+}
+
+// swapDerivedNameCollisions settles a declared CHECK whose name Ptah derived
+// that met, by name alone, a CHECK the server named for another condition.
+// PostgreSQL names an unnamed CHECK over two columns of accounts
+// accounts_check, the name an unlabeled HCL check block takes too, so the
+// two meet though nothing relates them. Where a CHECK the server named for the
+// declared condition is left unpaired, and an unnamed declaration of the
+// held condition is left unpaired, each takes its counterpart instead: the
+// table holds both conditions, and nothing is dropped or added. Otherwise the
+// two stay met, and the comparison plans the held CHECK dropped and the
+// declared one added under the name, in that order.
+func swapDerivedNameCollisions(
+	genConstraints map[tableMemberKey]schemamodel.Constraint,
+	dbConstraints map[tableMemberKey]catalog.Constraint,
+	unnamed func(schemamodel.Constraint) bool,
+	serverNamed func(catalog.Constraint) bool,
+	alike func(schemamodel.Constraint, catalog.Constraint) bool,
+) {
+	declared := unmatchedChecks(genConstraints, dbConstraints, unnamed)
+	generated := unmatchedChecks(dbConstraints, genConstraints, serverNamed)
+	for _, key := range sortedCheckKeys(genConstraints) {
+		wanted := genConstraints[key]
+		met, found := dbConstraints[key]
+		if !found || !wanted.NameDerived || !serverNamed(met) || alike(wanted, met) {
+			continue
+		}
+		have := slices.IndexFunc(generated, func(candidate tableMemberKey) bool {
+			return candidate.table == key.table && alike(wanted, dbConstraints[candidate])
+		})
+		want := slices.IndexFunc(declared, func(candidate tableMemberKey) bool {
+			return candidate.table == key.table && alike(genConstraints[candidate], met)
+		})
+		if have < 0 || want < 0 {
+			continue
+		}
+		dbConstraints[key] = dbConstraints[generated[have]]
+		delete(dbConstraints, generated[have])
+		dbConstraints[declared[want]] = met
+		generated = slices.Delete(generated, have, have+1)
+		declared = slices.Delete(declared, want, want+1)
+	}
+}
+
+// sortedCheckKeys answers the keys of the declared CHECK constraints in a
+// fixed order.
+func sortedCheckKeys(genConstraints map[tableMemberKey]schemamodel.Constraint) []tableMemberKey {
+	return unmatchedChecks(genConstraints, make(map[tableMemberKey]catalog.Constraint), func(schemamodel.Constraint) bool { return true })
 }
 
 // sameCheck reports whether wanted, a declared CHECK, and held, one the

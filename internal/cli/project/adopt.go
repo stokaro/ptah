@@ -342,7 +342,7 @@ func migrationDirConstruct(config projectconfig.Config) (Construct, bool) {
 	}
 	if resolved, err := atlasregistry.Resolve(source.Path); err == nil {
 		construct.Current = source.Path
-		construct.Native = resolved.OCI
+		construct.Native = resolved.Location
 	}
 	return construct, true
 }
@@ -358,7 +358,7 @@ func nativeReferenceFor(reference string) string {
 	if err != nil {
 		return fmt.Sprintf("%s: no unambiguous native reference (%v)", reference, err)
 	}
-	return fmt.Sprintf("%s becomes %s", reference, resolved.OCI)
+	return fmt.Sprintf("%s becomes %s", reference, resolved.Location)
 }
 
 // unsupportedConstructs are the names the file declares that nothing acts on.

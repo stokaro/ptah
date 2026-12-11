@@ -57,3 +57,52 @@ func TestResolveBeforeConnect_LeavesWhatNeedsADialect(t *testing.T) {
 		})
 	}
 }
+
+// TestResolveBeforeConnect_ResolvesOneArtifactInAnyStore pins the artifact
+// recognition: a single reference is resolved before a target exists whether
+// it names a registry or a bucket. Each store here is a stopped address, so a
+// reference recognized as an artifact reports its pull, and one read as a
+// path would be left for after the connection with no error at all.
+func TestResolveBeforeConnect_ResolvesOneArtifactInAnyStore(t *testing.T) {
+	tests := []struct {
+		name      string
+		reference string
+		wantErr   string
+	}{
+		{
+			name:      "a registry",
+			reference: "oci://127.0.0.1:1/acme/schema:v1",
+			wantErr:   `resolve schema artifact: .*127\.0\.0\.1:1.*`,
+		},
+		{
+			name:      "an S3 bucket",
+			reference: "s3://bucket/acme/schema:v1?region=us-east-1&endpoint=http%3A%2F%2F127.0.0.1%3A1&use_path_style=true",
+			wantErr:   `resolve schema artifact: .*127\.0\.0\.1:1.*`,
+		},
+		{
+			name:      "a Google Cloud Storage bucket",
+			reference: "gs://bucket/acme/schema:v1",
+			wantErr:   `resolve schema artifact: .*127\.0\.0\.1:1.*`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Setenv("STORAGE_EMULATOR_HOST", "127.0.0.1:1")
+			c.Setenv("AWS_ACCESS_KEY_ID", "ptah")
+			c.Setenv("AWS_SECRET_ACCESS_KEY", "ptah-secret")
+			c.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+
+			result, isArtifact, err := schemaload.ResolveBeforeConnect(context.Background(), schemaload.Options{
+				Owners:      builtintest.Runtime(),
+				SchemaFiles: []string{tt.reference},
+				PlainHTTP:   true,
+			})
+
+			c.Assert(err, qt.ErrorMatches, tt.wantErr)
+			c.Assert(isArtifact, qt.IsTrue)
+			c.Assert(result, qt.IsNil)
+		})
+	}
+}

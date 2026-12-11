@@ -27,7 +27,7 @@ func TestNewSchemaPullCommand_Help(t *testing.T) {
 	err := cmd.Execute()
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(output.String(), qt.Contains, "pull <oci-reference | git-reference | https-url>")
+	c.Assert(output.String(), qt.Contains, "pull <oci-reference | object-storage-reference | git-reference | https-url>")
 	c.Assert(output.String(), qt.Contains, "--out")
 	c.Assert(output.String(), qt.Contains, "--plain-http")
 	c.Assert(output.String(), qt.Contains, "--skip-parse")

@@ -100,3 +100,32 @@ func TestPlanBidirectionalSchemaDiff_KeyGainStatesNotNullWhereTheKeyDoesNotOwnIt
 		})
 	}
 }
+
+// On SQL Server a plan that drops the primary key of t and lets its column id
+// take NULL drops the key first, so the key stands in the way of nothing: the
+// refusal of a column change under a key leaves out a key the plan drops ahead
+// of the column changes. Refused, the change could only be made in two
+// migrations, and the rollback of a key gain, which has the same shape, could
+// not be planned at all.
+func TestPlanBidirectionalSchemaDiff_SQLServerKeyLossLetsTheColumnTakeNull(t *testing.T) {
+	c := qt.New(t)
+	current := &catalog.Database{
+		Tables: []catalog.Table{{Name: "t", Columns: []catalog.Column{
+			{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true},
+			{Name: "n", DataType: "int", IsNullable: "YES"},
+		}}},
+		Constraints: []catalog.Constraint{{Name: "t_pk", TableName: "t", Type: "PRIMARY KEY", ColumnName: "id", ColumnNames: []string{"id"}}},
+	}
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "T", Name: "t"}},
+		Fields: []schemamodel.Field{
+			{StructName: "T", Name: "id", Type: "int", Nullable: true},
+			{StructName: "T", Name: "n", Type: "int", Nullable: true},
+		},
+	}
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop t_pk", "alter id"})
+	c.Assert(columnChangeStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"alter id", "add t_pk"})
+}

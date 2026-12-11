@@ -298,3 +298,69 @@ func TestToDBSchema_KeepsForceAndRestrictive(t *testing.T) {
 		})
 	}
 }
+
+// TestToDBSchema_KeepsAnUnreadTriggerCondition converts a trigger read without
+// its WHEN condition back into a catalog. The mark goes with it, so a read
+// used as the current side again still says its condition was not read, and a
+// comparison does not plan the declared condition over it.
+func TestToDBSchema_KeepsAnUnreadTriggerCondition(t *testing.T) {
+	tests := []struct {
+		name       string
+		whenUnread bool
+	}{
+		{name: "a condition the read could not report", whenUnread: true},
+		{name: "a condition the read reported", whenUnread: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := &schemamodel.Database{
+				Tables: []schemamodel.Table{{StructName: "Order", Name: "orders"}},
+				Fields: []schemamodel.Field{{StructName: "Order", Name: "id", Type: "INT8", Primary: true}},
+				Triggers: []schemamodel.Trigger{{
+					Name: "touch_orders", Table: "orders", Timing: "BEFORE", Event: "INSERT", ForEach: "ROW",
+					ExecuteFunction: "touch", WhenUnread: test.whenUnread,
+				}},
+			}
+
+			got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.CockroachDB, must.Must(builtin.New())))
+
+			c.Assert(got.Triggers, qt.HasLen, 1)
+			c.Assert(got.Triggers[0].WhenUnread, qt.Equals, test.whenUnread)
+		})
+	}
+}
+
+// TestToDBSchema_KeepsTheFunctionATriggerNames converts a trigger that names
+// the function it runs, as a SQL document's EXECUTE FUNCTION does. The catalog
+// reports the function a trigger runs, so the converted trigger names it too;
+// one that declares a body names none, because Ptah generates its function.
+func TestToDBSchema_KeepsTheFunctionATriggerNames(t *testing.T) {
+	tests := []struct {
+		name     string
+		function string
+		body     string
+	}{
+		{name: "a named function", function: "touch"},
+		{name: "a qualified function", function: "app.touch"},
+		{name: "a body", body: "NEW.touched := now(); RETURN NEW;"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := &schemamodel.Database{
+				Tables: []schemamodel.Table{{StructName: "Order", Name: "orders"}},
+				Fields: []schemamodel.Field{{StructName: "Order", Name: "id", Type: "INT8", Primary: true}},
+				Triggers: []schemamodel.Trigger{{
+					Name: "touch_orders", Table: "orders", Timing: "BEFORE", Event: "INSERT", ForEach: "ROW",
+					ExecuteFunction: test.function, Body: test.body,
+				}},
+			}
+
+			got := must.Must(goschematodb.ToDBSchema(t.Context(), db, platform.CockroachDB, must.Must(builtin.New())))
+
+			c.Assert(got.Triggers, qt.HasLen, 1)
+			c.Assert(got.Triggers[0].ExecuteFunction, qt.Equals, test.function)
+		})
+	}
+}

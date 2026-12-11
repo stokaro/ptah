@@ -44,7 +44,8 @@ func heldCheckNames(
 		return schemaprep.AssignDefaultConstraintNames(desired, dialect), nil
 	}
 	pairing := heldCheckPairing{
-		database: database, dialect: dialect, semantics: semantics, caps: caps, checks: checks, session: session,
+		database: database, declared: desired.FeatureCoverage, dialect: dialect, semantics: semantics, caps: caps, checks: checks,
+		session: session,
 	}
 	return schemaprep.AssignConstraintNamesAgainst(ctx, desired, dialect, pairing)
 }
@@ -52,12 +53,27 @@ func heldCheckNames(
 // heldCheckPairing is the [schemaprep.CheckPairing] of a comparison with
 // database.
 type heldCheckPairing struct {
-	database  *catalog.Database
+	database *catalog.Database
+	// declared is the coverage of the declaration compared with database,
+	// which says the holders the plan drops.
+	declared  schemaext.Coverage
 	dialect   string
 	semantics identifier.Semantics
 	caps      capability.Capabilities
 	checks    schemacomparison.Checks
 	session   schemaext.ProbeSession
+}
+
+// HeldNamesBesideChecks returns the names the feature objects of database
+// that stay past the plan hold in the object namespace of schema
+// ([schemaprep.HeldFeatureObjects]), which a CHECK name Ptah derives passes
+// over. A security policy a SQL schema file cannot describe stays, and so
+// does a holder in the planning context of database; a synonym the
+// declaration leaves out is dropped ahead of the CHECK and holds no name.
+func (p heldCheckPairing) HeldNamesBesideChecks(schema string) []string {
+	return schemaprep.HeldFeatureObjects{
+		Objects: p.database.FeatureObjects, Context: p.database.PlanningContextObjects, Declared: p.declared, Dialect: p.dialect,
+	}.HeldNamesBesideChecks(schema)
 }
 
 // Held returns the CHECKs with a condition that database holds on table,

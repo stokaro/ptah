@@ -148,6 +148,7 @@ func (r *Renderer) VisitNode(node ast.Node) error { //nolint:gocyclo // one case
 		*ast.AddConstraintOperation,
 		*ast.ValidateConstraintOperation,
 		*ast.AlterConstraintOperation,
+		*ast.DisableConstraintOperation,
 		*ast.AddIndexOperation,
 		*ast.AlterGeneratedColumnExpressionOperation,
 		*ast.AlterColumnOperation,

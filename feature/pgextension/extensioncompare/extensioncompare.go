@@ -33,6 +33,20 @@ import (
 // comment, because CREATE EXTENSION gives the extension the comment of its
 // control file.
 //
+// A current side that is a schema document leaves the version and the comment
+// it does not state to the server, so the database built from it holds values
+// the comparison cannot know. Against such a value the version and the comment
+// a desired read reports are no difference: the read states every value its
+// database holds, not what the author of the current side asked for. A
+// version or comment a desired document states is the author's, and it is
+// planned: ALTER EXTENSION ... UPDATE TO the version a database already holds
+// changes nothing, nor does COMMENT ON EXTENSION with its own comment. The
+// request's origins say which side is which
+// ([schemaext.ObjectComparisonRequest.DesiredOrigin]). Where they state none,
+// a current side that names no version is taken for a document, which a
+// catalog never is (see [pgextension.ObservedExtension]), and the desired side
+// for a read.
+//
 // The comparison plans nothing for an extension the run excludes, in either
 // direction, and reports nothing about it: the configuration decided. It
 // does not drop an extension a declared column's type needs (a column
@@ -123,13 +137,25 @@ func (s comparisonScope) compare(pair pair, result *schemaext.ObjectComparisonRe
 }
 
 // difference compares a surviving extension: the schema it is installed in,
-// the version the declaration names, and the comment it states.
+// the version the declaration names, and the comment it states. A value a
+// current document leaves to the server is compared only with one a desired
+// document states (see [comparisonScope.leftToServer]): otherwise the change
+// moves to no version, and the comment is not compared.
 func (s comparisonScope) difference(pair pair) (*pgextension.Change, bool) {
 	change := &pgextension.Change{Before: pair.observed, After: pair.desired}
+	leftToServer := s.leftToServer(pair.observed)
+	if leftToServer && strings.TrimSpace(pair.observed.Version) == "" && pair.desired.Version != "" {
+		after := pair.desired.Copy()
+		after.Version = ""
+		change.After = after
+	}
 	if to := s.schemaKey(pair.desired.Schema); to != s.schemaKey(pair.observed.Schema) {
 		change.Schema = to
 	}
 	declared := strings.TrimSpace(pair.desired.Comment)
+	if leftToServer && pair.observed.Comment == nil {
+		declared = ""
+	}
 	if declared != "" && s.request.Capabilities.Has(capability.ExtensionComments) {
 		held := ""
 		if pair.observed.Comment != nil {
@@ -138,6 +164,25 @@ func (s comparisonScope) difference(pair pair) (*pgextension.Change, bool) {
 		change.Comment = declared != held
 	}
 	return change, change.Schema != "" || change.Comment || change.UpdatesVersion()
+}
+
+// leftToServer reports whether what observed leaves out is the server's,
+// unknown to this comparison, and the desired side states no value of its own
+// author: the current side is a document and the desired side is not. Where
+// the request states no current origin, an observation that names no version
+// is a document, since a read always names one; where it states no desired
+// origin, the desired side is a read.
+func (s comparisonScope) leftToServer(observed *pgextension.ObservedExtension) bool {
+	if s.request.DesiredOrigin == schemaext.OriginDocument {
+		return false
+	}
+	switch s.request.CurrentOrigin {
+	case schemaext.OriginDocument:
+		return true
+	case schemaext.OriginRead:
+		return false
+	}
+	return strings.TrimSpace(observed.Version) == ""
 }
 
 // schemaKey is the identity of the schema an extension is installed in, the

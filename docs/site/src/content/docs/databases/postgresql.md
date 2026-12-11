@@ -540,9 +540,38 @@ A declaration the server refuses is compared with Ptah's own folding instead.
 So is a comparison on a session with a transaction open, where the rollback
 would discard the session's work, and every comparison without a connection.
 A `schema diff` from a schema file to a database without `--dev-url` is one of
-those: the file's expressions are compared as written, and a rewritten default,
-CHECK or policy is planned again. Pass `--dev-url` for that direction. A key
-column is NOT NULL on the file's side either way, as the server holds it.
+those comparisons. Pass `--dev-url` for that direction. A key column is NOT
+NULL on the file's side either way, as the server holds it.
+
+That folding reads a CHECK condition, an expression default and a generated
+expression by the operator precedence of Table 4.2 in the PostgreSQL manual,
+on PostgreSQL, CockroachDB and YugabyteDB alike. These rewrites are no
+difference:
+
+- the parentheses the server adds around each operation, so
+  `n > 0 OR n IS NULL AND n <> 5` is the stored
+  `((n > 0) OR ((n IS NULL) AND (n <> 5)))`;
+- `BETWEEN` stored as two comparisons;
+- `IN` over a list stored as `= ANY (ARRAY[...])`, where a list that changed is
+  still a change;
+- `LIKE` stored as `~~`, and the `::text` cast on a string.
+
+An unquoted name folds A to Z only, as PostgreSQL folds it, so an unquoted `Ä`
+is the stored `"Ä"`. On a `numeric`, `char(n)`, `varchar` or enum column the
+server casts each element of an `IN` list, or the column, as in
+`(n = ANY (ARRAY[(1)::numeric, (2)::numeric]))`. One pair of schema files
+hides a change to such a list: a `--from` file that holds the server's
+spelling with the casts, as `schema inspect` writes it, and a `--to` file that
+writes the list as an author does. A cast cannot be taken away to compare the
+rest, so a list changed between those two files is not planned. Two files
+written by an author, two that both hold the casts, and an authored `--from`
+file against a `--to` file with the casts plan the change. A diff whose
+`--from` side is a database, and `schema apply`, ask that database how it
+stores the declared condition, so there a changed list is planned and an
+unchanged one is not.
+
+A default, CHECK or policy the server rewrote in any other way is planned
+again.
 `ptah-compat schema diff` refuses a schema file without `--dev-url`, as Atlas
 CE does, unless `PTAH_ATLAS_DIFF_WITHOUT_DEV_URL=1` is set.
 
@@ -1087,7 +1116,15 @@ with the declared comment.
 An extension's comment is compared only when the declaration states one.
 `CREATE EXTENSION` gives every extension the comment its control file carries,
 so a declaration without a comment is not read as asking for none. The version
-of an extension follows the same rule, and so does a schema's comment:
+of an extension follows the same rule. It holds in both directions: a schema
+file diffed to a database, as the `--from` side, that leaves an extension's
+version or comment out compares equal to the version and the comment the
+database holds. Between two schema files, a version or comment the `--to`
+file states is the author's and is planned, even where the `--from` file
+leaves it out: `ALTER EXTENSION ... UPDATE TO` the version a database already
+holds changes nothing.
+
+A schema's comment follows the rule too:
 PostgreSQL creates every database with `public` commented
 `standard public schema`, and an Atlas HCL document declares
 `schema "public" {}` before any table can name it, so a schema declared

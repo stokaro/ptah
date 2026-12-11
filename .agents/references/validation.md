@@ -96,7 +96,11 @@ check must enforce a meaningful floor. An empty or partial run cannot pass.
   line CI stops running records the reason in `Unprobed`.
   `.github/workflows/eol-check.yml` opens a draft pull request when a
   declaration outruns the vendor calendar; `go run ./internal/cmd/eolcheck
-  report` does it by hand.
+  report` does it by hand. The pull request is complete on its own: the
+  best-effort census derives an end-of-life line from its `Unprobed` reason
+  (`eolcheck.EndOfLife`) and names only lines demoted for another reason, and
+  `eolcheck restatus` writes the capability status page again from the
+  per-cell results of the run it reports, minus the demoted cell.
 - `Support` describes this repository's testing, not the server, and gates
   nothing. Certified or legacy-tested needs a probe, a server
   `go-integration-tests.yml` starts, or the compiled-in SQLite

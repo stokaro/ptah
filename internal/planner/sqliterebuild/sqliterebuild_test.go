@@ -168,6 +168,11 @@ func TestEveryTableDiffFieldIsClassified(t *testing.T) {
 		// the change ColumnsAdded or ColumnsModified already carries rather than
 		// being a change of its own (stokaro/ptah#3859).
 		"ColumnKeyNames": false,
+		// The declared name a CHECK the server named answers for, which a
+		// SQL Server column change reads when it moves the CHECK.
+		"ServerNamedChecks": false,
+		// What holds that declared name, which the same change reads.
+		"CheckNameHolders": false,
 	}
 
 	// One non-zero value per field kind, so the census exercises the predicate
@@ -184,9 +189,10 @@ func TestEveryTableDiffFieldIsClassified(t *testing.T) {
 		reflect.Pointer: func(fieldType reflect.Type) reflect.Value {
 			return reflect.New(fieldType.Elem())
 		},
+		// One entry makes a map non-empty, whatever its element holds.
 		reflect.Map: func(fieldType reflect.Type) reflect.Value {
 			value := reflect.MakeMap(fieldType)
-			value.SetMapIndex(reflect.ValueOf("email"), reflect.ValueOf("users_email_key"))
+			value.SetMapIndex(reflect.ValueOf("email"), reflect.Zero(fieldType.Elem()))
 			return value
 		},
 		// The one struct field TableDiff has is the table declaration, made

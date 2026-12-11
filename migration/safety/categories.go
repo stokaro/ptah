@@ -123,6 +123,10 @@ var countedCategories = slices.Concat(kindCategories(), []countedCategory{
 	// VALIDATE CONSTRAINT reads every row and fails on the first one the
 	// constraint refuses, as ADD CONSTRAINT does.
 	{name: "constraints_validated", severity: Warning, count: func(d *difftypes.SchemaDiff) int { return len(d.ConstraintsValidated) }},
+	// NOCHECK CONSTRAINT stops checking the rows every later write makes,
+	// so the table can take rows the constraint refuses, as a dropped
+	// constraint lets it.
+	{name: "constraints_disabled", severity: Warning, count: func(d *difftypes.SchemaDiff) int { return len(d.ConstraintsDisabled) }},
 	// ALTER SEQUENCE can move the next value onto a key a row already holds.
 	{name: "sequences_modified", severity: Warning, count: func(d *difftypes.SchemaDiff) int { return len(d.SequencesModified) }},
 	// A changed view or trigger changes what its readers get or what every

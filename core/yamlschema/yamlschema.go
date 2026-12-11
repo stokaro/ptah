@@ -313,11 +313,15 @@ type constraintSpec struct {
 	// WithoutOverlaps applies WITHOUT OVERLAPS to the last column of a PRIMARY
 	// KEY or UNIQUE, and Period applies PERIOD to the last columns of a
 	// FOREIGN KEY (PostgreSQL 18). Both are read by temporalFlag.
-	WithoutOverlaps yaml.Node    `yaml:"without_overlaps"`
-	Period          yaml.Node    `yaml:"period"`
-	OnDelete        stringScalar `yaml:"on_delete"`
-	OnUpdate        stringScalar `yaml:"on_update"`
-	Comment         stringScalar `yaml:"comment"`
+	WithoutOverlaps yaml.Node `yaml:"without_overlaps"`
+	Period          yaml.Node `yaml:"period"`
+	// Disabled declares a CHECK or FOREIGN KEY the server keeps and checks no
+	// row against (SQL Server NOCHECK CONSTRAINT). temporalFlag reads it, for
+	// the same reason: a key with no value would declare it enabled.
+	Disabled yaml.Node    `yaml:"disabled"`
+	OnDelete stringScalar `yaml:"on_delete"`
+	OnUpdate stringScalar `yaml:"on_update"`
+	Comment  stringScalar `yaml:"comment"`
 }
 
 type enumSpec struct {
@@ -1061,6 +1065,9 @@ func buildConstraint(key, structName, tableName string, spec constraintSpec) (sc
 		return schemamodel.Constraint{}, err
 	}
 	if constraint.Period, err = temporalFlag(spec.Period, owner, "period"); err != nil {
+		return schemamodel.Constraint{}, err
+	}
+	if constraint.Disabled, err = temporalFlag(spec.Disabled, owner, "disabled"); err != nil {
 		return schemamodel.Constraint{}, err
 	}
 	if err := temporalkeys.CheckConstraint(constraint); err != nil {

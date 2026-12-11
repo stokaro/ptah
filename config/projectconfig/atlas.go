@@ -24,6 +24,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/internal/artifactstore"
 	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/atlasprojectpath"
 	"ptah.run/internal/atlasregistry"
@@ -77,6 +78,18 @@ type AtlasLoadOptions struct {
 	// starts the dev database a block declares when a selected env references
 	// it.
 	IgnoreDockerBlocks bool
+	// IgnoreRepoStorage leaves `url` and `backup` in env.migration.repo
+	// unread, reported as ignored, as Atlas Community Edition leaves them. The
+	// default resolves the env's `atlas://` migration directory against the
+	// storage they name.
+	IgnoreRepoStorage bool
+	// RejectArtifactMigrationDir refuses a `migration.dir` naming an
+	// `oci://`, `s3://`, `gs://` or `azureblob://` location, in the pinned
+	// community binary's own words, when a command opens the directory. That
+	// binary reads only local directories and `atlas://`; a compatibility
+	// adapter selects this option for its strict policy. The default pulls the
+	// directory from the location.
+	RejectArtifactMigrationDir bool
 	// IgnoreDialectDiffBlocks leaves every `diff "<label>"` block unapplied,
 	// at the top level and in an env: the block is reported as ignored whatever
 	// its label and attributes, since Atlas Community Edition plans no table
@@ -265,6 +278,8 @@ func ParseAtlasFSCollectionWithOptions(
 	p.rejectAzureDBToken = opts.RejectAzureDBToken
 	p.ignoreDockerBlocks = opts.IgnoreDockerBlocks
 	p.ignoreDialectDiffBlocks = opts.IgnoreDialectDiffBlocks
+	p.ignoreRepoStorage = opts.IgnoreRepoStorage
+	p.rejectArtifactMigrationDir = opts.RejectArtifactMigrationDir
 	p.addressCandidates = addressCandidates(body)
 	p.locals = localExpressions(body)
 	p.valueSources = readValueSources(body)
@@ -354,6 +369,11 @@ type atlasParser struct {
 	ignoreDialectDiffBlocks bool
 	// ignoreDockerBlocks is [AtlasLoadOptions.IgnoreDockerBlocks].
 	ignoreDockerBlocks bool
+	// ignoreRepoStorage is [AtlasLoadOptions.IgnoreRepoStorage].
+	ignoreRepoStorage bool
+	// rejectArtifactMigrationDir is
+	// [AtlasLoadOptions.RejectArtifactMigrationDir].
+	rejectArtifactMigrationDir bool
 	// externalSchemas holds the declared data.external_schema sources by name.
 	externalSchemas map[string]externalSchemaDataSource
 	// migrationDirectories holds immutable data.template_dir filesystems by
@@ -647,6 +667,7 @@ func (p atlasParser) parseCollection(body *hclsyntax.Body, envName string) ([]Co
 	// error, so these are the only two ways here.
 	if len(selected) == 0 {
 		base.migrationDirectories = cloneMigrationDirectories(p.migrationDirectories)
+		p.bindRemoteDirectories(base.migrationDirectories, atlasregistry.Storage{})
 		base.compositeSchemas = mergeCompositeSchemas(p.compositeSchemas, nil)
 		base.IgnoredConstructs = p.ignoredConstructs(nil)
 		return []Config{base}, nil
@@ -661,6 +682,7 @@ func (p atlasParser) parseCollection(body *hclsyntax.Body, envName string) ([]Co
 		for _, instance := range instances {
 			merged := Merge(base, instance)
 			merged.migrationDirectories = cloneMigrationDirectories(p.migrationDirectories)
+			p.bindRemoteDirectories(merged.migrationDirectories, merged.Migration.Repo.storage())
 			merged.compositeSchemas = mergeCompositeSchemas(p.compositeSchemas, nil)
 			if err := p.resolveExternalSchemaMarkers(&merged); err != nil {
 				return nil, err
@@ -1286,23 +1308,30 @@ func (p atlasParser) parseSchemaModeBlock(block *hclsyntax.Block, cfg *Config, s
 	return p.parseSchemaMode(block, cfg)
 }
 
-// parseSchemaRepo decodes env.schema.repo, whose only decoded attribute is a
-// string `name`. See SchemaRepoConfig for what the pinned community binary was
-// measured to do with the value: type-check it, and nothing else.
+// parseSchemaRepo decodes env.schema.repo. `name` is a string; see
+// SchemaRepoConfig for what the pinned community binary was measured to do
+// with it: type-check it, and nothing else. `url` and `backup` name the
+// storage the env's `atlas://` desired state is read from, as they do in
+// env.migration.repo.
 func (p atlasParser) parseSchemaRepo(block *hclsyntax.Block, cfg *Config) error {
 	if len(block.Labels) > 0 {
 		return unsupportedBlock(block)
 	}
+	var storage RepoStorage
 	for _, attrName := range sortedAttributeNames(block.Body.Attributes) {
 		attr := block.Body.Attributes[attrName]
-		switch attrName {
-		case "name":
+		switch {
+		case attrName == "name":
 			value, err := p.stringAttr(attrName, attr)
 			if err != nil {
 				return err
 			}
 			cfg.Schema.Repo.Name = value
 			cfg.presence.mark(fieldSchemaRepoName)
+		case (attrName == "url" || attrName == "backup") && !p.ignoreRepoStorage:
+			if err := p.parseRepoStorageAttr(attrName, attr, &storage); err != nil {
+				return err
+			}
 		default:
 			if err := p.tolerateUnknownAttr("env.schema.repo", attrName, attr); err != nil {
 				return err
@@ -1311,6 +1340,13 @@ func (p atlasParser) parseSchemaRepo(block *hclsyntax.Block, cfg *Config) error 
 	}
 	if len(block.Body.Blocks) > 0 {
 		return unsupportedBlock(block.Body.Blocks[0])
+	}
+	if err := atlasregistry.ValidateStorage(storage.storage()); err != nil {
+		return fmt.Errorf("atlas.hcl env.schema.repo at %s:%d: %w",
+			block.TypeRange.Filename, block.TypeRange.Start.Line, err)
+	}
+	if storage.URL != "" || len(storage.Backups) > 0 {
+		cfg.Schema.Repo.Storage = &storage
 	}
 	return nil
 }
@@ -1536,13 +1572,15 @@ func (p atlasParser) parseMigration(block *hclsyntax.Block, cfg *Config) error {
 	}
 	cfg.presence.mark(fieldMigrationRevisionFormat)
 
+	// The blocks first: `dir` resolves an atlas:// reference against the
+	// storage the repo block declares.
+	if err := p.parseMigrationBlocks(block, &migration); err != nil {
+		return err
+	}
 	for attrName, attr := range block.Body.Attributes {
 		if err := p.parseMigrationAttr(attrName, attr, &migration, cfg); err != nil {
 			return err
 		}
-	}
-	if err := p.parseMigrationBlocks(block); err != nil {
-		return err
 	}
 	cfg.Migration = migration
 	return nil
@@ -1565,7 +1603,7 @@ func (p atlasParser) parseMigrationAttr(
 		if err != nil {
 			return err
 		}
-		resolved, err := p.migrationDirValue(value)
+		resolved, err := p.migrationDirValue(value, migration.Repo.storage())
 		if err != nil {
 			return err
 		}
@@ -1635,7 +1673,7 @@ func (p atlasParser) parseMigrationAttr(
 // entry in [atlasEnvBodyStructure] for the measurement -- so the whole set is
 // tolerated and only `repo` is decoded, rather than the block being refused
 // wholesale.
-func (p atlasParser) parseMigrationBlocks(block *hclsyntax.Block) error {
+func (p atlasParser) parseMigrationBlocks(block *hclsyntax.Block, migration *MigrationConfig) error {
 	seen := make(map[string]struct{})
 	for _, nested := range block.Body.Blocks {
 		if nested.Type != "repo" {
@@ -1650,42 +1688,78 @@ func (p atlasParser) parseMigrationBlocks(block *hclsyntax.Block) error {
 			return unsupportedBlock(nested)
 		}
 		seen[nested.Type] = struct{}{}
-		if err := p.parseMigrationRepo(nested); err != nil {
+		if err := p.parseMigrationRepo(nested, migration); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// parseMigrationRepo type-checks env.migration.repo, whose only decoded
-// attribute is a string `name`, and records the block as carrying no effect.
+// parseMigrationRepo decodes env.migration.repo.
+//
+// `url` and `backup` name the storage the env's `atlas://` migration
+// directory is read from, and are decoded into migration.Repo. `name` is
+// type-checked and recorded as carrying no effect: it names the repository a
+// hosted push writes, and nothing here pushes from atlas.hcl.
 //
 // It mirrors [atlasParser.parseSchemaRepo] deliberately, down to refusing a
 // nested block and a null `name`: the two blocks are the same construct in two
-// scopes, and the pinned community binary treats them the same way. Nothing is
-// stored, because unlike env.schema.repo there is no field for it and the
-// community binary does nothing with the value either -- recording the name as
-// ignored tells the user that plainly, where a silently kept value would not.
-func (p atlasParser) parseMigrationRepo(block *hclsyntax.Block) error {
+// scopes, and the pinned community binary treats them the same way.
+func (p atlasParser) parseMigrationRepo(block *hclsyntax.Block, migration *MigrationConfig) error {
 	if len(block.Labels) > 0 {
 		return unsupportedBlock(block)
 	}
+	var repo RepoStorage
 	for _, attrName := range sortedAttributeNames(block.Body.Attributes) {
 		attr := block.Body.Attributes[attrName]
-		if attrName != "name" {
-			if err := p.tolerateUnknownAttr("env.migration.repo", attrName, attr); err != nil {
-				return err
-			}
-			continue
-		}
-		if _, err := p.stringAttr(attrName, attr); err != nil {
+		if err := p.parseMigrationRepoAttr(attrName, attr, &repo); err != nil {
 			return err
 		}
-		p.noteIgnored("attribute", attrName, ignoredConstructPath("env.migration.repo", attrName), attr.NameRange, cty.NilVal)
 	}
 	if len(block.Body.Blocks) > 0 {
 		return unsupportedBlock(block.Body.Blocks[0])
 	}
+	if err := atlasregistry.ValidateStorage(repo.storage()); err != nil {
+		return fmt.Errorf("atlas.hcl env.migration.repo at %s:%d: %w",
+			block.TypeRange.Filename, block.TypeRange.Start.Line, err)
+	}
+	if repo.URL != "" || len(repo.Backups) > 0 {
+		migration.Repo = &repo
+	}
+	return nil
+}
+
+func (p atlasParser) parseMigrationRepoAttr(attrName string, attr *hclsyntax.Attribute, repo *RepoStorage) error {
+	switch {
+	case attrName == "name":
+		if _, err := p.stringAttr(attrName, attr); err != nil {
+			return err
+		}
+		p.noteIgnored("attribute", attrName, ignoredConstructPath("env.migration.repo", attrName), attr.NameRange, cty.NilVal)
+	case (attrName == "url" || attrName == "backup") && !p.ignoreRepoStorage:
+		return p.parseRepoStorageAttr(attrName, attr, repo)
+	default:
+		return p.tolerateUnknownAttr("env.migration.repo", attrName, attr)
+	}
+	return nil
+}
+
+// parseRepoStorageAttr decodes the `url` or `backup` attribute of a repo
+// block, which mean the same in env.migration.repo and env.schema.repo.
+func (p atlasParser) parseRepoStorageAttr(attrName string, attr *hclsyntax.Attribute, storage *RepoStorage) error {
+	if attrName == "url" {
+		value, err := p.stringAttr(attrName, attr)
+		if err != nil {
+			return err
+		}
+		storage.URL = value
+		return nil
+	}
+	values, err := p.stringListAttr(attrName, attr)
+	if err != nil {
+		return err
+	}
+	storage.Backups = values
 	return nil
 }
 
@@ -3628,8 +3702,9 @@ func stringListValue(name string, attr *hclsyntax.Attribute, value cty.Value) ([
 // migrationDirValue resolves what `migration.dir` names into what the rest of
 // the tree can open.
 //
-// A local path stays a local path. An `atlas://` or `oci://` reference names a
-// directory held in a registry, and is registered as an in-memory read-only
+// A local path stays a local path. An `atlas://`, `oci://`, `s3://`, `gs://`
+// or `azureblob://` reference names a directory held in a registry or a
+// bucket, and is registered as an in-memory read-only
 // directory -- the same shape `data "remote_dir"` produces, so every consumer
 // that already accepts one accepts this. Resolving it here rather than at the
 // consumer is what makes the capability reach every verb without a second pull
@@ -3647,13 +3722,47 @@ func stringListValue(name string, attr *hclsyntax.Attribute, value cty.Value) ([
 // not fail because a namespace is unset or a registry is unreachable -- and the
 // refusal, when it comes, has to name the reference the project wrote rather
 // than one nothing resolved.
-func (p atlasParser) migrationDirValue(value string) (string, error) {
+//
+// Under [AtlasLoadOptions.RejectArtifactMigrationDir] an artifact location is
+// registered as a directory every read of which fails with the community
+// binary's refusal, so the refusal comes from the verb that opens the
+// directory and a verb that never opens it is unaffected, as on that binary.
+func (p atlasParser) migrationDirValue(value string, storage atlasregistry.Storage) (string, error) {
 	trimmed := strings.TrimSpace(value)
-	if !atlasregistry.IsReference(trimmed) && !atlasregistry.IsOCIReference(trimmed) {
+	artifact := atlasregistry.IsOCIReference(trimmed) || artifactstore.IsReference(trimmed)
+	if !atlasregistry.IsReference(trimmed) && !artifact {
 		return normalizeAtlasMigrationDir(value), nil
 	}
-	return p.registerRemoteMigrationDir(trimmed), nil
+	if artifact && p.rejectArtifactMigrationDir {
+		return p.registerRefusedMigrationDir(trimmed), nil
+	}
+	return p.registerRemoteMigrationDir(trimmed, storage), nil
 }
+
+// errLocalMigrationDirOnly is the community binary's refusal of a migration
+// directory it cannot read.
+var errLocalMigrationDirOnly = errors.New("only local file:// migration directories are supported")
+
+// registerRefusedMigrationDir registers a migration directory whose every
+// read fails with [errLocalMigrationDirOnly].
+func (p atlasParser) registerRefusedMigrationDir(reference string) string {
+	memURL := memDirectoryURL("/migration_dir", reference)
+	p.migrationDirectories[memURL] = MigrationDirectorySource{
+		FileSystem: refusedFS{err: errLocalMigrationDirOnly},
+		Path:       reference,
+		ReadOnly:   true,
+		Refusal:    errLocalMigrationDirOnly,
+	}
+	return memURL
+}
+
+// refusedFS answers every open with err, unwrapped, so the refusal reads as
+// the community binary words it.
+type refusedFS struct {
+	err error
+}
+
+func (f refusedFS) Open(string) (fs.File, error) { return nil, f.err }
 
 func normalizeAtlasMigrationDir(value string) string {
 	if path, found := strings.CutPrefix(value, "file://"); found && path != "" {

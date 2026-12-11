@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasprojectpath"
+	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/cli/internal/cmdflags"
@@ -89,7 +90,10 @@ type atlasProject struct {
 	migrationVirtual  bool
 	// migrationReadOnly marks a migration directory fetched from a registry:
 	// there is no local directory to write back to (stokaro/ptah#1210).
-	migrationReadOnly    bool
+	migrationReadOnly bool
+	// migrationRefusal is why no verb may use the migration directory; see
+	// [projectconfig.MigrationDirectorySource.Refusal].
+	migrationRefusal     error
 	migrationDirResolved bool
 }
 
@@ -181,7 +185,9 @@ func (p *atlasProject) resolveMigrationDirFlag(
 	reference := strings.TrimSpace(raw)
 	digest := sha256.Sum256([]byte(reference))
 	p.migrationDir = atlasargs.LocalDir{Path: fmt.Sprintf(".ptah-registry-dir-%x", digest)}
-	p.migrationFS = remotemigrationdir.Open(ctx, reference)
+	// The selected env's repo block decides where the flag's reference is
+	// read from, as it does for one the env's migration.dir names.
+	p.migrationFS = remotemigrationdir.Open(ctx, reference, repoStorage(p.Migration.Repo))
 	p.migrationDisplay = reference
 	p.migrationOrigin = reference
 	p.migrationVirtual = true
@@ -230,6 +236,7 @@ func newAtlasProject(cfg projectconfig.Config, root *pathguard.OpenedDirectory) 
 		project.migrationWriteDir.Path = writePath
 	}
 	project.migrationReadOnly = virtual.ReadOnly
+	project.migrationRefusal = virtual.Refusal
 	// The refusal names the registry reference the directory came from, not the
 	// in-memory URL it is registered under, which means nothing to the caller.
 	project.migrationOrigin = virtual.Path
@@ -320,6 +327,11 @@ func (p atlasProject) writeLocalDir(dir atlasargs.LocalDir) atlasargs.LocalDir {
 func (p atlasProject) refuseWriteToReadOnlyMigrationDir(dir atlasargs.LocalDir, verb string) error {
 	if !p.isVirtualMigrationDir(dir) || !p.migrationReadOnly {
 		return nil
+	}
+	if p.migrationRefusal != nil {
+		// The directory is refused outright, so a writing verb answers as a
+		// reading verb does rather than about a registry.
+		return p.migrationRefusal
 	}
 	return fmt.Errorf(
 		"%s writes to the migration directory, and %s came from a registry, which Ptah reads and does not write "+
@@ -454,6 +466,14 @@ func atlasProjectLoadOptions(
 		// The community binary plans no table rebuild, so it applies no
 		// allow_recreate under any label.
 		IgnoreDialectDiffBlocks: policy.IsStrictCE(),
+		// The community binary reads only `name` from a migration repo
+		// block; the default surface reads the storage `url` and `backup`
+		// name for an atlas:// migration directory.
+		IgnoreRepoStorage: policy.IsStrictCE(),
+		// The community binary reads a migration directory from a local
+		// path or atlas:// only; the default surface pulls an oci://,
+		// s3://, gs:// or azureblob:// one.
+		RejectArtifactMigrationDir: policy.IsStrictCE(),
 		// So a refusal about a for_each env names the command the operator
 		// ran (stokaro/ptah#1696). Empty where no command is in scope, which
 		// leaves the sentence general rather than wrong.
@@ -1869,4 +1889,13 @@ func atlasDiffSettings(values projectconfig.DialectDiffValues) atlasschema.DiffS
 		}
 	}
 	return settings
+}
+
+// repoStorage is the storage an env's migration.repo block names; a nil block
+// names none.
+func repoStorage(repo *projectconfig.RepoStorage) atlasregistry.Storage {
+	if repo == nil {
+		return atlasregistry.Storage{}
+	}
+	return atlasregistry.Storage{URL: repo.URL, Backups: repo.Backups}
 }

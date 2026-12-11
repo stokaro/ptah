@@ -16,7 +16,9 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/selectext"
+	"ptah.run/dbschema"
 	"ptah.run/engine"
+	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/internal/cmdflags"
@@ -377,12 +379,7 @@ func resolveTestDesiredSchema(ctx context.Context, diag io.Writer, opts testOpti
 		return nil, err
 	}
 	if len(opts.schemaFiles) > 0 {
-		database, err := loadTestSchemaFiles(ctx, opts, opts.schemaFiles)
-		if err != nil {
-			return nil, fmt.Errorf("load desired schema from %s: %w",
-				strings.Join(opts.schemaFiles, ", "), err)
-		}
-		return scopeTestAuthoredSchema(ctx, opts, database, selection)
+		return resolveTestSchemaFiles(ctx, opts, opts.schemaFiles, strings.Join(opts.schemaFiles, ", "), selection)
 	}
 	if source := strings.TrimSpace(opts.sourceDBURL); source != "" {
 		set, err := atlassource.ClassifySet("--"+testSourceDBURLFlag, []string{source}, atlassource.ProjectEnv{}, nil)
@@ -416,11 +413,7 @@ func resolveTestDesiredSchema(ctx context.Context, diag io.Writer, opts testOpti
 	if err := noteRootDirShape(diag, testSchemaFileFlag, opts.rootDir); err != nil {
 		return nil, err
 	}
-	database, err := loadTestSchemaFiles(ctx, opts, []string{opts.rootDir})
-	if err != nil {
-		return nil, fmt.Errorf("load desired schema from %s: %w", opts.rootDir, err)
-	}
-	return scopeTestAuthoredSchema(ctx, opts, database, selection)
+	return resolveTestSchemaFiles(ctx, opts, []string{opts.rootDir}, opts.rootDir, selection)
 }
 
 // noteRootDirShape reports that --root-dir named something that is not a
@@ -690,13 +683,77 @@ func countedNoun(count int, noun string) string {
 	return fmt.Sprintf("%d %ss", count, noun)
 }
 
-// File sources use the throwaway database's dialect and explicit root just as
-// a live source does. The URL is context; loading the file opens no connection.
-func loadTestSchemaFiles(ctx context.Context, opts testOptions, files []string) (*schemamodel.Database, error) {
-	dialect, err := ensureTestDevDialect(ctx, atlassource.Set{}, opts.dbURL, "--"+testSchemaFileFlag)
+// resolveTestSchemaFiles reads files, named label in an error, as the desired
+// schema of the server the cases run on, and restricts it to selection.
+//
+// A document is read as the dialect of the server it is created on, and a
+// URL's scheme names a driver, not that server: a postgres:// URL may reach
+// CockroachDB and a mysql:// URL MariaDB, and the documents of each state what
+// the other refuses, such as a NOT VISIBLE or an IGNORED index. The files are
+// read first as the dialect the scheme names, opening no connection, so a
+// selection the URL already decides is refused before one is opened. A URL of
+// a running server is then asked for its dialect, and where it differs
+// ([atlasschema.LoadedForAnotherDialect]) the files are read again as the
+// server's, which also decides a read the scheme's dialect refused. A docker://
+// URL names the image the run provisions and no URL selects the ephemeral
+// SQLite default, so the scheme names the server there.
+func resolveTestSchemaFiles(
+	ctx context.Context,
+	opts testOptions,
+	files []string,
+	label string,
+	selection []string,
+) (*schemamodel.Database, error) {
+	scheme, err := ensureTestDevDialect(ctx, atlassource.Set{}, opts.dbURL, "--"+testSchemaFileFlag)
 	if err != nil {
 		return nil, err
 	}
+	desired, readErr := loadTestSchemaFiles(ctx, opts, files, scheme)
+	if readErr == nil {
+		if desired, err = scopeTestAuthoredSchema(ctx, opts, desired, selection); err != nil {
+			return nil, err
+		}
+	}
+	if strings.TrimSpace(opts.dbURL) == "" || devdocker.IsURL(opts.dbURL) {
+		return testSchemaFilesRead(desired, label, readErr)
+	}
+	server, err := testServerDialect(ctx, opts.dbURL)
+	if err != nil {
+		return nil, err
+	}
+	if !atlasschema.LoadedForAnotherDialect(scheme, server) {
+		return testSchemaFilesRead(desired, label, readErr)
+	}
+	reloaded, err := loadTestSchemaFiles(ctx, opts, files, server)
+	if err != nil {
+		return testSchemaFilesRead(nil, label, err)
+	}
+	return scopeTestAuthoredSchema(ctx, opts, reloaded, selection)
+}
+
+// testSchemaFilesRead returns desired, or the error reading the files named
+// label gave.
+func testSchemaFilesRead(desired *schemamodel.Database, label string, err error) (*schemamodel.Database, error) {
+	if err != nil {
+		return nil, fmt.Errorf("load desired schema from %s: %w", label, err)
+	}
+	return desired, nil
+}
+
+// testServerDialect answers the dialect of the server dbURL reaches, over a
+// connection opened as the cases' own is and closed before they run.
+func testServerDialect(ctx context.Context, dbURL string) (string, error) {
+	conn, err := dbschema.ConnectToDatabase(ctx, dbURL)
+	if err != nil {
+		return "", fmt.Errorf("connect to test database: %w", err)
+	}
+	defer dbschema.CloseAndWarn(conn)
+	return conn.Info().Dialect, nil
+}
+
+// loadTestSchemaFiles reads files as dialect, with the explicit root a live
+// source uses. The URL is context; reading the files opens no connection.
+func loadTestSchemaFiles(ctx context.Context, opts testOptions, files []string, dialect string) (*schemamodel.Database, error) {
 	return schemaload.LoadContext(ctx, schemaload.Options{
 		Owners:      opts.runtime,
 		SchemaFiles: files, Vars: opts.vars, PlainHTTP: opts.plainHTTP,

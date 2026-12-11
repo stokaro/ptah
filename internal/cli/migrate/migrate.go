@@ -296,6 +296,14 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	if opts.attach && loadResult.OCI == nil {
 		return fmt.Errorf("--attach requires exactly one OCI --schema-file source")
 	}
+	if opts.attach && !loadResult.OCI.Attachable {
+		// Object storage keeps no referrers, so a plan attached there could
+		// not be found from the artifact it describes.
+		return fmt.Errorf(
+			"--attach requires an OCI --schema-file source in a registry: %s is in object storage, which keeps no referrers",
+			loadResult.OCI.Reference,
+		)
+	}
 	// The states come from the read `migrations generate` plans from, so the
 	// statements printed here are the ones its file holds. The target is read
 	// as it is, so no environment is left out.

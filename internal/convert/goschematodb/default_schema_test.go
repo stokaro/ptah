@@ -16,10 +16,12 @@ import (
 // TestWithDefaultSchemaBaseline_DescribesTheSchemaTheServerCreated converts a
 // document and adds what the server gives the default schema of every
 // database: on PostgreSQL, USAGE for PUBLIC on public and the comment the
-// schema is created with. A privilege or a comment the document states itself
-// replaces the server's.
+// schema is created with; on CockroachDB, CREATE and USAGE for PUBLIC and no
+// comment. A privilege or a comment the document states itself replaces the
+// server's.
 func TestWithDefaultSchemaBaseline_DescribesTheSchemaTheServerCreated(t *testing.T) {
 	usage := catalog.Grant{Role: "PUBLIC", Privilege: "USAGE", ObjectType: "SCHEMA", ObjectName: "public", Implicit: true}
+	create := catalog.Grant{Role: "PUBLIC", Privilege: "CREATE", ObjectType: "SCHEMA", ObjectName: "public", Implicit: true}
 	tests := []struct {
 		name        string
 		dialect     string
@@ -70,6 +72,45 @@ func TestWithDefaultSchemaBaseline_DescribesTheSchemaTheServerCreated(t *testing
 			dialect:     platform.Postgres,
 			db:          &schemamodel.Database{RevokedGrants: []schemamodel.Grant{{Role: "PUBLIC", Privileges: []string{"USAGE"}, OnSchema: "app"}}},
 			wantGrants:  []catalog.Grant{usage},
+			wantSchemas: make([]catalog.Schema, 0),
+		},
+		{
+			name:        "a YugabyteDB document that declares public without a comment",
+			dialect:     platform.YugabyteDB,
+			db:          &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "public"}, {Name: "app"}}},
+			wantGrants:  []catalog.Grant{usage},
+			wantSchemas: []catalog.Schema{{Name: "public", Comment: "standard public schema"}, {Name: "app"}},
+		},
+		{
+			name:        "a CockroachDB document that names no schema",
+			dialect:     platform.CockroachDB,
+			db:          &schemamodel.Database{},
+			wantGrants:  []catalog.Grant{create, usage},
+			wantSchemas: make([]catalog.Schema, 0),
+		},
+		{
+			name:        "a CockroachDB document that declares public",
+			dialect:     platform.CockroachDB,
+			db:          &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "public"}}},
+			wantGrants:  []catalog.Grant{create, usage},
+			wantSchemas: []catalog.Schema{{Name: "public"}},
+		},
+		{
+			name:    "a CockroachDB document that revokes CREATE",
+			dialect: platform.CockroachDB,
+			db: &schemamodel.Database{RevokedGrants: []schemamodel.Grant{
+				{Role: "PUBLIC", Privileges: []string{"CREATE"}, OnSchema: "public"},
+			}},
+			wantGrants:  []catalog.Grant{usage},
+			wantSchemas: make([]catalog.Schema, 0),
+		},
+		{
+			name:    "a CockroachDB document that grants ALL",
+			dialect: platform.CockroachDB,
+			db: &schemamodel.Database{Grants: []schemamodel.Grant{
+				{Role: "PUBLIC", Privileges: []string{"ALL"}, OnSchema: "public"},
+			}},
+			wantGrants:  []catalog.Grant{{Role: "PUBLIC", Privilege: "ALL", ObjectType: "SCHEMA", ObjectName: "public"}},
 			wantSchemas: make([]catalog.Schema, 0),
 		},
 		{

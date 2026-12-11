@@ -499,7 +499,7 @@ func inspectOnDev(
 // loadInspectDeclaration loads a local-file, external, remote or composite
 // inspection source for dialect. [inspectOnDev] loads it for the dialect the
 // dev URL's scheme names before the dev database is touched, and again for
-// the dev server's where the two differ ([loadedForAnotherDialect]).
+// the dev server's where the two differ ([LoadedForAnotherDialect]).
 func loadInspectDeclaration(
 	ctx context.Context,
 	set atlassource.Set,
@@ -567,7 +567,7 @@ func loadInspectDeclaration(
 
 // inspectDeclarationForServer returns desired, loaded for dialect, or the
 // source loaded again for server where the dev server's dialect differs
-// ([loadedForAnotherDialect]). A migration directory loads no declaration, and
+// ([LoadedForAnotherDialect]). A migration directory loads no declaration, and
 // desired is nil.
 func inspectDeclarationForServer(
 	ctx context.Context,
@@ -576,7 +576,7 @@ func inspectDeclarationForServer(
 	devURL, dialect, server string,
 	desired *schemamodel.Database,
 ) (*schemamodel.Database, error) {
-	if desired == nil || !loadedForAnotherDialect(dialect, server) {
+	if desired == nil || !LoadedForAnotherDialect(dialect, server) {
 		return desired, nil
 	}
 	reloaded, err := loadInspectDeclaration(ctx, set, opts, devURL, server)
@@ -705,7 +705,7 @@ func materializeOnLockedDev(
 	})
 }
 
-// loadedForAnotherDialect reports whether a declaration loaded for the dialect
+// LoadedForAnotherDialect reports whether a declaration loaded for the dialect
 // a URL scheme names has to be loaded again for server, the dialect of the dev
 // server it is created on. A MySQL-family scheme cannot tell MySQL from
 // MariaDB, and the connection names the server. A SQL document keeps the table
@@ -714,8 +714,9 @@ func materializeOnLockedDev(
 // other creates its tables without them: a schema file compared with the
 // database built from it plans a change for every column that takes the
 // table's collation. `schema apply` and `migrate diff` load a declaration for
-// the server's dialect from the start.
-func loadedForAnotherDialect(loaded, server string) bool {
+// the server's dialect from the start; `schema test` reads its schema files
+// again where this answers true.
+func LoadedForAnotherDialect(loaded, server string) bool {
 	return platform.NormalizeDialect(loaded) != platform.NormalizeDialect(server)
 }
 

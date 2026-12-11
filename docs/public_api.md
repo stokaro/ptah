@@ -916,6 +916,17 @@ names alongside common declarations. Quoted names retain their case and literal
 dots. The accessor performs no I/O; a provider adapter captures its projection
 with the decoded value.
 
+`schemaext.SchemaNameHolder` is a value whose object holds its name in the
+object namespace of its schema, beside the schema's tables and views; its
+`HoldsSchemaName` answers for the object as it is and performs no I/O.
+`schemaext.SchemaNames` returns the identities of those objects, each once, in
+identity order, as values independent of the collection, and nil for the zero
+collection. The caller filters by schema; `Schema.Defaulted` marks a schema the
+target's default fills in. On SQL Server, where constraints share that
+namespace, a constraint name Ptah derives passes over the names of the objects
+the plan keeps, compared without regard to case; an object the plan drops is
+dropped ahead of the constraint and does not count.
+
 `featureplan.Request.Types` supplies desired and observed type identities and
 references, including unchanged types and types owned by another provider.
 `DeclarationRequest.Types` supplies the declared side during whole-schema
@@ -1392,6 +1403,12 @@ indexes. Partition descendants, exclusion-index expressions, and an uncaptured
 server-generated NOT NULL name require further projection evidence. Other targets
 need their own selected service; PostgreSQL behavior is not inherited by aliases
 for different engines.
+
+`dialect/mssql/mssqlreverse.Constraints` is the SQL Server service. A SQL Server
+read holds a key without its backing index, and SQL Server keeps a key's columns
+NOT NULL with or without it, so a key, foreign key or CHECK change leaves the
+rest of the table as the request states it. A constraint that carries facets is
+reported unavailable.
 
 `Provider.Reporting` assigns inventory labels and count metrics to the owner of
 each model representation. `Runtime.ReportFeatures` validates and snapshots the
