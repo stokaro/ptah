@@ -141,7 +141,7 @@ func ConstraintsWithSemantics(
 			}
 			diff.Matched.Constraints++
 			appendStateChange(diff, genConstraint, dbConstraint)
-			recordServerNamedCheck(diff, genConstraint, dbConstraint, database, semantics)
+			recordServerNamedCheck(diff, genConstraint, dbConstraint, database, dialect, semantics)
 		}
 	}
 	if comparisonOf(dialect).ColumnCheckDropByModify {

@@ -71,16 +71,23 @@ func pairGeneratedNameChecks(
 
 // recordServerNamedCheck records on the modified table of diff that held, a
 // CHECK the server named, answers for wanted, a declared CHECK of another name
-// ([difftypes.TableDiff.ServerNamedChecks]), and which constraints of database
-// hold that name ([difftypes.TableDiff.CheckNameHolders]). A planner reads the
-// pairing from there rather than pairing the conditions again; see that field
-// for why. A pair under one name, a held CHECK the author named, and a table
-// the diff does not modify record nothing.
+// ([difftypes.TableDiff.ServerNamedChecks]). A planner reads the pairing from
+// there rather than pairing the conditions again; see that field for why. A
+// pair under one name, a held CHECK the author named, and a table the diff
+// does not modify record nothing.
+//
+// On a dialect that keeps the constraint names of a schema in one namespace
+// ([descriptor.Comparison.SharedObjectNamespace]) it records which
+// constraints of database hold that name too
+// ([difftypes.TableDiff.CheckNameHolders]). Elsewhere a constraint of another
+// table holds no name a CHECK of this one takes, and a planner that cannot
+// read the field, such as a provider's, would refuse the diff for it.
 func recordServerNamedCheck(
 	diff *difftypes.SchemaDiff,
 	wanted schemamodel.Constraint,
 	held catalog.Constraint,
 	database *catalog.Database,
+	dialect string,
 	semantics identifier.Semantics,
 ) {
 	if !held.GeneratedName || !strings.EqualFold(held.Type, "CHECK") || wanted.Name == held.Name {
@@ -96,6 +103,9 @@ func recordServerNamedCheck(
 			table.ServerNamedChecks = make(map[string]string)
 		}
 		table.ServerNamedChecks[held.Name] = wanted.Name
+		if !comparisonOf(dialect).SharedObjectNamespace.Constraints {
+			return
+		}
 		if holders := checkNameHolders(database, wanted.Name); len(holders) > 0 {
 			if table.CheckNameHolders == nil {
 				table.CheckNameHolders = make(map[string][]catalog.Constraint)
