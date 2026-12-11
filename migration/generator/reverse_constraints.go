@@ -4,6 +4,7 @@ package generator
 // has to be reconstructed with the columns it referenced, which no name holds.
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -392,7 +393,7 @@ func reverseConstraintRemovals(
 		}))
 		handled[add.Name] = struct{}{}
 	}
-	infos = appendAddedTableForeignKeyRemovals(infos, seen, diff.TablesAdded.Names(), schema)
+	infos = appendAddedTableForeignKeyRemovals(infos, seen, diff.TablesAdded, schema)
 	infos = appendAddedColumnForeignKeyRemovals(infos, seen, diff.TablesModified, schema)
 
 	// Index field-level constraint names to their owning table for the names
@@ -653,15 +654,26 @@ func appendAddedColumnForeignKeyRemovals(
 	return infos
 }
 
+// appendAddedTableForeignKeyRemovals adds the removal of each foreign key of
+// a table creations adds. A column's foreign key is dropped under the name
+// its creation carries, which the comparison gave it past the names of the
+// schema's other objects; the declaration's own field may carry none, and the
+// name derived from it again misses that numbering.
 func appendAddedTableForeignKeyRemovals(
 	infos difftypes.ConstraintRemovals,
 	seen map[tableMemberKey]struct{},
-	tableNames []string,
+	creations difftypes.TableChanges,
 	schema *schemamodel.Database,
 ) difftypes.ConstraintRemovals {
-	addedTables := make(map[string]struct{}, len(tableNames))
-	for _, tableName := range tableNames {
-		addedTables[tableName] = struct{}{}
+	addedTables := make(map[string]struct{}, len(creations))
+	carried := make(map[string]string)
+	for _, creation := range creations {
+		addedTables[creation.Name] = struct{}{}
+		for _, field := range creation.Fields {
+			if field.Foreign != "" && field.ForeignKeyName != "" {
+				carried[creation.Table.QualifiedName()+"\x00"+field.Name] = field.ForeignKeyName
+			}
+		}
 	}
 	if len(addedTables) == 0 {
 		return infos
@@ -676,7 +688,7 @@ func appendAddedTableForeignKeyRemovals(
 			continue
 		}
 		tableName := table.QualifiedName()
-		name := field.ForeignKeyName
+		name := cmp.Or(carried[tableName+"\x00"+field.Name], field.ForeignKeyName)
 		if name == "" {
 			name = schemaprep.GenerateForeignKeyName(table.Name, field.Name)
 		}

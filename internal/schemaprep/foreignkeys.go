@@ -15,6 +15,13 @@ import (
 // AssignDefaultForeignKeyNames returns a clone whose unnamed foreign keys have
 // stable, dialect-valid names. The input database is never mutated.
 func AssignDefaultForeignKeyNames(database *schemamodel.Database, targetPlatform string) *schemamodel.Database {
+	return assignForeignKeyNamesPast(database, targetPlatform, nil)
+}
+
+// assignForeignKeyNamesPast is [AssignDefaultForeignKeyNames] past the names
+// held answers as well ([namesBesideForeignKeys]). A nil held names past the
+// declaration's own names alone.
+func assignForeignKeyNamesPast(database *schemamodel.Database, targetPlatform string, held HeldNamesBesideChecks) *schemamodel.Database {
 	if database == nil {
 		return nil
 	}
@@ -27,6 +34,7 @@ func AssignDefaultForeignKeyNames(database *schemamodel.Database, targetPlatform
 		assigned.Fields,
 		database.Constraints,
 		targetPlatform,
+		func(schema string) []string { return namesBesideForeignKeys(database, schema, targetPlatform, held) },
 	)
 	assigned.SelfReferencingForeignKeys = assignedSelfReferencingForeignKeys(
 		database.SelfReferencingForeignKeys,
@@ -149,6 +157,7 @@ func assignDefaultForeignKeyNames(
 	fields []schemamodel.Field,
 	constraints []schemamodel.Constraint,
 	targetPlatform string,
+	beside func(schema string) []string,
 ) ([]schemamodel.Field, []schemamodel.Constraint) {
 	assignedFields := slices.Clone(fields)
 	assignedConstraints := slices.Clone(constraints)
@@ -160,6 +169,9 @@ func assignDefaultForeignKeyNames(
 		if allocation == nil {
 			allocation = &foreignKeyNameAllocation{allocated: make(map[string]struct{}), counts: make(map[string]int)}
 			allocations[scope] = allocation
+			for _, name := range schemaForeignKeyNames(beside, table, targetPlatform) {
+				allocation.allocated[foreignKeyNameReservationKey(name, targetPlatform)] = struct{}{}
+			}
 		}
 		maps.Copy(allocation.allocated, reserved)
 		for name, count := range counts {
@@ -172,6 +184,32 @@ func assignDefaultForeignKeyNames(
 		assignConstraintForeignKeyNames(table, assignedConstraints, allocation.counts, allocation.allocated, targetPlatform)
 	}
 	return assignedFields, assignedConstraints
+}
+
+// schemaForeignKeyNames answers what beside answers for the schema of table,
+// where a foreign key name of table has to be unique in its schema; a
+// foreign key name Ptah derives passes over them as over a name the
+// declaration gives. It answers nil where a foreign key name is unique in
+// another scope.
+func schemaForeignKeyNames(beside func(schema string) []string, table schemamodel.Table, targetPlatform string) []string {
+	if describe(targetPlatform).preparation.ForeignKeyNamespace != descriptor.NamespaceSchema {
+		return nil
+	}
+	return beside(table.Schema)
+}
+
+// namesBesideForeignKeys answers the names a foreign key name Ptah derives
+// for a table of schema passes over on dialect: the names a CHECK name passes
+// over ([NamesBesideChecks]), and the names held answers for the schema
+// ([HeldNamesBesideChecks]), as a CHECK name passes over both. Measured on
+// SQL Server 2025, ADD CONSTRAINT fk_t_n_check FOREIGN KEY fails with error
+// 2714 beside a synonym fk_t_n_check. A nil held adds nothing.
+func namesBesideForeignKeys(database *schemamodel.Database, schema, dialect string, held HeldNamesBesideChecks) []string {
+	names := NamesBesideChecks(database, schema, dialect)
+	if held != nil {
+		names = append(names, held.HeldNamesBesideChecks(schema)...)
+	}
+	return names
 }
 
 type foreignKeyNameAllocation struct {

@@ -17,6 +17,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemapreparation"
 	"ptah.run/internal/deporder"
+	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableidentity"
 	"ptah.run/internal/tableref"
@@ -228,8 +229,15 @@ func TablesAndColumnsWithTableContext(
 	// does not touch.
 	diff.DeclaredIndexes = difftypes.IndexDeclarationsOf(desired)
 	diff.DeclaredTriggers = desired.Triggers
+	// A created table's unnamed primary key passes over the names the feature
+	// objects the plan keeps hold in its schema; see
+	// [schemaprep.NameCreatedPrimaryKey].
+	held := schemaprep.HeldFeatureObjects{
+		Objects: database.FeatureObjects, Declared: desired.FeatureCoverage, Held: database.FeatureCoverage, Dialect: dialect,
+	}
 	for identity, table := range genTables {
 		if _, exists := dbTables[identity]; !exists {
+			table, _ = schemaprep.NameCreatedPrimaryKey(desired, table, dialect, held)
 			creation := difftypes.TableCreationFor(desired, table, tableDiffName(table.Schema, table.Name, dialect), semantics)
 			diff.TablesAdded = append(diff.TablesAdded, creation)
 		}

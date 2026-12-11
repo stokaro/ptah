@@ -1401,34 +1401,48 @@ func collectIdentifierNames(
 	names = appendDeclaredObjectNames(names, desired, dialect)
 	names = appendHeldObjectNames(names, database)
 	names = append(names, identifiervalidation.HeldDerivedConstraintNames(database, dialect)...)
-	names = appendCheckNamesPastHeldObjects(names, desired, database, dialect)
+	names = appendConstraintNamesPastHeldObjects(names, desired, database, dialect)
 	names = appendRoleNames(names, desired, database, dialect)
 	return appendSequenceReferenceNames(names, desired, database, dialect)
 }
 
-// appendCheckNamesPastHeldObjects adds the names the CHECKs desired leaves
-// unnamed take past the names the feature objects of database hold in the
-// object namespace of their schema ([schemaprep.AssignConstraintNamesBeside]).
-// A security policy the declaration leaves to the database keeps its name, so
-// the CHECK the comparison names past it takes a name no declaration-only
-// naming gives, and the comparison has to ask the server about it like any
-// other name it keys. A database with no such object adds nothing.
-func appendCheckNamesPastHeldObjects(names []string, desired *schemamodel.Database, database *catalog.Database, dialect string) []string {
+// appendConstraintNamesPastHeldObjects adds the names the CHECKs and foreign
+// keys desired leaves unnamed take past the names the feature objects of
+// database hold in the object namespace of their schema
+// ([schemaprep.AssignConstraintNamesBeside]), and the name the unnamed primary
+// key of each table takes past them where the plan creates the table
+// ([schemaprep.NameCreatedPrimaryKey]). A security policy the declaration
+// leaves to the database keeps its name, so a constraint the comparison names
+// past it takes a name no declaration-only naming gives, and the comparison
+// has to ask the server about it like any other name it keys: a name it never
+// asked about has no class under the collation, and the check of the objects
+// a plan creates beside the constraints the database keeps reads it as any
+// name. A database with no such object adds nothing.
+func appendConstraintNamesPastHeldObjects(names []string, desired *schemamodel.Database, database *catalog.Database, dialect string) []string {
 	if desired == nil || database == nil || len(schemaext.SchemaNames(database.FeatureObjects)) == 0 {
 		return names
 	}
-	named := schemaprep.AssignConstraintNamesBeside(desired, dialect, schemaprep.HeldFeatureObjects{
+	held := schemaprep.HeldFeatureObjects{
 		Objects: database.FeatureObjects, Declared: desired.FeatureCoverage, Held: database.FeatureCoverage, Dialect: dialect,
-	})
+	}
+	named := schemaprep.AssignConstraintNamesBeside(desired, dialect, held)
 	for _, field := range named.Fields {
-		if field.CheckName != "" {
-			names = append(names, field.CheckName)
-		}
+		names = slices.AppendSeq(names, slices.Values(nonEmpty(field.CheckName, field.ForeignKeyName)))
 	}
 	for _, constraint := range named.Constraints {
 		names = append(names, constraint.Name)
 	}
+	for _, table := range named.Tables {
+		if keyed, renamed := schemaprep.NameCreatedPrimaryKey(named, table, dialect, held); renamed {
+			names = append(names, keyed.PrimaryKeyName)
+		}
+	}
 	return names
+}
+
+// nonEmpty answers the names among names that are not empty.
+func nonEmpty(names ...string) []string {
+	return slices.DeleteFunc(names, func(name string) bool { return name == "" })
 }
 
 // appendRoleNames adds every role name desired and database hold -- roles,

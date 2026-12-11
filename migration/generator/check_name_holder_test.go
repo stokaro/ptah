@@ -151,8 +151,9 @@ func TestSQLServerCheckBesideAnExtendedPropertyThePlanDrops_HappyPath(t *testing
 
 // newTableBesideASynonym is a database that holds u and a synonym dbo.name
 // for dbo.u, and a declaration that adds a table nt with a CHECK nobody named
-// on n, or t with a column n_check that references u, and leaves the synonym
-// out of a description of every synonym.
+// on n, t with a column n_check that references u, or nt with a primary key
+// nobody named, and leaves the synonym out of a description of every
+// synonym.
 func newTableBesideASynonym(name string, table schemamodel.Table, fields ...schemamodel.Field) (*schemamodel.Database, *catalog.Database) {
 	current := &catalog.Database{
 		Tables: []catalog.Table{{Name: "u", Columns: []catalog.Column{{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true}}}},
@@ -172,7 +173,8 @@ func newTableBesideASynonym(name string, table schemamodel.Table, fields ...sche
 
 // TestSQLServerNewTableBesideASynonymThePlanDrops_HappyPath adds a table whose
 // constraint takes the name of a synonym the plan drops: the CHECK of nt
-// (zsyn5u) or the foreign key of t (zfksd). The plan drops the synonym ahead
+// (zsyn5u), the foreign key of t (zfksd) or the primary key of nt, under the
+// name the render writes for it (zsyn5p). The plan drops the synonym ahead
 // of the table, and the rollback creates it again after it drops the table.
 // Created in the dependent window, ahead of the table removals, the synonym
 // meets the constraint that still holds its name, and the rollback fails with
@@ -205,6 +207,13 @@ func TestSQLServerNewTableBesideASynonymThePlanDrops_HappyPath(t *testing.T) {
 			},
 			forward:  []string{"drop synonym dbo.fk_t_n_check", "create table t", "add fk_t_n_check"},
 			rollback: []string{"drop fk_t_n_check", "drop table t", "create synonym dbo.fk_t_n_check"},
+		},
+		{
+			name: "zsyn5p: a primary key nobody named", synonym: "nt_pkey",
+			table:    schemamodel.Table{StructName: "N", Name: "nt", PrimaryKey: []string{"id"}},
+			fields:   []schemamodel.Field{{StructName: "N", Name: "id", Type: "int", Primary: true}},
+			forward:  []string{"drop synonym dbo.nt_pkey", "create table nt"},
+			rollback: []string{"drop table nt", "create synonym dbo.nt_pkey"},
 		},
 	}
 	for _, test := range tests {

@@ -419,19 +419,21 @@ func AssignDefaultConstraintNames(database *schemamodel.Database, dialect string
 
 // AssignConstraintNamesAgainst is [AssignDefaultConstraintNames] for a
 // comparison with the database pairing describes: the foreign keys are named
-// as there, and the CHECKs as [AssignCheckNamesAgainst] names them. The input
+// as there, past the names a pairing that is a [HeldNamesBesideChecks]
+// answers, and the CHECKs as [AssignCheckNamesAgainst] names them. The input
 // is not modified.
 func AssignConstraintNamesAgainst(
 	ctx context.Context, database *schemamodel.Database, dialect string, pairing CheckPairing,
 ) (*schemamodel.Database, error) {
-	return AssignCheckNamesAgainst(ctx, AssignDefaultForeignKeyNames(database, dialect), dialect, pairing)
+	held, _ := pairing.(HeldNamesBesideChecks)
+	return AssignCheckNamesAgainst(ctx, assignForeignKeyNamesPast(database, dialect, held), dialect, pairing)
 }
 
 // AssignConstraintNamesBeside is [AssignDefaultConstraintNames] past the names
 // held answers as well ([HeldNamesBesideChecks]): the names a comparison with
-// the database held describes gives the CHECKs it pairs with no CHECK the
-// database holds. A nil held is AssignDefaultConstraintNames. The input is not
-// modified.
+// the database held describes gives the foreign keys, and the CHECKs it
+// pairs with no CHECK the database holds. A nil held is
+// AssignDefaultConstraintNames. The input is not modified.
 //
 // A comparison reads these names twice before it pairs the CHECKs: once to
 // collect the names it asks the server about, and once for the set of CHECKs
@@ -446,7 +448,7 @@ func AssignConstraintNamesAgainst(
 // pairing matches with one the database holds keeps the held name, which a
 // pairing that holds no CHECK cannot know.
 func AssignConstraintNamesBeside(database *schemamodel.Database, dialect string, held HeldNamesBesideChecks) *schemamodel.Database {
-	named := AssignDefaultForeignKeyNames(database, dialect)
+	named := assignForeignKeyNamesPast(database, dialect, held)
 	if held == nil {
 		return AssignDefaultCheckNames(named, dialect)
 	}

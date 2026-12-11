@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/featureplan"
@@ -17,6 +18,7 @@ import (
 	"ptah.run/internal/pgeffects"
 	"ptah.run/internal/planner/featurehost"
 	"ptah.run/internal/planner/schemaprecondition"
+	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/tableref"
 )
 
@@ -179,12 +181,12 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 	}
 	if windows.Release != nil {
 		release := *windows.Release
-		release.Takes = holdersNamed(diff.Features.CurrentObjects, constraintNamesTaken(builder, nodes))
+		release.Takes = holdersNamed(diff.Features.CurrentObjects, constraintNamesTaken(builder, nodes, target))
 		windows.Release = &release
 	}
 	if windows.Reclaim != nil {
 		reclaim := *windows.Reclaim
-		reclaim.Frees = holdersNamed(diff.Features.DesiredObjects, constraintNamesFreed(builder, diff))
+		reclaim.Frees = holdersNamed(diff.Features.DesiredObjects, constraintNamesFreed(builder, diff, target))
 		windows.Reclaim = &reclaim
 	}
 	graph, err := featurehost.NewGraph(commonOwner(target), nodes, metadata, windows)
@@ -385,11 +387,11 @@ func (n schemaNames) holds(subject objectidentity.ID) bool {
 }
 
 // constraintNamesTaken answers the names the statements of nodes give a
-// constraint, each in the schema of its table.
-func constraintNamesTaken(builder objectidentity.Builder, nodes []ast.Node) schemaNames {
+// constraint on dialect, each in the schema of its table.
+func constraintNamesTaken(builder objectidentity.Builder, nodes []ast.Node, dialect string) schemaNames {
 	taken := make(schemaNames)
 	for _, node := range nodes {
-		table, names := constraintNamesOf(node)
+		table, names := constraintNamesOf(node, dialect)
 		for _, name := range names {
 			taken.add(builder, table, name)
 		}
@@ -397,11 +399,14 @@ func constraintNamesTaken(builder objectidentity.Builder, nodes []ast.Node) sche
 	return taken
 }
 
-// constraintNamesFreed answers the names of the constraints diff removes,
-// each in the schema of its table: the ones it drops by name, and every
-// constraint and named DEFAULT of a table it drops, as the comparison read
-// the table or, in a rollback, as the forward plan created it.
-func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.SchemaDiff) schemaNames {
+// constraintNamesFreed answers the names of the constraints diff removes on
+// dialect, each in the schema of its table: the ones it drops by name, and
+// every constraint and named DEFAULT of a table it drops, as the comparison
+// read the table or, in a rollback, as the forward plan created it. A table
+// with a key column frees the name the render writes for a key nobody named
+// ([schemaprep.DerivedPrimaryKeyName]) too, since a table the forward plan
+// created carries its key on the column.
+func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.SchemaDiff, dialect string) schemaNames {
 	freed := make(schemaNames)
 	for _, removal := range diff.ConstraintsRemoved {
 		freed.add(builder, removal.TableName, removal.Name)
@@ -413,14 +418,19 @@ func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.Schema
 		for _, column := range removal.Current.Table.Columns {
 			freed.add(builder, removal.Name, column.DefaultConstraintName)
 		}
+		derived, writes := schemaprep.DerivedPrimaryKeyName(removal.Name, dialect)
+		if writes && slices.ContainsFunc(removal.Current.Table.Columns, func(column catalog.Column) bool { return column.IsPrimaryKey }) {
+			freed.add(builder, removal.Name, derived)
+		}
 	}
 	return freed
 }
 
 // constraintNamesOf answers the table node creates or changes and the
-// constraint names it gives: the named CHECKs of its columns and its named
-// constraints.
-func constraintNamesOf(node ast.Node) (string, []string) {
+// constraint names it gives on dialect: the named CHECKs of its columns, its
+// named constraints, and the name the render writes for a primary key of a
+// created table nobody named ([schemaprep.DerivedPrimaryKeyName]).
+func constraintNamesOf(node ast.Node, dialect string) (string, []string) {
 	var names []string
 	named := func(name string) {
 		if strings.TrimSpace(name) != "" {
@@ -434,6 +444,9 @@ func constraintNamesOf(node ast.Node) (string, []string) {
 		}
 		for _, constraint := range node.Constraints {
 			named(constraint.Name)
+		}
+		if derived, writes := schemaprep.DerivedPrimaryKeyName(node.Name, dialect); writes && unnamedCreatedKey(node) {
+			named(derived)
 		}
 		return node.Name, names
 	case *ast.AlterTableNode:
@@ -453,6 +466,28 @@ func constraintNamesOf(node ast.Node) (string, []string) {
 	default:
 		return "", nil
 	}
+}
+
+// unnamedCreatedKey reports whether table declares a primary key nobody
+// named, on a column or as a constraint, whose name the server did not choose
+// ([ast.CreateTableNode.PrimaryKeyServerNamed]).
+func unnamedCreatedKey(table *ast.CreateTableNode) bool {
+	if table.PrimaryKeyServerNamed {
+		return false
+	}
+	for _, column := range table.Columns {
+		if column != nil && column.Primary {
+			return !slices.ContainsFunc(table.Constraints, namedPrimaryKey)
+		}
+	}
+	return slices.ContainsFunc(table.Constraints, func(constraint *ast.ConstraintNode) bool {
+		return constraint != nil && constraint.Type == ast.PrimaryKeyConstraint && strings.TrimSpace(constraint.Name) == ""
+	})
+}
+
+// namedPrimaryKey reports a PRIMARY KEY constraint that carries a name.
+func namedPrimaryKey(constraint *ast.ConstraintNode) bool {
+	return constraint != nil && constraint.Type == ast.PrimaryKeyConstraint && strings.TrimSpace(constraint.Name) != ""
 }
 
 // schemaNameKey keys a name in the namespace of schema, without case.

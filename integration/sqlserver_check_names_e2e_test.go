@@ -633,13 +633,17 @@ func TestMigrationsNameASQLServerCheckPastAForeignKeyName_HappyPath(t *testing.T
 // adds a table whose constraint takes the name of a synonym the file leaves
 // out, and runs the migration through a whole cycle: a CHECK named nt_n_check
 // (zsyn5), a CHECK nobody named, which derives nt_n_check (zsyn5u), and a
-// foreign key nobody named on t.n_check, which derives fk_t_n_check (zfksd).
-// The up drops the synonym ahead of the table, and the down creates it again
-// after it drops the table. Created ahead of the table removals, the synonym
-// meets the constraint that still holds its name, the down fails with error
-// 2714, and the migration is left dirty.
+// foreign key nobody named on t.n_check, which derives fk_t_n_check (zfksd),
+// and a primary key nobody named, which the render writes as nt_pkey
+// (zsyn5p). The up drops the synonym ahead of the table, and the down creates
+// it again after it drops the table. Created ahead of the table removals, the
+// synonym meets the constraint that still holds its name, the down fails with
+// error 2714, and the migration is left dirty.
 //
-// The control keeps the synonym (zsyn5k), so the CHECK takes nt_n_check1.
+// Where the file keeps the synonym, the constraint passes over its name: the
+// CHECK takes nt_n_check1 (zsyn5k), the primary key nt_pkey1 (zpks), and the
+// foreign key its name with a hashed suffix (zfks). Under the plain name each
+// fails the up with error 2714.
 func TestMigrationsReclaimASQLServerNameAfterTheConstraintThatHoldsIt_HappyPath(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -668,7 +672,25 @@ func TestMigrationsReclaimASQLServerNameAfterTheConstraintThatHoldsIt_HappyPath(
 			holders:     []string{"SYNONYM dbo.fk_t_n_check"},
 		},
 		{
-			name: "zsyn5k, control: a synonym the file keeps", synonym: "nt_n_check", keep: true,
+			name: "zsyn5p: a primary key nobody named", synonym: "nt_pkey",
+			table:       "CREATE TABLE nt (id int PRIMARY KEY, n int);\n",
+			constraints: []string{"nt.nt_pkey PK (id)", "u.* PK (id)"},
+			holders:     []string{"SYNONYM dbo.nt_pkey"},
+		},
+		{
+			name: "zpks: a primary key nobody named beside a synonym the file keeps", synonym: "nt_pkey", keep: true,
+			table:       "CREATE TABLE nt (id int PRIMARY KEY, n int);\n",
+			constraints: []string{"nt.nt_pkey1 PK (id)", "u.* PK (id)"},
+			holders:     []string{"SYNONYM dbo.nt_pkey"},
+		},
+		{
+			name: "zfks: a foreign key nobody named beside a synonym the file keeps", synonym: "fk_t_n_check", keep: true,
+			table:       "CREATE TABLE t (id int PRIMARY KEY, n_check int REFERENCES u (id));\n",
+			constraints: []string{"t.fk_t_n_check_c4743e2c F -> u (id)", "t.t_pkey PK (id)", "u.* PK (id)"},
+			holders:     []string{"SYNONYM dbo.fk_t_n_check"},
+		},
+		{
+			name: "zsyn5k: a CHECK nobody named beside a synonym the file keeps", synonym: "nt_n_check", keep: true,
 			table:       "CREATE TABLE nt (id int PRIMARY KEY, n int CHECK (n > 0));\n",
 			constraints: []string{"nt.nt_n_check1 C ([n]>(0))", "nt.nt_pkey PK (id)", "u.* PK (id)"},
 			holders:     []string{"SYNONYM dbo.nt_n_check"},
