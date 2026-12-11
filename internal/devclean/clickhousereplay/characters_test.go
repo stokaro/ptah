@@ -36,6 +36,7 @@ var unreadCharacterPositions = []struct {
 		statement: "INSERT INTO ptah_dev.t FORMAT CSV%sSETTINGS input_format_record_errors_file_path = 'x.log'\n1",
 	},
 	{name: "on a format's line before its line break", statement: "INSERT INTO ptah_dev.t FORMAT CSV \t%s\n1,\"a\""},
+	{name: "on a format's line before a lone carriage return", statement: "INSERT INTO ptah_dev.t FORMAT CSV \t%s\r1,\"a\""},
 	{name: "after VALUES", statement: "INSERT INTO ptah_dev.t VALUES%sSETTINGS max_threads = 2 (1)"},
 	{
 		name:      "in a row of VALUES",
@@ -120,6 +121,7 @@ func TestGuardValidate_HappyPathUnreadCharacter(t *testing.T) {
 		{name: "in CSV rows", statement: "INSERT INTO ptah_dev.t FORMAT CSV\n\"x\",a%sb"},
 		{name: "at the start of CSV rows", statement: "INSERT INTO ptah_dev.t FORMAT CSV\n%s1,\"a\"\n2,\"b\""},
 		{name: "at the start of CSV rows after spaces and a CRLF", statement: "INSERT INTO ptah_dev.t FORMAT CSV \t\r\n%s1,\"a\""},
+		{name: "at the start of CSV rows after a lone carriage return", statement: "INSERT INTO ptah_dev.t FORMAT CSV\r%s1,\"a\""},
 		{name: "in TSV rows on the format's line", statement: "INSERT INTO ptah_dev.t FORMAT TSV x%sy"},
 		{name: "between FROM and the dev database on a trusted run", statement: "INSERT INTO ptah_dev.t SELECT * FROM%sptah_dev.s", trusted: true},
 	}

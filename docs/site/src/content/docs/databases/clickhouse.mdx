@@ -876,8 +876,9 @@ other Unicode space or format character, a vertical tab and a form feed: a
 release that skips one more character would read a token the replay does not.
 The check covers the rows of `VALUES` and `FORMAT Values`, which the server
 evaluates as SQL, and the characters after another format's name, up to the end
-of its line. The rows of a data format, such as CSV, start on the next line and
-are data, so a CSV payload may start with U+FEFF there. Write a space in place
+of its line, which a line feed or a carriage return ends. The rows of a data
+format, such as CSV, start on the next line and are data, so a CSV payload may
+start with U+FEFF there. Write a space in place
 of the character.
 
 ```text

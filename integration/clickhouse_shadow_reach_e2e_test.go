@@ -1338,17 +1338,26 @@ func TestCheckpointShadowRefusesASettingThatHidesFailedWorkE2E(t *testing.T) {
 }
 
 // The server's data starts on the line after the format name, past the
-// spaces and tabs that follow it, so a CSV payload that starts with U+FEFF
-// there is data: the server skips the mark and inserts both rows. The replay
+// spaces and tabs that follow it and a line feed, a carriage return and a line
+// feed, or a carriage return alone, so a CSV payload that starts with U+FEFF
+// there is data: the server skips the mark and inserts the rows. The replay
 // reads the format's line alone, replays the history, and the history applied
-// to a database stores both rows.
+// to a database stores the rows.
 func TestCheckpointShadowReplaysABOMLedCSVE2E(t *testing.T) {
+	const (
+		lineFeed = "INSERT INTO people FORMAT CSV\n\ufeff1,\"a\"\n2,\"b\""
+		loneCR   = "INSERT INTO people FORMAT CSV\r\ufeff1,\"lone-cr\""
+	)
 	tests := []struct {
 		name   string
 		engine dbtarget.Engine
+		insert string
+		want   []string
 	}{
-		{name: "26.11", engine: dbtarget.ClickHouse},
-		{name: "24.10", engine: dbtarget.ClickHouse2410},
+		{name: "26.11/a line feed", engine: dbtarget.ClickHouse, insert: lineFeed, want: []string{"1,a", "2,b"}},
+		{name: "24.10/a line feed", engine: dbtarget.ClickHouse2410, insert: lineFeed, want: []string{"1,a", "2,b"}},
+		{name: "26.11/a lone carriage return", engine: dbtarget.ClickHouse, insert: loneCR, want: []string{"1,lone-cr"}},
+		{name: "24.10/a lone carriage return", engine: dbtarget.ClickHouse2410, insert: loneCR, want: []string{"1,lone-cr"}},
 	}
 
 	for _, test := range tests {
@@ -1358,7 +1367,7 @@ func TestCheckpointShadowReplaysABOMLedCSVE2E(t *testing.T) {
 			target := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 			dir := writeStepDirectory(c, [][]string{
 				{"CREATE TABLE people (id UInt64, name String) ENGINE = MergeTree ORDER BY id"},
-				{"INSERT INTO people FORMAT CSV\n\ufeff1,\"a\"\n2,\"b\""},
+				{test.insert},
 			})
 
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
@@ -1371,7 +1380,7 @@ func TestCheckpointShadowReplaysABOMLedCSVE2E(t *testing.T) {
 
 			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
 			c.Assert(up.ExitCode, qt.Equals, 0, historyComment(up))
-			c.Assert(catalogReadBack(c, target, []string{"SELECT concat(toString(id), ',', name) FROM people"}), qt.DeepEquals, [][]string{{"1,a", "2,b"}})
+			c.Assert(catalogReadBack(c, target, []string{"SELECT concat(toString(id), ',', name) FROM people ORDER BY id"}), qt.DeepEquals, [][]string{test.want})
 		})
 	}
 }

@@ -50,13 +50,15 @@ func unreadCharacter(ch rune) bool {
 // name and a comment. It reads the whole statement, rows included, unless the
 // statement is an INSERT whose rows follow a format other than Values
 // ([insertHeaderEnd]): the server reads those rows as data. There it reads
-// the header, and the characters after the format name, up to the line break
-// that ends its line, that the server's lexer would skip on its way to a
-// SETTINGS list, which it reads there when allow_settings_after_format_in_insert
-// is on. The server's data starts after the spaces and tabs that follow the
-// format name and the line break after them, so what follows that line break
-// is data: measured on both lines, a CSV payload that starts with U+FEFF on
-// the next line inserts its rows, and `FORMAT CSV\ufeff` before the line
+// the header, and the characters after the format name, up to the line feed
+// or carriage return that ends its line, that the server's lexer would skip on
+// its way to a SETTINGS list, which it reads there when
+// allow_settings_after_format_in_insert is on. The server's data starts after
+// the spaces and tabs that follow the format name and the line break after
+// them, a line feed, a carriage return and a line feed, or a carriage return
+// alone, so what follows that line break is data: measured on both lines, a
+// CSV payload that starts with U+FEFF on the next line inserts its rows, after
+// a lone carriage return too, and `FORMAT CSV\ufeff` before the line
 // break fails with code 27, "expected ','", the character read as data. No
 // SETTINGS list is read after the line break either, since the guard refuses
 // allow_settings_after_format_in_insert on every run, in a SET, in SETTINGS
@@ -69,7 +71,7 @@ func refuseUnreadCharacter(stmt string, tokens []lexer.Token, scope replay.Scope
 	if last, ok := insertHeaderEnd(tokens); ok && !strings.EqualFold(tokenText(tokens[last]), "values") {
 		end = tokens[last].End
 		for _, ch := range stmt[end:] {
-			if ch == '\n' || !unicode.IsSpace(ch) && !unreadCharacter(ch) {
+			if ch == '\n' || ch == '\r' || !unicode.IsSpace(ch) && !unreadCharacter(ch) {
 				break
 			}
 			end += len(string(ch))
