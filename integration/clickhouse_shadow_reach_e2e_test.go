@@ -1232,7 +1232,9 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 		estimated  = "INSERT INTO local_t SELECT toString(number) FROM numbers(1500000) WHERE sleepEachRow(0.00001) = 0 " +
 			"SETTINGS max_estimated_execution_time = 12, max_threads = 1"
 		unreadableValue = `the server cannot read a setting value in the URL's query string: check the values of `
-		timeLimit       = `a time limit stopped the first read: check the values of the URL's settings `
+		timeLimit       = `a time limit in the URL's settings `
+		limitInURL      = `a limit in the URL's settings `
+		orProfile       = ` or in the settings profile of the connection's user stopped the first read`
 	)
 	tests := []struct {
 		name       string
@@ -1360,14 +1362,28 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 			engine:     dbtarget.ClickHouse,
 			connection: "?max_execution_time=0.000001",
 			step:       "INSERT INTO local_t VALUES ('a')",
-			wantErr:    `(?s).*code: 159, .*; ` + timeLimit + `max_execution_time\n.*`,
+			wantErr:    `(?s).*code: 159, .*; ` + timeLimit + `max_execution_time` + orProfile + `\n.*`,
 		},
 		{
 			name:       "24.10/a time limit that stops the first read",
 			engine:     dbtarget.ClickHouse2410,
 			connection: "?max_execution_time=0.000001",
 			step:       "INSERT INTO local_t VALUES ('a')",
-			wantErr:    `(?s).*code: 159, .*; ` + timeLimit + `max_execution_time\n.*`,
+			wantErr:    `(?s).*code: 159, .*; ` + timeLimit + `max_execution_time` + orProfile + `\n.*`,
+		},
+		{
+			name:       "24.10/a limit the first read exceeds, under the code of a value the server cannot read",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?max_expanded_ast_elements=0&log_comment=x",
+			step:       "INSERT INTO local_t VALUES ('a')",
+			wantErr:    `(?s).*code: 36, .*; ` + limitInURL + `log_comment, max_expanded_ast_elements` + orProfile + `\n.*`,
+		},
+		{
+			name:       "24.10/a URI the server cannot parse",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?format_avro_schema_registry_url=http://%5B::1&log_comment=x",
+			step:       "INSERT INTO local_t VALUES ('a')",
+			wantErr:    `(?s).*code: 1000, .*; ` + unreadableValue + `format_avro_schema_registry_url, log_comment\n.*`,
 		},
 		{
 			name:       "24.10/a setting this server does not know",
@@ -1608,6 +1624,42 @@ func TestCheckpointShadowRefusesAProfileSettingE2E(t *testing.T) {
 
 			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
 			c.Assert(got.Stderr, qt.Matches, sessionSettingRefusal(`join_use_nulls = "1"`))
+		})
+	}
+}
+
+// A time limit of the settings profile of the dev connection's user that
+// stops the first read is reported as the profile's, where the URL sets no
+// time limit of its own.
+func TestCheckpointShadowReportsAProfileTimeLimitE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			connection := profileUser(c, adminURL, shadow, "max_execution_time = 0.000001")
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", connection+"?log_comment=x",
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, `(?s).*code: 159, .*; a time limit in the settings profile of the `+
+				`connection's user stopped the first read\n.*`)
 		})
 	}
 }

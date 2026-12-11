@@ -17,7 +17,8 @@ import (
 
 // The first read of a session, of the server's version, says what makes it
 // fail: a setting of the URL the server does not know, by name where the
-// server's message gives it; a time limit or a setting value the server
+// server's message gives it; a time limit or another limit the read exceeds,
+// in the URL's settings or the settings profile; a setting value the server
 // cannot read, with the settings the URL sends named and their values left
 // out; or the settings that make the server refuse or empty every query.
 // 24.10 fails it with code 115 for ?insert_select_deduplicate=auto, a setting
@@ -27,6 +28,8 @@ import (
 func TestServiceDescribe_FailurePathVersionRead(t *testing.T) {
 	const (
 		parseHint     = `the server cannot read a setting value in the URL's query string: check the values of `
+		limitHint     = `a limit in the URL's settings `
+		profile       = `the settings profile of the connection's user`
 		dialectHint   = `the server refuses or empties every query of a session whose URL query string or settings profile sets dialect to anything but clickhouse, .*`
 		bareDSN       = "clickhouse://127.0.0.1:9/dev"
 		withDriverKey = bareDSN + "?debug=false&dial_timeout=1s&"
@@ -101,16 +104,53 @@ func TestServiceDescribe_FailurePathVersionRead(t *testing.T) {
 		},
 		{
 			name:    "a time limit in the URL",
-			url:     withDriverKey + "max_execution_time=0.000001",
+			url:     withDriverKey + "max_execution_time=0.000001&log_comment=x",
 			err:     &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded: elapsed 0.531 ms, maximum: 0.001 ms"},
-			wantErr: `failed to get ClickHouse version: code: 159, .*; a time limit stopped the first read: check the values of the URL's settings max_execution_time`,
+			wantErr: `failed to get ClickHouse version: code: 159, .*; a time limit in the URL's settings max_execution_time or in ` + profile + ` stopped the first read`,
 		},
 		{
-			name: "a time limit on a URL that sends no setting",
-			url:  bareDSN,
-			err:  &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded: elapsed 0.531 ms, maximum: 0.001 ms"},
-			wantErr: `failed to get ClickHouse version: code: 159, .*; a time limit stopped the first read: check the time ` +
-				`limits of the settings profile of the connection's user`,
+			name:    "a time limit on a URL that sets no time limit",
+			url:     withDriverKey + "log_comment=x",
+			err:     &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded: elapsed 0.531 ms, maximum: 0.001 ms"},
+			wantErr: `failed to get ClickHouse version: code: 159, .*; a time limit in ` + profile + ` stopped the first read`,
+		},
+		{
+			name:    "a time limit on a URL that sends no setting",
+			url:     bareDSN,
+			err:     &clickhousedriver.Exception{Code: 159, Message: "Timeout exceeded: elapsed 0.531 ms, maximum: 0.001 ms"},
+			wantErr: `failed to get ClickHouse version: code: 159, .*; a time limit in ` + profile + ` stopped the first read`,
+		},
+		{
+			name:    "an expansion limit, under the code of a value the server cannot read",
+			url:     bareDSN + "?max_expanded_ast_elements=0&log_comment=x",
+			err:     &clickhousedriver.Exception{Code: 36, Message: "Query tree is too big. Maximum: 0"},
+			wantErr: `failed to get ClickHouse version: code: 36, .*; ` + limitHint + `log_comment, max_expanded_ast_elements or in ` + profile + ` stopped the first read`,
+		},
+		{
+			name: "a query size limit, under the code of a syntax error",
+			url:  bareDSN + "?max_query_size=1",
+			err: &clickhousedriver.Exception{
+				Code: 62, Message: "Syntax error: failed at position 1 ('SELECT'): SELECT version(). Max query size exceeded: 'SELECT'",
+			},
+			wantErr: `failed to get ClickHouse version: code: 62, .*; ` + limitHint + `max_query_size or in ` + profile + ` stopped the first read`,
+		},
+		{
+			name:    "a limit with a code of its own",
+			url:     bareDSN + "?max_ast_elements=1",
+			err:     &clickhousedriver.Exception{Code: 168, Message: "AST is too big. Maximum: 1"},
+			wantErr: `failed to get ClickHouse version: code: 168, .*; ` + limitHint + `max_ast_elements or in ` + profile + ` stopped the first read`,
+		},
+		{
+			name:    "a limit on a URL that sends no setting",
+			url:     withDriverKey,
+			err:     &clickhousedriver.Exception{Code: 167, Message: "AST is too deep. Maximum: 1"},
+			wantErr: `failed to get ClickHouse version: code: 167, .*; a limit in ` + profile + ` stopped the first read`,
+		},
+		{
+			name:    "a URI the server cannot parse, as a Poco exception",
+			url:     bareDSN + "?format_avro_schema_registry_url=http://%5B::1&log_comment=x",
+			err:     &clickhousedriver.Exception{Code: 1000, Message: "Bad URI syntax: unterminated IPv6 address"},
+			wantErr: `failed to get ClickHouse version: code: 1000, .*; ` + parseHint + `format_avro_schema_registry_url, log_comment`,
 		},
 		{
 			name:    "another dialect in the URL",

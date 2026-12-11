@@ -94,9 +94,13 @@ var unknownSettingName = regexp.MustCompile(`Unknown setting '([^']+)'`)
 // 24.10 at the first read: 27 for max_query_size=1000.5, 0x100 or abc and for
 // max_execution_time=1s; 72 for max_query_size=-1, and on 26.11 for
 // max_execution_time=abc; 467 for a Bool such as flatten_nested=maybe; 19 for
-// a character such as format_csv_delimiter=ab; and 36 for an unknown
-// session_timezone, and on 26.11 for max_execution_time=-1 or 1e300.
-var unreadableValueCodes = []int32{19, 27, 36, 72, 467}
+// a character such as format_csv_delimiter=ab; 36 for an unknown
+// session_timezone, on 26.11 for max_execution_time=-1 or 1e300 and for a
+// format_avro_schema_registry_url it cannot parse as a URI; and 1000 for that
+// URI on 24.10. Code 36 is a limit's too, which [limitMessages] tell apart. A
+// settings profile cannot hold such a value: both lines refuse to create one
+// that does, with the same codes.
+var unreadableValueCodes = []int32{19, 27, 36, 72, 467, 1000}
 
 // unreadableEnumValue opens the server's message for a value outside a
 // setting's enumeration, which comes with a code of the enumeration's own.
@@ -105,12 +109,33 @@ var unreadableValueCodes = []int32{19, 27, 36, 72, 467}
 // send_logs_level=x.
 const unreadableEnumValue = "Unexpected value of "
 
+// limitCodes are the codes the server fails a query with when a limit of the
+// session stops it before it runs. Measured on both lines at the first read:
+// 165 for max_temporary_columns=1, 167 for max_ast_depth=1, 168 for
+// max_ast_elements=1, 306 for max_parser_depth=1 and 718 for
+// max_parser_backtracks=1.
+var limitCodes = []int32{165, 167, 168, 306, 718}
+
+// limitMessages tell a limit apart where its code is shared: code 36 with
+// "Query tree is too big" for max_expanded_ast_elements=0, which is also the
+// code of a value the server cannot read, and code 62 with "Max query size
+// exceeded" for max_query_size=1, which is also the code of a syntax error.
+// Measured on both lines at the first read.
+var limitMessages = []string{"Query tree is too big", "Max query size exceeded"}
+
 // timeLimitCode is the code the server fails a query with when a time limit
 // stops it (TIMEOUT_EXCEEDED). Measured on both lines, max_execution_time =
-// 0.000001 fails the first read with it, and on 24.10 so does
-// max_execution_time=-inf, which the server reads as a maximum of
-// -9223372036854.775 seconds.
+// 0.000001 fails the first read with it, from the URL or from a settings
+// profile, and on 24.10 so does max_execution_time=-inf, which the server
+// reads as a maximum of -9223372036854.775 seconds.
 const timeLimitCode = 159
+
+// timeLimitSettings are the settings whose breach is [timeLimitCode].
+var timeLimitSettings = []string{"max_execution_time", "max_execution_time_leaf"}
+
+// profileOfTheUser is where the settings of a session come from beside the
+// URL.
+const profileOfTheUser = "the settings profile of the connection's user"
 
 // urlSettings names the query parameters of dbURL that clickhouse-go sends
 // as settings, sorted. The driver's own DSN parser decides, since a second
@@ -130,32 +155,50 @@ func urlSettings(dbURL string) []string {
 //   - a setting the server does not know, named where the server's message
 //     names it. A settings profile cannot hold one, since the server refuses
 //     to create a profile that does;
-//   - a time limit, with the URL's settings named;
-//   - a setting value the server cannot read, with the URL's settings named,
-//     names only, since the value can be a secret;
+//   - a time limit, in the URL's time limits where it sets one and in the
+//     settings profile of the connection's user;
+//   - another limit the read exceeds, in the URL's settings and in the
+//     settings profile;
+//   - a setting value the server cannot read, with the URL's settings named;
 //   - otherwise one of the settings [readSettingsHint] names.
+//
+// It names settings only, since a value can be a secret.
 func readFailureHint(err error, settings []string) string {
 	var exception *clickhousedriver.Exception
 	if !errors.As(err, &exception) {
 		return readSettingsHint
 	}
-	named := strings.Join(settings, ", ")
+	timeLimits := slices.DeleteFunc(slices.Clone(settings), func(name string) bool {
+		return !slices.Contains(timeLimitSettings, name)
+	})
 	switch {
 	case exception.Code == unknownSettingCode:
 		if match := unknownSettingName.FindStringSubmatch(exception.Message); match != nil {
 			return "the URL's query string names " + match[1] + ", a setting this server does not know: remove it from the URL"
 		}
 		return "the URL's query string names a setting this server does not know: remove it from the URL"
-	case exception.Code == timeLimitCode && named != "":
-		return "a time limit stopped the first read: check the values of the URL's settings " + named
 	case exception.Code == timeLimitCode:
-		return "a time limit stopped the first read: check the time limits of the settings profile of the connection's user"
-	case named != "" && (slices.Contains(unreadableValueCodes, exception.Code) ||
+		return "a time limit in " + inURLOrProfile(timeLimits) + " stopped the first read"
+	case slices.Contains(limitCodes, exception.Code) ||
+		slices.ContainsFunc(limitMessages, func(message string) bool { return strings.Contains(exception.Message, message) }):
+		return "a limit in " + inURLOrProfile(settings) + " stopped the first read"
+	case len(settings) > 0 && (slices.Contains(unreadableValueCodes, exception.Code) ||
 		strings.HasPrefix(exception.Message, unreadableEnumValue)):
-		return "the server cannot read a setting value in the URL's query string: check the values of " + named
+		return "the server cannot read a setting value in the URL's query string: check the values of " +
+			strings.Join(settings, ", ")
 	default:
 		return readSettingsHint
 	}
+}
+
+// inURLOrProfile says where a limit that stops the first read is set: in the
+// URL's settings named, where there are any, or in the settings profile of the
+// connection's user.
+func inURLOrProfile(settings []string) string {
+	if len(settings) == 0 {
+		return profileOfTheUser
+	}
+	return "the URL's settings " + strings.Join(settings, ", ") + " or in " + profileOfTheUser
 }
 
 // Describe reads the version and the database the URL selects, or the
