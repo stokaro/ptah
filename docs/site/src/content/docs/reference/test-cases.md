@@ -169,21 +169,46 @@ tables:
 | Key | Meaning |
 | --- | --- |
 | `seed` | Integer that keys row selection and generation; default `0` |
-| `limits.max_rows` | Lowers the row ceiling of every table in this manifest |
-| `limits.max_file_bytes` | Lowers the size ceiling of every file in this manifest |
+| `limits.max_rows` | Lowers the row ceiling of every table in this manifest; `0` keeps the fixed ceiling |
+| `limits.max_file_bytes` | Lowers the size ceiling of every file in this manifest; `0` keeps the fixed ceiling |
 | `table` | Table name, schema-qualified or found through the session's `search_path` |
-| `csv` | A CSV file with a header row, relative to the manifest's directory; a path that leaves the directory is refused |
+| `csv` | A CSV file with a header row, relative to the manifest's directory; a path that leaves the directory is refused, and a UTF-8 byte order mark before the header is skipped |
 | `sha256` | Optional digest the file must have |
 | `null` | Field text read as `NULL`; default the empty field, which also reads a quoted empty field `""` as `NULL`, so set a marker such as `\N` when the two differ |
-| `sample` | `rows: N` keeps N rows, `fraction: F` keeps about F of them; default every row |
+| `sample` | `rows: N` keeps N rows, `fraction: F` keeps about F of them and `fraction: 1` every one; default every row |
 | `masks` | Masks applied to the columns of a file, described below |
 | `generate` | `rows` and a generator per column, described below; a table sets one of `csv` and `generate` |
 
-The step loads every table in one transaction, parents before children. A
-step that fails leaves no row behind, and the report says whether the dataset
-was refused or the server refused a row. The step needs a PostgreSQL
+The step loads every table in one transaction, parents before children. A step
+that fails leaves no row behind, and the report says whether the dataset was
+refused or the server refused a row. A row the server refuses is reported by
+its SQLSTATE, the table, column, constraint and type the server names, and the
+lines of the batch that carried it, or its generated rows; the server's own
+message is left out, because it quotes the value. The step needs a PostgreSQL
 `--db-url`: the loader reads keys and types from the catalog. Without
 `--db-url`, or with another engine, the run is refused before the first case.
+
+**Values.** A value is written as the file holds it, or not at all. It is
+parsed as the column's type without its length, precision or scale, and the
+column applies them as an insert does, so a value too long for `char(n)`,
+`varchar(n)` or `bit(n)`, or for an array or a domain of one, fails rather than
+being cut.
+
+Before the first row is written, the server checks every column that has a
+length, precision or scale, and the step refuses a value the column would store
+differently: rounded to a `numeric` scale or a time precision, padded to a
+`bit(n)` length, or with trailing spaces cut from a `varchar(n)`. The refusal
+names the line, the column and the type. A `char(n)` value shorter than its
+column is padded and loads, because the type ignores trailing spaces. Generated
+numbers are written at the column's scale. A computed column and an identity
+column `GENERATED ALWAYS` take no value from a file or a generator: leave them
+out and the server fills them.
+
+**Sequences.** After the last row, each sequence behind a loaded integer
+column, a `serial` or an identity column, moves past the largest value loaded,
+so an insert that takes the default does not collide with a loaded row. A
+sequence already past that value stays where it is. A sequence does not roll
+back, so a load that fails as it commits can leave one moved.
 
 **Bounded input.** The manifest is read once, before the first case, and
 refused above 1 MiB. A file is refused above 64 MiB or 1,000,000 rows, and a
@@ -196,10 +221,16 @@ key: the primary key, otherwise a unique key whose columns are `NOT NULL`,
 otherwise the whole row. `rows: N` keeps the N lowest ranks, and `fraction: F`
 keeps each row whose rank falls in the lowest share F. The same file, seed and
 manifest select the same rows whatever order the file holds them in, and rows
-are written in key order. A row whose foreign key names a parent row the
-dataset does not load is dropped, so sampling a parent table also drops the
-children of the rows it left out; the report counts them. A foreign key to a
-table outside the manifest is left to the server.
+are written in key order.
+
+Keys are compared as the server compares them, by type and collation: `1` and
+`01` in an integer key are one key, so two rows holding them in a unique key
+are refused, and a child that writes `01` keeps its parent `1`. A row whose
+foreign key names a parent row the dataset does not load is dropped, so
+sampling a parent table also drops the children of the rows it left out; the
+report counts them. A foreign key to a table outside the manifest is left to
+the server, and a mask on its columns is refused, because a masked value names
+no row the table holds.
 
 **Masks.** A mask rewrites the values of the columns it names, in memory,
 before the insert. A `NULL` is not masked.
@@ -211,15 +242,22 @@ before the insert. A `NULL` is not masked.
 | `HASH` | Hex HMAC-SHA256 of the value, keyed by the environment variable `salt_env` names |
 | `REPLACE` | The value with every match of the regular expression `match` replaced by `with` |
 
-A `HASH` mask needs `salt_env`, and the variable must hold at least 16 bytes. A
-salt written into the manifest is refused, because every copy of the manifest
-would carry it. Masks apply to `text`, `varchar` and `char` columns only. A column in a primary key, a
-unique key or a foreign key takes only `HASH`, which gives two values two
-digests, and its type must hold 64 characters. A foreign key between two
-files of the dataset must be masked alike on both sides, with the same salt,
-so a child still names its parent. A table masked with a unique index that has
-a predicate or an expression is refused, because the loader cannot check the
-masked rows against it.
+A `HASH` mask needs `salt_env`, and the variable must hold at least 16 bytes,
+with at least 8 different byte values. A salt written into the manifest is
+refused, because every copy of the manifest would carry it. So is a variable
+the system or a CI service sets, such as `PATH`, `HOME` or a name that starts
+with `LC_`, `GITHUB_` or `RUNNER_`, because its value is not secret.
+
+Masks apply to `text`, `varchar` and `char` columns only; a `char` value is
+masked without its trailing spaces, which the type ignores. A column in a
+primary key, a unique key or a foreign key takes only `HASH`, which gives two
+values two digests; its type must hold 64 characters, and its collation must be
+deterministic, because a nondeterministic one holds strings equal that differ
+in bytes and would mask them apart. A foreign key between two files of the
+dataset must be masked alike on both sides, with the same salt, so a child
+still names its parent. A table masked with a unique index that has a predicate
+or an expression is refused, because the loader cannot check the masked rows
+against it.
 
 **Generators.** A generated table writes `rows` rows. Each column the table
 fills names one generator, and may add `null_rate`, the share of `NULL` values,
@@ -228,12 +266,12 @@ on a nullable column. A column left out takes its default.
 | Generator | Writes | Column types |
 | --- | --- | --- |
 | `sequence` | `start`, then every `step`; `prefix` makes text | Integer, text |
-| `uniform` | A value between `min` and `max` | Integer, numeric, date, timestamp |
+| `uniform` | A value between `min` and `max`, both within ±2^53, and for an integer, date or timestamp fewer than 2^53 values apart | Integer, numeric, date, timestamp |
 | `normal` | A value around `mean` with deviation `stddev` | Integer, numeric |
 | `choice` | One of `values`, by `weights` when set | Integer, numeric, text, boolean, date, timestamp, UUID |
 | `text` | Random letters, `length` characters | Text |
 | `uuid` | A random version 4 UUID | UUID |
-| `reference` | A value the parent table holds, `uniform` or `zipf` with skew `s` | The column of a single-column foreign key |
+| `reference` | A value the parent table holds, `uniform` or `zipf` with skew `s`; `zipf` ranks the parent values by the bytes of their text, whatever the column's collation | The column of a single-column foreign key |
 
 Generated values come from the seed and the table and column names, so a
 manifest generates the same rows on every run. A key needs a `sequence` or
