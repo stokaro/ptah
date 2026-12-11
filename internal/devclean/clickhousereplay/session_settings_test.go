@@ -113,6 +113,9 @@ func TestSessionGuardValidateSession_FailurePathChangedSetting(t *testing.T) {
 		{name: "a group limit, which turns off the top-K heap", changed: [][4]string{{"max_rows_to_group_by", "1000000", "0", "UInt64"}}, listed: `max_rows_to_group_by = "1000000"`},
 		{name: "a result row limit, which bounds only Ptah's reads", changed: [][4]string{{"max_result_rows", "10", "0", "UInt64"}}, listed: `max_result_rows = "10"`},
 		{name: "a result byte limit, which bounds only Ptah's reads", changed: [][4]string{{"max_result_bytes", "1000", "0", "UInt64"}}, listed: `max_result_bytes = "1000"`},
+		{name: "a sort row limit, which Ptah's reads and cleanup hit", changed: [][4]string{{"max_rows_to_sort", "10", "0", "UInt64"}}, listed: `max_rows_to_sort = "10"`},
+		{name: "a sort byte limit, which Ptah's reads and cleanup hit", changed: [][4]string{{"max_bytes_to_sort", "1000", "0", "UInt64"}}, listed: `max_bytes_to_sort = "1000"`},
+		{name: "a table drop size, which Ptah's cleanup hits", changed: [][4]string{{"max_table_size_to_drop", "1", "50000000000", "UInt64"}}, listed: `max_table_size_to_drop = "1"`},
 		{name: "a speed cap, which a statement's time limit turns into a cut", changed: [][4]string{{"max_execution_speed", "200000", "0", "UInt64"}}, listed: `max_execution_speed = "200000"`},
 	}
 	for _, trusted := range []bool{false, true} {
@@ -189,7 +192,7 @@ func TestSessionGuardValidateSession_HappyPathChangedSetting(t *testing.T) {
 		},
 		{
 			name:    "limits with their overflow modes at throw",
-			changed: [][4]string{{"max_rows_to_sort", "10", "0", "UInt64"}, {"sort_overflow_mode", "throw", "throw", "OverflowMode"}, {"timeout_overflow_mode", "throw", "throw", "OverflowMode"}},
+			changed: [][4]string{{"max_rows_in_distinct", "10", "0", "UInt64"}, {"distinct_overflow_mode", "throw", "throw", "OverflowMode"}, {"timeout_overflow_mode", "throw", "throw", "OverflowMode"}},
 		},
 		{name: "transport", changed: [][4]string{{"network_compression_method", "zstd", "ZSTD", "String"}, {"max_network_bandwidth", "1000000", "0", "UInt64"}}},
 		{name: "reporting", changed: [][4]string{{"log_comment", "x", "", "String"}, {"send_logs_level", "trace", "fatal", "LogsLevel"}, {"log_queries", "0", "1", "Bool"}}},
@@ -312,7 +315,7 @@ func TestSessionGuardValidateSession_HappyPathLimit(t *testing.T) {
 		{name: "a maximum 0 lifts, at its default bound", setting: [4]string{"max_partitions_per_insert_block", "100", "100", "UInt64"}},
 		{name: "a maximum 0 lifts, below its default bound", setting: [4]string{"max_partitions_per_insert_block", "50", "100", "UInt64"}},
 		{name: "a maximum 0 lifts, at 1", setting: [4]string{"max_query_size", "1", "262144", "UInt64"}},
-		{name: "a maximum 0 lifts, below a default past 2^53", setting: [4]string{"max_table_size_to_drop", "9007199254740992", "9007199254740993", "UInt64"}},
+		{name: "a maximum 0 lifts, below a default past 2^53", setting: [4]string{"max_partition_size_to_drop", "9007199254740992", "9007199254740993", "UInt64"}},
 		{name: "a maximum strictest at 0, at its default", setting: [4]string{"max_expanded_ast_elements", "500000", "500000", "UInt64"}},
 		{name: "a maximum strictest at 0, below its default", setting: [4]string{"max_expanded_ast_elements", "1000", "500000", "UInt64"}},
 		{name: "a maximum strictest at 0, at 0", setting: [4]string{"max_expanded_ast_elements", "0", "500000", "UInt64"}},
@@ -348,8 +351,8 @@ func TestSessionGuardValidateSession_FailurePathLimit(t *testing.T) {
 		{name: "a maximum 0 lifts, raised past its default", setting: [4]string{"max_partitions_per_insert_block", "1000", "100", "UInt64"}, listed: `max_partitions_per_insert_block = "1000"`},
 		{name: "a maximum 0 lifts, at 0 under a default bound", setting: [4]string{"max_partitions_per_insert_block", "0", "100", "UInt64"}, listed: `max_partitions_per_insert_block = "0"`},
 		{name: "a query size raised past its default", setting: [4]string{"max_query_size", "1048576", "262144", "UInt64"}, listed: `max_query_size = "1048576"`},
-		{name: "a drop size at 0", setting: [4]string{"max_table_size_to_drop", "0", "50000000000", "UInt64"}, listed: `max_table_size_to_drop = "0"`},
-		{name: "a maximum 0 lifts, above a default past 2^53", setting: [4]string{"max_table_size_to_drop", "9007199254740993", "9007199254740992", "UInt64"}, listed: `max_table_size_to_drop = "9007199254740993"`},
+		{name: "a drop size at 0", setting: [4]string{"max_partition_size_to_drop", "0", "50000000000", "UInt64"}, listed: `max_partition_size_to_drop = "0"`},
+		{name: "a maximum 0 lifts, above a default past 2^53", setting: [4]string{"max_partition_size_to_drop", "9007199254740993", "9007199254740992", "UInt64"}, listed: `max_partition_size_to_drop = "9007199254740993"`},
 		{name: "a maximum strictest at 0, raised past its default", setting: [4]string{"max_expanded_ast_elements", "600000", "500000", "UInt64"}, listed: `max_expanded_ast_elements = "600000"`},
 		{name: "a check delay raised past its default", setting: [4]string{"timeout_before_checking_execution_speed", "20", "10", "Seconds"}, listed: `timeout_before_checking_execution_speed = "20"`},
 		{name: "a check delay at 0, which lifts the estimated time", setting: [4]string{"timeout_before_checking_execution_speed", "0", "10", "Seconds"}, listed: `timeout_before_checking_execution_speed = "0"`},
@@ -417,12 +420,6 @@ func TestSessionGuardValidate_FailurePathCutStatement(t *testing.T) {
 			changed:   [][4]string{{"max_execution_time", "1", "0", "Seconds"}},
 			statement: "INSERT INTO t SELECT x FROM (SELECT number AS x FROM numbers(10) SETTINGS timeout_overflow_mode = 'BREAK')",
 			wantErr:   fmt.Sprintf(cut, "timeout_overflow_mode", "max_execution_time"),
-		},
-		{
-			name:      "a sort cut",
-			changed:   [][4]string{{"max_rows_to_sort", "10", "0", "UInt64"}},
-			statement: "INSERT INTO t SELECT number FROM numbers(100000) ORDER BY number DESC SETTINGS sort_overflow_mode = 'break'",
-			wantErr:   fmt.Sprintf(cut, "sort_overflow_mode", "max_rows_to_sort"),
 		},
 		{
 			name:      "a distinct cut",
@@ -505,11 +502,11 @@ func TestSessionGuardValidate_FailurePathCutStatement(t *testing.T) {
 		{
 			name: "a profile under limits of three modes",
 			changed: [][4]string{
-				{"max_rows_to_read", "5", "0", "UInt64"}, {"max_rows_to_sort", "10", "0", "UInt64"},
+				{"max_rows_to_read", "5", "0", "UInt64"}, {"max_rows_in_set", "10", "0", "UInt64"},
 				{"max_execution_time", "60", "0", "Seconds"}, {"max_memory_usage", "10000000000", "0", "UInt64"},
 			},
 			statement: "SET profile = 'cuts'",
-			wantErr:   fmt.Sprintf(profile, "max_rows_to_read, max_rows_to_sort, max_execution_time"),
+			wantErr:   fmt.Sprintf(profile, "max_rows_to_read, max_rows_in_set, max_execution_time"),
 		},
 	}
 	for _, trusted := range []bool{false, true} {
@@ -545,7 +542,7 @@ func TestSessionGuardValidate_HappyPathCutStatement(t *testing.T) {
 	}{
 		{name: "no limit", statement: readCut},
 		{name: "a limit at the default, from a profile", changed: [][4]string{{"max_rows_to_read", "0", "0", "UInt64"}}, statement: readCut},
-		{name: "a limit another mode cuts", changed: [][4]string{{"max_rows_to_sort", "10", "0", "UInt64"}}, statement: readCut},
+		{name: "a limit another mode cuts", changed: [][4]string{{"max_rows_in_set", "10", "0", "UInt64"}}, statement: readCut},
 		{
 			name:      "a limit no mode cuts",
 			changed:   [][4]string{{"max_estimated_execution_time", "1", "0", "Seconds"}},

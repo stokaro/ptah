@@ -116,15 +116,13 @@ var limits = []Limit{
 	// or at the value named, each fails the statement named, and at 0 the
 	// statement runs. Measured on both lines, a statement that sets the
 	// overflow mode named to break stores 65409 of 1000000 rows under
-	// max_rows_to_read = 5, 65409 of 100000 under max_bytes_to_read = 1000 and
-	// max_rows_to_sort = 10, none of 3000 rows of sleepEachRow under
-	// max_execution_time = 1, and on 24.10 none of 1000 under
-	// max_rows_in_distinct = 10, where it stores every row without the limit.
+	// max_rows_to_read = 5, 65409 of 100000 under max_bytes_to_read = 1000,
+	// none of 3000 rows of sleepEachRow under max_execution_time = 1, and on
+	// 24.10 none of 1000 under max_rows_in_distinct = 10, where it stores
+	// every row without the limit.
 	{"max_memory_usage", MaximumLiftedByZero, ""},                            // groupArray of 3000000 numbers, code 241
 	{"max_rows_to_read", MaximumLiftedByZero, "read_overflow_mode"},          // count() over numbers(1000), code 158
 	{"max_bytes_to_read", MaximumLiftedByZero, "read_overflow_mode"},         // count() over numbers(1000), code 307
-	{"max_rows_to_sort", MaximumLiftedByZero, "sort_overflow_mode"},          // ORDER BY of 1000 rows, code 396
-	{"max_bytes_to_sort", MaximumLiftedByZero, "sort_overflow_mode"},         // ORDER BY of 1000 rows, code 396
 	{"max_rows_in_distinct", MaximumLiftedByZero, "distinct_overflow_mode"},  // DISTINCT of 1000 rows, code 191
 	{"max_bytes_in_distinct", MaximumLiftedByZero, "distinct_overflow_mode"}, // DISTINCT of 1000 rows, code 191
 	{"max_rows_in_set", MaximumLiftedByZero, "set_overflow_mode"},            // IN over 10 rows, code 191
@@ -159,9 +157,10 @@ var limits = []Limit{
 	// and a value above 0 is allowed only up to the default, so 0 is refused
 	// whether it lifts the limit or not.
 	{"max_parser_backtracks", MaximumLiftedByZero, ""},
-	// Default 50000000000 bytes; at 1 a DROP of a table or partition of 1000
-	// rows fails with code 359, and at 0 it runs.
-	{"max_table_size_to_drop", MaximumLiftedByZero, ""},
+	// Default 50000000000 bytes; at 1 an ALTER TABLE ... DROP PARTITION of
+	// 1000 rows fails with code 359, and at 0 it runs. The cleanup drops whole
+	// tables, which this limit does not bound: measured on both lines at 1,
+	// 1000, 100000 and 10000000, the 30-table history below leaves nothing.
 	{"max_partition_size_to_drop", MaximumLiftedByZero, ""},
 	// Default 10 seconds, the delay before two checks that read it
 	// differently: at 0 the speed minimums run from the start of a statement,
@@ -190,14 +189,30 @@ var limits = []Limit{
 	// leaves all 31 objects behind on 24.10 under max_result_rows = 10 and
 	// under max_result_bytes = 1000, and a history of 2 tables leaves both on
 	// 26.11 under max_result_rows = 1, so the next run refuses a database that
-	// is not clean. Each allowed limit was run at its smallest value that lets
-	// the run reach the history, over that 30-table history, and leaves
-	// nothing behind: the cleanup lists the objects with one query of a fixed
-	// shape, over system tables, which max_rows_to_read and
-	// max_bytes_to_read do not count, and max_execution_time does not cut a
-	// DROP TABLE ... SYNC.
-	{"max_result_rows", Refused, ""},  // SELECT of 100000 rows, code 396
-	{"max_result_bytes", Refused, ""}, // SELECT of 100000 rows, code 396
+	// is not clean.
+	//
+	// The sort limits and max_table_size_to_drop leave the same residue through
+	// Ptah's cleanup, which lists the objects with an ORDER BY and drops each
+	// table whole. Measured on both lines over that 30-table history, each table
+	// holding a row: under max_rows_to_sort from 1 to 30 and under
+	// max_bytes_to_sort = 1 or 1000, Ptah's read of the shadow schema and the
+	// cleanup's listing fail with code 396 and all 31 objects stay; under
+	// max_table_size_to_drop = 1 or 1000, and 5000 on 26.11, the cleanup's DROP
+	// fails with code 359 and 32 objects stay. A SETTINGS clause on Ptah's own
+	// queries lifting them is not complete: a settings profile can hold a limit
+	// as a READONLY constraint, under which both lines refuse the override with
+	// code 452. Every allowed limit was run on both lines over that history at
+	// its smallest value and at larger ones, up to 1000 rows or 10000000 bytes,
+	// and leaves nothing behind: a value low enough fails the run at the
+	// connector's first read, the guard's settings read, the clean check, a
+	// statement of the history or the shadow read, and the cleanup still drops
+	// every object, since it reads system tables, which the read limits do not
+	// count, and max_execution_time does not cut a DROP TABLE ... SYNC.
+	{"max_result_rows", Refused, ""},        // SELECT of 100000 rows, code 396
+	{"max_result_bytes", Refused, ""},       // SELECT of 100000 rows, code 396
+	{"max_rows_to_sort", Refused, ""},       // ORDER BY of 1000 rows, code 396
+	{"max_bytes_to_sort", Refused, ""},      // ORDER BY of 1000 rows, code 396
+	{"max_table_size_to_drop", Refused, ""}, // DROP TABLE of 1000 rows, code 359
 	//
 	// A limit that also decides how a statement runs stores other rows under
 	// it than under the server's default.

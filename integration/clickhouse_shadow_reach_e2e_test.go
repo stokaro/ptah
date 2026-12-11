@@ -1790,11 +1790,15 @@ func TestCheckpointShadowReplaysUnderAProfileAtTheDefaultsE2E(t *testing.T) {
 }
 
 // A result limit bounds only Ptah's own reads, which grow with what the
-// history creates: measured, under max_result_rows = 10 a history of 30
-// tables applies on 24.10, Ptah's read of the shadow schema and the cleanup
-// fail with code 396, and every object stays. The session check refuses the
-// limit before the history runs, so the database is left as it was.
-func TestCheckpointShadowRefusesAResultLimitAndLeavesNothingE2E(t *testing.T) {
+// history creates, and a sort limit and a table drop size bound Ptah's
+// cleanup, which lists the objects with an ORDER BY and drops each table
+// whole. Measured over this history of 30 tables with a row in each: under
+// max_result_rows = 10 on 24.10, and under each sort limit row below, Ptah's
+// read of the shadow schema and the cleanup fail with code 396 and every
+// object stays; under each drop size row the cleanup's DROP fails with code
+// 359 and every object stays. The session check refuses the limit before the
+// history runs, so the database is left as it was.
+func TestCheckpointShadowRefusesALimitThatLeavesResidueE2E(t *testing.T) {
 	tests := []struct {
 		name       string
 		engine     dbtarget.Engine
@@ -1804,6 +1808,17 @@ func TestCheckpointShadowRefusesAResultLimitAndLeavesNothingE2E(t *testing.T) {
 		{name: "26.11/a result row limit", engine: dbtarget.ClickHouse, connection: "?max_result_rows=1", listed: `max_result_rows = "1"`},
 		{name: "24.10/a result row limit", engine: dbtarget.ClickHouse2410, connection: "?max_result_rows=10", listed: `max_result_rows = "10"`},
 		{name: "24.10/a result byte limit", engine: dbtarget.ClickHouse2410, connection: "?max_result_bytes=10000", listed: `max_result_bytes = "10000"`},
+		{name: "26.11/a sort row limit of 1", engine: dbtarget.ClickHouse, connection: "?max_rows_to_sort=1", listed: `max_rows_to_sort = "1"`},
+		{name: "24.10/a sort row limit of 1", engine: dbtarget.ClickHouse2410, connection: "?max_rows_to_sort=1", listed: `max_rows_to_sort = "1"`},
+		{name: "26.11/a sort row limit of 10", engine: dbtarget.ClickHouse, connection: "?max_rows_to_sort=10", listed: `max_rows_to_sort = "10"`},
+		{name: "24.10/a sort row limit of 10", engine: dbtarget.ClickHouse2410, connection: "?max_rows_to_sort=10", listed: `max_rows_to_sort = "10"`},
+		{name: "26.11/a sort byte limit", engine: dbtarget.ClickHouse, connection: "?max_bytes_to_sort=1000", listed: `max_bytes_to_sort = "1000"`},
+		{name: "24.10/a sort byte limit", engine: dbtarget.ClickHouse2410, connection: "?max_bytes_to_sort=1000", listed: `max_bytes_to_sort = "1000"`},
+		{name: "26.11/a table drop size of 1", engine: dbtarget.ClickHouse, connection: "?max_table_size_to_drop=1", listed: `max_table_size_to_drop = "1"`},
+		{name: "24.10/a table drop size of 1", engine: dbtarget.ClickHouse2410, connection: "?max_table_size_to_drop=1", listed: `max_table_size_to_drop = "1"`},
+		{name: "26.11/a table drop size of 1000", engine: dbtarget.ClickHouse, connection: "?max_table_size_to_drop=1000", listed: `max_table_size_to_drop = "1000"`},
+		{name: "24.10/a table drop size of 1000", engine: dbtarget.ClickHouse2410, connection: "?max_table_size_to_drop=1000", listed: `max_table_size_to_drop = "1000"`},
+		{name: "26.11/a table drop size of 5000", engine: dbtarget.ClickHouse, connection: "?max_table_size_to_drop=5000", listed: `max_table_size_to_drop = "5000"`},
 	}
 
 	for _, test := range tests {
@@ -1812,10 +1827,12 @@ func TestCheckpointShadowRefusesAResultLimitAndLeavesNothingE2E(t *testing.T) {
 			adminURL := dbtarget.URL(c, test.engine)
 			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 			tables := make([]string, 0, 30)
+			rows := make([]string, 0, 30)
 			for index := range 30 {
 				tables = append(tables, fmt.Sprintf("CREATE TABLE t%d (s String) ENGINE = MergeTree ORDER BY s", index))
+				rows = append(rows, fmt.Sprintf("INSERT INTO t%d VALUES ('a')", index))
 			}
-			dir := writeStepDirectory(c, [][]string{tables, {"INSERT INTO t0 VALUES ('a')"}})
+			dir := writeStepDirectory(c, [][]string{tables, rows})
 
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
 				"migrations", "checkpoint",
