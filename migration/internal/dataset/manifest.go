@@ -221,11 +221,14 @@ func (d *Dataset) Pin() Pin {
 
 // Reopen reads the dataset the pin names again, as [Open] does, and refuses
 // it, wrapping [ErrRefused], when the manifest or a file it names holds other
-// bytes than the ones the pin was taken from.
+// bytes than the ones the pin was taken from. Every error it returns wraps
+// [ErrRefused]: a manifest or file that cannot be read again, such as one
+// moved away, is input that changed after the run validated it, and the
+// operating system's error stays reachable through errors.Is.
 func Reopen(pin Pin) (*Dataset, error) {
 	opened, err := Open(pin.path)
 	if err != nil {
-		return nil, err
+		return nil, &unreadable{err: err}
 	}
 	if opened.sha256 != pin.sha256 {
 		return nil, refusef("%s: the manifest changed after the run validated it: it has sha256 %s, and the run validated %s",
@@ -240,6 +243,16 @@ func Reopen(pin Pin) (*Dataset, error) {
 	}
 	return opened, nil
 }
+
+// unreadable refuses a dataset that cannot be read again, keeping the
+// reason it could not.
+type unreadable struct{ err error }
+
+func (u *unreadable) Error() string { return u.err.Error() }
+
+func (u *unreadable) Unwrap() error { return u.err }
+
+func (u *unreadable) Is(target error) bool { return target == ErrRefused }
 
 // rowCount is the number of rows the table reads or generates.
 func (t *sourceTable) rowCount() int {

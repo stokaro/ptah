@@ -28,8 +28,8 @@ var ErrDatasetRefused = dataset.ErrRefused
 // The run reads and validates the manifest and every file it names before
 // the first case, and keeps only their digests. Each step that names the
 // manifest reads the files again and holds their rows while it loads them;
-// a manifest or file whose bytes differ from the validated ones is refused
-// before the step writes a row.
+// a manifest or file that cannot be read again, or whose bytes differ from
+// the validated ones, is refused before the step writes a row.
 type DatasetStep struct {
 	// Manifest is the manifest file's path, relative to the working
 	// directory. The files it names are relative to the manifest.

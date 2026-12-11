@@ -456,3 +456,20 @@ func TestReopen_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// TestReopen_RefusesAManifestThatIsGone moves the manifest away after the
+// pin was taken. Reading it again is refused like a changed file, and the
+// operating system's error stays reachable.
+func TestReopen_RefusesAManifestThatIsGone(t *testing.T) {
+	c := qt.New(t)
+	path := writeDataset(c, map[string]string{"manifest.yaml": pinnedManifest, "customers.csv": "id,email\n1,a@example.com\n"})
+	opened, err := dataset.Open(path)
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.Rename(path, path+".moved"), qt.IsNil)
+
+	reopened, err := dataset.Reopen(opened.Pin())
+
+	c.Assert(err, qt.ErrorIs, dataset.ErrRefused)
+	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+	c.Assert(reopened, qt.IsNil)
+}

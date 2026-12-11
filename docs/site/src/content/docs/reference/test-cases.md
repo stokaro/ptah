@@ -304,8 +304,8 @@ read; a `sha256` pin that does not match is refused.
 
 Before the first case the run reads every manifest and file a `dataset` step
 names, checks them, keeps their digests and lets the rows go. Each step reads
-its manifest and files again, refuses one whose digest differs from the one
-checked before it writes a row, and holds the rows only while it plans and
+its manifest and files again, refuses one that is gone or whose digest differs
+from the one checked before it writes a row, and holds the rows only while it plans and
 loads them. A run therefore holds the rows of one dataset at a time, however
 many manifests it names, and reading a dataset again costs each step one to
 two seconds for 2,000,000 rows. The peak depends on the shape. Loading 2,000,000

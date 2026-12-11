@@ -654,10 +654,11 @@ func TestDataset_LoadsAnEmptyValueInANullableColumnWithADefault(t *testing.T) {
 	}
 }
 
-// replacedFileCase writes a dataset, and a case whose external step copies
-// source over target after the run validated the dataset and before the
-// step reads it again. The cleanup counts the rows of the table it loads.
-func replacedFileCase(c *qt.C, source, target, wantRows string) dbtest.Case {
+// replacedFileCase writes a dataset, and a case whose external step runs
+// program in the dataset's directory after the run validated the dataset and
+// before the step reads it again. The cleanup counts the rows of the table it
+// loads.
+func replacedFileCase(c *qt.C, program []string, wantRows string) dbtest.Case {
 	c.Assert(runtime.GOOS, qt.Not(qt.Equals), "windows", qt.Commentf("the case names a POSIX program"))
 	dir := c.TempDir()
 	manifest := "tables:\n  - {table: facts, csv: facts.csv}\n"
@@ -672,7 +673,7 @@ func replacedFileCase(c *qt.C, source, target, wantRows string) dbtest.Case {
 		Parallel: true,
 		Steps: []dbtest.Step{
 			{Name: "schema", Exec: "CREATE TABLE facts (id integer PRIMARY KEY, note text)"},
-			{Name: "replace", External: &dbtest.ExternalStep{Program: []string{"cp", source, target}, WorkingDir: dir}},
+			{Name: "replace", External: &dbtest.ExternalStep{Program: program, WorkingDir: dir}},
 			{Name: "load", Dataset: &dbtest.DatasetStep{Manifest: filepath.Join(dir, "dataset.yaml")}},
 		},
 		Cleanup: []dbtest.Step{scalar("rows written", "SELECT count(*) FROM facts", wantRows)},
@@ -690,25 +691,32 @@ func runReplaced(c *qt.C, serverURL string, testCase dbtest.Case) *dbtest.Report
 
 // TestDataset_RefusesAFileChangedAfterTheRunValidatedIt validates a dataset
 // before the first case, then lets an external step replace a file or the
-// manifest with other bytes. The run keeps only the digests it validated, so
-// the step reads the files again, refuses the changed one before it writes a
-// row, and the cleanup counts none.
+// manifest with other bytes, or move one away. The run keeps only the digests
+// it validated, so the step reads the files again, refuses the changed or
+// missing one before it writes a row, and the cleanup counts none.
 func TestDataset_RefusesAFileChangedAfterTheRunValidatedIt(t *testing.T) {
 	tests := []struct {
 		name       string
-		source     string
-		target     string
+		program    []string
 		wantDetail string
 	}{
 		{
-			name: "a file", source: "other.csv", target: "facts.csv",
+			name: "a file", program: []string{"cp", "other.csv", "facts.csv"},
 			wantDetail: `dataset refused, no row loaded: .*dataset.yaml: table facts: facts.csv changed after the run validated it: ` +
 				`it has sha256 [0-9a-f]{64}, and the run validated [0-9a-f]{64}`,
 		},
 		{
-			name: "the manifest", source: "other.yaml", target: "dataset.yaml",
+			name: "the manifest", program: []string{"cp", "other.yaml", "dataset.yaml"},
 			wantDetail: `dataset refused, no row loaded: .*dataset.yaml: the manifest changed after the run validated it: ` +
 				`it has sha256 [0-9a-f]{64}, and the run validated [0-9a-f]{64}`,
+		},
+		{
+			name: "a file moved away", program: []string{"mv", "facts.csv", "gone.csv"},
+			wantDetail: `dataset refused, no row loaded: .*dataset.yaml: table facts: open csv facts.csv: .*`,
+		},
+		{
+			name: "the manifest moved away", program: []string{"mv", "dataset.yaml", "gone.yaml"},
+			wantDetail: `dataset refused, no row loaded: read the manifest: open .*dataset.yaml: .*`,
 		},
 	}
 	for _, server := range profiledServers {
@@ -717,7 +725,7 @@ func TestDataset_RefusesAFileChangedAfterTheRunValidatedIt(t *testing.T) {
 				t.Run(test.name, func(t *testing.T) {
 					c := qt.New(t)
 
-					report := runReplaced(c, dbtarget.URL(c, server.engine), replacedFileCase(c, test.source, test.target, "0"))
+					report := runReplaced(c, dbtarget.URL(c, server.engine), replacedFileCase(c, test.program, "0"))
 
 					steps := report.Cases[0].Steps
 					c.Assert(steps, qt.HasLen, 4)
@@ -739,7 +747,7 @@ func TestDataset_LoadsAFileWrittenAgainWithTheSameBytes(t *testing.T) {
 		t.Run(server.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			report := runReplaced(c, dbtarget.URL(c, server.engine), replacedFileCase(c, "same.csv", "facts.csv", "2"))
+			report := runReplaced(c, dbtarget.URL(c, server.engine), replacedFileCase(c, []string{"cp", "same.csv", "facts.csv"}, "2"))
 
 			c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("report: %s", report.Text()))
 		})
