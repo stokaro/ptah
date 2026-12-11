@@ -156,16 +156,18 @@ cycle.
 under `internal/connector/` and reports every package in it that imports
 `internal/devclean` or a package under it. A package whose path only begins
 with that spelling, such as `internal/devcleanup`, is not under it. The finding
-names the importer and the connector that links it.
+names the importer and the connector that links it. What both sides need
+goes into a leaf package that imports nothing from either: the ClickHouse
+limits that the replay guard decides a dev session with and that the connector
+names in a first-read hint live in `internal/clickhouselimits`, and the hint
+both give for a failed read of the session lives in
+`internal/clickhousereadfailure`. The count is zero.
+
 `renderer-imports-comparator` follows the graph the same way from each
 renderer to a `schemadiff` package. For both rules, the selftest plants a
 direct import and an import through a helper package, and requires the gate to
 refuse each. It plants a third in a connector file only the tagged contour
-compiles. What both sides need goes into a leaf package that imports
-nothing from either: the ClickHouse limits that the replay guard decides a dev
-session with and that the connector names in a first-read hint live in
-`internal/clickhouselimits`, and the hint both give for a failed read of the
-session lives in `internal/clickhousereadfailure`. The count is zero.
+compiles.
 
 ### What the native Atlas table rule holds
 
