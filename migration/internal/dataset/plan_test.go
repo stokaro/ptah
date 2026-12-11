@@ -572,6 +572,14 @@ func TestPlan_FailurePath(t *testing.T) {
 			wantErr:  `table public.events: column kind: null_rate makes NULLs, and the column is NOT NULL`,
 		},
 		{
+			name:     "a null rate on a NOT NULL column with a default",
+			manifest: "tables:\n  - {table: events, generate: {rows: 1, columns: [{column: id, sequence: {}}, {column: kind, text: {length: 3}, null_rate: 0.5}]}}\n",
+			shapes: reshaped(func(shapes map[string]dataset.Table) {
+				shapes["events"].Columns[2].HasDefault = true
+			}),
+			wantErr: `table public.events: column kind: null_rate makes NULLs, and the column is NOT NULL`,
+		},
+		{
 			name:     "a generator that does not write the column's type",
 			manifest: "tables:\n  - {table: events, generate: {rows: 1, columns: [{column: id, text: {length: 3}}, {column: kind, text: {length: 3}}]}}\n",
 			wantErr:  `table public.events: column id: text does not write type bigint; it writes text`,

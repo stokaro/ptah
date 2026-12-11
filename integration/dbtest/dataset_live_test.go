@@ -636,6 +636,66 @@ func TestDataset_LeavesADomainDefaultToTheServer(t *testing.T) {
 	}
 }
 
+// nullRateManifest generates 20 rows of kinds with a null rate on v.
+const nullRateManifest = "tables:\n  - {table: kinds, generate: {rows: 20, columns: " +
+	"[{column: id, sequence: {}}, {column: v, uniform: {min: 1, max: 9}, null_rate: 0.5}]}}\n"
+
+// TestDataset_RefusesANullRateOnANotNullDomain generates rows with a null
+// rate into a column whose domain is NOT NULL, with and without a default,
+// and through a domain over such a domain. The generator writes NULL into
+// the column itself, so a default does not apply, and the step refuses the
+// manifest before the first row is written.
+func TestDataset_RefusesANullRateOnANotNullDomain(t *testing.T) {
+	tests := []struct {
+		name   string
+		schema string
+	}{
+		{name: "a NOT NULL domain", schema: "CREATE DOMAIN filled AS integer NOT NULL; " +
+			"CREATE TABLE kinds (id integer PRIMARY KEY, v filled)"},
+		{name: "a NOT NULL domain with a default", schema: "CREATE DOMAIN seven AS integer NOT NULL DEFAULT 7; " +
+			"CREATE TABLE kinds (id integer PRIMARY KEY, v seven)"},
+		{name: "a domain over a NOT NULL domain", schema: "CREATE DOMAIN seven AS integer NOT NULL DEFAULT 7; " +
+			"CREATE DOMAIN lucky AS seven; CREATE TABLE kinds (id integer PRIMARY KEY, v lucky)"},
+	}
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			for _, test := range tests {
+				t.Run(test.name, func(t *testing.T) {
+					c := qt.New(t)
+					testCase := datasetCase(c, test.name, test.schema, map[string]string{"dataset.yaml": nullRateManifest})
+					testCase.Cleanup = []dbtest.Step{scalar("no row was written", "SELECT count(*) FROM kinds", "0")}
+
+					report := runDataset(c, dbtarget.URL(c, server.engine), nil, testCase)
+
+					steps := report.Cases[0].Steps
+					c.Assert(steps, qt.HasLen, 3)
+					c.Assert(steps[1].Detail, qt.Equals, "dataset refused, no row loaded: table public.kinds: column v: "+
+						"null_rate makes NULLs, and the column is NOT NULL")
+					c.Assert(steps[2].Passed, qt.IsTrue, qt.Commentf("cleanup: %s", steps[2].Detail))
+				})
+			}
+		})
+	}
+}
+
+// TestDataset_LoadsANullRateOnANullableDomain is the control: a domain that
+// allows NULL, here with a default, takes the generated NULLs.
+func TestDataset_LoadsANullRateOnANullableDomain(t *testing.T) {
+	schema := "CREATE DOMAIN maybe AS integer DEFAULT 7; CREATE TABLE kinds (id integer PRIMARY KEY, v maybe)"
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			testCase := datasetCase(c, "nullable domain", schema, map[string]string{"dataset.yaml": nullRateManifest},
+				scalar("every row loaded", "SELECT count(*) FROM kinds", "20"),
+				scalar("some values are NULL", "SELECT count(*) > 0 FROM kinds WHERE v IS NULL", "true"))
+
+			report := runDataset(c, dbtarget.URL(c, server.engine), nil, testCase)
+
+			c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("report: %s", report.Text()))
+		})
+	}
+}
+
 // TestDataset_LoadsAnEmptyValueInANullableColumnWithADefault is the control
 // for the refusal above: a column that takes NULL stores the empty value as
 // NULL, and its default is not consulted.
