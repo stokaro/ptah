@@ -216,6 +216,20 @@ func TestOpen_FailurePath(t *testing.T) {
 			wantErr:  `.*: table t: salt_env ci_registry_password names a variable the CI service sets to a credential that changes with every job or run, so the digests would change with it; .*`,
 		},
 		{
+			name:     "a salt variable GitHub Actions sets to a run's runtime token",
+			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [email], method: HASH, salt_env: ACTIONS_RUNTIME_TOKEN}]}\n",
+			files:    map[string]string{"t.csv": csv},
+			env:      map[string]string{"ACTIONS_RUNTIME_TOKEN": "run-0123456789abcdef"},
+			wantErr:  `.*: table t: salt_env ACTIONS_RUNTIME_TOKEN names a variable the CI service sets to a credential that changes with every job or run, so the digests would change with it; .*`,
+		},
+		{
+			name:     "a salt variable GitHub Actions sets for its cache service",
+			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [email], method: HASH, salt_env: ACTIONS_CACHE_URL}]}\n",
+			files:    map[string]string{"t.csv": csv},
+			env:      map[string]string{"ACTIONS_CACHE_URL": "https://artifactcache.example/abcdef/"},
+			wantErr:  `.*: table t: salt_env ACTIONS_CACHE_URL names a variable the CI service sets, whose value anyone who can read the build log knows; .*`,
+		},
+		{
 			name:     "a salt variable a locale sets",
 			manifest: "tables:\n  - {table: t, csv: t.csv, masks: [{columns: [email], method: HASH, salt_env: LC_ALL}]}\n",
 			files:    map[string]string{"t.csv": csv},
