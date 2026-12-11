@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/constraintscope"
+	"ptah.run/internal/planner/keyrelease"
 	"ptah.run/internal/sqlservercolumnchange"
 	"ptah.run/internal/tableref"
 )
@@ -168,8 +169,9 @@ func (p *Planner) refuseColumnChangeDependents(diff *difftypes.SchemaDiff) error
 		return nil
 	}
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	ahead := keyrelease.PrimaryKeysUnderColumnChanges(diff, p.targetDialect()).ConstraintSet()
 	for _, table := range diff.TablesModified {
-		if err := refuseTableColumnChangeDependents(diff, table, semantics); err != nil {
+		if err := refuseTableColumnChangeDependents(diff, table, ahead, semantics); err != nil {
 			return err
 		}
 	}
@@ -205,15 +207,25 @@ func heldCheckAddition(table string, held catalog.Constraint, name string, disab
 // ALTER COLUMN with Msg 5074 and Msg 4922 while one stands, so the refusal
 // comes before any statement runs rather than in the middle of the migration.
 //
+// A primary key in ahead, which the plan drops before the column changes
+// ([keyrelease.PrimaryKeysUnderColumnChanges]), stands in the way of nothing.
+// The rollback of a change that gives a nullable column a key has that shape:
+// it drops the key, then makes the column nullable again.
+//
 // A CHECK the server named that the plan moves but has no name to add back
 // under is refused too: added back unnamed, it takes a name the rollback
 // cannot know ([sqlservercolumnchange.ReleasedCheckName]).
-func refuseTableColumnChangeDependents(diff *difftypes.SchemaDiff, table difftypes.TableDiff, semantics identifier.Semantics) error {
+func refuseTableColumnChangeDependents(
+	diff *difftypes.SchemaDiff,
+	table difftypes.TableDiff,
+	ahead map[difftypes.ConstraintIdentity]struct{},
+	semantics identifier.Semantics,
+) error {
 	columns := sqlservercolumnchange.ColumnsOf(table, semantics)
 	if len(columns.ComputedBlocked) == 0 {
 		return nil
 	}
-	if err := refuseKeyDependents(table, columns, semantics); err != nil {
+	if err := refuseKeyDependents(table, columns, ahead, semantics); err != nil {
 		return err
 	}
 	if err := refuseComputedDependents(table, columns, semantics); err != nil {
@@ -233,9 +245,14 @@ func refuseDependent(table, column, kind, name string) error {
 }
 
 // refuseKeyDependents refuses a change columns blocks under a primary key, a
-// unique constraint or an index of table. An index that backs a key is the
-// key's, so it is reported once, as the key.
-func refuseKeyDependents(table difftypes.TableDiff, columns sqlservercolumnchange.Columns, semantics identifier.Semantics) error {
+// unique constraint or an index of table, other than a key in ahead. An index
+// that backs a key is the key's, so it is reported once, as the key.
+func refuseKeyDependents(
+	table difftypes.TableDiff,
+	columns sqlservercolumnchange.Columns,
+	ahead map[difftypes.ConstraintIdentity]struct{},
+	semantics identifier.Semantics,
+) error {
 	keyNames := make(map[string]bool)
 	for _, held := range table.Current.Constraints {
 		kind := strings.ToUpper(held.Type)
@@ -243,6 +260,9 @@ func refuseKeyDependents(table difftypes.TableDiff, columns sqlservercolumnchang
 			continue
 		}
 		keyNames[strings.ToLower(held.Name)] = true
+		if _, dropped := ahead[constraintscope.Identity(semantics, table.TableName, held.Name)]; dropped {
+			continue
+		}
 		blocked := columns.IndexBlocked
 		if kind == "PRIMARY KEY" {
 			blocked = columns.PrimaryKeyBlocked

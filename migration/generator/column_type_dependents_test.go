@@ -293,6 +293,59 @@ func TestColumnTypeChangeUnderServerNamedChecks_HappyPath(t *testing.T) {
 	}
 }
 
+// TestColumnTypeChangeBesideAKeyRename_HappyPath changes the type of n under a
+// CHECK the server named while the same plan renames the primary key of t.
+// The rollback starts from the table the forward plan leaves, which the SQL
+// Server constraint projection predicts: without it the rollback has no table
+// to read the CHECK from, changes n under t_n_check and fails with Msg 5074.
+func TestColumnTypeChangeBesideAKeyRename_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		heldKey  string
+		keyName  string
+		forward  []string
+		rollback []string
+	}{
+		{
+			name: "renamed key", heldKey: "t_a", keyName: "t_b",
+			forward:  []string{"drop CK__t__n__4AB81AF0", "alter n", "add t_n_check", "rename t_a to t_b"},
+			rollback: []string{"drop t_n_check", "alter n", "add (unnamed)", "rename t_b to t_a"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := widenedTable()
+			desired.Fields[1].Check = "n > 0"
+			desired.Tables[0].PrimaryKeyName = test.keyName
+			current := serverNamedCheck("n > 0", false)
+			current.Constraints = append(current.Constraints, catalog.Constraint{
+				Name: test.heldKey, TableName: "t", Type: "PRIMARY KEY", ColumnName: "id", ColumnNames: []string{"id"},
+			})
+
+			var names []identifier.ResolvedName
+			for _, name := range []string{"dbo", "t", "id", "n", test.heldKey, test.keyName, "CK__t__n__4AB81AF0", "t_n_check", "t_pkey"} {
+				names = append(names, identifier.ResolvedName{Name: name, Key: name})
+			}
+			runtime := must.Must(builtin.New())
+			caps := capability.ForDialect(platform.SQLServer)
+			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current, catalog.ServerInfo{
+				Dialect: platform.SQLServer, Capabilities: caps,
+				IdentifierSemantics: identifier.ForSQLServerCatalog("SQL_Latin1_General_CP1_CI_AS").WithResolvedNames(names),
+			}, nil, runtime)
+			c.Assert(err, qt.IsNil)
+
+			plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
+				Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: platform.SQLServer, Capabilities: caps,
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.DeepEquals, test.forward)
+			c.Assert(columnChangeStatements(plan.Reverse.Nodes), qt.DeepEquals, test.rollback)
+		})
+	}
+}
+
 // addedChecks lists, in plan order, each CHECK nodes add as `name:
 // condition`, with `(unnamed)` for one added without a name.
 func addedChecks(nodes []ast.Node) []string {

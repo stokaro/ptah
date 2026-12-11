@@ -1393,6 +1393,12 @@ server-generated NOT NULL name require further projection evidence. Other target
 need their own selected service; PostgreSQL behavior is not inherited by aliases
 for different engines.
 
+`dialect/mssql/mssqlreverse.Constraints` is the SQL Server service. A SQL Server
+read holds a key without its backing index, and SQL Server keeps a key's columns
+NOT NULL with or without it, so a key, foreign key or CHECK change leaves the
+rest of the table as the request states it. A constraint that carries facets is
+reported unavailable.
+
 `Provider.Reporting` assigns inventory labels and count metrics to the owner of
 each model representation. `Runtime.ReportFeatures` validates and snapshots the
 whole request before calling one service per registration. It preserves value

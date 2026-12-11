@@ -1,6 +1,7 @@
 // Package mssqlreverse reverses captured SQL Server security policy changes
-// and reports what restoring a policy cannot recover, and reverses a change of
-// the options a routine's header writes. It never reads a database.
+// and reports what restoring a policy cannot recover, reverses a change of the
+// options a routine's header writes, and projects what a constraint change
+// does to the table a reverse plan starts from. It never reads a database.
 package mssqlreverse
 
 import (

@@ -42,6 +42,11 @@ var (
 //     back under on another table. The key is renamed ahead of the column
 //     change. Dropped there instead, the key is gone, and the rename where keys
 //     are renamed renames the CHECK: the up succeeds and leaves u without a key.
+//   - A key renamed in place beside a column change under a CHECK the server
+//     named, on the same table and on another one (q4c2, q4c). The rollback
+//     starts from the table the up leaves, keys renamed, so it drops the CHECK
+//     the up named before it changes the column back. Without that table the
+//     down changes the column under the CHECK and fails with Msg 5074.
 //   - The two remedies the refusal of k1r gives: the CHECK named in the same
 //     change, and the key renamed in a change of its own, then k1r itself; and
 //     the key moved and renamed in the same change.
@@ -84,6 +89,29 @@ func TestMigrationsMoveOrRenameASQLServerKey_HappyPath(t *testing.T) {
 				"CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
 			up:   []string{"t.* PK (id)", "t.t_n_check C ([n]>(0))", "u.u_pk PK (id)"},
 			down: []string{"t.* C ([n]>(0))", "t.* PK (id)", "u.t_n_check PK (id)"},
+		},
+		{
+			name: "q4c2: a primary key renamed beside a column change under a CHECK",
+			held: []string{
+				"CREATE TABLE u (id int CONSTRAINT u_a PRIMARY KEY, m int CHECK (m > 0))",
+				"INSERT INTO u VALUES (1, 1)",
+			},
+			document: "CREATE TABLE u (id int CONSTRAINT u_b PRIMARY KEY, m bigint CHECK (m > 0));\n",
+			up:       []string{"u.u_b PK (id)", "u.u_m_check C ([m]>(0))"},
+			down:     []string{"u.* C ([m]>(0))", "u.u_a PK (id)"},
+		},
+		{
+			name: "q4c: a primary key renamed off the CHECK name beside column changes on both tables",
+			held: []string{
+				"CREATE TABLE u (id int CONSTRAINT t_n_check PRIMARY KEY, m int CHECK (m > 0))",
+				"INSERT INTO u VALUES (1, 1)",
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))",
+				"INSERT INTO t VALUES (1, 5)",
+			},
+			document: "CREATE TABLE u (id int CONSTRAINT u_pk PRIMARY KEY, m bigint CHECK (m > 0));\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
+			up:   []string{"t.* PK (id)", "t.t_n_check C ([n]>(0))", "u.u_m_check C ([m]>(0))", "u.u_pk PK (id)"},
+			down: []string{"t.* C ([n]>(0))", "t.* PK (id)", "u.* C ([m]>(0))", "u.t_n_check PK (id)"},
 		},
 		{
 			name:     "k1r with the CHECK named in the same change",
@@ -136,6 +164,47 @@ func TestMigrationsMoveOrRenameASQLServerKey_HappyPath(t *testing.T) {
 				"c1.* PK (id)", "c1.fk1 F -> u (id)", "c2.* PK (id)", "c2.fk2 F -> u (id)", "t.* C ([n]>(0))", "t.* PK (id)",
 				"u.u_pk2 PK (id)",
 			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			up, down := sqlServerRoundTrip(c, test.held, test.document, sqlServerConstraintRows, sqlServerConstraintRows)
+
+			c.Assert(up, qt.DeepEquals, test.up)
+			c.Assert(down, qt.DeepEquals, test.down)
+		})
+	}
+}
+
+// TestMigrationsGiveOrTakeASQLServerKeyOverANullableColumn_HappyPath generates,
+// applies and rolls back a migration that gives a nullable column a primary
+// key, and one that drops a primary key and lets its column take NULL. SQL
+// Server refuses a key over a nullable column with error 8111 and keeps the
+// column NOT NULL when the key goes, so each plan states the column change
+// and orders it around the key. The rollback of the first starts from the
+// table the up leaves, key and all; the key leaves first there, and the
+// refusal of a column change under a key leaves such a key out.
+func TestMigrationsGiveOrTakeASQLServerKeyOverANullableColumn_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		held     []string
+		document string
+		up       []string
+		down     []string
+	}{
+		{
+			name:     "a nullable column gains a key",
+			held:     []string{"CREATE TABLE t (id int NULL, n int)", "INSERT INTO t VALUES (1, 1)"},
+			document: "CREATE TABLE t (id int NOT NULL CONSTRAINT t_pk PRIMARY KEY, n int);\n",
+			up:       []string{"t.t_pk PK (id)"},
+		},
+		{
+			name:     "a key leaves and its column takes NULL",
+			held:     []string{"CREATE TABLE t (id int NOT NULL CONSTRAINT t_pk PRIMARY KEY, n int)", "INSERT INTO t VALUES (1, 1)"},
+			document: "CREATE TABLE t (id int NULL, n int);\n",
+			down:     []string{"t.t_pk PK (id)"},
 		},
 	}
 	for _, test := range tests {
