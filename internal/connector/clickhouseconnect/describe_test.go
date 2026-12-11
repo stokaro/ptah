@@ -28,7 +28,7 @@ func TestServiceDescribe_FailurePathVersionRead(t *testing.T) {
 	const (
 		parseHint     = `the server cannot read a setting value in the URL's query string: check the values of `
 		dialectHint   = `the server refuses or empties every query of a session whose URL query string or settings profile sets dialect to anything but clickhouse, .*`
-		bareDSN       = "clickhouse://u:p@127.0.0.1:9/dev"
+		bareDSN       = "clickhouse://127.0.0.1:9/dev"
 		withDriverKey = bareDSN + "?debug=false&dial_timeout=1s&"
 	)
 	tests := []struct {
