@@ -735,6 +735,48 @@ func (Engine) Insert(ctx context.Context, tx *sql.Tx, table dataset.Table, colum
 	if len(rows) == 0 {
 		return nil
 	}
+	statement, err := newInsert(table, columns)
+	if err != nil {
+		return err
+	}
+	batch := max(1, min(maxBatchRows, maxParameters/len(columns)))
+	// Each statement runs under a savepoint. One round trip releases it and
+	// sets the next, since a statement without parameters may carry two.
+	if _, err := tx.ExecContext(ctx, savepoint); err != nil {
+		return withoutValues(err)
+	}
+	for start := 0; start < len(rows); start += batch {
+		end := min(start+batch, len(rows))
+		run := func(k int) error {
+			query, args := statement.of(rows[start : start+k])
+			_, err := tx.ExecContext(ctx, query, args...)
+			return err
+		}
+		if failure := withoutValues(run(end - start)); failure != nil {
+			if _, err := tx.ExecContext(ctx, rollback); err != nil {
+				return errors.Join(failure, withoutValues(err))
+			}
+			return located(failure, locate(ctx, tx, end-start, failure, run), start, end-1)
+		}
+		next := release + "; " + savepoint
+		if end == len(rows) {
+			next = release
+		}
+		if _, err := tx.ExecContext(ctx, next); err != nil {
+			return withoutValues(err)
+		}
+	}
+	return nil
+}
+
+// insert is the shape of the INSERT statement for one table and its written
+// columns: the statement's head, and the cast of each column's text.
+type insert struct {
+	head  string
+	casts []string
+}
+
+func newInsert(table dataset.Table, columns []string) (insert, error) {
 	casts := make([]string, len(columns))
 	names := make([]string, len(columns))
 	overriding := ""
@@ -742,7 +784,7 @@ func (Engine) Insert(ctx context.Context, tx *sql.Tx, table dataset.Table, colum
 		names[i] = quoteIdent(name)
 		index := slices.IndexFunc(table.Columns, func(column dataset.Column) bool { return column.Name == name })
 		if index < 0 {
-			return fmt.Errorf("table %s has no column %s", table.Name, name)
+			return insert{}, fmt.Errorf("table %s has no column %s", table.Name, name)
 		}
 		column := table.Columns[index]
 		casts[i] = "AS " + column.CastType + ")"
@@ -751,35 +793,29 @@ func (Engine) Insert(ctx context.Context, tx *sql.Tx, table dataset.Table, colum
 		}
 	}
 	head := "INSERT INTO " + table.Name + " (" + strings.Join(names, ", ") + ")" + overriding + " VALUES "
-	batch := max(1, min(maxBatchRows, maxParameters/len(columns)))
-	for start := 0; start < len(rows); start += batch {
-		end := min(start+batch, len(rows))
-		run := func(k int) error {
-			var statement strings.Builder
-			statement.WriteString(head)
-			args := make([]any, 0, k*len(columns))
-			for i, row := range rows[start : start+k] {
-				if i > 0 {
-					statement.WriteString(", ")
-				}
-				statement.WriteString("(")
-				for j, value := range row {
-					if j > 0 {
-						statement.WriteString(", ")
-					}
-					args = append(args, value)
-					statement.WriteString("CAST($" + strconv.Itoa(len(args)) + "::text " + casts[j])
-				}
-				statement.WriteString(")")
+	return insert{head: head, casts: casts}, nil
+}
+
+// of returns the statement that writes rows, with one parameter per value.
+func (s insert) of(rows [][]sql.NullString) (string, []any) {
+	var statement strings.Builder
+	statement.WriteString(s.head)
+	args := make([]any, 0, len(rows)*len(s.casts))
+	for i, row := range rows {
+		if i > 0 {
+			statement.WriteString(", ")
+		}
+		statement.WriteString("(")
+		for j, value := range row {
+			if j > 0 {
+				statement.WriteString(", ")
 			}
-			_, err := tx.ExecContext(ctx, statement.String(), args...)
-			return err
+			args = append(args, value)
+			statement.WriteString("CAST($" + strconv.Itoa(len(args)) + "::text " + s.casts[j])
 		}
-		if failure := attempt(ctx, tx, func() error { return run(end - start) }); failure != nil {
-			return located(failure, locate(ctx, tx, end-start, failure, run), start, end-1)
-		}
+		statement.WriteString(")")
 	}
-	return nil
+	return statement.String(), args
 }
 
 // advanceQuery moves one sequence, named by the first parameter, past the
