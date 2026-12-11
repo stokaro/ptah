@@ -39,6 +39,7 @@ features, database implementations, or external modules.
 | `neutral-packages-link-owners` | Models, contracts, the runtime, orchestration and Go export must not link a concrete dialect, feature or built-in owner. | 0 |
 | `sql-reader-links-owners` | The shared SQL reader must not link a concrete dialect, feature or built-in owner. | 0 |
 | `native-programs-link-atlas-table` | The native programs must not link the Atlas check table, `internal/atlascodes`. | 0 |
+| `connectors-link-devclean` | A database connector must not link the disposable-database cleanup and replay guards, `internal/devclean/`. | 0 |
 | `shared-packages-name-dialects` | Shared packages must not name a dialect, so that a new engine needs no edit to shared code. | per package, in the JSON |
 
 A count may fall and may never rise. A rule at zero is therefore enforced
@@ -136,6 +137,21 @@ families. The dialect-name rule reads them as per-engine helpers by their names
 and leaves them out of the shared set; see
 [What the dialect-name rule holds](#what-the-dialect-name-rule-holds). A helper
 that interprets syntax an owner models moves to the owner instead.
+
+### What the connector rule holds
+
+`ptah.run/dbschema`, a package of the stable embedder API, links the database
+connectors under `internal/connector/`. A connector that links a package under
+`internal/devclean/` puts the replay guards into every embedder's build, and
+the first guard that reuses a connector closes an import cycle.
+
+`connectors-link-devclean` follows the whole import graph of each package
+under `internal/connector/` and reports every package in it that imports one
+under `internal/devclean/`. The finding names the importer and the connector
+that links it. What both sides need goes into a leaf package that imports
+nothing from either: the ClickHouse limits that the replay guard decides a dev
+session with and that the connector names in a first-read hint live in
+`internal/clickhouselimits`. The count is zero.
 
 ### What the native Atlas table rule holds
 

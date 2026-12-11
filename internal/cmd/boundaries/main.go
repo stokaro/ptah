@@ -222,6 +222,11 @@ func rules(c corpus) []rule {
 			violations: nativeAtlasTableLinks,
 		},
 		{
+			ID:         "connectors-link-devclean",
+			Summary:    "a database connector must not link the disposable-database cleanup and replay guards, internal/devclean/",
+			violations: connectorDevcleanLinks,
+		},
+		{
 			ID:         dialectNameRule,
 			Summary:    "shared packages must not name a dialect, so that a new engine needs no edit to shared code",
 			perPackage: true,
