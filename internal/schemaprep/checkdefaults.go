@@ -125,27 +125,7 @@ func assignCheckNames(ctx context.Context, database *schemamodel.Database, diale
 	}
 	assigned := *database
 	assigned.Constraints = slices.Clone(database.Constraints)
-	takenIn := make(map[string]takenNames)
-	for _, table := range assigned.Tables {
-		scope := checkNameScope(table, dialect)
-		if takenIn[scope].names == nil {
-			takenIn[scope] = newTakenNames(dialect)
-			// Where the scope is the schema, every name its namespace holds
-			// is in it, as the SQL reader counts them for a CHECK it names.
-			for _, name := range NamesBesideChecks(&assigned, table.Schema, dialect) {
-				takenIn[scope].add(name)
-			}
-			for _, name := range heldNamesBesideChecks(pairing, table.Schema) {
-				takenIn[scope].add(name)
-			}
-		}
-		for name := range declaredConstraintNames(table, assigned.Constraints) {
-			takenIn[scope].add(name)
-		}
-		for _, name := range declaredMemberNames(table, assigned.Fields) {
-			takenIn[scope].add(name)
-		}
-	}
+	takenIn := namesTakenBeforeNaming(&assigned, dialect, pairing)
 	if namesColumns {
 		assigned.Fields = slices.Clone(database.Fields)
 		nameColumnChecks(&assigned, takenIn, dialect)
@@ -171,6 +151,34 @@ func assignCheckNames(ctx context.Context, database *schemamodel.Database, diale
 		nameTableChecks(&assigned, table, taken, dialect)
 	}
 	return &assigned, nil
+}
+
+// namesTakenBeforeNaming answers, for each scope of a CHECK name, the names
+// taken there before any CHECK of database is named: the constraint names its
+// tables declare, and where the scope is the schema, every name its namespace
+// holds, as the SQL reader counts them for a CHECK it names, and the names a
+// pairing that is a [HeldNamesBesideChecks] answers.
+func namesTakenBeforeNaming(database *schemamodel.Database, dialect string, pairing CheckPairing) map[string]takenNames {
+	takenIn := make(map[string]takenNames)
+	for _, table := range database.Tables {
+		scope := checkNameScope(table, dialect)
+		if takenIn[scope].names == nil {
+			takenIn[scope] = newTakenNames(dialect)
+			for _, name := range NamesBesideChecks(database, table.Schema, dialect) {
+				takenIn[scope].add(name)
+			}
+			for _, name := range heldNamesBesideChecks(pairing, table.Schema) {
+				takenIn[scope].add(name)
+			}
+		}
+		for name := range declaredConstraintNames(table, database.Constraints) {
+			takenIn[scope].add(name)
+		}
+		for _, name := range declaredMemberNames(table, database.Fields) {
+			takenIn[scope].add(name)
+		}
+	}
+	return takenIn
 }
 
 // declaredMemberNames answers the constraint names table declares on itself
