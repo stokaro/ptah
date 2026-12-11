@@ -250,10 +250,11 @@ func TestGenerateCommand_EndsEverySQLServerBatch(t *testing.T) {
 }
 
 // TestGenerateCommand_NumbersASQLServerColumnCheckPastTheSchema renders a
-// column CHECK nobody named under `<table>_<column>_check`, numbered past every
-// name of the schema. SQL Server keeps constraint names per schema: measured on
-// SQL Server 2025, numbered past the names of its own table, the CHECK on t
-// took the name u holds, and the second CREATE TABLE failed with error 2714.
+// CHECK nobody named under `<table>_<column>_check`, numbered past every name
+// of the schema, compared without case. SQL Server keeps constraint names per
+// schema: measured on SQL Server 2025, a CHECK on t under a name u holds fails
+// the second CREATE TABLE with error 2714, and so does t_n_check beside
+// T_N_CHECK under the default collation.
 func TestGenerateCommand_NumbersASQLServerColumnCheckPastTheSchema(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -265,6 +266,18 @@ func TestGenerateCommand_NumbersASQLServerColumnCheckPastTheSchema(t *testing.T)
 			schema: "CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT t_n_check CHECK (m > 0));\n" +
 				"CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
 			want: "[n] bigint CONSTRAINT [t_n_check1] CHECK (n > 0)",
+		},
+		{
+			name: "a name another table holds in another case",
+			schema: "CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT T_N_CHECK CHECK (m > 0));\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n",
+			want: "[n] int CONSTRAINT [t_n_check1] CHECK (n > 0)",
+		},
+		{
+			name: "a CHECK of the table beside a name another table holds in another case",
+			schema: "CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT T_N_CHECK CHECK (m > 0));\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n int, CHECK (n > 0));\n",
+			want: "CONSTRAINT [t_n_check1] CHECK (n > 0)",
 		},
 		{
 			name: "names the table and another table hold",

@@ -298,12 +298,13 @@ func TestMigrationsChangeASQLServerColumnUnderChecksTheServerRespells_HappyPath(
 }
 
 // TestMigrationsNumberASQLServerColumnCheckPastTheSchema_HappyPath names a
-// column CHECK nobody named t_n_check, numbered past every name the schema
-// holds, for a table the file adds and for a column the file changes. SQL
-// Server keeps constraint names per schema: numbered past the names of its
-// own table, the CHECK on t takes the name u holds, the up fails with error
-// 2714, and the comparison of a file that changes t refuses the two CHECKs as
-// one name.
+// CHECK nobody named t_n_check, numbered past every name the schema holds,
+// compared without case, for a table the file adds and for a column the file
+// changes. SQL Server keeps constraint names per schema: numbered past the
+// names of its own table, the CHECK on t takes the name u holds, the up fails
+// with error 2714, and the comparison of a file that changes t refuses the two
+// CHECKs as one name. Under the default collation T_N_CHECK and t_n_check are
+// one name too, and the up fails with error 2714.
 func TestMigrationsNumberASQLServerColumnCheckPastTheSchema_HappyPath(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -318,6 +319,22 @@ func TestMigrationsNumberASQLServerColumnCheckPastTheSchema_HappyPath(t *testing
 			document: "CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT t_n_check1 CHECK (m > 0));\n" +
 				"CREATE TABLE t (id int PRIMARY KEY, m int, n int CHECK (n > 0), CONSTRAINT t_n_check CHECK (m > 0));\n",
 			up:   []string{"t t_n_check ([m]>(0))", "t t_n_check2 ([n]>(0))", "u t_n_check1 ([m]>(0))"},
+			down: []string{"0 0 0 ([m]>(0))"},
+		},
+		{
+			name: "a name another table holds in another case",
+			held: []string{"CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT T_N_CHECK CHECK (m > 0))"},
+			document: "CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT T_N_CHECK CHECK (m > 0));\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n",
+			up:   []string{"t t_n_check1 ([n]>(0))", "u T_N_CHECK ([m]>(0))"},
+			down: []string{"0 0 0 ([m]>(0))"},
+		},
+		{
+			name: "a CHECK of the table beside a name another table holds in another case",
+			held: []string{"CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT T_N_CHECK CHECK (m > 0))"},
+			document: "CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT T_N_CHECK CHECK (m > 0));\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n int, CHECK (n > 0));\n",
+			up:   []string{"t t_n_check1 ([n]>(0))", "u T_N_CHECK ([m]>(0))"},
 			down: []string{"0 0 0 ([m]>(0))"},
 		},
 		{

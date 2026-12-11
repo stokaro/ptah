@@ -37,9 +37,10 @@ import (
 //     `check_qty` (stokaro/ptah#6897).
 //   - SQL Server, whose server names an unnamed CHECK with a hash no file can
 //     know ([descriptor.ConstraintNamingServerHash]): Ptah writes the name,
-//     `<table>_<column>_check`, numbered `<table>_<column>_check1` and on, so
-//     a second unnamed CHECK on n, written on the table, does not take the
-//     name of the one written on n (stokaro/ptah#7382).
+//     `<table>_<column>_check`, numbered `<table>_<column>_check1` and on past
+//     names compared without case, so a second unnamed CHECK on n, written on
+//     the table, does not take the name of the one written on n
+//     (stokaro/ptah#7382).
 //     [AssignDefaultCheckNames] writes it on the field, numbered past every
 //     name of the schema, and the field's name is the answer. A declaration
 //     not yet prepared, as the SQL reader holds one while it names the table
@@ -100,9 +101,9 @@ func ColumnCheckNames(
 			taken[name] = struct{}{}
 			names[field.Name] = name
 		case target.constraintNaming == descriptor.ConstraintNamingServerHash:
+			// Without case, as [takenNames] compares names on this server.
 			name := numberedName(DefaultCheckName(table.Name, field.Name), func(candidate string) bool {
-				_, used := taken[candidate]
-				return used
+				return heldWithoutCase(taken, candidate)
 			})
 			taken[name] = struct{}{}
 			names[field.Name] = name
@@ -118,6 +119,16 @@ func ColumnCheckNames(
 		}
 	}
 	return names
+}
+
+// heldWithoutCase reports whether taken holds name in any case.
+func heldWithoutCase(taken map[string]struct{}, name string) bool {
+	for held := range taken {
+		if strings.EqualFold(held, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // WrittenColumnCheckNames answers, by column name, the names Ptah writes for

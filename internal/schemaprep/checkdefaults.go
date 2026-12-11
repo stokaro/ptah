@@ -3,7 +3,6 @@ package schemaprep
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -102,16 +101,18 @@ func assignCheckNames(ctx context.Context, database *schemamodel.Database, diale
 	}
 	assigned := *database
 	assigned.Constraints = slices.Clone(database.Constraints)
-	takenIn := make(map[string]map[string]struct{})
+	takenIn := make(map[string]takenNames)
 	for _, table := range assigned.Tables {
 		scope := checkNameScope(table, dialect)
-		if takenIn[scope] == nil {
-			takenIn[scope] = make(map[string]struct{})
+		if takenIn[scope].names == nil {
+			takenIn[scope] = newTakenNames(dialect)
 		}
-		maps.Copy(takenIn[scope], declaredConstraintNames(table, assigned.Constraints))
+		for name := range declaredConstraintNames(table, assigned.Constraints) {
+			takenIn[scope].add(name)
+		}
 		for _, field := range assigned.Fields {
 			if field.StructName == table.StructName && field.Check != "" && field.CheckName != "" {
-				takenIn[scope][field.CheckName] = struct{}{}
+				takenIn[scope].add(field.CheckName)
 			}
 		}
 	}
@@ -122,7 +123,7 @@ func assignCheckNames(ctx context.Context, database *schemamodel.Database, diale
 	for _, table := range assigned.Tables {
 		scope := checkNameScope(table, dialect)
 		for _, name := range ColumnCheckNames(table, assigned.Fields, assigned.Constraints, dialect) {
-			takenIn[scope][name] = struct{}{}
+			takenIn[scope].add(name)
 		}
 	}
 	for _, table := range assigned.Tables {
@@ -146,18 +147,15 @@ func unnamedColumnCheck(field schemamodel.Field) bool {
 // declaration leaves unnamed the name [AssignDefaultCheckNames] gives it,
 // numbered past the names taken in the scope of its table, and adds the name
 // there. The tables are read in order, and the columns of each in order.
-func nameColumnChecks(database *schemamodel.Database, takenIn map[string]map[string]struct{}, dialect string) {
+func nameColumnChecks(database *schemamodel.Database, takenIn map[string]takenNames, dialect string) {
 	for _, table := range database.Tables {
 		taken := takenIn[checkNameScope(table, dialect)]
 		for i, field := range database.Fields {
 			if field.StructName != table.StructName || !unnamedColumnCheck(field) {
 				continue
 			}
-			name := numberedName(DefaultCheckName(table.Name, field.Name), func(candidate string) bool {
-				_, used := taken[candidate]
-				return used
-			})
-			taken[name] = struct{}{}
+			name := numberedName(DefaultCheckName(table.Name, field.Name), taken.has)
+			taken.add(name)
 			database.Fields[i].CheckName, database.Fields[i].CheckNameDerived = name, true
 		}
 	}
@@ -183,7 +181,8 @@ func writesHashedCheckNames(dialect string) bool {
 // hash that differs from one database to the next
 // ([descriptor.ConstraintNamingServerHash]): [pgname.Check] of condition over
 // columns, the table's column names, on the bare name of table, numbered past
-// every name taken answers true for. Measured on SQL Server 2025, an unnamed
+// every name taken answers true for. taken compares names without case, as
+// [takenNames] does on this server. Measured on SQL Server 2025, an unnamed
 // CHECK (n > 0) on items is held as CK__items__n__4CA06362, and the name
 // written here is items_n_check. It answers false on any other dialect.
 //
@@ -199,6 +198,47 @@ func WrittenTableCheckName(dialect, table, condition string, columns []string, t
 		return "", false
 	}
 	return pgname.Check(tableLeaf(table), condition, columns, taken), true
+}
+
+// takenNames is the set of constraint names one scope holds
+// ([checkNameScope]), compared as a name has to be passed over on the dialect
+// that built it.
+//
+// On a server that would name a constraint with a hash
+// ([writesHashedCheckNames]), SQL Server, names compare without case.
+// Measured on SQL Server 2025, whether t_n_check and T_N_CHECK are one name
+// follows the database's collation, and the default,
+// SQL_Latin1_General_CP1_CI_AS, refuses the second with error 2714. Passing
+// over a name another case holds is right under every collation: under a
+// case-sensitive one it only skips a name that was free. Elsewhere names
+// compare exactly.
+type takenNames struct {
+	fold  bool
+	names map[string]struct{}
+}
+
+// newTakenNames answers an empty set for dialect.
+func newTakenNames(dialect string) takenNames {
+	return takenNames{fold: writesHashedCheckNames(dialect), names: make(map[string]struct{})}
+}
+
+// has reports whether the set holds name.
+func (t takenNames) has(name string) bool {
+	_, held := t.names[t.key(name)]
+	return held
+}
+
+// add puts name in the set.
+func (t takenNames) add(name string) {
+	t.names[t.key(name)] = struct{}{}
+}
+
+// key is name as the set compares it.
+func (t takenNames) key(name string) string {
+	if t.fold {
+		return strings.ToLower(name)
+	}
+	return name
 }
 
 // checkNameScope is the namespace the name of a CHECK of table has to be
@@ -219,11 +259,11 @@ func checkNameScope(table schemamodel.Table, dialect string) string {
 // pairing matches, as [AssignCheckNamesAgainst] says, and adds the names it
 // gives to taken.
 func pairHeldChecks(
-	ctx context.Context, database *schemamodel.Database, table schemamodel.Table, taken map[string]struct{}, pairing CheckPairing,
+	ctx context.Context, database *schemamodel.Database, table schemamodel.Table, taken takenNames, pairing CheckPairing,
 ) error {
 	var candidates []HeldCheck
 	for _, held := range pairing.Held(table) {
-		if _, declared := taken[held.Name]; !declared && strings.TrimSpace(held.Name) != "" {
+		if !taken.has(held.Name) && strings.TrimSpace(held.Name) != "" {
 			candidates = append(candidates, held)
 		}
 	}
@@ -253,7 +293,7 @@ func pairHeldChecks(
 				continue
 			}
 			database.Constraints[i].Name = held.Name
-			taken[held.Name] = struct{}{}
+			taken.add(held.Name)
 			paired[j] = true
 			break
 		}
@@ -270,17 +310,14 @@ func pairHeldChecks(
 // CHECK a description read under a name the server chose
 // ([schemamodel.Constraint.ServerNamed]) stays unnamed, as its declaration
 // was.
-func nameTableChecks(database *schemamodel.Database, table schemamodel.Table, taken map[string]struct{}, dialect string) {
+func nameTableChecks(database *schemamodel.Database, table schemamodel.Table, taken takenNames, dialect string) {
 	var columns []string
 	for _, field := range database.Fields {
 		if field.StructName == table.StructName {
 			columns = append(columns, field.Name)
 		}
 	}
-	used := func(name string) bool {
-		_, held := taken[name]
-		return held
-	}
+	used := taken.has
 	ordinal := 0
 	for i, constraint := range database.Constraints {
 		if !unnamedCheck(constraint) || constraint.ServerNamed || !ConstraintBelongsToTable(constraint, table) {
@@ -294,7 +331,7 @@ func nameTableChecks(database *schemamodel.Database, table schemamodel.Table, ta
 			name = tableCheckConstraintName(table.Name, ordinal)
 			ordinal++
 		}
-		taken[name] = struct{}{}
+		taken.add(name)
 		database.Constraints[i].Name = name
 		database.Constraints[i].NameDerived = true
 	}

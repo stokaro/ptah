@@ -153,9 +153,11 @@ func TestAssignDefaultCheckNames_NamesAnUnnamedCheckOnSQLServer(t *testing.T) {
 
 // SQL Server keeps constraint names per schema and names a column CHECK nobody
 // named with a hash, so Ptah writes `<table>_<column>_check` on the field and
-// marks it derived, numbered past every name of the schema: measured on SQL
-// Server 2025, t_n_check1 on t beside u's CONSTRAINT t_n_check1 fails with
-// error 2714. A name the column writes is kept, and the input is not modified.
+// marks it derived, numbered past every name of the schema, compared without
+// case: measured on SQL Server 2025, t_n_check1 on t beside u's CONSTRAINT
+// t_n_check1 fails with error 2714, and t_n_check beside T_N_CHECK does too
+// under the default collation. A name the column writes is kept, and the input
+// is not modified.
 func TestAssignDefaultCheckNames_NamesAColumnCheckOnSQLServer(t *testing.T) {
 	for _, test := range []struct {
 		name  string
@@ -174,6 +176,11 @@ func TestAssignDefaultCheckNames_NamesAColumnCheckOnSQLServer(t *testing.T) {
 		{
 			name:  "a name another table of the schema declares is passed over",
 			given: []schemamodel.Constraint{check("u", "t_v_check", "id > 0")},
+			want:  "t_v_check1", wantDerived: true,
+		},
+		{
+			name:  "a name another table declares in another case is passed over",
+			given: []schemamodel.Constraint{check("u", "T_V_CHECK", "id > 0")},
 			want:  "t_v_check1", wantDerived: true,
 		},
 		{

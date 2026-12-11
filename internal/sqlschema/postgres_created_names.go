@@ -234,9 +234,10 @@ func nameConstraintsForTheServer(database, base *schemamodel.Database, table sch
 // states for every source, and claims it in the constraint namespace. It is
 // the same rule a Go entity's CHECK is named by, so a CHECK declared in either
 // form takes one name. A dialect the rule does not cover leaves the CHECK
-// unnamed.
+// unnamed. The name passes over a name the namespace holds in any case, as
+// the rule says.
 func claimWrittenCheckName(table, expression string, columns []string, constraints pgnamespace.Names, sourcePlatform string) string {
-	name, written := schemaprep.WrittenTableCheckName(sourcePlatform, table, expression, columns, constraints.Taken)
+	name, written := schemaprep.WrittenTableCheckName(sourcePlatform, table, expression, columns, constraints.TakenWithoutCase)
 	if written {
 		constraints.Claim(name)
 	}

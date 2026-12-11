@@ -880,13 +880,17 @@ A `UNIQUE` on the table with no name, in a SQL schema file, takes
 `<table>_<columns>_key`, for the same reason as a primary key. A `CHECK` on the table
 with no name takes `<table>_<column>_check` when its condition reads one column and
 `<table>_check` otherwise, in a SQL schema file and in a Go entity alike. Each is
-numbered past a name the schema holds. A `CHECK` written on a column with no name
-takes `<table>_<column>_check`, numbered past every name the schema declares, and an
-unnamed one on the table that reads the same column is numbered past it:
-`n int CHECK (n > 0), CHECK (n < 100)` holds `t_n_check` and `t_n_check1`. Constraint
-names are unique in a schema, so a `CHECK` on column `n` of `t` takes `t_n_check1` where
-another table declares `t_n_check`. A `UNIQUE` written on a column keeps the name the
-server gives it.
+numbered past a name the schema holds. A `UNIQUE` written on a column keeps the name
+the server gives it.
+
+A `CHECK` written on a column with no name takes `<table>_<column>_check`, numbered
+past every name the schema declares, and an unnamed one on the table that reads the
+same column is numbered past it: `n int CHECK (n > 0), CHECK (n < 100)` holds
+`t_n_check` and `t_n_check1`. Constraint names are unique in a schema, so a `CHECK` on
+column `n` of `t` takes `t_n_check1` where another table declares `t_n_check`. The
+names compare without case, because the default collation,
+`SQL_Latin1_General_CP1_CI_AS`, refuses `t_n_check` beside `T_N_CHECK` with error 2714.
+Under a case-sensitive collation this only passes over a name that was free.
 
 `schema inspect` writes a `CHECK` the server named as a `check` block with no label.
 The block takes `<table>_check`, numbered `<table>_check_2` and on past every name the

@@ -10,6 +10,8 @@
 package pgnamespace
 
 import (
+	"strings"
+
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -29,6 +31,19 @@ type Names map[string]struct{}
 func (n Names) Taken(name string) bool {
 	_, found := n[name]
 	return found
+}
+
+// TakenWithoutCase reports whether the namespace holds name in any case. A
+// server whose constraint names compare as its collation does, SQL Server,
+// refuses T_N_CHECK beside t_n_check under its default collation, so a name it
+// derives passes over both.
+func (n Names) TakenWithoutCase(name string) bool {
+	for held := range n {
+		if strings.EqualFold(held, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // Claim adds name to the namespace. An empty name is none.
