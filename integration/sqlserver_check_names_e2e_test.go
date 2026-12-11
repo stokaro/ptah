@@ -520,6 +520,215 @@ func TestMigrationsNumberASQLServerColumnCheckPastASecurityPolicy_HappyPath(t *t
 	c.Assert(down, qt.DeepEquals, []string{"1 0 0 ([n]>(0))"})
 }
 
+// TestMigrationsReleaseASQLServerNameHolderAheadOfTheCheck_HappyPath widens
+// t.n under a CHECK the server named, which comes back as t_n_check, while the
+// database holds an object named t_n_check in the namespace of dbo, and runs
+// the migration through a whole cycle: up, down and up again.
+//
+// The source leaves out a synonym (zsyn4) or, written in Go, a security
+// policy (zpol4), so the plan drops it. The up drops it ahead of the column
+// change and the CHECK takes the plain name; the down drops the CHECK and
+// creates the holder again. Counted as a holder the plan keeps, the CHECK is
+// t_n_check1 and the next plan renames it; dropped with the other feature
+// removals, after the column change, the holder still has the name when the
+// CHECK is added, and the up fails with error 2714.
+//
+// The control keeps the synonym, so the CHECK takes t_n_check1 on each up.
+func TestMigrationsReleaseASQLServerNameHolderAheadOfTheCheck_HappyPath(t *testing.T) {
+	synonymHeld := []string{
+		"CREATE TABLE u (id int PRIMARY KEY)",
+		"CREATE SYNONYM t_n_check FOR dbo.u",
+		"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))",
+		"INSERT INTO t VALUES (1, 5)",
+	}
+	function := "CREATE FUNCTION dbo.fn_rls(@o int) RETURNS TABLE WITH SCHEMABINDING AS RETURN SELECT 1 AS ok WHERE @o = 1"
+	tests := []struct {
+		name        string
+		held        []string
+		desiredSQL  string
+		desiredGo   string
+		restoredSQL string
+		restoredGo  string
+		up          []string
+		down        []string
+		holders     []string
+	}{
+		{
+			name: "zsyn4: a synonym the file leaves out",
+			held: synonymHeld,
+			desiredSQL: "CREATE TABLE u (id int PRIMARY KEY);\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n",
+			restoredSQL: strings.Join(synonymHeld, ";\n") + ";\n",
+			up:          []string{"t t_n_check ([n]>(0))"},
+			down:        []string{"1 0 0 ([n]>(0))"},
+			holders:     []string{"SYNONYM dbo.t_n_check"},
+		},
+		{
+			name: "zpol4: a security policy the Go source leaves out",
+			held: []string{
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0), owner int)",
+				"INSERT INTO t VALUES (1, 5, 1)",
+				function,
+				"CREATE SECURITY POLICY t_n_check ADD FILTER PREDICATE dbo.fn_rls(owner) ON dbo.t WITH (STATE = ON)",
+			},
+			desiredGo:   sqlServerCheckedTable("BIGINT", ""),
+			restoredSQL: function + ";\n",
+			restoredGo:  sqlServerCheckedTable("INT", `//ptah:schema:rls:policy name="t_n_check" table="dbo.t" using="dbo.fn_rls(owner)" dialects="sqlserver"`),
+			up:          []string{"t t_n_check ([n]>(0))"},
+			down:        []string{"1 0 0 ([n]>(0))"},
+			holders:     []string{"SECURITY_POLICY dbo.t_n_check"},
+		},
+		{
+			name: "control: a synonym the file keeps",
+			held: synonymHeld,
+			desiredSQL: "CREATE TABLE u (id int PRIMARY KEY);\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n" +
+				"CREATE SYNONYM t_n_check FOR dbo.u;\n",
+			restoredSQL: strings.Join(synonymHeld, ";\n") + ";\n",
+			up:          []string{"t t_n_check1 ([n]>(0))"},
+			down:        []string{"1 0 0 ([n]>(0))"},
+			holders:     []string{"SYNONYM dbo.t_n_check"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := sqlServerSources(c, test.desiredSQL, test.desiredGo)
+			restored := sqlServerSources(c, test.restoredSQL, test.restoredGo)
+
+			cycle := sqlServerMigrationCycle(c, test.held, desired, restored)
+
+			c.Assert(cycle.up, qt.DeepEquals, test.up)
+			c.Assert(cycle.down, qt.DeepEquals, test.down)
+			c.Assert(cycle.holders, qt.DeepEquals, test.holders)
+			c.Assert(cycle.again, qt.DeepEquals, test.up)
+		})
+	}
+}
+
+// sqlServerCheckedTable is a Go source of the table t with a CHECK nobody
+// named on n, of type n, under the annotation above when it is not empty.
+func sqlServerCheckedTable(n, above string) string {
+	return "package models\n\n" + above + `
+//ptah:schema:table name="t"
+type T struct {
+	//ptah:schema:field name="id" type="INT" primary="true"
+	ID int
+	//ptah:schema:field name="n" type="` + n + `" check="n > 0"
+	N int64
+	//ptah:schema:field name="owner" type="INT"
+	Owner int
+}
+`
+}
+
+// sqlServerSources writes a SQL schema file of sqlText and a Go entity
+// directory of goText, each only when it is not empty, and answers the source
+// flags of `migrations generate` that read them.
+func sqlServerSources(c *qt.C, sqlText, goText string) []string {
+	c.Helper()
+	var flags []string
+	if goText != "" {
+		models := filepath.Join(c.TempDir(), "models")
+		c.Assert(os.MkdirAll(models, 0o750), qt.IsNil)
+		c.Assert(os.WriteFile(filepath.Join(models, "models.go"), []byte(goText), 0o600), qt.IsNil)
+		flags = append(flags, "--root-dir", models)
+	}
+	if sqlText != "" {
+		flags = append(flags, "--schema-file", sqlServerSchemaFile(c, sqlText))
+	}
+	return flags
+}
+
+// sqlServerCycle is what a migration through a whole cycle leaves: the CHECKs
+// after the first up, after the down and after the second up, and the
+// synonyms and security policies after the down.
+type sqlServerCycle struct {
+	up, down, again, holders []string
+}
+
+// sqlServerMigrationCycle builds a database with the held statements and
+// generates the migration of the desired source flags against it. It applies
+// the migration, rolls it back to version 0, and generates and applies the
+// migration again. It asserts that each step succeeds and that a migration
+// generated after each up from desired, and after the down from restored,
+// finds the schema synced.
+//
+// The second up generates its migration again rather than applying the first
+// one twice: the first drops the CHECK under the name the server gave it, and
+// the CHECK the down adds back takes another.
+func sqlServerMigrationCycle(c *qt.C, held, desired, restored []string) sqlServerCycle {
+	c.Helper()
+	database := sqlServerTableOf(c, held...)
+	migrations := sqlServerGeneratedMigration(c, database, desired)
+	var cycle sqlServerCycle
+	sqlServerMigrationsUp(c, database, migrations)
+	cycle.up = sqlServerNamedCheckRows(c, database)
+	sqlServerSyncedWith(c, database, desired)
+	rolledBack := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "down", "--db-url", database,
+		"--migrations-dir", migrations, "--target", "0", "--confirm")
+	c.Assert(rolledBack.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", rolledBack.Stdout, rolledBack.Stderr))
+	cycle.down = sqlServerCheckRows(c, database)
+	cycle.holders = sqlServerNameHolderRows(c, database)
+	sqlServerSyncedWith(c, database, restored)
+	sqlServerMigrationsUp(c, database, sqlServerGeneratedMigration(c, database, desired))
+	cycle.again = sqlServerNamedCheckRows(c, database)
+	sqlServerSyncedWith(c, database, desired)
+	return cycle
+}
+
+// sqlServerGeneratedMigration generates the migration of the source flags
+// against the database at url into a directory of its own, asserts that it
+// succeeds, and answers the directory.
+func sqlServerGeneratedMigration(c *qt.C, url string, sources []string) string {
+	c.Helper()
+	migrations := filepath.Join(c.TempDir(), "migrations")
+	generated := clirun.Run(c, clirun.Ptah, clirun.Options{},
+		append([]string{"migrations", "generate", "--db-url", url, "--migrations-dir", migrations}, sources...)...,
+	)
+	c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated.Stdout, generated.Stderr))
+	return migrations
+}
+
+// sqlServerMigrationsUp applies the migrations directory to the database at
+// url and asserts that it succeeds.
+func sqlServerMigrationsUp(c *qt.C, url, migrations string) {
+	c.Helper()
+	applied := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", url,
+		"--migrations-dir", migrations, "--allow-destructive")
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+}
+
+// sqlServerSyncedWith asserts that a migration generated against the
+// database at url from the source flags finds the schema synced.
+func sqlServerSyncedWith(c *qt.C, url string, sources []string) {
+	c.Helper()
+	again := clirun.Run(c, clirun.Ptah, clirun.Options{},
+		append([]string{"migrations", "generate", "--db-url", url, "--migrations-dir", filepath.Join(c.TempDir(), "again")}, sources...)...,
+	)
+	c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
+	c.Assert(again.Stdout, qt.Contains, "Schema is synced with")
+}
+
+// sqlServerNameHolderRows answers the synonyms and security policies of the
+// database at url, as `kind schema.name` rows in order.
+func sqlServerNameHolderRows(c *qt.C, url string) []string {
+	c.Helper()
+	rows, err := connectDevDialect(c, url).QueryContext(c.Context(), `
+		SELECT CONCAT(type_desc COLLATE DATABASE_DEFAULT, ' ', SCHEMA_NAME(schema_id) COLLATE DATABASE_DEFAULT, '.', name COLLATE DATABASE_DEFAULT)
+		FROM sys.objects WHERE type IN ('SN', 'SP') ORDER BY 1`)
+	c.Assert(err, qt.IsNil)
+	defer rows.Close()
+	var holders []string
+	for rows.Next() {
+		var holder string
+		c.Assert(rows.Scan(&holder), qt.IsNil)
+		holders = append(holders, holder)
+	}
+	c.Assert(rows.Err(), qt.IsNil)
+	return holders
+}
+
 // TestMigrationsChangeASQLServerColumnUnderACheckNameAnotherTableGivesUp_HappyPath
 // widens n under a CHECK the server named, which comes back as t_n_check,
 // while u holds a constraint of that name that the file drops: a CHECK, in

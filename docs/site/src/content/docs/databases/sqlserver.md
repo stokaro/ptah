@@ -916,10 +916,13 @@ sequences, routines, triggers, synonyms and security policies of the schema. So 
 - a function, a procedure or a trigger;
 - a synonym or a security policy, declared or held by the database.
 
-A synonym or a security policy the database holds counts even where the plan
-keeps it without a declaration, as it keeps a security policy a SQL schema file
-cannot describe. An index name does not count, because SQL Server keeps index
-names per table. The names compare without case, because the default collation,
+A synonym or a security policy the database holds counts where the plan keeps it
+without a declaration, as it keeps a security policy a SQL schema file cannot
+describe. One the plan drops, because the source describes every object of its kind
+and leaves it out, does not count: the plan drops it ahead of the column changes, so
+the `CHECK` takes `t_n_check`, and the rollback creates it again after it drops the
+`CHECK`. An index name does not count, because SQL Server keeps index names per
+table. The names compare without case, because the default collation,
 `SQL_Latin1_General_CP1_CI_AS`, refuses `t_n_check` beside `T_N_CHECK` with error
 2714. Under a case-sensitive collation this only passes over a name that was free.
 

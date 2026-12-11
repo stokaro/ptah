@@ -1417,7 +1417,9 @@ func appendCheckNamesPastHeldObjects(names []string, desired *schemamodel.Databa
 	if desired == nil || database == nil || len(schemaext.SchemaNames(database.FeatureObjects)) == 0 {
 		return names
 	}
-	named := schemaprep.AssignConstraintNamesBeside(desired, dialect, schemaprep.HeldFeatureObjects{Objects: database.FeatureObjects, Dialect: dialect})
+	named := schemaprep.AssignConstraintNamesBeside(desired, dialect, schemaprep.HeldFeatureObjects{
+		Objects: database.FeatureObjects, Declared: desired.FeatureCoverage, Held: database.FeatureCoverage, Dialect: dialect,
+	})
 	for _, field := range named.Fields {
 		if field.CheckName != "" {
 			names = append(names, field.CheckName)
