@@ -209,6 +209,7 @@
   "/testing/ci/",
   "/testing/migrations-and-schema/",
   "/testing/overview/",
+  "/testing/profile-migrations/",
   "/versioned/apply/",
   "/versioned/checkpoints/",
   "/versioned/drift/",

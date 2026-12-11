@@ -155,6 +155,14 @@ type Step struct {
 	// position is what makes it useful: a message between two statements says
 	// which one is about to run.
 	Log string `yaml:"log"`
+	// Profile marks the step as the change a profiled run measures. It is a
+	// marker, not an action: the step still performs exactly one of the
+	// actions above. A run without [Options.Profile] or
+	// [SchemaOptions.Profile] ignores it, and a run with profiling records
+	// every unmarked step before the first marked one as data preparation and
+	// measures only the marked steps. A cleanup step and a log step cannot be
+	// marked.
+	Profile bool `yaml:"profile"`
 }
 
 // SchemaSourceStep establishes the database state a schema source describes.
@@ -457,6 +465,10 @@ func (c Case) validate() error {
 		if err := c.Cleanup[i].validate(); err != nil {
 			return fmt.Errorf("test case %q, cleanup step %d: %w", c.Name, i+1, err)
 		}
+		if c.Cleanup[i].Profile {
+			return fmt.Errorf("test case %q, cleanup step %d: profile marks a change to measure, "+
+				"and a cleanup step undoes the case rather than making one", c.Name, i+1)
+		}
 	}
 	return nil
 }
@@ -472,6 +484,9 @@ func (s Step) validate() error {
 		return fmt.Errorf(
 			"step must set exactly one of migrate_to, apply_schema, exec, seed, assert, "+
 				"establish_schema, or apply_plan, but %d are set", setCount)
+	}
+	if s.Profile && kind == stepKindLog {
+		return fmt.Errorf("profile marks a change to measure, and a log step reaches no database")
 	}
 	if kind == stepKindMigrateTo {
 		return validateMigrateToTarget(s.MigrateTo)

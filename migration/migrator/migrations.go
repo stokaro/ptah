@@ -22,6 +22,7 @@ import (
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/sqliterebuild"
 	"ptah.run/internal/txrequire"
+	"ptah.run/migration/internal/stmttrace"
 	"ptah.run/migration/migrationfile"
 )
 
@@ -1421,7 +1422,10 @@ func executeMigrationFileSQL(
 		if migrationStatementAlreadyApplied(ctx, event.Index) {
 			continue
 		}
-		if err := runMigrationFileStatement(ctx, conn, event, hooks, interceptorDirectives); err != nil {
+		traced := stmttrace.Statement{File: filename, Index: event.Index, Total: event.Total, SQL: stmt}
+		if err := stmttrace.Run(ctx, traced, func() error {
+			return runMigrationFileStatement(ctx, conn, event, hooks, interceptorDirectives)
+		}); err != nil {
 			return err
 		}
 	}

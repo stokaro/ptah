@@ -231,6 +231,15 @@ not accepted because their security effects can be cluster-scoped.
 See [Database test commands](../../reference/test-cases/) for the exact flags,
 step scopes, assertions, reports, and exit contract.
 
+## Profiling
+
+On PostgreSQL 13 and later, `--profile` measures the steps a case marks with
+`profile: true`: the locks they hold, the tables the server rewrites, the
+relations that get new storage, and the stored-size growth. Each case then runs
+in a database the run creates on the `--db-url` server. Limits such as
+`--profile-fail-on-rewrite` and `--profile-fail-on-storage-change` fail a case
+in CI. [Profile a migration](../profile-migrations/) walks through a run.
+
 ## Embedding
 
 The runner is exported as `ptah.run/migration/dbtest`

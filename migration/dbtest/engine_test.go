@@ -546,3 +546,35 @@ func TestRunMigrationTest_CanceledContext(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, context.Canceled)
 	c.Assert(report, qt.IsNil)
 }
+
+// TestReport_CarriesWarningsInEveryFormat pins where a case's warnings appear,
+// and that a case without one renders exactly as a report without the field:
+// the HTML closes the case's step list directly.
+func TestReport_CarriesWarningsInEveryFormat(t *testing.T) {
+	c := qt.New(t)
+	warning := "drop scratch database ptah_scratch_1: ERROR: must be a superuser to terminate superuser process"
+	report := &dbtest.Report{Cases: []dbtest.CaseResult{
+		{Name: "kept", Passed: true, Warnings: []string{warning}},
+		{Name: "dropped", Passed: true},
+	}}
+
+	c.Assert(report.Warnings(), qt.DeepEquals, []string{`case "kept": ` + warning})
+	c.Assert(report.Text(), qt.Contains, "PASS  case \"kept\"\n    WARNING  "+warning+"\n")
+	jsonOut, err := report.JSON()
+	c.Assert(err, qt.IsNil)
+	var parsed struct {
+		Cases []struct {
+			Warnings []string `json:"warnings"`
+		} `json:"cases"`
+	}
+	c.Assert(json.Unmarshal([]byte(jsonOut), &parsed), qt.IsNil)
+	c.Assert(parsed.Cases, qt.HasLen, 2)
+	c.Assert(parsed.Cases[0].Warnings, qt.DeepEquals, []string{warning})
+	c.Assert(parsed.Cases[1].Warnings, qt.IsNil)
+	htmlOut, err := report.HTML()
+	c.Assert(err, qt.IsNil)
+	c.Assert(htmlOut, qt.Contains, `</ul>
+  <div class="detail">WARNING drop scratch database ptah_scratch_1: ERROR: must be a superuser to terminate superuser process</div>
+</div>`)
+	c.Assert(htmlOut, qt.Contains, "</ul>\n</div>")
+}
