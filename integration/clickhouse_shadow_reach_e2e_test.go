@@ -1737,13 +1737,17 @@ func TestCheckpointShadowReplaysUnderAProfileAtTheDefaultsE2E(t *testing.T) {
 	}
 }
 
+// cutByTime is an INSERT that runs for about 3 s and sets the overflow mode
+// of max_execution_time to break. Measured on both lines, it stores none of
+// its 3000 rows under max_execution_time = 1 and returns success, and every
+// row without the limit.
+const cutByTime = "INSERT INTO local_t SELECT toString(number) FROM numbers(3000) WHERE sleepEachRow(0.001) = 0 " +
+	"SETTINGS timeout_overflow_mode = 'break', max_threads = 1, max_block_size = 100"
+
 // A statement that sets the overflow mode of a limit the dev URL bounds to
 // break stops at the URL's bound and returns success, keeping what it has, so
-// the replay refuses it, on a run that trusts its SQL too. Measured on both
-// lines, the history stores 65409 of 100000 rows under max_rows_to_sort = 10.
+// the replay refuses it, on a run that trusts its SQL too.
 func TestCheckpointShadowRefusesAStatementCutAtTheSessionLimitE2E(t *testing.T) {
-	const sorted = "INSERT INTO local_t SELECT toString(number) FROM numbers(100000) ORDER BY number DESC " +
-		"SETTINGS sort_overflow_mode = 'break'"
 	tests := []struct {
 		name   string
 		engine dbtarget.Engine
@@ -1761,19 +1765,19 @@ func TestCheckpointShadowRefusesAStatementCutAtTheSessionLimitE2E(t *testing.T) 
 			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 			dir := writeStepDirectory(c, [][]string{
 				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
-				{sorted},
+				{cutByTime},
 			})
 
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(os.Environ(), test.env...)},
 				"migrations", "checkpoint",
 				"--migrations-dir", dir,
-				"--shadow-db", shadow+"?max_rows_to_sort=10",
+				"--shadow-db", shadow+"?max_execution_time=1",
 				"--dry-run",
 			)
 
 			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
-			c.Assert(got.Stderr, qt.Matches, `(?s).*rejects sort_overflow_mode setting because the dev session bounds `+
-				`max_rows_to_sort, so the statement stops at that bound.*`)
+			c.Assert(got.Stderr, qt.Matches, `(?s).*rejects timeout_overflow_mode setting because the dev session bounds `+
+				`max_execution_time, so the statement stops at that bound.*`)
 		})
 	}
 }
@@ -1782,8 +1786,6 @@ func TestCheckpointShadowRefusesAStatementCutAtTheSessionLimitE2E(t *testing.T) 
 // where the dev URL bounds no limit its overflow mode cuts, and where it
 // bounds one of another mode.
 func TestCheckpointShadowReplaysAStatementWithACutModeE2E(t *testing.T) {
-	const sorted = "INSERT INTO local_t SELECT toString(number) FROM numbers(100000) ORDER BY number DESC " +
-		"SETTINGS sort_overflow_mode = 'break'"
 	tests := []struct {
 		name       string
 		engine     dbtarget.Engine
@@ -1801,7 +1803,7 @@ func TestCheckpointShadowReplaysAStatementWithACutModeE2E(t *testing.T) {
 			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 			dir := writeStepDirectory(c, [][]string{
 				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
-				{sorted},
+				{cutByTime},
 			})
 
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(os.Environ(), "PTAH_TRUST_REPLAY_SQL=1")},
