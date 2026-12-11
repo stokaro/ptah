@@ -237,7 +237,16 @@ func TestWriterDropAllTablesDropsEveryEngineLive(t *testing.T) {
 			}
 
 			// The plan a cleanup shows names what the reset drops: the reader's
-			// tables and views, and the writer's catalog for the rest.
+			// tables and views, and the writer's catalog for the rest, the
+			// storage table of the materialized view among them, named after
+			// the view's UUID.
+			var storedUUID string
+			err = db.QueryRowContext(
+				t.Context(),
+				"SELECT toString(uuid) FROM system.tables WHERE database = ? AND name = 'stored'",
+				database,
+			).Scan(&storedUUID)
+			c.Assert(err, qt.IsNil)
 			address.Path = "/" + database
 			conn, err := dbschema.ConnectToDatabase(t.Context(), address.String())
 			c.Assert(err, qt.IsNil)
@@ -252,6 +261,7 @@ func TestWriterDropAllTablesDropsEveryEngineLive(t *testing.T) {
 			c.Assert(planned, qt.DeepEquals, []string{
 				"dictionary lookup",
 				"materialized_view stored",
+				"table .inner_id." + storedUUID,
 				"table buffered",
 				"table distributed",
 				"table enriched",
