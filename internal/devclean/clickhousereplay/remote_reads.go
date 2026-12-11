@@ -309,7 +309,7 @@ func readNameSet(ctx context.Context, session replay.Session, query string) (map
 	if err := session.QueryRowContext(ctx, query).Scan(&text); err != nil {
 		return nil, clickhousereadfailure.Annotate(err, clickhousereadfailure.UnknownURL())
 	}
-	names := map[string]bool{}
+	names := make(map[string]bool)
 	for line := range strings.Lines(text) {
 		names[strings.TrimSuffix(line, "\n")] = true
 	}

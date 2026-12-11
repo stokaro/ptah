@@ -5,6 +5,7 @@ package integration_test
 import (
 	"net/url"
 	"regexp"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -12,9 +13,13 @@ import (
 	"ptah.run/internal/dbtarget"
 )
 
+// dropTail ends every drop of a ClickHouse cleanup: SYNC, and the settings
+// that lift the drop size limits a server's configuration can set.
+const dropTail = " SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"
+
 // droppedObject is the end of a planned ClickHouse drop: the object's own
-// name, after the database where the drop names one, and SYNC.
-var droppedObject = regexp.MustCompile("`[^`]+` SYNC$")
+// name, after the database where the drop names one, and [dropTail].
+var droppedObject = regexp.MustCompile("`[^`]+`" + regexp.QuoteMeta(dropTail) + "$")
 
 // TestDBDropAllDryRunListsClickHouseDropsInLoadingOrderE2E plans `ptah db
 // drop-all --dry-run` over a ClickHouse database whose objects need one
@@ -60,9 +65,9 @@ func TestDBDropAllDryRunListsClickHouseDropsInLoadingOrderE2E(t *testing.T) {
 			c.Assert(plan.ExitCode, qt.Equals, 0, historyComment(plan))
 			var order []string
 			for _, change := range plannedCleanupChanges(plan.Stdout) {
-				order = append(order, droppedObject.FindString(change))
+				order = append(order, strings.TrimSuffix(droppedObject.FindString(change), dropTail))
 			}
-			c.Assert(order, qt.DeepEquals, []string{"`lookup_table` SYNC", "`enriched` SYNC", "`lookup` SYNC", "`source` SYNC"},
+			c.Assert(order, qt.DeepEquals, []string{"`lookup_table`", "`enriched`", "`lookup`", "`source`"},
 				qt.Commentf("%s", plan.Stdout))
 			c.Assert(dropped.ExitCode, qt.Equals, 0, historyComment(dropped))
 			c.Assert(catalogReadBack(c, target, []string{heldTables}), qt.DeepEquals, [][]string{{}})

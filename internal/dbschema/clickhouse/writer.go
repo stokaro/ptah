@@ -342,7 +342,7 @@ func readCleanupObjects(ctx context.Context, q dbreset.Querier, database string)
 	defer rows.Close()
 
 	var objects []cleanupObject
-	storages := map[string]bool{}
+	storages := make(map[string]bool)
 	for rows.Next() {
 		var database, name, engine, createSQL, uuid string
 		var dependentDatabases, dependentNames []string
