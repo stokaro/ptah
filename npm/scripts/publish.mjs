@@ -16,13 +16,13 @@ function manifest(directory) {
   return JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'));
 }
 
-// distTag is the dist-tag a version is published under, or undefined for the
-// default. A publish that names no tag moves `latest`, and npm refuses one for
-// a prerelease, so a prerelease goes out as `next` and `latest` stays on the
-// newest release. A release keeps the default, which also keeps npm's refusal
-// of a version lower than the one `latest` names.
+// distTag is the dist-tag a version is published under. A publish that names
+// no tag moves `latest`, and npm refuses one for a version lower than the one
+// `latest` names. This branch releases an older version, so it goes out under a
+// tag of its own. The tag is not `v0.35`, because npm refuses a dist-tag that
+// reads as a version range.
 function distTag(version) {
-  return /^\d+\.\d+\.\d+-/.test(version) ? 'next' : undefined;
+  return /^\d+\.\d+\.\d+-/.test(version) ? 'next' : 'release-0.35';
 }
 
 function publish(directory, packed, dryRun) {
