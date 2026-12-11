@@ -354,7 +354,7 @@ func (g *Graph) ScheduleSteps(ctx context.Context, features Result) ([]plangraph
 				}
 			}
 			window, err := g.window(features.Phases[step.ID], drops, rebuilds)
-			if !rebuilds && g.releases(features.Phases[step.ID], step.Effects) {
+			if g.releases(features.Phases[step.ID], step.Effects) {
 				window = g.windows[releaseWindow]
 			}
 			if err != nil {
@@ -386,8 +386,7 @@ func (g *Graph) ScheduleSteps(ctx context.Context, features Result) ([]plangraph
 // releases reports whether a step of phase with effects joins the release
 // window ([ReleaseWindow]): a dependent step that drops an object whose name
 // a common statement takes, and creates or changes nothing. It may read what
-// the dropped object binds, which exists before the plan runs. The caller
-// leaves out a drop a feature step creates again, which its owner orders.
+// the dropped object binds, which exists before the plan runs.
 func (g *Graph) releases(phase featureplan.Phase, effects []plangraph.Effect) bool {
 	if g.takes == nil || phase != featureplan.PhaseDependent {
 		return false

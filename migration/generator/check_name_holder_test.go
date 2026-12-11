@@ -21,7 +21,7 @@ func holderStatements(nodes []ast.Node) []string {
 		statements = append(statements, columnChangeStatements([]ast.Node{node})...)
 		if extension, ok := node.(*ast.ExtensionStatement); ok {
 			if operation, ok := extension.Payload.(*synonym.Operation); ok {
-				statements = append(statements, string(operation.Action)+" synonym "+operation.Synonym.Name)
+				statements = append(statements, string(operation.Action)+" synonym "+operation.Synonym.Schema+"."+operation.Synonym.Name)
 			}
 		}
 	}
@@ -31,6 +31,15 @@ func holderStatements(nodes []ast.Node) []string {
 // synonymFixture is a synonym dbo.t_n_check for dbo.t.
 func synonymFixture() synonym.Synonym {
 	return synonym.Synonym{Schema: "dbo", Name: "t_n_check", Target: "dbo.t"}
+}
+
+// observedSynonyms is the database's synonym of each schema.name for dbo.t.
+func observedSynonyms(names ...[2]string) []schemaext.Object {
+	objects := make([]schemaext.Object, 0, len(names))
+	for _, name := range names {
+		objects = append(objects, synonym.ObservedObject(synonym.ObservedSynonym{Synonym: synonym.Synonym{Schema: name[0], Name: name[1], Target: "dbo.t"}}))
+	}
+	return objects
 }
 
 // TestSQLServerCheckBesideASynonymThePlanDrops_HappyPath changes the type of
@@ -43,10 +52,14 @@ func synonymFixture() synonym.Synonym {
 // keeps, the CHECK is t_n_check1 and the next plan renames it; dropped after
 // the column change, the synonym still has the name when the CHECK is added,
 // and the ADD fails with error 2714.
+//
+// Only that synonym moves: the plan drops s2.t_n_check, whose name the CHECK
+// does not take in its own schema, and dbo.t_other with the other feature
+// removals, after the column change.
 func TestSQLServerCheckBesideASynonymThePlanDrops_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	current := serverNamedCheck("n > 0", false)
-	current.FeatureObjects = must.Must(schemaext.NewObjects(synonym.ObservedObject(synonym.ObservedSynonym{Synonym: synonymFixture()})))
+	current.FeatureObjects = must.Must(schemaext.NewObjects(observedSynonyms([2]string{"dbo", "t_n_check"}, [2]string{"s2", "t_n_check"}, [2]string{"dbo", "t_other"})...))
 	current.FeatureCoverage = must.Must(synonym.Coverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil))
 	desired := widenedTable()
 	desired.Fields[1].Check = "n > 0"
@@ -55,10 +68,10 @@ func TestSQLServerCheckBesideASynonymThePlanDrops_HappyPath(t *testing.T) {
 	plan := planBothWays(c, platform.SQLServer, desired, current)
 
 	c.Assert(holderStatements(plan.Forward.Nodes), qt.DeepEquals,
-		[]string{"drop synonym t_n_check", "drop CK__t__n__4AB81AF0", "alter n", "add t_n_check"},
+		[]string{"drop synonym dbo.t_n_check", "drop CK__t__n__4AB81AF0", "alter n", "add t_n_check", "drop synonym dbo.t_other", "drop synonym s2.t_n_check"},
 	)
 	c.Assert(holderStatements(plan.Reverse.Nodes), qt.DeepEquals,
-		[]string{"drop t_n_check", "alter n", "add (unnamed)", "create synonym t_n_check"},
+		[]string{"drop t_n_check", "alter n", "add (unnamed)", "create synonym dbo.t_n_check", "create synonym dbo.t_other", "create synonym s2.t_n_check"},
 	)
 }
 
