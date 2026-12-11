@@ -110,10 +110,14 @@ func assignCheckNames(ctx context.Context, database *schemamodel.Database, diale
 		for name := range declaredConstraintNames(table, assigned.Constraints) {
 			takenIn[scope].add(name)
 		}
-		for _, field := range assigned.Fields {
-			if field.StructName == table.StructName && field.Check != "" && field.CheckName != "" {
-				takenIn[scope].add(field.CheckName)
-			}
+		for _, name := range declaredMemberNames(table, assigned.Fields) {
+			takenIn[scope].add(name)
+		}
+		// Where the scope is the schema, the table's name is in it too: SQL
+		// Server keeps tables and constraints in sys.objects, and a CHECK
+		// named like a table fails the CREATE with error 2714.
+		if writesHashedCheckNames(dialect) {
+			takenIn[scope].add(tableLeaf(table.Name))
 		}
 	}
 	if namesColumns {
@@ -136,6 +140,35 @@ func assignCheckNames(ctx context.Context, database *schemamodel.Database, diale
 		nameTableChecks(&assigned, table, taken, dialect)
 	}
 	return &assigned, nil
+}
+
+// declaredMemberNames answers the constraint names table declares on itself
+// and on its columns rather than as constraints of its own: the name of its
+// primary key, and the names of each column's CHECK, foreign key, default and
+// NOT NULL constraint. SQL Server keeps every one of them in the namespace of
+// the schema, beside the CHECKs, and refuses a second of a name with error
+// 2714. Index names are left out: SQL Server keeps them per table, apart from
+// the constraints. Measured on SQL Server 2025, a CHECK named t_n_check is
+// added beside an index named t_n_check on another table.
+func declaredMemberNames(table schemamodel.Table, fields []schemamodel.Field) []string {
+	var names []string
+	if table.PrimaryKeyName != "" {
+		names = append(names, table.PrimaryKeyName)
+	}
+	for _, field := range fields {
+		if field.StructName != table.StructName {
+			continue
+		}
+		if field.Check != "" && field.CheckName != "" {
+			names = append(names, field.CheckName)
+		}
+		for _, name := range []string{field.ForeignKeyName, field.DefaultConstraintName, field.NotNullConstraintName} {
+			if name != "" {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
 }
 
 // unnamedColumnCheck reports a column that declares a CHECK without a name.

@@ -250,11 +250,12 @@ func TestGenerateCommand_EndsEverySQLServerBatch(t *testing.T) {
 }
 
 // TestGenerateCommand_NumbersASQLServerColumnCheckPastTheSchema renders a
-// CHECK nobody named under `<table>_<column>_check`, numbered past every name
-// of the schema, compared without case. SQL Server keeps constraint names per
-// schema: measured on SQL Server 2025, a CHECK on t under a name u holds fails
-// the second CREATE TABLE with error 2714, and so does t_n_check beside
-// T_N_CHECK under the default collation.
+// CHECK nobody named under `<table>_<column>_check`, numbered past every
+// constraint name of the schema, compared without case: a CHECK, a primary
+// key, a unique constraint, a default or a foreign key, and past the name of
+// every table. SQL Server keeps them all per schema: measured on SQL Server 2025, a CHECK on t under a name u
+// holds fails the second CREATE TABLE with error 2714, and so does t_n_check
+// beside T_N_CHECK under the default collation.
 func TestGenerateCommand_NumbersASQLServerColumnCheckPastTheSchema(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -292,6 +293,43 @@ func TestGenerateCommand_NumbersASQLServerColumnCheckPastTheSchema(t *testing.T)
 			schema: "CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT t_n_check1 CHECK (m > 0));\n" +
 				"CREATE TABLE t (id int PRIMARY KEY, m int, n int CHECK (n > 0), CONSTRAINT t_n_check CHECK (m > 0));\n",
 			want: "[n] int CONSTRAINT [t_n_check2] CHECK (n > 0)",
+		},
+		{
+			name: "a name the primary key of another table holds",
+			schema: "CREATE TABLE u (id int CONSTRAINT t_n_check PRIMARY KEY);\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n",
+			want: "[n] int CONSTRAINT [t_n_check1] CHECK (n > 0)",
+		},
+		{
+			name: "a name a table primary key of another table holds in another case",
+			schema: "CREATE TABLE u (id int NOT NULL, CONSTRAINT T_N_CHECK PRIMARY KEY (id));\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n",
+			want: "[n] int CONSTRAINT [t_n_check1] CHECK (n > 0)",
+		},
+		{
+			name: "a name a unique constraint of another table holds",
+			schema: "CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT t_n_check UNIQUE);\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n",
+			want: "[n] int CONSTRAINT [t_n_check1] CHECK (n > 0)",
+		},
+		{
+			name: "a name a default of another table holds",
+			schema: "CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT t_n_check DEFAULT 0);\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n",
+			want: "[n] int CONSTRAINT [t_n_check1] CHECK (n > 0)",
+		},
+		{
+			name: "the name of a table",
+			schema: "CREATE TABLE t_n_check (id int PRIMARY KEY);\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n",
+			want: "[n] int CONSTRAINT [t_n_check1] CHECK (n > 0)",
+		},
+		{
+			name: "a name a foreign key of another table holds",
+			schema: "CREATE TABLE p (id int PRIMARY KEY);\n" +
+				"CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT t_n_check REFERENCES p (id));\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n",
+			want: "[n] int CONSTRAINT [t_n_check1] CHECK (n > 0)",
 		},
 	}
 	for _, test := range tests {

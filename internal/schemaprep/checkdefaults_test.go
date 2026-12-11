@@ -1,6 +1,7 @@
 package schemaprep_test
 
 import (
+	"cmp"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -201,6 +202,51 @@ func TestAssignDefaultCheckNames_NamesAColumnCheckOnSQLServer(t *testing.T) {
 			c.Assert(assigned.Fields[0].CheckNameDerived, qt.Equals, test.wantDerived)
 			c.Assert(database.Fields[0].CheckName, qt.Equals, test.columnCheckName)
 			c.Assert(database.Fields[0].CheckNameDerived, qt.IsFalse)
+		})
+	}
+}
+
+// A column CHECK nobody named is numbered past the names of every other kind
+// of constraint the schema declares on SQL Server, which keeps them all in the
+// namespace of the schema: a primary key, a foreign key and a default, in any
+// case, and the name of a table. An index keeps its name per table there, and
+// is not passed over.
+func TestAssignDefaultCheckNames_PassesOverKeyAndDefaultNamesOnSQLServer(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// tKey and uKey name the primary keys of t and u.
+		tKey, uKey string
+		// uDefault, uForeignKey and uNotNull name the constraints of column id
+		// of u.
+		uDefault, uForeignKey, uNotNull string
+		// uIndex names an index of u.
+		uIndex string
+		// table names a third table of the schema.
+		table string
+		want  string
+	}{
+		{name: "a primary key of another table", uKey: "t_v_check", want: "t_v_check1"},
+		{name: "the primary key of the table in another case", tKey: "T_V_CHECK", want: "t_v_check1"},
+		{name: "a default", uDefault: "t_v_check", want: "t_v_check1"},
+		{name: "a foreign key", uForeignKey: "t_v_check", want: "t_v_check1"},
+		{name: "a NOT NULL constraint", uNotNull: "t_v_check", want: "t_v_check1"},
+		{name: "a key and a default", uKey: "t_v_check", uDefault: "t_v_check1", want: "t_v_check2"},
+		{name: "an index", uIndex: "t_v_check", want: "t_v_check"},
+		{name: "a table", table: "t_v_check", want: "t_v_check1"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := checkNamingDatabase()
+			database.Tables[0].PrimaryKeyName, database.Tables[1].PrimaryKeyName = test.tKey, test.uKey
+			database.Fields[1].DefaultConstraintName = test.uDefault
+			database.Fields[1].ForeignKeyName = test.uForeignKey
+			database.Fields[1].NotNullConstraintName = test.uNotNull
+			database.Indexes = []schemamodel.Index{{StructName: "U", Name: test.uIndex, Fields: []string{"id"}}}
+			database.Tables = append(database.Tables, schemamodel.Table{StructName: "V", Name: cmp.Or(test.table, "v")})
+
+			assigned := schemaprep.AssignDefaultCheckNames(database, platform.SQLServer)
+
+			c.Assert(assigned.Fields[0].CheckName, qt.Equals, test.want)
 		})
 	}
 }
