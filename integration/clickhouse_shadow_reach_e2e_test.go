@@ -1216,8 +1216,10 @@ func sessionSettingRefusal(listed string) string {
 // session_timezone=America/New_York the INSERT stores another instant, and
 // under max_partitions_per_insert_block=0 a CREATE ... AS SELECT of 150
 // partitions, which the server's default of 100 fails with code 252, stores
-// them all, so each history replays on the connection as it would run nowhere
-// else. The refusal withholds the value of a setting of a text type, and a
+// them all. Under timeout_before_checking_execution_speed=0 the server skips
+// the max_estimated_execution_time check, and an INSERT of 1500000 rows that
+// fails with code 160 at the default stores every row. So each history replays
+// on the connection as it would run nowhere else. The refusal withholds the value of a setting of a text type, and a
 // setting the server does not know fails the connection's first read, which
 // names it.
 func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
@@ -1225,6 +1227,8 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 		nested     = "CREATE TABLE nested_t (n Nested(a UInt8, b String)) ENGINE = MergeTree ORDER BY tuple()"
 		instant    = "INSERT INTO local_t SELECT toString(toUnixTimestamp(toDateTime('2026-01-01 00:00:00')))"
 		partitions = "CREATE TABLE p (n UInt64) ENGINE = MergeTree PARTITION BY n ORDER BY n AS SELECT number FROM numbers(150)"
+		estimated  = "INSERT INTO local_t SELECT toString(number) FROM numbers(1500000) WHERE sleepEachRow(0.00001) = 0 " +
+			"SETTINGS max_estimated_execution_time = 12, max_threads = 1"
 	)
 	tests := []struct {
 		name       string
@@ -1318,6 +1322,20 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 			connection: "?max_partitions_per_insert_block=0",
 			step:       partitions,
 			wantErr:    sessionSettingRefusal(`max_partitions_per_insert_block = "0"`),
+		},
+		{
+			name:       "26.11/the estimated time check skipped",
+			engine:     dbtarget.ClickHouse,
+			connection: "?timeout_before_checking_execution_speed=0",
+			step:       estimated,
+			wantErr:    sessionSettingRefusal(`timeout_before_checking_execution_speed = "0"`),
+		},
+		{
+			name:       "24.10/the estimated time check skipped",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?timeout_before_checking_execution_speed=0",
+			step:       estimated,
+			wantErr:    sessionSettingRefusal(`timeout_before_checking_execution_speed = "0"`),
 		},
 		{
 			name:       "24.10/a setting this server does not know",

@@ -133,8 +133,12 @@ var limits = []limit{
 	{"max_estimated_execution_time", maximumLiftedByZero},    // 4 s of sleepEachRow estimated after 1 s, code 160
 	{"max_concurrent_queries_for_user", maximumLiftedByZero}, // SELECT 1 while the user runs another query, code 202
 	{"readonly", maximumLiftedByZero},                        // INSERT, code 164 at 1, 2 and 3
-	{"min_execution_speed", minimumLiftedByZero},             // 4 s of sleepEachRow at 1e12 rows per second, code 160
-	{"min_execution_speed_bytes", minimumLiftedByZero},       // 4 s of sleepEachRow at 1e15 bytes per second, code 160
+	// The speed minimums have one reader, the check that runs once
+	// timeout_before_checking_execution_speed has passed, and a value of 1
+	// lifts nothing it also decides: measured on both lines, the INSERT that
+	// max_estimated_execution_time fails below fails at 1 as at the default.
+	{"min_execution_speed", minimumLiftedByZero},       // 4 s of sleepEachRow at 1e12 rows per second, code 160
+	{"min_execution_speed_bytes", minimumLiftedByZero}, // 4 s of sleepEachRow at 1e15 bytes per second, code 160
 	// The server's default is a bound, and 0 lifts it: at 0 a statement over
 	// the default runs.
 	{"max_partitions_per_insert_block", maximumLiftedByZero}, // default 100; INSERT of 150 partitions, code 252 at 1 and 100
@@ -156,13 +160,21 @@ var limits = []limit{
 	// rows fails with code 359, and at 0 it runs.
 	{"max_table_size_to_drop", maximumLiftedByZero},
 	{"max_partition_size_to_drop", maximumLiftedByZero},
-	// The server's default is a bound, and 0 is the strictest value. At 0,
-	// max_expanded_ast_elements refuses SELECT 1 with code 36 ("Maximum: 0"),
-	// and timeout_before_checking_execution_speed fails 4 s of sleepEachRow
-	// under min_execution_speed = 1e12 within a second, as it does at 1,
-	// where its default of 10 lets the statement run.
+	// Default 10 seconds, the delay before two checks that read it
+	// differently: at 0 the speed minimums run from the start of a statement,
+	// and max_estimated_execution_time does not run at all. Measured on both
+	// lines, an INSERT of 1500000 rows under sleepEachRow and
+	// max_estimated_execution_time = 12 fails with code 160 and stores no row
+	// at the default, at 1, at 0.5 and at 0.000001, and stores every row at 0.
+	// The server stores a value under a microsecond as 0.
+	{"timeout_before_checking_execution_speed", maximumLiftedByZero},
+	// Default 500000, and 0 is the strictest value: at 0 SELECT 1 fails with
+	// code 36 ("Maximum: 0"). Measured on both lines, every statement that
+	// expands past the default fails at 0 too: a SELECT, an INSERT ... SELECT,
+	// a CREATE VIEW and an ALTER TABLE ... UPDATE of 1000000 nodes. What runs at
+	// 0 expands no tree, such as INSERT ... VALUES and DROP, and no other
+	// setting's description names this one on either line.
 	{"max_expanded_ast_elements", maximumStrictestAtZero},
-	{"timeout_before_checking_execution_speed", maximumStrictestAtZero},
 }
 
 // addsABound reports whether value, the session's value of l, bounds the work
