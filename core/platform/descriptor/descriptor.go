@@ -236,7 +236,7 @@ type Dialect struct {
 	// internal/pgsystemschema reads them; see systemschemas.go.
 	SystemSchemas SystemSchemas `json:"system_schemas,omitzero"`
 	// Roles states which of the roles Ptah manages a schema read leaves out of
-	// a description, and whether that can be widened.
+	// a description, whether that can be widened, and how a role is dropped.
 	Roles Roles `json:"roles,omitzero"`
 	// URLValuedParameters are the query parameters of a database URL whose
 	// value is a URL of its own, such as the monitoring endpoint of a YDB

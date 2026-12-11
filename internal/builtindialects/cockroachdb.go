@@ -97,7 +97,9 @@ func cockroachDB() descriptor.Dialect {
 			// Measured on CockroachDB v26.4.2: the table keeps its row.
 			MoveTable: "ALTER TABLE {table} SET SCHEMA {schema}",
 		},
-		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeReferenced, Widenable: true},
+		// Measured on v26.4.1: DROP OWNED BY is accepted for a role that owns
+		// nothing, and DROP ROLE IF EXISTS for an absent role.
+		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeReferenced, Widenable: true, DropOwned: true, DropIfExists: true},
 		// The bytea input reads a backslash as an escape and refuses a byte
 		// that is not UTF-8 (SQLSTATE 22021), so a binary value is spelled in
 		// hex digits, relying on standard_conforming_strings. A timestamp

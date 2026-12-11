@@ -105,7 +105,9 @@ func clickHouse() descriptor.Dialect {
 		DDLTransactions: "no_transaction",
 		RevisionTable:   clickHouseRevisionTable(),
 
-		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeReferenced},
+		// Measured on 24.10 and 26.11: DROP OWNED BY is a syntax error (code
+		// 62), and DROP ROLE IF EXISTS is accepted for an absent role.
+		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeReferenced, DropIfExists: true},
 		// String literals process C-style backslash escapes. A plain UPDATE
 		// answers "Lightweight updates are not supported" unless the table
 		// carries a materialized _block_number column, which a reference

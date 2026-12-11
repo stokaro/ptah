@@ -175,7 +175,10 @@ END`,
 		// answers Msg 1939 for a view that is not schema bound.
 		Statements: descriptor.Statements{ViewIndexAttribute: "SCHEMABINDING"},
 		// A read lists every database role, whatever schemas it covers.
-		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeNone},
+		// Measured on 2025: DROP OWNED BY is refused with Msg 343 (unknown
+		// object type OWNED), and DROP ROLE IF EXISTS is accepted for an
+		// absent role.
+		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeNone, DropIfExists: true},
 		// A serial type is written with IDENTITY, and the server refuses a nullable identity
 		// (Msg 8147).
 		// Measured on SQL Server 2025 (17.0.5065.9): sys.default_constraints

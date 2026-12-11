@@ -84,7 +84,9 @@ func yugabyteDB() descriptor.Dialect {
 			// Measured on YugabyteDB 2026.1.2.0: the table keeps its row.
 			MoveTable: "ALTER TABLE {table} SET SCHEMA {schema}",
 		},
-		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeReferenced, Widenable: true},
+		// DROP OWNED BY and DROP ROLE IF EXISTS are PostgreSQL's, which YSQL
+		// documents.
+		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeReferenced, Widenable: true, DropOwned: true, DropIfExists: true},
 		// The bytea input reads a backslash as an escape and refuses a byte
 		// that is not UTF-8 (SQLSTATE 22021), so a binary value is spelled in
 		// hex digits, relying on standard_conforming_strings. A timestamp

@@ -111,7 +111,9 @@ func mysql() descriptor.Dialect {
 			MoveTable: "RENAME TABLE {table} TO {schema}.{name}",
 		},
 		// mysql.user is server-wide, and a read lists every role in it.
-		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeNone},
+		// Measured on 8.4: DROP OWNED BY is a syntax error (1064), and DROP
+		// ROLE IF EXISTS is accepted for an absent role.
+		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeNone, DropIfExists: true},
 		// String literals process C-style backslash escapes by default, so a
 		// backslash in a value is doubled, and a boolean is the TINYINT(1) the
 		// family creates it as. Neither engine's DATETIME literal accepts an
