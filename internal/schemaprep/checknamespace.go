@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/tableref"
 )
@@ -16,8 +15,7 @@ import (
 // view, materialized view, routine, sequence and trigger of schema in
 // database that the namespace holds, each constraint name its tables declare,
 // as constraints of their own or on themselves and their columns
-// ([declaredMemberNames]), and each constraint a feature owner defines there.
-// An empty schema is the dialect's default schema. It answers nil where the
+// ([declaredMemberNames]). An empty schema is the dialect's default schema. It answers nil where the
 // dialect keeps no constraints in such a namespace.
 //
 // Measured on SQL Server 2025, ADD CONSTRAINT t_n_check CHECK fails with error
@@ -26,7 +24,10 @@ import (
 // name, and runs beside a table type or an alias type of that name, which
 // sys.types holds. A synonym and a security policy are feature owners'
 // objects, which this function does not read, so a CHECK the declaration
-// leaves unnamed can still take the name of one and fail on the server.
+// leaves unnamed can still take the name of one and fail on the server. No
+// SQL Server feature owner defines a constraint
+// ([ptah.run/core/schemaext.DefinedConstraints]); a named DEFAULT is a
+// column's, among the member names.
 //
 // The SQL reader names a table CHECK as it reads the statement that declares
 // it, and [AssignDefaultCheckNames] names a column CHECK, and a table CHECK
@@ -89,15 +90,6 @@ func NamesBesideChecks(database *schemamodel.Database, schema, dialect string) [
 	for _, trigger := range database.Triggers {
 		if namespace.Triggers && in(trigger.Table, tableSchemas[trigger.Table]) {
 			names = append(names, leaf(trigger.Name))
-		}
-	}
-	for _, defined := range schemaext.DefinedConstraints(database.FeatureObjects) {
-		own := defined.Ref.Schema.Source
-		if defined.Ref.Schema.Defaulted {
-			own = ""
-		}
-		if sameObjectSchema(own, schema, semantics.DefaultSchema) {
-			names = append(names, defined.Ref.Name.Source)
 		}
 	}
 	return names
