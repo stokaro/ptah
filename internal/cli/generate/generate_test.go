@@ -280,6 +280,14 @@ func TestGenerateCommand_NumbersASQLServerColumnCheckPastTheSchema(t *testing.T)
 			want: "CONSTRAINT [t_n_check1] CHECK (n > 0)",
 		},
 		{
+			// The column's CHECK takes its name ahead of the CHECK of the
+			// table on the same column, as both readers name them.
+			name: "a column CHECK beside a name its own table holds in another case",
+			schema: "CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0), m int, " +
+				"CONSTRAINT T_N_CHECK CHECK (m > 0), CHECK (n < 9));\n",
+			want: "[n] int CONSTRAINT [t_n_check1] CHECK (n > 0)",
+		},
+		{
 			name: "names the table and another table hold",
 			schema: "CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT t_n_check1 CHECK (m > 0));\n" +
 				"CREATE TABLE t (id int PRIMARY KEY, m int, n int CHECK (n > 0), CONSTRAINT t_n_check CHECK (m > 0));\n",
