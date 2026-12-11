@@ -814,13 +814,14 @@ adds a bound, so a URL cannot lift a bound the server sets by default: under
 `?max_partitions_per_insert_block=0`, an `INSERT` of 150 partitions, which the
 server's default of 100 refuses, stores them all. A statement over a limit fails
 and writes no row. A statement under the limit runs as it would under the
-server's default. What `0` means was measured for each limit on 26.11 and
-24.10, for every check that reads it: it lifts most limits, and it is the
-strictest value of `max_expanded_ast_elements`. At `0`,
-`timeout_before_checking_execution_speed` starts the speed minimums at once
-and skips `max_estimated_execution_time`, so an `INSERT` that the estimate fails
-at the default stores every row. Under
-an overflow mode other than `'throw'`, `max_rows_to_read = 5` cuts an
+server's default.
+
+What `0` means was measured for each limit on 26.11 and 24.10, for every check
+that reads it: it lifts most limits, and it is the strictest value of
+`max_expanded_ast_elements`. At `0`, `timeout_before_checking_execution_speed`
+starts the speed minimums at once and skips `max_estimated_execution_time`, so
+an `INSERT` that the estimate fails at the default stores every row. Under an
+overflow mode other than `'throw'`, `max_rows_to_read = 5` cuts an
 `INSERT ... SELECT` short and returns success. This list is generated from the
 lists the replay decides with:
 
