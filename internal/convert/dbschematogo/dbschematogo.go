@@ -100,7 +100,8 @@ func ConvertDBSchemaToGoSchema(ctx context.Context, dbSchema *catalog.Database, 
 	// backing index describe one object, so exactly one of them may be emitted.
 	indexDescribed := indexDescribedUniques(dbSchema, readBack)
 	database.Indexes = convertIndexes(dbSchema, tableStructNames, indexDescribed, dialect)
-	database.Constraints = convertConstraints(dbSchema, tableStructNames, indexDescribed, columnKeys.besideColumn)
+	database.Constraints = convertConstraints(dbSchema, tableStructNames, indexDescribed, columnKeys.besideColumn,
+		capability.ForDialect(dialect))
 	clearColumnUniqueForNamedConstraints(database, dbSchema, tableStructNames)
 	convertRLSPolicies(database, dbSchema.RLSPolicies, tableStructNames)
 	convertFunctions(database, dbSchema.Functions)
@@ -584,6 +585,7 @@ func convertTriggers(database *schemamodel.Database, dbTriggers []catalog.Trigge
 			Comment: dbTrigger.Comment,
 
 			When:              dbTrigger.When,
+			WhenUnread:        dbTrigger.WhenUnread,
 			OldTable:          dbTrigger.OldTable,
 			NewTable:          dbTrigger.NewTable,
 			OldAlias:          dbTrigger.OldAlias,
@@ -960,6 +962,7 @@ func convertConstraints(
 	dbSchema *catalog.Database,
 	tableStructNames map[string]string,
 	indexDescribed, besideColumn map[tableMemberKey]struct{},
+	caps capability.Capabilities,
 ) []schemamodel.Constraint {
 	constraints := make([]schemamodel.Constraint, 0, len(dbSchema.Constraints))
 	partitions := partitionTables(dbSchema)
@@ -976,6 +979,17 @@ func convertConstraints(
 			continue
 		}
 		constraint, ok := convertConstraint(dbConstraint, tableStructNames)
+		// A declaration states NOT VALID only where the target writes it.
+		// Elsewhere, on SQL Server and Oracle, it describes the constraint
+		// validated, and the comparison plans the validation.
+		constraint.NotValid = constraint.NotValid && caps.Has(capability.AddConstraintNotValid)
+		if ok && dbConstraint.Disabled && caps.Has(capability.DisabledConstraints) {
+			// A declaration states a disabled constraint where the target
+			// takes one, and names it, since the statement that disables
+			// it does. Elsewhere it describes the constraint enabled, and
+			// the comparison plans it so.
+			constraint.Disabled, constraint.Name = true, dbConstraint.Name
+		}
 		if ok {
 			constraints = append(constraints, constraint)
 		}
@@ -985,11 +999,12 @@ func convertConstraints(
 
 // carriedByItsColumn reports whether a constraint is a foreign key over at most
 // one column, which the column carries unless another key over it does. A key
-// the server has not validated is not: a column's reference has no room for
-// NOT VALID or owner facets, so either keeps it a constraint of the table.
+// the server has not validated, or holds disabled, is not: a column's
+// reference has no room for NOT VALID, the disabled state or owner facets, so
+// each keeps it a constraint of the table.
 func carriedByItsColumn(dbConstraint catalog.Constraint) bool {
 	return strings.EqualFold(dbConstraint.Type, "FOREIGN KEY") && len(dbConstraint.ColumnNamesOrDefault()) <= 1 &&
-		!dbConstraint.NotValid && dbConstraint.Facets.IsZero()
+		!dbConstraint.NotValid && !dbConstraint.Disabled && dbConstraint.Facets.IsZero()
 }
 
 // uniqueCarriedByItsColumn reports a UNIQUE the column's `unique = true` carries.

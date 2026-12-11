@@ -202,6 +202,10 @@ func postgres() descriptor.Dialect {
 			// A bare name folds to lower case and a quoted one keeps its case,
 			// section 4.1.1 of the PostgreSQL manual.
 			QuotedNamesKeepCase: true,
+			// Table 4.2 of the PostgreSQL manual: pg_get_constraintdef prints
+			// n > 0 OR n IS NULL AND n <> 5 as
+			// ((n > 0) OR ((n IS NULL) AND (n <> 5))), measured on 18.
+			OperatorPrecedence: "postgres-operators",
 
 			DeclaredSchemas:    true,
 			TimePrecision:      descriptor.TimePrecision{Compared: true, Default: 6},

@@ -8,6 +8,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/internal/dbschema/dbtest"
@@ -64,7 +65,8 @@ func TestReader_ReadsSecurityPolicies_HappyPath(t *testing.T) {
 
 // A predicate the reader cannot read as a function call leaves its policy
 // recorded rather than described, so a comparison neither drops nor changes
-// it; the other policies are still described.
+// it; the other policies are still described. Its identity stays beside the
+// plan, without the predicates, so a constraint name passes over its name.
 func TestReader_RecordsAPolicyItCannotRead(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.Open(t, answeringPolicies([][]driver.Value{
@@ -75,7 +77,11 @@ func TestReader_RecordsAPolicyItCannotRead(t *testing.T) {
 	live, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchema()
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(live.FeatureObjects.Refs(), qt.HasLen, 1)
+	c.Assert(live.FeatureObjects.Refs(), qt.DeepEquals, []objectidentity.ID{mssqlschema.SecurityPolicyRef("rls", "tenancy")})
 	c.Assert(live.FeatureCoverage.Lookup(mssqlschema.SecurityPolicyKind, mssqlschema.SecurityPolicyRef("rls", "odd")),
 		qt.DeepEquals, schemaext.Knowledge{State: schemaext.Uninspected, Reason: mssql.UnreadablePredicateReason})
+	c.Assert(must.Must(live.PlanningContextObjects.All()), qt.DeepEquals, []schemaext.Object{
+		must.Must(mssqlschema.ObservedSecurityPolicyObject(mssqlschema.SecurityPolicyRef("rls", "odd"),
+			mssqlschema.ObservedSecurityPolicy{Enabled: true, SchemaBinding: true})),
+	})
 }

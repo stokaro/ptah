@@ -240,3 +240,40 @@ func TestFromTableWithConstraints_NodeSkipsADeclaredName(t *testing.T) {
 
 	c.Assert(checkConstraintNames(node), qt.DeepEquals, []string{"products_check1"})
 }
+
+// TestFromTableWithConstraints_ColumnCheckNames names the unnamed CHECK of
+// column n for each target. SQL Server would name it with a hash, so Ptah
+// writes t_n_check, numbered past the name the table declares for a CHECK of
+// its own: under one name the server refuses the table with error 2714
+// (stokaro/ptah#7382). PostgreSQL names the CHECK itself, so the node leaves
+// it unnamed.
+func TestFromTableWithConstraints_ColumnCheckNames(t *testing.T) {
+	tests := []struct {
+		name     string
+		dialect  string
+		declared string
+		want     string
+	}{
+		{name: "SQL Server", dialect: platform.SQLServer, want: "t_n_check"},
+		{name: "SQL Server beside a declared t_n_check", dialect: platform.SQLServer, declared: "t_n_check", want: "t_n_check1"},
+		{name: "PostgreSQL beside a declared t_n_check", dialect: platform.Postgres, declared: "t_n_check"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			table := schemamodel.Table{StructName: "T", Name: "t"}
+			fields := []schemamodel.Field{
+				{StructName: "T", Name: "id", Type: "INT", Primary: true},
+				{StructName: "T", Name: "n", Type: "INT", Check: "n > 0"},
+				{StructName: "T", Name: "m", Type: "INT"},
+			}
+			declared := []schemamodel.Constraint{
+				{StructName: "T", Table: "t", Name: test.declared, Type: "CHECK", CheckExpression: "m > 0"},
+			}
+
+			node := modelast.FromTableWithConstraints(table, fields, nil, test.dialect, declared)
+
+			c.Assert(node.Columns[1].CheckName, qt.Equals, test.want)
+		})
+	}
+}

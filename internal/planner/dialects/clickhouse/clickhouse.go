@@ -150,6 +150,9 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	if err := schemaprecondition.RefuseDenies(platform.ClickHouse, diff); err != nil {
 		return nil, err
 	}
+	if err := schemaprecondition.RefuseConstraintDisables(platform.ClickHouse, p.capabilities(), diff); err != nil {
+		return nil, err
+	}
 	if err := schemaprecondition.RefuseRoleMemberships(platform.ClickHouse, p.capabilities(), diff); err != nil {
 		return nil, err
 	}

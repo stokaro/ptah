@@ -69,6 +69,7 @@ func sqlServerPlan() plan {
 			[]string{"CREATE TABLE dcc (n int, CONSTRAINT dcc_ck CHECK (n > 0))"},
 			"ALTER TABLE dcc DROP CHECK dcc_ck",
 		),
+		noCheck("CREATE TABLE dsc (n int, CONSTRAINT dsc_ck CHECK (n > 0))"),
 		acceptance(capability.EnumInlineColumn, nil,
 			"CREATE TABLE eic (c ENUM('a','b'))",
 		),

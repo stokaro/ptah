@@ -133,18 +133,69 @@ func TestMovedKeyOrder_AKeyThePlanOnlyRemoves(t *testing.T) {
 	}
 }
 
-// TestMovedKeyOrder_OtherDialectsOfThePlannerKeepTheirs is the control: SQL Server
-// shares this planner, drops a key in a statement of its own, and has no Error 1553
-// to order around, so its additions and its removals keep their order.
-func TestMovedKeyOrder_OtherDialectsOfThePlannerKeepTheirs(t *testing.T) {
-	c := qt.New(t)
-	got := keyMovePlan(c, platform.SQLServer, func(diff *difftypes.SchemaDiff) {
-		removedForeignKey(diff)
-		diff.ConstraintsAdded = append(diff.ConstraintsAdded, difftypes.ConstraintAdditionInfo{
-			Name: "id_key", TableName: "parent", Type: "UNIQUE", Columns: []string{"id"},
+// TestMovedKeyOrder_SQLServer is the control: SQL Server shares this planner,
+// drops a key in a statement of its own, and has no Error 1553 to order
+// around, so the UNIQUE the plan adds keeps its place after the move. It
+// refuses to drop a key a foreign key references with error 3725, though, so a
+// foreign key the plan drops or points elsewhere over the moved key goes ahead
+// of the move, and one it points elsewhere comes back after the new key
+// (stokaro/ptah#7393). A key renamed in place keeps its columns and its
+// index, and a foreign key the plan drops over it stays with the removals.
+func TestMovedKeyOrder_SQLServer(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*difftypes.SchemaDiff)
+		want   []string
+	}{
+		{
+			name: "a foreign key the plan drops",
+			change: func(diff *difftypes.SchemaDiff) {
+				removedForeignKey(diff)
+				diff.ConstraintsAdded = append(diff.ConstraintsAdded, difftypes.ConstraintAdditionInfo{
+					Name: "id_key", TableName: "parent", Type: "UNIQUE", Columns: []string{"id"},
+				})
+			},
+			want: []string{
+				"ALTER TABLE [child] DROP CONSTRAINT [child_fk]",
+				"ALTER TABLE [parent] DROP CONSTRAINT [PRIMARY]",
+				"ALTER TABLE [parent] ADD CONSTRAINT [PRIMARY] PRIMARY KEY ([code])",
+				"ALTER TABLE [parent] ADD CONSTRAINT [id_key] UNIQUE ([id])",
+			},
+		},
+		{
+			name: "a foreign key the plan points at the new key",
+			change: func(diff *difftypes.SchemaDiff) {
+				removedForeignKey(diff)
+				diff.ConstraintsAdded = append(diff.ConstraintsAdded, difftypes.ConstraintAdditionInfo{
+					Name: "child_fk", TableName: "child", Type: "FOREIGN KEY", Columns: []string{"pcode"},
+					ForeignTable: "parent", ForeignColumns: []string{"code"},
+				})
+			},
+			want: []string{
+				"ALTER TABLE [child] DROP CONSTRAINT [child_fk]",
+				"ALTER TABLE [parent] DROP CONSTRAINT [PRIMARY]",
+				"ALTER TABLE [parent] ADD CONSTRAINT [PRIMARY] PRIMARY KEY ([code])",
+				"ALTER TABLE [child] ADD CONSTRAINT [child_fk] FOREIGN KEY ([pcode]) REFERENCES [parent] ([code])",
+			},
+		},
+		{
+			name: "a foreign key the plan drops over a key it renames",
+			change: func(diff *difftypes.SchemaDiff) {
+				removedForeignKey(diff)
+				diff.ConstraintsAdded = difftypes.ConstraintAdditions{{
+					Name: "parent_pk", TableName: "parent", Type: "PRIMARY KEY", Columns: []string{"id"}, RenamedFrom: "PRIMARY",
+				}}
+			},
+			want: []string{
+				"EXEC sp_rename N'[PRIMARY]', N'parent_pk', N'OBJECT'",
+				"ALTER TABLE [child] DROP CONSTRAINT [child_fk]",
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(keyMovePlan(c, platform.SQLServer, test.change), qt.DeepEquals, test.want)
 		})
-	})
-	c.Assert(got[0], qt.Contains, "[parent]")
-	c.Assert(got[len(got)-1], qt.Contains, "[child_fk]")
-	c.Assert(got[len(got)-2], qt.Contains, "UNIQUE")
+	}
 }

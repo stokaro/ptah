@@ -122,6 +122,8 @@ The supported attributes map to Ptah settings as follows:
 | `diff.concurrent_index.drop` | PostgreSQL concurrent index removal for standalone index drops, capability-gated |
 | `diff "<dialect>"` | At the top level or in an env, whose `skip` replaces the top-level ones. `allow_recreate = true` lets a ClickHouse plan create a table again, keeping its rows, as `PTAH_ALLOW_TABLE_REBUILD=1` does. Nested `skip` and `concurrent_index` apply to that dialect and refuse another dialect's plan they would change. Strict compatibility refuses the block |
 | `env.migration.repo.name` | Accepted and type-checked; no local behavior, matching the community binary |
+| `env.migration.repo.url` | The storage an `atlas://` migration directory resolves against: an `oci://` namespace or an `s3://`, `gs://` or `azureblob://` bucket. Refused beside `PTAH_ATLAS_REGISTRY`; strict compatibility leaves it unread |
+| `env.migration.repo.backup` | Storage roots read, in order, when `url` is unavailable. Strict compatibility leaves it unread |
 | `env.schema.repo.name` | Accepted and type-checked; no local behavior, matching the community binary |
 
 `format.schema.inspect` follows the Atlas-compatible command's template
@@ -231,11 +233,15 @@ and `schema apply --auto-approve` output is byte-identical with and without the
 block. Registry access itself stays refused on both: an `atlas://` URL fails,
 and `ptah-compat schema plan --repo` reports that Ptah plans are local files.
 
-`env.migration.repo` is the same construct in the other scope and behaves the
-same way. Its `name` is accepted and type-checked as a string and nothing reads
-it afterwards, so `migration { repo { name = 1 } }` fails with
+`env.migration.repo` is the same construct in the other scope. Its `name` is
+accepted and type-checked as a string and nothing reads it afterwards, so
+`migration { repo { name = 1 } }` fails with
 `atlas.hcl "name" at atlas.hcl:5 must be a string` while a well-formed name
-produces the ignored-construct warning and exit 0.
+produces the ignored-construct warning and exit 0. Its `url` and `backup` name
+the storage the env's `atlas://` migration directory is read from; the
+[project config reference](site/src/content/docs/atlas/project-config.md#the-repo-block-names-the-storage)
+describes them. `PTAH_ATLAS_STRICT_COMPAT=1` leaves both unread, as the
+community binary does, so strict mode refuses them as ignored names.
 
 `format` blocks configure the same Atlas Go-template output strings accepted by
 the matching commands. Ptah supports `schema.inspect`, `schema.apply`,

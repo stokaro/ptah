@@ -131,6 +131,13 @@ func yugabyteDB() descriptor.Dialect {
 		// PostgreSQL.
 		Names:       descriptor.Names{Unquoted: "ascii_case_insensitive", PublicKeyword: true, RegclassConstants: true},
 		IndexNaming: descriptor.IndexNaming{PrimaryKeySuffix: "pkey"},
+		// Measured on 2026.1.2.0 and 2025.2.9.1 beside PostgreSQL 18.6: an
+		// unnamed CHECK over one column or several, a primary key, a UNIQUE
+		// over one column or two and a foreign key over one column or two take
+		// PostgreSQL's names, t2_y_check1 and t2_y_key1 where the plain name is
+		// taken, and the same name over a long column. A NOT NULL takes no
+		// name, as on PostgreSQL before 18.
+		ConstraintNaming: descriptor.ConstraintNamingTableColumnsSuffix,
 		// A second CREATE EXTENSION of one extension is refused, measured on
 		// 2026.1.2.0: `extension "pgcrypto" already exists`.
 		//
@@ -160,6 +167,9 @@ func yugabyteDB() descriptor.Dialect {
 			// A bare name folds to lower case and a quoted one keeps its case,
 			// as on PostgreSQL.
 			QuotedNamesKeepCase: true,
+			// A condition is stored in PostgreSQL's groups and spelling,
+			// measured on 2024.2.9.1 and 2026.1.2.0.
+			OperatorPrecedence: "postgres-operators",
 
 			DeclaredSchemas:    true,
 			TimePrecision:      descriptor.TimePrecision{Compared: true, Default: 6},
@@ -192,7 +202,10 @@ func yugabyteDB() descriptor.Dialect {
 		// the one spelling that keeps the declared type. `GRANT SELECT ON s1`
 		// and `GRANT SELECT ON TABLE s1` grant on a sequence s1, which the read
 		// reports as a sequence grant, measured on 2026.1.2 in the sequence's
-		// relacl.
+		// relacl. Every database holds schema public with USAGE for PUBLIC
+		// and the comment `standard public schema`, as PostgreSQL 15 and later
+		// do, measured on 2026.1.2 in pg_namespace, for the yugabyte database
+		// and for one CREATE DATABASE made.
 		Conversion: descriptor.Conversion{
 			OwnedSequences:            true,
 			SequenceGrantsByName:      true,
@@ -201,6 +214,17 @@ func yugabyteDB() descriptor.Dialect {
 			RowLevelSecurity:          true,
 			EmptyPolicyRolesArePublic: true,
 			AutoIncrementIdentity:     true,
+			DefaultSchemaUsage:        true,
+			DefaultSchemaComment:      "standard public schema",
+			// Measured in a database made by CREATE DATABASE: 2024.2.9.1
+			// installs pg_stat_statements 1.6-yb-1.0, and 2026.1.2 installs
+			// pg_stat_statements 1.10-yb-2.1 and postgres_fdw 1.1, each into
+			// pg_catalog and owned by postgres, as template1 holds them. On
+			// 2026.1.2 neither can be dropped: the gv$ foreign tables of the
+			// built-in yb_global_views_server depend on both, and DROP
+			// EXTENSION answers "cannot drop extension ... because other
+			// objects depend on it" (stokaro/ptah#3687, stokaro/ptah#3693).
+			ServerExtensions: []string{"pg_stat_statements", "postgres_fdw"},
 		},
 
 		// Lexing and reach: what internal/dialectlexer and internal/sqlreach

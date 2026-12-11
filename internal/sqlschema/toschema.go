@@ -1180,6 +1180,8 @@ func applyAlterOperation(
 		return applyRenameIndex(database, target, typed)
 	case *ast.ValidateConstraintOperation:
 		return applyValidateConstraint(target, typed)
+	case *ast.DisableConstraintOperation:
+		return applyDisableConstraint(target, typed)
 	case *ast.AlterConstraintOperation:
 		return applyAlterConstraint(target, typed)
 	case *ast.AlterIndexVisibilityOperation:
@@ -1301,6 +1303,8 @@ func describeAlterOperation(op ast.AlterOperation) string {
 		return "RENAME COLUMN " + typed.OldName
 	case *ast.ValidateConstraintOperation:
 		return "VALIDATE CONSTRAINT " + typed.ConstraintName
+	case *ast.DisableConstraintOperation:
+		return "NOCHECK CONSTRAINT " + typed.ConstraintName
 	case *ast.AlterConstraintOperation:
 		return "ALTER CONSTRAINT " + typed.ConstraintName
 	case *ast.AlterIndexVisibilityOperation:

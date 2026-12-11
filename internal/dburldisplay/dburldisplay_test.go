@@ -375,6 +375,16 @@ func TestFormat(t *testing.T) {
 			expected: "libsql://db.example?auth_token=redacted",
 		},
 		{
+			name:     "a URL with an Azure shared access signature",
+			input:    "azureblob://c/app:prod?sv=2024-11-04&sig=aBc%2Fdef%3D",
+			expected: "azureblob://c/app:prod?sig=redacted&sv=2024-11-04",
+		},
+		{
+			name:     "a presigned S3 URL",
+			input:    "https://bucket.s3.example/app?X-Amz-Credential=AKIA%2F20261210&X-Amz-Signature=4f2a",
+			expected: "https://bucket.s3.example/app?X-Amz-Credential=redacted&X-Amz-Signature=redacted",
+		},
+		{
 			name:     "libsql URL with a JWT",
 			input:    "libsql://db.example?jwt=t0k3n",
 			expected: "libsql://db.example?jwt=redacted",

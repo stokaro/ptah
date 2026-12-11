@@ -20,7 +20,7 @@ func TestNewSchemaPushCommand_Help(t *testing.T) {
 	err := cmd.Execute()
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(output.String(), qt.Contains, "push <oci-reference>")
+	c.Assert(output.String(), qt.Contains, "push <oci-reference | object-storage-reference>")
 	c.Assert(output.String(), qt.Contains, "--root-dir")
 	c.Assert(output.String(), qt.Contains, "--schema-file")
 	c.Assert(output.String(), qt.Contains, "--plain-http")

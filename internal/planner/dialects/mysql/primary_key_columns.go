@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/objectlookup"
@@ -225,12 +226,83 @@ func (p *Planner) columnsWithoutKeyOwnedChanges(columns []difftypes.ColumnDiff, 
 	return kept
 }
 
+// foreignKeysHoldTheirKeys holds each descriptor's
+// Comparison.ForeignKeyHoldsItsKey.
+var foreignKeysHoldTheirKeys = descriptortable.New(func(described descriptor.Dialect) bool {
+	return described.Comparison.ForeignKeyHoldsItsKey
+})
+
+// keyRemovalsBeforeForeignKeys answers the removals of a primary key or a
+// unique constraint that go ahead of the additions, on a target where a
+// foreign key holds the key it references
+// (descriptor.Comparison.ForeignKeyHoldsItsKey) and a table may hold two keys
+// over one column list: a key over the columns of a table a foreign key the
+// plan adds references. The server binds the foreign key to one of the keys
+// over those columns when it adds it; added while the key the plan removes
+// still stands, it may take that one, and the removal after the additions
+// fails. Measured on SQL Server 2025: beside u_a PRIMARY KEY (id) and u_id_uq
+// UNIQUE (id), ADD FOREIGN KEY (uid) REFERENCES u (id) binds to u_id_uq, and
+// DROP CONSTRAINT u_id_uq then fails with error 3725. The rollback of a key
+// moved off id, with a UNIQUE added over id for a foreign key the declaration
+// keeps, has that shape. A key the plan renames in place is not among them.
+func (p *Planner) keyRemovalsBeforeForeignKeys(diff *difftypes.SchemaDiff, semantics identifier.Semantics) []difftypes.ConstraintRemovalInfo {
+	if !foreignKeysHoldTheirKeys.Get(p.targetDialect()) || holdsOneKeyPerColumnList(p.targetDialect()) {
+		return nil
+	}
+	var removals []difftypes.ConstraintRemovalInfo
+	for _, info := range diff.ConstraintsRemoved {
+		if !isKeyType(info.Type) || info.TableName == "" || len(info.Columns) == 0 {
+			continue
+		}
+		renamed := slices.ContainsFunc(diff.ConstraintsAdded, func(add difftypes.ConstraintAdditionInfo) bool {
+			return add.RenamedFrom != "" && constraintscope.Identity(semantics, add.TableName, add.RenamedFrom) == info.Identity
+		})
+		referenced := slices.ContainsFunc(diff.ConstraintsAdded, func(add difftypes.ConstraintAdditionInfo) bool {
+			return strings.EqualFold(add.Type, "FOREIGN KEY") && objectlookup.Same(add.ForeignTable, info.TableName, semantics) &&
+				sameColumnKeys(add.ForeignColumns, info.Columns, semantics)
+		})
+		if referenced && !renamed {
+			removals = append(removals, info)
+		}
+	}
+	return removals
+}
+
+// appendNewRemovals appends to removals each of more that removals does not
+// hold yet, by identity: a primary key both [Planner.primaryKeyRemovalsBeforeAdditions]
+// and [Planner.keyRemovalsBeforeForeignKeys] answer is dropped once.
+func appendNewRemovals(removals, more []difftypes.ConstraintRemovalInfo) []difftypes.ConstraintRemovalInfo {
+	for _, info := range more {
+		if !slices.ContainsFunc(removals, func(held difftypes.ConstraintRemovalInfo) bool { return held.Identity == info.Identity }) {
+			removals = append(removals, info)
+		}
+	}
+	return removals
+}
+
+// sameColumnKeys reports whether two column lists name the same columns, in
+// any order, under semantics.
+func sameColumnKeys(left, right []string, semantics identifier.Semantics) bool {
+	keys := func(columns []string) []string {
+		out := make([]string, 0, len(columns))
+		for _, column := range columns {
+			out = append(out, semantics.ColumnIdentityKey(column))
+		}
+		slices.Sort(out)
+		return out
+	}
+	return len(left) == len(right) && slices.Equal(keys(left), keys(right))
+}
+
 // primaryKeyRemovalsBeforeAdditions answers the removals of a table's primary
 // key that go ahead of the additions, for a target that sets
 // Grammar.Constraints.PrimaryKeyDroppedFirst: a table that gains a primary key
 // in the plan and loses its old one under another name. Measured on Oracle Free
-// 23.26, the ADD answers ORA-02260 while the old key stands, and the removal
-// step runs after the additions.
+// 23.26, the ADD answers ORA-02260 while the old key stands, and SQL Server
+// 2025 answers error 1779; the removal step runs after the additions. A key
+// the plan renames in place is not among them
+// ([difftypes.ConstraintAdditionInfo.RenamedFrom]): dropped here, the key is
+// gone before the rename runs.
 func (p *Planner) primaryKeyRemovalsBeforeAdditions(diff *difftypes.SchemaDiff, semantics identifier.Semantics) []difftypes.ConstraintRemovalInfo {
 	if !primaryKeysDroppedFirst.Get(p.targetDialect()) {
 		return nil
@@ -240,11 +312,14 @@ func (p *Planner) primaryKeyRemovalsBeforeAdditions(diff *difftypes.SchemaDiff, 
 		if !strings.EqualFold(info.Type, "PRIMARY KEY") || info.TableName == "" {
 			continue
 		}
+		renamed := slices.ContainsFunc(diff.ConstraintsAdded, func(add difftypes.ConstraintAdditionInfo) bool {
+			return add.RenamedFrom != "" && constraintscope.Identity(semantics, add.TableName, add.RenamedFrom) == info.Identity
+		})
 		replaced := slices.ContainsFunc(diff.ConstraintsAdded, func(add difftypes.ConstraintAdditionInfo) bool {
 			return strings.EqualFold(add.Type, "PRIMARY KEY") && objectlookup.Same(add.TableName, info.TableName, semantics) &&
 				!objectlookup.Contains(diff.TablesAdded.Names(), add.TableName, semantics)
 		})
-		if replaced {
+		if replaced && !renamed {
 			removals = append(removals, info)
 		}
 	}

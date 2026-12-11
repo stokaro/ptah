@@ -169,6 +169,7 @@ func (r *Renderer) VisitNode(node ast.Node) error {
 		*ast.AddConstraintOperation,
 		*ast.ValidateConstraintOperation,
 		*ast.AlterConstraintOperation,
+		*ast.DisableConstraintOperation,
 		*ast.DropConstraintOperation,
 		*ast.RenameConstraintOperation,
 		*ast.RenameIndexOperation,

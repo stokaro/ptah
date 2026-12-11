@@ -214,6 +214,8 @@ func (r *Runtime) prepareFeatureComparisons(ctx context.Context, request schemae
 		Exclusions:        request.Exclusions,
 		DeclaredColumns:   request.DeclaredColumns,
 		Required:          required,
+		DesiredOrigin:     request.DesiredOrigin,
+		CurrentOrigin:     request.CurrentOrigin,
 	}
 	if r.readsDeclaredFacets(request.Target) {
 		objects.DeclaredFacets = request.Desired.Facets

@@ -18,6 +18,7 @@ import (
 	"ptah.run/engine"
 	"ptah.run/feature/pgextension"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/schemaartifact"
 )
 
@@ -156,7 +157,7 @@ func TestPullToFile_RejectsExistingOutputBeforeNetwork(t *testing.T) {
 		context.Background(),
 		"oci://registry.invalid/acme/schema:latest",
 		output,
-		false,
+		ociartifact.ClientOptions{},
 		coverage.Vocabulary{},
 		builtintest.Runtime().HCL(),
 	)

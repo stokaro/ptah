@@ -271,3 +271,44 @@ func ExampleObjects_ForTarget() {
 	// postgres: everywhere[] postgres_only[postgres]
 	// mysql: everywhere[]
 }
+
+// view is an example value that holds its name in the object namespace of its
+// schema, as a table or a view does on the engine it describes.
+type view struct{}
+
+func (*view) Kind() schemaext.Kind   { return "example.org/view" }
+func (*view) Clone() schemaext.Value { return &view{} }
+func (*view) Equal(other schemaext.Value) bool {
+	_, ok := other.(*view)
+	return ok
+}
+func (*view) HoldsSchemaName() bool { return true }
+
+// ExampleSchemaNames lists the feature objects that hold a name in the object
+// namespace of their schema, which a name derived for another object of that
+// schema has to pass over. The retention policy holds no such name, and the
+// identities come back in identity order rather than in declaration order.
+func ExampleSchemaNames() {
+	ref := func(kind objectidentity.Kind, schema, name string) objectidentity.ID {
+		return objectidentity.ID{
+			Kind:   kind,
+			Schema: objectidentity.Part{Source: schema, Normalized: schema},
+			Name:   objectidentity.Part{Source: name, Normalized: name},
+		}
+	}
+	objects, err := schemaext.NewObjects(
+		schemaext.Object{Ref: ref("example.org/view", "sales", "totals"), Value: &view{}},
+		schemaext.Object{Ref: ref("example.org/retention", "sales", "events"), Value: &retention{Days: 30}},
+		schemaext.Object{Ref: ref("example.org/view", "audit", "totals"), Value: &view{}},
+	)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, held := range schemaext.SchemaNames(objects) {
+		fmt.Println(held.Schema.Source + "." + held.Name.Source)
+	}
+	// Output:
+	// audit.totals
+	// sales.totals
+}

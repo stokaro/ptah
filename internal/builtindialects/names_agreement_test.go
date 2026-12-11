@@ -117,11 +117,12 @@ func TestDescriptors_SchemaFileFactsAgreeWithTheSwitchesTheyReplace(t *testing.T
 			statements:  descriptor.Statements{ViewsBlockDropTable: true, RelationsShareNames: true},
 		},
 		{
-			dialect:     platform.YugabyteDB,
-			names:       descriptor.Names{Unquoted: "ascii_case_insensitive", PublicKeyword: true, RegclassConstants: true},
-			indexNaming: pgFamily,
-			columns:     descriptor.Columns{NationalCharAsChar: true, IdentityNotNull: true},
-			statements:  descriptor.Statements{ViewsBlockDropTable: true, OwnerCreateOnce: true, RelationsShareNames: true},
+			dialect:          platform.YugabyteDB,
+			names:            descriptor.Names{Unquoted: "ascii_case_insensitive", PublicKeyword: true, RegclassConstants: true},
+			indexNaming:      pgFamily,
+			constraintNaming: descriptor.ConstraintNamingTableColumnsSuffix,
+			columns:          descriptor.Columns{NationalCharAsChar: true, IdentityNotNull: true},
+			statements:       descriptor.Statements{ViewsBlockDropTable: true, OwnerCreateOnce: true, RelationsShareNames: true},
 		},
 		{
 			dialect: platform.Oracle,

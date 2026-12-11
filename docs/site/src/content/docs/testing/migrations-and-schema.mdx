@@ -141,6 +141,14 @@ or MariaDB `--source-db-url` that names a database accepts only that database,
 in the URL's exact spelling; a selection naming another is refused before
 connecting, because the source never reads it.
 
+A schema file is read as the dialect of the server `--db-url` reaches, which
+the scheme does not always name: a `postgres://` URL may reach CockroachDB, and
+a `mysql://` URL MariaDB. So a `NOT VISIBLE` index in a file tested on
+CockroachDB through `postgres://` is read as CockroachDB's, and an `IGNORED`
+index tested on MariaDB through `mysql://` as MariaDB's. The file is read first
+as the dialect the scheme names, so a selection the URL decides is still
+refused before connecting.
+
 Both commands load every `*.yaml`/`*.yml` file under `--dir`, run the cases, print
 a report, and exit non-zero if any case fails — so they slot straight into a CI
 gate. `--run` accepts a Go regular expression and selects matching case names.

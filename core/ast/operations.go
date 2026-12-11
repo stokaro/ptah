@@ -318,6 +318,14 @@ func (op *AlterGeneratedColumnExpressionOperation) alterOperation() {}
 type AddConstraintOperation struct {
 	// Constraint contains the complete constraint definition to add
 	Constraint *ConstraintNode
+	// Disabled adds a CHECK or a foreign key that a
+	// [DisableConstraintOperation] later in the plan disables, without
+	// checking the rows the table holds: SQL Server writes WITH NOCHECK ADD.
+	// Checked, the ADD fails on a row the constraint refuses although the
+	// plan keeps it disabled. A target without
+	// [capability.DisabledConstraints] never sees it: its planner refuses a
+	// diff that disables a constraint before any statement is built.
+	Disabled bool
 }
 
 // Accept hands the visitor this operation.
@@ -366,6 +374,24 @@ func (op *ValidateConstraintOperation) Accept(visitor Visitor) error { return vi
 
 // alterOperation implements the marker method for type safety.
 func (op *ValidateConstraintOperation) alterOperation() {}
+
+// DisableConstraintOperation represents ALTER TABLE ... NOCHECK CONSTRAINT
+// name, which keeps a CHECK or a foreign key and stops checking rows against
+// it until a [ValidateConstraintOperation] enables it again.
+//
+// A target without [capability.DisabledConstraints] never sees this
+// operation: a declaration that disables a constraint is refused there before
+// any statement is built.
+type DisableConstraintOperation struct {
+	// ConstraintName is the name of the constraint to disable.
+	ConstraintName string
+}
+
+// Accept hands the visitor this operation.
+func (op *DisableConstraintOperation) Accept(visitor Visitor) error { return visitor.VisitNode(op) }
+
+// alterOperation implements the marker method for type safety.
+func (op *DisableConstraintOperation) alterOperation() {}
 
 // AlterConstraintOperation represents ALTER TABLE ... ALTER CONSTRAINT name
 // [NOT] DEFERRABLE | INITIALLY DEFERRED | INITIALLY IMMEDIATE, which changes

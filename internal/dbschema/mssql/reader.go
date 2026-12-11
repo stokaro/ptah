@@ -171,16 +171,19 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		return nil, err
 	}
 
-	policies, coverage, err := r.readSecurityPolicies(ctx)
+	policies, err := r.readSecurityPolicies(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("sqlserver: read security policies: %w", err)
 	}
 	// The extended properties are already recorded, so the policies join them
 	// rather than replace them.
-	if schema.FeatureObjects, err = schema.FeatureObjects.Merge(policies); err != nil {
+	if schema.FeatureObjects, err = schema.FeatureObjects.Merge(policies.described); err != nil {
 		return nil, fmt.Errorf("sqlserver: record security policies: %w", err)
 	}
-	if schema.FeatureCoverage, err = schema.FeatureCoverage.Combine(coverage); err != nil {
+	if schema.PlanningContextObjects, err = schema.PlanningContextObjects.Merge(policies.undescribed); err != nil {
+		return nil, fmt.Errorf("sqlserver: record security policies: %w", err)
+	}
+	if schema.FeatureCoverage, err = schema.FeatureCoverage.Combine(policies.coverage); err != nil {
 		return nil, fmt.Errorf("sqlserver: record security policies: %w", err)
 	}
 
@@ -707,7 +710,8 @@ func (r *Reader) readForeignKeys(ctx context.Context) ([]catalog.Constraint, err
 			rs.name, rt.name, rc.name,
 			fk.delete_referential_action_desc,
 			fk.update_referential_action_desc,
-			fkc.constraint_column_id
+			fkc.constraint_column_id,
+			fk.is_disabled, fk.is_not_trusted
 		FROM sys.foreign_keys AS fk
 		JOIN sys.tables AS t ON t.object_id = fk.parent_object_id
 		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
@@ -734,8 +738,10 @@ func (r *Reader) readForeignKeys(ctx context.Context) ([]catalog.Constraint, err
 			refSchema, refTable, refColumn      string
 			deleteRule, updateRule              string
 			ordinal                             int
+			disabled, notTrusted                bool
 		)
-		if err := rows.Scan(&schemaName, &tableName, &name, &column, &refSchema, &refTable, &refColumn, &deleteRule, &updateRule, &ordinal); err != nil {
+		if err := rows.Scan(&schemaName, &tableName, &name, &column, &refSchema, &refTable, &refColumn, &deleteRule, &updateRule, &ordinal,
+			&disabled, &notTrusted); err != nil {
 			return nil, err
 		}
 		key := catalogObjectKey{
@@ -753,6 +759,8 @@ func (r *Reader) readForeignKeys(ctx context.Context) ([]catalog.Constraint, err
 				ForeignSchema: r.outputSchema(refSchema),
 				DeleteRule:    normalizeRule(deleteRule),
 				UpdateRule:    normalizeRule(updateRule),
+				Disabled:      disabled,
+				NotValid:      notTrusted,
 			}
 			byKey[key] = constraint
 			order = append(order, key)
@@ -777,16 +785,24 @@ func (r *Reader) readForeignKeys(ctx context.Context) ([]catalog.Constraint, err
 	return constraints, nil
 }
 
-// readChecks reads the CHECK constraints. A CHECK the server named, because
-// its declaration gave none, is marked [catalog.Constraint.GeneratedName]:
-// measured on SQL Server 2025, an unnamed CHECK (n > 0) on items is held as
-// CK__items__n__4CA06362, a name that differs from one database to the next,
-// with is_system_named 1. The comparison pairs it with an unnamed declaration
-// of the same condition, and a description leaves it unnamed, as its
-// declaration did.
+// readChecks reads every CHECK constraint with its state. A constraint
+// `ALTER TABLE ... NOCHECK CONSTRAINT` disabled is is_disabled, and
+// [catalog.Constraint.Disabled]; one the server has not checked the table's
+// rows against, because it was disabled or added WITH NOCHECK, is
+// is_not_trusted, and [catalog.Constraint.NotValid]. readForeignKeys reads
+// the same two columns of sys.foreign_keys. Without them a disabled
+// constraint reads as one the server enforces, and a plan against a
+// declaration that holds it enforced changes nothing (stokaro/ptah#7352).
+//
+// A CHECK the server named, because its declaration gave none, is marked
+// [catalog.Constraint.GeneratedName]: measured on SQL Server 2025, an unnamed
+// CHECK (n > 0) on items is held as CK__items__n__4CA06362, a name that
+// differs from one database to the next, with is_system_named 1. The
+// comparison pairs it with an unnamed declaration of the same condition, and
+// a description leaves it unnamed, as its declaration did.
 func (r *Reader) readChecks(ctx context.Context) ([]catalog.Constraint, error) {
 	query := `
-		SELECT s.name, t.name, cc.name, cc.definition, cc.is_system_named
+		SELECT s.name, t.name, cc.name, cc.definition, cc.is_disabled, cc.is_not_trusted, cc.is_system_named
 		FROM sys.check_constraints AS cc
 		JOIN sys.tables AS t ON t.object_id = cc.parent_object_id
 		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
@@ -803,7 +819,8 @@ func (r *Reader) readChecks(ctx context.Context) ([]catalog.Constraint, error) {
 	var constraints []catalog.Constraint
 	for rows.Next() {
 		var constraint catalog.Constraint
-		if err := rows.Scan(&constraint.Schema, &constraint.TableName, &constraint.Name, &constraint.CheckClause, &constraint.GeneratedName); err != nil {
+		if err := rows.Scan(&constraint.Schema, &constraint.TableName, &constraint.Name, &constraint.CheckClause,
+			&constraint.Disabled, &constraint.NotValid, &constraint.GeneratedName); err != nil {
 			return nil, err
 		}
 		constraint.Schema = r.outputSchema(constraint.Schema)

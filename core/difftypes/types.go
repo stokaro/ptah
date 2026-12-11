@@ -1575,6 +1575,14 @@ type SchemaDiff struct {
 	// passed the check the declaration lets the server skip.
 	ConstraintsValidated []ConstraintValidation `json:"constraints_validated"`
 
+	// ConstraintsDisabled names the CHECK and foreign key constraints the
+	// declaration holds disabled and the plan leaves enabled otherwise, which
+	// a plan disables with NOCHECK CONSTRAINT on SQL Server: one the database
+	// holds enabled, and one this diff adds, with its table or alone, which
+	// the plan disables once it exists. A constraint the database holds
+	// disabled already is not here.
+	ConstraintsDisabled []ConstraintValidation `json:"constraints_disabled,omitempty"`
+
 	// Matched is how many objects of each kind the comparison paired; see
 	// [MatchedCounts]. With the additions and the removals above it says how
 	// many objects of a kind either side holds within the comparison's scope.
@@ -1591,7 +1599,8 @@ type SchemaDiff struct {
 	FeatureCounts []schemaext.ObjectCount `json:"-"`
 }
 
-// ConstraintValidation names one constraint to validate.
+// ConstraintValidation names one constraint to validate, or, in
+// [SchemaDiff.ConstraintsDisabled], to disable.
 type ConstraintValidation struct {
 	// TableName is the table the constraint belongs to, qualified the way
 	// [ConstraintRemovalInfo.TableName] is.
@@ -1617,6 +1626,10 @@ type ConstraintValidation struct {
 	CheckExpression string `json:"check_expression,omitempty"`
 	Deferrable      bool   `json:"deferrable,omitempty"`
 	Initially       string `json:"initially,omitempty"`
+	// HeldDisabled reports, in [SchemaDiff.ConstraintsValidated], that the
+	// database holds the constraint disabled rather than only unvalidated:
+	// the validation enables it, and a rollback disables it again.
+	HeldDisabled bool `json:"held_disabled,omitempty"`
 }
 
 // ConstraintCommentChange is the comment transition of one table constraint.
@@ -2059,7 +2072,7 @@ func (d *SchemaDiff) hasRoleChanges() bool {
 // a synced schema (stokaro/ptah#2315).
 func (d *SchemaDiff) hasConstraintChanges() bool {
 	return len(d.ConstraintsAdded) > 0 || len(d.ConstraintsRemoved) > 0 || len(d.ConstraintCommentsChanged) > 0 ||
-		len(d.ConstraintsValidated) > 0
+		len(d.ConstraintsValidated) > 0 || len(d.ConstraintsDisabled) > 0
 }
 
 // TableDiff represents structural differences within a specific database table.
@@ -2176,13 +2189,51 @@ type TableDiff struct {
 	// not measured, and in a diff built by hand; a planner then writes the name
 	// the server tries first. It rides off the wire, like Desired.
 	ColumnKeyNames map[string]string `json:"-"`
+
+	// ServerNamedChecks holds, for each CHECK the database holds under a name
+	// the server chose that the comparison pairs with a declared CHECK of
+	// another name, the name of that declared CHECK, keyed by the held name.
+	// The declared name is empty where the declaration leaves the CHECK for
+	// the server to name, as a description of a database read does.
+	//
+	// The comparison decides the pairing, asking the target how it stores a
+	// declared condition where it can. A planner that moves such a CHECK out
+	// of the way of a column change adds it back under the declared name, so
+	// the next comparison pairs the two by name, and it reads the pairing here
+	// rather than recognizing the conditions a second time. SQL Server stores
+	// s IN ('x', 'a') as ([s]='a' OR [s]='x'), and a second recognizer that
+	// compares less exactly than the server pairs that CHECK with a
+	// declaration of s = 'A' OR s = 'X' and swaps the two names.
+	//
+	// It is nil where the comparison pairs no such CHECK, and in a diff built
+	// by hand. It rides off the wire, like ColumnKeyNames.
+	ServerNamedChecks map[string]string `json:"-"`
+
+	// CheckNameHolders holds, for each declared name in ServerNamedChecks, the
+	// constraints the database holds under that name, keyed by the declared
+	// name. It lists them in every schema, and a planner keeps those in the
+	// schema of the table. A default appears as a constraint of type DEFAULT
+	// on the table of its column ([catalog.Column.DefaultConstraintName]).
+	// Names compare without regard to case.
+	//
+	// The comparison reads the whole database. A constraint of a table the
+	// diff does not change, such as a key the declaration leaves unnamed,
+	// which keeps the name the database gave it, is in no other field, and
+	// SQL Server refuses a second constraint of a name in a schema with error
+	// 2714. A planner that adds such a CHECK back under the declared name
+	// reads the holders here.
+	//
+	// It is nil where no constraint holds a declared name, and in a diff built
+	// by hand. It rides off the wire, like ServerNamedChecks.
+	CheckNameHolders map[string][]catalog.Constraint `json:"-"`
 }
 
 // HasChanges reports whether the table diff changes anything: a column added,
 // removed or modified, a constraint added or removed, the table's comment, or
-// an owner's change to a subject of the table. TableName, Desired, Current and
-// ColumnKeyNames describe the table a change is made to and are not changes of
-// their own, so a table diff carrying only them reports false. A nil table diff
+// an owner's change to a subject of the table. TableName, Desired, Current,
+// ColumnKeyNames and ServerNamedChecks describe the table a change is made to
+// and are not changes of their own, so a table diff carrying only them reports
+// false. A nil table diff
 // reports false.
 //
 // A comparison lists a table among [SchemaDiff.TablesModified] only when this

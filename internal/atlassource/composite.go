@@ -84,7 +84,7 @@ func classifyCompositePart(part projectconfig.CompositeSchemaPart, env ProjectEn
 			},
 		}, nil
 	}
-	source, err := classifyEnvValue(part.URL, env.BaseDir, databaseTargets)
+	source, err := classifyEnvValue(part.URL, env.BaseDir, databaseTargets, env.schemaStorage())
 	if err != nil {
 		return Source{}, err
 	}

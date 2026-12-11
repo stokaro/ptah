@@ -13,6 +13,7 @@ import (
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgnamespace"
+	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/tableref"
 )
 
@@ -312,6 +313,8 @@ func nameAddedConstraint(constraint *schemamodel.Constraint, target alterTarget)
 		schema, table := splitQualifiedTable(target.qualified)
 		constraints := constraintNamesInSchema(target.databases, schema)
 		if isCheck(*constraint) {
+			claimNamesBesideChecks(constraints, target.databases, schema, target.sourcePlatform)
+			claimColumnCheckNames(constraints, target.databases, schema, target.sourcePlatform)
 			_, columns := tableColumns(target.databases, target.structName)
 			constraint.Name = claimWrittenCheckName(table, constraint.CheckExpression, columns, constraints, target.sourcePlatform)
 			constraint.NameDerived = constraint.Name != ""
@@ -429,6 +432,39 @@ func constraintNamesInSchema(databases []*schemamodel.Database, schema string) p
 		}
 	}
 	return names
+}
+
+// claimNamesBesideChecks claims in names every name the namespace of schema
+// holds beside the constraints on sourcePlatform, in databases
+// ([schemaprep.NamesBesideChecks]): a CHECK the reader names passes over the
+// names a CHECK named after the read passes over.
+func claimNamesBesideChecks(names pgnamespace.Names, databases []*schemamodel.Database, schema, sourcePlatform string) {
+	for _, database := range databases {
+		for _, name := range schemaprep.NamesBesideChecks(database, schema, sourcePlatform) {
+			names.Claim(name)
+		}
+	}
+}
+
+// claimColumnCheckNames claims in names the name each column's own CHECK takes
+// on sourcePlatform, for every table of schema in databases
+// ([schemaprep.ColumnCheckNames]). A CHECK of the table that Ptah names is
+// numbered past them, so it does not take the name of a CHECK written on a
+// column (stokaro/ptah#7382).
+func claimColumnCheckNames(names pgnamespace.Names, databases []*schemamodel.Database, schema, sourcePlatform string) {
+	for _, database := range databases {
+		if database == nil {
+			continue
+		}
+		for _, table := range database.Tables {
+			if table.Schema != schema {
+				continue
+			}
+			for _, name := range schemaprep.ColumnCheckNames(table, database.Fields, database.Constraints, sourcePlatform) {
+				names.Claim(name)
+			}
+		}
+	}
 }
 
 // tablesInSchema answers, by struct name, which tables of database sit in

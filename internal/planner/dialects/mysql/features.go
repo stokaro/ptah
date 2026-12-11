@@ -3,17 +3,22 @@ package mysql
 import (
 	"context"
 	"slices"
+	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/featureplan"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/deporder"
 	"ptah.run/internal/pgeffects"
 	"ptah.run/internal/planner/featurehost"
 	"ptah.run/internal/planner/schemaprecondition"
+	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/tableref"
 )
 
@@ -170,8 +175,19 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 		names[subject.Key()] = table.TableName
 	}
 	metadata := make([]featureplan.CommonStep, len(nodes))
+	holders := schemaext.SchemaNames(diff.Features.DesiredObjects)
 	for i, effects := range withKeyReplacements(builder, nodes, pgeffects.Sequence(builder, nodes)) {
-		metadata[i].Effects = effects
+		metadata[i].Effects = slices.Concat(effects, holderReads(semantics, nodes[i], holders))
+	}
+	if windows.Release != nil {
+		release := *windows.Release
+		release.Takes = holdersNamed(diff.Features.CurrentObjects, constraintNamesTaken(builder, nodes, target))
+		windows.Release = &release
+	}
+	if windows.Reclaim != nil {
+		reclaim := *windows.Reclaim
+		reclaim.Frees = holdersNamed(diff.Features.DesiredObjects, constraintNamesFreed(builder, diff, target))
+		windows.Reclaim = &reclaim
 	}
 	graph, err := featurehost.NewGraph(commonOwner(target), nodes, metadata, windows)
 	if err != nil {
@@ -253,6 +269,230 @@ var keyAction = map[[2]bool]plangraph.Action{
 	{true, true}:  plangraph.Alter,
 	{false, true}: plangraph.Create,
 	{true, false}: plangraph.Drop,
+}
+
+// sharesConstraintNamespace reports whether the target keeps constraints in
+// one namespace with the other objects of a schema
+// ([descriptor.Comparison.SharedObjectNamespace]). There a feature object
+// holds its name until its drop runs and a constraint holds its own until
+// its removal runs, so [Planner.releaseWindow] and [Planner.reclaimWindow]
+// order a feature drop or create around the constraint that takes or frees
+// the name.
+func (p *Planner) sharesConstraintNamespace() bool {
+	described, ok := platform.Lookup(p.targetDialect())
+	return ok && described.Comparison.SharedObjectNamespace.Constraints
+}
+
+// releaseWindow is the release window at index at ([featurehost.ReleaseWindow])
+// where the target shares the constraint namespace
+// ([Planner.sharesConstraintNamespace]): the drop of a feature object goes
+// ahead of a constraint a common statement adds under its name. It answers
+// nil on any other target. [Planner.scheduleFeatures] fills in the names the
+// common statements take.
+func (p *Planner) releaseWindow(at int) *featurehost.ReleaseWindow {
+	if !p.sharesConstraintNamespace() {
+		return nil
+	}
+	return &featurehost.ReleaseWindow{At: at}
+}
+
+// reclaimWindow is the reclaim window at index at ([featurehost.ReclaimWindow])
+// where the target shares the constraint namespace: the create of a feature
+// object goes after the removal of a constraint that holds its name, by its
+// own DROP CONSTRAINT or with its table. It answers nil on any other target.
+// [Planner.scheduleFeatures] fills in the names the removals free.
+func (p *Planner) reclaimWindow(at int) *featurehost.ReclaimWindow {
+	if !p.sharesConstraintNamespace() {
+		return nil
+	}
+	return &featurehost.ReclaimWindow{At: at}
+}
+
+// holdersNamed answers whether subject is an object of a kind whose objects
+// hold a name in the object namespace of their schema
+// ([schemaext.SchemaNameHolder]), among objects, and whether names holds its
+// name. An object of another kind never moves, such as an extended property,
+// whose identity has no table parent either.
+func holdersNamed(objects schemaext.Objects, names schemaNames) func(objectidentity.ID) bool {
+	kinds := make(map[objectidentity.Kind]bool)
+	for _, ref := range schemaext.SchemaNames(objects) {
+		kinds[ref.Kind] = true
+	}
+	return func(subject objectidentity.ID) bool {
+		return kinds[subject.Kind] && names.holds(subject)
+	}
+}
+
+// holderReads are the reads, by the view or the function node creates or
+// replaces, of the holders among holders its body names
+// ([deporder.ReferencesRelation]). SQL Server resolves the names of a view
+// and of an inline function when it creates them, so a synonym the body
+// reads has to exist first, and these reads order the create of each such
+// holder ahead of the node ([featurehost.Windows]). A name the body uses for
+// something else, such as a column, reads as a holder too; that only moves
+// the holder's create earlier, which nothing it names forbids.
+func holderReads(semantics identifier.Semantics, node ast.Node, holders []objectidentity.ID) []plangraph.Effect {
+	var body string
+	switch typed := node.(type) {
+	case *ast.CreateViewNode:
+		body = typed.Body
+	case *ast.CreateFunctionNode:
+		body = typed.Body
+	default:
+		return nil
+	}
+	builder := objectidentity.NewBuilder(semantics)
+	var reads []plangraph.Effect
+	for _, holder := range holders {
+		if !deporder.ReferencesRelation(body, tableref.Canonical(holder.Schema.Source, holder.Name.Source), semantics) {
+			continue
+		}
+		read := builder.TablePartsVerbatim(significantName(semantics, holder.Schema.Source), significantName(semantics, holder.Name.Source))
+		read.Kind = holder.Kind
+		reads = append(reads, plangraph.Effect{Subject: read, Action: plangraph.Read})
+	}
+	return reads
+}
+
+// significantName is name as semantics compares it: without the trailing
+// spaces of a target that ignores them, as a feature step keys its subject.
+func significantName(semantics identifier.Semantics, name string) string {
+	if semantics.TrailingSpacesIgnored {
+		return strings.TrimRight(name, " ")
+	}
+	return name
+}
+
+// schemaNames is a set of names in the object namespaces of schemas,
+// compared without case, so a case-sensitive collation may move a feature
+// step that did not need to move. Nothing common reads a dependent object
+// the windows move, so either order is safe.
+type schemaNames map[string]bool
+
+// add puts the name of a constraint of table in the set.
+func (n schemaNames) add(builder objectidentity.Builder, table, name string) {
+	if strings.TrimSpace(name) == "" {
+		return
+	}
+	ref := builder.Table(table)
+	if parsed, ok := tableref.Parse(table); ok {
+		ref = builder.TableParts(parsed.Schema, parsed.Name)
+	}
+	n[schemaNameKey(ref.Schema.Normalized, name)] = true
+}
+
+// holds reports whether the set holds the name of subject in its schema.
+func (n schemaNames) holds(subject objectidentity.ID) bool {
+	return n[schemaNameKey(subject.Schema.Normalized, subject.Name.Source)]
+}
+
+// constraintNamesTaken answers the names the statements of nodes give a
+// constraint on dialect, each in the schema of its table.
+func constraintNamesTaken(builder objectidentity.Builder, nodes []ast.Node, dialect string) schemaNames {
+	taken := make(schemaNames)
+	for _, node := range nodes {
+		table, names := constraintNamesOf(node, dialect)
+		for _, name := range names {
+			taken.add(builder, table, name)
+		}
+	}
+	return taken
+}
+
+// constraintNamesFreed answers the names of the constraints diff removes on
+// dialect, each in the schema of its table: the ones it drops by name, and
+// every constraint and named DEFAULT of a table it drops, as the comparison
+// read the table or, in a rollback, as the forward plan created it. A table
+// with a key column frees the name the render writes for a key nobody named
+// ([schemaprep.DerivedPrimaryKeyName]) too, since a table the forward plan
+// created carries its key on the column.
+func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.SchemaDiff, dialect string) schemaNames {
+	freed := make(schemaNames)
+	for _, removal := range diff.ConstraintsRemoved {
+		freed.add(builder, removal.TableName, removal.Name)
+	}
+	for _, removal := range diff.TablesRemoved {
+		for _, constraint := range removal.Current.Constraints {
+			freed.add(builder, removal.Name, constraint.Name)
+		}
+		for _, column := range removal.Current.Table.Columns {
+			freed.add(builder, removal.Name, column.DefaultConstraintName)
+		}
+		derived, writes := schemaprep.DerivedPrimaryKeyName(removal.Name, dialect)
+		if writes && slices.ContainsFunc(removal.Current.Table.Columns, func(column catalog.Column) bool { return column.IsPrimaryKey }) {
+			freed.add(builder, removal.Name, derived)
+		}
+	}
+	return freed
+}
+
+// constraintNamesOf answers the table node creates or changes and the
+// constraint names it gives on dialect: the named CHECKs of its columns, its
+// named constraints, and the name the render writes for a primary key of a
+// created table nobody named ([schemaprep.DerivedPrimaryKeyName]).
+func constraintNamesOf(node ast.Node, dialect string) (string, []string) {
+	var names []string
+	named := func(name string) {
+		if strings.TrimSpace(name) != "" {
+			names = append(names, name)
+		}
+	}
+	switch node := node.(type) {
+	case *ast.CreateTableNode:
+		for _, column := range node.Columns {
+			named(column.CheckName)
+		}
+		for _, constraint := range node.Constraints {
+			named(constraint.Name)
+		}
+		if derived, writes := schemaprep.DerivedPrimaryKeyName(node.Name, dialect); writes && unnamedCreatedKey(node) {
+			named(derived)
+		}
+		return node.Name, names
+	case *ast.AlterTableNode:
+		for _, operation := range node.Operations {
+			switch operation := operation.(type) {
+			case *ast.AddColumnOperation:
+				if operation.Column != nil {
+					named(operation.Column.CheckName)
+				}
+			case *ast.AddConstraintOperation:
+				if operation.Constraint != nil {
+					named(operation.Constraint.Name)
+				}
+			}
+		}
+		return node.Name, names
+	default:
+		return "", nil
+	}
+}
+
+// unnamedCreatedKey reports whether table declares a primary key nobody
+// named, on a column or as a constraint, whose name the server did not choose
+// ([ast.CreateTableNode.PrimaryKeyServerNamed]).
+func unnamedCreatedKey(table *ast.CreateTableNode) bool {
+	if table.PrimaryKeyServerNamed {
+		return false
+	}
+	for _, column := range table.Columns {
+		if column != nil && column.Primary {
+			return !slices.ContainsFunc(table.Constraints, namedPrimaryKey)
+		}
+	}
+	return slices.ContainsFunc(table.Constraints, func(constraint *ast.ConstraintNode) bool {
+		return constraint != nil && constraint.Type == ast.PrimaryKeyConstraint && strings.TrimSpace(constraint.Name) == ""
+	})
+}
+
+// namedPrimaryKey reports a PRIMARY KEY constraint that carries a name.
+func namedPrimaryKey(constraint *ast.ConstraintNode) bool {
+	return constraint != nil && constraint.Type == ast.PrimaryKeyConstraint && strings.TrimSpace(constraint.Name) != ""
+}
+
+// schemaNameKey keys a name in the namespace of schema, without case.
+func schemaNameKey(schema, name string) string {
+	return strings.ToLower(schema) + "\x00" + strings.ToLower(strings.TrimSpace(name))
 }
 
 func hasFeatureChanges(diff *difftypes.SchemaDiff) bool {

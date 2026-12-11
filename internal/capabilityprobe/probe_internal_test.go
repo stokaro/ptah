@@ -329,6 +329,7 @@ func TestPlans_DeclareUndecidableOnlyWhereThisFileRecordsWhy(t *testing.T) {
 			capability.CoordinationNodes,
 			capability.DatabaseGrants,
 			capability.DDLInsideTransaction,
+			capability.DisabledConstraints,
 			capability.DomainComments,
 			capability.DomainTypes,
 			capability.ExtensionComments,

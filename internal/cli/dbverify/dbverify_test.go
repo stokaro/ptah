@@ -104,6 +104,37 @@ func TestVerify_HappyPath(t *testing.T) {
 	})
 }
 
+// A refused checks source is named with its query values hidden, so a token
+// pasted into --checks does not reach a terminal or a log.
+func TestVerify_ChecksRefusalRepeatsNoSecret(t *testing.T) {
+	tests := []struct {
+		name   string
+		checks string
+		want   string
+	}{
+		{
+			name:   "an object-storage reference",
+			checks: "azureblob://c/checks:v1?sv=1&sig=CHECKSSECRET",
+			want:   `--checks azureblob://c/checks:v1\?sv=REDACTED&sig=REDACTED: checks are read from .*`,
+		},
+		{
+			name:   "a registry reference with a query",
+			checks: "oci://reg.example/checks:v1?token=CHECKSSECRET",
+			want:   `read checks from oci://reg.example/checks:v1\?token=REDACTED: invalid OCI reference: query strings and fragments are not supported`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			_, err := runVerify(c, "--db-url", "sqlite://"+filepath.Join(c.TempDir(), "app.db"), "--checks", test.checks)
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(err.Error(), qt.Not(qt.Contains), "SECRET")
+		})
+	}
+}
+
 func TestVerify_FailurePath(t *testing.T) {
 	// An assertion that ran and did not hold is the expected negative result
 	// this verb exists to produce, so it exits 1 beside drift and pending
@@ -162,6 +193,16 @@ func TestVerify_FailurePath(t *testing.T) {
 
 		c.Assert(err, qt.ErrorMatches,
 			`checks file .*010_bad\.sql: \+ptah check requires a non-empty assert predicate`)
+	})
+
+	t.Run("an object-storage checks source is refused before the dial", func(t *testing.T) {
+		c := qt.New(t)
+		unreachable := "postgres://ptah@127.0.0.1:1/absent"
+
+		_, err := runVerify(c, "--db-url", unreachable, "--checks", "s3://bucket/checks:v1")
+
+		c.Assert(err, qt.ErrorMatches, `--checks s3://bucket/checks:v1: checks are read from a \.sql file, `+
+			`a directory of them or an oci:// schema artifact; object storage is not a checks source`)
 	})
 
 	t.Run("a missing checks path is reported", func(t *testing.T) {

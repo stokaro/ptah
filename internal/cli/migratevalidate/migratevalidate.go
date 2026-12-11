@@ -63,7 +63,7 @@ func NewMigrateValidateCommand() *cobra.Command {
 	cmd := newMigrateValidateCommand(
 		src,
 		runNativeValidate,
-		"Local directory or oci:// reference containing migration files",
+		"Local directory, or an oci://, s3://, gs:// or azureblob:// reference containing migration files",
 	)
 	dbcli.RegisterPlainHTTPFlag(cmd.Flags(), &src.plainHTTP)
 	dbcli.RegisterTrustReplaySQLFlag(cmd.Flags(), &trusted)
@@ -411,7 +411,7 @@ type checkedSource struct {
 }
 
 func validate(ctx context.Context, src *source) (checkedSource, error) {
-	if src.registryBacked && strings.HasPrefix(src.dir, ociartifact.Scheme) {
+	if src.registryBacked && ociartifact.IsArtifactRef(src.dir) {
 		return validateArtifact(ctx, src)
 	}
 

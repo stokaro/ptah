@@ -4,6 +4,7 @@ package lint
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 
@@ -115,7 +116,7 @@ Rules can be disabled by name or category via --disable or .ptah-lint.yaml.`,
 		},
 	}
 
-	cmd.Flags().StringVar(&dir, "dir", "./migrations", "Local directory or oci:// reference containing migration files")
+	cmd.Flags().StringVar(&dir, "dir", "./migrations", "Local directory, or an oci://, s3://, gs:// or azureblob:// reference containing migration files")
 	cmd.Flags().StringVar(&dirFormat, "dir-format", string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
 	dbcli.RegisterRunnerFlag(cmd.Flags(), &runner)
 	cmd.Flags().StringVar(&revisionFormat, dbcli.RevisionTableFormatFlagName, string(migrator.RevisionTableFormatPtah),
@@ -329,8 +330,15 @@ func prepareReportOptions(
 		opts.Dir,
 		projectCfg.StringValue(projectconfig.StringMigrationDir),
 	)
-	isOCI := strings.HasPrefix(effectiveDir, ociartifact.Scheme)
-	if sourceOpts.attach && !isOCI {
+	trimmedDir := strings.TrimSpace(effectiveDir)
+	isOCI := ociartifact.IsArtifactRef(trimmedDir)
+	if sourceOpts.attach && !strings.HasPrefix(trimmedDir, ociartifact.Scheme) {
+		if isOCI {
+			// Object storage keeps no referrers, so a report attached there
+			// could not be found from the artifact it describes.
+			return migrationlintreport.Options{}, nil, fmt.Errorf(
+				"--attach requires an OCI migration source: %s is in object storage, which keeps no referrers", trimmedDir)
+		}
 		return migrationlintreport.Options{}, nil, errors.New("--attach requires an OCI migration source")
 	}
 	if !isOCI {

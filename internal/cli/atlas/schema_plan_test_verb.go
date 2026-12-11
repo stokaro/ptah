@@ -171,8 +171,10 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	dialect, err := atlasurl.DialectFromURL(devURL)
-	if err != nil {
+	// A scheme naming no dialect is refused before a case connects, in the
+	// words every other --dev-url uses. The snapshot is not read for the
+	// dialect the scheme names; see [atlasPlanTestSchemaResolver].
+	if _, err := atlasurl.DialectFromURL(devURL); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 	report, err := dbtest.RunSchemaTest(cmd.Context(), dbtest.SchemaOptions{
@@ -180,7 +182,7 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 		Cases:                 cases,
 		DBURL:                 devURL,
 		ReportKind:            "PLAN",
-		ResolveSchema:         atlasPlanTestSchemaResolver(cmd.Context(), dir, dialect, runtime),
+		ResolveSchema:         atlasPlanTestSchemaResolver(dir, runtime),
 		ApplyPlan:             atlasPlanTestPlanApplier(dir, runtime),
 		AllowExternalCommands: allowExternal,
 	})
@@ -203,19 +205,28 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 //
 // Paths resolve against the directory holding the test files, which is what
 // makes a case portable: the snapshot it names travels with it. The snapshot
-// is read as a document of the dev database's dialect, with the runtime's
-// owners and coverage vocabulary, as `schema apply` reads it: a ClickHouse
-// table keeps the ORDER BY of its engine, and a header that names an owner's
-// kind, such as the `workload_entity` record of a ClickHouse schema inspected
-// by a restricted account, is read rather than refused.
-func atlasPlanTestSchemaResolver(ctx context.Context, dir, dialect string, runtime *engine.Runtime) func(string) (*schemamodel.Database, error) {
-	return func(url string) (*schemamodel.Database, error) {
+// is read as a document of the dialect of the server the case runs on, with
+// the runtime's owners and coverage vocabulary, as `schema apply` reads it: a
+// ClickHouse table keeps the ORDER BY of its engine, and a header that names
+// an owner's kind, such as the `workload_entity` record of a ClickHouse schema
+// inspected by a restricted account, is read rather than refused.
+//
+// The dialect is the connection's, not the one the --dev-url scheme names: a
+// postgres:// URL may reach CockroachDB, and a mysql:// URL MariaDB. Read for
+// the scheme's dialect, a snapshot inspected from such a server is refused at
+// the first clause the other dialect lacks, such as CockroachDB's NOT VISIBLE
+// index or MariaDB's IGNORED one.
+func atlasPlanTestSchemaResolver(
+	dir string,
+	runtime *engine.Runtime,
+) func(context.Context, *dbschema.DatabaseConnection, string) (*schemamodel.Database, error) {
+	return func(ctx context.Context, conn *dbschema.DatabaseConnection, url string) (*schemamodel.Database, error) {
 		path, err := atlasPlanTestLocalPath(dir, url, "schema")
 		if err != nil {
 			return nil, err
 		}
 		return schemafile.Load(ctx, path, schemafile.Options{
-			Dialect: dialect, YAML: runtime.YAML(), SQL: runtime.SQL(), CoverageVocabulary: runtime.CoverageVocabulary(),
+			Dialect: conn.Info().Dialect, YAML: runtime.YAML(), SQL: runtime.SQL(), CoverageVocabulary: runtime.CoverageVocabulary(),
 		})
 	}
 }

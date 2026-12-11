@@ -832,6 +832,13 @@ func strictCEUnsupportedDesiredObjects(database *schemamodel.Database) []strictC
 		// the keys rather than plan or describe them without their clause
 		// (stokaro/ptah#6330).
 		{name: "temporal keys", present: hasTemporalKeys(database)},
+		// `disabled` on a check or foreign_key block declares a SQL Server
+		// NOCHECK CONSTRAINT. The pinned Community Edition has no SQL Server
+		// driver and no such attribute. The default compatibility profile
+		// reads it as the native binary does; strict CE refuses it by name.
+		{name: "disabled constraints", present: slices.ContainsFunc(database.Constraints, func(constraint schemamodel.Constraint) bool {
+			return constraint.Disabled
+		})},
 		// Atlas documents its partition_function and partition_scheme blocks
 		// as part of its paid SQL Server support, and the pinned Community
 		// Edition has no SQL Server driver. The default compatibility profile

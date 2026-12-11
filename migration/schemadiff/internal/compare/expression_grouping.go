@@ -40,12 +40,23 @@ func CheckConditionsAlike(declared, reported, dialect string) bool {
 // cannot read either side, so a caller keeps whatever its textual comparison
 // decided: the reading only ever recognizes two spellings as one.
 func expressionsGroupAlike(left, right, dialect string) bool {
+	alike, _ := expressionsGrouped(left, right, dialect)
+	return alike
+}
+
+// expressionsGrouped reads two expressions by the operator precedence
+// dialect's descriptor names, and reports whether they are then the same
+// operations, and whether two keys that differ say the expressions differ:
+// both read, and neither holds a cast. A cast the server added to one side
+// cannot be taken away to compare the rest; see [precedence.Read].
+func expressionsGrouped(left, right, dialect string) (alike, decides bool) {
 	scheme := comparisonOf(dialect).OperatorPrecedence
 	if scheme == "" {
-		return false
+		return false, false
 	}
 	lexing := dialectlexer.Options(dialect)
-	groupedLeft, leftRead := precedence.Canonical(left, scheme, lexing)
-	groupedRight, rightRead := precedence.Canonical(right, scheme, lexing)
-	return leftRead && rightRead && groupedLeft == groupedRight
+	groupedLeft, leftCasts, leftRead := precedence.Read(left, scheme, lexing)
+	groupedRight, rightCasts, rightRead := precedence.Read(right, scheme, lexing)
+	read := leftRead && rightRead
+	return read && groupedLeft == groupedRight, read && !leftCasts && !rightCasts
 }

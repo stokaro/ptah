@@ -104,7 +104,8 @@ func compareFeatures(ctx context.Context, desired *schemamodel.Database, current
 		DatabasePath: current.DatabasePath, DesiredLimits: desired.NotDescribed, CurrentLimits: current.NotDescribed,
 		Exclusions: opts.Exclusions(), DeclaredColumns: declaredColumns(desired, semantics),
 		DeclaredRoles:      declaredRoles(desired, semantics),
-		DesiredConstraints: declaredConstraints, CurrentConstraints: observedConstraints})
+		DesiredConstraints: declaredConstraints, CurrentConstraints: observedConstraints,
+		DesiredOrigin: opts.DesiredOrigin, CurrentOrigin: opts.CurrentOrigin})
 	if err != nil {
 		return schemaext.ComparisonResult{}, err
 	}
@@ -451,13 +452,14 @@ func constraintHostObservations(current *catalog.Database, declarations []schema
 }
 
 // Attribute-only changes need captures too: the reverse plan starts from the
-// new comment and validation state, even when no constraint is created or removed.
+// new comment, validation and disabled state, even when no constraint is
+// created or removed.
 func constraintHostDeclarations(desired *schemamodel.Database, diff *difftypes.SchemaDiff, semantics identifier.Semantics) []schemacapture.TableDeclaration {
 	hosts := slices.Clone(diff.ConstraintsRemoved)
 	for _, change := range diff.ConstraintCommentsChanged {
 		hosts = append(hosts, difftypes.ConstraintRemovalInfo{TableName: change.TableName})
 	}
-	for _, change := range diff.ConstraintsValidated {
+	for _, change := range slices.Concat(diff.ConstraintsValidated, diff.ConstraintsDisabled) {
 		hosts = append(hosts, difftypes.ConstraintRemovalInfo{TableName: change.TableName})
 	}
 	return difftypes.ConstraintHostDeclarationsOf(desired, diff.ConstraintsAdded, hosts, semantics)

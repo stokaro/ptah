@@ -245,11 +245,6 @@ func TestValidateDesiredSchema_SQLServerConstraintsAndTriggersBesideOtherKinds_F
 			want: `target procedure dbo\.t1_pkey and constraint dbo\.t1_pkey on dbo\.t1 are one name`,
 		},
 		{
-			name:    "an unnamed column check beside a procedure of its name",
-			desired: new(reportTable(reportProcedure("t1_n_check"), schemamodel.Table{Name: "t1"}, schemamodel.Field{Check: "n > 0"})),
-			want:    `target procedure dbo\.t1_n_check and constraint dbo\.t1_n_check on dbo\.t1 are one name`,
-		},
-		{
 			name: "a table-level constraint named as a sequence in its table's schema",
 			desired: &schemamodel.Database{
 				Tables:      []schemamodel.Table{{StructName: "T1", Schema: "sales", Name: "t1"}},
@@ -341,6 +336,13 @@ func TestValidateDesiredSchema_SQLServerConstraintsAndTriggersBesideOtherKinds_H
 				Fields: []schemamodel.Field{{StructName: "T1", Name: "id", Type: "INT", Primary: true}},
 				Views:  []schemamodel.View{{Name: "t1_pkey", Body: "SELECT 1 AS a"}},
 			},
+		},
+		{
+			// The name Ptah derives for the check passes over the procedure:
+			// t1_n_check1 (schemaprep.NamesBesideChecks).
+			name:    "an unnamed column check beside a procedure of its name",
+			dialect: platform.SQLServer,
+			desired: new(reportTable(reportProcedure("t1_n_check"), schemamodel.Table{Name: "t1"}, schemamodel.Field{Check: "n > 0"})),
 		},
 		{
 			// A constraint is in the schema of its table.

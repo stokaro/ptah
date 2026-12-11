@@ -216,6 +216,7 @@ func measuredLines() map[string]measuredLine {
 					"YugabyteDB 2024.1.3.0, which accept it and read it back (stokaro/ptah#2651)",
 				capability.NotEnforcedChecks:           enforcementAndMatchCarried,
 				capability.NotEnforcedForeignKeys:      enforcementAndMatchCarried,
+				capability.DisabledConstraints:         disabledConstraintsCarried,
 				capability.TemporalKeys:                temporalKeysCarried,
 				capability.PublicationSchemas:          publicationCarried,
 				capability.PublicationGeneratedColumns: publicationCarried,
@@ -428,6 +429,7 @@ func measuredLines() map[string]measuredLine {
 					"YugabyteDB 2024.1.3.0, which accept it and read it back (stokaro/ptah#2651)",
 				capability.NotEnforcedChecks:           enforcementAndMatchCarried,
 				capability.NotEnforcedForeignKeys:      enforcementAndMatchCarried,
+				capability.DisabledConstraints:         disabledConstraintsCarried,
 				capability.TemporalKeys:                temporalKeysCarried,
 				capability.PublicationSchemas:          publicationCarried,
 				capability.PublicationGeneratedColumns: publicationCarried,
@@ -641,6 +643,7 @@ func measuredLines() map[string]measuredLine {
 					"YugabyteDB 2024.1.3.0, which accept it and read it back (stokaro/ptah#2651)",
 				capability.NotEnforcedChecks:           enforcementAndMatchCarried,
 				capability.NotEnforcedForeignKeys:      enforcementAndMatchCarried,
+				capability.DisabledConstraints:         disabledConstraintsCarried,
 				capability.TemporalKeys:                temporalKeysCarried,
 				capability.PublicationSchemas:          publicationCarried,
 				capability.PublicationGeneratedColumns: publicationCarried,
@@ -852,6 +855,13 @@ const enforcementAndMatchCarried = "this run predates the key and sent no NOT EN
 	"It was measured on 2026-09-27 against PostgreSQL 17.11 and 18.6, MySQL 8.4.11 and 9.7.2, " +
 	"MariaDB 11.8.9, CockroachDB v26.3.2, YugabyteDB 2026.1.2 and SQLite 3.51, and carried here " +
 	"from those runs (stokaro/ptah#3853)"
+
+// disabledConstraintsCarried is the reason a line carries the disabled
+// constraints key: its run predates the key and disabled no constraint.
+const disabledConstraintsCarried = "this run predates the key and sent no NOCHECK CONSTRAINT. " +
+	"It was measured on 2026-12-10: ALTER TABLE nc NOCHECK CONSTRAINT ck answers a syntax error " +
+	"at or near \"NOCHECK\" on PostgreSQL 18.7 and ERROR 1064 on MySQL 26.10.0 and MariaDB 12.3.4, " +
+	"and SQL Server 2025 records it in is_disabled (stokaro/ptah#7359)"
 
 // publicationCarried is the reason a line carries the publication keys: its
 // run predates them and created no publication.

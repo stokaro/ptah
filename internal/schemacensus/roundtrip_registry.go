@@ -41,6 +41,9 @@ type UnmeasuredEntry struct {
 // false migration a user of `ptah schema diff` would be shown.
 const (
 	lossRoutinePublicExecute = "dbschematogo drops the EXECUTE that PUBLIC holds on a procedure, so the converted-back declaration revokes it"
+	lossNotValidUnwritten    = "a declaration states NOT VALID only where the target writes it, so the converted-back declaration " +
+		"describes the constraint validated and the plan validates it; an engine with no validation statement refuses the plan, " +
+		"and no reader of one reports a NOT VALID constraint"
 )
 
 // The reasons a compared field is known not to reach the plan.
@@ -167,6 +170,9 @@ func RoundTripUnmeasured() []UnmeasuredEntry {
 		{Field: "schemamodel.Grant.OnDatabase", Reason: providerOnly},
 		{Field: "schemamodel.Grant.OnObject", Reason: providerOnly},
 		{Field: "schemamodel.Role.Group", Reason: providerOnly},
+		{Field: "schemamodel.Trigger.WhenUnread", Reason: "only a declaration converted from a read that could " +
+			"not report a WHEN condition carries it, and a plan that would write such a trigger is refused, so no " +
+			"census fixture declares it; the trigger comparison and planner tests measure it"},
 		{Field: "schemamodel.Role.MemberOfStated", Reason: "it decides only whether a membership the server " +
 			"holds and the declaration leaves out is revoked, and a round trip reads back no membership its " +
 			"fixture does not declare; the membership comparison tests measure it"},
@@ -219,6 +225,15 @@ func RoundTripLosses() []RecordedLoss { return slices.Clone(roundTripLosses) }
 
 var roundTripLosses = []RecordedLoss{
 	{Fixtures: []string{"grant-routine"}, Dialects: []string{"postgres"}, Directions: []Direction{FromCatalog}, Reason: lossRoutinePublicExecute},
+	// On Oracle and SQL Server the validation is the deliberate answer: an
+	// untrusted constraint has no spelling in a schema file, which states it
+	// validated (stokaro/ptah#7359).
+	{
+		Fixtures:   []string{"constraint-check-not-valid"},
+		Dialects:   []string{"clickhouse", "mariadb", "mysql", "oracle", "sqlite", "sqlserver"},
+		Directions: []Direction{FromCatalog},
+		Reason:     lossNotValidUnwritten,
+	},
 }
 
 // RoundTripGaps is every compared field a conversion or the comparison is
@@ -376,7 +391,6 @@ var roundTripGaps = []Unreached{
 		Directions: []Direction{ToCatalog},
 		Reason:     gapComparison,
 	},
-	{Field: "schemamodel.Trigger.ExecuteFunction", Dialects: []string{"cockroachdb", "postgres", "yugabytedb"}, Directions: nil, Reason: gapToCatalog},
 	{Field: "schemamodel.Trigger.FunctionReference", Dialects: []string{"postgres"}, Directions: nil, Reason: exemptGeneratedFunctionReference},
 	{
 		Field:      "schemamodel.View.Dialects",

@@ -339,7 +339,7 @@ func findingStem(category string) string {
 	if strings.HasPrefix(category, "feature_") {
 		return "feature_changes"
 	}
-	for _, suffix := range []string{"_added", "_removed", "_modified", "_changed", "_renamed", "_validated"} {
+	for _, suffix := range []string{"_added", "_removed", "_modified", "_changed", "_renamed", "_validated", "_disabled"} {
 		if stem, found := strings.CutSuffix(category, suffix); found {
 			return stem
 		}

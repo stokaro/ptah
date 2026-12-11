@@ -20,7 +20,8 @@ func TestNewMigrationsPushCommand_Help(t *testing.T) {
 	err := cmd.Execute()
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(output.String(), qt.Contains, "push <oci-reference>")
+	c.Assert(output.String(), qt.Contains, "push <oci-reference | object-storage-reference>")
+	c.Assert(output.String(), qt.Contains, "--backup")
 	c.Assert(output.String(), qt.Contains, "--migrations-dir")
 	c.Assert(output.String(), qt.Contains, "--plain-http")
 	c.Assert(output.String(), qt.Contains, "--verify-sum")

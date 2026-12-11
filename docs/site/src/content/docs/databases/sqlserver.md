@@ -848,7 +848,10 @@ later file that drops the key could name only the one its dev database held, and
 other database answers that it is not a constraint. So Ptah writes the name:
 `<table>_pkey`. A name the author wrote stays. Where the table's name leaves no room
 within the server's limit of 128 characters, the name is the table's cut short with a
-hash of the whole name in front of the suffix.
+hash of the whole name in front of the suffix. The key of a table the plan creates
+takes `<table>_pkey1` where the schema holds a synonym or a security policy named
+`<table>_pkey` that the plan keeps, described below; a key the database holds keeps
+its name.
 
 `ptah schema inspect`, in HCL, SQL and DBML alike, `ptah db read` and `ptah-compat
 schema inspect` write the name a primary key carries, so a database built from the
@@ -874,6 +877,23 @@ to the name the server chose, since rebuilding it would stop at a foreign key ov
 it. The server then marks that name as a user's, `is_system_named` 0, and a schema
 that names no key still pairs with it.
 
+A schema that moves the primary key to other columns drops the old key before it
+adds the new one, under the same name or another: SQL Server holds one primary key
+per table and refuses a second with error 1779. A foreign key over the old key that
+the schema drops, or points at the new key, goes before the old key, because SQL
+Server refuses to drop a key that a foreign key references with error 3725. One the
+schema points at the new key comes back after the new key. The rollback runs the
+same steps the other way.
+
+A foreign key that the schema keeps unchanged over the old columns goes before the
+old key too, and comes back unchanged after the new keys, so the schema gives those
+columns a key of their own, such as a `UNIQUE`. This holds for a foreign key in another
+schema the read covers. The rollback drops that `UNIQUE` before it adds the foreign key back:
+SQL Server binds the foreign key to one of the keys over its columns, so added while
+the `UNIQUE` stands, it may take the `UNIQUE`, and the drop after it fails with error
+3725. A foreign key in a schema the read leaves out is not seen, and the apply fails
+with error 3725; name its schema in `--schemas`.
+
 ## Unique constraints and checks nobody named
 
 A `UNIQUE` on the table with no name, in a SQL schema file, takes
@@ -882,6 +902,44 @@ with no name takes `<table>_<column>_check` when its condition reads one column 
 `<table>_check` otherwise, in a SQL schema file and in a Go entity alike. Each is
 numbered past a name the schema holds. A `UNIQUE` written on a column keeps the name
 the server gives it.
+
+A `CHECK` written on a column with no name takes `<table>_<column>_check`, numbered
+past every name the schema declares, and an unnamed one on the table that reads the
+same column is numbered past it: `n int CHECK (n > 0), CHECK (n < 100)` holds
+`t_n_check` and `t_n_check1`.
+
+SQL Server keeps constraints in one namespace per schema with the tables, views,
+sequences, routines, triggers, synonyms and security policies of the schema. So a
+`CHECK` on column `n` of `t`, written on the column or on the table, takes
+`t_n_check1` where the schema holds `t_n_check` as one of these:
+
+- a `CHECK`, a primary key, a unique constraint, a foreign key or a default of
+  another table;
+- a table, a view or a sequence;
+- a function, a procedure or a trigger;
+- a synonym or a security policy, declared or held by the database.
+
+A synonym or a security policy the database holds counts where the plan keeps it
+without a declaration: a security policy a SQL schema file cannot describe, one whose
+predicate the read cannot read, and an object `--exclude` or `--include` hides from the
+comparison. One the plan drops, because the source describes every object of its kind
+and leaves it out, does not count: the plan drops it ahead of the statement that adds
+the `CHECK`, a column change or the `CREATE TABLE` of a new table, so the `CHECK`
+takes `t_n_check`. The rollback creates it again after it drops the `CHECK`, alone or
+with its table. An index name does not count, because SQL Server keeps index names per
+table. The names compare without case, because the default collation,
+`SQL_Latin1_General_CP1_CI_AS`, refuses `t_n_check` beside `T_N_CHECK` with error
+2714. Under a case-sensitive collation this only passes over a name that was free.
+
+A foreign key nobody named, `fk_<table>_<column>`, passes over a synonym or a security
+policy of its name the plan keeps and takes a hashed suffix, as `fk_t_n_check_c4743e2c`.
+The primary key of a table the plan creates takes `<table>_pkey1` past one, as the
+primary key names above say.
+
+`schema inspect` writes a `CHECK` the server named as a `check` block with no label.
+The block takes `<table>_check`, numbered `<table>_check_2` and on past every name the
+schema declares, so a document that holds a `CHECK` named `t_check` and one the server
+named reads back as two constraints.
 
 A table created with an unnamed `CHECK (n > 0)` holds it as `CK__items__n__4CA06362`
 or similar. A declared unnamed `CHECK` whose condition the server stores the same way
@@ -922,6 +980,78 @@ runs, with the error the server answers: `There is already an object named
 accepts it. Ptah compares the names exactly and refuses only what holds under
 every collation, so a pair that differs in case reaches the server, which
 decides.
+
+## Checks and foreign keys the server does not check
+
+`ALTER TABLE ... NOCHECK CONSTRAINT` keeps a `CHECK` or a foreign key and
+stops checking rows against it, and a constraint enabled again without
+`WITH CHECK`, or added `WITH NOCHECK`, checks new rows and not the rows the
+table held. The server does not trust either: `sys.check_constraints` and
+`sys.foreign_keys` report `is_disabled` and `is_not_trusted`, and Ptah reads
+both.
+
+A schema can declare a constraint disabled. A SQL file writes the statement
+after the one that creates the constraint, an HCL file writes
+`disabled = true` in the `check` or `foreign_key` block, and a YAML file
+writes `disabled: true` on the constraint:
+
+```sql
+CREATE TABLE [dbo].[t] (
+  [id] INT NOT NULL,
+  [n] INT NULL,
+  CONSTRAINT [t_pkey] PRIMARY KEY ([id]),
+  CONSTRAINT [ck_n] CHECK (([n]>(0)))
+);
+ALTER TABLE [dbo].[t] NOCHECK CONSTRAINT [ck_n];
+```
+
+`schema inspect` writes a disabled constraint the same way in SQL and in HCL,
+so a diff from the database to its own description plans nothing. A DBML
+export reports the disabled constraints it leaves out. A `CHECK` or foreign
+key written on its column has no room for the state: the SQL reader refuses
+`NOCHECK CONSTRAINT` on one, and it is written as a constraint of the table
+instead. `NOCHECK CONSTRAINT ALL` names no constraint and is refused.
+
+A plan disables a declared-disabled constraint the database holds enabled.
+It creates a missing one without checking the rows the table holds, and then
+disables it:
+
+```sql
+ALTER TABLE [dbo].[t] WITH NOCHECK ADD CONSTRAINT [ck_n] CHECK (n > 0);
+ALTER TABLE [dbo].[t] NOCHECK CONSTRAINT [ck_n];
+```
+
+`WITH NOCHECK ADD` alone leaves the constraint enabled and not trusted, so
+new rows are still checked until the second statement disables it. It enables
+a declared-enabled constraint the database holds disabled, checking every
+row:
+
+```sql
+ALTER TABLE [dbo].[t] WITH CHECK CHECK CONSTRAINT [ck_n];
+```
+
+A row the constraint refuses fails the statement with error 547, and the
+migration's transaction takes back every statement before it, so the
+constraint stays as it was. Every later plan writes the same statement until
+the rows agree with the constraint.
+
+A generated rollback restores the state the migration started from. It
+disables again a constraint the migration enabled, and it enables, checking
+every row, a constraint the migration disabled, which fails with error 547 on a
+row the table took in between. A constraint the migration created disabled,
+alone or with its table, is dropped by the rollback without being checked. A
+constraint the database held disabled and the migration dropped or replaced
+is added back the same way a plan creates one, without checking the rows,
+and disabled. One whose name the server chose is added back under that name,
+since the statement that disables it names it.
+
+A constraint that is enabled and not trusted has no spelling: a schema file
+that writes `WITH NOCHECK ADD` is refused with `unsupported ALTER operation`.
+`schema inspect` writes it as an enforced one, so a diff from the database to
+its own description plans the same validation. A migration that Ptah writes
+uses `WITH NOCHECK ADD` only before the `NOCHECK CONSTRAINT` that disables the
+constraint. Without a dev database, `migrations lint` reports that statement,
+and `WITH CHECK CHECK CONSTRAINT`, as statements it could not read.
 
 ## A lower scale or precision
 
@@ -1028,6 +1158,108 @@ a plan that changes the type drops the default first and sets it again after
 the `ALTER COLUMN`. It does this for a longer length of the same type too,
 which the server would accept with the default in place. A nullability change
 leaves the default where it is.
+
+A `CHECK` that reads the column blocks the same change, enabled or disabled,
+and so does a change of the column's collation: the server answers the
+`ALTER COLUMN` with error 5074. A plan that changes the type or the collation
+drops each such `CHECK` before the `ALTER COLUMN` and adds it back after, in
+the state the database holds it in. A disabled one is added back with
+`WITH NOCHECK ADD` and disabled again (see
+[Checks and foreign keys the server does not check](#checks-and-foreign-keys-the-server-does-not-check)).
+A generated rollback does the same. In a migration file the drop is a
+`DROP CONSTRAINT`, so `migrations up` asks for `--allow-destructive`.
+
+A `CHECK` the server named, such as `CK__t__n__4AB81AF0`, comes back under the
+name of the unnamed declaration the comparison pairs it with: `t_n_check` for
+one written on the column of a SQL file, and `t_check`, `t_check_2` and on for
+the `check` blocks of an HCL document that `schema inspect` wrote (see
+[Unique constraints and checks nobody named](#unique-constraints-and-checks-nobody-named)).
+The comparison asks the server how it stores each declared condition and
+compares string literals byte for byte, so two `CHECK`s whose conditions
+differ only in the case or the spaces of a literal keep their own names.
+
+Two such `CHECK`s on the column take two names, and a `CHECK` over more than
+one column comes back too. The next plan pairs each with its declaration and
+plans nothing, and the rollback drops the names and adds each `CHECK` back
+unnamed, so the server names it again. The up of a generated migration drops
+the name the server gave when the migration was generated, so it fails with
+error 3728 on a database where the server chose another name, including the
+same database after the rollback.
+
+SQL Server holds constraint names per schema, so a constraint of another
+table can hold that name. Where the file removes that constraint, the plan
+drops it before the column change, so the name is free when the `CHECK` comes
+back. This holds for a `CHECK`, a foreign key, a unique constraint and a
+primary key. A key goes after the foreign keys that the file removes and that
+reference its table. A primary key of another table that the file renames is
+renamed before the column change instead, with `sp_rename`, so the key and its
+foreign keys stay. The rollback adds the other table's constraint back, or
+renames the key back, after its own column change has dropped the name.
+
+A default goes with the column changes, before the `CHECK` comes back, so a
+named default that the file drops, or gives another name, frees the name too.
+This holds on any table, the `CHECK`'s own included. A default of a column that
+the file drops goes with its column, so it does not hold the name either; the
+plan for such a file stops at the column removal, which SQL Server plans refuse,
+and the message says so.
+
+Where that name is not free, the plan is refused before any statement runs,
+and the message names the constraint that holds it. The comparison reads every
+constraint and every named default in the schema, including those of tables
+the file does not change. Some holders go only after the column change:
+another constraint of the same table, or a constraint of a table that the file
+drops. For those, give the `CHECK` a name that no constraint in the schema
+holds, in the same change, or drop the holder in a change of its own first.
+
+Other holders keep the name past the change. One is a key or a default that
+the file declares without a name, because the plan keeps the name the
+database gave it. Another is a key that the file drops and adds back under
+the same name. A primary key of the same table that the file renames keeps
+its name until the end of the plan, because the plan renames keys after the
+`CHECK`s come back. For those, give the `CHECK` another name in the same change,
+or give the holder another name in a change of its own first. Giving the
+`CHECK` the name that the holder has does not help.
+
+A name longer than the 128 characters SQL Server allows is refused too, and so
+is a `CHECK` that no declaration pairs with. A table excluded with
+`--exclude` is not read, so a constraint of that table that holds the name is
+not seen, and the apply fails with error 2714 (stokaro/ptah#7391).
+
+One the database holds disabled comes back disabled as `t_n_check` too, and a
+plan that enables or disables it names `t_n_check`. A schema file can disable
+a `CHECK` only by name, so a declaration that keeps it disabled names it
+`t_n_check`, and the plan adds it under that name rather than renaming the one
+the column change dropped. The rollback drops `t_n_check` and adds the `CHECK`
+back disabled under the name the server gave it, `CK__t__n__4AB81AF0`, since
+the statement that disables it has to name it. The server then reports that
+name as chosen by a user, so a later plan pairs it with a file that names
+`CK__t__n__4AB81AF0`, and replaces it for a file that names `t_n_check` or
+leaves the `CHECK` unnamed, since Ptah gives an unnamed declaration that name.
+A second up of the same migration succeeds, because the name it drops exists.
+
+An index, a primary key, a unique constraint or a computed column over the
+column blocks a change of its type or collation too, and the plan does not
+move them. So the plan is refused before any statement runs, with a message
+that names the object; drop it in a change of its own first. An index or a key
+takes one change in place: a longer `varchar`, `nvarchar` or `varbinary` that
+stays short of `(max)`, which is planned. A shorter one is planned too, because
+it is the rollback of a longer one, and the server refuses it with error 5074
+while the index stands. A computed column takes no change.
+
+A change of nullability is refused the same way where the server refuses it:
+`NULL` to `NOT NULL` under an index or a unique constraint, `NOT NULL` to
+`NULL` under a primary key the file keeps, and either under a computed column.
+A primary key that the file drops goes first, and its column takes `NULL` after
+it. A column that gains a primary key takes `NOT NULL` before the key is added,
+because SQL Server refuses a key over a nullable column with error 8111. The
+rollback of each runs the same steps the other way. `NOT NULL` to
+`NULL` under an index is planned, but its rollback is `NULL` to `NOT NULL`, so
+`migrations generate` refuses it. A `CHECK`, a default and a foreign key take a
+change of nullability in place.
+
+Statistics made with `CREATE STATISTICS` and schema-bound views block a change
+of type or collation as well, and statistics block `NULL` to `NOT NULL`. Ptah
+does not read them, so the server refuses the `ALTER COLUMN` with error 5074.
 
 A temporal column's precision is compared. `datetime2`, `datetimeoffset` and `time`
 hold seven fractional-second digits where a column declares none, so `datetime2` and
@@ -1698,7 +1930,8 @@ before it plans the cascade; an offline render cannot make that check.
   inside the function body. SQL Server stores some predicate arguments
   rewritten, such as a `CAST`; a comparison against a connected database asks
   the server how it stores the declaration.
-- Column drift planning handles type, nullability, and default changes (see
+- Column drift planning handles type, nullability, and default changes, and
+  the `CHECK`s that read a column whose type changes (see
   [Column defaults](#column-defaults)). A change of a computed column's
   expression or kind, and unique and `CHECK` changes, need a manual
   migration; the plan refuses them by name.

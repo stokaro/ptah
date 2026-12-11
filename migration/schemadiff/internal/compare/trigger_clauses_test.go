@@ -29,7 +29,7 @@ type clauseTrigger struct {
 func (s clauseTrigger) declared() schemamodel.Trigger {
 	return schemamodel.Trigger{
 		Name: "trg", Table: "a", Timing: "AFTER", Event: s.event, ForEach: s.forEach,
-		When: s.when, OldTable: s.oldTable, NewTable: s.newTable, ExecuteFunction: "f",
+		When: s.when, WhenUnread: s.whenUnread, OldTable: s.oldTable, NewTable: s.newTable, ExecuteFunction: "f",
 	}
 }
 
@@ -221,6 +221,63 @@ func TestTriggersWithSemanticsAndConditions_ComparesOnlyAConditionTheReadReports
 			c.Assert(diff.TriggersModified, qt.HasLen, test.wantCount)
 		})
 	}
+}
+
+// TestTriggersWithSemanticsAndConditions_LeavesAnUnreadDesiredConditionUncompared
+// holds a desired trigger converted from a read that could not report its
+// condition, as a CockroachDB 25.4 read used as the desired schema is, against
+// a current trigger. Compared, the empty condition would plan the trigger
+// without WHEN whatever the server it was read from holds (stokaro/ptah#7344),
+// so the condition is not compared, as it is not where the current side could
+// not report it. Another clause still is.
+func TestTriggersWithSemanticsAndConditions_LeavesAnUnreadDesiredConditionUncompared(t *testing.T) {
+	desired := clauseTrigger{event: "UPDATE", forEach: "ROW", whenUnread: true}
+	tests := []struct {
+		name      string
+		current   clauseTrigger
+		wantCount int
+	}{
+		{name: "a current side that states a condition", current: clauseTrigger{event: "UPDATE", forEach: "ROW", when: "(new).a > 0:::INT8"}, wantCount: 0},
+		{name: "a current side that states none", current: clauseTrigger{event: "UPDATE", forEach: "ROW"}, wantCount: 0},
+		{name: "a current side that could not report one either", current: clauseTrigger{event: "UPDATE", forEach: "ROW", whenUnread: true}, wantCount: 0},
+		{name: "another clause differs", current: clauseTrigger{event: "INSERT", forEach: "ROW", when: "(new).a > 0:::INT8"}, wantCount: 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := &catalog.Database{Triggers: []catalog.Trigger{test.current.read()}}
+			diff := &difftypes.SchemaDiff{}
+
+			compare.TriggersWithSemanticsAndConditions(
+				&schemamodel.Database{Triggers: []schemamodel.Trigger{desired.declared()}}, database, diff,
+				platform.CockroachDB, identifier.ForDialect(platform.CockroachDB), nil,
+			)
+
+			c.Assert(diff.TriggersModified, qt.HasLen, test.wantCount)
+		})
+	}
+}
+
+// TestTriggersWithSemanticsAndConditions_AChangeOfAnotherClauseKeepsTheUnreadMark
+// plans a desired trigger whose condition the read could not report where
+// another clause differs. The change names that clause and not the condition,
+// and the trigger it asks for keeps the mark, which is what the planner
+// refuses to write.
+func TestTriggersWithSemanticsAndConditions_AChangeOfAnotherClauseKeepsTheUnreadMark(t *testing.T) {
+	c := qt.New(t)
+	desired := clauseTrigger{event: "UPDATE", forEach: "ROW", whenUnread: true}
+	current := clauseTrigger{event: "INSERT", forEach: "ROW", when: "(new).a > 0:::INT8"}
+	diff := &difftypes.SchemaDiff{}
+
+	compare.TriggersWithSemanticsAndConditions(
+		&schemamodel.Database{Triggers: []schemamodel.Trigger{desired.declared()}},
+		&catalog.Database{Triggers: []catalog.Trigger{current.read()}}, diff,
+		platform.CockroachDB, identifier.ForDialect(platform.CockroachDB), nil,
+	)
+
+	c.Assert(diff.TriggersModified, qt.HasLen, 1)
+	c.Assert(diff.TriggersModified[0].Changes, qt.DeepEquals, map[string]string{"event": "INSERT -> UPDATE"})
+	c.Assert(diff.TriggersModified[0].Desired.WhenUnread, qt.IsTrue)
 }
 
 // TestTriggerDefinitions_CockroachTypeAnnotations compares a condition with

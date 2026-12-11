@@ -1323,10 +1323,45 @@ func (p *Planner) planColumnTypeForeignKeyChanges(diff *difftypes.SchemaDiff) co
 		}))
 		plan.dropped[constraintscope.Identity(semantics, fk.table, fk.name)] = struct{}{}
 	}
+	heldDisabled := p.heldDisabledConstraints(diff, semantics)
 	for _, fk := range readds {
-		plan.readds = append(plan.readds, p.createForeignKeyAlterStatement(fk.table, fk.name, fk.columns, fk.ref))
+		readd := p.createForeignKeyAlterStatement(fk.table, fk.name, fk.columns, fk.ref)
+		plan.readds = append(plan.readds, readd)
+		if !heldDisabled[constraintscope.Identity(semantics, fk.table, fk.name)] {
+			continue
+		}
+		for _, operation := range readd.Operations {
+			if add, ok := operation.(*ast.AddConstraintOperation); ok {
+				add.Disabled = true
+			}
+		}
+		plan.readds = append(plan.readds, &ast.AlterTableNode{Name: fk.table, Operations: []ast.AlterOperation{
+			&ast.DisableConstraintOperation{ConstraintName: fk.name},
+		}})
 	}
 	return plan
+}
+
+// heldDisabledConstraints answers the CHECKs and foreign keys a table the diff
+// modifies holds disabled, on a target with [capability.DisabledConstraints].
+// A foreign key the plan drops and adds back around a column change comes back
+// disabled when the database holds it so: added checked, the ADD fails with
+// error 547 on a row the key refuses, and without one the key comes back
+// enabled where the database kept it disabled. The plan's validations and
+// disables then act on the state the database holds.
+func (p *Planner) heldDisabledConstraints(diff *difftypes.SchemaDiff, semantics identifier.Semantics) map[constraintHostKey]bool {
+	if !p.capabilities().Has(capability.DisabledConstraints) {
+		return nil
+	}
+	held := make(map[constraintHostKey]bool)
+	for _, table := range diff.TablesModified {
+		for _, constraint := range table.Current.Constraints {
+			if constraint.Disabled {
+				held[constraintscope.Identity(semantics, table.TableName, constraint.Name)] = true
+			}
+		}
+	}
+	return held
 }
 
 // releaseForeignKeysOverMovedKeys adds to plan the foreign keys the diff removes
@@ -1376,6 +1411,45 @@ func (p *Planner) releaseForeignKeysOverMovedKeys(diff *difftypes.SchemaDiff, pl
 		host := semantics.QualifiedTableIdentityKey(info.TableName)
 		if _, done := plan.dropped[info.Identity]; done ||
 			(!losesKey[foreign] && !losesColumn[foreign] && !losesColumn[host] && !dropsKeyIndexEarly[host]) {
+			continue
+		}
+		plan.drops = append(plan.drops, p.dropConstraintNode(difftypes.ConstraintRemovalInfo{
+			Name: info.Name, TableName: info.TableName, Type: "FOREIGN KEY",
+		}))
+		plan.dropped[info.Identity] = struct{}{}
+	}
+}
+
+// releaseForeignKeysOverDroppedKeys adds to plan, on SQL Server, the foreign
+// keys the diff removes or changes that reference a table whose primary key
+// or unique constraint the diff removes. SQL Server refuses to drop a key a
+// foreign key references with error 3725, and the plan drops a key it moves to
+// other columns at the additions, before the removals, so the foreign keys
+// leave first, with the drops step 4 writes. One the diff changes comes back
+// with the additions, after the key it references: the plan adds keys ahead of
+// foreign keys. A key the diff renames in place keeps its columns and its
+// index, and a foreign key over it stays where it is
+// ([difftypes.ConstraintAdditionInfo.RenamedFrom]).
+func (p *Planner) releaseForeignKeysOverDroppedKeys(diff *difftypes.SchemaDiff, plan *columnTypeForeignKeyPlan) {
+	if diff == nil || p.targetDialect() != platform.SQLServer {
+		return
+	}
+	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	renamed := make(map[constraintHostKey]bool)
+	for _, add := range diff.ConstraintsAdded {
+		if add.RenamedFrom != "" {
+			renamed[constraintscope.Identity(semantics, add.TableName, add.RenamedFrom)] = true
+		}
+	}
+	losesKey := make(map[string]bool)
+	for _, info := range diff.ConstraintsRemoved {
+		kind := strings.ToUpper(strings.TrimSpace(info.Type))
+		if (kind == "PRIMARY KEY" || kind == "UNIQUE") && !renamed[info.Identity] {
+			losesKey[semantics.QualifiedTableIdentityKey(info.TableName)] = true
+		}
+	}
+	for _, info := range diff.ForeignKeysRemovedWithTables {
+		if _, done := plan.dropped[info.Identity]; done || !losesKey[semantics.QualifiedTableIdentityKey(info.ForeignTable)] {
 			continue
 		}
 		plan.drops = append(plan.drops, p.dropConstraintNode(difftypes.ConstraintRemovalInfo{
@@ -2062,6 +2136,12 @@ func (p *Planner) refuseUnplannableChanges(diff *difftypes.SchemaDiff) error {
 	if err := schemaprecondition.RefuseDenies(p.targetDialect(), diff); err != nil {
 		return err
 	}
+	if err := schemaprecondition.RefuseConstraintDisables(p.targetDialect(), p.capabilities(), diff); err != nil {
+		return err
+	}
+	if err := p.refuseColumnChangeDependents(diff); err != nil {
+		return err
+	}
 	// A nil diff is refused as invalid further on, where every planner refuses it.
 	if diff != nil {
 		if err := p.refuseUnreadRoutinePrivileges(diff); err != nil {
@@ -2277,25 +2357,41 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// to addNewConstraints, which runs after the modifications; fkPlan.dropped
 	// tells that machinery — and removeConstraints — to suppress their own now
 	// redundant drop of the same (table, name).
+	//
+	// On SQL Server the CHECKs over a column whose type or collation changes
+	// are planned first: a key that holds the name one of them comes back
+	// under, and that step 4a drops, takes the foreign keys the diff removes
+	// that reference its table along with the drops here.
+	checks := p.planColumnChangeChecks(diff)
 	fkPlan := p.planColumnTypeForeignKeyChanges(diff)
 	p.releaseForeignKeysOverMovedKeys(diff, &fkPlan)
+	p.releaseForeignKeysOverDroppedKeys(diff, &fkPlan)
 	p.releaseForeignKeysOverColumnKeyDrops(diff, &fkPlan)
 	p.releaseForeignKeysOverHeldKeys(diff, &fkPlan)
 	p.releaseForeignKeysOverReplacements(diff, &fkPlan)
+	checks.holders = p.releaseForeignKeysOverNameHolders(diff, &fkPlan, checks.holders)
 	result = append(result, fkPlan.drops...)
+
+	// 4.05. On SQL Server, the CHECKs over a column whose type or collation
+	// changes leave ahead of the column changes and come back after them; see
+	// [Planner.planColumnChangeChecks].
+	result = append(result, checks.drops...)
 
 	// 4a. Drop a removed key that holds the name a column's own UNIQUE takes,
 	// before the column changes below add that key. Otherwise the server names
 	// the column's key `x_2`, and the next comparison plans the key again.
 	// Steps 6 and 6.7 skip what this drops.
 	// A holder a foreign key still stands on goes in the statement that gives the
-	// column its key instead; see [columnKeyHolders].
+	// column its key instead; see [columnKeyHolders]. A removed constraint of
+	// another table that holds the name a CHECK of step 4.05 comes back under
+	// goes here too, on SQL Server, where constraint names are per schema.
 	nameHolders := keyrelease.Find(diff, p.targetDialect())
 	released := nameHolders.
 		With(keyrelease.PrimaryKeysUnderColumnChanges(diff, p.targetDialect())).
 		With(keyrelease.UnderColumnDrops(diff, p.targetDialect())).
 		With(keyrelease.UnderColumnKeys(diff, p.targetDialect())).
-		With(p.primaryKeysUnderColumnDrops(diff))
+		With(p.primaryKeysUnderColumnDrops(diff)).
+		With(keyrelease.Releases{Constraints: checks.holders})
 	uniquesRebuilt := p.uniquesRebuiltAsIndexes(diff, released)
 	released = released.With(keyrelease.NamesIndexesTake(diff, p.targetDialect()).Without(uniquesRebuilt))
 	autoIncrement := p.autoIncrementKeysOf(diff)
@@ -2313,7 +2409,8 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	}
 
 	result = append(result, fkPlan.readds...)
-	windows := featurehost.Windows{Creation: len(result)}
+	result = append(result, checks.readds...)
+	windows := featurehost.Windows{Creation: len(result), Release: p.releaseWindow(prerequisiteCreation)}
 
 	// 4.4. Drop each table a view takes the name of, with the foreign keys the
 	// plan removes; see [tableHandovers].
@@ -2351,6 +2448,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// released the drop of a key step 4a took ahead of the column changes.
 	alreadyDropped := make(map[constraintHostKey]struct{}, len(fkPlan.dropped))
 	maps.Copy(alreadyDropped, fkPlan.dropped)
+	maps.Copy(alreadyDropped, checks.dropped)
 	maps.Copy(alreadyDropped, keyrelease.DroppedWithColumns(diff, p.targetDialect()))
 	maps.Copy(alreadyDropped, keyrelease.UniquesTakenOver(diff, p.targetDialect()))
 	maps.Copy(alreadyDropped, released.ConstraintSet())
@@ -2358,6 +2456,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	maps.Copy(alreadyDropped, keyColumns.keysDroppedWithColumns())
 	leftovers := p.replacementLeftovers(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))
 	leftovers = append(leftovers, p.primaryKeyRemovalsBeforeAdditions(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))...)
+	leftovers = appendNewRemovals(leftovers, p.keyRemovalsBeforeForeignKeys(diff, diff.EffectiveIdentifierSemantics(p.targetDialect())))
 	// 5.4. A key the plan adds over the column list another key holds goes
 	// after that key, on a server that holds one key per list. A primary key
 	// both answer is dropped here once: addNewConstraints skips a leftover
@@ -2375,11 +2474,19 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	for _, leftover := range leftovers {
 		alreadyDropped[leftover.Identity] = struct{}{}
 	}
+	validated := len(result)
 	result = validateConstraints(result, diff)
+	checks.retarget(result[validated:])
 
 	// 5.6. Add field-level foreign keys for new tables after referenced
 	// unique indexes and constraints have been created.
 	result = p.addForeignKeyConstraintsForNewTables(result, diff)
+
+	// 5.65. Disable the constraints the declaration disables, once every
+	// constraint the plan adds exists.
+	disabled := len(result)
+	result = disableConstraints(result, diff)
+	checks.retarget(result[disabled:])
 
 	// 5.7. Grant privileges once the objects they name exist.
 	result, err = p.planGrants(result, diff)
@@ -2414,6 +2521,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	if p.dropsRoutinesLate() {
 		result = p.removeRoutines(result, diff)
 	}
+	windows.Reclaim = p.reclaimWindow(len(result))
 
 	// 7a. Remove sequences after the tables whose defaults drew from them.
 	result = p.removeSequences(result, diff)
@@ -2902,6 +3010,12 @@ func (p *Planner) addPrimaryKeyConstraintsWithTables(
 		// renames a key in place ([descriptor.Comparison.PrimaryKeyRenames]) gets
 		// the addition marked, and [Planner.removeConstraints] leaves the old
 		// name's removal to this step.
+		// A key renamed ahead of the column changes, where it held the name a
+		// CHECK comes back under, is renamed once ([Planner.planColumnChangeChecks]).
+		if _, renamedAhead := state.droppedForModify[constraintscope.Identity(state.semantics, add.TableName, add.RenamedFrom)]; add.RenamedFrom != "" && renamedAhead {
+			state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
+			continue
+		}
 		if add.RenamedFrom != "" {
 			result = append(result, &ast.AlterTableNode{
 				Name:       add.TableName,
@@ -3059,7 +3173,11 @@ func (p *Planner) addNonForeignKeyConstraintsWithTables(
 		// A CHECK the server named takes the name the author wrote in place
 		// ([difftypes.ConstraintAdditionInfo.RenamedFrom]), and
 		// [renamedPrimaryKeys] leaves the old name's removal alone.
-		if add.Type == "CHECK" && add.RenamedFrom != "" {
+		//
+		// One a SQL Server column change dropped out of its way has no old
+		// name left to rename, so it is added under the name the author wrote.
+		_, dropped := droppedForModify[constraintscope.Identity(semantics, add.TableName, add.RenamedFrom)]
+		if add.Type == "CHECK" && add.RenamedFrom != "" && !dropped {
 			result = append(result, &ast.AlterTableNode{
 				Name:       add.TableName,
 				Operations: []ast.AlterOperation{&ast.RenameConstraintOperation{From: add.RenamedFrom, To: add.Name}},

@@ -79,15 +79,15 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-569 fields are reachable from the desired schema, and each one carries
+572 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 464 | reaches rendered SQL on at least one target |
-| `comparison` | 39 | read when two schemas are compared, and written into no statement |
+| `ddl` | 465 | reaches rendered SQL on at least one target |
+| `comparison` | 40 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
-| `derived` | 15 | computed from other fields rather than authored |
+| `derived` | 16 | computed from other fields rather than authored |
 | `source` | 21 | identifies the source text the declaration was read from |
 | `export` | 13 | what a generated document carries, or reports that it cannot |
 | `data` | 11 | reference or seed rows, which are not DDL |
@@ -98,16 +98,17 @@ None.
 
 ### Round trips that plan a change
 
-1 recorded losses. Each is a fixture that, compared with its own conversion, plans a
+2 recorded losses. Each is a fixture that, compared with its own conversion, plans a
 migration nobody asked for.
 
 | Fixtures | Dialects | Directions | Why |
 | --- | --- | --- | --- |
 | `grant-routine` | `postgres` | from-catalog | dbschematogo drops the EXECUTE that PUBLIC holds on a procedure, so the converted-back declaration revokes it |
+| `constraint-check-not-valid` | `clickhouse`, `mariadb`, `mysql`, `oracle`, `sqlite`, `sqlserver` | from-catalog | a declaration states NOT VALID only where the target writes it, so the converted-back declaration describes the constraint validated and the plan validates it; an engine with no validation statement refuses the plan, and no reader of one reports a NOT VALID constraint |
 
 ### Compared fields a change of which plans nothing
 
-61 known gaps: a conversion or the comparison drops each one on the dialects named.
+60 known gaps: a conversion or the comparison drops each one on the dialects named.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -166,7 +167,6 @@ migration nobody asked for.
 | `schemamodel.Table.PrimaryKeyParts` | `mariadb`, `mysql`, `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
 | `schemamodel.Trigger.Dialects` | `clickhouse` | both | goschematodb drops it: the catalog is the same with and without it |
 | `schemamodel.Trigger.Dialects` | `cockroachdb`, `mariadb`, `mysql`, `oracle`, `postgres`, `sqlite`, `sqlserver`, `yugabytedb` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Trigger.ExecuteFunction` | `cockroachdb`, `postgres`, `yugabytedb` | both | goschematodb drops it: the catalog is the same with and without it |
 | `schemamodel.Trigger.FunctionReference` | `postgres` | both | it says where and under which name a read found the function Ptah generates for a trigger, not what the function should be: the comparison plans no move or rename, and a replacement or removal reads it from the database side |
 | `schemamodel.View.Dialects` | `clickhouse`, `mariadb`, `mysql`, `oracle`, `sqlite` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
 | `synonym.Synonym.Name` | `oracle`, `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
@@ -248,7 +248,7 @@ migration nobody asked for.
 
 ### Compared fields the round trip cannot ask about
 
-28, besides the ones only a recorded loss hides.
+29, besides the ones only a recorded loss hides.
 
 | Field | Why |
 | --- | --- |
@@ -279,6 +279,7 @@ migration nobody asked for.
 | `schemamodel.Grant.OnDatabase` | every built-in target refuses it by capability, so no pair is in scope; the YDB provider, which the census does not run, plans it |
 | `schemamodel.Grant.OnObject` | every built-in target refuses it by capability, so no pair is in scope; the YDB provider, which the census does not run, plans it |
 | `schemamodel.Role.Group` | every built-in target refuses it by capability, so no pair is in scope; the YDB provider, which the census does not run, plans it |
+| `schemamodel.Trigger.WhenUnread` | only a declaration converted from a read that could not report a WHEN condition carries it, and a plan that would write such a trigger is refused, so no census fixture declares it; the trigger comparison and planner tests measure it |
 | `schemamodel.Role.MemberOfStated` | it decides only whether a membership the server holds and the declaration leaves out is revoked, and a round trip reads back no membership its fixture does not declare; the membership comparison tests measure it |
 
 ### Every field
@@ -519,6 +520,7 @@ migration nobody asked for.
 | `schemamodel.Constraint.Columns` | `ddl` | — |
 | `schemamodel.Constraint.Comment` | `ddl` | — |
 | `schemamodel.Constraint.Deferrable` | `ddl` | — |
+| `schemamodel.Constraint.Disabled` | `ddl` | — |
 | `schemamodel.Constraint.Facets` | `ddl` | — |
 | `schemamodel.Constraint.ForeignColumn` | `ddl` | — |
 | `schemamodel.Constraint.ForeignColumns` | `ddl` | — |
@@ -527,7 +529,7 @@ migration nobody asked for.
 | `schemamodel.Constraint.Initially` | `ddl` | — |
 | `schemamodel.Constraint.Match` | `ddl` | — |
 | `schemamodel.Constraint.Name` | `ddl` | — |
-| `schemamodel.Constraint.NameDerived` | `derived` | set where default foreign key and CHECK names are assigned, so a comparison can tell a derived name from a written one |
+| `schemamodel.Constraint.NameDerived` | `derived` | set where Ptah names a foreign key or a CHECK the declaration leaves unnamed, so a comparison can tell a derived name from a written one |
 | `schemamodel.Constraint.NotEnforced` | `ddl` | — |
 | `schemamodel.Constraint.NotValid` | `ddl` | — |
 | `schemamodel.Constraint.NullsDistinct` | `ddl` | — |
@@ -595,6 +597,7 @@ migration nobody asked for.
 | `schemamodel.Field.AutoInc` | `ddl` | — |
 | `schemamodel.Field.Check` | `ddl` | — |
 | `schemamodel.Field.CheckName` | `ddl` | — |
+| `schemamodel.Field.CheckNameDerived` | `derived` | set where Ptah names a column CHECK the declaration leaves unnamed on SQL Server, so a comparison can tell a derived name from a written one |
 | `schemamodel.Field.CheckNotEnforced` | `ddl` | — |
 | `schemamodel.Field.Collate` | `ddl` | — |
 | `schemamodel.Field.Comment` | `ddl` | — |
@@ -819,6 +822,7 @@ migration nobody asked for.
 | `schemamodel.Trigger.Table` | `ddl` | — |
 | `schemamodel.Trigger.Timing` | `ddl` | — |
 | `schemamodel.Trigger.When` | `ddl` | — |
+| `schemamodel.Trigger.WhenUnread` | `comparison` | a read that could not report the WHEN condition says so; the comparison leaves the condition uncompared and the planner refuses to write the trigger, so no statement carries it |
 | `schemamodel.View.Attributes` | `ddl` | — |
 | `schemamodel.View.Body` | `ddl` | — |
 | `schemamodel.View.Comment` | `ddl` | — |

@@ -25,9 +25,7 @@ import (
 	"ptah.run/internal/cloudtoken"
 	"ptah.run/internal/execpolicy"
 	"ptah.run/internal/migratesum"
-	"ptah.run/internal/migrationartifact"
 	"ptah.run/internal/migrationsnapshot"
-	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/processcapture"
 	"ptah.run/internal/remotemigrationdir"
 	"ptah.run/internal/secretdisplay"
@@ -889,20 +887,26 @@ func azureDBTokenRefusal() error {
 	return fmt.Errorf("missing data source handler for %q", "azure_db_token")
 }
 
-// remoteDirectoryDataSource fetches a migration directory from the OCI
-// namespace an `atlas://` reference resolves against.
+// remoteDirectoryDataSource registers the migration directory an `atlas://`
+// reference names.
 //
 // The vendor spelling names a repository and a pointer with no registry host in
 // it, because it assumes one hosted account. Ptah has none: the reference is
-// resolved through [atlasregistry] against a namespace the operator configures,
-// and a run with none configured is refused rather than sent anywhere
-// (stokaro/ptah#1210).
+// resolved through [atlasregistry] against the storage the selected env's
+// `migration.repo` block declares, or against PTAH_ATLAS_REGISTRY, and a run
+// with neither is refused rather than sent anywhere (stokaro/ptah#1210).
 //
-// The fetched directory is registered the way a rendered template directory is,
-// so everything downstream reads it through the same in-memory route. That is
-// what the consumer accepts: the Atlas-compatible --dir takes a local or an
+// The directory is registered the way a rendered template directory is, so
+// everything downstream reads it through the same in-memory route. That is what
+// the consumer accepts: the Atlas-compatible --dir takes a local or an
 // in-memory directory, not an oci:// reference, so handing the reference on
 // would only move the refusal.
+//
+// The reference is checked here, and resolved and pulled when the directory is
+// first read. Data sources are evaluated before the env that reads them, so the
+// repo block that decides where the directory lives is not known yet; see
+// [bindRemoteDirectories]. Deferring the pull is also what migration.dir does,
+// for the reason given at [atlasParser.migrationDirValue].
 func (p atlasParser) remoteDirectoryDataSource(block *hclsyntax.Block) (cty.Value, error) {
 	if err := validateRequiredAtlasDataSourceAttrs(
 		block, []string{"name"}, "name", "tag", "version",
@@ -913,44 +917,32 @@ func (p atlasParser) remoteDirectoryDataSource(block *hclsyntax.Block) (cty.Valu
 	if err != nil {
 		return cty.NilVal, err
 	}
-	artifact, err := p.pullMigrationArtifact(reference.OCI)
-	if err != nil {
-		return cty.NilVal, p.dataSourceError(block, "fetching remote directory", err, reference.OCI)
-	}
 	memURL := memDirectoryURL("/remote_dir", block.Labels[1])
 	p.migrationDirectories[memURL] = MigrationDirectorySource{
-		FileSystem: artifact,
 		// The reference is carried for display, and ReadOnly is what keeps it
 		// out of a writer: it is not a local path, and joining it to the
 		// project root would create a directory named after it.
-		Path:     reference.OCI,
-		ReadOnly: true,
+		Path:      reference,
+		ReadOnly:  true,
+		reference: reference,
 	}
 	return cty.ObjectVal(map[string]cty.Value{
 		"url": cty.StringVal(memURL),
 	}), nil
 }
 
-// pullMigrationArtifact fetches one migration directory from the registry and
-// returns its filesystem.
-//
-// It is the one place that opens a client and pulls, so `data "remote_dir"` and
-// an `atlas://` migration.dir cannot come to disagree about the transport
-// setting or about what a pulled directory is (stokaro/ptah#1210).
-func (p atlasParser) pullMigrationArtifact(reference string) (fs.FS, error) {
-	plainHTTP, err := atlasregistry.PlainHTTP.Resolve()
-	if err != nil {
-		return nil, fmt.Errorf("reading the registry transport setting: %w", err)
+// bindRemoteDirectories gives each `data "remote_dir"` directory of one env
+// instance the filesystem that reads it from the storage the instance's
+// `migration.repo` block declares. Each instance binds its own, so two
+// instances with different repo blocks read from different stores.
+func (p atlasParser) bindRemoteDirectories(directories map[string]MigrationDirectorySource, storage atlasregistry.Storage) {
+	for address, source := range directories {
+		if source.reference == "" {
+			continue
+		}
+		source.FileSystem = remotemigrationdir.Open(p.runContext, source.reference, storage)
+		directories[address] = source
 	}
-	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: plainHTTP})
-	if err != nil {
-		return nil, fmt.Errorf("opening the registry client: %w", err)
-	}
-	artifact, err := migrationartifact.Pull(p.runContext, client, reference)
-	if err != nil {
-		return nil, err
-	}
-	return artifact.FileSystem, nil
 }
 
 // registerRemoteMigrationDir registers a migration directory that lives in a
@@ -965,10 +957,10 @@ func (p atlasParser) pullMigrationArtifact(reference string) (fs.FS, error) {
 // it, and joining a registry reference to the project root would create a
 // directory named after the reference and report success while the registry
 // stayed unchanged.
-func (p atlasParser) registerRemoteMigrationDir(reference string) string {
+func (p atlasParser) registerRemoteMigrationDir(reference string, storage atlasregistry.Storage) string {
 	memURL := memDirectoryURL("/migration_dir", reference)
 	p.migrationDirectories[memURL] = MigrationDirectorySource{
-		FileSystem: remotemigrationdir.Open(p.runContext, reference),
+		FileSystem: remotemigrationdir.Open(p.runContext, reference, storage),
 		// The reference the PROJECT wrote, not the one it resolves to: nothing
 		// has resolved yet, and a message naming `oci://` for a project that
 		// says `atlas://` sends the reader to the wrong line.
@@ -1010,30 +1002,31 @@ func (p atlasParser) remoteSchemaDataSource(block *hclsyntax.Block) (cty.Value, 
 	if err != nil {
 		return cty.NilVal, err
 	}
+	// The marker carries the atlas:// reference, not a location: the reader
+	// resolves it against the selected env's `schema.repo` block, which is
+	// parsed after this data source is evaluated.
 	return cty.ObjectVal(map[string]cty.Value{
-		// reference.OCI already carries the oci:// scheme, which is what every
-		// Ptah artifact API expects.
-		"url": cty.StringVal(RemoteSchemaMarkerScheme + "://" + reference.OCI),
+		"url": cty.StringVal(RemoteSchemaMarkerScheme + "://" + reference),
 	}), nil
 }
 
-// remoteArtifactReference resolves the block's name, tag and version into the
-// OCI reference the artifact is read through.
+// remoteArtifactReference spells the block's name, tag and version as the
+// `atlas://` reference they stand for, and checks it.
 //
-// The attributes are spelled the way the block spells them rather than
-// assembled into an atlas:// string first, because that string would only be
-// taken apart again -- but the resolver still owns the mapping, so the two
-// routes cannot disagree about what `version` means.
-func (p atlasParser) remoteArtifactReference(block *hclsyntax.Block) (atlasregistry.Reference, error) {
+// The resolver owns the mapping from that reference to a location, so the
+// two data sources and migration.dir cannot disagree about what `version`
+// means. Only the reference's own mistakes are refused here; where it is read
+// from depends on a repo block parsed later.
+func (p atlasParser) remoteArtifactReference(block *hclsyntax.Block) (string, error) {
 	name, err := p.requiredDataSourceString(block, "name")
 	if err != nil {
-		return atlasregistry.Reference{}, err
+		return "", err
 	}
 	query := url.Values{}
 	for _, attr := range []string{"tag", "version"} {
 		value, attrErr := p.optionalAtlasDataSourceString(block, attr)
 		if attrErr != nil {
-			return atlasregistry.Reference{}, attrErr
+			return "", attrErr
 		}
 		if strings.TrimSpace(value) != "" {
 			query.Set(attr, value)
@@ -1043,9 +1036,8 @@ func (p atlasParser) remoteArtifactReference(block *hclsyntax.Block) (atlasregis
 	if encoded := query.Encode(); encoded != "" {
 		raw += "?" + encoded
 	}
-	reference, err := atlasregistry.Resolve(raw)
-	if err != nil {
-		return atlasregistry.Reference{}, p.dataSourceError(block, "resolving the reference", err)
+	if err := atlasregistry.Validate(raw); err != nil {
+		return "", p.dataSourceError(block, "checking the reference", err)
 	}
-	return reference, nil
+	return raw, nil
 }

@@ -38,6 +38,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/internal/capabilityprobe"
+	"ptah.run/internal/capmatrix"
 	"ptah.run/internal/eolcheck"
 )
 
@@ -55,7 +56,7 @@ func newRoot() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(newReport(), newDemote())
+	root.AddCommand(newReport(), newDemote(), newStatusRun(), newRestatus())
 	return root
 }
 
@@ -129,6 +130,72 @@ func newDemote() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&root, "root", ".", "the repository root to rewrite the declarations in")
 	cmd.Flags().StringVar(&reason, "reason", "", "why the line is no longer probed")
+	return cmd
+}
+
+func newStatusRun() *cobra.Command {
+	var root string
+	cmd := &cobra.Command{
+		Use:   "status-run",
+		Short: "Print the matrix run the capability status page reports",
+		Long: "Prints the Actions run id " + eolcheck.StatusPage + " reports, whose\n" +
+			"per-cell results restatus writes the page again from.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			page, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(eolcheck.StatusPage))) // #nosec G304 -- the fixed status page under --root
+			if err != nil {
+				return err
+			}
+			_, provenance, err := capmatrix.ProvenanceOf(string(page))
+			if err != nil {
+				return fmt.Errorf("%s: %w", eolcheck.StatusPage, err)
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), provenance.RunID)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&root, "root", ".", "the repository root the status page is read from")
+	return cmd
+}
+
+func newRestatus() *cobra.Command {
+	var (
+		root    string
+		results string
+	)
+	cmd := &cobra.Command{
+		Use:   "restatus",
+		Short: "Write the capability status page again for the lines the matrix still runs",
+		Long: "Rewrites " + eolcheck.StatusPage + " from --results, the per-cell results\n" +
+			"of the run the page reports, keeping its tier and provenance. A result of a\n" +
+			"cell the matrix no longer runs, such as one demote just lowered, is left out,\n" +
+			"and the cell is listed with the lines the tier cannot run.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			path := filepath.Join(root, filepath.FromSlash(eolcheck.StatusPage))
+			page, err := os.ReadFile(path) // #nosec G304 -- the fixed status page under --root
+			if err != nil {
+				return err
+			}
+			cells, err := capmatrix.ReadResults(results)
+			if err != nil {
+				return err
+			}
+			rewritten, dropped, err := eolcheck.Restatus(page, cells, capabilityprobe.CIMatrix())
+			if err != nil {
+				return fmt.Errorf("%s: %w", eolcheck.StatusPage, err)
+			}
+			// #nosec G703 -- the fixed status page joined onto --root, which is this run's own checkout
+			if err := os.WriteFile(path, rewritten, 0o600); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "eolcheck: rewrote %s from %d results, leaving out %v\n",
+				eolcheck.StatusPage, len(cells)-len(dropped), dropped)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&root, "root", ".", "the repository root the status page is rewritten in")
+	cmd.Flags().StringVar(&results, "results", "", "directory holding the run's per-cell result JSON files")
 	return cmd
 }
 

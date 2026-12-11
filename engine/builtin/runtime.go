@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/schemapreparation"
 	"ptah.run/core/schemaprojection"
 	"ptah.run/dialect/mssql/mssqllint"
+	"ptah.run/dialect/mssql/mssqlreverse"
 	"ptah.run/dialect/mssql/mssqlroutine"
 	"ptah.run/dialect/mysql/mysqlconvert"
 	"ptah.run/dialect/mysql/mysqlprepare"
@@ -87,6 +88,10 @@ func New(additional ...engine.Provider) (*engine.Runtime, error) {
 			// assessment reads in place of their words.
 			provider.Targets[0].Splitter = mssqllint.Splitter{}
 			provider.Targets[0].Lowering = mssqlroutineprep.Service{}
+			// A key or foreign key change beside a column change leaves the
+			// rollback a table to start from, which the CHECKs its column
+			// change moves are read from.
+			provider.Targets[0].Constraints = mssqlreverse.Constraints{}
 			registerSQLServerRoutineServices(&provider)
 		}
 		if name == platform.Postgres {

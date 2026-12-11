@@ -115,6 +115,11 @@ type OCI struct {
 	Client     *ociartifact.Client
 	Reference  string
 	Descriptor ocispec.Descriptor
+	// Attachable reports whether the store keeps referrers, so a report such
+	// as a migration plan can be attached to the artifact. A registry does;
+	// object storage does not, because nothing there lists the artifacts that
+	// name a subject.
+	Attachable bool
 }
 
 // Result is a resolved desired schema with optional immutable OCI provenance.
@@ -385,9 +390,9 @@ func (o Options) loadSchemaFiles(ctx context.Context, paths []string) ([]*schema
 
 // isSQLSource reports whether path names a SQL document or a directory of
 // them, which [Options.loadSchemaFiles] reads with the other SQL documents of
-// the load. An OCI artifact is read on its own.
+// the load. An artifact is read on its own.
 func isSQLSource(path string) (bool, error) {
-	if strings.HasPrefix(path, ociartifact.Scheme) {
+	if ociartifact.IsArtifactRef(path) {
 		return false, nil
 	}
 	return schemafile.IsSQLSource(path)
@@ -427,7 +432,7 @@ func singleOCIReference(opts Options) (string, bool) {
 		return "", false
 	}
 	raw := opts.SchemaFiles[0]
-	return raw, strings.HasPrefix(raw, ociartifact.Scheme)
+	return raw, ociartifact.IsArtifactRef(raw)
 }
 
 // loadGoRoots parses one or more Go entity roots into a finalized composite
@@ -620,7 +625,7 @@ func SupportedExtensionList() string {
 }
 
 func (o Options) loadSchemaFile(ctx context.Context, schemaFile string) (*schemamodel.Database, error) {
-	if strings.HasPrefix(schemaFile, ociartifact.Scheme) {
+	if ociartifact.IsArtifactRef(schemaFile) {
 		return o.loadOCI(ctx, schemaFile)
 	}
 	if err := rejectEnvReference(schemaFile, o.EnvSelectorFlag); err != nil {
@@ -796,7 +801,7 @@ func (o Options) loadOCI(ctx context.Context, raw string) (*schemamodel.Database
 }
 
 func (o Options) loadOCIResult(ctx context.Context, raw string) (*Result, error) {
-	ref, err := ociartifact.ParseRef(raw)
+	ref, err := ociartifact.ParseArtifactRef(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -815,6 +820,7 @@ func (o Options) loadOCIResult(ctx context.Context, raw string) (*Result, error)
 			Client:     client,
 			Reference:  ref.String(),
 			Descriptor: artifact.Descriptor,
+			Attachable: !ref.IsObjectStorage(),
 		},
 	}, nil
 }

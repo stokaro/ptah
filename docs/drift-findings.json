@@ -66,6 +66,14 @@
       "qualified": false
     },
     {
+      "category": "constraints_disabled",
+      "severities": [
+        "warning"
+      ],
+      "bare": true,
+      "qualified": false
+    },
+    {
       "category": "constraints_removed",
       "severities": [
         "destructive"

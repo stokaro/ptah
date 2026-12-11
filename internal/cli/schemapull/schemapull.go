@@ -24,11 +24,12 @@ const skipParseFlag = "skip-parse"
 // ociOnlyFlags mean nothing for a Git or an HTTPS reference: its file is
 // fetched over its own transport, and its bytes are written unchanged, so there
 // is no parse to skip.
-var ociOnlyFlags = []string{dbcli.PlainHTTPFlagName, skipParseFlag}
+var ociOnlyFlags = []string{dbcli.PlainHTTPFlagName, dbcli.BackupFlagName, skipParseFlag}
 
 type options struct {
 	output    string
 	plainHTTP bool
+	backups   []string
 	json      bool
 	skipParse bool
 	source    sourcepull.Flags
@@ -38,13 +39,21 @@ type options struct {
 func NewSchemaPullCommand() *cobra.Command {
 	opts := &options{}
 	cmd := &cobra.Command{
-		Use:   "pull <oci-reference | git-reference | https-url>",
-		Short: "Pull a desired schema from an OCI registry, a Git repository or an HTTPS URL",
+		Use:   "pull <oci-reference | object-storage-reference | git-reference | https-url>",
+		Short: "Pull a desired schema from an OCI registry, object storage, a Git repository or an HTTPS URL",
 		Long: `Pull a desired schema and write it to a new local file.
 
 An oci:// reference names a Ptah desired-schema artifact, which is validated
 and written as canonical HCL. Authentication comes from the Docker credential
 store.
+
+An s3://, gs:// or azureblob:// reference names the same artifact kept in
+object storage, for example s3://bucket/teams/schema:v1?region=us-east-1, with
+credentials from the provider's standard credential chain. --backup names a
+repository the pull falls back to when the reference's store is unavailable;
+a store that answers "not found" ends the pull, and the receipt names the store
+that served it. Every layer is checked against its digest whichever store
+served it.
 
 --skip-parse writes an oci:// artifact without reading its schema, for a step
 that holds registry credentials and must not report what an artifact says. The
@@ -83,6 +92,8 @@ Bearer token from PTAH_HTTPS_TOKEN.`,
 	flags.BoolVar(&opts.skipParse, skipParseFlag, false,
 		"OCI: write the artifact without reading its schema; the next command that reads the file reports what it cannot read")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
+	dbcli.RegisterBackupFlag(flags, &opts.backups,
+		"OCI: repository to read from when the reference's store is unavailable, without a tag or digest (repeatable, tried in order)")
 	sourcepull.Register(flags, &opts.source, sourcepull.File)
 	return cmd
 }
@@ -107,12 +118,13 @@ func run(cmd *cobra.Command, reference string, opts *options) error {
 	}
 	// An unparsed pull resolves no runtime: the runtime is what a parse reads the
 	// schema with.
+	clientOptions := ociartifact.ClientOptions{PlainHTTP: opts.plainHTTP, Backups: opts.backups}
 	if opts.skipParse {
-		artifact, written, err := schemaartifact.PullUnparsedToFile(cmd.Context(), reference, opts.output, opts.plainHTTP)
+		artifact, written, err := schemaartifact.PullUnparsedToFile(cmd.Context(), reference, opts.output, clientOptions)
 		if err != nil {
 			return err
 		}
-		return printOCIReport(cmd, opts, artifact.Reference, artifact.Descriptor, written)
+		return printOCIReport(cmd, opts, pulledArtifact{artifact.Reference, artifact.Descriptor, artifact.Backup}, written)
 	}
 	owners, err := engineruntime.Resolve(cmd.Context())
 	if err != nil {
@@ -122,14 +134,21 @@ func run(cmd *cobra.Command, reference string, opts *options) error {
 		cmd.Context(),
 		reference,
 		opts.output,
-		opts.plainHTTP,
+		clientOptions,
 		owners.CoverageVocabulary(),
 		owners.HCL(),
 	)
 	if err != nil {
 		return err
 	}
-	return printOCIReport(cmd, opts, artifact.Reference, artifact.Descriptor, written)
+	return printOCIReport(cmd, opts, pulledArtifact{artifact.Reference, artifact.Descriptor, artifact.Backup}, written)
+}
+
+// pulledArtifact is what a receipt says about an artifact, parsed or not.
+type pulledArtifact struct {
+	reference  ociartifact.Reference
+	descriptor ocispec.Descriptor
+	backup     string
 }
 
 func pullGit(cmd *cobra.Command, reference string, opts *options) error {
@@ -162,12 +181,13 @@ func pullHTTPS(cmd *cobra.Command, reference string, opts *options) error {
 	return sourcepull.PrintHTTPSText(cmd.OutOrStdout(), reference, result, written)
 }
 
-func printOCIReport(cmd *cobra.Command, opts *options, reference ociartifact.Reference, descriptor ocispec.Descriptor, written []string) error {
+func printOCIReport(cmd *cobra.Command, opts *options, pulled pulledArtifact, written []string) error {
 	if opts.json {
 		encoder := json.NewEncoder(cmd.OutOrStdout())
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(ociReport{
-			Source: "oci", Reference: reference.String(), Digest: descriptor.Digest.String(), Written: written, Unparsed: opts.skipParse,
+			Source: "oci", Reference: pulled.reference.String(), Digest: pulled.descriptor.Digest.String(), Written: written,
+			Unparsed: opts.skipParse, ServedBy: dbcli.ServedBy(opts.backups, pulled.backup), Backup: pulled.backup,
 		})
 	}
 	// Every path is printed, not only the one --out named. An artifact that
@@ -176,10 +196,11 @@ func printOCIReport(cmd *cobra.Command, opts *options, reference ociartifact.Ref
 	fmt.Fprintf(
 		cmd.OutOrStdout(),
 		"Pulled %s to %s\nDigest: %s\n",
-		reference,
+		pulled.reference,
 		strings.Join(written, ", "),
-		descriptor.Digest,
+		pulled.descriptor.Digest,
 	)
+	fmt.Fprint(cmd.OutOrStdout(), dbcli.ServedByLine(opts.backups, pulled.backup))
 	if opts.skipParse {
 		fmt.Fprintln(cmd.OutOrStdout(), "Not parsed: the next command that reads the file reports what it cannot read.")
 	}
@@ -194,4 +215,8 @@ type ociReport struct {
 	Digest    string   `json:"digest"`
 	Written   []string `json:"written"`
 	Unparsed  bool     `json:"unparsed,omitempty"`
+	// ServedBy is "primary" or "backup" when the pull named a backup, and
+	// Backup the backup repository that served it.
+	ServedBy string `json:"served_by,omitempty"`
+	Backup   string `json:"backup,omitempty"`
 }

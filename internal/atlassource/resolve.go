@@ -480,7 +480,7 @@ func (s Set) resolveRemoteSchema(ctx context.Context, opts ResolveOptions) (Stat
 		return State{}, fmt.Errorf("%s %q: reading the registry transport setting: %w",
 			s.Flag, reference, err)
 	}
-	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: plainHTTP})
+	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: plainHTTP, Backups: s.Sources[0].Backups})
 	if err != nil {
 		return State{}, fmt.Errorf("%s %q: opening the registry client: %w", s.Flag, reference, err)
 	}

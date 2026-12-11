@@ -30,6 +30,9 @@ type Unparsed struct {
 	FileSystem fs.FS
 	Descriptor ocispec.Descriptor
 	Reference  ociartifact.Reference
+	// Backup is the backup repository that served the pull because the
+	// primary was unavailable, and empty when the primary served it.
+	Backup string
 }
 
 // PullUnparsedFrom retrieves a schema artifact from target and checks its
@@ -55,7 +58,7 @@ func PullUnparsedFrom(ctx context.Context, target oras.ReadOnlyTarget, selector 
 // bytes are unproven, and the reader chooses its parser by that extension: under
 // another one, a published layer reaches a parser the artifact format does not
 // offer.
-func PullUnparsedToFile(ctx context.Context, reference, output string, plainHTTP bool) (Unparsed, []string, error) {
+func PullUnparsedToFile(ctx context.Context, reference, output string, clientOptions ociartifact.ClientOptions) (Unparsed, []string, error) {
 	resolved, err := absentOutput(output)
 	if err != nil {
 		return Unparsed{}, nil, err
@@ -66,7 +69,7 @@ func PullUnparsedToFile(ctx context.Context, reference, output string, plainHTTP
 			unparsedOutputExtension, resolved,
 		)
 	}
-	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: plainHTTP})
+	client, err := ociartifact.NewClient(clientOptions)
 	if err != nil {
 		return Unparsed{}, nil, err
 	}
@@ -123,5 +126,6 @@ func unparsedFrom(pulled ociartifact.Artifact) (Unparsed, error) {
 		FileSystem: pulled.FileSystem,
 		Descriptor: pulled.Descriptor,
 		Reference:  pulled.Reference,
+		Backup:     pulled.Backup,
 	}, nil
 }

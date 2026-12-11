@@ -44,17 +44,17 @@ func TestParseAtlas_RemoteSchemaMintsAMarker(t *testing.T) {
 		{
 			name: "name only takes the movable latest tag",
 			body: `  name = "app"`,
-			want: "ptah-remote-schema://oci://ghcr.io/acme/app:latest",
+			want: "ptah-remote-schema://atlas://app",
 		},
 		{
 			name: "tag names a movable tag",
 			body: "  name = \"app\"\n  tag  = \"prod\"",
-			want: "ptah-remote-schema://oci://ghcr.io/acme/app:prod",
+			want: "ptah-remote-schema://atlas://app?tag=prod",
 		},
 		{
 			name: "version names a write-once tag",
 			body: "  name = \"app\"\n  version = \"20260806123000\"",
-			want: "ptah-remote-schema://oci://ghcr.io/acme/app:20260806123000",
+			want: "ptah-remote-schema://atlas://app?version=20260806123000",
 		},
 	}
 
@@ -71,22 +71,15 @@ func TestParseAtlas_RemoteSchemaMintsAMarker(t *testing.T) {
 	}
 }
 
-// TestParseAtlas_RemoteSchemaMarkerCarriesTheOCISchemeExactlyOnce is the
-// regression this change earned in both directions.
-//
-// The resolved reference already carries oci://, which every Ptah artifact API
-// expects. Prepending it produced oci://oci://ghcr.io/... and stripping it
-// produced a bare reference the reference parser refuses — and neither failure
-// is visible until a pull is attempted.
-func TestParseAtlas_RemoteSchemaMarkerCarriesTheOCISchemeExactlyOnce(t *testing.T) {
+// TestParseAtlas_RemoteSchemaRefusesAReferenceMistakeWhenWritten keeps the
+// deferral from hiding a mistake in the reference itself: tag and version
+// together name two artifacts, whichever storage is chosen later.
+func TestParseAtlas_RemoteSchemaRefusesAReferenceMistakeWhenWritten(t *testing.T) {
 	c := qt.New(t)
-	t.Setenv(atlasregistry.NamespaceEnvVar, "ghcr.io/acme")
-
-	source, err := parseRemoteSchemaSource(c, `  name = "app"`)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(source, qt.Not(qt.Contains), "oci://oci://")
-	c.Assert(source, qt.Contains, projectconfig.RemoteSchemaMarkerScheme+"://oci://ghcr.io/")
+	t.Setenv(atlasregistry.NamespaceEnvVar, "")
+	source, err := parseRemoteSchemaSource(c, "  name = \"app\"\n  tag = \"prod\"\n  version = \"v1\"")
+	c.Assert(err, qt.ErrorMatches, `.*data\.remote_schema\.app: checking the reference: .*`)
+	c.Assert(source, qt.Equals, "")
 }
 
 // TestParseAtlas_RemoteSchemaNeedsAName keeps the required attribute required.
@@ -148,31 +141,27 @@ env "local" {
 // TestParseAtlas_RemoteSchemaAndRemoteDirAgreeOnTheNamespace states the
 // property that keeps the two sources usable together: a project addressing a
 // migration directory and a schema in the same namespace must not have the two
-// disagree about what name, tag and version mean.
+// disagree about what name, tag and version mean. Both carry the same
+// reference to the one resolver.
 func TestParseAtlas_RemoteSchemaAndRemoteDirAgreeOnTheNamespace(t *testing.T) {
 	c := qt.New(t)
 	t.Setenv(atlasregistry.NamespaceEnvVar, "ghcr.io/acme")
-
 	source, err := parseRemoteSchemaSource(c, "  name = \"app\"\n  tag  = \"prod\"")
 	c.Assert(err, qt.IsNil)
-
-	// remote_dir pulls at parse time and has no reachable registry here, so the
-	// assertion is on the reference it built, which its failure names.
-	_, dirErr := projectconfig.ParseAtlas([]byte(`data "remote_dir" "app" {
+	cfg, err := projectconfig.ParseAtlas([]byte(`data "remote_dir" "app" {
   name = "app"
   tag  = "prod"
 }
-
 env "local" {
   url = "sqlite://app.db"
-
   migration {
     dir = data.remote_dir.app.url
   }
 }
 `), "atlas.hcl", "local")
-
-	c.Assert(dirErr, qt.IsNotNil)
-	c.Assert(dirErr.Error(), qt.Contains, "ghcr.io/acme/app:prod")
-	c.Assert(source, qt.Contains, "ghcr.io/acme/app:prod")
+	c.Assert(err, qt.IsNil)
+	directory, ok := cfg.MigrationDirectorySource(cfg.StringValue(projectconfig.StringMigrationDir).Value)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(directory.Path, qt.Equals, "atlas://app?tag=prod")
+	c.Assert(source, qt.Equals, projectconfig.RemoteSchemaMarkerScheme+"://"+directory.Path)
 }

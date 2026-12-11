@@ -197,7 +197,7 @@ var passwordParameterWords = []string{"passhash", "passwd", "password", "pwd"}
 
 // secretParameterWords mark a parameter as a secret wherever they stand in its
 // name, unless its value is one of [flagValues].
-var secretParameterWords = []string{"credential", "jwt", "key", "secret", "token"}
+var secretParameterWords = []string{"credential", "jwt", "key", "secret", "signature", "token"}
 
 // flagValues are the spellings of a boolean a driver's flag takes, compared in
 // any letter case. A flag says whether to do something, and holds no secret
@@ -215,8 +215,8 @@ func IsFlagValue(value string) bool {
 // keyword or setting named key holds a secret, or says where one is, in value.
 // The name is compared without case or punctuation. A name that names a
 // password counts whatever its value, and so does one ending in `pass`; one
-// that holds `key`, `secret`, `token`, `jwt` or `credential` anywhere counts
-// unless value is a boolean flag.
+// that holds `key`, `secret`, `signature`, `token`, `jwt` or `credential`
+// anywhere, or is `sig`, counts unless value is a boolean flag.
 func IsSecretParameter(key, value string) bool {
 	name := comparableName(key)
 	switch {
@@ -225,7 +225,7 @@ func IsSecretParameter(key, value string) bool {
 	case IsFlagValue(value):
 		return false
 	default:
-		return name == "sslcert" || holdsAnyOf(name, secretParameterWords)
+		return name == "sslcert" || name == "sig" || holdsAnyOf(name, secretParameterWords)
 	}
 }
 

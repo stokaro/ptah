@@ -20,6 +20,7 @@ import (
 
 	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
+	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -248,6 +249,10 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 	// reference carries the function's label and not its schema, and the
 	// function block may sit further down the file.
 	p.resolveTriggerExecuteFunctions()
+	// After the walk, because a name a later block declares is taken too, and
+	// before the redeclaration check, which would refuse the derived name as a
+	// second declaration of the one it repeats.
+	p.numberUnlabeledChecks()
 	// Before Finalize, which folds a repeated declaration into the first one and
 	// is what turned a document the pinned binary refuses into exit 0.
 	if err := p.rejectRedeclarations(); err != nil {
@@ -785,6 +790,7 @@ func (p *parser) parseTableBlock(table *schemamodel.Table, fieldsStart, unlabele
 			return err
 		}
 		table.PrimaryKey = primaryKey.columns
+		table.PrimaryKeyName = primaryKey.name
 		table.PrimaryKeyParts = primaryKey.parts
 		table.PrimaryKeyInclude = primaryKey.include
 		table.PrimaryKeyMethod = primaryKey.method
@@ -1136,25 +1142,9 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 }
 
 func (p *parser) parseConstraint(table *schemamodel.Table, block *hclsyntax.Block) (schemamodel.Constraint, error) {
-	if len(block.Labels) != 1 {
-		return schemamodel.Constraint{}, p.blockError(block, "constraint block requires exactly one label")
-	}
-	if err := p.rejectNestedBlocks(block, "constraint"); err != nil {
-		return schemamodel.Constraint{}, err
-	}
-	if err := p.rejectUnsupportedConstraintAttrs(block); err != nil {
-		return schemamodel.Constraint{}, err
-	}
-	constraintType, err := p.stringAttr(block, "type", "constraint")
+	constraintType, err := p.constraintKind(block)
 	if err != nil {
 		return schemamodel.Constraint{}, err
-	}
-	constraintType = strings.ToUpper(strings.TrimSpace(constraintType))
-	if constraintType == "" {
-		return schemamodel.Constraint{}, p.blockError(block, "constraint %q requires type", block.Labels[0])
-	}
-	if !constraintkind.Valid(constraintType) {
-		return schemamodel.Constraint{}, p.blockError(block, "constraint %q has unsupported common kind %q", block.Labels[0], constraintType)
 	}
 	columns, err := p.stringListAttr(block, "columns")
 	if err != nil {
@@ -1204,6 +1194,12 @@ func (p *parser) parseConstraint(table *schemamodel.Table, block *hclsyntax.Bloc
 	if err != nil {
 		return schemamodel.Constraint{}, err
 	}
+	// A CHECK or foreign key that does not fit its Atlas block is written
+	// here, disabled or not; the renderer refuses the state on any other kind.
+	disabled, err := p.boolAttr(block, "disabled", "constraint", false)
+	if err != nil {
+		return schemamodel.Constraint{}, err
+	}
 	constraint := schemamodel.Constraint{
 		StructName:      table.StructName,
 		Name:            block.Labels[0],
@@ -1221,11 +1217,39 @@ func (p *parser) parseConstraint(table *schemamodel.Table, block *hclsyntax.Bloc
 		Comment:         comment,
 		WithoutOverlaps: withoutOverlaps,
 		Period:          period,
+		Disabled:        disabled,
 	}
 	if err := temporalkeys.CheckConstraint(constraint); err != nil {
 		return schemamodel.Constraint{}, p.blockError(block, "%v", err)
 	}
 	return constraint, nil
+}
+
+// constraintKind checks the shape of a constraint block, one label and only
+// the attributes it takes, and returns the common kind its type attribute
+// names, in upper case.
+func (p *parser) constraintKind(block *hclsyntax.Block) (string, error) {
+	if len(block.Labels) != 1 {
+		return "", p.blockError(block, "constraint block requires exactly one label")
+	}
+	if err := p.rejectNestedBlocks(block, "constraint"); err != nil {
+		return "", err
+	}
+	if err := p.rejectUnsupportedConstraintAttrs(block); err != nil {
+		return "", err
+	}
+	constraintType, err := p.stringAttr(block, "type", "constraint")
+	if err != nil {
+		return "", err
+	}
+	constraintType = strings.ToUpper(strings.TrimSpace(constraintType))
+	if constraintType == "" {
+		return "", p.blockError(block, "constraint %q requires type", block.Labels[0])
+	}
+	if !constraintkind.Valid(constraintType) {
+		return "", p.blockError(block, "constraint %q has unsupported common kind %q", block.Labels[0], constraintType)
+	}
+	return constraintType, nil
 }
 
 func (p *parser) parsePlatformOverrides(block *hclsyntax.Block, owner string) (map[string]map[string]string, error) {
@@ -1556,6 +1580,10 @@ func (p *parser) indexPartNullsOrder(block *hclsyntax.Block) (string, error) {
 }
 
 type primaryKeySpec struct {
+	// name is the block's label, the name the author gave the key, empty
+	// where the block has none. It reaches the comparison as a written name,
+	// as a `check` or an `index` label does.
+	name    string
 	columns []string
 	parts   []schemamodel.PrimaryKeyPart
 	include []string
@@ -1569,6 +1597,39 @@ type primaryKeySpec struct {
 }
 
 func (p *parser) parsePrimaryKey(block *hclsyntax.Block) (primaryKeySpec, error) {
+	if len(block.Labels) > 1 {
+		return primaryKeySpec{}, p.blockError(block, "primary_key block accepts at most one label")
+	}
+	spec, err := p.parsePrimaryKeyBody(block)
+	if err != nil {
+		return primaryKeySpec{}, err
+	}
+	if len(block.Labels) == 1 {
+		if err := p.refusePrimaryKeyLabel(block, block.Labels[0]); err != nil {
+			return primaryKeySpec{}, err
+		}
+		spec.name = block.Labels[0]
+	}
+	return spec, nil
+}
+
+// refusePrimaryKeyLabel refuses a primary_key label on a dialect whose server
+// gives every primary key a name of its own
+// ([descriptor.Comparison.PrimaryKeyName]): MySQL and MariaDB call each one
+// PRIMARY whatever the statement wrote, so the name would be dropped where
+// the key is created, without a word. A label spelling the server's own name
+// asks for nothing it loses.
+func (p *parser) refusePrimaryKeyLabel(block *hclsyntax.Block, label string) error {
+	described, ok := platform.Lookup(p.dialect)
+	if !ok || described.Comparison.PrimaryKeyName == "" ||
+		strings.EqualFold(label, described.Comparison.PrimaryKeyName) {
+		return nil
+	}
+	return p.blockError(block, "primary_key label %q: %s names every primary key %s, so the key cannot carry the name; remove the label",
+		label, p.dialect, described.Comparison.PrimaryKeyName)
+}
+
+func (p *parser) parsePrimaryKeyBody(block *hclsyntax.Block) (primaryKeySpec, error) {
 	if err := p.rejectUnsupportedPrimaryKeyAttrs(block); err != nil {
 		return primaryKeySpec{}, err
 	}
@@ -1703,6 +1764,9 @@ type foreignKeySpec struct {
 	// period is the `period` attribute: PERIOD on the last column of each
 	// side (PostgreSQL 18).
 	period bool
+	// disabled is the `disabled` attribute: a key the server keeps and checks
+	// no row against (SQL Server NOCHECK CONSTRAINT).
+	disabled bool
 }
 
 func (p *parser) parseForeignKey(block *hclsyntax.Block) (foreignKeySpec, error) {
@@ -1717,6 +1781,10 @@ func (p *parser) parseForeignKey(block *hclsyntax.Block) (foreignKeySpec, error)
 		return foreignKeySpec{}, err
 	}
 	period, err := p.boolAttr(block, "period", "foreign_key", false)
+	if err != nil {
+		return foreignKeySpec{}, err
+	}
+	disabled, err := p.boolAttr(block, "disabled", "foreign_key", false)
 	if err != nil {
 		return foreignKeySpec{}, err
 	}
@@ -1767,6 +1835,7 @@ func (p *parser) parseForeignKey(block *hclsyntax.Block) (foreignKeySpec, error)
 		deferrable:     deferrable,
 		initially:      initially,
 		period:         period,
+		disabled:       disabled,
 	}
 	// The shared check refuses the actions a PERIOD key cannot take, as it
 	// does for the constraint block and the other sources.
@@ -1809,7 +1878,9 @@ func (p *parser) applyForeignKey(table schemamodel.Table, fieldsStart int, block
 	if err := p.requireForeignKeyLocalColumns(fieldsStart, block, spec); err != nil {
 		return err
 	}
-	if len(spec.columns) > 1 {
+	// A column's reference has no room for the disabled state, so a disabled
+	// key stays a constraint of the table, as a read describes it.
+	if len(spec.columns) > 1 || spec.disabled {
 		p.db.Constraints = append(p.db.Constraints, schemamodel.Constraint{
 			StructName:     table.StructName,
 			Name:           spec.name,
@@ -1824,6 +1895,7 @@ func (p *parser) applyForeignKey(table schemamodel.Table, fieldsStart int, block
 			Deferrable:     spec.deferrable,
 			Initially:      spec.initially,
 			Period:         spec.period,
+			Disabled:       spec.disabled,
 		})
 		return nil
 	}
@@ -1878,24 +1950,103 @@ func (p *parser) parseCheck(
 	if expr == "" {
 		return schemamodel.Constraint{}, p.blockError(block, "check requires expr")
 	}
-	name := tableName + "_check"
+	disabled, err := p.boolAttr(block, "disabled", "check", false)
+	if err != nil {
+		return schemamodel.Constraint{}, err
+	}
+	// An unlabeled block takes a name Ptah derives, so a CHECK the server
+	// named for the same condition answers for it. Taken as written, the name
+	// renames a CHECK the server named, and a description of a SQL Server
+	// database, which writes such a CHECK with no label, plans sp_rename
+	// against the database it came from.
+	name, derived := tableName+"_check", true
 	if len(block.Labels) == 1 {
-		name = block.Labels[0]
+		name, derived = block.Labels[0], false
 	} else if unlabeledOrdinal > 1 {
 		name = fmt.Sprintf("%s_check_%d", tableName, unlabeledOrdinal)
 	}
 	return schemamodel.Constraint{
-		StructName: structName,
-		Name:       name,
-		// A check block with no label names no CHECK, so the name above is
-		// Ptah's. Taken as written, it renames a CHECK the server named, and
-		// a description of a SQL Server database, which writes such a CHECK
-		// with no label, plans sp_rename against the database it came from.
-		NameDerived:     len(block.Labels) == 0,
+		StructName:      structName,
+		Name:            name,
+		NameDerived:     derived,
 		Type:            "CHECK",
 		Table:           tableName,
 		CheckExpression: expr,
+		Disabled:        disabled,
 	}, nil
+}
+
+// numberUnlabeledChecks numbers the name of each CHECK an unlabeled check
+// block declares ([parser.parseCheck]) past every name the constraints and the
+// column CHECKs of the schema of its table declare, and past the names the
+// blocks before it took: `t_check`, then `t_check_2` and on. A name that
+// collides with none is kept.
+//
+// SQL Server keeps constraint names per schema, and schema inspect writes a
+// CHECK the server named as an unlabeled block beside the CHECKs the author
+// named. Named after its table alone, the block takes `t_check` beside a CHECK
+// the author named `t_check`, and the document cannot be read back
+// (stokaro/ptah#7385). Names compare without case, as SQL Server compares
+// them under its default collation.
+func (p *parser) numberUnlabeledChecks() {
+	tables := make(map[string]schemamodel.Table, len(p.db.Tables))
+	for _, table := range p.db.Tables {
+		tables[table.StructName] = table
+	}
+	taken := make(map[string]map[string]bool)
+	take := func(table, name string) {
+		schema := strings.ToLower(tableSchema(table))
+		if taken[schema] == nil {
+			taken[schema] = make(map[string]bool)
+		}
+		taken[schema][strings.ToLower(name)] = true
+	}
+	for _, constraint := range p.db.Constraints {
+		if !unlabeledCheck(constraint) && constraint.Name != "" {
+			take(constraint.Table, constraint.Name)
+		}
+	}
+	for _, field := range p.db.Fields {
+		if table, ok := tables[field.StructName]; ok && field.Check != "" && field.CheckName != "" {
+			take(table.QualifiedName(), field.CheckName)
+		}
+	}
+	for i, constraint := range p.db.Constraints {
+		if !unlabeledCheck(constraint) {
+			continue
+		}
+		used := taken[strings.ToLower(tableSchema(constraint.Table))]
+		leaf := tableLeaf(constraint.Table)
+		name := constraint.Name
+		for ordinal := 2; used[strings.ToLower(name)]; ordinal++ {
+			name = fmt.Sprintf("%s_check_%d", leaf, ordinal)
+		}
+		take(constraint.Table, name)
+		p.db.Constraints[i].Name = name
+	}
+}
+
+// unlabeledCheck reports a CHECK an unlabeled check block declares, under the
+// name [parser.parseCheck] derives for it.
+func unlabeledCheck(constraint schemamodel.Constraint) bool {
+	return constraint.Type == "CHECK" && constraint.NameDerived
+}
+
+// tableSchema answers the schema of a table name the reader qualified, and
+// empty for a name without one.
+func tableSchema(table string) string {
+	if ref, ok := tableref.Parse(table); ok {
+		return ref.Schema
+	}
+	return ""
+}
+
+// tableLeaf answers the bare name of a table name the reader qualified.
+func tableLeaf(table string) string {
+	if ref, ok := tableref.Parse(table); ok {
+		return ref.Name
+	}
+	return table
 }
 
 func (p *parser) parseColumnsAttr(block *hclsyntax.Block, attrName string) ([]string, error) {
@@ -2108,6 +2259,7 @@ func (p *parser) rejectUnsupportedConstraintAttrs(block *hclsyntax.Block) error 
 		"on_delete":        true,
 		"on_update":        true,
 		"comment":          true,
+		"disabled":         true,
 	}, "constraint")
 }
 
@@ -2152,12 +2304,19 @@ func (p *parser) rejectUnsupportedForeignKeyAttrs(block *hclsyntax.Block) error 
 		// (PostgreSQL 18). It is in the public HCL reference as `period`, and
 		// the same file reads on both binaries.
 		"period": true,
+		// A key SQL Server keeps and does not check, NOCHECK CONSTRAINT. The
+		// community binary has no SQL Server driver, so no Atlas file writes
+		// it, and it is Ptah's own surface as deferrable is.
+		"disabled": true,
 	}, "foreign_key")
 }
 
 func (p *parser) rejectUnsupportedCheckAttrs(block *hclsyntax.Block) error {
 	return p.rejectUnsupportedAttrs(block, map[string]bool{
 		"expr": true,
+		// A CHECK SQL Server keeps and does not check; see the same
+		// attribute on foreign_key.
+		"disabled": true,
 	}, "check")
 }
 

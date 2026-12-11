@@ -103,6 +103,16 @@ func (*DesiredSecurityPolicy) Kind() schemaext.Kind { return SecurityPolicyKind 
 // Kind returns the security policy model identity.
 func (*ObservedSecurityPolicy) Kind() schemaext.Kind { return SecurityPolicyKind }
 
+// HoldsSchemaName reports true: sys.objects holds a security policy in the
+// object namespace of its schema, beside the tables and the constraints there
+// ([schemaext.SchemaNameHolder]). Measured on SQL Server 2025, ADD CONSTRAINT
+// of a CHECK named as a security policy of the schema fails with error 2714.
+func (*DesiredSecurityPolicy) HoldsSchemaName() bool { return true }
+
+// HoldsSchemaName reports true, as for
+// [DesiredSecurityPolicy.HoldsSchemaName].
+func (*ObservedSecurityPolicy) HoldsSchemaName() bool { return true }
+
 // Clone returns an independent declaration. A nil receiver remains typed nil.
 func (v *DesiredSecurityPolicy) Clone() schemaext.Value { return v.Copy() }
 

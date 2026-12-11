@@ -66,10 +66,20 @@ func TestConstraints_ACheckIsComparedThroughTheServerWhenOneAnswered(t *testing.
 		},
 		{
 			// A refusal says nothing about whether the two agree, so it falls
-			// back rather than being read as a difference. The old textual
-			// rule then reports this pair, which is the behavior that shipped.
+			// back rather than being read as a difference. The offline
+			// comparison reads the BETWEEN PostgreSQL stores as two
+			// comparisons by its operator precedence, and finds the two alike.
 			name:     "the server refused the declaration",
 			declared: "score BETWEEN 1 AND 10",
+			checks: map[string]config.CheckExpression{
+				checkKey("t", "ck_score"): {},
+			},
+		},
+		{
+			// The control: the fallback after a refusal still tells two
+			// conditions apart.
+			name:     "the server refused a declaration that differs",
+			declared: "score BETWEEN 1 AND 20",
 			checks: map[string]config.CheckExpression{
 				checkKey("t", "ck_score"): {},
 			},
@@ -78,8 +88,12 @@ func TestConstraints_ACheckIsComparedThroughTheServerWhenOneAnswered(t *testing.
 		},
 		{
 			// No connection at all: every offline comparison.
-			name:       "nobody asked a server",
-			declared:   "score BETWEEN 1 AND 10",
+			name:     "nobody asked a server",
+			declared: "score BETWEEN 1 AND 10",
+		},
+		{
+			name:       "nobody asked a server about a declaration that differs",
+			declared:   "score BETWEEN 1 AND 20",
 			wantAdded:  []string{"ck_score"},
 			wantRemove: []string{"ck_score"},
 		},

@@ -367,7 +367,7 @@ func TestPullUnparsedToFile_HappyPath(t *testing.T) {
 	})
 	c.Assert(err, qt.IsNil)
 
-	pulled, written, err := schemaartifact.PullUnparsedToFile(c.Context(), registry.Reference(tag), filepath.Join(c.TempDir(), "out.hcl"), true)
+	pulled, written, err := schemaartifact.PullUnparsedToFile(c.Context(), registry.Reference(tag), filepath.Join(c.TempDir(), "out.hcl"), ociartifact.ClientOptions{PlainHTTP: true})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(pulled.Descriptor.Digest, qt.Equals, pushed.Descriptor.Digest)
@@ -394,7 +394,7 @@ func TestPullUnparsedToFile_WritesNothingForARefusedArtifact(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	directory := c.TempDir()
 
-	_, written, err := schemaartifact.PullUnparsedToFile(c.Context(), registry.Reference(tag), filepath.Join(directory, "out.hcl"), true)
+	_, written, err := schemaartifact.PullUnparsedToFile(c.Context(), registry.Reference(tag), filepath.Join(directory, "out.hcl"), ociartifact.ClientOptions{PlainHTTP: true})
 
 	c.Assert(err, qt.ErrorIs, ociartifact.ErrUnexpectedArtifactType)
 	c.Assert(written, qt.IsNil)
@@ -423,7 +423,7 @@ func TestPullUnparsedToFile_RefusesAnOutputBeforeTheNetwork(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			pulled, written, err := schemaartifact.PullUnparsedToFile(c.Context(), "oci://registry.invalid/acme/schema:latest", tt.output, false)
+			pulled, written, err := schemaartifact.PullUnparsedToFile(c.Context(), "oci://registry.invalid/acme/schema:latest", tt.output, ociartifact.ClientOptions{})
 
 			c.Assert(err, qt.ErrorMatches, tt.wantErr)
 			c.Assert(pulled.FileSystem, qt.IsNil)

@@ -329,6 +329,14 @@ type Field struct {
 	// MySQL `<table>_chk_<n>` in column order, on MariaDB the column's own
 	// name. Other targets expect `<table>_<column>_check`.
 	CheckName string
+	// CheckNameDerived marks a CheckName that Ptah chose because the
+	// declaration named none, on a server that would otherwise name the CHECK
+	// with a hash no file can know: SQL Server, where the name is
+	// `<table>_<column>_check`, numbered past every constraint name of the
+	// schema. A comparison lets a CHECK the server named satisfy such a
+	// declaration, and a writer of a declaration leaves the name out; a name
+	// the author wrote is never paired with a server-chosen one.
+	CheckNameDerived bool
 	// CheckNotEnforced marks the column-level CHECK as one the server keeps and
 	// does not check. See [ptah.run/core/ast.ConstraintNode.NotEnforced].
 	CheckNotEnforced bool
@@ -536,8 +544,10 @@ type Constraint struct {
 	Type       string           // Constraint type: CHECK, UNIQUE, PRIMARY KEY, FOREIGN KEY
 	Table      string           // Table name (if different from struct name)
 
-	// NameDerived marks a FOREIGN KEY or CHECK name that Ptah chose because
-	// the declaration named none. See [Field.ForeignKeyNameDerived].
+	// NameDerived marks a FOREIGN KEY name, or the name of a CHECK written on
+	// a column, in an unlabeled HCL check block or in a table's checks list,
+	// that Ptah chose because the declaration named none. See
+	// [Field.ForeignKeyNameDerived].
 	NameDerived bool
 
 	// ServerNamed marks a CHECK or UNIQUE a description of a database read
@@ -601,6 +611,14 @@ type Constraint struct {
 	// written only where a constraint is added to a table that exists; a
 	// table created with it has no rows to leave unchecked.
 	NotValid bool
+	// Disabled declares a CHECK or FOREIGN KEY the server keeps and checks no
+	// row against until it is enabled again: SQL Server's NOCHECK CONSTRAINT.
+	// A plan disables it where the database holds it enabled, and creates it
+	// disabled. A database that holds it disabled but declared without
+	// Disabled is planned enabled, with every row checked. It requires
+	// [ptah.run/core/platform/capability.DisabledConstraints]; a target
+	// without it refuses the declaration.
+	Disabled bool
 
 	// Requires names the objects the index backing this constraint cannot be
 	// built without, as the catalog resolves them. The dependency metadata
@@ -1172,8 +1190,16 @@ type Trigger struct {
 	Comment string // Optional comment for documentation
 
 	// When is the condition of the trigger's WHEN clause, without its
-	// parentheses. Empty means the trigger fires unconditionally.
+	// parentheses. Empty means the trigger fires unconditionally, unless
+	// WhenUnread is set.
 	When string `json:",omitempty"`
+	// WhenUnread reports that the trigger was converted from a database read
+	// that could not report its WHEN condition, so When is empty whatever the
+	// server holds; see [ptah.run/catalog.Trigger.WhenUnread]. A comparison
+	// does not compare such a condition, and a plan that creates or replaces
+	// the trigger is refused, since no statement it could write is known to
+	// be right. A trigger a document states never sets it.
+	WhenUnread bool `json:",omitempty"`
 	// OldTable and NewTable name the transition tables of a REFERENCING
 	// clause. Empty means the trigger declares none.
 	OldTable string `json:",omitempty"`

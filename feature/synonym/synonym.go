@@ -63,6 +63,16 @@ func (*DesiredSynonym) Kind() schemaext.Kind { return Kind }
 // Kind returns the owned identity.
 func (*ObservedSynonym) Kind() schemaext.Kind { return Kind }
 
+// HoldsSchemaName reports true: a synonym holds its name in the object
+// namespace of its schema, beside the tables and views there
+// ([schemaext.SchemaNameHolder]). Measured on SQL Server 2025, ADD
+// CONSTRAINT of a CHECK named as a synonym of the schema fails with error
+// 2714.
+func (*DesiredSynonym) HoldsSchemaName() bool { return true }
+
+// HoldsSchemaName reports true, as for [DesiredSynonym.HoldsSchemaName].
+func (*ObservedSynonym) HoldsSchemaName() bool { return true }
+
 // Clone returns an independent declaration. A nil receiver remains typed nil.
 func (v *DesiredSynonym) Clone() schemaext.Value {
 	if v == nil {

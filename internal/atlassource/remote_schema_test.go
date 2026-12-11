@@ -1,6 +1,7 @@
 package atlassource_test
 
 import (
+	"net"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -73,11 +74,13 @@ func TestClassifySet_RemoteSchemaMarkerFromEnvResolvesToTheArtifact(t *testing.T
 	c := qt.New(t)
 	t.Setenv(atlasregistry.PlainHTTP.Name(), "1")
 	host := schemaartifacttest.StartSchemaArtifactRegistry(c, "acme/app", "prod", remoteUsersSchema())
-	marker := projectconfig.RemoteSchemaMarkerScheme + "://oci://" + host + "/acme/app:prod"
+	t.Setenv(atlasregistry.NamespaceEnvVar, host+"/acme")
+	marker := projectconfig.RemoteSchemaMarkerScheme + "://atlas://app?tag=prod"
 
 	set, err := atlassource.ClassifySet("--to", []string{"env://src"}, envWithSchemaSource(marker), nil)
 	c.Assert(err, qt.IsNil)
 	c.Assert(set.Kind, qt.Equals, atlassource.KindRemoteSchema)
+	c.Assert(set.Sources[0].OCIReference, qt.Equals, "oci://"+host+"/acme/app:prod")
 
 	state, err := set.Resolve(c.TB.Context(), atlassource.ResolveOptions{Runtime: sourceRuntime(c), Dialect: "sqlite"})
 
@@ -100,7 +103,8 @@ func TestClassifySet_RemoteSchemaMissingArtifactNamesTheReference(t *testing.T) 
 	c := qt.New(t)
 	t.Setenv(atlasregistry.PlainHTTP.Name(), "1")
 	host := schemaartifacttest.StartSchemaArtifactRegistry(c, "acme/app", "prod", remoteUsersSchema())
-	marker := projectconfig.RemoteSchemaMarkerScheme + "://oci://" + host + "/acme/app:absent"
+	t.Setenv(atlasregistry.NamespaceEnvVar, host+"/acme")
+	marker := projectconfig.RemoteSchemaMarkerScheme + "://atlas://app?tag=absent"
 
 	set, err := atlassource.ClassifySet("--to", []string{"env://src"}, envWithSchemaSource(marker), nil)
 	c.Assert(err, qt.IsNil)
@@ -120,4 +124,78 @@ func TestClassifyEnv_RemoteSchemaMarkerWithoutAReferenceIsRefused(t *testing.T) 
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(err.Error(), qt.Contains, "carries no artifact reference")
+}
+
+// envWithSchemaRepo is envWithSchemaSource with an env.schema.repo block that
+// declares storage.
+func envWithSchemaRepo(value string, storage projectconfig.RepoStorage) atlassource.ProjectEnv {
+	env := envWithSchemaSource(value)
+	env.Config.Schema.Repo.Storage = &storage
+	return env
+}
+
+// The env's schema.repo block decides where a remote_schema marker and an
+// atlas:// schema source are read from, as migration.repo does for a
+// migration directory.
+
+func TestClassifySet_SchemaRepoStorage_HappyPath(t *testing.T) {
+	t.Run("the url resolves the marker", func(t *testing.T) {
+		c := qt.New(t)
+		t.Setenv(atlasregistry.NamespaceEnvVar, "")
+		marker := projectconfig.RemoteSchemaMarkerScheme + "://atlas://app?tag=prod"
+
+		set, err := atlassource.ClassifySet("--to", []string{"env://src"},
+			envWithSchemaRepo(marker, projectconfig.RepoStorage{URL: "s3://bucket/schemas?region=eu-west-1"}), nil)
+		c.Assert(err, qt.IsNil)
+		c.Assert(set.Sources[0].OCIReference, qt.Equals, "s3://bucket/schemas/app:prod?region=eu-west-1")
+		c.Assert(set.Sources[0].Backups, qt.IsNil)
+	})
+
+	t.Run("an atlas:// schema source resolves through the url too", func(t *testing.T) {
+		c := qt.New(t)
+		t.Setenv(atlasregistry.NamespaceEnvVar, "")
+
+		set, err := atlassource.ClassifySet("--to", []string{"env://src"},
+			envWithSchemaRepo("atlas://app?version=v2", projectconfig.RepoStorage{URL: "gs://bucket"}), nil)
+		c.Assert(err, qt.IsNil)
+		c.Assert(set.Kind, qt.Equals, atlassource.KindRemoteSchema)
+		c.Assert(set.Sources[0].OCIReference, qt.Equals, "gs://bucket/app:v2")
+	})
+
+	t.Run("a backup serves the schema while the primary is down", func(t *testing.T) {
+		c := qt.New(t)
+		t.Setenv(atlasregistry.PlainHTTP.Name(), "1")
+		t.Setenv(atlasregistry.NamespaceEnvVar, "")
+		host := schemaartifacttest.StartSchemaArtifactRegistry(c, "mirror/app", "prod", remoteUsersSchema())
+		marker := projectconfig.RemoteSchemaMarkerScheme + "://atlas://app?tag=prod"
+		storage := projectconfig.RepoStorage{URL: "oci://" + stoppedAddress(c) + "/acme", Backups: []string{"oci://" + host + "/mirror"}}
+
+		set, err := atlassource.ClassifySet("--to", []string{"env://src"}, envWithSchemaRepo(marker, storage), nil)
+		c.Assert(err, qt.IsNil)
+		c.Assert(set.Sources[0].Backups, qt.DeepEquals, []string{"oci://" + host + "/mirror/app"})
+		state, err := set.Resolve(c.TB.Context(), atlassource.ResolveOptions{Runtime: sourceRuntime(c), Dialect: "sqlite"})
+		c.Assert(err, qt.IsNil)
+		c.Assert(state.Schema.Tables[0].Name, qt.Equals, "users")
+	})
+}
+
+func TestClassifySet_SchemaRepoStorage_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	t.Setenv(atlasregistry.NamespaceEnvVar, "ghcr.io/acme")
+	marker := projectconfig.RemoteSchemaMarkerScheme + "://atlas://app"
+
+	set, err := atlassource.ClassifySet("--to", []string{"env://src"},
+		envWithSchemaRepo(marker, projectconfig.RepoStorage{URL: "gs://bucket"}), nil)
+	c.Assert(err, qt.ErrorMatches, `.*atlas:// references resolve against one storage, and two are named: the atlas.hcl repo url gs://bucket and PTAH_ATLAS_REGISTRY=ghcr.io/acme.*`)
+	c.Assert(set.Sources, qt.IsNil)
+}
+
+// stoppedAddress is a loopback address nothing listens on.
+func stoppedAddress(c *qt.C) string {
+	c.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	c.Assert(err, qt.IsNil)
+	address := listener.Addr().String()
+	c.Assert(listener.Close(), qt.IsNil)
+	return address
 }

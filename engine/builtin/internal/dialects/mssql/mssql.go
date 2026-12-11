@@ -318,11 +318,9 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 			}
 			r.w.WriteLinef("ALTER TABLE %s ADD %s;", escapeQualifiedIdentifier(node.Name), strings.TrimSpace(line))
 		case *ast.AddConstraintOperation:
-			line, err := renderConstraint(namedKey(node.Name, op.Constraint))
-			if err != nil {
-				return fmt.Errorf("render added constraint: %w", err)
+			if err := r.writeAddConstraint(node.Name, op); err != nil {
+				return err
 			}
-			r.w.WriteLinef("ALTER TABLE %s ADD %s;", escapeQualifiedIdentifier(node.Name), strings.TrimSpace(line))
 		case *ast.DropConstraintOperation:
 			// SQL Server has one spelling for every constraint kind, so
 			// op.ForeignKey and op.Check -- which a planner sets for targets
@@ -339,6 +337,8 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 				guard,
 				escapeIdentifier(op.ConstraintName),
 			)
+		case *ast.ValidateConstraintOperation, *ast.DisableConstraintOperation:
+			r.renderConstraintState(node.Name, op)
 		case *ast.DropColumnOperation:
 			r.w.WriteLinef("ALTER TABLE %s DROP COLUMN %s;",
 				escapeQualifiedIdentifier(node.Name),
@@ -394,6 +394,54 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 		}
 	}
 	return nil
+}
+
+// writeAddConstraint writes the statement that adds a constraint to table.
+//
+// WITH NOCHECK ADD, for a constraint the plan disables next, checks no row the
+// table holds. Measured on SQL Server 2025, it leaves the constraint enabled
+// and untrusted, is_disabled 0 and is_not_trusted 1, and still refuses a new
+// row with error 547, so the NOCHECK CONSTRAINT the plan writes next is what
+// disables it. A plain ADD fails with 547 on a row the constraint refuses.
+func (r *Renderer) writeAddConstraint(table string, op *ast.AddConstraintOperation) error {
+	line, err := renderConstraint(namedKey(table, op.Constraint))
+	if err != nil {
+		return fmt.Errorf("render added constraint: %w", err)
+	}
+	add := "ADD"
+	if op.Disabled {
+		add = "WITH NOCHECK ADD"
+	}
+	r.w.WriteLinef("ALTER TABLE %s %s %s;", escapeQualifiedIdentifier(table), add, strings.TrimSpace(line))
+	return nil
+}
+
+// renderConstraintState writes the statement that enables or disables a CHECK
+// or foreign key in place.
+//
+// WITH CHECK CHECK CONSTRAINT enables a constraint NOCHECK disabled and checks
+// every row the table holds against it, so the server trusts it again:
+// is_disabled and is_not_trusted both read 0 after it. A row the constraint
+// refuses fails the statement with error 547 and leaves the constraint as it
+// was. The other spelling, CHECK CONSTRAINT without WITH CHECK, enables it and
+// checks no row, so it stays untrusted.
+//
+// NOCHECK CONSTRAINT keeps the constraint and stops checking rows against it:
+// is_disabled and is_not_trusted both read 1 after it, measured on SQL Server
+// 2025.
+func (r *Renderer) renderConstraintState(table string, operation ast.AlterOperation) {
+	switch op := operation.(type) {
+	case *ast.ValidateConstraintOperation:
+		r.w.WriteLinef("ALTER TABLE %s WITH CHECK CHECK CONSTRAINT %s;",
+			escapeQualifiedIdentifier(table),
+			escapeIdentifier(op.ConstraintName),
+		)
+	case *ast.DisableConstraintOperation:
+		r.w.WriteLinef("ALTER TABLE %s NOCHECK CONSTRAINT %s;",
+			escapeQualifiedIdentifier(table),
+			escapeIdentifier(op.ConstraintName),
+		)
+	}
 }
 
 func (r *Renderer) renderColumn(_ *ast.ColumnNode) error { return nil }

@@ -103,7 +103,28 @@ type ObjectComparisonRequest struct {
 	// topic or a changefeed it could not describe. A value a caller sets is
 	// replaced, and another service receives the zero value.
 	CurrentContext FeatureState
+	// DesiredOrigin and CurrentOrigin say where each side was read from: a
+	// schema document an author wrote, or a database. A value a document
+	// leaves out is the server's default, which the comparison of that side
+	// cannot know, where a read reports every value the database holds. The
+	// zero value, [OriginUnknown], states nothing, and an owner then decides
+	// as it does without the field. The provider wire carries neither, so a
+	// comparison a provider serves receives the zero value.
+	DesiredOrigin, CurrentOrigin Origin
 }
+
+// Origin is where one side of a comparison was read from.
+type Origin uint8
+
+const (
+	// OriginUnknown states no origin.
+	OriginUnknown Origin = iota
+	// OriginDocument is a schema document: what an author declared, each
+	// value it leaves out left to the server.
+	OriginDocument
+	// OriginRead is a database's catalog, as a read reports it.
+	OriginRead
+)
 
 // Exclusion is one subject the run's configuration leaves out of a
 // comparison, such as an extension an ignore list names: a kind of the common

@@ -41,6 +41,9 @@ func projectConstraints(diff *difftypes.SchemaDiff, table schemacapture.TableObs
 	if err := p.validate(diff.ConstraintsValidated); err != nil {
 		return nil, err
 	}
+	if err := p.disable(diff.ConstraintsDisabled); err != nil {
+		return nil, err
+	}
 	if err := p.comments(diff.ConstraintCommentsChanged); err != nil {
 		return nil, err
 	}
@@ -200,6 +203,27 @@ func (p *constraintProjection) validate(changes []difftypes.ConstraintValidation
 			return fmt.Errorf("cannot project validation of ineligible constraint %q", change.Name)
 		}
 		constraint.NotValid, constraint.Disabled = false, false
+	}
+	return nil
+}
+
+// disable marks each disabled constraint the table holds as SQL Server
+// reports it after NOCHECK CONSTRAINT: disabled, and untrusted, which the
+// reader records as NOT VALID.
+func (p *constraintProjection) disable(changes []difftypes.ConstraintValidation) error {
+	for _, change := range changes {
+		if !p.owns(change.TableName) {
+			continue
+		}
+		position := p.position(change.Name)
+		if position < 0 {
+			return fmt.Errorf("cannot project disable of missing constraint %q", change.Name)
+		}
+		constraint := &p.constraints[position]
+		if constraint.Type != "CHECK" && constraint.Type != "FOREIGN KEY" {
+			return fmt.Errorf("cannot project disable of ineligible constraint %q", change.Name)
+		}
+		constraint.NotValid, constraint.Disabled = true, true
 	}
 	return nil
 }
