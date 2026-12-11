@@ -11,9 +11,9 @@ import (
 // and a settings profile of the connection's user sets its own. Production
 // runs the history under its own settings, so a replay under others does not
 // show what the history does, and a list of the settings that change it
-// cannot be closed. Measured on 26.11.2.4 and 24.10.4.191, each of these lets
-// every statement of a history succeed while the server does something else
-// than the history says:
+// cannot be closed. Measured on 26.11.2.4 and 24.10.4.191, under each of
+// these every statement of a history succeeds while the server does other
+// work than the history asks for:
 //
 //   - wait_for_async_insert = 0 returns an INSERT whose throwIf fires with
 //     success and stores nothing (with async_insert = 1 on 24.10, where it is
@@ -35,8 +35,17 @@ import (
 //     splits into arrays, and session_timezone = 'America/New_York' stores
 //     2026-01-01 05:00:00 UTC for toDateTime('2026-01-01 00:00:00').
 //
-// The settings that change a column's type, the defaults of a format, a
-// function's result or what an INSERT accepts number more than 150 on 26.11.
+// Measured end to end as well: join_use_nulls,
+// schema_inference_make_columns_nullable, cast_keep_nullable,
+// aggregate_functions_null_for_empty (26.11) and default_table_engine change
+// the column types or the engine a statement creates;
+// type_json_skip_invalid_typed_paths, insert_allow_materialized_columns,
+// date_time_input_format and the allow_suspicious_*, allow_experimental_* and
+// allow_deprecated_* families turn a failure into a success; input_format_defaults_for_omitted_fields,
+// optimize_on_insert and transform_null_in change the rows. The settings
+// that change a column's type, the defaults of a format, a function's result
+// or what an INSERT accepts number more than 150 on 26.11.
+//
 // So the guard refuses every setting the session changes from the server's
 // default, on every run, a run that trusts its SQL included, unless the
 // setting only bounds or reports the work ([sessionSettingAllowed]). A history
@@ -133,11 +142,13 @@ var reportingSettings = []string{
 // and sets none of its own. Measured over clickhouse-go with no query string,
 // 24.10 changes nothing, and 26.11 changes database and
 // enable_producing_buckets_out_of_order_in_aggregation to 0, which the server
-// sets for the driver's connection. database_replicated_allow_only_replicated_engine
-// = 1 is the default profile of the server with Keeper that the integration
-// suite runs, which refuses a table engine that is not replicated in a
-// Replicated database. database is allowed where it names the database the
-// dev URL selects ([sessionSettingAllowed]).
+// sets for the driver's connection.
+// database_replicated_allow_only_replicated_engine = 1 is the default profile
+// of the server with Keeper that the integration suite runs, which refuses a
+// table engine that is not replicated in a Replicated database. The other
+// value of each is the server's default, which changes nothing. database is
+// allowed where it names the database the dev URL selects
+// ([sessionSettingAllowed]).
 var connectionSettings = map[string]string{
 	"enable_producing_buckets_out_of_order_in_aggregation": "0",
 	"database_replicated_allow_only_replicated_engine":     "1",
