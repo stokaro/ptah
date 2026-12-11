@@ -11,6 +11,7 @@ package pgscratch
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"ptah.run/core/platform"
 	"ptah.run/dbschema"
@@ -28,10 +29,10 @@ const forceDropVersion = 130000
 // generated; it is quoted, not validated.
 //
 // From PostgreSQL 13 the server ends those sessions itself, in the drop. On an
-// older server Drop ends the other client sessions first and then drops, and a
-// session that connects between the two statements still makes the drop fail.
-// Either way the role needs the right to end the other sessions: superuser,
-// membership in their role, or pg_signal_backend.
+// older server Drop ends the other sessions it may end first and then drops,
+// and a session that connects between the two statements still makes the drop
+// fail. Either way the role needs the right to end the other sessions:
+// superuser, membership in their role, or pg_signal_backend.
 func Drop(ctx context.Context, conn *dbschema.DatabaseConnection, name string) error {
 	var version int
 	if err := conn.QueryRowContext(ctx, "SELECT current_setting('server_version_num')::int").Scan(&version); err != nil {
@@ -44,19 +45,42 @@ func Drop(ctx context.Context, conn *dbschema.DatabaseConnection, name string) e
 		}
 		return nil
 	}
-	// Only client sessions are ended. DROP DATABASE ends an autovacuum worker
-	// in the database itself, and a role that is neither a superuser nor a
-	// member of pg_signal_backend may not signal one, so including it would
-	// fail the statement before the drop runs. DROP DATABASE also waits a few seconds for an ended session to
-	// exit, so the drop that follows sees the sessions gone. backend_type is
-	// in pg_stat_activity from PostgreSQL 10.
-	const terminate = `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-WHERE datname = $1 AND pid <> pg_backend_pid() AND backend_type = 'client backend'`
-	if _, err := conn.ExecContext(ctx, terminate, name); err != nil {
+	// The sessions are ended one at a time, and one the role may not end is
+	// skipped: an autovacuum worker, which DROP DATABASE ends itself, or a
+	// superuser's session, which then fails the drop with the server's own
+	// reason. One statement over every session fails at the first of those,
+	// before the drop runs. Filtering on backend_type does not work either:
+	// on PostgreSQL 12 pg_stat_activity hides it for another role's session
+	// from a role without pg_read_all_stats, so a member of pg_signal_backend
+	// would skip sessions it may end. DROP DATABASE waits a few seconds for an
+	// ended session to exit, so the drop that follows sees the sessions gone.
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf(endSessions, literal(name))); err != nil {
 		return fmt.Errorf("end the sessions connected to database %s: %w", name, err)
 	}
 	if _, err := conn.ExecContext(ctx, "DROP DATABASE "+quoted); err != nil {
 		return fmt.Errorf("drop database %s: %w", name, err)
 	}
 	return nil
+}
+
+// endSessions ends every other session connected to the database its
+// argument names, as a string literal, and skips each one the role may not
+// end. The dollar-quote tag is one a generated database name does not hold.
+const endSessions = `DO $ptah$
+DECLARE
+	backend integer;
+BEGIN
+	FOR backend IN SELECT pid FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid() LOOP
+		BEGIN
+			PERFORM pg_terminate_backend(backend);
+		EXCEPTION WHEN insufficient_privilege THEN
+			NULL;
+		END;
+	END LOOP;
+END
+$ptah$`
+
+// literal quotes text as a SQL string literal.
+func literal(text string) string {
+	return "'" + strings.ReplaceAll(text, "'", "''") + "'"
 }
