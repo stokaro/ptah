@@ -27,6 +27,8 @@
 //   - apply_schema: apply the desired schema configured for the run.
 //   - exec: run raw SQL against the database.
 //   - seed: apply environment-scoped SQL seed files from a directory.
+//   - dataset: load rows from local CSV files or generators, sampled and
+//     masked as a manifest describes; see [DatasetStep].
 //   - assert: run a query and check exactly one condition (row_count, scalar,
 //     or error_contains).
 //
@@ -68,7 +70,7 @@
 // # Scope
 //
 // The supported step kinds are migrate_to (migration tests only), apply_schema,
-// exec, seed, and assert, with the row_count, scalar, and error_contains
+// exec, seed, dataset, and assert, with the row_count, scalar, and error_contains
 // assertions listed above. A plan test run — [RunSchemaTest] with
 // [SchemaOptions.ResolveSchema] and [SchemaOptions.ApplyPlan] wired — adds
 // establish_schema and apply_plan. Reports render as text ([Report.Text]), JSON
@@ -135,6 +137,9 @@ type Step struct {
 	Exec string `yaml:"exec"`
 	// Seed applies environment-scoped SQL seed files from a directory.
 	Seed *SeedStep `yaml:"seed"`
+	// Dataset loads the rows a dataset manifest describes; see
+	// [DatasetStep].
+	Dataset *DatasetStep `yaml:"dataset"`
 	// Assert runs a query and checks a single condition on the result.
 	Assert *Assertion `yaml:"assert"`
 	// External runs a program. It reaches no database, and it is refused
@@ -301,6 +306,7 @@ const (
 	stepKindApplyPlan
 	stepKindExternal
 	stepKindLog
+	stepKindDataset
 )
 
 // kind reports which single action the step performs and how many actions are
@@ -324,6 +330,10 @@ func (s Step) kind() (kind stepKind, setCount int) {
 	}
 	if s.Assert != nil {
 		kind = stepKindAssert
+		setCount++
+	}
+	if s.Dataset != nil {
+		kind = stepKindDataset
 		setCount++
 	}
 	if s.EstablishSchema != nil {
@@ -477,12 +487,12 @@ func (s Step) validate() error {
 	kind, setCount := s.kind()
 	if setCount == 0 {
 		return fmt.Errorf(
-			"step must set exactly one of migrate_to, apply_schema, exec, seed, assert, " +
+			"step must set exactly one of migrate_to, apply_schema, exec, seed, dataset, assert, " +
 				"external, establish_schema, or apply_plan, but none is set")
 	}
 	if setCount > 1 {
 		return fmt.Errorf(
-			"step must set exactly one of migrate_to, apply_schema, exec, seed, assert, "+
+			"step must set exactly one of migrate_to, apply_schema, exec, seed, dataset, assert, "+
 				"establish_schema, or apply_plan, but %d are set", setCount)
 	}
 	if s.Profile && kind == stepKindLog {
@@ -493,6 +503,9 @@ func (s Step) validate() error {
 	}
 	if s.Seed != nil {
 		return s.Seed.validate()
+	}
+	if s.Dataset != nil {
+		return s.Dataset.validate()
 	}
 	if s.Assert != nil {
 		return s.Assert.validate()

@@ -29,6 +29,7 @@ steps. Every step must set exactly one action:
 | `apply_schema` | Apply the Go-annotation desired schema from `--root-dir`. Write `apply_schema: true`. |
 | `seed` | Apply matching seed files through `migration/seeder`. Requires `env`; `dir` overrides the run-level seed directory. |
 | `exec` | Execute raw SQL. |
+| `dataset` | Load the rows a manifest names, from CSV files or generators, sampled and masked, in one transaction. Requires `manifest`. PostgreSQL only. |
 | `assert` | Execute a query and check one assertion. |
 
 Schema tests converge the desired schema before each ephemeral case, or once for
@@ -408,7 +409,8 @@ onto bytes that were not checked at command entry.
 A `--migrations-dir` that does not exist is an error rather than an empty
 history, so a `migrate_to` step cannot report success having executed nothing.
 The directory is required only when a selected case carries a `migrate_to` step;
-a suite of `apply_schema`, `exec`, `seed` and `assert` cases never reads it.
+a suite of `apply_schema`, `exec`, `seed`, `dataset` and `assert` cases never
+reads it.
 
 ## Schema Tests
 

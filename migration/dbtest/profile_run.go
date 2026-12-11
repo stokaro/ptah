@@ -137,6 +137,8 @@ func (p *caseProfiler) recordPreparation(index int, step Step, passed bool, r *r
 	case step.Seed != nil:
 		prepared.Env = step.Seed.Env
 		prepared.Files = fixtureFiles(r.lastSeed)
+	case step.Dataset != nil:
+		prepared.Dataset = r.lastDataset
 	case step.MigrateTo != "":
 		p.profile.Preparation.Baseline = strings.TrimSpace(step.MigrateTo)
 		p.revisionTables = r.revisionTables
@@ -741,6 +743,7 @@ func stepKindName(step Step) string {
 		stepKindApplySchema:     "apply_schema",
 		stepKindExec:            "exec",
 		stepKindSeed:            "seed",
+		stepKindDataset:         "dataset",
 		stepKindAssert:          "assert",
 		stepKindEstablishSchema: "establish_schema",
 		stepKindApplyPlan:       "apply_plan",

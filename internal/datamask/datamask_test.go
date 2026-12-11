@@ -1,44 +1,44 @@
-package atlasscript_test
+package datamask_test
 
 import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/internal/atlasscript"
+	"ptah.run/internal/datamask"
 )
 
 // TestMask_RewritesEachMethodAsDocumented pins the four methods.
 func TestMask_RewritesEachMethodAsDocumented(t *testing.T) {
 	tests := []struct {
 		name  string
-		mask  atlasscript.Mask
+		mask  datamask.Mask
 		value string
 		want  string
 	}{
 		{
 			name:  "REDACT uses the default token",
-			mask:  atlasscript.Mask{Method: atlasscript.MaskRedact},
+			mask:  datamask.Mask{Method: datamask.Redact},
 			value: "ada@example.com", want: "***",
 		},
 		{
 			name:  "REDACT honors a token",
-			mask:  atlasscript.Mask{Method: atlasscript.MaskRedact, Token: "<hidden>"},
+			mask:  datamask.Mask{Method: datamask.Redact, Token: "<hidden>"},
 			value: "ada@example.com", want: "<hidden>",
 		},
 		{
 			name:  "PARTIAL keeps the right",
-			mask:  atlasscript.Mask{Method: atlasscript.MaskPartial, KeepRight: 4},
+			mask:  datamask.Mask{Method: datamask.Partial, KeepRight: 4},
 			value: "4111111111111234", want: "***1234",
 		},
 		{
 			name:  "PARTIAL counts characters, not bytes",
-			mask:  atlasscript.Mask{Method: atlasscript.MaskPartial, KeepRight: 2},
+			mask:  datamask.Mask{Method: datamask.Partial, KeepRight: 2},
 			value: "naïve", want: "***ve",
 		},
 		{
 			name:  "REPLACE rewrites what matches",
-			mask:  atlasscript.Mask{Method: atlasscript.MaskReplace, Match: `\d`, With: "#"},
+			mask:  datamask.Mask{Method: datamask.Replace, Match: `\d`, With: "#"},
 			value: "id-2026", want: "id-####",
 		},
 	}
@@ -71,7 +71,7 @@ func TestMask_PartialRefusesToReturnTheValueWhole(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			mask := atlasscript.Mask{Method: atlasscript.MaskPartial, KeepRight: test.keepRight}
+			mask := datamask.Mask{Method: datamask.Partial, KeepRight: test.keepRight}
 			c.Assert(mask.Compile(), qt.IsNil)
 
 			got := mask.Apply(test.value)
@@ -89,10 +89,10 @@ func TestMask_PartialRefusesToReturnTheValueWhole(t *testing.T) {
 // deployments' reports being joined to each other.
 func TestMask_HashIsDeterministicAndSalted(t *testing.T) {
 	c := qt.New(t)
-	one := atlasscript.Mask{Method: atlasscript.MaskHash, Salt: "salt-a"}
-	same := atlasscript.Mask{Method: atlasscript.MaskHash, Salt: "salt-a"}
-	other := atlasscript.Mask{Method: atlasscript.MaskHash, Salt: "salt-b"}
-	for _, mask := range []*atlasscript.Mask{&one, &same, &other} {
+	one := datamask.Mask{Method: datamask.Hash, Salt: "salt-a"}
+	same := datamask.Mask{Method: datamask.Hash, Salt: "salt-a"}
+	other := datamask.Mask{Method: datamask.Hash, Salt: "salt-b"}
+	for _, mask := range []*datamask.Mask{&one, &same, &other} {
 		c.Assert(mask.Compile(), qt.IsNil)
 	}
 
@@ -109,7 +109,7 @@ func TestMask_HashIsDeterministicAndSalted(t *testing.T) {
 // the value would be the one outcome that reads as a mask working.
 func TestMask_HashWithNoSaltStillHashes(t *testing.T) {
 	c := qt.New(t)
-	mask := atlasscript.Mask{Method: atlasscript.MaskHash}
+	mask := datamask.Mask{Method: datamask.Hash}
 	c.Assert(mask.Compile(), qt.IsNil)
 
 	got := mask.Apply("ada@example.com")
@@ -125,27 +125,27 @@ func TestMask_HashWithNoSaltStillHashes(t *testing.T) {
 func TestMask_CompileRefusesABrokenRule(t *testing.T) {
 	tests := []struct {
 		name string
-		mask atlasscript.Mask
+		mask datamask.Mask
 		says string
 	}{
 		{
 			name: "an unknown method",
-			mask: atlasscript.Mask{Method: "SHRED"},
+			mask: datamask.Mask{Method: "SHRED"},
 			says: "unknown method",
 		},
 		{
 			name: "REPLACE with no pattern",
-			mask: atlasscript.Mask{Method: atlasscript.MaskReplace, With: "x"},
+			mask: datamask.Mask{Method: datamask.Replace, With: "x"},
 			says: "no match pattern",
 		},
 		{
 			name: "REPLACE with a pattern that does not compile",
-			mask: atlasscript.Mask{Method: atlasscript.MaskReplace, Match: "([", With: "x"},
+			mask: datamask.Mask{Method: datamask.Replace, Match: "([", With: "x"},
 			says: "match pattern",
 		},
 		{
 			name: "PARTIAL with a negative keep",
-			mask: atlasscript.Mask{Method: atlasscript.MaskPartial, KeepRight: -1},
+			mask: datamask.Mask{Method: datamask.Partial, KeepRight: -1},
 			says: "keep_right is negative",
 		},
 	}
@@ -178,7 +178,7 @@ func TestMask_CoversTheColumnsItNames(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			mask := atlasscript.Mask{Method: atlasscript.MaskRedact, Columns: test.columns}
+			mask := datamask.Mask{Method: datamask.Redact, Columns: test.columns}
 
 			c.Assert(mask.Covers(test.column), qt.Equals, test.want)
 		})
@@ -194,9 +194,9 @@ func TestMask_CoversTheColumnsItNames(t *testing.T) {
 // working.
 func TestMaskSet_FirstDeclaredMatchWins(t *testing.T) {
 	c := qt.New(t)
-	set := atlasscript.MaskSet{
-		{Method: atlasscript.MaskRedact, Columns: []string{"email"}, Token: "<narrow>"},
-		{Method: atlasscript.MaskPartial, KeepRight: 3},
+	set := datamask.Set{
+		{Method: datamask.Redact, Columns: []string{"email"}, Token: "<narrow>"},
+		{Method: datamask.Partial, KeepRight: 3},
 	}
 	c.Assert(set.Compile(), qt.IsNil)
 
@@ -204,7 +204,7 @@ func TestMaskSet_FirstDeclaredMatchWins(t *testing.T) {
 	// The broad rule still reaches a column the narrow one does not name.
 	c.Assert(set.Apply("phone", "5550001234"), qt.Equals, "***234")
 	// A column no mask covers is returned as it was.
-	set = atlasscript.MaskSet{{Method: atlasscript.MaskRedact, Columns: []string{"email"}}}
+	set = datamask.Set{{Method: datamask.Redact, Columns: []string{"email"}}}
 	c.Assert(set.Compile(), qt.IsNil)
 	c.Assert(set.Apply("id", "7"), qt.Equals, "7")
 }
@@ -213,9 +213,9 @@ func TestMaskSet_FirstDeclaredMatchWins(t *testing.T) {
 // names the mask the author has to fix.
 func TestMaskSet_CompileReportsTheBrokenRule(t *testing.T) {
 	c := qt.New(t)
-	set := atlasscript.MaskSet{
-		{Name: "ok", Method: atlasscript.MaskRedact},
-		{Name: "broken", Method: atlasscript.MaskReplace, Match: "(["},
+	set := datamask.Set{
+		{Name: "ok", Method: datamask.Redact},
+		{Name: "broken", Method: datamask.Replace, Match: "(["},
 		{Name: "also-broken", Method: "SHRED"},
 	}
 

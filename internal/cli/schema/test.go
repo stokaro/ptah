@@ -149,6 +149,8 @@ list of steps; each step performs exactly one action:
   - exec:   run raw SQL.
   - seed:   apply environment-scoped SQL seed files.
   - apply_schema: recheck the desired schema and repair supported drift.
+  - dataset: load the rows a manifest names, sampled, masked, or generated,
+             in one transaction (PostgreSQL only).
   - assert: run a query and check one of row_count, scalar, or error_contains.
 
 Seed steps may specify their own dir. When omitted, --seed-dir supplies the
