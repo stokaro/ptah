@@ -143,7 +143,10 @@ func TestDataset_RefusesAValueItsTypeWouldRead(t *testing.T) {
 			wantReason: `type timestamp with time zone: ` + sixDigits,
 		},
 		{name: "a time with seven fractional digits", column: "time", value: "03:04:05.1234567", wantReason: `type time without time zone: ` + sixDigits},
-		{name: "an interval with seven fractional digits", column: "interval", value: "1.1234567 seconds", wantReason: `type interval: ` + sixDigits},
+		{
+			name: "an interval with seven fractional digits", column: "interval", value: "1.1234567 seconds",
+			wantReason: `type interval: ` + sixDigits + `, and a seventh digit of any of its numbers can name a finer time`,
+		},
 		{
 			name: "a timestamp naming a time zone", column: "timestamp", value: "2024-01-02 03:04:05+05",
 			wantReason: `type timestamp without time zone: a timestamp without time zone drops the time zone it names`,

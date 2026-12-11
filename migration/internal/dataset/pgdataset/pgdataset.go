@@ -588,7 +588,10 @@ func rewrites(base string) []rule {
 	case "timestamptz", "timetz":
 		return []rule{clock, microseconds}
 	case "interval":
-		return []rule{microseconds}
+		return []rule{{
+			condition: microseconds.condition,
+			reason:    "the type keeps six fractional digits of a second, and a seventh digit of any of its numbers can name a finer time",
+		}}
 	case "date":
 		return []rule{clock, {
 			condition: func(x string) string {
