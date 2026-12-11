@@ -10,7 +10,9 @@ package pgscratch
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"ptah.run/core/platform"
@@ -24,9 +26,20 @@ const Dialect = platform.Postgres
 // accepts WITH (FORCE).
 const forceDropVersion = 130000
 
+// ErrNameNotGenerated reports a database name Drop refuses: one holding
+// anything other than lowercase ASCII letters, digits and underscores.
+var ErrNameNotGenerated = errors.New("not a generated scratch database name")
+
+// generatedName matches every name migration/internal/scratchdb generates.
+// Drop writes the name into a quoted identifier and into a string literal
+// inside a dollar-quoted block, and a name of these characters needs no
+// escaping in either, so the escaping does not depend on the caller.
+var generatedName = regexp.MustCompile(`^[a-z0-9_]+$`)
+
 // Drop removes the database name on the server conn is connected to, ending
-// every other session connected to it. name must be an identifier the caller
-// generated; it is quoted, not validated.
+// every other session connected to it. name must consist of lowercase ASCII
+// letters, digits and underscores, as a generated scratch database name does;
+// any other name is refused with [ErrNameNotGenerated] before conn is used.
 //
 // From PostgreSQL 13 the server ends those sessions itself, in the drop. On an
 // older server Drop ends the other sessions it may end first and then drops,
@@ -34,6 +47,9 @@ const forceDropVersion = 130000
 // fail. Either way the role needs the right to end the other sessions:
 // superuser, membership in their role, or pg_signal_backend.
 func Drop(ctx context.Context, conn *dbschema.DatabaseConnection, name string) error {
+	if !generatedName.MatchString(name) {
+		return fmt.Errorf("drop database %q: %w", name, ErrNameNotGenerated)
+	}
 	var version int
 	if err := conn.QueryRowContext(ctx, "SELECT current_setting('server_version_num')::int").Scan(&version); err != nil {
 		return fmt.Errorf("read the server version: %w", err)
