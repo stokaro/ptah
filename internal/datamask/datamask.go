@@ -1,12 +1,14 @@
-// Package atlasscript implements the Atlas Scripts surface on the
-// compatibility binary: the `script` HCL grammar and the verbs that run it.
+// Package datamask rewrites values so a copy of data can be shared without
+// the values it was asked to protect: REDACT replaces a value with a token,
+// PARTIAL keeps a suffix, HASH replaces it with a keyed digest, and REPLACE
+// rewrites what a pattern matches.
 //
-// The surface is reproduced from publicly documented behavior. Where that
-// material is silent the verb refuses by name rather than guessing, which is
-// the rule the rest of this tree follows for a form it cannot express: a
-// wrong answer that runs is worse than a refusal that does not
-// (stokaro/ptah#1017).
-package atlasscript
+// It holds the rules and no grammar. The Atlas Scripts codec in
+// internal/atlasscript reads `mask` blocks into these rules for the
+// compatibility binary, and the dataset manifest of a migration test reads
+// its own YAML into them, so a value masked by one surface is masked the same
+// way by the other.
+package datamask
 
 import (
 	"crypto/hmac"
@@ -17,18 +19,18 @@ import (
 	"strings"
 )
 
-// MaskMethod is how a mask rewrites a value.
-type MaskMethod string
+// Method is how a mask rewrites a value.
+type Method string
 
 const (
-	// MaskRedact replaces the whole value with a token.
-	MaskRedact MaskMethod = "REDACT"
-	// MaskPartial keeps a suffix and redacts the rest.
-	MaskPartial MaskMethod = "PARTIAL"
-	// MaskHash replaces the value with a keyed digest of it.
-	MaskHash MaskMethod = "HASH"
-	// MaskReplace rewrites the parts of the value a pattern matches.
-	MaskReplace MaskMethod = "REPLACE"
+	// Redact replaces the whole value with a token.
+	Redact Method = "REDACT"
+	// Partial keeps a suffix and redacts the rest.
+	Partial Method = "PARTIAL"
+	// Hash replaces the value with a keyed digest of it.
+	Hash Method = "HASH"
+	// Replace rewrites the parts of the value a pattern matches.
+	Replace Method = "REPLACE"
 )
 
 // DefaultRedactToken is what REDACT writes when the mask names no token.
@@ -40,7 +42,7 @@ type Mask struct {
 	// `mask "<name>"` block, and empty for one written inline.
 	Name string
 	// Method selects the rewrite.
-	Method MaskMethod
+	Method Method
 	// Columns are the column names this mask applies to. Empty means every
 	// column, which is what an unqualified mask inside a query means.
 	Columns []string
@@ -69,16 +71,16 @@ type Mask struct {
 // finding it out too late.
 func (m *Mask) Compile() error {
 	switch m.Method {
-	case MaskRedact:
+	case Redact:
 		return nil
-	case MaskPartial:
+	case Partial:
 		if m.KeepRight < 0 {
 			return fmt.Errorf("mask %s: keep_right is negative", m.describe())
 		}
 		return nil
-	case MaskHash:
+	case Hash:
 		return nil
-	case MaskReplace:
+	case Replace:
 		if m.Match == "" {
 			return fmt.Errorf("mask %s: REPLACE has no match pattern", m.describe())
 		}
@@ -96,13 +98,13 @@ func (m *Mask) Compile() error {
 // Apply rewrites one value.
 func (m *Mask) Apply(value string) string {
 	switch m.Method {
-	case MaskRedact:
+	case Redact:
 		return m.redactToken()
-	case MaskPartial:
+	case Partial:
 		return m.partial(value)
-	case MaskHash:
+	case Hash:
 		return m.hash(value)
-	case MaskReplace:
+	case Replace:
 		if m.matcher == nil {
 			// Compile refuses an uncompiled REPLACE, so reaching here means a
 			// caller skipped it. Returning the value unchanged would leak it.
@@ -177,11 +179,11 @@ func (m *Mask) describe() string {
 	return "(inline)"
 }
 
-// MaskSet is the masks a query applies, in declaration order.
-type MaskSet []Mask
+// Set is the masks a query applies, in declaration order.
+type Set []Mask
 
 // Compile prepares every mask, and reports the first that is broken.
-func (s MaskSet) Compile() error {
+func (s Set) Compile() error {
 	for index := range s {
 		if err := s[index].Compile(); err != nil {
 			return err
@@ -198,7 +200,7 @@ func (s MaskSet) Compile() error {
 // in turn would also be wrong -- hashing a redacted value publishes a digest of
 // the token rather than of the datum, which is a different value that looks
 // like a mask working.
-func (s MaskSet) Apply(column, value string) string {
+func (s Set) Apply(column, value string) string {
 	for index := range s {
 		if s[index].Covers(column) {
 			return s[index].Apply(value)
