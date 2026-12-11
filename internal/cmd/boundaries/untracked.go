@@ -11,10 +11,18 @@ import (
 	"strings"
 )
 
-// trackedOnly is the build flag that hides from the loader every Go file under
-// root that git does not track, a function that removes what the flag reads,
-// and the files it hides. The flag is empty and the function does nothing
-// where git tracks every Go file.
+// overlay is the build flag that hides from the loader the Go files git does
+// not track, the function that removes what the flag reads, and the files it
+// hides. The flag is empty and remove does nothing where git tracks every Go
+// file.
+type overlay struct {
+	flag      string
+	remove    func()
+	untracked []string
+}
+
+// trackedOnly is the [overlay] that hides every Go file under root that git
+// does not track.
 //
 // The rules count what tracked files declare. packages.Load lists the files of
 // a package from its directory, so an untracked file there, a scratch file or
@@ -23,33 +31,34 @@ import (
 // that holds none (stokaro/ptah#7406). The go command reads an overlay whose
 // replacement for a file is empty as the file deleted, so both contours load
 // the tracked files alone, from one load each, with no copy of the tree.
-func trackedOnly(root string) (flag string, remove func(), untracked []string, err error) {
-	untracked, err = untrackedGoFiles(root)
+func trackedOnly(root string) (overlay, error) {
+	none := overlay{remove: func() {}}
+	untracked, err := untrackedGoFiles(root)
 	if err != nil || len(untracked) == 0 {
-		return "", func() {}, nil, err
+		return none, err
 	}
 	replace := make(map[string]string, len(untracked))
 	for _, name := range untracked {
 		replace[filepath.Join(root, filepath.FromSlash(name))] = ""
 	}
-	overlay, err := json.Marshal(struct {
+	encoded, err := json.Marshal(struct {
 		Replace map[string]string
 	}{Replace: replace})
 	if err != nil {
-		return "", func() {}, nil, fmt.Errorf("encode the overlay of untracked files: %w", err)
+		return none, fmt.Errorf("encode the overlay of untracked files: %w", err)
 	}
 	file, err := os.CreateTemp("", "ptah-boundaries-overlay-*.json")
 	if err != nil {
-		return "", func() {}, nil, fmt.Errorf("create the overlay of untracked files: %w", err)
+		return none, fmt.Errorf("create the overlay of untracked files: %w", err)
 	}
-	remove = func() { _ = os.Remove(file.Name()) }
-	_, writeErr := file.Write(overlay)
+	remove := func() { _ = os.Remove(file.Name()) }
+	_, writeErr := file.Write(encoded)
 	closeErr := file.Close()
 	if writeErr != nil || closeErr != nil {
 		remove()
-		return "", func() {}, nil, fmt.Errorf("write the overlay of untracked files: %w", errors.Join(writeErr, closeErr))
+		return none, fmt.Errorf("write the overlay of untracked files: %w", errors.Join(writeErr, closeErr))
 	}
-	return "-overlay=" + file.Name(), remove, untracked, nil
+	return overlay{flag: "-overlay=" + file.Name(), remove: remove, untracked: untracked}, nil
 }
 
 // untrackedHint ends the error of a load that hid untracked, the Go files git

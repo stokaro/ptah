@@ -369,11 +369,11 @@ func measure(root string) ([]ruleReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	overlay, removeOverlay, untracked, err := trackedOnly(root)
+	hidden, err := trackedOnly(root)
 	if err != nil {
 		return nil, err
 	}
-	defer removeOverlay()
+	defer hidden.remove()
 	var reports []ruleReport
 	for _, contour := range []struct {
 		name  string
@@ -383,12 +383,12 @@ func measure(root string) ([]ruleReport, error) {
 		{name: "the build tagged " + tags, flags: []string{"-tags=" + tags}},
 	} {
 		flags := contour.flags
-		if overlay != "" {
-			flags = append(slices.Clone(flags), overlay)
+		if hidden.flag != "" {
+			flags = append(slices.Clone(flags), hidden.flag)
 		}
 		measured, err := measureContour(root, declarations, flags)
-		if err != nil && overlay != "" {
-			return nil, fmt.Errorf("%s: %w%s", contour.name, err, untrackedHint(untracked))
+		if err != nil && hidden.flag != "" {
+			return nil, fmt.Errorf("%s: %w%s", contour.name, err, untrackedHint(hidden.untracked))
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", contour.name, err)
