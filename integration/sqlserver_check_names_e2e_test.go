@@ -153,3 +153,49 @@ func TestSchemaApplyKeepsUnnamedSQLServerChecksOnOneColumnApart_HappyPath(t *tes
 		})
 	}
 }
+
+// TestSchemaApplyChangesASQLServerColumnUnderACheckSpelledApart_HappyPath
+// widens n under a CHECK the server named and stores as ([n]>=(1) AND
+// [n]<=(5)), which the file writes as n BETWEEN 1 AND 5. The server pairs the
+// two, though their spellings differ, so the plan adds the CHECK back as
+// t_n_check, the one declaration left over that reads n. A declaration of
+// another column, or one the plan adds, is not a candidate: counted in, two
+// are left over, and the plan is refused. The next plan finds nothing to do.
+func TestSchemaApplyChangesASQLServerColumnUnderACheckSpelledApart_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		setup    string
+		document string
+		applied  []string
+	}{
+		{
+			name:     "beside a CHECK on another column",
+			setup:    "CREATE TABLE dbo.t (id int PRIMARY KEY, n int CHECK (n BETWEEN 1 AND 5), m int CHECK (m > 0))",
+			document: "CREATE TABLE dbo.t (id int PRIMARY KEY, n bigint CHECK (n BETWEEN 1 AND 5), m int CHECK (m > 0));\n",
+			applied:  []string{"1 0 0 ([m]>(0))", "0 0 0 ([n]>=(1) AND [n]<=(5))"},
+		},
+		{
+			name:     "beside a new CHECK on the same column",
+			setup:    "CREATE TABLE dbo.t (id int PRIMARY KEY, n int CHECK (n BETWEEN 1 AND 5))",
+			document: "CREATE TABLE dbo.t (id int PRIMARY KEY, n bigint CHECK (n BETWEEN 1 AND 5), CHECK (n < 50));\n",
+			applied:  []string{"0 0 0 ([n]<(50))", "0 0 0 ([n]>=(1) AND [n]<=(5))"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c, test.setup)
+			document := sqlServerSchemaFile(c, test.document)
+
+			applied := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database, "--to", document, "--auto-approve")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+			c.Assert(applied.Stdout, qt.Contains, "[t_n_check] CHECK (([n]>=(1) AND [n]<=(5)))")
+			c.Assert(sqlServerColumnType(c, database), qt.Equals, "bigint")
+			c.Assert(sqlServerCheckRows(c, database), qt.DeepEquals, test.applied)
+			again := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "diff", "--from", database, "--to", document)
+			c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
+			c.Assert(again.Stdout, qt.Contains, "Schemas are synced")
+		})
+	}
+}
