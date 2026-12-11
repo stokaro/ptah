@@ -21,6 +21,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/engine"
 	"ptah.run/internal/htmlstyle"
+	"ptah.run/migration/internal/dataset"
 	"ptah.run/migration/internal/scratchdb"
 	"ptah.run/migration/internal/shadowdb"
 	"ptah.run/migration/migrationfile"
@@ -83,6 +84,11 @@ type Options struct {
 	// or when the tests exist to prove that a deployment's revision schema is
 	// the one the migrations expect. Empty keeps the connection default.
 	RevisionsSchema string
+	// Profile, when non-nil, measures the steps the cases mark with
+	// [Step.Profile]; see [ProfileOptions] for what it measures, where it
+	// runs, and what it refuses. Nil runs the tests exactly as without the
+	// field, and the report carries no profile.
+	Profile *ProfileOptions
 }
 
 // Report is the outcome of a [RunMigrationTest] or [RunSchemaTest] run.
@@ -109,6 +115,19 @@ type CaseResult struct {
 	// case and [Report.Failed] ignores it, so a skip neither claims a proof that
 	// was never attempted nor reddens a suite for declining to attempt it.
 	Skipped bool `json:"skipped,omitempty"`
+	// Profile is what a profiled run measured in this case. It is nil when
+	// the run was not profiled or the case marks no step.
+	Profile *CaseProfile `json:"profile,omitempty"`
+	// ProfileFailed marks a case that broke a profile limit or requirement,
+	// listed in [CaseProfile.Violations]. Passed is false for such a case even
+	// when every step passed, so the run fails while the report keeps every
+	// measurement.
+	ProfileFailed bool `json:"profile_failed,omitempty"`
+	// Warnings lists what went wrong around the case without deciding it:
+	// a database the run created for the case and could not remove, or a
+	// profile observer session that did not close. A warning does not fail
+	// the case.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // StepResult is the outcome of a single [Step]. Detail carries a short
@@ -186,12 +205,30 @@ func (r *Report) Text() string {
 			}
 			fmt.Fprintf(&b, "    %s  %s %q\n", stepStatus, s.noun(), label)
 		}
+		if c.Profile != nil {
+			writeProfileText(&b, c.Profile)
+		}
+		for _, warning := range c.Warnings {
+			fmt.Fprintf(&b, "    WARNING  %s\n", warning)
+		}
 	}
 
 	tally := r.counts()
 	fmt.Fprintf(&b, "\n%d cases, %d passed, %d failed, %d skipped\n",
 		tally.total, tally.passed, tally.failed, tally.skipped)
 	return b.String()
+}
+
+// Warnings returns every case's warnings, each prefixed with the case name,
+// in case order. It is empty when no case has one.
+func (r *Report) Warnings() []string {
+	var warnings []string
+	for i := range r.Cases {
+		for _, warning := range r.Cases[i].Warnings {
+			warnings = append(warnings, fmt.Sprintf("case %q: %s", r.Cases[i].Name, warning))
+		}
+	}
+	return warnings
 }
 
 // Render renders the report in the named format: "" or "text" for the text
@@ -384,7 +421,11 @@ func (r *Report) HTML() (string, error) {
 	}{r.reportKind(), tally.total, tally.passed, tally.failed, tally.skipped, r.Cases}
 
 	var b strings.Builder
-	b.WriteString(htmlstyle.Head(body.Kind+" test report", reportCSS))
+	css := reportCSS
+	if slices.ContainsFunc(r.Cases, func(c CaseResult) bool { return c.Profile != nil }) {
+		css += profileCSS
+	}
+	b.WriteString(htmlstyle.Head(body.Kind+" test report", css))
 	if err := reportHTMLTemplate.Execute(&b, body); err != nil {
 		return "", fmt.Errorf("render HTML report: %w", err)
 	}
@@ -412,7 +453,8 @@ const reportCSS = `
 .detail { color: var(--text-mute); font-family: var(--mono); font-size: 12.5px; }
 `
 
-var reportHTMLTemplate = template.Must(template.New("dbtest-report").Parse(`<body><div class="page">
+var reportHTMLTemplate = template.Must(template.Must(template.New("dbtest-report").Funcs(profileFuncs).
+	Parse(profileTemplate)).Parse(`<body><div class="page">
 <h1>{{.Kind}} test report</h1>
 <div class="lede">Declarative cases, run against a database</div>
 <div class="stats">
@@ -438,7 +480,8 @@ var reportHTMLTemplate = template.Must(template.New("dbtest-report").Parse(`<bod
       {{if .Detail}}<span class="detail">{{.Detail}}</span>{{end}}
     </li>
     {{end}}
-  </ul>
+  </ul>{{if .Profile}}{{template "profile" .Profile}}{{end}}{{range .Warnings}}
+  <div class="detail">WARNING {{.}}</div>{{end}}
 </div>
 {{end}}
 </div>
@@ -465,6 +508,13 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 	if casesUseStepKind(opts.Cases, stepKindMigrateTo) && strings.TrimSpace(opts.MigrationsDir) == "" {
 		return nil, fmt.Errorf("migrate_to requires a migrations directory")
 	}
+	if err := refuseUnprofilableRun(ctx, opts.Profile, opts.DBURL, opts.Cases); err != nil {
+		return nil, err
+	}
+	datasets, datasetEngine, err := openDatasets(opts.DBURL, opts.Cases)
+	if err != nil {
+		return nil, err
+	}
 
 	desiredSchema, err := desiredSchemaForMigrationCases(opts.Runtime.Annotations(), opts.RootDir, opts.Cases)
 	if err != nil {
@@ -476,10 +526,10 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 		dirFormat = migrationfile.DirFormatPtah
 	}
 
-	run := func(ctx context.Context, conn *dbschema.DatabaseConnection, c Case) (CaseResult, error) {
+	run := func(ctx context.Context, target caseTarget, c Case) (CaseResult, error) {
 		r := &runner{
 			runtime:         opts.Runtime,
-			conn:            conn,
+			conn:            target.conn,
 			migrationsDir:   opts.MigrationsDir,
 			migrationsFS:    opts.MigrationsFS,
 			dirFormat:       dirFormat,
@@ -487,14 +537,19 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 			seedDir:         opts.SeedDir,
 			revisionsSchema: opts.RevisionsSchema,
 			externalTimeout: opts.ExternalTimeout,
+			datasets:        datasets,
+			datasetEngine:   datasetEngine,
 		}
 		r.migrateTo = r.runMigrateTo
 		r.applySchema = r.runApplySchema
-		return r.runCase(ctx, c)
+		return r.runProfiledCase(ctx, opts.Profile, target.url, c)
 	}
 	// Migration tests need no per-database provisioning: each case applies its
 	// own migrations via migrate_to.
-	return runCases(ctx, opts.DBURL, "MIGRATION", opts.Cases, opts.Parallelism, nil, run)
+	return runCases(ctx, runPlan{
+		dbURL: opts.DBURL, kind: "MIGRATION", cases: opts.Cases, parallelism: opts.Parallelism,
+		isolateEachCase: opts.Profile != nil,
+	}, nil, run)
 }
 
 // caseRunner runs a single case against a freshly provisioned connection.
@@ -502,7 +557,28 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 // not be set up (for example, a desired schema that fails to render or apply),
 // which is distinct from an ordinary assertion failure captured in the
 // [CaseResult].
-type caseRunner func(ctx context.Context, conn *dbschema.DatabaseConnection, c Case) (CaseResult, error)
+type caseRunner func(ctx context.Context, target caseTarget, c Case) (CaseResult, error)
+
+// caseTarget is the database a case runs against: the connection its steps
+// use, and the URL a second session opens it by. The URL is empty for a
+// database that exists only behind its one connection.
+type caseTarget struct {
+	conn *dbschema.DatabaseConnection
+	url  string
+}
+
+// runPlan says which cases run, where, and how they are isolated.
+type runPlan struct {
+	dbURL, kind string
+	cases       []Case
+	parallelism int
+	// isolateEachCase runs every case, one at a time, in a database of its
+	// own on the server dbURL names, whether or not the case asks for
+	// parallel. Profiling sets it: the collector instruments only a
+	// database the run created, and a case measured while another runs
+	// beside it on the same server measures both.
+	isolateEachCase bool
+}
 
 // provisionFunc sets up a freshly connected database once, before any case runs
 // against it. It is called once per shared connection or once per ephemeral
@@ -523,12 +599,14 @@ type provisionFunc func(ctx context.Context, conn *dbschema.DatabaseConnection) 
 // migrations.
 func runCases(
 	ctx context.Context,
-	dbURL, kind string,
-	cases []Case,
-	parallelism int,
+	plan runPlan,
 	provision provisionFunc,
 	run caseRunner,
 ) (*Report, error) {
+	dbURL, kind, cases, parallelism := plan.dbURL, plan.kind, plan.cases, plan.parallelism
+	if plan.isolateEachCase {
+		return runIsolatedCases(ctx, plan, provision, run)
+	}
 	// A file that asks for parallel opts into per-case isolation, and that is
 	// the whole of what `parallel` buys: each case gets a database of its own
 	// on the server the URL names, created now and removed afterwards. Without
@@ -553,11 +631,42 @@ func runCases(
 		}
 		result, err := runEphemeralCase(ctx, cases[i], dbURL, provision, run)
 		if err != nil {
-			return nil, err
+			return nil, withWarnings(err, append(report.Cases, result))
 		}
 		report.Cases = append(report.Cases, result)
 	}
 	return report, nil
+}
+
+// runIsolatedCases runs every case in document order, each in a database of
+// its own on the server plan.dbURL names.
+func runIsolatedCases(ctx context.Context, plan runPlan, provision provisionFunc, run caseRunner) (*Report, error) {
+	report := &Report{Cases: make([]CaseResult, 0, len(plan.cases)), kind: plan.kind}
+	for i := range plan.cases {
+		if plan.cases[i].Skip {
+			report.Cases = append(report.Cases, skippedCaseResult(plan.cases[i]))
+			continue
+		}
+		result, err := runEphemeralCase(ctx, plan.cases[i], plan.dbURL, provision, run)
+		if err != nil {
+			return nil, withWarnings(err, append(report.Cases, result))
+		}
+		report.Cases = append(report.Cases, result)
+	}
+	return report, nil
+}
+
+// withWarnings joins to err the warnings of the cases that ran, the failed one
+// included. A run that ends in an error returns no report, and each warning
+// names something the run left on the server, such as a database it could not
+// drop; without this the error would be the only trace of the run, and it
+// would not say so.
+func withWarnings(err error, results []CaseResult) error {
+	errs := []error{err}
+	for _, warning := range (&Report{Cases: results}).Warnings() {
+		errs = append(errs, errors.New("warning: "+warning))
+	}
+	return errors.Join(errs...)
 }
 
 func runExplicitCases(
@@ -573,7 +682,7 @@ func runExplicitCases(
 		return nil, fmt.Errorf("connect to test database: %w", err)
 	}
 
-	report, runErr := runConnectedCases(ctx, database.Connection(), kind, cases, provision, run)
+	report, runErr := runConnectedCases(ctx, caseTarget{conn: database.Connection(), url: dbURL}, kind, cases, provision, run)
 	closeErr := database.Close()
 	if closeErr != nil {
 		closeErr = fmt.Errorf("close test database: %w", closeErr)
@@ -586,14 +695,14 @@ func runExplicitCases(
 
 func runConnectedCases(
 	ctx context.Context,
-	conn *dbschema.DatabaseConnection,
+	target caseTarget,
 	kind string,
 	cases []Case,
 	provision provisionFunc,
 	run caseRunner,
 ) (*Report, error) {
 	if provision != nil {
-		if err := provision(ctx, conn); err != nil {
+		if err := provision(ctx, target.conn); err != nil {
 			return nil, err
 		}
 	}
@@ -604,7 +713,7 @@ func runConnectedCases(
 			report.Cases = append(report.Cases, skippedCaseResult(cases[i]))
 			continue
 		}
-		result, err := run(ctx, conn, cases[i])
+		result, err := run(ctx, target, cases[i])
 		if err != nil {
 			return nil, err
 		}
@@ -630,7 +739,7 @@ func runEphemeralCase(
 	baseURL string,
 	provision provisionFunc,
 	run caseRunner,
-) (CaseResult, error) {
+) (result CaseResult, err error) {
 	// A base URL names a server rather than the database this case runs
 	// against: the case gets one of its own there, created now and removed
 	// afterwards.
@@ -638,7 +747,23 @@ func runEphemeralCase(
 	if err != nil {
 		return CaseResult{}, err
 	}
-	defer func() { _ = scratch.Close(ctx) }()
+	// The drop runs on a context the run's cancellation does not reach. On
+	// the canceled context it cannot connect, and the database the case
+	// created would stay on the server. A drop that fails anyway leaves the
+	// database there, and the report says so: the case's verdict stands,
+	// and the operator learns what to remove by hand.
+	defer func() {
+		dropCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupGrace)
+		defer cancel()
+		dropErr := scratch.Close(dropCtx)
+		switch {
+		case dropErr == nil:
+		case err != nil:
+			err = errors.Join(err, dropErr)
+		default:
+			result.Warnings = append(result.Warnings, dropErr.Error())
+		}
+	}()
 
 	database, err := shadowdb.Open(ctx, scratch.URL(), "ptah-dbtest-*")
 	if err != nil {
@@ -646,13 +771,12 @@ func runEphemeralCase(
 	}
 	conn := database.Connection()
 
-	var result CaseResult
 	var runErr error
 	if provision != nil {
 		runErr = provision(ctx, conn)
 	}
 	if runErr == nil {
-		result, runErr = run(ctx, conn, c)
+		result, runErr = run(ctx, caseTarget{conn: conn, url: scratch.URL()}, c)
 	}
 	closeErr := database.Close()
 	if closeErr != nil {
@@ -693,6 +817,42 @@ type runner struct {
 	// (stokaro/ptah#1211).
 	resolveSchema func(url string) (*schemamodel.Database, error)
 	applyPlan     func(ctx context.Context, conn *dbschema.DatabaseConnection, url string) error
+
+	// profiler measures the steps a profiled case marks, and is nil
+	// otherwise.
+	profiler *caseProfiler
+	// lastRowsAffected and lastSeed describe the most recent exec and seed
+	// step, for a profile's record of how the data was prepared.
+	lastRowsAffected *int64
+	lastSeed         *seeder.Result
+	// datasets pin the datasets the run validated before its first case, by
+	// manifest path, and datasetEngine loads them. Both are nil for a run
+	// without a dataset step. lastDataset records the most recent load.
+	datasets      map[string]dataset.Pin
+	datasetEngine dataset.Engine
+	lastDataset   *DatasetRecord
+	// revisionTables names the tables the migrator of the last migrate_to
+	// step keeps its history in, as the migrator quotes them. Their rows
+	// record when each migration was applied, so a profile's fingerprint of
+	// the prepared rows leaves them out.
+	revisionTables []string
+}
+
+// runProfiledCase runs a case, measuring its marked steps when profile is
+// non-nil and the case marks one. Every other case runs exactly as
+// [runner.runCase] runs it.
+func (r *runner) runProfiledCase(ctx context.Context, profile *ProfileOptions, url string, c Case) (CaseResult, error) {
+	if profile == nil || !caseProfilesAStep(c) {
+		return r.runCase(ctx, c)
+	}
+	profiler, err := openCaseProfiler(ctx, profile, url)
+	if err != nil {
+		return CaseResult{}, err
+	}
+	r.profiler = profiler
+	result, runErr := r.runCase(ctx, c)
+	profiler.finish(&result)
+	return result, runErr
 }
 
 func (r *runner) runCase(ctx context.Context, c Case) (CaseResult, error) {
@@ -748,7 +908,19 @@ func (r *runner) query(ctx context.Context, query string) (*sql.Rows, error) {
 func (r *runner) runCaseBody(ctx context.Context, c Case, result *CaseResult) error {
 	for i := range c.Steps {
 		step := c.Steps[i]
-		passed, detail := r.execStep(ctx, step)
+		var passed bool
+		var detail string
+		switch {
+		case r.profiler != nil && step.Profile:
+			passed, detail = r.profiler.measure(ctx, i+1, step, func(ctx context.Context) (bool, string) {
+				return r.execStep(ctx, step)
+			})
+		default:
+			passed, detail = r.execStep(ctx, step)
+			if r.profiler != nil {
+				r.profiler.recordPreparation(i+1, step, passed, r)
+			}
+		}
 		outcome := StepResult{Name: step.Name, Passed: passed, Detail: detail}
 		outcome.Kind = stepOutcomeKind(step, outcome)
 		result.Steps = append(result.Steps, outcome)
@@ -832,6 +1004,8 @@ func (r *runner) execStep(ctx context.Context, step Step) (passed bool, detail s
 		return r.runExec(ctx, step.Exec)
 	case stepKindSeed:
 		return r.runSeed(ctx, step.Seed)
+	case stepKindDataset:
+		return r.runDataset(ctx, step.Dataset)
 	case stepKindAssert:
 		return r.runAssert(ctx, step.Assert)
 	case stepKindExternal:
@@ -872,6 +1046,10 @@ func (r *runner) runMigrateTo(ctx context.Context, target string) (passed bool, 
 	if err != nil {
 		return false, fmt.Sprintf("build migrator: %v", err)
 	}
+	r.revisionTables = slices.DeleteFunc(
+		[]string{m.MigrationsTableIdentifier(), m.MigrationLogTableIdentifier()},
+		func(table string) bool { return table == "" },
+	)
 
 	normalized := strings.ToLower(strings.TrimSpace(target))
 	switch normalized {
@@ -924,8 +1102,13 @@ func (r *runner) runExec(ctx context.Context, statement string) (passed bool, de
 	if err != nil {
 		return false, fmt.Sprintf("exec failed: %v", err)
 	}
-	if _, err := statements.ExecContext(ctx, statement); err != nil {
+	result, err := statements.ExecContext(ctx, statement)
+	if err != nil {
 		return false, fmt.Sprintf("exec failed: %v", err)
+	}
+	r.lastRowsAffected = nil
+	if affected, err := result.RowsAffected(); err == nil {
+		r.lastRowsAffected = &affected
 	}
 	return true, "exec ok"
 }
@@ -945,6 +1128,7 @@ func (r *runner) runSeed(ctx context.Context, seed *SeedStep) (passed bool, deta
 	if err != nil {
 		return false, fmt.Sprintf("seed failed: %v", err)
 	}
+	r.lastSeed = result
 	return true, fmt.Sprintf("seeded %d file(s)", len(result.Applied))
 }
 

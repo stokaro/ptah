@@ -1,0 +1,253 @@
+package dataset
+
+import (
+	"database/sql"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"math"
+	"math/rand/v2"
+	"slices"
+	"strconv"
+	"time"
+)
+
+// columnStream is the random stream of one generated column, with the
+// source it draws from, whose state a caller can save to draw the same values
+// again. It depends on the seed, the table and the column alone, so adding a
+// column to a manifest leaves the values of the others as they were.
+func columnStream(seed int64, table, column string) (*rand.Rand, *rand.PCG) {
+	name := binary.AppendVarint(nil, seed)
+	name = append(name, table...)
+	name = append(name, 0)
+	name = append(name, column...)
+	first, second := fnv.New64a(), fnv.New64()
+	first.Write(name)
+	second.Write(name)
+	source := rand.NewPCG(first.Sum64(), second.Sum64())
+	// #nosec G404 -- a seeded stream is the point: the same manifest generates the same rows, and no value here is a secret.
+	return rand.New(source), source
+}
+
+// zipfWeights returns the cumulative weights of the ranks 0 to n-1 of a zipf
+// distribution with skew s, where rank k weighs 1/(k+1)^s. A draw is the
+// first rank whose cumulative weight reaches a uniform point below the total.
+func zipfWeights(n int, s float64) []float64 {
+	cumulative := make([]float64, n)
+	total := 0.0
+	for k := range n {
+		total += math.Pow(float64(k+1), -s)
+		cumulative[k] = total
+	}
+	return cumulative
+}
+
+// generatedColumn writes one column of a generated table: value writes row i,
+// drawing from stream, and is nil for a reference column, which the load
+// fills.
+type generatedColumn struct {
+	stream   *rand.Rand
+	nullRate float64
+	value    func(int) string
+}
+
+// generate builds the rows of a generated table, except reference values.
+// Each column draws from its own stream in row order, so a column's values do
+// not depend on the columns beside it.
+func (t *plannedTable) generate(seed int64) error {
+	spec := t.source.spec.Generate
+	t.record = TableRecord{Table: t.shape.Name, Source: "generate", RowsRead: spec.Rows}
+	generators := make([]generatedColumn, 0, len(spec.Columns))
+	for index, columnSpec := range spec.Columns {
+		t.columns = append(t.columns, columnSpec.Column)
+		column, _ := t.column(columnSpec.Column)
+		stream, source := columnStream(seed, t.shape.Name, columnSpec.Column)
+		if columnSpec.Reference != nil {
+			foreign := slices.IndexFunc(t.shape.ForeignKeys, func(key ForeignKey) bool {
+				return len(key.Columns) == 1 && key.Columns[0] == columnSpec.Column
+			})
+			t.references = append(t.references, plannedReference{
+				index: index, column: columnSpec.Column,
+				parent: t.shape.ForeignKeys[foreign].Parent, target: t.shape.ForeignKeys[foreign].ParentColumns[0],
+				spec: *columnSpec.Reference, nullRate: columnSpec.NullRate, source: source, rng: stream,
+			})
+			generators = append(generators, generatedColumn{})
+			continue
+		}
+		value, err := valueGenerator(columnSpec, column, stream)
+		if err != nil {
+			return fmt.Errorf("column %s: %w", columnSpec.Column, err)
+		}
+		generators = append(generators, generatedColumn{stream: stream, nullRate: columnSpec.NullRate, value: value})
+	}
+	t.rows = make([]row, 0, spec.Rows)
+	values := make([]sql.NullString, len(generators))
+	for i := range spec.Rows {
+		for index, generator := range generators {
+			values[index] = sql.NullString{}
+			if generator.value == nil || generator.nullRate > 0 && generator.stream.Float64() < generator.nullRate {
+				continue
+			}
+			values[index] = sql.NullString{String: generator.value(i), Valid: true}
+		}
+		t.rows = append(t.rows, packRow(values))
+	}
+	return nil
+}
+
+// valueGenerator returns the function that writes row i of a column.
+func valueGenerator(spec columnSpec, column Column, stream *rand.Rand) (func(int) string, error) {
+	switch {
+	case spec.Sequence != nil:
+		start, step := int64(1), int64(1)
+		if spec.Sequence.Start != nil {
+			start = *spec.Sequence.Start
+		}
+		if spec.Sequence.Step != nil {
+			step = *spec.Sequence.Step
+		}
+		return func(i int) string { return spec.Sequence.Prefix + strconv.FormatInt(start+int64(i)*step, 10) }, nil
+	case spec.Uniform != nil:
+		low, high, err := uniformBounds(spec.Uniform, column.Kind)
+		if err != nil {
+			return nil, err
+		}
+		return func(int) string { return uniformValue(stream, low, high, column) }, nil
+	case spec.Normal != nil:
+		return func(int) string {
+			value := spec.Normal.Mean + spec.Normal.Stddev*stream.NormFloat64()
+			if column.Kind == KindInteger {
+				return strconv.FormatInt(int64(math.Round(value)), 10)
+			}
+			return formatNumeric(value, column)
+		}, nil
+	case spec.Choice != nil:
+		return func(int) string { return spec.Choice.pick(stream) }, nil
+	case spec.Text != nil:
+		const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+		return func(int) string {
+			text := make([]byte, spec.Text.Length)
+			for i := range text {
+				text[i] = alphabet[stream.IntN(len(alphabet))]
+			}
+			return string(text)
+		}, nil
+	default:
+		return func(int) string { return uuidValue(stream) }, nil
+	}
+}
+
+// formatNumeric writes a generated number as the column stores it: with the
+// scale of a numeric column that sets one, so the server has nothing to
+// round, and in the shortest exact form otherwise.
+func formatNumeric(value float64, column Column) string {
+	switch {
+	case !column.Bounded:
+		return strconv.FormatFloat(value, 'g', -1, 64)
+	case column.Scale >= 0:
+		return strconv.FormatFloat(value, 'f', column.Scale, 64)
+	default:
+		unit := math.Pow10(-column.Scale)
+		return strconv.FormatFloat(math.Round(value/unit)*unit, 'f', 0, 64)
+	}
+}
+
+func (c *choiceSpec) pick(stream *rand.Rand) string {
+	if c.Weights == nil {
+		return c.Values[stream.IntN(len(c.Values))]
+	}
+	total := 0.0
+	for _, weight := range c.Weights {
+		total += weight
+	}
+	target := stream.Float64() * total
+	for i, weight := range c.Weights {
+		if target < weight {
+			return c.Values[i]
+		}
+		target -= weight
+	}
+	return c.Values[len(c.Values)-1]
+}
+
+// uuidValue is a version 4 UUID drawn from the column's stream.
+func uuidValue(stream *rand.Rand) string {
+	var raw [16]byte
+	binary.BigEndian.PutUint64(raw[:8], stream.Uint64())
+	binary.BigEndian.PutUint64(raw[8:], stream.Uint64())
+	raw[6] = raw[6]&0x0f | 0x40
+	raw[8] = raw[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", raw[0:4], raw[4:6], raw[6:8], raw[8:10], raw[10:])
+}
+
+// The layouts a uniform date or timestamp range accepts and writes.
+const (
+	dateLayout      = time.DateOnly
+	timestampLayout = "2006-01-02T15:04:05Z"
+)
+
+// maxExact is 2^53, the largest magnitude below which a float64 holds every
+// integer. A uniform bound or span beyond it would be drawn from a coarser
+// grid than the one the author wrote.
+const maxExact = 1 << 53
+
+var errInexact = errors.New("beyond the exact range of a float64")
+
+// uniformBounds parses a uniform range for a column kind into two numbers: the
+// bounds themselves, days for a date, seconds for a timestamp.
+func uniformBounds(spec *uniformSpec, kind Kind) (low, high float64, err error) {
+	parse := func(text string) (float64, error) {
+		switch kind {
+		case KindInteger:
+			value, err := strconv.ParseInt(text, 10, 64)
+			if err == nil && (value > maxExact || value < -maxExact) {
+				return 0, errInexact
+			}
+			return float64(value), err
+		case KindDate:
+			value, err := time.Parse(dateLayout, text)
+			return float64(value.Unix() / 86400), err
+		case KindTimestamp:
+			value, err := time.Parse(time.RFC3339, text)
+			if err != nil {
+				value, err = time.Parse(dateLayout, text)
+			}
+			return float64(value.Unix()), err
+		default:
+			value, err := strconv.ParseFloat(text, 64)
+			if err == nil && !(math.Abs(value) <= maxExact) {
+				return 0, errInexact
+			}
+			return value, err
+		}
+	}
+	low, lowErr := parse(spec.Min)
+	high, highErr := parse(spec.Max)
+	switch {
+	case errors.Is(lowErr, errInexact) || errors.Is(highErr, errInexact):
+		return 0, 0, refusef("uniform.min and uniform.max must lie between -2^53 and 2^53, where a float64 holds every integer")
+	case lowErr != nil || highErr != nil:
+		return 0, 0, refusef("uniform.min and uniform.max must both be %s values", kind)
+	case low > high:
+		return 0, 0, refusef("uniform.min is above uniform.max")
+	case kind != KindNumeric && high-low >= maxExact:
+		return 0, 0, refusef("uniform.min and uniform.max span 2^53 or more values")
+	}
+	return low, high, nil
+}
+
+func uniformValue(stream *rand.Rand, low, high float64, column Column) string {
+	switch column.Kind {
+	case KindInteger:
+		return strconv.FormatInt(int64(low)+stream.Int64N(int64(high-low)+1), 10)
+	case KindDate:
+		day := int64(low) + stream.Int64N(int64(high-low)+1)
+		return time.Unix(day*86400, 0).UTC().Format(dateLayout)
+	case KindTimestamp:
+		second := int64(low) + stream.Int64N(int64(high-low)+1)
+		return time.Unix(second, 0).UTC().Format(timestampLayout)
+	default:
+		return formatNumeric(low+stream.Float64()*(high-low), column)
+	}
+}

@@ -7,6 +7,8 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 	"github.com/zclconf/go-cty/cty/convert"
+
+	"ptah.run/internal/datamask"
 )
 
 // parseMaskBlocks reads the reusable `mask "<name>"` blocks at the top level.
@@ -15,8 +17,8 @@ import (
 // refers to them by name and a forward reference is the normal way to write
 // one: masks are policy and scripts are the work, so an author puts the policy
 // where they can find it rather than where the parser needs it.
-func parseMaskBlocks(body *hclsyntax.Body) (map[string]Mask, error) {
-	masks := make(map[string]Mask)
+func parseMaskBlocks(body *hclsyntax.Body) (map[string]datamask.Mask, error) {
+	masks := make(map[string]datamask.Mask)
 	for _, block := range body.Blocks {
 		if block.Type != "mask" {
 			continue
@@ -48,39 +50,39 @@ func parseMaskBlocks(body *hclsyntax.Body) (map[string]Mask, error) {
 }
 
 // parseMaskBody reads the attributes a mask carries, whatever block it is in.
-func parseMaskBody(block *hclsyntax.Block) (Mask, error) {
+func parseMaskBody(block *hclsyntax.Block) (datamask.Mask, error) {
 	method, err := stringAttr(block, "method")
 	if err != nil {
-		return Mask{}, err
+		return datamask.Mask{}, err
 	}
 	if method == "" {
-		return Mask{}, &ParseError{
+		return datamask.Mask{}, &ParseError{
 			Range:   block.DefRange(),
 			Message: "mask has no method; the methods are REDACT, PARTIAL, HASH and REPLACE",
 		}
 	}
-	mask := Mask{Method: MaskMethod(method)}
+	mask := datamask.Mask{Method: datamask.Method(method)}
 
 	if mask.Token, err = stringAttr(block, "token"); err != nil {
-		return Mask{}, err
+		return datamask.Mask{}, err
 	}
 	if mask.Salt, err = stringAttr(block, "salt"); err != nil {
-		return Mask{}, err
+		return datamask.Mask{}, err
 	}
 	if mask.Match, err = stringAttr(block, "match"); err != nil {
-		return Mask{}, err
+		return datamask.Mask{}, err
 	}
 	if mask.With, err = stringAttr(block, "with"); err != nil {
-		return Mask{}, err
+		return datamask.Mask{}, err
 	}
 	if attr := block.Body.Attributes["keep_right"]; attr != nil {
 		value, diags := attr.Expr.Value(nil)
 		if diags.HasErrors() || value.IsNull() {
-			return Mask{}, &ParseError{Range: block.DefRange(), Message: "keep_right must be a number"}
+			return datamask.Mask{}, &ParseError{Range: block.DefRange(), Message: "keep_right must be a number"}
 		}
 		converted, convErr := convert.Convert(value, cty.Number)
 		if convErr != nil {
-			return Mask{}, &ParseError{Range: block.DefRange(), Message: "keep_right must be a number"}
+			return datamask.Mask{}, &ParseError{Range: block.DefRange(), Message: "keep_right must be a number"}
 		}
 		keep, _ := converted.AsBigFloat().Int64()
 		mask.KeepRight = int(keep)
@@ -88,7 +90,7 @@ func parseMaskBody(block *hclsyntax.Block) (Mask, error) {
 	if attr := block.Body.Attributes["columns"]; attr != nil {
 		columns, listErr := stringList(attr, "columns")
 		if listErr != nil {
-			return Mask{}, listErr
+			return datamask.Mask{}, listErr
 		}
 		mask.Columns = columns
 	}
@@ -102,8 +104,8 @@ func parseMaskBody(block *hclsyntax.Block) (Mask, error) {
 // load-bearing rather than cosmetic. A reference to a mask nobody declared is
 // refused rather than skipped: skipping it would run the query with one fewer
 // mask than the author wrote, which is a leak that looks like a working script.
-func parseStepMasks(block *hclsyntax.Block, declared map[string]Mask) (MaskSet, error) {
-	set := make(MaskSet, 0)
+func parseStepMasks(block *hclsyntax.Block, declared map[string]datamask.Mask) (datamask.Set, error) {
+	set := make(datamask.Set, 0)
 
 	if attr := block.Body.Attributes["use"]; attr != nil {
 		names, err := maskReferences(attr)

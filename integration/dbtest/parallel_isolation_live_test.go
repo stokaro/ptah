@@ -67,18 +67,17 @@ func TestRunMigrationTest_ParallelCasesGetTheirOwnDatabaseOnAServer(t *testing.T
 // the databases a run creates do not accumulate on the server.
 //
 // A suite run repeatedly against one server would otherwise leave a database
-// behind per case per run, and nothing in the report would say so. The count is
-// compared before and after rather than asserted absolutely, because the server
-// is shared with whatever else is using it.
+// behind per case per run, and nothing in the report would say so. The run
+// connects as a role of its own, so the databases it owns are the ones it
+// created, whatever else shares the server.
 func TestRunMigrationTest_AScratchDatabaseIsRemovedAfterTheRun(t *testing.T) {
 	c := qt.New(t)
 	serverURL := dbtarget.URL(c, dbtarget.PostgreSQL)
-
-	before := scratchDatabaseCount(c, serverURL)
+	role, roleURL := createRole(c, serverURL, "CREATEDB")
 
 	report, err := dbtest.RunMigrationTest(context.Background(), dbtest.Options{
 		Runtime: must.Must(builtin.New()),
-		DBURL:   serverURL,
+		DBURL:   roleURL,
 		Cases: []dbtest.Case{{
 			Name:     "leaves nothing",
 			Parallel: true,
@@ -88,5 +87,5 @@ func TestRunMigrationTest_AScratchDatabaseIsRemovedAfterTheRun(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(report.Failed(), qt.IsFalse)
-	c.Assert(scratchDatabaseCount(c, serverURL), qt.Equals, before)
+	c.Assert(scratchDatabasesOf(c, serverURL, role), qt.HasLen, 0)
 }

@@ -69,7 +69,7 @@ func runParallelCases(
 	wg.Wait()
 
 	if err := errors.Join(errs...); err != nil {
-		return nil, err
+		return nil, withWarnings(err, results)
 	}
 	// A case that produced neither a result nor an error would leave a zero
 	// CaseResult in the report: unnamed, not passed, not skipped. Reporting a
