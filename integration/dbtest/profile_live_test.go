@@ -186,6 +186,8 @@ func TestProfile_StorageChangesWithoutARewriteEvent(t *testing.T) {
 					step := report.Cases[0].Profile.Steps[0]
 					c.Assert(step.Outcome, qt.Equals, "passed", qt.Commentf("report: %s", report.Text()))
 					c.Assert(step.Rewrites.Count, qt.DeepEquals, new(test.wantRewrites))
+					c.Assert(step.Rewrites.Tables, qt.IsNotNil)
+					c.Assert(step.Rewrites.Tables, qt.HasLen, int(test.wantRewrites))
 					c.Assert(step.Storage.State, qt.Equals, dbtest.MetricMeasured)
 					c.Assert(step.Storage.Changed, qt.DeepEquals, test.wantChanged, qt.Commentf("report: %s", report.Text()))
 					c.Assert(violationRules(report.Cases[0].Profile), qt.DeepEquals, test.wantRules)

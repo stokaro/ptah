@@ -303,8 +303,11 @@ type RewriteProfile struct {
 	// including one in a transaction that rolled back. It is present only
 	// when State is [MetricMeasured] or [MetricPartial].
 	Count *int64 `json:"count,omitempty"`
-	// Tables lists the rewrites the server identified.
-	Tables []RewrittenTable `json:"tables,omitempty"`
+	// Tables lists the rewrites the server identified. When State is
+	// [MetricMeasured] or [MetricPartial] it is non-nil, and JSON carries it
+	// as a list, empty when the server identified none. Otherwise it is nil
+	// and absent from JSON.
+	Tables []RewrittenTable `json:"tables,omitzero"`
 }
 
 // StorageProfile lists the tables, TOAST relations and indexes that existed

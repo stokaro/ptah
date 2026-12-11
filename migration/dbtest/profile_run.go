@@ -501,6 +501,7 @@ func (p *caseProfiler) rewriteProfile(
 	}
 	names := relationNames(before, after)
 	profile.Count = new(rewrites.Count)
+	profile.Tables = make([]RewrittenTable, 0, len(rewrites.Events))
 	for _, event := range rewrites.Events {
 		name, found := names[event.Relation]
 		if !found {
