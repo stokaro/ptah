@@ -167,8 +167,8 @@ func TestCheckpointShadowReplaysABareReplicatedHistoryE2E(t *testing.T) {
 
 			written := runPtahIn(c, checkpoint...)
 			// A fresh database bootstraps from the newest checkpoint, so this
-			// run replays the checkpoint file, which names the replica path
-			// the server reported for the bare engine.
+			// run replays the checkpoint file, which writes the bare engine:
+			// the table's path and replica name are the server's defaults.
 			replayed := runPtahIn(c, append(checkpoint, "--version", "4", "--dry-run")...)
 
 			c.Assert(written.ExitCode, qt.Equals, 0, historyComment(written))
@@ -176,7 +176,7 @@ func TestCheckpointShadowReplaysABareReplicatedHistoryE2E(t *testing.T) {
 			checkpointUp, err := os.ReadFile(filepath.Join(dir, "0000000003_checkpoint.checkpoint.up.sql"))
 			c.Assert(err, qt.IsNil)
 			c.Assert(string(checkpointUp), qt.Matches,
-				`(?s).*CREATE TABLE `+"`events`"+` .*ENGINE = ReplicatedMergeTree\('/clickhouse/tables/\{uuid\}/\{shard\}', '\{replica\}'\).*`)
+				`(?s).*CREATE TABLE `+"`events`"+` .*ENGINE = ReplicatedMergeTree ORDER BY .*`)
 			c.Assert(catalogReadBack(c, shadow, []string{heldTables, leakedReplicaPaths}),
 				qt.DeepEquals, [][]string{{}, {"0"}})
 		})

@@ -247,6 +247,89 @@ func TestClickHouseWorkloadDropMigrationsE2E(t *testing.T) {
 	c.Assert(catalogReadBack(c, url, reads), qt.DeepEquals, [][]string{{p + "root"}, {"marker"}})
 }
 
+// TestClickHouseWorkloadDropMigrationsE2E_ReadsEverySpellingTheServerReads
+// runs a migration that creates a table and drops a workload that still has a
+// child, the drop written in a spelling the server reads as that workload.
+// Measured on 26.11.9, the server reads a name in typographic double quotes
+// and a backticked name's \x escape as the name, runs the statements a
+// PARALLEL WITH group joins, nests block comments and reads a form feed and a
+// vertical tab as white space. The check reads each the same way and refuses
+// the run before its first statement, so the table is not created and the
+// workloads stay as they are; read any other way, the table is created and the
+// server refuses the drop part of the way through the run, or the check
+// refuses a statement it calls unreadable.
+func TestClickHouseWorkloadDropMigrationsE2E_ReadsEverySpellingTheServerReads(t *testing.T) {
+	for _, test := range []struct{ name, body string }{
+		{"typographic double quotes", "CREATE TABLE marker (id UInt64) ENGINE = MergeTree ORDER BY id;\nDROP WORKLOAD \u201cP_team\u201d;\n"},
+		{"a hexadecimal escape in a backticked name", "CREATE TABLE marker (id UInt64) ENGINE = MergeTree ORDER BY id;\nDROP WORKLOAD `P_\\x74eam`;\n"},
+		{"a PARALLEL WITH group", "CREATE TABLE marker (id UInt64) ENGINE = MergeTree ORDER BY id PARALLEL WITH DROP WORKLOAD P_team;\n"},
+		{"a nested block comment", "CREATE TABLE marker (id UInt64) ENGINE = MergeTree ORDER BY id;\nDROP WORKLOAD /* a /* b */ c */ P_team;\n"},
+		{"a form feed and a vertical tab", "CREATE TABLE marker (id UInt64) ENGINE = MergeTree ORDER BY id;\nDROP\fWORKLOAD\vP_team;\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			conn := connectDevDialect(c, url)
+			p := "ps" + strconv.FormatInt(time.Now().UnixNano(), 36) + "_"
+			dropWorkloadEntitiesOnCleanup(c, conn, p, "DROP WORKLOAD IF EXISTS "+p+"member", "DROP WORKLOAD IF EXISTS "+p+"team")
+			rebuildExec(c, conn, "CREATE WORKLOAD "+p+"team", "CREATE WORKLOAD "+p+"member IN "+p+"team")
+			dir := filepath.Join(c.TempDir(), "migrations")
+			c.Assert(os.MkdirAll(dir, 0o755), qt.IsNil)
+			body := strings.ReplaceAll(test.body, "P_", p)
+			c.Assert(os.WriteFile(filepath.Join(dir, "20240101000001_team.up.sql"), []byte(body), 0o600), qt.IsNil)
+
+			refused := runPtahIn(c, "migrations", "up", "--db-url", url, "--migrations-dir", dir)
+
+			c.Assert(catalogReadBack(c, url, []string{
+				"SELECT name FROM system.workloads WHERE startsWith(name, '" + p + "') ORDER BY name",
+				"SELECT name FROM system.tables WHERE database = currentDatabase() AND name = 'marker'",
+			}), qt.DeepEquals, [][]string{{p + "member", p + "team"}, {}})
+			c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(refused.Stderr, qt.Contains, "20240101000001_team.up.sql drops workload "+p+"team while workloads remain below it "+
+				"at that point of the run: "+p+"member (held by the server); ")
+		})
+	}
+}
+
+// TestClickHouseWorkloadDropMigrationsE2E_ChecksAGroupInEitherOrder runs a
+// migration whose PARALLEL WITH group moves a child to another parent and
+// drops its old parent. The server runs the group's statements in no order it
+// states: measured on 26.11.9, it refused the same group in 15 of 30 runs with
+// code 36, after the statements before it had run. The check reads the drop
+// against the entities before the group as well as after its creations, and
+// refuses the run before its first statement, so the table is not created and
+// the workloads stay as they are.
+func TestClickHouseWorkloadDropMigrationsE2E_ChecksAGroupInEitherOrder(t *testing.T) {
+	c := qt.New(t)
+	url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	conn := connectDevDialect(c, url)
+	p := "pg" + strconv.FormatInt(time.Now().UnixNano(), 36) + "_"
+	dropWorkloadEntitiesOnCleanup(c, conn, p,
+		"DROP WORKLOAD IF EXISTS "+p+"c", "DROP WORKLOAD IF EXISTS "+p+"p", "DROP WORKLOAD IF EXISTS "+p+"q", "DROP WORKLOAD IF EXISTS "+p+"all")
+	rebuildExec(c, conn,
+		"CREATE WORKLOAD "+p+"all",
+		"CREATE WORKLOAD "+p+"p IN "+p+"all",
+		"CREATE WORKLOAD "+p+"q IN "+p+"all",
+		"CREATE WORKLOAD "+p+"c IN "+p+"p",
+	)
+	dir := filepath.Join(c.TempDir(), "migrations")
+	c.Assert(os.MkdirAll(dir, 0o755), qt.IsNil)
+	body := "CREATE TABLE marker (id UInt64) ENGINE = MergeTree ORDER BY id;\n" +
+		"CREATE OR REPLACE WORKLOAD " + p + "c IN " + p + "q PARALLEL WITH DROP WORKLOAD " + p + "p;\n"
+	c.Assert(os.WriteFile(filepath.Join(dir, "20240101000001_move.up.sql"), []byte(body), 0o600), qt.IsNil)
+
+	refused := runPtahIn(c, "migrations", "up", "--db-url", url, "--migrations-dir", dir)
+
+	c.Assert(catalogReadBack(c, url, []string{
+		"SELECT name FROM system.workloads WHERE startsWith(name, '" + p + "') ORDER BY name",
+		"SELECT name FROM system.workloads WHERE name = '" + p + "c' AND position(create_query, ' IN " + p + "p') > 0",
+		"SELECT name FROM system.tables WHERE database = currentDatabase() AND name = 'marker'",
+	}), qt.DeepEquals, [][]string{{p + "all", p + "c", p + "p", p + "q"}, {p + "c"}, {}})
+	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(refused.Stderr, qt.Contains, "20240101000001_move.up.sql drops workload "+p+"p while workloads remain below it "+
+		"at that point of the run: "+p+"c (held by the server); ")
+}
+
 // uncheckedDrops is the start of the warning a run that drops a workload
 // entity prints when the account may not read the server's entities.
 const uncheckedDrops = "Could not read the server's ClickHouse workload entities, so the drops of this run are not checked against them"

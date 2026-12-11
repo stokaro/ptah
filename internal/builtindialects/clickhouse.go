@@ -105,7 +105,9 @@ func clickHouse() descriptor.Dialect {
 		DDLTransactions: "no_transaction",
 		RevisionTable:   clickHouseRevisionTable(),
 
-		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeReferenced},
+		// Measured on 24.10 and 26.11: DROP OWNED BY is a syntax error (code
+		// 62), and DROP ROLE IF EXISTS is accepted for an absent role.
+		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeReferenced, DropIfExists: true},
 		// String literals process C-style backslash escapes. A plain UPDATE
 		// answers "Lightweight updates are not supported" unless the table
 		// carries a materialized _block_number column, which a reference
@@ -137,17 +139,26 @@ func clickHouse() descriptor.Dialect {
 		Quoting: descriptor.Quoting{Style: descriptor.QuoteBacktick},
 
 		// Cleanup: what a development database cleanup reads.
-		// The writer drops tables, views and materialized views, and the
-		// reader already reports both revision tables.
+		// The writer drops every view, dictionary and table, the reader
+		// reports tables, views and materialized views and both revision
+		// tables, and the writer's cleanup catalog lists the rest.
 		Cleanup: descriptor.Cleanup{
 			Views:             true,
 			MaterializedViews: true,
 			Sync:              true,
+			// The limits on a dropped table's and partition's size, which
+			// a server's configuration can set below what a replay wrote
+			// (internal/clickhouselimits.DropSizeSettings).
+			DropSettings: "SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0",
 		},
 
 		// Lint: what migration lint reads.
 		Lint: descriptor.Lint{
 			Analyzed: true,
+			// Lint reads comments, strings and names as the migrator splits
+			// them: nested block comments, line comments that end at a line
+			// feed, typographic quotes and heredocs.
+			Scanner: "lexer",
 			NotNullConsequence: "ClickHouse runs the change as a mutation that fails on the first NULL (CANNOT_INSERT_NULL_IN_ORDINARY_COLUMN) and " +
 				"stays unfinished while the column is already declared non-Nullable, so every read of the table fails with the same " +
 				"error until the mutation is killed and the column modified back to Nullable; a DEFAULT in the clause does not rescue the NULL",
@@ -198,6 +209,16 @@ func clickHouse() descriptor.Dialect {
 			// and before DEL. A reader with MySQL's escapes reads x5f and a,
 			// and compares a name or a path the server reads another way.
 			ControlAndHexEscapes: true,
+			// 26.11.2 and 24.10.4 skip these between tokens, and no other
+			// character of the Unicode categories Zs, Zl, Zp and Cf: measured
+			// with `SELECT 1<c>+<c>1`, `SELECT<c>x<c>FROM<c>db.t` and `SELECT
+			// f<c>(1)` for each of them. U+180E, U+200B to U+200D, U+2060 and
+			// U+FEFF are format characters that White_Space leaves out, so a
+			// reader of White_Space reads `remote\u200b(` as a name and an
+			// operator where the server calls remote. U+1680 is White_Space,
+			// and both lines refuse it.
+			Whitespace: "\u0085\u00a0\u180e\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a" +
+				"\u200b\u200c\u200d\u2028\u2029\u202f\u205f\u2060\u3000\ufeff",
 		},
 		// Measured on ClickHouse 26.10: MODIFY COLUMN cuts a Decimal, a Decimal under
 		// an integer, a DateTime64 and a Time64 to the new digits and succeeds, and

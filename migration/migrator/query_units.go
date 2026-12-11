@@ -190,20 +190,17 @@ func (g bodyGrammar) refuse(sqlText string) error {
 }
 
 // refuseCommentedOut returns why a run must not start sqlText: a body that
-// ends inside a block comment ([sqlutil.VerifyCommentsTerminated]), or one with
-// a line comment that holds a carriage return no line feed follows
-// ([sqlutil.VerifyLineCommentEnds]). Either makes statements comment text the
-// server never runs, which the split would drop and the run record as
-// applied. A provider that splits migration bodies reads the comments of its
+// ends inside a block comment, or one with a line comment that holds a
+// carriage return no line feed follows ([sqlutil.VerifyCommentsEnd]). Either
+// makes statements comment text the server never runs, which the split would
+// drop and the run record as applied. Both lint commands report the same
+// bodies. A provider that splits migration bodies reads the comments of its
 // engine itself.
 func (g bodyGrammar) refuseCommentedOut(sqlText string) error {
 	if g.units != nil {
 		return nil
 	}
-	if err := sqlutil.VerifyCommentsTerminated(sqlText, g.dialect); err != nil {
-		return err
-	}
-	return sqlutil.VerifyLineCommentEnds(sqlText, g.dialect)
+	return sqlutil.VerifyCommentsEnd(sqlText, g.dialect)
 }
 
 // commitsWithCheckpoint reports whether the unit at index, counted from one,

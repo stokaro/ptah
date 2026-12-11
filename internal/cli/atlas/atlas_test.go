@@ -86,6 +86,92 @@ func TestSchemaCleanScopeRefusesExcludingAnExplicitSchemaSequenceFromItsDefaultS
 		`owned sequence "app\.users_id_seq" cannot be excluded while its owning table "app\.users" is selected; exclude the table instead`)
 }
 
+// clickHouseStoragePlan is a ClickHouse cleanup plan of a materialized view,
+// the storage table it owns, and a table the view reads.
+func clickHouseStoragePlan() schemaclean.Plan {
+	return schemaclean.PlanFromObjects([]schemaclean.Object{
+		{Type: schemaclean.ObjectTypeMaterializedView, Schema: "ptah_test", Name: "mv"},
+		{
+			Type: schemaclean.ObjectTypeTable, Schema: "ptah_test", Table: "mv", Name: ".inner_id.u1", Implicit: true,
+			Command: "DROP TABLE IF EXISTS `ptah_test`.`.inner_id.u1` SYNC",
+		},
+		{Type: schemaclean.ObjectTypeTable, Schema: "ptah_test", Name: "src"},
+	}, "clickhouse")
+}
+
+// A ClickHouse materialized view's storage table rides with its view: an
+// exclusion of the view keeps the storage, and an inclusion of the view takes
+// it, so a selection never drops the storage of a view it keeps. A pattern
+// cannot spell the storage's name, whose dots separate the parts of a pattern,
+// so the refusals below reach it with a glob.
+func TestSchemaCleanScopeCarriesAViewStorageWithItsView(t *testing.T) {
+	tests := []struct {
+		name  string
+		scope atlasfilter.Scope
+		want  []string
+	}{
+		{
+			name:  "the view excluded",
+			scope: atlasfilter.Scope{Selections: ownerSelections(), Exclude: []string{"mv"}, DefaultSchema: "ptah_test"},
+			want:  []string{"src"},
+		},
+		{
+			name:  "the view included",
+			scope: atlasfilter.Scope{Selections: ownerSelections(), Include: []string{"mv"}, DefaultSchema: "ptah_test"},
+			want:  []string{"mv", ".inner_id.u1"},
+		},
+		{
+			name:  "the table the view reads excluded",
+			scope: atlasfilter.Scope{Selections: ownerSelections(), Exclude: []string{"src"}, DefaultSchema: "ptah_test"},
+			want:  []string{"mv", ".inner_id.u1"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, _, err := scopeAtlasSchemaCleanPlan(clickHouseStoragePlan(), test.scope, "clickhouse")
+
+			c.Assert(err, qt.IsNil)
+			names := make([]string, 0, len(got.Objects))
+			for _, object := range got.Objects {
+				names = append(names, object.Name)
+			}
+			c.Assert(names, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+func TestSchemaCleanScopeRefusesAViewStorageApartFromItsView(t *testing.T) {
+	tests := []struct {
+		name  string
+		scope atlasfilter.Scope
+		want  string
+	}{
+		{
+			name:  "the storage included alone",
+			scope: atlasfilter.Scope{Selections: ownerSelections(), Include: []string{"*u1"}, DefaultSchema: "ptah_test"},
+			want:  `owned table "ptah_test\.\.inner_id\.u1" cannot be selected independently; select its owning materialized view "ptah_test\.mv"`,
+		},
+		{
+			name:  "the storage excluded",
+			scope: atlasfilter.Scope{Selections: ownerSelections(), Exclude: []string{"*u1"}, DefaultSchema: "ptah_test"},
+			want: `owned table "ptah_test\.\.inner_id\.u1" cannot be excluded while its owning materialized view "ptah_test\.mv" ` +
+				`is selected; exclude the materialized view instead`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, _, err := scopeAtlasSchemaCleanPlan(clickHouseStoragePlan(), test.scope, "clickhouse")
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(got.Objects, qt.IsNil)
+		})
+	}
+}
+
 func TestSchemaCleanScopeUsesRestrictForASelectedPostgresTable(t *testing.T) {
 	c := qt.New(t)
 	plan := schemaclean.PlanFromObjects([]schemaclean.Object{

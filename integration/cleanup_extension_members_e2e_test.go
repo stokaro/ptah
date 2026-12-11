@@ -55,9 +55,9 @@ func TestCleanupPlanLeavesOutExtensionMembersE2E(t *testing.T) {
 
 	c.Assert(plan.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", plan.Stdout, plan.Stderr))
 	c.Assert(plannedCleanupChanges(plan.Stdout), qt.DeepEquals, []string{
-		`DROP FUNCTION IF EXISTS "f"(i integer) RESTRICT`,
-		`DROP OPERATOR IF EXISTS public.===(integer, integer) RESTRICT`,
 		`DROP TABLE IF EXISTS "t" RESTRICT`,
+		`DROP OPERATOR IF EXISTS public.===(integer, integer) RESTRICT`,
+		`DROP FUNCTION IF EXISTS "f"(i integer) RESTRICT`,
 	}, qt.Commentf("stdout:\n%s", plan.Stdout))
 }
 

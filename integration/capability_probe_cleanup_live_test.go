@@ -1,0 +1,78 @@
+//go:build integration
+
+package integration_test
+
+import (
+	"slices"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/capabilityprobe"
+	"ptah.run/internal/dbtarget"
+)
+
+// A probe run removes what it created, and no statement of its cleanup is
+// refused: the report's cleanup is where a reader looks to see the server was
+// left as it was found, so a refusal there is a false finding. The probe
+// creates a role on ClickHouse and PostgreSQL, and removes it with the drop
+// the engine has: DROP OWNED BY first on PostgreSQL, where the role's grant
+// on a table of the namespace blocks DROP ROLE, and DROP ROLE IF EXISTS alone
+// on ClickHouse, which refuses DROP OWNED BY with code 62 on 24.10 and 26.11.
+//
+// The ClickHouse rows run on the servers whose configuration limits the size
+// of a dropped table, so the probe's DROP DATABASE of its namespace, which
+// holds rows, has to carry the drop settings too. No other test shares those
+// servers with a package running beside this one; the probe creates
+// server-wide objects, and a database holding views that another test's
+// realm cleanup would read as a dependency it cannot see. Each row runs in a
+// scratch database, since the namespace of PostgreSQL is a schema of the
+// database the URL names.
+func TestCapabilityProbeCleanupRefusesNothingLive(t *testing.T) {
+	tests := []struct {
+		name         string
+		engine       dbtarget.Engine
+		dropDatabase string
+		dropsOwned   bool
+		leftovers    string
+	}{
+		{
+			name: "ClickHouse 26.11", engine: dbtarget.ClickHouseDropLimit, dropDatabase: limitedDropDatabase,
+			leftovers: "SELECT toInt64((SELECT count() FROM system.roles WHERE startsWith(name, 'ptah_capprobe')) + " +
+				"(SELECT count() FROM system.databases WHERE startsWith(name, 'ptah_capprobe')))",
+		},
+		{
+			name: "ClickHouse 24.10", engine: dbtarget.ClickHouse2410DropLimit, dropDatabase: limitedDropDatabase,
+			leftovers: "SELECT toInt64((SELECT count() FROM system.roles WHERE startsWith(name, 'ptah_capprobe')) + " +
+				"(SELECT count() FROM system.databases WHERE startsWith(name, 'ptah_capprobe')))",
+		},
+		{
+			name: "PostgreSQL", engine: dbtarget.PostgreSQL, dropDatabase: "DROP DATABASE IF EXISTS %s WITH (FORCE)",
+			dropsOwned: true,
+			leftovers: "SELECT (SELECT count(*) FROM pg_roles WHERE starts_with(rolname, 'ptah_capprobe')) + " +
+				"(SELECT count(*) FROM pg_namespace WHERE starts_with(nspname, 'ptah_capprobe'))",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), test.dropDatabase, renameInPath)
+
+			report, err := capabilityprobe.Run(c.Context(), target)
+
+			c.Assert(err, qt.IsNil)
+			refused := slices.DeleteFunc(slices.Clone(report.Cleanup), func(attempt capabilityprobe.Attempt) bool { return attempt.Accepted })
+			c.Assert(refused, qt.HasLen, 0, qt.Commentf("%s", refused))
+			statements := make([]string, 0, len(report.Cleanup))
+			for _, attempt := range report.Cleanup {
+				statements = append(statements, attempt.Statement)
+			}
+			c.Assert(slices.Contains(statements, "DROP OWNED BY ptah_capprobe_role"), qt.Equals, test.dropsOwned, qt.Commentf("%q", statements))
+			c.Assert(statements, qt.Contains, "DROP ROLE IF EXISTS ptah_capprobe_role")
+			var left int64
+			c.Assert(connectDevDialect(c, target).QueryRowContext(c.Context(), test.leftovers).Scan(&left), qt.IsNil)
+			c.Assert(left, qt.Equals, int64(0))
+		})
+	}
+}

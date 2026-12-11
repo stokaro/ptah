@@ -58,10 +58,16 @@ type Cleanup struct {
 	// VIEW and DROP SEQUENCE end with RESTRICT, and a routine is dropped by
 	// its parameter list with RESTRICT.
 	Restrict bool `json:"restrict,omitempty"`
-	// Sync reports that DROP TABLE and DROP VIEW end with SYNC, so the drop
+	// Sync reports that every drop of a cleanup ends with SYNC, so the drop
 	// returns once the data is gone, and that a materialized view is dropped
 	// with DROP VIEW, the engine's only statement for it.
 	Sync bool `json:"sync,omitempty"`
+	// DropSettings is the SETTINGS clause every drop of a cleanup ends with,
+	// after SYNC ([Cleanup.DropTail]): of a table, a view, a dictionary, a
+	// revision table after a replay and a scratch database. Empty means none.
+	// On ClickHouse it lifts the limits on the size of a dropped table, which
+	// a server's configuration can set below the size of what a replay wrote.
+	DropSettings string `json:"drop_settings,omitempty"`
 	// ForeignKeyDrop is the clause that drops a foreign key from its table,
 	// "DROP CONSTRAINT" when empty.
 	ForeignKeyDrop string `json:"foreign_key_drop,omitempty"`
@@ -71,6 +77,22 @@ type Cleanup struct {
 	// ViewsFirst reports that the writer drops views before the foreign keys
 	// and tables they read, and routines after the tables.
 	ViewsFirst bool `json:"views_first,omitempty"`
+}
+
+// DropTail is the end of every DROP that Ptah's own cleanup runs on the
+// engine, whatever it drops: " SYNC" where Sync holds, then DropSettings,
+// each after one space. The zero value answers "". The drop of an object
+// that refuses dependents adds RESTRICT on its own; DropTail does not carry
+// it, since a DROP DATABASE takes no RESTRICT.
+func (c Cleanup) DropTail() string {
+	tail := ""
+	if c.Sync {
+		tail = " SYNC"
+	}
+	if c.DropSettings != "" {
+		tail += " " + c.DropSettings
+	}
+	return tail
 }
 
 // validateCleanup checks the fields declared in this file.

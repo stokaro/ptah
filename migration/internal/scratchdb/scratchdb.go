@@ -208,10 +208,20 @@ func dropDatabase(ctx context.Context, baseURL, name string) error {
 			return nil
 		}
 	}
-	if _, err := connection.ExecContext(ctx, "DROP DATABASE "+name); err != nil {
+	if _, err := connection.ExecContext(ctx, dropDatabaseStatement(dialect, name)); err != nil {
 		return fmt.Errorf("drop scratch database %s: %w", name, err)
 	}
 	return nil
+}
+
+// dropDatabaseStatement is the DROP DATABASE of name on an engine with no
+// removal of its own. It ends as every drop of the engine's cleanup does
+// (descriptor.Cleanup.DropTail), so a scratch database goes the way the
+// cleanup drops one: on ClickHouse with SYNC and the settings that lift the
+// limits on the size of a dropped table.
+func dropDatabaseStatement(dialect, name string) string {
+	described, _ := platform.Lookup(dialect)
+	return "DROP DATABASE " + name + described.Cleanup.DropTail()
 }
 
 // scratchName is the identifier a scratch database carries.

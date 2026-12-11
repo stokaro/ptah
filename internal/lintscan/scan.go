@@ -71,6 +71,14 @@ type Mode struct {
 	// already reads them, so the linter reads what the migrator runs rather
 	// than keeping a second YQL scanner.
 	yql bool
+	// lexed reads the text with the shared lexer and the dialect's lexical
+	// facts instead of this file's scanner (ClickHouse), as the migrator's
+	// splitter reads it. ClickHouse nests block comments, ends a line comment
+	// only at a line feed, and reads typographic quotes and heredocs, and a
+	// scanner that reads any of them otherwise reads text inside a comment as
+	// a statement, or a statement as a comment: measured on 26.11 and 24.10,
+	// `SELECT 1 /* /* */ , 2 */` returns one column.
+	lexed bool
 	// batchSeparator is the word that ends a batch on a line of its own, such
 	// as SQL Server's GO (descriptor.Scripts.BatchSeparator), or "" for a
 	// dialect whose scripts have none. It ends the statement before it as a
@@ -121,6 +129,8 @@ func ForDialect(dialect string) Mode {
 		mode.dollarQuotes, mode.nestedComments = true, true
 	case "yql":
 		mode.yql = true
+	case "lexer":
+		mode.lexed = true
 	default:
 		mode.execComments, mode.dollarQuotes = true, true
 	}
@@ -175,6 +185,9 @@ func scanSQL(input string, mode Mode) []lintToken {
 	}
 	if mode.transactSQL {
 		return scanDialect(input, mode.dialect, transactSQLTokenKind)
+	}
+	if mode.lexed {
+		return scanDialect(input, mode.dialect, lexedTokenKind)
 	}
 	var toks []lintToken
 	n := len(input)
@@ -423,6 +436,33 @@ func scanDialect(input, dialect string, kind func(lexer.Token) lintTokenKind) []
 		begin, end := start+token.Start, start+token.End
 		toks = append(toks, lintToken{kind: kind(token), text: input[begin:end], start: begin, end: end, line: line})
 		line += strings.Count(input[begin:end], "\n")
+	}
+}
+
+// lexedTokenKind is the scanner kind of one token of the shared lexer read
+// with a dialect's lexical facts. A name in backticks, double quotes or
+// typographic double quotes is a quoted identifier, the last two of which the
+// lexer reads as strings and identifiers; every other identifier is a word.
+func lexedTokenKind(token lexer.Token) lintTokenKind {
+	switch token.Type {
+	case lexer.TokenWhitespace:
+		return tokWhitespace
+	case lexer.TokenComment:
+		return tokComment
+	case lexer.TokenString:
+		if strings.HasPrefix(token.Value, `"`) || strings.HasPrefix(token.Value, "\u201c") {
+			return tokQuotedIdent
+		}
+		return tokString
+	case lexer.TokenSemicolon:
+		return tokSemicolon
+	case lexer.TokenIdentifier:
+		if strings.HasPrefix(token.Value, "`") || strings.HasPrefix(token.Value, "\u201c") {
+			return tokQuotedIdent
+		}
+		return tokWord
+	default:
+		return tokOp
 	}
 }
 

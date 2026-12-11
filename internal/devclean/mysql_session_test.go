@@ -3,6 +3,7 @@ package devclean_test
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"slices"
 	"strings"
 
@@ -36,11 +37,13 @@ func (replaySession) QueryRowContext(_ context.Context, query string, args ...an
 // only the PostgreSQL family reads, the SQL Server guard's read of its
 // database, and its question whether a name is a database the session
 // reaches, then the ClickHouse guard's read of its database's engine, of
-// the server's default replica path and of its Keeper connections. A query
-// holding none of them is the MySQL or MariaDB guard's.
+// the server's default replica path, of its Keeper connections, of the
+// settings the session changes, of the drop sizes it cannot change, of its
+// settings and of its MergeTree settings. A query holding none of them is the
+// MySQL or MariaDB guard's.
 var replaySessionMarkers = []string{
 	"standard_conforming_strings", "DB_NAME()", "HAS_DBACCESS", "system.databases", "default_replica_path",
-	"zookeeper_connection",
+	"zookeeper_connection", "WHERE changed", "readonly != 0", "system.settings", "system.merge_tree_settings",
 }
 
 // replaySessionAnswers are the rows of the session guards' queries, by the
@@ -50,7 +53,10 @@ var replaySessionMarkers = []string{
 // search path, the rules and the database, and a catalog that names nothing
 // leaves the guard to the rule it reads without a session; a SQL Server guard
 // reads the database, and learns that the session reaches every database, so
-// that every name of another database is refused.
+// that every name of another database is refused; a ClickHouse guard learns
+// that the session changes no setting, filters no table and can change both
+// drop sizes, and reads a few settings with their types, and the MergeTree
+// settings.
 var replaySessionAnswers = map[int]dataext.Row{
 	-1: replaySessionRow{"utf8mb4", "replay@%", "[]"},
 	0: replaySessionRow{
@@ -63,6 +69,10 @@ var replaySessionAnswers = map[int]dataext.Row{
 	3: replaySessionRow{"Atomic"},
 	4: replaySessionRow{"/clickhouse/tables/{uuid}/{shard}"},
 	5: countRow{},
+	6: replaySessionRow{hex.EncodeToString([]byte("{}")) + "\n"},
+	7: replaySessionRow{""},
+	8: replaySessionRow{"max_threads\tMaxThreads\nmutations_sync\tUInt64\nformat_schema_source\tString"},
+	9: replaySessionRow{"index_granularity\nstorage_policy"},
 }
 
 type replaySessionRow []string

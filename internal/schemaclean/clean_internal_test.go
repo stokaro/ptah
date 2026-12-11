@@ -126,6 +126,50 @@ func TestPlanExecutionOrdersSameKindDependentsByCatalogDepth(t *testing.T) {
 	c.Assert(changeNames(plan.executionChanges), qt.DeepEquals, []string{"z_child", "a_base"})
 }
 
+// Where the catalog gives every object a depth, as ClickHouse's loading
+// dependencies do, the depths order the drops across kinds: the
+// Dictionary-engine table before the dictionary it reads, though a
+// dictionary's kind goes before a table's. ExecutionChanges, which db drop-all
+// prints, returns the same order. A depth missing from one object leaves the
+// kinds to order the plan, as on PostgreSQL.
+func TestPlanExecutionOrdersEveryKindByDepthWhereEveryObjectHasOne(t *testing.T) {
+	objects := []Object{
+		{Type: ObjectTypeDictionary, Schema: "ptah_test", Name: "lookup"},
+		{Type: ObjectTypeTable, Schema: "ptah_test", Name: "lookup_table"},
+		{Type: ObjectTypeTable, Schema: "ptah_test", Name: "source"},
+	}
+	tests := []struct {
+		name   string
+		depths map[executionObjectIdentity]int
+		want   []string
+	}{
+		{
+			name: "every object has a depth",
+			depths: map[executionObjectIdentity]int{
+				objectExecutionIdentity(objects[0]): 2, objectExecutionIdentity(objects[1]): 3, objectExecutionIdentity(objects[2]): 1,
+			},
+			want: []string{"lookup_table", "lookup", "source"},
+		},
+		{
+			name: "one object has none",
+			depths: map[executionObjectIdentity]int{
+				objectExecutionIdentity(objects[0]): 2, objectExecutionIdentity(objects[1]): 3,
+			},
+			want: []string{"lookup", "lookup_table", "source"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			plan := planFromObjects(objects, "clickhouse", test.depths)
+
+			c.Assert(changeNames(plan.ExecutionChanges()), qt.DeepEquals, test.want)
+			c.Assert(changeNames(plan.Changes), qt.DeepEquals, []string{"lookup", "lookup_table", "source"})
+		})
+	}
+}
+
 func TestPostgresFamilyScopedExecutionRetriesSelectedDependencies(t *testing.T) {
 	c := qt.New(t)
 	tx := &cleanupRetryTransaction{

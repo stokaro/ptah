@@ -32,6 +32,7 @@ const (
 	ObjectTypeCollation        = "collation"
 	ObjectTypeComposite        = "composite"
 	ObjectTypeDefaultPrivilege = "default_privilege"
+	ObjectTypeDictionary       = "dictionary"
 	ObjectTypeDomain           = "domain"
 	ObjectTypeEnum             = "enum"
 	ObjectTypeEvent            = "event"
@@ -356,6 +357,14 @@ func ApplyPlanWithOptions(
 		}
 	}
 	return applyPlanChanges(ctx, conn.Writer(), changes)
+}
+
+// ExecutionChanges returns the plan's changes in the order [ApplyPlan] runs
+// them, dependents before the objects they depend on, where [Plan.Changes] is
+// the alphabetical report. On ClickHouse it is the order the writer's reset
+// drops in too. The slice is a copy.
+func (p Plan) ExecutionChanges() []Change {
+	return slices.Clone(executableChanges(p))
 }
 
 func executableChanges(plan Plan) []Change {
@@ -756,12 +765,12 @@ func changesFromObjects(objects []Object, dialect string) []Change {
 // else. Its reader does populate Views, but the writer never drops them, so
 // views must stay out of the plan.
 //
-// ClickHouse — internal/dbschema/clickhouse/writer.go, DropAllTables selects
-// from system.tables twice: once for `engine IN ('View', 'MaterializedView')`,
-// which it drops with DROP VIEW, and once for persistent table engines with
-// `engine NOT LIKE '%View'`, which it drops with DROP TABLE. So it drops
-// tables, views and materialized views. LiveView and WindowView stay out of
-// both the writer and this plan because the reader never reports them.
+// ClickHouse — internal/dbschema/clickhouse/writer.go, DropAllTables lists
+// every persistent object of the current database from system.tables and
+// drops each with DROP VIEW, DROP DICTIONARY or DROP TABLE. The reader reports
+// the tables of the engines that keep rows, views and materialized views; the
+// writer's catalog (internal/dbschema/clickhouse/cleanup_catalog.go) lists the
+// rest: tables of every other engine, dictionaries, live and window views.
 //
 // Oracle — internal/dbschema/oracle/writer.go, DropAllTables ->
 // cleanupObjects, which reads USER_OBJECTS for tables, views, materialized
@@ -1128,7 +1137,8 @@ func planObjects(listed []dbreset.CleanupObject, dialect string) ([]Object, erro
 // objectTypes returns every object kind a cleanup plan can name.
 func objectTypes() []string {
 	return []string{
-		ObjectTypeAggregate, ObjectTypeCollation, ObjectTypeComposite, ObjectTypeDefaultPrivilege, ObjectTypeDomain,
+		ObjectTypeAggregate, ObjectTypeCollation, ObjectTypeComposite, ObjectTypeDefaultPrivilege, ObjectTypeDictionary,
+		ObjectTypeDomain,
 		ObjectTypeEnum, ObjectTypeEvent, ObjectTypeForeignKey, ObjectTypeForeignTable, ObjectTypeFunction,
 		ObjectTypeMaterializedView, ObjectTypeOperator, ObjectTypeOperatorClass, ObjectTypeOperatorFamily,
 		ObjectTypeProcedure, ObjectTypeRange, ObjectTypeSequence, ObjectTypeSynonym,
@@ -1442,13 +1452,21 @@ func sortObjects(objects []Object) {
 // PostgreSQL view depth orders same-kind dependents before their dependencies.
 // MySQL and MariaDB use the same broad relation order but destroy stored
 // programs after tables, matching their cleanup writer.
+//
+// Where the catalog gives every object a depth, the depths are the whole
+// order and the kinds order nothing: ClickHouse's depths come from the loading
+// dependencies its reset drops by, which put a Dictionary-engine table before
+// the dictionary it reads and that dictionary before the table it reads.
 func sortExecutionObjects(
 	objects []Object,
 	dialect string,
 	executionDepths map[executionObjectIdentity]int,
 ) {
+	byDepthAlone := len(executionDepths) > 0 && !slices.ContainsFunc(objects, func(object Object) bool {
+		return executionDepths[objectExecutionIdentity(object)] == 0
+	})
 	slices.SortFunc(objects, func(a, b Object) int {
-		if cmp := executionPriority(dialect, a.Type) - executionPriority(dialect, b.Type); cmp != 0 {
+		if cmp := executionPriority(dialect, a.Type) - executionPriority(dialect, b.Type); cmp != 0 && !byDepthAlone {
 			return cmp
 		}
 		if cmp := executionDepths[objectExecutionIdentity(b)] -
@@ -1496,6 +1514,11 @@ func executionPriority(dialect, objectType string) int {
 		return 0
 	case ObjectTypeView, ObjectTypeMaterializedView:
 		return 10
+	case ObjectTypeDictionary:
+		// A ClickHouse dictionary keeps the table it reads from being
+		// dropped (code 630), so it goes after the views and before the
+		// tables.
+		return 15
 	case ObjectTypeTable, ObjectTypeForeignTable:
 		return 20
 	case ObjectTypeSequence:
@@ -1535,7 +1558,7 @@ func dropCommand(dialect string, object Object) string {
 		return dropForeignKeyCommand(dialect, object)
 	case ObjectTypeSchema:
 		if cleanupOf(dialect).DropsDatabases {
-			return "DROP DATABASE " + sqlident.Quote(dialect, object.Name)
+			return "DROP DATABASE " + sqlident.Quote(dialect, object.Name) + cleanupOf(dialect).DropTail()
 		}
 		return ""
 	case ObjectTypeFunction:
@@ -1592,7 +1615,7 @@ func dropViewCommand(dialect, name string) string {
 // executor cannot run. The descriptor says so with Sync.
 func dropMaterializedViewCommand(dialect, name string) string {
 	if cleanupOf(dialect).Sync {
-		return "DROP VIEW IF EXISTS " + name + " SYNC"
+		return "DROP VIEW IF EXISTS " + name + dropSuffix(dialect)
 	}
 	return "DROP MATERIALIZED VIEW IF EXISTS " + name + " RESTRICT"
 }
@@ -1601,16 +1624,15 @@ func dropTableCommand(dialect, name string) string {
 	return "DROP TABLE IF EXISTS " + name + dropSuffix(dialect)
 }
 
-// dropSuffix is what a DROP TABLE or DROP VIEW ends with on dialect.
+// dropSuffix is what a DROP TABLE or DROP VIEW ends with on dialect: RESTRICT
+// where a drop refuses dependents, and otherwise the end of every drop of the
+// dialect's cleanup ([descriptor.Cleanup.DropTail]).
 func dropSuffix(dialect string) string {
-	switch cleanup := cleanupOf(dialect); {
-	case cleanup.Restrict:
+	cleanup := cleanupOf(dialect)
+	if cleanup.Restrict {
 		return " RESTRICT"
-	case cleanup.Sync:
-		return " SYNC"
-	default:
-		return ""
 	}
+	return cleanup.DropTail()
 }
 
 func isCleanupTableType(tableType string) bool {

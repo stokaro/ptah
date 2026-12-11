@@ -15,7 +15,10 @@ import (
 // object of the plan ([atlasfilter.UnmatchedResourceExcludes]). Every
 // writer-owned top-level kind is offered to the shared Atlas matcher directly,
 // so widening cleanup inventory cannot make full-mode selectors unusable.
-// Foreign keys remain child resources and ride with their owning table.
+// Foreign keys remain child resources and ride with their owning table. An
+// implicit object rides with the relation that owns it: a sequence an identity
+// or serial column created with its table, and the storage table of a
+// ClickHouse materialized view with its view.
 func scopeAtlasSchemaCleanPlan(
 	plan schemaclean.Plan,
 	scope atlasfilter.Scope,
@@ -58,33 +61,43 @@ func scopeAtlasSchemaCleanPlan(
 	selectedByIndex := make(map[int]bool, len(objectIndexes))
 	excludedByIndex := make(map[int]bool, len(objectIndexes))
 	selectedTables := make(map[atlasSchemaCleanTableIdentity]bool)
+	owners := make(map[atlasSchemaCleanTableIdentity]atlasSchemaCleanOwner)
 	for i, objectIndex := range objectIndexes {
 		selected := resourceSelected[i]
 		selectedByIndex[objectIndex] = selected
 		excludedByIndex[objectIndex] = !excludeSelection[i]
 		object := plan.Objects[objectIndex]
+		key := atlasSchemaCleanTableKey(object.Schema, object.Name, scope.DefaultSchema)
 		if object.Type == schemaclean.ObjectTypeTable {
-			selectedTables[atlasSchemaCleanTableKey(object.Schema, object.Name, scope.DefaultSchema)] = selected
+			selectedTables[key] = selected
+		}
+		if _, owns := atlasSchemaCleanOwnerNouns[object.Type]; owns && !object.Implicit {
+			owners[key] = atlasSchemaCleanOwner{selected: selected, kind: object.Type}
 		}
 	}
 	for i, object := range plan.Objects {
-		if object.Type != schemaclean.ObjectTypeSequence || !object.Implicit {
+		if !object.Implicit {
 			continue
 		}
 		parent := atlasSchemaCleanTableKey(object.Schema, object.Table, scope.DefaultSchema)
-		parentSelected := selectedTables[parent]
-		if scope.Positive() && selectedByIndex[i] && !parentSelected {
+		owner := owners[parent]
+		if scope.Positive() && selectedByIndex[i] && !owner.selected {
 			return schemaclean.Plan{}, nil, fmt.Errorf(
-				"owned sequence %q cannot be selected independently; select its owning table %q",
+				"owned %s %q cannot be selected independently; select its owning %s %q",
+				atlasSchemaCleanOwnerNoun(object.Type),
 				atlasSchemaCleanObjectName(object.Schema, object.Name),
+				atlasSchemaCleanOwnerNoun(owner.kind),
 				atlasSchemaCleanObjectName(parent.schema, parent.name),
 			)
 		}
-		if excludedByIndex[i] && parentSelected {
+		if excludedByIndex[i] && owner.selected {
 			return schemaclean.Plan{}, nil, fmt.Errorf(
-				"owned sequence %q cannot be excluded while its owning table %q is selected; exclude the table instead",
+				"owned %s %q cannot be excluded while its owning %s %q is selected; exclude the %s instead",
+				atlasSchemaCleanOwnerNoun(object.Type),
 				atlasSchemaCleanObjectName(object.Schema, object.Name),
+				atlasSchemaCleanOwnerNoun(owner.kind),
 				atlasSchemaCleanObjectName(parent.schema, parent.name),
+				atlasSchemaCleanOwnerNoun(owner.kind),
 			)
 		}
 	}
@@ -95,8 +108,8 @@ func scopeAtlasSchemaCleanPlan(
 		if object.Type == schemaclean.ObjectTypeForeignKey {
 			keep = selectedTables[atlasSchemaCleanTableKey(object.Schema, object.Table, scope.DefaultSchema)]
 		}
-		if object.Type == schemaclean.ObjectTypeSequence && object.Implicit {
-			parentSelected := selectedTables[atlasSchemaCleanTableKey(object.Schema, object.Table, scope.DefaultSchema)]
+		if object.Implicit {
+			parentSelected := owners[atlasSchemaCleanTableKey(object.Schema, object.Table, scope.DefaultSchema)].selected
 			if scope.Positive() {
 				keep = keep || parentSelected
 			} else {
@@ -139,6 +152,29 @@ func (p unmatchedCleanPolicy) handle(diagnostics io.Writer, unmatched []string, 
 	}
 	_, werr := fmt.Fprintf(diagnostics, "Warning: %s.\n", err.Error())
 	return werr
+}
+
+// atlasSchemaCleanOwner is a relation that can own an implicit object of a
+// cleanup plan: whether the selection keeps it, and its kind.
+type atlasSchemaCleanOwner struct {
+	selected bool
+	kind     string
+}
+
+// atlasSchemaCleanOwnerNouns name the kinds of relation that own an implicit
+// object, and the kinds of implicit object, as a refusal spells them.
+var atlasSchemaCleanOwnerNouns = map[string]string{
+	schemaclean.ObjectTypeTable:            "table",
+	schemaclean.ObjectTypeMaterializedView: "materialized view",
+}
+
+// atlasSchemaCleanOwnerNoun spells kind in a refusal: an owner's kind or an
+// implicit object's, which is a table or a sequence.
+func atlasSchemaCleanOwnerNoun(kind string) string {
+	if noun, found := atlasSchemaCleanOwnerNouns[kind]; found {
+		return noun
+	}
+	return kind
 }
 
 type atlasSchemaCleanTableIdentity struct {

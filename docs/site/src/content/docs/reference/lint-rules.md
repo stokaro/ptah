@@ -371,7 +371,7 @@ Every rule has a Ptah name, `category/name`, and no numeric code. A selector in 
 | --- | --- | --- |
 | `capability` | 4 | the target server version lacks a capability the statement needs |
 | `complexity` | 4 | a routine body measures above a limit the project configured: its control flow, nesting, statements or parameters |
-| `correctness` | 3 | the statement is wrong as written: malformed, naming a column the schema does not declare, or declaring a property its body breaks |
+| `correctness` | 4 | the statement is wrong as written: malformed, naming a column the schema does not declare, or declaring a property its body breaks |
 | `coverage` | 7 | something the linter did not read, so a clean result does not mean it was checked |
 | `data-dependent` | 5 | the statement succeeds, fails or changes values depending on the rows the table already holds |
 | `dependency` | 4 | the statement drops or renames something another object still uses |
@@ -391,7 +391,7 @@ Every rule has a Ptah name, `category/name`, and no numeric code. A selector in 
 
 ## Migration lint rules
 
-128 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
+129 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `correctness/syntax-error`, `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
 
 Neither apply gate reports even that much, so a rule listed below is not by itself a check that stands between an apply and a database. `ptah migrations up` disables 60 advisory rules (migration-file form, backward compatibility, and the locking and rewrite rules of PostgreSQL, MySQL and MariaDB) and refuses only on blocking findings of `destructive/drop-table`, `destructive/drop-column`, `dependency/drop-column-in-use`, `data-dependent/alter-column-type`, `integrity/drop-not-null`, `integrity/drop-untyped-constraint`, `destructive/remove-enum-value`, `destructive/drop-object`, `destructive/truncate-table`, `security/disable-row-level-security` and `security/no-force-row-level-security`, unless the policy's `gate` section names more rules or categories.
 
@@ -577,6 +577,16 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 </div>
 
+### postgres, mysql, mariadb, clickhouse, sqlserver, cockroachdb, yugabytedb
+
+<div class="ptah-wide-table">
+
+| Rule | Meaning | Surface | Atlas check |
+| --- | --- | --- | --- |
+| `correctness/syntax-error` | a comment runs past where it reads as ending, a block comment that holds an unclosed /* or a line comment a carriage return does not end, so the statements in it are comment text and migrations up refuses the file | native only | — |
+
+</div>
+
 ### spanner
 
 <div class="ptah-wide-table">
@@ -711,12 +721,13 @@ A YDB run reads migrations as YQL. The `YD` family above is YDB's own, and every
 
 ## Default severities
 
-40 rules report at error severity by default:
+41 rules report at error severity by default:
 
 - `capability/missing`
 - `capability/unique-index-on-existing-table`
 - `capability/vector-index`
 - `correctness/index-on-undeclared-column`
+- `correctness/syntax-error`
 - `correctness/syntax-error`
 - `coverage/unsupported-statement`
 - `dependency/drop-column-in-use`

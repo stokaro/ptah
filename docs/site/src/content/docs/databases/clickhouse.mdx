@@ -306,11 +306,22 @@ databases contain no view-like or dictionary objects and no `Buffer`,
 `Distributed`, or `Merge` tables.
 
 The narrower reset used by shadow verification, by the `schema apply` dev
-rehearsal, and by `schema clean` removes tables, views, and materialized views.
-A materialized view goes as one object, with `DROP VIEW`, so its inner storage
-table leaves with it rather than being dropped out from under it. Live views and
-window views are left alone, matching what the ClickHouse reader reports; use
-the database-realm cleanup above when a database has to be emptied completely.
+rehearsal, by checkpoints, by `schema clean` and by `db drop-all` removes every
+table, view and dictionary of the database, whatever its engine: a `Merge`,
+`Buffer`, `Null` or `Distributed` table, a live or a window view, and a
+dictionary, which it drops with `DROP DICTIONARY`. A materialized view goes
+with `DROP VIEW`, after the storage table it owns, which the reset drops first
+(see the drop size limits below). An object goes after the objects that
+need it to load, as the server requires: a dictionary before the table it
+reads, and a table that calls a dictionary with `dictGet` in a `DEFAULT` before
+that dictionary.
+
+`db drop-all --dry-run` lists the drops in that order, the storage tables
+included. A scoped `schema clean` runs its plan in the same order, and its
+selectors keep or drop a view's storage table with the view. The dev-database
+replay cleanup above drops in the same order. Unlike that cleanup, the reset
+does not check other databases first, and it does not verify the database is
+empty afterwards.
 
 ### Replicated tables in a replayed history
 
@@ -325,10 +336,10 @@ the replay accepts such a table only when the path is new to it:
   `/clickhouse/tables/{uuid}/{shard}` unless the server changes it. So does an
   engine whose first argument is a column, such as
   `ReplicatedReplacingMergeTree(version)`. An engine whose arguments begin with
-  the path takes that, which must be one string literal; this is the form a
-  checkpoint or a generated migration writes, because the server reports the
-  bare engine with its default arguments filled in. The server evaluates an
-  expression such as `concat(...)` to a path, so that form is refused.
+  the path takes that, which must be one string literal. A checkpoint writes
+  the bare engine where the table's path and replica name are the server's
+  defaults, and the engine with both written out otherwise. The server evaluates an expression
+  such as `concat(...)` to a path, so that form is refused.
 - The table's UUID is fresh. A `Replicated` database gives every table a new one.
   On an `Atomic` database the server expands `{uuid}` only for a UUID the
   statement names, so the replay names a random one, which is what the server
@@ -365,7 +376,9 @@ clickhouse migration replay rejects nested block comment because ClickHouse ends
 A file that ends inside a block comment, as `/* load logs/*.csv */` leaves one,
 is refused before any of its statements runs, by `migrations up` and by a read
 of the file as a schema: every statement after the comment's opening would be
-comment text.
+comment text. `migrations lint` and `sql lint` read ClickHouse comments by the
+same rules and report such a file as `correctness/syntax-error`, at the line and
+column `migrations up` names.
 
 A line comment, whether `--`, `#` or `//`, ends at a line feed. A carriage
 return inside it is part of the comment, so
@@ -374,7 +387,8 @@ return inside it is part of the comment, so
 written after such a comment as the server does. A migration file with a line
 comment that holds a carriage return no line feed follows, as in a file whose
 lines end in a carriage return alone, is refused before any of its statements
-runs: the statements after the comment are comment text to the server.
+runs: the statements after the comment are comment text to the server. Both lint
+commands report it as `correctness/syntax-error` at the carriage return.
 
 ClickHouse reads `‘...’` as a string literal and `“...”` as a quoted name, with
 no escape inside either, so `SELECT ‘/*’` returns the text `/*`. Ptah reads
@@ -447,7 +461,8 @@ on. After `SET param_d = 'billing'`, the statement
 
 The replay refuses a `SET` that gives the session a parameter, in any case,
 quoted or not, and among other assignments. It also refuses any statement that
-holds a placeholder, wherever its value comes from:
+holds a placeholder, a brace with a name and a colon after it, wherever its
+value comes from:
 
 ```text
 clickhouse migration replay rejects query parameter because the server fills in the {name:Type} placeholder after it parses the statement, from values the session or the statement's SETTINGS hold, so neither the guard nor formatQuery reads what the statement acts on; write the names and values into the statement in place of the placeholders
@@ -468,6 +483,12 @@ replay reads the statement up to `VALUES` or the format name, after any
 `SETTINGS` clause. A placeholder in the rows takes its value only from the
 session's `SET param_`, which the replay refuses, and the server refuses the
 row without one.
+
+Outside the rows, the server reads `{` only as the start of a placeholder. A
+Map literal such as `{'a': 1}` in a `SELECT`, a `DEFAULT` or an
+`ALTER TABLE ... UPDATE` is a syntax error on both release lines (code 62), and
+so is `{}`. The replay leaves those statements to the server, and the run
+reports the server's error. Write a map as `map('a', 1)`.
 
 ### Disks and storage policies in a replayed history
 
@@ -538,8 +559,526 @@ release lines take around an action, as in `ALTER TABLE events (FETCH ...)`:
 clickhouse migration replay rejects ALTER TABLE ... FETCH because it reads the Keeper path it names, the path of a replicated table outside the dev database, and copies that table's parts from its replicas into the dev table; write the rows the dev table needs with INSERT, or fetch outside the migrations
 ```
 
-`PTAH_TRUST_REPLAY_SQL=1` lifts the refusals of this section, as it lifts the
+A table function reads through the server to whatever its arguments name:
+`url` and `s3` open a connection, `file` reads a file the server process
+reaches, and `remote` and `cluster` read another server's tables. A replay that
+ran `INSERT INTO t SELECT * FROM url('http://...')` or a view over `s3(...)`
+would reach those places during what you run as a rehearsal. A materialized
+view cannot read `FROM` a table function on either release line, but it can
+call one in a subquery, and then every insert into its source table reaches
+out.
+
+The replay refuses a call to such a function anywhere in a
+statement, its name read in any letter case and quoted. That includes
+`DESCRIBE TABLE url(...)`, `INSERT INTO FUNCTION remote(...)` with or without
+`EXPLAIN` in front, and the rows of `INSERT ... VALUES` and `FORMAT Values`,
+whose expressions the server evaluates; the format name is read as the server
+reads it, so `` FORMAT `V\x61lues` `` is `Values` too. The functions that read
+only the server's own tables or generated rows replay: `numbers`,
+`generateRandom`, `merge`, `view`, `values`, `dictionary`, `input`, `null`,
+`zeros` and the other local functions both release lines list in
+`system.table_functions`.
+
+A name that neither line lists is refused where a table expression begins:
+after `FROM` and `JOIN`, after a comma in a `FROM` list, after `DESCRIBE`,
+after `TABLE` where `TABLE` does not name the statement's own object, after
+`AS` in `CREATE TABLE t AS ...`, after `ELSE` in `viewIfPermitted`, and inside
+`loop(...)`. Elsewhere a call is read as a scalar function, since refusing every
+unlisted call would also refuse the functions, data types and codecs a
+statement writes with a parenthesis.
+
+```text
+clickhouse migration replay rejects url table function because it reads or writes through the dev server to a place outside it, a URL, an object store, a file, a program or another server, while the history replays; read from a table of the dev database instead, or replay on a run that trusts its SQL
+```
+
+`PTAH_TRUST_REPLAY_SQL=1` lifts the table function refusal, as it lifts the
 other refusals whose only reason is confinement.
+
+An object of another database on the same server reaches what it reaches for
+any reader. A `URL` table dials its address, `dictGet('prod.http_dict', ...)`
+loads the dictionary from its source, and `merge('prod', '.*')` reads every
+table of `prod` it matches. So the replay refuses a statement that reads an
+object of a database other than the dev database:
+
+- a qualified name where a table expression begins, such as
+  `INSERT INTO t SELECT * FROM prod.url_table` or `x IN prod.ids`;
+- the dictionary or `Join` table that `dictGet`, `dictHas`, `dictIsIn`,
+  `joinGet` and their relatives name, written as `'prod.d'` or `prod.d`;
+- the database of `merge`, `loop`, the `mergeTree*` and `timeSeries*` table
+  functions and the `Merge` engine, and the dictionary of `dictionary()`;
+- `hasColumnInTable` given a host.
+
+Reads of `system`, `INFORMATION_SCHEMA` and `information_schema` replay, and so
+do unqualified names and names qualified with the dev database. A shadow replay
+does not rename databases, so a migration that qualifies a read with the
+target's own name reads the target and is refused like any other database;
+write the name unqualified. An argument the replay cannot read as a name, such
+as `REGEXP('pro.*')` or `concat(...)`, is refused too, because the replay
+cannot say which database it names. That holds for a name the statement
+computes from the dev database as well:
+`dictGetOrDefault(concat(currentDatabase(), '.d'), 'v', id, '')` is refused.
+Write the name as a literal, `'d'` or `'dev.d'`, or replay on a run that
+trusts its SQL.
+
+```text
+clickhouse migration replay rejects prod.url_table outside the dev database because the replay reads it on the dev server, and an object of another database can reach outside the server as a table function does: a URL, S3, MySQL or Distributed table, or a dictionary with an external source; read from objects of the dev database, or replay on a run that trusts its SQL
+```
+
+`PTAH_TRUST_REPLAY_SQL=1` lifts this refusal too.
+
+On a run that does not trust its SQL, the replay accepts a setting by its
+type, which it reads from the server's `system.settings` on the session it
+replays on. It accepts a number, a boolean or a span of time: the types `Bool`,
+`BoolAuto`, `BoolForce`, `Double`, `DoubleAuto`, `Float`, `FloatAuto`, `Int32`,
+`Int64`, `MaxThreads`, `NonZeroUInt64`, `UInt64`, `UInt64Auto`, `Milliseconds`
+and `Seconds`. 24.10 has all of them but `BoolAuto`, `BoolForce`, `DoubleAuto`,
+`FloatAuto` and `Int32`.
+
+Some settings of another type replay as well, because they do nothing outside
+their statement or its session. `distributed_ddl_output_mode` shapes the result
+of an `ON CLUSTER` query, which the replay refuses anyway. `join_algorithm`
+chooses how a join of the tables the statement names runs; every algorithm
+returns the same rows. `date_time_input_format` says how text becomes a
+`DateTime`: on 24.10, `INSERT INTO d VALUES ('2024-01-02T03:04:05Z')` fails
+(code 6) unless it is `'best_effort'`. `session_timezone` gives `now()` and the
+session's `DateTime` values a time zone; the server takes only a name its time
+zone data holds, and a table created under it keeps a plain `DateTime` column.
+
+Every other setting is refused: a string, a map, a character, an enumeration,
+and a name the server does not list. That includes a name in
+another letter case, which the server does not know either (code 115), and a
+custom `SQL_` setting. Where the replay cannot read `system.settings`, it
+refuses every setting.
+
+A setting of text can make the server run SQL or write a file that no clause
+of the statement names, and the cleanup removes neither. Measured on 26.11,
+`format_schema_source = 'query'` makes an `INSERT ... FORMAT Protobuf` or
+`CapnProto` run the query that `format_schema` holds, and the server keeps the
+schema it returns under `format_schemas`. On both lines,
+`input_format_record_errors_file_path` makes an `INSERT` with a bad row write
+a file under `user_files`.
+
+```text
+clickhouse migration replay rejects format_schema_source setting because its type on the server is String, and a run that does not trust its SQL accepts a setting of a number, boolean or time span type, or one of date_time_input_format, distributed_ddl_output_mode, join_algorithm and session_timezone: a setting of text can make the server run SQL or write a file that no clause of the statement names; leave the setting out of the migration; if you trust this SQL to run with the dev connection's privileges, set PTAH_TRUST_REPLAY_SQL=1
+```
+
+A table's settings follow their own rule. In the settings that end an engine
+clause, and in the settings of a column or a projection, a MergeTree setting is
+the table's: the storage settings above read it, and `storage_policy =
+'default'` replays. A storage policy the server's configuration declares keeps
+the table's parts under the table's own path, and both lines refuse a policy
+the configuration does not declare (code 478). A name `system.settings` does
+not list is a setting of another table engine, which the server checks. On
+26.11 an engine clause takes query settings too and applies them to the
+statement, so the replay holds such a name to the type rule; 24.10 refuses it
+there (code 115).
+
+The replay reads a list of settings to its end. A number the lexer splits,
+such as `1e3`, `1.5e-3` or `.5`, is one value, as the server reads it, and a
+dotted name, such as a custom `SQL_a.b`, is one name. A list that ends
+anywhere but at the end of the statement, a closing parenthesis or the clause
+after the list, such as `FORMAT`, `VALUES`, `SELECT` or `AS`, may hold settings
+the replay did not read, and is refused.
+
+A name with no value is a setting only where the server takes it alone: 26.11
+sets a boolean setting named alone to true, and refuses a name of any other
+type (code 53) or one it does not list (code 115); 24.10 refuses every name
+without a value. A list of such names that the server refuses is the
+statement's own words, and replays. So a column or a table called `settings`
+replays, as in `CREATE TABLE k (id UInt64, settings String)`,
+`ALTER TABLE k ADD COLUMN settings String` or `INSERT INTO settings VALUES`,
+where the word after `settings` is no setting.
+
+The settings of a refreshable materialized view's `REFRESH` clause, such as
+`refresh_retries = 3`, are refused on a run that does not trust its SQL:
+neither line lists them in `system.settings` or in another system table, so the
+replay cannot read their type. Such a view replays on a run that trusts its
+SQL.
+
+On a run that does not trust its SQL, the replay refuses `use_query_cache` and
+`enable_writes_to_query_cache` set to anything but `0` or `false`. Measured on
+26.11, with `use_query_cache = 1, query_cache_ttl = 999999999,
+query_cache_share_between_users = 1` the server keeps a result past
+`DROP TABLE ... SYNC` for every user, and a later replay on a dev database of
+the same name read the earlier run's rows from it. The other `query_cache_*`
+settings do nothing while the cache is off, and replay by their type.
+
+Some settings change how the replay's own reads of the session return, and
+their refusals hold on every run, `PTAH_TRUST_REPLAY_SQL=1` included:
+
+- a `SET` of a setting that holds SQL text, or the name of a table or a
+  database: `additional_result_filter`, `additional_table_filters`,
+  `parallel_replicas_custom_key`, `database`, and on 26.11 `filter`, `order`,
+  `sort`, `select`, `implicit_table_at_top_level` and
+  `cluster_table_function_pushed_down_filter`;
+- a `SET` of a setting that replaces the format a statement names, on 26.11
+  `format`, `input_format` and `output_format`;
+- a `SET` of `limit`, `offset`, `page` or an overflow mode other than
+  `'throw'`, which cut or page what every later read returns;
+- a setting whose value is a map, `{...}`, wherever it stands.
+
+Measured on both lines, a filter that calls `url` dials, in a statement's
+`SETTINGS` and after a `SET`, and `SET additional_result_filter = '0'` leaves
+every later read of the session empty, the replay's own reads included. With
+`input_format = 'Values'`, the rows of `INSERT ... FORMAT CSV` are read as
+`Values`, whose expressions the server evaluates, so a `url` call in a row
+dials. On 26.11, `SET page = 2` without a limit makes every later query fail
+(code 36). The same text and format settings in one statement's `SETTINGS`
+replay only on a run that trusts its SQL. A limit or a page in one statement's
+`SETTINGS` replays on every run, and so does `final`, which changes only what a
+read of a `ReplacingMergeTree` or `CollapsingMergeTree` table returns.
+
+The replay reads settings in the statement's SQL only: the rows of an
+`INSERT ... FORMAT CSV` are data, even where a row holds the word `SETTINGS`
+after its first value. Rows that begin with the word are refused; see
+below.
+
+```text
+clickhouse migration replay rejects additional_result_filter setting because the server reads its value as SQL, or as the name of a table or a database, and the guard does not read what that text does; leave the setting out of the migration
+```
+
+`SET dialect = 'kusto'` and `SET dialect = 'prql'` make the server read every
+later statement of the session in that language: measured on one connection,
+24.10 then runs the Kusto `print x = 1`, and both lines run a PRQL query. The
+replay reads every statement as ClickHouse SQL, so it refuses a `SET` of the
+dialect to anything but `'clickhouse'` on every run, `PTAH_TRUST_REPLAY_SQL=1`
+included. A query's own `SETTINGS dialect = ...` does not change how that query
+reads. It replays on a run that trusts its SQL, and the type rule refuses it on
+any other run, since `Dialect` is an enumeration.
+
+`allow_settings_after_format_in_insert` and `implicit_select` move where the
+server's reading of a statement as SQL begins or ends. With the first on, the
+server reads a `SETTINGS` list written after an `INSERT`'s `FORMAT` name, or
+after `VALUES`, as settings of the statement: measured on both lines,
+`INSERT INTO t FORMAT CSV SETTINGS input_format_record_errors_file_path =
+'x.log', input_format_allow_errors_num = 5` with a bad row then writes
+`user_files/x.log`. With the second on, `1 + 2` runs as a `SELECT`. The replay
+reads an `INSERT`'s rows as data, and a statement by the word it begins with,
+so it refuses either setting set to anything but `0` or `false`, in a `SET` or
+in `SETTINGS`, on every run, `PTAH_TRUST_REPLAY_SQL=1` included.
+
+A user profile, or a setting in the connection URL, can turn
+`allow_settings_after_format_in_insert` on without a statement of the
+migration; the replay refuses such a session (see
+[Settings of the dev connection](#settings-of-the-dev-connection)). On a run
+that does not trust its SQL, the replay also refuses an `INSERT` whose rows
+begin with the word `SETTINGS`, after the format name or `VALUES`, whatever the
+session says. Write the settings before `FORMAT`, or quote the first value of
+the rows.
+
+```text
+clickhouse migration replay rejects SETTINGS after FORMAT or VALUES because with allow_settings_after_format_in_insert on, which a user profile or the connection can set, the server reads that list as settings of the statement, where the guard reads it as the statement's rows; write the settings before FORMAT or VALUES, or quote the first value of the rows; if you trust this SQL to run with the dev connection's privileges, set PTAH_TRUST_REPLAY_SQL=1
+```
+
+The other settings of 26.11 whose names speak of a dialect, a parser or a
+syntax replay by their type: the `enable_*_dialect` settings and
+`polyglot_dialect` only enable or tune a value of `dialect`; `max_query_size`,
+`max_parser_depth` and `max_parser_backtracks` are limits whose breach fails
+the statement; `readonly` makes later writes fail, which fails the replay, and
+`readonly = 1` is refused with the session (see the drop size limits below).
+
+### Settings of the dev connection
+
+A setting in the dev URL's query string holds for every statement of the
+session, as a `SET` at the start of the replay would: the ClickHouse driver
+sends each query parameter it does not know to the server as a setting. A
+settings profile of the connection's user does the same. Production runs the
+history under its own settings, so a replay under other settings does not show
+what the history does. Measured on 26.11 and 24.10:
+
+- `?flatten_nested=0` keeps a `Nested` column that the server otherwise splits
+  into arrays;
+- `?session_timezone=America/New_York` stores another instant for
+  `toDateTime('2026-01-01 00:00:00')`;
+- `?async_insert=1&wait_for_async_insert=0` returns success for an `INSERT`
+  whose `throwIf` fires, and stores nothing;
+- `?input_format_allow_errors_num=100` drops the rows an `INSERT` cannot parse;
+- `?alter_sync=0` returns an `ALTER` before its mutation runs, so a conversion
+  that fails returns success;
+- `?ignore_drop_queries_probability=1` returns success for `DROP TABLE` and
+  keeps the table;
+- on 26.11, `?input_format=Values` makes the server evaluate the rows of
+  `INSERT INTO t FORMAT CSV` as SQL.
+
+More than 150 settings of 26.11 change a column's type, a format's defaults, a
+function's result or what an `INSERT` accepts. So the replay does not keep a
+list of the settings it refuses. It keeps a list of the settings it allows.
+
+Before it replays a statement, the replay reads the settings the session
+changes, from `system.settings WHERE changed`. It refuses the session when one
+of them is outside the families below, on every run, `PTAH_TRUST_REPLAY_SQL=1`
+included. A setting whose value is the server's default changes nothing and
+replays. The server's default is the value the server is built with, which the
+`default` column of `system.settings` holds, not the value of the server's
+default settings profile. A history that needs another setting writes it with
+`SET` or `SETTINGS`. The rules above decide those statements, and production
+runs them the same way.
+
+The allowed families bound or report the work. A limit is allowed only where it
+adds a bound, so a URL cannot lift a bound the server sets by default: under
+`?max_partitions_per_insert_block=0`, an `INSERT` of 150 partitions, which the
+server's default of 100 refuses, stores them all. A statement over a limit fails
+and writes no row. A statement under the limit runs as it would under the
+server's default.
+
+What `0` means was measured for each limit on 26.11 and 24.10, for every check
+that reads it: it lifts most limits, and it is the strictest value of
+`max_expanded_ast_elements`. At `0`, `timeout_before_checking_execution_speed`
+starts the speed minimums at once and skips `max_estimated_execution_time`, so
+an `INSERT` that the estimate fails at the default stores every row. This list
+is generated from the lists the replay decides with:
+
+{/* BEGIN GENERATED CLICKHOUSE DEV SETTINGS */}
+- **Maximums that `0` lifts**, allowed above `0`, and no higher than the server's default where the default is a bound: `max_memory_usage`, `max_rows_to_read`, `max_bytes_to_read`, `max_rows_in_distinct`, `max_bytes_in_distinct`, `max_rows_in_set`, `max_bytes_in_set`, `max_columns_to_read`, `max_temporary_columns`, `max_temporary_non_const_columns`, `max_execution_time`, `max_estimated_execution_time`, `max_concurrent_queries_for_user`, `readonly`, `max_partitions_per_insert_block`, `max_query_size`, `max_ast_elements`, `max_subquery_depth`, `max_ast_depth`, `max_parser_depth`, `max_parser_backtracks`, `max_partition_size_to_drop`, `max_table_size_to_drop`, `timeout_before_checking_execution_speed`.
+- **Maximums strictest at `0`**, allowed from `0` up to the server's default: `max_expanded_ast_elements`.
+- **Minimums that `0` lifts**, allowed above `0`, and no lower than the server's default where the default is a bound: `min_execution_speed`, `min_execution_speed_bytes`.
+- **Overflow modes**, allowed as `throw` only: `read_overflow_mode`, `read_overflow_mode_leaf`, `group_by_overflow_mode`, `sort_overflow_mode`, `result_overflow_mode`, `distinct_overflow_mode`, `transfer_overflow_mode`, `join_overflow_mode`, `set_overflow_mode`, `timeout_overflow_mode`, `timeout_overflow_mode_leaf`.
+- **Transport**, allowed at any value: `network_compression_method`, `network_zstd_compression_level`, `enable_http_compression`, `http_zlib_compression_level`, `max_network_bandwidth`, `max_network_bandwidth_for_user`.
+- **Reporting**, allowed at any value: `log_comment`, `log_queries`, `log_queries_min_type`, `log_queries_min_query_duration_ms`, `log_queries_cut_to_length`, `log_queries_probability`, `log_query_threads`, `log_query_views`, `log_query_settings`, `log_profile_events`, `log_processors_profiles`, `log_formatted_queries`, `send_logs_level`, `send_logs_source_regexp`, `send_progress_in_http_headers`, `http_headers_progress_interval_ms`, `send_profile_events`, `calculate_text_stack_trace`, `opentelemetry_start_trace_probability`, `opentelemetry_trace_processors`, `query_profiler_real_time_period_ns`, `query_profiler_cpu_time_period_ns`, `memory_profiler_step`, `memory_profiler_sample_probability`.
+{/* END GENERATED CLICKHOUSE DEV SETTINGS */}
+
+Beside the families, the database the URL selects and the settings a plain
+connection carries replay:
+
+{/* BEGIN GENERATED CLICKHOUSE DEV CONNECTION SETTINGS */}
+- **`database`**, where it names the database the URL selects.
+- **`enable_producing_buckets_out_of_order_in_aggregation`** at `0`: the server sets it for the driver's connection on 26.11, and 24.10 changes nothing.
+- **`database_replicated_allow_only_replicated_engine`** at `1`: a default profile may set it, and it refuses a table engine that is not replicated in a `Replicated` database.
+{/* END GENERATED CLICKHOUSE DEV CONNECTION SETTINGS */}
+
+A limit that also decides how a statement runs is refused, since the stored
+rows differ under it. Measured on both lines:
+
+- `max_memory_usage_for_user` is the memory the spill thresholds of 26.11 take
+  their share of. Under `150000000`, an `INSERT ... SELECT` of `groupArray`,
+  `any` and `anyLast` over 200000 keys spills to the disk and stores other
+  values than at the default. 24.10 fails it with code 241.
+- `max_rows_in_join` and `max_bytes_in_join` move a `JOIN` with
+  `join_algorithm = 'auto'` to the disk on 24.10 and return success, where
+  26.11 fails it with code 191.
+- `max_rows_to_group_by` turns off the top-K step of 26.11 for a
+  `GROUP BY ... LIMIT` without `ORDER BY`, which then stores other keys.
+- `max_execution_speed` and `max_execution_speed_bytes` slow a statement down,
+  so that a time limit the statement sets fails it with code 159, or cuts it
+  to no row under `timeout_overflow_mode = 'break'`.
+
+The limits on a result, `max_result_rows` and `max_result_bytes`, are refused
+for another reason: they cut no row a history stores, so they bound only
+Ptah's own reads of the dev database, and those grow with what the history
+creates. Measured on both lines, an `INSERT ... SELECT`, a `CREATE ... AS
+SELECT` and a materialized view's feed store every row under them. After the
+history applies, Ptah's read of the shadow schema and the cleanup fail with
+code 396: on 24.10, under `max_result_rows = 10`, a history of 30 tables leaves
+every object behind, and the next run refuses a database that is not clean.
+
+The sort limits, `max_rows_to_sort` and `max_bytes_to_sort`, are refused
+because Ptah's own cleanup hits them: it lists the objects with an `ORDER BY`.
+Measured on both lines over that history, with a row in each table: under
+`max_rows_to_sort` from 1 to 30, or `max_bytes_to_sort = 1000`, the shadow read
+and the cleanup's listing fail with code 396 and all 31 objects stay. A value
+that the default settings profile in the server's `users.xml` sets is listed
+as a changed setting, and is refused the same way.
+
+`max_table_size_to_drop` is allowed, and a `DROP` of the history keeps it, as
+in production. Ptah's cleanup and the drop of its revision table end each
+`DROP` with `SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop =
+0`, so the limit leaves nothing behind, whether the URL, a settings profile or
+the server's configuration sets it. A value in the server's configuration is
+not listed as a changed setting: measured on both lines at 1, without the
+clause the drop of the revision table fails with code 359 and every object
+stays.
+
+On 24.10, `DROP VIEW` of a materialized view drops its storage table under the
+server's value whatever the statement's `SETTINGS` say, so every cleanup drops
+that table first, with the clause: the reset, a scoped `schema clean` and the
+dev cleanup after a replay. The storage of a view created with `TO INNER UUID`
+is named after the view's own UUID too, and goes the same way.
+
+A session that cannot change either setting,
+because a `READONLY` constraint of the user's settings profile or
+`readonly = 1` holds it at a value other than 0, is refused before the history
+runs, since both lines refuse the override there with code 452.
+
+Every allowed limit was run on both lines over that history, set in the URL at
+its smallest value and at larger ones, and leaves nothing behind. A value low
+enough fails the run at its first read, the guard's settings read, the clean
+check, the cleanup listing, the write of a revision, a statement of the history
+or the shadow read, and the cleanup still drops every object. Each failing read
+and revision write names the URL's limits and the settings profile of the
+connection's user, where the limit can be set.
+
+An allowed limit can still cut a statement short where the statement sets the
+limit's overflow mode to `'break'` in its `SETTINGS`: under
+`max_rows_to_read = 5`, an `INSERT ... SELECT` of 1000000 rows with
+`read_overflow_mode = 'break'` stores 65409 rows and returns success.
+The replay refuses such a statement where the session sets a limit of that
+mode, on every run, `PTAH_TRUST_REPLAY_SQL=1` included. It reads the mode
+alone, so a statement that also sets the limit itself, such as
+`max_rows_to_read = 0`, is refused too: leave the mode out of the statement.
+
+A switch of the settings profile, `SET profile` or `SETTINGS profile`, is
+refused under such a session as well, since the profile can set the mode:
+under `max_execution_time = 1`, a profile that sets `timeout_overflow_mode`
+to `'break'` leaves an `INSERT` of 3000 rows under `sleepEachRow` with none
+stored.
+
+A read through another server is refused under such a session for the same
+reason, on every run. The read runs there as the user that the call or the
+cluster names, under the session's limits and that user's profile, which the
+replay did not read. Measured on both lines, as a user whose profile sets
+`distinct_overflow_mode` and `set_overflow_mode` to `'break'`, with
+`prefer_localhost_replica = 0` in the statement: under
+`max_rows_in_distinct = 500000`, an `INSERT ... SELECT DISTINCT` of 1000000
+rows through `remote`, or through a `Distributed` table, stores 524288 rows on
+26.11 and 458752 on 24.10 and returns success. Under `max_rows_in_set = 500`,
+the same read with an `IN` over 1000 rows stores none. The replay refuses
+`remote`, `remoteSecure`, `cluster`, `clusterAllReplicas`, the other `*Cluster`
+table functions and the `Distributed` engine.
+
+At the start of such a session the replay reads the server's table functions
+from `system.table_functions`. A call it does not classify, of a name the
+server lists, is refused because the replay cannot tell what the function
+reads. A call of a name the server does not list is a parameterized view of
+the dev database, and `pv(p = 1)` replays as `dev.pv(p = 1)` does.
+
+An object outside the dev database can be such a table, or a view or a `Merge`
+table over one, and its name does not say so. A `Buffer` or an `Alias` table
+over such a table reads through it: under the same profile and
+`max_rows_in_distinct = 500000`, a `SELECT DISTINCT` through
+`Buffer('other', 'd', ...)` keeps 458752 rows on 24.10, and through
+`Alias('other', 'd')` 524288 rows on 26.11, the only line with that engine.
+Under such a session, a run that trusts its SQL refuses to read an object
+outside the dev database too, and a `Buffer` or `Alias` table over one, as a run
+that does not trust it always does.
+
+It refuses a write to such an object as well (`INSERT INTO other.t`, a materialized view's `TO other.t`,
+`MOVE PARTITION ... TO TABLE other.t`), since a `Distributed` table sends the
+rows to another server, and a `RENAME` or an `EXCHANGE` with such an object,
+which brings it into the dev database. Remove the limits from the dev URL to
+replay such a history.
+
+A dictionary is not such a read: one whose ClickHouse source names that user
+loads every row of its source under the session's limits, or fails. So
+`dictGet`, `dictHas`, `dictIsIn` and `dictionary()` replay under such a session
+for a dictionary of another database, and so do `joinGet` over a `Join` table,
+which holds its rows on the dev server, and `DESCRIBE TABLE other.t`, which
+reads no row.
+
+The server's own databases, `system`, `INFORMATION_SCHEMA` and
+`information_schema`, are read on the dev server, but a user can create a
+`Distributed` table in `system` or a view in `INFORMATION_SCHEMA`. Under such a
+session the replay reads the tables of those databases whose engine is neither
+a `System` engine nor of the `MergeTree` family, and refuses a read of one,
+however the statement names it: after `FROM`, through `loop`, or as the target
+of a `Buffer` or an `Alias` table. `merge()` and a `Merge` table pick tables by
+a pattern, so either over such a database is refused while it holds one of
+those tables. These include the server's own views and `Proxy` tables, which
+the replay cannot tell from a user's: a view a user creates in
+`INFORMATION_SCHEMA` has the same engine, UUID, metadata path and modification
+time as the server's views there.
+
+`EXECUTE AS` is refused on every run, with or without such a limit. On 26.11 it
+runs the statements after it, or the statement it holds, as another user,
+under that user's settings profile, which the replay did not read when it
+checked the dev session. Measured on 26.11: impersonating a user whose profile
+sets `read_overflow_mode` to `'break'`, under `max_rows_to_read = 5`, an
+`INSERT ... SELECT` from `numbers()` stores 65409 of 1000000 rows and returns
+success, in both forms. 24.10 does not parse `EXECUTE`. `SET ROLE`, `SET ROLE NONE`,
+`SET ROLE DEFAULT` and `SET DEFAULT ROLE` are refused on every run as well.
+Neither line accepts `SET user` or `CREATE TEMPORARY USER`.
+
+A setting that splits the work into blocks or threads is refused, since the
+split shows in the stored rows. Measured on both lines, `rowNumberInBlock()`
+stores other values under `max_block_size = 3` and under `max_threads = 1` and
+`16`, and a `ReplacingMergeTree` table filled from `numbers_mt` keeps another
+row per key under `max_threads = 16` than under `1`. On 24.10, a table with
+`non_replicated_deduplication_window = 1000` keeps other rows under
+`max_block_size = 1000`. `max_insert_threads`, `max_insert_block_size` and the
+other block sizes are refused for the same reason. Connection timeouts, the
+limits of a distributed query and `distributed_ddl_task_timeout` are refused
+too: at `0`, `distributed_ddl_task_timeout` returns an `ON CLUSTER` statement
+before a host runs it.
+
+The refusal names every refused setting. It prints the value of a number, a
+boolean, a span of time or an enumeration, cut to 64 characters, and withholds
+the value of every other type, since a string, a map or a URI can hold a
+password:
+
+```text
+Error: checkpoint generation failed: the dev session changes settings from the server's defaults, which the dev URL's query string or a settings profile of the connection's user sets, not the history, and the clickhouse replay guard runs a history only under the server's defaults, apart from settings that bound or report the work: flatten_nested = "0", session_timezone (value withheld); remove each from the URL, or give the dev connection a user whose settings profile leaves it at the server's default; a history that needs one sets it with SET or SETTINGS
+```
+
+On a managed server, the default settings profile may change a setting outside
+these families, and every user inherits it, a user with a profile of its own
+included. Give the dev connection a user whose own settings profile sets the
+setting back to the server's default. The server then lists the setting as
+changed, with the default value, and the replay reads it as unchanged.
+Measured on 26.11:
+a user whose profile sets `database_replicated_allow_only_replicated_engine`
+to `0` on a server whose default profile sets `1` lists it as `0`, and the
+replay runs. Since the default is the built-in one, the replay then runs under
+the server's built-in defaults rather than under the profile production runs
+under.
+
+Some settings change the read itself, and the replay names them where it can:
+
+- `additional_table_filters` can hide rows of `system.settings`, its own row
+  included, so the replay reads it with `getSetting`, and refuses a session
+  that sets it;
+- `limit`, `offset` and `page` read as `0` inside the query that reads them,
+  since the server applies them to that query's result, so the refusal says
+  that the server lists the setting and hides its value. With `limit` set, the
+  server lists `offset` too;
+- `offset`, `page` and `additional_result_filter = '0'` leave every read with
+  no row, and `dialect` and `use_query_cache` make the server refuse every
+  read. The connection's first read, of the server's version, then fails, and
+  the error names these settings. A setting the server does not know, such as
+  `insert_select_deduplicate` on 24.10, fails that read too, and the error
+  names the setting. So does a value the server cannot read, such as
+  `max_query_size=1000.5`, and the error names the settings the URL sends,
+  without their values. A limit the read exceeds, such as
+  `max_execution_time=0.000001` or `max_expanded_ast_elements=0`, fails it as
+  well. The error then names the URL's settings that are limits, those the
+  replay refuses included, and the settings profile of the connection's user,
+  where such a limit can be set too. Where the URL sets no limit, it names the
+  profile alone. A limit can pass the first read and stop a later read of
+  the dev connection: the replay's read of the session's settings, as
+  `max_memory_usage=1` does on 26.11 (code 241) and `max_result_bytes=1` on
+  24.10 (code 396); the clean check, as `max_rows_in_set=4` does (code 191);
+  the cleanup listing; or the shadow catalog read, as `max_columns_to_read=10`
+  does (code 161). It can stop the write of a revision too, as
+  `max_memory_usage=1` does on 24.10 and `readonly=2` on both lines. Every
+  read and statement of the connection runs through the connector, so each of
+  these errors names the URL's limits and the profile the same way, and says
+  whether the limit stopped a read or a statement. A memory error (code 241)
+  names the setting its message reports: `max_memory_usage` for the query's
+  limit, `max_memory_usage_for_user` for the user's, and the server's own
+  `max_server_memory_usage`, set in its configuration, for the total, which no
+  setting of the URL or the profile raises.
+
+### Characters between tokens
+
+ClickHouse skips some characters outside ASCII between tokens, several of them
+invisible: U+0085, the no-break space, U+180E, U+2000 to U+200D, U+2028,
+U+2029, U+202F, U+205F, U+2060, U+3000 and U+FEFF, measured on 26.11 and
+24.10. U+1680 is a Unicode space, and both lines refuse it. The replay reads
+the same set as whitespace, so `remote`, U+200B and `(` call `remote` for the
+replay as they do for the server.
+
+On a run that does not trust its SQL, the replay also refuses each of these
+characters outside a string literal, a quoted name and a comment, and any
+other Unicode space or format character, a vertical tab and a form feed: a
+release that skips one more character would read a token the replay does not.
+The check covers the rows of `VALUES` and `FORMAT Values`, which the server
+evaluates as SQL, and the characters after another format's name, up to the end
+of its line, which a line feed or a carriage return ends. The rows of a data
+format, such as CSV, start on the next line and are data, so a CSV payload may
+start with U+FEFF there. Write a space in place
+of the character.
+
+```text
+clickhouse migration replay rejects U+200B outside a string because ClickHouse skips some characters outside ASCII between tokens, format characters among them, and a reader that skips another set reads other names and calls than the server runs, in the rows of VALUES too; write a space, a tab or a line break in its place, or move the character into a string literal; if you trust this SQL to run with the dev connection's privileges, set PTAH_TRUST_REPLAY_SQL=1
+```
 
 ## Tables and their engine clauses
 
@@ -661,8 +1200,23 @@ from the table's is a change, and so is a bare engine on a table whose path or
 replica is not the server's default. A table renamed on a server whose defaults
 name `{database}` or `{table}` keeps the path of its old name, so a bare
 declaration of the new name is a change that the planner refuses for a
-replicated table. `ptah schema inspect` writes the engine as the server reports
-it, and that form compares equal as well.
+replicated table.
+
+`ptah schema inspect`, `migrations checkpoint` and the `CREATE TABLE` of a down
+migration write the bare engine where the table's path and replica name are the
+server's defaults, keeping every other argument: `ReplicatedMergeTree` and
+`ReplicatedReplacingMergeTree(ver)` for the two tables above. A `Replicated`
+database on 24.10 refuses an explicit path and replica name in a table it
+creates, whatever they say (code 36, "It's not allowed to specify explicit
+zookeeper_path and replica_name"), and the bare engine takes the same defaults
+on every supported line. A table whose path or replica is not the server's
+default keeps them written, since the bare engine would put it elsewhere.
+
+A table created with an explicit path and replica name that equal the server's
+defaults is written back bare too. The catalog cannot tell it from a table
+created bare: measured on 26.11, the two report the same `engine_full` and the
+same `create_table_query`. The bare engine names the same path and replica on
+the server that was read, so the written form creates the same table there.
 
 ### The NULL-safe comparison in a stored expression
 
@@ -2514,10 +3068,24 @@ DROP WORKLOAD analytics;
 
 The check reads every statement of the run that creates, replaces or drops an
 entity, in the forms the server accepts: `IF EXISTS` and `IF NOT EXISTS`,
-`ON CLUSTER` with a name or a string such as `'{cluster}'`, comments, and names
-that are keywords, such as `disk` or `for`. A run that drops an entity and holds
-such a statement in a form the check cannot read, `PARALLEL WITH` among them,
-is refused before its first statement, naming the file and the statement.
+`ON CLUSTER` with a name or a string such as `'{cluster}'`, and names that are
+keywords, such as `disk` or `for`. It reads names, comments and white space as
+the server does: `“p”` and `` `\x70` `` both name `p`, block comments nest, and
+a form feed or a vertical tab is white space.
+
+A statement that a `PARALLEL WITH` group joins to another is read too, so
+`CREATE TABLE t (...) ENGINE = Memory PARALLEL WITH DROP WORKLOAD p` drops `p`.
+The server runs the statements of a group at once, in no order it states, so a
+drop in a group is checked against the entities as they stand before the group
+and again with every creation of the group made and none of its other drops,
+and refused where either holds a dependent.
+`DROP WORKLOAD child PARALLEL WITH DROP WORKLOAD parent` is refused, and so is
+`CREATE OR REPLACE WORKLOAD child IN other PARALLEL WITH DROP WORKLOAD parent`
+while `child` is below `parent`: measured on 26.11, the server refused that
+group in 15 of 30 runs. A run that
+drops an entity and holds such a statement in a form the check cannot read,
+such as a name given as a query parameter, is refused before its first
+statement, naming the file and the statement.
 
 The check is skipped in two cases. A server before 24.11 holds no entity, so
 there is nothing a drop could leave behind. An account that may not read

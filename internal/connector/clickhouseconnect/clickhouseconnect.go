@@ -6,10 +6,15 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"net/url"
+	"slices"
+
+	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
+	"ptah.run/internal/clickhousereadfailure"
 	"ptah.run/internal/connector"
 	"ptah.run/internal/dbschema/clickhouse"
 	"ptah.run/internal/sqlrunner"
@@ -25,12 +30,23 @@ type Service struct {
 	connector.Base
 }
 
-// Open opens the pool through clickhouse-go.
+// Open opens the pool through clickhouse-go, behind a connector that names
+// the limit stopping any read of the pool: the clean check, the shadow catalog
+// read, the revision reads and the cleanup listing each read through it, and
+// none of them has to remember the hint ([clickhousereadfailure.Connector]).
 func (Service) Open(ctx context.Context, request connector.Request) (*connector.Pool, error) {
-	db, err := connector.OpenDB(request.Dialect.Driver, convertClickHouseURL(request.URL))
+	dsn := convertClickHouseURL(request.URL)
+	registered, err := connector.OpenDB(request.Dialect.Driver, dsn)
 	if err != nil {
 		return nil, err
 	}
+	// sql.Open connects nothing, so the pool it returns serves only to
+	// reach the driver registered under the dialect's name.
+	clickhouseDriver := registered.Driver()
+	_ = registered.Close()
+	db := sql.OpenDB(clickhousereadfailure.Connector(
+		clickhouseDriver, dsn, clickhousereadfailure.FromURL(urlSettings(request.URL)),
+	))
 	if err := connector.Ping(ctx, db); err != nil {
 		return nil, err
 	}
@@ -58,6 +74,18 @@ func convertClickHouseURL(dbURL string) string {
 	return parsed.String()
 }
 
+// urlSettings names the query parameters of dbURL that clickhouse-go sends
+// as settings, sorted. The driver's own DSN parser decides, since a second
+// list of its parameters would stop agreeing with the driver when it learns
+// another one.
+func urlSettings(dbURL string) []string {
+	options, err := clickhousedriver.ParseDSN(convertClickHouseURL(dbURL))
+	if err != nil {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(options.Settings))
+}
+
 // Describe reads the version and the database the URL selects, or the
 // session's current one when the URL names none.
 func (Service) Describe(
@@ -69,7 +97,8 @@ func (Service) Describe(
 	db := opened.DB
 	var version string
 	if err := db.QueryRowContext(ctx, "SELECT version()").Scan(&version); err != nil {
-		return info, fmt.Errorf("failed to get ClickHouse version: %w", err)
+		annotated := clickhousereadfailure.Annotate(err, clickhousereadfailure.FromURL(urlSettings(request.URL)))
+		return info, fmt.Errorf("failed to get ClickHouse version: %w", annotated)
 	}
 	info.Version = version
 

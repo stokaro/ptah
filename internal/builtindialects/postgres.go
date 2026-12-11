@@ -81,7 +81,9 @@ func postgres() descriptor.Dialect {
 		RevisionTable:   postgresFamilyRevisionTable(),
 
 		Schemas: postgresSchemas(),
-		Roles:   descriptor.Roles{OutOfScope: descriptor.RoleScopeReferenced, Widenable: true},
+		// Measured on 17.12: DROP OWNED BY and DROP ROLE IF EXISTS are
+		// accepted, the second for an absent role too.
+		Roles: descriptor.Roles{OutOfScope: descriptor.RoleScopeReferenced, Widenable: true, DropOwned: true, DropIfExists: true},
 		// The bytea input reads a backslash as an escape and refuses a byte
 		// that is not UTF-8 (SQLSTATE 22021), so a binary value is spelled in
 		// hex digits, relying on standard_conforming_strings. A timestamp

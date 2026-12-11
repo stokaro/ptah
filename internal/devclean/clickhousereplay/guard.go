@@ -17,9 +17,12 @@ import (
 // which ClickHouse keeps for the whole server; a database, user or role
 // created or dropped, a row policy and a named collection; GRANT and REVOKE; ON
 // CLUSTER, which runs the statement on other nodes too; a write to another
-// database or through a table function; and a table engine, a dictionary
-// source, a table setting that defines a disk or names a Keeper path
-// ([externalStorageSetting]), BACKUP, FREEZE, UNFREEZE, FETCH and INTO
+// database or through a table function; a read through a table function that
+// reaches outside the server ([externalTableFunction]); a read of an object of
+// another database ([otherDatabaseObject]); a setting of a statement's
+// SETTINGS whose value is SQL text ([readSettingAssignment]); and a table engine, a
+// dictionary source, a table setting that defines a disk or names a Keeper
+// path ([externalStorageSetting]), BACKUP, FREEZE, UNFREEZE, FETCH and INTO
 // OUTFILE, which move data across the server's edge.
 //
 // It keeps every refusal that protects the run: USE, SET ROLE and SET DEFAULT
@@ -31,8 +34,13 @@ import (
 // profile, which can change the database or the limits and settings the run's
 // own user runs with; a workload and a resource, which schedule the server;
 // ATTACH, DETACH, UNDROP and RESTORE, which move tables in and out of what the
-// realm cleanup sees; a TEMP object; and PARALLEL WITH, whose statements run at
-// once and are read here as one.
+// realm cleanup sees; a TEMP object; PARALLEL WITH, whose statements run at
+// once and are read here as one; and a SET of the dialect setting to another
+// language ([foreignDialectSetting]), after which the guard would read the
+// session's statements as SQL they are not; and a SET of a setting whose value
+// is SQL text, a map, or a limit on what later reads return
+// ([readSettingAssignment]), after which the session's reads, the guard's
+// included, return what the setting lets through.
 //
 // A table of a Replicated MergeTree engine is accepted where placement proves
 // that its Keeper replica path is new; see the note in keeper.go.
@@ -42,6 +50,12 @@ func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope,
 	}
 	if containsClickHouseKeywordSequence(tokens, "PARALLEL", "WITH") {
 		return replay.Refuse(platform.ClickHouse, "PARALLEL WITH")
+	}
+	if err := refuseForeignDialect(tokens); err != nil {
+		return err
+	}
+	if err := refuseReadSetting(tokens, scope); err != nil {
+		return err
 	}
 	if err := refuseQueryParameterSet(tokens); err != nil {
 		return err
@@ -63,16 +77,27 @@ func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope,
 	if err := refuseUnconfinedClickHouseEngine(tokens, scope, placement); err != nil {
 		return err
 	}
+	if !scope.TrustedSQL {
+		if err := refuseExternalTableFunction(tokens); err != nil {
+			return err
+		}
+	}
 	if err := validateClickHouseReplayStatementBase(tokens, scope); err != nil {
 		return err
 	}
 	if scope.TrustedSQL {
 		return nil
 	}
+	if err := refuseSettingsAfterRowsStart(tokens); err != nil {
+		return err
+	}
 	if err := validateClickHouseInsertTarget(scope.Database, tokens); err != nil {
 		return err
 	}
-	return validateClickHouseSecondaryTargets(scope.Database, tokens)
+	if err := validateClickHouseSecondaryTargets(scope.Database, tokens); err != nil {
+		return err
+	}
+	return refuseOtherDatabaseObject(tokens, scope.Database)
 }
 
 // refuseUnconfinedClickHouseEngine refuses a statement that creates a table or
@@ -200,6 +225,26 @@ func isConfinedClickHouseEngine(engine string) bool {
 	}
 }
 
+// identityChangeRefusal refuses EXECUTE AS, on every run. On 26.11 it runs
+// the statements after it, or the statement it holds, as another user, under
+// that user's settings profile, which the guard read the session's settings
+// without ([refuseChangedSettings]). Measured on 26.11: a user whose profile
+// sets read_overflow_mode to break, impersonated under max_rows_to_read = 5,
+// stores 65409 of the 1000000 rows of an INSERT ... SELECT from numbers()
+// with success, in both forms. From a MergeTree table of 1000000 rows it
+// stores a count that varies by run, as the reads of the parts end: 983040,
+// 754240 and 754240 in three runs. 24.10 does not parse EXECUTE (code 62), and neither line parses an
+// EXECUTE of anything but AS, nor a SET of user or a CREATE TEMPORARY USER.
+func identityChangeRefusal() error {
+	return &replay.Refusal{
+		Dialect:   platform.ClickHouse,
+		Operation: "EXECUTE AS",
+		Reason: "it runs the statements after it, or the statement it holds, as another user under that user's " +
+			"settings profile, which the guard did not read when it checked the dev session's settings",
+		Remedy: "leave the user change out of the migration, and connect as the user the history needs",
+	}
+}
+
 // rejectClickHouseGlobalMutation refuses a statement by its first words. Under
 // [replay.Scope.TrustedSQL], GRANT, REVOKE, BACKUP, a table snapshot, a FETCH
 // and a database-wide TRUNCATE are not refused; see
@@ -229,6 +274,8 @@ func rejectClickHouseGlobalMutation(tokens []lexer.Token, scope replay.Scope) er
 			clickHouseKeywordSequenceAt(tokens, 1, "DEFAULT", "ROLE") {
 			return replay.Refuse(platform.ClickHouse, "role change")
 		}
+	case "EXECUTE":
+		return identityChangeRefusal()
 	case "TRUNCATE":
 		if !scope.TrustedSQL && (clickHouseKeywordSequenceAt(tokens, 1, "DATABASE") ||
 			clickHouseKeywordSequenceAt(tokens, 1, "ALL") ||
@@ -354,11 +401,16 @@ func validateClickHouseInsertTarget(database string, tokens []lexer.Token) error
 	return rejectClickHouseCrossDatabaseTarget(database, target)
 }
 
+// clickHouseInsertIndex is the index of the INSERT of tokens: the first word,
+// or the top-level INSERT after WITH or EXPLAIN. EXPLAIN PIPELINE builds the
+// pipeline of the write, its sink included: measured on 26.11 and 24.10,
+// EXPLAIN PIPELINE INSERT INTO FUNCTION remote(...) dials the address. So the
+// target behind EXPLAIN is read as the target of the write.
 func clickHouseInsertIndex(tokens []lexer.Token) int {
 	if clickHouseKeywordSequenceAt(tokens, 0, "INSERT") {
 		return 0
 	}
-	if !clickHouseKeywordSequenceAt(tokens, 0, "WITH") {
+	if !clickHouseKeywordSequenceAt(tokens, 0, "WITH") && !clickHouseKeywordSequenceAt(tokens, 0, "EXPLAIN") {
 		return replay.MutationTargetNotFound
 	}
 	return findTopLevelClickHouseKeyword(tokens, "INSERT", 1)

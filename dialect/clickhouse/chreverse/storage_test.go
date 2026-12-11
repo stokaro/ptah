@@ -114,3 +114,24 @@ func TestStorageReversalKeepsABareReplicatedEngine(t *testing.T) {
 	c.Assert(predicted.ReplicaDefaults, qt.Equals, before.ReplicaDefaults)
 	c.Assert(predicted.TTL, qt.Equals, "t + toIntervalDay(1)")
 }
+
+// A replicated table whose Keeper path and replica name are the server's
+// defaults is restored with the bare engine and its other arguments, which a
+// Replicated database on 24.10 takes in the CREATE TABLE a rebuild writes; it
+// refuses the two spelled out with code 36.
+func TestStorageReversalRestoresTheBareReplicatedEngine(t *testing.T) {
+	c := qt.New(t)
+	before := &chschema.ObservedTable{
+		Engine: "ReplicatedReplacingMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}', ver)", OrderBy: "a", PrimaryKey: "a",
+		ReplicaDefaults: chschema.ReplicaDefaults{Path: "/clickhouse/tables/{uuid}/{shard}", Name: "{replica}"},
+	}
+	after := before.Desired()
+	after.PartitionBy.Value = "a"
+
+	got, err := (chreverse.Service{}).ReverseChanges(t.Context(), storageRequest(before, after))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.HasLen, 1)
+	c.Assert(got[0].Change.Value.(*chdiff.Table).After.Engine, qt.DeepEquals,
+		chschema.Setting{State: chschema.Explicit, Value: "ReplicatedReplacingMergeTree(ver)"})
+}

@@ -21,6 +21,15 @@ const (
 		"so the statements after it are comment text; close it, or take the /* out"
 )
 
+// lineCommentCarriageReturn and lineCommentRemedy surround the position in the
+// message of a file whose line comment holds a carriage return no line feed
+// follows.
+const (
+	lineCommentCarriageReturn = "a line comment holds a carriage return that no line feed follows at "
+	lineCommentRemedy         = ": the server reads the text after it as part of the comment, up to the next line feed, " +
+		"so the statements there do not run; end the line with a line feed"
+)
+
 // A statement the parser refuses is reported at its place in the file, though the
 // parser read the statement alone, and the finding's message is the reason: the
 // position the finding states is the only one a reader sees.
@@ -105,6 +114,24 @@ func TestParseError_ReportsThePlaceInTheFile(t *testing.T) {
 			wantColumn: 3,
 			wantRule:   sqllint.RuleParseError,
 			wantText:   openComment + "line 2, column 3" + openCommentRemedy,
+		},
+		{
+			name:       "a carriage return in a ClickHouse line comment",
+			dialect:    platform.ClickHouse,
+			sql:        "CREATE TABLE a (id UInt64) ENGINE = Memory;\n-- drop the old one\rDROP TABLE b;\r",
+			wantLine:   2,
+			wantColumn: 20,
+			wantRule:   sqllint.RuleParseError,
+			wantText:   lineCommentCarriageReturn + "line 2, column 20" + lineCommentRemedy,
+		},
+		{
+			name:       "a carriage return in a MySQL line comment",
+			dialect:    platform.MySQL,
+			sql:        "CREATE TABLE a (id INT PRIMARY KEY);\n# drop the old one\rDROP TABLE b;\r",
+			wantLine:   2,
+			wantColumn: 19,
+			wantRule:   sqllint.RuleParseError,
+			wantText:   lineCommentCarriageReturn + "line 2, column 19" + lineCommentRemedy,
 		},
 	}
 	for _, test := range tests {

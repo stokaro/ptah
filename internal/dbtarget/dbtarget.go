@@ -278,6 +278,25 @@ const (
 	// ClickHouse. The profile setting makes a Replicated database refuse a
 	// table of any other engine family, as a managed cluster does.
 	ClickHouseKeeper
+	// ClickHouseDropLimit is a ClickHouse 26.11 server whose configuration
+	// sets max_table_size_to_drop and max_partition_size_to_drop to 1 byte,
+	// reached with an account that may create and drop databases.
+	//
+	// It is an engine of its own because the server's configuration is what
+	// it is for. A limit in the URL or in a settings profile reaches only the
+	// session that sets it, and a test sets those on any server. A limit in
+	// the configuration reaches every session on the server: set on a shared
+	// server it refuses the drop of every table holding a row, the drops a
+	// test runs to clean up after itself included, and no statement of a
+	// session can set it.
+	ClickHouseDropLimit
+	// ClickHouse2410DropLimit is ClickHouseDropLimit on a ClickHouse 24.10
+	// server, the oldest release line Ptah certifies. It is an engine of its
+	// own for the reason ClickHouseDropLimit is, and because 24.10 drops the
+	// storage table of a materialized view under the server's limit when DROP
+	// VIEW drops it, whatever the statement's settings say, where 26.11 lifts
+	// it.
+	ClickHouse2410DropLimit
 	// CockroachDB25 is a CockroachDB 25.4 server, reached with an account
 	// that may create and drop databases.
 	//
@@ -405,6 +424,14 @@ var sources = map[Engine]source{
 	},
 	ClickHouseKeeper: {
 		canonical: "CLICKHOUSE_KEEPER_TEST_URL",
+		scheme:    []string{"clickhouse"},
+	},
+	ClickHouseDropLimit: {
+		canonical: "CLICKHOUSE_DROP_LIMIT_TEST_URL",
+		scheme:    []string{"clickhouse"},
+	},
+	ClickHouse2410DropLimit: {
+		canonical: "CLICKHOUSE_24_10_DROP_LIMIT_TEST_URL",
 		scheme:    []string{"clickhouse"},
 	},
 	MySQLSocket: {
@@ -617,6 +644,8 @@ var engineNames = map[Engine]string{
 	Oracle23:                  "Oracle 23 server",
 	OracleAdmin23:             "Oracle 23 with an administrative account",
 	ClickHouseKeeper:          "ClickHouse server with Keeper",
+	ClickHouseDropLimit:       "ClickHouse server whose configuration limits the size of a dropped table",
+	ClickHouse2410DropLimit:   "ClickHouse 24.10 server whose configuration limits the size of a dropped table",
 }
 
 // DriverDSN returns the address in the form a raw database/sql driver parses,
@@ -770,6 +799,7 @@ func Engines() []Engine {
 		MySQLFoldedServer, MariaDBFoldedServer, MySQL84FoldedServer, MariaDB118FoldedServer,
 		MariaDBRefoldedServer, ClickHouse2410, PostgreSQLRefusingPool, MySQLCleanup, PostgreSQLRealmDev,
 		MySQLPartialRevokesServer, MySQLGTIDServer, Oracle23, OracleAdmin23, ClickHouseKeeper,
+		ClickHouseDropLimit, ClickHouse2410DropLimit,
 		CockroachDB25,
 	}
 }

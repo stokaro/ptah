@@ -211,3 +211,47 @@ func TestVerifyLineCommentEnds_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// VerifyCommentsEnd passes a script whose comments all end where the split
+// ends them, on an engine that nests block comments and ends a line comment at
+// a line feed alone, and on one that does neither.
+func TestVerifyCommentsEnd_HappyPath(t *testing.T) {
+	tests := []struct {
+		name, dialect, sql string
+	}{
+		{"closed comments on ClickHouse", platform.ClickHouse, "/* a /* b */ c */\n-- d\r\nSELECT 1;\n"},
+		{"an inner opening on SQLite", platform.SQLite, "/* load logs/*.csv */\n-- d\rSELECT 1;\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlutil.VerifyCommentsEnd(test.sql, test.dialect), qt.IsNil)
+		})
+	}
+}
+
+// VerifyCommentsEnd refuses a script that ends inside a block comment, and one
+// whose line comment holds a carriage return no line feed follows, with the
+// error each of the two checks gives; an open block comment is named first.
+func TestVerifyCommentsEnd_FailurePath(t *testing.T) {
+	tests := []struct {
+		name, dialect, sql string
+		wantIs             error
+		wantErr            string
+	}{
+		{"an open block comment", platform.ClickHouse, "SELECT 1;\n/* load logs/*.csv */\nSELECT 2;\n",
+			sqlutil.ErrUnterminatedComment, `the script ends inside a block comment that begins at line 2, column 1: .*`},
+		{"a carriage return in a line comment", platform.ClickHouse, "SELECT 1;\n-- d\rSELECT 2;\n",
+			sqlutil.ErrCarriageReturnInLineComment, `a line comment holds a carriage return that no line feed follows at line 2, column 5: .*`},
+		{"both", platform.ClickHouse, "-- d\rSELECT 1;\n/* load logs/*.csv */\nSELECT 2;\n",
+			sqlutil.ErrUnterminatedComment, `the script ends inside a block comment that begins at line 3, column 1: .*`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			err := sqlutil.VerifyCommentsEnd(test.sql, test.dialect)
+			c.Assert(err, qt.ErrorIs, test.wantIs)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+		})
+	}
+}

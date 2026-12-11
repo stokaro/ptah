@@ -212,8 +212,8 @@ too. Run it against a database you are willing to lose.
 ptah db drop-all --db-url "$DATABASE_URL" --dry-run
 ```
 
-`--dry-run` connects, lists the objects that would be dropped, and changes
-nothing. Without it the command asks for two confirmations; `--auto-approve`
+`--dry-run` connects, lists the objects that would be dropped in the order the
+drops run, a dependent before what it depends on, and changes nothing. Without it the command asks for two confirmations; `--auto-approve`
 skips both and is the one flag here with no `PTAH_*` variable, so no
 environment can turn the prompts off by accident.
 

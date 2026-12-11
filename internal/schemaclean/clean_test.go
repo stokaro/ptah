@@ -289,7 +289,7 @@ func TestPlanFromObjectsRendersDialectSpecificDropCommands(t *testing.T) {
 			name:    "clickhouse view drops synchronously",
 			dialect: "clickhouse",
 			object:  schemaclean.Object{Type: "view", Name: "v_users"},
-			want:    "DROP VIEW IF EXISTS `v_users` SYNC",
+			want:    "DROP VIEW IF EXISTS `v_users` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0",
 		},
 		{
 			// ClickHouse has no DROP MATERIALIZED VIEW statement at all: that
@@ -298,7 +298,7 @@ func TestPlanFromObjectsRendersDialectSpecificDropCommands(t *testing.T) {
 			name:    "clickhouse materialized view uses the DROP VIEW spelling",
 			dialect: "clickhouse",
 			object:  schemaclean.Object{Type: "materialized_view", Name: "mv_users"},
-			want:    "DROP VIEW IF EXISTS `mv_users` SYNC",
+			want:    "DROP VIEW IF EXISTS `mv_users` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0",
 		},
 		{
 			name:    "sqlserver foreign key keeps DROP CONSTRAINT",
@@ -485,7 +485,7 @@ func TestPlanFromSchemaUsesDialectSpecificTableCommands(t *testing.T) {
 
 	c.Assert(postgresPlan.Changes[0].Cmd, qt.Equals, `DROP TABLE IF EXISTS "events" RESTRICT`)
 	c.Assert(mysqlPlan.Changes[0].Cmd, qt.Equals, "DROP TABLE IF EXISTS `events`")
-	c.Assert(clickhousePlan.Changes[0].Cmd, qt.Equals, "DROP TABLE IF EXISTS `events` SYNC")
+	c.Assert(clickhousePlan.Changes[0].Cmd, qt.Equals, "DROP TABLE IF EXISTS `events` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0")
 }
 
 func TestPlanFromSchemaAcceptsNilSchema(t *testing.T) {

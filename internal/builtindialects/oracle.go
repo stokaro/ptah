@@ -78,6 +78,9 @@ func oracle() descriptor.Dialect {
 		// and ALL_TAB_PRIVS reports the grant on an object of type SEQUENCE,
 		// measured on 23.26.3.
 		Conversion: descriptor.Conversion{SequenceGrantsByName: true},
+		// Roles stays the zero value: Oracle has no DROP OWNED BY, and DROP
+		// ROLE takes no IF EXISTS, answering ORA-01919 for an absent role
+		// (measured on 23.26.2.0.0).
 
 		// An Oracle banner carries two numbers, and the first is not the
 		// version: "Oracle AI Database 26ai Free Release 23.26.2.0.0". The

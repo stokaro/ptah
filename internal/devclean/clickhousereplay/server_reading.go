@@ -85,6 +85,9 @@ const emptyStatementProbe = "SELECT 1"
 type serverReader struct {
 	ctx     context.Context
 	session replay.Session
+	// settings are the types of the session's settings, read once for the
+	// run; see [refuseUntypedSetting].
+	settings settingCatalog
 }
 
 // read returns the server's printed reading of stmt.
@@ -116,6 +119,9 @@ func (r serverReader) confirm(stmt string, tokens []lexer.Token, scope replay.Sc
 	}
 	printedTokens := replay.Tokens(printed, lexerOptions())
 	if err := validateClickHouseReplayStatement(printedTokens, scope, placement); err != nil {
+		return readsOtherwise(printedRefusal(err))
+	}
+	if err := refuseUntypedSetting(printedTokens, scope, r.settings); err != nil {
 		return readsOtherwise(printedRefusal(err))
 	}
 	want := readStatement(printedTokens)

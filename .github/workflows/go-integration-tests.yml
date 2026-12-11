@@ -484,6 +484,49 @@ jobs:
           - 8124:8123
           - 9001:9000
 
+      # Two ClickHouse servers whose configuration limits the size of a
+      # dropped table and of a dropped partition to 1 byte. Only the tests
+      # that ask for dbtarget.ClickHouseDropLimit or
+      # dbtarget.ClickHouse2410DropLimit use them: the limit refuses the drop
+      # of every table holding a row, so a server other tests share cannot
+      # carry it. A service container takes no configuration file, so a step
+      # below copies one in and reloads the configuration.
+      clickhouse-drop-limit:
+        image: clickhouse/clickhouse-server:26.11
+        env:
+          CLICKHOUSE_DB: ptah_test
+          CLICKHOUSE_USER: ptah_user
+          CLICKHOUSE_PASSWORD: ptah_password
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+        options: >-
+          --health-cmd "wget --no-verbose --tries=1 --spider http://localhost:8123/ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+        ports:
+          - 8126:8123
+          - 9003:9000
+
+      clickhouse-legacy-drop-limit:
+        # Pinned to 24.10 with clickhouse-legacy, which says why the pin
+        # holds. 24.10 is also the line that drops the storage table of a
+        # materialized view under the server's limit when DROP VIEW drops
+        # it, whatever the statement's settings say.
+        image: clickhouse/clickhouse-server:24.10
+        env:
+          CLICKHOUSE_DB: ptah_test
+          CLICKHOUSE_USER: ptah_user
+          CLICKHOUSE_PASSWORD: ptah_password
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+        options: >-
+          --health-cmd "wget --no-verbose --tries=1 --spider http://localhost:8123/ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+        ports:
+          - 8127:8123
+          - 9004:9000
+
       # Oracle, which the tagged contour needs because internal/testcontour
       # refuses a skipped integration test: a test in ./integration/... either
       # runs here or does not belong there. gvenzl/oracle-free:slim is the
@@ -852,6 +895,15 @@ jobs:
           done
           echo "ClickHouse with Keeper is ready!"
 
+          for port in 8126 8127; do
+            echo "Waiting for the ClickHouse server on port $port..."
+            until curl --silent --fail "http://127.0.0.1:$port/ping"; do
+              echo "The ClickHouse server on port $port is unavailable - sleeping"
+              sleep 2
+            done
+            echo "The ClickHouse server on port $port is ready!"
+          done
+
           echo "Waiting for CockroachDB..."
           until docker exec ptah-cockroachdb /cockroach/cockroach sql --insecure --host=127.0.0.1:26257 --execute="SELECT 1"; do
             echo "CockroachDB is unavailable - sleeping"
@@ -924,6 +976,31 @@ jobs:
       #
       # MariaDB needs nothing here: its image ships with binary logging off, so
       # neither gate is active, and this step leaves it alone.
+      # The drop limits of the two drop-limit ClickHouse servers: a
+      # configuration file copied into each, and SYSTEM RELOAD CONFIG, which
+      # applies both settings to a running server on 24.10 and 26.11. The
+      # step reads the values back, since a server that kept its default
+      # would pass every test that asks for it and measure nothing.
+      - name: Limit the size of a dropped table on the drop-limit ClickHouse servers
+        run: |
+          config="$RUNNER_TEMP/clickhouse-drop-limit.xml"
+          cat > "$config" <<'XML'
+          <clickhouse>
+            <max_table_size_to_drop>1</max_table_size_to_drop>
+            <max_partition_size_to_drop>1</max_partition_size_to_drop>
+          </clickhouse>
+          XML
+          for container in "${{ job.services['clickhouse-drop-limit'].id }}" "${{ job.services['clickhouse-legacy-drop-limit'].id }}"; do
+            docker cp "$config" "$container:/etc/clickhouse-server/config.d/drop-limit.xml"
+            docker exec "$container" clickhouse-client --query "SYSTEM RELOAD CONFIG"
+            limits=$(docker exec "$container" clickhouse-client --query \
+              "SELECT arrayStringConcat(groupArray(value), ',') FROM (SELECT value FROM system.server_settings WHERE name IN ('max_partition_size_to_drop', 'max_table_size_to_drop') ORDER BY name)")
+            if [ "$limits" != "1,1" ]; then
+              echo "::error::the ClickHouse server $container reports drop limits $limits after the reload, not 1,1"
+              exit 1
+            fi
+          done
+
       - name: Grant MySQL routine-creation privilege
         run: |
           mysql -h 127.0.0.1 -P 3306 -u root -proot_password \
@@ -1161,6 +1238,10 @@ jobs:
           CLICKHOUSE_24_10_TEST_URL: "clickhouse://ptah_user:ptah_password@localhost:9001/ptah_test"
           # The ClickHouse server with Keeper started above.
           CLICKHOUSE_KEEPER_TEST_URL: "clickhouse://ptah_user:ptah_password@localhost:9002/ptah_test"
+          # The two ClickHouse servers whose configuration limits the size of
+          # a dropped table.
+          CLICKHOUSE_DROP_LIMIT_TEST_URL: "clickhouse://ptah_user:ptah_password@localhost:9003/ptah_test"
+          CLICKHOUSE_24_10_DROP_LIMIT_TEST_URL: "clickhouse://ptah_user:ptah_password@localhost:9004/ptah_test"
           COCKROACHDB_TEST_DSN: "postgresql://root@localhost:26257/defaultdb?sslmode=disable"
           COCKROACHDB_URL: "cockroachdb://root@localhost:26257/defaultdb?sslmode=disable"
           COCKROACHDB_25_TEST_URL: "cockroachdb://root@localhost:26258/defaultdb?sslmode=disable"

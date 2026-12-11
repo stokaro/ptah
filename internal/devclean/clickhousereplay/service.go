@@ -29,8 +29,9 @@ func Services() []replay.Service {
 
 // guard is the guard before a session is read. It refuses every table of a
 // Replicated MergeTree engine, since nothing it knows proves a replica path
-// new, and reads a statement with the lexer alone: no server is there to read
-// it too. Every run that executes statements validates them with the guard
+// new, and on a run that does not trust its SQL every setting, since it reads
+// a setting's type from the session ([refuseUntypedSetting]). It reads a
+// statement with the lexer alone: no server is there to read it too. Every run that executes statements validates them with the guard
 // [guard.ValidateSession] returns.
 type guard struct{}
 
@@ -43,17 +44,41 @@ func (guard) Validate(stmt string, scope replay.Scope) error {
 	if err != nil {
 		return err
 	}
-	return validateClickHouseReplayStatement(tokens, scope, keeperPlacement{})
+	if err := refuseUnreadCharacter(stmt, tokens, scope); err != nil {
+		return err
+	}
+	if err := validateClickHouseReplayStatement(tokens, scope, keeperPlacement{}); err != nil {
+		return err
+	}
+	return refuseUntypedSetting(tokens, scope, noSessionSettings)
 }
 
-// ValidateSession reads where session places a table of a bare Replicated
-// MergeTree engine, and returns the guard that reads the run's statements
-// with that placement. It refuses no session: a value it cannot read leaves
-// that engine refused, with the reason.
-func (guard) ValidateSession(ctx context.Context, session replay.Session, _ replay.Scope) (replay.Guard, error) {
+// ValidateSession refuses a session that changes a setting the guard
+// refuses a SET of under scope, as the dev URL's query string or a settings
+// profile can ([refuseChangedSettings]), and one that cannot lift the limits
+// on a dropped table's size for Ptah's cleanup ([refuseFixedDropSizes]).
+// Otherwise it reads where session places a table of a bare Replicated
+// MergeTree engine, the types of the session's settings and the overflow
+// modes that cut its limits, with the server's table functions and catalog
+// tables where there are any ([readRemoteReads]), and returns
+// the guard that reads the run's statements with them: a value it cannot read
+// there leaves that engine, or every setting, refused, with the reason.
+func (guard) ValidateSession(ctx context.Context, session replay.Session, scope replay.Scope) (replay.Guard, error) {
+	cuts, err := refuseChangedSettings(ctx, session, scope)
+	if err != nil {
+		return nil, err
+	}
+	if err := refuseFixedDropSizes(ctx, session); err != nil {
+		return nil, err
+	}
+	reads, err := readRemoteReads(ctx, session, cuts)
+	if err != nil {
+		return nil, err
+	}
 	return sessionGuard{
+		reads:     reads,
 		placement: readKeeperPlacement(ctx, session),
-		server:    serverReader{ctx: ctx, session: session},
+		server:    serverReader{ctx: ctx, session: session, settings: readSettingCatalog(ctx, session)},
 	}, nil
 }
 
@@ -61,6 +86,10 @@ func (guard) ValidateSession(ctx context.Context, session replay.Session, _ repl
 // placement it holds, and which reads each statement it accepts on that
 // session too; see server_reading.go.
 type sessionGuard struct {
+	// reads hold the overflow modes the session's limits are cut by
+	// ([refuseCutStatement]), and what the guard reads of the server where
+	// there are any ([refuseRemoteRead]).
+	reads     remoteReads
 	placement keeperPlacement
 	server    serverReader
 }
@@ -73,7 +102,19 @@ func (g sessionGuard) Validate(stmt string, scope replay.Scope) error {
 	if err != nil {
 		return err
 	}
+	if err := refuseUnreadCharacter(stmt, tokens, scope); err != nil {
+		return err
+	}
 	if err := validateClickHouseReplayStatement(tokens, scope, g.placement); err != nil {
+		return err
+	}
+	if err := refuseCutStatement(tokens, g.reads.modes); err != nil {
+		return err
+	}
+	if err := refuseRemoteRead(tokens, g.reads, scope.Database); err != nil {
+		return err
+	}
+	if err := refuseUntypedSetting(tokens, scope, g.server.settings); err != nil {
 		return err
 	}
 	return g.server.confirm(stmt, tokens, scope, g.placement)

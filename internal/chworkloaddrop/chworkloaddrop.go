@@ -13,10 +13,19 @@
 // descendants, in the same migration or an earlier one of the run, passes.
 //
 // The check reads every statement that creates, replaces or drops an entity,
-// since a creation can put a child below a parent the run drops later. It
-// fails closed: in a run that drops an entity, a statement that begins as
-// such a change but cannot be read refuses the run, because the check cannot
-// say what it does.
+// since a creation can put a child below a parent the run drops later, and
+// reads each statement a PARALLEL WITH group joins. The server runs a group's
+// statements at once, in no order it states, so a drop in a group is checked
+// against the entities as they stand before the group and again with every
+// creation of the group made and none of its other drops, and refused where
+// either holds a dependent. `DROP WORKLOAD c PARALLEL WITH DROP WORKLOAD p` is
+// refused, since nothing orders the two, and so is `CREATE OR REPLACE WORKLOAD
+// c IN q PARALLEL WITH DROP WORKLOAD p` while c is below p: measured on
+// 26.11.9, the server refused that group in 15 of 30 runs (code 36). The
+// check reads statements with the shared ClickHouse lexer, as the migrator
+// splits them and the server reads them. It fails closed: in a run that drops
+// an entity, a statement that begins as such a change but cannot be read
+// refuses the run, because the check cannot say what it does.
 //
 // The migrator calls [CheckSources] beside its other run checks. [Check] is
 // the same decision over entities and statements the caller supplies.
@@ -25,6 +34,7 @@ package chworkloaddrop
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -148,43 +158,79 @@ type walk struct {
 	created map[string]bool
 }
 
-// apply applies one statement of source to the walk, or returns why the run
-// is refused at it.
+// apply applies one statement of source to the walk, the statements of its
+// PARALLEL WITH group at once, or returns why the run is refused at it. The
+// server runs the group's statements in no order it states, so each drop is
+// checked against the entities before the group and against them with every
+// creation of the group applied, and no drop of the group is applied before
+// every drop is checked.
 func (w *walk) apply(source, statement string) error {
-	change, ok, err := chworkload.ReadChange(statement)
-	if err != nil {
-		return &UnreadableError{Source: source, Statement: statement, Err: err}
-	}
-	if !ok {
-		return nil
-	}
-	_, exists := w.state[change.Name]
-	switch {
-	case change.Drop && exists:
-		if dependents := dependentsOf(w.state, change.Name); len(dependents) > 0 {
-			refusal := &OrphanError{Source: source, Noun: w.state[change.Name].Noun, Name: change.Name, Dependents: dependents}
-			for _, name := range dependents {
-				if w.created[name] {
-					refusal.Created = append(refusal.Created, name)
-				}
-			}
-			return refusal
+	var changes []chworkload.Change
+	for _, part := range chworkload.ParallelStatements(statement) {
+		change, ok, err := chworkload.ReadChange(part)
+		if err != nil {
+			return &UnreadableError{Source: source, Statement: statement, Err: err}
 		}
-		delete(w.state, change.Name)
-		delete(w.created, change.Name)
-	case !change.Drop && (!change.IfNotExists || !exists):
-		w.created[change.Name] = w.created[change.Name] || !exists
-		w.state[change.Name] = Entity{Name: change.Name, Noun: change.Noun, References: change.References}
+		if ok {
+			changes = append(changes, change)
+		}
+	}
+	before := maps.Clone(w.state)
+	for _, change := range changes {
+		if _, exists := w.state[change.Name]; !change.Drop && (!change.IfNotExists || !exists) {
+			w.created[change.Name] = w.created[change.Name] || !exists
+			w.state[change.Name] = Entity{Name: change.Name, Noun: change.Noun, References: change.References}
+		}
+	}
+	if err := w.checkDrops(source, before, changes); err != nil {
+		return err
+	}
+	for _, change := range changes {
+		if change.Drop {
+			delete(w.state, change.Name)
+			delete(w.created, change.Name)
+		}
 	}
 	return nil
 }
 
-// dependentsOf returns the entities that keep name from being dropped, sorted:
-// for a workload every workload below it, and for a resource every workload
-// whose settings name it.
-func dependentsOf(state map[string]Entity, name string) []string {
+// checkDrops refuses the first drop of changes, one PARALLEL WITH group, that
+// leaves a dependent behind in before, the entities as they stood before the
+// group, or in the walk's state with the group's creations applied.
+func (w *walk) checkDrops(source string, before map[string]Entity, changes []chworkload.Change) error {
+	for _, change := range changes {
+		dropped, exists := w.state[change.Name]
+		if !change.Drop || !exists {
+			continue
+		}
+		dependents := dependentsOf(before, dropped)
+		for _, name := range dependentsOf(w.state, dropped) {
+			if !slices.Contains(dependents, name) {
+				dependents = append(dependents, name)
+			}
+		}
+		if len(dependents) == 0 {
+			continue
+		}
+		slices.Sort(dependents)
+		refusal := &OrphanError{Source: source, Noun: dropped.Noun, Name: change.Name, Dependents: dependents}
+		for _, name := range dependents {
+			if w.created[name] {
+				refusal.Created = append(refusal.Created, name)
+			}
+		}
+		return refusal
+	}
+	return nil
+}
+
+// dependentsOf returns the entities of state that keep dropped from being
+// dropped, sorted: for a workload every workload below it, and for a resource
+// every workload whose settings name it.
+func dependentsOf(state map[string]Entity, dropped Entity) []string {
+	name := dropped.Name
 	var found []string
-	if state[name].Noun == "RESOURCE" {
+	if dropped.Noun == "RESOURCE" {
 		for _, entity := range state {
 			if slices.Contains(entity.References, name) {
 				found = append(found, entity.Name)
@@ -248,12 +294,14 @@ func releaseLine(version string) (major, minor int, known bool) {
 }
 
 // dropsAnEntity reports a run holding a DROP RESOURCE or DROP WORKLOAD, read
-// or not.
+// or not, alone or in a PARALLEL WITH group.
 func dropsAnEntity(sources []Source) bool {
 	return slices.ContainsFunc(sources, func(source Source) bool {
 		return slices.ContainsFunc(source.Statements, func(statement string) bool {
-			change, ok, _ := chworkload.ReadChange(statement)
-			return ok && change.Drop
+			return slices.ContainsFunc(chworkload.ParallelStatements(statement), func(part string) bool {
+				change, ok, _ := chworkload.ReadChange(part)
+				return ok && change.Drop
+			})
 		})
 	})
 }

@@ -265,11 +265,18 @@ func namespaceSQL(dialect, namespace string) (enter []string, leave string) {
 		// cleanup row reporting a no-op reads as a cleanup that ran.
 		return nil, ""
 	}
+	// The drop ends as every drop of the engine's cleanup does
+	// (descriptor.Cleanup.DropTail): on ClickHouse with the settings that
+	// lift a limit the server's configuration sets on the size of a dropped
+	// table, which the rows a plan writes exceed. Measured on 24.10 and 26.11
+	// with both limits at 1, DROP DATABASE of a database holding a row fails
+	// with code 359 and leaves it, and with the settings removes it.
+	described, _ := platform.Lookup(dialect)
 	return []string{
 			"CREATE DATABASE " + namespace,
 			"USE " + namespace,
 		},
-		"DROP DATABASE " + namespace
+		"DROP DATABASE " + namespace + described.Cleanup.DropTail()
 }
 
 // namespaceIsolatesTheRun reports whether entering the throwaway namespace
@@ -341,7 +348,8 @@ func (s *session) confirmNamespace(ctx context.Context) ([]Attempt, error) {
 		count, asked = s.query(ctx, sentinelLocationSQL(s.dialect, s.namespace))
 		attempts = append(attempts, asked)
 	}
-	dropped := s.exec(ctx, "DROP TABLE "+sentinelTable)
+	described, _ := platform.Lookup(s.dialect)
+	dropped := s.exec(ctx, "DROP TABLE "+sentinelTable+described.Cleanup.DropTail())
 	attempts = append(attempts, dropped)
 
 	if !asked.Accepted {
@@ -476,19 +484,33 @@ func newNamespace() (string, error) {
 	return "ptah_capprobe_" + hex.EncodeToString(raw), nil
 }
 
-// dropRole removes one role in the dialect's own spelling.
-//
-// Oracle has neither DROP OWNED BY nor an IF EXISTS guard on DROP ROLE, so the
-// PostgreSQL pair below would leave the role behind and report two refusals
-// while doing it.
+// dropRole removes one role with [dropRoleStatements].
 func (s *session) dropRole(ctx context.Context, role string) []Attempt {
-	if platform.NormalizeDialect(s.dialect) == platform.Oracle {
-		return []Attempt{s.exec(ctx, "DROP ROLE "+role)}
+	statements := dropRoleStatements(s.dialect, role)
+	attempts := make([]Attempt, 0, len(statements))
+	for _, statement := range statements {
+		attempts = append(attempts, s.exec(ctx, statement))
 	}
-	return []Attempt{
-		s.exec(ctx, "DROP OWNED BY "+role),
-		s.exec(ctx, "DROP ROLE IF EXISTS "+role),
+	return attempts
+}
+
+// dropRoleStatements returns the statements that remove role on dialect, in
+// the order they run: DROP OWNED BY where the engine has it, so a role that
+// still holds a grant on an object of the namespace can go, then DROP ROLE,
+// with IF EXISTS where the engine takes it (descriptor.Roles). A statement
+// the engine does not have would sit in the report's cleanup as a refusal
+// the run did not earn: ClickHouse, MySQL, MariaDB and SQL Server refuse
+// DROP OWNED BY as a syntax error, and Oracle refuses IF EXISTS too.
+func dropRoleStatements(dialect, role string) []string {
+	described, _ := platform.Lookup(dialect)
+	statements := make([]string, 0, 2)
+	if described.Roles.DropOwned {
+		statements = append(statements, "DROP OWNED BY "+role)
 	}
+	if described.Roles.DropIfExists {
+		return append(statements, "DROP ROLE IF EXISTS "+role)
+	}
+	return append(statements, "DROP ROLE "+role)
 }
 
 // dropRoles removes the cluster-scoped roles the probe created, and the

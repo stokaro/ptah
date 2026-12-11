@@ -122,10 +122,10 @@ func DropMigrationMetadata(
 	// database cleanup waits: on ClickHouse a revision table of a Replicated
 	// engine keeps its replica registered in Keeper until the delayed drop
 	// runs, minutes after the replay has handed the shadow database back.
-	suffix := ""
-	if described, _ := platform.Lookup(conn.Info().Dialect); described.Cleanup.Sync {
-		suffix = " SYNC"
-	}
+	// The drop settings lift a limit a server's configuration can set on the
+	// size of a dropped table, as the dev database cleanup lifts it.
+	described, _ := platform.Lookup(conn.Info().Dialect)
+	suffix := described.Cleanup.DropTail()
 	for _, identifier := range tableIdentifiers {
 		if identifier == "" {
 			continue

@@ -603,7 +603,8 @@ proven to stay inside the disposable realm:
   requires: a statement word before that semicolon is refused, except the
   `DELETE`, `INSERT`, `SET` and `UPDATE` of its `WHEN` clauses.
 - ClickHouse remote, distributed, replicated, and unknown table engines,
-  external dictionary sources, `FREEZE`/`UNFREEZE`, and `SYSTEM` statements but
+  external dictionary sources, table functions that read outside the server
+  such as `url`, `s3`, `file` and `remote`, `FREEZE`/`UNFREEZE`, and `SYSTEM` statements but
   `SYSTEM STOP MERGES` and `SYSTEM START MERGES` of one table in the dev
   database, which a [table rebuild](../../databases/clickhouse/#creating-a-table-again)
   runs. Tables and standalone materialized views must select an explicitly
@@ -1103,7 +1104,10 @@ accepts:
 - on ClickHouse, SQL functions, databases, users, roles, row policies, named
   collections, `GRANT`, `REVOKE`, `ON CLUSTER`, writes to another database or
   through a table function, any table engine, dictionary sources, a table
-  setting that defines a disk or names a Keeper path, `BACKUP`, `FREEZE`,
+  setting that defines a disk or names a Keeper path, a query setting whose
+  type on the server is not a number, a boolean or a span of time, the query
+  cache turned on, `INSERT` rows that begin with the word `SETTINGS`, a space
+  or a format character outside ASCII between tokens, `BACKUP`, `FREEZE`,
   `UNFREEZE`, `FETCH PARTITION` and `FETCH PART`, and `INTO OUTFILE`;
 - on SQLite, `VACUUM INTO`.
 
@@ -1122,8 +1126,20 @@ guard. SQLite keeps
 `ATTACH`, `load_extension` and a pragma that changes state refused.
 
 On ClickHouse, a query parameter, set or used, stays refused under trust, and
-so does a statement the server reads otherwise than the guard: the guard
-cannot say where such a statement acts.
+so do a statement the server reads otherwise than the guard, a
+`SET dialect` to a language other than `clickhouse`, and
+`allow_settings_after_format_in_insert` or `implicit_select` turned on: the
+guard cannot say where such a statement acts. A `SET` that changes what the guard's own reads
+of the session return, or the format the server reads a statement's rows in,
+and a setting whose value is a map, stay refused too.
+
+A session whose URL or settings profile changes a setting from the server's
+default stays refused as well, unless the setting only bounds or reports the
+work, such as a limit no looser than the server's default or `log_comment`:
+the setting is not part of the history, and a replay under it,
+such as `wait_for_async_insert = 0` or `flatten_nested = 0`, does not show what
+the history does. The [ClickHouse page](../../databases/clickhouse/) lists the
+settings the replay allows.
 
 On MySQL and MariaDB these refusals hold for a statement as the history writes
 it. The guard does not read the SQL that a statement builds and runs, and

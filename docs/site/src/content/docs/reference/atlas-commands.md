@@ -2077,7 +2077,7 @@ so a `--dry-run` or `--format` report is not narrower than the apply:
 | MySQL, MariaDB | Foreign keys, tables, views, stored functions and procedures, events, and MariaDB sequences. |
 | SQLite | Tables and views. |
 | SQL Server | Foreign keys and tables. Views are not dropped, so they are not reported. |
-| ClickHouse | Base tables, views, and materialized views. A materialized view is removed with `DROP VIEW`, which takes its inner storage table with it; live views and window views are neither read nor dropped. |
+| ClickHouse | Tables of every engine, views, materialized views, live and window views, and dictionaries. A materialized view is removed with `DROP VIEW`, after the storage table it owns, which the plan drops first and a selector keeps or drops with its view. |
 
 On a database an executable provider serves, the plan is the provider's own
 list of what its cleanup removes, each object under the provider's name for its
@@ -2102,6 +2102,8 @@ unscoped cleanup rebuilds its statements from the live catalog; a scoped
 cleanup executes the reported `Cmd` values in a separate deterministic order
 that removes known dependents before their dependencies. PostgreSQL uses live
 catalog depth to order dependent views and materialized views of the same kind.
+ClickHouse orders every object by the loading dependencies its catalog reports,
+so a Dictionary-engine table goes before the dictionary it reads.
 Every PostgreSQL-family target retries selected dependencies after a `RESTRICT`
 refusal.
 

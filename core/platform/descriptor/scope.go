@@ -84,8 +84,9 @@ func SchemaSelections() []SchemaSelection {
 }
 
 // Roles states which of the roles Ptah manages a schema read leaves out of a
-// description. The zero value is an engine whose read leaves out the roles
-// nothing in the inspected schemas refers to, and offers no way to widen it.
+// description, and how the engine drops a role. The zero value is an engine
+// whose read leaves out the roles nothing in the inspected schemas refers to,
+// offers no way to widen it, and drops a role with DROP ROLE alone.
 type Roles struct {
 	// OutOfScope is which roles a read leaves out of a description.
 	OutOfScope RoleScope `json:"out_of_scope,omitempty"`
@@ -93,6 +94,15 @@ type Roles struct {
 	// the server when the operator asks for it; internal/rolescope names the
 	// variable that asks.
 	Widenable bool `json:"widenable,omitempty"`
+	// DropOwned reports that the engine has DROP OWNED BY, which drops the
+	// objects a role owns in the current database and revokes its privileges
+	// there, so a statement that drops the role runs after it. An engine
+	// without it refuses the statement as a syntax error.
+	DropOwned bool `json:"drop_owned,omitempty"`
+	// DropIfExists reports that DROP ROLE takes IF EXISTS, so the drop of a
+	// role that is absent succeeds. Without it the statement names the role
+	// alone, and the engine refuses the drop of an absent role.
+	DropIfExists bool `json:"drop_if_exists,omitempty"`
 }
 
 // RoleScope is which roles a schema read leaves out of a description.

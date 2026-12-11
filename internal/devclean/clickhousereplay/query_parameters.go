@@ -67,22 +67,41 @@ func refuseQueryParameterSet(tokens []lexer.Token) error {
 	return nil
 }
 
+// placeholderReason says why a statement that holds a placeholder is
+// refused, wherever the placeholder stands: in the statement's SQL, or as the
+// value of a setting ([readSettingAssignment]).
+const placeholderReason = "the server fills in the {name:Type} placeholder after it parses the statement, from " +
+	"values the session or the statement's SETTINGS hold, so neither the guard nor formatQuery reads what the " +
+	"statement acts on"
+
 // refuseQueryParameter refuses a statement that holds a query parameter
-// placeholder outside the query of a plain view and the rows of an INSERT.
-// ClickHouse's parser reads `{` only as the opening of a placeholder: measured
-// on both lines, `SELECT {'a': 1}` is a syntax error that expects a
-// substitution name.
+// placeholder ([placeholderAt]) outside the query of a plain view and the rows
+// of an INSERT.
 func refuseQueryParameter(tokens []lexer.Token) error {
 	stored := plainViewQueryStart(tokens)
-	for index, token := range sqlTokens(tokens) {
-		if token.MatchOperatorValue("{") && (stored < 0 || index < stored) {
-			return queryParameterRefusal("query parameter",
-				"the server fills in the {name:Type} placeholder after it parses the statement, from "+
-					"values the session or the statement's SETTINGS hold, so neither the guard nor "+
-					"formatQuery reads what the statement acts on")
+	sql := sqlTokens(tokens)
+	for index := range sql {
+		if placeholderAt(sql, index) && (stored < 0 || index < stored) {
+			return queryParameterRefusal("query parameter", placeholderReason)
 		}
 	}
 	return nil
+}
+
+// placeholderAt reports a { at index that opens a placeholder: a name, quoted
+// or not, and a colon after it. ClickHouse's parser reads `{` in a statement
+// only as the opening of a placeholder. Measured on both lines over HTTP,
+// `{a:UInt8}` and `{ a : UInt8 }` are placeholders (code 456 with no value),
+// and so is `{a:b}` (456 on 24.10, an unknown type on 26.11). A Map literal,
+// `{'a': 1}`, is a syntax error that expects a substitution name (code 62),
+// in a SELECT, a DEFAULT and an ALTER UPDATE alike, and so are `{}` and `{a}`,
+// so the server refuses them without the guard. `{a: 1}`, and `{a:UInt8}`
+// with the name in backticks, are syntax errors as well, but they hold a name
+// and a colon, and the guard reads them as placeholders and refuses them,
+// failing closed.
+func placeholderAt(tokens []lexer.Token, index int) bool {
+	return tokens[index].MatchOperatorValue("{") && index+2 < len(tokens) &&
+		isNameToken(tokens[index+1]) && tokens[index+2].MatchOperatorValue(":")
 }
 
 // queryParameterRefusal refuses operation for reason, with the remedy both

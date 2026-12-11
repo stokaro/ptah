@@ -76,3 +76,28 @@ func withCleanup(change func(*descriptor.Dialect)) descriptor.Dialect {
 	change(&described)
 	return described
 }
+
+func TestCleanupDropTail(t *testing.T) {
+	tests := []struct {
+		name    string
+		cleanup descriptor.Cleanup
+		want    string
+	}{
+		{name: "the zero value", want: ""},
+		{name: "SYNC alone", cleanup: descriptor.Cleanup{Sync: true}, want: " SYNC"},
+		{name: "settings alone", cleanup: descriptor.Cleanup{DropSettings: "SETTINGS a = 0"}, want: " SETTINGS a = 0"},
+		{
+			name:    "SYNC and then the settings",
+			cleanup: descriptor.Cleanup{Sync: true, DropSettings: "SETTINGS a = 0, b = 0"},
+			want:    " SYNC SETTINGS a = 0, b = 0",
+		},
+		{name: "RESTRICT is left to the drop of an object", cleanup: descriptor.Cleanup{Restrict: true}, want: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(test.cleanup.DropTail(), qt.Equals, test.want)
+		})
+	}
+}

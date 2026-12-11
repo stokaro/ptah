@@ -12,10 +12,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"ptah.run/core/platform"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/lexer"
 	"ptah.run/internal/sqlident"
 )
 
@@ -32,11 +33,12 @@ type Statement struct {
 }
 
 // Parse reads one `CREATE RESOURCE` or `CREATE WORKLOAD` statement, with an
-// optional trailing semicolon. Keywords take any letter case; a name is a
-// plain identifier, a keyword included, or one in backticks or double quotes. A form the model
-// does not hold is refused with an error wrapping [ErrUnsupportedForm];
-// anything else that is not one of the two statements is refused as a syntax
-// error.
+// optional trailing semicolon, read with the shared ClickHouse lexer. Keywords
+// take any letter case; a name is a plain identifier, a keyword included, or
+// one in backticks, double quotes or typographic double quotes, read as the
+// name it stands for. A form the model does not hold is refused with an error
+// wrapping [ErrUnsupportedForm]; anything else that is not one of the two
+// statements is refused as a syntax error.
 //
 // The grammar is the server's, measured on 24.11.5, 25.8.33 and 26.11.9:
 //
@@ -144,6 +146,42 @@ func ReadChange(text string) (Change, bool, error) {
 		return Change{Noun: change.Noun, Drop: change.Drop}, true, fmt.Errorf("%w: %w", ErrUnreadable, err)
 	}
 	return change, true, nil
+}
+
+// ParallelStatements returns the statements a PARALLEL WITH group in text
+// joins, each as written, in the order written, or text alone where it holds
+// no PARALLEL WITH outside parentheses. The server runs the statements of a
+// group at once, so `CREATE TABLE t (...) ENGINE = Memory PARALLEL WITH DROP
+// WORKLOAD p` drops p, measured on 26.11.9, and a reader of the first
+// statement alone misses the drop. The words are read with the shared
+// ClickHouse lexer, so PARALLEL WITH inside a comment or a quoted name splits
+// nothing.
+func ParallelStatements(text string) []string {
+	scanner := lexer.NewLexerWithOptions(text, options)
+	var words []lexer.Token
+	depth := 0
+	var statements []string
+	start := 0
+	for read := scanner.NextToken(); read.Type != lexer.TokenEOF; read = scanner.NextToken() {
+		switch {
+		case read.Type == lexer.TokenWhitespace || read.Type == lexer.TokenComment:
+			continue
+		case read.MatchOperatorValue("("):
+			depth++
+		case read.MatchOperatorValue(")"):
+			depth = max(depth-1, 0)
+		case depth == 0 && len(words) > 0 && bareWord(read, "WITH") && bareWord(words[len(words)-1], "PARALLEL"):
+			statements = append(statements, text[start:words[len(words)-1].Start])
+			start = read.End
+		}
+		words = append(words, read)
+	}
+	return append(statements, text[start:])
+}
+
+// bareWord reports an unquoted identifier that is word in any letter case.
+func bareWord(read lexer.Token, word string) bool {
+	return read.Type == lexer.TokenIdentifier && strings.EqualFold(read.Value, word)
 }
 
 // readChange reads what follows the noun of a change statement into change.
@@ -514,6 +552,9 @@ const (
 type token struct {
 	kind tokenKind
 	text string
+	// start is where a number begins in the text, which [tokenize] reads
+	// the number's text from.
+	start int
 }
 
 type parser struct {
@@ -578,85 +619,139 @@ func (p *parser) fail(message string) error {
 	return fmt.Errorf("syntax error in workload entity statement: %s, found %s", message, at)
 }
 
-// tokenize splits text into words, quoted names, numbers, strings and
-// punctuation, skipping white space and comments: `--` and `#` to the end of
-// the line, which the server reads as comments both, and `/* */`. A quoted name is returned
-// without its quotes; a string keeps them, since the model holds the literal.
+// options are the lexical rules of ClickHouse, which the migrator splits a
+// migration by and the server reads a statement by: nested block comments,
+// line comments that end at a line feed, typographic quotes, and the escapes
+// of a quoted name.
+var options = dialectlexer.Options(platform.ClickHouse)
+
+// tokenize reads text with the shared ClickHouse lexer into words, quoted
+// names, numbers, strings and punctuation, skipping white space and comments.
+// A quoted name is returned as the name it stands for, its quotes removed and
+// its escapes decoded; a string keeps its quotes, since the model holds the
+// literal. A token the grammar has no use for, a quote or block comment that
+// never ends, and an escape the server refuses end the tokens with
+// tokenInvalid holding the rest of the text, so a reader refuses what it
+// cannot read rather than reading it differently from the server.
 func tokenize(text string) []token {
+	scanner := lexer.NewLexerWithOptions(text, options)
 	var tokens []token
-	for i := 0; i < len(text); {
-		next, skipped := skipIgnored(text, i)
-		if next < 0 {
-			return append(tokens, token{kind: tokenInvalid, text: text[i:]})
-		}
-		if skipped {
-			i = next
+	for read := scanner.NextToken(); read.Type != lexer.TokenEOF; read = scanner.NextToken() {
+		if read.Type == lexer.TokenWhitespace || read.Type == lexer.TokenComment && !openBlockComment(read.Value) {
 			continue
 		}
-		tok, next := scanToken(text, i)
-		tokens = append(tokens, tok)
-		if tok.kind == tokenInvalid {
-			return tokens
+		tok := classify(text, read)
+		if tok.kind == tokenNumber {
+			// The lexer reads 1.5e-3 as several tokens; the number is the
+			// run of them with no space between, and a token that runs past
+			// it is one the grammar cannot read.
+			end := numberEnd(text, read.Start)
+			for read.End < end {
+				read = scanner.NextToken()
+			}
+			tok.text = text[tok.start:end]
+			if read.End != end {
+				tok.kind = tokenInvalid
+			}
 		}
-		i = next
+		if tok.kind == tokenInvalid {
+			return append(tokens, token{kind: tokenInvalid, text: text[read.Start:]})
+		}
+		tokens = append(tokens, tok)
 	}
 	return tokens
 }
 
-// skipIgnored steps over white space or a comment at i. It returns the index
-// after it and true, i and false where none starts, and -1 for a comment
-// that never ends.
-func skipIgnored(text string, i int) (int, bool) {
-	c := text[i]
+// classify is the grammar's token for one token of the shared lexer read
+// from text.
+func classify(text string, read lexer.Token) token {
+	value := read.Value
+	invalid := token{kind: tokenInvalid, text: value}
+	switch read.Type {
+	case lexer.TokenSemicolon:
+		return token{kind: tokenPunct, text: ";"}
+	case lexer.TokenString:
+		if _, ok := lexer.StringValue(value, options); !ok {
+			return invalid
+		}
+		if strings.HasPrefix(value, `"`) {
+			name, _ := lexer.StringValue(value, options)
+			return token{kind: tokenQuoted, text: name}
+		}
+		return token{kind: tokenString, text: value}
+	case lexer.TokenIdentifier:
+		return identifier(read)
+	case lexer.TokenOperator:
+		if value == "." && read.End < len(text) && isDigit(text[read.End]) {
+			return token{kind: tokenNumber, start: read.Start}
+		}
+		if len(value) == 1 && strings.IndexByte("(),=-+", value[0]) >= 0 {
+			return token{kind: tokenPunct, text: value}
+		}
+	}
+	return invalid
+}
+
+// openBlockComment reports a block comment that never ends, which reads the
+// rest of the text as comment text.
+func openBlockComment(comment string) bool {
+	return strings.HasPrefix(comment, "/*") && !lexer.BlockCommentClosed(comment, options)
+}
+
+// identifier is the grammar's token for an identifier of the shared lexer: a
+// number, a bare word, or a name in backticks or typographic double quotes.
+func identifier(read lexer.Token) token {
+	value := read.Value
 	switch {
-	case c == ' ' || c == '\t' || c == '\n' || c == '\r':
-		return i + 1, true
-	case strings.HasPrefix(text[i:], "--") || c == '#':
-		end := strings.IndexByte(text[i:], '\n')
-		if end < 0 {
-			return len(text), true
+	case strings.HasPrefix(value, "\u201c"):
+		name, closed := strings.CutSuffix(strings.TrimPrefix(value, "\u201c"), "\u201d")
+		if !closed {
+			return token{kind: tokenInvalid, text: value}
 		}
-		return i + end, true
-	case strings.HasPrefix(text[i:], "/*"):
-		end := strings.Index(text[i+2:], "*/")
-		if end < 0 {
-			return -1, false
+		return token{kind: tokenQuoted, text: name}
+	case strings.HasPrefix(value, "`"):
+		name, ok := backtickedName(value)
+		if !ok {
+			return token{kind: tokenInvalid, text: value}
 		}
-		return i + end + 4, true
+		return token{kind: tokenQuoted, text: name}
+	case isDigit(value[0]):
+		return token{kind: tokenNumber, start: read.Start}
 	default:
-		return i, false
+		return token{kind: tokenWord, text: value}
 	}
 }
 
-// scanToken reads the token at i and returns it with the index after it. A
-// token that cannot be read is tokenInvalid and holds the rest of the text.
-func scanToken(text string, i int) (token, int) {
-	c := text[i]
-	invalid := token{kind: tokenInvalid, text: text[i:]}
-	switch {
-	case c == '`' || c == '"':
-		value, next, ok := quoted(text, i, c)
-		if !ok {
-			return invalid, len(text)
-		}
-		return token{kind: tokenQuoted, text: value}, next
-	case c == '\'':
-		next, ok := stringEnd(text, i)
-		if !ok {
-			return invalid, len(text)
-		}
-		return token{kind: tokenString, text: text[i:next]}, next
-	case isDigit(c) || c == '.' && i+1 < len(text) && isDigit(text[i+1]):
-		end := numberEnd(text, i)
-		return token{kind: tokenNumber, text: text[i:end]}, end
-	case isWordByte(c) || c >= utf8.RuneSelf:
-		end := wordEnd(text, i)
-		return token{kind: tokenWord, text: text[i:end]}, end
-	case strings.IndexByte("(),=;-+", c) >= 0:
-		return token{kind: tokenPunct, text: string(c)}, i + 1
-	default:
-		return invalid, len(text)
+// backtickedName is the name a backticked identifier stands for: a doubled
+// backtick stands for one, and a backslash escape reads as in a string
+// ([lexer.ControlAndHexEscape]), so `\x70` is the name p. It reports false
+// for a name whose closing backtick is missing and for an escape the server
+// refuses.
+func backtickedName(value string) (string, bool) {
+	inner, closed := strings.CutSuffix(strings.TrimPrefix(value, "`"), "`")
+	if !closed || len(value) < 2 {
+		return "", false
 	}
+	var name strings.Builder
+	for i := 0; i < len(inner); i++ {
+		switch {
+		case inner[i] == '\\' && i+1 < len(inner):
+			decoded, size, ok := lexer.ControlAndHexEscape(inner[i+1:])
+			if !ok {
+				return "", false
+			}
+			name.WriteString(decoded)
+			i += size
+		case inner[i] == '`' && i+1 < len(inner) && inner[i+1] == '`':
+			name.WriteByte('`')
+			i++
+		case inner[i] == '`' || inner[i] == '\\':
+			return "", false
+		default:
+			name.WriteByte(inner[i])
+		}
+	}
+	return name.String(), true
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
@@ -672,51 +767,6 @@ func numberEnd(text string, start int) int {
 	return i
 }
 
-// wordEnd returns the index after the word at start.
-func wordEnd(text string, start int) int {
-	i := start
-	for i < len(text) && (isWordByte(text[i]) || text[i] >= utf8.RuneSelf) {
-		i++
-	}
-	return i
-}
-
 func isWordByte(c byte) bool {
 	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
-}
-
-// quoted reads a name in quote, where a doubled quote or a backslash stands
-// for the character after it.
-func quoted(text string, start int, quote byte) (string, int, bool) {
-	var b strings.Builder
-	for i := start + 1; i < len(text); i++ {
-		switch {
-		case text[i] == '\\' && i+1 < len(text):
-			i++
-			b.WriteByte(text[i])
-		case text[i] == quote && i+1 < len(text) && text[i+1] == quote:
-			i++
-			b.WriteByte(quote)
-		case text[i] == quote:
-			return b.String(), i + 1, true
-		default:
-			b.WriteByte(text[i])
-		}
-	}
-	return "", 0, false
-}
-
-// stringEnd returns the index after the single-quoted literal at start.
-func stringEnd(text string, start int) (int, bool) {
-	for i := start + 1; i < len(text); i++ {
-		switch {
-		case text[i] == '\\':
-			i++
-		case text[i] == '\'' && i+1 < len(text) && text[i+1] == '\'':
-			i++
-		case text[i] == '\'':
-			return i + 1, true
-		}
-	}
-	return 0, false
 }

@@ -21,12 +21,14 @@ import (
 // statement, naming the file and the line where the comment text begins, and
 // records nothing: split anyway, the statements in the comment are comment
 // text, and the file would be recorded as applied with only the statements
-// before it run.
+// before it run. `migrations lint` reports the same file at the same line and
+// column, so a file lint passes is not refused at apply time.
 func TestMigrationsUpRefusesAFileEndingInsideABlockCommentE2E(t *testing.T) {
 	tests := []struct {
-		name   string
-		engine dbtarget.Engine
-		drop   string
+		name    string
+		engine  dbtarget.Engine
+		dialect string
+		drop    string
 		// up is the migration body.
 		up string
 		// tables reads the names of the tables the database holds, one row.
@@ -34,46 +36,60 @@ func TestMigrationsUpRefusesAFileEndingInsideABlockCommentE2E(t *testing.T) {
 		// recorded counts the versions the revision table holds.
 		recorded string
 		wantErr  string
+		// wantLint is what `migrations lint` reports on the same directory.
+		wantLint string
 	}{
 		{
-			name:   "ClickHouse comment before every statement",
-			engine: dbtarget.ClickHouse,
-			drop:   "DROP DATABASE IF EXISTS %s SYNC",
+			name:    "ClickHouse comment before every statement",
+			engine:  dbtarget.ClickHouse,
+			dialect: "clickhouse",
+			drop:    "DROP DATABASE IF EXISTS %s SYNC",
 			up: "/* load files logs/*.csv */\nCREATE TABLE a (id UInt64) ENGINE = MergeTree ORDER BY id;\n" +
 				"CREATE TABLE b (id UInt64) ENGINE = MergeTree ORDER BY id;\n",
 			tables:   "SELECT arrayStringConcat(groupArray(name), ' ') FROM (SELECT name FROM system.tables WHERE database = currentDatabase() ORDER BY name)",
 			recorded: "SELECT toString(count()) FROM schema_migrations",
 			wantErr: `(?s).*migration 1 cannot run up on clickhouse: 0000000001_step\.up\.sql: the script ends inside a block comment that begins at line 1, column 1: ` +
 				`each /\* inside a block comment opens a comment that needs a \*/ of its own.*`,
+			wantLint: `(?s).*0000000001_step\.up\.sql:1 \[error\] correctness/syntax-error: the script ends inside a block comment ` +
+				`that begins at line 1, column 1: .*`,
 		},
 		{
-			name:   "ClickHouse comment between statements",
-			engine: dbtarget.ClickHouse,
-			drop:   "DROP DATABASE IF EXISTS %s SYNC",
+			name:    "ClickHouse comment between statements",
+			engine:  dbtarget.ClickHouse,
+			dialect: "clickhouse",
+			drop:    "DROP DATABASE IF EXISTS %s SYNC",
 			up: "CREATE TABLE a (id UInt64) ENGINE = MergeTree ORDER BY id;\n/* backfill from logs/*.csv */\n" +
 				"CREATE TABLE b (id UInt64) ENGINE = MergeTree ORDER BY id;\nCREATE TABLE c (id UInt64) ENGINE = MergeTree ORDER BY id;\n",
 			tables:   "SELECT arrayStringConcat(groupArray(name), ' ') FROM (SELECT name FROM system.tables WHERE database = currentDatabase() ORDER BY name)",
 			recorded: "SELECT toString(count()) FROM schema_migrations",
 			wantErr:  `(?s).*migration 1 cannot run up on clickhouse: 0000000001_step\.up\.sql: the script ends inside a block comment that begins at line 2, column 1: .*`,
+			wantLint: `(?s).*0000000001_step\.up\.sql:2 \[error\] correctness/syntax-error: the script ends inside a block comment ` +
+				`that begins at line 2, column 1: .*`,
 		},
 		{
 			name:     "ClickHouse line comment in a file whose lines end in a carriage return",
 			engine:   dbtarget.ClickHouse,
+			dialect:  "clickhouse",
 			drop:     "DROP DATABASE IF EXISTS %s SYNC",
 			up:       "-- create the table\rCREATE TABLE a (id UInt64) ENGINE = MergeTree ORDER BY id;\r",
 			tables:   "SELECT arrayStringConcat(groupArray(name), ' ') FROM (SELECT name FROM system.tables WHERE database = currentDatabase() ORDER BY name)",
 			recorded: "SELECT toString(count()) FROM schema_migrations",
 			wantErr: `(?s).*migration 1 cannot run up on clickhouse: 0000000001_step\.up\.sql: a line comment holds a carriage return ` +
 				`that no line feed follows at line 1, column 20: the server reads the text after it as part of the comment.*`,
+			wantLint: `(?s).*0000000001_step\.up\.sql:1 \[error\] correctness/syntax-error: a line comment holds a carriage return ` +
+				`that no line feed follows at line 1, column 20: .*`,
 		},
 		{
 			name:     "PostgreSQL comment between statements",
 			engine:   dbtarget.PostgreSQL,
+			dialect:  "postgres",
 			drop:     "DROP DATABASE IF EXISTS %s WITH (FORCE)",
 			up:       "CREATE TABLE a (id int);\n/* backfill from logs/*.csv */\nCREATE TABLE b (id int);\nCREATE TABLE c (id int);\n",
 			tables:   "SELECT string_agg(table_name, ' ' ORDER BY table_name) FROM information_schema.tables WHERE table_schema = 'public'",
 			recorded: "SELECT count(*)::text FROM schema_migrations",
 			wantErr:  `(?s).*migration 1 cannot run up on postgres: 0000000001_step\.up\.sql: the script ends inside a block comment that begins at line 2, column 1: .*`,
+			wantLint: `(?s).*0000000001_step\.up\.sql:2 \[error\] correctness/syntax-error: the script ends inside a block comment ` +
+				`that begins at line 2, column 1: .*`,
 		},
 	}
 
@@ -91,6 +107,11 @@ func TestMigrationsUpRefusesAFileEndingInsideABlockCommentE2E(t *testing.T) {
 			c.Assert(catalogReadBack(c, target, []string{test.tables, test.recorded}), qt.DeepEquals,
 				[][]string{{"schema_migrations"}, {"0"}})
 			c.Assert(got.Stderr, qt.Matches, test.wantErr)
+
+			linted := runPtahIn(c, "migrations", "lint", "--dialect", test.dialect, "--dir", dir)
+
+			c.Assert(linted.ExitCode, qt.Equals, 1, historyComment(linted))
+			c.Assert(linted.Stdout, qt.Matches, test.wantLint)
 		})
 	}
 }

@@ -259,7 +259,7 @@ func TestGuardValidate_HappyPathExternalStorageSetting(t *testing.T) {
 			statement: "INSERT INTO ptah_dev.paths SELECT x FROM ptah_dev.src WHERE remote_fs_zero_copy_zookeeper_path LIKE '/x%'",
 		},
 		{name: "a setting's name in a string literal", statement: "ALTER TABLE ptah_dev.s DELETE WHERE 'table_disk' = name"},
-		{name: "a row of TSV text that reads as a setting", statement: "INSERT INTO ptah_dev.notes FORMAT TSV\nSETTINGS table_disk = 1"},
+		{name: "a row of TSV text that reads as a setting", statement: "INSERT INTO ptah_dev.notes FORMAT TSV\nnote SETTINGS table_disk = 1"},
 		{
 			name:      "a configured disk after numbers",
 			statement: "CREATE TABLE ptah_dev.t (x Int32) ENGINE = MergeTree ORDER BY x SETTINGS ratio_of_defaults_for_sparse_serialization = 1e-100, index_granularity = 0x2000, merge_with_ttl_timeout = 1_000, disk = 'local2'",
@@ -283,7 +283,7 @@ func TestGuardValidate_HappyPathExternalStorageSetting(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := clickHouseGuard(c).Validate(test.statement, replay.Scope{Database: "ptah_dev", TrustedSQL: test.trusted})
+			err := typedSessionGuard(c).Validate(test.statement, replay.Scope{Database: "ptah_dev", TrustedSQL: test.trusted})
 
 			c.Assert(err, qt.IsNil)
 		})

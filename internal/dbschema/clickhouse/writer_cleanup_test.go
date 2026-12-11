@@ -79,32 +79,50 @@ type sqlMockExec struct {
 	err  error
 }
 
+// TestWriterDropDatabaseRealm_DropsPersistentObjectsInDependencyOrder pins
+// that the realm cleanup drops in the reset's order, from the reset's
+// inventory ([clickhouse.Writer.DropAllTables]): a materialized view's storage
+// table first, then the views, a Dictionary-engine table, the dictionary it
+// reads and every other table, each name qualified with the database.
 func TestWriterDropDatabaseRealm_DropsPersistentObjectsInDependencyOrder(t *testing.T) {
 	c := qt.New(t)
 	database := "analytics`realm"
 	privilegesQuery := "CHECK GRANT SHOW DATABASES, SHOW TABLES, DROP TABLE, DROP VIEW, " +
 		"DROP DICTIONARY ON `analytics``realm`.*"
 	queryArgs := []driver.NamedValue{{Ordinal: 1, Value: database}}
+	objects := [][]string{
+		{".inner_id.u1", "MergeTree", "CREATE TABLE `analytics``realm`.`.inner_id.u1` (id UInt64) ENGINE = MergeTree ORDER BY id"},
+		{"dictionary_table", "Dictionary", "CREATE TABLE `analytics``realm`.dictionary_table (id UInt64) ENGINE = Dictionary(lookup)"},
+		{"events`daily", "MergeTree", "CREATE OR REPLACE TABLE `analytics``realm`.`events``daily` (id UInt64) ENGINE = MergeTree ORDER BY id"},
+		{"events_mv", "MaterializedView", "CREATE OR REPLACE MATERIALIZED VIEW `analytics``realm`.events_mv ENGINE = MergeTree ORDER BY id AS SELECT 1 AS id"},
+		{"events_view", "View", "CREATE OR REPLACE VIEW `analytics``realm`.events_view AS SELECT 1"},
+		{"legacy_live", "LiveView", "CREATE LIVE VIEW `analytics``realm`.legacy_live AS SELECT 1"},
+		{"lookup", "Dictionary", "CREATE OR REPLACE DICTIONARY `analytics``realm`.lookup (id UInt64) PRIMARY KEY id SOURCE(NULL()) LAYOUT(FLAT())"},
+		{"queue", "Kafka", "CREATE TABLE `analytics``realm`.queue (payload String) ENGINE = Kafka"},
+		{"windowed", "WindowView", "CREATE WINDOW VIEW `analytics``realm`.windowed AS SELECT 1"},
+	}
+	listed := make([][]driver.Value, 0, len(objects))
+	for _, object := range objects {
+		listed = append(listed, []driver.Value{object[0], object[1], object[2]})
+	}
 	queries := append(
 		databaseRealmPreflightQueries(database, privilegesQuery, "Atomic"),
 		sqlMockQuery{
-			sql:  databaseRealmObjectsQuery,
-			args: queryArgs,
-			result: dbtest.QueryResult{
-				Columns: []string{"name", "engine", "create_table_query"},
-				Rows: [][]driver.Value{
-					{".inner_id.mv", "MergeTree", "CREATE TABLE `analytics``realm`.`.inner_id.mv` (id UInt64) ENGINE = MergeTree ORDER BY id"},
-					{"dictionary_table", "Dictionary", "CREATE TABLE `analytics``realm`.dictionary_table (id UInt64) ENGINE = Dictionary(lookup)"},
-					{"events`daily", "MergeTree", "CREATE OR REPLACE TABLE `analytics``realm`.`events``daily` (id UInt64) ENGINE = MergeTree ORDER BY id"},
-					{"events_mv", "MaterializedView", "CREATE OR REPLACE MATERIALIZED VIEW `analytics``realm`.events_mv TO `analytics``realm`.events_rollup AS SELECT 1"},
-					{"events_view", "View", "CREATE OR REPLACE VIEW `analytics``realm`.events_view AS SELECT 1"},
-					{"legacy_live", "LiveView", "CREATE LIVE VIEW `analytics``realm`.legacy_live AS SELECT 1"},
-					{"lookup", "Dictionary", "CREATE OR REPLACE DICTIONARY `analytics``realm`.lookup (id UInt64) PRIMARY KEY id SOURCE(NULL()) LAYOUT(FLAT())"},
-					{"queue", "Kafka", "CREATE TABLE `analytics``realm`.queue (payload String) ENGINE = Kafka"},
-					{"windowed", "WindowView", "CREATE WINDOW VIEW `analytics``realm`.windowed AS SELECT 1"},
-				},
-			},
+			sql:    databaseRealmObjectsQuery,
+			args:   queryArgs,
+			result: dbtest.QueryResult{Columns: []string{"name", "engine", "create_table_query"}, Rows: listed},
 		},
+		databaseRealmInventoryQuery(database,
+			realmInventoryRow(database, objects[0][0], objects[0][1], objects[0][2], "i1"),
+			realmInventoryRow(database, objects[1][0], objects[1][1], objects[1][2], "i2"),
+			realmInventoryRow(database, objects[2][0], objects[2][1], objects[2][2], "i3"),
+			realmInventoryRow(database, objects[3][0], objects[3][1], objects[3][2], "u1"),
+			realmInventoryRow(database, objects[4][0], objects[4][1], objects[4][2], "i5"),
+			realmInventoryRow(database, objects[5][0], objects[5][1], objects[5][2], "i6"),
+			realmInventoryRow(database, objects[6][0], objects[6][1], objects[6][2], "i7", "dictionary_table"),
+			realmInventoryRow(database, objects[7][0], objects[7][1], objects[7][2], "i8"),
+			realmInventoryRow(database, objects[8][0], objects[8][1], objects[8][2], "i9"),
+		),
 		databaseRealmGrantedQuery(privilegesQuery),
 		databaseRealmGlobalGrantedQuery(),
 		databaseRealmNoExternalDependencyQuery(database),
@@ -115,15 +133,15 @@ func TestWriterDropDatabaseRealm_DropsPersistentObjectsInDependencyOrder(t *test
 		},
 	)
 	execs := []sqlMockExec{
-		{sql: "DROP VIEW IF EXISTS `analytics``realm`.`events_mv` SYNC"},
-		{sql: "DROP VIEW IF EXISTS `analytics``realm`.`events_view` SYNC"},
-		{sql: "DROP VIEW IF EXISTS `analytics``realm`.`legacy_live` SYNC"},
-		{sql: "DROP VIEW IF EXISTS `analytics``realm`.`windowed` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `analytics``realm`.`dictionary_table` SYNC"},
-		{sql: "DROP DICTIONARY IF EXISTS `analytics``realm`.`lookup` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `analytics``realm`.`.inner_id.mv` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `analytics``realm`.`events``daily` SYNC"},
-		{sql: "DROP TABLE IF EXISTS `analytics``realm`.`queue` SYNC"},
+		{sql: "DROP TABLE IF EXISTS `analytics``realm`.`.inner_id.u1` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP VIEW IF EXISTS `analytics``realm`.`events_mv` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP VIEW IF EXISTS `analytics``realm`.`events_view` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP VIEW IF EXISTS `analytics``realm`.`legacy_live` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP VIEW IF EXISTS `analytics``realm`.`windowed` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `analytics``realm`.`dictionary_table` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP DICTIONARY IF EXISTS `analytics``realm`.`lookup` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `analytics``realm`.`events``daily` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
+		{sql: "DROP TABLE IF EXISTS `analytics``realm`.`queue` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
 	}
 	db := openClickHouseSQLMock(t, c, queries, execs)
 	writer := clickhouse.NewClickHouseWriter(db.SQL, database)
@@ -176,13 +194,16 @@ func TestWriterDropDatabaseRealm_VerifiesPersistentObjectsAreGone(t *testing.T) 
 	queries := append(
 		databaseRealmPreflightQueries(database, privilegesQuery, "Atomic"),
 		sqlMockQuery{sql: databaseRealmObjectsQuery, args: queryArgs, result: objectRows},
+		databaseRealmInventoryQuery(database,
+			realmInventoryRow(database, "events", "MergeTree", "CREATE TABLE analytics.events (id UInt64) ENGINE = MergeTree ORDER BY id", "i1"),
+		),
 		databaseRealmGrantedQuery(privilegesQuery),
 		databaseRealmGlobalGrantedQuery(),
 		databaseRealmNoExternalDependencyQuery(database),
 		sqlMockQuery{sql: databaseRealmObjectsQuery, args: queryArgs, result: objectRows},
 	)
 	execs := []sqlMockExec{
-		{sql: "DROP TABLE IF EXISTS `analytics`.`events` SYNC"},
+		{sql: "DROP TABLE IF EXISTS `analytics`.`events` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
 	}
 	db := openClickHouseSQLMock(t, c, queries, execs)
 	writer := clickhouse.NewClickHouseWriter(db.SQL, database)
@@ -448,6 +469,9 @@ func TestWriterDropDatabaseRealm_PostCleanupVisibilityLossFailsClosed(t *testing
 				},
 			},
 		},
+		databaseRealmInventoryQuery(database,
+			realmInventoryRow(database, "events", "MergeTree", "CREATE TABLE analytics.events (id UInt64) ENGINE = MergeTree ORDER BY id", "i1"),
+		),
 		sqlMockQuery{
 			sql: privilegesQuery,
 			result: dbtest.QueryResult{
@@ -457,7 +481,7 @@ func TestWriterDropDatabaseRealm_PostCleanupVisibilityLossFailsClosed(t *testing
 		},
 	)
 	execs := []sqlMockExec{
-		{sql: "DROP TABLE IF EXISTS `analytics`.`events` SYNC"},
+		{sql: "DROP TABLE IF EXISTS `analytics`.`events` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
 	}
 	db := openClickHouseSQLMock(t, c, queries, execs)
 	writer := clickhouse.NewClickHouseWriter(db.SQL, database)
@@ -485,9 +509,12 @@ func TestWriterDropDatabaseRealm_DropFailureStopsBeforeResidualVerification(t *t
 				},
 			},
 		},
+		databaseRealmInventoryQuery(database,
+			realmInventoryRow(database, "events", "MergeTree", "CREATE TABLE analytics.events (id UInt64) ENGINE = MergeTree ORDER BY id", "i1"),
+		),
 	)
 	execs := []sqlMockExec{
-		{sql: "DROP TABLE IF EXISTS `analytics`.`events` SYNC", err: dropErr},
+		{sql: "DROP TABLE IF EXISTS `analytics`.`events` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0", err: dropErr},
 	}
 	db := openClickHouseSQLMock(t, c, queries, execs)
 	writer := clickhouse.NewClickHouseWriter(db.SQL, database)
@@ -511,6 +538,7 @@ func TestWriterDropDatabaseRealm_IsIdempotentWhenDatabaseIsEmpty(t *testing.T) {
 	oneRun := append(
 		databaseRealmPreflightQueries(database, privilegesQuery, "Atomic"),
 		emptyObjectsQuery,
+		databaseRealmInventoryQuery(database),
 		databaseRealmGrantedQuery(privilegesQuery),
 		databaseRealmGlobalGrantedQuery(),
 		databaseRealmNoExternalDependencyQuery(database),
@@ -639,6 +667,27 @@ func databaseRealmVersionResult(version string) sqlMockQuery {
 			Rows:    [][]driver.Value{{version}},
 		},
 	}
+}
+
+// databaseRealmInventoryQuery is the reset's inventory of database, which
+// the realm cleanup drops from, answering rows ([realmInventoryRow]).
+func databaseRealmInventoryQuery(database string, rows ...[]driver.Value) sqlMockQuery {
+	return sqlMockQuery{
+		sql:    cleanupObjectsQuery,
+		args:   []driver.NamedValue{{Ordinal: 1, Value: database}, {Ordinal: 2, Value: database}},
+		result: dbtest.QueryResult{Columns: cleanupObjectsColumns, Rows: rows},
+	}
+}
+
+// realmInventoryRow is one row of the reset's inventory of database: an
+// object whose UUID is uuid, which the objects named by dependents in the
+// same database need to load.
+func realmInventoryRow(database, name, engine, createSQL, uuid string, dependents ...string) []driver.Value {
+	databases := make([]string, 0, len(dependents))
+	for range dependents {
+		databases = append(databases, database)
+	}
+	return []driver.Value{database, name, engine, createSQL, databases, append(make([]string, 0), dependents...), uuid}
 }
 
 func databaseRealmPreflightQueries(

@@ -94,6 +94,12 @@ func TestGuardValidate_FailurePathQueryParameter(t *testing.T) {
 			statement: "CREATE MATERIALIZED VIEW ptah_dev.mv TO ptah_dev.t AS SELECT x FROM {d:Identifier}.src",
 		},
 		{name: "on a trusted run", statement: "TRUNCATE TABLE {d:Identifier}.prod", trusted: true},
+		// The server refuses the next three with code 62, but each holds a name and
+		// a colon after the brace, and the guard reads them as placeholders.
+		{name: "a name and a colon before a literal", statement: "ALTER TABLE ptah_dev.t UPDATE m = {a: 1} WHERE k = 1"},
+		{name: "a backticked name", statement: "TRUNCATE TABLE {`d`:Identifier}.prod"},
+		{name: "a number before a colon", statement: "ALTER TABLE ptah_dev.t UPDATE m = {1: 2} WHERE k = 1"},
+		{name: "a comment between the name and the colon", statement: "TRUNCATE TABLE {d /* c */ : Identifier}.prod"},
 		{name: "the target of an INSERT with map rows", statement: "INSERT INTO {d:Identifier}.t VALUES ({'a': 1})"},
 		{name: "the column list of an INSERT", statement: "INSERT INTO ptah_dev.t ({c:Identifier}) VALUES (1)"},
 		{name: "the query of an INSERT", statement: "INSERT INTO ptah_dev.t SELECT x FROM {d:Identifier}.prod"},
@@ -119,7 +125,10 @@ func TestGuardValidate_FailurePathQueryParameter(t *testing.T) {
 // A plain view stores its query with the placeholder in it, and the server
 // fills it in when the view is read; a brace inside a string is text; a SET of
 // ordinary settings gives the session no parameter; and the rows of an INSERT,
-// which the server reads with the input format, hold maps and objects.
+// which the server reads with the input format, hold maps and objects. A brace
+// with no name and colon after it is no placeholder: measured on both lines,
+// the server refuses a Map literal, {'a': 1}, and {} with a syntax error
+// (code 62), so the guard leaves the statement to the server.
 func TestGuardValidate_HappyPathQueryParameter(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -135,12 +144,19 @@ func TestGuardValidate_HappyPathQueryParameter(t *testing.T) {
 			name:      "a map in VALUES rows after settings",
 			statement: "INSERT INTO TABLE ptah_dev.seed SETTINGS async_insert = 0, max_threads = 1 VALUES (1, {'tier': 1})",
 		},
+		{name: "a Map literal in an ALTER UPDATE", statement: "ALTER TABLE ptah_dev.t UPDATE settings = {'a': 1} WHERE k = 1"},
+		{
+			name:      "a Map literal in a DEFAULT",
+			statement: "CREATE TABLE ptah_dev.t (k UInt8, m Map(String, UInt8) DEFAULT {'d': 7}) ENGINE = MergeTree ORDER BY k",
+		},
+		{name: "a Map literal in a SELECT", statement: "INSERT INTO ptah_dev.t SELECT 1, {'a': 1}"},
+		{name: "an empty brace", statement: "INSERT INTO ptah_dev.t SELECT 1, {}"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := clickHouseGuard(c).Validate(test.statement, replay.Scope{Database: "ptah_dev"})
+			err := typedSessionGuard(c).Validate(test.statement, replay.Scope{Database: "ptah_dev"})
 
 			c.Assert(err, qt.IsNil)
 		})
