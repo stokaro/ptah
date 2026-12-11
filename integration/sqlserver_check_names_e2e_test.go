@@ -285,9 +285,17 @@ func sqlServerMigrationRoundTrip(c *qt.C, held []string, document string) (up, d
 // after the up with readUp and after the down with readDown.
 func sqlServerRoundTrip(c *qt.C, held []string, document string, readUp, readDown func(*qt.C, string) []string) (up, down []string) {
 	c.Helper()
+	return sqlServerRoundTripBack(c, held, document, strings.Join(held, ";\n")+";\n", readUp, readDown)
+}
+
+// sqlServerRoundTripBack is [sqlServerRoundTrip] comparing the rolled back
+// database with the schema file restored rather than with held, for a held
+// statement the SQL reader cannot read.
+func sqlServerRoundTripBack(c *qt.C, held []string, document, restoredDocument string, readUp, readDown func(*qt.C, string) []string) (up, down []string) {
+	c.Helper()
 	database := sqlServerTableOf(c, held...)
 	file := sqlServerSchemaFile(c, document)
-	before := sqlServerSchemaFile(c, strings.Join(held, ";\n")+";\n")
+	before := sqlServerSchemaFile(c, restoredDocument)
 	migrations := filepath.Join(c.TempDir(), "migrations")
 	generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "generate", "--db-url", database,
 		"--schema-file", file, "--migrations-dir", migrations)
@@ -417,6 +425,99 @@ func TestMigrationsNumberASQLServerColumnCheckPastTheSchema_HappyPath(t *testing
 			c.Assert(down, qt.DeepEquals, test.down)
 		})
 	}
+}
+
+// TestMigrationsNumberASQLServerColumnCheckPastASynonym_HappyPath names a
+// CHECK nobody named on t.n past a synonym of its schema named t_n_check: for
+// a table the file adds beside the synonym (zsyn1), and for a column the file
+// changes beside the synonym the database holds (zsyn2). SQL Server keeps a
+// synonym in sys.objects, in the namespace of the schema beside the
+// constraints, so a CHECK named t_n_check fails with error 2714 and the
+// column change is rolled back.
+func TestMigrationsNumberASQLServerColumnCheckPastASynonym_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		held     []string
+		document string
+		up       []string
+		down     []string
+	}{
+		{
+			name: "zsyn1: a table the file adds beside a synonym it adds",
+			held: []string{"CREATE TABLE u (id int PRIMARY KEY)"},
+			document: "CREATE TABLE u (id int PRIMARY KEY);\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n" +
+				"CREATE SYNONYM t_n_check FOR dbo.u;\n",
+			up: []string{"t t_n_check1 ([n]>(0))"},
+		},
+		{
+			name: "zsyn2: a column the file changes beside a synonym the database holds",
+			held: []string{
+				"CREATE TABLE u (id int PRIMARY KEY)",
+				"CREATE SYNONYM t_n_check FOR dbo.u",
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))",
+				"INSERT INTO t VALUES (1, 5)",
+			},
+			document: "CREATE TABLE u (id int PRIMARY KEY);\n" +
+				"CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n" +
+				"CREATE SYNONYM t_n_check FOR dbo.u;\n",
+			up:   []string{"t t_n_check1 ([n]>(0))"},
+			down: []string{"1 0 0 ([n]>(0))"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			up, down := sqlServerMigrationRoundTrip(c, test.held, test.document)
+
+			c.Assert(up, qt.DeepEquals, test.up)
+			c.Assert(down, qt.DeepEquals, test.down)
+		})
+	}
+}
+
+// TestMigrationsNameASQLServerColumnCheckBesideASynonymOfAnotherSchema_HappyPath
+// adds t with a CHECK nobody named on n beside a synonym s2.t_n_check, under a
+// scope of both schemas. The synonym holds its name in the namespace of s2,
+// not of dbo, so the CHECK takes t_n_check.
+func TestMigrationsNameASQLServerColumnCheckBesideASynonymOfAnotherSchema_HappyPath(t *testing.T) {
+	t.Setenv("PTAH_SCHEMAS", "dbo,s2")
+	c := qt.New(t)
+	document := "CREATE SCHEMA s2;\n" +
+		"CREATE TABLE u (id int PRIMARY KEY);\n" +
+		"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n" +
+		"CREATE SYNONYM s2.t_n_check FOR dbo.u;\n"
+
+	up, down := sqlServerMigrationRoundTrip(c, []string{"CREATE TABLE u (id int PRIMARY KEY)"}, document)
+
+	c.Assert(up, qt.DeepEquals, []string{"t t_n_check ([n]>(0))"})
+	c.Assert(down, qt.IsNil)
+}
+
+// TestMigrationsNumberASQLServerColumnCheckPastASecurityPolicy_HappyPath
+// widens t.n under a CHECK the server named while the database holds a
+// security policy named t_n_check that the file does not describe (zpol2).
+// The SQL reader cannot describe a security policy, so the comparison keeps
+// it, and the CHECK comes back past its name as t_n_check1. sys.objects
+// holds the policy in the namespace of the schema: a CHECK named t_n_check
+// fails with error 2714 and the column change is rolled back.
+func TestMigrationsNumberASQLServerColumnCheckPastASecurityPolicy_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	function := "CREATE FUNCTION dbo.fn_rls(@o int) RETURNS TABLE WITH SCHEMABINDING AS RETURN SELECT 1 AS ok WHERE @o = 1"
+	held := []string{
+		"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0), owner int)",
+		"INSERT INTO t VALUES (1, 5, 1)",
+		function,
+		"CREATE SECURITY POLICY t_n_check ADD FILTER PREDICATE dbo.fn_rls(owner) ON dbo.t WITH (STATE = ON)",
+	}
+	document := "CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0), owner int);\n" + function + ";\n"
+	restored := "CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0), owner int);\n" + function + ";\n"
+
+	up, down := sqlServerRoundTripBack(c, held, document, restored, sqlServerNamedCheckRows, sqlServerCheckRows)
+
+	c.Assert(up, qt.DeepEquals, []string{"t t_n_check1 ([n]>(0))"})
+	c.Assert(down, qt.DeepEquals, []string{"1 0 0 ([n]>(0))"})
 }
 
 // TestMigrationsChangeASQLServerColumnUnderACheckNameAnotherTableGivesUp_HappyPath

@@ -72,11 +72,34 @@ type CheckPairing interface {
 	Match(ctx context.Context, table schemamodel.Table, expressions []string, candidates []HeldCheck) (alike [][]bool, err error)
 }
 
+// HeldNamesBesideChecks is implemented by a [CheckPairing] whose database
+// holds names a CHECK name Ptah derives passes over beside the ones the
+// declaration holds ([NamesBesideChecks]): the names its objects hold when the
+// plan starts. A security policy the declaration does not describe keeps its
+// name past the plan, and a feature object the plan drops is dropped after the
+// tables change, so each holds its name when the CHECK is added
+// ([FeatureNamesBesideChecks]).
+type HeldNamesBesideChecks interface {
+	// HeldNamesBesideChecks returns the names the database holds in the
+	// object namespace of schema, empty for the dialect's default schema.
+	HeldNamesBesideChecks(schema string) []string
+}
+
+// heldNamesBesideChecks returns what pairing answers as
+// [HeldNamesBesideChecks] for schema, and nil for a pairing that does not.
+func heldNamesBesideChecks(pairing CheckPairing, schema string) []string {
+	if held, ok := pairing.(HeldNamesBesideChecks); ok {
+		return held.HeldNamesBesideChecks(schema)
+	}
+	return nil
+}
+
 // AssignCheckNamesAgainst is [AssignDefaultCheckNames] for a comparison with a
 // database that pairing describes. Before the numbering, each unnamed table
 // CHECK takes the name of the first held CHECK of its table that pairing
 // matches, among those no declared CHECK names and no other unnamed CHECK has
-// taken. The numbering then names the rest past every name taken so far.
+// taken. The numbering then names the rest past every name taken so far,
+// and past the names a pairing that is a [HeldNamesBesideChecks] answers.
 //
 // Without the pairing, the names follow the order of the declarations, so a
 // swap of two unnamed CHECKs, or a named CHECK beside them that takes the first
@@ -112,6 +135,9 @@ func assignCheckNames(ctx context.Context, database *schemamodel.Database, diale
 			for _, name := range NamesBesideChecks(&assigned, table.Schema, dialect) {
 				takenIn[scope].add(name)
 			}
+			for _, name := range heldNamesBesideChecks(pairing, table.Schema) {
+				takenIn[scope].add(name)
+			}
 		}
 		for name := range declaredConstraintNames(table, assigned.Constraints) {
 			takenIn[scope].add(name)
@@ -127,7 +153,7 @@ func assignCheckNames(ctx context.Context, database *schemamodel.Database, diale
 	// After the columns: the reader passed the table CHECK over the names
 	// the columns' CHECKs take, and the columns keep them.
 	if renames {
-		renameDerivedChecksHeldTwice(&assigned, takenIn, dialect)
+		renameDerivedChecksHeldTwice(&assigned, takenIn, dialect, pairing)
 	}
 	for _, table := range assigned.Tables {
 		scope := checkNameScope(table, dialect)
@@ -393,6 +419,46 @@ func AssignConstraintNamesAgainst(
 	return AssignCheckNamesAgainst(ctx, AssignDefaultForeignKeyNames(database, dialect), dialect, pairing)
 }
 
+// AssignConstraintNamesBeside is [AssignDefaultConstraintNames] past the names
+// held answers as well ([HeldNamesBesideChecks]): the names a comparison with
+// the database held describes gives the CHECKs it pairs with no CHECK the
+// database holds. A comparison asks the server about the names it compares
+// before it pairs the CHECKs, so the names it asks about include these. A nil
+// held is AssignDefaultConstraintNames. The input is not modified.
+func AssignConstraintNamesBeside(database *schemamodel.Database, dialect string, held HeldNamesBesideChecks) *schemamodel.Database {
+	return AssignCheckNamesBeside(AssignDefaultForeignKeyNames(database, dialect), dialect, held)
+}
+
+// AssignCheckNamesBeside is [AssignDefaultCheckNames] past the names held
+// answers as well, as [AssignConstraintNamesBeside] names the CHECKs. A nil
+// held is AssignDefaultCheckNames. The input is not modified.
+func AssignCheckNamesBeside(database *schemamodel.Database, dialect string, held HeldNamesBesideChecks) *schemamodel.Database {
+	if held == nil {
+		return AssignDefaultCheckNames(database, dialect)
+	}
+	// A pairing with no held CHECK never asks Match, which is the only call
+	// that can fail or block.
+	named, _ := assignCheckNames(context.Background(), database, dialect, heldNamesOnly{held: held})
+	return named
+}
+
+// heldNamesOnly is a [CheckPairing] whose database holds no CHECK and holds
+// the names held answers.
+type heldNamesOnly struct{ held HeldNamesBesideChecks }
+
+// Held returns no CHECK.
+func (heldNamesOnly) Held(schemamodel.Table) []HeldCheck { return nil }
+
+// Match is never asked: no CHECK is held.
+func (heldNamesOnly) Match(context.Context, schemamodel.Table, []string, []HeldCheck) ([][]bool, error) {
+	return nil, nil
+}
+
+// HeldNamesBesideChecks returns what held answers for schema.
+func (p heldNamesOnly) HeldNamesBesideChecks(schema string) []string {
+	return p.held.HeldNamesBesideChecks(schema)
+}
+
 // derivedCheck reports a table CHECK whose name Ptah derived rather than the
 // declaration wrote ([schemamodel.Constraint.NameDerived]).
 func derivedCheck(constraint schemamodel.Constraint) bool {
@@ -406,9 +472,10 @@ func derivedCheck(constraint schemamodel.Constraint) bool {
 // the name as it reads the statement that declares the CHECK, past the names
 // the statements before it declare; a table, a view or a constraint a later
 // statement declares can hold it too, and SQL Server refuses the second of
-// the two with error 2714. The tables are read in order, and the CHECKs of
-// each in order.
-func renameDerivedChecksHeldTwice(database *schemamodel.Database, takenIn map[string]takenNames, dialect string) {
+// the two with error 2714. A name pairing answers as [HeldNamesBesideChecks]
+// is held there too. The tables are read in order, and the CHECKs of each in
+// order.
+func renameDerivedChecksHeldTwice(database *schemamodel.Database, takenIn map[string]takenNames, dialect string, pairing CheckPairing) {
 	held := make(map[string]map[string]int)
 	for _, table := range database.Tables {
 		scope := checkNameScope(table, dialect)
@@ -417,6 +484,9 @@ func renameDerivedChecksHeldTwice(database *schemamodel.Database, takenIn map[st
 		}
 		held[scope] = make(map[string]int)
 		for _, name := range NamesBesideChecks(database, table.Schema, dialect) {
+			held[scope][strings.ToLower(name)]++
+		}
+		for _, name := range heldNamesBesideChecks(pairing, table.Schema) {
 			held[scope][strings.ToLower(name)]++
 		}
 	}

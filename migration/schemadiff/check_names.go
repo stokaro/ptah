@@ -60,6 +60,15 @@ type heldCheckPairing struct {
 	session   schemaext.ProbeSession
 }
 
+// HeldNamesBesideChecks returns the names the feature objects of database hold
+// in the object namespace of schema ([schemaprep.FeatureNamesBesideChecks]),
+// which a CHECK name Ptah derives passes over. A security policy the
+// declaration leaves to the database keeps its name past the plan, and a
+// synonym the plan drops still holds it when the CHECK is added.
+func (p heldCheckPairing) HeldNamesBesideChecks(schema string) []string {
+	return schemaprep.HeldFeatureObjects{Objects: p.database.FeatureObjects, Dialect: p.dialect}.HeldNamesBesideChecks(schema)
+}
+
 // Held returns the CHECKs with a condition that database holds on table,
 // ordered by name.
 func (p heldCheckPairing) Held(table schemamodel.Table) []schemaprep.HeldCheck {
