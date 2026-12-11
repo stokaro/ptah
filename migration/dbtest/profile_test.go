@@ -3,8 +3,6 @@ package dbtest_test
 import (
 	"context"
 	"encoding/json"
-	"maps"
-	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -283,10 +281,11 @@ func unmeasuredAndMeasuredReport() *dbtest.Report {
 	}
 	measured := dbtest.StepProfile{
 		Index: 3, Kind: "exec", Outcome: "passed",
-		Locks:    dbtest.LockProfile{State: dbtest.MetricMeasured, Samples: new(3), FailedSamples: new(0)},
+		Locks: dbtest.LockProfile{State: dbtest.MetricMeasured, Samples: new(3), FailedSamples: new(0),
+			Locks: make([]dbtest.ObservedLock, 0)},
 		Rewrites: dbtest.RewriteProfile{State: dbtest.MetricMeasured, Count: new(int64(0))},
-		Storage:  dbtest.StorageProfile{State: dbtest.MetricMeasured},
-		Sizes: dbtest.SizeProfile{State: dbtest.MetricMeasured,
+		Storage:  dbtest.StorageProfile{State: dbtest.MetricMeasured, Changed: make([]string, 0)},
+		Sizes: dbtest.SizeProfile{State: dbtest.MetricMeasured, Tables: make([]dbtest.TableSize, 0),
 			BeforeBytes: new(int64(0)), AfterBytes: new(int64(0)), GrowthBytes: new(int64(0))},
 	}
 	return &dbtest.Report{Cases: []dbtest.CaseResult{{
@@ -295,26 +294,30 @@ func unmeasuredAndMeasuredReport() *dbtest.Report {
 	}}}
 }
 
-// TestReport_JSONCarriesNoUnmeasuredZero reads the keys each metric writes. A
-// metric that measured nothing writes its state and reason and no count, so a
-// reader of the JSON cannot take it for a measured zero; a metric that
-// measured zero writes the zero.
+// TestReport_JSONCarriesNoUnmeasuredZero reads what each metric writes. A
+// metric that measured nothing writes its state and reason and no count or
+// list, so a reader of the JSON cannot take it for a measured zero; a metric
+// that measured zero writes the zero, and one that found nothing writes an
+// empty list.
 func TestReport_JSONCarriesNoUnmeasuredZero(t *testing.T) {
 	tests := []struct {
 		name   string
 		step   int
 		metric string
-		want   []string
+		want   string
 	}{
-		{name: "failed locks", step: 0, metric: "locks", want: []string{"reason", "state"}},
-		{name: "unavailable rewrites", step: 0, metric: "rewrites", want: []string{"reason", "state"}},
-		{name: "failed storage", step: 0, metric: "storage", want: []string{"reason", "state"}},
-		{name: "failed sizes", step: 0, metric: "sizes", want: []string{"reason", "state"}},
-		{name: "measured locks", step: 1, metric: "locks", want: []string{"failed_samples", "samples", "state"}},
-		{name: "measured rewrites", step: 1, metric: "rewrites", want: []string{"count", "state"}},
-		{name: "measured storage", step: 1, metric: "storage", want: []string{"state"}},
+		{name: "failed locks", step: 0, metric: "locks",
+			want: `{"state": "failed", "reason": "every one of 3 samples failed: x"}`},
+		{name: "unavailable rewrites", step: 0, metric: "rewrites",
+			want: `{"state": "unavailable", "reason": "needs a superuser"}`},
+		{name: "failed storage", step: 0, metric: "storage", want: `{"state": "failed", "reason": "x"}`},
+		{name: "failed sizes", step: 0, metric: "sizes", want: `{"state": "failed", "reason": "x"}`},
+		{name: "measured locks", step: 1, metric: "locks",
+			want: `{"state": "measured", "samples": 3, "failed_samples": 0, "locks": []}`},
+		{name: "measured rewrites", step: 1, metric: "rewrites", want: `{"state": "measured", "count": 0}`},
+		{name: "measured storage", step: 1, metric: "storage", want: `{"state": "measured", "changed": []}`},
 		{name: "measured sizes", step: 1, metric: "sizes",
-			want: []string{"after_bytes", "before_bytes", "growth_bytes", "state"}},
+			want: `{"state": "measured", "tables": [], "before_bytes": 0, "after_bytes": 0, "growth_bytes": 0}`},
 	}
 	rendered, err := unmeasuredAndMeasuredReport().JSON()
 	var document struct {
@@ -331,11 +334,26 @@ func TestReport_JSONCarriesNoUnmeasuredZero(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(decodeErr, qt.IsNil)
 
-			var metric map[string]any
-			c.Assert(json.Unmarshal(document.Cases[0].Profile.Steps[test.step][test.metric], &metric), qt.IsNil)
-			keys := slices.Sorted(maps.Keys(metric))
-
-			c.Assert(keys, qt.DeepEquals, test.want)
+			c.Assert(string(document.Cases[0].Profile.Steps[test.step][test.metric]), qt.JSONEquals, json.RawMessage(test.want))
 		})
 	}
+}
+
+// TestReport_RendersAMeasuredSizeProfileWithoutTotals renders a profile a
+// caller built with a measured size state and no totals, which the runner
+// never produces. The report leaves the totals out rather than failing.
+func TestReport_RendersAMeasuredSizeProfileWithoutTotals(t *testing.T) {
+	c := qt.New(t)
+	report := &dbtest.Report{Cases: []dbtest.CaseResult{{
+		Name: "built", Passed: true,
+		Profile: &dbtest.CaseProfile{Steps: []dbtest.StepProfile{{
+			Index: 1, Kind: "exec", Outcome: "passed",
+			Sizes: dbtest.SizeProfile{State: dbtest.MetricMeasured},
+		}}},
+	}}}
+
+	c.Assert(report.Text(), qt.Contains, "\n      sizes: measured\n")
+	html, err := report.HTML()
+	c.Assert(err, qt.IsNil)
+	c.Assert(html, qt.Contains, `<div class="state">sizes: measured</div>`)
 }

@@ -294,18 +294,18 @@ func rewriteReasons(reason int) []string {
 }
 
 const relationsQuery = `
-SELECT c.oid::bigint, quote_ident(n.nspname) || '.' || quote_ident(c.relname), 'table', '',
+SELECT c.oid::bigint, quote_ident(n.nspname) || '.' || quote_ident(c.relname), 'table', '', 0::bigint,
 	c.relfilenode::bigint, COALESCE(pg_relation_size(c.oid), 0)
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind IN ('r', 'm') AND ` + userRelations + `
 UNION ALL
 SELECT t.oid::bigint, 'pg_toast.' || quote_ident(t.relname), 'toast', quote_ident(n.nspname) || '.' || quote_ident(c.relname),
-	t.relfilenode::bigint, COALESCE(pg_total_relation_size(t.oid), 0)
+	c.oid::bigint, t.relfilenode::bigint, COALESCE(pg_total_relation_size(t.oid), 0)
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_class t ON t.oid = c.reltoastrelid
 WHERE c.relkind IN ('r', 'm') AND ` + userRelations + `
 UNION ALL
 SELECT ic.oid::bigint, quote_ident(n.nspname) || '.' || quote_ident(ic.relname), 'index',
-	quote_ident(n.nspname) || '.' || quote_ident(c.relname),
+	quote_ident(n.nspname) || '.' || quote_ident(c.relname), c.oid::bigint,
 	ic.relfilenode::bigint, COALESCE(pg_relation_size(ic.oid), 0)
 FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid JOIN pg_class c ON c.oid = i.indrelid
 	JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -321,7 +321,7 @@ func (c *collector) Relations(ctx context.Context) ([]profiling.Relation, error)
 	var relations []profiling.Relation
 	for rows.Next() {
 		var relation profiling.Relation
-		if err := rows.Scan(&relation.ID, &relation.Name, &relation.Kind, &relation.Table,
+		if err := rows.Scan(&relation.ID, &relation.Name, &relation.Kind, &relation.Table, &relation.TableID,
 			&relation.Storage, &relation.Bytes); err != nil {
 			return nil, fmt.Errorf("read relations: %w", err)
 		}

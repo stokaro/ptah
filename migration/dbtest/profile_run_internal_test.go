@@ -180,14 +180,16 @@ func TestLockProfile_States(t *testing.T) {
 		{
 			name:    "measured",
 			samples: []lockSample{seen(0, 1, "step 2"), seen(10, 12, "step 2")},
-			want:    LockProfile{State: MetricMeasured, Samples: new(2), FailedSamples: new(0)},
+			want: LockProfile{
+				State: MetricMeasured, Samples: new(2), FailedSamples: new(0), Locks: make([]ObservedLock, 0),
+			},
 		},
 		{
 			name:    "some samples failed",
 			samples: []lockSample{seen(0, 1, "step 2"), failedSample(10, 12)},
 			want: LockProfile{
 				State: MetricPartial, Reason: "1 of 2 samples failed: sample failed",
-				Samples: new(2), FailedSamples: new(1),
+				Samples: new(2), FailedSamples: new(1), Locks: make([]ObservedLock, 0),
 			},
 		},
 		{
@@ -196,7 +198,7 @@ func TestLockProfile_States(t *testing.T) {
 			interrupted: errors.New("canceled"),
 			want: LockProfile{
 				State: MetricPartial, Reason: "the run was canceled during the step, and sampling stopped with it",
-				Samples: new(1), FailedSamples: new(0),
+				Samples: new(1), FailedSamples: new(0), Locks: make([]ObservedLock, 0),
 			},
 		},
 		{

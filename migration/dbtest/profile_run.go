@@ -371,7 +371,7 @@ func keyOf(lock profiling.Lock) lockKey {
 // lockProfile turns samples into lock spans with the bounds the samples
 // support and nothing more.
 func lockProfile(samples []lockSample, before []profiling.Relation, interrupted error) LockProfile {
-	var profile LockProfile
+	profile := LockProfile{Locks: make([]ObservedLock, 0)}
 	var firstErr error
 	var order []lockKey
 	var taken, failed int
@@ -547,7 +547,7 @@ func storageChanged(before, after []profiling.Relation) []string {
 	for _, relation := range before {
 		prior[storageKey(relation)] = relation
 	}
-	var changed []string
+	changed := make([]string, 0)
 	for _, relation := range after {
 		old, found := prior[storageKey(relation)]
 		if found && (old.Storage != relation.Storage || old.ID != relation.ID) {
@@ -559,15 +559,18 @@ func storageChanged(before, after []profiling.Relation) []string {
 
 // storageKey identifies a relation across a step. A table keeps its ID
 // through a rewrite. A TOAST relation is replaced with the table's new
-// storage, so it is matched by its table. An index can be replaced under its
-// name -- REINDEX CONCURRENTLY, or a rebuild after a column type change --
-// so it is matched by its qualified name.
+// storage, so it is matched by its table's ID. An index can be replaced under
+// its name -- REINDEX CONCURRENTLY, or a rebuild after a column type change --
+// so it is matched by its table's ID and its qualified name. The table is
+// matched by ID rather than name: a table renamed away, or dropped, and a new
+// one created under its name, copies no relation.
 func storageKey(relation profiling.Relation) string {
+	table := strconv.FormatUint(uint64(relation.TableID), 10)
 	switch relation.Kind {
 	case profiling.RelationTOAST:
-		return "toast of " + relation.Table
+		return "toast of " + table
 	case profiling.RelationIndex:
-		return "index " + relation.Table + " " + relation.Name
+		return "index of " + table + " " + relation.Name
 	default:
 		return strconv.FormatUint(uint64(relation.ID), 10)
 	}
@@ -623,22 +626,19 @@ func sizeProfile(before, after []profiling.Relation, err error) SizeProfile {
 // tableBytes sums one snapshot per table, keyed by table ID, and returns the
 // table IDs.
 func tableBytes(relations []profiling.Relation) (map[uint32]RelationBytes, []uint32) {
-	ids := make(map[string]uint32)
 	tables := make(map[uint32]RelationBytes)
 	var order []uint32
 	for _, relation := range relations {
 		if relation.Kind == profiling.RelationTable {
-			ids[relation.Name] = relation.ID
 			tables[relation.ID] = RelationBytes{Heap: relation.Bytes, Total: relation.Bytes}
 			order = append(order, relation.ID)
 		}
 	}
 	for _, relation := range relations {
-		id, found := ids[relation.Table]
+		bytes, found := tables[relation.TableID]
 		if relation.Kind == profiling.RelationTable || !found {
 			continue
 		}
-		bytes := tables[id]
 		switch relation.Kind {
 		case profiling.RelationIndex:
 			bytes.Indexes += relation.Bytes
@@ -646,7 +646,7 @@ func tableBytes(relations []profiling.Relation) (map[uint32]RelationBytes, []uin
 			bytes.TOAST += relation.Bytes
 		}
 		bytes.Total += relation.Bytes
-		tables[id] = bytes
+		tables[relation.TableID] = bytes
 	}
 	return tables, order
 }

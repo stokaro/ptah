@@ -122,16 +122,24 @@ func writeStepProfileText(b *strings.Builder, step StepProfile) {
 	}
 	fmt.Fprintf(b, "      storage: %s%s\n", step.Storage.State, storageText(step.Storage))
 	sizes := step.Sizes
+	fmt.Fprintf(b, "      sizes: %s%s%s\n", sizes.State, reasonText(sizes.Reason), sizeTotalsText(sizes))
 	if sizes.State != MetricMeasured {
-		fmt.Fprintf(b, "      sizes: %s%s\n", sizes.State, reasonText(sizes.Reason))
 		return
 	}
-	fmt.Fprintf(b, "      sizes: measured, %s before, %s after, stored growth %s (not peak)\n",
-		formatBytes(*sizes.BeforeBytes), formatBytes(*sizes.AfterBytes), signedBytes(*sizes.GrowthBytes))
 	for _, table := range sizes.Tables {
 		fmt.Fprintf(b, "        %s: %s -> %s (%s)\n",
 			table.Table, relationBytesText(table.Before), relationBytesText(table.After), signedBytes(table.GrowthBytes))
 	}
+}
+
+// sizeTotalsText renders the totals of a measured size profile. A profile a
+// caller built without them renders none rather than failing the report.
+func sizeTotalsText(sizes SizeProfile) string {
+	if sizes.State != MetricMeasured || sizes.BeforeBytes == nil || sizes.AfterBytes == nil || sizes.GrowthBytes == nil {
+		return ""
+	}
+	return fmt.Sprintf(", %s before, %s after, stored growth %s (not peak)",
+		formatBytes(*sizes.BeforeBytes), formatBytes(*sizes.AfterBytes), signedBytes(*sizes.GrowthBytes))
 }
 
 // noProfiledStep is what a profile says when the case stopped before the
@@ -242,7 +250,7 @@ const profileCSS = `
 
 var profileFuncs = template.FuncMap{
 	"duration":       durationText,
-	"bytes":          formatBytes,
+	"sizetotals":     sizeTotalsText,
 	"signed":         signedBytes,
 	"relbytes":       relationBytesText,
 	"bounds":         lockBounds,
@@ -276,8 +284,7 @@ const profileTemplate = `{{define "profile"}}<div class="profile">
 <div class="state">rewrites: {{.Rewrites.State}}{{with .Rewrites.Count}}, {{.}}{{end}}{{if .Rewrites.Reason}} ({{.Rewrites.Reason}}){{end}}</div>
 {{range .Rewrites.Tables}}<div>rewrote {{.Table}} ({{join .Reasons ", "}})</div>{{end}}
 <div class="state">storage: {{.Storage.State}}{{storage .Storage}}</div>
-<div class="state">sizes: {{.Sizes.State}}{{if .Sizes.Reason}} ({{.Sizes.Reason}}){{end}}{{- /* */ -}}
-{{if eq .Sizes.State "measured"}}, {{bytes .Sizes.BeforeBytes}} before, {{bytes .Sizes.AfterBytes}} after, stored growth {{signed .Sizes.GrowthBytes}} (not peak){{end}}</div>
+<div class="state">sizes: {{.Sizes.State}}{{if .Sizes.Reason}} ({{.Sizes.Reason}}){{end}}{{sizetotals .Sizes}}</div>
 {{if eq .Sizes.State "measured"}}<table>{{range .Sizes.Tables}}<tr><td>{{.Table}}</td><td>{{relbytes .Before}}</td><td>{{relbytes .After}}</td><td>{{signed .GrowthBytes}}</td></tr>{{end}}</table>{{end}}
 {{end}}{{range .Violations}}<div class="violation">LIMIT {{.Step}}: {{.Rule}} -- {{.Cause}}</div>
 {{end}}</div>{{end}}`

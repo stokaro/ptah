@@ -255,9 +255,10 @@ type LockProfile struct {
 	// [MetricMeasured] or [MetricPartial].
 	Samples       *int `json:"samples,omitempty"`
 	FailedSamples *int `json:"failed_samples,omitempty"`
-	// Locks lists each observed lock span. It is empty when State is
-	// neither [MetricMeasured] nor [MetricPartial].
-	Locks []ObservedLock `json:"locks,omitempty"`
+	// Locks lists each observed lock span. When State is [MetricMeasured]
+	// or [MetricPartial] it is non-nil, and JSON carries it as a list, empty
+	// when no lock was seen. Otherwise it is nil and absent from JSON.
+	Locks []ObservedLock `json:"locks,omitzero"`
 }
 
 // ObservedLock is one continuous run of samples in which a session held or
@@ -315,8 +316,10 @@ type StorageProfile struct {
 	State  MetricState `json:"state"`
 	Reason string      `json:"reason,omitempty"`
 	// Changed lists the relations by qualified name; a TOAST relation is
-	// named after its table. It is empty when State is not [MetricMeasured].
-	Changed []string `json:"changed,omitempty"`
+	// named after its table. When State is [MetricMeasured] it is non-nil,
+	// and JSON carries it as a list, empty when nothing got new storage.
+	// Otherwise it is nil and absent from JSON.
+	Changed []string `json:"changed,omitzero"`
 }
 
 // RewrittenTable is one table the server rewrote.
@@ -332,8 +335,10 @@ type RewrittenTable struct {
 type SizeProfile struct {
 	State  MetricState `json:"state"`
 	Reason string      `json:"reason,omitempty"`
-	// Tables lists every table that existed before or after the step.
-	Tables []TableSize `json:"tables,omitempty"`
+	// Tables lists every table that existed before or after the step. When
+	// State is [MetricMeasured] it is non-nil, and JSON carries it as a
+	// list. Otherwise it is nil and absent from JSON.
+	Tables []TableSize `json:"tables,omitzero"`
 	// BeforeBytes and AfterBytes sum every relation's stored size, and
 	// GrowthBytes is their difference. All three are present only when State
 	// is [MetricMeasured].

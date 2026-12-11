@@ -55,6 +55,10 @@ type Relation struct {
 	// Table names the table an index or TOAST relation belongs to, and is
 	// empty for a table.
 	Table string
+	// TableID identifies the table an index or TOAST relation belongs to, and
+	// is zero for a table. Unlike Table, it does not follow a name to another
+	// table when one is renamed or dropped and a new one takes the name.
+	TableID uint32
 	// Storage identifies the relation's physical storage. A change between
 	// two snapshots is evidence of new storage, not of a rewrite.
 	Storage uint32

@@ -135,9 +135,16 @@ func TestProfile_RewriteEvidenceHasANoRewriteControl(t *testing.T) {
 // evidence. The server announces a rewrite only from ALTER TABLE; CLUSTER,
 // VACUUM FULL, TRUNCATE and REINDEX give a relation new storage without the
 // event, and only the storage comparison sees them. A rebuilt index keeps its
-// name and changes its ID, so it is matched by name. The constant default is
-// the control: a catalog change gives nothing new storage.
+// name and changes its ID, so it is matched by name within its table.
+//
+// The controls copy nothing. A constant default is a catalog change. A table
+// swapped in under the name, renamed away or dropped and created again leaves
+// every relation that existed before with the storage it had, so a comparison
+// that followed the table's name to the new table would report a copy that
+// never happened. Each row asserts the whole list, so an extra entry fails it.
 func TestProfile_StorageChangesWithoutARewriteEvent(t *testing.T) {
+	const create = "CREATE TABLE t (id integer PRIMARY KEY, v text NOT NULL)"
+	copied := []string{"public.t_pkey (index)", "public.t", "public.t (TOAST)"}
 	tests := []struct {
 		name         string
 		change       string
@@ -145,19 +152,21 @@ func TestProfile_StorageChangesWithoutARewriteEvent(t *testing.T) {
 		wantChanged  []string
 		wantRules    []string
 	}{
-		{name: "VACUUM FULL", change: "VACUUM FULL t",
-			wantChanged: []string{"public.t", "public.t_pkey (index)"}, wantRules: []string{"fail on storage change"}},
-		{name: "CLUSTER", change: "CLUSTER t USING t_pkey",
-			wantChanged: []string{"public.t", "public.t_pkey (index)"}, wantRules: []string{"fail on storage change"}},
-		{name: "TRUNCATE", change: "TRUNCATE t",
-			wantChanged: []string{"public.t", "public.t_pkey (index)"}, wantRules: []string{"fail on storage change"}},
+		{name: "VACUUM FULL", change: "VACUUM FULL t", wantChanged: copied, wantRules: []string{"fail on storage change"}},
+		{name: "CLUSTER", change: "CLUSTER t USING t_pkey", wantChanged: copied, wantRules: []string{"fail on storage change"}},
+		{name: "TRUNCATE", change: "TRUNCATE t", wantChanged: copied, wantRules: []string{"fail on storage change"}},
 		{name: "REINDEX", change: "REINDEX TABLE t",
 			wantChanged: []string{"public.t_pkey (index)"}, wantRules: []string{"fail on storage change"}},
 		{name: "REINDEX CONCURRENTLY", change: "REINDEX INDEX CONCURRENTLY t_pkey",
 			wantChanged: []string{"public.t_pkey (index)"}, wantRules: []string{"fail on storage change"}},
 		{name: "a key column type change", change: "ALTER TABLE t ALTER COLUMN id TYPE bigint", wantRewrites: 1,
-			wantChanged: []string{"public.t", "public.t_pkey (index)"}, wantRules: []string{"fail on storage change"}},
-		{name: "a constant default", change: "ALTER TABLE t ADD COLUMN r integer DEFAULT 7"},
+			wantChanged: copied, wantRules: []string{"fail on storage change"}},
+		{name: "a constant default", change: "ALTER TABLE t ADD COLUMN r integer DEFAULT 7", wantChanged: []string{}},
+		{name: "a table swapped in under the name",
+			change:      "CREATE TABLE t_new (id integer PRIMARY KEY, v text NOT NULL); ALTER TABLE t RENAME TO t_old; ALTER TABLE t_new RENAME TO t",
+			wantChanged: []string{}},
+		{name: "a table renamed away and created again", change: "ALTER TABLE t RENAME TO t_old; " + create, wantChanged: []string{}},
+		{name: "a table dropped and created again", change: "DROP TABLE t; " + create, wantChanged: []string{}},
 	}
 	for _, server := range profiledServers {
 		t.Run(server.name, func(t *testing.T) {
@@ -174,9 +183,7 @@ func TestProfile_StorageChangesWithoutARewriteEvent(t *testing.T) {
 					c.Assert(step.Outcome, qt.Equals, "passed", qt.Commentf("report: %s", report.Text()))
 					c.Assert(step.Rewrites.Count, qt.DeepEquals, new(test.wantRewrites))
 					c.Assert(step.Storage.State, qt.Equals, dbtest.MetricMeasured)
-					for _, relation := range test.wantChanged {
-						c.Assert(step.Storage.Changed, qt.Contains, relation, qt.Commentf("report: %s", report.Text()))
-					}
+					c.Assert(step.Storage.Changed, qt.DeepEquals, test.wantChanged, qt.Commentf("report: %s", report.Text()))
 					c.Assert(violationRules(report.Cases[0].Profile), qt.DeepEquals, test.wantRules)
 				})
 			}
