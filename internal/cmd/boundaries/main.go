@@ -369,7 +369,7 @@ func measure(root string) ([]ruleReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	overlay, removeOverlay, err := trackedOnly(root)
+	overlay, removeOverlay, untracked, err := trackedOnly(root)
 	if err != nil {
 		return nil, err
 	}
@@ -388,7 +388,7 @@ func measure(root string) ([]ruleReport, error) {
 		}
 		measured, err := measureContour(root, declarations, flags)
 		if err != nil && overlay != "" {
-			return nil, fmt.Errorf("%s, which reads tracked Go files only (git add a new file the tracked ones need): %w", contour.name, err)
+			return nil, fmt.Errorf("%s: %w%s", contour.name, err, untrackedHint(untracked))
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", contour.name, err)

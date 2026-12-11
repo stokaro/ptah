@@ -12,8 +12,9 @@ import (
 )
 
 // trackedOnly is the build flag that hides from the loader every Go file under
-// root that git does not track, and a function that removes what the flag
-// reads. Both are empty where git tracks every Go file.
+// root that git does not track, a function that removes what the flag reads,
+// and the files it hides. The flag is empty and the function does nothing
+// where git tracks every Go file.
 //
 // The rules count what tracked files declare. packages.Load lists the files of
 // a package from its directory, so an untracked file there, a scratch file or
@@ -22,10 +23,10 @@ import (
 // that holds none (stokaro/ptah#7406). The go command reads an overlay whose
 // replacement for a file is empty as the file deleted, so both contours load
 // the tracked files alone, from one load each, with no copy of the tree.
-func trackedOnly(root string) (string, func(), error) {
-	untracked, err := untrackedGoFiles(root)
+func trackedOnly(root string) (flag string, remove func(), untracked []string, err error) {
+	untracked, err = untrackedGoFiles(root)
 	if err != nil || len(untracked) == 0 {
-		return "", func() {}, err
+		return "", func() {}, nil, err
 	}
 	replace := make(map[string]string, len(untracked))
 	for _, name := range untracked {
@@ -35,20 +36,34 @@ func trackedOnly(root string) (string, func(), error) {
 		Replace map[string]string
 	}{Replace: replace})
 	if err != nil {
-		return "", func() {}, fmt.Errorf("encode the overlay of untracked files: %w", err)
+		return "", func() {}, nil, fmt.Errorf("encode the overlay of untracked files: %w", err)
 	}
 	file, err := os.CreateTemp("", "ptah-boundaries-overlay-*.json")
 	if err != nil {
-		return "", func() {}, fmt.Errorf("create the overlay of untracked files: %w", err)
+		return "", func() {}, nil, fmt.Errorf("create the overlay of untracked files: %w", err)
 	}
-	remove := func() { _ = os.Remove(file.Name()) }
+	remove = func() { _ = os.Remove(file.Name()) }
 	_, writeErr := file.Write(overlay)
 	closeErr := file.Close()
 	if writeErr != nil || closeErr != nil {
 		remove()
-		return "", func() {}, fmt.Errorf("write the overlay of untracked files: %w", errors.Join(writeErr, closeErr))
+		return "", func() {}, nil, fmt.Errorf("write the overlay of untracked files: %w", errors.Join(writeErr, closeErr))
 	}
-	return "-overlay=" + file.Name(), remove, nil
+	return "-overlay=" + file.Name(), remove, untracked, nil
+}
+
+// untrackedHint ends the error of a load that hid untracked, the Go files git
+// does not track. The load fails for one of them only where a tracked file
+// needs what it declares, and the error does not say which, so the hint is
+// conditional and names a few of the files.
+func untrackedHint(untracked []string) string {
+	const shown = 3
+	names := strings.Join(untracked[:min(shown, len(untracked))], ", ")
+	if len(untracked) > shown {
+		names += fmt.Sprintf(" and %d more", len(untracked)-shown)
+	}
+	return "; the load reads tracked Go files only, so if the failure names a package or a symbol of an " +
+		"untracked Go file (" + names + "), git add that file"
 }
 
 // untrackedGoFiles lists the Go files under root that git does not track,
