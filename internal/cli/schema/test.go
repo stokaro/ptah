@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/testexternal"
+	"ptah.run/internal/cli/internal/testprofile"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/providerurl"
@@ -69,6 +70,7 @@ type testOptions struct {
 	run         string
 	schemas     []string
 	vars        []string
+	profile     *dbtest.ProfileOptions
 }
 
 // sourceFlag reports which desired-schema selector this run used, for a
@@ -149,6 +151,8 @@ list of steps; each step performs exactly one action:
   - exec:   run raw SQL.
   - seed:   apply environment-scoped SQL seed files.
   - apply_schema: recheck the desired schema and repair supported drift.
+  - dataset: load the rows a manifest names, sampled, masked, or generated,
+             in one transaction (PostgreSQL only).
   - assert: run a query and check one of row_count, scalar, or error_contains.
 
 Seed steps may specify their own dir. When omitted, --seed-dir supplies the
@@ -174,14 +178,27 @@ grants introspected from a database source are dropped before the schema is
 applied, because a schema test must not mutate cluster-scoped security state;
 the omission is reported on stderr, so stdout carries only the report.
 
+--profile measures the steps marked profile: true on PostgreSQL. Every case
+then runs in a database the run creates on the --db-url server and drops
+afterwards, and steps before the first marked step are recorded as data
+preparation. The report adds the lock samples, table rewrites and stored sizes
+of each marked step; --profile-max-blocking, --profile-fail-on-rewrite,
+--profile-max-growth and --profile-require fail a case on them.
+
 The command exits non-zero if any case fails.`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			// Read here rather than compared against the default: a root
-			// directory that happens to equal "./models" was still typed, and a
-			// conflict the operator wrote has to be reported as one.
-			opts.rootDirSet = cmd.Flags().Changed(testRootDirFlag)
-			return runSchemaTest(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), opts)
-		},
+	}
+	var profileFlags *testprofile.Flags
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		// Read here rather than compared against the default: a root
+		// directory that happens to equal "./models" was still typed, and a
+		// conflict the operator wrote has to be reported as one.
+		opts.rootDirSet = cmd.Flags().Changed(testRootDirFlag)
+		profile, err := profileFlags.Options(cmd.Flags())
+		if err != nil {
+			return err
+		}
+		opts.profile = profile
+		return runSchemaTest(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), opts)
 	}
 
 	flags := cmd.Flags()
@@ -214,6 +231,7 @@ The command exits non-zero if any case fails.`,
 	// opt-out here is what makes a local registry reachable; without it the
 	// pull is HTTPS-only and the capability exists in name alone.
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
+	profileFlags = testprofile.Register(flags)
 
 	cmdutil.ConfigureCommand(cmd)
 	return cmd
@@ -259,6 +277,11 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) e
 		}
 		return fmt.Errorf("no test cases found in %s", opts.dir)
 	}
+	if opts.profile != nil {
+		if err := opts.profile.Check(opts.dbURL, cases); err != nil {
+			return err
+		}
+	}
 
 	desired, err := resolveTestDesiredSchema(ctx, diag, opts)
 	if err != nil {
@@ -298,6 +321,7 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) e
 		Desired: desired,
 		SeedDir: opts.seedDir,
 		DBURL:   dbURL,
+		Profile: opts.profile,
 
 		AllowExternalCommands: allowExternal,
 	})
@@ -311,6 +335,11 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) e
 	}
 	if _, err := fmt.Fprint(out, rendered); err != nil {
 		return fmt.Errorf("write schema test report: %w", err)
+	}
+	for _, warning := range report.Warnings() {
+		if _, err := fmt.Fprintf(diag, "warning: %s\n", warning); err != nil {
+			return fmt.Errorf("write schema test warning: %w", err)
+		}
 	}
 	if report.Failed() {
 		return exitcode.New(1, fmt.Errorf("schema tests failed"))

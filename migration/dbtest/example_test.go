@@ -2,10 +2,12 @@ package dbtest_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing/fstest"
+	"time"
 
 	"github.com/go-extras/go-kit/must"
 
@@ -226,4 +228,34 @@ test "schema" "users_insert_select" {
 	// case: users_insert_select
 	//   exec: INSERT INTO users (id, name) VALUES (1, 'ada')
 	//   assert result set "ada" for: SELECT name FROM users WHERE id = 1
+}
+
+// ExampleProfileOptions_Check shows the profile options a CI job passes and
+// the check that runs before anything connects. A case marks the step to
+// measure with Profile; the steps before it prepare the data. The run is
+// refused here because the URL names MySQL, and profiling measures
+// PostgreSQL only: a run that went ahead would execute without measuring.
+// With a PostgreSQL server URL, the same options go to RunMigrationTest in
+// [dbtest.Options.Profile], and each case's [dbtest.CaseResult.Profile]
+// carries the measurements.
+func ExampleProfileOptions_Check() {
+	cases := []dbtest.Case{{
+		Name: "widen the amount column",
+		Steps: []dbtest.Step{
+			{Name: "baseline", MigrateTo: "1"},
+			{Name: "orders", Exec: "INSERT INTO orders SELECT g, g FROM generate_series(1, 100000) g"},
+			{Name: "widen", MigrateTo: "2", Profile: true},
+		},
+	}}
+	profile := &dbtest.ProfileOptions{
+		Limits: dbtest.ProfileLimits{FailOnRewrite: true, MaxBlocking: new(100 * time.Millisecond)},
+	}
+
+	err := profile.Check("mysql://root@localhost:3306/shop", cases)
+	fmt.Println(errors.Is(err, dbtest.ErrProfileRefused))
+	fmt.Println(err)
+
+	// Output:
+	// true
+	// cannot profile this run: profiling measures PostgreSQL only, and the test database is mysql
 }

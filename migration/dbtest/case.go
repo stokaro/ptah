@@ -27,6 +27,8 @@
 //   - apply_schema: apply the desired schema configured for the run.
 //   - exec: run raw SQL against the database.
 //   - seed: apply environment-scoped SQL seed files from a directory.
+//   - dataset: load rows from local CSV files or generators, sampled and
+//     masked as a manifest describes; see [DatasetStep].
 //   - assert: run a query and check exactly one condition (row_count, scalar,
 //     or error_contains).
 //
@@ -68,7 +70,7 @@
 // # Scope
 //
 // The supported step kinds are migrate_to (migration tests only), apply_schema,
-// exec, seed, and assert, with the row_count, scalar, and error_contains
+// exec, seed, dataset, and assert, with the row_count, scalar, and error_contains
 // assertions listed above. A plan test run — [RunSchemaTest] with
 // [SchemaOptions.ResolveSchema] and [SchemaOptions.ApplyPlan] wired — adds
 // establish_schema and apply_plan. Reports render as text ([Report.Text]), JSON
@@ -135,6 +137,9 @@ type Step struct {
 	Exec string `yaml:"exec"`
 	// Seed applies environment-scoped SQL seed files from a directory.
 	Seed *SeedStep `yaml:"seed"`
+	// Dataset loads the rows a dataset manifest describes; see
+	// [DatasetStep].
+	Dataset *DatasetStep `yaml:"dataset"`
 	// Assert runs a query and checks a single condition on the result.
 	Assert *Assertion `yaml:"assert"`
 	// External runs a program. It reaches no database, and it is refused
@@ -155,6 +160,14 @@ type Step struct {
 	// position is what makes it useful: a message between two statements says
 	// which one is about to run.
 	Log string `yaml:"log"`
+	// Profile marks the step as the change a profiled run measures. It is a
+	// marker, not an action: the step still performs exactly one of the
+	// actions above. A run without [Options.Profile] or
+	// [SchemaOptions.Profile] ignores it, and a run with profiling records
+	// every unmarked step before the first marked one as data preparation and
+	// measures only the marked steps. A cleanup step and a log step cannot be
+	// marked.
+	Profile bool `yaml:"profile"`
 }
 
 // SchemaSourceStep establishes the database state a schema source describes.
@@ -293,6 +306,7 @@ const (
 	stepKindApplyPlan
 	stepKindExternal
 	stepKindLog
+	stepKindDataset
 )
 
 // kind reports which single action the step performs and how many actions are
@@ -316,6 +330,10 @@ func (s Step) kind() (kind stepKind, setCount int) {
 	}
 	if s.Assert != nil {
 		kind = stepKindAssert
+		setCount++
+	}
+	if s.Dataset != nil {
+		kind = stepKindDataset
 		setCount++
 	}
 	if s.EstablishSchema != nil {
@@ -457,6 +475,10 @@ func (c Case) validate() error {
 		if err := c.Cleanup[i].validate(); err != nil {
 			return fmt.Errorf("test case %q, cleanup step %d: %w", c.Name, i+1, err)
 		}
+		if c.Cleanup[i].Profile {
+			return fmt.Errorf("test case %q, cleanup step %d: profile marks a change to measure, "+
+				"and a cleanup step undoes the case rather than making one", c.Name, i+1)
+		}
 	}
 	return nil
 }
@@ -465,19 +487,25 @@ func (s Step) validate() error {
 	kind, setCount := s.kind()
 	if setCount == 0 {
 		return fmt.Errorf(
-			"step must set exactly one of migrate_to, apply_schema, exec, seed, assert, " +
+			"step must set exactly one of migrate_to, apply_schema, exec, seed, dataset, assert, " +
 				"external, establish_schema, or apply_plan, but none is set")
 	}
 	if setCount > 1 {
 		return fmt.Errorf(
-			"step must set exactly one of migrate_to, apply_schema, exec, seed, assert, "+
+			"step must set exactly one of migrate_to, apply_schema, exec, seed, dataset, assert, "+
 				"establish_schema, or apply_plan, but %d are set", setCount)
+	}
+	if s.Profile && kind == stepKindLog {
+		return fmt.Errorf("profile marks a change to measure, and a log step reaches no database")
 	}
 	if kind == stepKindMigrateTo {
 		return validateMigrateToTarget(s.MigrateTo)
 	}
 	if s.Seed != nil {
 		return s.Seed.validate()
+	}
+	if s.Dataset != nil {
+		return s.Dataset.validate()
 	}
 	if s.Assert != nil {
 		return s.Assert.validate()

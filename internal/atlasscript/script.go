@@ -1,3 +1,12 @@
+// Package atlasscript implements the Atlas Scripts surface on the
+// compatibility binary: the `script` HCL grammar and the verbs that run it.
+//
+// The surface is reproduced from publicly documented behavior. Where that
+// material is silent the verb refuses by name rather than guessing, which is
+// the rule the rest of this tree follows for a form it cannot express: a
+// wrong answer that runs is worse than a refusal that does not
+// (stokaro/ptah#1017). The `mask` blocks are a codec over the shared rules in
+// internal/datamask.
 package atlasscript
 
 import (
@@ -8,6 +17,8 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 	"github.com/zclconf/go-cty/cty/convert"
+
+	"ptah.run/internal/datamask"
 )
 
 // Kind is what a script does, and it is the first label on the block.
@@ -30,7 +41,7 @@ type Script struct {
 	// order they run. A script is a sequence, so the slice is the program.
 	Steps []Step
 	// Masks are the reusable `mask "<name>"` blocks declared beside it.
-	Masks map[string]Mask
+	Masks map[string]datamask.Mask
 	// Iterator is the keyset walk a loop script runs its body over, and nil for
 	// the other kinds.
 	Iterator *Iterator
@@ -94,7 +105,7 @@ type Step struct {
 	// Message is output's text.
 	Message string
 	// Masks are the masks this step applies, in declaration order.
-	Masks MaskSet
+	Masks datamask.Set
 	// Range is where the step was written.
 	Range hcl.Range
 }
@@ -168,7 +179,7 @@ func Parse(data []byte, filename string) ([]Script, error) {
 	return scripts, nil
 }
 
-func parseScriptBlock(block *hclsyntax.Block, masks map[string]Mask) (Script, error) {
+func parseScriptBlock(block *hclsyntax.Block, masks map[string]datamask.Mask) (Script, error) {
 	if len(block.Labels) != 2 {
 		return Script{}, &ParseError{
 			Range:   block.DefRange(),
@@ -236,7 +247,7 @@ func parseScriptBlock(block *hclsyntax.Block, masks map[string]Mask) (Script, er
 
 // parseSteps reads a body's steps, descending into `do` because a loop wraps
 // its body in one.
-func parseSteps(body *hclsyntax.Body, masks map[string]Mask, scope argScope, shape pageShape) ([]Step, error) {
+func parseSteps(body *hclsyntax.Body, masks map[string]datamask.Mask, scope argScope, shape pageShape) ([]Step, error) {
 	steps := make([]Step, 0, len(body.Blocks))
 	for _, block := range body.Blocks {
 		switch block.Type {
@@ -272,7 +283,7 @@ func parseSteps(body *hclsyntax.Body, masks map[string]Mask, scope argScope, sha
 	return steps, nil
 }
 
-func parseStep(block *hclsyntax.Block, masks map[string]Mask, scope argScope, shape pageShape) (Step, error) {
+func parseStep(block *hclsyntax.Block, masks map[string]datamask.Mask, scope argScope, shape pageShape) (Step, error) {
 	step := Step{Kind: StepKind(block.Type), Range: block.DefRange()}
 	if len(block.Labels) > 0 {
 		step.Name = block.Labels[0]
