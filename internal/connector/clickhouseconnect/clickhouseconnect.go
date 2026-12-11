@@ -7,8 +7,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
+	"slices"
+	"strings"
 
 	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 
@@ -86,20 +89,73 @@ const unknownSettingCode = 115
 // which both lines word as "Unknown setting 'insert_select_deduplicate'".
 var unknownSettingName = regexp.MustCompile(`Unknown setting '([^']+)'`)
 
-// readFailureHint says what makes the first read of a session fail: a setting
-// in the URL's query string that the server does not know, named where the
-// server's message names it, or one of the settings [readSettingsHint] names.
-// A settings profile cannot hold an unknown setting, since the server refuses
-// to create one that does.
-func readFailureHint(err error) string {
+// unreadableValueCodes are the codes the server fails a query with when it
+// cannot read the value of a setting the session sends. Measured on 26.11 and
+// 24.10 at the first read: 27 for max_query_size=1000.5, 0x100 or abc and for
+// max_execution_time=1s; 72 for max_query_size=-1, and on 26.11 for
+// max_execution_time=abc; 467 for a Bool such as flatten_nested=maybe; 19 for
+// a character such as format_csv_delimiter=ab; and 36 for an unknown
+// session_timezone, and on 26.11 for max_execution_time=-1 or 1e300.
+var unreadableValueCodes = []int32{19, 27, 36, 72, 467}
+
+// unreadableEnumValue opens the server's message for a value outside a
+// setting's enumeration, which comes with a code of the enumeration's own.
+// Measured on both lines: 418 for join_algorithm=x, 145 for
+// read_overflow_mode=x, 557 for union_default_mode=x and 36 for
+// send_logs_level=x.
+const unreadableEnumValue = "Unexpected value of "
+
+// timeLimitCode is the code the server fails a query with when a time limit
+// stops it (TIMEOUT_EXCEEDED). Measured on both lines, max_execution_time =
+// 0.000001 fails the first read with it, and on 24.10 so does
+// max_execution_time=-inf, which the server reads as a maximum of
+// -9223372036854.775 seconds.
+const timeLimitCode = 159
+
+// urlSettings names the query parameters of dbURL that clickhouse-go sends
+// as settings, sorted. The driver's own DSN parser decides, since a second
+// list of its parameters would stop agreeing with the driver when it learns
+// another one.
+func urlSettings(dbURL string) []string {
+	options, err := clickhousedriver.ParseDSN(convertClickHouseURL(dbURL))
+	if err != nil {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(options.Settings))
+}
+
+// readFailureHint says what makes the first read of a session fail, given
+// settings, the settings the URL's query string sends:
+//
+//   - a setting the server does not know, named where the server's message
+//     names it. A settings profile cannot hold one, since the server refuses
+//     to create a profile that does;
+//   - a time limit, with the URL's settings named;
+//   - a setting value the server cannot read, with the URL's settings named,
+//     names only, since the value can be a secret;
+//   - otherwise one of the settings [readSettingsHint] names.
+func readFailureHint(err error, settings []string) string {
 	var exception *clickhousedriver.Exception
-	if !errors.As(err, &exception) || exception.Code != unknownSettingCode {
+	if !errors.As(err, &exception) {
 		return readSettingsHint
 	}
-	if match := unknownSettingName.FindStringSubmatch(exception.Message); match != nil {
-		return "the URL's query string names " + match[1] + ", a setting this server does not know: remove it from the URL"
+	named := strings.Join(settings, ", ")
+	switch {
+	case exception.Code == unknownSettingCode:
+		if match := unknownSettingName.FindStringSubmatch(exception.Message); match != nil {
+			return "the URL's query string names " + match[1] + ", a setting this server does not know: remove it from the URL"
+		}
+		return "the URL's query string names a setting this server does not know: remove it from the URL"
+	case exception.Code == timeLimitCode && named != "":
+		return "a time limit stopped the first read: check the values of the URL's settings " + named
+	case exception.Code == timeLimitCode:
+		return "a time limit stopped the first read: check the time limits of the settings profile of the connection's user"
+	case named != "" && (slices.Contains(unreadableValueCodes, exception.Code) ||
+		strings.HasPrefix(exception.Message, unreadableEnumValue)):
+		return "the server cannot read a setting value in the URL's query string: check the values of " + named
+	default:
+		return readSettingsHint
 	}
-	return "the URL's query string names a setting this server does not know: remove it from the URL"
 }
 
 // Describe reads the version and the database the URL selects, or the
@@ -113,7 +169,7 @@ func (Service) Describe(
 	db := opened.DB
 	var version string
 	if err := db.QueryRowContext(ctx, "SELECT version()").Scan(&version); err != nil {
-		return info, fmt.Errorf("failed to get ClickHouse version: %w; %s", err, readFailureHint(err))
+		return info, fmt.Errorf("failed to get ClickHouse version: %w; %s", err, readFailureHint(err, urlSettings(request.URL)))
 	}
 	info.Version = version
 

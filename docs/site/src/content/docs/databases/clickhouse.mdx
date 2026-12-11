@@ -889,7 +889,10 @@ Some settings change the read itself, and the replay names them where it can:
   read. The connection's first read, of the server's version, then fails, and
   the error names these settings. A setting the server does not know, such as
   `insert_select_deduplicate` on 24.10, fails that read too, and the error
-  names the setting.
+  names the setting. So do a value the server cannot read, such as
+  `max_query_size=1000.5`, and a time limit the read exceeds, such as
+  `max_execution_time=0.000001`, and the error names the settings the URL
+  sends, without their values.
 
 ### Characters between tokens
 

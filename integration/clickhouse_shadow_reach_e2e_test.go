@@ -1219,9 +1219,11 @@ func sessionSettingRefusal(listed string) string {
 // them all. Under timeout_before_checking_execution_speed=0 the server skips
 // the max_estimated_execution_time check, and an INSERT of 1500000 rows that
 // fails with code 160 at the default stores every row. So each history replays
-// on the connection as it would run nowhere else. The refusal withholds the value of a setting of a text type, and a
-// setting the server does not know fails the connection's first read, which
-// names it.
+// on the connection as it would run nowhere else. The refusal withholds the
+// value of a setting of a text type. A setting the server does not know fails
+// the connection's first read, which names it, and a value the server cannot
+// read or a time limit the read exceeds fails it too, which names the settings
+// the URL sends without their values.
 func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 	const (
 		nested     = "CREATE TABLE nested_t (n Nested(a UInt8, b String)) ENGINE = MergeTree ORDER BY tuple()"
@@ -1229,6 +1231,8 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 		partitions = "CREATE TABLE p (n UInt64) ENGINE = MergeTree PARTITION BY n ORDER BY n AS SELECT number FROM numbers(150)"
 		estimated  = "INSERT INTO local_t SELECT toString(number) FROM numbers(1500000) WHERE sleepEachRow(0.00001) = 0 " +
 			"SETTINGS max_estimated_execution_time = 12, max_threads = 1"
+		unreadableValue = `the server cannot read a setting value in the URL's query string: check the values of `
+		timeLimit       = `a time limit stopped the first read: check the values of the URL's settings `
 	)
 	tests := []struct {
 		name       string
@@ -1336,6 +1340,34 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 			connection: "?timeout_before_checking_execution_speed=0",
 			step:       estimated,
 			wantErr:    sessionSettingRefusal(`timeout_before_checking_execution_speed = "0"`),
+		},
+		{
+			name:       "26.11/a setting value the server cannot read",
+			engine:     dbtarget.ClickHouse,
+			connection: "?max_query_size=1000.5&log_comment=x",
+			step:       "INSERT INTO local_t VALUES ('a')",
+			wantErr:    `(?s).*code: 27, .*; ` + unreadableValue + `log_comment, max_query_size\n.*`,
+		},
+		{
+			name:       "24.10/a setting value the server cannot read",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?max_query_size=1000.5&log_comment=x",
+			step:       "INSERT INTO local_t VALUES ('a')",
+			wantErr:    `(?s).*code: 27, .*; ` + unreadableValue + `log_comment, max_query_size\n.*`,
+		},
+		{
+			name:       "26.11/a time limit that stops the first read",
+			engine:     dbtarget.ClickHouse,
+			connection: "?max_execution_time=0.000001",
+			step:       "INSERT INTO local_t VALUES ('a')",
+			wantErr:    `(?s).*code: 159, .*; ` + timeLimit + `max_execution_time\n.*`,
+		},
+		{
+			name:       "24.10/a time limit that stops the first read",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?max_execution_time=0.000001",
+			step:       "INSERT INTO local_t VALUES ('a')",
+			wantErr:    `(?s).*code: 159, .*; ` + timeLimit + `max_execution_time\n.*`,
 		},
 		{
 			name:       "24.10/a setting this server does not know",
