@@ -41,6 +41,10 @@ var (
 //     UNIQUE before it adds the foreign key back, which binds to the UNIQUE
 //     where both keys stand, and the drop of the UNIQUE then fails with
 //     error 3725.
+//   - A primary key renamed in place beside a foreign key the file adds over
+//     it (zren) is renamed with sp_rename, not dropped ahead with the keys an
+//     added foreign key references: dropped there, it is gone before the
+//     rename, and the ADD of the foreign key fails with error 1750.
 //   - A primary key moves under another name. SQL Server holds one key per
 //     table and refuses the new one with error 1779 while the old one stands,
 //     so the old key goes first.
@@ -89,6 +93,19 @@ func TestMigrationsMoveOrRenameASQLServerKey_HappyPath(t *testing.T) {
 				"CREATE TABLE c (id int PRIMARY KEY, uid int CONSTRAINT fk_c REFERENCES u (id));\n",
 			up:   []string{"c.* PK (id)", "c.fk_c F -> u (id)", "u.u_b PK (k)", "u.u_id_uq UQ (id)"},
 			down: []string{"c.* PK (id)", "c.fk_c F -> u (id)", "u.u_a PK (id)"},
+		},
+		{
+			name: "zren: a primary key renamed in place beside a foreign key the file adds over it",
+			held: []string{
+				"CREATE TABLE u (id int CONSTRAINT u_a PRIMARY KEY)",
+				"INSERT INTO u VALUES (1)",
+				"CREATE TABLE c (id int PRIMARY KEY, uid int)",
+				"INSERT INTO c VALUES (1, 1)",
+			},
+			document: "CREATE TABLE u (id int CONSTRAINT u_b PRIMARY KEY);\n" +
+				"CREATE TABLE c (id int PRIMARY KEY, uid int CONSTRAINT fk_c REFERENCES u (id));\n",
+			up:   []string{"c.* PK (id)", "c.fk_c F -> u (id)", "u.u_b PK (id)"},
+			down: []string{"c.* PK (id)", "u.u_a PK (id)"},
 		},
 		{
 			name:     "a primary key moves under another name",

@@ -93,3 +93,41 @@ func TestSQLServerKeyMoveBesideAKeptForeignKey_HappyPath(t *testing.T) {
 		"drop fk_c", "drop u_b", "drop u_id_uq", "add u_a", "add fk_c",
 	})
 }
+
+// TestSQLServerKeyRenameBesideAnAddedForeignKey_HappyPath renames the primary
+// key of u from u_a to u_b in place while c gains fk_c over u (id) (zren).
+// The key is renamed and stays: dropped ahead of the additions as a key the
+// added foreign key references, u_a would be gone before the rename runs and
+// u_b never added, and the ADD of fk_c fails with error 1750.
+func TestSQLServerKeyRenameBesideAnAddedForeignKey_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := &catalog.Database{
+		Tables: []catalog.Table{
+			{Name: "u", Columns: []catalog.Column{{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true}}},
+			{Name: "c", Columns: []catalog.Column{
+				{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true},
+				{Name: "uid", DataType: "int", IsNullable: "YES"},
+			}},
+		},
+		Constraints: []catalog.Constraint{
+			{Name: "u_a", TableName: "u", Type: "PRIMARY KEY", ColumnName: "id", ColumnNames: []string{"id"}},
+			{Name: "c_pk", TableName: "c", Type: "PRIMARY KEY", ColumnName: "id", ColumnNames: []string{"id"}},
+		},
+	}
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{
+			{StructName: "U", Name: "u", PrimaryKey: []string{"id"}, PrimaryKeyName: "u_b"},
+			{StructName: "C", Name: "c", PrimaryKey: []string{"id"}, PrimaryKeyName: "c_pk"},
+		},
+		Fields: []schemamodel.Field{
+			{StructName: "U", Name: "id", Type: "int", Primary: true},
+			{StructName: "C", Name: "id", Type: "int", Primary: true},
+			{StructName: "C", Name: "uid", Type: "int", Nullable: true, Foreign: "u(id)", ForeignKeyName: "fk_c"},
+		},
+	}
+
+	plan := planSQLServerBothWays(c, desired, current, "u", "c", "id", "uid", "u_a", "u_b", "c_pk", "fk_c", "u_pkey", "c_pkey")
+
+	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"rename u_a to u_b", "add fk_c"})
+	c.Assert(columnChangeStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"rename u_b to u_a", "drop fk_c"})
+}
