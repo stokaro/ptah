@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/featureplan"
@@ -185,7 +186,7 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 	}
 	if windows.Reclaim != nil {
 		reclaim := *windows.Reclaim
-		reclaim.Frees = holdersNamed(diff.Features.DesiredObjects, constraintNamesFreed(builder, diff))
+		reclaim.Frees = holdersNamed(diff.Features.DesiredObjects, constraintNamesFreed(builder, diff, target))
 		windows.Reclaim = &reclaim
 	}
 	graph, err := featurehost.NewGraph(commonOwner(target), nodes, metadata, windows)
@@ -398,14 +399,14 @@ func constraintNamesTaken(builder objectidentity.Builder, nodes []ast.Node, dial
 	return taken
 }
 
-// constraintNamesFreed answers the names of the constraints diff removes,
-// each in the schema of its table: the ones it drops by name, and every
-// constraint and named DEFAULT of a table it drops, as the comparison read
-// the table or, in a rollback, as the forward plan created it. A rollback
-// lists the primary key of a created table under the name the forward plan
-// rendered, <table>_pkey included, and a read lists a key under the name the
-// server holds.
-func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.SchemaDiff) schemaNames {
+// constraintNamesFreed answers the names of the constraints diff removes on
+// dialect, each in the schema of its table: the ones it drops by name, and
+// every constraint and named DEFAULT of a table it drops, as the comparison
+// read the table or, in a rollback, as the forward plan created it. A table
+// with a key column frees the name the render writes for a key nobody named
+// ([schemaprep.DerivedPrimaryKeyName]) too, since a table the forward plan
+// created carries its key on the column.
+func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.SchemaDiff, dialect string) schemaNames {
 	freed := make(schemaNames)
 	for _, removal := range diff.ConstraintsRemoved {
 		freed.add(builder, removal.TableName, removal.Name)
@@ -416,6 +417,10 @@ func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.Schema
 		}
 		for _, column := range removal.Current.Table.Columns {
 			freed.add(builder, removal.Name, column.DefaultConstraintName)
+		}
+		derived, writes := schemaprep.DerivedPrimaryKeyName(removal.Name, dialect)
+		if writes && slices.ContainsFunc(removal.Current.Table.Columns, func(column catalog.Column) bool { return column.IsPrimaryKey }) {
+			freed.add(builder, removal.Name, derived)
 		}
 	}
 	return freed
