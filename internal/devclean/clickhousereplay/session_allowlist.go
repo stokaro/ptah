@@ -3,11 +3,11 @@ package clickhousereplay
 import (
 	"fmt"
 	"io"
-	"math/big"
 	"slices"
 	"strings"
 
 	"ptah.run/core/platform"
+	"ptah.run/internal/clickhouselimits"
 	"ptah.run/internal/devclean/replay"
 	"ptah.run/internal/lexer"
 )
@@ -77,175 +77,15 @@ import (
 // history that depends on a block's shape can store other rows on another
 // server at its defaults too.
 
-// limitKind says which way a limit's value is stricter and what its 0 means.
-type limitKind int
-
-const (
-	// maximumLiftedByZero is a maximum that 0 lifts: a statement the limit
-	// fails at 1 runs at 0.
-	maximumLiftedByZero limitKind = iota
-	// maximumStrictestAtZero is a maximum that 0 sets as strictly as it can be
-	// set: a statement the limit fails at 1 fails at 0 too.
-	maximumStrictestAtZero
-	// minimumLiftedByZero is a minimum that 0 lifts.
-	minimumLiftedByZero
-)
-
-// limit is a setting whose breach fails the statement while its overflow mode
-// stays throw, the server's default ([overflowModeSettings]).
-type limit struct {
-	name string
-	kind limitKind
-	// cutBy is the overflow mode that a statement sets to break, or any, to
-	// keep what it has when the limit is reached and return success, and is
-	// empty where none does ([refuseCutStatement]).
-	cutBy string
-}
-
-// limits are the settings that bound the work, with what their values mean.
-// Each value of 0 was measured on 26.11.2.4 and 24.10.4.191, with the
-// statement that the setting fails at 1, and the code it fails with, in the
-// comment. A failed statement writes no row: measured on both lines, codes
-// 158, 396, 159, 62 and 164 leave an INSERT's table empty. A limit is allowed
-// only where it adds a bound ([limit.addsABound]), so a URL cannot lift a
-// bound the server sets by default: under max_partitions_per_insert_block = 0
-// an INSERT of 150 partitions, which fails with code 252 at the default of
-// 100, stores them all. Settings that bound only a distributed query, the
-// timeouts of a connection, and the bounds whose breach a single server does
-// not reach in a measurement are not listed, so their meaning is not guessed.
-//
-// A limit that also decides how a statement runs is not listed either, since
-// a history stores other rows under it than under the server's default.
-// Measured on both lines:
-//
-//   - max_memory_usage_for_user is the user memory the
-//     max_bytes_ratio_before_external_* settings of 26.11 take their share of.
-//     An INSERT ... SELECT of groupArray, any and anyLast over 200000 keys of
-//     6000000 rows spills 4 parts under 150000000 and stores other values than
-//     at the default, the same on each run; 24.10 fails it with code 241.
-//     max_memory_usage feeds no ratio: from 200000000 to 1000000000 the
-//     INSERT spills nothing and stores the default's values, and below that
-//     it fails with code 241.
-//   - max_rows_in_join and max_bytes_in_join move a JOIN whose statement
-//     sets join_algorithm to auto, partial_merge or grace_hash to the disk on
-//     24.10 and return success instead of code 191, and on 26.11 one that
-//     sets partial_merge.
-//   - max_rows_to_group_by turns off the top-K heap of 26.11 for GROUP BY ...
-//     LIMIT without ORDER BY: an INSERT of SELECT k, count() ... GROUP BY k
-//     LIMIT 3 stores the keys 0, 1 and 2 at the default and 73035, 88975 and
-//     93014 under 1000000.
-//
-// The limits on a set, a DISTINCT, a sort and a GROUP BY fail a statement that
-// sets its max_bytes_before_external_* setting to 1 as they fail one that does
-// not, on 26.11, and 24.10 does not know the settings for a set and a
-// DISTINCT (code 115). A statement that sets a limit's overflow mode to break
-// cuts its own result under the limit, which [refuseCutStatement] refuses.
-var limits = []limit{
-	// The server's default is 0, no limit, so any other value adds one. At 1,
-	// or at the value named, each fails the statement named, and at 0 the
-	// statement runs. Measured on both lines, a statement that sets the
-	// overflow mode named to break stores 65409 of 1000000 rows under
-	// max_rows_to_read = 5, 65409 of 100000 under max_bytes_to_read = 1000 and
-	// max_rows_to_sort = 10, none of 3000 rows of sleepEachRow under
-	// max_execution_time = 1, and on 24.10 none of 1000 under
-	// max_rows_in_distinct = 10, where it stores every row without the limit.
-	// The result limits cut nothing a history stores: under max_result_rows =
-	// 10, and under max_result_bytes = 1000, an INSERT ... SELECT of 100000
-	// rows, one from a subquery, a CTE, a JOIN or an IN, a CREATE ... AS
-	// SELECT and an INSERT that feeds a materialized view store every row
-	// with result_overflow_mode at throw and at break, so no mode is named.
-	{"max_memory_usage", maximumLiftedByZero, ""},                            // groupArray of 3000000 numbers, code 241
-	{"max_rows_to_read", maximumLiftedByZero, "read_overflow_mode"},          // count() over numbers(1000), code 158
-	{"max_bytes_to_read", maximumLiftedByZero, "read_overflow_mode"},         // count() over numbers(1000), code 307
-	{"max_rows_to_sort", maximumLiftedByZero, "sort_overflow_mode"},          // ORDER BY of 1000 rows, code 396
-	{"max_bytes_to_sort", maximumLiftedByZero, "sort_overflow_mode"},         // ORDER BY of 1000 rows, code 396
-	{"max_result_rows", maximumLiftedByZero, ""},                             // SELECT of 100000 rows, code 396
-	{"max_result_bytes", maximumLiftedByZero, ""},                            // SELECT of 100000 rows, code 396
-	{"max_rows_in_distinct", maximumLiftedByZero, "distinct_overflow_mode"},  // DISTINCT of 1000 rows, code 191
-	{"max_bytes_in_distinct", maximumLiftedByZero, "distinct_overflow_mode"}, // DISTINCT of 1000 rows, code 191
-	{"max_rows_in_set", maximumLiftedByZero, "set_overflow_mode"},            // IN over 10 rows, code 191
-	{"max_bytes_in_set", maximumLiftedByZero, "set_overflow_mode"},           // IN over 10 rows, code 191
-	{"max_columns_to_read", maximumLiftedByZero, ""},                         // SELECT of 2 columns, code 161
-	{"max_temporary_columns", maximumLiftedByZero, ""},                       // SELECT of 3 expressions, code 165
-	{"max_temporary_non_const_columns", maximumLiftedByZero, ""},             // SELECT of 3 expressions, code 166
-	{"max_execution_time", maximumLiftedByZero, "timeout_overflow_mode"},     // 3 s of sleepEachRow, code 159
-	{"max_estimated_execution_time", maximumLiftedByZero, ""},                // 4 s of sleepEachRow estimated after 1 s, code 160
-	{"max_concurrent_queries_for_user", maximumLiftedByZero, ""},             // SELECT 1 while the user runs another query, code 202
-	{"readonly", maximumLiftedByZero, ""},                                    // INSERT, code 164 at 1, 2 and 3
-	// The speed minimums have one reader, the check that runs once
-	// timeout_before_checking_execution_speed has passed, and a value of 1
-	// lifts nothing it also decides: measured on both lines, the INSERT that
-	// max_estimated_execution_time fails below fails at 1 as at the default.
-	{"min_execution_speed", minimumLiftedByZero, ""},       // 4 s of sleepEachRow at 1e12 rows per second, code 160
-	{"min_execution_speed_bytes", minimumLiftedByZero, ""}, // 4 s of sleepEachRow at 1e15 bytes per second, code 160
-	// The server's default is a bound, and 0 lifts it: at 0 a statement over
-	// the default runs.
-	{"max_partitions_per_insert_block", maximumLiftedByZero, ""}, // default 100; INSERT of 150 partitions, code 252 at 1 and 100
-	{"max_query_size", maximumLiftedByZero, ""},                  // default 262144; a 300000-byte SELECT, code 62 at the default
-	{"max_ast_elements", maximumLiftedByZero, ""},                // default 50000; an array of 60000 literals, code 168 at the default
-	{"max_subquery_depth", maximumLiftedByZero, ""},              // default 100; 110 nested subqueries, code 162 at the default
-	// max_ast_depth and max_parser_depth each refuse 1100 nested calls at
-	// their default of 1000 with code 167; at 0 both, the statement passes
-	// them and stops at the server's stack limit (code 306). At 1 each fails
-	// 5 nested sums, with codes 167 and 306.
-	{"max_ast_depth", maximumLiftedByZero, ""},
-	{"max_parser_depth", maximumLiftedByZero, ""},
-	// Default 1000000; at 1 a SELECT the parser backtracks in fails with code
-	// 718, and at 0 it runs. A statement past the default was not measured,
-	// and a value above 0 is allowed only up to the default, so 0 is refused
-	// whether it lifts the limit or not.
-	{"max_parser_backtracks", maximumLiftedByZero, ""},
-	// Default 50000000000 bytes; at 1 a DROP of a table or partition of 1000
-	// rows fails with code 359, and at 0 it runs.
-	{"max_table_size_to_drop", maximumLiftedByZero, ""},
-	{"max_partition_size_to_drop", maximumLiftedByZero, ""},
-	// Default 10 seconds, the delay before two checks that read it
-	// differently: at 0 the speed minimums run from the start of a statement,
-	// and max_estimated_execution_time does not run at all. Measured on both
-	// lines, an INSERT of 1500000 rows under sleepEachRow and
-	// max_estimated_execution_time = 12 fails with code 160 and stores no row
-	// at the default, at 1, at 0.5 and at 0.000001, and stores every row at 0.
-	// The server stores a value under a microsecond as 0.
-	{"timeout_before_checking_execution_speed", maximumLiftedByZero, ""},
-	// Default 500000, and 0 is the strictest value: at 0 SELECT 1 fails with
-	// code 36 ("Maximum: 0"). Measured on both lines, every statement that
-	// expands past the default fails at 0 too: a SELECT, an INSERT ... SELECT,
-	// a CREATE VIEW and an ALTER TABLE ... UPDATE of 1000000 nodes. What runs at
-	// 0 expands no tree, such as INSERT ... VALUES and DROP, and no other
-	// setting's description names this one on either line.
-	{"max_expanded_ast_elements", maximumStrictestAtZero, ""},
-}
-
-// addsABound reports whether value, the session's value of l, bounds the work
-// at least as strictly as defaultValue, the server's default: a value that is
-// a bound where the default is none, and a bound no looser than the default
-// where the default is one. A value or a default that does not read as a
-// number adds no bound, and neither does a negative one.
-func (l limit) addsABound(value, defaultValue string) bool {
-	given, valueIsNumber := new(big.Rat).SetString(value)
-	server, defaultIsNumber := new(big.Rat).SetString(defaultValue)
-	if !valueIsNumber || !defaultIsNumber || given.Sign() < 0 {
-		return false
-	}
-	switch l.kind {
-	case maximumStrictestAtZero:
-		return given.Cmp(server) <= 0
-	case minimumLiftedByZero:
-		return given.Sign() > 0 && (server.Sign() <= 0 || given.Cmp(server) >= 0)
-	default:
-		return given.Sign() > 0 && (server.Sign() <= 0 || given.Cmp(server) <= 0)
-	}
-}
-
 // cutModes are the overflow modes that cut the limits settings sets away
-// from the server's default ([limit.cutBy]), each with the names of those
-// limits.
+// from the server's default ([clickhouselimits.Limit.CutBy]), each with the
+// names of those limits.
 func cutModes(settings []changedSetting) map[string][]string {
 	modes := make(map[string][]string)
 	for _, setting := range settings {
-		at := slices.IndexFunc(limits, func(l limit) bool { return l.name == setting.name })
-		if at >= 0 && limits[at].cutBy != "" && setting.value != setting.defaultValue {
-			modes[limits[at].cutBy] = append(modes[limits[at].cutBy], setting.name)
+		l, ok := clickhouselimits.Lookup(setting.name)
+		if ok && l.CutBy != "" && setting.value != setting.defaultValue {
+			modes[l.CutBy] = append(modes[l.CutBy], setting.name)
 		}
 	}
 	return modes
@@ -259,12 +99,6 @@ func cutModes(settings []changedSetting) map[string][]string {
 // too, which SET ROLE does not apply to the session, and compatibility leaves
 // every overflow mode at throw.
 const profileSetting = "profile"
-
-// IsLimit reports whether name is a setting the dev session may set as a
-// bound of the work ([limits]).
-func IsLimit(name string) bool {
-	return slices.ContainsFunc(limits, func(l limit) bool { return l.name == name })
-}
 
 // refuseCutStatement refuses a statement whose SET or SETTINGS sets an
 // overflow mode of modes to anything but throw, or switches the settings
@@ -309,12 +143,13 @@ func refuseCutStatement(tokens []lexer.Token, modes map[string][]string) error {
 	return nil
 }
 
-// boundedLimits are the limits of modes, in the order of [limits].
+// boundedLimits are the limits of modes, in the order of
+// [clickhouselimits.All].
 func boundedLimits(modes map[string][]string) []string {
 	var bounded []string
-	for _, l := range limits {
-		if slices.Contains(modes[l.cutBy], l.name) {
-			bounded = append(bounded, l.name)
+	for _, l := range clickhouselimits.All() {
+		if slices.Contains(modes[l.CutBy], l.Name) {
+			bounded = append(bounded, l.Name)
 		}
 	}
 	return bounded
@@ -386,16 +221,16 @@ var connectionSettings = []connectionSetting{
 }
 
 // sessionSettingAllowed reports a setting the session changes that only
-// bounds or reports the work, under scope: one of [limits] where it adds a
-// bound, an overflow mode set to throw, one of [transportSettings] and
+// bounds or reports the work, under scope: an allowed limit of
+// [clickhouselimits] where it adds a bound, an overflow mode set to throw, one of [transportSettings] and
 // [reportingSettings] at any value, one of [connectionSettings] at its value,
 // and [databaseSetting] where it names the database the dev URL selects.
 func sessionSettingAllowed(setting changedSetting, scope replay.Scope) bool {
 	if at := slices.IndexFunc(connectionSettings, func(s connectionSetting) bool { return s.name == setting.name }); at >= 0 {
 		return setting.value == connectionSettings[at].value
 	}
-	if at := slices.IndexFunc(limits, func(l limit) bool { return l.name == setting.name }); at >= 0 {
-		return limits[at].addsABound(setting.value, setting.defaultValue)
+	if l, ok := clickhouselimits.Lookup(setting.name); ok {
+		return l.AddsABound(setting.value, setting.defaultValue)
 	}
 	switch {
 	case setting.name == databaseSetting:
@@ -410,13 +245,14 @@ func sessionSettingAllowed(setting changedSetting, scope replay.Scope) bool {
 // WriteSessionSettingsMarkdown writes the settings a ClickHouse dev
 // connection may change from the server's default, by family and with the
 // values each family allows, as the Markdown list the ClickHouse page carries.
+// The limits come from [clickhouselimits], the allowed ones by kind.
 func WriteSessionSettingsMarkdown(w io.Writer) error {
 	var b strings.Builder
-	limitsOf := func(kind limitKind) []string {
+	limitsOf := func(kind clickhouselimits.Kind) []string {
 		var names []string
-		for _, l := range limits {
-			if l.kind == kind {
-				names = append(names, l.name)
+		for _, l := range clickhouselimits.All() {
+			if l.Kind == kind {
+				names = append(names, l.Name)
 			}
 		}
 		return names
@@ -429,11 +265,11 @@ func WriteSessionSettingsMarkdown(w io.Writer) error {
 		fmt.Fprintf(&b, "- %s: %s.\n", lead, strings.Join(quoted, ", "))
 	}
 	family("**Maximums that `0` lifts**, allowed above `0`, and no higher than the server's default where "+
-		"the default is a bound", limitsOf(maximumLiftedByZero))
+		"the default is a bound", limitsOf(clickhouselimits.MaximumLiftedByZero))
 	family("**Maximums strictest at `0`**, allowed from `0` up to the server's default",
-		limitsOf(maximumStrictestAtZero))
+		limitsOf(clickhouselimits.MaximumStrictestAtZero))
 	family("**Minimums that `0` lifts**, allowed above `0`, and no lower than the server's default where "+
-		"the default is a bound", limitsOf(minimumLiftedByZero))
+		"the default is a bound", limitsOf(clickhouselimits.MinimumLiftedByZero))
 	family("**Overflow modes**, allowed as `throw` only", overflowModeSettings)
 	family("**Transport**, allowed at any value", transportSettings)
 	family("**Reporting**, allowed at any value", reportingSettings)

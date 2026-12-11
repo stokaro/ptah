@@ -111,11 +111,13 @@ func targets() []docsync.Target {
 		},
 		{
 			// The settings the ClickHouse replay guard allows a dev connection
-			// to change, read from the lists the guard decides with, so the
-			// page cannot allow a name the guard refuses.
+			// to change, read from the lists the guard decides with: the
+			// limits from internal/clickhouselimits, and the other families
+			// from the guard. So the page cannot allow a name the guard
+			// refuses.
 			Name: "the ClickHouse dev connection settings", Path: "docs/site/src/content/docs/databases/clickhouse.mdx",
 			Begin: "{/* BEGIN GENERATED CLICKHOUSE DEV SETTINGS */}", End: "{/* END GENERATED CLICKHOUSE DEV SETTINGS */}",
-			Source: "internal/devclean/clickhousereplay/session_allowlist.go",
+			Source: "internal/clickhouselimits/limits.go and internal/devclean/clickhousereplay/session_allowlist.go",
 			Render: clickhousereplay.WriteSessionSettingsMarkdown,
 		},
 		{

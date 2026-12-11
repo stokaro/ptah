@@ -17,9 +17,9 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
+	"ptah.run/internal/clickhouselimits"
 	"ptah.run/internal/connector"
 	"ptah.run/internal/dbschema/clickhouse"
-	"ptah.run/internal/devclean/clickhousereplay"
 	"ptah.run/internal/sqlrunner"
 )
 
@@ -192,16 +192,12 @@ func readFailureHint(err error, settings []string) string {
 	}
 }
 
-// urlLimits are the settings of settings that the dev session guard allows as
-// a bound of the work ([clickhousereplay.IsLimit]), or all of settings where
-// none is: one list decides what a limit is for both, so the hint cannot name
-// a setting the guard does not read as one.
+// urlLimits are the settings of settings that are limits, allowed to a dev
+// session or not ([clickhouselimits.IsLimit]). The replay guard decides with
+// the same list, so the hint names no setting the guard does not read as a
+// limit.
 func urlLimits(settings []string) []string {
-	limits := slices.DeleteFunc(slices.Clone(settings), func(name string) bool { return !clickhousereplay.IsLimit(name) })
-	if len(limits) == 0 {
-		return settings
-	}
-	return limits
+	return slices.DeleteFunc(slices.Clone(settings), func(name string) bool { return !clickhouselimits.IsLimit(name) })
 }
 
 // inURLOrProfile says where a limit that stops the first read is set: in the

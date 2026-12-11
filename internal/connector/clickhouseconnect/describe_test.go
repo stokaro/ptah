@@ -130,7 +130,13 @@ func TestServiceDescribe_FailurePathVersionRead(t *testing.T) {
 			name:    "a limit on a URL whose settings are none of them limits",
 			url:     bareDSN + "?log_comment=x&send_logs_level=none",
 			err:     &clickhousedriver.Exception{Code: 167, Message: "AST is too deep. Maximum: 1"},
-			wantErr: `failed to get ClickHouse version: code: 167, .*; ` + limitHint + `log_comment, send_logs_level or in ` + profile + ` stopped the first read`,
+			wantErr: `failed to get ClickHouse version: code: 167, .*; a limit in ` + profile + ` stopped the first read`,
+		},
+		{
+			name:    "a limit a dev session may not set, beside an allowed one and a setting that is no limit",
+			url:     bareDSN + "?max_rows_in_join=10&max_ast_elements=1&log_comment=x",
+			err:     &clickhousedriver.Exception{Code: 168, Message: "AST is too big. Maximum: 1"},
+			wantErr: `failed to get ClickHouse version: code: 168, .*; ` + limitHint + `max_ast_elements, max_rows_in_join or in ` + profile + ` stopped the first read`,
 		},
 		{
 			name:    "two limits among the URL's settings",

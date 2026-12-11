@@ -1662,16 +1662,40 @@ func TestCheckpointShadowRefusesAProfileSettingE2E(t *testing.T) {
 	}
 }
 
-// A time limit of the settings profile of the dev connection's user that
-// stops the first read is reported as the profile's, where the URL sets no
-// time limit of its own.
-func TestCheckpointShadowReportsAProfileTimeLimitE2E(t *testing.T) {
+// A limit in the settings profile of the dev connection's user that stops the
+// first read is reported as the profile's, where the URL sets no limit: a
+// setting the URL sends that is no limit is not named.
+func TestCheckpointShadowReportsAProfileLimitE2E(t *testing.T) {
 	tests := []struct {
-		name   string
-		engine dbtarget.Engine
+		name     string
+		engine   dbtarget.Engine
+		settings string
+		wantErr  string
 	}{
-		{name: "26.11", engine: dbtarget.ClickHouse},
-		{name: "24.10", engine: dbtarget.ClickHouse2410},
+		{
+			name:     "26.11/a time limit",
+			engine:   dbtarget.ClickHouse,
+			settings: "max_execution_time = 0.000001",
+			wantErr:  `(?s).*code: 159, .*; a time limit in the settings profile of the connection's user stopped the first read\n.*`,
+		},
+		{
+			name:     "24.10/a time limit",
+			engine:   dbtarget.ClickHouse2410,
+			settings: "max_execution_time = 0.000001",
+			wantErr:  `(?s).*code: 159, .*; a time limit in the settings profile of the connection's user stopped the first read\n.*`,
+		},
+		{
+			name:     "26.11/a limit on the query",
+			engine:   dbtarget.ClickHouse,
+			settings: "max_ast_elements = 1",
+			wantErr:  `(?s).*code: 168, .*; a limit in the settings profile of the connection's user stopped the first read\n.*`,
+		},
+		{
+			name:     "24.10/a limit on the query",
+			engine:   dbtarget.ClickHouse2410,
+			settings: "max_ast_elements = 1",
+			wantErr:  `(?s).*code: 168, .*; a limit in the settings profile of the connection's user stopped the first read\n.*`,
+		},
 	}
 
 	for _, test := range tests {
@@ -1679,7 +1703,7 @@ func TestCheckpointShadowReportsAProfileTimeLimitE2E(t *testing.T) {
 			c := qt.New(t)
 			adminURL := dbtarget.URL(c, test.engine)
 			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
-			connection := profileUser(c, adminURL, shadow, "max_execution_time = 0.000001")
+			connection := profileUser(c, adminURL, shadow, test.settings)
 			dir := writeStepDirectory(c, [][]string{
 				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
 			})
@@ -1692,8 +1716,7 @@ func TestCheckpointShadowReportsAProfileTimeLimitE2E(t *testing.T) {
 			)
 
 			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
-			c.Assert(got.Stderr, qt.Matches, `(?s).*code: 159, .*; a time limit in the settings profile of the `+
-				`connection's user stopped the first read\n.*`)
+			c.Assert(got.Stderr, qt.Matches, test.wantErr)
 		})
 	}
 }

@@ -931,9 +931,10 @@ Some settings change the read itself, and the replay names them where it can:
   `max_query_size=1000.5`, and the error names the settings the URL sends,
   without their values. A limit the read exceeds, such as
   `max_execution_time=0.000001` or `max_expanded_ast_elements=0`, fails it as
-  well. The error then names the URL's settings that are limits, or every
-  setting the URL sends where none is, and the settings profile of the
-  connection's user, where such a limit can be set too.
+  well. The error then names the URL's settings that are limits, those the
+  replay refuses included, and the settings profile of the connection's user,
+  where such a limit can be set too. Where the URL sets no limit, it names the
+  profile alone.
 
 ### Characters between tokens
 
