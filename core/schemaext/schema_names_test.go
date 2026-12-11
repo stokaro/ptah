@@ -72,3 +72,17 @@ func TestSchemaNames_NoHolder(t *testing.T) {
 		})
 	}
 }
+
+// SchemaNames returns identities independent of the collection: changing one
+// the first call returned leaves the identities of the next call as they are.
+func TestSchemaNames_IndependentIdentities(t *testing.T) {
+	c := qt.New(t)
+	objects, err := schemaext.NewObjects(holderObject("dbo", "t_n_check", &holderValue{holds: true}))
+	c.Assert(err, qt.IsNil)
+
+	first := schemaext.SchemaNames(objects)
+	first[0].Name = objectidentity.Part{Source: "changed", Normalized: "changed"}
+
+	c.Assert(schemaext.SchemaNames(objects)[0].Name.Source, qt.Equals, "t_n_check")
+	c.Assert(objects.Refs()[0].Name.Source, qt.Equals, "t_n_check")
+}

@@ -916,6 +916,16 @@ names alongside common declarations. Quoted names retain their case and literal
 dots. The accessor performs no I/O; a provider adapter captures its projection
 with the decoded value.
 
+`schemaext.SchemaNameHolder` is a value whose object holds its name in the
+object namespace of its schema, beside the schema's tables and views; its
+`HoldsSchemaName` answers for the object as it is and performs no I/O.
+`schemaext.SchemaNames` returns the identities of those objects, each once, in
+identity order, as values independent of the collection, and nil for the zero
+collection. The caller filters by schema; `Schema.Defaulted` marks a schema the
+target's default fills in. On SQL Server, where constraints share that
+namespace, a CHECK name Ptah derives passes over these names, compared without
+regard to case.
+
 `featureplan.Request.Types` supplies desired and observed type identities and
 references, including unchanged types and types owned by another provider.
 `DeclarationRequest.Types` supplies the declared side during whole-schema

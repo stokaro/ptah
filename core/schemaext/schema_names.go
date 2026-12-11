@@ -11,7 +11,10 @@ import "ptah.run/core/objectidentity"
 // a SQL Server security policy are such objects.
 //
 // The method answers for the object as it is and performs no I/O. A value
-// that does not implement the interface holds no name there.
+// that does not implement the interface holds no name there. The answer is a
+// bool rather than the presence of the method so that one value type can
+// serve objects of which only some hold a name, such as a type whose
+// variants live in different namespaces.
 type SchemaNameHolder interface {
 	// HoldsSchemaName reports whether the object holds its name, its
 	// identity's Name in its identity's Schema, in that namespace.
@@ -19,11 +22,20 @@ type SchemaNameHolder interface {
 }
 
 // SchemaNames returns the identities of the objects whose value holds its
-// name in the object namespace of its schema ([SchemaNameHolder]), in object
-// identity order ([CompareRefs]). The zero collection returns nil, and so does
-// a collection with no such object. The caller filters by schema: the
-// identity's Schema says where the name is held, and Schema.Defaulted reports
-// that the declaration left it to the target's default schema.
+// name in the object namespace of its schema ([SchemaNameHolder]), each once,
+// in object identity order ([CompareRefs]). The zero collection returns nil,
+// and so does a collection with no such object.
+//
+// Each identity is a value independent of the collection: its parts are
+// strings and immutable interned tuples, so a caller can keep or change one
+// without affecting the collection or another result.
+//
+// The caller filters by schema: the identity's Schema says where the name is
+// held, and Schema.Defaulted reports that the declaration left it to the
+// target's default schema. A caller deriving a name compares Name.Source,
+// the spelling the engine holds, under the target's rules for names in that
+// namespace; SQL Server compares them without regard to case under its
+// default collation, and Ptah's CHECK naming does the same.
 func SchemaNames(objects Objects) []objectidentity.ID {
 	var result []objectidentity.ID
 	for _, ref := range objects.Refs() {
