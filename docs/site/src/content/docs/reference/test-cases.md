@@ -40,13 +40,21 @@ render a report, and return a non-zero status when any case fails.
 | `--var` | No | Repeatable `name=value` value for a `variable` block of an HCL desired-schema file or a `.test.hcl` document | No overrides |
 | `--run` | Go regular expression matched against case names | Go regular expression matched against case names | All cases |
 | `--report` | `text`, `json`, or `html` | `text`, `json`, or `html` | `text` |
-| `--profile` | Measure the steps marked `profile: true`; see [Profiling](#profiling) | Same | Off |
-| `--profile-interval` | Time between two lock samples | Same | `10ms` |
-| `--profile-max-blocking` | Fail a case whose profiled step held or waited for a lock of `SHARE` mode or stronger on a relation that existed before the step, for longer than this; `0` fails on any | Same | No limit |
-| `--profile-fail-on-rewrite` | Fail a case whose profiled step made the server announce a table rewrite | Same | Off |
-| `--profile-fail-on-storage-change` | Fail a case whose profiled step gave a table, its TOAST relation or an index that existed before the step new storage | Same | Off |
-| `--profile-max-growth` | Fail a case whose profiled step grew stored size by more than this, such as `64MiB` or `500MB` | Same | No limit |
-| `--profile-require` | Repeatable `locks`, `rewrites`, `storage`, `sizes` or `all`: fail a case whose profiled step could not fully measure the metric | Same | Nothing required |
+
+### Profiling flags
+
+Both commands take these flags, with the same meaning. [Profiling](#profiling)
+describes what they measure.
+
+| Flag | Effect | Default |
+| --- | --- | --- |
+| `--profile` | Measure the steps marked `profile: true` | Off |
+| `--profile-interval` | Time between two lock samples | `10ms` |
+| `--profile-max-blocking` | Fail a case whose profiled step held or waited for a lock of `SHARE` mode or stronger on a relation that existed before the step, for longer than this; `0` fails on any | No limit |
+| `--profile-fail-on-rewrite` | Fail a case whose profiled step made the server announce a table rewrite | Off |
+| `--profile-fail-on-storage-change` | Fail a case whose profiled step gave a table, its TOAST relation or an index that existed before the step new storage | Off |
+| `--profile-max-growth` | Fail a case whose profiled step grew stored size by more than this, such as `64MiB` or `500MB` | No limit |
+| `--profile-require` | Repeatable `locks`, `rewrites`, `storage`, `sizes` or `all`: fail a case whose profiled step could not fully measure the metric | Nothing required |
 
 The profiling flags read no environment variable. A `--profile-*` flag without
 `--profile` is refused. `ptah-compat migrate test` and `schema test` refuse
