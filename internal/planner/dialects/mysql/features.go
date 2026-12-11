@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
@@ -173,6 +174,11 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 	for i, effects := range withKeyReplacements(builder, nodes, pgeffects.Sequence(builder, nodes)) {
 		metadata[i].Effects = effects
 	}
+	if windows.Release != nil {
+		release := *windows.Release
+		release.Takes = constraintNamesTaken(builder, nodes)
+		windows.Release = &release
+	}
 	graph, err := featurehost.NewGraph(commonOwner(target), nodes, metadata, windows)
 	if err != nil {
 		return nil, nil, err
@@ -253,6 +259,89 @@ var keyAction = map[[2]bool]plangraph.Action{
 	{true, true}:  plangraph.Alter,
 	{false, true}: plangraph.Create,
 	{true, false}: plangraph.Drop,
+}
+
+// releaseWindow is the release window at index at ([featurehost.ReleaseWindow])
+// where the target keeps constraints in one namespace with the other objects
+// of a schema ([descriptor.Comparison.SharedObjectNamespace]): a feature
+// object the plan drops holds its name until its drop runs, so the drop goes
+// ahead of a constraint a common statement adds under that name. It answers
+// nil on any other target. [Planner.scheduleFeatures] fills in the names the
+// common statements take.
+func (p *Planner) releaseWindow(at int) *featurehost.ReleaseWindow {
+	if described, ok := platform.Lookup(p.targetDialect()); !ok || !described.Comparison.SharedObjectNamespace.Constraints {
+		return nil
+	}
+	return &featurehost.ReleaseWindow{At: at}
+}
+
+// constraintNamesTaken answers whether a statement of nodes names a
+// constraint, in the schema of its table, under the name subject holds: an
+// object of a schema, with no table parent, such as a synonym or a security
+// policy. Names compare without case, so a case-sensitive collation may move
+// a drop that did not need to move; nothing common reads a dependent object,
+// so its drop runs safely ahead of the rest.
+func constraintNamesTaken(builder objectidentity.Builder, nodes []ast.Node) func(objectidentity.ID) bool {
+	taken := make(map[string]bool)
+	for _, node := range nodes {
+		table, names := constraintNamesOf(node)
+		if len(names) == 0 {
+			continue
+		}
+		ref := builder.Table(table)
+		if parsed, ok := tableref.Parse(table); ok {
+			ref = builder.TableParts(parsed.Schema, parsed.Name)
+		}
+		for _, name := range names {
+			taken[schemaNameKey(ref.Schema.Normalized, name)] = true
+		}
+	}
+	return func(subject objectidentity.ID) bool {
+		return subject.Parent.Empty() && taken[schemaNameKey(subject.Schema.Normalized, subject.Name.Source)]
+	}
+}
+
+// constraintNamesOf answers the table node creates or changes and the
+// constraint names it gives: the named CHECKs of its columns and its named
+// constraints.
+func constraintNamesOf(node ast.Node) (string, []string) {
+	var names []string
+	named := func(name string) {
+		if strings.TrimSpace(name) != "" {
+			names = append(names, name)
+		}
+	}
+	switch node := node.(type) {
+	case *ast.CreateTableNode:
+		for _, column := range node.Columns {
+			named(column.CheckName)
+		}
+		for _, constraint := range node.Constraints {
+			named(constraint.Name)
+		}
+		return node.Name, names
+	case *ast.AlterTableNode:
+		for _, operation := range node.Operations {
+			switch operation := operation.(type) {
+			case *ast.AddColumnOperation:
+				if operation.Column != nil {
+					named(operation.Column.CheckName)
+				}
+			case *ast.AddConstraintOperation:
+				if operation.Constraint != nil {
+					named(operation.Constraint.Name)
+				}
+			}
+		}
+		return node.Name, names
+	default:
+		return "", nil
+	}
+}
+
+// schemaNameKey keys a name in the namespace of schema, without case.
+func schemaNameKey(schema, name string) string {
+	return strings.ToLower(schema) + "\x00" + strings.ToLower(strings.TrimSpace(name))
 }
 
 func hasFeatureChanges(diff *difftypes.SchemaDiff) bool {

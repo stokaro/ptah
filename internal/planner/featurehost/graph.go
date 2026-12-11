@@ -38,7 +38,7 @@ import (
 //
 // Prerequisites holds the windows of [featureplan.PhasePrerequisite], and
 // Types those of [featureplan.PhaseType]; each is nil for a host that has
-// none.
+// none. Release, when set, lies at or before every other window.
 type Windows struct {
 	Creation, Dependent, Removal int
 	Prerequisites                *PrerequisiteWindows
@@ -54,6 +54,26 @@ type Windows struct {
 	LifecycleCommon []int
 	// CommonDependencies orders common nodes by their original indexes.
 	CommonDependencies []CommonDependency
+	// Release is where a dependent drop goes ahead of a common statement that
+	// takes the name the dropped object holds. Nil keeps every dependent drop
+	// in the dependent window.
+	Release *ReleaseWindow
+}
+
+// ReleaseWindow is the window, ahead of the common creations and changes, of
+// a step that asked for [featureplan.PhaseDependent], drops an object and
+// creates none, when a common statement takes the name the object holds: on
+// a target that keeps constraints in one namespace with the other objects of
+// a schema, a CHECK added under the name of a synonym the plan drops in the
+// dependent window fails while the synonym is still there. Nothing common
+// reads such an object, so its drop may run as early as any common step.
+// Other dependent drops keep their window.
+type ReleaseWindow struct {
+	// At is the index of the window, at or before every other window.
+	At int
+	// Takes reports whether a common statement takes the name subject, the
+	// object a feature step drops, holds.
+	Takes func(subject objectidentity.ID) bool
 }
 
 // CommonDependency orders common nodes without depending on assigned step IDs.
@@ -106,12 +126,14 @@ type Graph struct {
 	prerequisites bool
 	types         bool
 	lifecycle     bool
+	takes         func(objectidentity.ID) bool
 	sequenceLast  plangraph.StepID
 }
 
 // The windows in the order their positions must keep.
 const (
-	prerequisiteCreationWindow = iota
+	releaseWindow = iota
+	prerequisiteCreationWindow
 	typeCreationWindow
 	creationWindow
 	dependentWindow
@@ -122,7 +144,7 @@ const (
 	windowCount
 )
 
-var windowNames = [windowCount]string{"prerequisite-creations", "type-creations", "feature-creations", "dependent-operations",
+var windowNames = [windowCount]string{"name-releases", "prerequisite-creations", "type-creations", "feature-creations", "dependent-operations",
 	"feature-removals", "type-removals", "prerequisite-removals", "lifecycle-operations"}
 
 // NewGraph builds the graph of nodes under owner. Metadata describes each node,
@@ -144,6 +166,9 @@ func NewGraph(owner string, nodes []ast.Node, metadata []featureplan.CommonStep,
 	}
 	graph := &Graph{contribution: plangraph.Contribution[[]ast.Node]{Owner: owner}, prerequisites: windows.Prerequisites != nil,
 		types: windows.Types != nil, lifecycle: windows.Lifecycle != nil}
+	if windows.Release != nil {
+		graph.takes = windows.Release.Takes
+	}
 	for i := 0; i <= len(nodes); i++ {
 		graph.markWindowsAt(positions, i)
 		if i == len(nodes) {
@@ -215,6 +240,9 @@ func windowPositions(windows Windows, count int) (map[int]Span, error) {
 		positions[typeCreationWindow] = windows.Types.Creation
 		positions[typeRemovalWindow] = windows.Types.Removal
 	}
+	if windows.Release != nil {
+		positions[releaseWindow] = Span{windows.Release.At, windows.Release.At}
+	}
 	ordered := make([]int, 0, len(positions))
 	for _, window := range slices.Sorted(maps.Keys(positions)) {
 		ordered = append(ordered, positions[window].Start, positions[window].End)
@@ -266,7 +294,8 @@ func (g *Graph) CommonSteps() []featureplan.CommonStep {
 // sources' boundaries instead of joining a feature window. An explicit phase
 // adds its window constraints to those boundaries. Other steps join one window:
 // a step whose operation asked for [featureplan.PhaseDependent] joins the
-// dependent window; one that asked for [featureplan.PhaseLifecycle] joins
+// dependent window, or the release window when it only drops an object whose
+// name a common statement takes ([ReleaseWindow]); one that asked for [featureplan.PhaseLifecycle] joins
 // the lifecycle span; one that asked for [featureplan.PhasePrerequisite] joins the
 // prerequisite removal window when it drops an object and the prerequisite
 // creation window otherwise, and is refused by a graph without them; one that
@@ -325,6 +354,9 @@ func (g *Graph) ScheduleSteps(ctx context.Context, features Result) ([]plangraph
 				}
 			}
 			window, err := g.window(features.Phases[step.ID], drops, rebuilds)
+			if !rebuilds && g.releases(features.Phases[step.ID], step.Effects) {
+				window = g.windows[releaseWindow]
+			}
 			if err != nil {
 				return nil, fmt.Errorf("feature step %s/%s: %w", step.ID.Owner, step.ID.Name, err)
 			}
@@ -349,6 +381,28 @@ func (g *Graph) ScheduleSteps(ctx context.Context, features Result) ([]plangraph
 		return nil, err
 	}
 	return plan.Steps, nil
+}
+
+// releases reports whether a step of phase with effects joins the release
+// window ([ReleaseWindow]): a dependent step that drops an object whose name
+// a common statement takes, and creates or changes nothing. It may read what
+// the dropped object binds, which exists before the plan runs. The caller
+// leaves out a drop a feature step creates again, which its owner orders.
+func (g *Graph) releases(phase featureplan.Phase, effects []plangraph.Effect) bool {
+	if g.takes == nil || phase != featureplan.PhaseDependent {
+		return false
+	}
+	taken := false
+	for _, effect := range effects {
+		switch effect.Action {
+		case plangraph.Drop:
+			taken = taken || g.takes(effect.Subject)
+		case plangraph.Read:
+		default:
+			return false
+		}
+	}
+	return taken
 }
 
 // window is the window a step of phase joins. drops says the step drops an
