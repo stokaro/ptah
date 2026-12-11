@@ -11,7 +11,9 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/deporder"
 	"ptah.run/internal/pgeffects"
 	"ptah.run/internal/planner/featurehost"
 	"ptah.run/internal/planner/schemaprecondition"
@@ -171,8 +173,9 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 		names[subject.Key()] = table.TableName
 	}
 	metadata := make([]featureplan.CommonStep, len(nodes))
+	holders := schemaext.SchemaNames(diff.Features.DesiredObjects)
 	for i, effects := range withKeyReplacements(builder, nodes, pgeffects.Sequence(builder, nodes)) {
-		metadata[i].Effects = effects
+		metadata[i].Effects = slices.Concat(effects, holderReads(semantics, nodes[i], holders))
 	}
 	if windows.Release != nil {
 		release := *windows.Release
@@ -303,19 +306,59 @@ func (p *Planner) reclaimWindow(at int) *featurehost.ReclaimWindow {
 	return &featurehost.ReclaimWindow{At: at}
 }
 
-// holdersNamed answers whether subject is the identity of an object among
-// objects that holds its name in the object namespace of its schema
-// ([schemaext.SchemaNameHolder]) and that names holds. An object of another
-// kind, such as an extended property whose identity names no table parent,
-// never moves.
+// holdersNamed answers whether subject is an object of a kind whose objects
+// hold a name in the object namespace of their schema
+// ([schemaext.SchemaNameHolder]), among objects, and whether names holds its
+// name. An object of another kind never moves, such as an extended property,
+// whose identity has no table parent either.
 func holdersNamed(objects schemaext.Objects, names schemaNames) func(objectidentity.ID) bool {
-	holders := make(map[objectidentity.Key]bool)
+	kinds := make(map[objectidentity.Kind]bool)
 	for _, ref := range schemaext.SchemaNames(objects) {
-		holders[ref.Key()] = true
+		kinds[ref.Kind] = true
 	}
 	return func(subject objectidentity.ID) bool {
-		return holders[subject.Key()] && names.holds(subject)
+		return kinds[subject.Kind] && names.holds(subject)
 	}
+}
+
+// holderReads are the reads, by the view or the function node creates or
+// replaces, of the holders among holders its body names
+// ([deporder.ReferencesRelation]). SQL Server resolves the names of a view
+// and of an inline function when it creates them, so a synonym the body
+// reads has to exist first, and these reads order the create of each such
+// holder ahead of the node ([featurehost.Windows]). A name the body uses for
+// something else, such as a column, reads as a holder too; that only moves
+// the holder's create earlier, which nothing it names forbids.
+func holderReads(semantics identifier.Semantics, node ast.Node, holders []objectidentity.ID) []plangraph.Effect {
+	var body string
+	switch typed := node.(type) {
+	case *ast.CreateViewNode:
+		body = typed.Body
+	case *ast.CreateFunctionNode:
+		body = typed.Body
+	default:
+		return nil
+	}
+	builder := objectidentity.NewBuilder(semantics)
+	var reads []plangraph.Effect
+	for _, holder := range holders {
+		if !deporder.ReferencesRelation(body, tableref.Canonical(holder.Schema.Source, holder.Name.Source), semantics) {
+			continue
+		}
+		read := builder.TablePartsVerbatim(significantName(semantics, holder.Schema.Source), significantName(semantics, holder.Name.Source))
+		read.Kind = holder.Kind
+		reads = append(reads, plangraph.Effect{Subject: read, Action: plangraph.Read})
+	}
+	return reads
+}
+
+// significantName is name as semantics compares it: without the trailing
+// spaces of a target that ignores them, as a feature step keys its subject.
+func significantName(semantics identifier.Semantics, name string) string {
+	if semantics.TrailingSpacesIgnored {
+		return strings.TrimRight(name, " ")
+	}
+	return name
 }
 
 // schemaNames is a set of names in the object namespaces of schemas,

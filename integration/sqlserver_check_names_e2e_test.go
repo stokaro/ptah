@@ -690,6 +690,63 @@ func TestMigrationsReclaimASQLServerNameAfterTheConstraintThatHoldsIt_HappyPath(
 	}
 }
 
+// TestMigrationsCreateASQLServerSynonymAheadOfTheViewThatReadsIt_HappyPath
+// runs a view over a synonym through a whole cycle. SQL Server resolves the
+// names of a view when it creates it, so the synonym the view reads has to
+// exist first; a synonym created in the dependent window, after the views,
+// fails the view with error 208 and leaves the migration dirty. The up of a
+// new view over a new synonym (zfwd) creates the synonym first, and so does
+// the down of a view moved off a synonym the plan drops (zdep3c). Where the
+// synonym is named t_n_check and the plan changes the type of n under its
+// CHECK (zdep3), the down creates the synonym after the column change gives
+// the CHECK back its server name and before the view.
+func TestMigrationsCreateASQLServerSynonymAheadOfTheViewThatReadsIt_HappyPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		held    []string
+		desired string
+		holders []string
+	}{
+		{
+			name:    "zfwd: the up of a new view over a new synonym",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE SYNONYM s FOR dbo.u;\nCREATE VIEW v AS SELECT id FROM dbo.s;\n",
+		},
+		{
+			name: "zdep3c: the down of a view moved off a synonym the plan drops",
+			held: []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE SYNONYM s FOR dbo.u", "CREATE TABLE t (id int PRIMARY KEY)",
+				"CREATE VIEW v AS SELECT id FROM dbo.s"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE TABLE t (id int PRIMARY KEY);\nCREATE VIEW v AS SELECT id, 1 AS one FROM dbo.u;\n",
+			holders: []string{"SYNONYM dbo.s"},
+		},
+		{
+			name: "zdep3: the down of a view moved off a synonym that holds the name of a CHECK",
+			held: []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE SYNONYM t_n_check FOR dbo.u",
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))", "INSERT INTO t VALUES (1, 5)",
+				"CREATE VIEW v AS SELECT id FROM dbo.t_n_check"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n" +
+				"CREATE VIEW v AS SELECT id, 1 AS one FROM dbo.u;\n",
+			holders: []string{"SYNONYM dbo.t_n_check"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			restored := sqlServerSources(c, strings.Join(slices.DeleteFunc(slices.Clone(test.held), isSQLServerInsert), ";\n")+";\n", "")
+
+			cycle := sqlServerMigrationCycle(c, test.held, sqlServerSources(c, test.desired, ""), restored)
+
+			c.Assert(cycle.holders, qt.DeepEquals, test.holders)
+		})
+	}
+}
+
+// isSQLServerInsert reports whether statement writes rows rather than
+// declaring an object, so a schema file of the held objects leaves it out.
+func isSQLServerInsert(statement string) bool {
+	return strings.HasPrefix(statement, "INSERT ")
+}
+
 // sqlServerCheckedTable is a Go source of the table t with a CHECK nobody
 // named on n, of type n, under the annotation above when it is not empty.
 func sqlServerCheckedTable(n, above string) string {

@@ -41,6 +41,13 @@ import (
 // none. Release, when set, lies at or before every other window, and
 // Reclaim at or after Removal and at or before the type and prerequisite
 // removals.
+//
+// A step that asked for [featureplan.PhaseDependent], creates an object a
+// common statement reads and changes or drops nothing runs ahead of that
+// statement: on SQL Server a view that reads a synonym fails with error 208
+// when the synonym does not exist yet. Its window spans every position from
+// ReadAhead, or the creation window on a host without one, to the end of the
+// dependent window, and the reads order it in that span.
 type Windows struct {
 	Creation, Dependent, Removal int
 	Prerequisites                *PrerequisiteWindows
@@ -60,6 +67,12 @@ type Windows struct {
 	// takes the name the dropped object holds. Nil keeps every dependent drop
 	// in the dependent window.
 	Release *ReleaseWindow
+	// ReadAhead is where the span of a dependent create a common statement
+	// reads begins: after the statements that create and change tables,
+	// which may free the name the object takes, and before the views and
+	// routines that may read it. It lies at or after the type creations and
+	// at or before Creation. Nil starts the span at Creation.
+	ReadAhead *ReadAheadWindow
 	// Reclaim is where a dependent create goes after the common removal of a
 	// constraint that holds the name the created object takes. Nil keeps
 	// every dependent create in the dependent window.
@@ -80,6 +93,12 @@ type ReleaseWindow struct {
 	// Takes reports whether a common statement takes the name subject, the
 	// object a feature step drops, holds.
 	Takes func(subject objectidentity.ID) bool
+}
+
+// ReadAheadWindow is the index where the span of a dependent create a common
+// statement reads begins ([Windows]).
+type ReadAheadWindow struct {
+	At int
 }
 
 // ReclaimWindow is the window, after the common removals, of a step that
@@ -151,6 +170,8 @@ type Graph struct {
 	lifecycle     bool
 	takes         func(objectidentity.ID) bool
 	frees         func(objectidentity.ID) bool
+	readAhead     bool
+	read          map[objectidentity.Key]bool
 	sequenceLast  plangraph.StepID
 }
 
@@ -159,6 +180,7 @@ const (
 	releaseWindow = iota
 	prerequisiteCreationWindow
 	typeCreationWindow
+	readAheadWindow
 	creationWindow
 	dependentWindow
 	removalWindow
@@ -169,7 +191,7 @@ const (
 	windowCount
 )
 
-var windowNames = [windowCount]string{"name-releases", "prerequisite-creations", "type-creations", "feature-creations", "dependent-operations",
+var windowNames = [windowCount]string{"name-releases", "prerequisite-creations", "type-creations", "read-ahead", "feature-creations", "dependent-operations",
 	"feature-removals", "name-reclaims", "type-removals", "prerequisite-removals", "lifecycle-operations"}
 
 // NewGraph builds the graph of nodes under owner. Metadata describes each node,
@@ -194,9 +216,11 @@ func NewGraph(owner string, nodes []ast.Node, metadata []featureplan.CommonStep,
 	if windows.Release != nil {
 		graph.takes = windows.Release.Takes
 	}
+	graph.readAhead = windows.ReadAhead != nil
 	if windows.Reclaim != nil {
 		graph.frees = windows.Reclaim.Frees
 	}
+	graph.read = commonReads(metadata)
 	for i := 0; i <= len(nodes); i++ {
 		graph.markWindowsAt(positions, i)
 		if i == len(nodes) {
@@ -232,6 +256,19 @@ func NewGraph(owner string, nodes []ast.Node, metadata []featureplan.CommonStep,
 			After:  plangraph.StepID{Owner: owner, Name: fmt.Sprintf("common/%06d", edge.After)}})
 	}
 	return graph, nil
+}
+
+// commonReads is the set of subjects a common statement of metadata reads.
+func commonReads(metadata []featureplan.CommonStep) map[objectidentity.Key]bool {
+	read := make(map[objectidentity.Key]bool)
+	for _, description := range metadata {
+		for _, effect := range description.Effects {
+			if effect.Action == plangraph.Read {
+				read[effect.Subject.Key()] = true
+			}
+		}
+	}
+	return read
 }
 
 func (g *Graph) markWindowsAt(positions map[int]Span, index int) {
@@ -273,6 +310,9 @@ func windowPositions(windows Windows, count int) (map[int]Span, error) {
 	}
 	if windows.Reclaim != nil {
 		positions[reclaimWindow] = Span{windows.Reclaim.At, windows.Reclaim.At}
+	}
+	if windows.ReadAhead != nil {
+		positions[readAheadWindow] = Span{windows.ReadAhead.At, windows.ReadAhead.At}
 	}
 	ordered := make([]int, 0, len(positions))
 	for _, window := range slices.Sorted(maps.Keys(positions)) {
@@ -377,20 +417,7 @@ func (g *Graph) ScheduleSteps(ctx context.Context, features Result) ([]plangraph
 			if replacements[step.ID] && features.Phases[step.ID] == featureplan.PhaseDefault {
 				continue
 			}
-			drops, rebuilds := false, false
-			for _, effect := range step.Effects {
-				if effect.Action == plangraph.Drop {
-					drops = true
-					rebuilds = rebuilds || recreated[effect.Subject.Key()]
-				}
-			}
-			window, err := g.window(features.Phases[step.ID], drops, rebuilds)
-			if g.moves(features.Phases[step.ID], step.Effects, plangraph.Drop, g.takes) {
-				window = g.windows[releaseWindow]
-			}
-			if g.moves(features.Phases[step.ID], step.Effects, plangraph.Create, g.frees) {
-				window = g.windows[reclaimWindow]
-			}
+			window, err := g.stepWindow(features.Phases[step.ID], step.Effects, recreated)
 			if err != nil {
 				return nil, fmt.Errorf("feature step %s/%s: %w", step.ID.Owner, step.ID.Name, err)
 			}
@@ -417,13 +444,13 @@ func (g *Graph) ScheduleSteps(ctx context.Context, features Result) ([]plangraph
 	return plan.Steps, nil
 }
 
-// moves reports whether a step of phase with effects joins the release window
-// ([ReleaseWindow]) or the reclaim window ([ReclaimWindow]): a dependent step
-// whose only writes are of action, and one of whose subjects names reports.
-// A drop that joins the release window frees a name a common statement takes,
-// and a create that joins the reclaim window takes a name a common removal
-// frees. Either may read what its object binds, which exists on both sides of
-// the plan.
+// moves reports whether a step of phase with effects leaves the dependent
+// window: a dependent step whose only writes are of action, and one of whose
+// subjects names reports. A create a common statement reads joins the span
+// ahead of its reader ([Windows]), a drop that joins the release window
+// ([ReleaseWindow]) frees a name a common statement takes, and a create that
+// joins the reclaim window ([ReclaimWindow]) takes a name a common removal
+// frees. Each may read what its object binds.
 func (g *Graph) moves(phase featureplan.Phase, effects []plangraph.Effect, action plangraph.Action, names func(objectidentity.ID) bool) bool {
 	if names == nil || phase != featureplan.PhaseDependent {
 		return false
@@ -439,6 +466,45 @@ func (g *Graph) moves(phase featureplan.Phase, effects []plangraph.Effect, actio
 		}
 	}
 	return named
+}
+
+// stepWindow is the window a feature step of phase with effects joins.
+// recreated holds the objects a step of the type phase creates.
+func (g *Graph) stepWindow(phase featureplan.Phase, effects []plangraph.Effect, recreated map[objectidentity.Key]bool) ([2]plangraph.StepID, error) {
+	drops, rebuilds := false, false
+	for _, effect := range effects {
+		if effect.Action == plangraph.Drop {
+			drops = true
+			rebuilds = rebuilds || recreated[effect.Subject.Key()]
+		}
+	}
+	window, err := g.window(phase, drops, rebuilds)
+	if g.moves(phase, effects, plangraph.Create, g.readByCommon) {
+		window = g.readAheadSpan()
+	}
+	if g.moves(phase, effects, plangraph.Drop, g.takes) {
+		window = g.windows[releaseWindow]
+	}
+	if g.moves(phase, effects, plangraph.Create, g.frees) {
+		window = g.windows[reclaimWindow]
+	}
+	return window, err
+}
+
+// readByCommon reports whether a common statement reads subject.
+func (g *Graph) readByCommon(subject objectidentity.ID) bool {
+	return g.read[subject.Key()]
+}
+
+// readAheadSpan is the span of a dependent step that creates an object a
+// common statement reads ([Windows]): from [Windows.ReadAhead], or the
+// creation window on a host without one, to the end of the dependent window.
+func (g *Graph) readAheadSpan() [2]plangraph.StepID {
+	start := g.windows[creationWindow][0]
+	if g.readAhead {
+		start = g.windows[readAheadWindow][0]
+	}
+	return [2]plangraph.StepID{start, g.windows[dependentWindow][1]}
 }
 
 // window is the window a step of phase joins. drops says the step drops an

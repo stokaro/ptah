@@ -223,3 +223,61 @@ func TestGraph_ReclaimWindow_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `.*feature windows \[1 1 1 1 1 1 0 0\] are out of order or outside a sequence of 3 nodes`)
 	c.Assert(graph, qt.IsNil)
 }
+
+// readAheadGraph is a host's sequence around a read-ahead window: a column
+// change, a view that reads the object named "read", and the table drops. The
+// span of a dependent create the view reads begins after the column change,
+// and the dependent window lies after the view.
+func readAheadGraph(c *qt.C) *featurehost.Graph {
+	c.Helper()
+	read := objectidentity.ID{Kind: objectidentity.KindExtension, Name: objectidentity.Part{Source: "read", Normalized: "read"}}
+	metadata := []featureplan.CommonStep{{}, {Effects: []plangraph.Effect{{Subject: read, Action: plangraph.Read}}}, {}}
+	nodes := []ast.Node{ast.NewComment("changes column"), ast.NewComment("creates view"), ast.NewComment("drop tables")}
+	windows := featurehost.Windows{Creation: 2, Dependent: 2, Removal: 2, ReadAhead: &featurehost.ReadAheadWindow{At: 1}}
+	return must.Must(featurehost.NewGraph("example.org/host", nodes, metadata, windows))
+}
+
+// TestGraph_ReadAhead_HappyPath schedules a feature step against a host whose
+// view reads the object named "read". A dependent step that creates that
+// object, reading what it binds or not, runs ahead of the view and after the
+// column change; every other step keeps the dependent window, after the view.
+func TestGraph_ReadAhead_HappyPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		phase   featureplan.Phase
+		actions []plangraph.Action
+		names   []string
+		want    []string
+	}{
+		{
+			name: "a dependent create of the object the view reads", phase: featureplan.PhaseDependent,
+			actions: []plangraph.Action{plangraph.Create}, names: []string{"read"},
+			want: []string{"changes column", "step", "creates view", "drop tables"},
+		},
+		{
+			name: "a dependent create of the object the view reads that reads what it binds", phase: featureplan.PhaseDependent,
+			actions: []plangraph.Action{plangraph.Create, plangraph.Read}, names: []string{"read", "bound"},
+			want: []string{"changes column", "step", "creates view", "drop tables"},
+		},
+		{
+			name: "control: a dependent create of an object no common statement reads", phase: featureplan.PhaseDependent,
+			actions: []plangraph.Action{plangraph.Create}, names: []string{"other"},
+			want: []string{"changes column", "creates view", "step", "drop tables"},
+		},
+		{
+			name: "control: a dependent drop of the object the view reads", phase: featureplan.PhaseDependent,
+			actions: []plangraph.Action{plangraph.Drop}, names: []string{"read"},
+			want: []string{"changes column", "creates view", "step", "drop tables"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			nodes, err := readAheadGraph(c).Schedule(t.Context(), releaseResult(test.phase, test.actions, test.names))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(comments(nodes), qt.DeepEquals, test.want)
+		})
+	}
+}

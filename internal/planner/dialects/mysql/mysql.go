@@ -2410,7 +2410,8 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 
 	result = append(result, fkPlan.readds...)
 	result = append(result, checks.readds...)
-	windows := featurehost.Windows{Creation: len(result), Release: p.releaseWindow(prerequisiteCreation)}
+	windows := featurehost.Windows{Creation: len(result), Release: p.releaseWindow(prerequisiteCreation),
+		ReadAhead: &featurehost.ReadAheadWindow{At: len(result)}}
 
 	// 4.4. Drop each table a view takes the name of, with the foreign keys the
 	// plan removes; see [tableHandovers].
