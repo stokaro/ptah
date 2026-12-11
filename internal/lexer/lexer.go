@@ -285,6 +285,14 @@ type Options struct {
 	// One that is never closed runs to the end of the text. Unset, both are
 	// operator characters.
 	UnicodeQuotes bool
+	// Whitespace lists the characters outside ASCII that the lexer reads as
+	// whitespace, in place of the other characters of the Unicode White_Space
+	// set: ClickHouse skips U+200B and U+FEFF between tokens, which are format
+	// characters, and reads U+1680 as an error. The ASCII whitespace, space,
+	// tab, line feed, vertical tab, form feed and carriage return, stays
+	// whitespace either way. Empty reads the Unicode White_Space set
+	// ([unicode.IsSpace]).
+	Whitespace string
 	// ControlAndHexEscapes reads a backslash escape in a string as ClickHouse
 	// reads it, in place of the C-style set BackslashEscapes reads, when
 	// [StringValue] decodes the string: \a \b \e \f \n \r \t \v and \0 name
@@ -486,7 +494,7 @@ func (l *Lexer) nextSQLToken() Token {
 		switch {
 		case l.opts.NonASCIINames && ch >= utf8.RuneSelf:
 			return l.scanIdentifier()
-		case unicode.IsSpace(ch):
+		case l.isSpace(ch):
 			return l.scanWhitespace()
 		case l.isPostgreSQLEscapeString(ch):
 			return l.scanPostgreSQLEscapeString()
@@ -583,10 +591,20 @@ func (l *Lexer) scanBracketedIdentifier() Token {
 // [Options.NonASCIINames] it stops at a character outside ASCII, a no-break
 // space or U+3000 among them, which those servers read as part of a name.
 func (l *Lexer) scanWhitespace() Token {
-	for ch := l.peek(); unicode.IsSpace(ch) && (!l.opts.NonASCIINames || ch < utf8.RuneSelf); ch = l.peek() {
+	for ch := l.peek(); l.isSpace(ch) && (!l.opts.NonASCIINames || ch < utf8.RuneSelf); ch = l.peek() {
 		l.advance()
 	}
 	return l.emit(TokenWhitespace)
+}
+
+// isSpace reports a character the lexer reads as whitespace: an ASCII one,
+// or one outside ASCII that [Options.Whitespace] lists, or that the Unicode
+// White_Space set holds where the option is empty.
+func (l *Lexer) isSpace(ch rune) bool {
+	if l.opts.Whitespace == "" || ch < utf8.RuneSelf {
+		return unicode.IsSpace(ch)
+	}
+	return strings.ContainsRune(l.opts.Whitespace, ch)
 }
 
 // scanString scans a quoted string literal, dispatching to the SQL-standard
@@ -799,7 +817,7 @@ func (l *Lexer) isDashDashComment() bool {
 	if afterMarker == eof || l.opts.NonASCIINames && afterMarker >= utf8.RuneSelf {
 		return false
 	}
-	return unicode.IsSpace(afterMarker) || unicode.IsControl(afterMarker)
+	return l.isSpace(afterMarker) || unicode.IsControl(afterMarker)
 }
 
 func (l *Lexer) isExecutableBlockComment() bool {

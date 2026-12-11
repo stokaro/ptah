@@ -755,10 +755,12 @@ in `SETTINGS`, on every run, `PTAH_TRUST_REPLAY_SQL=1` included.
 
 A user profile, or a setting in the connection URL, can turn
 `allow_settings_after_format_in_insert` on without a statement of the
-migration. So on a run that does not trust its SQL, the replay also refuses an
-`INSERT` whose rows begin with the word `SETTINGS`, after the format name or
-`VALUES`, whatever the session says. Write the settings before `FORMAT`, or
-quote the first value of the rows.
+migration; the replay refuses such a session (see
+[Settings of the dev connection](#settings-of-the-dev-connection)). On a run
+that does not trust its SQL, the replay also refuses an `INSERT` whose rows
+begin with the word `SETTINGS`, after the format name or `VALUES`, whatever the
+session says. Write the settings before `FORMAT`, or quote the first value of
+the rows.
 
 ```text
 clickhouse migration replay rejects SETTINGS after FORMAT or VALUES because with allow_settings_after_format_in_insert on, which a user profile or the connection can set, the server reads that list as settings of the statement, where the guard reads it as the statement's rows; write the settings before FORMAT or VALUES, or quote the first value of the rows; if you trust this SQL to run with the dev connection's privileges, set PTAH_TRUST_REPLAY_SQL=1
@@ -769,6 +771,67 @@ syntax replay by their type: the `enable_*_dialect` settings and
 `polyglot_dialect` only enable or tune a value of `dialect`; `max_query_size`,
 `max_parser_depth` and `max_parser_backtracks` are limits whose breach fails
 the statement; `readonly` makes later writes fail, which fails the replay.
+
+### Settings of the dev connection
+
+A setting in the dev URL's query string holds for every statement of the
+session, as a `SET` at the start of the replay would: the ClickHouse driver
+sends each query parameter it does not know to the server as a setting. A
+settings profile of the connection's user does the same. Measured on 26.11, a
+shadow URL that ends in `?input_format=Values` makes the server evaluate the
+rows of `INSERT INTO t FORMAT CSV` as SQL.
+
+Before it replays a statement, the replay reads the settings the session
+changes from the server's defaults, `SELECT name, value, type FROM
+system.settings WHERE changed`, and decides each one as it decides a `SET` of
+it. A setting a `SET` of which is refused on every run refuses the session on
+every run, `PTAH_TRUST_REPLAY_SQL=1` included: the text, format, read and
+grammar settings above, a `dialect` other than `'clickhouse'`, and a map. On a
+run that does not trust its SQL, the type rule and the query cache refusal
+apply too. `database` replays where it names the database the URL selects,
+which is the value the URL gives it.
+
+```text
+the dev session changes the setting input_format from the server's default (system.settings reads "Values"), which the dev URL's query string or a settings profile of the connection's user sets, and the clickhouse replay guard refuses a SET of it: it replaces the format the statement names, so the server reads the statement's rows in a format the guard did not read them with: with input_format = 'Values', the rows of FORMAT CSV are SQL expressions the server evaluates; remove the setting from the URL or the profile
+```
+
+A plain URL changes no setting on 24.10. On 26.11 it changes `database`, and
+`enable_producing_buckets_out_of_order_in_aggregation`, a boolean the server
+sets for the driver's connection; both replay. A number in the query string,
+such as `?max_execution_time=60`, replays.
+
+Some settings change the read itself, and the replay names them where it can:
+
+- `additional_table_filters` can hide rows of `system.settings`, its own row
+  included, so the replay reads it with `getSetting`, and refuses a session
+  that sets it;
+- `limit` reads as `0` inside the query that reads it, so the refusal shows
+  that value;
+- `offset`, `page` and `additional_result_filter = '0'` leave every read with
+  no row, and `dialect` and `use_query_cache` make the server refuse every
+  read. The connection's first read, of the server's version, then fails, and
+  the error names these settings.
+
+### Characters between tokens
+
+ClickHouse skips some characters outside ASCII between tokens, several of them
+invisible: U+0085, the no-break space, U+180E, U+2000 to U+200D, U+2028,
+U+2029, U+202F, U+205F, U+2060, U+3000 and U+FEFF, measured on 26.11 and
+24.10. U+1680 is a Unicode space, and both lines refuse it. The replay reads
+the same set as whitespace, so `remote`, U+200B and `(` call `remote` for the
+replay as they do for the server.
+
+On a run that does not trust its SQL, the replay also refuses each of these
+characters outside a string literal, a quoted name and a comment, and any
+other Unicode space or format character, a vertical tab and a form feed: a
+release that skips one more character would read a token the replay does not.
+The check covers the rows of `VALUES` and `FORMAT Values`, which the server
+evaluates as SQL, and the characters after another format's name. The rows of
+a data format, such as CSV, are data. Write a space in place of the character.
+
+```text
+clickhouse migration replay rejects U+200B outside a string because ClickHouse skips some characters outside ASCII between tokens, format characters among them, and a reader that skips another set reads other names and calls than the server runs, in the rows of VALUES too; write a space, a tab or a line break in its place, or move the character into a string literal; if you trust this SQL to run with the dev connection's privileges, set PTAH_TRUST_REPLAY_SQL=1
+```
 
 ## Tables and their engine clauses
 

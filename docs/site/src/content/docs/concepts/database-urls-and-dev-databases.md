@@ -1106,8 +1106,11 @@ accepts:
   through a table function, any table engine, dictionary sources, a table
   setting that defines a disk or names a Keeper path, a query setting whose
   type on the server is not a number, a boolean or a span of time, the query
-  cache turned on, `INSERT` rows that begin with the word `SETTINGS`, `BACKUP`,
-  `FREEZE`, `UNFREEZE`, `FETCH PARTITION` and `FETCH PART`, and `INTO OUTFILE`;
+  cache turned on, `INSERT` rows that begin with the word `SETTINGS`, a space
+  or a format character outside ASCII between tokens, `BACKUP`, `FREEZE`,
+  `UNFREEZE`, `FETCH PARTITION` and `FETCH PART`, and `INTO OUTFILE`. The dev
+  URL's query string and the user's settings profile are held to the same
+  rules as a `SET`;
 - on SQLite, `VACUUM INTO`.
 
 A refusal that protects the run itself stays under trust. That covers a
@@ -1130,7 +1133,8 @@ so do a statement the server reads otherwise than the guard, a
 `allow_settings_after_format_in_insert` or `implicit_select` turned on: the
 guard cannot say where such a statement acts. A `SET` that changes what the guard's own reads
 of the session return, or the format the server reads a statement's rows in,
-and a setting whose value is a map, stay refused too; the
+and a setting whose value is a map, stay refused too, and so does a session
+whose URL or settings profile sets one of them; the
 [ClickHouse page](../../databases/clickhouse/) lists them.
 
 On MySQL and MariaDB these refusals hold for a statement as the history writes

@@ -203,6 +203,16 @@ func clickHouse() descriptor.Dialect {
 			// and before DEL. A reader with MySQL's escapes reads x5f and a,
 			// and compares a name or a path the server reads another way.
 			ControlAndHexEscapes: true,
+			// 26.11.2 and 24.10.4 skip these between tokens, and no other
+			// character of the Unicode categories Zs, Zl, Zp and Cf: measured
+			// with `SELECT 1<c>+<c>1`, `SELECT<c>x<c>FROM<c>db.t` and `SELECT
+			// f<c>(1)` for each of them. U+180E, U+200B to U+200D, U+2060 and
+			// U+FEFF are format characters that White_Space leaves out, so a
+			// reader of White_Space reads `remote\u200b(` as a name and an
+			// operator where the server calls remote. U+1680 is White_Space,
+			// and both lines refuse it.
+			Whitespace: "\u0085\u00a0\u180e\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a" +
+				"\u200b\u200c\u200d\u2028\u2029\u202f\u205f\u2060\u3000\ufeff",
 		},
 		// Measured on ClickHouse 26.10: MODIFY COLUMN cuts a Decimal, a Decimal under
 		// an integer, a DateTime64 and a Time64 to the new digits and succeeds, and

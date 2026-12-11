@@ -1079,13 +1079,13 @@ func TestCheckpointShadowRefusesSettingsAfterTheFormatE2E(t *testing.T) {
 			name:       "the setting on the connection, rows after FORMAT",
 			connection: "?allow_settings_after_format_in_insert=1",
 			rows:       "FORMAT CSV SETTINGS %s\n\"a\"\n1",
-			wantErr:    `(?s).*clickhouse migration replay rejects SETTINGS after FORMAT or VALUES because .*PTAH_TRUST_REPLAY_SQL.*`,
+			wantErr:    `(?s).*the dev session changes the setting allow_settings_after_format_in_insert .*`,
 		},
 		{
 			name:       "the setting on the connection, rows after VALUES",
 			connection: "?allow_settings_after_format_in_insert=1",
 			rows:       "VALUES SETTINGS %s ('a'), ('1')",
-			wantErr:    `(?s).*clickhouse migration replay rejects SETTINGS after FORMAT or VALUES because .*PTAH_TRUST_REPLAY_SQL.*`,
+			wantErr:    `(?s).*the dev session changes the setting allow_settings_after_format_in_insert .*`,
 		},
 	}
 
@@ -1161,6 +1161,156 @@ func TestCheckpointShadowReplaysNamesCalledSettingsE2E(t *testing.T) {
 
 			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
 			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// ClickHouse skips U+200B between tokens, so `remote\u200b(` in a row of VALUES
+// is a call of remote, which the server evaluates. The replay refuses the
+// statement on both lines and nothing dials the address.
+func TestCheckpointShadowRefusesAnUnreadCharacterE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+				{"INSERT INTO local_t VALUES ((SELECT toString(count()) FROM remote\u200b('127.0.0.1:9', system.one)))"},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: inlineDiskTimeout},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, `(?s).*clickhouse migration replay rejects .*`)
+		})
+	}
+}
+
+// A setting the shadow URL's query string sets holds for every statement of
+// the session, as a SET at the start of the run would, and the replay refuses
+// a session that changes one it refuses a SET of, before it runs a statement.
+func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
+	tests := []struct {
+		name       string
+		engine     dbtarget.Engine
+		connection string
+		insert     string
+		wantErr    string
+	}{
+		{
+			name:       "26.11/a format override",
+			engine:     dbtarget.ClickHouse,
+			connection: "?input_format=Values",
+			insert:     "INSERT INTO local_t FORMAT CSV\n(toString(throwIf(1, 'x')))",
+			wantErr:    `(?s).*the dev session changes the setting input_format from the server's default \(system.settings reads "Values"\).*`,
+		},
+		{
+			name:       "26.11/settings after the format",
+			engine:     dbtarget.ClickHouse,
+			connection: "?allow_settings_after_format_in_insert=1",
+			insert:     "INSERT INTO local_t VALUES ('a')",
+			wantErr:    `(?s).*the dev session changes the setting allow_settings_after_format_in_insert .*`,
+		},
+		{
+			name:       "24.10/settings after the format",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?allow_settings_after_format_in_insert=1",
+			insert:     "INSERT INTO local_t VALUES ('a')",
+			wantErr:    `(?s).*the dev session changes the setting allow_settings_after_format_in_insert .*`,
+		},
+		{
+			name:       "26.11/an offset that empties every read",
+			engine:     dbtarget.ClickHouse,
+			connection: "?offset=1",
+			insert:     "INSERT INTO local_t VALUES ('a')",
+			wantErr:    `(?s).*sql: no rows in result set; the server refuses or empties every query of a session whose URL .*offset.*`,
+		},
+		{
+			name:       "24.10/another dialect",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?dialect=kusto",
+			insert:     "INSERT INTO local_t VALUES ('a')",
+			wantErr:    `(?s).*code: 62, .*; the server refuses or empties every query of a session whose URL query string or settings profile sets dialect .*`,
+		},
+		{
+			name:       "26.11/table filters that hide the changed settings",
+			engine:     dbtarget.ClickHouse,
+			connection: "?additional_table_filters=%7B%27system.settings%27%3A%27NOT%20changed%27%7D",
+			insert:     "INSERT INTO local_t VALUES ('a')",
+			wantErr:    `(?s).*the dev session changes the setting additional_table_filters .*`,
+		},
+		{
+			name:       "24.10/table filters that hide the changed settings",
+			engine:     dbtarget.ClickHouse2410,
+			connection: "?additional_table_filters=%7B%27system.settings%27%3A%27NOT%20changed%27%7D",
+			insert:     "INSERT INTO local_t VALUES ('a')",
+			wantErr:    `(?s).*the dev session changes the setting additional_table_filters .*`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+				{test.insert},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: inlineDiskTimeout},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow+test.connection,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, test.wantErr)
+		})
+	}
+}
+
+// A number the shadow URL's query string sets changes nothing the replay
+// reads, and the history replays on both lines.
+func TestCheckpointShadowReplaysWithANumberOnTheConnectionE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+				{"INSERT INTO local_t VALUES ('a')"},
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow+"?max_execution_time=60",
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
 		})
 	}
 }

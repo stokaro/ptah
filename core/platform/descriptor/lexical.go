@@ -89,6 +89,13 @@ type Lexical struct {
 	// `SELECT ‘a’ AS “x y”` is the string a under the name x y. The
 	// shared lexer reads it. Unset, the four are operator characters.
 	UnicodeQuotes bool `json:"unicode_quotes,omitempty"`
+	// Whitespace lists the characters outside ASCII that the server skips
+	// between tokens, where that set is not the Unicode White_Space set. On
+	// ClickHouse it holds format characters such as U+200B and U+FEFF, which
+	// White_Space leaves out, and leaves out U+1680, which the server refuses.
+	// The shared lexer reads the ASCII whitespace and these characters as
+	// whitespace, and nothing else. Empty means the Unicode White_Space set.
+	Whitespace string `json:"whitespace,omitempty"`
 	// ControlAndHexEscapes reports that a backslash escape in a string reads
 	// as on ClickHouse, where BackslashEscapes is set too: \a \b \e \f \n \r
 	// \t \v and \0 name control characters, \x and two hexadecimal digits

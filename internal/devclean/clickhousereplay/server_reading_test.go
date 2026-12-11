@@ -1,7 +1,9 @@
 package clickhousereplay_test
 
 import (
+	"cmp"
 	"context"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
@@ -54,6 +56,17 @@ func settingTypeLines(settings map[string]string) string {
 	return strings.Join(lines, "\n")
 }
 
+// changedSettingLines renders settings as the guard's read of the settings a
+// session changes returns them: the hex of the table filters, then a name, a
+// tab, a type, a tab and the hex of the value on each line.
+func changedSettingLines(filters string, changed [][3]string) string {
+	lines := []string{hex.EncodeToString([]byte(filters))}
+	for _, setting := range changed {
+		lines = append(lines, setting[0]+"\t"+setting[1]+"\t"+hex.EncodeToString([]byte(setting[2])))
+	}
+	return strings.Join(lines, "\n")
+}
+
 // typedSessionGuard is the ClickHouse guard of a run on a server that prints
 // each statement as written and lists the settings [measuredSettingTypes]
 // and [measuredStorageSettings] give.
@@ -64,7 +77,9 @@ func typedSessionGuard(c *qt.C) replay.Guard {
 
 // printingServer is a dev session on an Atomic database of a server with one
 // Keeper connection, whose default replica path names the table's UUID. It
-// lists the settings of [measuredSettingTypes] and [measuredStorageSettings]. Its
+// changes the settings changed lists, each a name, a type and a value, and
+// the table filters filters holds, none where it is empty, and lists the settings of [measuredSettingTypes] and
+// [measuredStorageSettings]. Its
 // formatQuery prints printed back for every statement, or, where printed is
 // empty, the statement with its comments taken out, which is how the server
 // prints a statement every reader reads alike. sent records the texts
@@ -73,6 +88,8 @@ type printingServer struct {
 	printed string
 	err     error
 	sent    *[]string
+	changed [][3]string
+	filters string
 }
 
 func (s printingServer) QueryRowContext(_ context.Context, query string, args ...any) dataext.Row {
@@ -85,6 +102,8 @@ func (s printingServer) QueryRowContext(_ context.Context, query string, args ..
 			printed = strings.TrimSpace(sqlutil.StripCommentsForSession(statement, "clickhouse", capability.Capabilities{}))
 		}
 		return answer{text: printed, err: s.err}
+	case strings.Contains(query, "WHERE changed"):
+		return answer{text: changedSettingLines(cmp.Or(s.filters, "{}"), s.changed)}
 	case strings.Contains(query, "system.merge_tree_settings"):
 		return answer{text: strings.Join(measuredStorageSettings, "\n")}
 	case strings.Contains(query, "system.settings"):

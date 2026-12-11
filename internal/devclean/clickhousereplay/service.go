@@ -44,18 +44,26 @@ func (guard) Validate(stmt string, scope replay.Scope) error {
 	if err != nil {
 		return err
 	}
+	if err := refuseUnreadCharacter(stmt, tokens, scope); err != nil {
+		return err
+	}
 	if err := validateClickHouseReplayStatement(tokens, scope, keeperPlacement{}); err != nil {
 		return err
 	}
 	return refuseUntypedSetting(tokens, scope, noSessionSettings)
 }
 
-// ValidateSession reads where session places a table of a bare Replicated
-// MergeTree engine, and the types of the session's settings, and returns the
-// guard that reads the run's statements with them. It refuses no session: a
-// value it cannot read leaves that engine, or every setting, refused, with
-// the reason.
-func (guard) ValidateSession(ctx context.Context, session replay.Session, _ replay.Scope) (replay.Guard, error) {
+// ValidateSession refuses a session that changes a setting the guard
+// refuses a SET of under scope, as the dev URL's query string or a settings
+// profile can ([refuseChangedSettings]). Otherwise it reads where session
+// places a table of a bare Replicated MergeTree engine, and the types of the
+// session's settings, and returns the guard that reads the run's statements
+// with them: a value it cannot read there leaves that engine, or every
+// setting, refused, with the reason.
+func (guard) ValidateSession(ctx context.Context, session replay.Session, scope replay.Scope) (replay.Guard, error) {
+	if err := refuseChangedSettings(ctx, session, scope); err != nil {
+		return nil, err
+	}
 	return sessionGuard{
 		placement: readKeeperPlacement(ctx, session),
 		server:    serverReader{ctx: ctx, session: session, settings: readSettingCatalog(ctx, session)},
@@ -76,6 +84,9 @@ type sessionGuard struct {
 func (g sessionGuard) Validate(stmt string, scope replay.Scope) error {
 	tokens, err := statementTokens(stmt)
 	if err != nil {
+		return err
+	}
+	if err := refuseUnreadCharacter(stmt, tokens, scope); err != nil {
 		return err
 	}
 	if err := validateClickHouseReplayStatement(tokens, scope, g.placement); err != nil {

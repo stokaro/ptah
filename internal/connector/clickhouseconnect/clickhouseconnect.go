@@ -58,6 +58,19 @@ func convertClickHouseURL(dbURL string) string {
 	return parsed.String()
 }
 
+// readSettingsHint names the settings that make the server refuse or empty
+// every query of the session, the first read of a connection included. The
+// driver sends each query parameter of the URL it does not know as a setting,
+// and a settings profile of the user sets them too. Measured on 26.11 and
+// 24.10 over a connection that pings: with offset = 1 or
+// additional_result_filter = '0', SELECT version() returns no row; with
+// dialect = 'kusto' the server refuses it (code 344 on 26.11, a syntax error
+// on 24.10), and with use_query_cache = 1 as well (code 704). Neither error
+// names the setting.
+const readSettingsHint = "the server refuses or empties every query of a session whose URL query string or " +
+	"settings profile sets dialect to anything but clickhouse, use_query_cache, offset, page or " +
+	"additional_result_filter: remove the setting from the URL or the profile"
+
 // Describe reads the version and the database the URL selects, or the
 // session's current one when the URL names none.
 func (Service) Describe(
@@ -69,7 +82,7 @@ func (Service) Describe(
 	db := opened.DB
 	var version string
 	if err := db.QueryRowContext(ctx, "SELECT version()").Scan(&version); err != nil {
-		return info, fmt.Errorf("failed to get ClickHouse version: %w", err)
+		return info, fmt.Errorf("failed to get ClickHouse version: %w; %s", err, readSettingsHint)
 	}
 	info.Version = version
 

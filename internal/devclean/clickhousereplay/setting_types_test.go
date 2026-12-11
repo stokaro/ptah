@@ -213,13 +213,14 @@ func TestGuardValidate_FailurePathSettingTypeWithoutSession(t *testing.T) {
 		`a setting by its type on the server, and no session was read to take the types from; leave the setting out of the migration`)
 }
 
-// settingsUnreadServer is a dev session whose system.settings cannot be read.
+// settingsUnreadServer is a dev session whose system.settings cannot be read
+// past the settings the session changes, of which there are none.
 type settingsUnreadServer struct {
 	printingServer
 }
 
 func (s settingsUnreadServer) QueryRowContext(ctx context.Context, query string, args ...any) dataext.Row {
-	if strings.Contains(query, "system.settings") {
+	if strings.Contains(query, "system.settings") && !strings.Contains(query, "WHERE changed") {
 		return answer{err: errors.New("not enough privileges")}
 	}
 	return s.printingServer.QueryRowContext(ctx, query, args...)
