@@ -1,6 +1,7 @@
 package dataset
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/hmac"
@@ -8,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"fmt"
+	"hash"
 	"math"
 	"slices"
 	"strings"
@@ -42,6 +44,7 @@ func (t *plannedTable) selectRows(ctx context.Context, s session, seed int64, by
 		rank  uint64
 	}
 	rankedRows := make([]ranked, 0, len(candidates))
+	ranker := newRanker(seed, t.shape.Name)
 	occurrences := make(map[string]int)
 	for _, index := range candidates {
 		key := encodeKey(source.rows[index], keyIndexes)
@@ -51,10 +54,10 @@ func (t *plannedTable) selectRows(ctx context.Context, s session, seed int64, by
 			occurrences[string(key)]++
 			key = binary.AppendVarint(key, int64(occurrences[string(key)]))
 		}
-		rankedRows = append(rankedRows, ranked{index: index, key: key, rank: rank(seed, t.shape.Name, key)})
+		rankedRows = append(rankedRows, ranked{index: index, key: key, rank: ranker.rank(key)})
 	}
 	slices.SortFunc(rankedRows, func(a, b ranked) int {
-		return cmp.Or(cmp.Compare(a.rank, b.rank), strings.Compare(string(a.key), string(b.key)))
+		return cmp.Or(cmp.Compare(a.rank, b.rank), bytes.Compare(a.key, b.key))
 	})
 	keep := len(rankedRows)
 	switch sample := source.spec.Sample; {
@@ -74,7 +77,7 @@ func (t *plannedTable) selectRows(ctx context.Context, s session, seed int64, by
 	selected := rankedRows[:keep]
 	// Written in key order, so the same rows are written in the same order
 	// whatever order the file holds them in.
-	slices.SortFunc(selected, func(a, b ranked) int { return strings.Compare(string(a.key), string(b.key)) })
+	slices.SortFunc(selected, func(a, b ranked) int { return bytes.Compare(a.key, b.key) })
 	t.raw = make([]row, 0, len(selected))
 	t.lines = make([]int, 0, len(selected))
 	for _, row := range selected {
@@ -283,14 +286,26 @@ func encodeKey(packed row, indexes []int) []byte {
 	return key
 }
 
-// rank is a row's place in the selection: a keyed digest of the table and the
-// row key, so the seed decides the order and the file does not.
-func rank(seed int64, table string, key []byte) uint64 {
-	mac := hmac.New(sha256.New, binary.AppendVarint(nil, seed))
-	mac.Write([]byte(table))
-	mac.Write([]byte{0})
-	mac.Write(key)
-	return binary.BigEndian.Uint64(mac.Sum(nil))
+// ranker gives a row its place in the selection: a digest of the table and
+// the row key, keyed by the seed, so the seed decides the order and the file
+// does not. One ranker serves a table, so a row costs no new digest state.
+type ranker struct {
+	mac   hash.Hash
+	table string
+	sum   []byte
+}
+
+func newRanker(seed int64, table string) *ranker {
+	return &ranker{mac: hmac.New(sha256.New, binary.AppendVarint(nil, seed)), table: table}
+}
+
+func (r *ranker) rank(key []byte) uint64 {
+	r.mac.Reset()
+	r.mac.Write([]byte(r.table))
+	r.mac.Write([]byte{0})
+	r.mac.Write(key)
+	r.sum = r.mac.Sum(r.sum[:0])
+	return binary.BigEndian.Uint64(r.sum)
 }
 
 func maskRecords(masks []datamask.Mask) []MaskRecord {
