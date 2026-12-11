@@ -1042,6 +1042,25 @@ func TestPlan_WritesAnIdentityColumnGeneratedAlways(t *testing.T) {
 	c.Assert(record.Tables[0].RowsLoaded, qt.Equals, 4)
 }
 
+// TestPlan_LeavesAnEmptyValueWithoutADefaultToTheEngine loads an empty value
+// into a NOT NULL column with no default to write, as a domain that is NOT
+// NULL without one gives. Leaving the column out would not help, so the plan
+// refuses nothing early and the insert reaches the engine, whose server
+// names the line; a column with a default is refused instead, in
+// TestPlan_FailurePath.
+func TestPlan_LeavesAnEmptyValueWithoutADefaultToTheEngine(t *testing.T) {
+	c := qt.New(t)
+	shapes := reshaped(func(shapes map[string]dataset.Table) {
+		shapes["customers"].Columns[2].NotNull = true
+	})
+
+	engine, record := load(c, "tables:\n  - {table: customers, csv: c.csv}\n",
+		map[string]string{"c.csv": "id,email,name\n1,a@example.com,Ada\n2,b@example.com,\n"}, shapes)
+
+	c.Assert(engine.column("public.customers", "name"), qt.DeepEquals, []string{"Ada", "<nil>"})
+	c.Assert(record.Tables[0].RowsLoaded, qt.Equals, 2)
+}
+
 // TestPlan_ComparesKeysUnderTheIndexCollation loads two emails that differ
 // in case into a column whose unique index compares them case-insensitively,
 // which refuses them as one key; the control without the index collation

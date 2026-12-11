@@ -278,7 +278,11 @@ it. An empty value in a `NOT NULL` column with a default, an identity column
 among them, is refused before the first row is written: the insert would write
 `NULL`, not the default. Leave the column out of the file so the server writes
 its default, or numbers the rows of an identity column or a sequence default,
-or fill it.
+or fill it. The column counts as `NOT NULL` when it is, or when its domain or
+any domain below that one is, and its default is its own or its domain's. A default that is `NULL`, such
+as a column's `DEFAULT NULL` over a domain with a default, is no default: leaving
+the column out would fail too, so the server refuses the empty value at its
+line.
 
 **Sequences.** After the last row and the deferred constraints, each sequence
 that numbers a loaded integer column moves past the largest value loaded, so an

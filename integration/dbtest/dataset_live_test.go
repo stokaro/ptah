@@ -511,6 +511,11 @@ func TestDataset_RefusesAnEmptyValueInAColumnWithADefault(t *testing.T) {
 	const numbered = `dataset refused, no row loaded: table public.kinds: kinds.csv line 3: ` +
 		`column id is numbered by the server and the value is empty; ` +
 		`leave the column out of the file so the server numbers the rows, or fill it`
+	defaulted := func(column string) string {
+		return `dataset refused, no row loaded: table public.kinds: kinds.csv line 3: column ` + column +
+			` is NOT NULL with a default and the value is empty; ` +
+			`leave the column out of the file so the server writes its default, or fill it`
+	}
 	tests := []struct {
 		name       string
 		schema     string
@@ -529,12 +534,25 @@ func TestDataset_RefusesAnEmptyValueInAColumnWithADefault(t *testing.T) {
 		},
 		{name: "a serial column", schema: "CREATE TABLE kinds (id serial PRIMARY KEY, code text)", csv: "id,code\n1,a\n,b\n", wantDetail: numbered},
 		{
+			name:   "a column of a NOT NULL domain with a default",
+			schema: "CREATE DOMAIN seven AS integer NOT NULL DEFAULT 7; CREATE TABLE kinds (id integer PRIMARY KEY, v seven)",
+			csv:    "id,v\n1,3\n2,\n", wantDetail: defaulted("v"),
+		},
+		{
+			name:   "a NOT NULL column of a domain with a default",
+			schema: "CREATE DOMAIN seven AS integer DEFAULT 7; CREATE TABLE kinds (id integer PRIMARY KEY, v seven NOT NULL)",
+			csv:    "id,v\n1,3\n2,\n", wantDetail: defaulted("v"),
+		},
+		{
+			name: "a column of a domain over a NOT NULL domain with a default",
+			schema: "CREATE DOMAIN seven AS integer NOT NULL DEFAULT 7; CREATE DOMAIN lucky AS seven; " +
+				"CREATE TABLE kinds (id integer PRIMARY KEY, v lucky)",
+			csv: "id,v\n1,3\n2,\n", wantDetail: defaulted("v"),
+		},
+		{
 			name:   "a NOT NULL column whose default reads the clock",
 			schema: "CREATE TABLE kinds (id integer PRIMARY KEY, at timestamptz NOT NULL DEFAULT now())",
-			csv:    "id,at\n1,2024-01-02 03:04:05+00\n2,\n",
-			wantDetail: `dataset refused, no row loaded: table public.kinds: kinds.csv line 3: ` +
-				`column at is NOT NULL with a default and the value is empty; ` +
-				`leave the column out of the file so the server writes its default, or fill it`,
+			csv:    "id,at\n1,2024-01-02 03:04:05+00\n2,\n", wantDetail: defaulted("at"),
 		},
 	}
 	for _, server := range profiledServers {
@@ -554,6 +572,66 @@ func TestDataset_RefusesAnEmptyValueInAColumnWithADefault(t *testing.T) {
 					c.Assert(steps[1].Detail, qt.Equals, test.wantDetail)
 				})
 			}
+		})
+	}
+}
+
+// TestDataset_LeavesAnEmptyValueWithoutADefaultToTheServer loads an empty
+// value into NOT NULL columns that have no default to write: one whose
+// default is NULL, one of a NOT NULL domain without a default, one whose own
+// DEFAULT NULL replaces its domain's, and one of a nested domain whose default
+// was dropped. Leaving the column out would fail too, so the step refuses
+// nothing early and names the line the server refused with 23502.
+func TestDataset_LeavesAnEmptyValueWithoutADefaultToTheServer(t *testing.T) {
+	tests := []struct {
+		name   string
+		schema string
+	}{
+		{name: "a NOT NULL column whose default is NULL", schema: "CREATE TABLE kinds (id integer PRIMARY KEY, v integer NOT NULL DEFAULT NULL)"},
+		{name: "a column of a NOT NULL domain without a default", schema: "CREATE DOMAIN filled AS integer NOT NULL; " +
+			"CREATE TABLE kinds (id integer PRIMARY KEY, v filled)"},
+		{name: "a DEFAULT NULL over a domain with a default", schema: "CREATE DOMAIN seven AS integer NOT NULL DEFAULT 7; " +
+			"CREATE TABLE kinds (id integer PRIMARY KEY, v seven DEFAULT NULL)"},
+		{name: "a nested domain whose default was dropped", schema: "CREATE DOMAIN seven AS integer NOT NULL DEFAULT 7; " +
+			"CREATE DOMAIN lucky AS seven; ALTER DOMAIN lucky DROP DEFAULT; CREATE TABLE kinds (id integer PRIMARY KEY, v lucky)"},
+	}
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			for _, test := range tests {
+				t.Run(test.name, func(t *testing.T) {
+					c := qt.New(t)
+					testCase := datasetCase(c, test.name, test.schema, map[string]string{
+						"kinds.csv": "id,v\n1,3\n2,\n", "dataset.yaml": "tables:\n  - {table: kinds, csv: kinds.csv}\n",
+					})
+
+					report := runDataset(c, dbtarget.URL(c, server.engine), nil, testCase)
+
+					steps := report.Cases[0].Steps
+					c.Assert(steps, qt.HasLen, 2)
+					c.Assert(steps[1].Detail, qt.Matches, `dataset failed, no row loaded: load table public.kinds: kinds.csv line 3: `+
+						`the server refused it with SQLSTATE 23502.*`)
+				})
+			}
+		})
+	}
+}
+
+// TestDataset_LeavesADomainDefaultToTheServer follows the refusal's remedy:
+// a file that leaves out a NOT NULL column whose nested domain has a default
+// loads, and the server writes the default.
+func TestDataset_LeavesADomainDefaultToTheServer(t *testing.T) {
+	schema := "CREATE DOMAIN seven AS integer NOT NULL DEFAULT 7; CREATE DOMAIN lucky AS seven; " +
+		"CREATE TABLE kinds (id integer PRIMARY KEY, v lucky, w seven NOT NULL)"
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			testCase := datasetCase(c, "domain default", schema,
+				map[string]string{"kinds.csv": "id\n1\n2\n", "dataset.yaml": "tables:\n  - {table: kinds, csv: kinds.csv}\n"},
+				scalar("the server wrote the default", "SELECT count(*) FROM kinds WHERE v = 7 AND w = 7", "2"))
+
+			report := runDataset(c, dbtarget.URL(c, server.engine), nil, testCase)
+
+			c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("report: %s", report.Text()))
 		})
 	}
 }

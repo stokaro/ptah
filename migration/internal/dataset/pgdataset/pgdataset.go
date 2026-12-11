@@ -309,29 +309,39 @@ func (Engine) Describe(ctx context.Context, tx *sql.Tx, name string) (dataset.Ta
 // one that applies. The cast type is the base type's catalog name, which
 // carries no modifier, where format_type spells character and bit without one
 // as character(1) and bit(1).
+//
+// A column is NOT NULL when it says so or when a domain anywhere on the chain
+// does; a domain over an array's element constrains the element, not the
+// column. Its default is its own, or else its type's: CREATE DOMAIN copies the
+// default of the domain it is over, and an insert reads only the column's type,
+// so a nested domain whose default was dropped has none. A default that is a
+// NULL constant, such as a column's DEFAULT NULL over a domain with a default,
+// counts as no default, since leaving the column out writes NULL.
 const columnsQuery = `SELECT a.attname, format_type(a.atttypid, a.atttypmod),
 		quote_ident(cn.nspname) || '.' || quote_ident(ct.typname),
 		bt.typname, s.element,
 		COALESCE(b.typmod, -1),
 		COALESCE(quote_ident(lnsp.nspname) || '.' || quote_ident(l.collname), ''),
 		NOT COALESCE(l.collisdeterministic, true),
-		a.attnotnull, a.atthasdef OR a.attidentity <> '',
-		a.attidentity <> '' OR COALESCE(pg_get_expr(d.adbin, d.adrelid) LIKE 'nextval(%', false),
+		a.attnotnull OR (NOT s.element AND b.no_null),
+		a.attgenerated <> '' OR a.attidentity <> '' OR COALESCE(def.expr !~ '^NULL(::[^'']*)?$', false),
+		a.attidentity <> '' OR COALESCE(def.expr LIKE 'nextval(%', false),
 		a.attidentity = 'a',
 		a.attgenerated <> ''
 	FROM pg_attribute a
 	JOIN pg_type t ON t.oid = a.atttypid
 	CROSS JOIN LATERAL (SELECT t.typcategory = 'A' AND t.typelem <> 0 AS element) s
 	CROSS JOIN LATERAL (
-		WITH RECURSIVE chain(oid, typmod, depth) AS (
-			SELECT CASE WHEN s.element THEN t.typelem ELSE t.oid END, a.atttypmod, 0
+		WITH RECURSIVE chain(oid, typmod, depth, no_null) AS (
+			SELECT CASE WHEN s.element THEN t.typelem ELSE t.oid END, a.atttypmod, 0, false
 			UNION ALL
-			SELECT ty.typbasetype, ty.typtypmod, chain.depth + 1
+			SELECT ty.typbasetype, ty.typtypmod, chain.depth + 1, ty.typnotnull
 			FROM chain JOIN pg_type ty ON ty.oid = chain.oid
 			WHERE ty.typtype = 'd'
 		)
 		SELECT (array_agg(chain.oid ORDER BY chain.depth DESC))[1] AS base,
-			(array_agg(chain.typmod ORDER BY chain.depth) FILTER (WHERE chain.typmod >= 0))[1] AS typmod
+			(array_agg(chain.typmod ORDER BY chain.depth) FILTER (WHERE chain.typmod >= 0))[1] AS typmod,
+			bool_or(chain.no_null) AS no_null
 		FROM chain
 	) b
 	JOIN pg_type bt ON bt.oid = b.base
@@ -341,6 +351,8 @@ const columnsQuery = `SELECT a.attname, format_type(a.atttypid, a.atttypmod),
 	LEFT JOIN pg_collation l ON l.oid = a.attcollation
 	LEFT JOIN pg_namespace lnsp ON lnsp.oid = l.collnamespace
 	LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+	CROSS JOIN LATERAL (SELECT CASE WHEN a.atthasdef THEN pg_get_expr(d.adbin, d.adrelid)
+		ELSE pg_get_expr(t.typdefaultbin, 0) END AS expr) def
 	WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped
 	ORDER BY a.attnum`
 

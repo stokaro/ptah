@@ -144,9 +144,12 @@ type Column struct {
 	// differ in bytes can be equal, so a mask could give equal keys
 	// different values.
 	Nondeterministic bool
-	// NotNull reports a NOT NULL column.
+	// NotNull reports a column that refuses NULL: a NOT NULL column, or one
+	// whose domain, or a domain that domain is over, is NOT NULL.
 	NotNull bool
-	// HasDefault reports a column the server fills when an insert omits it.
+	// HasDefault reports a column the server fills with a value when an
+	// insert omits it: an identity or computed column, or one with a default
+	// of its own or of its domain that is not NULL.
 	HasDefault bool
 	// UniqueDefault reports a default the server makes unique per row: an
 	// identity column or a sequence default.
