@@ -1942,17 +1942,17 @@ func impersonatedUser(c *qt.C, adminURL, shadow string) (string, string) {
 }
 
 // EXECUTE AS runs what follows it as another user, under that user's settings
-// profile, which the replay did not read when it checked the session: under the
-// dev URL's max_execution_time = 1, an impersonated user whose profile sets
-// timeout_overflow_mode to break stores none of an INSERT's rows and returns
-// success. The replay refuses it on every run, in both forms. 24.10 parses
+// profile, which the replay did not read when it checked the session, so the
+// replay refuses it on every run, in both forms, under a limit the
+// impersonated user's profile cuts. The INSERT sets nothing the replay
+// refuses, so the refusal is the only one the step meets: without it the step
+// replays on a run that trusts its SQL and on one that does not. 24.10 parses
 // neither EXECUTE AS nor GRANT IMPERSONATE.
 func TestCheckpointShadowRefusesExecuteAsE2E(t *testing.T) {
 	const (
-		uncut = "INSERT INTO local_t SELECT toString(number) FROM numbers(3000) WHERE sleepEachRow(0.001) = 0 " +
-			"SETTINGS max_threads = 1, max_block_size = 100"
-		alone   = "EXECUTE AS %[1]s;\n" + uncut
-		holding = "EXECUTE AS %[1]s " + uncut
+		insert  = "INSERT INTO local_t SELECT toString(number) FROM numbers(3000)"
+		alone   = "EXECUTE AS %[1]s;\n" + insert
+		holding = "EXECUTE AS %[1]s " + insert
 	)
 	tests := []struct {
 		name string
