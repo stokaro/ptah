@@ -281,6 +281,12 @@ END`,
 			// renames a CHECK the server named, which then reads
 			// is_system_named 0 and keeps its definition.
 			CheckRenames: true,
+			// sys.foreign_keys.key_index_id names the index a foreign key is
+			// bound to. Measured on SQL Server 2025: DROP CONSTRAINT on a
+			// primary key a foreign key references fails with error 3725, and
+			// a foreign key the declaration keeps over a key that moves to
+			// other columns stops the move unless it leaves first.
+			ForeignKeyHoldsItsKey: true,
 			// sys.objects holds every one of these kinds in one namespace per
 			// schema. Measured on SQL Server 2022 and 2025: CREATE TABLE beside
 			// a view of that name fails with error 2714, and CREATE OR ALTER

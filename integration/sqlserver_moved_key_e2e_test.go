@@ -35,6 +35,12 @@ var (
 //     foreign key follows it. SQL Server refuses to drop the key while the
 //     foreign key stands with error 3725, so the foreign key leaves first and
 //     comes back after the new key (stokaro/ptah#7393).
+//   - A primary key moves while the file keeps a foreign key over the old
+//     columns and gives them a UNIQUE (p2). The foreign key leaves ahead of
+//     the key and comes back unchanged after the keys; the down drops the
+//     UNIQUE before it adds the foreign key back, which binds to the UNIQUE
+//     where both keys stand, and the drop of the UNIQUE then fails with
+//     error 3725.
 //   - A primary key moves under another name. SQL Server holds one key per
 //     table and refuses the new one with error 1779 while the old one stands,
 //     so the old key goes first.
@@ -70,6 +76,19 @@ func TestMigrationsMoveOrRenameASQLServerKey_HappyPath(t *testing.T) {
 				"CREATE TABLE c2 (id int PRIMARY KEY, uid int, CONSTRAINT fk2 FOREIGN KEY (uid) REFERENCES u (k));\n",
 			up:   []string{"c2.* PK (id)", "c2.fk2 F -> u (k)", "u.u_pk PK (k)"},
 			down: []string{"c2.* PK (id)", "c2.fk2 F -> u (id)", "u.u_pk PK (id)"},
+		},
+		{
+			name: "p2: a primary key moves beside a foreign key the file keeps over a UNIQUE on the old columns",
+			held: []string{
+				"CREATE TABLE u (id int NOT NULL, k int NOT NULL, CONSTRAINT u_a PRIMARY KEY (id))",
+				"INSERT INTO u VALUES (1, 1)",
+				"CREATE TABLE c (id int PRIMARY KEY, uid int CONSTRAINT fk_c REFERENCES u (id))",
+				"INSERT INTO c VALUES (1, 1)",
+			},
+			document: "CREATE TABLE u (id int NOT NULL CONSTRAINT u_id_uq UNIQUE, k int NOT NULL, CONSTRAINT u_b PRIMARY KEY (k));\n" +
+				"CREATE TABLE c (id int PRIMARY KEY, uid int CONSTRAINT fk_c REFERENCES u (id));\n",
+			up:   []string{"c.* PK (id)", "c.fk_c F -> u (id)", "u.u_b PK (k)", "u.u_id_uq UQ (id)"},
+			down: []string{"c.* PK (id)", "c.fk_c F -> u (id)", "u.u_a PK (id)"},
 		},
 		{
 			name:     "a primary key moves under another name",
@@ -217,4 +236,31 @@ func TestMigrationsGiveOrTakeASQLServerKeyOverANullableColumn_HappyPath(t *testi
 			c.Assert(down, qt.DeepEquals, test.down)
 		})
 	}
+}
+
+// TestMigrationsMoveASQLServerKeyUnderAForeignKeyOfAnotherSchema_HappyPath
+// generates, applies and rolls back a migration that moves the primary key of
+// dbo.u off id while the file keeps s2.c.fk_s2 over u (id) and gives id a
+// UNIQUE (p4). SQL Server keeps the foreign key bound to the key it was added
+// over and refuses to drop that key with error 3725, in either schema, so the
+// foreign key leaves first and comes back unchanged after the keys, in both
+// directions. The read covers both schemas: a foreign key in a schema the
+// read leaves out is not seen, and nothing plans it.
+func TestMigrationsMoveASQLServerKeyUnderAForeignKeyOfAnotherSchema_HappyPath(t *testing.T) {
+	t.Setenv("PTAH_SCHEMAS", "dbo,s2")
+	c := qt.New(t)
+	held := []string{
+		"CREATE SCHEMA s2",
+		"CREATE TABLE dbo.u (id int NOT NULL, k int NOT NULL, CONSTRAINT u_a PRIMARY KEY (id))",
+		"INSERT INTO dbo.u VALUES (1, 1)",
+		"CREATE TABLE s2.c (id int PRIMARY KEY, uid int CONSTRAINT fk_s2 REFERENCES dbo.u (id))",
+		"INSERT INTO s2.c VALUES (1, 1)",
+	}
+	document := "CREATE TABLE dbo.u (id int NOT NULL CONSTRAINT u_id_uq UNIQUE, k int NOT NULL, CONSTRAINT u_b PRIMARY KEY (k));\n" +
+		"CREATE TABLE s2.c (id int PRIMARY KEY, uid int CONSTRAINT fk_s2 REFERENCES dbo.u (id));\n"
+
+	up, down := sqlServerRoundTrip(c, held, document, sqlServerConstraintRows, sqlServerConstraintRows)
+
+	c.Assert(up, qt.DeepEquals, []string{"c.* PK (id)", "c.fk_s2 F -> u (id)", "u.u_b PK (k)", "u.u_id_uq UQ (id)"})
+	c.Assert(down, qt.DeepEquals, []string{"c.* PK (id)", "c.fk_s2 F -> u (id)", "u.u_a PK (id)"})
 }

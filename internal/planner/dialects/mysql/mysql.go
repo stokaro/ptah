@@ -2456,6 +2456,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	maps.Copy(alreadyDropped, keyColumns.keysDroppedWithColumns())
 	leftovers := p.replacementLeftovers(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))
 	leftovers = append(leftovers, p.primaryKeyRemovalsBeforeAdditions(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))...)
+	leftovers = appendNewRemovals(leftovers, p.keyRemovalsBeforeForeignKeys(diff, diff.EffectiveIdentifierSemantics(p.targetDialect())))
 	// 5.4. A key the plan adds over the column list another key holds goes
 	// after that key, on a server that holds one key per list. A primary key
 	// both answer is dropped here once: addNewConstraints skips a leftover

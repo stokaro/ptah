@@ -323,23 +323,10 @@ func TestColumnTypeChangeBesideAKeyRename_HappyPath(t *testing.T) {
 				Name: test.heldKey, TableName: "t", Type: "PRIMARY KEY", ColumnName: "id", ColumnNames: []string{"id"},
 			})
 
-			var names []identifier.ResolvedName
-			for _, name := range []string{"dbo", "t", "id", "n", test.heldKey, test.keyName, "CK__t__n__4AB81AF0", "t_n_check", "t_pkey"} {
-				names = append(names, identifier.ResolvedName{Name: name, Key: name})
-			}
-			runtime := must.Must(builtin.New())
-			caps := capability.ForDialect(platform.SQLServer)
-			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current, catalog.ServerInfo{
-				Dialect: platform.SQLServer, Capabilities: caps,
-				IdentifierSemantics: identifier.ForSQLServerCatalog("SQL_Latin1_General_CP1_CI_AS").WithResolvedNames(names),
-			}, nil, runtime)
-			c.Assert(err, qt.IsNil)
+			plan := planSQLServerBothWays(c, desired, current,
+				"t", "id", "n", test.heldKey, test.keyName, "CK__t__n__4AB81AF0", "t_n_check", "t_pkey",
+			)
 
-			plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
-				Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: platform.SQLServer, Capabilities: caps,
-			})
-
-			c.Assert(err, qt.IsNil)
 			c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.DeepEquals, test.forward)
 			c.Assert(columnChangeStatements(plan.Reverse.Nodes), qt.DeepEquals, test.rollback)
 		})
@@ -478,6 +465,8 @@ type holderFixture struct {
 	// declaredDefault is the name the declaration gives the default of u.m,
 	// where defaultName holds one; "-" drops the default.
 	declaredDefault string
+	// columnDropped leaves u.m out of the declaration, which keeps u.
+	columnDropped bool
 	// held is the constraint u holds, which the declaration drops unless it
 	// declares it without a name. A held constraint without a name is none.
 	held catalog.Constraint
@@ -544,7 +533,10 @@ func besideTableU(fixture holderFixture) (*schemamodel.Database, *catalog.Databa
 		m.Default, m.DefaultSet, m.DefaultConstraintName = "0", true, fixture.declaredDefault
 	}
 	id := schemamodel.Field{StructName: "U", Name: "id", Type: "int", Primary: !fixture.keyless && !fixture.rekeyed}
-	desired.Fields = append(desired.Fields, id, m)
+	desired.Fields = append(desired.Fields, id)
+	if !fixture.columnDropped {
+		desired.Fields = append(desired.Fields, m)
+	}
 	return desired, current
 }
 
@@ -815,6 +807,16 @@ func TestColumnTypeChangeUnderAServerNamedCheck_FailurePath(t *testing.T) {
 				`it comes back as "t_n_check", which UNIQUE constraint "t_n_check" of table "u" holds past the column change; ` +
 				`give the CHECK a name no constraint in the schema holds, in the same change, ` +
 				`or give that constraint another name in a change of its own first`,
+		},
+		{
+			// The default leaves with its column, so the stop is the column
+			// removal SQL Server plans refuse, and the refusal says so.
+			name: "a name the default of a column the declaration drops holds",
+			fixture: func() (*schemamodel.Database, *catalog.Database) {
+				return besideTableU(holderFixture{uType: "int", defaultName: "t_n_check", columnDropped: true})
+			},
+			message: `.*SQL Server planner does not support automatic DROP COLUMN for u; ` +
+				`write an explicit migration that drops dependent constraints and indexes first`,
 		},
 		{
 			name: "a name a default of a table the declaration keeps holds in another case",
