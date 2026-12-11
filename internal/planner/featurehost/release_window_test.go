@@ -124,3 +124,102 @@ func TestGraph_ReleaseWindow_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `.*feature windows \[3 3 2 2 2 2 2 2\] are out of order or outside a sequence of 3 nodes`)
 	c.Assert(graph, qt.IsNil)
 }
+
+// reclaimNodes is a host's sequence around a reclaim window: a table
+// creation, the table drops that remove the constraints they hold, and the
+// type drops.
+func reclaimNodes() []ast.Node {
+	return []ast.Node{ast.NewComment("creates table"), ast.NewComment("drop tables"), ast.NewComment("drop types")}
+}
+
+// reclaimWindows places the reclaim window after the table drops, which
+// remove a constraint that holds the name "freed".
+func reclaimWindows() featurehost.Windows {
+	return featurehost.Windows{Creation: 1, Dependent: 1, Removal: 1, Reclaim: &featurehost.ReclaimWindow{At: 2,
+		Frees: func(subject objectidentity.ID) bool { return subject.Name.Normalized == "freed" }}}
+}
+
+// TestGraph_ReclaimWindow_HappyPath schedules a feature step against a host
+// whose table drops remove a constraint that holds the name "freed". A
+// dependent step that creates the object taking that name runs after the
+// table drops, reading what it binds or not; every other step keeps its
+// window, ahead of them.
+func TestGraph_ReclaimWindow_HappyPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		phase   featureplan.Phase
+		actions []plangraph.Action
+		names   []string
+		want    []string
+	}{
+		{
+			name: "a dependent create of the object", phase: featureplan.PhaseDependent,
+			actions: []plangraph.Action{plangraph.Create}, names: []string{"freed"},
+			want: []string{"creates table", "drop tables", "step", "drop types"},
+		},
+		{
+			name: "a dependent create of the object that reads what it binds", phase: featureplan.PhaseDependent,
+			actions: []plangraph.Action{plangraph.Create, plangraph.Read}, names: []string{"freed", "bound"},
+			want: []string{"creates table", "drop tables", "step", "drop types"},
+		},
+		{
+			name: "control: a dependent create of an object whose name nothing frees", phase: featureplan.PhaseDependent,
+			actions: []plangraph.Action{plangraph.Create}, names: []string{"other"},
+			want: []string{"creates table", "step", "drop tables", "drop types"},
+		},
+		{
+			name: "control: a dependent step that creates the object and drops another", phase: featureplan.PhaseDependent,
+			actions: []plangraph.Action{plangraph.Create, plangraph.Drop}, names: []string{"freed", "other"},
+			want: []string{"creates table", "step", "drop tables", "drop types"},
+		},
+		{
+			name: "control: a dependent step that changes the object", phase: featureplan.PhaseDependent,
+			actions: []plangraph.Action{plangraph.Alter}, names: []string{"freed"},
+			want: []string{"creates table", "step", "drop tables", "drop types"},
+		},
+		{
+			name: "control: a create of the object in the default phase", phase: featureplan.PhaseDefault,
+			actions: []plangraph.Action{plangraph.Create}, names: []string{"freed"},
+			want: []string{"creates table", "step", "drop tables", "drop types"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			graph := must.Must(featurehost.NewGraph("example.org/host", reclaimNodes(), nil, reclaimWindows()))
+
+			nodes, err := graph.Schedule(t.Context(), releaseResult(test.phase, test.actions, test.names))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(comments(nodes), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestGraph_WithoutReclaimWindow_HappyPath schedules the dependent create of
+// an object whose name a removed constraint would free on a host with no
+// reclaim window: it keeps the dependent window.
+func TestGraph_WithoutReclaimWindow_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	windows := reclaimWindows()
+	windows.Reclaim = nil
+	graph := must.Must(featurehost.NewGraph("example.org/host", reclaimNodes(), nil, windows))
+
+	nodes, err := graph.Schedule(t.Context(), releaseResult(featureplan.PhaseDependent, []plangraph.Action{plangraph.Create}, []string{"freed"}))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(comments(nodes), qt.DeepEquals, []string{"creates table", "step", "drop tables", "drop types"})
+}
+
+// TestGraph_ReclaimWindow_FailurePath refuses a reclaim window placed ahead
+// of the removals.
+func TestGraph_ReclaimWindow_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	windows := reclaimWindows()
+	windows.Reclaim.At = 0
+
+	graph, err := featurehost.NewGraph("example.org/host", reclaimNodes(), nil, windows)
+
+	c.Assert(err, qt.ErrorMatches, `.*feature windows \[1 1 1 1 1 1 0 0\] are out of order or outside a sequence of 3 nodes`)
+	c.Assert(graph, qt.IsNil)
+}

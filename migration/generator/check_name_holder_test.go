@@ -6,22 +6,35 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/mssql/mssqlproperty"
 	"ptah.run/feature/synonym"
 )
 
 // holderStatements lists the column changes of nodes as
-// [columnChangeStatements] does, and each synonym statement as `<action>
-// synonym <name>`, in plan order.
+// [columnChangeStatements] does, each table created or dropped as `create
+// table <name>` or `drop table <name>`, each synonym statement as `<action>
+// synonym <schema>.<name>`, and each extended property statement as `<action>
+// property <label>`, in plan order.
 func holderStatements(nodes []ast.Node) []string {
 	var statements []string
 	for _, node := range nodes {
 		statements = append(statements, columnChangeStatements([]ast.Node{node})...)
-		if extension, ok := node.(*ast.ExtensionStatement); ok {
-			if operation, ok := extension.Payload.(*synonym.Operation); ok {
+		switch node := node.(type) {
+		case *ast.CreateTableNode:
+			statements = append(statements, "create table "+node.Name)
+		case *ast.DropTableNode:
+			statements = append(statements, "drop table "+node.Name)
+		case *ast.ExtensionStatement:
+			switch operation := node.Payload.(type) {
+			case *synonym.Operation:
 				statements = append(statements, string(operation.Action)+" synonym "+operation.Synonym.Schema+"."+operation.Synonym.Name)
+			case *mssqlproperty.Operation:
+				statements = append(statements, string(operation.Action)+" property "+operation.Property.Label())
 			}
 		}
 	}
@@ -107,6 +120,102 @@ func TestSQLServerCheckBesideASynonymThePlanKeeps_HappyPath(t *testing.T) {
 
 			c.Assert(holderStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop CK__t__n__4AB81AF0", "alter n", "add t_n_check1"})
 			c.Assert(holderStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop t_n_check1", "alter n", "add (unnamed)"})
+		})
+	}
+}
+
+// TestSQLServerCheckBesideAnExtendedPropertyThePlanDrops_HappyPath changes the
+// type of n under a CHECK the server named while the schema dbo carries an
+// extended property named t_n_check, which a declaration that describes
+// every extended property leaves out. A property is not an object of the
+// schema and holds no name beside the constraints, though its identity has no
+// table parent, so its drop keeps the dependent window, after the column
+// change, and the CHECK takes t_n_check.
+func TestSQLServerCheckBesideAnExtendedPropertyThePlanDrops_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := serverNamedCheck("n > 0", false)
+	current.FeatureObjects = must.Must(schemaext.NewObjects(mssqlproperty.ObservedObject(mssqlproperty.ObservedProperty{
+		Property: mssqlproperty.Property{Schema: "dbo", Name: "t_n_check", Value: "held"}, ValueType: "nvarchar",
+	})))
+	current.FeatureCoverage = must.Must(mssqlproperty.Coverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil))
+	desired := widenedTable()
+	desired.Fields[1].Check = "n > 0"
+	desired.FeatureCoverage = must.Must(mssqlproperty.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(holderStatements(plan.Forward.Nodes), qt.DeepEquals,
+		[]string{"drop CK__t__n__4AB81AF0", "alter n", "add t_n_check", "drop property dbo/t_n_check"},
+	)
+}
+
+// newTableBesideASynonym is a database that holds u and a synonym dbo.name
+// for dbo.u, and a declaration that adds a table nt with a CHECK nobody named
+// on n, or t with a column n_check that references u, and leaves the synonym
+// out of a description of every synonym.
+func newTableBesideASynonym(name string, table schemamodel.Table, fields ...schemamodel.Field) (*schemamodel.Database, *catalog.Database) {
+	current := &catalog.Database{
+		Tables: []catalog.Table{{Name: "u", Columns: []catalog.Column{{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true}}}},
+		Constraints: []catalog.Constraint{
+			{Name: "PK__u__3213E83F", TableName: "u", Type: "PRIMARY KEY", ColumnName: "id", ColumnNames: []string{"id"}, GeneratedName: true},
+		},
+		FeatureObjects:  must.Must(schemaext.NewObjects(observedSynonyms([2]string{"dbo", name})...)),
+		FeatureCoverage: must.Must(synonym.Coverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)),
+	}
+	desired := &schemamodel.Database{
+		Tables:          []schemamodel.Table{{StructName: "U", Name: "u", PrimaryKey: []string{"id"}}, table},
+		Fields:          append([]schemamodel.Field{{StructName: "U", Name: "id", Type: "int", Primary: true}}, fields...),
+		FeatureCoverage: must.Must(synonym.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil)),
+	}
+	return desired, current
+}
+
+// TestSQLServerNewTableBesideASynonymThePlanDrops_HappyPath adds a table whose
+// constraint takes the name of a synonym the plan drops: the CHECK of nt
+// (zsyn5u) or the foreign key of t (zfksd). The plan drops the synonym ahead
+// of the table, and the rollback creates it again after it drops the table.
+// Created in the dependent window, ahead of the table removals, the synonym
+// meets the constraint that still holds its name, and the rollback fails with
+// error 2714.
+func TestSQLServerNewTableBesideASynonymThePlanDrops_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		synonym  string
+		table    schemamodel.Table
+		fields   []schemamodel.Field
+		forward  []string
+		rollback []string
+	}{
+		{
+			name: "zsyn5u: a CHECK", synonym: "nt_n_check",
+			table: schemamodel.Table{StructName: "N", Name: "nt", PrimaryKey: []string{"id"}},
+			fields: []schemamodel.Field{
+				{StructName: "N", Name: "id", Type: "int", Primary: true},
+				{StructName: "N", Name: "n", Type: "int", Nullable: true, Check: "n > 0"},
+			},
+			forward:  []string{"drop synonym dbo.nt_n_check", "create table nt"},
+			rollback: []string{"drop table nt", "create synonym dbo.nt_n_check"},
+		},
+		{
+			name: "zfksd: a foreign key", synonym: "fk_t_n_check",
+			table: schemamodel.Table{StructName: "T", Name: "t", PrimaryKey: []string{"id"}},
+			fields: []schemamodel.Field{
+				{StructName: "T", Name: "id", Type: "int", Primary: true},
+				{StructName: "T", Name: "n_check", Type: "int", Nullable: true, Foreign: "u(id)"},
+			},
+			forward:  []string{"drop synonym dbo.fk_t_n_check", "create table t", "add fk_t_n_check"},
+			rollback: []string{"drop fk_t_n_check", "drop table t", "create synonym dbo.fk_t_n_check"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired, current := newTableBesideASynonym(test.synonym, test.table, test.fields...)
+
+			plan := planBothWays(c, platform.SQLServer, desired, current)
+
+			c.Assert(holderStatements(plan.Forward.Nodes), qt.DeepEquals, test.forward)
+			c.Assert(holderStatements(plan.Reverse.Nodes), qt.DeepEquals, test.rollback)
 		})
 	}
 }

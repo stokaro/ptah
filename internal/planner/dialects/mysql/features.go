@@ -176,8 +176,13 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 	}
 	if windows.Release != nil {
 		release := *windows.Release
-		release.Takes = constraintNamesTaken(builder, nodes)
+		release.Takes = holdersNamed(diff.Features.CurrentObjects, constraintNamesTaken(builder, nodes))
 		windows.Release = &release
+	}
+	if windows.Reclaim != nil {
+		reclaim := *windows.Reclaim
+		reclaim.Frees = holdersNamed(diff.Features.DesiredObjects, constraintNamesFreed(builder, diff))
+		windows.Reclaim = &reclaim
 	}
 	graph, err := featurehost.NewGraph(commonOwner(target), nodes, metadata, windows)
 	if err != nil {
@@ -261,44 +266,112 @@ var keyAction = map[[2]bool]plangraph.Action{
 	{true, false}: plangraph.Drop,
 }
 
+// sharesConstraintNamespace reports whether the target keeps constraints in
+// one namespace with the other objects of a schema
+// ([descriptor.Comparison.SharedObjectNamespace]). There a feature object
+// holds its name until its drop runs and a constraint holds its own until
+// its removal runs, so [Planner.releaseWindow] and [Planner.reclaimWindow]
+// order a feature drop or create around the constraint that takes or frees
+// the name.
+func (p *Planner) sharesConstraintNamespace() bool {
+	described, ok := platform.Lookup(p.targetDialect())
+	return ok && described.Comparison.SharedObjectNamespace.Constraints
+}
+
 // releaseWindow is the release window at index at ([featurehost.ReleaseWindow])
-// where the target keeps constraints in one namespace with the other objects
-// of a schema ([descriptor.Comparison.SharedObjectNamespace]): a feature
-// object the plan drops holds its name until its drop runs, so the drop goes
-// ahead of a constraint a common statement adds under that name. It answers
+// where the target shares the constraint namespace
+// ([Planner.sharesConstraintNamespace]): the drop of a feature object goes
+// ahead of a constraint a common statement adds under its name. It answers
 // nil on any other target. [Planner.scheduleFeatures] fills in the names the
 // common statements take.
 func (p *Planner) releaseWindow(at int) *featurehost.ReleaseWindow {
-	if described, ok := platform.Lookup(p.targetDialect()); !ok || !described.Comparison.SharedObjectNamespace.Constraints {
+	if !p.sharesConstraintNamespace() {
 		return nil
 	}
 	return &featurehost.ReleaseWindow{At: at}
 }
 
-// constraintNamesTaken answers whether a statement of nodes names a
-// constraint, in the schema of its table, under the name subject holds: an
-// object of a schema, with no table parent, such as a synonym or a security
-// policy. Names compare without case, so a case-sensitive collation may move
-// a drop that did not need to move; nothing common reads a dependent object,
-// so its drop runs safely ahead of the rest.
-func constraintNamesTaken(builder objectidentity.Builder, nodes []ast.Node) func(objectidentity.ID) bool {
-	taken := make(map[string]bool)
-	for _, node := range nodes {
-		table, names := constraintNamesOf(node)
-		if len(names) == 0 {
-			continue
-		}
-		ref := builder.Table(table)
-		if parsed, ok := tableref.Parse(table); ok {
-			ref = builder.TableParts(parsed.Schema, parsed.Name)
-		}
-		for _, name := range names {
-			taken[schemaNameKey(ref.Schema.Normalized, name)] = true
-		}
+// reclaimWindow is the reclaim window at index at ([featurehost.ReclaimWindow])
+// where the target shares the constraint namespace: the create of a feature
+// object goes after the removal of a constraint that holds its name, by its
+// own DROP CONSTRAINT or with its table. It answers nil on any other target.
+// [Planner.scheduleFeatures] fills in the names the removals free.
+func (p *Planner) reclaimWindow(at int) *featurehost.ReclaimWindow {
+	if !p.sharesConstraintNamespace() {
+		return nil
+	}
+	return &featurehost.ReclaimWindow{At: at}
+}
+
+// holdersNamed answers whether subject is the identity of an object among
+// objects that holds its name in the object namespace of its schema
+// ([schemaext.SchemaNameHolder]) and that names holds. An object of another
+// kind, such as an extended property whose identity names no table parent,
+// never moves.
+func holdersNamed(objects schemaext.Objects, names schemaNames) func(objectidentity.ID) bool {
+	holders := make(map[objectidentity.Key]bool)
+	for _, ref := range schemaext.SchemaNames(objects) {
+		holders[ref.Key()] = true
 	}
 	return func(subject objectidentity.ID) bool {
-		return subject.Parent.Empty() && taken[schemaNameKey(subject.Schema.Normalized, subject.Name.Source)]
+		return holders[subject.Key()] && names.holds(subject)
 	}
+}
+
+// schemaNames is a set of names in the object namespaces of schemas,
+// compared without case, so a case-sensitive collation may move a feature
+// step that did not need to move. Nothing common reads a dependent object
+// the windows move, so either order is safe.
+type schemaNames map[string]bool
+
+// add puts the name of a constraint of table in the set.
+func (n schemaNames) add(builder objectidentity.Builder, table, name string) {
+	if strings.TrimSpace(name) == "" {
+		return
+	}
+	ref := builder.Table(table)
+	if parsed, ok := tableref.Parse(table); ok {
+		ref = builder.TableParts(parsed.Schema, parsed.Name)
+	}
+	n[schemaNameKey(ref.Schema.Normalized, name)] = true
+}
+
+// holds reports whether the set holds the name of subject in its schema.
+func (n schemaNames) holds(subject objectidentity.ID) bool {
+	return n[schemaNameKey(subject.Schema.Normalized, subject.Name.Source)]
+}
+
+// constraintNamesTaken answers the names the statements of nodes give a
+// constraint, each in the schema of its table.
+func constraintNamesTaken(builder objectidentity.Builder, nodes []ast.Node) schemaNames {
+	taken := make(schemaNames)
+	for _, node := range nodes {
+		table, names := constraintNamesOf(node)
+		for _, name := range names {
+			taken.add(builder, table, name)
+		}
+	}
+	return taken
+}
+
+// constraintNamesFreed answers the names of the constraints diff removes,
+// each in the schema of its table: the ones it drops by name, and every
+// constraint and named DEFAULT of a table it drops, as the comparison read
+// the table or, in a rollback, as the forward plan created it.
+func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.SchemaDiff) schemaNames {
+	freed := make(schemaNames)
+	for _, removal := range diff.ConstraintsRemoved {
+		freed.add(builder, removal.TableName, removal.Name)
+	}
+	for _, removal := range diff.TablesRemoved {
+		for _, constraint := range removal.Current.Constraints {
+			freed.add(builder, removal.Name, constraint.Name)
+		}
+		for _, column := range removal.Current.Table.Columns {
+			freed.add(builder, removal.Name, column.DefaultConstraintName)
+		}
+	}
+	return freed
 }
 
 // constraintNamesOf answers the table node creates or changes and the

@@ -629,6 +629,67 @@ func TestMigrationsNameASQLServerCheckPastAForeignKeyName_HappyPath(t *testing.T
 	c.Assert(cycle.again, qt.DeepEquals, cycle.up)
 }
 
+// TestMigrationsReclaimASQLServerNameAfterTheConstraintThatHoldsIt_HappyPath
+// adds a table whose constraint takes the name of a synonym the file leaves
+// out, and runs the migration through a whole cycle: a CHECK named nt_n_check
+// (zsyn5), a CHECK nobody named, which derives nt_n_check (zsyn5u), and a
+// foreign key nobody named on t.n_check, which derives fk_t_n_check (zfksd).
+// The up drops the synonym ahead of the table, and the down creates it again
+// after it drops the table. Created ahead of the table removals, the synonym
+// meets the constraint that still holds its name, the down fails with error
+// 2714, and the migration is left dirty.
+//
+// The control keeps the synonym (zsyn5k), so the CHECK takes nt_n_check1.
+func TestMigrationsReclaimASQLServerNameAfterTheConstraintThatHoldsIt_HappyPath(t *testing.T) {
+	tests := []struct {
+		name        string
+		synonym     string
+		table       string
+		keep        bool
+		constraints []string
+		holders     []string
+	}{
+		{
+			name: "zsyn5: a CHECK named as the synonym", synonym: "nt_n_check",
+			table:       "CREATE TABLE nt (id int PRIMARY KEY, n int CONSTRAINT nt_n_check CHECK (n > 0));\n",
+			constraints: []string{"nt.nt_n_check C ([n]>(0))", "nt.nt_pkey PK (id)", "u.* PK (id)"},
+			holders:     []string{"SYNONYM dbo.nt_n_check"},
+		},
+		{
+			name: "zsyn5u: a CHECK nobody named", synonym: "nt_n_check",
+			table:       "CREATE TABLE nt (id int PRIMARY KEY, n int CHECK (n > 0));\n",
+			constraints: []string{"nt.nt_n_check C ([n]>(0))", "nt.nt_pkey PK (id)", "u.* PK (id)"},
+			holders:     []string{"SYNONYM dbo.nt_n_check"},
+		},
+		{
+			name: "zfksd: a foreign key nobody named", synonym: "fk_t_n_check",
+			table:       "CREATE TABLE t (id int PRIMARY KEY, n_check int REFERENCES u (id));\n",
+			constraints: []string{"t.fk_t_n_check F -> u (id)", "t.t_pkey PK (id)", "u.* PK (id)"},
+			holders:     []string{"SYNONYM dbo.fk_t_n_check"},
+		},
+		{
+			name: "zsyn5k, control: a synonym the file keeps", synonym: "nt_n_check", keep: true,
+			table:       "CREATE TABLE nt (id int PRIMARY KEY, n int CHECK (n > 0));\n",
+			constraints: []string{"nt.nt_n_check1 C ([n]>(0))", "nt.nt_pkey PK (id)", "u.* PK (id)"},
+			holders:     []string{"SYNONYM dbo.nt_n_check"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			held := []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE SYNONYM " + test.synonym + " FOR dbo.u"}
+			kept := map[bool]string{true: "CREATE SYNONYM " + test.synonym + " FOR dbo.u;\n"}[test.keep]
+			desired := sqlServerSources(c, "CREATE TABLE u (id int PRIMARY KEY);\n"+test.table+kept, "")
+
+			cycle := sqlServerMigrationCycle(c, held, desired, sqlServerSources(c, strings.Join(held, ";\n")+";\n", ""))
+
+			c.Assert(cycle.constraints, qt.DeepEquals, test.constraints)
+			c.Assert(cycle.holders, qt.DeepEquals, test.holders)
+			c.Assert(cycle.constraintsAgain, qt.DeepEquals, test.constraints)
+		})
+	}
+}
+
 // sqlServerCheckedTable is a Go source of the table t with a CHECK nobody
 // named on n, of type n, under the annotation above when it is not empty.
 func sqlServerCheckedTable(n, above string) string {
@@ -664,10 +725,12 @@ func sqlServerSources(c *qt.C, sqlText, goText string) []string {
 }
 
 // sqlServerCycle is what a migration through a whole cycle leaves: the CHECKs
-// after the first up, after the down and after the second up, and the
-// synonyms and security policies after the down.
+// after the first up, after the down and after the second up, the synonyms
+// and security policies after the down, and every constraint after each up
+// ([sqlServerConstraintRows]).
 type sqlServerCycle struct {
-	up, down, again, holders []string
+	up, down, again, holders      []string
+	constraints, constraintsAgain []string
 }
 
 // sqlServerMigrationCycle builds a database with the held statements and
@@ -687,6 +750,7 @@ func sqlServerMigrationCycle(c *qt.C, held, desired, restored []string) sqlServe
 	var cycle sqlServerCycle
 	sqlServerMigrationsUp(c, database, migrations)
 	cycle.up = sqlServerNamedCheckRows(c, database)
+	cycle.constraints = sqlServerConstraintRows(c, database)
 	sqlServerSyncedWith(c, database, desired)
 	rolledBack := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "down", "--db-url", database,
 		"--migrations-dir", migrations, "--target", "0", "--confirm")
@@ -696,6 +760,7 @@ func sqlServerMigrationCycle(c *qt.C, held, desired, restored []string) sqlServe
 	sqlServerSyncedWith(c, database, restored)
 	sqlServerMigrationsUp(c, database, sqlServerGeneratedMigration(c, database, desired))
 	cycle.again = sqlServerNamedCheckRows(c, database)
+	cycle.constraintsAgain = sqlServerConstraintRows(c, database)
 	sqlServerSyncedWith(c, database, desired)
 	return cycle
 }

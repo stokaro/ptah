@@ -38,7 +38,9 @@ import (
 //
 // Prerequisites holds the windows of [featureplan.PhasePrerequisite], and
 // Types those of [featureplan.PhaseType]; each is nil for a host that has
-// none. Release, when set, lies at or before every other window.
+// none. Release, when set, lies at or before every other window, and
+// Reclaim at or after Removal and at or before the type and prerequisite
+// removals.
 type Windows struct {
 	Creation, Dependent, Removal int
 	Prerequisites                *PrerequisiteWindows
@@ -58,6 +60,10 @@ type Windows struct {
 	// takes the name the dropped object holds. Nil keeps every dependent drop
 	// in the dependent window.
 	Release *ReleaseWindow
+	// Reclaim is where a dependent create goes after the common removal of a
+	// constraint that holds the name the created object takes. Nil keeps
+	// every dependent create in the dependent window.
+	Reclaim *ReclaimWindow
 }
 
 // ReleaseWindow is the window, ahead of the common creations and changes, of
@@ -74,6 +80,23 @@ type ReleaseWindow struct {
 	// Takes reports whether a common statement takes the name subject, the
 	// object a feature step drops, holds.
 	Takes func(subject objectidentity.ID) bool
+}
+
+// ReclaimWindow is the window, after the common removals, of a step that
+// asked for [featureplan.PhaseDependent], creates an object and drops none,
+// when a constraint the plan removes holds the name the object takes. It is
+// the mirror of [ReleaseWindow]: a rollback that drops a table whose CHECK
+// took a synonym's name creates the synonym again, and in the dependent
+// window, ahead of the removals, the CHECK still holds the name. Other
+// dependent creates keep their window.
+type ReclaimWindow struct {
+	// At is the index of the window, after the removal of tables and
+	// constraints, at or after [Windows.Removal] and at or before the type and
+	// prerequisite removals.
+	At int
+	// Frees reports whether the plan removes a constraint that holds the
+	// name subject, the object a feature step creates, takes.
+	Frees func(subject objectidentity.ID) bool
 }
 
 // CommonDependency orders common nodes without depending on assigned step IDs.
@@ -127,6 +150,7 @@ type Graph struct {
 	types         bool
 	lifecycle     bool
 	takes         func(objectidentity.ID) bool
+	frees         func(objectidentity.ID) bool
 	sequenceLast  plangraph.StepID
 }
 
@@ -138,6 +162,7 @@ const (
 	creationWindow
 	dependentWindow
 	removalWindow
+	reclaimWindow
 	typeRemovalWindow
 	prerequisiteRemovalWindow
 	lifecycleWindow
@@ -145,7 +170,7 @@ const (
 )
 
 var windowNames = [windowCount]string{"name-releases", "prerequisite-creations", "type-creations", "feature-creations", "dependent-operations",
-	"feature-removals", "type-removals", "prerequisite-removals", "lifecycle-operations"}
+	"feature-removals", "name-reclaims", "type-removals", "prerequisite-removals", "lifecycle-operations"}
 
 // NewGraph builds the graph of nodes under owner. Metadata describes each node,
 // or is nil when the host knows none. IDs must be empty; the graph assigns them.
@@ -168,6 +193,9 @@ func NewGraph(owner string, nodes []ast.Node, metadata []featureplan.CommonStep,
 		types: windows.Types != nil, lifecycle: windows.Lifecycle != nil}
 	if windows.Release != nil {
 		graph.takes = windows.Release.Takes
+	}
+	if windows.Reclaim != nil {
+		graph.frees = windows.Reclaim.Frees
 	}
 	for i := 0; i <= len(nodes); i++ {
 		graph.markWindowsAt(positions, i)
@@ -242,6 +270,9 @@ func windowPositions(windows Windows, count int) (map[int]Span, error) {
 	}
 	if windows.Release != nil {
 		positions[releaseWindow] = Span{windows.Release.At, windows.Release.At}
+	}
+	if windows.Reclaim != nil {
+		positions[reclaimWindow] = Span{windows.Reclaim.At, windows.Reclaim.At}
 	}
 	ordered := make([]int, 0, len(positions))
 	for _, window := range slices.Sorted(maps.Keys(positions)) {
@@ -354,8 +385,11 @@ func (g *Graph) ScheduleSteps(ctx context.Context, features Result) ([]plangraph
 				}
 			}
 			window, err := g.window(features.Phases[step.ID], drops, rebuilds)
-			if g.releases(features.Phases[step.ID], step.Effects) {
+			if g.moves(features.Phases[step.ID], step.Effects, plangraph.Drop, g.takes) {
 				window = g.windows[releaseWindow]
+			}
+			if g.moves(features.Phases[step.ID], step.Effects, plangraph.Create, g.frees) {
+				window = g.windows[reclaimWindow]
 			}
 			if err != nil {
 				return nil, fmt.Errorf("feature step %s/%s: %w", step.ID.Owner, step.ID.Name, err)
@@ -383,25 +417,28 @@ func (g *Graph) ScheduleSteps(ctx context.Context, features Result) ([]plangraph
 	return plan.Steps, nil
 }
 
-// releases reports whether a step of phase with effects joins the release
-// window ([ReleaseWindow]): a dependent step that drops an object whose name
-// a common statement takes, and creates or changes nothing. It may read what
-// the dropped object binds, which exists before the plan runs.
-func (g *Graph) releases(phase featureplan.Phase, effects []plangraph.Effect) bool {
-	if g.takes == nil || phase != featureplan.PhaseDependent {
+// moves reports whether a step of phase with effects joins the release window
+// ([ReleaseWindow]) or the reclaim window ([ReclaimWindow]): a dependent step
+// whose only writes are of action, and one of whose subjects names reports.
+// A drop that joins the release window frees a name a common statement takes,
+// and a create that joins the reclaim window takes a name a common removal
+// frees. Either may read what its object binds, which exists on both sides of
+// the plan.
+func (g *Graph) moves(phase featureplan.Phase, effects []plangraph.Effect, action plangraph.Action, names func(objectidentity.ID) bool) bool {
+	if names == nil || phase != featureplan.PhaseDependent {
 		return false
 	}
-	taken := false
+	named := false
 	for _, effect := range effects {
 		switch effect.Action {
-		case plangraph.Drop:
-			taken = taken || g.takes(effect.Subject)
+		case action:
+			named = named || names(effect.Subject)
 		case plangraph.Read:
 		default:
 			return false
 		}
 	}
-	return taken
+	return named
 }
 
 // window is the window a step of phase joins. drops says the step drops an

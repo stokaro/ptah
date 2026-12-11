@@ -2521,6 +2521,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	if p.dropsRoutinesLate() {
 		result = p.removeRoutines(result, diff)
 	}
+	windows.Reclaim = p.reclaimWindow(len(result))
 
 	// 7a. Remove sequences after the tables whose defaults drew from them.
 	result = p.removeSequences(result, diff)
