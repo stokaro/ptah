@@ -38,10 +38,6 @@ const viewStorageQuery = `
 	ORDER BY name
 	SETTINGS show_table_uuid_in_table_create_query_if_not_nil = 1`
 
-// currentDatabaseArgs are the arguments DropAllTables reads
-// cleanupObjectsQuery with: the connection's current database.
-var currentDatabaseArgs = []driver.NamedValue{{Ordinal: 1, Value: ""}, {Ordinal: 2, Value: ""}}
-
 // cleanupObjectsColumns are the columns of cleanupObjectsQuery.
 var cleanupObjectsColumns = []string{
 	"database", "name", "engine", "create_table_query", "loading_dependent_database", "loading_dependent_table",

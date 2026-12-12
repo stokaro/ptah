@@ -145,6 +145,23 @@ func TestReaderReadSchema_LeavesOutTheTablesTheServerKeepsForViews(t *testing.T)
 	}
 }
 
+// readOnlyStorageReaderQuery is storageReaderQuery on a session that refuses
+// every setting, as readonly = 1 does with code 164: the read of the views'
+// storage with its setting fails, and the read without it lists storage.
+func readOnlyStorageReaderQuery(storage []catalogRow, tables []string) dbtest.QueryHandler {
+	answer := storageReaderQuery(storage, tables)
+	return func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+		switch {
+		case strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil"):
+			return dbtest.QueryResult{}, &clickhousedriver.Exception{Code: 164, Message: "Cannot modify setting in readonly mode"}
+		case strings.Contains(query, "if(engine = 'MaterializedView', create_table_query, '')"):
+			return storageQuery("analytics", storage...).result, nil
+		default:
+			return answer(query, args)
+		}
+	}
+}
+
 // TestReaderReadSchema_ReadsOnASessionThatMayNotSetTheStorageRead pins the read
 // on a session that refuses the setting the read of the views' storage sets,
 // as readonly = 1 refuses every setting with code 164: the read goes without
@@ -159,17 +176,7 @@ func TestReaderReadSchema_ReadsOnASessionThatMayNotSetTheStorageRead(t *testing.
 			"CREATE MATERIALIZED VIEW analytics.mv UUID 'u1' (`x` UInt64) ENGINE = MergeTree ORDER BY x AS SELECT x FROM analytics.src"),
 		withUUID(cleanupRow("src", "MergeTree", ""), "u4"),
 	}
-	answer := storageReaderQuery(storage, []string{".inner_id.u1", "src"})
-	db := dbtest.OpenOneConnection(t, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
-		switch {
-		case strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil"):
-			return dbtest.QueryResult{}, &clickhousedriver.Exception{Code: 164, Message: "Cannot modify setting in readonly mode"}
-		case strings.Contains(query, "if(engine = 'MaterializedView', create_table_query, '')"):
-			return storageQuery("analytics", storage...).result, nil
-		default:
-			return answer(query, args)
-		}
-	})
+	db := dbtest.OpenOneConnection(t, readOnlyStorageReaderQuery(storage, []string{".inner_id.u1", "src"}))
 
 	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 

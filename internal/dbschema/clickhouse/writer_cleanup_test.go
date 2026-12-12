@@ -109,7 +109,7 @@ func TestWriterDropDatabaseRealm_DropsPersistentObjectsInDependencyOrder(t *test
 	queries := slices.Concat(
 		databaseRealmPreflightQueries(database, privilegesQuery, "Atomic"),
 		[]sqlMockQuery{
-			sqlMockQuery{
+			{
 				sql:    databaseRealmObjectsQuery,
 				args:   queryArgs,
 				result: dbtest.QueryResult{Columns: []string{"name", "engine", "create_table_query"}, Rows: listed},
@@ -130,7 +130,7 @@ func TestWriterDropDatabaseRealm_DropsPersistentObjectsInDependencyOrder(t *test
 			databaseRealmGrantedQuery(privilegesQuery),
 			databaseRealmGlobalGrantedQuery(),
 			databaseRealmNoExternalDependencyQuery(database),
-			sqlMockQuery{
+			{
 				sql:    databaseRealmObjectsQuery,
 				args:   queryArgs,
 				result: dbtest.QueryResult{Columns: []string{"name", "engine", "create_table_query"}},
@@ -199,7 +199,7 @@ func TestWriterDropDatabaseRealm_VerifiesPersistentObjectsAreGone(t *testing.T) 
 	queries := slices.Concat(
 		databaseRealmPreflightQueries(database, privilegesQuery, "Atomic"),
 		[]sqlMockQuery{
-			sqlMockQuery{sql: databaseRealmObjectsQuery, args: queryArgs, result: objectRows},
+			{sql: databaseRealmObjectsQuery, args: queryArgs, result: objectRows},
 		},
 		databaseRealmInventoryQuery(database,
 			realmInventoryRow(database, "events", "MergeTree", "CREATE TABLE analytics.events (id UInt64) ENGINE = MergeTree ORDER BY id", "i1"),
@@ -208,7 +208,7 @@ func TestWriterDropDatabaseRealm_VerifiesPersistentObjectsAreGone(t *testing.T) 
 			databaseRealmGrantedQuery(privilegesQuery),
 			databaseRealmGlobalGrantedQuery(),
 			databaseRealmNoExternalDependencyQuery(database),
-			sqlMockQuery{sql: databaseRealmObjectsQuery, args: queryArgs, result: objectRows},
+			{sql: databaseRealmObjectsQuery, args: queryArgs, result: objectRows},
 		},
 	)
 	execs := []sqlMockExec{
@@ -469,7 +469,7 @@ func TestWriterDropDatabaseRealm_PostCleanupVisibilityLossFailsClosed(t *testing
 	queries := slices.Concat(
 		databaseRealmPreflightQueries(database, privilegesQuery, "Atomic"),
 		[]sqlMockQuery{
-			sqlMockQuery{
+			{
 				sql:  databaseRealmObjectsQuery,
 				args: queryArgs,
 				result: dbtest.QueryResult{
@@ -484,7 +484,7 @@ func TestWriterDropDatabaseRealm_PostCleanupVisibilityLossFailsClosed(t *testing
 			realmInventoryRow(database, "events", "MergeTree", "CREATE TABLE analytics.events (id UInt64) ENGINE = MergeTree ORDER BY id", "i1"),
 		),
 		[]sqlMockQuery{
-			sqlMockQuery{
+			{
 				sql: privilegesQuery,
 				result: dbtest.QueryResult{
 					Columns: []string{"result"},
@@ -513,7 +513,7 @@ func TestWriterDropDatabaseRealm_DropFailureStopsBeforeResidualVerification(t *t
 	queries := slices.Concat(
 		databaseRealmPreflightQueries(database, privilegesQuery, "Atomic"),
 		[]sqlMockQuery{
-			sqlMockQuery{
+			{
 				sql:  databaseRealmObjectsQuery,
 				args: []driver.NamedValue{{Ordinal: 1, Value: database}},
 				result: dbtest.QueryResult{
