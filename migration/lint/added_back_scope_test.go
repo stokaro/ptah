@@ -59,6 +59,11 @@ var (
 	unscopedKey = lintext.BaselineConstraint{
 		Version: 2, Table: "t", Name: "pk_t", Kind: lintext.BaselinePrimaryKey, Columns: []string{"id", "k"},
 	}
+	// publicKey is the primary key of public.t, named t_pkey, as a
+	// PostgreSQL read writes it.
+	publicKey = lintext.BaselineConstraint{
+		Version: 2, Schema: "public", Table: "t", Name: "t_pkey", Kind: lintext.BaselinePrimaryKey, Columns: []string{"id"},
+	}
 	// unscopedForeignKey is the foreign key of the example in
 	// stokaro/ptah#7484 as a SQL Server read that names no schema writes it.
 	unscopedForeignKey = lintext.BaselineConstraint{
@@ -144,6 +149,12 @@ func TestAnalyzeFS_AddedBackInDefaultSchema_HappyPath(t *testing.T) {
 				"ALTER TABLE [dbo].[t] ADD CONSTRAINT [pk_t] PRIMARY KEY CLUSTERED ([id], [k]);",
 		},
 		{
+			name:    "a PostgreSQL primary key dropped by its name",
+			options: readIn("postgres", "public", publicKey),
+			sql: "ALTER TABLE t DROP CONSTRAINT t_pkey;\n" +
+				"ALTER TABLE t ADD CONSTRAINT t_pkey PRIMARY KEY (id);",
+		},
+		{
 			name:    "a bare name a second schema also holds",
 			options: targetIn("sqlserver", "dbo", heldCheckAB, appCheckAB),
 			sql: "ALTER TABLE t DROP CONSTRAINT ck_ab;\n" +
@@ -172,7 +183,8 @@ func TestAnalyzeFS_AddedBackInDefaultSchema_HappyPath(t *testing.T) {
 // schema: one read by a host that does not say its default schema, one
 // qualified by another schema than the default one, and an add-back on a table
 // of another schema. A primary key dropped by its name and added back on other
-// columns, or under another name, stays reported too.
+// columns, or under another name, stays reported too, and so does one dropped
+// with CASCADE, which drops the foreign keys that reference it.
 func TestAnalyzeFS_AddedBackInDefaultSchema_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -200,6 +212,12 @@ func TestAnalyzeFS_AddedBackInDefaultSchema_FailurePath(t *testing.T) {
 			options: readIn("sqlserver", "dbo", unscopedKey),
 			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [pk_t];\n" +
 				"ALTER TABLE [dbo].[t] ADD CONSTRAINT [pk_t2] PRIMARY KEY ([id], [k]);",
+		},
+		{
+			name:    "a primary key dropped with CASCADE",
+			options: readIn("postgres", "public", publicKey),
+			sql: "ALTER TABLE t DROP CONSTRAINT t_pkey CASCADE;\n" +
+				"ALTER TABLE t ADD CONSTRAINT t_pkey PRIMARY KEY (id);",
 		},
 		{
 			name:    "added back to the table of another schema",

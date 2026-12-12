@@ -146,7 +146,7 @@ func constraintsAddedBack(file *File, index int) bool {
 	table := lintkit.AlterTableReference(stmt.Words, stmt.sourceWords).Normalized
 	scope, lookup, resolvable := addBackScopeOf(file, table)
 	drops := droppedConstraints(file.dialect, stmt)
-	if table == "" || !resolvable || len(drops) == 0 {
+	if table == "" || !resolvable || len(drops) == 0 || cascades(stmt.Words) {
 		return false
 	}
 	var added []constraintRef
@@ -160,6 +160,14 @@ func constraintsAddedBack(file *File, index int) bool {
 		}
 	}
 	return true
+}
+
+// cascades reports whether a statement that drops a constraint cascades. A
+// cascade also drops what depends on the constraint, such as the foreign keys
+// of other tables that reference a primary key, and no add-back of the
+// constraint restores those.
+func cascades(words []string) bool {
+	return slices.ContainsFunc(words, func(word string) bool { return strings.EqualFold(word, "CASCADE") })
 }
 
 // laterAdd is a constraint a statement of a file adds, and the statement's
