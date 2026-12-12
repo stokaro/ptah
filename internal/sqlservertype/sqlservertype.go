@@ -40,7 +40,7 @@ func Map(declaredType string) string {
 		return "BIT"
 	case "TEXT", "CITEXT":
 		return "NVARCHAR(MAX)"
-	case "VARCHAR", "CHARACTER VARYING":
+	case "VARCHAR", "CHARACTER VARYING", "CHAR VARYING":
 		return replaceTypeName(declaredType, "NVARCHAR")
 	case "CHAR", "CHARACTER":
 		return replaceTypeName(declaredType, "NCHAR")
@@ -298,7 +298,9 @@ func BareNumber(declaredType, value string) bool {
 
 // Stored is the spelling the catalog reports for a type of the server's own
 // that has a second name, and typeName as it stands for any other type: a
-// rowversion is TIMESTAMP, sysname is NVARCHAR(128) and dec is DECIMAL.
+// rowversion is TIMESTAMP, sysname is NVARCHAR(128) and dec is DECIMAL, and
+// each SQL-standard synonym of a character or binary type is the type, such
+// as national character varying(20), which is NVARCHAR(20).
 // Measured on SQL Server 2025, sys.columns names a rowversion column
 // timestamp, a dec(5,1) column decimal(5,1), and a sysname column nvarchar of
 // 256 bytes under the user type sysname. Compared as written, each of the
@@ -316,9 +318,28 @@ func Stored(typeName string) string {
 		return "NVARCHAR(128)"
 	case "DEC":
 		return replaceTypeName(strings.TrimSpace(typeName), "DECIMAL")
-	default:
-		return typeName
 	}
+	if synonym, ok := characterSynonyms[strings.Join(strings.Fields(Base(typeName)), " ")]; ok {
+		return replaceTypeName(strings.TrimSpace(typeName), synonym)
+	}
+	return typeName
+}
+
+// characterSynonyms are the SQL-standard spellings SQL Server takes for its
+// character and binary types, with the type each builds. Measured on SQL
+// Server 2025, a column of each spelling reads back under the type's own name
+// in sys.columns.
+var characterSynonyms = map[string]string{
+	"CHARACTER VARYING":          "VARCHAR",
+	"CHAR VARYING":               "VARCHAR",
+	"CHARACTER":                  "CHAR",
+	"NATIONAL CHARACTER VARYING": "NVARCHAR",
+	"NATIONAL CHAR VARYING":      "NVARCHAR",
+	"NCHAR VARYING":              "NVARCHAR",
+	"NATIONAL CHARACTER":         "NCHAR",
+	"NATIONAL CHAR":              "NCHAR",
+	"NATIONAL TEXT":              "NTEXT",
+	"BINARY VARYING":             "VARBINARY",
 }
 
 // NotNullByDefault reports that the declaration renders a type whose column is

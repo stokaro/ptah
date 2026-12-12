@@ -209,6 +209,17 @@ func TestStored(t *testing.T) {
 		{"dec", "DECIMAL"},
 		{"decimal(5,1)", "decimal(5,1)"},
 		{"timestamp", "timestamp"},
+		{"character varying(20)", "VARCHAR(20)"},
+		{"char varying(20)", "VARCHAR(20)"},
+		{"character(5)", "CHAR(5)"},
+		{"national character varying(20)", "NVARCHAR(20)"},
+		{"NATIONAL  CHAR VARYING(max)", "NVARCHAR(max)"},
+		{"nchar varying(20)", "NVARCHAR(20)"},
+		{"national character(5)", "NCHAR(5)"},
+		{"national char", "NCHAR"},
+		{"national text", "NTEXT"},
+		{"binary varying(8)", "VARBINARY(8)"},
+		{"varchar(20)", "varchar(20)"},
 	}
 	for _, test := range tests {
 		t.Run(test.typeName, func(t *testing.T) {

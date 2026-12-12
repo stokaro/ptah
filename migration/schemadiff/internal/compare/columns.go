@@ -1897,9 +1897,13 @@ func portableColumnTypeChange(genCol schemamodel.Field, dbCol catalog.Column, db
 	// second name: rowversion is TIMESTAMP, sysname NVARCHAR(128) and dec
 	// DECIMAL. Compared as written, each planned an ALTER COLUMN on every run
 	// (stokaro/ptah#7460). Both sides are types as the server reads them here.
+	// The written type is what is compared with the folded current type,
+	// never the declared word: in a native comparison of two files the word
+	// timestamp declares a DATETIME2, and compared as a word with the folded
+	// rowversion it matched (stokaro/ptah#7488).
 	current = strings.TrimSpace(sqlservertype.Stored(current))
 	rendered := strings.TrimSpace(sqlservertype.Stored(renderedDeclaredType(genCol, dialect)))
-	if strings.EqualFold(declared, current) {
+	if strings.EqualFold(rendered, current) {
 		return ""
 	}
 	if strings.EqualFold(rendered, declared) {
@@ -1910,7 +1914,12 @@ func portableColumnTypeChange(genCol schemamodel.Field, dbCol catalog.Column, db
 	if sameName && change == "" {
 		return ""
 	}
-	if built, named := sqlservertype.ServerBuilt(declared); named && sqlservertype.Base(built) == sqlservertype.Base(current) &&
+	// The column the server builds from the declared word matches only a
+	// column the server built: in a comparison of two files the current side
+	// is a declaration, and a rowversion declared there is not a column built
+	// by hand under the word timestamp (stokaro/ptah#7488).
+	if built, named := sqlservertype.ServerBuilt(declared); named && dbCol.TypeIsDeclaredText &&
+		sqlservertype.Base(built) == sqlservertype.Base(current) &&
 		writtenColumnTypeChange(genCol, built, current, dialect) == "" {
 		return ""
 	}

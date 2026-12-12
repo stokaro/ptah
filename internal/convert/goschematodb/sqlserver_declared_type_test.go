@@ -20,11 +20,89 @@ import (
 // in the server's own type names, as ptah-compat reads a schema file.
 func sqlServerFileOf(c *qt.C, column string) schemamodel.Database {
 	c.Helper()
+	return sqlServerFileRead(c, column, sqlschema.EngineTypeNames)
+}
+
+// sqlServerFileRead reads a SQL Server table declaring column n as column,
+// with typeNames.
+func sqlServerFileRead(c *qt.C, column string, typeNames sqlschema.TypeNames) schemamodel.Database {
+	c.Helper()
 	database, _, err := sqlschema.ReadWith(c.Context(),
 		[]byte("CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n "+column+");\n"), platform.SQLServer, nil,
-		sqlschema.Options{Owners: sqlext.None(), TypeNames: sqlschema.EngineTypeNames})
+		sqlschema.Options{Owners: sqlext.None(), TypeNames: typeNames})
 	c.Assert(err, qt.IsNil)
 	return database
+}
+
+// compareSQLServerFiles compares the file declaring to with the file
+// declaring from, both read with typeNames, as a diff of two files does.
+func compareSQLServerFiles(c *qt.C, from, to string, typeNames sqlschema.TypeNames) []string {
+	c.Helper()
+	runtime := must.Must(builtin.New())
+	current := sqlServerFileRead(c, from, typeNames)
+	desired := sqlServerFileRead(c, to, typeNames)
+	converted, err := goschematodb.ToDBSchema(c.Context(), &current, platform.SQLServer, runtime)
+	c.Assert(err, qt.IsNil)
+	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), &desired, converted,
+		catalog.ServerInfo{Dialect: platform.SQLServer}, nil, runtime)
+	c.Assert(err, qt.IsNil)
+	var changes []string
+	for _, table := range diff.TablesModified {
+		for _, column := range table.ColumnsModified {
+			changes = append(changes, column.ColumnName+": "+column.Changes["type"])
+		}
+	}
+	return changes
+}
+
+// TestToDBSchema_PortableSQLServerFilesPlanTheTypeChange compares two files
+// the native ptah reads in portable names. A portable timestamp is a
+// DATETIME2 and rowversion is SQL Server's TIMESTAMP, so a change between the
+// two is planned in both directions. Compared as a word with the folded
+// rowversion, the declared timestamp matched it and the diff read synced
+// (stokaro/ptah#7488).
+func TestToDBSchema_PortableSQLServerFilesPlanTheTypeChange(t *testing.T) {
+	tests := []struct {
+		name, from, to, want string
+	}{
+		{name: "rowversion to timestamp", from: "rowversion", to: "timestamp NOT NULL", want: "n: timestamp -> datetime2"},
+		{name: "timestamp to rowversion", from: "timestamp NOT NULL", to: "rowversion", want: "n: datetime2 -> timestamp"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			changes := compareSQLServerFiles(c, test.from, test.to, sqlschema.PortableTypeNames)
+
+			c.Assert(changes, qt.DeepEquals, []string{test.want})
+		})
+	}
+}
+
+// TestToDBSchema_SQLServerSynonymsCompareAsTheirType compares a file that
+// declares a type under a second name with a file that declares the type
+// itself, in each direction and under both readings. The second name builds
+// the same column, so nothing is planned.
+func TestToDBSchema_SQLServerSynonymsCompareAsTheirType(t *testing.T) {
+	tests := []struct {
+		name, synonym, typeName string
+		typeNames               sqlschema.TypeNames
+	}{
+		{name: "rowversion, engine names", synonym: "rowversion", typeName: "timestamp NOT NULL", typeNames: sqlschema.EngineTypeNames},
+		{name: "national character varying", synonym: "national character varying(20) NULL", typeName: "nvarchar(20) NULL", typeNames: sqlschema.EngineTypeNames},
+		{name: "national char", synonym: "national char(5) NULL", typeName: "nchar(5) NULL", typeNames: sqlschema.EngineTypeNames},
+		{name: "char varying, engine names", synonym: "char varying(20) NULL", typeName: "varchar(20) NULL", typeNames: sqlschema.EngineTypeNames},
+		{name: "char varying, portable names", synonym: "char varying(20) NULL", typeName: "varchar(20) NULL", typeNames: sqlschema.PortableTypeNames},
+		{name: "binary varying", synonym: "binary varying(8) NULL", typeName: "varbinary(8) NULL", typeNames: sqlschema.EngineTypeNames},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(compareSQLServerFiles(c, test.synonym, test.typeName, test.typeNames), qt.HasLen, 0)
+			c.Assert(compareSQLServerFiles(c, test.typeName, test.synonym, test.typeNames), qt.HasLen, 0)
+		})
+	}
 }
 
 // TestToDBSchema_SQLServerFilesCompareAsEngineTypes compares two SQL Server

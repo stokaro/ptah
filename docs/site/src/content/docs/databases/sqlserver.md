@@ -1386,7 +1386,10 @@ names above, so one file serves every engine: `varchar(50)` is `nvarchar(50)` an
 `timestamp` is `datetime2`. `ptah-compat` reads a SQL schema file as SQL Server
 reads it, as the Atlas CLI does: `varchar`, `char` and `text` are the server's
 code-page types, and `timestamp` is a `rowversion`. A Go, YAML or HCL schema is
-read the same way by both.
+read the same way by both. The SQL output of a schema program is read as a SQL
+schema file is: in SQL Server's own types for an `atlas.hcl` `data "external_schema"`
+program and for `ptah-compat schema test`, and in portable names for `--schema-cmd`
+and `ptah schema test`.
 
 A file read by `ptah-compat` that names a type SQL Server does not have is refused
 before any work, with the line and column and the type to declare instead:
@@ -1416,7 +1419,11 @@ when the type is shorter than the text the server writes for the value, such as
 
 Three types have a second name, and each is compared by the name the catalog
 reports: `rowversion` is `timestamp`, `sysname` is `nvarchar(128)`, and `dec` is
-`decimal`. A `rowversion` or `sysname` column is `NOT NULL` unless it says `NULL`,
+`decimal`. So are the SQL-standard spellings of the character and binary types:
+`char varying(n)` and `character varying(n)` are `varchar(n)`, `national character
+varying(n)`, `national char varying(n)` and `nchar varying(n)` are `nvarchar(n)`,
+`national character(n)` and `national char(n)` are `nchar(n)`, `national text` is
+`ntext`, and `binary varying(n)` is `varbinary(n)`. A `rowversion` or `sysname` column is `NOT NULL` unless it says `NULL`,
 as the server builds it, and Ptah writes `NULL` on a nullable one.
 
 `ptah migrations lint` reports `ALTER COLUMN c datetime2(0) NULL` as `data-dependent/alter-column-type`, with or
