@@ -332,19 +332,35 @@ func readViewStorageObjects(ctx context.Context, q dbreset.Querier, database str
 // that gives every object the UUID of zeros needs no setting: the server
 // itself finds the storage there by its name.
 func (r viewStorageRead) cleanupOwners() (map[string]string, error) {
-	if r.refused != nil {
-		for _, object := range r.objects {
-			if storage, owns := ownedViewStorage(object); owns && storage.uuid == "" && object.uuid != zeroUUID {
-				return nil, fmt.Errorf(
-					"clickhouse: cannot tell which table holds the rows of materialized view %q: "+
-						"the session refused show_table_uuid_in_table_create_query_if_not_nil, "+
-						"and a table under the name of the view's storage may be another table: %w",
-					object.name, r.refused,
-				)
-			}
-		}
+	if views := r.nameOnlyViews(); len(views) > 0 {
+		return nil, fmt.Errorf(
+			"clickhouse: cannot tell which table holds the rows of materialized view %q: "+
+				"the session refused show_table_uuid_in_table_create_query_if_not_nil, "+
+				"and a table under the name of the view's storage may be another table: %w",
+			views[0], r.refused,
+		)
 	}
 	return viewStorageOwners(r.objects), nil
+}
+
+// nameOnlyViews names, in the read's order, each materialized view whose
+// storage a read the session refused [storageUUIDSettings] knows only by the
+// name the server gave it: a view with a UUID that owns storage. A table
+// under that name may be another table, one a user created after RENAME TABLE
+// moved the storage away. It is empty for a read the session did not refuse,
+// and for a database that gives every object the UUID of zeros, whose storage
+// the server finds by name too.
+func (r viewStorageRead) nameOnlyViews() []string {
+	if r.refused == nil {
+		return nil
+	}
+	var views []string
+	for _, object := range r.objects {
+		if storage, owns := ownedViewStorage(object); owns && storage.uuid == "" && object.uuid != zeroUUID {
+			views = append(views, object.name)
+		}
+	}
+	return views
 }
 
 // settingRefusedCodes are the codes a session refuses a query's SETTINGS

@@ -1,7 +1,9 @@
 package clickhouse_test
 
 import (
+	"bytes"
 	"database/sql/driver"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -168,20 +170,56 @@ func readOnlyStorageReaderQuery(storage []catalogRow, tables []string) dbtest.Qu
 // it, and the storage of a view is the table under the name the server gave
 // it. A read-only user describes a database through this path. Without the
 // second read the whole read fails.
+//
+// The read warns, naming each view whose storage it knows only by name: mv,
+// and not mvt, which writes TO a table and owns no storage.
 func TestReaderReadSchema_ReadsOnASessionThatMayNotSetTheStorageRead(t *testing.T) {
 	c := qt.New(t)
 	storage := []catalogRow{
 		withUUID(cleanupRow(".inner_id.u1", "MergeTree", ""), "s1"),
 		storedAs(withUUID(cleanupRow("mv", "MaterializedView", ""), "u1"),
 			"CREATE MATERIALIZED VIEW analytics.mv UUID 'u1' (`x` UInt64) ENGINE = MergeTree ORDER BY x AS SELECT x FROM analytics.src"),
+		storedAs(withUUID(cleanupRow("mvt", "MaterializedView", ""), "u2"),
+			"CREATE MATERIALIZED VIEW analytics.mvt UUID 'u2' TO analytics.src (`x` UInt64) AS SELECT x FROM analytics.src"),
 		withUUID(cleanupRow("src", "MergeTree", ""), "u4"),
 	}
 	db := dbtest.OpenOneConnection(t, readOnlyStorageReaderQuery(storage, []string{".inner_id.u1", "src"}))
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 
 	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(clickHouseTableNames(schema), qt.DeepEquals, []string{"src"})
+	c.Assert(logged.String(), qt.Matches, `(?s)time=\S+ level=WARN msg="clickhouse: the session refused `+
+		`show_table_uuid_in_table_create_query_if_not_nil, so the read takes the storage of these materialized views `+
+		`by the name the server gave it; .*" database=analytics views=\[mv\] error=".*code: 164.*"\n`)
+}
+
+// TestReaderReadSchema_DoesNotWarnOnASessionThatSetsTheStorageRead reads the
+// same views on a session that sets the read's setting: the read knows each
+// storage by its UUID and warns about nothing.
+func TestReaderReadSchema_DoesNotWarnOnASessionThatSetsTheStorageRead(t *testing.T) {
+	c := qt.New(t)
+	storage := []catalogRow{
+		withUUID(cleanupRow(".inner_id.u1", "MergeTree", ""), "s1"),
+		storedAs(withUUID(cleanupRow("mv", "MaterializedView", ""), "u1"),
+			"CREATE MATERIALIZED VIEW analytics.mv UUID 'u1' TO INNER UUID 's1' (`x` UInt64) ENGINE = MergeTree ORDER BY x AS SELECT x FROM analytics.src"),
+		withUUID(cleanupRow("src", "MergeTree", ""), "u4"),
+	}
+	db := dbtest.OpenOneConnection(t, storageReaderQuery(storage, []string{".inner_id.u1", "src"}))
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(clickHouseTableNames(schema), qt.DeepEquals, []string{"src"})
+	c.Assert(logged.String(), qt.Equals, "")
 }
 
 // clickHouseTableNames returns the names of the tables a read reported, in the

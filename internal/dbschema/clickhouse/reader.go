@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"ptah.run/catalog"
@@ -315,12 +316,20 @@ func (r *Reader) readRowPolicyState(ctx context.Context, dbName string, schema *
 //
 // A session that may not set [storageUUIDSettings] reads without it, and the
 // storage of each view is then the table under the name the server gave it.
-// The read drops nothing, so a read-only user can still describe a database;
-// the cleanup refuses there instead ([viewStorageRead.cleanupOwners]).
+// The read drops nothing, so a read-only user can still describe a database,
+// and it warns, naming each view whose storage it knows only by that name
+// ([viewStorageRead.nameOnlyViews]); the cleanup refuses there instead
+// ([viewStorageRead.cleanupOwners]).
 func (r *Reader) viewStorageTables(ctx context.Context, dbName string) (map[string]bool, error) {
 	read, err := readViewStorageObjects(ctx, r.db, dbName)
 	if err != nil {
 		return nil, err
+	}
+	if views := read.nameOnlyViews(); len(views) > 0 {
+		slog.Warn("clickhouse: the session refused show_table_uuid_in_table_create_query_if_not_nil, so the read takes "+
+			"the storage of these materialized views by the name the server gave it; a table under that name may be "+
+			"another table, and a storage renamed away is read as a table",
+			"database", dbName, "views", views, "error", read.refused)
 	}
 	tables := make(map[string]bool)
 	for table := range viewStorageOwners(read.objects) {
