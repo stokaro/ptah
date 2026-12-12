@@ -1802,21 +1802,33 @@ type columnBaseTypes struct {
 // holds for the held type and the one the desired schema declares for the
 // declared type, so the records name the base types. The declared type is
 // read as the server stores it first ([storedtype.Of]), so MySQL's
-// BOOLEAN is the tinyint a saved plan's statements read it as. The forward
-// conversion is read as a saved plan's statements are
+// BOOLEAN is the tinyint a saved plan's statements read it as. Each
+// direction is read as a saved plan's statements are
 // ([typechange.Engine.Conversion]): one this build cannot answer for, such as
-// one into a domain whose base type neither schema declares, is recorded
-// Unread, and the apply refuses it rather than let the server convert values
-// nobody read.
+// text converted to a number or one into a domain whose base type neither
+// schema declares, is recorded Unread, and the apply or the rollback refuses
+// it rather than let the server convert values nobody read. A rollback reads
+// the reverse record: without its Unread, a change from real to text wrote a
+// down file that converted the text back with no check, and `migrations down`
+// rounded the values written since the up (stokaro/ptah#7416).
 func typeChangeRounding(change, dbRawType, renderedType, dialect string, baseTypes columnBaseTypes) (forward, reverse *difftypes.Rounding) {
 	before, after := typeChangeOperands(change, dbRawType, renderedType, dialect)
 	before = baseTypes.held.Resolve(builtInsOf(dialect), before)
 	after = baseTypes.declared.Resolve(builtInsOf(dialect), storedtype.Of(dialect, after))
-	forward = roundingForTypes(before, after, dialect)
-	if _, _, unread := typeEngineOf(dialect).Conversion(builtInsOf(dialect), before, after); unread && forward == nil {
-		forward = &difftypes.Rounding{HeldType: strings.TrimSpace(before), DeclaredType: strings.TrimSpace(after), Unread: true}
+	return conversionRounding(before, after, dialect), conversionRounding(after, before, dialect)
+}
+
+// conversionRounding is the rounding of a conversion from before to after,
+// recorded Unread where this build cannot answer for the conversion
+// ([typechange.Engine.Conversion]), and nil where it keeps every value.
+func conversionRounding(before, after, dialect string) *difftypes.Rounding {
+	if rounding := roundingForTypes(before, after, dialect); rounding != nil {
+		return rounding
 	}
-	return forward, roundingForTypes(after, before, dialect)
+	if _, _, unread := typeEngineOf(dialect).Conversion(builtInsOf(dialect), before, after); unread {
+		return &difftypes.Rounding{HeldType: strings.TrimSpace(before), DeclaredType: strings.TrimSpace(after), Unread: true}
+	}
+	return nil
 }
 
 func roundingForTypes(before, after, dialect string) *difftypes.Rounding {
@@ -2709,30 +2721,30 @@ func gainedKeyNames(
 // scan, and its server rounded every value unread.
 //
 // Where the owner's provider states readings for the engine's type names
-// ([typechange.Engine.Readings]), a forward conversion this build still cannot
-// read, where one type holds digits, is recorded Unread, as typeChangeRounding
-// records it, and the apply refuses it. Without readings nothing tells a name
-// the engine spells its own way from one whose values nobody reads, so such a
-// conversion is planned as the owner answered it: recorded Unread, YDB's Int32
-// under Utf8, which keeps every value, would be refused on every engine whose
-// provider has not stated what its names hold.
+// ([typechange.Engine.Readings]), a conversion this build still cannot read,
+// where one type holds digits, is recorded Unread in either direction, as
+// typeChangeRounding records it, and the apply or the rollback refuses it. The
+// reverse record is what the down file reads: without it, YDB's Float declared
+// Utf8 wrote a down file that cast the text back with no check, and
+// `migrations down` cut 0.1234567891 to 0.12345679 (stokaro/ptah#7416).
+// Without readings nothing tells a name the engine spells its own way from one
+// whose values nobody reads, so such a conversion is planned as the owner
+// answered it: recorded Unread, YDB's Int32 under Utf8, which keeps every
+// value, would be refused on every engine whose provider has not stated what
+// its names hold.
 func applyColumnTypeReceipt(colDiff *difftypes.ColumnDiff, difference *schemacomparison.ColumnDifference, dialect string) {
 	applyColumnDifference(colDiff.Changes, "type", difference)
 	if difference.Relation != schemacomparison.ColumnChanged {
 		return
 	}
 	desired := storedtype.Of(dialect, difference.Desired)
-	colDiff.Rounding = roundingForTypes(difference.Current, desired, dialect)
-	colDiff.ReverseRounding = roundingForTypes(desired, difference.Current, dialect)
-	engine := typeEngineOf(dialect)
-	if colDiff.Rounding != nil || len(engine.Readings) == 0 {
+	if len(typeEngineOf(dialect).Readings) == 0 {
+		colDiff.Rounding = roundingForTypes(difference.Current, desired, dialect)
+		colDiff.ReverseRounding = roundingForTypes(desired, difference.Current, dialect)
 		return
 	}
-	if _, _, unread := engine.Conversion(builtInsOf(dialect), difference.Current, desired); unread {
-		colDiff.Rounding = &difftypes.Rounding{
-			HeldType: strings.TrimSpace(difference.Current), DeclaredType: strings.TrimSpace(desired), Unread: true,
-		}
-	}
+	colDiff.Rounding = conversionRounding(difference.Current, desired, dialect)
+	colDiff.ReverseRounding = conversionRounding(desired, difference.Current, dialect)
 }
 
 func applyColumnDifference(changes map[string]string, key string, difference *schemacomparison.ColumnDifference) {

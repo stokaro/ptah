@@ -168,3 +168,38 @@ func TestMigrationsDownKeepsFittingValuesE2E(t *testing.T) {
 		})
 	}
 }
+
+const (
+	rollbackRealTable = "CREATE TABLE prices (id int PRIMARY KEY, amount real);\n"
+	rollbackTextTable = "CREATE TABLE prices (id int PRIMARY KEY, amount text);\n"
+	rollbackTextRow   = "INSERT INTO prices VALUES (2, '0.1234567891');\n"
+	rollbackTextRead  = "SELECT string_agg(amount, ',' ORDER BY id) FROM prices"
+)
+
+// TestMigrationsDownRefusesTextBackToANumberE2E generates a change of a real
+// column to text, applies it, and writes a value real cannot hold. The up file
+// converts every value as it is; the down file casts the text back to real,
+// which Ptah reads no values of, so it carries the check that refuses it while
+// the column holds a value. Without it the down file cast 0.1234567891 to
+// 0.12345679 unread (stokaro/ptah#7416).
+func TestMigrationsDownRefusesTextBackToANumberE2E(t *testing.T) {
+	for _, surface := range rollbackSurfaces {
+		t.Run(surface.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := postgresServer.scratch(c, rollbackRealTable, rollbackInitialRow)
+			generated, dir := generate(c, roundingEngine{desired: rollbackTextTable}, target)
+			c.Assert(generated.ExitCode, qt.Equals, 0, outcome(generated))
+			hashRollbackDirectory(c, dir)
+			applied := surface.run(c, target, dir, "", surface.apply, nil)
+			c.Assert(applied.ExitCode, qt.Equals, 0, outcome(applied))
+			run(c, target, rollbackTextRow)
+
+			result := surface.run(c, target, dir, "", surface.down, nil)
+
+			c.Assert(result.ExitCode, qt.Equals, surface.failure, outcome(result))
+			c.Assert(result.Stderr, qt.Contains, checkRefusal)
+			c.Assert(result.Stderr, qt.Contains, "or ask for the change with "+surface.request)
+			c.Assert(read(c, target, rollbackTextRead), qt.Equals, "1.5,0.1234567891")
+		})
+	}
+}
