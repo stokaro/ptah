@@ -81,9 +81,9 @@ type Cleanup struct {
 
 // DropTail is the end of every DROP that Ptah's own cleanup runs on the
 // engine, whatever it drops: " SYNC" where Sync holds, then DropSettings,
-// each after one space. The zero value answers "". The drop of an object
-// that refuses dependents adds RESTRICT on its own; DropTail does not carry
-// it, since a DROP DATABASE takes no RESTRICT.
+// each after one space. The zero value answers "". It carries no RESTRICT,
+// since a DROP DATABASE takes none; [Cleanup.RelationDropTail] is the end of
+// a DROP TABLE or DROP VIEW, which does.
 func (c Cleanup) DropTail() string {
 	tail := ""
 	if c.Sync {
@@ -93,6 +93,18 @@ func (c Cleanup) DropTail() string {
 		tail += " " + c.DropSettings
 	}
 	return tail
+}
+
+// RelationDropTail is the end of a DROP TABLE or DROP VIEW that Ptah's own
+// cleanup runs on the engine: " RESTRICT" where Restrict holds, then
+// [Cleanup.DropTail]. RESTRICT comes first because it belongs to the drop
+// itself, and SYNC and the drop settings end every drop of the cleanup. The
+// zero value answers "".
+func (c Cleanup) RelationDropTail() string {
+	if c.Restrict {
+		return " RESTRICT" + c.DropTail()
+	}
+	return c.DropTail()
 }
 
 // validateCleanup checks the fields declared in this file.
