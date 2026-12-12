@@ -1303,15 +1303,15 @@ func TestSchemaRenderNamesASQLServerKeyPastASynonym_HappyPath(t *testing.T) {
 	sqlServerSyncedWith(c, database, desired)
 }
 
-// sqlServerNamespaceRows answers the tables, views, synonyms, sequences and
-// CHECKs of the database at url as `name type` rows joined by commas, in name
-// order. They share one namespace of a schema. The tables the migrations
+// sqlServerNamespaceRows answers the tables, views, synonyms, sequences,
+// scalar functions and CHECKs of the database at url as `name type` rows
+// joined by commas, in name order. They share one namespace of a schema. The tables the migrations
 // record their runs in are left out.
 func sqlServerNamespaceRows(c *qt.C, url string) string {
 	c.Helper()
 	return readCaseOnlyFact(c, url, `SELECT ISNULL(STRING_AGG(CONCAT(name, N' ', RTRIM(type)) COLLATE Latin1_General_BIN, N',')
 			WITHIN GROUP (ORDER BY name COLLATE Latin1_General_BIN), N'')
-		FROM sys.objects WHERE is_ms_shipped = 0 AND type IN ('U', 'V', 'SN', 'SO', 'C')
+		FROM sys.objects WHERE is_ms_shipped = 0 AND type IN ('U', 'V', 'SN', 'SO', 'FN', 'C')
 			AND name NOT LIKE N'ptah[_]%' AND name NOT LIKE N'schema[_]migrations%'`)
 }
 
@@ -1322,10 +1322,13 @@ func sqlServerNamespaceRows(c *qt.C, url string) string {
 // the holder before it creates the new object, and the down does the same the
 // other way round. A table s replaced with a synonym s (zts) and a synonym
 // replaced with a table (zst) each fail with error 2714 when the create runs
-// first. A CHECK s whose name a synonym that a new view reads takes (zck), and
-// a synonym t_n_check that a view reads whose name a CHECK takes (zckr), need
-// the CHECK dropped ahead of the views: the view resolves the synonym when it
-// is created, and the synonym exists only once the CHECK is gone.
+// first, and so does a view, a sequence or a function replaced with a synonym
+// or the other way round (k1 to k6); CREATE OR ALTER FUNCTION beside the
+// synonym fails too. A CHECK s whose name a synonym that a new view reads
+// takes (zck), and a synonym t_n_check that a view reads whose name a CHECK
+// takes (zckr), need the CHECK dropped ahead of the views: the view resolves
+// the synonym when it is created, and the synonym exists only once the CHECK
+// is gone.
 func TestMigrationsGiveASQLServerNameToAnotherKindOfObject_HappyPath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -1334,6 +1337,48 @@ func TestMigrationsGiveASQLServerNameToAnotherKindOfObject_HappyPath(t *testing.
 		up      string
 		down    string
 	}{
+		{
+			name:    "k1: a view s replaced with a synonym s",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE VIEW s AS SELECT id FROM dbo.u"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE SYNONYM s FOR dbo.u;\n",
+			up:      "s SN,u U",
+			down:    "s V,u U",
+		},
+		{
+			name:    "k2: a synonym s replaced with a view s",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE SYNONYM s FOR dbo.u"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE VIEW s AS SELECT id FROM dbo.u;\n",
+			up:      "s V,u U",
+			down:    "s SN,u U",
+		},
+		{
+			name:    "k3: a sequence s replaced with a synonym s",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE SEQUENCE s AS bigint START WITH 1"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE SYNONYM s FOR dbo.u;\n",
+			up:      "s SN,u U",
+			down:    "s SO,u U",
+		},
+		{
+			name:    "k4: a synonym s replaced with a sequence s",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE SYNONYM s FOR dbo.u"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE SEQUENCE s AS bigint START WITH 1;\n",
+			up:      "s SO,u U",
+			down:    "s SN,u U",
+		},
+		{
+			name:    "k5: a function s replaced with a synonym s",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE FUNCTION dbo.s() RETURNS int AS BEGIN RETURN 1 END"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE SYNONYM s FOR dbo.u;\n",
+			up:      "s SN,u U",
+			down:    "s FN,u U",
+		},
+		{
+			name:    "k6: a synonym s replaced with a function s",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE SYNONYM s FOR dbo.u"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE FUNCTION dbo.s() RETURNS int AS BEGIN RETURN 1 END;\n",
+			up:      "s FN,u U",
+			down:    "s SN,u U",
+		},
 		{
 			name:    "zts: a table s replaced with a synonym s",
 			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE s (id int PRIMARY KEY)"},
