@@ -58,8 +58,10 @@ func (guard) Validate(stmt string, scope replay.Scope) error {
 // profile can ([refuseChangedSettings]), one that cannot lift the limits
 // on a dropped table's size for Ptah's cleanup ([refuseFixedDropSizes]), one
 // on which the cleanup cannot ask which table holds a materialized view's rows
-// ([refuseFixedStorageUUIDSetting]), and one whose user cannot drop what the
-// run creates ([refuseMissingCleanupGrants]).
+// ([refuseFixedStorageUUIDSetting]), one whose user cannot drop what the
+// run creates ([refuseMissingCleanupGrants]), and one whose user may not read
+// the system tables the read of what the run creates needs
+// ([refuseUnreadableCatalog]).
 // Otherwise it reads where session places a table of a bare Replicated
 // MergeTree engine, the types of the session's settings and the overflow
 // modes that cut its limits, with the server's table functions and catalog
@@ -78,6 +80,9 @@ func (guard) ValidateSession(ctx context.Context, session replay.Session, scope 
 		return nil, err
 	}
 	if err := refuseMissingCleanupGrants(ctx, session, scope); err != nil {
+		return nil, err
+	}
+	if err := refuseUnreadableCatalog(ctx, session); err != nil {
 		return nil, err
 	}
 	reads, err := readRemoteReads(ctx, session, cuts)

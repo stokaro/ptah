@@ -252,9 +252,10 @@ func refuseFixedDropSizes(ctx context.Context, session replay.Session) error {
 // cleanup can tell which table holds each materialized view's rows: a read
 // under the clause the cleanup reads view storage with
 // ([chviewstorage.Settings]), so the precondition and the cleanup share one
-// predicate, the server's. Measured on 26.11 and 24.10, a settings profile
-// that pins the setting with CONST or READONLY refuses the clause with code
-// 452, and readonly = 1 refuses it with code 164.
+// predicate, the server's. Measured on 26.11 and 24.10, a constraint of the
+// settings profile that forbids the value 1 refuses the clause with code 452,
+// a CONST or READONLY one at 0 and a MAX 0 alike, and readonly = 1 refuses it
+// with code 164.
 func storageUUIDProbe() string {
 	return "SELECT toUInt64(1) " + chviewstorage.Settings
 }
@@ -284,7 +285,7 @@ func refuseFixedStorageUUIDSetting(ctx context.Context, session replay.Session) 
 			"and Ptah's cleanup reads with that clause which table holds each materialized view's rows; without "+
 			"it the cleanup after the replay refuses to drop a view that owns storage and leaves the replay's "+
 			"objects behind; give the dev connection a user whose settings profile lets %s change, with no "+
-			"CONST or READONLY constraint on it", chviewstorage.Settings, exception.Code, exception.Message,
+			"constraint that forbids the value 1", chviewstorage.Settings, exception.Code, exception.Message,
 			chviewstorage.UUIDSetting)}
 	case err != nil:
 		return fmt.Errorf("read whether the dev session can set %s: %w", chviewstorage.UUIDSetting,

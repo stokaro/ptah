@@ -40,13 +40,13 @@ func (replaySession) QueryRowContext(_ context.Context, query string, args ...an
 // the server's default replica path, of its Keeper connections, of the
 // settings the session changes, its probe of the cleanup's drop settings, of
 // its settings and of its MergeTree settings, its read of the server's version,
-// its check of the cleanup's grants and its probe of the setting the cleanup
-// reads view storage with. A query holding none of them is the MySQL or
-// MariaDB guard's.
+// its check of the cleanup's grants, its probe of the setting the cleanup
+// reads view storage with and its probes of the system tables the read after
+// a run needs. A query holding none of them is the MySQL or MariaDB guard's.
 var replaySessionMarkers = []string{
 	"standard_conforming_strings", "DB_NAME()", "HAS_DBACCESS", "system.databases", "default_replica_path",
 	"zookeeper_connection", "WHERE changed", "getSetting('readonly')", "system.settings", "system.merge_tree_settings",
-	"version()", "CHECK GRANT", "show_table_uuid_in_table_create_query_if_not_nil",
+	"version()", "CHECK GRANT", "show_table_uuid_in_table_create_query_if_not_nil", " WHERE 0",
 }
 
 // replaySessionAnswers are the rows of the session guards' queries, by the
@@ -80,6 +80,7 @@ var replaySessionAnswers = map[int]dataext.Row{
 	10: replaySessionRow{"26.11.1.1"},
 	11: countRow{},
 	12: countRow{},
+	13: countRow{},
 }
 
 type replaySessionRow []string

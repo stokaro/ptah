@@ -33,10 +33,9 @@ func clickHouseViewReaderQuery(
 		return dbtest.QueryResult{
 			Columns: []string{"table", "name", "type", "default_kind", "default_expression", "position", "comment"},
 		}, nil
-	case strings.Contains(query, "name = 'data_skipping_indices'"):
+	case strings.Contains(query, "FROM system.data_skipping_indices"):
 		return dbtest.QueryResult{
-			Columns: []string{"count()"},
-			Rows:    [][]driver.Value{{uint64(0)}},
+			Columns: []string{"table", "name", "expr", "type_full", "granularity"},
 		}, nil
 	case strings.Contains(query, "engine LIKE '%MergeTree'"):
 		return dbtest.QueryResult{Columns: []string{

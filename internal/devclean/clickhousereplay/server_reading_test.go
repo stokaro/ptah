@@ -116,10 +116,14 @@ type printingServer struct {
 	// nil, and uuidProbes records those probes, where it is not nil.
 	uuidSettingErr error
 	uuidProbes     *[]string
-	// enabledRoles and user are what enabledRoles() and currentUser()
-	// answer.
+	// enabledRoles, defaultRoles and user are what enabledRoles(),
+	// defaultRoles() and currentUser() answer.
 	enabledRoles []string
+	defaultRoles []string
 	user         string
+	// catalogErrs holds, by system table, the error the server answers the
+	// probe of a read of that table with; a table it does not hold is read.
+	catalogErrs map[string]error
 }
 
 func (s printingServer) QueryRowContext(_ context.Context, query string, args ...any) dataext.Row {
@@ -151,7 +155,14 @@ func (s printingServer) QueryRowContext(_ context.Context, query string, args ..
 	case strings.Contains(query, "version()"):
 		return answer{text: cmp.Or(s.version, "26.11.1.1")}
 	case strings.Contains(query, "enabledRoles()"):
-		return answer{roles: s.enabledRoles, text: s.user}
+		return answer{roles: s.enabledRoles, defaults: s.defaultRoles, text: s.user}
+	case strings.HasSuffix(query, " WHERE 0"):
+		for table, err := range s.catalogErrs {
+			if strings.Contains(query, " "+table+" ") {
+				return answer{err: err}
+			}
+		}
+		return answer{}
 	case strings.HasPrefix(query, "CHECK GRANT"):
 		if s.grantChecks != nil {
 			*s.grantChecks = append(*s.grantChecks, query)
@@ -179,8 +190,10 @@ type answer struct {
 	text  string
 	count uint64
 	err   error
-	// roles is the array a read of roles answers first, with text after it.
-	roles []string
+	// roles is the array a read of roles answers first, and defaults the
+	// array it answers second, with text after them.
+	roles    []string
+	defaults []string
 }
 
 func (a answer) Scan(dest ...any) error {
@@ -196,7 +209,12 @@ func (a answer) Scan(dest ...any) error {
 		*target = a.roles
 	}
 	for _, rest := range dest[1:] {
-		*rest.(*string) = a.text
+		switch target := rest.(type) {
+		case *[]string:
+			*target = a.defaults
+		case *string:
+			*target = a.text
+		}
 	}
 	return nil
 }

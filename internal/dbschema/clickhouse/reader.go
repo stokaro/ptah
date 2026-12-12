@@ -730,39 +730,19 @@ func (r *Reader) readColumnsByTable(ctx context.Context, dbName string) (map[str
 	return columnsByTable, nil
 }
 
-// skippingIndexTablePresent reports whether system.data_skipping_indices is
-// available on the connected server.
-func (r *Reader) skippingIndexTablePresent(ctx context.Context) (bool, error) {
-	var n uint64
-	err := r.db.QueryRowContext(ctx, `
-		SELECT count()
-		FROM system.tables
-		WHERE database = 'system' AND name = 'data_skipping_indices'
-	`).Scan(&n)
-	if err != nil {
-		return false, err
-	}
-	return n > 0, nil
-}
-
 // readSkippingIndexes reports every data-skipping index of the database and
 // what the read established about their settings. The type and granularity are
 // the ClickHouse owner's observation, attached as a facet.
 // system.data_skipping_indices lists every skipping index with its settings,
-// so a server that has it establishes them for the whole database, including
-// the absence of any index it does not list. Without it nothing is known.
+// so a read of it establishes them for the whole database, including the
+// absence of any index it does not list. Without it nothing is known: a
+// server without the table, or an account the server refuses the read for,
+// leaves the indexes uninspected, with the reason. A probe of system.tables
+// cannot tell the two apart from a table that exists: measured on 24.10 and
+// 26.11, system.tables lists a system table only to an account holding a
+// privilege on it, so an account whose grants name only its own database
+// sees no system.data_skipping_indices there.
 func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string, storage map[string]bool) ([]catalog.Index, schemaext.Knowledge, error) {
-	// system.data_skipping_indices was added in 21.x; on very old servers it
-	// is absent. Feature-detect by probing system.tables before querying so
-	// real failures aren't swallowed by an error-substring sniff.
-	present, err := r.skippingIndexTablePresent(ctx)
-	if err != nil {
-		return nil, schemaext.Knowledge{}, fmt.Errorf("clickhouse: detect system.data_skipping_indices: %w", err)
-	}
-	if !present {
-		return nil, schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the server has no system.data_skipping_indices table"}, nil
-	}
-
 	// system.data_skipping_indices exposes `granularity` as UInt64, and the
 	// owner's model keeps the whole range.
 	// type_full preserves parameters such as the set size or Bloom-filter
@@ -781,7 +761,13 @@ func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string, storage
 		WHERE database = ?
 		ORDER BY table, name
 	`, dbName)
-	if err != nil {
+	switch {
+	case isAccessDenied(err):
+		return nil, schemaext.Knowledge{State: schemaext.Uninspected,
+			Reason: "the account may not read system.data_skipping_indices, so the skipping indexes are unknown"}, nil
+	case isUnknownTable(err):
+		return nil, schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the server has no system.data_skipping_indices table"}, nil
+	case err != nil:
 		return nil, schemaext.Knowledge{}, fmt.Errorf("read system.data_skipping_indices with its type_full column, "+
 			"which every release line Ptah tests (24.10 through 26.9) has; a server without it is not supported: %w", err)
 	}

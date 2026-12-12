@@ -312,13 +312,42 @@ cleanup after the run cannot drop what the run created. ClickHouse 24.10 has no
 `CHECK GRANT`, and a user there cannot read `system.grants` or
 `system.role_grants` (code 497), so on 24.10 the check reads the statements
 `SHOW GRANTS` prints for the user and for each role `enabledRoles()` names. A
-privilege counts when the user holds it or a role enabled in the session does.
+privilege counts when the user holds it or a role enabled in the session does,
+each with its own grants and revokes, as the server counts them: a `REVOKE` of
+the user takes nothing from a role. A `*` is a pattern only outside
+backquotes, as the server prints it: `` `dev-*`.* `` names the database
+`dev-*`, and `` `dev-`*.* `` every database whose name begins with `dev-`. A
+grant the check cannot read gives nothing, and a `REVOKE` it cannot read takes
+away each privilege it names, or every DROP privilege where it cannot read the
+names. `SHOW GRANTS FINAL` is not used, because on 24.10 and 26.11 it merges
+the grants of a role the user holds but has not enabled. Two grantees that
+each hold a privilege on part of the dev database are not combined, so 24.10
+refuses such a user although the server would let it drop; 26.11's
+`CHECK GRANT` accepts it.
+
 A granted role that is not a default role is not enabled in the session, and
-on both lines the refusal names it:
+on both lines the refusal names it. `SET DEFAULT ROLE` replaces the user's
+default roles, so the statement the refusal gives lists the default roles the
+user has first:
 
 ```text
-error: checkpoint generation failed: the dev connection's user cannot drop what the run creates in database `dev`, and the cleanup after the run drops every table, view and dictionary there; grant SHOW DATABASES, SHOW TABLES, DROP TABLE, DROP VIEW, DROP DICTIONARY on `dev`.* to that user, or to a role of that user that is a default role (SET DEFAULT ROLE); the user holds `dropper`, which is not enabled: SET DEFAULT ROLE `dropper` TO `app` enables it in every session
+error: checkpoint generation failed: the dev connection's user cannot drop what the run creates in database `dev`, and the cleanup after the run drops every table, view and dictionary there; grant SHOW DATABASES, SHOW TABLES, DROP TABLE, DROP VIEW, DROP DICTIONARY on `dev`.* to that user, or to a role of that user that is a default role (SET DEFAULT ROLE); the user holds `dropper`, which is not enabled: SET DEFAULT ROLE `creator`, `dropper` TO `app` enables it in every session and keeps the default roles the user has
 ```
+
+The replay reads back what it created, and takes the skipping indexes from
+`system.data_skipping_indices` and the refresh schedules from
+`system.view_refreshes`. Under the server's default access control
+(`select_from_system_db_requires_grant`), a user whose grants name only its
+dev database may not read either table (code 497, measured on 24.10 and
+26.11), and the read reports what it could not read as unknown, so a
+checkpoint would leave a skipping index out, or write a view without its
+`REFRESH` clause. Before the run creates anything, Ptah runs
+`SELECT count() FROM <table> WHERE 0` on each table and refuses a session the
+server refuses either read on, naming the tables to grant `SELECT` on. The
+read also takes `system.merge_tree_settings` for a nullable sorting key and
+`system.server_settings` for a `Replicated` engine without arguments; a
+refused read of those fails the run with the server's message, and the
+cleanup after it still runs.
 
 The narrower reset used by shadow verification, by the `schema apply` dev
 rehearsal, by checkpoints, by `schema clean` and by `db drop-all` removes every
@@ -945,7 +974,8 @@ table is refused before it drops anything, on both lines, and so is its
 
 Ptah asks for the UUID with the query setting
 `show_table_uuid_in_table_create_query_if_not_nil = 1`. A session that may not
-change settings (`readonly = 1`, or a `READONLY` constraint on that setting)
+change settings (`readonly = 1`, or a constraint of the settings profile that
+forbids the value 1, such as `READONLY` or `MAX 0`)
 refuses it, with code 164 or 452, and the error says which of the two forbids
 the setting. A read on such a session takes the storage by the name the server
 gives it and logs a warning that names each view it read that way. A cleanup
@@ -956,8 +986,8 @@ Before the history runs, the replay also runs `SELECT toUInt64(1) SETTINGS
 show_table_uuid_in_table_create_query_if_not_nil = 1` on the dev session, and
 refuses a session the server refuses it on: without the setting, the cleanup
 after the replay would refuse to drop a view that owns storage and leave the
-replay's objects behind. A session it cannot read the answer from for another
-reason, such as a missing grant, is not refused by this check.
+replay's objects behind. Any other failure of the probe stops the run with
+that error.
 
 Before the history runs, the replay runs the cleanup's clause on the dev
 session itself, as `SELECT toUInt64(getSetting('readonly')) SETTINGS
@@ -2056,7 +2086,10 @@ stored `CAST(a, 'Int32')` are one key.
 Database inspection reads the type with its parameters, from the `type_full`
 column, and the granularity from `system.data_skipping_indices`. A server whose
 catalog has no `type_full` column is refused with a message that names the
-column; every release line Ptah tests has it. HCL and Go output write the
+column; every release line Ptah tests has it. An account the server refuses
+`system.data_skipping_indices` to reads the database all the same, with the
+skipping indexes unknown and a reason saying the account may not read the
+table. HCL and Go output write the
 settings as ClickHouse platform properties. A ClickHouse `ADD INDEX` or
 `DROP INDEX` operation sent to another target is refused. See the
 [ClickHouse skipping-index reference](https://clickhouse.com/docs/reference/statements/alter/skipping-index).

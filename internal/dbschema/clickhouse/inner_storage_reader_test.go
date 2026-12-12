@@ -16,19 +16,14 @@ import (
 	"ptah.run/internal/dbschema/dbtest"
 )
 
-// clickHouseIndexPresentReaderQuery answers like clickHouseViewReaderQuery but
-// reports system.data_skipping_indices as present, so the index read is issued
-// and its SQL can be inspected.
+// clickHouseIndexPresentReaderQuery answers like clickHouseViewReaderQuery,
+// with no skipping index, so the index read is issued and its SQL can be
+// inspected.
 func clickHouseIndexPresentReaderQuery(
 	query string,
 	args []driver.NamedValue,
 ) (dbtest.QueryResult, error) {
 	switch {
-	case strings.Contains(query, "name = 'data_skipping_indices'"):
-		return dbtest.QueryResult{
-			Columns: []string{"count()"},
-			Rows:    [][]driver.Value{{uint64(1)}},
-		}, nil
 	case strings.Contains(query, "FROM system.data_skipping_indices"):
 		return dbtest.QueryResult{
 			Columns: []string{"table", "name", "expr", "type_full", "granularity"},

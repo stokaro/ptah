@@ -476,14 +476,15 @@ func TestSessionGuardValidateSession_HappyPathDropSettingsProbe(t *testing.T) {
 // materialized view's rows, with the cleanup's own clause, so a session whose
 // settings profile pins the setting is refused before the history runs, on
 // every run: without the setting the cleanup after the replay refuses and
-// leaves the replay's objects. A CONST or READONLY constraint fails the clause
-// with code 452, and read-only mode with code 164.
+// leaves the replay's objects. A constraint that forbids the value 1 fails the
+// clause with code 452, a CONST one and a MAX 0 alike, measured on 24.10 and
+// 26.11, and read-only mode with code 164.
 func TestSessionGuardValidateSession_FailurePathStorageUUIDSetting(t *testing.T) {
 	const constrained = `the server refuses SETTINGS show_table_uuid_in_table_create_query_if_not_nil = 1 on the ` +
 		`dev session \(code 452: %s\), and Ptah's cleanup reads with that clause which table holds each ` +
 		`materialized view's rows; without it the cleanup after the replay refuses to drop a view that owns ` +
 		`storage and leaves the replay's objects behind; give the dev connection a user whose settings profile ` +
-		`lets show_table_uuid_in_table_create_query_if_not_nil change, with no CONST or READONLY constraint on it`
+		`lets show_table_uuid_in_table_create_query_if_not_nil change, with no constraint that forbids the value 1`
 	const readOnly = `the dev session may not change show_table_uuid_in_table_create_query_if_not_nil in ` +
 		`read-only mode \(code 164: %s\), and Ptah's cleanup sets it to read which table holds each ` +
 		`materialized view's rows; without it the cleanup after the replay refuses to drop a view that owns ` +
@@ -498,6 +499,11 @@ func TestSessionGuardValidateSession_FailurePathStorageUUIDSetting(t *testing.T)
 			name:    "a CONST constraint",
 			err:     &clickhousedriver.Exception{Code: 452, Message: "Setting show_table_uuid_in_table_create_query_if_not_nil should not be changed"},
 			wantErr: fmt.Sprintf(constrained, "Setting show_table_uuid_in_table_create_query_if_not_nil should not be changed"),
+		},
+		{
+			name:    "a MAX 0 constraint",
+			err:     &clickhousedriver.Exception{Code: 452, Message: "Setting show_table_uuid_in_table_create_query_if_not_nil shouldn't be greater than false"},
+			wantErr: fmt.Sprintf(constrained, "Setting show_table_uuid_in_table_create_query_if_not_nil shouldn't be greater than false"),
 		},
 		{
 			name:    "read-only mode",

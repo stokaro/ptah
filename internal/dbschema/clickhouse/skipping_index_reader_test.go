@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
@@ -106,14 +107,47 @@ func TestSkippingIndexReaderAttachesOwnedSettings(t *testing.T) {
 
 // TestSkippingIndexReaderWithoutTheCatalogTableClaimsNothing keeps an old
 // server's missing catalog table from reading as "no index has settings".
+// TestSkippingIndexReaderWithoutTheCatalogTableClaimsNothing pins a read of
+// system.data_skipping_indices that the server answers with an error the read
+// can name: the table is missing, or the account may not read it, which a
+// user whose grants name only its database meets on 24.10 and 26.11. The
+// indexes are reported uninspected, with the reason, and the read goes on.
 func TestSkippingIndexReaderWithoutTheCatalogTableClaimsNothing(t *testing.T) {
-	c := qt.New(t)
-	db := dbtest.OpenOneConnection(t, settingsReaderQuery("MergeTree ORDER BY id"))
-	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
-	c.Assert(err, qt.IsNil)
-	c.Assert(schema.Indexes, qt.HasLen, 0)
-	subject := objectidentity.NewBuilder(identifier.ForDialect("clickhouse")).IndexParts("", "events", "idx_value")
-	c.Assert(schema.FeatureCoverage.Lookup(chschema.IndexKind, subject).State, qt.Equals, schemaext.Uninspected)
+	tests := []struct {
+		name       string
+		err        error
+		wantReason string
+	}{
+		{
+			name:       "the server has no such table",
+			err:        &clickhousedriver.Exception{Code: 60, Message: "Unknown table expression identifier 'system.data_skipping_indices'"},
+			wantReason: "the server has no system.data_skipping_indices table",
+		},
+		{
+			name:       "the account may not read it",
+			err:        &clickhousedriver.Exception{Code: 497, Message: "Not enough privileges"},
+			wantReason: "the account may not read system.data_skipping_indices, so the skipping indexes are unknown",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := dbtest.OpenOneConnection(t, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+				if strings.Contains(query, "FROM system.data_skipping_indices") {
+					return dbtest.QueryResult{}, test.err
+				}
+				return settingsReaderQuery("MergeTree ORDER BY id")(query, args)
+			})
+
+			schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(schema.Indexes, qt.HasLen, 0)
+			subject := objectidentity.NewBuilder(identifier.ForDialect("clickhouse")).IndexParts("", "events", "idx_value")
+			c.Assert(schema.FeatureCoverage.Lookup(chschema.IndexKind, subject), qt.DeepEquals,
+				schemaext.Knowledge{State: schemaext.Uninspected, Reason: test.wantReason})
+		})
+	}
 }
 
 func TestSkippingIndexReaderRefusesAnIncompleteRow(t *testing.T) {

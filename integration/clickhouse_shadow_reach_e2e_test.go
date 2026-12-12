@@ -1640,9 +1640,10 @@ func TestCheckpointShadowReplaysOnABoundedConnectionE2E(t *testing.T) {
 }
 
 // profileUser creates a settings profile that sets settings, and a user with
-// it who holds every privilege on the database shadow names, drops both when
-// the test ends, and returns shadow connected as that user: a user and a
-// profile outlive the database.
+// it who holds every privilege on the database shadow names and may read the
+// system tables the read after a run needs, drops both when the test ends,
+// and returns shadow connected as that user: a user and a profile outlive the
+// database.
 func profileUser(c *qt.C, adminURL, shadow, settings string) string {
 	c.Helper()
 	admin := connectDevDialect(c, adminURL)
@@ -1652,6 +1653,8 @@ func profileUser(c *qt.C, adminURL, shadow, settings string) string {
 		"CREATE SETTINGS PROFILE " + name + " SETTINGS " + settings,
 		"CREATE USER " + name + " IDENTIFIED BY '" + connectingRolePassword + "' SETTINGS PROFILE '" + name + "'",
 		"GRANT ALL ON " + database + ".* TO " + name,
+		"GRANT SELECT ON system.data_skipping_indices TO " + name,
+		"GRANT SELECT ON system.view_refreshes TO " + name,
 	} {
 		_, err := admin.ExecContext(c.Context(), statement)
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
@@ -1981,12 +1984,119 @@ func TestCheckpointShadowRefusesAUserThatCannotDropE2E(t *testing.T) {
 	}
 }
 
-// A dev user whose default role holds the DROP privileges passes the check on
-// both lines: the checkpoint replays its history and the cleanup after it
-// leaves the database empty. On 24.10 the privileges are read from SHOW GRANTS
-// FOR the role, which enabledRoles() names. The user also holds ALTER UPDATE,
-// which the replay records each migration's state with.
+// A dev user that can drop what the run creates passes the check on both
+// lines, with and without a drop limit: the checkpoint replays its history
+// and the cleanup after it leaves the database empty. One user's default role
+// holds the DROP privileges; on 24.10 they are read from SHOW GRANTS FOR the
+// role, which enabledRoles() names. The other holds DROP on every database,
+// revokes it on the dev database, and holds it there again through its
+// default role: the server gives a session what the user holds and what each
+// enabled role holds, so the user's revoke takes nothing from the role, and
+// the 24.10 check reads each grantee on its own. Pooled into one set, the
+// revoke cancels the role's grant and the session is refused. Each user also
+// holds ALTER UPDATE, which the replay records each migration's state with,
+// and may read the system tables the read after the run needs.
 func TestCheckpointShadowAcceptsAUserWhoseDefaultRoleCanDropE2E(t *testing.T) {
+	defaultRole := append(slices.Concat(dropRoleUser, catalogReader),
+		"GRANT ALTER UPDATE ON {db}.* TO {user}", "SET DEFAULT ROLE {role} TO {user}")
+	revokedThenRole := slices.Concat([]string{
+		"CREATE ROLE {role}",
+		"GRANT DROP TABLE, DROP VIEW, DROP DICTIONARY ON {db}.* TO {role}",
+		"CREATE USER {user} IDENTIFIED BY '" + connectingRolePassword + "'",
+		"GRANT CREATE, INSERT, SELECT, ALTER UPDATE ON {db}.* TO {user}",
+		"GRANT DROP ON *.* TO {user}",
+		"REVOKE DROP TABLE, DROP VIEW, DROP DICTIONARY ON {db}.* FROM {user}",
+		"GRANT {role} TO {user}",
+		"SET DEFAULT ROLE {role} TO {user}",
+	}, catalogReader)
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+		grants []string
+	}{
+		{name: "26.11/a default role", engine: dbtarget.ClickHouse, grants: defaultRole},
+		{name: "24.10/a default role", engine: dbtarget.ClickHouse2410, grants: defaultRole},
+		{name: "26.11 with a drop limit/a default role", engine: dbtarget.ClickHouseDropLimit, grants: defaultRole},
+		{name: "24.10 with a drop limit/a default role", engine: dbtarget.ClickHouse2410DropLimit, grants: defaultRole},
+		{name: "26.11/a revoke of the user and a default role", engine: dbtarget.ClickHouse, grants: revokedThenRole},
+		{name: "24.10/a revoke of the user and a default role", engine: dbtarget.ClickHouse2410, grants: revokedThenRole},
+		{name: "26.11 with a drop limit/a revoke of the user and a default role", engine: dbtarget.ClickHouseDropLimit, grants: revokedThenRole},
+		{name: "24.10 with a drop limit/a revoke of the user and a default role", engine: dbtarget.ClickHouse2410DropLimit, grants: revokedThenRole},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			names := grantedDevUser(c, adminURL, databaseNameOf(c, shadow), test.grants)
+			dir := writeStepDirectory(c, [][]string{{"CREATE TABLE t (x UInt64) ENGINE = MergeTree ORDER BY x"}})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", connectedAs(c, shadow, names.Replace("{user}")), "--dry-run")
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(catalogReadBack(c, adminURL, []string{
+				"SELECT name FROM system.tables WHERE database = '" + databaseNameOf(c, shadow) + "'",
+			}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// On 24.10 the check reads the grant statements SHOW GRANTS prints, and a * in
+// them is a pattern only outside backquotes: the server prints `dev-*`.* for
+// the database named dev-*, and `dev-`*.* for every database beginning with
+// dev-. The dev database here is named with a dash, so the server quotes it.
+// A user whose DROP privileges name the database `<dev>-*` cannot drop in the
+// dev database, and neither can one whose DROP on every database is revoked
+// on the pattern `<dev>-`*; both are refused before the history runs, on both
+// lines and with a drop limit, and the database stays empty. Read as a
+// pattern, the first passes the check and the second's revoke is lost: the
+// replay runs, the cleanup fails with code 497, and the history's tables stay.
+func TestCheckpointShadowRefusesAQuotedGrantThatCannotDropE2E(t *testing.T) {
+	const refused = "(?s).*the dev connection's user cannot drop what the run creates in database `{db}`, and the " +
+		"cleanup after the run drops every table, view and dictionary there; grant .*"
+	quotedName := slices.Concat(quotedDevUser, []string{"GRANT DROP TABLE, DROP VIEW, DROP DICTIONARY ON `{dbstem}*`.* TO {user}"})
+	quotedRevoke := slices.Concat(quotedDevUser, []string{"GRANT DROP ON *.* TO {user}", "REVOKE DROP TABLE ON `{dbstem}`*.* FROM {user}"})
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+		grants []string
+	}{
+		{name: "26.11/a database named with a star", engine: dbtarget.ClickHouse, grants: quotedName},
+		{name: "24.10/a database named with a star", engine: dbtarget.ClickHouse2410, grants: quotedName},
+		{name: "24.10 with a drop limit/a database named with a star", engine: dbtarget.ClickHouse2410DropLimit, grants: quotedName},
+		{name: "26.11/a revoke on a pattern with a quoted prefix", engine: dbtarget.ClickHouse, grants: quotedRevoke},
+		{name: "24.10/a revoke on a pattern with a quoted prefix", engine: dbtarget.ClickHouse2410, grants: quotedRevoke},
+		{name: "24.10 with a drop limit/a revoke on a pattern with a quoted prefix", engine: dbtarget.ClickHouse2410DropLimit, grants: quotedRevoke},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := dashedDevDatabase(c, adminURL)
+			names := grantedDevUser(c, adminURL, databaseNameOf(c, shadow), test.grants)
+			dir := writeStepDirectory(c, [][]string{{"CREATE TABLE t (x UInt64) ENGINE = MergeTree ORDER BY x"}})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", connectedAs(c, shadow, names.Replace("{user}")), "--dry-run")
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, names.Replace(refused))
+			c.Assert(catalogReadBack(c, adminURL, []string{
+				"SELECT name FROM system.tables WHERE database = '" + databaseNameOf(c, shadow) + "'",
+			}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// The refusal of a user whose DROP role is not a default role names the
+// statement that enables it, and that statement keeps the default role the
+// user creates its tables with: SET DEFAULT ROLE replaces the user's default
+// roles, so naming the idle role alone would leave the next run without
+// CREATE. Run as given, the statement lets the next checkpoint replay its
+// history and clean up after it, on both lines.
+func TestCheckpointShadowRemedyKeepsTheDefaultRolesE2E(t *testing.T) {
+	const remedy = "SET DEFAULT ROLE `{role2}`, `{role}` TO `{user}`"
 	tests := []struct {
 		name   string
 		engine dbtarget.Engine
@@ -1999,19 +2109,145 @@ func TestCheckpointShadowAcceptsAUserWhoseDefaultRoleCanDropE2E(t *testing.T) {
 			c := qt.New(t)
 			adminURL := dbtarget.URL(c, test.engine)
 			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
-			names := grantedDevUser(c, adminURL, databaseNameOf(c, shadow), append(slices.Clone(dropRoleUser),
-				"GRANT ALTER UPDATE ON {db}.* TO {user}", "SET DEFAULT ROLE {role} TO {user}"))
+			names := grantedDevUser(c, adminURL, databaseNameOf(c, shadow), slices.Concat([]string{
+				"CREATE ROLE {role}",
+				"GRANT DROP TABLE, DROP VIEW, DROP DICTIONARY ON {db}.* TO {role}",
+				"CREATE ROLE {role2}",
+				"GRANT CREATE, INSERT, SELECT, ALTER UPDATE ON {db}.* TO {role2}",
+				"CREATE USER {user} IDENTIFIED BY '" + connectingRolePassword + "'",
+				"GRANT {role}, {role2} TO {user}",
+				"SET DEFAULT ROLE {role2} TO {user}",
+			}, catalogReader))
 			dir := writeStepDirectory(c, [][]string{{"CREATE TABLE t (x UInt64) ENGINE = MergeTree ORDER BY x"}})
+			shadowAsUser := connectedAs(c, shadow, names.Replace("{user}"))
 
-			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-				"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", connectedAs(c, shadow, names.Replace("{user}")), "--dry-run")
+			refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", shadowAsUser, "--dry-run")
+			_, err := connectDevDialect(c, adminURL).ExecContext(c.Context(), names.Replace(remedy))
+			c.Assert(err, qt.IsNil)
+			replayed := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", shadowAsUser, "--dry-run")
 
-			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0, historyComment(refused))
+			c.Assert(refused.Stderr, qt.Contains, names.Replace("; the user holds `{role}`, which is not enabled: "+remedy+
+				" enables it in every session and keeps the default roles the user has"))
+			c.Assert(replayed.ExitCode, qt.Equals, 0, historyComment(replayed))
 			c.Assert(catalogReadBack(c, adminURL, []string{
 				"SELECT name FROM system.tables WHERE database = '" + databaseNameOf(c, shadow) + "'",
 			}), qt.DeepEquals, [][]string{{}})
 		})
 	}
+}
+
+// A dev user that may not read system.data_skipping_indices and
+// system.view_refreshes is refused before the history runs, and the database
+// stays empty: the read after the run takes skipping indexes and refresh
+// schedules from them. Measured on 24.10 and 26.11, such a user's checkpoint
+// without the check leaves a history's skipping index out and exits 0.
+func TestCheckpointShadowRefusesAUserThatCannotReadTheCatalogE2E(t *testing.T) {
+	const refused = "(?s).*the dev connection's user may not read system.data_skipping_indices and " +
+		"system.view_refreshes \\(code 497\\), from which Ptah reads the skipping indexes and refresh schedules of what " +
+		"the run creates;.* grant SELECT on system.data_skipping_indices and system.view_refreshes to that user.*"
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			names := grantedDevUser(c, adminURL, databaseNameOf(c, shadow), dropUser)
+			dir := writeStepDirectory(c, [][]string{{indexedTable}})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", connectedAs(c, shadow, names.Replace("{user}")), "--dry-run")
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, refused)
+			c.Assert(catalogReadBack(c, adminURL, []string{
+				"SELECT name FROM system.tables WHERE database = '" + databaseNameOf(c, shadow) + "'",
+			}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// A dev user granted SELECT on the system tables the read after a run needs
+// gets a checkpoint that carries the history's skipping index, on both lines
+// and with a drop limit.
+func TestCheckpointShadowKeepsTheSkippingIndexOfAUserThatReadsTheCatalogE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+		{name: "26.11 with a drop limit", engine: dbtarget.ClickHouseDropLimit},
+		{name: "24.10 with a drop limit", engine: dbtarget.ClickHouse2410DropLimit},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			names := grantedDevUser(c, adminURL, databaseNameOf(c, shadow), slices.Concat(dropUser, catalogReader))
+			dir := writeStepDirectory(c, [][]string{{indexedTable}})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", connectedAs(c, shadow, names.Replace("{user}")), "--dry-run")
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(got.Stdout, qt.Contains, "ADD INDEX `s_bf` s TYPE bloom_filter(0.01) GRANULARITY 2")
+			c.Assert(catalogReadBack(c, adminURL, []string{
+				"SELECT name FROM system.tables WHERE database = '" + databaseNameOf(c, shadow) + "'",
+			}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// indexedTable is a table with a skipping index.
+const indexedTable = "CREATE TABLE t (x UInt64, s String, INDEX s_bf s TYPE bloom_filter(0.01) GRANULARITY 2) " +
+	"ENGINE = MergeTree ORDER BY x"
+
+// catalogReader lets the user read the system tables the read after a run
+// takes skipping indexes and refresh schedules from.
+var catalogReader = []string{
+	"GRANT SELECT ON system.data_skipping_indices TO {user}",
+	"GRANT SELECT ON system.view_refreshes TO {user}",
+}
+
+// dropUser creates a user that holds on the dev database what a replay and
+// its cleanup need, and no privilege on a system table.
+var dropUser = []string{
+	"CREATE USER {user} IDENTIFIED BY '" + connectingRolePassword + "'",
+	"GRANT CREATE, INSERT, SELECT, ALTER UPDATE, DROP TABLE, DROP VIEW, DROP DICTIONARY ON {db}.* TO {user}",
+}
+
+// quotedDevUser creates a user that holds on a dev database named with a dash
+// what a replay needs but the DROP privileges, and may read the system tables
+// the read after the run needs; a statement after it says what it may drop.
+var quotedDevUser = slices.Concat([]string{
+	"CREATE USER {user} IDENTIFIED BY '" + connectingRolePassword + "'",
+	"GRANT CREATE, INSERT, SELECT, ALTER UPDATE ON `{db}`.* TO {user}",
+}, catalogReader)
+
+// dashedDevDatabase creates a database whose name ends with -q, which the
+// server quotes wherever it prints the name, drops it when the test ends, and
+// returns adminURL naming it.
+func dashedDevDatabase(c *qt.C, adminURL string) string {
+	c.Helper()
+	admin := connectDevDialect(c, adminURL)
+	name := devDialectScratchName() + "-q"
+	_, err := admin.ExecContext(c.Context(), "CREATE DATABASE `"+name+"`")
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() {
+		_, dropErr := admin.ExecContext(context.WithoutCancel(c.Context()), "DROP DATABASE IF EXISTS `"+name+"` SYNC")
+		c.Check(dropErr, qt.IsNil)
+	})
+	return renameInPath(c, adminURL, name)
 }
 
 // dropLessUser creates a user granted CREATE, INSERT and SELECT on the dev
@@ -2033,15 +2269,17 @@ var dropRoleUser = []string{
 }
 
 // grantedDevUser runs statements on the server adminURL names, with {db}
-// standing for database and {user} and {role} for names derived from it, and
-// drops the user and the role when the test ends. It returns the replacer of
-// those names.
+// standing for database, {dbstem} for database without its last character,
+// and {user}, {role} and {role2} for names derived from it, and drops the user
+// and the roles when the test ends. It returns the replacer of those names.
 func grantedDevUser(c *qt.C, adminURL, database string, statements []string) *strings.Replacer {
 	c.Helper()
-	names := strings.NewReplacer("{db}", database, "{user}", "ptah_"+database, "{role}", "ptah_role_"+database)
+	bare := strings.ReplaceAll(database, "-", "_")
+	names := strings.NewReplacer("{dbstem}", database[:len(database)-1], "{db}", database, "{user}", "ptah_"+bare,
+		"{role2}", "ptah_role2_"+bare, "{role}", "ptah_role_"+bare)
 	admin := connectDevDialect(c, adminURL)
 	c.Cleanup(func() {
-		for _, statement := range []string{"DROP USER IF EXISTS {user}", "DROP ROLE IF EXISTS {role}"} {
+		for _, statement := range []string{"DROP USER IF EXISTS {user}", "DROP ROLE IF EXISTS {role}", "DROP ROLE IF EXISTS {role2}"} {
 			_, err := admin.ExecContext(context.WithoutCancel(c.Context()), names.Replace(statement))
 			c.Check(err, qt.IsNil)
 		}
@@ -2961,6 +3199,8 @@ func impersonatedUser(c *qt.C, adminURL, shadow string) (target, connection stri
 		"CREATE USER " + impersonator + " IDENTIFIED BY '" + connectingRolePassword + "'",
 		"GRANT ALL ON " + database + ".* TO " + target,
 		"GRANT ALL ON " + database + ".* TO " + impersonator,
+		"GRANT SELECT ON system.data_skipping_indices TO " + impersonator,
+		"GRANT SELECT ON system.view_refreshes TO " + impersonator,
 		"GRANT IMPERSONATE ON " + target + " TO " + impersonator,
 	} {
 		_, err := admin.ExecContext(c.Context(), statement)
