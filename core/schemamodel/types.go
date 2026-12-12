@@ -263,17 +263,20 @@ type Field struct {
 	// pinned Atlas community binary refuses the bare identifier
 	// (`There is no type named "USER_DEFINED"`) and accepts only the call.
 	TypeRawSQL bool
-	// TypeIsDeclaredText records that Type is the text an author wrote, read
-	// back from a catalog that stored it verbatim rather than resolving it.
+	// TypeIsDeclaredText records that Type names a type of the target engine
+	// as it stands: read back from a catalog that stored it verbatim rather
+	// than resolving it, or read from a SQL file written for an engine whose
+	// renderer maps portable type names.
 	//
-	// SQLite is the only engine where a read can say that. A renderer honors
-	// it by writing the type as it stands instead of canonicalizing the
-	// spelling: a description that rewrote `VARCHAR(80)` to `TEXT` would
-	// replay as a different table, and the comparison then planned a rebuild
-	// that changed nothing (stokaro/ptah#2040).
+	// A renderer honors it by writing the type as it stands instead of
+	// canonicalizing the spelling: a description that rewrote `VARCHAR(80)`
+	// to `TEXT` would replay as a different table, and the comparison then
+	// planned a rebuild that changed nothing (stokaro/ptah#2040). A SQL Server
+	// file's varchar(20) is SQL Server's single-byte varchar, where the
+	// portable mapping writes NVARCHAR(20).
 	//
-	// A declaration a person wrote never carries it, so a Go or HCL schema
-	// still renders through the dialect's canonical spelling.
+	// A Go, YAML or HCL declaration never carries it, so it still renders
+	// through the dialect's canonical spelling.
 	//
 	// `omitzero` is load-bearing rather than cosmetic, for the reason
 	// [Database.NotDescribed] gives: this struct's JSON encoding IS the

@@ -150,6 +150,11 @@ func fieldFromColumn(column *ast.ColumnNode, structName, sourcePlatform string) 
 		Comment: column.Comment,
 	}
 
+	// A type a SQL Server file declares means what SQL Server means by it:
+	// varchar(20) is one byte per character, where the portable mapping writes
+	// NVARCHAR(20) for a schema written for several engines (stokaro/ptah#7372).
+	field.TypeIsDeclaredText = factsOf(sourcePlatform).typesNamedForEngine && strings.TrimSpace(column.Type) != ""
+
 	// PostgreSQL identity columns are implicitly NOT NULL, even when the SQL
 	// omits that clause. Preserve the server semantics in desired-state diffs.
 	if factsOf(sourcePlatform).columns.IdentityNotNull && column.IdentityGeneration != "" {
