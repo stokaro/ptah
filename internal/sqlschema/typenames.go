@@ -37,8 +37,8 @@ const (
 // the engine's own, written and compared as it stands
 // ([ast.ColumnNode.TypeIsDeclaredText]), where typeNames reads them so and
 // the dialect's renderer would otherwise map them. A name the engine has no
-// type of is refused with the statement that declares it, before any of the
-// document is converted.
+// type of is refused at the position of the type, before any of the document
+// is converted.
 func takeEngineTypeNames(statements *ast.StatementList, notes parseNotes, dialect string, typeNames TypeNames) error {
 	if typeNames != EngineTypeNames || !factsOf(dialect).typesNamedForEngine {
 		return nil
@@ -46,6 +46,9 @@ func takeEngineTypeNames(statements *ast.StatementList, notes parseNotes, dialec
 	for _, statement := range statements.Statements {
 		for _, column := range declaredColumns(statement) {
 			if err := takeEngineTypeName(column); err != nil {
+				if start, found := notes.ColumnTypeStart(column); found {
+					return &positionedRefusal{start: start, err: err}
+				}
 				if start, found := notes.StatementStart(statement); found {
 					return &positionedRefusal{start: start, err: err}
 				}

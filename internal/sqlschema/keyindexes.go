@@ -74,6 +74,7 @@ type parseNotes interface {
 	DeclaredConstraint(operation *ast.ExtensionAlterOperation) *ast.OwnedIndexConstraint
 	OwnerStatement(statement *ast.ExtensionStatement) (parser.OwnerStatement, bool)
 	StatementStart(node ast.Node) (int, bool)
+	ColumnTypeStart(column *ast.ColumnNode) (int, bool)
 }
 
 // foreignKeyIndex reports whether the parse found index named by a foreign key

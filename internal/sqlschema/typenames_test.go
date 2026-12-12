@@ -81,8 +81,10 @@ func TestReadWith_PortableTypeNames_HappyPath(t *testing.T) {
 
 // TestReadWith_EngineTypeNames_FailurePath refuses a portable name SQL Server
 // has no type of, wherever the document declares the column, naming the type
-// a portable reading writes for it. Sent as written, the server refuses the
-// CREATE TABLE after the plan has started.
+// a portable reading writes for it and the line and column the type is
+// written at. Sent as written, the server refuses the CREATE TABLE after the
+// plan has started. Named at the start of the statement, a column on line 6
+// was reported on line 3 (stokaro/ptah#7487).
 func TestReadWith_EngineTypeNames_FailurePath(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -92,17 +94,22 @@ func TestReadWith_EngineTypeNames_FailurePath(t *testing.T) {
 		{
 			name:     "boolean in CREATE TABLE",
 			document: "CREATE TABLE t (id int NOT NULL PRIMARY KEY, f boolean NULL);\n",
-			want:     `line 1, column 1: unsupported feature: column "f" declares type "boolean", which SQL Server does not have; .* so declare BIT`,
+			want:     `line 1, column 48: unsupported feature: column "f" declares type "boolean", which SQL Server does not have; .* so declare BIT`,
+		},
+		{
+			name:     "boolean lines below its statement",
+			document: "-- a table\n\nCREATE TABLE t (\n  id int NOT NULL PRIMARY KEY,\n  s varchar(20) NULL,\n  f   boolean NULL\n);\n",
+			want:     `line 6, column 7: unsupported feature: column "f" declares type "boolean", .* so declare BIT`,
 		},
 		{
 			name:     "serial added",
 			document: "CREATE TABLE t (id int NOT NULL PRIMARY KEY);\nALTER TABLE t ADD n serial;\n",
-			want:     `line 2, column 1: unsupported feature: column "n" declares type "serial", .* so declare INT IDENTITY\(1,1\)`,
+			want:     `line 2, column 21: unsupported feature: column "n" declares type "serial", .* so declare INT IDENTITY\(1,1\)`,
 		},
 		{
 			name:     "timestamptz restated",
 			document: "CREATE TABLE t (id int NOT NULL PRIMARY KEY, at datetime2 NULL);\nALTER TABLE t ALTER COLUMN at timestamptz NULL;\n",
-			want:     `line 2, column 1: unsupported feature: column "at" declares type "timestamptz", .* so declare DATETIMEOFFSET`,
+			want:     `line 2, column 31: unsupported feature: column "at" declares type "timestamptz", .* so declare DATETIMEOFFSET`,
 		},
 	}
 	for _, test := range tests {
