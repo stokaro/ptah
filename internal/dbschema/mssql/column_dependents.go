@@ -48,9 +48,12 @@ func (r *Reader) recordViews(ctx context.Context, schema *catalog.Database) erro
 // which a connection with VIEW DEFINITION on the module may call. The catalog
 // view sys.sql_expression_dependencies holds the same rows, but only db_owner
 // may read it by default: a migration run by a principal with CONTROL on the
-// schema was refused with error 229. A module whose definition the connection
-// cannot read is left out, and its change fails on the server as it would
-// without this read.
+// schema was refused with error 229. Measured on SQL Server 2025, the function
+// answers no rows for a module whose definition the connection cannot read, so
+// that module is left out and its change fails on the server as it would
+// without this read. A module created WITH ENCRYPTION has no definition in
+// sys.sql_modules, and the function answers its columns all the same, so an
+// encrypted schema-bound view or function is recorded too.
 //
 // The function is given a name only for a schema-bound module. A WHERE or JOIN
 // filter does not keep the server from calling it for every module, and on a
@@ -86,7 +89,7 @@ func (r *Reader) readColumnDependents(ctx context.Context) ([]catalog.ColumnDepe
 		JOIN sys.schemas AS os ON os.schema_id = o.schema_id
 		JOIN sys.sql_modules AS m ON m.object_id = o.object_id
 		CROSS APPLY sys.dm_sql_referenced_entities(
-			CASE WHEN m.is_schema_bound = 1 AND m.definition IS NOT NULL
+			CASE WHEN m.is_schema_bound = 1
 				THEN QUOTENAME(os.name) + N'.' + QUOTENAME(o.name) END,
 			N'OBJECT') AS d
 		JOIN sys.tables AS t ON t.object_id = d.referenced_id

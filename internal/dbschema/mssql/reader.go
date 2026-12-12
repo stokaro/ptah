@@ -831,9 +831,17 @@ func (r *Reader) readChecks(ctx context.Context) ([]catalog.Constraint, error) {
 	return constraints, nil
 }
 
+// readViews reads the views the connected database declares.
+//
+// OBJECT_DEFINITION answers NULL for a view created WITH ENCRYPTION, and for a
+// view the connection may select from but lacks VIEW DEFINITION on; measured on
+// SQL Server 2025, OBJECTPROPERTY tells the two apart. Either view is refused
+// by name, as the function reader refuses an encrypted function: read without
+// its definition, the view would compare as an empty one, and a plan would drop
+// it or replace it with a definition nobody can recover.
 func (r *Reader) readViews(ctx context.Context) ([]catalog.View, error) {
 	query := `
-		SELECT s.name, v.name, OBJECT_DEFINITION(v.object_id)
+		SELECT s.name, v.name, OBJECT_DEFINITION(v.object_id), ISNULL(OBJECTPROPERTY(v.object_id, 'IsEncrypted'), 0)
 		FROM sys.views AS v
 		JOIN sys.schemas AS s ON s.schema_id = v.schema_id
 		WHERE v.is_ms_shipped = 0
@@ -848,9 +856,15 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, error) {
 	var views []catalog.View
 	for rows.Next() {
 		var view catalog.View
-		if err := rows.Scan(&view.Schema, &view.Name, &view.Body); err != nil {
+		var definition sql.NullString
+		var encrypted int
+		if err := rows.Scan(&view.Schema, &view.Name, &definition, &encrypted); err != nil {
 			return nil, err
 		}
+		if !definition.Valid {
+			return nil, unreadableViewError(view.Schema, view.Name, encrypted == 1)
+		}
+		view.Body = definition.String
 		// OBJECT_DEFINITION hands back the whole CREATE statement. The body is
 		// what belongs in Body, and the header's WITH clause is what belongs in
 		// Attributes -- read before Body is overwritten, because both come from
@@ -865,6 +879,18 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, error) {
 		return nil, err
 	}
 	return views, nil
+}
+
+// unreadableViewError is the refusal of a view whose definition the read
+// cannot see: one created WITH ENCRYPTION, or one the connection lacks VIEW
+// DEFINITION on.
+func unreadableViewError(schema, name string, encrypted bool) error {
+	view := schema + "." + name
+	if encrypted {
+		return fmt.Errorf("%w: sqlserver view %s is created WITH ENCRYPTION, and the server answers no definition of it; "+
+			"Ptah can neither compare nor replace it", ptaherr.ErrUnsupportedFeature, view)
+	}
+	return fmt.Errorf("sqlserver view %s: the connection cannot read its definition; grant VIEW DEFINITION on it to read the schema", view)
 }
 
 // readSequences reads the standalone sequences the connected database declares.

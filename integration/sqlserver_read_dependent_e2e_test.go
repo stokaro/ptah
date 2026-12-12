@@ -69,6 +69,17 @@ func TestSchemaApplyRefusesASQLServerColumnChangeUnderAReadDependent_FailurePath
 			held:     "nvarchar",
 		},
 		{
+			name: "a longer nvarchar under an encrypted schema-bound view in another schema",
+			setup: []string{
+				"CREATE TABLE dbo.t (id int PRIMARY KEY, n nvarchar(10) NULL)",
+				"CREATE SCHEMA rpt",
+				"CREATE VIEW rpt.v WITH ENCRYPTION, SCHEMABINDING AS SELECT id, n FROM dbo.t",
+			},
+			document: "CREATE TABLE dbo.t (id int PRIMARY KEY, n nvarchar(20) NULL);\n",
+			want:     `cannot change while schema-bound view "rpt.v" depends on it`,
+			held:     "nvarchar",
+		},
+		{
 			name: "a longer nvarchar under the filter of statistics",
 			setup: []string{
 				"CREATE TABLE dbo.t (id int PRIMARY KEY, n nvarchar(10) NULL)",
@@ -229,6 +240,69 @@ func sqlServerDefinitionReader(c *qt.C, database string) string {
 		"CREATE LOGIN [" + login + "] WITH PASSWORD = '" + sqlServerReaderPassword + "', CHECK_POLICY = OFF",
 		"CREATE USER [" + login + "] FOR LOGIN [" + login + "]",
 		"GRANT VIEW DEFINITION TO [" + login + "]",
+	} {
+		_, err := conn.ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	}
+	c.Cleanup(func() {
+		_, err := conn.ExecContext(context.Background(), "DROP LOGIN ["+login+"]")
+		c.Check(err, qt.IsNil)
+	})
+	parsed, err := url.Parse(database)
+	c.Assert(err, qt.IsNil)
+	parsed.User = url.UserPassword(login, sqlServerReaderPassword)
+	return parsed.String()
+}
+
+// TestDBReadSQLServerRefusesAnUnreadableView_FailurePath reads a database
+// holding a view whose definition the server does not answer: one created
+// WITH ENCRYPTION, and one the connection may select from but lacks VIEW
+// DEFINITION on. The read refuses each and names it. Scanned as a string, the
+// NULL definition failed every read of the database with a scan error, and
+// read as an empty view it would be dropped or replaced by a plan
+// (stokaro/ptah#7505).
+func TestDBReadSQLServerRefusesAnUnreadableView_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c,
+		"CREATE TABLE dbo.t (id int PRIMARY KEY, n nvarchar(10) NULL)",
+		"CREATE VIEW dbo.ve WITH ENCRYPTION AS SELECT id, n FROM dbo.t",
+	)
+
+	read := runPtahIn(c, "db", "read", "--db-url", database)
+
+	c.Assert(read.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", read.Stdout, read.Stderr))
+	c.Assert(read.Stderr, qt.Contains, "sqlserver view dbo.ve is created WITH ENCRYPTION, and the server answers no definition of it")
+}
+
+// TestDBReadSQLServerRefusesAViewItCannotRead_FailurePath reads a database as
+// a principal that may select from a view and holds no VIEW DEFINITION on it.
+// The server answers no definition, and the read names the permission it needs
+// rather than reporting the view as encrypted (stokaro/ptah#7505).
+func TestDBReadSQLServerRefusesAViewItCannotRead_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c,
+		"CREATE TABLE dbo.t (id int PRIMARY KEY, n nvarchar(10) NULL)",
+		"CREATE VIEW dbo.vp AS SELECT id, n FROM dbo.t",
+	)
+	reader := sqlServerSelectingLogin(c, database, "dbo.vp")
+
+	read := runPtahIn(c, "db", "read", "--db-url", reader)
+
+	c.Assert(read.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", read.Stdout, read.Stderr))
+	c.Assert(read.Stderr, qt.Contains, "sqlserver view dbo.vp: the connection cannot read its definition; grant VIEW DEFINITION on it")
+}
+
+// sqlServerSelectingLogin creates a login whose user in the database at
+// database holds SELECT on object and nothing else, and answers the URL of the
+// database as that login. The login is dropped when the test ends.
+func sqlServerSelectingLogin(c *qt.C, database, object string) string {
+	c.Helper()
+	login := fmt.Sprintf("sel7505_%d", time.Now().UnixNano()%1_000_000_000)
+	conn := connectDevDialect(c, database)
+	for _, statement := range []string{
+		"CREATE LOGIN [" + login + "] WITH PASSWORD = '" + sqlServerReaderPassword + "', CHECK_POLICY = OFF",
+		"CREATE USER [" + login + "] FOR LOGIN [" + login + "]",
+		"GRANT SELECT ON " + object + " TO [" + login + "]",
 	} {
 		_, err := conn.ExecContext(c.Context(), statement)
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
