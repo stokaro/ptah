@@ -149,6 +149,7 @@ func ConstraintsWithSemantics(
 			return strings.Compare(a.TableName, b.TableName)
 		})
 	}
+	countKeptTwins(diff.ConstraintsRemoved, database.Constraints)
 	sortConstraintStates(diff.ConstraintsValidated)
 	sortConstraintStates(diff.ConstraintsDisabled)
 
@@ -311,37 +312,74 @@ func appendConstraintRemoval(
 		info.CheckExpression = *dbConstraint.CheckClause
 		info.Deferrable, info.Initially = dbConstraint.Deferrable, dbConstraint.Initially
 	}
-	if generatedTwin(dbConstraint, held) {
+	if twins := generatedTwins(dbConstraint, held); len(twins) > 0 {
 		info.TwinState, info.Disabled, info.NotValid = true, dbConstraint.Disabled, dbConstraint.NotValid
+		info.Twins = len(twinsInState(dbConstraint, twins))
 	}
 	return append(infos, info)
 }
 
-// generatedTwin reports whether held, the constraints the database holds,
-// has another constraint whose name the server chose on dbConstraint's table,
-// of its kind and with the definition a removal finds it by: the CHECK's
-// condition and deferral, or the foreign key's columns. A removal of one of
-// two such twins finds it by its state as well.
-func generatedTwin(dbConstraint catalog.Constraint, held []catalog.Constraint) bool {
+// generatedTwins returns the constraints of held, the constraints the
+// database holds, whose name the server chose on dbConstraint's table, of its
+// kind and with the definition a removal finds it by: the CHECK's condition
+// and deferral, or the foreign key's columns. A removal of one of such twins
+// finds it by its state as well.
+func generatedTwins(dbConstraint catalog.Constraint, held []catalog.Constraint) []catalog.Constraint {
 	if !dbConstraint.GeneratedName {
-		return false
+		return nil
 	}
 	check := strings.EqualFold(dbConstraint.Type, "CHECK")
 	if !check && !strings.EqualFold(dbConstraint.Type, "FOREIGN KEY") {
-		return false
+		return nil
 	}
-	return slices.ContainsFunc(held, func(other catalog.Constraint) bool {
+	var twins []catalog.Constraint
+	for _, other := range held {
 		switch {
 		case !other.GeneratedName || other.Name == dbConstraint.Name ||
 			other.QualifiedTableName() != dbConstraint.QualifiedTableName() || !strings.EqualFold(other.Type, dbConstraint.Type):
-			return false
-		case check:
-			return strings.TrimSpace(getStringValue(other.CheckClause)) == strings.TrimSpace(getStringValue(dbConstraint.CheckClause)) &&
-				other.Deferrable == dbConstraint.Deferrable && strings.EqualFold(other.Initially, dbConstraint.Initially)
+		case check && (strings.TrimSpace(getStringValue(other.CheckClause)) != strings.TrimSpace(getStringValue(dbConstraint.CheckClause)) ||
+			other.Deferrable != dbConstraint.Deferrable || !strings.EqualFold(other.Initially, dbConstraint.Initially)):
+		case !check && !slices.Equal(other.ColumnNamesOrDefault(), dbConstraint.ColumnNamesOrDefault()):
 		default:
-			return slices.Equal(other.ColumnNamesOrDefault(), dbConstraint.ColumnNamesOrDefault())
+			twins = append(twins, other)
 		}
+	}
+	return twins
+}
+
+// twinsInState returns the twins of dbConstraint in its state, which a
+// removal that finds it by its definition and state finds as well.
+func twinsInState(dbConstraint catalog.Constraint, twins []catalog.Constraint) []catalog.Constraint {
+	return slices.DeleteFunc(slices.Clone(twins), func(other catalog.Constraint) bool {
+		return other.Disabled != dbConstraint.Disabled || other.NotValid != dbConstraint.NotValid
 	})
+}
+
+// countKeptTwins sets TwinsKept on each removal that has twins: how many of
+// the twins its lookup finds no removal of the plan drops. It runs once every
+// removal is known, since a twin removed later in the comparison is not kept.
+func countKeptTwins(removals difftypes.ConstraintRemovals, held []catalog.Constraint) {
+	type member struct{ table, name string }
+	removed := make(map[member]bool, len(removals))
+	for _, removal := range removals {
+		removed[member{removal.TableName, removal.Name}] = true
+	}
+	for i, removal := range removals {
+		if removal.Twins == 0 {
+			continue
+		}
+		at := slices.IndexFunc(held, func(constraint catalog.Constraint) bool {
+			return constraint.QualifiedTableName() == removal.TableName && constraint.Name == removal.Name
+		})
+		if at < 0 {
+			continue
+		}
+		for _, twin := range twinsInState(held[at], generatedTwins(held[at], held)) {
+			if !removed[member{twin.QualifiedTableName(), twin.Name}] {
+				removals[i].TwinsKept++
+			}
+		}
+	}
 }
 
 func appendForeignKeyRemoval(

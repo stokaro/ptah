@@ -480,6 +480,15 @@ type DropConstraintOperation struct {
 	TwinState bool
 	Disabled  bool
 	NotValid  bool
+	// Twins is how many other constraints of the table the definition, and
+	// the state under TwinState, finds as well where the plan was made, and
+	// TwinsKept how many of them the plan keeps. Twins cannot be told apart,
+	// so a renderer that finds the constraint by its definition drops any one
+	// of them, and nothing where it finds TwinsKept or fewer, or more than
+	// Twins + 1. Both zero expect the definition to find one constraint. A
+	// renderer reads them only with GeneratedName.
+	Twins     int
+	TwinsKept int
 }
 
 // Accept implements the Node interface for DropConstraintOperation.

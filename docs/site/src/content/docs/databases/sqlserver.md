@@ -957,13 +957,24 @@ Another database that holds the same table gave its `CHECK` another name, so a
 migration does not drop a `CHECK` or a primary key the server named by the name it
 read. It looks the name up when it runs: the `CHECK` of the table whose definition
 `sys.check_constraints` holds as the one read, such as `([n]>(0))`, compared exactly
-whatever the database's collation, or the table's
-primary key, among the constraints marked `is_system_named`. Where a table holds two
-such `CHECK`s of one definition, the one in the state read is dropped. The file then
-runs on a staging or production copy as on the database it was generated against.
-When no constraint matches, or more than one does, the statement fails with error
-50000, names the table and what it looked for, and drops nothing. `migrations up`
-reports the statement as the `DROP CONSTRAINT` it is.
+whatever the database's collation, or the table's primary key. The file then runs
+on a staging or production copy as on the database it was generated against.
+
+The lookup reads the constraints marked `is_system_named` and the one that holds
+the name read. A generated rollback, and a script written from the database, add
+such a constraint back under that name, and the server then marks the name as its
+author's, so the migration still finds it when it runs again. Where a table holds
+two such `CHECK`s of one definition, the one in the state read is dropped. `CHECK`s
+of one definition in one state cannot be told apart, so the statement drops any one
+of them, the one under the name read where the table holds it.
+
+The statement counts what it finds before it drops. It expects one constraint, or,
+among identical `CHECK`s, more than the plan keeps and no more than it read. Any
+other count fails the statement with error 50000, which names the table, what it
+looked for and the count it found, and nothing is dropped: a database that holds
+fewer such `CHECK`s than the plan read would lose one the plan keeps. The message
+ends with the definition, cut at the 2,048 characters an error message holds.
+`migrations up` reports the statement as the `DROP CONSTRAINT` it is.
 
 A schema that names the `CHECK` plans a rename of the server's `CHECK` to that name:
 `EXEC sp_rename N'[CK__items__n__4CA06362]', N'items_n_check', N'OBJECT';`. The author
@@ -1207,10 +1218,9 @@ differ only in the case or the spaces of a literal keep their own names.
 Two such `CHECK`s on the column take two names, and a `CHECK` over more than
 one column comes back too. The next plan pairs each with its declaration and
 plans nothing, and the rollback drops the names and adds each `CHECK` back
-unnamed, so the server names it again. The up of a generated migration drops
-the name the server gave when the migration was generated, so it fails with
-error 3728 on a database where the server chose another name, including the
-same database after the rollback.
+unnamed, so the server names it again. The up of a generated migration finds a
+`CHECK` the server named by its definition, as a drop of one does (see
+[Unique constraints and checks nobody named](#unique-constraints-and-checks-nobody-named)).
 
 SQL Server holds constraint names per schema, so a constraint of another
 table can hold that name. Where the file removes that constraint, the plan

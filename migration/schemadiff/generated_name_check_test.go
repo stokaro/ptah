@@ -1,6 +1,7 @@
 package schemadiff_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -363,4 +364,55 @@ func TestCompare_GeneratedNameCheck_RemovesALoneCheckInAnyState(t *testing.T) {
 	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 1)
 	removed := diff.ConstraintsRemoved[0]
 	c.Assert([]bool{removed.TwinState, removed.Disabled, removed.NotValid}, qt.DeepEquals, []bool{false, false, false})
+}
+
+// thingsHoldingTwins is the read of APP.THINGS holding one server-named CHECK
+// id > 0 per entry of disabled, named SYS_C1, SYS_C2 and on, each disabled
+// and untrusted as its entry says.
+func thingsHoldingTwins(disabled ...bool) *catalog.Database {
+	held := thingsHolding(catalog.Constraint{Name: "SYS_C1", GeneratedName: true, CheckClause: new("id > 0")})
+	twin := held.Constraints[0]
+	held.Constraints = nil
+	for i, off := range disabled {
+		twin.Name, twin.Disabled, twin.NotValid = fmt.Sprintf("SYS_C%d", i+1), off, off
+		held.Constraints = append(held.Constraints, twin)
+	}
+	return held
+}
+
+// TestCompare_GeneratedNameCheck_CountsTwins records, on each removal of a
+// server-named CHECK, how many other CHECKs its lookup finds, by the
+// condition and the state, and how many of those the plan keeps. Twins cannot
+// be told apart, so a lookup that finds two drops either; the counts are what
+// lets the migration refuse a database holding fewer than it keeps, or a twin
+// the plan did not see (stokaro/ptah#7378). A twin in another state is not
+// found by the lookup, so it is not counted.
+func TestCompare_GeneratedNameCheck_CountsTwins(t *testing.T) {
+	tests := []struct {
+		name     string
+		declared *schemamodel.Database
+		held     *catalog.Database
+		want     [][2]int
+	}{
+		{name: "two twins, one kept", declared: thingsWithCheck("", "id > 0"), held: thingsHoldingTwins(false, false), want: [][2]int{{1, 1}}},
+		{name: "three twins, one kept", declared: thingsWithCheck("", "id > 0"), held: thingsHoldingTwins(false, false, false), want: [][2]int{{2, 1}, {2, 1}}},
+		{name: "two twins, none kept", declared: declaredTable("things"), held: thingsHoldingTwins(false, false), want: [][2]int{{1, 0}, {1, 0}}},
+		{name: "a twin in another state", declared: declaredTable("things"), held: thingsHoldingTwins(false, true), want: [][2]int{{0, 0}, {0, 0}}},
+		{name: "no twin", declared: declaredTable("things"), held: thingsHoldingTwins(false), want: [][2]int{{0, 0}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), test.declared, test.held,
+				oracleRead(), nil, must.Must(builtin.New()))
+
+			c.Assert(err, qt.IsNil)
+			got := make([][2]int, 0, len(diff.ConstraintsRemoved))
+			for _, removed := range diff.ConstraintsRemoved {
+				got = append(got, [2]int{removed.Twins, removed.TwinsKept})
+			}
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
 }

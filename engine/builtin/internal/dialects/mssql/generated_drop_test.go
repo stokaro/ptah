@@ -15,8 +15,10 @@ import (
 // [sqlserverexec.GeneratedDrop] writes. The name read from one database, such
 // as CK__t__n__4AB81AF0, is not the name another database holding the same
 // table gave it, and the drop by that name fails there with error 3728
-// (stokaro/ptah#7378). A constraint the author named, and a server-named one
-// the operation says too little to find, are dropped by name.
+// (stokaro/ptah#7378). The lookup carries that name too, which finds the
+// constraint where a down migration added it back under it, and the twins the
+// operation counts. A constraint the author named, and a server-named one the
+// operation says too little to find, are dropped by name.
 func TestMSSQL_DropGeneratedConstraint_HappyPath(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -26,7 +28,7 @@ func TestMSSQL_DropGeneratedConstraint_HappyPath(t *testing.T) {
 		{
 			name:      "a CHECK",
 			operation: &ast.DropConstraintOperation{ConstraintName: "CK__t__n__4AB81AF0", GeneratedName: true, CheckExpression: "([n]>(0))"},
-			want:      sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Definition: "([n]>(0))"}.Statement() + "\n",
+			want:      sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Name: "CK__t__n__4AB81AF0", Definition: "([n]>(0))"}.Statement() + "\n",
 		},
 		{
 			name: "a CHECK beside a twin",
@@ -35,14 +37,25 @@ func TestMSSQL_DropGeneratedConstraint_HappyPath(t *testing.T) {
 				TwinState: true, Disabled: true, NotValid: true,
 			},
 			want: sqlserverexec.GeneratedDrop{
-				Table: []string{"dbo", "t"}, Definition: "([n]>(0))",
+				Table: []string{"dbo", "t"}, Name: "CK__t__n__4AB81AF0", Definition: "([n]>(0))",
 				State: &sqlserverexec.ConstraintState{Disabled: true, Untrusted: true},
+			}.Statement() + "\n",
+		},
+		{
+			name: "one of identical twins",
+			operation: &ast.DropConstraintOperation{
+				ConstraintName: "CK__t__n__4AB81AF0", GeneratedName: true, CheckExpression: "([n]>(0))",
+				TwinState: true, Twins: 2, TwinsKept: 1,
+			},
+			want: sqlserverexec.GeneratedDrop{
+				Table: []string{"dbo", "t"}, Name: "CK__t__n__4AB81AF0", Definition: "([n]>(0))",
+				State: &sqlserverexec.ConstraintState{}, Twins: 2, TwinsKept: 1,
 			}.Statement() + "\n",
 		},
 		{
 			name:      "a primary key",
 			operation: &ast.DropConstraintOperation{ConstraintName: "PK__t__3213E83F", GeneratedName: true, PrimaryKey: true},
-			want:      sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, PrimaryKey: true}.Statement() + "\n",
+			want:      sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Name: "PK__t__3213E83F", PrimaryKey: true}.Statement() + "\n",
 		},
 		{
 			name:      "a named CHECK",

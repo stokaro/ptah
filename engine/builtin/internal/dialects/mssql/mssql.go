@@ -412,12 +412,15 @@ func (r *Renderer) writeDropConstraint(table string, op *ast.DropConstraintOpera
 // it: a primary key, which a table holds one of, or a CHECK by its definition
 // as the database holds it. Another database holding the same table gave the
 // constraint another name, so a drop by the name read here fails there with
-// error 3728 (stokaro/ptah#7378). ok is false for a constraint the drop names.
+// error 3728 (stokaro/ptah#7378). The name read here still finds the
+// constraint where it was added back under that name, as a down migration
+// adds it, and the twins op counts bound how many the lookup may find. ok is
+// false for a constraint the drop names.
 func generatedDrop(table string, op *ast.DropConstraintOperation) (sqlserverexec.GeneratedDrop, bool) {
 	if !op.GeneratedName {
 		return sqlserverexec.GeneratedDrop{}, false
 	}
-	drop := sqlserverexec.GeneratedDrop{Table: nameParts(table)}
+	drop := sqlserverexec.GeneratedDrop{Table: nameParts(table), Name: op.ConstraintName}
 	switch {
 	case op.PrimaryKey:
 		drop.PrimaryKey = true
@@ -425,6 +428,7 @@ func generatedDrop(table string, op *ast.DropConstraintOperation) (sqlserverexec
 		drop.Definition = op.CheckExpression
 		if op.TwinState {
 			drop.State = &sqlserverexec.ConstraintState{Disabled: op.Disabled, Untrusted: op.NotValid}
+			drop.Twins, drop.TwinsKept = op.Twins, op.TwinsKept
 		}
 	default:
 		return sqlserverexec.GeneratedDrop{}, false

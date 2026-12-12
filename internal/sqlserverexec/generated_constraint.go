@@ -20,6 +20,14 @@ import (
 type GeneratedDrop struct {
 	// Table is the parts of the table's name, without quotes.
 	Table []string
+	// Name is the name the server gave the constraint in the database the
+	// migration was made from. The lookup also finds a constraint of that
+	// name whose name the server did not choose: a down migration, and a
+	// script written from a database, add a server-named constraint back
+	// under the name they read, and the server then records the name as its
+	// author's. Among the constraints the lookup finds, the one of this name
+	// is the one dropped. Empty finds only names the server chose.
+	Name string
 	// PrimaryKey selects the table's primary key, which a table holds one of.
 	PrimaryKey bool
 	// Definition is the CHECK's definition as sys.check_constraints holds
@@ -32,6 +40,15 @@ type GeneratedDrop struct {
 	// it names. A table may hold two server-named CHECKs of one definition,
 	// one enabled and one disabled.
 	State *ConstraintState
+	// Twins is how many other constraints the lookup found in the database
+	// the migration was made from, and TwinsKept how many of those the
+	// migration keeps. Twins cannot be told apart, so dropping any one of
+	// them is the same change, and the statement drops one only while the
+	// lookup finds more than TwinsKept and at most Twins + 1. Fewer means
+	// the drop would take a constraint the migration keeps; more means the
+	// database holds a twin the migration did not see. Both zero expect the
+	// lookup to find exactly one.
+	Twins, TwinsKept int
 }
 
 // ConstraintState is a CHECK's is_disabled and is_not_trusted.
@@ -41,12 +58,17 @@ type ConstraintState struct {
 }
 
 // Statement renders the statement that drops the constraint d finds. It
-// counts the constraints of d's kind on the table whose name the server chose
-// and that match d, and drops the one it finds by the name it reads. When
-// none matches, or more than one does, it raises error 50000, which names the
-// table and what it looked for, and drops nothing. The lookup and the drop
-// share a variable, which does not outlive its batch, so they travel as one
-// literal sp_executesql runs, as [DefaultConstraintBatch] does.
+// counts the constraints of d's kind on the table that match d and whose
+// name the server chose or is d's Name, and drops one of them by the name
+// it reads, d's Name where that is among them. When the count is not the
+// one d expects, it raises error 50000, which names the table, what it looked
+// for and the count, and drops nothing. The lookup and the drop share
+// variables, which do not outlive their batch, so they travel as one literal
+// sp_executesql runs, as [DefaultConstraintBatch] does.
+//
+// The definition is held in a variable, read by the lookup and placed last
+// in the message, which is cut at the 2048 characters THROW accepts: a
+// definition can be longer than a message can.
 func (d GeneratedDrop) Statement() string {
 	return "EXEC sp_executesql " + UnicodeLiteral(d.batch()) + ";"
 }
@@ -54,27 +76,58 @@ func (d GeneratedDrop) Statement() string {
 // batch is the text sp_executesql runs for d.
 func (d GeneratedDrop) batch() string {
 	qualified := QuoteQualifiedName(d.Table)
-	catalog, predicate, described := "sys.key_constraints", "c.type = 'PK'", "primary key"
-	if !d.PrimaryKey {
-		catalog = "sys.check_constraints"
-		predicate = "c.definition COLLATE Latin1_General_BIN2 = " + UnicodeLiteral(d.Definition)
-		described = "CHECK constraint " + d.Definition
-		if d.State != nil {
-			disabled, untrusted := bits[d.State.Disabled], bits[d.State.Untrusted]
-			predicate += fmt.Sprintf(" AND c.is_disabled = %d AND c.is_not_trusted = %d", disabled, untrusted)
-			described += fmt.Sprintf(" with is_disabled %d and is_not_trusted %d", disabled, untrusted)
-		}
+	// The recorded name is preferred through a count rather than a MAX over
+	// a CASE without ELSE, whose NULLs make the server send the warning "Null
+	// value is eliminated by an aggregate".
+	declared, named, counted, prefer := "", "c.is_system_named = 1", "", ""
+	if d.Name != "" {
+		declared = "@recorded sysname = " + UnicodeLiteral(d.Name) + ", @own int, "
+		named = "(c.is_system_named = 1 OR c.name = @recorded)"
+		counted = ", @own = SUM(CASE WHEN c.name = @recorded THEN 1 ELSE 0 END)"
+		prefer = " IF @own > 0 SET @name = @recorded;"
 	}
-	subject := "table " + qualified + " has "
-	return "DECLARE @name sysname, @found int;" +
-		" SELECT @found = COUNT(*), @name = MAX(c.name) FROM " + catalog + " AS c" +
+	catalog, predicate, noun := "sys.key_constraints", "c.type = 'PK'", "primary key"
+	if !d.PrimaryKey {
+		declared += "@definition nvarchar(max) = " + UnicodeLiteral(d.Definition) + ", "
+		catalog, predicate, noun = "sys.check_constraints", "c.definition COLLATE Latin1_General_BIN2 = @definition", "CHECK constraint"
+	}
+	expected := d.expected()
+	if expected != "1" {
+		noun += "s"
+	}
+	described := "the migration expects " + expected + " " + noun + " on table " + qualified + " named by the server"
+	if d.Name != "" {
+		described += " or named " + d.Name
+	}
+	if d.State != nil {
+		disabled, untrusted := bits[d.State.Disabled], bits[d.State.Untrusted]
+		predicate += fmt.Sprintf(" AND c.is_disabled = %d AND c.is_not_trusted = %d", disabled, untrusted)
+		described += fmt.Sprintf(" with is_disabled %d and is_not_trusted %d", disabled, untrusted)
+	}
+	message := UnicodeLiteral(described+", and finds ") + ", @found, " + UnicodeLiteral("; it drops none")
+	if !d.PrimaryKey {
+		message = UnicodeLiteral(described+", and finds ") + ", @found, " +
+			UnicodeLiteral("; it drops none. The definition it looks for is ") + ", @definition"
+	}
+	return "DECLARE " + declared + "@found int, @name sysname;" +
+		" SELECT @found = COUNT(*), @name = MAX(c.name)" + counted + " FROM " + catalog + " AS c" +
 		" WHERE c.parent_object_id = OBJECT_ID(" + UnicodeLiteral(qualified) + ")" +
-		" AND c.is_system_named = 1 AND " + predicate + ";" +
-		" IF @found = 0 THROW 50000, " + UnicodeLiteral(subject+"no "+described+" with a server-generated name") + ", 1;" +
-		" IF @found > 1 THROW 50000, " + UnicodeLiteral(subject+"more than one "+described+
-		" with a server-generated name; drop the one to remove by its name") + ", 1;" +
+		" AND " + named + " AND " + predicate + ";" +
+		fmt.Sprintf(" IF @found <= %d OR @found > %d BEGIN", d.TwinsKept, d.Twins+1) +
+		" DECLARE @message nvarchar(2048) = LEFT(CONCAT(" + message + "), 2048);" +
+		" THROW 50000, @message, 1; END;" + prefer +
 		" DECLARE @drop nvarchar(max) = " + UnicodeLiteral("ALTER TABLE "+qualified+" DROP CONSTRAINT ") + " + QUOTENAME(@name);" +
 		" EXEC (@drop);"
+}
+
+// expected is the count of constraints the lookup of d is to find: one, or
+// the range from one more than d keeps to d's twins and itself.
+func (d GeneratedDrop) expected() string {
+	low, high := d.TwinsKept+1, d.Twins+1
+	if low >= high {
+		return strconv.Itoa(high)
+	}
+	return fmt.Sprintf("%d to %d", low, high)
 }
 
 // bits is the bit sys.check_constraints holds for a flag.
@@ -105,8 +158,14 @@ func ReadGeneratedDrop(stmt string) (GeneratedDrop, bool) {
 		return GeneratedDrop{}, false
 	}
 	drop := GeneratedDrop{Table: parts, PrimaryKey: !strings.Contains(batch, " FROM sys.check_constraints AS c ")}
+	drop.Name, _ = declaredLiteral(inner, "recorded")
+	kept, most, ok := expectedCounts(inner)
+	if !ok {
+		return GeneratedDrop{}, false
+	}
+	drop.TwinsKept, drop.Twins = kept, most-1
 	if !drop.PrimaryKey {
-		drop.Definition, ok = literalAfter(inner, "Latin1_General_BIN2")
+		drop.Definition, ok = declaredLiteral(inner, "definition")
 		if !ok {
 			return GeneratedDrop{}, false
 		}
@@ -122,16 +181,51 @@ func ReadGeneratedDrop(stmt string) (GeneratedDrop, bool) {
 	return drop, true
 }
 
-// literalAfter reads the N'...' literal that follows the first name = in
-// tokens: the collation the definition is compared under, for a CHECK.
-func literalAfter(tokens []lexer.Token, name string) (string, bool) {
+// declaredLiteral reads the N'...' literal the first DECLARE of @variable in
+// tokens assigns it.
+func declaredLiteral(tokens []lexer.Token, variable string) (string, bool) {
 	for index := 0; index+1 < len(tokens); index++ {
-		if tokens[index].Value == name && tokens[index+1].MatchOperatorValue("=") {
-			value, _, ok := unicodeLiteralAt(tokens, index+2)
-			return value, ok
+		if !tokens[index].MatchOperatorValue("@") || tokens[index+1].Value != variable {
+			continue
 		}
+		for next := index + 2; next < len(tokens); next++ {
+			switch {
+			case tokens[next].MatchOperatorValue("="):
+				value, _, ok := unicodeLiteralAt(tokens, next+1)
+				return value, ok
+			case tokens[next].MatchOperatorValue(","):
+				return "", false
+			}
+		}
+		return "", false
 	}
 	return "", false
+}
+
+// expectedCounts reads the bounds of IF @found <= kept OR @found > most in
+// tokens.
+func expectedCounts(tokens []lexer.Token) (kept, most int, ok bool) {
+	shape := []string{"IF", "@", "found", "<", "=", "", "OR", "@", "found", ">", ""}
+	for index := 0; index+len(shape) <= len(tokens); index++ {
+		if !matchesShape(tokens[index:index+len(shape)], shape) {
+			continue
+		}
+		kept, keptErr := strconv.Atoi(tokens[index+5].Value)
+		most, mostErr := strconv.Atoi(tokens[index+10].Value)
+		return kept, most, keptErr == nil && mostErr == nil && kept >= 0 && most >= 1
+	}
+	return 0, 0, false
+}
+
+// matchesShape reports whether tokens spell shape, where an empty entry
+// stands for any one token.
+func matchesShape(tokens []lexer.Token, shape []string) bool {
+	for index, want := range shape {
+		if want != "" && tokens[index].Value != want {
+			return false
+		}
+	}
+	return true
 }
 
 // bitAfter reads the 0 or 1 that follows the first name = in tokens.

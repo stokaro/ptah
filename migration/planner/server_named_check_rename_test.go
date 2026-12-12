@@ -73,7 +73,7 @@ func TestServerNamedCheckRename_NotRenamed(t *testing.T) {
 				"ALTER TABLE [items] ADD CONSTRAINT [items_n_check] CHECK (n > 1)",
 				// The server named the CHECK, so the drop looks the name up when
 				// it runs (stokaro/ptah#7378).
-				strings.TrimSuffix(sqlserverexec.GeneratedDrop{Table: []string{"items"}, Definition: "n > 0"}.Statement(), ";"),
+				strings.TrimSuffix(sqlserverexec.GeneratedDrop{Table: []string{"items"}, Name: "CK__items__n__4AB81AF0", Definition: "n > 0"}.Statement(), ";"),
 			},
 		},
 		{

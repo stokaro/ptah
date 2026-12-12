@@ -576,6 +576,18 @@ type ConstraintRemovalInfo struct {
 	TwinState bool `json:"twin_state,omitempty"`
 	Disabled  bool `json:"disabled,omitempty"`
 	NotValid  bool `json:"not_valid,omitempty"`
+
+	// Twins is how many other constraints of the table a removal that finds
+	// this one by its definition finds as well: constraints whose name the
+	// server chose, of this kind and definition, and in this one's state
+	// under TwinState. TwinsKept is how many of them the plan keeps, the rest
+	// being removals of their own. Twins cannot be told apart, so a renderer
+	// that finds the constraint by its definition may drop any one of them,
+	// and drops nothing where it finds TwinsKept or fewer, or more than
+	// Twins + 1: the database is then not the one the plan was made from.
+	// Both are zero where the definition finds this constraint alone.
+	Twins     int `json:"twins,omitempty"`
+	TwinsKept int `json:"twins_kept,omitempty"`
 }
 
 // ForeignKeyRemovalInfo supplies the local and referenced columns needed to

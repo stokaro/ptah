@@ -3583,6 +3583,8 @@ func (p *Planner) dropConstraintNode(info difftypes.ConstraintRemovalInfo) ast.N
 		TwinState:       info.TwinState,
 		Disabled:        info.Disabled,
 		NotValid:        info.NotValid,
+		Twins:           info.Twins,
+		TwinsKept:       info.TwinsKept,
 	}
 	switch {
 	case op.ForeignKey:
