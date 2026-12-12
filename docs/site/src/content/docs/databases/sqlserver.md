@@ -956,7 +956,8 @@ does not declare is dropped, and the declared one is added under the name Ptah w
 Another database that holds the same table gave its `CHECK` another name, so a
 migration does not drop a `CHECK` or a primary key the server named by the name it
 read. It looks the name up when it runs: the `CHECK` of the table whose definition
-`sys.check_constraints` holds as the one read, such as `([n]>(0))`, or the table's
+`sys.check_constraints` holds as the one read, such as `([n]>(0))`, compared exactly
+whatever the database's collation, or the table's
 primary key, among the constraints marked `is_system_named`. Where a table holds two
 such `CHECK`s of one definition, the one in the state read is dropped. The file then
 runs on a staging or production copy as on the database it was generated against.

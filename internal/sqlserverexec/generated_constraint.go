@@ -24,7 +24,9 @@ type GeneratedDrop struct {
 	PrimaryKey bool
 	// Definition is the CHECK's definition as sys.check_constraints holds
 	// it, such as ([n]>(0)). The server stores one condition one way, so the
-	// definition read from one database finds the CHECK in another.
+	// definition read from one database finds the CHECK in another. It is
+	// compared under a binary collation: under the database's, which may
+	// ignore case, ([s]='a') would match a CHECK ([s]='A') beside it.
 	Definition string
 	// State selects, among CHECKs of one definition, the one in the state
 	// it names. A table may hold two server-named CHECKs of one definition,
@@ -55,7 +57,7 @@ func (d GeneratedDrop) batch() string {
 	catalog, predicate, described := "sys.key_constraints", "c.type = 'PK'", "primary key"
 	if !d.PrimaryKey {
 		catalog = "sys.check_constraints"
-		predicate = "c.definition = " + UnicodeLiteral(d.Definition)
+		predicate = "c.definition COLLATE Latin1_General_BIN2 = " + UnicodeLiteral(d.Definition)
 		described = "CHECK constraint " + d.Definition
 		if d.State != nil {
 			predicate += fmt.Sprintf(" AND c.is_disabled = %d AND c.is_not_trusted = %d", bit(d.State.Disabled), bit(d.State.Untrusted))
@@ -107,7 +109,7 @@ func ReadGeneratedDrop(stmt string) (GeneratedDrop, bool) {
 	}
 	drop := GeneratedDrop{Table: parts, PrimaryKey: !strings.Contains(batch, " FROM sys.check_constraints AS c ")}
 	if !drop.PrimaryKey {
-		drop.Definition, ok = literalAfter(inner, "definition")
+		drop.Definition, ok = literalAfter(inner, "Latin1_General_BIN2")
 		if !ok {
 			return GeneratedDrop{}, false
 		}
@@ -124,7 +126,7 @@ func ReadGeneratedDrop(stmt string) (GeneratedDrop, bool) {
 }
 
 // literalAfter reads the N'...' literal that follows the first name = in
-// tokens.
+// tokens: the collation the definition is compared under, for a CHECK.
 func literalAfter(tokens []lexer.Token, name string) (string, bool) {
 	for index := 0; index+1 < len(tokens); index++ {
 		if tokens[index].Value == name && tokens[index+1].MatchOperatorValue("=") {

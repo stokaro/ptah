@@ -24,7 +24,7 @@ func TestGeneratedDropStatement(t *testing.T) {
 			drop: sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Definition: "([n]>(0))"},
 			want: "EXEC sp_executesql N'DECLARE @name sysname, @found int;" +
 				" SELECT @found = COUNT(*), @name = MAX(c.name) FROM sys.check_constraints AS c" +
-				" WHERE c.parent_object_id = OBJECT_ID(N''[dbo].[t]'') AND c.is_system_named = 1 AND c.definition = N''([n]>(0))'';" +
+				" WHERE c.parent_object_id = OBJECT_ID(N''[dbo].[t]'') AND c.is_system_named = 1 AND c.definition COLLATE Latin1_General_BIN2 = N''([n]>(0))'';" +
 				" IF @found = 0 THROW 50000, N''table [dbo].[t] has no CHECK constraint ([n]>(0)) with a server-generated name'', 1;" +
 				" IF @found > 1 THROW 50000, N''table [dbo].[t] has more than one CHECK constraint ([n]>(0)) with a server-generated name;" +
 				" drop the one to remove by its name'', 1;" +
@@ -63,6 +63,7 @@ func TestReadGeneratedDrop_HappyPath(t *testing.T) {
 	}{
 		{name: "a CHECK", drop: sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Definition: "([n]>(0))"}},
 		{name: "a quote in the definition", drop: sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Definition: "([s]<>'a''b')"}},
+		{name: "a definition naming the collation", drop: sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Definition: "([s]=N'Latin1_General_BIN2')"}},
 		{name: "a primary key", drop: sqlserverexec.GeneratedDrop{Table: []string{"s2", "t]x"}, PrimaryKey: true}},
 		{
 			name: "a CHECK in a state",
@@ -96,6 +97,7 @@ func TestReadGeneratedDrop_FailurePath(t *testing.T) {
 		{name: "a statement after the drop", stmt: strings.Replace(statement, "EXEC (@drop);", "EXEC (@drop); DROP TABLE [dbo].[u];", 1)},
 		{name: "another catalog", stmt: strings.Replace(statement, "sys.check_constraints", "sys.objects", 1)},
 		{name: "a name the server did not choose", stmt: strings.Replace(statement, "is_system_named = 1", "is_system_named = 0", 1)},
+		{name: "the database's collation", stmt: strings.Replace(statement, " COLLATE Latin1_General_BIN2", "", 1)},
 		{name: "a default batch", stmt: sqlserverexec.DefaultConstraintBatch([]string{"dbo", "t"}, "n", "")},
 		{name: "a plain drop", stmt: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [CK__t__n__4AB81AF0];"},
 	}
