@@ -68,8 +68,8 @@ type Windows struct {
 	// in the dependent window.
 	Release *ReleaseWindow
 	// Reclaim is where a dependent create goes after the common removal of a
-	// constraint that holds the name the created object takes. Nil keeps
-	// every dependent create in the dependent window.
+	// constraint or another object that holds the name the created object
+	// takes. Nil keeps every dependent create in the dependent window.
 	Reclaim *ReclaimWindow
 }
 
@@ -91,18 +91,18 @@ type ReleaseWindow struct {
 
 // ReclaimWindow is the window, after the common removals, of a step that
 // asked for [featureplan.PhaseDependent], creates an object and drops none,
-// when a constraint the plan removes holds the name the object takes. It is
-// the mirror of [ReleaseWindow]: a rollback that drops a table whose CHECK
-// took a synonym's name creates the synonym again, and in the dependent
-// window, ahead of the removals, the CHECK still holds the name. Other
-// dependent creates keep their window.
+// when a constraint, a table, a view, a routine or a sequence the plan removes
+// holds the name the object takes. It is the mirror of [ReleaseWindow]: a
+// rollback that drops a table whose CHECK took a synonym's name creates the
+// synonym again, and in the dependent window, ahead of the removals, the CHECK
+// still holds the name. Other dependent creates keep their window.
 type ReclaimWindow struct {
 	// At is the index of the window, after the removal of tables and
 	// constraints, at or after [Windows.Removal] and at or before the type and
 	// prerequisite removals.
 	At int
-	// Frees reports whether the plan removes a constraint that holds the
-	// name subject, the object a feature step creates, takes.
+	// Frees reports whether the plan removes a constraint or another object
+	// that holds the name subject, the object a feature step creates, takes.
 	Frees func(subject objectidentity.ID) bool
 }
 

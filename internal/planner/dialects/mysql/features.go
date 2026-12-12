@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -181,12 +182,16 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 	}
 	if windows.Release != nil {
 		release := *windows.Release
-		release.Takes = holdersNamed(diff.Features.CurrentObjects, constraintNamesTaken(builder, nodes, target))
+		taken := constraintNamesTaken(builder, nodes, target)
+		maps.Copy(taken, objectNamesOf(builder, nodes, createdObjectNames))
+		release.Takes = holdersNamed(diff.Features.CurrentObjects, taken)
 		windows.Release = &release
 	}
 	if windows.Reclaim != nil {
 		reclaim := *windows.Reclaim
-		reclaim.Frees = holdersNamed(diff.Features.DesiredObjects, constraintNamesFreed(builder, diff, target))
+		freed := constraintNamesFreed(builder, diff, target)
+		maps.Copy(freed, objectNamesOf(builder, nodes, droppedObjectNames))
+		reclaim.Frees = holdersNamed(diff.Features.DesiredObjects, freed)
 		windows.Reclaim = &reclaim
 	}
 	graph, err := featurehost.NewGraph(commonOwner(target), nodes, metadata, windows)
@@ -299,7 +304,9 @@ func (p *Planner) releaseWindow(at int) *featurehost.ReleaseWindow {
 // reclaimWindow is the reclaim window at index at ([featurehost.ReclaimWindow])
 // where the target shares the constraint namespace: the create of a feature
 // object goes after the removal of a constraint that holds its name, by its
-// own DROP CONSTRAINT or with its table. It answers nil on any other target.
+// own DROP CONSTRAINT or with its table, and after the drop of a table, a
+// view, a routine or a sequence of its name. It answers nil on any other
+// target.
 // [Planner.scheduleFeatures] fills in the names the removals free.
 func (p *Planner) reclaimWindow(at int) *featurehost.ReclaimWindow {
 	if !p.sharesConstraintNamespace() {
@@ -397,6 +404,75 @@ func constraintNamesTaken(builder objectidentity.Builder, nodes []ast.Node, dial
 		}
 	}
 	return taken
+}
+
+// objectNamesOf answers the names in the object namespace of their schema
+// that the statements of nodes create or drop, as names reads them off each
+// statement. A table, a view, a routine and a sequence share that namespace
+// with a synonym and a security policy, so a common statement that creates
+// one takes a name a feature object the plan drops holds
+// ([featurehost.ReleaseWindow]), and one that drops one frees a name a
+// feature object the plan creates takes ([featurehost.ReclaimWindow]).
+// Measured on SQL Server 2025, CREATE SYNONYM s fails with error 2714 while
+// the table s exists, and so does CREATE TABLE s while the synonym s does.
+func objectNamesOf(builder objectidentity.Builder, nodes []ast.Node, names func(ast.Node) []string) schemaNames {
+	held := make(schemaNames)
+	for _, node := range nodes {
+		for _, name := range names(node) {
+			leaf := name
+			if ref, ok := tableref.Parse(name); ok {
+				leaf = ref.Name
+			}
+			held.add(builder, name, leaf)
+		}
+	}
+	return held
+}
+
+// createdObjectNames answers the name of the table, view, routine or
+// sequence node creates, schema-qualified as the node writes it.
+func createdObjectNames(node ast.Node) []string {
+	switch node := node.(type) {
+	case *ast.CreateTableNode:
+		return []string{node.Name}
+	case *ast.CreateViewNode:
+		return []string{node.Name}
+	case *ast.CreateMaterializedViewNode:
+		return []string{node.Name}
+	case *ast.CreateFunctionNode:
+		return []string{node.Name}
+	case *ast.CreateSequenceNode:
+		return []string{node.Name}
+	default:
+		return nil
+	}
+}
+
+// droppedObjectNames answers the names of the tables, views, routines or
+// sequences node drops. Every common drop of such an object runs before the
+// reclaim window.
+func droppedObjectNames(node ast.Node) []string {
+	switch node := node.(type) {
+	case *ast.DropTableNode:
+		if len(node.Names) > 0 {
+			return node.Names
+		}
+		return []string{node.Name}
+	case *ast.DropViewNode:
+		return []string{node.Name}
+	case *ast.DropMaterializedViewNode:
+		return []string{node.Name}
+	case *ast.DropFunctionNode:
+		var names []string
+		for _, target := range node.Targets() {
+			names = append(names, target.Name)
+		}
+		return names
+	case *ast.DropSequenceNode:
+		return []string{node.Name}
+	default:
+		return nil
+	}
 }
 
 // constraintNamesFreed answers the names of the constraints diff removes on

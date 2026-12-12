@@ -362,3 +362,58 @@ func TestSQLServerForeignKeyBesideASynonymThePlanKeeps_HappyPath(t *testing.T) {
 	c.Assert(holderStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"create table t", "add fk_t_n_check_c4743e2c"})
 	c.Assert(holderStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop fk_t_n_check_c4743e2c", "drop table t"})
 }
+
+// synonymsOf declares a synonym of each name for dbo.u, in a declaration that
+// describes every synonym. The declaration names no schema, as a schema file
+// that writes CREATE SYNONYM s does not, so each is in the default one.
+func synonymsOf(desired *schemamodel.Database, names ...string) *schemamodel.Database {
+	objects := make([]schemaext.Object, 0, len(names))
+	for _, name := range names {
+		objects = append(objects, synonym.DeclaredObject(synonym.DesiredSynonym{Synonym: synonym.Synonym{Name: name, Target: "dbo.u"}}))
+	}
+	desired.FeatureObjects = must.Must(schemaext.NewObjects(objects...))
+	desired.FeatureCoverage = must.Must(synonym.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
+	return desired
+}
+
+// keyedTables is the catalog of the tables of each name, each with a key id.
+func keyedTables(names ...string) *catalog.Database {
+	current := &catalog.Database{
+		FeatureCoverage: must.Must(synonym.Coverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)),
+	}
+	for _, name := range names {
+		current.Tables = append(current.Tables, catalog.Table{Name: name, Columns: []catalog.Column{
+			{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true},
+			{Name: "n", DataType: "int", IsNullable: "YES"},
+		}})
+	}
+	return current
+}
+
+// keyedDeclaration declares the tables of each name, each with a key id and
+// a column n.
+func keyedDeclaration(names ...string) *schemamodel.Database {
+	desired := &schemamodel.Database{}
+	for _, name := range names {
+		desired.Tables = append(desired.Tables, schemamodel.Table{StructName: name, Name: name, PrimaryKey: []string{"id"}})
+		desired.Fields = append(desired.Fields,
+			schemamodel.Field{StructName: name, Name: "id", Type: "int", Primary: true},
+			schemamodel.Field{StructName: name, Name: "n", Type: "int", Nullable: true},
+		)
+	}
+	return desired
+}
+
+// TestSQLServerSynonymReplacingATableOfItsName_HappyPath drops a table s and
+// creates a synonym s, which SQL Server keeps in one namespace of the schema
+// (r20). The up drops the table before it creates the synonym, and the down,
+// which replaces the synonym with the table, drops the synonym before it
+// creates the table. Created first, either fails with error 2714.
+func TestSQLServerSynonymReplacingATableOfItsName_HappyPath(t *testing.T) {
+	c := qt.New(t)
+
+	plan := planBothWays(c, platform.SQLServer, synonymsOf(keyedDeclaration("u"), "s"), keyedTables("u", "s"))
+
+	c.Assert(holderStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop table s", "create synonym .s"})
+	c.Assert(holderStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop synonym .s", "create table s"})
+}

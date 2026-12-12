@@ -2521,10 +2521,12 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	if p.dropsRoutinesLate() {
 		result = p.removeRoutines(result, diff)
 	}
-	windows.Reclaim = p.reclaimWindow(len(result))
 
 	// 7a. Remove sequences after the tables whose defaults drew from them.
 	result = p.removeSequences(result, diff)
+	// After the tables, the routines and the sequences, whose names a feature
+	// object the plan creates may take too.
+	windows.Reclaim = p.reclaimWindow(len(result))
 
 	// 7a2. An owner's types are dropped here, after the tables whose columns
 	// were typed by them: Oracle answers ORA-11502 to a domain that still has

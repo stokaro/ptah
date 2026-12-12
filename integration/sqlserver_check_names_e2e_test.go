@@ -1302,3 +1302,67 @@ func TestSchemaRenderNamesASQLServerKeyPastASynonym_HappyPath(t *testing.T) {
 	c.Assert(sqlServerNameHolderRows(c, database), qt.DeepEquals, []string{"SYNONYM dbo.nt_pkey"})
 	sqlServerSyncedWith(c, database, desired)
 }
+
+// sqlServerNamespaceRows answers the tables, views, synonyms, sequences and
+// CHECKs of the database at url as `name type` rows joined by commas, in name
+// order. They share one namespace of a schema. The tables the migrations
+// record their runs in are left out.
+func sqlServerNamespaceRows(c *qt.C, url string) string {
+	c.Helper()
+	return readCaseOnlyFact(c, url, `SELECT ISNULL(STRING_AGG(CONCAT(name, N' ', RTRIM(type)) COLLATE Latin1_General_BIN, N',')
+			WITHIN GROUP (ORDER BY name COLLATE Latin1_General_BIN), N'')
+		FROM sys.objects WHERE is_ms_shipped = 0 AND type IN ('U', 'V', 'SN', 'SO', 'C')
+			AND name NOT LIKE N'ptah[_]%' AND name NOT LIKE N'schema[_]migrations%'`)
+}
+
+// TestMigrationsGiveASQLServerNameToAnotherKindOfObject_HappyPath runs a
+// migration that gives a name one object of a schema holds to an object of
+// another kind, through a whole cycle. SQL Server keeps tables, views,
+// synonyms and constraints in one namespace of a schema, so the up removes
+// the holder before it creates the new object, and the down does the same the
+// other way round. A table s replaced with a synonym s (zts) and a synonym
+// replaced with a table (zst) each fail with error 2714 when the create runs
+// first.
+func TestMigrationsGiveASQLServerNameToAnotherKindOfObject_HappyPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		held    []string
+		desired string
+		up      string
+		down    string
+	}{
+		{
+			name:    "zts: a table s replaced with a synonym s",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE s (id int PRIMARY KEY)"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE SYNONYM s FOR dbo.u;\n",
+			up:      "s SN,u U",
+			down:    "s U,u U",
+		},
+		{
+			name:    "zst: a synonym s replaced with a table s",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE SYNONYM s FOR dbo.u"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE TABLE s (id int PRIMARY KEY);\n",
+			up:      "s U,u U",
+			down:    "s SN,u U",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c, test.held...)
+			desired := sqlServerSources(c, test.desired, "")
+			migrations := sqlServerGeneratedMigration(c, database, desired)
+
+			sqlServerMigrationsUp(c, database, migrations)
+			up := sqlServerNamespaceRows(c, database)
+			sqlServerSyncedWith(c, database, desired)
+			rolledBack := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "down", "--db-url", database,
+				"--migrations-dir", migrations, "--target", "0", "--confirm")
+			c.Assert(rolledBack.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", rolledBack.Stdout, rolledBack.Stderr))
+
+			c.Assert(up, qt.Equals, test.up)
+			c.Assert(sqlServerNamespaceRows(c, database), qt.Equals, test.down)
+			sqlServerSyncedWith(c, database, sqlServerSources(c, strings.Join(test.held, ";\n")+";\n", ""))
+		})
+	}
+}
