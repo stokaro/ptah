@@ -35,8 +35,8 @@ import (
 	"ptah.run/internal/routineext"
 	routinebuiltin "ptah.run/internal/routineext/builtin"
 	"ptah.run/internal/schemaprep"
-	"ptah.run/internal/sqlservertype"
 	"ptah.run/internal/sqlident"
+	"ptah.run/internal/sqlservertype"
 )
 
 // ToField converts an ast.ColumnNode to a schemamodel.Field with comprehensive attribute extraction.

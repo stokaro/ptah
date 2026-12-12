@@ -266,7 +266,6 @@ func refuseReadDependents(
 	return nil
 }
 
-
 // refuseDependent is the refusal of a change of column of table while the
 // object name of kind depends on it.
 func refuseDependent(table, column, kind, name string) error {

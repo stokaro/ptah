@@ -116,17 +116,9 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	}
 	schema.Constraints = constraints
 
-	views, err := r.readViews(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("sqlserver: read views: %w", err)
+	if err := r.recordViews(ctx, schema); err != nil {
+		return nil, err
 	}
-	schema.Views = views
-
-	dependents, err := r.readColumnDependents(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("sqlserver: read column dependents: %w", err)
-	}
-	schema.ColumnDependents = dependents
 
 	sequences, err := r.readSequences(ctx)
 	if err != nil {

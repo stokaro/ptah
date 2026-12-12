@@ -2,10 +2,27 @@ package mssql
 
 import (
 	"context"
+	"fmt"
 
 	"ptah.run/catalog"
 	"ptah.run/internal/revisiontable"
 )
+
+// recordViews reads the views into schema, and the column dependents
+// ([Reader.readColumnDependents]), schema-bound views among them.
+func (r *Reader) recordViews(ctx context.Context, schema *catalog.Database) error {
+	views, err := r.readViews(ctx)
+	if err != nil {
+		return fmt.Errorf("sqlserver: read views: %w", err)
+	}
+	schema.Views = views
+	dependents, err := r.readColumnDependents(ctx)
+	if err != nil {
+		return fmt.Errorf("sqlserver: read column dependents: %w", err)
+	}
+	schema.ColumnDependents = dependents
+	return nil
+}
 
 // readColumnDependents reads the objects that read columns of a table and
 // stand in the way of an ALTER COLUMN of them, where nothing else in the read
