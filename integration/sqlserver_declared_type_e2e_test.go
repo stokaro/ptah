@@ -229,9 +229,11 @@ func TestCompatSQLServerFileBareVarchar_FailurePath(t *testing.T) {
 // changes a number or a time to a character type its values do not fit, a
 // change SQL Server makes with each value cut and no error: measured on SQL
 // Server 2025, a bare varchar stores an int holding 1234 as *, and a date or
-// datetime2 as 2, and varchar(4) stores a date as 2020. The plan stops before
-// its first statement, and the column keeps its type and value
-// (stokaro/ptah#7458, stokaro/ptah#7489).
+// datetime2 as 2, varchar(4) stores a date as 2020, varchar(3) stores an int
+// holding 1234 as *, and varchar(19) stores a datetime as janv  1 2020 12:34P
+// in French. The plan stops before its first statement, and the column keeps
+// its type and value (stokaro/ptah#7458, stokaro/ptah#7489,
+// stokaro/ptah#7500, stokaro/ptah#7503).
 func TestCompatSQLServerFileCutsValues_FailurePath(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -248,7 +250,16 @@ func TestCompatSQLServerFileCutsValues_FailurePath(t *testing.T) {
 		{name: "datetime2 under a bare varchar", held: "datetime2", value: "'2020-01-01'", declared: "varchar",
 			want: "so the ALTER COLUMN stores each value cut to fit", text: "2020-01-01 00:00:00.0000000"},
 		{name: "date under varchar(4)", held: "date", value: "'2020-01-01'", declared: "varchar(4)",
-			want: "whose values SQL Server writes as 10 characters, and is declared varchar(4)", text: "2020-01-01"},
+			want: "whose values SQL Server writes as up to 10 characters, and is declared varchar(4)", text: "2020-01-01"},
+		{name: "datetime under the English length", held: "datetime", value: "'2020-01-01T12:34:00'", declared: "varchar(19)",
+			want: "whose values SQL Server writes as up to 25 characters, and is declared varchar(19)", text: "Jan  1 2020 12:34PM"},
+		{name: "int under varchar(3)", held: "int", value: "1234", declared: "varchar(3)",
+			want: "whose values SQL Server writes as up to 11 characters, and is declared varchar(3), " +
+				"so the ALTER COLUMN stores * for a value that does not fit", text: "1234"},
+		{name: "smallint under char(5)", held: "smallint", value: "-12345", declared: "char(5)",
+			want: "whose values SQL Server writes as up to 6 characters, and is declared char(5)", text: "-12345"},
+		{name: "tinyint under varchar(2)", held: "tinyint", value: "255", declared: "varchar(2)",
+			want: "whose values SQL Server writes as up to 3 characters, and is declared varchar(2)", text: "255"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

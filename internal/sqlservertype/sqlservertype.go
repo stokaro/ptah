@@ -186,13 +186,17 @@ func CutsToOne(held, declared string) bool {
 	}
 }
 
-// TimeTextLength answers the length of the text an ALTER COLUMN to a character
-// type writes for every value of a date or time type, and false for any other
-// type. Measured on SQL Server 2025: date is 2020-01-01, ten characters;
-// time(p) is 12:34:56 and p digits after a point; datetime2(p) is the date, a
-// space and the time; datetimeoffset(p) adds +01:00 after a space; datetime and
-// smalldatetime are Jan  1 2020 12:34PM, nineteen. A precision not written is
-// 7. Each value is the same length, so a shorter column cuts every one.
+// TimeTextLength answers the length of the longest text an ALTER COLUMN to a
+// character type writes for a value of a date or time type, and false for any
+// other type. Measured on SQL Server 2025 in each of the 34 languages
+// sys.syslanguages lists: date is 2020-01-01, ten characters; time(p) is
+// 12:34:56 and p digits after a point; datetime2(p) is the date, a space and
+// the time; datetimeoffset(p) adds +01:00 after a space. Each of those is
+// written the same way in every language, at one length. A precision not
+// written is 7. datetime and smalldatetime are written with the month name of
+// the session's language: Jan  1 2020 12:34PM, nineteen characters, in
+// English, janv  1 2020 12:34PM in French, and up to 25 characters in
+// Bulgarian, so a column shorter than 25 cuts some value in some language.
 func TimeTextLength(typeName string) (int, bool) {
 	if familyOf(typeName) != familyTime {
 		return 0, false
@@ -219,8 +223,44 @@ func TimeTextLength(typeName string) (int, bool) {
 	case "DATETIMEOFFSET":
 		return 26 + fraction, true
 	default:
-		return 19, true
+		return longestDateTimeText, true
 	}
+}
+
+// longestDateTimeText is the length of the longest text SQL Server writes for
+// a datetime or smalldatetime value in any of its languages; see
+// [TimeTextLength].
+const longestDateTimeText = 25
+
+// NumberTextLength answers the length of the longest text an ALTER COLUMN to
+// the char or varchar type declared writes for a value of held, an int,
+// smallint or tinyint, and false for any other pair. Measured on SQL Server
+// 2025, a char or varchar column too short for a number's text takes it as *,
+// with no error: -2147483648 is eleven characters, -32768 six and 255 three.
+// An nchar or nvarchar column refuses the change with an arithmetic overflow,
+// and so does a char or varchar column over a bigint, a decimal, a float or
+// money.
+func NumberTextLength(held, declared string) (int, bool) {
+	if familyOf(declared) != familyCharacter {
+		return 0, false
+	}
+	switch strings.Join(strings.Fields(Base(held)), " ") {
+	case "INT", "INTEGER":
+		return 11, true
+	case "SMALLINT":
+		return 6, true
+	case "TINYINT":
+		return 3, true
+	default:
+		return 0, false
+	}
+}
+
+// Rowversion reports whether typeName names a rowversion, under either of its
+// names: the catalog calls it TIMESTAMP. SQL Server refuses an ALTER COLUMN to
+// a rowversion with Msg 4927 and one of a rowversion column with Msg 4928.
+func Rowversion(typeName string) bool {
+	return Base(Stored(typeName)) == "TIMESTAMP"
 }
 
 // CharacterLength answers the length a character type, national or not, is

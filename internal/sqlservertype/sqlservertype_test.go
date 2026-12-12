@@ -315,15 +315,17 @@ func TestCutsToOne_FailurePath(t *testing.T) {
 	}
 }
 
-// TestTimeTextLength_HappyPath pins the length of the text SQL Server 2025
-// writes for each date and time type under an ALTER COLUMN to varchar(50).
+// TestTimeTextLength_HappyPath pins the length of the longest text SQL Server
+// 2025 writes for each date and time type under an ALTER COLUMN to
+// varchar(50), in any of its languages: a datetime is 19 characters in English
+// and up to 25 in Bulgarian.
 func TestTimeTextLength_HappyPath(t *testing.T) {
 	tests := []struct {
 		typeName string
 		want     int
 	}{
 		{"date", 10}, {"TIME", 16}, {"time(0)", 8}, {"time(3)", 12}, {"datetime2", 27}, {"DATETIME2(0)", 19},
-		{"datetime2(3)", 23}, {"datetimeoffset", 34}, {"datetimeoffset(0)", 26}, {"datetime", 19}, {"smalldatetime", 19},
+		{"datetime2(3)", 23}, {"datetimeoffset", 34}, {"datetimeoffset(0)", 26}, {"datetime", 25}, {"smalldatetime", 25},
 	}
 	for _, test := range tests {
 		t.Run(test.typeName, func(t *testing.T) {
@@ -374,6 +376,81 @@ func TestCharacterLength_FailurePath(t *testing.T) {
 			got, sized := sqlservertype.CharacterLength(typeName)
 			c.Assert(sized, qt.IsFalse)
 			c.Assert(got, qt.Equals, 0)
+		})
+	}
+}
+
+// TestNumberTextLength_HappyPath pins the length of the longest text SQL
+// Server 2025 writes for an int, smallint or tinyint under an ALTER COLUMN to
+// a char or varchar type, where a shorter column stores * with no error.
+func TestNumberTextLength_HappyPath(t *testing.T) {
+	tests := []struct {
+		held     string
+		declared string
+		want     int
+	}{
+		{"int", "varchar(3)", 11},
+		{"INTEGER", "char(10)", 11},
+		{"smallint", "varchar(5)", 6},
+		{"tinyint", "CHAR(2)", 3},
+		{"int", "varchar(max)", 11},
+	}
+	for _, test := range tests {
+		t.Run(test.held+" to "+test.declared, func(t *testing.T) {
+			c := qt.New(t)
+			got, cuts := sqlservertype.NumberTextLength(test.held, test.declared)
+			c.Assert(cuts, qt.IsTrue)
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestNumberTextLength_FailurePath answers false where SQL Server refuses a
+// value that does not fit rather than storing *: a national character type,
+// and a bigint, a decimal, a float or money under a char or varchar type. A
+// type that is not a character type answers false too.
+func TestNumberTextLength_FailurePath(t *testing.T) {
+	tests := []struct {
+		held     string
+		declared string
+	}{
+		{"int", "nvarchar(3)"},
+		{"smallint", "nchar(3)"},
+		{"bigint", "varchar(3)"},
+		{"decimal(8,2)", "varchar(3)"},
+		{"float", "varchar(3)"},
+		{"money", "char(3)"},
+		{"int", "bigint"},
+		{"date", "varchar(3)"},
+	}
+	for _, test := range tests {
+		t.Run(test.held+" to "+test.declared, func(t *testing.T) {
+			c := qt.New(t)
+			got, cuts := sqlservertype.NumberTextLength(test.held, test.declared)
+			c.Assert(cuts, qt.IsFalse)
+			c.Assert(got, qt.Equals, 0)
+		})
+	}
+}
+
+// TestRowversion_HappyPath holds both names of a rowversion: the catalog
+// reports it as TIMESTAMP.
+func TestRowversion_HappyPath(t *testing.T) {
+	for _, typeName := range []string{"rowversion", "ROWVERSION", "timestamp", "TIMESTAMP"} {
+		t.Run(typeName, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlservertype.Rowversion(typeName), qt.IsTrue)
+		})
+	}
+}
+
+// TestRowversion_FailurePath holds the types a portable timestamp writes and
+// a binary type of the same width, none of them a rowversion.
+func TestRowversion_FailurePath(t *testing.T) {
+	for _, typeName := range []string{"datetime2", "DATETIME2(3)", "datetimeoffset", "binary(8)", "varbinary(8)"} {
+		t.Run(typeName, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlservertype.Rowversion(typeName), qt.IsFalse)
 		})
 	}
 }

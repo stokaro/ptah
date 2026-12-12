@@ -760,6 +760,9 @@ func (p *Planner) validateColumnModification(tableName string, colDiff difftypes
 			),
 		}
 	}
+	if err := refuseUnalterableType(tableName, colDiff); err != nil {
+		return err
+	}
 	if err := refuseCutValues(tableName, colDiff); err != nil {
 		return err
 	}
@@ -803,7 +806,9 @@ func (p *Planner) validateColumnModification(tableName string, colDiff difftypes
 // character or byte, an int over 9 as *, and reports nothing.
 //
 // A date or time changed to a character type shorter than the text of its
-// values is refused too ([refuseTimeTextCut]).
+// values is refused too ([refuseTimeTextCut]), and so is an int, smallint or
+// tinyint changed to a char or varchar type shorter than the text of its
+// longest value ([refuseNumberTextCut]).
 func refuseCutValues(tableName string, colDiff difftypes.ColumnDiff) error {
 	held, declared, found := typeChangeOf(colDiff)
 	if !found {
@@ -818,7 +823,44 @@ func refuseCutValues(tableName string, colDiff difftypes.ColumnDiff) error {
 		return bareLengthRefusal(tableName, colDiff.ColumnName, held, declared, length,
 			"so a longer value fails the ALTER COLUMN with Msg 2628")
 	default:
-		return refuseTimeTextCut(tableName, colDiff.ColumnName, held, declared)
+		return cmp.Or(refuseTimeTextCut(tableName, colDiff.ColumnName, held, declared),
+			refuseNumberTextCut(tableName, colDiff.ColumnName, held, declared))
+	}
+}
+
+// refuseUnalterableType refuses a type change SQL Server answers with an
+// error after the plan has started. Measured on SQL Server 2025, an ALTER
+// COLUMN to a rowversion fails with Msg 4927, one of a rowversion column with
+// Msg 4928, and one of an ntext column to text with Msg 4927; an ntext column
+// changed to nvarchar(max) takes text in a second change. The held type is
+// read from the change, which carries the type the server holds, since in a
+// comparison of two files the catalog's spelling of a portable timestamp is
+// the word timestamp and names a DATETIME2.
+func refuseUnalterableType(tableName string, colDiff difftypes.ColumnDiff) error {
+	current, _, found := strings.Cut(colDiff.Changes["type"], " -> ")
+	if !found {
+		return nil
+	}
+	_, declared, _ := typeChangeOf(colDiff)
+	var problem string
+	switch {
+	case sqlservertype.Rowversion(current):
+		problem = "holds a rowversion, and SQL Server refuses to change the type of a rowversion column with Msg 4928; " +
+			"add a column of the new type and drop the rowversion column in its place"
+	case sqlservertype.Rowversion(declared):
+		problem = fmt.Sprintf("holds %s and is declared rowversion, and SQL Server refuses to change a column to a rowversion "+
+			"with Msg 4927; add a rowversion column and drop this one in its place", strings.TrimSpace(current))
+	case sqlservertype.Base(current) == "NTEXT" && sqlservertype.Base(declared) == "TEXT":
+		problem = "holds ntext and is declared text, and SQL Server refuses that change with Msg 4927; " +
+			"declare nvarchar(max) in a change of its own first, then text"
+	default:
+		return nil
+	}
+	return &ptaherr.CapabilityError{
+		Dialect: platform.SQLServer,
+		Feature: "column modification",
+		Err:     ptaherr.ErrUnsupportedFeature,
+		Message: fmt.Sprintf("%s.%s %s", tableName, colDiff.ColumnName, problem),
 	}
 }
 
@@ -858,11 +900,12 @@ func bareLengthRefusal(tableName, column, held, declared string, length int, con
 }
 
 // refuseTimeTextCut refuses a change of a date or time column to a character
-// type shorter than the text SQL Server writes for its values
+// type shorter than the longest text SQL Server writes for its values
 // ([sqlservertype.TimeTextLength]). Measured on SQL Server 2025, a date under
 // varchar(4) is stored as 2020 and a datetime2 under nvarchar(26) loses its
-// last digit, with no error. Every value is written at the same length, so
-// every one is cut.
+// last digit, with no error. A datetime is written in the language of the
+// session that runs the change, so a length that holds the English text can
+// cut the French or Bulgarian one.
 func refuseTimeTextCut(tableName, column, held, declared string) error {
 	text, isTime := sqlservertype.TimeTextLength(held)
 	length, sized := sqlservertype.CharacterLength(declared)
@@ -874,9 +917,35 @@ func refuseTimeTextCut(tableName, column, held, declared string) error {
 		Feature: "column modification",
 		Err:     ptaherr.ErrUnsupportedFeature,
 		Message: fmt.Sprintf(
-			"%s.%s holds %s, whose values SQL Server writes as %d characters, and is declared %s, "+
-				"so the ALTER COLUMN cuts every value and SQL Server reports no error; declare a length of at least %d",
+			"%s.%s holds %s, whose values SQL Server writes as up to %d characters, and is declared %s, "+
+				"so the ALTER COLUMN cuts values and SQL Server reports no error; declare a length of at least %d",
 			tableName, column, held, text, declared, text,
+		),
+	}
+}
+
+// refuseNumberTextCut refuses a change of an int, smallint or tinyint column
+// to a char or varchar type shorter than the text of the type's longest value
+// ([sqlservertype.NumberTextLength]). Measured on SQL Server 2025, 1234 under
+// varchar(3) is stored as *, with no error. A plan cannot know that the values
+// the column holds when the change runs all fit, so it asks for the length
+// every value fits in; under nchar or nvarchar the server refuses a value that
+// does not fit, and the change is planned.
+func refuseNumberTextCut(tableName, column, held, declared string) error {
+	text, cuts := sqlservertype.NumberTextLength(held, declared)
+	length, sized := sqlservertype.CharacterLength(declared)
+	if !cuts || !sized || length >= text {
+		return nil
+	}
+	return &ptaherr.CapabilityError{
+		Dialect: platform.SQLServer,
+		Feature: "column modification",
+		Err:     ptaherr.ErrUnsupportedFeature,
+		Message: fmt.Sprintf(
+			"%s.%s holds %s, whose values SQL Server writes as up to %d characters, and is declared %s, "+
+				"so the ALTER COLUMN stores * for a value that does not fit and SQL Server reports no error; "+
+				"declare a length of at least %d, or nvarchar(%d), which refuses a value that does not fit",
+			tableName, column, held, text, declared, text, length,
 		),
 	}
 }
