@@ -102,6 +102,14 @@ missing:
 rename on the compatibility surface. The native surface models a rename as a
 rename, so it asks for no starting state and never prints the notice.
 
+`integrity/drop-untyped-constraint`, `integrity/drop-check` and
+`integrity/drop-primary-key` read the starting state to learn whether a
+constraint the file drops and adds back comes back as it was.
+`integrity/drop-foreign-key` asks for it only for a drop the file adds a
+foreign key back for under the same name. Any other foreign key drop is
+reported from the text alone, and the notice above does not name the rule for
+it.
+
 `locking/create-index` reads the starting state to learn whether the indexed table is a
 TimescaleDB hypertable. TimescaleDB refuses `CREATE INDEX CONCURRENTLY` on one,
 so with the state in hand the finding names the extension's per-chunk build

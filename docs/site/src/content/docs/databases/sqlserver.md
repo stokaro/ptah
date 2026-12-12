@@ -1248,27 +1248,48 @@ In a migration file the drop is a
 name. The name alone does not say the constraint came back, since a foreign
 key added back as `CHECK (1 = 1)` keeps its name. So `migrations lint
 --dev-url` reads the state each version starts from and leaves out a drop whose
-add-back is of the same kind with the same definition: a `CHECK` with the
-condition the server holds, or a unique constraint on the same columns.
+add-back is of the same kind with the same definition:
+
+- a `CHECK` with the condition the server holds;
+- a unique constraint on the same columns;
+- a foreign key on the same columns that references the same table and
+  columns, with the same `ON DELETE` and `ON UPDATE` actions, `NO ACTION`
+  written or not.
+
 `migrations up` judges the same way: where it would refuse a pending
 migration, it reads the target, which is the state the first pending version
 starts from, and applies a file whose every drop comes back. A later pending
 version starts from a state the target does not show, so its drops ask for
 `--allow-destructive`.
 
-A `CHECK` added back `WITH NOCHECK` checks none of the rows the table holds, so
-it restores only a `CHECK` the state holds untrusted or disabled. Over a
-trusted `CHECK` the drop is reported: a row the file inserts between the drop
-and the add-back stays, and the `CHECK` stays untrusted. Every name of a
-`DROP CONSTRAINT a, b` list counts as dropped, and every constraint of an
+A `CHECK` or a foreign key added back `WITH NOCHECK` checks none of the rows
+the table holds, so it restores only one the state holds untrusted or
+disabled. Over a trusted one the drop is reported: a row the file inserts
+between the drop and the add-back stays, and the constraint stays untrusted.
+A foreign key added back `NOT FOR REPLICATION` is reported too.
+
+In T-SQL the kind after `DROP` is `CONSTRAINT` unless `COLUMN` is written, and
+each name of a `DROP` list drops what the item before it drops. So `DROP ck`
+drops the constraint `ck`, and `DROP COLUMN a, CONSTRAINT ck` drops the column
+`a` and the constraint `ck`; lint reports each as that kind of drop. Every
+constraint of such a list counts as dropped, and every constraint of an
 `ADD CONSTRAINT a ..., CONSTRAINT b ...` list as added.
 
-A primary key dropped by name and a foreign key are still reported, as is every
-drop of a run that reads no state. The file has to name the table the way the
-state does: a table of `dbo` without a schema, as a plan writes one declared
-without a schema, and a table of any other schema with it. A `CHECK` the server
-named comes back under another name, as the next paragraph says, so its drop
-is reported too.
+A primary key dropped by name is still reported, as is every drop by name of a
+run that reads no state. A table is the same table whether a statement writes
+it with its schema or without one: on a connection whose default schema is
+`dbo`, `[dbo].[t]`, `dbo.t` and `t` name one table, in the file and in the
+state alike.
+
+A `CHECK` the server named is dropped by a statement that finds it by its
+definition when it runs, as the next paragraph says, and comes back under
+another name or none. Its drop is left out where a later statement adds a
+`CHECK` of that definition to the table, under any name the file does not
+drop. One add-back restores one drop, so of two such `CHECK`s dropped and one
+added back, one drop is reported. The definition is in the statement, so a run
+that reads no state judges it too; an add-back `WITH NOCHECK` restores it only
+where the state, or the statement, shows the `CHECK` was not trusted. A primary
+key the server named comes back on the columns the state holds for it.
 
 A `CHECK` the server named, such as `CK__t__n__4AB81AF0`, comes back under the
 name of the unnamed declaration the comparison pairs it with: `t_n_check` for

@@ -47,11 +47,9 @@ func writeSQLServerChange(c *qt.C, dir, change string) {
 // dev database replays version 1, reads the CHECK the table holds, and
 // reports no constraint drop, since the add-back restores it; the type change
 // it still reports shows it read the file. The run applies with
-// --allow-destructive and keeps the CHECK (stokaro/ptah#7379).
-//
-// The file names the table without dbo: a state read from every schema of a
-// SQL Server database writes dbo's tables without a schema, and the linter
-// answers a qualified name only against a state that names schemas.
+// --allow-destructive and keeps the CHECK (stokaro/ptah#7379). The file names
+// the table without dbo, as a hand-written one does; the files of
+// TestMigrationsAcceptASQLServerAddBackWrittenAsPlanned_HappyPath qualify it.
 func TestMigrationsLintPassesASQLServerCheckAddedBack_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	dir, database := sqlServerAddedBackDirectory(c)
