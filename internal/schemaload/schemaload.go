@@ -34,9 +34,9 @@ import (
 	"ptah.run/internal/schemaartifact"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemaroot"
-	"ptah.run/internal/sourcereaders"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/valuecontext"
+	"ptah.run/sourceformats"
 )
 
 // Owners selects the feature owners each source format reads.
@@ -69,7 +69,9 @@ type Options struct {
 	// SQLTypeNames is what the column types of a SQL schema file mean on an
 	// engine whose renderer maps portable type names; see
 	// [schemafile.Options.SQLTypeNames]. The zero value reads portable names,
-	// as Ptah's own commands do.
+	// as Ptah's own commands do. A schema command's output is read in portable
+	// names whatever this says: the one caller that selects the engine's
+	// types, ptah-compat schema test, refuses an external schema program.
 	SQLTypeNames sqlschema.TypeNames
 	// ProjectEnv is the evaluated atlas.hcl environment an `env://` schema file
 	// is expanded through. The zero value keeps the refusal
@@ -503,14 +505,8 @@ func (o Options) loadCommand(ctx context.Context, command schemasource.Command) 
 	if o.Owners == nil {
 		return nil, fmt.Errorf("schema command: %w", yamlext.ErrUnselected)
 	}
-	// A command's SQL is read with the type names a schema file of this load
-	// is ([Options.SQLTypeNames]).
-	formats := sourcereaders.New(sourcereaders.Config{
-		YAML: o.Owners.YAML(), SQL: o.Owners.SQL(), HCL: o.Owners.HCL(),
-		Vocabulary: o.Owners.CoverageVocabulary(), Relations: o.relations(),
-		Notices: o.notices(), Source: "schema command " + commandDisplay(command),
-		TypeNames: o.SQLTypeNames,
-	})
+	formats := sourceformats.NewWithNotices(o.Owners.YAML(), o.Owners.SQL(), o.Owners.HCL(), o.Owners.CoverageVocabulary(), o.relations(),
+		o.notices(), "schema command "+commandDisplay(command))
 	return schemasource.Run(ctx, formats, command)
 }
 
