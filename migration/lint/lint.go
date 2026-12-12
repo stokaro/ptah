@@ -422,10 +422,13 @@ type Options struct {
 	// describes reads BaselineConstraints instead.
 	ConstraintsAtStart []lintext.BaselineConstraint
 
-	// DefaultSchemaAtStart is the schema the connection that read
-	// ConstraintsAtStart resolves a name without a schema in
-	// ([lintext.Baseline.DefaultSchema]).
+	// DefaultSchemaAtStart is the schema whose tables the read of
+	// ConstraintsAtStart wrote without a schema
+	// ([lintext.Baseline.DefaultSchema]), and SearchPathAtStart the schemas
+	// the target resolves a table written without one in
+	// ([lintext.Baseline.SearchPath]).
 	DefaultSchemaAtStart string
+	SearchPathAtStart    []string
 
 	// BaselineDependents carries what reads each column in the state a version
 	// starts from, for the rule that reports a drop by naming what breaks.
@@ -462,10 +465,12 @@ type Options struct {
 	// its kind. See [lintext.BaselineConstraint].
 	BaselineConstraints []lintext.BaselineConstraint
 
-	// BaselineDefaultSchema is the schema the dev connection that read the
-	// baseline resolves a name without a schema in
-	// ([lintext.Baseline.DefaultSchema]).
+	// BaselineDefaultSchema is the schema whose tables the dev read of the
+	// baseline wrote without a schema ([lintext.Baseline.DefaultSchema]), and
+	// BaselineSearchPath the schemas the dev server resolves a table written
+	// without one in ([lintext.Baseline.SearchPath]).
 	BaselineDefaultSchema string
+	BaselineSearchPath    []string
 
 	// BaselineRead lists the versions whose starting state the caller read,
 	// normally every version [Analysis.BaselineVersions] asked for, with the

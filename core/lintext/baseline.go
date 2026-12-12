@@ -22,14 +22,20 @@ type Baseline struct {
 	// Constraints are the named constraints of the same states' tables, from
 	// the same read.
 	Constraints []BaselineConstraint `json:"constraints,omitempty"`
-	// DefaultSchema is the schema the connection that read the states
-	// resolves a name without a schema in, whose objects the rows write
-	// without a schema ([BaselineObject.Schema]). A rule then takes a
+	// DefaultSchema is the schema the read covered whose objects the rows
+	// write without a schema ([BaselineObject.Schema]). A rule then takes a
 	// reference qualified by it, such as `dbo.t` on SQL Server, as the table
-	// a row names `t`, and a reference without a schema as one of it. Empty
-	// where the host does not know it, which leaves a qualified reference to
-	// a row written without a schema unmatched.
+	// a row names `t`. Empty where the host does not know it, which leaves a
+	// qualified reference to a row written without a schema unmatched.
 	DefaultSchema string `json:"default_schema,omitempty"`
+	// SearchPath is the schemas the server that held the states resolves a
+	// table written without a schema in, in the order it tries them: on SQL
+	// Server the user's default schema and then dbo, whatever schema a URL
+	// selects, and on PostgreSQL the session's search path. A rule takes such
+	// a reference as the table of the first schema that holds one, and as no
+	// table where a schema before it was not read. Empty takes DefaultSchema
+	// alone.
+	SearchPath []string `json:"search_path,omitempty"`
 	// Reads lists every version whose state the host read, a version whose
 	// state held nothing among them. A listed version with no row starts
 	// from an empty schema; a version with rows was read whether or not it

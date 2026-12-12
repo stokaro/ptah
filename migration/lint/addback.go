@@ -1,6 +1,7 @@
 package lint
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"unicode"
@@ -85,15 +86,14 @@ func addBackScopeOf(file *File, table string) (addBackScope, string, bool) {
 }
 
 // tableKey is ref, a normalized table reference, as a table of the file and
-// a table of the state compare: a reference qualified by the schema the
-// state's connection resolves a name without a schema in
-// ([lintkit.State.IsDefaultSchema]) is that table's bare name. So [dbo].[t],
-// dbo.t and t are one table on a SQL Server connection whose default schema
-// is dbo. A state that does not know its default schema compares references
-// as written.
+// a table of the state compare: a reference without a schema is the table
+// the server resolves it to, qualified by its schema
+// ([lintkit.State.ResolveTable]). So [dbo].[t], dbo.t and t are one table on
+// a SQL Server connection that resolves t in dbo. A reference the state
+// cannot resolve stays as written, and matches no qualified one.
 func (s addBackScope) tableKey(ref string) string {
-	if schema, table, qualified := strings.Cut(ref, "."); qualified && !strings.Contains(table, ".") && s.state.IsDefaultSchema(schema) {
-		return table
+	if resolved, found := s.state.ResolveTable(ref); found {
+		return resolved
 	}
 	return ref
 }
@@ -110,13 +110,15 @@ func (s addBackScope) referencedKey(owner, ref string) string {
 
 // heldReferencedKey is the table held, a foreign key of the state,
 // references, keyed as [addBackScope.tableKey] keys it. A row written without
-// a schema is in the connection's default schema, which the key leaves out.
+// a schema is in the schema of the read's rows written without one
+// ([lintext.Baseline.DefaultSchema]).
 func (s addBackScope) heldReferencedKey(held lintext.BaselineConstraint) string {
 	table := lintkit.NormalizeIdent(held.ForeignTable)
-	if held.ForeignSchema == "" {
+	schema := cmp.Or(lintkit.NormalizeIdent(held.ForeignSchema), s.state.DefaultSchema())
+	if schema == "" {
 		return table
 	}
-	return s.tableKey(lintkit.NormalizeIdent(held.ForeignSchema) + "." + table)
+	return schema + "." + table
 }
 
 // constraintsAddedBack reports whether a later statement of file adds back,

@@ -127,10 +127,11 @@ type Pending struct {
 	// ([lint.Options.ConstraintsAtStart]). Empty leaves every drop of a
 	// constraint the migration adds back reported.
 	ConstraintsAtStart []lintext.BaselineConstraint
-	// DefaultSchemaAtStart is the schema the connection that read
-	// ConstraintsAtStart resolves a name without a schema in
+	// DefaultSchemaAtStart and SearchPathAtStart are how the read of
+	// ConstraintsAtStart and the target name a table
 	// ([lint.Options.DefaultSchemaAtStart]).
 	DefaultSchemaAtStart string
+	SearchPathAtStart    []string
 }
 
 // ServerVersionNote is what the policy's declared server version resolved to
@@ -272,6 +273,7 @@ func AnalyzeWithPolicy(
 	options.GeneratedAtStart = pending.GeneratedAtStart
 	options.ConstraintsAtStart = pending.ConstraintsAtStart
 	options.DefaultSchemaAtStart = pending.DefaultSchemaAtStart
+	options.SearchPathAtStart = pending.SearchPathAtStart
 	options.Selection = lint.VersionSelection{
 		Versions:    pending.Versions,
 		Repeatables: pending.Repeatables,

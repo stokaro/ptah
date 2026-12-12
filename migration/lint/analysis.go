@@ -645,11 +645,13 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 		Objects:       opts.BaselineObjects,
 		Constraints:   opts.BaselineConstraints,
 		DefaultSchema: opts.BaselineDefaultSchema,
+		SearchPath:    opts.BaselineSearchPath,
 		Reads:         opts.BaselineRead,
 	})
 	dependents := newBaselineDependentIndex(opts.BaselineDependents)
 	atStart := lintkit.NewStates(lintext.Baseline{
 		Columns: opts.GeneratedAtStart, Constraints: opts.ConstraintsAtStart, DefaultSchema: opts.DefaultSchemaAtStart,
+		SearchPath: opts.SearchPathAtStart,
 	})
 	known := knownNames(rules)
 	// Validated above, so a second compile cannot fail here.

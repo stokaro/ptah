@@ -1493,9 +1493,11 @@ func pendingWork(plan migrator.MigrationPlan) migrationlintgate.Pending {
 type startState struct {
 	generated   []lintext.BaselineColumn
 	constraints []lintext.BaselineConstraint
-	// defaultSchema is the schema the connection resolves a name without a
-	// schema in, whose tables the read writes without one.
+	// defaultSchema is the schema whose tables the read writes without a
+	// schema, and searchPath the schemas the target resolves a table written
+	// without one in ([lintext.Baseline.SearchPath]).
 	defaultSchema string
+	searchPath    []string
 }
 
 // startStateOf reads the state the first pending version starts from off the
@@ -1511,7 +1513,12 @@ func startStateOf(conn *dbschema.DatabaseConnection) func(context.Context, int64
 		if err != nil {
 			return startState{}, err
 		}
-		state := startState{constraints: lintbaseline.Constraints(schema, version), defaultSchema: conn.Info().Schema}
+		info := conn.Info()
+		state := startState{
+			constraints:   lintbaseline.Constraints(schema, version),
+			defaultSchema: info.Schema,
+			searchPath:    slices.Clone(info.IdentifierSemantics.SearchPath),
+		}
 		for _, table := range schema.Tables {
 			for _, column := range table.Columns {
 				if generatedToo && column.GeneratedExpression != nil && strings.TrimSpace(*column.GeneratedExpression) != "" {
@@ -1553,7 +1560,7 @@ func lockedDestructiveLintHook(
 				return fmt.Errorf("error reading the state of the target: %w", err)
 			}
 			pending.GeneratedAtStart, pending.ConstraintsAtStart = state.generated, state.constraints
-			pending.DefaultSchemaAtStart = state.defaultSchema
+			pending.DefaultSchemaAtStart, pending.SearchPathAtStart = state.defaultSchema, state.searchPath
 			findings, err = migrationlintgate.AnalyzeWithPolicy(ctx, runtime, fsys, pending, policy, pathPrefix)
 			if err != nil {
 				return fmt.Errorf("error checking pending migration safety: %w", err)

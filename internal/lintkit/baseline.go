@@ -60,9 +60,13 @@ type State struct {
 	schemaless bool
 	// defaultSchema is [lintext.Baseline.DefaultSchema] in the linter's
 	// normalized form. The constraints of a row written without a schema are
-	// filed under that schema too, and a bare reference to a table of
-	// constraints reads that schema's first.
+	// filed under that schema too.
 	defaultSchema string
+	// searchPath is [lintext.Baseline.SearchPath] in the linter's normalized
+	// form, or defaultSchema alone where the baseline gives none and names a
+	// default schema. A bare reference to a table of constraints resolves
+	// along it ([State.ResolveTable]).
+	searchPath []string
 }
 
 // objectKey is where [State] files a [lintext.BaselineObject]: its kind and
@@ -109,6 +113,7 @@ func NewStates(baseline lintext.Baseline) map[int64]State {
 				schemas:            make(map[string]bool),
 				schemaless:         true,
 				defaultSchema:      NormalizeIdent(baseline.DefaultSchema),
+				searchPath:         searchPathOf(baseline),
 			}
 		}
 		return state
@@ -178,6 +183,21 @@ func NewStates(baseline lintext.Baseline) map[int64]State {
 		index[constraint.Version] = state
 	}
 	return index
+}
+
+// searchPathOf is the search path of baseline in the linter's normalized
+// form, or its default schema alone where it gives none.
+func searchPathOf(baseline lintext.Baseline) []string {
+	var path []string
+	for _, schema := range baseline.SearchPath {
+		if normalized := NormalizeIdent(schema); normalized != "" && !slices.Contains(path, normalized) {
+			path = append(path, normalized)
+		}
+	}
+	if len(path) == 0 && baseline.DefaultSchema != "" {
+		path = []string{NormalizeIdent(baseline.DefaultSchema)}
+	}
+	return path
 }
 
 // objectKeys are the places [State] files one object under: the spellings of
@@ -389,18 +409,20 @@ func (b State) TablePrimaryKey(tableRef string) (lintext.BaselineConstraint, boo
 }
 
 // tableConstraint returns the first constraint of one table that match
-// selects.
+// selects. A reference without a schema, on a state that knows its search
+// path, is the table [State.ResolveTable] finds, and no other.
 func (b State) tableConstraint(tableRef string, match func(lintext.BaselineConstraint) bool) (lintext.BaselineConstraint, bool) {
 	if len(b.byTableConstraints) == 0 || tableRef == "" {
 		return lintext.BaselineConstraint{}, false
 	}
-	var constraints []lintext.BaselineConstraint
-	if b.defaultSchema != "" && !strings.Contains(tableRef, ".") {
-		constraints = b.exactTableConstraints(b.defaultSchema + "." + tableRef)
+	if !strings.Contains(tableRef, ".") && len(b.searchPath) > 0 {
+		resolved, found := b.ResolveTable(tableRef)
+		if !found {
+			return lintext.BaselineConstraint{}, false
+		}
+		tableRef = resolved
 	}
-	if constraints == nil {
-		constraints = b.exactTableConstraints(tableRef)
-	}
+	constraints := b.exactTableConstraints(tableRef)
 	// A state that knows its default schema files its rows under it, so a
 	// reference qualified by another schema names a table it did not read.
 	if constraints == nil && b.schemaless && b.defaultSchema == "" {
@@ -605,11 +627,54 @@ func lacks[K comparable, V any](b State, byName map[K][]V, key K, qualified stri
 	return b.schemas[qualified[:dot]]
 }
 
+// ResolveTable is the table a reference without a schema, in the linter's
+// normalized form, names on the server that held the state: qualified by the
+// first schema of the search path ([lintext.Baseline.SearchPath]) that holds
+// a table of that name, as the state's columns or constraints show it. found
+// is false where no schema of the path holds one, where a schema before the
+// one that does was not read, so a table of the name there cannot be ruled
+// out, and on a state that knows no search path. A qualified reference is
+// returned as it is.
+func (b State) ResolveTable(tableRef string) (string, bool) {
+	if strings.Contains(tableRef, ".") {
+		return tableRef, tableRef != ""
+	}
+	for _, schema := range b.searchPath {
+		if schema != b.defaultSchema && !b.schemas[schema] {
+			return "", false
+		}
+		if b.holdsTable(schema, tableRef) {
+			return schema + "." + tableRef, true
+		}
+	}
+	return "", false
+}
+
+// holdsTable reports whether the state holds a table of schema named table,
+// by a column or a constraint of it. A row written without a schema is of the
+// default schema.
+func (b State) holdsTable(schema, table string) bool {
+	qualified := schema + "." + table
+	if len(b.byTableConstraints[qualified]) > 0 || len(b.byTable[qualified]) > 0 {
+		return true
+	}
+	return schema == b.defaultSchema && slices.ContainsFunc(b.byTable[table], func(column lintext.BaselineColumn) bool {
+		return column.Schema == ""
+	})
+}
+
 // FindTableConstraint returns the first constraint of the table tableRef
 // names that match accepts, resolving the reference, in the linter's
 // normalized form, as [State.TableConstraint] does.
 func (b State) FindTableConstraint(tableRef string, match func(lintext.BaselineConstraint) bool) (lintext.BaselineConstraint, bool) {
 	return b.tableConstraint(tableRef, match)
+}
+
+// DefaultSchema is the schema of the rows the state's read wrote without a
+// schema ([lintext.Baseline.DefaultSchema]), in the linter's normalized
+// form, and empty where the host did not say.
+func (b State) DefaultSchema() string {
+	return b.defaultSchema
 }
 
 // IsDefaultSchema reports that schema, in the linter's normalized form, is

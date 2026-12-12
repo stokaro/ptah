@@ -170,6 +170,7 @@ func requestBaseline(opts Options) *lintext.Baseline {
 		Objects:       objects,
 		Constraints:   slices.Clone(opts.BaselineConstraints),
 		DefaultSchema: opts.BaselineDefaultSchema,
+		SearchPath:    slices.Clone(opts.BaselineSearchPath),
 		Reads:         reads,
 	}
 }

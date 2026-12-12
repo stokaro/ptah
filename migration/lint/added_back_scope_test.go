@@ -93,6 +93,16 @@ var (
 		Version: 2, Schema: "app", Table: "c", Name: "fk_c_p", Kind: lintext.BaselineForeignKey, Columns: []string{"p_id"},
 		ForeignTable: "p", ForeignColumns: []string{"id"},
 	}
+	// unscopedKeyOfP and publicKeyOfP are the primary key of p that the keys
+	// above reference, as SQL Server and PostgreSQL reads write it. A
+	// reference written without a schema resolves to the first schema of the
+	// search path that holds the table.
+	unscopedKeyOfP = lintext.BaselineConstraint{
+		Version: 2, Table: "p", Name: "pk_p", Kind: lintext.BaselinePrimaryKey, Columns: []string{"id"},
+	}
+	publicKeyOfP = lintext.BaselineConstraint{
+		Version: 2, Schema: "public", Table: "p", Name: "p_pkey", Kind: lintext.BaselinePrimaryKey, Columns: []string{"id"},
+	}
 	postgresUntrustedKey = lintext.BaselineConstraint{
 		Version: 2, Schema: "public", Table: "c", Name: "fk_c_p", Kind: lintext.BaselineForeignKey,
 		Columns: []string{"p_id"}, ForeignSchema: "public", ForeignTable: "p", ForeignColumns: []string{"id"}, NotValid: true,
@@ -259,7 +269,7 @@ func TestAnalyzeFS_ForeignKeyAddedBack_HappyPath(t *testing.T) {
 		},
 		{
 			name:    "a SQL Server reference written without the schema",
-			options: targetIn("sqlserver", "dbo", unscopedForeignKey),
+			options: targetIn("sqlserver", "dbo", unscopedForeignKey, unscopedKeyOfP),
 			sql: "ALTER TABLE [dbo].[c] DROP CONSTRAINT [fk_c_p];\n" +
 				"ALTER TABLE [dbo].[c] ADD CONSTRAINT [fk_c_p] FOREIGN KEY ([p_id]) REFERENCES p ([id]) ON UPDATE NO ACTION;",
 		},
@@ -290,13 +300,13 @@ func TestAnalyzeFS_ForeignKeyAddedBack_HappyPath(t *testing.T) {
 		},
 		{
 			name:    "a SQL Server reference without the schema, in the session's",
-			options: readIn("sqlserver", "dbo", appSessionKey),
+			options: readIn("sqlserver", "dbo", appSessionKey, unscopedKeyOfP),
 			sql: "ALTER TABLE [app].[c] DROP CONSTRAINT [fk_c_p];\n" +
 				"ALTER TABLE [app].[c] ADD CONSTRAINT [fk_c_p] FOREIGN KEY ([p_id]) REFERENCES p ([id]);",
 		},
 		{
 			name:    "a PostgreSQL key held and added back NOT VALID",
-			options: readIn("postgres", "public", postgresUntrustedKey),
+			options: readIn("postgres", "public", postgresUntrustedKey, publicKeyOfP),
 			sql: "ALTER TABLE c DROP CONSTRAINT fk_c_p;\n" +
 				"ALTER TABLE c ADD CONSTRAINT fk_c_p FOREIGN KEY (p_id) REFERENCES p (id) NOT VALID;",
 		},

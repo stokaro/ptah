@@ -66,7 +66,7 @@ func TestAnalyzeFS_AddedBackWithEveryPart_HappyPath(t *testing.T) {
 	}{
 		{
 			name:    "a MATCH FULL foreign key added back MATCH FULL",
-			options: readIn("postgres", "public", postgresMatchFullKey),
+			options: readIn("postgres", "public", postgresMatchFullKey, publicKeyOfP),
 			sql: "ALTER TABLE c DROP CONSTRAINT c_ab_fkey;\n" +
 				"ALTER TABLE c ADD CONSTRAINT c_ab_fkey FOREIGN KEY (a, b) REFERENCES p (a, b) MATCH FULL;",
 		},
@@ -120,7 +120,7 @@ func TestAnalyzeFS_AddedBackWithoutAPart_FailurePath(t *testing.T) {
 	}{
 		{
 			name:    "a MATCH FULL foreign key added back without MATCH FULL",
-			options: readIn("postgres", "public", postgresMatchFullKey),
+			options: readIn("postgres", "public", postgresMatchFullKey, publicKeyOfP),
 			sql: "ALTER TABLE c DROP CONSTRAINT c_ab_fkey;\n" +
 				"ALTER TABLE c ADD CONSTRAINT c_ab_fkey FOREIGN KEY (a, b) REFERENCES p (a, b);",
 		},
