@@ -66,6 +66,25 @@ func TestTableConstraints_NamedPrimaryKeyAndCheck(t *testing.T) {
 	c.Assert(got, qt.DeepEquals, []identifiervalidation.Hosted{{Name: "pk_t1", Table: "dbo.t1"}, {Name: "ck_n", Table: "dbo.t1"}})
 }
 
+// TestTableConstraints_NamedDefault lists a column's named DEFAULT beside its
+// CHECK: on SQL Server a DEFAULT takes a name in the schema's name space, so a
+// synonym declared under it fails with error 2714 unless the check sees it.
+func TestTableConstraints_NamedDefault(t *testing.T) {
+	c := qt.New(t)
+	fields := []schemamodel.Field{
+		{StructName: "t", Name: "id", Primary: true},
+		{StructName: "t", Name: "m", Default: "0", DefaultConstraintName: "x", Check: "m >= 0", CheckName: "ck_m"},
+	}
+
+	got := identifiervalidation.TableConstraints("dbo.t", schemamodel.Table{Name: "t", PrimaryKeyName: "pk_t"}, fields, nil, "sqlserver")
+
+	c.Assert(got, qt.DeepEquals, []identifiervalidation.Hosted{
+		{Name: "pk_t", Table: "dbo.t"},
+		{Name: "ck_m", Table: "dbo.t"},
+		{Name: "x", Table: "dbo.t"},
+	})
+}
+
 // TestTableConstraints_ServerNamedPrimaryKey lists the constraints of a table
 // whose primary key a description read under a name SQL Server chose. The
 // render writes that key with no name, so no name it writes can collide, and

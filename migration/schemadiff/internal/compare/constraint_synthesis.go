@@ -415,6 +415,38 @@ func addedPrimaryKeyNamed(
 	return constraint
 }
 
+// addedPrimaryKeyPastHolders answers constraint, a key the plan adds to a
+// table that holds none, with the name its unnamed declaration takes past the
+// names the feature objects of desired and of database hold in the object
+// namespace of its schema ([schemaprep.NameCreatedPrimaryKey]), as the key of
+// a created table takes. Any other constraint, a key the declaration names,
+// and a key whose derived name is free, are returned as they are.
+func addedPrimaryKeyPastHolders(
+	constraint schemamodel.Constraint,
+	desired *schemamodel.Database,
+	database *catalog.Database,
+	dialect string,
+	semantics identifier.Semantics,
+) schemamodel.Constraint {
+	if !strings.EqualFold(strings.TrimSpace(constraint.Type), "PRIMARY KEY") || database == nil {
+		return constraint
+	}
+	held := schemaprep.HeldFeatureObjects{
+		Objects: database.FeatureObjects, Context: database.PlanningContextObjects, Declared: desired.FeatureCoverage, Dialect: dialect,
+	}
+	identity := newQualifiedTableIdentity(constraint.Table, semantics)
+	for _, table := range desired.Tables {
+		if newQualifiedTableIdentity(table.QualifiedName(), semantics) != identity {
+			continue
+		}
+		if keyed, renamed := schemaprep.NameCreatedPrimaryKey(desired, table, dialect, held); renamed {
+			constraint.Name = keyed.PrimaryKeyName
+		}
+		break
+	}
+	return constraint
+}
+
 // livePrimaryKey answers the primary key the database holds on the table, and
 // false where it holds none.
 func livePrimaryKey(

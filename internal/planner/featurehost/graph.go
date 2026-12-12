@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/featureplan"
@@ -12,6 +13,7 @@ import (
 	"ptah.run/core/plangraph"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/tableref"
 )
 
 // Windows records where a host's common sequence leaves room for feature
@@ -68,8 +70,8 @@ type Windows struct {
 	// in the dependent window.
 	Release *ReleaseWindow
 	// Reclaim is where a dependent create goes after the common removal of a
-	// constraint that holds the name the created object takes. Nil keeps
-	// every dependent create in the dependent window.
+	// constraint or another object that holds the name the created object
+	// takes. Nil keeps every dependent create in the dependent window.
 	Reclaim *ReclaimWindow
 }
 
@@ -91,19 +93,23 @@ type ReleaseWindow struct {
 
 // ReclaimWindow is the window, after the common removals, of a step that
 // asked for [featureplan.PhaseDependent], creates an object and drops none,
-// when a constraint the plan removes holds the name the object takes. It is
-// the mirror of [ReleaseWindow]: a rollback that drops a table whose CHECK
-// took a synonym's name creates the synonym again, and in the dependent
-// window, ahead of the removals, the CHECK still holds the name. Other
-// dependent creates keep their window.
+// when a constraint, a table, a view, a routine or a sequence the plan removes
+// holds the name the object takes. It is the mirror of [ReleaseWindow]: a
+// rollback that drops a table whose CHECK took a synonym's name creates the
+// synonym again, and in the dependent window, ahead of the removals, the CHECK
+// still holds the name. Other dependent creates keep their window.
 type ReclaimWindow struct {
 	// At is the index of the window, after the removal of tables and
 	// constraints, at or after [Windows.Removal] and at or before the type and
 	// prerequisite removals.
 	At int
-	// Frees reports whether the plan removes a constraint that holds the
-	// name subject, the object a feature step creates, takes.
-	Frees func(subject objectidentity.ID) bool
+	// Frees reports whether the plan removes a constraint or another object
+	// that may hold the name subject, the object a feature step creates,
+	// takes, and whether the target's identifier semantics say it surely
+	// does. A create a common statement reads stays ahead of its reader where
+	// the name is only possibly freed, and is refused where it surely is
+	// ([Graph.Schedule]).
+	Frees func(subject objectidentity.ID) (may, sure bool)
 }
 
 // CommonDependency orders common nodes without depending on assigned step IDs.
@@ -157,7 +163,7 @@ type Graph struct {
 	types         bool
 	lifecycle     bool
 	takes         func(objectidentity.ID) bool
-	frees         func(objectidentity.ID) bool
+	frees         func(objectidentity.ID) (may, sure bool)
 	read          map[objectidentity.Key]bool
 	sequenceLast  plangraph.StepID
 }
@@ -461,16 +467,64 @@ func (g *Graph) stepWindow(phase featureplan.Phase, effects []plangraph.Effect, 
 		}
 	}
 	window, err := g.window(phase, drops, rebuilds)
-	if g.moves(phase, effects, plangraph.Create, g.readByCommon) {
+	read := g.moves(phase, effects, plangraph.Create, g.readByCommon)
+	if read {
 		window = g.readAheadSpan()
+		if subject, held := g.readAndReclaimed(effects); held {
+			return window, fmt.Errorf("%[1]w: the plan creates %[2]s, which a statement of the plan reads, and frees its name only after that statement runs, "+
+				"so no order creates %[2]s before its reader; make the change in two migrations, the first removing what holds the name and the second creating %[2]s",
+				ptaherr.ErrInvalidSchemaDiff, subjectPhrase(subject))
+		}
 	}
 	if g.moves(phase, effects, plangraph.Drop, g.takes) {
 		window = g.windows[releaseWindow]
 	}
-	if g.moves(phase, effects, plangraph.Create, g.frees) {
+	if !read && g.moves(phase, effects, plangraph.Create, g.mayFree) {
 		window = g.windows[reclaimWindow]
 	}
 	return window, err
+}
+
+// mayFree reports whether a common removal may free the name subject takes
+// ([ReclaimWindow]).
+func (g *Graph) mayFree(subject objectidentity.ID) bool {
+	if g.frees == nil {
+		return false
+	}
+	may, _ := g.frees(subject)
+	return may
+}
+
+// readAndReclaimed answers the object a step with effects creates that a
+// common statement reads and whose name a common removal surely frees. The
+// read orders the create ahead of the views, and the reclaim window after the
+// removals that free the name, which run later, so no order satisfies both. A
+// name a removal only may free keeps the create ahead of its reader: measured
+// on SQL Server 2025, a table S and a synonym s are two names under
+// Latin1_General_CS_AS, and refusing there would refuse a plan that applies.
+func (g *Graph) readAndReclaimed(effects []plangraph.Effect) (objectidentity.ID, bool) {
+	if g.frees == nil {
+		return objectidentity.ID{}, false
+	}
+	for _, effect := range effects {
+		if effect.Action != plangraph.Create || !g.readByCommon(effect.Subject) {
+			continue
+		}
+		if _, sure := g.frees(effect.Subject); sure {
+			return effect.Subject, true
+		}
+	}
+	return objectidentity.ID{}, false
+}
+
+// subjectPhrase names subject as a refusal does: the last segment of its kind
+// and its schema-qualified name.
+func subjectPhrase(subject objectidentity.ID) string {
+	kind := string(subject.Kind)
+	if slash := strings.LastIndex(kind, "/"); slash >= 0 {
+		kind = kind[slash+1:]
+	}
+	return kind + " " + tableref.Canonical(subject.Schema.Source, subject.Name.Source)
 }
 
 // readByCommon reports whether a common statement reads subject.

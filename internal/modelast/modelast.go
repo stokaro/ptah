@@ -1830,7 +1830,9 @@ func walkCommonDatabase(
 	}
 
 	// Normalize once so every conversion path consumes the same names.
-	assigned := schemaprep.AssignDefaultConstraintNames(&database, targetPlatform)
+	// A render creates every table, so an unnamed key passes over the names
+	// the declared feature objects hold, as a plan's created key does.
+	assigned := schemaprep.NameCreatedPrimaryKeys(schemaprep.AssignDefaultConstraintNames(&database, targetPlatform), targetPlatform)
 	database = *schemaprep.QualifyDeclaredUserTypes(assigned, targetPlatform)
 	allFields := database.Fields
 

@@ -71,9 +71,11 @@ func HostedTrigger(name, table string) Hosted {
 // with the table it belongs to: the ones [TableConstraints] reads off each
 // table, and each table-level constraint that carries a name. A foreign key or
 // a table-level CHECK desired leaves unnamed is listed under the name the plan
-// writes for it ([schemaprep.AssignDefaultConstraintNames]), so a desired
-// schema yields the same list whether or not its caller named them first. A
-// nil desired lists none.
+// writes for it ([schemaprep.AssignDefaultConstraintNames]), and an unnamed
+// primary key under the name it takes past the feature objects desired
+// declares ([schemaprep.NameCreatedPrimaryKeys]), so a desired schema yields
+// the same list whether or not its caller named them first. A nil desired
+// lists none.
 //
 // A comparison asks the server about these names before it names the
 // constraints, and checks the answer against the named declaration. Read
@@ -84,7 +86,7 @@ func DeclaredConstraints(desired *schemamodel.Database, dialect string) []Hosted
 	if desired == nil {
 		return nil
 	}
-	desired = schemaprep.AssignDefaultConstraintNames(desired, dialect)
+	desired = schemaprep.NameCreatedPrimaryKeys(schemaprep.AssignDefaultConstraintNames(desired, dialect), dialect)
 	var hosted []Hosted
 	for _, table := range desired.Tables {
 		hosted = append(hosted, TableConstraints(table.QualifiedName(), table, generatedschema.FieldsForTable(desired, table), nil, dialect)...)
@@ -106,8 +108,10 @@ func DeclaredConstraints(desired *schemamodel.Database, dialect string) []Hosted
 
 // TableConstraints lists the constraints the declaration of table names on
 // dialect, as constraints of host, the name the table goes by: its primary
-// key, the foreign key and the check of each of fields, and each of
-// constraints. A foreign key name Ptah derives
+// key, the foreign key, the check and the named DEFAULT of each of fields, and
+// each of constraints. A DEFAULT shares the schema's name space on SQL Server:
+// measured on SQL Server 2025, CREATE SYNONYM x beside a column declared
+// CONSTRAINT x DEFAULT 0 fails with error 2714. A foreign key name Ptah derives
 // ([schemamodel.Field.ForeignKeyNameDerived]) is listed as a written one is,
 // because the plan writes it. On a server that would name an unnamed
 // constraint with a hash ([descriptor.ConstraintNamingServerHash]), Ptah
@@ -143,6 +147,7 @@ func TableConstraints(host string, table schemamodel.Table, fields []schemamodel
 			check = schemaprep.DefaultCheckName(table.Name, field.Name)
 		}
 		named(check)
+		named(field.DefaultConstraintName)
 	}
 	for _, constraint := range constraints {
 		named(constraint.Name)

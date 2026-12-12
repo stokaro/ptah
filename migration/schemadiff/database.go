@@ -1400,6 +1400,7 @@ func collectIdentifierNames(
 	names = appendDatabaseIdentifierNames(names, database)
 	names = appendDeclaredObjectNames(names, desired, dialect)
 	names = appendHeldObjectNames(names, database)
+	names = appendDefaultConstraintNames(names, desired, database)
 	names = append(names, identifiervalidation.HeldDerivedConstraintNames(database, dialect)...)
 	names = appendConstraintNamesPastHeldObjects(names, desired, database, dialect)
 	names = appendRoleNames(names, desired, database, dialect)
@@ -1539,6 +1540,31 @@ func appendHeldObjectNames(names []string, database *catalog.Database) []string 
 	}
 	for _, trigger := range database.Triggers {
 		named(trigger.Schema, trigger.Table, trigger.Name)
+	}
+	return names
+}
+
+// appendDefaultConstraintNames adds the names of the DEFAULT constraints
+// desired declares and database holds. A DEFAULT is a constraint of its own on
+// SQL Server and holds its name in the object namespace of its schema, so the
+// planner compares one with the name of a synonym the plan creates or drops.
+// Unasked, the name has no class under the collation, and the planner cannot
+// tell whether DF_X and df_x are one name: measured on SQL Server 2025, a
+// synonym df_x that a new view reads, beside a dropped table whose DEFAULT is
+// DF_X, fails with error 2714 under a case-insensitive collation and applies
+// under a case-sensitive one.
+func appendDefaultConstraintNames(names []string, desired *schemamodel.Database, database *catalog.Database) []string {
+	if desired != nil {
+		for _, field := range desired.Fields {
+			names = slices.AppendSeq(names, slices.Values(nonEmpty(field.DefaultConstraintName)))
+		}
+	}
+	if database != nil {
+		for _, table := range database.Tables {
+			for _, column := range table.Columns {
+				names = slices.AppendSeq(names, slices.Values(nonEmpty(column.DefaultConstraintName)))
+			}
+		}
 	}
 	return names
 }
