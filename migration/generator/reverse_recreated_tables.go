@@ -174,7 +174,9 @@ func recreatedForeignKeyName(prior *schemamodel.Database, table schemamodel.Tabl
 	if ref == nil {
 		return "", false
 	}
-	if tablelookup.ResolveReference(prior.Tables, table, ref.Table) == table.QualifiedName() {
+	// The prior schema is a database read, which names the schema of every
+	// table it holds alike, so no default schema joins two spellings here.
+	if tablelookup.ResolveReference(prior.Tables, table, ref.Table, "") == table.QualifiedName() {
 		return "", false
 	}
 	if field.ForeignKeyName != "" {

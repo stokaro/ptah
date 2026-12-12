@@ -225,6 +225,8 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		Columns: descriptor.ColumnGrammar{
 			IdentityProperty: true, CurrentTimestampNiladic: true, NextValueClause: "NEXT VALUE FOR",
 			PersistedComputedColumns: true, NationalStringDefaults: true,
+			SecondCheckRefusal: "SQL Server accepts one CHECK on a column and answers Msg 8148, More than one " +
+				"column CHECK constraint specified, to the second; write it at table level",
 		},
 		Constraints: descriptor.ConstraintGrammar{PrimaryKeyDroppedFirst: true},
 		Keys:        descriptor.KeyGrammar{IndexKeywords: []string{"KEY", "INDEX"}},

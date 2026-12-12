@@ -212,7 +212,8 @@ func resolveOnePostgresGeneratedColumn(
 // resolveOneSQLServerGeneratedColumn is [resolveOnePostgresGeneratedColumn]
 // for SQL Server: the probe is a `#name` table, the computed column takes no
 // type, and its stored form is read from tempdb.sys.computed_columns, the
-// catalog the reader asks of a live column.
+// catalog the reader asks of a live column. The read takes no shared locks,
+// for the reason [resolveOneSQLServerCheckExpression] gives.
 func resolveOneSQLServerGeneratedColumn(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -238,7 +239,7 @@ func resolveOneSQLServerGeneratedColumn(
 
 	const query = `
 		SELECT COALESCE(MAX(c.definition), '')
-		FROM tempdb.sys.computed_columns c
+		FROM tempdb.sys.computed_columns c WITH (NOLOCK)
 		WHERE c.object_id = OBJECT_ID(@p1) AND c.name = @p2`
 
 	var stored string

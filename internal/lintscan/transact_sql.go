@@ -7,6 +7,7 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/sqlserverbatch"
+	"ptah.run/internal/sqlserverexec"
 )
 
 // splitTransactSQL reads each GO-delimited batch before exposing statements
@@ -172,8 +173,17 @@ func transactSQLRanges(statements []sqlserverbatch.Statement) []transactSQLRange
 // execRanges returns the ranges of the statements an EXEC of one string
 // literal runs, mapped from the literal's text onto the file. ok is false for
 // any other statement and for a literal that holds nothing the reader reads.
+//
+// The statement that drops a constraint the server named
+// ([sqlserverexec.GeneratedDrop]) stays whole too. Its literal holds a lookup
+// and an EXEC of the name it finds, and none of those statements says that it
+// drops a constraint, which the whole statement does; the lint rule that
+// reports a drop reads it back by its shape.
 func execRanges(stmt sqlserverbatch.Statement) ([]transactSQLRange, bool) {
 	if stmt.Kind != sqlserverbatch.Simple {
+		return nil, false
+	}
+	if _, generated := sqlserverexec.ReadGeneratedDrop(stmt.SQL); generated {
 		return nil, false
 	}
 	literal, ok := sqlserverbatch.ExecLiteral(stmt.SQL)

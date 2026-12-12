@@ -341,6 +341,11 @@ END`,
 				// `db read` describes a computed column as SQL Server stores
 				// it: `AS (expr)` computed on read, or `AS (expr) PERSISTED`.
 				PersistedComputedColumns: true,
+				// Measured on SQL Server 2025: n int CHECK (n > 0) CHECK
+				// (n < 100) is Msg 8148, named or not, and n int CHECK
+				// (n > 0), CHECK (n < 100) creates both.
+				SecondCheckRefusal: "SQL Server accepts one CHECK on a column and answers Msg 8148, More than one " +
+					"column CHECK constraint specified, to the second; write it at table level",
 				// SQL Server 2022 reads a shift in a default and stores
 				// 1 + 1 << 2 as (left_shift((1)+(1),(2))). The operator is
 				// new in SQL Server 2022, so SQL Server 2019 refuses it when

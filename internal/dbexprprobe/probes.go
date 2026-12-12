@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
@@ -34,6 +35,10 @@ import (
 // after it run. After each probe the transaction is named again
 // ([ptah.run/internal/probetx]), and one that is not the transaction the probes
 // began in stops them all with an error.
+//
+// A transaction the server ends as a deadlock victim is run again, from the
+// first probe, up to [deadlockAttempts] times, and only the warnings of the
+// attempt whose answers are returned are raised.
 func resolveProbes[Probe any, Answer any](
 	ctx context.Context,
 	conn schemaext.ProbeSession,
@@ -42,7 +47,80 @@ func resolveProbes[Probe any, Answer any](
 	describe func(Probe) (key, object string),
 	one probeFunc[Probe, Answer],
 ) (map[string]Answer, error) {
+	for attempt := 1; ; attempt++ {
+		resolved, warnings, err := resolveProbesOnce(ctx, conn, dialect, label, probes, describe, one)
+		if err == nil || attempt == deadlockAttempts || !deadlockVictim(dialect, err) {
+			for _, warning := range warnings {
+				probetext.Warn(ctx, warning.key, warning.object, warning.err)
+			}
+			return resolved, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, errors.Join(err, ctx.Err())
+		case <-time.After(time.Duration(attempt) * deadlockPause):
+		}
+	}
+}
+
+// deadlockAttempts is how many times [resolveProbes] runs the probes when
+// the server ends their transaction as a deadlock victim, and deadlockPause
+// how long it waits before the second, twice that before the third, and so
+// on.
+//
+// SQL Server probes create temporary tables and read them back from tempdb's
+// catalog, which every database of the server shares. Measured on SQL Server
+// 2025 with eight sessions probing two databases at once: the catalog read of
+// one session waits on the uncommitted tables of another, and the server ends
+// one of them with error 1205 and rolls its transaction back. Nothing the
+// probes did survives that rollback, so running them again in a new
+// transaction asks the server the same questions, and the answer cannot
+// differ from one that ran alone (stokaro/ptah#7392).
+const (
+	deadlockAttempts = 5
+	deadlockPause    = 100 * time.Millisecond
+)
+
+// deadlockVictim reports whether err says the server ended the probes'
+// transaction as a deadlock victim: error 1205 from an engine whose probes
+// read its sys catalog, which is SQL Server's numbering. A number means
+// something only on the engine that gave it.
+func deadlockVictim(dialect string, err error) bool {
+	numbered, ok := errors.AsType[numberedError](err)
+	return ok && numbered.SQLErrorNumber() == sqlServerDeadlockVictim && expressionProbes(dialect) == "sys-catalog"
+}
+
+// numberedError is what the SQL Server driver's error offers, read through
+// the method so that rendering, which links this package, links no driver.
+type numberedError interface {
+	error
+	SQLErrorNumber() int32
+}
+
+// sqlServerDeadlockVictim is the error SQL Server ends a deadlock victim's
+// transaction with.
+const sqlServerDeadlockVictim = 1205
+
+// probeWarning is a warning one attempt of [resolveProbes] raises, held
+// until the attempt is the one whose answers are returned, so an attempt run
+// again does not warn twice.
+type probeWarning struct {
+	key, object string
+	err         error
+}
+
+// resolveProbesOnce is one attempt of [resolveProbes]: every probe through
+// one rolled-back transaction.
+func resolveProbesOnce[Probe any, Answer any](
+	ctx context.Context,
+	conn schemaext.ProbeSession,
+	dialect, label string,
+	probes []Probe,
+	describe func(Probe) (key, object string),
+	one probeFunc[Probe, Answer],
+) (map[string]Answer, []probeWarning, error) {
 	resolved := make(map[string]Answer, len(probes))
+	var warnings []probeWarning
 	ran, err := conn.WithRolledBackTransaction(ctx, label, func(ctx context.Context, tx *sql.Tx) error {
 		for i, probe := range probes {
 			key, object := describe(probe)
@@ -58,7 +136,7 @@ func resolveProbes[Probe any, Answer any](
 				return fmt.Errorf("%s: %s: %w", label, object, err)
 			}
 			if warned {
-				probetext.Warn(ctx, key, object, err)
+				warnings = append(warnings, probeWarning{key: key, object: object, err: err})
 				var unresolved Answer
 				resolved[key] = unresolved
 				continue
@@ -68,9 +146,9 @@ func resolveProbes[Probe any, Answer any](
 		return nil
 	})
 	if err != nil || !ran {
-		return nil, err
+		return nil, warnings, err
 	}
-	return resolved, nil
+	return resolved, warnings, nil
 }
 
 // probeRelation is the temporary table one probe creates: how the probe's
@@ -181,7 +259,9 @@ func runRefusableProbe(
 	for _, statement := range statements {
 		if refused := marks.exec(ctx, tx, statement); refused != nil {
 			if _, rollbackErr := tx.ExecContext(ctx, marks.rollback(savepoint)); rollbackErr != nil {
-				return nil, fmt.Errorf("%s: roll back to savepoint after %q: %w", label, key, rollbackErr)
+				// The refusal may be why the transaction is gone, as for a
+				// deadlock victim, so the error carries both.
+				return nil, fmt.Errorf("%s: roll back to savepoint after %q: %w (refused with: %w)", label, key, rollbackErr, refused)
 			}
 			return refused, nil
 		}

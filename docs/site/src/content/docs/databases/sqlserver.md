@@ -906,7 +906,10 @@ the server gives it.
 A `CHECK` written on a column with no name takes `<table>_<column>_check`, numbered
 past every name the schema declares, and an unnamed one on the table that reads the
 same column is numbered past it: `n int CHECK (n > 0), CHECK (n < 100)` holds
-`t_n_check` and `t_n_check1`.
+`t_n_check` and `t_n_check1`. A column takes one `CHECK` of its own: SQL Server
+refuses `n int CHECK (n > 0) CHECK (n < 100)`, named or not, with Msg 8148, and a
+schema file that writes it is refused when it is read. Write the second at table
+level, after a comma, as above.
 
 SQL Server keeps constraints in one namespace per schema with the tables, views,
 sequences, routines, triggers, synonyms and security policies of the schema. So a
@@ -945,6 +948,29 @@ A table created with an unnamed `CHECK (n > 0)` holds it as `CK__items__n__4CA06
 or similar. A declared unnamed `CHECK` whose condition the server stores the same way
 is that constraint, and the plan neither drops nor adds it. A held condition the schema
 does not declare is dropped, and the declared one is added under the name Ptah writes.
+
+Another database that holds the same table gave its `CHECK` another name, so a
+migration does not drop a `CHECK` or a primary key the server named by the name it
+read. It looks the name up when it runs: the `CHECK` of the table whose definition
+`sys.check_constraints` holds as the one read, such as `([n]>(0))`, compared exactly
+whatever the database's collation, or the table's primary key. The file then runs
+on a staging or production copy as on the database it was generated against.
+
+The lookup reads the constraints marked `is_system_named` and the one that holds
+the name read. A generated rollback, and a script written from the database, add
+such a constraint back under that name, and the server then marks the name as its
+author's, so the migration still finds it when it runs again. Where a table holds
+two such `CHECK`s of one definition, the one in the state read is dropped. `CHECK`s
+of one definition in one state cannot be told apart, so the statement drops any one
+of them, the one under the name read where the table holds it.
+
+The statement counts what it finds before it drops. It expects one constraint, or,
+among identical `CHECK`s, more than the plan keeps and no more than it read. Any
+other count fails the statement with error 50000, which names the table, what it
+looked for and the count it found, and nothing is dropped: a database that holds
+fewer such `CHECK`s than the plan read would lose one the plan keeps. The message
+ends with the definition, cut at the 2,048 characters an error message holds.
+`migrations up` reports the statement as the `DROP CONSTRAINT` it is.
 
 A schema that names the `CHECK` plans a rename of the server's `CHECK` to that name:
 `EXEC sp_rename N'[CK__items__n__4CA06362]', N'items_n_check', N'OBJECT';`. The author
@@ -1166,8 +1192,19 @@ drops each such `CHECK` before the `ALTER COLUMN` and adds it back after, in
 the state the database holds it in. A disabled one is added back with
 `WITH NOCHECK ADD` and disabled again (see
 [Checks and foreign keys the server does not check](#checks-and-foreign-keys-the-server-does-not-check)).
-A generated rollback does the same. In a migration file the drop is a
-`DROP CONSTRAINT`, so `migrations up` asks for `--allow-destructive`.
+A generated rollback does the same.
+
+In a migration file the drop is a
+`DROP CONSTRAINT` that a later statement of the same file adds back under its
+name. The name alone does not say the constraint came back, since a foreign
+key added back as `CHECK (1 = 1)` keeps its name. So `migrations lint
+--dev-url` reads the state each version starts from and leaves out a drop whose
+add-back is of the same kind with the same definition: a `CHECK` with the
+condition the server holds, or a unique constraint on the same columns. A
+primary key dropped by name and a foreign key are still reported, as is every
+drop of a run that reads no state. `migrations up` reads none, so a file that changes a column under a
+`CHECK` asks for `--allow-destructive`. A `CHECK` the server named comes back
+under another name, as the next paragraph says, so its drop is reported too.
 
 A `CHECK` the server named, such as `CK__t__n__4AB81AF0`, comes back under the
 name of the unnamed declaration the comparison pairs it with: `t_n_check` for
@@ -1181,10 +1218,9 @@ differ only in the case or the spaces of a literal keep their own names.
 Two such `CHECK`s on the column take two names, and a `CHECK` over more than
 one column comes back too. The next plan pairs each with its declaration and
 plans nothing, and the rollback drops the names and adds each `CHECK` back
-unnamed, so the server names it again. The up of a generated migration drops
-the name the server gave when the migration was generated, so it fails with
-error 3728 on a database where the server chose another name, including the
-same database after the rollback.
+unnamed, so the server names it again. The up of a generated migration finds a
+`CHECK` the server named by its definition, as a drop of one does (see
+[Unique constraints and checks nobody named](#unique-constraints-and-checks-nobody-named)).
 
 SQL Server holds constraint names per schema, so a constraint of another
 table can hold that name. Where the file removes that constraint, the plan

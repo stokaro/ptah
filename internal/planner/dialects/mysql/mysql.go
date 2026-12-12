@@ -283,7 +283,7 @@ func (p *Planner) addRegularForeignKeys(
 			continue
 		}
 		fkRef := astForeignKeyReference(parsed)
-		fkRef.Table = tablelookup.ResolveReference(declaredTables, table, fkRef.Table)
+		fkRef.Table = tablelookup.ResolveReference(declaredTables, table, fkRef.Table, identifier.ForDialect(p.targetDialect()).DefaultSchema)
 		if fkRef.Table == table.QualifiedName() {
 			continue
 		}
@@ -304,7 +304,7 @@ func (p *Planner) addSelfReferencingForeignKeys(
 		parsed := schemaprep.ParseForeignKeyReference(selfRefFK.Foreign)
 		if parsed != nil {
 			fkRef := astForeignKeyReference(parsed)
-			fkRef.Table = tablelookup.ResolveReference(declaredTables, table, fkRef.Table)
+			fkRef.Table = tablelookup.ResolveReference(declaredTables, table, fkRef.Table, identifier.ForDialect(p.targetDialect()).DefaultSchema)
 			fkRef.OnDelete = selfRefFK.OnDelete
 			fkRef.OnUpdate = selfRefFK.OnUpdate
 			result = append(result, p.createForeignKeyAlterStatement(table.QualifiedName(), selfReferencingForeignKeyName(table.Name, selfRefFK), []string{selfRefFK.FieldName}, fkRef))
@@ -3583,6 +3583,8 @@ func (p *Planner) dropConstraintNode(info difftypes.ConstraintRemovalInfo) ast.N
 		TwinState:       info.TwinState,
 		Disabled:        info.Disabled,
 		NotValid:        info.NotValid,
+		Twins:           info.Twins,
+		TwinsKept:       info.TwinsKept,
 	}
 	switch {
 	case op.ForeignKey:

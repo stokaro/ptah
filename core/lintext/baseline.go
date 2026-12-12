@@ -143,6 +143,13 @@ type BaselineConstraint struct {
 	Name string `json:"name"`
 	// Kind is what the constraint is.
 	Kind BaselineConstraintKind `json:"kind"`
+	// Columns are the columns of a primary key, a unique constraint or a
+	// foreign key, in constraint order, as the server spells them. Empty for
+	// a CHECK and where the reader gave none.
+	Columns []string `json:"columns,omitempty"`
+	// Check is a CHECK's condition as the server holds it, and empty for
+	// every other kind.
+	Check string `json:"check,omitempty"`
 }
 
 // BaselineSubject names the statements of one file that one rule would judge

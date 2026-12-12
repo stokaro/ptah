@@ -46,17 +46,27 @@ func Declared(tables []schemamodel.Table, reference string) (int, error) {
 
 // ResolveReference returns the canonical identity of a referenced table when
 // the reference can be resolved without guessing.
-func ResolveReference(tables []schemamodel.Table, current schemamodel.Table, reference string) string {
+//
+// defaultSchema is the schema the dialect places a table declared without one
+// in, and empty for a dialect with none. A table declared without a schema
+// and a reference that names defaultSchema are one table: SQL Server creates
+// u in dbo, so REFERENCES dbo.u finds it. A table declared in defaultSchema
+// under that name is preferred, and a reference written without a schema from
+// a table declared without one looks in defaultSchema first too.
+func ResolveReference(tables []schemamodel.Table, current schemamodel.Table, reference, defaultSchema string) string {
 	ref, ok := tableref.Parse(reference)
 	if !ok {
 		return reference
 	}
 	if ref.Qualified {
+		if resolved, found := declaredInDefaultSchema(tables, ref, defaultSchema); found {
+			return resolved
+		}
 		return schemamodel.QualifyTableName(ref.Schema, ref.Name)
 	}
 
 	for _, table := range tables {
-		if table.Schema == current.Schema && table.Name == ref.Name {
+		if sameSchema(table.Schema, current.Schema, defaultSchema) && table.Name == ref.Name {
 			return table.QualifiedName()
 		}
 	}
@@ -75,4 +85,36 @@ func ResolveReference(tables []schemamodel.Table, current schemamodel.Table, ref
 		return match
 	}
 	return reference
+}
+
+// declaredInDefaultSchema finds the table a reference qualified with
+// defaultSchema names: the one declared in that schema, or else the one
+// declared without a schema, which the dialect places there. found is false
+// for a reference to another schema and when neither is declared.
+func declaredInDefaultSchema(tables []schemamodel.Table, ref tableref.Ref, defaultSchema string) (string, bool) {
+	if defaultSchema == "" || ref.Schema != defaultSchema {
+		return "", false
+	}
+	unqualified := ""
+	for _, table := range tables {
+		if table.Name != ref.Name {
+			continue
+		}
+		switch table.Schema {
+		case defaultSchema:
+			return table.QualifiedName(), true
+		case "":
+			unqualified = table.QualifiedName()
+		}
+	}
+	return unqualified, unqualified != ""
+}
+
+// sameSchema reports whether two declared schemas name one schema, reading
+// an empty one as defaultSchema.
+func sameSchema(a, b, defaultSchema string) bool {
+	if a == b {
+		return true
+	}
+	return defaultSchema != "" && (a == "" && b == defaultSchema || b == "" && a == defaultSchema)
 }

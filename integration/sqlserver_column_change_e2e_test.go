@@ -137,7 +137,8 @@ func TestMigrationsDownRestoresASQLServerColumnUnderACheck_HappyPath(t *testing.
 		"--schema-file", document, "--migrations-dir", dir)
 	c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated.Stdout, generated.Stderr))
 	// The drop of ck_n ahead of the column change is a DROP CONSTRAINT, which
-	// the apply gate refuses without --allow-destructive.
+	// the apply gate refuses without --allow-destructive: it reads no starting
+	// state, so it cannot say the add-back restores ck_n.
 	up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir,
 		"--allow-destructive")
 	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))

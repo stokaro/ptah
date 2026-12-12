@@ -80,6 +80,12 @@ func TestAssessSQL_SQLServerConstraintDropStaysDestructive(t *testing.T) {
 			statement: "ALTER TABLE [dbo].[users] DROP CONSTRAINT [DF_users_status];",
 		},
 		{
+			// The lookup that drops a CHECK the server named is read as the
+			// DROP CONSTRAINT it runs (stokaro/ptah#7378).
+			name:      "a CHECK the server named",
+			statement: sqlserverexec.GeneratedDrop{Table: []string{"dbo", "users"}, Definition: "([n]>(0))"}.Statement(),
+		},
+		{
 			name: "a constraint beside the default's",
 			statement: "EXEC sp_executesql N'DECLARE @drop nvarchar(max) = (SELECT N''ALTER TABLE [dbo].[users] DROP CONSTRAINT '' + QUOTENAME(dc.name)" +
 				" FROM sys.default_constraints AS dc WHERE dc.parent_object_id = OBJECT_ID(N''[dbo].[users]'')" +
