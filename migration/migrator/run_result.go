@@ -66,6 +66,11 @@ type RunResult struct {
 	// Command names the command that printed the document, such as
 	// "migrations up", and is empty when [RunEvidence.Command] is.
 	Command string `json:"command,omitempty"`
+	// Dialect names the dialect of the database server the run reached, as
+	// the connection reports it once connected, such as "postgres", "mysql" or
+	// "mariadb", and is empty when [RunEvidence.Dialect] is. A run that never
+	// connected names none.
+	Dialect string `json:"dialect,omitempty"`
 	// Direction is the direction the run was asked for.
 	Direction MigrationDirection `json:"direction"`
 	// Outcome is what the evidence says happened.
@@ -171,6 +176,10 @@ type RunFailure struct {
 type RunEvidence struct {
 	// Command names the command whose document the result is.
 	Command string
+	// Dialect is the dialect the target server reported once the run
+	// connected to it, which is the server's own rather than the one the URL
+	// scheme names. It is empty when the run never connected.
+	Dialect string
 	// Direction is the direction the run was asked for.
 	Direction MigrationDirection
 	// Plan is the plan the migrator selected, and nil when the run never
@@ -208,6 +217,7 @@ func NewRunResult(evidence RunEvidence) RunResult {
 	result := RunResult{
 		ContractVersion: RunContractVersion,
 		Command:         evidence.Command,
+		Dialect:         evidence.Dialect,
 		Direction:       evidence.Direction,
 		MigrationLog:    evidence.MigrationLog,
 		Status:          evidence.After,

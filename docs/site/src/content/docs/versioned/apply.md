@@ -584,6 +584,7 @@ ptah migrations status --db-url "sqlite://app.db" --migrations-dir ./migrations 
   "current_version_key": "1785255952",
   "contract_version": 2,
   "command": "migrations status",
+  "dialect": "sqlite",
   "migrations": [
     {
       "version": 1785255952,
@@ -604,6 +605,14 @@ does not know the version it reads should refuse the document rather than read
 the fields it recognizes out of a shape that means something else. A new field
 an existing reader can ignore does not raise it.
 
+`dialect` names the server the status was read from, as the connection reports
+it once the server answered: `postgres`, `mysql`, `mariadb`, `cockroachdb`,
+`sqlite` and so on. It is the server's own dialect, not the scheme of the URL. A
+`mysql://` URL that reaches MariaDB reads `mariadb`, and a `postgres://` URL
+that reaches CockroachDB reads `cockroachdb`. A caller that holds migrations
+written for one engine compares it with the engine it expected before it acts
+on the rest of the document.
+
 In an Atlas directory whose files run under their positions in file-name order,
 because a version such as `00` or `v1` is not a decimal number above zero, the
 numbers the migrator works with are positions. A position moves when a file is
@@ -618,8 +627,9 @@ above.
 
 A status that could not be read prints a document of its own, in the same
 contract version: the version, the command and an `error` object, and none of
-the fields above. A document that carries `error` is never a status, so a
-reader checks for it before reading anything else. `error.message` is the
+the fields above except `dialect`, which is present when the command reached
+the server before it failed. A document that carries `error` is never a status,
+so a reader checks for it before reading anything else. `error.message` is the
 sentence printed on standard error, and `error.kind` says why the target
 database could not be opened; it is absent for every other failure.
 [Why a command failed](../../reference/exit-codes/#why-a-command-failed)
@@ -718,6 +728,7 @@ same document for a rollback, which
 {
   "contract_version": 2,
   "command": "migrations up",
+  "dialect": "postgres",
   "direction": "up",
   "outcome": "failed",
   "planned": [1785255952, 1785255999],
@@ -747,6 +758,10 @@ way as one that never started:
 | `failed` | The run stopped, and the migration that failed committed nothing: its dirty row counts no applied statements. A run that stopped before it selected anything, such as one that could not open the target, is `failed` with nothing planned and no `status` |
 | `partial` | The migration that failed committed some of its statements and not the rest |
 | `unknown` | The evidence could not be read, or a dirty row does not say how far it got |
+
+`dialect` names the server the run reached, as the status document names it.
+A run that never reached the server, such as one that could not open the
+target, names none.
 
 `failed` and `partial` are different instructions. A `failed` run may be retried
 once the cause is fixed. A `partial` run must not: the recovery is

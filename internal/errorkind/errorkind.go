@@ -104,12 +104,17 @@ func NewReport(err error) *Report {
 
 // Failure is the document a command prints when it fails and its own document
 // has no place for the error: the version of the command's contract, the
-// command, and the error. It carries none of the fields of the document a
-// successful run prints, so a reader cannot take it for one.
+// command, and the error. It carries none of the fields that describe what a
+// successful run read, so a reader cannot take it for one.
 type Failure struct {
-	ContractVersion int     `json:"contract_version"`
-	Command         string  `json:"command"`
-	Error           *Report `json:"error"`
+	ContractVersion int    `json:"contract_version"`
+	Command         string `json:"command"`
+	// Dialect is the dialect the target server reported, for a command whose
+	// document names it and that connected before it failed. It says which
+	// server answered, not what the run read there, and it is absent when the
+	// command never connected.
+	Dialect string  `json:"dialect,omitempty"`
+	Error   *Report `json:"error"`
 }
 
 // NewFailure describes a run of command that failed with err, in the version

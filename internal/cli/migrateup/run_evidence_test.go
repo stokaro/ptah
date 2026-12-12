@@ -45,6 +45,8 @@ func TestMigrateUpJSONReportsWhatTheRunApplied(t *testing.T) {
 	c.Assert(result.Error, qt.IsNil)
 	c.Assert(result.Status, qt.IsNotNil)
 	c.Assert(result.Status.CurrentVersion, qt.Equals, int64(2))
+	c.Assert(result.Dialect, qt.Equals, "sqlite")
+	c.Assert(result.Status.Dialect, qt.Equals, "", qt.Commentf("the run names the dialect once, at its top"))
 	c.Assert(out, qt.Not(qt.Contains), "=== MIGRATE UP ===",
 		qt.Commentf("the summary written for a person would not parse as the document"))
 	c.Assert(human, qt.Contains, "=== MIGRATE UP ===",
@@ -68,6 +70,7 @@ func TestMigrateUpJSONReportsAFailedRun(t *testing.T) {
 	c.Assert(err, qt.IsNotNil, qt.Commentf("a failed run still fails"))
 	result := decodeRunResult(c, out)
 	c.Assert(result.Outcome, qt.Equals, migrator.RunOutcomeFailed)
+	c.Assert(result.Dialect, qt.Equals, "sqlite", qt.Commentf("the run reached a server, so it names it"))
 	c.Assert(result.Planned, qt.DeepEquals, []int64{1, 2, 3})
 	c.Assert(result.Applied, qt.DeepEquals, []int64{1, 2})
 	c.Assert(result.Error, qt.IsNotNil)

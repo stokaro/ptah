@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,6 +83,7 @@ func TestMigrateDownJSON_HappyPath(t *testing.T) {
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
 	document := decodeRunDocument(c, stdout)
 	c.Assert(document.Command, qt.Equals, "migrations down")
+	c.Assert(document.Dialect, qt.Equals, "sqlite")
 	c.Assert(document.Direction, qt.Equals, migrator.MigrationDirectionDown)
 	c.Assert(document.Outcome, qt.Equals, migrator.RunOutcomeApplied)
 	c.Assert(document.Planned, qt.DeepEquals, []int64{2, 1})
@@ -91,6 +93,24 @@ func TestMigrateDownJSON_HappyPath(t *testing.T) {
 	c.Assert(document.Status.CurrentVersion, qt.Equals, int64(0))
 	c.Assert(document.Status.AppliedMigrations, qt.HasLen, 0)
 	c.Assert(stderr, qt.Contains, "Database is now at version: 0")
+}
+
+// A rollback that never reached a server names no dialect: nothing answered,
+// and the scheme of the URL is not the server.
+func TestMigrateDownJSONUnreachableTarget_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	c.Assert(err, qt.IsNil)
+	address := listener.Addr().String()
+	c.Assert(listener.Close(), qt.IsNil)
+	f := documentRollback{dir: newDocumentRollback(c).dir, dbURL: "mysql://ptah:secret@" + address + "/app"}
+
+	stdout, _, err := f.down("--target", "0", "--confirm", "--json")
+
+	c.Assert(err, qt.IsNotNil)
+	document := decodeRunDocument(c, stdout)
+	c.Assert(document.Outcome, qt.Equals, migrator.RunOutcomeFailed)
+	c.Assert(document.Dialect, qt.Equals, "")
 }
 
 // A dry run selects the same migrations and takes nothing away.

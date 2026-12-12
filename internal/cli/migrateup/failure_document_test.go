@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -39,8 +40,8 @@ func decodeOnly[T any](c *qt.C, stdout string) T {
 
 // TestMigrateUpJSONNamesAnUnreachableTarget is the run the operator's apply Job
 // reports when the database cannot be reached. Nothing was selected, so
-// nothing was sent: the outcome is failed rather than unknown, with no plan
-// and no status, and the error names the kind.
+// nothing was sent: the outcome is failed rather than unknown, with no plan,
+// no status and no dialect, and the error names the kind.
 func TestMigrateUpJSONNamesAnUnreachableTarget(t *testing.T) {
 	c := qt.New(t)
 
@@ -86,4 +87,26 @@ func TestMigrateUpJSONNamesItsCommand(t *testing.T) {
 	c.Assert(result.Command, qt.Equals, "migrations up")
 	c.Assert(result.Outcome, qt.Equals, migrator.RunOutcomeApplied)
 	c.Assert(result.Error, qt.IsNil)
+}
+
+// TestMigrateUpJSONRefusalAfterConnectingNamesTheServer: a run that reached the
+// server and refused before it selected anything still names the dialect the
+// server reported. The refusal here is an applied migration whose file
+// changed.
+func TestMigrateUpJSONRefusalAfterConnectingNamesTheServer(t *testing.T) {
+	c := qt.New(t)
+	dir := writeUpMigrations(t)
+	dbURL := "sqlite://" + filepath.Join(t.TempDir(), "app.db")
+	_, _, err := runUpSplit("--db-url", dbURL, "--migrations-dir", dir)
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_users.up.sql"),
+		[]byte("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);\n"), 0o600), qt.IsNil)
+
+	stdout, _, err := runUpSplit("--db-url", dbURL, "--migrations-dir", dir, "--json")
+
+	c.Assert(err, qt.IsNotNil)
+	result := decodeOnly[migrator.RunResult](c, stdout)
+	c.Assert(result.Outcome, qt.Equals, migrator.RunOutcomeFailed)
+	c.Assert(result.Planned, qt.IsNil)
+	c.Assert(result.Dialect, qt.Equals, "sqlite")
 }

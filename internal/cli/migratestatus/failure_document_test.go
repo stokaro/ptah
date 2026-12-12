@@ -2,6 +2,7 @@ package migratestatus_test
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net"
@@ -65,7 +66,7 @@ func statusMigrations(c *qt.C) string {
 // TestMigrateStatusJSONNamesAnUnreachableTarget is the document the operator's
 // history Job reads when the database cannot be reached. It carries the status
 // contract's version and none of a status's fields, so no reader takes it for
-// a database with nothing applied.
+// a database with nothing applied, and no dialect, since no server answered.
 func TestMigrateStatusJSONNamesAnUnreachableTarget(t *testing.T) {
 	c := qt.New(t)
 
@@ -109,4 +110,41 @@ func TestMigrateStatusJSONNamesItsCommand(t *testing.T) {
 	c.Assert(status.Command, qt.Equals, "migrations status")
 	c.Assert(status.PendingMigrations, qt.DeepEquals, []int64{1})
 	c.Assert(stderr, qt.Equals, "")
+}
+
+// TestMigrateStatusJSONNamesTheServerDialect: the status names the dialect the
+// connection reported, which a caller compares with the engine it expected
+// before it trusts anything else the document says.
+func TestMigrateStatusJSONNamesTheServerDialect(t *testing.T) {
+	c := qt.New(t)
+
+	stdout, stderr, err := runStatusSplit("--db-url", "sqlite://"+filepath.Join(c.TempDir(), "app.db"),
+		"--migrations-dir", statusMigrations(c), "--json")
+
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
+	c.Assert(decodeOnly[migrator.MigrationStatus](c, stdout).Dialect, qt.Equals, "sqlite")
+}
+
+// TestMigrateStatusJSONFailureNamesTheServerItReached: a status that connected
+// and then could not read the history fails with the dialect of the server
+// that answered, beside the error. The revision table here is somebody else's
+// table under the name Ptah reads.
+func TestMigrateStatusJSONFailureNamesTheServerItReached(t *testing.T) {
+	c := qt.New(t)
+	dbPath := filepath.Join(c.TempDir(), "app.db")
+	db, err := sql.Open("sqlite", dbPath)
+	c.Assert(err, qt.IsNil)
+	_, err = db.ExecContext(c.Context(), "CREATE TABLE schema_migrations (owner TEXT)")
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Close(), qt.IsNil)
+
+	stdout, _, err := runStatusSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", statusMigrations(c), "--json")
+
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(decodeOnly[errorkind.Failure](c, stdout), qt.DeepEquals, errorkind.Failure{
+		ContractVersion: migrator.StatusContractVersion,
+		Command:         "migrations status",
+		Dialect:         "sqlite",
+		Error:           &errorkind.Report{Message: err.Error()},
+	})
 }
