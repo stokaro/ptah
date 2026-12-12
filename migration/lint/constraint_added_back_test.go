@@ -1,7 +1,6 @@
 package lint_test
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -13,9 +12,13 @@ import (
 // constraintDropRules keeps the constraint-drop rule codes of codes: the
 // untyped DROP CONSTRAINT rule and the typed CD family.
 func constraintDropRules(codes []string) []string {
-	return slices.DeleteFunc(codes, func(code string) bool {
-		return !strings.HasPrefix(code, "integrity/drop-") || code == "integrity/drop-not-null"
-	})
+	var kept []string
+	for _, code := range codes {
+		if strings.HasPrefix(code, "integrity/drop-") && code != "integrity/drop-not-null" {
+			kept = append(kept, code)
+		}
+	}
+	return kept
 }
 
 // TestLintFS_ConstraintAddedBack pins which constraint drops an up file that
@@ -45,7 +48,7 @@ func TestLintFS_ConstraintAddedBack(t *testing.T) {
 			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [ck_ab];\n" +
 				"ALTER TABLE [dbo].[t] ALTER COLUMN [a] bigint NULL;\n" +
 				"ALTER TABLE [dbo].[t] ADD CONSTRAINT [ck_ab] CHECK ([a] < [b]);",
-			want: []string{},
+			want: nil,
 		},
 		{
 			name:    "a SQL Server foreign key added back unchecked",
@@ -53,14 +56,14 @@ func TestLintFS_ConstraintAddedBack(t *testing.T) {
 			sql: "ALTER TABLE [dbo].[c] DROP CONSTRAINT [fk_c_u];\n" +
 				"ALTER TABLE [dbo].[c] ALTER COLUMN [u_id] bigint NULL;\n" +
 				"ALTER TABLE [dbo].[c] WITH NOCHECK ADD CONSTRAINT [fk_c_u] FOREIGN KEY ([u_id]) REFERENCES [dbo].[u] ([id]);",
-			want: []string{},
+			want: nil,
 		},
 		{
 			name:    "two drops in one statement, both added back",
 			dialect: "postgres",
 			sql: "ALTER TABLE t DROP CONSTRAINT a, DROP CONSTRAINT b;\n" +
 				"ALTER TABLE t ADD CONSTRAINT b CHECK (n < 9), ADD CONSTRAINT a CHECK (n > 0);",
-			want: []string{},
+			want: nil,
 		},
 		{
 			name:    "a MySQL foreign key and CHECK",
@@ -68,13 +71,13 @@ func TestLintFS_ConstraintAddedBack(t *testing.T) {
 			sql: "ALTER TABLE c DROP FOREIGN KEY fk_c_u, DROP CHECK ck_c;\n" +
 				"ALTER TABLE c MODIFY COLUMN u_id bigint NULL;\n" +
 				"ALTER TABLE c ADD CONSTRAINT fk_c_u FOREIGN KEY (u_id) REFERENCES u (id), ADD CONSTRAINT ck_c CHECK (u_id > 0);",
-			want: []string{},
+			want: nil,
 		},
 		{
 			name:    "a MySQL primary key",
 			dialect: "mysql",
 			sql:     "ALTER TABLE c DROP PRIMARY KEY;\nALTER TABLE c ADD PRIMARY KEY (id, k);",
-			want:    []string{},
+			want:    nil,
 		},
 		{
 			name:    "not added back",

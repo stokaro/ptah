@@ -913,7 +913,7 @@ func droppedConstraints(stmt *Statement) []constraintRef {
 	var drops []constraintRef
 	for _, start := range lintkit.ClauseStarts(stmt.Words) {
 		w := stmt.Words[start:]
-		at := -1
+		var at int
 		switch {
 		case lintkit.HasWordPrefix(w, "DROP", "PRIMARY", "KEY"):
 			drops = append(drops, constraintRef{primaryKey: true})
