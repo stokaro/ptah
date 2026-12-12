@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/lintkit"
 	"ptah.run/internal/lintnames"
+	"ptah.run/internal/sqlserverexec"
 	"ptah.run/internal/tableref"
 )
 
@@ -845,6 +846,12 @@ func namedConstraintDrops(file *File) []int {
 		w := file.Statements[i].Words
 		if lintkit.IsAlterTable(w) && scanDropNamedConstraint(w) && !constraintsAddedBack(file, i) {
 			drops = append(drops, i)
+			continue
+		}
+		// SQL Server drops a constraint the server named by a lookup of its
+		// name, which no word of the statement spells as DROP CONSTRAINT.
+		if _, generated := sqlserverexec.ReadGeneratedDrop(file.Statements[i].SQL); generated {
+			drops = append(drops, i)
 		}
 	}
 	return drops
@@ -962,6 +969,13 @@ func addedConstraints(stmt *Statement) []constraintRef {
 // constraint the state does not hold, or a state nobody read, leaves the kind
 // empty: the statement alone cannot tell a foreign key from a check.
 func droppedConstraintSubjects(file *File, stmt *Statement) []Subject {
+	if generated, ok := sqlserverexec.ReadGeneratedDrop(stmt.SQL); ok {
+		kind := lintext.BaselineCheck
+		if generated.PrimaryKey {
+			kind = lintext.BaselinePrimaryKey
+		}
+		return []Subject{{Kind: SubjectConstraint, Parent: sqlserverexec.QuoteQualifiedName(generated.Table), ConstraintType: kind}}
+	}
 	table := lintkit.AlterTableReference(stmt.Words, stmt.sourceWords)
 	lookup, resolvable := stateRef(file, table.Normalized)
 	var subjects []Subject

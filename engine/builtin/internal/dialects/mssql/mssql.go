@@ -322,6 +322,10 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 				return err
 			}
 		case *ast.DropConstraintOperation:
+			if drop, ok := generatedDrop(node.Name, op); ok {
+				r.w.WriteLine(drop.Statement())
+				continue
+			}
 			// SQL Server has one spelling for every constraint kind, so
 			// op.ForeignKey and op.Check -- which a planner sets for targets
 			// that need MySQL's dedicated clauses -- are deliberately ignored
@@ -394,6 +398,31 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 		}
 	}
 	return nil
+}
+
+// generatedDrop is the lookup that drops the constraint op names, when the
+// server chose that name and op says enough to find the constraint without
+// it: a primary key, which a table holds one of, or a CHECK by its definition
+// as the database holds it. Another database holding the same table gave the
+// constraint another name, so a drop by the name read here fails there with
+// error 3728 (stokaro/ptah#7378). ok is false for a constraint the drop names.
+func generatedDrop(table string, op *ast.DropConstraintOperation) (sqlserverexec.GeneratedDrop, bool) {
+	if !op.GeneratedName {
+		return sqlserverexec.GeneratedDrop{}, false
+	}
+	drop := sqlserverexec.GeneratedDrop{Table: nameParts(table)}
+	switch {
+	case op.PrimaryKey:
+		drop.PrimaryKey = true
+	case op.CheckExpression != "":
+		drop.Definition = op.CheckExpression
+		if op.TwinState {
+			drop.State = &sqlserverexec.ConstraintState{Disabled: op.Disabled, Untrusted: op.NotValid}
+		}
+	default:
+		return sqlserverexec.GeneratedDrop{}, false
+	}
+	return drop, true
 }
 
 // writeAddConstraint writes the statement that adds a constraint to table.

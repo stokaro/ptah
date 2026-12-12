@@ -1,6 +1,7 @@
 package planner_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -14,6 +15,7 @@ import (
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/sqlschema"
+	"ptah.run/internal/sqlserverexec"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -69,7 +71,9 @@ func TestServerNamedCheckRename_NotRenamed(t *testing.T) {
 			desired: `CREATE TABLE items (id int PRIMARY KEY, n int, CONSTRAINT items_n_check CHECK (n > 1));`,
 			want: []string{
 				"ALTER TABLE [items] ADD CONSTRAINT [items_n_check] CHECK (n > 1)",
-				"ALTER TABLE [items] DROP CONSTRAINT [CK__items__n__4AB81AF0]",
+				// The server named the CHECK, so the drop looks the name up when
+				// it runs (stokaro/ptah#7378).
+				strings.TrimSuffix(sqlserverexec.GeneratedDrop{Table: []string{"items"}, Definition: "n > 0"}.Statement(), ";"),
 			},
 		},
 		{

@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/sqlserverexec"
 )
 
 // constraintDropRules keeps the constraint-drop rule codes of codes: the
@@ -31,6 +33,12 @@ func TestLintFS_ConstraintAddedBack(t *testing.T) {
 		sql     string
 		want    []string
 	}{
+		{
+			name:    "a SQL Server CHECK the server named, dropped by its definition",
+			dialect: "sqlserver",
+			sql:     sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Definition: "([a]<[b])"}.Statement(),
+			want:    []string{"integrity/drop-untyped-constraint"},
+		},
 		{
 			name:    "a SQL Server CHECK around a column type change",
 			dialect: "sqlserver",
