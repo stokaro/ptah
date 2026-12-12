@@ -861,8 +861,11 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, error) {
 		if err := rows.Scan(&view.Schema, &view.Name, &definition, &encrypted); err != nil {
 			return nil, err
 		}
+		if !definition.Valid && encrypted == 1 {
+			return nil, encryptedViewError(view.Schema, view.Name)
+		}
 		if !definition.Valid {
-			return nil, unreadableViewError(view.Schema, view.Name, encrypted == 1)
+			return nil, hiddenViewError(view.Schema, view.Name)
 		}
 		view.Body = definition.String
 		// OBJECT_DEFINITION hands back the whole CREATE statement. The body is
@@ -881,16 +884,18 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, error) {
 	return views, nil
 }
 
-// unreadableViewError is the refusal of a view whose definition the read
-// cannot see: one created WITH ENCRYPTION, or one the connection lacks VIEW
-// DEFINITION on.
-func unreadableViewError(schema, name string, encrypted bool) error {
-	view := schema + "." + name
-	if encrypted {
-		return fmt.Errorf("%w: sqlserver view %s is created WITH ENCRYPTION, and the server answers no definition of it; "+
-			"Ptah can neither compare nor replace it", ptaherr.ErrUnsupportedFeature, view)
-	}
-	return fmt.Errorf("sqlserver view %s: the connection cannot read its definition; grant VIEW DEFINITION on it to read the schema", view)
+// encryptedViewError is the refusal of a view created WITH ENCRYPTION, whose
+// definition the server answers to no connection.
+func encryptedViewError(schema, name string) error {
+	return fmt.Errorf("%w: sqlserver view %s.%s is created WITH ENCRYPTION, and the server answers no definition of it; "+
+		"Ptah can neither compare nor replace it", ptaherr.ErrUnsupportedFeature, schema, name)
+}
+
+// hiddenViewError is the refusal of a view whose definition the connection
+// may not read, because it lacks VIEW DEFINITION on it.
+func hiddenViewError(schema, name string) error {
+	return fmt.Errorf("sqlserver view %s.%s: the connection cannot read its definition; grant VIEW DEFINITION on it to read the schema",
+		schema, name)
 }
 
 // readSequences reads the standalone sequences the connected database declares.
