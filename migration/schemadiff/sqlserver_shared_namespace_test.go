@@ -1,6 +1,7 @@
 package schemadiff_test
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -432,6 +433,41 @@ func unnamedReportKey() *schemamodel.Database {
 	}
 }
 
+// heldDefaultOfTheCheckName holds u, whose column m has the default 0 named
+// t_n_check, and t with a column n and no CHECK.
+func heldDefaultOfTheCheckName() *catalog.Database {
+	return &catalog.Database{
+		Tables: []catalog.Table{
+			{Name: "u", Type: "TABLE", Columns: []catalog.Column{
+				{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true},
+				{Name: "m", DataType: "int", IsNullable: "YES", ColumnDefault: new("0"), DefaultConstraintName: "t_n_check"},
+			}},
+			{Name: "t", Type: "TABLE", Columns: []catalog.Column{
+				{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true},
+				{Name: "n", DataType: "int", IsNullable: "YES"},
+			}},
+		},
+		Constraints: []catalog.Constraint{
+			{Name: "PK__u__3213E83F", TableName: "u", Type: "PRIMARY KEY", ColumnName: "id", ColumnNames: []string{"id"}, GeneratedName: true},
+			{Name: "PK__t__3213E83F", TableName: "t", Type: "PRIMARY KEY", ColumnName: "id", ColumnNames: []string{"id"}, GeneratedName: true},
+		},
+	}
+}
+
+// checkBesideDefault declares u with the default 0 on m and no name for it,
+// and t with a CHECK nobody named on n.
+func checkBesideDefault() *schemamodel.Database {
+	return &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "U", Name: "u", PrimaryKey: []string{"id"}}, {StructName: "T", Name: "t", PrimaryKey: []string{"id"}}},
+		Fields: []schemamodel.Field{
+			{StructName: "U", Name: "id", Type: "INT", Primary: true},
+			{StructName: "U", Name: "m", Type: "INT", Nullable: true, Default: "0", DefaultSet: true},
+			{StructName: "T", Name: "id", Type: "INT", Primary: true},
+			{StructName: "T", Name: "n", Type: "INT", Nullable: true, Check: "n > 0"},
+		},
+	}
+}
+
 func TestCompareWithDatabase_SQLServerCreatesBesideAKeptConstraintOrTrigger_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -491,6 +527,15 @@ func TestCompareWithDatabase_SQLServerCreatesBesideAKeptConstraintOrTrigger_Fail
 			}(),
 			want: `the plan creates constraint dbo\.t2_pkey on dbo\.t2, and the database keeps constraint dbo\.T2_PKEY on dbo\.t1, ` +
 				`which it may read as one name`,
+		},
+		{
+			// The CHECK nobody named on t.n derives t_n_check (r7397).
+			name:    "a CHECK beside a DEFAULT an unnamed declaration keeps",
+			desired: checkBesideDefault(),
+			held:    heldDefaultOfTheCheckName(),
+			want: `the plan creates constraint dbo\.t_n_check on dbo\.t, and the database keeps default constraint dbo\.t_n_check on dbo\.u, ` +
+				`which are one name; sqlserver keeps both kinds in one namespace in a schema, so the create would fail while the ` +
+				`default constraint exists; give the constraint another name, or rename or drop the default constraint first`,
 		},
 	}
 	for _, test := range tests {
@@ -560,6 +605,18 @@ func TestCompareWithDatabase_SQLServerCreatesBesideAKeptConstraintOrTrigger_Happ
 				Triggers: []catalog.Trigger{{Name: "Audit", Table: "t2", Timing: "AFTER", Event: "INSERT", Body: "BEGIN SET NOCOUNT ON; END"}},
 			},
 			want: []string{"routine added AUDIT", "table removed t2", "trigger removed Audit on t2"},
+		},
+		{
+			// The default goes with its column, which namedObjectChanges
+			// does not list, so the plan is refused nothing.
+			name:       "a DEFAULT of a column the plan drops",
+			connection: caseInsensitiveDatabase,
+			desired: func() *schemamodel.Database {
+				desired := checkBesideDefault()
+				desired.Fields = slices.Delete(desired.Fields, 1, 2)
+				return desired
+			}(),
+			held: heldDefaultOfTheCheckName(),
 		},
 		{
 			name:       "the constraint of a table the plan drops",

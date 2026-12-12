@@ -1187,6 +1187,45 @@ const (
 		"or give that constraint another name in a change of its own first"
 )
 
+// TestSchemaApplyRefusesASQLServerCheckBesideAKeptDefaultOfItsName_FailurePath
+// adds a CHECK nobody named on t.n, which derives t_n_check, while u.m holds
+// a DEFAULT named t_n_check that the file declares without a name and so
+// keeps: on the table t holds, and on a table t the file adds. A named
+// DEFAULT is a constraint of its own in the schema's name space, so the plan
+// is refused before any statement runs, naming the DEFAULT and its table, and
+// the database keeps no CHECK. Planned, the ADD fails with error 2714
+// (r7397).
+func TestSchemaApplyRefusesASQLServerCheckBesideAKeptDefaultOfItsName_FailurePath(t *testing.T) {
+	tests := []struct {
+		name string
+		held []string
+	}{
+		{
+			name: "a CHECK added to a table the database holds",
+			held: []string{"CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT t_n_check DEFAULT 0)", "CREATE TABLE t (id int PRIMARY KEY, n int)"},
+		},
+		{
+			name: "a CHECK of a table the file adds",
+			held: []string{"CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT t_n_check DEFAULT 0)"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c, test.held...)
+			document := sqlServerSchemaFile(c, "CREATE TABLE u (id int PRIMARY KEY, m int DEFAULT 0);\n"+
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n")
+
+			run := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database, "--to", document, "--auto-approve")
+
+			c.Assert(run.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(run.Stderr, qt.Contains, "the plan creates constraint dbo.t_n_check on dbo.t, and the database keeps "+
+				"default constraint dbo.t_n_check on dbo.u, which are one name")
+			c.Assert(sqlServerCheckRows(c, database), qt.IsNil)
+		})
+	}
+}
+
 // TestSchemaInspectDescribesASQLServerCheckBesideANamedOne_HappyPath reads a
 // database holding a CHECK the server named beside one the author named
 // t_check back as the document schema inspect writes, and plans the document
