@@ -245,10 +245,24 @@ func quoteCheckProbeIdentifier(name string) string {
 // A comparison of the two texts planned a DROP and an ADD on every run, at
 // severity destructive (stokaro/ptah#2054).
 //
-// The probe differs from the PostgreSQL one in two mechanical ways and in
-// nothing else: a temporary table is `#name` rather than `pg_temp.name`, and
-// its constraints live in `tempdb.sys.check_constraints`, keyed by the object
-// id of `tempdb..#name`.
+// The probe differs from the PostgreSQL one in three mechanical ways and in
+// nothing else: a temporary table is `#name` rather than `pg_temp.name`, its
+// constraints live in `tempdb.sys.check_constraints`, keyed by the object id
+// of `tempdb..#name`, and the CHECK is left for the server to name. The server
+// gives each session's `#name` a name of its own, but a constraint keeps the
+// name it is written with, in tempdb, which every database on the server
+// shares. Measured on SQL Server 2025: while one session's transaction holds
+// a temporary table with CONSTRAINT ck CHECK (n > 0), another session, in
+// another database, waits on the same CREATE TABLE until the first ends, and
+// two Ptah runs comparing two databases at once waited on each other or were
+// chosen as deadlock victims (stokaro/ptah#7392).
+//
+// The read back takes no shared locks, WITH (NOLOCK), for the same reason:
+// it scans tempdb's catalog, and a lock-taking scan waits on the rows of every
+// temporary table another session has created and not yet committed, and is
+// chosen as a deadlock victim when that session reads too. The row it reads
+// is its own table's, which its own transaction created, so no other
+// session's uncommitted row can answer it.
 func resolveOneSQLServerCheckExpression(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -266,13 +280,13 @@ func resolveOneSQLServerCheckExpression(
 
 	name := fmt.Sprintf("#ptah_check_probe_%d", index)
 	statements := []string{
-		fmt.Sprintf("CREATE TABLE %s (%s, CONSTRAINT ck_ptah_check_probe_%d CHECK (%s\n))",
-			name, sqlServerProbeColumnList(probe.Columns), index, expression),
+		fmt.Sprintf("CREATE TABLE %s (%s, CHECK (%s\n))",
+			name, sqlServerProbeColumnList(probe.Columns), expression),
 	}
 
 	const query = `
 		SELECT COALESCE(MAX(c.definition), '')
-		FROM tempdb.sys.check_constraints c
+		FROM tempdb.sys.check_constraints c WITH (NOLOCK)
 		WHERE c.parent_object_id = OBJECT_ID(@p1)`
 
 	var stored string
