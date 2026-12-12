@@ -1386,3 +1386,24 @@ func TestMigrationsGiveASQLServerNameToAnotherKindOfObject_HappyPath(t *testing.
 		})
 	}
 }
+
+// TestMigrationsRefuseASQLServerSynonymAViewReadsInPlaceOfATable_FailurePath
+// replaces a table s with a synonym s that a new view v reads (r24). The view
+// has to follow the synonym, and the synonym the drop of the table, which runs
+// after the views, so no order exists. The generate refuses, says to make the
+// change in two migrations, and writes nothing.
+func TestMigrationsRefuseASQLServerSynonymAViewReadsInPlaceOfATable_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c, "CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE s (id int)")
+	migrations := filepath.Join(c.TempDir(), "migrations")
+
+	generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, append([]string{"migrations", "generate", "--db-url", database, "--migrations-dir", migrations},
+		sqlServerSources(c, "CREATE TABLE u (id int PRIMARY KEY);\nCREATE SYNONYM s FOR dbo.u;\nCREATE VIEW v AS SELECT id FROM dbo.s;\n", "")...)...)
+
+	c.Assert(generated.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s", generated.Stdout))
+	c.Assert(generated.Stderr, qt.Contains, "the plan creates synonym dbo.s, which a statement of the plan reads, and frees its name only after that statement runs, "+
+		"so no order creates synonym dbo.s before its reader; make the change in two migrations, the first removing what holds the name and the second creating synonym dbo.s")
+	c.Assert(sqlServerNamespaceRows(c, database), qt.Equals, "s U,u U")
+	_, err := os.Stat(migrations)
+	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+}

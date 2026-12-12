@@ -9,10 +9,15 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mssql/mssqlproperty"
+	"ptah.run/engine/builtin"
 	"ptah.run/feature/synonym"
+	"ptah.run/migration/generator"
+	"ptah.run/migration/schemadiff"
 )
 
 // holderStatements lists the column changes of nodes as
@@ -459,4 +464,29 @@ func TestSQLServerCheckGivingUpItsNameToASynonymAViewReads_HappyPath(t *testing.
 
 	c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop synonym dbo.t_n_check", "add t_n_check", "drop view dbo.v"})
 	c.Assert(holderAndViewStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop t_n_check", "create synonym dbo.t_n_check", "create view dbo.v"})
+}
+
+// TestSQLServerSynonymReadByAViewTakingTheNameOfATable_FailurePath replaces a
+// table s with a synonym s that a new view v reads (r24). The view has to
+// follow the synonym, and the synonym the drop of the table, which runs after
+// the views; the plan refuses and says to make the change in two migrations,
+// rather than reporting the contradiction it cannot schedule.
+func TestSQLServerSynonymReadByAViewTakingTheNameOfATable_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	desired := synonymsOf(keyedDeclaration("u"), "s")
+	desired.Views = []schemamodel.View{{Name: "v", Body: "SELECT id FROM dbo.s"}}
+	current := keyedTables("u", "s")
+	runtime := must.Must(builtin.New())
+	caps := capability.ForDialect(platform.SQLServer)
+	diff := must.Must(schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
+		catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime))
+
+	plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
+		Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: platform.SQLServer, Capabilities: caps,
+	})
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+	c.Assert(err, qt.ErrorMatches, `(?s).*the plan creates synonym dbo\.s, which a statement of the plan reads, and frees its name only after that statement runs, `+
+		`so no order creates synonym dbo\.s before its reader; make the change in two migrations, the first removing what holds the name and the second creating synonym dbo\.s`)
+	c.Assert(plan, qt.IsNil)
 }

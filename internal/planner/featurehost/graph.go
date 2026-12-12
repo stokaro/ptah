@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/featureplan"
@@ -12,6 +13,7 @@ import (
 	"ptah.run/core/plangraph"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/tableref"
 )
 
 // Windows records where a host's common sequence leaves room for feature
@@ -463,6 +465,11 @@ func (g *Graph) stepWindow(phase featureplan.Phase, effects []plangraph.Effect, 
 	window, err := g.window(phase, drops, rebuilds)
 	if g.moves(phase, effects, plangraph.Create, g.readByCommon) {
 		window = g.readAheadSpan()
+		if subject, held := g.readAndReclaimed(effects); held {
+			return window, fmt.Errorf("%w: the plan creates %s, which a statement of the plan reads, and frees its name only after that statement runs, "+
+				"so no order creates %s before its reader; make the change in two migrations, the first removing what holds the name and the second creating %s",
+				ptaherr.ErrInvalidSchemaDiff, subjectPhrase(subject), subjectPhrase(subject), subjectPhrase(subject))
+		}
 	}
 	if g.moves(phase, effects, plangraph.Drop, g.takes) {
 		window = g.windows[releaseWindow]
@@ -471,6 +478,32 @@ func (g *Graph) stepWindow(phase featureplan.Phase, effects []plangraph.Effect, 
 		window = g.windows[reclaimWindow]
 	}
 	return window, err
+}
+
+// readAndReclaimed answers the object a step with effects creates that a
+// common statement reads and whose name a common removal frees. The read
+// orders the create ahead of the views, and the reclaim window after the
+// removals that free the name, which run later, so no order satisfies both.
+func (g *Graph) readAndReclaimed(effects []plangraph.Effect) (objectidentity.ID, bool) {
+	if g.frees == nil {
+		return objectidentity.ID{}, false
+	}
+	for _, effect := range effects {
+		if effect.Action == plangraph.Create && g.readByCommon(effect.Subject) && g.frees(effect.Subject) {
+			return effect.Subject, true
+		}
+	}
+	return objectidentity.ID{}, false
+}
+
+// subjectPhrase names subject as a refusal does: the last segment of its kind
+// and its schema-qualified name.
+func subjectPhrase(subject objectidentity.ID) string {
+	kind := string(subject.Kind)
+	if slash := strings.LastIndex(kind, "/"); slash >= 0 {
+		kind = kind[slash+1:]
+	}
+	return kind + " " + tableref.Canonical(subject.Schema.Source, subject.Name.Source)
 }
 
 // readByCommon reports whether a common statement reads subject.
