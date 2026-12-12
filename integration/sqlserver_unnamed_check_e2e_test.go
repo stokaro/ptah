@@ -83,14 +83,17 @@ func TestSQLServerUnnamedCheckE2E(t *testing.T) {
 // each one with a hash. A CHECK the server holds under its own name pairs with
 // the declaration of its condition, which the server spells as it holds the
 // CHECK, and is neither dropped nor added; a held condition the entity does
-// not declare is replaced by the declared one under the name Ptah writes.
+// not declare is replaced by the declared one under the name Ptah writes. The
+// plan drops a server-named CHECK by looking its name up, since another
+// database names it otherwise (stokaro/ptah#7378).
 func TestSQLServerServerNamedCheckE2E(t *testing.T) {
 	tests := []struct {
 		name string
 		// held are the CHECK conditions items holds, each added unnamed.
 		held []string
 		want string
-		// drops counts the server-named CHECKs the plan drops.
+		// drops counts the server-named CHECKs the plan drops, each by a
+		// lookup of its name in sys.check_constraints.
 		drops int
 	}{
 		{
@@ -121,7 +124,8 @@ func TestSQLServerServerNamedCheckE2E(t *testing.T) {
 			c.Assert(states, qt.Contains, "1 ([n]<[m])")
 			c.Assert(plan.ExitCode, qt.Equals, 0, historyComment(plan))
 			c.Assert(plan.Stdout, qt.Contains, test.want)
-			c.Assert(strings.Count(plan.Stdout, "DROP CONSTRAINT [CK__items__"), qt.Equals, test.drops)
+			c.Assert(strings.Count(plan.Stdout, "FROM sys.check_constraints AS c"), qt.Equals, test.drops)
+			c.Assert(plan.Stdout, qt.Not(qt.Contains), "DROP CONSTRAINT [CK__items__")
 		})
 	}
 }
