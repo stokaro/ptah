@@ -40,7 +40,10 @@ func DerivedPrimaryKeyName(table, dialect string) (string, bool) {
 // ([schemamodel.Table.PrimaryKeyServerNamed]), where it has no primary key,
 // and on a server that names an unnamed key itself.
 //
-// Only a table the plan creates takes such a name. A key the database holds
+// Only a key the plan creates takes such a name: the key of a table the plan
+// creates, and a key the plan adds to a table that holds none. Measured on
+// SQL Server 2025, ALTER TABLE nt ADD CONSTRAINT nt_pkey PRIMARY KEY fails
+// with error 2714 beside a synonym nt_pkey too. A key the database holds
 // pairs with its declaration under the name the database gives it, a name
 // the server chose included, and a name set here would rename it.
 func NameCreatedPrimaryKey(database *schemamodel.Database, table schemamodel.Table, dialect string, held HeldNamesBesideChecks) (schemamodel.Table, bool) {
@@ -69,6 +72,37 @@ func NameCreatedPrimaryKey(database *schemamodel.Database, table schemamodel.Tab
 		}
 	}
 	return table, true
+}
+
+// NameCreatedPrimaryKeys answers database with every unnamed primary key
+// named past the names its feature objects hold ([NameCreatedPrimaryKey]),
+// as a render names them: a render creates every table it writes. The input
+// is not modified; a database that needs no name is returned as it is.
+// A render and a plan of the same declaration then write one name for the
+// key. Without it a render beside a declared synonym nt_pkey writes
+// CONSTRAINT nt_pkey, which fails with error 2714 at CREATE SYNONYM on SQL
+// Server 2025, where a plan names the key nt_pkey1.
+func NameCreatedPrimaryKeys(database *schemamodel.Database, dialect string) *schemamodel.Database {
+	if database == nil {
+		return nil
+	}
+	var named *schemamodel.Database
+	for i, table := range database.Tables {
+		keyed, renamed := NameCreatedPrimaryKey(database, table, dialect, nil)
+		if !renamed {
+			continue
+		}
+		if named == nil {
+			copied := *database
+			copied.Tables = slices.Clone(database.Tables)
+			named = &copied
+		}
+		named.Tables[i] = keyed
+	}
+	if named == nil {
+		return database
+	}
+	return named
 }
 
 // hasPrimaryKey reports whether table declares a primary key: a key column

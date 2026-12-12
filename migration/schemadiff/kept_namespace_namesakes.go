@@ -52,6 +52,12 @@ func (o namespaceObject) phrase() string {
 // the plan creates: measured on SQL Server 2022, the primary key pk of a
 // created dbo.t2 beside the primary key pk of dbo.t1 fails with error 2714. A trigger is always declared by its name, so the one
 // the database keeps is the declaration check's.
+//
+// A named DEFAULT is a constraint of its own there, which the read lists on
+// its column rather than among the constraints ([keptDefaults]). Measured on
+// SQL Server 2025, a CHECK the plan adds to t under the derived name
+// t_n_check, beside u.m CONSTRAINT t_n_check DEFAULT 0, which a declaration
+// without a name keeps, fails with error 2714.
 func refuseCreatesBesideKeptNamesakes(diff *difftypes.SchemaDiff, current *catalog.Database, target string, semantics identifier.Semantics) error {
 	described, _ := platform.Lookup(target)
 	namespace := described.Comparison.SharedObjectNamespace
@@ -80,6 +86,9 @@ func refuseCreatesBesideKeptNamesakes(diff *difftypes.SchemaDiff, current *catal
 		if !dropped[candidate.name] {
 			kept = append(kept, candidate)
 		}
+	}
+	for _, held := range keptDefaults(diff, current) {
+		kept = append(kept, hosted("default constraint", held))
 	}
 	if len(kept) == 0 {
 		return nil
@@ -119,6 +128,44 @@ func refuseCreatesBesideKeptNamesakes(diff *difftypes.SchemaDiff, current *catal
 		}
 	}
 	return nil
+}
+
+// keptDefaults lists the named DEFAULTs of current the diff keeps, each with
+// its table: those of a column the diff neither drops, with its table or
+// alone, nor gives another default, under a name or none. A default the diff
+// changes is the planner's to judge, as a dropped constraint is.
+func keptDefaults(diff *difftypes.SchemaDiff, current *catalog.Database) []identifiervalidation.Hosted {
+	removed := make(map[string]bool, len(diff.TablesRemoved))
+	for _, table := range diff.TablesRemoved {
+		removed[table.Name] = true
+	}
+	changed := make(map[[2]string]bool)
+	for _, table := range diff.TablesModified {
+		for _, column := range table.ColumnsRemoved {
+			changed[[2]string{table.TableName, column.Name}] = true
+		}
+		for _, column := range table.ColumnsModified {
+			for _, key := range []string{"default", "default_expr", "default_name"} {
+				if _, found := column.Changes[key]; found {
+					changed[[2]string{table.TableName, column.ColumnName}] = true
+				}
+			}
+		}
+	}
+	var kept []identifiervalidation.Hosted
+	for _, table := range current.Tables {
+		qualified := tableref.Canonical(table.Schema, table.Name)
+		if removed[table.Name] || removed[qualified] {
+			continue
+		}
+		for _, column := range table.Columns {
+			if column.DefaultConstraintName == "" || changed[[2]string{table.Name, column.Name}] || changed[[2]string{qualified, column.Name}] {
+				continue
+			}
+			kept = append(kept, identifiervalidation.Hosted{Name: column.DefaultConstraintName, Table: qualified})
+		}
+	}
+	return kept
 }
 
 // keptNamesakeError names an object a plan creates and a constraint the

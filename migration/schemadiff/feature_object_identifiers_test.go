@@ -21,6 +21,9 @@ import (
 // case-insensitive collation and not under a case-sensitive one
 // (stokaro/ptah#6633). Without them a name only a synonym carries keeps its
 // spelling, and the plan drops the held synonym and creates the declared one.
+// The declared schema and name come first from the list the shared namespace
+// check reads too (identifiervalidation.ObjectNames), and again from the
+// synonym owner.
 func TestCompareWithDatabase_ResolvesFeatureObjectNames(t *testing.T) {
 	c := qt.New(t)
 	conn := &nameCaptureConnection{}
@@ -34,5 +37,5 @@ func TestCompareWithDatabase_ResolvesFeatureObjectNames(t *testing.T) {
 
 	c.Assert(err, qt.ErrorIs, errNamesCaptured)
 	c.Assert(diff, qt.IsNil)
-	c.Assert(conn.names, qt.DeepEquals, []string{"dbo", "App", "SYN", "Sales", "Orders", "app", "syn", "sales", "orders"})
+	c.Assert(conn.names, qt.DeepEquals, []string{"dbo", "App", "SYN", "App", "SYN", "Sales", "Orders", "app", "syn", "sales", "orders"})
 }

@@ -9,10 +9,15 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mssql/mssqlproperty"
+	"ptah.run/engine/builtin"
 	"ptah.run/feature/synonym"
+	"ptah.run/migration/generator"
+	"ptah.run/migration/schemadiff"
 )
 
 // holderStatements lists the column changes of nodes as
@@ -173,8 +178,9 @@ func newTableBesideASynonym(name string, table schemamodel.Table, fields ...sche
 
 // TestSQLServerNewTableBesideASynonymThePlanDrops_HappyPath adds a table whose
 // constraint takes the name of a synonym the plan drops: the CHECK of nt
-// (zsyn5u), the foreign key of t (zfksd) or the primary key of nt, under the
-// name the render writes for it (zsyn5p). A SQL schema file carries a key
+// (zsyn5u), the foreign key of t (zfksd), the DEFAULT of nt.n named df_x
+// (zdf), or the primary key of nt, under the name the render writes for it
+// (zsyn5p). A SQL schema file carries a key
 // nobody named on its column, and the rollback's removal of such a table
 // lists no constraint, so the name the render derives frees the synonym's. The plan drops the synonym ahead
 // of the table, and the rollback creates it again after it drops the table.
@@ -211,6 +217,16 @@ func TestSQLServerNewTableBesideASynonymThePlanDrops_HappyPath(t *testing.T) {
 			rollback: []string{"drop fk_t_n_check", "drop table t", "create synonym dbo.fk_t_n_check"},
 		},
 		{
+			name: "zdf: a DEFAULT named as the synonym", synonym: "df_x",
+			table: schemamodel.Table{StructName: "N", Name: "nt", PrimaryKey: []string{"id"}},
+			fields: []schemamodel.Field{
+				{StructName: "N", Name: "id", Type: "int", Primary: true},
+				{StructName: "N", Name: "n", Type: "int", Nullable: true, Default: "0", DefaultSet: true, DefaultConstraintName: "df_x"},
+			},
+			forward:  []string{"drop synonym dbo.df_x", "create table nt"},
+			rollback: []string{"drop table nt", "create synonym dbo.df_x"},
+		},
+		{
 			name: "zsyn5p: a primary key nobody named", synonym: "nt_pkey",
 			table:    schemamodel.Table{StructName: "N", Name: "nt", PrimaryKey: []string{"id"}},
 			fields:   []schemamodel.Field{{StructName: "N", Name: "id", Type: "int", Primary: true}},
@@ -236,4 +252,241 @@ func TestSQLServerNewTableBesideASynonymThePlanDrops_HappyPath(t *testing.T) {
 			c.Assert(holderStatements(plan.Reverse.Nodes), qt.DeepEquals, test.rollback)
 		})
 	}
+}
+
+// holderAndViewStatements is [holderStatements] with each view created or
+// dropped as `create view <name>` or `drop view <name>`, in plan order.
+func holderAndViewStatements(nodes []ast.Node) []string {
+	var statements []string
+	for _, node := range nodes {
+		statements = append(statements, holderStatements([]ast.Node{node})...)
+		switch node := node.(type) {
+		case *ast.CreateViewNode:
+			statements = append(statements, "create view "+node.Name)
+		case *ast.DropViewNode:
+			statements = append(statements, "drop view "+node.Name)
+		}
+	}
+	return statements
+}
+
+// TestSQLServerSynonymOfADerivedKeyNameTheServerNeverGave_HappyPath drops nt,
+// whose primary key the server named PK__nt__3213E83FD94F154F, and adds a
+// synonym nt_pkey that a new view v reads (r19). The read lists the key under
+// the server's name, so nothing holds nt_pkey: the plan creates the synonym
+// ahead of the view and drops the table after it, and the rollback creates
+// the table again and drops the synonym in the dependent window. Freed with the
+// table, the derived name would hold the synonym's create after the table
+// drop, past the view that reads it, and the plan is refused with "create
+// after read".
+func TestSQLServerSynonymOfADerivedKeyNameTheServerNeverGave_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := &catalog.Database{
+		Tables: []catalog.Table{
+			{Name: "u", Columns: []catalog.Column{{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true}}},
+			{Name: "nt", Columns: []catalog.Column{{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true}}},
+		},
+		Constraints: []catalog.Constraint{
+			{Name: "PK__u__3213E83F", TableName: "u", Type: "PRIMARY KEY", ColumnName: "id", ColumnNames: []string{"id"}, GeneratedName: true},
+			{Name: "PK__nt__3213E83FD94F154F", TableName: "nt", Type: "PRIMARY KEY", ColumnName: "id", ColumnNames: []string{"id"}, GeneratedName: true},
+		},
+		FeatureCoverage: must.Must(synonym.Coverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)),
+	}
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "U", Name: "u", PrimaryKey: []string{"id"}}},
+		Fields: []schemamodel.Field{{StructName: "U", Name: "id", Type: "int", Primary: true}},
+		Views:  []schemamodel.View{{Name: "v", Body: "SELECT id FROM dbo.nt_pkey"}},
+		FeatureObjects: must.Must(schemaext.NewObjects(synonym.DeclaredObject(synonym.DesiredSynonym{
+			Synonym: synonym.Synonym{Schema: "dbo", Name: "nt_pkey", Target: "dbo.u"},
+		}))),
+		FeatureCoverage: must.Must(synonym.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil)),
+	}
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"create synonym dbo.nt_pkey", "create view v", "drop table nt"})
+	c.Assert(holderAndViewStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"create table nt", "drop synonym dbo.nt_pkey", "drop view v"})
+}
+
+// TestSQLServerKeyAddedBesideASynonymThePlanKeeps_HappyPath adds a primary
+// key nobody named to nt, which the database holds without one, beside a
+// synonym nt_pkey the declaration keeps (r18). The key takes nt_pkey1, as the
+// key of a created table does, and the rollback drops it under that name.
+// Under nt_pkey the ADD fails with error 2714 and the migration is left
+// dirty.
+func TestSQLServerKeyAddedBesideASynonymThePlanKeeps_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := &catalog.Database{
+		Tables: []catalog.Table{
+			{Name: "u", Columns: []catalog.Column{{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true}}},
+			{Name: "nt", Columns: []catalog.Column{{Name: "id", DataType: "int", IsNullable: "NO"}, {Name: "n", DataType: "int", IsNullable: "YES"}}},
+		},
+		Constraints: []catalog.Constraint{
+			{Name: "PK__u__3213E83F", TableName: "u", Type: "PRIMARY KEY", ColumnName: "id", ColumnNames: []string{"id"}, GeneratedName: true},
+		},
+		FeatureObjects:  must.Must(schemaext.NewObjects(observedSynonyms([2]string{"dbo", "nt_pkey"})...)),
+		FeatureCoverage: must.Must(synonym.Coverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)),
+	}
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "U", Name: "u", PrimaryKey: []string{"id"}}, {StructName: "N", Name: "nt", PrimaryKey: []string{"id"}}},
+		Fields: []schemamodel.Field{
+			{StructName: "U", Name: "id", Type: "int", Primary: true},
+			{StructName: "N", Name: "id", Type: "int", Primary: true},
+			{StructName: "N", Name: "n", Type: "int", Nullable: true},
+		},
+		FeatureObjects: must.Must(schemaext.NewObjects(synonym.DeclaredObject(synonym.DesiredSynonym{
+			Synonym: synonym.Synonym{Schema: "dbo", Name: "nt_pkey", Target: "dbo.t"},
+		}))),
+		FeatureCoverage: must.Must(synonym.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil)),
+	}
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(holderStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"add nt_pkey1"})
+	c.Assert(holderStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop nt_pkey1"})
+}
+
+// TestSQLServerForeignKeyBesideASynonymThePlanKeeps_HappyPath adds t, whose
+// column n_check references u, beside a synonym fk_t_n_check the declaration
+// keeps (zfks). The foreign key passes over the synonym's name with a hashed
+// suffix, and the rollback drops it under the name its creation carries.
+// Dropped under the name the rollback's declaration derives, fk_t_n_check, the
+// drop names the synonym and fails.
+func TestSQLServerForeignKeyBesideASynonymThePlanKeeps_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	desired, current := newTableBesideASynonym("fk_t_n_check", schemamodel.Table{StructName: "T", Name: "t", PrimaryKey: []string{"id"}},
+		schemamodel.Field{StructName: "T", Name: "id", Type: "int", Primary: true},
+		schemamodel.Field{StructName: "T", Name: "n_check", Type: "int", Nullable: true, Foreign: "u(id)"},
+	)
+	desired.FeatureObjects = must.Must(schemaext.NewObjects(synonym.DeclaredObject(synonym.DesiredSynonym{
+		Synonym: synonym.Synonym{Schema: "dbo", Name: "fk_t_n_check", Target: "dbo.t"},
+	})))
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(holderStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"create table t", "add fk_t_n_check_c4743e2c"})
+	c.Assert(holderStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop fk_t_n_check_c4743e2c", "drop table t"})
+}
+
+// synonymsOf declares a synonym of each name for dbo.u, in a declaration that
+// describes every synonym. The declaration names no schema, as a schema file
+// that writes CREATE SYNONYM s does not, so each is in the default one.
+func synonymsOf(desired *schemamodel.Database, names ...string) *schemamodel.Database {
+	objects := make([]schemaext.Object, 0, len(names))
+	for _, name := range names {
+		objects = append(objects, synonym.DeclaredObject(synonym.DesiredSynonym{Synonym: synonym.Synonym{Name: name, Target: "dbo.u"}}))
+	}
+	desired.FeatureObjects = must.Must(schemaext.NewObjects(objects...))
+	desired.FeatureCoverage = must.Must(synonym.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
+	return desired
+}
+
+// keyedTables is the catalog of the tables of each name, each with a key id.
+func keyedTables(names ...string) *catalog.Database {
+	current := &catalog.Database{
+		FeatureCoverage: must.Must(synonym.Coverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)),
+	}
+	for _, name := range names {
+		current.Tables = append(current.Tables, catalog.Table{Name: name, Columns: []catalog.Column{
+			{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true},
+			{Name: "n", DataType: "int", IsNullable: "YES"},
+		}})
+	}
+	return current
+}
+
+// keyedDeclaration declares the tables of each name, each with a key id and
+// a column n.
+func keyedDeclaration(names ...string) *schemamodel.Database {
+	desired := &schemamodel.Database{}
+	for _, name := range names {
+		desired.Tables = append(desired.Tables, schemamodel.Table{StructName: name, Name: name, PrimaryKey: []string{"id"}})
+		desired.Fields = append(desired.Fields,
+			schemamodel.Field{StructName: name, Name: "id", Type: "int", Primary: true},
+			schemamodel.Field{StructName: name, Name: "n", Type: "int", Nullable: true},
+		)
+	}
+	return desired
+}
+
+// TestSQLServerSynonymReplacingATableOfItsName_HappyPath drops a table s and
+// creates a synonym s, which SQL Server keeps in one namespace of the schema
+// (r20). The up drops the table before it creates the synonym, and the down,
+// which replaces the synonym with the table, drops the synonym before it
+// creates the table. Created first, either fails with error 2714.
+func TestSQLServerSynonymReplacingATableOfItsName_HappyPath(t *testing.T) {
+	c := qt.New(t)
+
+	plan := planBothWays(c, platform.SQLServer, synonymsOf(keyedDeclaration("u"), "s"), keyedTables("u", "s"))
+
+	c.Assert(holderStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop table s", "create synonym .s"})
+	c.Assert(holderStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop synonym .s", "create table s"})
+}
+
+// TestSQLServerSynonymReadByAViewTakingTheNameOfACheck_HappyPath drops the
+// CHECK s of t and creates a synonym s that a new view v reads (r1). SQL
+// Server resolves the names of a view when it creates it, so the synonym has
+// to exist before v, and it can exist only once the CHECK is gone. A CHECK has
+// no dependents, so the plan drops it ahead of the views. The down drops the
+// synonym, which SQL Server lets go while a view reads it, ahead of the CHECK
+// that takes its name back, and the view after. Dropped with the other
+// constraint removals, after the views, the CHECK holds the name the synonym
+// takes, and the plan is refused with "create after read".
+func TestSQLServerSynonymReadByAViewTakingTheNameOfACheck_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := keyedTables("u", "t")
+	current.Constraints = append(current.Constraints, catalog.Constraint{Name: "s", TableName: "t", Type: "CHECK", ColumnName: "n", ColumnNames: []string{"n"}, CheckClause: new("([n]>(0))")})
+	desired := synonymsOf(keyedDeclaration("u", "t"), "s")
+	desired.Views = []schemamodel.View{{Name: "v", Body: "SELECT id FROM dbo.s"}}
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop s", "create synonym .s", "create view v"})
+	c.Assert(holderAndViewStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop synonym .s", "add s", "drop view v"})
+}
+
+// TestSQLServerCheckGivingUpItsNameToASynonymAViewReads_HappyPath is the
+// rollback shape (r2): the database holds a synonym t_n_check that a view v
+// reads, and the declaration drops both and adds a CHECK t_n_check on t, the
+// name the reader of a schema file gives an unnamed CHECK on n. The down
+// drops the CHECK ahead of the views, creates the synonym, and then the view.
+func TestSQLServerCheckGivingUpItsNameToASynonymAViewReads_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := keyedTables("u", "t")
+	current.FeatureObjects = must.Must(schemaext.NewObjects(synonym.ObservedObject(synonym.ObservedSynonym{
+		Synonym: synonym.Synonym{Schema: "dbo", Name: "t_n_check", Target: "dbo.u"},
+	})))
+	current.Views = []catalog.View{{Name: "v", Schema: "dbo", Body: "SELECT id FROM dbo.t_n_check"}}
+	desired := synonymsOf(keyedDeclaration("u", "t"))
+	desired.Constraints = []schemamodel.Constraint{{StructName: "t", Table: "t", Type: "CHECK", Name: "t_n_check", CheckExpression: "n > 0"}}
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop synonym dbo.t_n_check", "add t_n_check", "drop view dbo.v"})
+	c.Assert(holderAndViewStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop t_n_check", "create synonym dbo.t_n_check", "create view dbo.v"})
+}
+
+// TestSQLServerSynonymReadByAViewTakingTheNameOfATable_FailurePath replaces a
+// table s with a synonym s that a new view v reads (r24). The view has to
+// follow the synonym, and the synonym the drop of the table, which runs after
+// the views; the plan refuses and says to make the change in two migrations,
+// rather than reporting the contradiction it cannot schedule.
+func TestSQLServerSynonymReadByAViewTakingTheNameOfATable_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	desired := synonymsOf(keyedDeclaration("u"), "s")
+	desired.Views = []schemamodel.View{{Name: "v", Body: "SELECT id FROM dbo.s"}}
+	current := keyedTables("u", "s")
+	runtime := must.Must(builtin.New())
+	caps := capability.ForDialect(platform.SQLServer)
+	diff := must.Must(schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
+		catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime))
+
+	plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
+		Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: platform.SQLServer, Capabilities: caps,
+	})
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+	c.Assert(err, qt.ErrorMatches, `(?s).*the plan creates synonym dbo\.s, which a statement of the plan reads, and frees its name only after that statement runs, `+
+		`so no order creates synonym dbo\.s before its reader; make the change in two migrations, the first removing what holds the name and the second creating synonym dbo\.s`)
+	c.Assert(plan, qt.IsNil)
 }

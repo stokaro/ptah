@@ -5,11 +5,14 @@ package identifiervalidation
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"ptah.run/core/difftypes"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/offlinenames"
@@ -93,8 +96,10 @@ func validateRoles(desired *schemamodel.Database, dialect string, semantics iden
 
 // ObjectNames lists the names of the views, materialized views, routines,
 // sequences and triggers desired declares, with the table each trigger is on,
-// and the names of the constraints it declares on dialect
-// ([DeclaredConstraints]). A
+// the names of the constraints it declares on dialect
+// ([DeclaredConstraints]), and the names of its feature objects that hold a
+// name in the object namespace of their schema ([schemaext.SchemaNames]),
+// which the shared namespace check compares with the others. A
 // schema-qualified name contributes its schema and its name, each without its
 // quotes. A nil desired lists nothing.
 //
@@ -127,6 +132,9 @@ func ObjectNames(desired *schemamodel.Database, dialect string) []string {
 	}
 	for _, constraint := range DeclaredConstraints(desired, dialect) {
 		names = append(names, constraint.Name)
+	}
+	for _, ref := range schemaext.SchemaNames(desired.FeatureObjects) {
+		names = appendQualifiedIdentifier(names, featureName(ref))
 	}
 	return names
 }
@@ -337,6 +345,14 @@ func (k kindedName) phrase() string {
 // error 2714. Any other two objects of one kind are [validateSchemaObjects]'s
 // to check ([Apart]).
 //
+// A feature object that holds its name in that namespace
+// ([schemaext.SchemaNameHolder]), such as a synonym or a security policy, is
+// one of the objects where the target keeps the constraints there too.
+// Measured on SQL Server 2025, CREATE SYNONYM x beside the CHECK x of dbo.t
+// fails with error 2714, and a plan that changes the CHECK orders the synonym
+// after the CHECK comes back, so the declaration is refused here rather than
+// at the server.
+//
 // [descriptor.Comparison.SharedObjectNamespace]: ptah.run/core/platform/descriptor.Comparison
 func validateSharedNamespace(desired *schemamodel.Database, dialect string, semantics identifier.Semantics) error {
 	described, _ := platform.Lookup(dialect)
@@ -382,6 +398,9 @@ func validateSharedNamespace(desired *schemamodel.Database, dialect string, sema
 	for _, trigger := range desired.Triggers {
 		hosted(namespace.Triggers, "trigger", HostedTrigger(trigger.Name, trigger.Table))
 	}
+	for _, ref := range schemaext.SchemaNames(desired.FeatureObjects) {
+		add(namespace.Constraints, featureNoun(ref.Kind), featureName(ref))
+	}
 	byKey := make(map[string][]kindedName, len(objects))
 	var seen, unresolved []kindedName
 	for _, object := range objects {
@@ -402,6 +421,26 @@ func validateSharedNamespace(desired *schemamodel.Database, dialect string, sema
 		byKey[object.namesake.Key] = append(byKey[object.namesake.Key], object)
 	}
 	return nil
+}
+
+// featureNoun is the noun a message names a feature object of kind by: the
+// last segment of the kind, words apart, so ptah.run/synonym/synonym is a
+// synonym.
+func featureNoun(kind objectidentity.Kind) string {
+	noun := string(kind)
+	if at := strings.LastIndex(noun, "/"); at >= 0 {
+		noun = noun[at+1:]
+	}
+	return strings.NewReplacer("-", " ", "_", " ").Replace(noun)
+}
+
+// featureName is the name of the feature object ref with the schema it is in,
+// or bare where the declaration left the schema to the target's default.
+func featureName(ref objectidentity.ID) string {
+	if ref.Schema.Defaulted {
+		return tableref.Canonical("", ref.Name.Source)
+	}
+	return tableref.Canonical(ref.Schema.Source, ref.Name.Source)
 }
 
 // sharedNamespaceError names two declared objects that dialect keeps in one

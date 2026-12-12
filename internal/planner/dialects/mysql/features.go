@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -181,12 +182,16 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 	}
 	if windows.Release != nil {
 		release := *windows.Release
-		release.Takes = holdersNamed(diff.Features.CurrentObjects, constraintNamesTaken(builder, nodes, target))
+		taken := constraintNamesTaken(builder, nodes, target)
+		maps.Copy(taken, objectNamesOf(builder, nodes, createdObjectNames))
+		release.Takes = holdersNamed(diff.Features.CurrentObjects, taken)
 		windows.Release = &release
 	}
 	if windows.Reclaim != nil {
 		reclaim := *windows.Reclaim
-		reclaim.Frees = holdersNamed(diff.Features.DesiredObjects, constraintNamesFreed(builder, diff, target))
+		freed := constraintNamesFreed(builder, diff, target, p.checksDroppedAhead(diff))
+		maps.Copy(freed, objectNamesOf(builder, nodes, droppedObjectNames))
+		reclaim.Frees = holdersNamed(diff.Features.DesiredObjects, freed)
 		windows.Reclaim = &reclaim
 	}
 	graph, err := featurehost.NewGraph(commonOwner(target), nodes, metadata, windows)
@@ -299,7 +304,9 @@ func (p *Planner) releaseWindow(at int) *featurehost.ReleaseWindow {
 // reclaimWindow is the reclaim window at index at ([featurehost.ReclaimWindow])
 // where the target shares the constraint namespace: the create of a feature
 // object goes after the removal of a constraint that holds its name, by its
-// own DROP CONSTRAINT or with its table. It answers nil on any other target.
+// own DROP CONSTRAINT or with its table, and after the drop of a table, a
+// view, a routine or a sequence of its name. It answers nil on any other
+// target.
 // [Planner.scheduleFeatures] fills in the names the removals free.
 func (p *Planner) reclaimWindow(at int) *featurehost.ReclaimWindow {
 	if !p.sharesConstraintNamespace() {
@@ -399,17 +406,94 @@ func constraintNamesTaken(builder objectidentity.Builder, nodes []ast.Node, dial
 	return taken
 }
 
+// objectNamesOf answers the names in the object namespace of their schema
+// that the statements of nodes create or drop, as names reads them off each
+// statement. A table, a view, a routine and a sequence share that namespace
+// with a synonym and a security policy, so a common statement that creates
+// one takes a name a feature object the plan drops holds
+// ([featurehost.ReleaseWindow]), and one that drops one frees a name a
+// feature object the plan creates takes ([featurehost.ReclaimWindow]).
+// Measured on SQL Server 2025, CREATE SYNONYM s fails with error 2714 while
+// the table s exists, and so does CREATE TABLE s while the synonym s does.
+func objectNamesOf(builder objectidentity.Builder, nodes []ast.Node, names func(ast.Node) []string) schemaNames {
+	held := make(schemaNames)
+	for _, node := range nodes {
+		for _, name := range names(node) {
+			leaf := name
+			if ref, ok := tableref.Parse(name); ok {
+				leaf = ref.Name
+			}
+			held.add(builder, name, leaf)
+		}
+	}
+	return held
+}
+
+// createdObjectNames answers the name of the table, view, routine or
+// sequence node creates, schema-qualified as the node writes it.
+func createdObjectNames(node ast.Node) []string {
+	switch node := node.(type) {
+	case *ast.CreateTableNode:
+		return []string{node.Name}
+	case *ast.CreateViewNode:
+		return []string{node.Name}
+	case *ast.CreateMaterializedViewNode:
+		return []string{node.Name}
+	case *ast.CreateFunctionNode:
+		return []string{node.Name}
+	case *ast.CreateSequenceNode:
+		return []string{node.Name}
+	default:
+		return nil
+	}
+}
+
+// droppedObjectNames answers the names of the tables, views, routines or
+// sequences node drops. Every common drop of such an object runs before the
+// reclaim window.
+func droppedObjectNames(node ast.Node) []string {
+	switch node := node.(type) {
+	case *ast.DropTableNode:
+		if len(node.Names) > 0 {
+			return node.Names
+		}
+		return []string{node.Name}
+	case *ast.DropViewNode:
+		return []string{node.Name}
+	case *ast.DropMaterializedViewNode:
+		return []string{node.Name}
+	case *ast.DropFunctionNode:
+		var names []string
+		for _, target := range node.Targets() {
+			names = append(names, target.Name)
+		}
+		return names
+	case *ast.DropSequenceNode:
+		return []string{node.Name}
+	default:
+		return nil
+	}
+}
+
 // constraintNamesFreed answers the names of the constraints diff removes on
 // dialect, each in the schema of its table: the ones it drops by name, and
 // every constraint and named DEFAULT of a table it drops, as the comparison
 // read the table or, in a rollback, as the forward plan created it. A table
-// with a key column frees the name the render writes for a key nobody named
-// ([schemaprep.DerivedPrimaryKeyName]) too, since a table the forward plan
-// created carries its key on the column.
-func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.SchemaDiff, dialect string) schemaNames {
+// with a key column whose read lists no primary key frees the name the render
+// writes for a key nobody named ([schemaprep.DerivedPrimaryKeyName]) too,
+// since a table the forward plan created carries its key on the column. A
+// read that lists the key frees the name it lists, and nothing holds the
+// derived one: measured on SQL Server 2025, a table whose key the server
+// named PK__nt__3213E83FD94F154F holds no nt_pkey, and a synonym nt_pkey
+// that a new view reads is created ahead of the view, before the table goes.
+// A CHECK ahead lists is left out: it goes ahead of the views
+// ([Planner.checksDroppedAhead]), so nothing has to wait for it.
+func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.SchemaDiff, dialect string, ahead map[constraintHostKey]struct{}) schemaNames {
 	freed := make(schemaNames)
 	for _, removal := range diff.ConstraintsRemoved {
-		freed.add(builder, removal.TableName, removal.Name)
+		if _, early := ahead[removal.Identity]; !early {
+			freed.add(builder, removal.TableName, removal.Name)
+		}
 	}
 	for _, removal := range diff.TablesRemoved {
 		for _, constraint := range removal.Current.Constraints {
@@ -419,17 +503,90 @@ func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.Schema
 			freed.add(builder, removal.Name, column.DefaultConstraintName)
 		}
 		derived, writes := schemaprep.DerivedPrimaryKeyName(removal.Name, dialect)
-		if writes && slices.ContainsFunc(removal.Current.Table.Columns, func(column catalog.Column) bool { return column.IsPrimaryKey }) {
+		if writes && slices.ContainsFunc(removal.Current.Table.Columns, func(column catalog.Column) bool { return column.IsPrimaryKey }) &&
+			!slices.ContainsFunc(removal.Current.Constraints, listedPrimaryKey) {
 			freed.add(builder, removal.Name, derived)
 		}
 	}
 	return freed
 }
 
+// listedPrimaryKey reports a primary key a read lists under a name.
+func listedPrimaryKey(constraint catalog.Constraint) bool {
+	return strings.EqualFold(strings.TrimSpace(constraint.Type), "PRIMARY KEY") && strings.TrimSpace(constraint.Name) != ""
+}
+
+// checksDroppedAhead answers the CHECKs diff removes from a table it keeps
+// and does not add back, whose name a feature object of the desired schema
+// holds in the object namespace of the table's schema, on a target that keeps
+// constraints in that namespace. A holder declared without a schema is in the
+// default one. [Planner.dropChecksAhead] drops them ahead of the views and the
+// feature creations, and the reclaim window does not wait for them
+// ([constraintNamesFreed]). A CHECK has no dependents, so its drop may run
+// that early. Dropped with the other constraint removals,
+// after the views, it holds the name until a synonym of that name that a view
+// reads has to exist: measured on SQL Server 2025, the reclaim window and the
+// read-ahead span then contradict, and the plan is refused with "create after
+// read".
+func (p *Planner) checksDroppedAhead(diff *difftypes.SchemaDiff) map[constraintHostKey]struct{} {
+	if !p.sharesConstraintNamespace() || diff == nil {
+		return nil
+	}
+	holders := schemaext.SchemaNames(diff.Features.DesiredObjects)
+	if len(holders) == 0 {
+		return nil
+	}
+	builder := objectidentity.NewBuilder(diff.EffectiveIdentifierSemantics(p.targetDialect()))
+	readded := make(map[constraintHostKey]bool, len(diff.ConstraintsAdded))
+	for _, add := range diff.ConstraintsAdded {
+		readded[add.Identity] = true
+	}
+	dropped := make(map[string]bool, len(diff.TablesRemoved))
+	for _, name := range diff.TablesRemoved.Names() {
+		dropped[strings.ToLower(name)] = true
+	}
+	ahead := make(map[constraintHostKey]struct{})
+	for _, removal := range diff.ConstraintsRemoved {
+		if !strings.EqualFold(strings.TrimSpace(removal.Type), "CHECK") || removal.TableName == "" ||
+			readded[removal.Identity] || dropped[strings.ToLower(removal.TableName)] {
+			continue
+		}
+		names := make(schemaNames)
+		names.add(builder, removal.TableName, removal.Name)
+		if slices.ContainsFunc(holders, func(holder objectidentity.ID) bool {
+			return names.holds(builder.TableParts(holder.Schema.Source, holder.Name.Source))
+		}) {
+			ahead[removal.Identity] = struct{}{}
+		}
+	}
+	return ahead
+}
+
+// dropChecksAhead appends the drop of each CHECK of diff that ahead lists
+// ([Planner.checksDroppedAhead]), in the order the diff lists them.
+func (p *Planner) dropChecksAhead(result []ast.Node, diff *difftypes.SchemaDiff, ahead map[constraintHostKey]struct{}) []ast.Node {
+	if len(ahead) == 0 {
+		return result
+	}
+	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	dropped := make(map[constraintHostKey]struct{}, len(ahead))
+	for _, removal := range diff.ConstraintsRemoved {
+		if _, early := ahead[removal.Identity]; early {
+			result = p.appendScopedDrop(result, removal, dropped, semantics)
+		}
+	}
+	return result
+}
+
 // constraintNamesOf answers the table node creates or changes and the
-// constraint names it gives on dialect: the named CHECKs of its columns, its
-// named constraints, and the name the render writes for a primary key of a
-// created table nobody named ([schemaprep.DerivedPrimaryKeyName]).
+// constraint names it gives on dialect: the named CHECKs and DEFAULTs of its
+// columns, its named constraints, and the name the render writes for a
+// primary key of a created table nobody named
+// ([schemaprep.DerivedPrimaryKeyName]). A DEFAULT is a constraint of its own
+// on SQL Server, added under its name in CREATE TABLE, in ADD COLUMN and in
+// ADD CONSTRAINT ... DEFAULT ... FOR ([ast.DefaultValue.ConstraintName]), so
+// it takes the name as a CHECK does. Measured on SQL Server 2025, CREATE TABLE
+// with CONSTRAINT df_x DEFAULT 0 fails with error 2714 beside a synonym df_x.
 func constraintNamesOf(node ast.Node, dialect string) (string, []string) {
 	var names []string
 	named := func(name string) {
@@ -441,6 +598,7 @@ func constraintNamesOf(node ast.Node, dialect string) (string, []string) {
 	case *ast.CreateTableNode:
 		for _, column := range node.Columns {
 			named(column.CheckName)
+			named(defaultConstraintName(column.Default))
 		}
 		for _, constraint := range node.Constraints {
 			named(constraint.Name)
@@ -455,6 +613,11 @@ func constraintNamesOf(node ast.Node, dialect string) (string, []string) {
 			case *ast.AddColumnOperation:
 				if operation.Column != nil {
 					named(operation.Column.CheckName)
+					named(defaultConstraintName(operation.Column.Default))
+				}
+			case *ast.AlterColumnOperation:
+				if operation.Action == ast.AlterColumnSetDefault {
+					named(defaultConstraintName(operation.Default))
 				}
 			case *ast.AddConstraintOperation:
 				if operation.Constraint != nil {
@@ -466,6 +629,15 @@ func constraintNamesOf(node ast.Node, dialect string) (string, []string) {
 	default:
 		return "", nil
 	}
+}
+
+// defaultConstraintName is the name a column default is added under, empty
+// for no default and for one the server names.
+func defaultConstraintName(value *ast.DefaultValue) string {
+	if value == nil {
+		return ""
+	}
+	return value.ConstraintName
 }
 
 // unnamedCreatedKey reports whether table declares a primary key nobody

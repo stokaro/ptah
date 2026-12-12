@@ -672,8 +672,8 @@ func TestMigrationsNameASQLServerCheckPastAForeignKeyName_HappyPath(t *testing.T
 // out, and runs the migration through a whole cycle: a CHECK named nt_n_check
 // (zsyn5), a CHECK nobody named, which derives nt_n_check (zsyn5u), and a
 // foreign key nobody named on t.n_check, which derives fk_t_n_check (zfksd),
-// and a primary key nobody named, which the render writes as nt_pkey
-// (zsyn5p). The up drops the synonym ahead of the table, and the down creates
+// a DEFAULT named df_x (zdf), and a primary key nobody named, which the
+// render writes as nt_pkey (zsyn5p). The up drops the synonym ahead of the table, and the down creates
 // it again after it drops the table. Created ahead of the table removals, the
 // synonym meets the constraint that still holds its name, the down fails with
 // error 2714, and the migration is left dirty.
@@ -681,11 +681,14 @@ func TestMigrationsNameASQLServerCheckPastAForeignKeyName_HappyPath(t *testing.T
 // Where the file keeps the synonym, the constraint passes over its name: the
 // CHECK takes nt_n_check1 (zsyn5k), the primary key nt_pkey1 (zpks), and the
 // foreign key its name with a hashed suffix (zfks). Under the plain name each
-// fails the up with error 2714.
+// fails the up with error 2714. So does a key the plan adds to a table the
+// database holds without one (zpka), and the down drops it as nt_pkey1: named
+// for the rollback's declaration, nt_pkey, the drop names the synonym.
 func TestMigrationsReclaimASQLServerNameAfterTheConstraintThatHoldsIt_HappyPath(t *testing.T) {
 	tests := []struct {
 		name        string
 		synonym     string
+		before      []string
 		table       string
 		keep        bool
 		constraints []string
@@ -710,6 +713,12 @@ func TestMigrationsReclaimASQLServerNameAfterTheConstraintThatHoldsIt_HappyPath(
 			holders:     []string{"SYNONYM dbo.fk_t_n_check"},
 		},
 		{
+			name: "zdf: a DEFAULT named as the synonym", synonym: "df_x",
+			table:       "CREATE TABLE nt (id int PRIMARY KEY, n int CONSTRAINT df_x DEFAULT 0);\n",
+			constraints: []string{"nt.df_x D n ((0))", "nt.nt_pkey PK (id)", "u.* PK (id)"},
+			holders:     []string{"SYNONYM dbo.df_x"},
+		},
+		{
 			name: "zsyn5p: a primary key nobody named", synonym: "nt_pkey",
 			table:       "CREATE TABLE nt (id int PRIMARY KEY, n int);\n",
 			constraints: []string{"nt.nt_pkey PK (id)", "u.* PK (id)"},
@@ -718,6 +727,13 @@ func TestMigrationsReclaimASQLServerNameAfterTheConstraintThatHoldsIt_HappyPath(
 		{
 			name: "zpks: a primary key nobody named beside a synonym the file keeps", synonym: "nt_pkey", keep: true,
 			table:       "CREATE TABLE nt (id int PRIMARY KEY, n int);\n",
+			constraints: []string{"nt.nt_pkey1 PK (id)", "u.* PK (id)"},
+			holders:     []string{"SYNONYM dbo.nt_pkey"},
+		},
+		{
+			name: "zpka: a primary key nobody named, added beside a synonym the file keeps", synonym: "nt_pkey", keep: true,
+			before:      []string{"CREATE TABLE nt (id int NOT NULL, n int)"},
+			table:       "CREATE TABLE nt (id int NOT NULL PRIMARY KEY, n int);\n",
 			constraints: []string{"nt.nt_pkey1 PK (id)", "u.* PK (id)"},
 			holders:     []string{"SYNONYM dbo.nt_pkey"},
 		},
@@ -737,7 +753,7 @@ func TestMigrationsReclaimASQLServerNameAfterTheConstraintThatHoldsIt_HappyPath(
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			held := []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE SYNONYM " + test.synonym + " FOR dbo.u"}
+			held := append([]string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE SYNONYM " + test.synonym + " FOR dbo.u"}, test.before...)
 			kept := map[bool]string{true: "CREATE SYNONYM " + test.synonym + " FOR dbo.u;\n"}[test.keep]
 			desired := sqlServerSources(c, "CREATE TABLE u (id int PRIMARY KEY);\n"+test.table+kept, "")
 
@@ -759,7 +775,10 @@ func TestMigrationsReclaimASQLServerNameAfterTheConstraintThatHoldsIt_HappyPath(
 // the down of a view moved off a synonym the plan drops (zdep3c). Where the
 // synonym is named t_n_check and the plan changes the type of n under its
 // CHECK (zdep3), the down creates the synonym after the column change gives
-// the CHECK back its server name and before the view.
+// the CHECK back its server name and before the view. A synonym nt_pkey
+// beside the drop of nt, whose key the server named, is created ahead of the
+// view too (zsyn19): nothing holds nt_pkey, and waiting for the drop of nt,
+// the synonym would come after the view, and the plan is refused.
 func TestMigrationsCreateASQLServerSynonymAheadOfTheViewThatReadsIt_HappyPath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -787,6 +806,11 @@ func TestMigrationsCreateASQLServerSynonymAheadOfTheViewThatReadsIt_HappyPath(t 
 			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n" +
 				"CREATE VIEW v AS SELECT id, 1 AS one FROM dbo.u;\n",
 			holders: []string{"SYNONYM dbo.t_n_check"},
+		},
+		{
+			name:    "zsyn19: the up of a synonym named as the key of a dropped table, which the server named",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE nt (id int PRIMARY KEY)"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE SYNONYM nt_pkey FOR dbo.u;\nCREATE VIEW v AS SELECT id FROM dbo.nt_pkey;\n",
 		},
 	}
 	for _, test := range tests {
@@ -1173,6 +1197,45 @@ const (
 		"or give that constraint another name in a change of its own first"
 )
 
+// TestSchemaApplyRefusesASQLServerCheckBesideAKeptDefaultOfItsName_FailurePath
+// adds a CHECK nobody named on t.n, which derives t_n_check, while u.m holds
+// a DEFAULT named t_n_check that the file declares without a name and so
+// keeps: on the table t holds, and on a table t the file adds. A named
+// DEFAULT is a constraint of its own in the schema's name space, so the plan
+// is refused before any statement runs, naming the DEFAULT and its table, and
+// the database keeps no CHECK. Planned, the ADD fails with error 2714
+// (r7397).
+func TestSchemaApplyRefusesASQLServerCheckBesideAKeptDefaultOfItsName_FailurePath(t *testing.T) {
+	tests := []struct {
+		name string
+		held []string
+	}{
+		{
+			name: "a CHECK added to a table the database holds",
+			held: []string{"CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT t_n_check DEFAULT 0)", "CREATE TABLE t (id int PRIMARY KEY, n int)"},
+		},
+		{
+			name: "a CHECK of a table the file adds",
+			held: []string{"CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT t_n_check DEFAULT 0)"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c, test.held...)
+			document := sqlServerSchemaFile(c, "CREATE TABLE u (id int PRIMARY KEY, m int DEFAULT 0);\n"+
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n")
+
+			run := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database, "--to", document, "--auto-approve")
+
+			c.Assert(run.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(run.Stderr, qt.Contains, "the plan creates constraint dbo.t_n_check on dbo.t, and the database keeps "+
+				"default constraint dbo.t_n_check on dbo.u, which are one name")
+			c.Assert(sqlServerCheckRows(c, database), qt.IsNil)
+		})
+	}
+}
+
 // TestSchemaInspectDescribesASQLServerCheckBesideANamedOne_HappyPath reads a
 // database holding a CHECK the server named beside one the author named
 // t_check back as the document schema inspect writes, and plans the document
@@ -1212,4 +1275,135 @@ func TestSchemaInspectDescribesASQLServerCheckBesideANamedOne_HappyPath(t *testi
 			c.Assert(compared.Stdout, qt.Contains, "Schemas are synced")
 		})
 	}
+}
+
+// TestSchemaRenderNamesASQLServerKeyPastASynonym_HappyPath renders a file
+// that declares nt, whose primary key nobody named, beside a synonym nt_pkey,
+// and runs the render on an empty database. The key takes nt_pkey1, the name
+// a plan of the same file gives it, so the render runs and the next plan finds
+// the database synced. Rendered as nt_pkey, the CREATE SYNONYM fails with
+// error 2714.
+func TestSchemaRenderNamesASQLServerKeyPastASynonym_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	desired := sqlServerSources(c, "CREATE TABLE u (id int PRIMARY KEY);\n"+
+		"CREATE SYNONYM nt_pkey FOR dbo.u;\n"+
+		"CREATE TABLE nt (id int NOT NULL PRIMARY KEY, n int);\n", "")
+	database := sqlServerTableOf(c)
+
+	rendered := clirun.Run(c, clirun.Ptah, clirun.Options{}, append([]string{"schema", "render", "--dialect", "sqlserver"}, desired...)...)
+	c.Assert(rendered.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", rendered.Stderr))
+	conn := connectDevDialect(c, database)
+	for _, batch := range sqlServerBatches(rendered.Stdout) {
+		_, err := conn.ExecContext(c.Context(), batch)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", batch))
+	}
+
+	c.Assert(sqlServerConstraintRows(c, database), qt.DeepEquals, []string{"nt.nt_pkey1 PK (id)", "u.u_pkey PK (id)"})
+	c.Assert(sqlServerNameHolderRows(c, database), qt.DeepEquals, []string{"SYNONYM dbo.nt_pkey"})
+	sqlServerSyncedWith(c, database, desired)
+}
+
+// sqlServerNamespaceRows answers the tables, views, synonyms, sequences and
+// CHECKs of the database at url as `name type` rows joined by commas, in name
+// order. They share one namespace of a schema. The tables the migrations
+// record their runs in are left out.
+func sqlServerNamespaceRows(c *qt.C, url string) string {
+	c.Helper()
+	return readCaseOnlyFact(c, url, `SELECT ISNULL(STRING_AGG(CONCAT(name, N' ', RTRIM(type)) COLLATE Latin1_General_BIN, N',')
+			WITHIN GROUP (ORDER BY name COLLATE Latin1_General_BIN), N'')
+		FROM sys.objects WHERE is_ms_shipped = 0 AND type IN ('U', 'V', 'SN', 'SO', 'C')
+			AND name NOT LIKE N'ptah[_]%' AND name NOT LIKE N'schema[_]migrations%'`)
+}
+
+// TestMigrationsGiveASQLServerNameToAnotherKindOfObject_HappyPath runs a
+// migration that gives a name one object of a schema holds to an object of
+// another kind, through a whole cycle. SQL Server keeps tables, views,
+// synonyms and constraints in one namespace of a schema, so the up removes
+// the holder before it creates the new object, and the down does the same the
+// other way round. A table s replaced with a synonym s (zts) and a synonym
+// replaced with a table (zst) each fail with error 2714 when the create runs
+// first. A CHECK s whose name a synonym that a new view reads takes (zck), and
+// a synonym t_n_check that a view reads whose name a CHECK takes (zckr), need
+// the CHECK dropped ahead of the views: the view resolves the synonym when it
+// is created, and the synonym exists only once the CHECK is gone.
+func TestMigrationsGiveASQLServerNameToAnotherKindOfObject_HappyPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		held    []string
+		desired string
+		up      string
+		down    string
+	}{
+		{
+			name:    "zts: a table s replaced with a synonym s",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE s (id int PRIMARY KEY)"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE SYNONYM s FOR dbo.u;\n",
+			up:      "s SN,u U",
+			down:    "s U,u U",
+		},
+		{
+			name:    "zst: a synonym s replaced with a table s",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE SYNONYM s FOR dbo.u"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE TABLE s (id int PRIMARY KEY);\n",
+			up:      "s U,u U",
+			down:    "s SN,u U",
+		},
+		{
+			name:    "zck: a CHECK s whose name a synonym a new view reads takes",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE t (id int PRIMARY KEY, n int CONSTRAINT s CHECK (n > 0))"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE TABLE t (id int PRIMARY KEY, n int);\nCREATE SYNONYM s FOR dbo.u;\nCREATE VIEW v AS SELECT id FROM dbo.s;\n",
+			up:      "s SN,t U,u U,v V",
+			down:    "s C,t U,u U",
+		},
+		{
+			name: "zckr: a synonym a view reads whose name a CHECK takes",
+			held: []string{
+				"CREATE TABLE u (id int PRIMARY KEY)", "CREATE SYNONYM t_n_check FOR dbo.u",
+				"CREATE TABLE t (id int PRIMARY KEY, n int)", "CREATE VIEW v AS SELECT id FROM dbo.t_n_check",
+			},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n",
+			up:      "t U,t_n_check C,u U",
+			down:    "t U,t_n_check SN,u U,v V",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c, test.held...)
+			desired := sqlServerSources(c, test.desired, "")
+			migrations := sqlServerGeneratedMigration(c, database, desired)
+
+			sqlServerMigrationsUp(c, database, migrations)
+			up := sqlServerNamespaceRows(c, database)
+			sqlServerSyncedWith(c, database, desired)
+			rolledBack := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "down", "--db-url", database,
+				"--migrations-dir", migrations, "--target", "0", "--confirm")
+			c.Assert(rolledBack.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", rolledBack.Stdout, rolledBack.Stderr))
+
+			c.Assert(up, qt.Equals, test.up)
+			c.Assert(sqlServerNamespaceRows(c, database), qt.Equals, test.down)
+			sqlServerSyncedWith(c, database, sqlServerSources(c, strings.Join(test.held, ";\n")+";\n", ""))
+		})
+	}
+}
+
+// TestMigrationsRefuseASQLServerSynonymAViewReadsInPlaceOfATable_FailurePath
+// replaces a table s with a synonym s that a new view v reads (r24). The view
+// has to follow the synonym, and the synonym the drop of the table, which runs
+// after the views, so no order exists. The generate refuses, says to make the
+// change in two migrations, and writes nothing.
+func TestMigrationsRefuseASQLServerSynonymAViewReadsInPlaceOfATable_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c, "CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE s (id int)")
+	migrations := filepath.Join(c.TempDir(), "migrations")
+
+	generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, append([]string{"migrations", "generate", "--db-url", database, "--migrations-dir", migrations},
+		sqlServerSources(c, "CREATE TABLE u (id int PRIMARY KEY);\nCREATE SYNONYM s FOR dbo.u;\nCREATE VIEW v AS SELECT id FROM dbo.s;\n", "")...)...)
+
+	c.Assert(generated.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s", generated.Stdout))
+	c.Assert(generated.Stderr, qt.Contains, "the plan creates synonym dbo.s, which a statement of the plan reads, and frees its name only after that statement runs, "+
+		"so no order creates synonym dbo.s before its reader; make the change in two migrations, the first removing what holds the name and the second creating synonym dbo.s")
+	c.Assert(sqlServerNamespaceRows(c, database), qt.Equals, "s U,u U")
+	_, err := os.Stat(migrations)
+	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 }

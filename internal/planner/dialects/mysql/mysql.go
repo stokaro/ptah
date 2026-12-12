@@ -2410,6 +2410,12 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 
 	result = append(result, fkPlan.readds...)
 	result = append(result, checks.readds...)
+
+	// 4.3. On SQL Server, drop each removed CHECK whose name a feature object
+	// the plan declares takes, ahead of the views; see
+	// [Planner.checksDroppedAhead].
+	checksAhead := p.checksDroppedAhead(diff)
+	result = p.dropChecksAhead(result, diff, checksAhead)
 	windows := featurehost.Windows{Creation: len(result), Release: p.releaseWindow(prerequisiteCreation)}
 
 	// 4.4. Drop each table a view takes the name of, with the foreign keys the
@@ -2449,6 +2455,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	alreadyDropped := make(map[constraintHostKey]struct{}, len(fkPlan.dropped))
 	maps.Copy(alreadyDropped, fkPlan.dropped)
 	maps.Copy(alreadyDropped, checks.dropped)
+	maps.Copy(alreadyDropped, checksAhead)
 	maps.Copy(alreadyDropped, keyrelease.DroppedWithColumns(diff, p.targetDialect()))
 	maps.Copy(alreadyDropped, keyrelease.UniquesTakenOver(diff, p.targetDialect()))
 	maps.Copy(alreadyDropped, released.ConstraintSet())
@@ -2521,10 +2528,12 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	if p.dropsRoutinesLate() {
 		result = p.removeRoutines(result, diff)
 	}
-	windows.Reclaim = p.reclaimWindow(len(result))
 
 	// 7a. Remove sequences after the tables whose defaults drew from them.
 	result = p.removeSequences(result, diff)
+	// After the tables, the routines and the sequences, whose names a feature
+	// object the plan creates may take too.
+	windows.Reclaim = p.reclaimWindow(len(result))
 
 	// 7a2. An owner's types are dropped here, after the tables whose columns
 	// were typed by them: Oracle answers ORA-11502 to a domain that still has

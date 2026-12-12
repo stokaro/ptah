@@ -653,7 +653,10 @@ leaves the constraint unnamed keeps the name the database holds it under. On a
 database whose table `dbo.t1` holds the primary key `Report`, a schema that
 declares the table with an unnamed primary key beside the view `dbo.REPORT`
 is refused before anything runs, and so is a new table `dbo.t2` whose primary
-key is named `Report`. Give the new object another name, or rename the
+key is named `Report`. A default constraint counts too: where `u.m` holds a
+default named `t_n_check` that the declaration writes without a name, a `CHECK`
+on `t.n` nobody named, which takes `t_n_check`, is refused and the refusal names
+the default and its table. Give the new object another name, or rename the
 constraint first.
 
 So is a plan that creates an object of one kind and drops an object of another
@@ -667,9 +670,21 @@ applied, because the plan drops a trigger before it creates one. The plan is not
 on the old object, and a rollback would have to create the old object while
 the new one holds the name.
 
-A synonym shares that namespace too, and the check does not read synonyms:
-`CREATE SYNONYM [dbo].[REPORT]` beside the view `dbo.Report` fails with error
-2714 under a case-insensitive collation, and nothing is lost.
+A synonym and a security policy share that namespace too. The check reads a
+declared one beside the constraints of the declaration, so a synonym `dbo.x`
+beside a `CHECK` named `x` is refused before anything runs. It does not read
+one beside a table, a view or a routine: `CREATE SYNONYM [dbo].[REPORT]` beside
+the view `dbo.Report` fails with error 2714 under a case-insensitive collation,
+and nothing is lost.
+
+A plan that replaces a table, a view, a routine or a sequence with a synonym or
+a security policy of its name, or replaces one of those with a table, a view, a
+routine or a sequence, drops the old object before it creates the new one, in
+the up and in the down. Where a view the plan creates reads such a synonym, no
+order exists: the view has to follow the synonym, and the synonym the drop of
+the table, which runs after the views. The plan is refused and asks for two
+migrations, the first removing what holds the name and the second creating the
+synonym.
 
 `schema diff` of two schema files, in both binaries, asks the dev database how
 it compares the names the two files hold, and pairs them the way it answers.
@@ -848,10 +863,14 @@ later file that drops the key could name only the one its dev database held, and
 other database answers that it is not a constraint. So Ptah writes the name:
 `<table>_pkey`. A name the author wrote stays. Where the table's name leaves no room
 within the server's limit of 128 characters, the name is the table's cut short with a
-hash of the whole name in front of the suffix. The key of a table the plan creates
-takes `<table>_pkey1` where the schema holds a synonym or a security policy named
-`<table>_pkey` that the plan keeps, described below; a key the database holds keeps
-its name.
+hash of the whole name in front of the suffix.
+
+The key of a table the plan creates takes `<table>_pkey1` where the schema holds a
+synonym or a security policy named `<table>_pkey` that the plan keeps, described below. So does a key the plan adds to a
+table the database holds without one, and the key `schema render` writes beside a
+declared synonym of that name. The rollback drops such a key, and a foreign key named
+past a synonym, under the name the up gave it. A key the database holds keeps its
+name.
 
 `ptah schema inspect`, in HCL, SQL and DBML alike, `ptah db read` and `ptah-compat
 schema inspect` write the name a primary key carries, so a database built from the
@@ -926,7 +945,14 @@ comparison. One the plan drops, because the source describes every object of its
 and leaves it out, does not count: the plan drops it ahead of the statement that adds
 the `CHECK`, a column change or the `CREATE TABLE` of a new table, so the `CHECK`
 takes `t_n_check`. The rollback creates it again after it drops the `CHECK`, alone or
-with its table. An index name does not count, because SQL Server keeps index names per
+with its table. The same holds for a default constraint named as the synonym, and for
+the derived name of a key the server named: a synonym `nt_pkey` beside the drop of
+`nt`, whose key the server named, does not wait for the drop.
+
+The other way round, a `CHECK` the plan drops whose name a synonym or a security
+policy the plan creates takes is dropped ahead of the views, since nothing depends on
+a `CHECK`. A view the plan creates that reads the synonym then finds it, in the up and
+in a rollback that gives the name back to the synonym. An index name does not count, because SQL Server keeps index names per
 table. The names compare without case, because the default collation,
 `SQL_Latin1_General_CP1_CI_AS`, refuses `t_n_check` beside `T_N_CHECK` with error
 2714. Under a case-sensitive collation this only passes over a name that was free.
