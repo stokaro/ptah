@@ -62,13 +62,16 @@ func NewOracleReader(db sqlrunner.Runner, schema string) *Reader {
 // later read answering that the transaction is aborted rather than answering
 // the question asked. Deciding from the preset means the statement is never
 // sent (stokaro/ptah#1920).
+//
+// A dictionary query the server answers with ORA-12847 runs again
+// ([reparsingRunner]).
 func NewOracleReaderWithCapabilities(
 	db sqlrunner.Runner,
 	schema string,
 	caps capability.Capabilities,
 ) *Reader {
 	return &Reader{
-		db:     db,
+		db:     reparsingRunner{Runner: db},
 		schema: strings.ToUpper(strings.TrimSpace(schema)),
 		caps:   caps,
 	}
