@@ -662,7 +662,7 @@ func (p *Planner) addRegularForeignKeys(
 			continue
 		}
 		fkRef := astForeignKeyReference(parsed)
-		qualifyForeignKeyRef(declaredTables, table, fkRef)
+		p.qualifyForeignKeyRef(declaredTables, table, fkRef)
 		if foreignKeyTargetsTable(fkRef, table) {
 			continue
 		}
@@ -676,12 +676,12 @@ func foreignKeyTargetsTable(fkRef *ast.ForeignKeyRef, table schemamodel.Table) b
 	return fkRef.Table == table.QualifiedName()
 }
 
-func qualifyForeignKeyRef(
+func (p *Planner) qualifyForeignKeyRef(
 	declaredTables []schemamodel.Table,
 	current schemamodel.Table,
 	fkRef *ast.ForeignKeyRef,
 ) {
-	fkRef.Table = tablelookup.ResolveReference(declaredTables, current, fkRef.Table)
+	fkRef.Table = tablelookup.ResolveReference(declaredTables, current, fkRef.Table, identifier.ForDialect(p.targetDialect()).DefaultSchema)
 }
 
 // withFieldForeignKeyClauses gives fkRef what the field declares about its
@@ -716,7 +716,7 @@ func (p *Planner) addSelfReferencingForeignKeys(
 		parsed := schemaprep.ParseForeignKeyReference(selfRefFK.Foreign)
 		if parsed != nil {
 			fkRef := astForeignKeyReference(parsed)
-			qualifyForeignKeyRef(declaredTables, table, fkRef)
+			p.qualifyForeignKeyRef(declaredTables, table, fkRef)
 			fkRef.OnDelete = selfRefFK.OnDelete
 			fkRef.OnUpdate = selfRefFK.OnUpdate
 			result = append(result, p.createForeignKeyAlterStatement(table.QualifiedName(), selfReferencingForeignKeyName(table.Name, selfRefFK), []string{selfRefFK.FieldName}, fkRef))
@@ -863,7 +863,7 @@ func (p *Planner) addForeignKeyConstraintsForNewColumns(
 			if parsed != nil {
 				fkRef := astForeignKeyReference(parsed)
 				if targetTable != nil {
-					qualifyForeignKeyRef(declared, *targetTable, fkRef)
+					p.qualifyForeignKeyRef(declared, *targetTable, fkRef)
 				}
 				fkName := foreignKeyName(targetTableName, *targetField)
 				fkRef.Name = fkName
