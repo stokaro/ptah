@@ -63,6 +63,14 @@ type Rounding struct {
 	// change of an array is read, and a run refuses one unless the request
 	// to round was made.
 	Arrays string `json:"arrays,omitempty"`
+	// CodePage is the condition for a national character type under one that
+	// holds the characters of a code page ([Comparison.CodePageText]), with
+	// the placeholders RoundTrip has. It compares bytes rather than text: a
+	// collation that ignores case or accents reads a replaced character as
+	// the one it replaced. Such as `CAST(RTRIM({column}) AS varbinary(max))
+	// <> CAST(RTRIM(CAST(CAST({column} AS {type}) AS nvarchar(max))) AS
+	// varbinary(max))`.
+	CodePage string `json:"code_page,omitempty"`
 	// CastTypes maps a type name, in lowercase, to the spelling the server's
 	// CAST takes for the type, where it does not take the name a statement
 	// declares: MySQL casts to SIGNED rather than to INT. {args} in the

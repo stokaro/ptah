@@ -308,6 +308,13 @@ type Comparison struct {
 	// BitStoresBoolean reports that BIT holds only false or true, so changing
 	// an integer column to BIT can collapse distinct stored values.
 	BitStoresBoolean bool `json:"bit_stores_boolean,omitempty"`
+	// CodePageText reports that the engine's character types without the
+	// national prefix, char, varchar and text, hold the characters of one
+	// code page, where nchar, nvarchar and ntext hold any Unicode character.
+	// An ALTER of a national column to one of them replaces each character
+	// the code page lacks without an error, so a plan reads the rows first
+	// ([Rounding.CodePage]).
+	CodePageText bool `json:"code_page_text,omitempty"`
 	// ConvertsTimeToNumber reports that an ALTER of a temporal or interval
 	// column to a number converts each value in place, as a number of the
 	// engine's own reckoning that can round or cut it, so a plan reads the
