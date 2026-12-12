@@ -55,6 +55,13 @@ var nestedCoverageExempt = map[string]string{
 	// the server names it again, or under the name the server gave it before,
 	// and asks no holder either way.
 	"TableDiff.CheckNameHolders": "a rollback adds no CHECK under a name another constraint can hold",
+	// The twins a removal's lookup also finds are counted where the
+	// comparison reads the database. A rollback's removal drops the
+	// constraint the forward addition created, for which no read counted
+	// twins, so its lookup expects to find one, as a removal with no twins
+	// does.
+	"ConstraintRemovalInfo.Twins":     "a rollback's removal drops what the forward addition created, for which no read counted twins",
+	"ConstraintRemovalInfo.TwinsKept": "a rollback's removal drops what the forward addition created, for which no read counted twins",
 }
 
 // TestReverseSchemaDiff_NamesEveryFieldOfEveryDiffElement is the half of the
