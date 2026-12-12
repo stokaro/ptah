@@ -119,7 +119,11 @@ names every missing column the run reads: `seed_path`, `checksum` and
 - T-SQL rendering with bracket-quoted identifiers and schema-qualified names
   such as `dbo.users`.
 - `IDENTITY(start,increment)` for auto-increment columns and
-  `NVARCHAR`/`NVARCHAR(MAX)` string mapping. A change to a column's identity
+  `NVARCHAR`/`NVARCHAR(MAX)` string mapping for a declaration written for
+  several engines, such as a Go struct. A SQL schema file read for SQL Server
+  is T-SQL, so its types stand as written: `varchar(20)` creates
+  `varchar(20)`, and a column that holds `nvarchar(20)` is changed to it.
+  A change to a column's identity
   is refused by name, because `ALTER COLUMN` has no `IDENTITY`; create the
   column again instead.
   `SERIAL`, `BIGSERIAL` and `SMALLSERIAL` are written as `INT`, `BIGINT` and
@@ -906,7 +910,10 @@ the server gives it.
 A `CHECK` written on a column with no name takes `<table>_<column>_check`, numbered
 past every name the schema declares, and an unnamed one on the table that reads the
 same column is numbered past it: `n int CHECK (n > 0), CHECK (n < 100)` holds
-`t_n_check` and `t_n_check1`.
+`t_n_check` and `t_n_check1`. A column takes one `CHECK` of its own: SQL Server
+refuses `n int CHECK (n > 0) CHECK (n < 100)`, named or not, with Msg 8148, and a
+schema file that writes it is refused when it is read. Write the second at table
+level, after a comma, as above.
 
 SQL Server keeps constraints in one namespace per schema with the tables, views,
 sequences, routines, triggers, synonyms and security policies of the schema. So a
@@ -945,6 +952,18 @@ A table created with an unnamed `CHECK (n > 0)` holds it as `CK__items__n__4CA06
 or similar. A declared unnamed `CHECK` whose condition the server stores the same way
 is that constraint, and the plan neither drops nor adds it. A held condition the schema
 does not declare is dropped, and the declared one is added under the name Ptah writes.
+
+Another database that holds the same table gave its `CHECK` another name, so a
+migration does not drop a `CHECK` or a primary key the server named by the name it
+read. It looks the name up when it runs: the `CHECK` of the table whose definition
+`sys.check_constraints` holds as the one read, such as `([n]>(0))`, compared exactly
+whatever the database's collation, or the table's
+primary key, among the constraints marked `is_system_named`. Where a table holds two
+such `CHECK`s of one definition, the one in the state read is dropped. The file then
+runs on a staging or production copy as on the database it was generated against.
+When no constraint matches, or more than one does, the statement fails with error
+50000, names the table and what it looked for, and drops nothing. `migrations up`
+reports the statement as the `DROP CONSTRAINT` it is.
 
 A schema that names the `CHECK` plans a rename of the server's `CHECK` to that name:
 `EXEC sp_rename N'[CK__items__n__4CA06362]', N'items_n_check', N'OBJECT';`. The author
@@ -1166,8 +1185,15 @@ drops each such `CHECK` before the `ALTER COLUMN` and adds it back after, in
 the state the database holds it in. A disabled one is added back with
 `WITH NOCHECK ADD` and disabled again (see
 [Checks and foreign keys the server does not check](#checks-and-foreign-keys-the-server-does-not-check)).
-A generated rollback does the same. In a migration file the drop is a
-`DROP CONSTRAINT`, so `migrations up` asks for `--allow-destructive`.
+A generated rollback does the same.
+
+In a migration file the drop is a
+`DROP CONSTRAINT` that a later statement of the same file adds back under its
+name, so `migrations up` runs the file without `--allow-destructive`. A file
+that drops a constraint and does not add it back under the same name, on the
+same table, is still refused. A `CHECK` the server named comes back under
+another name, as the next paragraph says, so a file that changes a column
+under one asks for `--allow-destructive`.
 
 A `CHECK` the server named, such as `CK__t__n__4AB81AF0`, comes back under the
 name of the unnamed declaration the comparison pairs it with: `t_n_check` for

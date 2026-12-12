@@ -96,6 +96,20 @@ func TestParse_EveryCheckOnAColumnIsKept_FailurePath(t *testing.T) {
 				`and answers ERROR 1064 \(42000\) to the second; write it at table level.*`,
 		},
 		{
+			name:    "a second CHECK on a SQL Server column",
+			dialect: "sqlserver",
+			sql:     "CREATE TABLE c5 (n int CHECK (n > 0) CHECK (n < 100));",
+			wantErr: `(?s).*column n carries a second CHECK: SQL Server accepts one CHECK on a column ` +
+				`and answers Msg 8148, More than one column CHECK constraint specified, to the second; ` +
+				`write it at table level.*`,
+		},
+		{
+			name:    "a second named CHECK on a SQL Server column",
+			dialect: "sqlserver",
+			sql:     "CREATE TABLE c6 (n int CONSTRAINT a CHECK (n > 0) CONSTRAINT b CHECK (n < 100));",
+			wantErr: `(?s).*column n carries a second CHECK: SQL Server accepts one CHECK.*`,
+		},
+		{
 			name:    "MODIFY COLUMN",
 			dialect: "mysql",
 			sql:     "ALTER TABLE t MODIFY COLUMN a int CHECK (a > 0) CHECK (a < 10);",

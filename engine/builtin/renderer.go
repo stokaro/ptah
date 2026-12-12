@@ -2951,7 +2951,7 @@ func makeMySQLForeignKeyTableEnginesExplicit(database *schemamodel.Database, dia
 		return
 	}
 
-	participants := mysqlForeignKeyTableParticipants(*database)
+	participants := mysqlForeignKeyTableParticipants(*database, identifier.ForDialect(normalizedDialect).DefaultSchema)
 	for i := range database.Tables {
 		table := &database.Tables[i]
 		if _, participates := participants[table.QualifiedName()]; !participates {
@@ -2983,8 +2983,9 @@ func makeMySQLForeignKeyTableEnginesExplicit(database *schemamodel.Database, dia
 // mysqlForeignKeyTableParticipants names the described tables a foreign key
 // joins. A key into another database has a participant this description does
 // not hold, and whose engine it cannot set; the server refuses the key if that
-// table is not InnoDB.
-func mysqlForeignKeyTableParticipants(database schemamodel.Database) map[string]struct{} {
+// table is not InnoDB. defaultSchema is the dialect's, as [referencedTable]
+// reads it.
+func mysqlForeignKeyTableParticipants(database schemamodel.Database, defaultSchema string) map[string]struct{} {
 	participants := make(map[string]struct{})
 	add := func(table *schemamodel.Table) {
 		if table != nil {
@@ -3005,6 +3006,7 @@ func mysqlForeignKeyTableParticipants(database schemamodel.Database) map[string]
 			database.Tables,
 			*owner,
 			schemaprep.ParseForeignKeyReference(field.Foreign).Table,
+			defaultSchema,
 		))
 	}
 	for _, constraint := range database.Constraints {
@@ -3013,7 +3015,7 @@ func mysqlForeignKeyTableParticipants(database schemamodel.Database) map[string]
 		}
 		owner := constraintOwnerTable(database.Tables, constraint)
 		add(owner)
-		add(referencedTable(database.Tables, *owner, constraint.ForeignTable))
+		add(referencedTable(database.Tables, *owner, constraint.ForeignTable, defaultSchema))
 	}
 	return participants
 }
@@ -3178,7 +3180,7 @@ func (v foreignKeyValidation) fieldKeys() ([]foreignKeyBinding, error) {
 			return nil, invalidSchemaForeignKeyError(v.dialect, err.Error())
 		}
 		reference := schemaprep.ParseForeignKeyReference(field.Foreign)
-		target := referencedTable(v.database.Tables, *owner, reference.Table)
+		target := referencedTable(v.database.Tables, *owner, reference.Table, identifier.ForDialect(v.dialect).DefaultSchema)
 		if target == nil && referencesUndescribedSchema(v.database, v.dialect, reference.Table) {
 			continue
 		}
@@ -3243,7 +3245,7 @@ func (v foreignKeyValidation) constraintKeys() ([]foreignKeyBinding, error) {
 			return nil, invalidSchemaForeignKeyError(v.dialect, err.Error())
 		}
 		columns := constraint.ForeignColumnsOrDefault()
-		target := referencedTable(v.database.Tables, *owner, constraint.ForeignTable)
+		target := referencedTable(v.database.Tables, *owner, constraint.ForeignTable, identifier.ForDialect(v.dialect).DefaultSchema)
 		if target == nil && referencesUndescribedSchema(v.database, v.dialect, constraint.ForeignTable) {
 			continue
 		}
@@ -3856,8 +3858,11 @@ func constraintOwnerTable(tables []schemamodel.Table, constraint schemamodel.Con
 	return nil
 }
 
-func referencedTable(tables []schemamodel.Table, owner schemamodel.Table, reference string) *schemamodel.Table {
-	resolved := tablelookup.ResolveReference(tables, owner, reference)
+// referencedTable finds the declared table reference names from owner, with
+// defaultSchema the schema the dialect places a table declared without one in
+// ([tablelookup.ResolveReference]).
+func referencedTable(tables []schemamodel.Table, owner schemamodel.Table, reference, defaultSchema string) *schemamodel.Table {
+	resolved := tablelookup.ResolveReference(tables, owner, reference, defaultSchema)
 	for i := range tables {
 		if tables[i].QualifiedName() == resolved {
 			return &tables[i]

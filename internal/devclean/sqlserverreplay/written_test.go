@@ -59,6 +59,16 @@ func TestGuard_AcceptsTheStatementsTheRendererWrites(t *testing.T) {
 		{name: "table rename", table: "dbo.users", operation: &ast.RenameTableOperation{NewName: "people"}},
 		{name: "table rename with a quote and a dot", table: `"app"."it's.t"`, operation: &ast.RenameTableOperation{NewName: "o'k.t"}},
 		{name: "default drop", table: "dbo.users", operation: &ast.AlterColumnOperation{ColumnName: "status", Action: ast.AlterColumnDropDefault}},
+		{
+			name:      "drop of a CHECK the server named",
+			table:     "dbo.users",
+			operation: &ast.DropConstraintOperation{ConstraintName: "CK__users__n__4AB81AF0", GeneratedName: true, CheckExpression: "([n]>(0))"},
+		},
+		{
+			name:      "drop of a primary key the server named",
+			table:     "users",
+			operation: &ast.DropConstraintOperation{ConstraintName: "PK__users__3213E83F", GeneratedName: true, PrimaryKey: true},
+		},
 		{name: "default drop on an unqualified table", table: "users", operation: &ast.AlterColumnOperation{ColumnName: "status", Action: ast.AlterColumnDropDefault}},
 		{
 			name:      "default drop with a quote and a bracket in the names",
@@ -102,6 +112,7 @@ func TestGuard_AcceptsTheRenamesTheSharedRenderingWrites(t *testing.T) {
 // refused for that reason.
 func TestGuard_RefusesWhatTheRendererDoesNotWrite(t *testing.T) {
 	dropDefault := sqlserverexec.DefaultConstraintBatch([]string{"dbo", "users"}, "status", "")
+	generatedDrop := sqlserverexec.GeneratedDrop{Table: []string{"dbo", "users"}, Definition: "([n]>(0))"}.Statement()
 	tests := []struct {
 		name      string
 		statement string
@@ -220,6 +231,16 @@ func TestGuard_RefusesWhatTheRendererDoesNotWrite(t *testing.T) {
 		{
 			name:      "default drop on a table in another database",
 			statement: sqlserverexec.DefaultConstraintBatch([]string{"a6688_other", "dbo", "users"}, "status", ""),
+			operation: `cross-database target "a6688_other.dbo.users"`,
+		},
+		{
+			name:      "server-named CHECK drop with a statement after it",
+			statement: strings.Replace(generatedDrop, "EXEC (@drop);", "EXEC (@drop); DROP TABLE [dbo].[orders];", 1),
+			operation: "EXEC/EXECUTE sublanguage",
+		},
+		{
+			name:      "server-named CHECK drop on a table in another database",
+			statement: sqlserverexec.GeneratedDrop{Table: []string{"a6688_other", "dbo", "users"}, Definition: "([n]>(0))"}.Statement(),
 			operation: `cross-database target "a6688_other.dbo.users"`,
 		},
 		{

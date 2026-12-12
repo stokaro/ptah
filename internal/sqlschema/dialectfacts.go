@@ -51,6 +51,12 @@ type readingFacts struct {
 	// routines is the routine grammar the dialect writes its routines in,
 	// which says how a routine node's header converts.
 	routines string
+	// typesNamedForEngine is the descriptor's Comparison.MapsPortableTypes.
+	// Its renderer writes a portable type name as a type of the engine's own,
+	// and a type named for the engine as it stands. A SQL file read for the
+	// engine names the engine's types, so each of its columns is marked
+	// [schemamodel.Field.TypeIsDeclaredText].
+	typesNamedForEngine bool
 	// serialOwnsSequence is the descriptor's Comparison.SerialOwnsSequence: a
 	// column of a serial type draws from a sequence it owns; see
 	// [Document.foldColumnSequences].
@@ -143,6 +149,7 @@ func factsOf(sourcePlatform string) readingFacts {
 		grammarDrops:          described.Grammar.Forms.Drops,
 		routines:              described.Grammar.Routines.Body,
 		serialOwnsSequence:    described.Comparison.SerialOwnsSequence,
+		typesNamedForEngine:   described.Comparison.MapsPortableTypes,
 		indexNamesPerTable:    identifier.IndexNamespace(described.Identifiers.IndexNamespace) == identifier.IndexNamespaceTable,
 
 		grantOptionRevokedWithPrivilege: described.GrantOptionRevokedWithPrivilege,
