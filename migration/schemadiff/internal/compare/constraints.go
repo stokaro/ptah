@@ -102,6 +102,7 @@ func ConstraintsWithSemantics(
 	// Find added constraints (constraints in generated schema but not in database)
 	for constraintKey, genConstraint := range genConstraints {
 		if _, exists := dbConstraints[constraintKey]; !exists {
+			genConstraint = addedPrimaryKeyPastHolders(genConstraint, desired, database, dialect, semantics)
 			diff.ConstraintsAdded = appendConstraintAddition(diff.ConstraintsAdded, genConstraint, semantics)
 			diff.ConstraintsDisabled = appendAddedDisabled(diff.ConstraintsDisabled, genConstraint)
 		}

@@ -218,9 +218,9 @@ func TestValidateDesiredSchema_SQLServerConstraintsAndTriggersBesideOtherKinds_F
 				`and sqlserver keeps both kinds in one namespace in a schema`,
 		},
 		{
-			name:    "an unnamed primary key beside a synonym of its derived name in another case",
-			desired: new(withSynonym(reportTable(schemamodel.Database{}, schemamodel.Table{Name: "t1", PrimaryKey: []string{"n"}}, schemamodel.Field{Primary: true}), "T1_PKEY")),
-			want:    `target constraint dbo\.t1_pkey on dbo\.t1 and synonym dbo\.T1_PKEY may have the same catalog identity`,
+			name:    "a primary key named as a synonym in another case",
+			desired: new(withSynonym(reportTable(schemamodel.Database{}, schemamodel.Table{Name: "t1", PrimaryKeyName: "x"}, schemamodel.Field{}), "X")),
+			want:    `target constraint dbo\.x on dbo\.t1 and synonym dbo\.X may have the same catalog identity`,
 		},
 		{
 			name: "a column check named as a procedure",
@@ -366,6 +366,13 @@ func TestValidateDesiredSchema_SQLServerConstraintsAndTriggersBesideOtherKinds_H
 			name:    "a column check named as a synonym of another schema",
 			dialect: platform.SQLServer,
 			desired: new(withSynonym(reportTable(schemamodel.Database{}, schemamodel.Table{Schema: "sales", Name: "t1"}, schemamodel.Field{Check: "n > 0", CheckName: "x"}), "x")),
+		},
+		{
+			// The name Ptah writes for the key passes over the synonym:
+			// t1_pkey1 (schemaprep.NameCreatedPrimaryKeys).
+			name:    "an unnamed primary key beside a synonym of its derived name in another case",
+			dialect: platform.SQLServer,
+			desired: new(withSynonym(reportTable(schemamodel.Database{}, schemamodel.Table{Name: "t1", PrimaryKey: []string{"n"}}, schemamodel.Field{Primary: true}), "T1_PKEY")),
 		},
 		{
 			// The name Ptah derives for the check passes over the synonym:

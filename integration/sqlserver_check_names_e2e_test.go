@@ -681,11 +681,14 @@ func TestMigrationsNameASQLServerCheckPastAForeignKeyName_HappyPath(t *testing.T
 // Where the file keeps the synonym, the constraint passes over its name: the
 // CHECK takes nt_n_check1 (zsyn5k), the primary key nt_pkey1 (zpks), and the
 // foreign key its name with a hashed suffix (zfks). Under the plain name each
-// fails the up with error 2714.
+// fails the up with error 2714. So does a key the plan adds to a table the
+// database holds without one (zpka), and the down drops it as nt_pkey1: named
+// for the rollback's declaration, nt_pkey, the drop names the synonym.
 func TestMigrationsReclaimASQLServerNameAfterTheConstraintThatHoldsIt_HappyPath(t *testing.T) {
 	tests := []struct {
 		name        string
 		synonym     string
+		before      []string
 		table       string
 		keep        bool
 		constraints []string
@@ -728,6 +731,13 @@ func TestMigrationsReclaimASQLServerNameAfterTheConstraintThatHoldsIt_HappyPath(
 			holders:     []string{"SYNONYM dbo.nt_pkey"},
 		},
 		{
+			name: "zpka: a primary key nobody named, added beside a synonym the file keeps", synonym: "nt_pkey", keep: true,
+			before:      []string{"CREATE TABLE nt (id int NOT NULL, n int)"},
+			table:       "CREATE TABLE nt (id int NOT NULL PRIMARY KEY, n int);\n",
+			constraints: []string{"nt.nt_pkey1 PK (id)", "u.* PK (id)"},
+			holders:     []string{"SYNONYM dbo.nt_pkey"},
+		},
+		{
 			name: "zfks: a foreign key nobody named beside a synonym the file keeps", synonym: "fk_t_n_check", keep: true,
 			table:       "CREATE TABLE t (id int PRIMARY KEY, n_check int REFERENCES u (id));\n",
 			constraints: []string{"t.fk_t_n_check_c4743e2c F -> u (id)", "t.t_pkey PK (id)", "u.* PK (id)"},
@@ -743,7 +753,7 @@ func TestMigrationsReclaimASQLServerNameAfterTheConstraintThatHoldsIt_HappyPath(
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			held := []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE SYNONYM " + test.synonym + " FOR dbo.u"}
+			held := append([]string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE SYNONYM " + test.synonym + " FOR dbo.u"}, test.before...)
 			kept := map[bool]string{true: "CREATE SYNONYM " + test.synonym + " FOR dbo.u;\n"}[test.keep]
 			desired := sqlServerSources(c, "CREATE TABLE u (id int PRIMARY KEY);\n"+test.table+kept, "")
 
@@ -1265,4 +1275,30 @@ func TestSchemaInspectDescribesASQLServerCheckBesideANamedOne_HappyPath(t *testi
 			c.Assert(compared.Stdout, qt.Contains, "Schemas are synced")
 		})
 	}
+}
+
+// TestSchemaRenderNamesASQLServerKeyPastASynonym_HappyPath renders a file
+// that declares nt, whose primary key nobody named, beside a synonym nt_pkey,
+// and runs the render on an empty database. The key takes nt_pkey1, the name
+// a plan of the same file gives it, so the render runs and the next plan finds
+// the database synced. Rendered as nt_pkey, the CREATE SYNONYM fails with
+// error 2714.
+func TestSchemaRenderNamesASQLServerKeyPastASynonym_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	desired := sqlServerSources(c, "CREATE TABLE u (id int PRIMARY KEY);\n"+
+		"CREATE SYNONYM nt_pkey FOR dbo.u;\n"+
+		"CREATE TABLE nt (id int NOT NULL PRIMARY KEY, n int);\n", "")
+	database := sqlServerTableOf(c)
+
+	rendered := clirun.Run(c, clirun.Ptah, clirun.Options{}, append([]string{"schema", "render", "--dialect", "sqlserver"}, desired...)...)
+	c.Assert(rendered.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", rendered.Stderr))
+	conn := connectDevDialect(c, database)
+	for _, batch := range sqlServerBatches(rendered.Stdout) {
+		_, err := conn.ExecContext(c.Context(), batch)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", batch))
+	}
+
+	c.Assert(sqlServerConstraintRows(c, database), qt.DeepEquals, []string{"nt.nt_pkey1 PK (id)", "u.u_pkey PK (id)"})
+	c.Assert(sqlServerNameHolderRows(c, database), qt.DeepEquals, []string{"SYNONYM dbo.nt_pkey"})
+	sqlServerSyncedWith(c, database, desired)
 }

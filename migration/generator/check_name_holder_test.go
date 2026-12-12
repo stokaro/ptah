@@ -302,3 +302,63 @@ func TestSQLServerSynonymOfADerivedKeyNameTheServerNeverGave_HappyPath(t *testin
 	c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"create synonym dbo.nt_pkey", "create view v", "drop table nt"})
 	c.Assert(holderAndViewStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"create table nt", "drop synonym dbo.nt_pkey", "drop view v"})
 }
+
+// TestSQLServerKeyAddedBesideASynonymThePlanKeeps_HappyPath adds a primary
+// key nobody named to nt, which the database holds without one, beside a
+// synonym nt_pkey the declaration keeps (r18). The key takes nt_pkey1, as the
+// key of a created table does, and the rollback drops it under that name.
+// Under nt_pkey the ADD fails with error 2714 and the migration is left
+// dirty.
+func TestSQLServerKeyAddedBesideASynonymThePlanKeeps_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := &catalog.Database{
+		Tables: []catalog.Table{
+			{Name: "u", Columns: []catalog.Column{{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true}}},
+			{Name: "nt", Columns: []catalog.Column{{Name: "id", DataType: "int", IsNullable: "NO"}, {Name: "n", DataType: "int", IsNullable: "YES"}}},
+		},
+		Constraints: []catalog.Constraint{
+			{Name: "PK__u__3213E83F", TableName: "u", Type: "PRIMARY KEY", ColumnName: "id", ColumnNames: []string{"id"}, GeneratedName: true},
+		},
+		FeatureObjects:  must.Must(schemaext.NewObjects(observedSynonyms([2]string{"dbo", "nt_pkey"})...)),
+		FeatureCoverage: must.Must(synonym.Coverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)),
+	}
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "U", Name: "u", PrimaryKey: []string{"id"}}, {StructName: "N", Name: "nt", PrimaryKey: []string{"id"}}},
+		Fields: []schemamodel.Field{
+			{StructName: "U", Name: "id", Type: "int", Primary: true},
+			{StructName: "N", Name: "id", Type: "int", Primary: true},
+			{StructName: "N", Name: "n", Type: "int", Nullable: true},
+		},
+		FeatureObjects: must.Must(schemaext.NewObjects(synonym.DeclaredObject(synonym.DesiredSynonym{
+			Synonym: synonym.Synonym{Schema: "dbo", Name: "nt_pkey", Target: "dbo.t"},
+		}))),
+		FeatureCoverage: must.Must(synonym.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil)),
+	}
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(holderStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"add nt_pkey1"})
+	c.Assert(holderStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop nt_pkey1"})
+}
+
+// TestSQLServerForeignKeyBesideASynonymThePlanKeeps_HappyPath adds t, whose
+// column n_check references u, beside a synonym fk_t_n_check the declaration
+// keeps (zfks). The foreign key passes over the synonym's name with a hashed
+// suffix, and the rollback drops it under the name its creation carries.
+// Dropped under the name the rollback's declaration derives, fk_t_n_check, the
+// drop names the synonym and fails.
+func TestSQLServerForeignKeyBesideASynonymThePlanKeeps_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	desired, current := newTableBesideASynonym("fk_t_n_check", schemamodel.Table{StructName: "T", Name: "t", PrimaryKey: []string{"id"}},
+		schemamodel.Field{StructName: "T", Name: "id", Type: "int", Primary: true},
+		schemamodel.Field{StructName: "T", Name: "n_check", Type: "int", Nullable: true, Foreign: "u(id)"},
+	)
+	desired.FeatureObjects = must.Must(schemaext.NewObjects(synonym.DeclaredObject(synonym.DesiredSynonym{
+		Synonym: synonym.Synonym{Schema: "dbo", Name: "fk_t_n_check", Target: "dbo.t"},
+	})))
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(holderStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"create table t", "add fk_t_n_check_c4743e2c"})
+	c.Assert(holderStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop fk_t_n_check_c4743e2c", "drop table t"})
+}
