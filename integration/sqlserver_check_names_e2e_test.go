@@ -1444,23 +1444,53 @@ func TestMigrationsGiveASQLServerNameToAnotherKindOfObject_HappyPath(t *testing.
 	}
 }
 
-// TestMigrationsRefuseASQLServerSynonymAViewReadsInPlaceOfATable_FailurePath
-// replaces a table s with a synonym s that a new view v reads (r24). The view
-// has to follow the synonym, and the synonym the drop of the table, which runs
-// after the views, so no order exists. The generate refuses, says to make the
-// change in two migrations, and writes nothing.
-func TestMigrationsRefuseASQLServerSynonymAViewReadsInPlaceOfATable_FailurePath(t *testing.T) {
-	c := qt.New(t)
-	database := sqlServerTableOf(c, "CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE s (id int)")
-	migrations := filepath.Join(c.TempDir(), "migrations")
+// TestMigrationsRefuseASQLServerSynonymAViewReadsWhileItsNameIsHeld_FailurePath
+// creates a synonym that a new view v reads while the plan drops what holds
+// its name: a table s (r24), or a table t whose DEFAULT is named DF_X, beside
+// a synonym df_x under a case-insensitive collation. The view has to follow
+// the synonym, and the synonym the drop of the table, which runs after the
+// views, so no order exists. The generate refuses, says to make the change in
+// two migrations, and writes nothing. Unless the server is asked about the
+// name of the DEFAULT, DF_X and df_x are not known to be one name, and the up
+// fails with error 2714.
+func TestMigrationsRefuseASQLServerSynonymAViewReadsWhileItsNameIsHeld_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		held    []string
+		desired string
+		synonym string
+		rows    string
+	}{
+		{
+			name:    "r24: a table s",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE s (id int)"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE SYNONYM s FOR dbo.u;\nCREATE VIEW v AS SELECT id FROM dbo.s;\n",
+			synonym: "dbo.s",
+			rows:    "s U,u U",
+		},
+		{
+			name:    "a DEFAULT DF_X of a table the plan drops",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE t (id int PRIMARY KEY, m int CONSTRAINT DF_X DEFAULT 0)"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE SYNONYM df_x FOR dbo.u;\nCREATE VIEW v AS SELECT id FROM dbo.df_x;\n",
+			synonym: "dbo.df_x",
+			rows:    "t U,u U",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerDatabaseHolding(c, "SQL_Latin1_General_CP1_CI_AS", test.held...)
+			migrations := filepath.Join(c.TempDir(), "migrations")
 
-	generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, append([]string{"migrations", "generate", "--db-url", database, "--migrations-dir", migrations},
-		sqlServerSources(c, "CREATE TABLE u (id int PRIMARY KEY);\nCREATE SYNONYM s FOR dbo.u;\nCREATE VIEW v AS SELECT id FROM dbo.s;\n", "")...)...)
+			generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, append([]string{"migrations", "generate", "--db-url", database, "--migrations-dir", migrations},
+				sqlServerSources(c, test.desired, "")...)...)
 
-	c.Assert(generated.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s", generated.Stdout))
-	c.Assert(generated.Stderr, qt.Contains, "the plan creates synonym dbo.s, which a statement of the plan reads, and frees its name only after that statement runs, "+
-		"so no order creates synonym dbo.s before its reader; make the change in two migrations, the first removing what holds the name and the second creating synonym dbo.s")
-	c.Assert(sqlServerNamespaceRows(c, database), qt.Equals, "s U,u U")
-	_, err := os.Stat(migrations)
-	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+			c.Assert(generated.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s", generated.Stdout))
+			c.Assert(generated.Stderr, qt.Contains, "the plan creates synonym "+test.synonym+", which a statement of the plan reads, and frees its name only after that statement runs, "+
+				"so no order creates synonym "+test.synonym+" before its reader; make the change in two migrations, the first removing what holds the name and the second creating synonym "+test.synonym)
+			c.Assert(sqlServerNamespaceRows(c, database), qt.Equals, test.rows)
+			_, err := os.Stat(migrations)
+			c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+		})
+	}
 }

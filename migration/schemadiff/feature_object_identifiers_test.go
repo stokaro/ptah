@@ -39,3 +39,28 @@ func TestCompareWithDatabase_ResolvesFeatureObjectNames(t *testing.T) {
 	c.Assert(diff, qt.IsNil)
 	c.Assert(conn.names, qt.DeepEquals, []string{"dbo", "App", "SYN", "App", "SYN", "Sales", "Orders", "app", "syn", "sales", "orders"})
 }
+
+// TestCompareWithDatabase_ResolvesDefaultConstraintNames asks the catalog
+// about the name of each DEFAULT constraint on both sides. A DEFAULT holds its
+// name in the object namespace of its schema on SQL Server, and the planner
+// compares it with the name of a synonym the plan creates or drops under the
+// collation the server answers with; a name it never asked about has no
+// class, and DF_X beside a synonym df_x is neither one name nor two.
+func TestCompareWithDatabase_ResolvesDefaultConstraintNames(t *testing.T) {
+	c := qt.New(t)
+	conn := &nameCaptureConnection{}
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "T", Name: "t"}},
+		Fields: []schemamodel.Field{{StructName: "T", Name: "n", Type: "int", Default: "0", DefaultSet: true, DefaultConstraintName: "DF_X"}},
+	}
+	current := &catalog.Database{Tables: []catalog.Table{{Name: "u", Columns: []catalog.Column{
+		{Name: "m", DataType: "int", IsNullable: "YES", ColumnDefault: new("0"), DefaultConstraintName: "df_y"},
+	}}}}
+
+	diff, err := schemadiff.CompareWithDatabase(c.Context(), conn, desired, current, nil, must.Must(builtin.New()))
+
+	c.Assert(err, qt.ErrorIs, errNamesCaptured)
+	c.Assert(diff, qt.IsNil)
+	c.Assert(conn.names, qt.Contains, "DF_X")
+	c.Assert(conn.names, qt.Contains, "df_y")
+}
