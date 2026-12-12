@@ -226,7 +226,9 @@ func TestWriterDropAllTables_IgnoresADependentInAnotherDatabase(t *testing.T) {
 // and goes after the views. In an Atomic database the storage is the table
 // whose UUID the view's statement names, renamed or not, and a table the user
 // named ".inner_id.<the view's UUID>" goes after the views, as the TO target of
-// a view or as a table that took the name of a renamed storage.
+// a view or as a table that took the name of a renamed storage. A table under
+// the former name of a storage moved to another database goes before the
+// views, because 24.10 drops it with DROP VIEW under the server's limit.
 func TestWriterDropAllTables_DropsAViewStorageFirst(t *testing.T) {
 	const tail = " SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"
 	tests := []struct {
@@ -265,6 +267,15 @@ func TestWriterDropAllTables_DropsAViewStorageFirst(t *testing.T) {
 				"DROP TABLE IF EXISTS `ptah_test`.`renamed`" + tail,
 				"DROP VIEW IF EXISTS `ptah_test`.`mv`" + tail,
 				"DROP TABLE IF EXISTS `ptah_test`.`.inner_id.u1`" + tail,
+				"DROP TABLE IF EXISTS `ptah_test`.`src`" + tail,
+			},
+		},
+		{
+			name: "a storage moved to another database and a table under its former name",
+			rows: movedStorageRows(),
+			want: []string{
+				"DROP TABLE IF EXISTS `ptah_test`.`.inner_id.u1`" + tail,
+				"DROP VIEW IF EXISTS `ptah_test`.`mv`" + tail,
 				"DROP TABLE IF EXISTS `ptah_test`.`src`" + tail,
 			},
 		},
@@ -412,6 +423,20 @@ func TestWriterDropAllTables_RefusesAStorageItCannotAskTheServerFor(t *testing.T
 	c.Assert(err, qt.ErrorAs, &exception)
 	c.Assert(exception.Code, qt.Equals, int32(164))
 	assertClickHouseSQLMockComplete(c, db, queries, nil)
+}
+
+// movedStorageRows are the objects of an Atomic database whose view mv keeps
+// its rows in a table of another database, its storage moved there with
+// RENAME TABLE: the view's statement names the UUID s1, which no object of
+// the database has, and the user's table that took the storage's former name
+// ".inner_id.u1" carries a UUID of its own.
+func movedStorageRows() []catalogRow {
+	return []catalogRow{
+		withUUID(cleanupRow(".inner_id.u1", "MergeTree", "CREATE TABLE ptah_test.`.inner_id.u1` (`x` UInt64) ENGINE = MergeTree ORDER BY x"), "u9"),
+		storedAs(withUUID(cleanupRow("mv", "MaterializedView", "CREATE MATERIALIZED VIEW ptah_test.mv (`x` UInt64) ENGINE = MergeTree ORDER BY x AS SELECT x FROM ptah_test.src"), "u1"),
+			"CREATE MATERIALIZED VIEW ptah_test.mv UUID 'u1' TO INNER UUID 's1' (`x` UInt64) ENGINE = MergeTree ORDER BY x AS SELECT x FROM ptah_test.src"),
+		withUUID(cleanupRow("src", "MergeTree", "CREATE TABLE ptah_test.src (`x` UInt64) ENGINE = MergeTree ORDER BY x"), "u4"),
+	}
 }
 
 // renamedStorageRows are the objects of an Atomic database whose view mv

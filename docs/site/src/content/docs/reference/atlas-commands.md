@@ -2107,6 +2107,11 @@ so a Dictionary-engine table goes before the dictionary it reads.
 Every PostgreSQL-family target retries selected dependencies after a `RESTRICT`
 refusal.
 
+Where the server drops a second object with a listed one, a plan that keeps
+that object is refused before anything is dropped. ClickHouse 24.10 does this
+with `DROP VIEW` to a table that took the name of a materialized view's storage
+after the storage moved to another database.
+
 Whether an external dependency undoes the earlier selected drops depends on the
 server:
 

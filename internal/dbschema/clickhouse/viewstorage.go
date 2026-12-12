@@ -426,3 +426,38 @@ func ownedViewStorage(object catalogObject) (viewStorage, bool) {
 		return viewStorage{name: innerStoragePrefix + object.uuid}, true
 	}
 }
+
+// formerStorageTables returns, for each table of objects that holds the name
+// the server gave a materialized view's storage, ".inner_id.<the view's
+// UUID>", while that storage is not in objects, the name of the view. The
+// table is not the view's storage: the view's statement names the storage by
+// a UUID no object of objects has.
+//
+// Measured on 24.10, after RENAME TABLE moves a view's storage to another
+// database and a table takes the storage's former name, DROP VIEW drops that
+// table, under the server's max_table_size_to_drop whatever the statement's
+// SETTINGS say, and leaves the storage; 26.11 drops only the view. With the
+// table dropped first, DROP VIEW drops only the view on both lines. So the
+// cleanup drops such a table first ([storagePriority]) where it drops it, and
+// a selection that keeps it cannot drop the view
+// ([Writer.CleanupCollateral]). A view whose storage is in objects, under any
+// name, is left out: the cleanup drops that storage first, and DROP VIEW then
+// leaves the table on both lines. So is a view known only by the name of its
+// storage ([ownedViewStorage]), whose storage that table is.
+func formerStorageTables(objects []catalogObject) map[string]string {
+	uuids := make(map[string]bool, len(objects))
+	names := make(map[string]bool, len(objects))
+	for _, object := range objects {
+		uuids[object.uuid] = true
+		names[object.name] = true
+	}
+	tables := make(map[string]string)
+	for _, object := range objects {
+		storage, owns := ownedViewStorage(object)
+		former := innerStoragePrefix + object.uuid
+		if owns && storage.uuid != "" && !uuids[storage.uuid] && names[former] {
+			tables[former] = object.name
+		}
+	}
+	return tables
+}

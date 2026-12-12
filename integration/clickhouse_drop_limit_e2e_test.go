@@ -323,6 +323,70 @@ func TestSchemaCleanDropsARenamedViewStorageAndKeepsItsFormerNameE2E(t *testing.
 	}
 }
 
+// RENAME TABLE can move a materialized view's storage to another database,
+// and a user can then create a table under the storage's former name,
+// ".inner_id.<the view's UUID>". Measured on 24.10, DROP VIEW then drops that
+// table, under the server's drop limit, and leaves the moved storage; 26.11
+// drops only the view. A scoped clean that selects only the view keeps the
+// table, so it is refused on both lines before it drops anything, and every
+// object keeps its rows. Without the refusal, the clean on 24.10 drops the
+// user's table with its row. A clean that drops the table too drops it before
+// the view and keeps the moved storage; dropped after the view, the table
+// stops DROP VIEW on 24.10 with code 359.
+func TestSchemaCleanRefusesAViewWhoseStorageMovedToAnotherDatabaseE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouseDropLimit},
+		{name: "24.10", engine: dbtarget.ClickHouse2410DropLimit},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			admin := dbtarget.URL(c, test.engine)
+			moved := createdDevDialectDatabase(c, admin, limitedDropDatabase, func(_ *qt.C, _, name string) string { return name })
+			target := createdDevDialectDatabase(c, admin, limitedDropDatabase, renameInPath)
+			conn := connectDevDialect(c, target)
+			var uuid string
+			c.Assert(conn.QueryRowContext(c.Context(), "SELECT toString(generateUUIDv4())").Scan(&uuid), qt.IsNil)
+			for _, statement := range []string{
+				"CREATE TABLE src (x UInt64) ENGINE = MergeTree ORDER BY x",
+				"CREATE MATERIALIZED VIEW mv UUID '" + uuid + "' ENGINE = MergeTree ORDER BY x AS SELECT x FROM src",
+				"INSERT INTO src VALUES (1)",
+				"RENAME TABLE `.inner_id." + uuid + "` TO " + moved + ".kept_rows",
+				"CREATE TABLE `.inner_id." + uuid + "` (x UInt64) ENGINE = MergeTree ORDER BY x",
+				"INSERT INTO `.inner_id." + uuid + "` VALUES (7)",
+			} {
+				_, err := conn.ExecContext(c.Context(), statement)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+			}
+
+			got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir()},
+				"schema", "clean", "--include", "mv", "--auto-approve", "--url", target)
+
+			c.Assert(got.ExitCode, qt.Equals, 1, historyComment(got))
+			c.Assert(got.Stderr, qt.Contains,
+				`cleanup would drop objects it keeps: dropping "mv" drops table ".inner_id.`+uuid+`", which the plan keeps.`)
+			c.Assert(catalogReadBack(c, target, []string{
+				heldTables,
+				"SELECT toString(sum(x)) FROM `.inner_id." + uuid + "`",
+				"SELECT toString(sum(x)) FROM " + moved + ".kept_rows",
+			}), qt.DeepEquals, [][]string{
+				{".inner_id." + uuid + " MergeTree", "mv MaterializedView", "src MergeTree"}, {"7"}, {"1"},
+			})
+
+			dropped := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir()},
+				"schema", "clean", "--exclude", "src", "--auto-approve", "--url", target)
+
+			c.Assert(dropped.ExitCode, qt.Equals, 0, historyComment(dropped))
+			c.Assert(catalogReadBack(c, target, []string{heldTables, "SELECT toString(sum(x)) FROM " + moved + ".kept_rows"}),
+				qt.DeepEquals, [][]string{{"src MergeTree"}, {"1"}})
+		})
+	}
+}
+
 // The dry run of db drop-all lists the drops in the order the reset runs
 // them: the storage table of each materialized view first, then the views,
 // then the tables.

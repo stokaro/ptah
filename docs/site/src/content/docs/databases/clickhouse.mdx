@@ -919,6 +919,14 @@ A table that is not a view's storage is read by `db read` and the schema diff,
 is dropped as a table by the reset, and is kept by a scoped clean that selects
 only the view.
 
+One case differs: `RENAME TABLE` can move the storage to another database, and
+a user's table can then take the storage's former name. On 24.10, `DROP VIEW`
+then drops that table under the server's drop limit and keeps the moved
+storage; 26.11 drops only the view. So the cleanup drops that table before the
+views, with the clause, and a scoped clean that drops the view and keeps the
+table is refused before it drops anything, on both lines. Add the table to the
+selection, or leave the view out of it.
+
 Ptah asks for the UUID with the query setting
 `show_table_uuid_in_table_create_query_if_not_nil = 1`. A session that may not
 change settings (`readonly = 1`, or a `READONLY` constraint on that setting)

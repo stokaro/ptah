@@ -356,6 +356,9 @@ func ApplyPlanWithOptions(
 			return err
 		}
 	}
+	if err := refuseCollateralDrops(ctx, conn.SchemaWriter(), conn, changes); err != nil {
+		return err
+	}
 	return applyPlanChanges(ctx, conn.Writer(), changes)
 }
 
@@ -411,6 +414,9 @@ func applyScopedPlan(
 	if err := refuseUnselectedDependents(ctx, conn, changes); err != nil {
 		return errors.Join(err, cleanupRollbackError(tx.Rollback()))
 	}
+	if err := refuseCollateralDrops(ctx, conn.SchemaWriter(), conn, changes); err != nil {
+		return errors.Join(err, cleanupRollbackError(tx.Rollback()))
+	}
 	if err := applyScopedPlanChanges(ctx, tx, savepoint, changes); err != nil {
 		return errors.Join(err, cleanupRollbackError(tx.Rollback()))
 	}
@@ -445,6 +451,9 @@ func applyUnheldScopedPlan(
 		}
 	}
 	if err := refuseUnselectedDependents(ctx, conn, changes); err != nil {
+		return err
+	}
+	if err := refuseCollateralDrops(ctx, conn.SchemaWriter(), conn, changes); err != nil {
 		return err
 	}
 	return applyUnheldScopedPlanChanges(ctx, conn.Writer(), changes)
@@ -1650,6 +1659,60 @@ func isForeignKeyConstraint(constraint catalog.Constraint) bool {
 // dependency to the server, which refuses the RESTRICT drop itself.
 type dependentsWriter interface {
 	CleanupDependents(ctx context.Context, q dbreset.Querier, names []string) ([]dbreset.Dependent, error)
+}
+
+// collateralWriter is a writer whose server drops, with an object a DROP
+// statement names, another object its catalog can name; see
+// [refuseCollateralDrops].
+type collateralWriter interface {
+	CleanupCollateral(ctx context.Context, q dbreset.Querier, schema string, names []string) ([]dbreset.Dependent, error)
+}
+
+// refuseCollateralDrops fails a plan before any DROP runs when the server
+// would drop, with an object the plan drops, an object the plan keeps. A plan
+// that keeps an object promised to leave it, so a drop the server extends to
+// it loses data the selection was written to keep. On ClickHouse 24.10, DROP
+// VIEW of a materialized view whose storage was moved to another database
+// drops the table under the storage's former name
+// ([clickhouse.Writer.CleanupCollateral]).
+//
+// Unlike [refuseUnselectedDependents] it is a gate: the server would not
+// refuse the drop, so a catalog the writer cannot read refuses the plan.
+// Every offending pair is reported.
+func refuseCollateralDrops(ctx context.Context, writer catalog.SchemaWriter, q dbreset.Querier, changes []Change) error {
+	finder, ok := writer.(collateralWriter)
+	if !ok {
+		return nil
+	}
+	var schemas []string
+	names := make(map[string][]string)
+	for _, change := range changes {
+		if strings.TrimSpace(change.Name) == "" || slices.Contains(names[change.Schema], change.Name) {
+			continue
+		}
+		if _, seen := names[change.Schema]; !seen {
+			schemas = append(schemas, change.Schema)
+		}
+		names[change.Schema] = append(names[change.Schema], change.Name)
+	}
+	var kept []string
+	for _, schema := range schemas {
+		collateral, err := finder.CleanupCollateral(ctx, q, schema, names[schema])
+		if err != nil {
+			return fmt.Errorf("read what the server drops with the objects the cleanup drops: %w", err)
+		}
+		for _, object := range collateral {
+			if !slices.Contains(names[schema], object.Name) {
+				kept = append(kept, fmt.Sprintf("dropping %q drops %s %q, which the plan keeps", object.Source, object.Kind, object.Name))
+			}
+		}
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	slices.Sort(kept)
+	return fmt.Errorf("cleanup would drop objects it keeps: %s. "+
+		"Add them to the selection so they are dropped together, or keep the objects that drop them", strings.Join(kept, "; "))
 }
 
 // refuseUnselectedDependents fails a scoped cleanup BEFORE any DROP runs when a

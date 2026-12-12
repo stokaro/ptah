@@ -303,7 +303,9 @@ type cleanupObject struct {
 // whatever its target is called, and neither does a table that took the name
 // of a storage renamed away: each is a table, dropped after the views. Measured
 // on 24.10 and 26.11, with the renamed storage dropped first, DROP VIEW leaves
-// the table that holds the storage's former name.
+// the table that holds the storage's former name. Where the storage was moved
+// to another database, the cleanup cannot drop it first, and that table is
+// dropped with the storage tables instead ([formerStorageTables]).
 //
 // The cleanup catalog's plan, which a scoped cleanup runs, and
 // DropDatabaseRealm drop in this order too, from the same inventory
@@ -380,10 +382,14 @@ func readCleanupObjects(ctx context.Context, q dbreset.Querier, database string)
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("clickhouse: iterate objects to drop: %w", err)
 	}
+	former := formerStorageTables(storages.objects)
 	for index := range objects {
 		if owner, found := owners[objects[index].name]; found {
 			objects[index].priority = storagePriority
 			objects[index].owner = owner
+		}
+		if _, found := former[objects[index].name]; found {
+			objects[index].priority = storagePriority
 		}
 	}
 	return objects, nil
