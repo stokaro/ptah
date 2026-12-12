@@ -14,7 +14,6 @@ import (
 	"ptah.run/internal/ownqualifier"
 	"ptah.run/internal/probetext"
 	"ptah.run/internal/probetx"
-	"ptah.run/internal/servercode"
 )
 
 // resolveProbes runs every probe through one rolled-back transaction and
@@ -87,8 +86,15 @@ const (
 // read its sys catalog, which is SQL Server's numbering. A number means
 // something only on the engine that gave it.
 func deadlockVictim(dialect string, err error) bool {
-	_, number := servercode.Read(err)
-	return number == sqlServerDeadlockVictim && expressionProbes(dialect) == "sys-catalog"
+	numbered, ok := errors.AsType[numberedError](err)
+	return ok && numbered.SQLErrorNumber() == sqlServerDeadlockVictim && expressionProbes(dialect) == "sys-catalog"
+}
+
+// numberedError is what the SQL Server driver's error offers, read through
+// the method so that rendering, which links this package, links no driver.
+type numberedError interface {
+	error
+	SQLErrorNumber() int32
 }
 
 // sqlServerDeadlockVictim is the error SQL Server ends a deadlock victim's
