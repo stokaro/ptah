@@ -237,24 +237,23 @@ func pairedConstraints(
 }
 
 // resolveReferencesInTheirTablesSchema resolves the reference of each declared
-// foreign key written without a schema against the declared tables, the
-// referencing table's schema first, on a target that reads it there, as the
-// plan resolves it ([tablelookup.ResolveReference]). MySQL reads REFERENCES t of
-// a table app.y as app.t. On SQL Server and the PostgreSQL family the reference
-// stays as written and keys in the session's default schema, where the server
-// reads it and the plan writes it (stokaro/ptah#7459).
+// foreign key written without a schema against the declared tables, as the
+// target reads it and the plan resolves it ([tablelookup.ResolveReference]).
+// MySQL reads REFERENCES t of a table app.y as app.t. SQL Server and the
+// PostgreSQL family read it along the session's search path, and the plan
+// writes it as declared: a reference the default schema resolves stays as
+// written and keys there, and one a later schema of the path resolves, such
+// as dbo.u for a session whose default schema app holds no u, keys in that
+// schema, where the server put the key (stokaro/ptah#7459).
 func resolveReferencesInTheirTablesSchema(
 	constraints map[tableMemberKey]schemamodel.Constraint,
 	desired *schemamodel.Database,
 	dialect string,
 	semantics identifier.Semantics,
 ) {
-	scope := tablelookup.ScopeOf(dialect, semantics.DefaultSchema)
-	if scope.BareInSession {
-		return
-	}
+	scope := tablelookup.SessionScopeOf(dialect, semantics)
 	for key, constraint := range constraints {
-		if constraint.ForeignTable == "" {
+		if constraint.ForeignTable == "" || scope.BareInSession && !resolvedPastTheDefaultSchema(desired.Tables, constraint.ForeignTable, scope) {
 			continue
 		}
 		index := slices.IndexFunc(desired.Tables, func(table schemamodel.Table) bool {
@@ -266,6 +265,17 @@ func resolveReferencesInTheirTablesSchema(
 		constraint.ForeignTable = tablelookup.ResolveReference(desired.Tables, desired.Tables[index], constraint.ForeignTable, scope)
 		constraints[key] = constraint
 	}
+}
+
+// resolvedPastTheDefaultSchema reports a reference written without a schema
+// that scope's search path resolves in another schema than the default one.
+func resolvedPastTheDefaultSchema(tables []schemamodel.Table, reference string, scope tablelookup.Scope) bool {
+	if strings.Contains(reference, ".") {
+		return false
+	}
+	resolved := tablelookup.ResolveReference(tables, schemamodel.Table{}, reference, scope)
+	schema, _, qualified := strings.Cut(resolved, ".")
+	return qualified && schema != scope.DefaultSchema
 }
 
 // collectDatabaseConstraints keys the database's constraints by table and name,

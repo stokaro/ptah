@@ -5,6 +5,7 @@ package tablelookup
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -52,10 +53,14 @@ type Scope struct {
 	// without one in, and empty for a dialect with none.
 	DefaultSchema string
 	// BareInSession reports that the target reads a reference written
-	// without a schema in the session's default schema, whichever schema
+	// without a schema along the session's search path, whichever schema
 	// holds the referencing table
 	// ([descriptor.Schemas.BareReferenceInSessionSchema]).
 	BareInSession bool
+	// SearchPath is the schemas the session resolves a name without a schema
+	// in, in the order it tries them ([identifier.Semantics.SearchPath]).
+	// Empty takes DefaultSchema alone.
+	SearchPath []string
 }
 
 // ScopeOf is the scope of dialect. defaultSchema is the default schema the
@@ -70,6 +75,14 @@ func ScopeOf(dialect, defaultSchema string) Scope {
 	}
 }
 
+// SessionScopeOf is [ScopeOf] for the session semantics a connection
+// reported, its search path included.
+func SessionScopeOf(dialect string, semantics identifier.Semantics) Scope {
+	scope := ScopeOf(dialect, semantics.DefaultSchema)
+	scope.SearchPath = slices.Clone(semantics.SearchPath)
+	return scope
+}
+
 // ResolveReference returns the canonical identity of a referenced table when
 // the reference can be resolved without guessing: the qualified name of the
 // declared table the target reads it as, or else the reference as written.
@@ -82,11 +95,13 @@ func ScopeOf(dialect, defaultSchema string) Scope {
 // that name is preferred.
 //
 // A reference written without a schema is read as the target reads it.
-// Where scope.BareInSession holds, that is the default schema: the table
-// declared without a schema, or else the one declared in the default schema,
-// and no other, since SQL Server reads REFERENCES u from a table of s1 as
-// dbo.u beside a table s1.u. Elsewhere the referencing table's own schema is
-// looked in first, and then any single table of that name.
+// Where scope.BareInSession holds, that is the first schema of the search
+// path that declares the table, a table declared without a schema being of
+// the default schema, and no other: SQL Server reads REFERENCES u from a
+// table of s1 as dbo.u beside a table s1.u, and a session whose default
+// schema is app and holds no u reads it as dbo.u too. Elsewhere the
+// referencing table's own schema is looked in first, and then any single
+// table of that name.
 func ResolveReference(tables []schemamodel.Table, current schemamodel.Table, reference string, scope Scope) string {
 	ref, ok := tableref.Parse(reference)
 	if !ok {
@@ -100,13 +115,8 @@ func ResolveReference(tables []schemamodel.Table, current schemamodel.Table, ref
 		return schemamodel.QualifyTableName(ref.Schema, ref.Name)
 	}
 	if scope.BareInSession {
-		if resolved, found := declaredInDefaultSchema(tables, tableref.Ref{Schema: defaultSchema, Name: ref.Name, Qualified: true}, defaultSchema); found {
+		if resolved, found := alongSearchPath(tables, ref.Name, scope); found {
 			return resolved
-		}
-		for _, table := range tables {
-			if table.Schema == "" && table.Name == ref.Name {
-				return table.QualifiedName()
-			}
 		}
 		return reference
 	}
@@ -167,6 +177,27 @@ func SessionSchemaHint(tables []schemamodel.Table, reference string, scope Scope
 		}
 	}
 	return ""
+}
+
+// alongSearchPath finds the declared table named name in the first schema of
+// scope's search path that declares one, a table declared without a schema
+// being of the default schema.
+func alongSearchPath(tables []schemamodel.Table, name string, scope Scope) (string, bool) {
+	path := scope.SearchPath
+	if len(path) == 0 {
+		path = []string{scope.DefaultSchema}
+	}
+	for _, schema := range path {
+		if resolved, found := declaredInDefaultSchema(tables, tableref.Ref{Schema: schema, Name: name, Qualified: true}, scope.DefaultSchema); found {
+			return resolved, true
+		}
+		for _, table := range tables {
+			if schema != "" && table.Schema == schema && table.Name == name {
+				return table.QualifiedName(), true
+			}
+		}
+	}
+	return "", false
 }
 
 // declaredInDefaultSchema finds the table a reference qualified with

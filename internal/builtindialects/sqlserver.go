@@ -103,7 +103,9 @@ func sqlServer() descriptor.Dialect {
 			MoveTable: "ALTER SCHEMA {schema} TRANSFER {table}",
 			// Measured on SQL Server 2025: REFERENCES u from a table of s1,
 			// written on the column or as a table constraint, references
-			// dbo.u, the user's default schema, beside a table s1.u.
+			// dbo.u, the user's default schema, beside a table s1.u, and for
+			// a user whose default schema app holds no u it references dbo.u
+			// too.
 			BareReferenceInSessionSchema: true,
 		},
 

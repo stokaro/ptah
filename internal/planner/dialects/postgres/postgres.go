@@ -676,10 +676,10 @@ func (p *Planner) addRegularForeignKeys(
 }
 
 // referenceScope is how the target reads a foreign key reference, with the
-// default schema the comparison's connection reported, or the dialect's
-// where none did.
+// default schema and search path the comparison's connection reported, or
+// the dialect's default schema where none did.
 func (p *Planner) referenceScope(semantics identifier.Semantics) tablelookup.Scope {
-	return tablelookup.ScopeOf(p.targetDialect(), semantics.DefaultSchema)
+	return tablelookup.SessionScopeOf(p.targetDialect(), semantics)
 }
 
 // qualifyForeignKeyRef sets the reference fkRef writes, as

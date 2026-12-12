@@ -133,6 +133,30 @@ func TestResolveReference_HappyPath(t *testing.T) {
 			scope:     tablelookup.Scope{DefaultSchema: "s2", BareInSession: true},
 			want:      "s2.u",
 		},
+		{
+			name:      "a later schema of the path, the default one holding no such table",
+			tables:    []schemamodel.Table{dboU, s2U, s2C},
+			current:   s2C,
+			reference: "u",
+			scope:     tablelookup.Scope{DefaultSchema: "app", BareInSession: true, SearchPath: []string{"app", "dbo"}},
+			want:      "dbo.u",
+		},
+		{
+			name:      "the first schema of the path that declares the table",
+			tables:    []schemamodel.Table{dboU, s2U, s2C},
+			current:   s2C,
+			reference: "u",
+			scope:     tablelookup.Scope{DefaultSchema: "s2", BareInSession: true, SearchPath: []string{"s2", "dbo"}},
+			want:      "s2.u",
+		},
+		{
+			name:      "a table declared without a schema, of the default schema first on the path",
+			tables:    []schemamodel.Table{u, dboU, s2C},
+			current:   s2C,
+			reference: "u",
+			scope:     tablelookup.Scope{DefaultSchema: "app", BareInSession: true, SearchPath: []string{"app", "dbo"}},
+			want:      "u",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
