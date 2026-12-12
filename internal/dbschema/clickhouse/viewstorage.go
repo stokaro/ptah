@@ -128,7 +128,7 @@ func storedViewStorage(statement string) (string, bool) {
 			depth++
 		case token.MatchOperatorValue(")"):
 			depth--
-		case depth != 0:
+		case depth != 0, objectNamePart(tokens, i):
 		case token.MatchIdentifierValue("AS"):
 			return "", false
 		case token.MatchIdentifierValue("TO") && i+1 < len(tokens):
@@ -138,6 +138,19 @@ func storedViewStorage(statement string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// objectNamePart reports whether tokens[i] is part of an object's name rather
+// than a keyword: a part of a qualified name, or the name a statement gives
+// right after VIEW. The server stores a view or database named to without
+// quotes on 24.10 and 26.11, and one named as on 24.10:
+// `CREATE MATERIALIZED VIEW db.to (...) ENGINE = ...` and
+// `CREATE MATERIALIZED VIEW to.mv (...) ENGINE = ...`. A keyword match alone
+// reads that name as the TO of the storage clause, and the cleanup then
+// treats a view that owns storage as a view with a target.
+func objectNamePart(tokens []lexer.Token, i int) bool {
+	return i > 0 && (tokens[i-1].MatchOperatorValue(".") || tokens[i-1].MatchIdentifierValue("VIEW")) ||
+		i+1 < len(tokens) && tokens[i+1].MatchOperatorValue(".")
 }
 
 // viewClauseEnd returns the index of the first token after a storage clause
@@ -157,7 +170,7 @@ func viewClauseEnd(tokens []lexer.Token, start int, target bool) int {
 			depth++
 		case token.MatchOperatorValue(")"):
 			depth--
-		case depth != 0:
+		case depth != 0, objectNamePart(tokens, i):
 		case token.MatchIdentifierValue("AS"),
 			token.MatchIdentifierValue("DEFINER") && next(func(t lexer.Token) bool { return t.MatchOperatorValue("=") }),
 			token.MatchIdentifierValue("SQL") && next(func(t lexer.Token) bool { return t.MatchIdentifierValue("SECURITY") }),

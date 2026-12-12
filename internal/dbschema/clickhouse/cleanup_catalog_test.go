@@ -2,6 +2,7 @@ package clickhouse_test
 
 import (
 	"database/sql/driver"
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -119,6 +120,63 @@ func TestCleanupCatalogObjects_HappyPathOrdinary(t *testing.T) {
 		Statement: "DROP TABLE IF EXISTS `ptah_test`.`.inner.mvo` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0",
 	}})
 	assertClickHouseSQLMockComplete(c, db, queries, nil)
+}
+
+// TestCleanupCatalogObjects_HappyPathViewNamedLikeAKeyword pins the storage of
+// a materialized view whose name and database are keywords of the storage
+// clause. The server stores a view or database named to without quotes on
+// 24.10 and 26.11, and one named as on 24.10, so the stored statement reads
+// `CREATE MATERIALIZED VIEW to.to (...) ENGINE = ...`. Each view still owns
+// the storage its UUID names: read as `TO .to`, the statement would give the
+// view a target and leave the storage to DROP VIEW, which a server drop limit
+// refuses.
+func TestCleanupCatalogObjects_HappyPathViewNamedLikeAKeyword(t *testing.T) {
+	c := qt.New(t)
+	args := []driver.NamedValue{{Ordinal: 1, Value: "to"}, {Ordinal: 2, Value: "to"}}
+	queries := []sqlMockQuery{
+		{
+			sql:    unreadCleanupObjectsQuery,
+			args:   args,
+			result: dbtest.QueryResult{Columns: []string{"database", "name", "engine", "create_table_query"}},
+		},
+		{
+			sql:  cleanupObjectsQuery,
+			args: args,
+			result: dbtest.QueryResult{
+				Columns: cleanupObjectsColumns,
+				Rows: [][]driver.Value{
+					inDatabase(cleanupRow(".inner_id.u1", "MergeTree", "CREATE TABLE to.`.inner_id.u1` (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192"), "to"),
+					inDatabase(cleanupRow(".inner_id.u2", "MergeTree", "CREATE TABLE to.`.inner_id.u2` (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192"), "to"),
+					inDatabase(withUUID(cleanupRow("as", "MaterializedView", "CREATE MATERIALIZED VIEW to.as (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192 AS SELECT x FROM to.src"), "u1"), "to"),
+					inDatabase(cleanupRow("src", "MergeTree", "CREATE TABLE to.src (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192"), "to"),
+					inDatabase(withUUID(cleanupRow("to", "MaterializedView", "CREATE MATERIALIZED VIEW to.to (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192 AS SELECT x FROM to.src"), "u2"), "to"),
+				},
+			},
+		},
+	}
+	db := openClickHouseSQLMock(t, c, queries, nil)
+
+	objects, err := clickhouse.NewClickHouseWriter(db.SQL, "to").CleanupCatalog().Objects(t.Context(), db.SQL, "to")
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(objects, qt.DeepEquals, []dbreset.CleanupObject{
+		{
+			Kind: "table", Schema: "to", Table: "as", Name: ".inner_id.u1", Implicit: true,
+			Statement: "DROP TABLE IF EXISTS `to`.`.inner_id.u1` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0",
+		},
+		{
+			Kind: "table", Schema: "to", Table: "to", Name: ".inner_id.u2", Implicit: true,
+			Statement: "DROP TABLE IF EXISTS `to`.`.inner_id.u2` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0",
+		},
+	})
+	assertClickHouseSQLMockComplete(c, db, queries, nil)
+}
+
+// inDatabase is row in database name.
+func inDatabase(row []driver.Value, name string) []driver.Value {
+	changed := slices.Clone(row)
+	changed[0] = name
+	return changed
 }
 
 // ordinaryViewRows are the objects of an Ordinary database, as 26.11 and

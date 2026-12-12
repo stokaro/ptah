@@ -95,6 +95,44 @@ func TestCleanupDropsAViewStorageFirstUnderAServerDropLimitE2E(t *testing.T) {
 	}
 }
 
+// A materialized view named to, or as, owns the storage its UUID names like
+// any other: the server stores its name without quotes, 24.10 for both names
+// and 26.11 for to, as in `CREATE MATERIALIZED VIEW db.to (...) ENGINE = ...`,
+// and the cleanup reads past that name to the storage clause. Without it the
+// cleanup reads the name as a TO target, leaves the storage to DROP VIEW, and
+// db drop-all fails on 24.10 with code 359 and leaves every object.
+func TestCleanupDropsTheStorageOfAViewNamedLikeAKeywordE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouseDropLimit},
+		{name: "24.10", engine: dbtarget.ClickHouse2410DropLimit},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), limitedDropDatabase, renameInPath)
+			conn := connectDevDialect(c, target)
+			for _, statement := range []string{
+				"CREATE TABLE src (x UInt64) ENGINE = MergeTree ORDER BY x",
+				"CREATE MATERIALIZED VIEW `to` ENGINE = MergeTree ORDER BY x AS SELECT x FROM src",
+				"CREATE MATERIALIZED VIEW `as` ENGINE = MergeTree ORDER BY x AS SELECT x FROM src",
+				"INSERT INTO src VALUES (1), (2)",
+			} {
+				_, err := conn.ExecContext(c.Context(), statement)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+			}
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "db", "drop-all", "--auto-approve", "--db-url", target)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(catalogReadBack(c, target, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
 // ordinaryDatabase creates a scratch database of the Ordinary engine through
 // adminURL, which the server creates only under
 // allow_deprecated_database_ordinary, and returns the URL naming it.
