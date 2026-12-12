@@ -92,6 +92,17 @@ func TestSessionGuardValidateSession_HappyPathCleanupGrantsWithoutCheckGrant(t *
 			},
 			wantShown: []string{"SHOW GRANTS", "SHOW GRANTS FOR `dropper`", "SHOW GRANTS FOR `inner`"},
 		},
+		{
+			name:    "a revoke of the user and an enabled role that holds the privileges",
+			enabled: []string{"rd"},
+			grants: map[string][]string{
+				"SHOW GRANTS": {
+					"GRANT DROP ON *.* TO dev", "REVOKE DROP TABLE, DROP VIEW, DROP DICTIONARY ON ptah_dev.* FROM dev", "GRANT rd TO dev",
+				},
+				"SHOW GRANTS FOR `rd`": {"GRANT DROP TABLE, DROP VIEW, DROP DICTIONARY ON ptah_dev.* TO rd"},
+			},
+			wantShown: []string{"SHOW GRANTS", "SHOW GRANTS FOR `rd`"},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -119,11 +130,12 @@ func TestSessionGuardValidateSession_HappyPathCleanupGrantsWithoutCheckGrant(t *
 // behind.
 func TestSessionGuardValidateSession_FailurePathCleanupGrants(t *testing.T) {
 	tests := []struct {
-		name    string
-		version string
-		enabled []string
-		grants  map[string][]string
-		wantErr string
+		name     string
+		version  string
+		enabled  []string
+		defaults []string
+		grants   map[string][]string
+		wantErr  string
 	}{
 		{
 			name:    "26.11, no DROP privilege",
@@ -161,13 +173,50 @@ func TestSessionGuardValidateSession_FailurePathCleanupGrants(t *testing.T) {
 			wantErr: cleanupRefusal + "; the user holds `dropper`, which is not enabled: SET DEFAULT ROLE `dropper` TO `dev` " +
 				"enables it in every session",
 		},
+		{
+			name: "26.11, a role that is not a default role, beside one that is",
+			grants: map[string][]string{
+				"SHOW GRANTS": {"GRANT creator, dropper TO dev"},
+			},
+			enabled:  []string{"creator"},
+			defaults: []string{"creator"},
+			wantErr: cleanupRefusal + "; the user holds `dropper`, which is not enabled: SET DEFAULT ROLE `creator`, `dropper` " +
+				"TO `dev` enables it in every session and keeps the default roles the user has",
+		},
+		{
+			name:    "24.10, a role that is not a default role, beside one that is",
+			version: "24.10.4.191",
+			grants: map[string][]string{
+				"SHOW GRANTS":               {"GRANT creator, dropper TO dev"},
+				"SHOW GRANTS FOR `creator`": {"GRANT CREATE TABLE, INSERT, SELECT ON ptah_dev.* TO creator"},
+			},
+			enabled:  []string{"creator"},
+			defaults: []string{"creator"},
+			wantErr: cleanupRefusal + "; the user holds `dropper`, which is not enabled: SET DEFAULT ROLE `creator`, `dropper` " +
+				"TO `dev` enables it in every session and keeps the default roles the user has",
+		},
+		{
+			name:    "24.10, DROP on a database named with a star",
+			version: "24.10.4.191",
+			grants: map[string][]string{
+				"SHOW GRANTS": {"GRANT CREATE TABLE ON ptah_dev.* TO dev", "GRANT DROP TABLE, DROP VIEW, DROP DICTIONARY ON `ptah*`.* TO dev"},
+			},
+			wantErr: cleanupRefusal,
+		},
+		{
+			name:    "24.10, a revoke on a pattern with a quoted prefix",
+			version: "24.10.4.191",
+			grants:  map[string][]string{"SHOW GRANTS": {"GRANT DROP ON *.* TO dev", "REVOKE DROP TABLE ON `ptah_`*.* FROM dev"}},
+			wantErr: cleanupRefusal,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			var shown []string
 			server := newGrantsServer(c, printingServer{
-				sent: new([]string), version: test.version, dropDenied: true, enabledRoles: test.enabled, user: "dev",
+				sent: new([]string), version: test.version, dropDenied: true, enabledRoles: test.enabled,
+				defaultRoles: test.defaults, user: "dev",
 			}, test.grants, &shown)
 
 			err := validateSession(c, server, replay.Scope{Database: "ptah_dev"})

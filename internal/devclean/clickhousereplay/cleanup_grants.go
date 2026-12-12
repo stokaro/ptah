@@ -29,9 +29,12 @@ import (
 // privileges with. 24.10 has none, answering code 62, and a user there cannot
 // read system.grants or system.role_grants (code 497), so the check reads the
 // statements SHOW GRANTS prints for the user and for each role enabledRoles()
-// names, which a user may read for its own roles ([chgrants.MissingDrops]).
-// A DROP IF EXISTS of a missing object checks no grant on either line, so it
-// cannot serve as a probe.
+// names, which a user may read for its own roles, and checks each grantee on
+// its own ([chgrants.MissingDrops]). SHOW GRANTS FINAL cannot stand in for
+// them: measured on 24.10 and 26.11, it merges the grants of a role the user
+// holds but has not enabled, so it would pass a session whose cleanup cannot
+// drop. A DROP IF EXISTS of a missing object checks no grant on either line,
+// so it cannot serve as a probe.
 func refuseMissingCleanupGrants(ctx context.Context, session replay.Session, scope replay.Scope) error {
 	var version string
 	if err := session.QueryRowContext(ctx, "SELECT version()").Scan(&version); err != nil {
@@ -54,11 +57,11 @@ func refuseMissingCleanupGrants(ctx context.Context, session replay.Session, sco
 		}
 		return missingGrantsRefusal(ctx, session, quoted)
 	}
-	lines, err := readSessionGrants(ctx, session)
+	grantees, err := readSessionGrants(ctx, session)
 	if err != nil {
 		return fmt.Errorf("read what the dev session may drop in database %s: %w", quoted, err)
 	}
-	if len(chgrants.MissingDrops(database, lines)) == 0 {
+	if len(chgrants.MissingDrops(database, grantees)) == 0 {
 		return nil
 	}
 	return missingGrantsRefusal(ctx, session, quoted)
@@ -68,21 +71,33 @@ func refuseMissingCleanupGrants(ctx context.Context, session replay.Session, sco
 // what the run creates in the database quoted names. Where the user holds a
 // role that is not enabled, the refusal names it: a role granted but not set
 // as a default role is not current in a new session, so its privileges do not
-// reach the cleanup, and SET DEFAULT ROLE is the remedy. A failure to read the
-// roles leaves them unnamed rather than hiding the refusal.
+// reach the cleanup, and SET DEFAULT ROLE is the remedy. The statement replaces
+// the user's default roles, so the remedy names the ones defaultRoles() lists
+// first: a remedy naming the idle role alone would take away the role the run
+// creates its tables with. A failure to read the roles leaves them unnamed
+// rather than hiding the refusal.
 func missingGrantsRefusal(ctx context.Context, session replay.Session, quoted string) error {
 	reason := fmt.Sprintf("the dev connection's user cannot drop what the run creates in database %s, and the "+
 		"cleanup after the run drops every table, view and dictionary there; grant %s on %s.* to that user, or to a "+
 		"role of that user that is a default role (SET DEFAULT ROLE)", quoted, chgrants.Cleanup, quoted)
-	if roles, user, err := idleRoles(ctx, session); err == nil && len(roles) > 0 {
-		names := make([]string, 0, len(roles))
-		for _, role := range roles {
-			names = append(names, sqlident.Quote(platform.ClickHouse, role))
-		}
+	if roles, err := readSessionRoles(ctx, session); err == nil && len(roles.idle) > 0 {
 		reason += fmt.Sprintf("; the user holds %s, which is not enabled: SET DEFAULT ROLE %s TO %s enables it in every "+
-			"session", strings.Join(names, ", "), strings.Join(names, ", "), sqlident.Quote(platform.ClickHouse, user))
+			"session", quotedNames(roles.idle), quotedNames(append(slices.Clone(roles.defaults), roles.idle...)),
+			sqlident.Quote(platform.ClickHouse, roles.user))
+		if len(roles.defaults) > 0 {
+			reason += " and keeps the default roles the user has"
+		}
 	}
 	return &replay.SessionRefusal{Reason: reason}
+}
+
+// quotedNames joins names, each quoted as a ClickHouse identifier.
+func quotedNames(names []string) string {
+	quoted := make([]string, 0, len(names))
+	for _, name := range names {
+		quoted = append(quoted, sqlident.Quote(platform.ClickHouse, name))
+	}
+	return strings.Join(quoted, ", ")
 }
 
 // grantsSession is a session that reads every row of a statement, as the dev
@@ -95,10 +110,10 @@ type grantsSession interface {
 // GRANTS prints.
 var errNoGrantRows = errors.New("the dev session does not read the rows of SHOW GRANTS")
 
-// readSessionGrants returns the statements SHOW GRANTS prints for the
-// session's user and for each role enabledRoles() names: the user's current
-// roles and the roles granted to them.
-func readSessionGrants(ctx context.Context, session replay.Session) ([]string, error) {
+// readSessionGrants returns, one grantee to an element, the statements SHOW
+// GRANTS prints for the session's user and for each role enabledRoles()
+// names: the user's current roles and the roles granted to them.
+func readSessionGrants(ctx context.Context, session replay.Session) ([][]string, error) {
 	lines, err := showGrants(ctx, session, "SHOW GRANTS")
 	if err != nil {
 		return nil, err
@@ -107,30 +122,40 @@ func readSessionGrants(ctx context.Context, session replay.Session) ([]string, e
 	if err := session.QueryRowContext(ctx, "SELECT enabledRoles()").Scan(&enabled); err != nil {
 		return nil, fmt.Errorf("read the enabled roles: %w", err)
 	}
+	grantees := [][]string{lines}
 	for _, role := range enabled {
 		granted, err := showGrants(ctx, session, "SHOW GRANTS FOR "+sqlident.Quote(platform.ClickHouse, role))
 		if err != nil {
 			return nil, err
 		}
-		lines = append(lines, granted...)
+		grantees = append(grantees, granted)
 	}
-	return lines, nil
+	return grantees, nil
 }
 
-// idleRoles returns the roles SHOW GRANTS says the session's user holds and
-// enabledRoles() does not name, and the user's name.
-func idleRoles(ctx context.Context, session replay.Session) ([]string, string, error) {
+// sessionRoles are the roles of the session's user that the refusal names:
+// the roles SHOW GRANTS says it holds and enabledRoles() does not name, and
+// its default roles, with the user's name.
+type sessionRoles struct {
+	idle     []string
+	defaults []string
+	user     string
+}
+
+// readSessionRoles reads the [sessionRoles] of the session's user.
+func readSessionRoles(ctx context.Context, session replay.Session) (sessionRoles, error) {
 	lines, err := showGrants(ctx, session, "SHOW GRANTS")
 	if err != nil {
-		return nil, "", err
+		return sessionRoles{}, err
 	}
 	var enabled []string
-	var user string
-	if err := session.QueryRowContext(ctx, "SELECT enabledRoles(), currentUser()").Scan(&enabled, &user); err != nil {
-		return nil, "", fmt.Errorf("read the enabled roles: %w", err)
+	var roles sessionRoles
+	if err := session.QueryRowContext(ctx, "SELECT enabledRoles(), defaultRoles(), currentUser()").
+		Scan(&enabled, &roles.defaults, &roles.user); err != nil {
+		return sessionRoles{}, fmt.Errorf("read the enabled roles: %w", err)
 	}
-	return slices.DeleteFunc(chgrants.GrantedRoles(lines), func(role string) bool { return slices.Contains(enabled, role) }),
-		user, nil
+	roles.idle = slices.DeleteFunc(chgrants.GrantedRoles(lines), func(role string) bool { return slices.Contains(enabled, role) })
+	return roles, nil
 }
 
 // showGrants returns the rows query, a SHOW GRANTS, prints.
