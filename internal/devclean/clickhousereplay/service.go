@@ -56,9 +56,10 @@ func (guard) Validate(stmt string, scope replay.Scope) error {
 // ValidateSession refuses a session that changes a setting the guard
 // refuses a SET of under scope, as the dev URL's query string or a settings
 // profile can ([refuseChangedSettings]), one that cannot lift the limits
-// on a dropped table's size for Ptah's cleanup ([refuseFixedDropSizes]), and
-// one whose user cannot drop what the run creates
-// ([refuseMissingCleanupGrants]).
+// on a dropped table's size for Ptah's cleanup ([refuseFixedDropSizes]), one
+// on which the cleanup cannot ask which table holds a materialized view's rows
+// ([refuseFixedStorageUUIDSetting]), and one whose user cannot drop what the
+// run creates ([refuseMissingCleanupGrants]).
 // Otherwise it reads where session places a table of a bare Replicated
 // MergeTree engine, the types of the session's settings and the overflow
 // modes that cut its limits, with the server's table functions and catalog
@@ -71,6 +72,9 @@ func (guard) ValidateSession(ctx context.Context, session replay.Session, scope 
 		return nil, err
 	}
 	if err := refuseFixedDropSizes(ctx, session); err != nil {
+		return nil, err
+	}
+	if err := refuseFixedStorageUUIDSetting(ctx, session); err != nil {
 		return nil, err
 	}
 	if err := refuseMissingCleanupGrants(ctx, session, scope); err != nil {

@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
+	"ptah.run/internal/chviewstorage"
 	"ptah.run/internal/dbreset"
 	"ptah.run/internal/lexer"
 )
@@ -275,8 +276,7 @@ func viewStorageQuery(database string) (string, []any) {
 // view of a database that gives tables no UUID, Ordinary or Memory, and a
 // refreshable view, whose refresh exchanges its storage for a new table, are
 // stored without the clause.
-const storageUUIDSettings = `
-	SETTINGS show_table_uuid_in_table_create_query_if_not_nil = 1`
+const storageUUIDSettings = "\n\t" + chviewstorage.Settings
 
 // catalogObject is one row of [viewStorageQuery]. The statement is read for
 // every object, and only a materialized view's is parsed.

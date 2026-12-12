@@ -111,6 +111,11 @@ type printingServer struct {
 	version     string
 	dropDenied  bool
 	grantChecks *[]string
+	// uuidSettingErr is the error the server refuses the probe of the
+	// setting the cleanup reads view storage under with, none where it is
+	// nil, and uuidProbes records those probes, where it is not nil.
+	uuidSettingErr error
+	uuidProbes     *[]string
 }
 
 func (s printingServer) QueryRowContext(_ context.Context, query string, args ...any) dataext.Row {
@@ -127,6 +132,11 @@ func (s printingServer) QueryRowContext(_ context.Context, query string, args ..
 		return answer{text: s.tableFunctions}
 	case strings.Contains(query, "NOT startsWith(engine, 'System')"):
 		return answer{text: s.catalog}
+	case strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil"):
+		if s.uuidProbes != nil {
+			*s.uuidProbes = append(*s.uuidProbes, query)
+		}
+		return answer{count: 1, err: s.uuidSettingErr}
 	case strings.Contains(query, "getSetting('readonly')"):
 		if s.probes != nil {
 			*s.probes = append(*s.probes, query)

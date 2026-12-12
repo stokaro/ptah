@@ -2086,6 +2086,53 @@ func TestCheckpointShadowRefusesAFixedDropSizeE2E(t *testing.T) {
 	}
 }
 
+// The guard asks the server, before the history runs, whether the cleanup
+// can read which table holds a materialized view's rows, with the clause the
+// cleanup reads view storage with. A settings profile that pins
+// show_table_uuid_in_table_create_query_if_not_nil with CONST fails it with
+// code 452 on both lines, and the session is refused with nothing created.
+// Without the probe the session passes, the history creates a view that owns
+// storage, and the cleanup after the replay refuses to drop it and leaves the
+// revision table, the view, its storage and src behind.
+func TestCheckpointShadowRefusesAFixedStorageUUIDSettingE2E(t *testing.T) {
+	const refused = `(?s).*the server refuses SETTINGS show_table_uuid_in_table_create_query_if_not_nil = 1 on the ` +
+		`dev session \(code 452: .*\), and Ptah's cleanup reads with that clause which table holds each ` +
+		`materialized view's rows;.*`
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, limitedDropDatabase, renameInPath)
+			dir := writeStepDirectory(c, [][]string{{
+				"CREATE TABLE src (x UInt64) ENGINE = MergeTree ORDER BY x",
+				"CREATE MATERIALIZED VIEW mv ENGINE = MergeTree ORDER BY x AS SELECT x FROM src",
+				"INSERT INTO src VALUES (1)",
+			}})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", profileUserURL(c, adminURL, shadow, "show_table_uuid_in_table_create_query_if_not_nil = 0 CONST"),
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, refused)
+			c.Assert(catalogReadBack(c, adminURL, []string{
+				"SELECT name FROM system.tables WHERE database = '" + databaseNameOf(c, shadow) + "'",
+			}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
 // A column limit below the 5 columns of the guard's read of the session's
 // settings fails that read with code 161, where the connection's first read
 // passes, and the hint names the URL's limit, which the connector reads off the

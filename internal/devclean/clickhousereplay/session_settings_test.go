@@ -13,6 +13,7 @@ import (
 
 	"ptah.run/core/dataext"
 	"ptah.run/core/platform"
+	"ptah.run/internal/chviewstorage"
 	"ptah.run/internal/clickhouselimits"
 	"ptah.run/internal/devclean/replay"
 )
@@ -469,6 +470,81 @@ func TestSessionGuardValidateSession_HappyPathDropSettingsProbe(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(described.Cleanup.DropSettings, qt.Equals, "SETTINGS "+strings.Join(lifted, ", "))
 	c.Assert(probes, qt.DeepEquals, []string{"SELECT toUInt64(getSetting('readonly')) " + described.Cleanup.DropSettings})
+}
+
+// The guard asks the server whether the cleanup can read which table holds a
+// materialized view's rows, with the cleanup's own clause, so a session whose
+// settings profile pins the setting is refused before the history runs, on
+// every run: without the setting the cleanup after the replay refuses and
+// leaves the replay's objects. A CONST or READONLY constraint fails the clause
+// with code 452, and read-only mode with code 164.
+func TestSessionGuardValidateSession_FailurePathStorageUUIDSetting(t *testing.T) {
+	const constrained = `the server refuses SETTINGS show_table_uuid_in_table_create_query_if_not_nil = 1 on the ` +
+		`dev session \(code 452: %s\), and Ptah's cleanup reads with that clause which table holds each ` +
+		`materialized view's rows; without it the cleanup after the replay refuses to drop a view that owns ` +
+		`storage and leaves the replay's objects behind; give the dev connection a user whose settings profile ` +
+		`lets show_table_uuid_in_table_create_query_if_not_nil change, with no CONST or READONLY constraint on it`
+	const readOnly = `the dev session may not change show_table_uuid_in_table_create_query_if_not_nil in ` +
+		`read-only mode \(code 164: %s\), and Ptah's cleanup sets it to read which table holds each ` +
+		`materialized view's rows; without it the cleanup after the replay refuses to drop a view that owns ` +
+		`storage and leaves the replay's objects behind; leave readonly out of the dev URL and of the settings ` +
+		`profile of the connection's user`
+	tests := []struct {
+		name    string
+		err     error
+		wantErr string
+	}{
+		{
+			name:    "a CONST constraint",
+			err:     &clickhousedriver.Exception{Code: 452, Message: "Setting show_table_uuid_in_table_create_query_if_not_nil should not be changed"},
+			wantErr: fmt.Sprintf(constrained, "Setting show_table_uuid_in_table_create_query_if_not_nil should not be changed"),
+		},
+		{
+			name:    "read-only mode",
+			err:     &clickhousedriver.Exception{Code: 164, Message: "Cannot modify 'show_table_uuid_in_table_create_query_if_not_nil' setting in readonly mode"},
+			wantErr: fmt.Sprintf(readOnly, "Cannot modify 'show_table_uuid_in_table_create_query_if_not_nil' setting in readonly mode"),
+		},
+	}
+	for _, trusted := range []bool{false, true} {
+		for _, test := range tests {
+			t.Run(fmt.Sprintf("%s trusted=%t", test.name, trusted), func(t *testing.T) {
+				c := qt.New(t)
+				server := printingServer{sent: new([]string), uuidSettingErr: test.err}
+
+				err := validateSession(c, server, replay.Scope{Database: "ptah_dev", TrustedSQL: trusted})
+
+				c.Assert(err, qt.ErrorMatches, test.wantErr)
+				c.Assert(err, qt.ErrorIs, replay.ErrRefused)
+			})
+		}
+	}
+}
+
+// A probe of the setting that fails for any other reason is no refusal: the
+// guard reports the failed read.
+func TestSessionGuardValidateSession_FailurePathStorageUUIDSettingUnread(t *testing.T) {
+	c := qt.New(t)
+	server := printingServer{
+		sent:           new([]string),
+		uuidSettingErr: &clickhousedriver.Exception{Code: 497, Message: "Not enough privileges"},
+	}
+
+	err := validateSession(c, server, replay.Scope{Database: "ptah_dev"})
+
+	c.Assert(err, qt.ErrorMatches, `read whether the dev session can set show_table_uuid_in_table_create_query_if_not_nil: `+
+		`code: 497, message: Not enough privileges; .*`)
+	c.Assert(err, qt.Not(qt.ErrorIs), replay.ErrRefused)
+}
+
+// The probe of the setting is the clause the cleanup reads view storage with.
+func TestSessionGuardValidateSession_HappyPathStorageUUIDSettingProbe(t *testing.T) {
+	c := qt.New(t)
+	var probes []string
+
+	err := validateSession(c, printingServer{sent: new([]string), uuidProbes: &probes}, replay.Scope{Database: "ptah_dev"})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(probes, qt.DeepEquals, []string{"SELECT toUInt64(1) " + chviewstorage.Settings})
 }
 
 // A statement that sets an overflow mode to anything but throw keeps what it
