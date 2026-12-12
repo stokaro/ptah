@@ -322,25 +322,7 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 				return err
 			}
 		case *ast.DropConstraintOperation:
-			if drop, ok := generatedDrop(node.Name, op); ok {
-				r.w.WriteLine(drop.Statement())
-				continue
-			}
-			// SQL Server has one spelling for every constraint kind, so
-			// op.ForeignKey and op.Check -- which a planner sets for targets
-			// that need MySQL's dedicated clauses -- are deliberately ignored
-			// here. The guard is not: it is ACCEPTED on every supported line,
-			// and dropping it turned a re-runnable statement into one that
-			// fails the second time (stokaro/ptah#916).
-			guard := ""
-			if op.IfExists && r.capabilities().Has(capability.DropConstraintIfExists) {
-				guard = "IF EXISTS "
-			}
-			r.w.WriteLinef("ALTER TABLE %s DROP CONSTRAINT %s%s;",
-				escapeQualifiedIdentifier(node.Name),
-				guard,
-				escapeIdentifier(op.ConstraintName),
-			)
+			r.writeDropConstraint(node.Name, op)
 		case *ast.ValidateConstraintOperation, *ast.DisableConstraintOperation:
 			r.renderConstraintState(node.Name, op)
 		case *ast.DropColumnOperation:
@@ -398,6 +380,31 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 		}
 	}
 	return nil
+}
+
+// writeDropConstraint writes the statement that drops the constraint op
+// names from table: by a lookup of its name where the server chose it
+// ([generatedDrop]), and by its name otherwise.
+func (r *Renderer) writeDropConstraint(table string, op *ast.DropConstraintOperation) {
+	if drop, ok := generatedDrop(table, op); ok {
+		r.w.WriteLine(drop.Statement())
+		return
+	}
+	// SQL Server has one spelling for every constraint kind, so
+	// op.ForeignKey and op.Check -- which a planner sets for targets
+	// that need MySQL's dedicated clauses -- are deliberately ignored
+	// here. The guard is not: it is ACCEPTED on every supported line,
+	// and dropping it turned a re-runnable statement into one that
+	// fails the second time (stokaro/ptah#916).
+	guard := ""
+	if op.IfExists && r.capabilities().Has(capability.DropConstraintIfExists) {
+		guard = "IF EXISTS "
+	}
+	r.w.WriteLinef("ALTER TABLE %s DROP CONSTRAINT %s%s;",
+		escapeQualifiedIdentifier(table),
+		guard,
+		escapeIdentifier(op.ConstraintName),
+	)
 }
 
 // generatedDrop is the lookup that drops the constraint op names, when the

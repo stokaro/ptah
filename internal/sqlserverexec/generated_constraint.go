@@ -60,8 +60,9 @@ func (d GeneratedDrop) batch() string {
 		predicate = "c.definition COLLATE Latin1_General_BIN2 = " + UnicodeLiteral(d.Definition)
 		described = "CHECK constraint " + d.Definition
 		if d.State != nil {
-			predicate += fmt.Sprintf(" AND c.is_disabled = %d AND c.is_not_trusted = %d", bit(d.State.Disabled), bit(d.State.Untrusted))
-			described += fmt.Sprintf(" with is_disabled %d and is_not_trusted %d", bit(d.State.Disabled), bit(d.State.Untrusted))
+			disabled, untrusted := bits[d.State.Disabled], bits[d.State.Untrusted]
+			predicate += fmt.Sprintf(" AND c.is_disabled = %d AND c.is_not_trusted = %d", disabled, untrusted)
+			described += fmt.Sprintf(" with is_disabled %d and is_not_trusted %d", disabled, untrusted)
 		}
 	}
 	subject := "table " + qualified + " has "
@@ -76,12 +77,8 @@ func (d GeneratedDrop) batch() string {
 		" EXEC (@drop);"
 }
 
-func bit(value bool) int {
-	if value {
-		return 1
-	}
-	return 0
-}
+// bits is the bit sys.check_constraints holds for a flag.
+var bits = map[bool]int{false: 0, true: 1}
 
 // ReadGeneratedDrop reads stmt back into the constraint it drops, when stmt is
 // the statement [GeneratedDrop.Statement] writes. The values are read from the
