@@ -1930,41 +1930,127 @@ func profileUserURL(c *qt.C, adminURL, shadow, settings string) string {
 	return profileUser(c, adminURL, shadow, settings)
 }
 
-// A dev user granted CREATE, INSERT and SELECT on the dev database but no DROP
-// is refused before the history runs, and the database stays empty: the
-// session check runs the CHECK GRANT of the privileges the cleanup needs.
-// Without it the replay creates the revision table and the history's table,
-// the cleanup after it fails with code 497, and the three tables stay. 24.10
-// has no row: it has no CHECK GRANT, so the check does not run there.
+// A dev user that cannot drop what the run creates in the dev database is
+// refused before the history runs, and the database stays empty: one granted
+// CREATE, INSERT and SELECT on it but no DROP, and one whose role holds the
+// DROP privileges but is not a default role, so it is not current in the
+// run's session. 26.11 asks with CHECK GRANT; 24.10 has none, and the check
+// reads the statements SHOW GRANTS prints for the user and its enabled roles.
+// The refusal names a role that is not enabled with SET DEFAULT ROLE. Without
+// the check the replay creates the revision tables and the history's table,
+// the cleanup after it fails with code 497, and the tables stay.
 func TestCheckpointShadowRefusesAUserThatCannotDropE2E(t *testing.T) {
-	c := qt.New(t)
-	adminURL := dbtarget.URL(c, dbtarget.ClickHouse)
-	shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
-	admin := connectDevDialect(c, adminURL)
-	database := databaseNameOf(c, shadow)
-	user := "ptah_" + database
-	for _, statement := range []string{
-		"CREATE USER " + user + " IDENTIFIED BY '" + connectingRolePassword + "'",
-		"GRANT CREATE, INSERT, SELECT ON " + database + ".* TO " + user,
-	} {
-		_, err := admin.ExecContext(c.Context(), statement)
-		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	const refused = "(?s).*the dev connection's user cannot drop what the run creates in database `{db}`, and the " +
+		"cleanup after the run drops every table, view and dictionary there; grant .*"
+	tests := []struct {
+		name    string
+		engine  dbtarget.Engine
+		grants  []string
+		wantErr string
+	}{
+		{name: "26.11/no DROP", engine: dbtarget.ClickHouse, grants: dropLessUser, wantErr: refused},
+		{name: "24.10/no DROP", engine: dbtarget.ClickHouse2410, grants: dropLessUser, wantErr: refused},
+		{
+			name: "26.11/a role that is not a default role", engine: dbtarget.ClickHouse,
+			grants:  append(slices.Clone(dropRoleUser), "SET DEFAULT ROLE NONE TO {user}"),
+			wantErr: refused + "; the user holds `{role}`, which is not enabled: SET DEFAULT ROLE `{role}` TO `{user}` enables it in every session.*",
+		},
+		{
+			name: "24.10/a role that is not a default role", engine: dbtarget.ClickHouse2410,
+			grants:  append(slices.Clone(dropRoleUser), "SET DEFAULT ROLE NONE TO {user}"),
+			wantErr: refused + "; the user holds `{role}`, which is not enabled: SET DEFAULT ROLE `{role}` TO `{user}` enables it in every session.*",
+		},
 	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			names := grantedDevUser(c, adminURL, databaseNameOf(c, shadow), test.grants)
+			dir := writeStepDirectory(c, [][]string{{"CREATE TABLE t (x UInt64) ENGINE = MergeTree ORDER BY x"}})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", connectedAs(c, shadow, names.Replace("{user}")), "--dry-run")
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, names.Replace(test.wantErr))
+			c.Assert(catalogReadBack(c, adminURL, []string{
+				"SELECT name FROM system.tables WHERE database = '" + databaseNameOf(c, shadow) + "'",
+			}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// A dev user whose default role holds the DROP privileges passes the check on
+// both lines: the checkpoint replays its history and the cleanup after it
+// leaves the database empty. On 24.10 the privileges are read from SHOW GRANTS
+// FOR the role, which enabledRoles() names. The user also holds ALTER UPDATE,
+// which the replay records each migration's state with.
+func TestCheckpointShadowAcceptsAUserWhoseDefaultRoleCanDropE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			names := grantedDevUser(c, adminURL, databaseNameOf(c, shadow), append(slices.Clone(dropRoleUser),
+				"GRANT ALTER UPDATE ON {db}.* TO {user}", "SET DEFAULT ROLE {role} TO {user}"))
+			dir := writeStepDirectory(c, [][]string{{"CREATE TABLE t (x UInt64) ENGINE = MergeTree ORDER BY x"}})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", connectedAs(c, shadow, names.Replace("{user}")), "--dry-run")
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(catalogReadBack(c, adminURL, []string{
+				"SELECT name FROM system.tables WHERE database = '" + databaseNameOf(c, shadow) + "'",
+			}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// dropLessUser creates a user granted CREATE, INSERT and SELECT on the dev
+// database and no DROP.
+var dropLessUser = []string{
+	"CREATE USER {user} IDENTIFIED BY '" + connectingRolePassword + "'",
+	"GRANT CREATE, INSERT, SELECT ON {db}.* TO {user}",
+}
+
+// dropRoleUser creates a user granted CREATE, INSERT and SELECT on the dev
+// database and a role that holds the DROP privileges there; a statement after
+// it says whether the role is a default role.
+var dropRoleUser = []string{
+	"CREATE ROLE {role}",
+	"GRANT DROP TABLE, DROP VIEW, DROP DICTIONARY ON {db}.* TO {role}",
+	"CREATE USER {user} IDENTIFIED BY '" + connectingRolePassword + "'",
+	"GRANT CREATE, INSERT, SELECT ON {db}.* TO {user}",
+	"GRANT {role} TO {user}",
+}
+
+// grantedDevUser runs statements on the server adminURL names, with {db}
+// standing for database and {user} and {role} for names derived from it, and
+// drops the user and the role when the test ends. It returns the replacer of
+// those names.
+func grantedDevUser(c *qt.C, adminURL, database string, statements []string) *strings.Replacer {
+	c.Helper()
+	names := strings.NewReplacer("{db}", database, "{user}", "ptah_"+database, "{role}", "ptah_role_"+database)
+	admin := connectDevDialect(c, adminURL)
 	c.Cleanup(func() {
-		_, err := admin.ExecContext(context.WithoutCancel(c.Context()), "DROP USER IF EXISTS "+user)
-		c.Check(err, qt.IsNil)
+		for _, statement := range []string{"DROP USER IF EXISTS {user}", "DROP ROLE IF EXISTS {role}"} {
+			_, err := admin.ExecContext(context.WithoutCancel(c.Context()), names.Replace(statement))
+			c.Check(err, qt.IsNil)
+		}
 	})
-	dir := writeStepDirectory(c, [][]string{{"CREATE TABLE t (x UInt64) ENGINE = MergeTree ORDER BY x"}})
-
-	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-		"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", connectedAs(c, shadow, user), "--dry-run")
-
-	c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
-	c.Assert(got.Stderr, qt.Matches, "(?s).*the dev connection's user cannot drop what the run creates in database `"+
-		database+"`, and the cleanup after the run drops every table, view and dictionary there;.*")
-	var left uint64
-	c.Assert(admin.QueryRowContext(c.Context(), "SELECT count() FROM system.tables WHERE database = ?", database).Scan(&left), qt.IsNil)
-	c.Assert(left, qt.Equals, uint64(0))
+	for _, statement := range statements {
+		_, err := admin.ExecContext(c.Context(), names.Replace(statement))
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", names.Replace(statement)))
+	}
+	return names
 }
 
 // The guard runs the cleanup's own SETTINGS clause on the session before the

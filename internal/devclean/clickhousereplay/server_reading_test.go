@@ -116,6 +116,10 @@ type printingServer struct {
 	// nil, and uuidProbes records those probes, where it is not nil.
 	uuidSettingErr error
 	uuidProbes     *[]string
+	// enabledRoles and user are what enabledRoles() and currentUser()
+	// answer.
+	enabledRoles []string
+	user         string
 }
 
 func (s printingServer) QueryRowContext(_ context.Context, query string, args ...any) dataext.Row {
@@ -146,6 +150,8 @@ func (s printingServer) QueryRowContext(_ context.Context, query string, args ..
 		return answer{text: changedSettingLines(cmp.Or(s.filters, "{}"), s.changed)}
 	case strings.Contains(query, "version()"):
 		return answer{text: cmp.Or(s.version, "26.11.1.1")}
+	case strings.Contains(query, "enabledRoles()"):
+		return answer{roles: s.enabledRoles, text: s.user}
 	case strings.HasPrefix(query, "CHECK GRANT"):
 		if s.grantChecks != nil {
 			*s.grantChecks = append(*s.grantChecks, query)
@@ -173,6 +179,8 @@ type answer struct {
 	text  string
 	count uint64
 	err   error
+	// roles is the array a read of roles answers first, with text after it.
+	roles []string
 }
 
 func (a answer) Scan(dest ...any) error {
@@ -184,6 +192,11 @@ func (a answer) Scan(dest ...any) error {
 		*target = a.text
 	case *uint64:
 		*target = a.count
+	case *[]string:
+		*target = a.roles
+	}
+	for _, rest := range dest[1:] {
+		*rest.(*string) = a.text
 	}
 	return nil
 }
