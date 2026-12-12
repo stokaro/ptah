@@ -104,6 +104,13 @@ type printingServer struct {
 	// functions and of its catalog's tables return, one name per line.
 	tableFunctions string
 	catalog        string
+	// version is what the session's read of the server's version returns,
+	// 26.11.1.1 where it is empty, and dropDenied makes the check of the
+	// cleanup's grants answer 0. grantChecks records the grant checks the
+	// session was sent, where it is not nil.
+	version     string
+	dropDenied  bool
+	grantChecks *[]string
 }
 
 func (s printingServer) QueryRowContext(_ context.Context, query string, args ...any) dataext.Row {
@@ -127,6 +134,17 @@ func (s printingServer) QueryRowContext(_ context.Context, query string, args ..
 		return answer{count: s.readonly, err: s.dropSettingsErr}
 	case strings.Contains(query, "WHERE changed"):
 		return answer{text: changedSettingLines(cmp.Or(s.filters, "{}"), s.changed)}
+	case strings.Contains(query, "version()"):
+		return answer{text: cmp.Or(s.version, "26.11.1.1")}
+	case strings.HasPrefix(query, "CHECK GRANT"):
+		if s.grantChecks != nil {
+			*s.grantChecks = append(*s.grantChecks, query)
+		}
+		granted := uint64(1)
+		if s.dropDenied {
+			granted = 0
+		}
+		return answer{count: granted}
 	case strings.Contains(query, "system.merge_tree_settings"):
 		return answer{text: strings.Join(measuredStorageSettings, "\n")}
 	case strings.Contains(query, "system.settings"):

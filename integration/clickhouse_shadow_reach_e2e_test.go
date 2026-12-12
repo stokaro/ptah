@@ -1923,14 +1923,52 @@ func profileUserURL(c *qt.C, adminURL, shadow, settings string) string {
 	return profileUser(c, adminURL, shadow, settings)
 }
 
+// A dev user granted CREATE, INSERT and SELECT on the dev database but no DROP
+// is refused before the history runs, and the database stays empty: the
+// session check runs the CHECK GRANT of the privileges the cleanup needs.
+// Without it the replay creates the revision table and the history's table,
+// the cleanup after it fails with code 497, and the three tables stay. 24.10
+// has no row: it has no CHECK GRANT, so the check does not run there.
+func TestCheckpointShadowRefusesAUserThatCannotDropE2E(t *testing.T) {
+	c := qt.New(t)
+	adminURL := dbtarget.URL(c, dbtarget.ClickHouse)
+	shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	admin := connectDevDialect(c, adminURL)
+	database := databaseNameOf(c, shadow)
+	user := "ptah_" + database
+	for _, statement := range []string{
+		"CREATE USER " + user + " IDENTIFIED BY '" + connectingRolePassword + "'",
+		"GRANT CREATE, INSERT, SELECT ON " + database + ".* TO " + user,
+	} {
+		_, err := admin.ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	}
+	c.Cleanup(func() {
+		_, err := admin.ExecContext(context.WithoutCancel(c.Context()), "DROP USER IF EXISTS "+user)
+		c.Check(err, qt.IsNil)
+	})
+	dir := writeStepDirectory(c, [][]string{{"CREATE TABLE t (x UInt64) ENGINE = MergeTree ORDER BY x"}})
+
+	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+		"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", connectedAs(c, shadow, user), "--dry-run")
+
+	c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+	c.Assert(got.Stderr, qt.Matches, "(?s).*the dev connection's user cannot drop what the run creates in database `"+
+		database+"`, and the cleanup after the run drops every table, view and dictionary there;.*")
+	var left uint64
+	c.Assert(admin.QueryRowContext(c.Context(), "SELECT count() FROM system.tables WHERE database = ?", database).Scan(&left), qt.IsNil)
+	c.Assert(left, qt.Equals, uint64(0))
+}
+
 // The guard runs the cleanup's own SETTINGS clause on the session before the
 // history runs, so a session the server refuses that clause on is refused
 // with the server's reason and leaves nothing behind: a READONLY constraint
 // of the settings profile and a MIN constraint above 0 fail it with code 452
 // on both lines, at a drop size's default too, and readonly = 1 fails it with
-// code 164, which is refused as a read-only session. Without the probe a MIN constraint passes the read of
-// system.settings, which marks no setting read-only for it, and the cleanup
-// fails with code 452 and leaves the history's tables. readonly = 2 runs the
+// code 164, which is refused as a read-only session. Without the probe a MIN
+// constraint passes the read of system.settings, which marks no setting
+// read-only for it, and the cleanup fails with code 452 and leaves the
+// history's tables. readonly = 2 runs the
 // clause and refuses every CREATE with code 164, so it is refused before the
 // replay creates its revision table. A server whose configuration sets both
 // drop sizes refuses the session the same way.

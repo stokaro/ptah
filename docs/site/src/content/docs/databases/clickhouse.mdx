@@ -305,6 +305,12 @@ complete catalog dependency metadata, cleanup also requires that other user
 databases contain no view-like or dictionary objects and no `Buffer`,
 `Distributed`, or `Merge` tables.
 
+Before a replay creates anything, Ptah runs `CHECK GRANT SHOW DATABASES, SHOW
+TABLES, DROP TABLE, DROP VIEW, DROP DICTIONARY` on the dev database and refuses
+the session when the dev connection's user lacks one of them: without them, the
+cleanup after the run cannot drop what the run created. ClickHouse 24.10 has no
+`CHECK GRANT`, so a session there is not checked.
+
 The narrower reset used by shadow verification, by the `schema apply` dev
 rehearsal, by checkpoints, by `schema clean` and by `db drop-all` removes every
 table, view and dictionary of the database, whatever its engine: a `Merge`,

@@ -12,6 +12,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/internal/chgrants"
 	"ptah.run/internal/dbreset"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlrunner"
@@ -631,8 +632,7 @@ func (w *Writer) validateDatabaseRealmTarget(ctx context.Context) error {
 }
 
 func (w *Writer) checkDatabaseRealmPrivileges(ctx context.Context) error {
-	query := "CHECK GRANT SHOW DATABASES, SHOW TABLES, DROP TABLE, DROP VIEW, " +
-		"DROP DICTIONARY ON " + quoteIdent(w.schema) + ".*"
+	query := chgrants.CheckCleanup(quoteIdent(w.schema))
 	var granted uint8
 	if err := w.db.QueryRowContext(ctx, query).Scan(&granted); err != nil {
 		return fmt.Errorf("clickhouse: check database-realm cleanup privileges for %q: %w", w.schema, err)
