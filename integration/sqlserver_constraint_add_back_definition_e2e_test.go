@@ -15,14 +15,16 @@ import (
 
 // sqlServerForeignKeyInit is the first version of the directories below: c
 // references p with ON DELETE CASCADE, the example of stokaro/ptah#7484, q is
-// another table a key could reference, g holds a CHECK the server names, and
-// k holds a CHECK on y beside a column x nothing reads.
+// another table a key could reference, g holds a CHECK the server names, k
+// holds a CHECK on y beside a column x nothing reads, and n holds the primary
+// key pk_n over two columns.
 const sqlServerForeignKeyInit = "CREATE TABLE dbo.p (id int PRIMARY KEY);\n" +
 	"CREATE TABLE dbo.q (id int PRIMARY KEY);\n" +
 	"CREATE TABLE dbo.c (id int PRIMARY KEY, p_id int NULL, " +
 	"CONSTRAINT fk_c_p FOREIGN KEY (p_id) REFERENCES dbo.p (id) ON DELETE CASCADE);\n" +
 	"CREATE TABLE dbo.g (id int PRIMARY KEY, n int NULL CHECK (n > 0));\n" +
-	"CREATE TABLE dbo.k (id int PRIMARY KEY, x int NULL, y int NULL, CONSTRAINT ck_y CHECK (y > 0));\n"
+	"CREATE TABLE dbo.k (id int PRIMARY KEY, x int NULL, y int NULL, CONSTRAINT ck_y CHECK (y > 0));\n" +
+	"CREATE TABLE dbo.n (id int NOT NULL, k int NOT NULL, CONSTRAINT pk_n PRIMARY KEY (id, k));\n"
 
 // generatedDropOfG is the batch Ptah writes to drop the CHECK of dbo.g the
 // server named, found by its definition when it runs.
@@ -35,7 +37,7 @@ func sqlServerForeignKeyDirectory(c *qt.C) (dir, database string) {
 	dir, database = c.TempDir(), sqlServerTableOf(c)
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_init.up.sql"), []byte(sqlServerForeignKeyInit), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_init.down.sql"),
-		[]byte("DROP TABLE dbo.k;\nDROP TABLE dbo.g;\nDROP TABLE dbo.c;\nDROP TABLE dbo.q;\nDROP TABLE dbo.p;\n"), 0o600), qt.IsNil)
+		[]byte("DROP TABLE dbo.n;\nDROP TABLE dbo.k;\nDROP TABLE dbo.g;\nDROP TABLE dbo.c;\nDROP TABLE dbo.q;\nDROP TABLE dbo.p;\n"), 0o600), qt.IsNil)
 	first := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir)
 	c.Assert(first.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", first.Stdout, first.Stderr))
 	return dir, database
@@ -110,6 +112,29 @@ func TestMigrationsAcceptASQLServerForeignKeyAddBack_HappyPath(t *testing.T) {
 		"ALTER TABLE [dbo].[c] ADD CONSTRAINT [fk_c_p] FOREIGN KEY ([p_id]) REFERENCES [dbo].[p] ([id]) ON DELETE CASCADE;\n")
 
 	c.Assert(sqlServerForeignKeys(c, database), qt.DeepEquals, []string{"fk_c_p p CASCADE 0"})
+}
+
+// TestMigrationsAcceptASQLServerPrimaryKeyDroppedByName_HappyPath drops pk_n
+// by its name, widens k and adds pk_n back on the same columns. Lint and the
+// gate find the key restored, and the table holds it on id and k after.
+func TestMigrationsAcceptASQLServerPrimaryKeyDroppedByName_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	dir, database := sqlServerForeignKeyDirectory(c)
+
+	lintAndApplyPlannedAddBack(c, dir, database, "ALTER TABLE [dbo].[n] DROP CONSTRAINT [pk_n];\n"+
+		"ALTER TABLE [dbo].[n] ALTER COLUMN [k] bigint NOT NULL;\n"+
+		"ALTER TABLE [dbo].[n] ADD CONSTRAINT [pk_n] PRIMARY KEY CLUSTERED ([id], [k]);\n")
+
+	var key string
+	c.Assert(connectDevDialect(c, database).QueryRowContext(c.Context(), `
+		SELECT CONCAT(i.name COLLATE DATABASE_DEFAULT, ' ', STRING_AGG(col.name COLLATE DATABASE_DEFAULT, ',')
+			WITHIN GROUP (ORDER BY ic.key_ordinal), ' ', TYPE_NAME(MAX(CASE WHEN col.name = N'k' THEN col.user_type_id END)))
+		FROM sys.indexes AS i
+		JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+		JOIN sys.columns AS col ON col.object_id = ic.object_id AND col.column_id = ic.column_id
+		WHERE i.object_id = OBJECT_ID(N'dbo.n') AND i.is_primary_key = 1
+		GROUP BY i.name`).Scan(&key), qt.IsNil)
+	c.Assert(key, qt.Equals, "pk_n id,k bigint")
 }
 
 // TestMigrationsAcceptASQLServerServerNamedCheckAddBack_HappyPath drops the

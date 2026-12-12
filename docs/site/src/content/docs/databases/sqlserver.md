@@ -1251,7 +1251,7 @@ key added back as `CHECK (1 = 1)` keeps its name. So `migrations lint
 add-back is of the same kind with the same definition:
 
 - a `CHECK` with the condition the server holds;
-- a unique constraint on the same columns;
+- a primary key or a unique constraint on the same columns;
 - a foreign key on the same columns that references the same table and
   columns, with the same `ON DELETE` and `ON UPDATE` actions, `NO ACTION`
   written or not.
@@ -1275,11 +1275,10 @@ drops the constraint `ck`, and `DROP COLUMN a, CONSTRAINT ck` drops the column
 constraint of such a list counts as dropped, and every constraint of an
 `ADD CONSTRAINT a ..., CONSTRAINT b ...` list as added.
 
-A primary key dropped by name is still reported, as is every drop by name of a
-run that reads no state. A table is the same table whether a statement writes
-it with its schema or without one: on a connection whose default schema is
-`dbo`, `[dbo].[t]`, `dbo.t` and `t` name one table, in the file and in the
-state alike.
+Every drop by name of a run that reads no state stays reported. A table is the
+same table whether a statement writes it with its schema or without one: on a
+connection whose default schema is `dbo`, `[dbo].[t]`, `dbo.t` and `t` name one
+table, in the file and in the state alike.
 
 A `CHECK` the server named is dropped by a statement that finds it by its
 definition when it runs, as the next paragraph says, and comes back under
