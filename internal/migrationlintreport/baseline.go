@@ -288,13 +288,21 @@ func baselineConstraintsOf(schema *catalog.Database, version int64) []lintext.Ba
 		if strings.TrimSpace(constraint.Name) == "" {
 			continue
 		}
-		constraints = append(constraints, lintext.BaselineConstraint{
+		kind := baselineConstraintKind(constraint.Type)
+		held := lintext.BaselineConstraint{
 			Version: version,
 			Schema:  constraint.Schema,
 			Table:   constraint.TableName,
 			Name:    constraint.Name,
-			Kind:    baselineConstraintKind(constraint.Type),
-		})
+			Kind:    kind,
+		}
+		switch {
+		case kind == lintext.BaselineCheck && constraint.CheckClause != nil:
+			held.Check = *constraint.CheckClause
+		case kind != lintext.BaselineCheck:
+			held.Columns = slices.Clone(constraint.ColumnNamesOrDefault())
+		}
+		constraints = append(constraints, held)
 	}
 	return constraints
 }

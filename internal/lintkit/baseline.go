@@ -362,7 +362,27 @@ func (b State) IndexNamed(tableRef, name string) (lintext.BaselineIndex, bool) {
 // reference the way [State.TableIndexes] does and failing closed on the same
 // ambiguity. name is the linter's normalized form.
 func (b State) TableConstraint(tableRef, name string) (lintext.BaselineConstraint, bool) {
-	if len(b.byTableConstraints) == 0 || tableRef == "" || name == "" {
+	if name == "" {
+		return lintext.BaselineConstraint{}, false
+	}
+	return b.tableConstraint(tableRef, func(constraint lintext.BaselineConstraint) bool {
+		return NormalizeIdent(constraint.Name) == name
+	})
+}
+
+// TablePrimaryKey returns the primary key of one table, resolving the
+// reference the way [State.TableConstraint] does. The MySQL family's DROP
+// PRIMARY KEY names the key by its kind alone.
+func (b State) TablePrimaryKey(tableRef string) (lintext.BaselineConstraint, bool) {
+	return b.tableConstraint(tableRef, func(constraint lintext.BaselineConstraint) bool {
+		return constraint.Kind == lintext.BaselinePrimaryKey
+	})
+}
+
+// tableConstraint returns the first constraint of one table that match
+// selects.
+func (b State) tableConstraint(tableRef string, match func(lintext.BaselineConstraint) bool) (lintext.BaselineConstraint, bool) {
+	if len(b.byTableConstraints) == 0 || tableRef == "" {
 		return lintext.BaselineConstraint{}, false
 	}
 	constraints := b.exactTableConstraints(tableRef)
@@ -372,7 +392,7 @@ func (b State) TableConstraint(tableRef, name string) (lintext.BaselineConstrain
 		}
 	}
 	for _, constraint := range constraints {
-		if NormalizeIdent(constraint.Name) == name {
+		if match(constraint) {
 			return constraint, true
 		}
 	}
