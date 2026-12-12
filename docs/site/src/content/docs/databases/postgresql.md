@@ -131,7 +131,9 @@ A foreign key reference to a table follows the same rule. `REFERENCES users`
 from a table of `app` reaches the table the session finds along its search
 path, `public.users` under the default one, even beside a table `app.users`.
 The plan writes the reference as declared, and the comparison reads it in the
-connection's current schema, so a second plan finds nothing to change. Write
+first schema of the connection's search path that declares the table, so a
+second plan finds nothing to change: under `search_path=app,public` with no
+`app.users`, that is `public.users`. Write
 `app.users` to reference the table of `app`. Without a connection, as in
 `ptah schema render`, a reference that reaches no declared table in `public`
 is refused, and the refusal names the qualified reference that reaches a

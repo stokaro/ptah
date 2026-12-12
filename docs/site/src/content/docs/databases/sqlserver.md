@@ -49,11 +49,14 @@ ptah db read --db-url "sqlserver://sa:$SA_PASSWORD@localhost:1433?database=app&s
 ```
 
 A foreign key reference written without a schema is read by the same rule.
-SQL Server finds `REFERENCES u` in the default schema of the connection's user,
-whichever schema holds the referencing table, so from `s1.t2` it reaches
-`dbo.u` beside a table `s1.u`. Ptah writes the reference as the file writes it
-and compares the key with the table of that schema. Write `s1.u` to reference
-the table of `s1`. A reference written with a schema keeps it:
+SQL Server finds `REFERENCES u` in the default schema of the connection's user
+and then in `dbo`, whichever schema holds the referencing table. From `s1.t2`
+it reaches `dbo.u` beside a table `s1.u`, and for a user whose default schema
+`app` holds no `u` it reaches `dbo.u` too. Ptah writes the reference as the
+file writes it and compares the key with the table of the first of those
+schemas that declares one. Write `s1.u` to reference the table of `s1`.
+
+A reference written with a schema keeps it:
 `REFERENCES dbo.u` stays `[dbo].[u]` for a table declared as `u`, since a user
 whose default schema is `app` creates that table as `app.u`. Without a
 connection, a reference written without a schema is looked up in `dbo`, and
@@ -1250,11 +1253,18 @@ key added back as `CHECK (1 = 1)` keeps its name. So `migrations lint
 --dev-url` reads the state each version starts from and leaves out a drop whose
 add-back is of the same kind with the same definition:
 
-- a `CHECK` with the condition the server holds;
-- a primary key or a unique constraint on the same columns;
+- a `CHECK` with the condition the server holds, spaces inside a bracketed
+  name kept, so `[my col]` and `[mycol]` are two columns;
+- a primary key or a unique constraint on the same columns, with nothing
+  after the column list: `WITH (IGNORE_DUP_KEY = ON)` drops a duplicate row
+  where the constraint refused it, so such an add-back restores nothing;
 - a foreign key on the same columns that references the same table and
   columns, with the same `ON DELETE` and `ON UPDATE` actions, `NO ACTION`
   written or not.
+
+An add-back after a statement that renames the table, moves it to another
+schema with `ALTER SCHEMA ... TRANSFER`, or drops or creates a table of its
+name lands on whatever the name then means, so it restores nothing.
 
 `migrations up` judges the same way: where it would refuse a pending
 migration, it reads the target, which is the state the first pending version
@@ -1271,14 +1281,21 @@ A foreign key added back `NOT FOR REPLICATION` is reported too.
 In T-SQL the kind after `DROP` is `CONSTRAINT` unless `COLUMN` is written, and
 each name of a `DROP` list drops what the item before it drops. So `DROP ck`
 drops the constraint `ck`, and `DROP COLUMN a, CONSTRAINT ck` drops the column
-`a` and the constraint `ck`; lint reports each as that kind of drop. Every
+`a` and the constraint `ck`; lint reports each as that kind of drop. Only
+another `DROP` ends the list: SQL Server accepts a word such as `owner`,
+`lock` or `period` as a constraint name without brackets, so `DROP CONSTRAINT
+ck_a, owner` drops two constraints. Every
 constraint of such a list counts as dropped, and every constraint of an
 `ADD CONSTRAINT a ..., CONSTRAINT b ...` list as added.
 
 Every drop by name of a run that reads no state stays reported. A table is the
-same table whether a statement writes it with its schema or without one: on a
-connection whose default schema is `dbo`, `[dbo].[t]`, `dbo.t` and `t` name one
-table, in the file and in the state alike.
+same table whether a statement writes it with its schema or without one: `t`
+is the table of the first schema that holds one among the user's default
+schema and `dbo`, so for a user whose default schema is `dbo`, `[dbo].[t]`,
+`dbo.t` and `t` name one table, in the file and in the state alike. A URL's
+`schema` parameter does not move where the server finds `t`, so a run that
+reads only that schema cannot say which `t` a statement names, and its drop
+stays reported.
 
 A `CHECK` the server named is dropped by a statement that finds it by its
 definition when it runs, as the next paragraph says, and comes back under
@@ -1287,7 +1304,9 @@ another name or none. Its drop is left out where a later statement adds a
 drop. One add-back restores one drop, so of two such `CHECK`s dropped and one
 added back, one drop is reported. The definition is in the statement, so a run
 that reads no state judges it too; an add-back `WITH NOCHECK` restores it only
-where the state, or the statement, shows the `CHECK` was not trusted. A primary
+where the statement shows the `CHECK` was not trusted, or where every `CHECK`
+of that definition the server named is untrusted in the state. A `CHECK` of
+the same definition that a user named does not count. A primary
 key the server named comes back on the columns the state holds for it.
 
 A `CHECK` the server named, such as `CK__t__n__4AB81AF0`, comes back under the
