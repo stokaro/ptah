@@ -670,12 +670,13 @@ applied, because the plan drops a trigger before it creates one. The plan is not
 on the old object, and a rollback would have to create the old object while
 the new one holds the name.
 
-A synonym and a security policy share that namespace too. The check reads a
-declared one beside the constraints of the declaration, so a synonym `dbo.x`
-beside a `CHECK` named `x` is refused before anything runs. It does not read
-one beside a table, a view or a routine: `CREATE SYNONYM [dbo].[REPORT]` beside
-the view `dbo.Report` fails with error 2714 under a case-insensitive collation,
-and nothing is lost.
+A synonym and a security policy share that namespace too, and the check reads
+a declared one beside every other object of the declaration. A synonym `dbo.x`
+beside a `CHECK` named `x` or a table `dbo.x` is refused before anything runs,
+and so is `CREATE SYNONYM [dbo].[REPORT]` beside the view `dbo.Report` under a
+case-insensitive collation, where the server would refuse the create with error
+2714. Under a case-sensitive collation the synonym `dbo.REPORT` and the view
+`dbo.Report` are two names, and the declaration is accepted.
 
 A plan that replaces a table, a view, a routine or a sequence with a synonym or
 a security policy of its name, or replaces one of those with a table, a view, a
