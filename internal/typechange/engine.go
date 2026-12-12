@@ -20,11 +20,6 @@ type Engine struct {
 	// stores every number other than 0 under it as 1
 	// ([descriptor.Comparison.BitStoresBoolean]).
 	BitStoresBoolean bool
-	// CodePageText reports an engine whose char, varchar and text hold the
-	// characters of one code page, so a national character type under one of
-	// them replaces a character the code page lacks without an error
-	// ([descriptor.Comparison.CodePageText]).
-	CodePageText bool
 	// ConvertsTimeToNumber reports an engine whose ALTER converts a temporal or
 	// interval column to a number in place
 	// ([descriptor.Comparison.ConvertsTimeToNumber]). An engine no descriptor
@@ -63,8 +58,7 @@ type Engine struct {
 func EngineOf(comparison descriptor.Comparison) Engine {
 	return Engine{
 		TimeDigits: comparison.TimePrecision.Default, Bare: comparison.BareTypes,
-		BitStoresBoolean: comparison.BitStoresBoolean, CodePageText: comparison.CodePageText,
-		ConvertsTimeToNumber: comparison.ConvertsTimeToNumber,
+		BitStoresBoolean: comparison.BitStoresBoolean, ConvertsTimeToNumber: comparison.ConvertsTimeToNumber,
 		ConvertsNumberToTime: comparison.ConvertsNumberToTime, NumberTimeTypes: strings.Fields(comparison.NumberTimeTypes),
 	}
 }

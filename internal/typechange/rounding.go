@@ -130,12 +130,6 @@ const (
 	// date and time, seconds since an epoch or days, and rounds or cuts what
 	// the time does not keep ([Engine.Loses]).
 	LossNumberAsTime
-	// LossCharacters is a national character type under one that holds the
-	// characters of a code page ([Engine.CodePageText]): nvarchar under
-	// varchar on SQL Server. Measured on SQL Server 2025, N'Привет Ω' is
-	// stored as '?????? O' under varchar(20) of the default collation, with
-	// no error.
-	LossCharacters
 )
 
 // Loss is a column type change that changes a value the column holds without an
@@ -418,21 +412,7 @@ func (e Engine) losesElement(oldType, newType string) (Loss, bool) {
 	if e.floatUnderFixedPoint(oldType, newType) {
 		return Loss{Kind: LossFixedPoint}, true
 	}
-	if e.CodePageText && underCodePage(oldType, newType) {
-		return Loss{Kind: LossCharacters}, true
-	}
 	return Loss{}, false
-}
-
-// underCodePage reports a national character type, nchar, nvarchar or ntext,
-// under a character type without the national prefix.
-func underCodePage(oldType, newType string) bool {
-	national := func(name string) bool { return name == "nchar" || name == "nvarchar" || name == "ntext" }
-	codePage := func(name string) bool {
-		return name == "char" || name == "character" || name == "varchar" || name == "text"
-	}
-	old, updated := parseSpec(oldType), parseSpec(newType)
-	return national(old.name) && codePage(updated.name)
 }
 
 // arrayElementOf is the element type of an array spelled with brackets or as

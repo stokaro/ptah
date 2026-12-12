@@ -132,7 +132,6 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			DeclaredSchemas:                true,
 			MapsPortableTypes:              true,
 			BitStoresBoolean:               true,
-			CodePageText:                   true,
 			ConvertsNumberToTime:           true,
 			NumberTimeTypes:                "datetime smalldatetime",
 			ColumnPrimaryKeyIsTheTablesKey: true,

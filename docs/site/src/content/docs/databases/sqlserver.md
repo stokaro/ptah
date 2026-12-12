@@ -119,14 +119,7 @@ names every missing column the run reads: `seed_path`, `checksum` and
 - T-SQL rendering with bracket-quoted identifiers and schema-qualified names
   such as `dbo.users`.
 - `IDENTITY(start,increment)` for auto-increment columns and
-  `NVARCHAR`/`NVARCHAR(MAX)` string mapping for a declaration written for
-  several engines, such as a Go struct. A SQL schema file read for SQL Server
-  is T-SQL, so its types stand as written: `varchar(20)` creates
-  `varchar(20)`, and a column that holds `nvarchar(20)` is changed to it. The
-  change reads the rows first and is refused while a row holds a character the
-  code page of the column's collation lacks, which the server replaces without
-  an error, unless `--allow-value-rounding` asks for it.
-  A change to a column's identity
+  `NVARCHAR`/`NVARCHAR(MAX)` string mapping. A change to a column's identity
   is refused by name, because `ALTER COLUMN` has no `IDENTITY`; create the
   column again instead.
   `SERIAL`, `BIGSERIAL` and `SMALLSERIAL` are written as `INT`, `BIGINT` and

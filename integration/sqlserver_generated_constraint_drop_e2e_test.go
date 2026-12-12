@@ -123,9 +123,9 @@ func TestCompatSchemaApplyDryRunDropsASQLServerServerNamedCheck_HappyPath(t *tes
 	c.Assert(sqlServerServerNamedConstraints(c, target), qt.DeepEquals, held)
 }
 
-// sqlServerGenerated generates, against the database at source, the
+// sqlServerGeneratedDrop generates, against the database at source, the
 // migration from what it holds to schema, and answers its directory.
-func sqlServerGenerated(c *qt.C, source, schema string) string {
+func sqlServerGeneratedDrop(c *qt.C, source, schema string) string {
 	c.Helper()
 	dir := c.TempDir()
 	generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "generate", "--db-url", source,
@@ -176,7 +176,7 @@ func TestMigrationsUpAgainAfterDownDropsSQLServerServerNamedConstraints_HappyPat
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			target := sqlServerTableOf(c, test.setup...)
-			dir := sqlServerGenerated(c, target, test.schema)
+			dir := sqlServerGeneratedDrop(c, target, test.schema)
 			run := func(args ...string) clirun.Result {
 				return clirun.Run(c, clirun.Ptah, clirun.Options{}, append(args, "--db-url", target, "--migrations-dir", dir)...)
 			}
@@ -203,7 +203,7 @@ func TestMigrationsUpDropsOneOfSQLServerIdenticalTwinChecks_HappyPath(t *testing
 	c := qt.New(t)
 	target := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int CONSTRAINT t_pk PRIMARY KEY, n int)",
 		"ALTER TABLE dbo.t ADD CHECK (n > 0)", "ALTER TABLE dbo.t ADD CHECK (n > 0)")
-	dir := sqlServerGenerated(c, target, "CREATE TABLE dbo.t (id int NOT NULL CONSTRAINT t_pk PRIMARY KEY, n int NULL, CHECK (n > 0));\n")
+	dir := sqlServerGeneratedDrop(c, target, "CREATE TABLE dbo.t (id int NOT NULL CONSTRAINT t_pk PRIMARY KEY, n int NULL, CHECK (n > 0));\n")
 
 	up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", target, "--migrations-dir", dir, "--allow-destructive")
 
@@ -221,7 +221,7 @@ func TestMigrationsUpDropsOneOfSQLServerIdenticalTwinChecks_FailurePath(t *testi
 	source := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int CONSTRAINT t_pk PRIMARY KEY, n int)",
 		"ALTER TABLE dbo.t ADD CHECK (n > 0)", "ALTER TABLE dbo.t ADD CHECK (n > 0)")
 	target := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int CONSTRAINT t_pk PRIMARY KEY, n int)", "ALTER TABLE dbo.t ADD CHECK (n > 0)")
-	dir := sqlServerGenerated(c, source, "CREATE TABLE dbo.t (id int NOT NULL CONSTRAINT t_pk PRIMARY KEY, n int NULL, CHECK (n > 0));\n")
+	dir := sqlServerGeneratedDrop(c, source, "CREATE TABLE dbo.t (id int NOT NULL CONSTRAINT t_pk PRIMARY KEY, n int NULL, CHECK (n > 0));\n")
 
 	up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", target, "--migrations-dir", dir, "--allow-destructive")
 
@@ -245,7 +245,7 @@ func TestMigrationsUpDropsALongSQLServerServerNamedCheck_HappyPath(t *testing.T)
 		values = append(values, fmt.Sprintf("'v%04d'", index))
 	}
 	target := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int CONSTRAINT t_pk PRIMARY KEY, s varchar(10) CHECK (s IN ("+strings.Join(values, ", ")+")))")
-	dir := sqlServerGenerated(c, target, "CREATE TABLE dbo.t (id int NOT NULL CONSTRAINT t_pk PRIMARY KEY, s varchar(10) NULL);\n")
+	dir := sqlServerGeneratedDrop(c, target, "CREATE TABLE dbo.t (id int NOT NULL CONSTRAINT t_pk PRIMARY KEY, s varchar(10) NULL);\n")
 
 	up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", target, "--migrations-dir", dir, "--allow-destructive")
 
