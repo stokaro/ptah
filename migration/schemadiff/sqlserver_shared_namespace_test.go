@@ -662,6 +662,19 @@ func TestCompareWithDatabase_SQLServerCreatesBesideAKeptConstraintOrTrigger_Happ
 			held: heldDefaultOfTheCheckName(),
 		},
 		{
+			// The default of m changes to DEFAULT 1, which nobody named, so
+			// the plan drops t_n_check with it before the CHECK takes the
+			// name (q5c).
+			name:       "a DEFAULT the plan changes to one nobody named",
+			connection: caseInsensitiveDatabase,
+			desired: func() *schemamodel.Database {
+				desired := checkBesideDefault()
+				desired.Fields[1].Default = "1"
+				return desired
+			}(),
+			held: heldDefaultOfTheCheckName(),
+		},
+		{
 			name:       "the constraint of a table the plan drops",
 			connection: caseInsensitiveDatabase,
 			desired:    &schemamodel.Database{Views: []schemamodel.View{{Name: "REPORT", Body: "SELECT 1 AS a"}}},
