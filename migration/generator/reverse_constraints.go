@@ -171,7 +171,7 @@ func reverseConstraintAdditions(
 // A CHECK the server named goes back unnamed, as the database held it, and
 // the disable finds it by its condition: the name the server gave it in the
 // database the migration was made from is one no other database gave it,
-// and added back under that name it is no longer one the server named
+// and added back under that name the server records it as chosen by a user
 // (stokaro/ptah#7461). A foreign key the server named goes back under the
 // name it held, since the statement that disables it names it.
 func restoredDisables(
