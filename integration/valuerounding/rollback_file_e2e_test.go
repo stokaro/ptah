@@ -203,3 +203,61 @@ func TestMigrationsDownRefusesTextBackToANumberE2E(t *testing.T) {
 		})
 	}
 }
+
+// rollbackAmountRead reads the type the server holds prices.amount as, the
+// number of rows, and the values that are not NULL.
+const rollbackAmountRead = "SELECT (SELECT data_type FROM information_schema.columns " +
+	"WHERE table_name = 'prices' AND column_name = 'amount') || ':' || count(*) || ':' || " +
+	"coalesce(string_agg(amount::text, ',' ORDER BY id), '') FROM prices"
+
+// textBackToANumber writes the migrations of a change from real to text over
+// a row whose amount is NULL, applies them, and adds row, so a down file can
+// run.
+func textBackToANumber(c *qt.C, surface rollbackSurface, row string) (target, dir string) {
+	c.Helper()
+	target = postgresServer.scratch(c, rollbackRealTable, "INSERT INTO prices VALUES (1, NULL);\n")
+	generated, dir := generate(c, roundingEngine{desired: rollbackTextTable}, target)
+	c.Assert(generated.ExitCode, qt.Equals, 0, outcome(generated))
+	hashRollbackDirectory(c, dir)
+	applied := surface.run(c, target, dir, "", surface.apply, nil)
+	c.Assert(applied.ExitCode, qt.Equals, 0, outcome(applied))
+	run(c, target, row)
+	return target, dir
+}
+
+// TestMigrationsDownCastsNullTextBackToANumberE2E runs the down file of a
+// change from real to text where every value is NULL, so its check finds
+// nothing to refuse. PostgreSQL converts text to real only through an
+// explicit cast, so the down file writes `USING "amount"::real`; without it
+// the server refused the ALTER with SQLSTATE 42804 though no value needed a
+// conversion (stokaro/ptah#7490). amount is real again.
+func TestMigrationsDownCastsNullTextBackToANumberE2E(t *testing.T) {
+	for _, surface := range rollbackSurfaces {
+		t.Run(surface.name, func(t *testing.T) {
+			c := qt.New(t)
+			target, dir := textBackToANumber(c, surface, "INSERT INTO prices VALUES (2, NULL);\n")
+
+			result := surface.run(c, target, dir, "", surface.down, nil)
+
+			c.Assert(result.ExitCode, qt.Equals, 0, outcome(result))
+			c.Assert(read(c, target, rollbackAmountRead), qt.Equals, "real:2:")
+		})
+	}
+}
+
+// TestMigrationsDownCastsTextBackToANumberAskedForE2E runs the same down file
+// over a value, with the conversion asked for, so the check lets it run and
+// the cast converts '2.5' to 2.5.
+func TestMigrationsDownCastsTextBackToANumberAskedForE2E(t *testing.T) {
+	for _, surface := range rollbackSurfaces {
+		t.Run(surface.name, func(t *testing.T) {
+			c := qt.New(t)
+			target, dir := textBackToANumber(c, surface, "INSERT INTO prices VALUES (2, '2.5');\n")
+
+			result := surface.run(c, target, dir, "", slices.Concat(surface.down, surface.allow), surface.env)
+
+			c.Assert(result.ExitCode, qt.Equals, 0, outcome(result))
+			c.Assert(read(c, target, rollbackAmountRead), qt.Equals, "real:2:2.5")
+		})
+	}
+}
