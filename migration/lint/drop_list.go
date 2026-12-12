@@ -23,9 +23,11 @@ type dropItem struct {
 // it, `DROP x` would drop a column and `DROP COLUMN a, CONSTRAINT ck` would
 // drop nothing but the column.
 //
-// A clause that opens with a word another clause opens with ends the list;
-// SQL Server takes no other clause in a DROP statement, so such a statement
-// is refused there and the item it would add stays unread.
+// Inside a list only DROP starts another one; every other clause is an item.
+// SQL Server takes no other clause in a DROP statement, and it accepts a
+// word other dialects open a clause with, such as OWNER, LOCK or PERIOD, as
+// a constraint name without brackets: measured on SQL Server 2025, `DROP
+// CONSTRAINT ck_a, owner` drops both. Only PERIOD FOR names the period.
 func dropListItems(w []string) []dropItem {
 	var items []dropItem
 	listing, column := false, false
@@ -36,7 +38,7 @@ func dropListItems(w []string) []dropItem {
 			at, listing, column = start+1, true, false
 		case !listing:
 			continue
-		case start >= len(w) || slices.Contains(clauseOpeners, w[start]) && w[start] != "COLUMN":
+		case start >= len(w):
 			listing = false
 			continue
 		}
@@ -45,7 +47,7 @@ func dropListItems(w []string) []dropItem {
 			column, at = true, at+1
 		case lintkit.HasWordPrefix(w[at:], "CONSTRAINT"):
 			column, at = false, at+1
-		case lintkit.HasWordPrefix(w[at:], "PERIOD"):
+		case lintkit.HasWordPrefix(w[at:], "PERIOD", "FOR"):
 			continue
 		}
 		at = lintkit.SkipIfExists(w, at)

@@ -6,6 +6,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/lintext"
 	"ptah.run/internal/builtintest"
 	"ptah.run/migration/lint"
 )
@@ -95,4 +96,51 @@ func TestLintFS_SQLServerDropListSubjects(t *testing.T) {
 			{Kind: lint.SubjectConstraint, Name: "dk", Parent: "dbo.tt"},
 		},
 	})
+}
+
+// TestLintFS_SQLServerDropListOfAClauseWord pins that a SQL Server DROP list
+// ends only at another DROP. SQL Server accepts, as a constraint name without
+// brackets, each word another dialect opens an ALTER TABLE clause with; read
+// as the end of the list, `owner` in `DROP CONSTRAINT ck_a, owner` was not
+// dropped, and an add-back of ck_a alone exempted the statement.
+func TestLintFS_SQLServerDropListOfAClauseWord(t *testing.T) {
+	words := []string{
+		"owner", "lock", "force", "rename", "modify", "change", "reset", "replica", "validate", "enable",
+		"disable", "algorithm", "attach", "detach", "inherit", "cluster", "period",
+	}
+	for _, word := range words {
+		t.Run(word, func(t *testing.T) {
+			c := qt.New(t)
+			findings, err := lint.LintFS(c.Context(), builtintest.Runtime(), fixture(map[string]string{
+				"0000000001_x.up.sql":   "ALTER TABLE dbo.tt DROP CONSTRAINT ck_a, " + word + ";\n",
+				"0000000001_x.down.sql": "-- restore\n",
+			}), lint.Options{Dialect: "sqlserver"})
+			c.Assert(err, qt.IsNil)
+			dropFindings := slices.DeleteFunc(findings, func(finding lint.Finding) bool {
+				return finding.Rule != "integrity/drop-untyped-constraint"
+			})
+
+			c.Assert(subjectsOf(dropFindings), qt.DeepEquals, [][]lint.Subject{{
+				{Kind: lint.SubjectConstraint, Name: "ck_a", Parent: "dbo.tt"},
+				{Kind: lint.SubjectConstraint, Name: word, Parent: "dbo.tt"},
+			}})
+		})
+	}
+}
+
+// TestAnalyzeFS_SQLServerDropListOfAClauseWordAddedBack_FailurePath pins the
+// regression the reading caused: two CHECKs dropped in one list, the second
+// named by a word another dialect opens a clause with, and only the first
+// added back. The second is lost, so the drop stays reported.
+func TestAnalyzeFS_SQLServerDropListOfAClauseWordAddedBack_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	state := []lintext.BaselineConstraint{
+		{Version: 2, Table: "t", Name: "ck_a", Kind: lintext.BaselineCheck, Check: "([n]<(100))"},
+		{Version: 2, Table: "t", Name: "owner", Kind: lintext.BaselineCheck, Check: "([n]>(0))"},
+	}
+
+	got := analyzeAddedBackOptions(c, "ALTER TABLE t DROP CONSTRAINT ck_a, owner;\n"+
+		"ALTER TABLE t ADD CONSTRAINT ck_a CHECK (([n]<(100)));", readIn("sqlserver", "dbo", state...))
+
+	c.Assert(got, qt.DeepEquals, []string{"integrity/drop-untyped-constraint"})
 }
