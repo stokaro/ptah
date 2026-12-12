@@ -6,6 +6,7 @@ package atlasmigrate
 // through GenerateDiff without a dev database per layout.
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -495,4 +496,51 @@ func TestComposeMigrationArtifacts_LiquibaseEndsANoteWithoutASemicolon(t *testin
 	c.Assert(contents, qt.Contains, "DROP POLICY p ON t;\n"+note+"\n")
 	c.Assert(contents, qt.Contains, "--rollback CREATE POLICY p ON t;\n--rollback "+note+"\n")
 	c.Assert(contents, qt.Not(qt.Contains), note+";")
+}
+
+// TestComposeMigrationArtifacts_EveryLayoutCarriesTheRoundingCheck composes a
+// file that carries a rounding check in every layout and reads it back through
+// [atlasmigrateimport.LoadFS], the conversion `migrate apply` runs a foreign
+// directory through. The migration apply executes keeps the check ahead of the
+// statement, so apply evaluates it on the rows the change would round. The
+// Liquibase layout composes its file from the statements, so it writes the
+// check from Checks after the changeset line (stokaro/ptah#7501).
+func TestComposeMigrationArtifacts_EveryLayoutCarriesTheRoundingCheck(t *testing.T) {
+	const check = "-- +ptah check kind=rounded-values name=\"t.n\" assert=\"SELECT 1\"\n"
+	tests := []struct {
+		name   string
+		format atlasmigrateimport.Format
+		marker string
+	}{
+		{name: "atlas", format: atlasmigrateimport.FormatAtlas, marker: check + "\nALTER TABLE t"},
+		{name: "golang-migrate", format: atlasmigrateimport.FormatGolangMigrate, marker: check + "\nALTER TABLE t"},
+		{name: "flyway", format: atlasmigrateimport.FormatFlyway, marker: check + "\nALTER TABLE t"},
+		{name: "goose", format: atlasmigrateimport.FormatGoose, marker: "-- +goose Up\n" + check + "\nALTER TABLE t"},
+		{name: "dbmate", format: atlasmigrateimport.FormatDBMate, marker: "-- migrate:up\n" + check + "\nALTER TABLE t"},
+		{name: "liquibase", format: atlasmigrateimport.FormatLiquibase, marker: "-1\n" + check + "ALTER TABLE t"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			artifacts, err := composeMigrationArtifacts(tt.format, "round", 20240102030405, []MigrationFileContent{{
+				SQL:               check + "\nALTER TABLE t ALTER COLUMN n TYPE numeric(8,1);",
+				Checks:            check,
+				DownSQL:           "ALTER TABLE t ALTER COLUMN n TYPE numeric(8,3);",
+				Statements:        sqlStatements("ALTER TABLE t ALTER COLUMN n TYPE numeric(8,1)"),
+				ReverseStatements: sqlStatements("ALTER TABLE t ALTER COLUMN n TYPE numeric(8,3)"),
+			}})
+			c.Assert(err, qt.IsNil)
+			dir := fstest.MapFS{}
+			for _, artifact := range artifacts {
+				dir[artifact.Name] = &fstest.MapFile{Data: artifact.Contents}
+			}
+
+			loaded, err := atlasmigrateimport.LoadFS(dir, "composed", tt.format)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(artifacts[0].Contents), qt.Contains, tt.marker)
+			c.Assert(loaded.Entries, qt.HasLen, 1)
+			c.Assert(string(loaded.Entries[0].Data), qt.Matches, `(?s).*`+regexp.QuoteMeta(check)+`.*ALTER TABLE t ALTER COLUMN n TYPE numeric\(8,1\).*`)
+		})
+	}
 }

@@ -272,8 +272,8 @@ server converts each value to what the new type keeps. See
 [A change that rounds stored values](../../direct/plan-and-approve/#a-change-that-rounds-stored-values).
 
 `ptah-compat migrate diff` writes a `-- +ptah check kind=rounded-values` into each
-Atlas-layout file that converts such a column, and with the variable set to `1`
-a note that no check reads the rows instead. `ptah-compat migrate apply` and
+file that converts such a column, in every layout it writes, and with the
+variable set to `1` a note that no check reads the rows instead. `ptah-compat migrate apply` and
 `ptah-compat migrate down` evaluate the check each generated direction carries,
 and refuse the migration while a row would change, with nothing applied.
 Set the variable to `1` and the run

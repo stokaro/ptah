@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"ptah.run/core/difftypes"
-	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/roundingcheck"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/tableref"
@@ -32,15 +31,21 @@ import (
 // whose check cannot be written refuses the file and names the request for the
 // note.
 //
-// Only the Atlas layout carries the check, for the reason
-// [markFileModeRefusals] gives.
+// Every layout carries the check. Measured on PostgreSQL 19, `migrate apply`
+// reads it and refuses the file over a row it would round in a goose,
+// golang-migrate, Flyway, dbmate or Liquibase directory, as in an Atlas one;
+// without it, the same apply rounds 1.234 to 1.2 and exits 0. The tool that
+// owns a foreign layout reads the check as a comment, and the comment above it
+// names the column and what the change does to it. SQL carries the block ahead
+// of its first statement, and Checks holds it for the Liquibase layout, which
+// composes its file from the statements.
 func writeRoundingChecks(
 	dialect string,
 	diff *difftypes.SchemaDiff,
 	opts DiffOptions,
 	contents []MigrationFileContent,
 ) ([]MigrationFileContent, error) {
-	if !opts.WriteRoundingChecks || opts.dirFormat() != atlasmigrateimport.FormatAtlas || len(contents) == 0 {
+	if !opts.WriteRoundingChecks || len(contents) == 0 {
 		return contents, nil
 	}
 	changes := roundingscan.Changes(diff, dialect)
@@ -76,6 +81,7 @@ func writeRoundingChecks(
 			block = checked
 		}
 		contents[i].SQL = withPreamble(contents[i].SQL, block)
+		contents[i].Checks = block
 	}
 	return contents, nil
 }

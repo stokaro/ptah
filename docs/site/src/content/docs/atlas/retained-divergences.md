@@ -2507,11 +2507,13 @@ checks alone. A widening can therefore carry only a down check, which reads
 values written after the up file ran. The rollback's choice also reaches
 verification on `--dev-url`, with or without `--format`.
 
-`ptah-compat migrate diff` writes the check into each Atlas-layout file whose
-statement converts such a column, where the community binary writes the file
-without it. The community binary's `migrate apply` reads the directive as a
-comment, and a file with no such check is applied and rounds as the binary
-rounds. Under `PTAH_ATLAS_STRICT_COMPAT=1` the check is a Ptah directive, so
+`ptah-compat migrate diff` writes the check into each file whose statement
+converts such a column, in every layout it writes: Atlas, golang-migrate, goose,
+Flyway, dbmate and Liquibase. The community binary writes the file without it.
+`ptah-compat migrate apply` reads the check in each of these layouts. The
+community binary's `migrate apply` and the tool that owns a foreign layout read
+the directive as a comment, and a file with no such check is applied and rounds
+as the binary rounds. Under `PTAH_ATLAS_STRICT_COMPAT=1` the check is a Ptah directive, so
 `migrate apply` refuses the file, and `migrate diff` writes the file the binary
 writes, with no check; see
 [A check a generated file carries](../../versioned/integrity-and-safety/#a-check-a-generated-file-carries).
@@ -2535,8 +2537,9 @@ For this schema apply, `ptah-compat` exits `1` where the binary exits `0`.
 
 **Evidence.** `integration/valuerounding/rounding_e2e_test.go`,
 `integration/valuerounding/migrationfile_e2e_test.go`,
-`integration/valuerounding/rollback_file_e2e_test.go` and
-`integration/valuerounding/rollback_waiver_e2e_test.go`
+`integration/valuerounding/rollback_file_e2e_test.go`,
+`integration/valuerounding/rollback_waiver_e2e_test.go` and
+`integration/compat_migrate_diff_layout_rounding_e2e_test.go`
 
 ## A drop that would remove an excluded object
 

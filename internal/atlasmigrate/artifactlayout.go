@@ -333,6 +333,7 @@ func composeLiquibaseArtifact(
 	body.WriteString("\n")
 	fmt.Fprintf(&body, "--changeset %s:%d-1%s\n",
 		liquibaseChangesetAuthor, version, liquibaseChangesetAttributes(content))
+	body.WriteString(ensureTrailingNewline(content.Checks))
 	for _, statement := range content.Statements {
 		if statement.Change != "" {
 			fmt.Fprintf(&body, "%s\n", sqlutil.LineComment(statement.Change))

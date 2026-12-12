@@ -44,6 +44,11 @@ type MigrationFileContent struct {
 	// SQL is the complete forward file content, including any Atlas file
 	// directives.
 	SQL string
+	// Checks is the block of `-- +ptah check` lines SQL carries ahead of its
+	// first statement ([writeRoundingChecks]), and empty for a file that
+	// carries none. The Liquibase layout, which composes its file from
+	// Statements rather than from SQL, writes it after the changeset line.
+	Checks string
 	// DownSQL is the complete rollback file content, rendered exactly as SQL
 	// is. It is empty when the run planned no reverse — which is every run on
 	// the native Atlas layout, whose migration files carry no rollback half at

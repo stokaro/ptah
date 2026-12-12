@@ -120,23 +120,38 @@ func TestWriteRoundingChecks_AnAllowedRoundingWritesTheNote(t *testing.T) {
 
 // TestWriteRoundingChecks_LeavesTheFileAsTheCommunityBinaryWritesIt writes no
 // check where the caller asks for none, which is what strict compatibility
-// asks, and none in a layout another tool applies.
+// asks.
 func TestWriteRoundingChecks_LeavesTheFileAsTheCommunityBinaryWritesIt(t *testing.T) {
-	tests := []struct {
-		name string
-		opts DiffOptions
-	}{
-		{name: "no check asked for", opts: DiffOptions{}},
-		{name: "golang-migrate", opts: DiffOptions{WriteRoundingChecks: true, DirFormat: atlasmigrateimport.FormatGolangMigrate}},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
+	c := qt.New(t)
 
-			got, err := writeRoundingChecks("sqlserver", roundingDiff(), test.opts, roundingFiles(roundingAlter))
+	got, err := writeRoundingChecks("sqlserver", roundingDiff(), DiffOptions{}, roundingFiles(roundingAlter))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(sqlOf(got), qt.DeepEquals, []string{roundingAlter})
+	c.Assert(got[0].Checks, qt.Equals, "")
+}
+
+// TestWriteRoundingChecks_EveryLayoutCarriesTheCheck writes the check in a
+// file of every layout `migrate diff` writes, ahead of its first statement and
+// in Checks for the layout that composes its file from the statements.
+// `migrate apply` reads the check from each; a layout written without it
+// rounds the value with no error (stokaro/ptah#7501).
+func TestWriteRoundingChecks_EveryLayoutCarriesTheCheck(t *testing.T) {
+	for _, format := range []atlasmigrateimport.Format{
+		atlasmigrateimport.FormatAtlas, atlasmigrateimport.FormatGolangMigrate, atlasmigrateimport.FormatGoose,
+		atlasmigrateimport.FormatFlyway, atlasmigrateimport.FormatDBMate, atlasmigrateimport.FormatLiquibase,
+	} {
+		t.Run(string(format), func(t *testing.T) {
+			c := qt.New(t)
+			block, err := roundingcheck.Checked("sqlserver", roundingscan.Changes(roundingDiff(), "sqlserver"))
+			c.Assert(err, qt.IsNil)
+
+			got, err := writeRoundingChecks("sqlserver", roundingDiff(),
+				DiffOptions{WriteRoundingChecks: true, DirFormat: format}, roundingFiles(roundingAlter))
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(sqlOf(got), qt.DeepEquals, []string{roundingAlter})
+			c.Assert(sqlOf(got), qt.DeepEquals, []string{block + "\n" + roundingAlter})
+			c.Assert(got[0].Checks, qt.Equals, block)
 		})
 	}
 }
