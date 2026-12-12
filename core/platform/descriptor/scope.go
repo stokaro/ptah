@@ -18,6 +18,17 @@ type Schemas struct {
 	// false where only the connection can name that schema, and where the
 	// rule has not been measured. It requires DefaultSchema.
 	Implicit bool `json:"implicit,omitempty"`
+	// BareReferenceInSessionSchema reports that the server reads a table a
+	// foreign key references without a schema, as in REFERENCES u, in the
+	// session's default schema, whichever schema holds the referencing
+	// table: SQL Server in the user's default schema, the PostgreSQL family
+	// through the search path. A plan then writes such a reference without
+	// a schema, as declared, and a comparison reads it in the connection's
+	// default schema. A reference that names a schema keeps it. False where
+	// the server reads it in the referencing table's own schema, and where
+	// that has not been measured: a plan resolves the reference against the
+	// declared tables, the referencing table's schema first.
+	BareReferenceInSessionSchema bool `json:"bare_reference_in_session_schema,omitempty"`
 	// ConnectedDatabaseOnly reports that a schema is a database of the server
 	// and a run reaches the one the connection selected, with no URL that
 	// reaches a wider scope. A document that puts anything in another database

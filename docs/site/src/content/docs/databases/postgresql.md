@@ -127,6 +127,16 @@ was taken, keeps its name. A reference to anything else keeps its name and
 resolves where the session finds it: a trigger that runs the built-in
 `suppress_redundant_updates_trigger()` runs the one in `pg_catalog`.
 
+A foreign key reference to a table follows the same rule. `REFERENCES users`
+from a table of `app` reaches the table the session finds along its search
+path, `public.users` under the default one, even beside a table `app.users`.
+The plan writes the reference as declared, and the comparison reads it in the
+connection's current schema, so a second plan finds nothing to change. Write
+`app.users` to reference the table of `app`. Without a connection, as in
+`ptah schema render`, a reference that reaches no declared table in `public`
+is refused, and the refusal names the qualified reference that reaches a
+table of that name in another schema.
+
 - With a `--dev-url` that pins no `search_path`, the name is placed where the
   dev database resolves it, as the community binary reads the desired schema on
   its dev database. A sibling database without the schema `app` resolves it to

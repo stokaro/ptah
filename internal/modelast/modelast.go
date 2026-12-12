@@ -1374,7 +1374,7 @@ func appendFieldForeignKeyConstraintStatements(
 			if fkRef == nil {
 				continue
 			}
-			fkRef.Table = tablelookup.ResolveReference(tables, table, fkRef.Table, identifier.ForDialect(targetPlatform).DefaultSchema)
+			fkRef.Table = tablelookup.WrittenReference(tables, table, fkRef.Table, tablelookup.ScopeOf(targetPlatform, ""))
 			fkRef.OnDelete = field.OnDelete
 			fkRef.OnUpdate = field.OnUpdate
 			fkRef.Deferrable = field.Deferrable
@@ -1409,7 +1409,7 @@ func appendTableForeignKeyConstraintStatements(
 				continue
 			}
 			constraint = schemaprep.WithDefaultConstraintForeignKeyName(table.Name, constraint, targetPlatform)
-			constraint.ForeignTable = tablelookup.ResolveReference(tables, table, constraint.ForeignTable, identifier.ForDialect(targetPlatform).DefaultSchema)
+			constraint.ForeignTable = tablelookup.WrittenReference(tables, table, constraint.ForeignTable, tablelookup.ScopeOf(targetPlatform, ""))
 			node := FromConstraint(constraint)
 			if node == nil {
 				continue

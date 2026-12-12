@@ -238,7 +238,7 @@ func TestFinalize_DeduplicatesEquivalentNormalizedUnnamedForeignKeys(t *testing.
 				StructName:     "Child",
 				Type:           "FOREIGN KEY",
 				Columns:        []string{"parent_id"},
-				ForeignTable:   "parents",
+				ForeignTable:   "app.parents",
 				ForeignColumns: []string{"id"},
 			},
 			{
@@ -262,6 +262,46 @@ func TestFinalize_DeduplicatesEquivalentNormalizedUnnamedForeignKeys(t *testing.
 		ForeignTable:   "app.parents",
 		ForeignColumns: []string{"id"},
 	}})
+	c.Assert(database.Dependencies["app.children"], qt.DeepEquals, []string{"app.parents"})
+}
+
+// TestFinalize_KeepsAReferenceWithoutASchemaAsWritten keeps the foreign key
+// reference parents of a table in app as written, beside one written
+// app.parents. SQL Server and the PostgreSQL family read parents in the
+// session's default schema, MySQL in app, so the two are one key on some
+// targets and two on others, and only the target can resolve them. The
+// dependency graph still orders app.parents first (stokaro/ptah#7459).
+func TestFinalize_KeepsAReferenceWithoutASchemaAsWritten(t *testing.T) {
+	c := qt.New(t)
+	database := &schemamodel.Database{
+		Tables: []schemamodel.Table{
+			{StructName: "Child", Schema: "app", Name: "children"},
+			{StructName: "Parent", Schema: "app", Name: "parents"},
+		},
+		Constraints: []schemamodel.Constraint{
+			{
+				StructName:     "Child",
+				Type:           "FOREIGN KEY",
+				Columns:        []string{"parent_id"},
+				ForeignTable:   "parents",
+				ForeignColumns: []string{"id"},
+			},
+			{
+				StructName:     "Child",
+				Table:          "app.children",
+				Type:           "FOREIGN KEY",
+				Columns:        []string{"parent_id"},
+				ForeignTable:   "app.parents",
+				ForeignColumns: []string{"id"},
+			},
+		},
+	}
+
+	schemamodel.Finalize(database)
+
+	c.Assert(database.Constraints, qt.HasLen, 2)
+	c.Assert(database.Constraints[0].ForeignTable, qt.Equals, "parents")
+	c.Assert(database.Constraints[1].ForeignTable, qt.Equals, "app.parents")
 	c.Assert(database.Dependencies["app.children"], qt.DeepEquals, []string{"app.parents"})
 }
 

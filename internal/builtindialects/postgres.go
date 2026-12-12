@@ -524,6 +524,10 @@ var postgresCatalogNames = []string{
 func postgresSchemas() descriptor.Schemas {
 	return descriptor.Schemas{
 		Selection: descriptor.SchemaSelectionSearchPath, Implicit: true,
+		// Measured on PostgreSQL 17: REFERENCES u from a table of s1
+		// references public.u under the default search path, and s1.u
+		// under search_path s1, public.
+		BareReferenceInSessionSchema: true,
 		// Measured on PostgreSQL 19: the table keeps its row in the
 		// schema it moves to, and none is left under the old name.
 		MoveTable: "ALTER TABLE {table} SET SCHEMA {schema}",

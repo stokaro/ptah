@@ -11,94 +11,167 @@ import (
 
 // TestResolveReference_HappyPath resolves a reference against the tables a
 // document declares. A table declared without a schema sits in the dialect's
-// default schema, so a reference that names that schema finds it, and a bare
-// reference from such a table looks there first. Without the default schema a
-// SQL Server file that declares u and references dbo.u is refused as naming
-// an unknown table (stokaro/ptah#7404).
+// default schema, so a reference that names that schema finds it. Without the
+// default schema a SQL Server file that declares u and references dbo.u is
+// refused as naming an unknown table (stokaro/ptah#7404).
+//
+// A bare reference is read as the target reads it. SQL Server and the
+// PostgreSQL family read it in the session's default schema, so from a table
+// of s2 it finds dbo.u beside s2.u, and nothing where the default schema holds
+// no such table. A plan that finds s2.u writes REFERENCES [s2].[u], and the
+// next comparison reads the bare declaration as dbo.u (stokaro/ptah#7459).
+// Elsewhere the referencing table's own schema is looked in first.
 func TestResolveReference_HappyPath(t *testing.T) {
 	u := schemamodel.Table{Name: "u"}
 	dboU := schemamodel.Table{Schema: "dbo", Name: "u"}
 	s2U := schemamodel.Table{Schema: "s2", Name: "u"}
 	c := schemamodel.Table{Name: "c"}
 	s2C := schemamodel.Table{Schema: "s2", Name: "c"}
+	session := tablelookup.Scope{DefaultSchema: "dbo", BareInSession: true}
+	own := tablelookup.Scope{DefaultSchema: "dbo"}
 	tests := []struct {
-		name          string
-		tables        []schemamodel.Table
-		current       schemamodel.Table
-		reference     string
-		defaultSchema string
-		want          string
+		name      string
+		tables    []schemamodel.Table
+		current   schemamodel.Table
+		reference string
+		scope     tablelookup.Scope
+		want      string
 	}{
 		{
-			name:          "the default schema names a table declared without one",
-			tables:        []schemamodel.Table{u, c},
-			current:       c,
-			reference:     "dbo.u",
-			defaultSchema: "dbo",
-			want:          "u",
+			name:      "the default schema names a table declared without one",
+			tables:    []schemamodel.Table{u, c},
+			current:   c,
+			reference: "dbo.u",
+			scope:     session,
+			want:      "u",
 		},
 		{
-			name:          "from a table of another schema",
-			tables:        []schemamodel.Table{u, s2C},
-			current:       s2C,
-			reference:     "dbo.u",
-			defaultSchema: "dbo",
-			want:          "u",
+			name:      "from a table of another schema",
+			tables:    []schemamodel.Table{u, s2C},
+			current:   s2C,
+			reference: "dbo.u",
+			scope:     session,
+			want:      "u",
 		},
 		{
-			name:          "a table declared in the default schema is preferred",
-			tables:        []schemamodel.Table{dboU, c},
-			current:       c,
-			reference:     "dbo.u",
-			defaultSchema: "dbo",
-			want:          "dbo.u",
+			name:      "a table declared in the default schema is preferred",
+			tables:    []schemamodel.Table{dboU, c},
+			current:   c,
+			reference: "dbo.u",
+			scope:     session,
+			want:      "dbo.u",
 		},
 		{
-			name:          "a dialect without a default schema keeps the reference",
-			tables:        []schemamodel.Table{u, c},
-			current:       c,
-			reference:     "dbo.u",
-			defaultSchema: "",
-			want:          "dbo.u",
+			name:      "a dialect without a default schema keeps the reference",
+			tables:    []schemamodel.Table{u, c},
+			current:   c,
+			reference: "dbo.u",
+			scope:     tablelookup.Scope{},
+			want:      "dbo.u",
 		},
 		{
-			name:          "another schema keeps the reference",
-			tables:        []schemamodel.Table{u, c},
-			current:       c,
-			reference:     "s2.u",
-			defaultSchema: "dbo",
-			want:          "s2.u",
+			name:      "another schema keeps the reference",
+			tables:    []schemamodel.Table{u, c},
+			current:   c,
+			reference: "s2.u",
+			scope:     session,
+			want:      "s2.u",
 		},
 		{
-			name:          "a bare reference from a table without a schema looks in the default schema",
-			tables:        []schemamodel.Table{dboU, s2U, c},
-			current:       c,
-			reference:     "u",
-			defaultSchema: "dbo",
-			want:          "dbo.u",
+			name:      "a bare reference from a table without a schema looks in the default schema",
+			tables:    []schemamodel.Table{dboU, s2U, c},
+			current:   c,
+			reference: "u",
+			scope:     own,
+			want:      "dbo.u",
 		},
 		{
-			name:          "a bare reference two schemas hold stays ambiguous without a default schema",
-			tables:        []schemamodel.Table{dboU, s2U, c},
-			current:       c,
-			reference:     "u",
-			defaultSchema: "",
-			want:          "u",
+			name:      "a bare reference two schemas hold stays ambiguous without a default schema",
+			tables:    []schemamodel.Table{dboU, s2U, c},
+			current:   c,
+			reference: "u",
+			scope:     tablelookup.Scope{},
+			want:      "u",
 		},
 		{
-			name:          "a bare reference from a table of a schema finds that schema's table",
-			tables:        []schemamodel.Table{dboU, s2U, s2C},
-			current:       s2C,
-			reference:     "u",
-			defaultSchema: "dbo",
-			want:          "s2.u",
+			name:      "a bare reference from a table of a schema finds that schema's table where the target reads it there",
+			tables:    []schemamodel.Table{dboU, s2U, s2C},
+			current:   s2C,
+			reference: "u",
+			scope:     own,
+			want:      "s2.u",
+		},
+		{
+			name:      "a bare reference from a table of a schema finds the session's table",
+			tables:    []schemamodel.Table{dboU, s2U, s2C},
+			current:   s2C,
+			reference: "u",
+			scope:     session,
+			want:      "dbo.u",
+		},
+		{
+			name:      "a bare reference from a table of a schema finds the table declared without a schema",
+			tables:    []schemamodel.Table{u, s2U, s2C},
+			current:   s2C,
+			reference: "u",
+			scope:     session,
+			want:      "u",
+		},
+		{
+			name:      "a bare reference the session's schema does not hold stays unresolved",
+			tables:    []schemamodel.Table{s2U, s2C},
+			current:   s2C,
+			reference: "u",
+			scope:     session,
+			want:      "u",
+		},
+		{
+			name:      "the session's own default schema",
+			tables:    []schemamodel.Table{dboU, s2U, c},
+			current:   c,
+			reference: "u",
+			scope:     tablelookup.Scope{DefaultSchema: "s2", BareInSession: true},
+			want:      "s2.u",
 		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := tablelookup.ResolveReference(test.tables, test.current, test.reference, test.defaultSchema)
+			got := tablelookup.ResolveReference(test.tables, test.current, test.reference, test.scope)
+
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestWrittenReference writes the reference a plan puts in REFERENCES. Where
+// the target reads a bare reference in the session's default schema, the plan
+// writes the reference as declared: bare stays bare, so the server reads it
+// where it reads the declaration, and dbo.u stays dbo.u, since a session whose
+// default schema is not dbo creates a table declared without a schema
+// elsewhere (stokaro/ptah#7457, stokaro/ptah#7459). Elsewhere it writes the
+// declared table the reference finds.
+func TestWrittenReference(t *testing.T) {
+	u := schemamodel.Table{Name: "u"}
+	s2U := schemamodel.Table{Schema: "s2", Name: "u"}
+	s2C := schemamodel.Table{Schema: "s2", Name: "c"}
+	tests := []struct {
+		name      string
+		reference string
+		scope     tablelookup.Scope
+		want      string
+	}{
+		{name: "bare, read in the session's schema", reference: "u", scope: tablelookup.Scope{DefaultSchema: "dbo", BareInSession: true}, want: "u"},
+		{name: "qualified, read in the session's schema", reference: "dbo.u", scope: tablelookup.Scope{DefaultSchema: "dbo", BareInSession: true}, want: "dbo.u"},
+		{name: "bare, read in the table's schema", reference: "u", scope: tablelookup.Scope{DefaultSchema: "dbo"}, want: "s2.u"},
+		{name: "qualified with the default schema, read in the table's schema", reference: "dbo.u", scope: tablelookup.Scope{DefaultSchema: "dbo"}, want: "u"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := tablelookup.WrittenReference([]schemamodel.Table{u, s2U, s2C}, s2C, test.reference, test.scope)
 
 			c.Assert(got, qt.Equals, test.want)
 		})

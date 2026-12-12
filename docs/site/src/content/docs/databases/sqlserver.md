@@ -48,6 +48,18 @@ read as `dbo`'s:
 ptah db read --db-url "sqlserver://sa:$SA_PASSWORD@localhost:1433?database=app&schema=audit&encrypt=disable"
 ```
 
+A foreign key reference written without a schema is read by the same rule.
+SQL Server finds `REFERENCES u` in the default schema of the connection's user,
+whichever schema holds the referencing table, so from `s1.t2` it reaches
+`dbo.u` beside a table `s1.u`. Ptah writes the reference as the file writes it
+and compares the key with the table of that schema. Write `s1.u` to reference
+the table of `s1`. A reference written with a schema keeps it:
+`REFERENCES dbo.u` stays `[dbo].[u]` for a table declared as `u`, since a user
+whose default schema is `app` creates that table as `app.u`. Without a
+connection, a reference written without a schema is looked up in `dbo`, and
+`ptah schema render` refuses one that reaches no declared table, naming the
+qualified reference that reaches a table of that name in another schema.
+
 The parameter does not change where the server creates a name written
 without a schema: that stays the default schema of the connection's user. A
 URL whose `schema` parameter names another schema reads that schema, so Ptah
@@ -1097,7 +1109,9 @@ row the table took in between. A constraint the migration created disabled,
 alone or with its table, is dropped by the rollback without being checked. A
 constraint the database held disabled and the migration dropped or replaced
 is added back the same way a plan creates one, without checking the rows,
-and disabled. A `CHECK` whose name the server chose is added back without a
+and disabled.
+
+A `CHECK` whose name the server chose is added back without a
 name, so the server of the database the rollback runs on names it, and the
 statement that disables it looks the name up: the `CHECK` of the table the
 server named, with the definition read, enabled and not trusted, which is the

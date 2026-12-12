@@ -177,7 +177,7 @@ func resolveDocumentTableName(tables []schemamodel.Table, owner schemamodel.Tabl
 	}
 	// Every table of a document sits in a schema block, so no table is
 	// declared without a schema for a default schema to place.
-	resolved, ok := tableref.Parse(tablelookup.ResolveReference(tables, owner, name, ""))
+	resolved, ok := tableref.Parse(tablelookup.ResolveReference(tables, owner, name, tablelookup.Scope{}))
 	if !ok || !resolved.Qualified || resolved.Schema == owner.Schema {
 		return name
 	}

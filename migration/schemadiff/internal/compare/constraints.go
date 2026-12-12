@@ -15,6 +15,7 @@ import (
 	"ptah.run/internal/exprkey"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/tablelookup"
 )
 
 // Constraints compares constraint definitions between generated and database schemas.
@@ -218,6 +219,7 @@ func pairedConstraints(
 	// name, whichever form declares its counterpart; see
 	// [fieldLevelConstraints.has] for why none is excused by its column.
 	recordSynthesized(genConstraints, synthesizeFieldLevelForeignKeyConstraints(desired, database, semantics), dialect, semantics)
+	resolveReferencesInTheirTablesSchema(genConstraints, desired, dialect, semantics)
 
 	dbConstraints = collectDatabaseConstraints(
 		desired,
@@ -232,6 +234,38 @@ func pairedConstraints(
 	pairGeneratedNameUniques(genConstraints, dbConstraints, semantics)
 
 	return genConstraints, dbConstraints
+}
+
+// resolveReferencesInTheirTablesSchema resolves the reference of each declared
+// foreign key written without a schema against the declared tables, the
+// referencing table's schema first, on a target that reads it there, as the
+// plan resolves it ([tablelookup.ResolveReference]). MySQL reads REFERENCES t of
+// a table app.y as app.t. On SQL Server and the PostgreSQL family the reference
+// stays as written and keys in the session's default schema, where the server
+// reads it and the plan writes it (stokaro/ptah#7459).
+func resolveReferencesInTheirTablesSchema(
+	constraints map[tableMemberKey]schemamodel.Constraint,
+	desired *schemamodel.Database,
+	dialect string,
+	semantics identifier.Semantics,
+) {
+	scope := tablelookup.ScopeOf(dialect, semantics.DefaultSchema)
+	if scope.BareInSession {
+		return
+	}
+	for key, constraint := range constraints {
+		if constraint.ForeignTable == "" {
+			continue
+		}
+		index := slices.IndexFunc(desired.Tables, func(table schemamodel.Table) bool {
+			return table.QualifiedName() == constraint.Table
+		})
+		if index < 0 {
+			continue
+		}
+		constraint.ForeignTable = tablelookup.ResolveReference(desired.Tables, desired.Tables[index], constraint.ForeignTable, scope)
+		constraints[key] = constraint
+	}
 }
 
 // collectDatabaseConstraints keys the database's constraints by table and name,

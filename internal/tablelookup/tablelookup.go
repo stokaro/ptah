@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/tableref"
@@ -44,25 +46,69 @@ func Declared(tables []schemamodel.Table, reference string) (int, error) {
 		ptaherr.ErrInvalidAttributeValue, reference, strings.Join(schemas, " and "))
 }
 
+// Scope is how a target reads the table a foreign key references.
+type Scope struct {
+	// DefaultSchema is the schema the target creates a table declared
+	// without one in, and empty for a dialect with none.
+	DefaultSchema string
+	// BareInSession reports that the target reads a reference written
+	// without a schema in the session's default schema, whichever schema
+	// holds the referencing table
+	// ([descriptor.Schemas.BareReferenceInSessionSchema]).
+	BareInSession bool
+}
+
+// ScopeOf is the scope of dialect. defaultSchema is the default schema the
+// session reported, where the caller read it from a connection; empty takes
+// the dialect's fixed one, which is the session's unless the connection
+// names another.
+func ScopeOf(dialect, defaultSchema string) Scope {
+	described, _ := platform.Lookup(dialect)
+	return Scope{
+		DefaultSchema: cmp.Or(defaultSchema, identifier.ForDialect(dialect).DefaultSchema),
+		BareInSession: described.Schemas.BareReferenceInSessionSchema,
+	}
+}
+
 // ResolveReference returns the canonical identity of a referenced table when
-// the reference can be resolved without guessing.
+// the reference can be resolved without guessing: the qualified name of the
+// declared table the target reads it as, or else the reference as written.
+// It decides which declared table a key depends on, never the text a plan
+// writes ([WrittenReference]).
 //
-// defaultSchema is the schema the dialect places a table declared without one
-// in, and empty for a dialect with none. A table declared without a schema
-// and a reference that names defaultSchema are one table: SQL Server creates
-// u in dbo, so REFERENCES dbo.u finds it. A table declared in defaultSchema
-// under that name is preferred, and a reference written without a schema from
-// a table declared without one looks in defaultSchema first too.
-func ResolveReference(tables []schemamodel.Table, current schemamodel.Table, reference, defaultSchema string) string {
+// A table declared without a schema and a reference that names
+// scope.DefaultSchema are one table: SQL Server creates u in dbo, so
+// REFERENCES dbo.u finds it. A table declared in the default schema under
+// that name is preferred.
+//
+// A reference written without a schema is read as the target reads it.
+// Where scope.BareInSession holds, that is the default schema: the table
+// declared without a schema, or else the one declared in the default schema,
+// and no other, since SQL Server reads REFERENCES u from a table of s1 as
+// dbo.u beside a table s1.u. Elsewhere the referencing table's own schema is
+// looked in first, and then any single table of that name.
+func ResolveReference(tables []schemamodel.Table, current schemamodel.Table, reference string, scope Scope) string {
 	ref, ok := tableref.Parse(reference)
 	if !ok {
 		return reference
 	}
+	defaultSchema := scope.DefaultSchema
 	if ref.Qualified {
 		if resolved, found := declaredInDefaultSchema(tables, ref, defaultSchema); found {
 			return resolved
 		}
 		return schemamodel.QualifyTableName(ref.Schema, ref.Name)
+	}
+	if scope.BareInSession {
+		if resolved, found := declaredInDefaultSchema(tables, tableref.Ref{Schema: defaultSchema, Name: ref.Name, Qualified: true}, defaultSchema); found {
+			return resolved
+		}
+		for _, table := range tables {
+			if table.Schema == "" && table.Name == ref.Name {
+				return table.QualifiedName()
+			}
+		}
+		return reference
 	}
 
 	for _, table := range tables {
@@ -85,6 +131,42 @@ func ResolveReference(tables []schemamodel.Table, current schemamodel.Table, ref
 		return match
 	}
 	return reference
+}
+
+// WrittenReference is the reference a plan writes for the table reference
+// names from current. Where scope.BareInSession holds, it is the reference
+// as declared: written without a schema, the target reads it in the
+// session's default schema, as it reads the declaration, and written with
+// one, it names that schema whatever the session's default is. REFERENCES
+// dbo.u stays dbo.u for a table u declared without a schema, since a session
+// whose default schema is not dbo creates u elsewhere. Elsewhere it is the
+// declared table [ResolveReference] finds.
+func WrittenReference(tables []schemamodel.Table, current schemamodel.Table, reference string, scope Scope) string {
+	ref, ok := tableref.Parse(reference)
+	if !ok || !scope.BareInSession {
+		return ResolveReference(tables, current, reference, scope)
+	}
+	return schemamodel.QualifyTableName(ref.Schema, ref.Name)
+}
+
+// SessionSchemaHint is the clause a refusal of reference as naming no
+// declared table adds where scope reads a reference without a schema in the
+// session's default schema and the document declares a table of that name in
+// another schema: it names the qualified reference that reaches that table.
+// It is empty otherwise.
+func SessionSchemaHint(tables []schemamodel.Table, reference string, scope Scope) string {
+	ref, ok := tableref.Parse(reference)
+	if !ok || ref.Qualified || !scope.BareInSession {
+		return ""
+	}
+	for _, table := range tables {
+		if table.Name == ref.Name && table.Schema != "" && table.Schema != scope.DefaultSchema {
+			return fmt.Sprintf("; the target reads a reference without a schema in the session's default schema %s, "+
+				"and the schema declares %s in %s: write %s to name it",
+				cmp.Or(scope.DefaultSchema, "of the connection"), ref.Name, table.Schema, table.QualifiedName())
+		}
+	}
+	return ""
 }
 
 // declaredInDefaultSchema finds the table a reference qualified with

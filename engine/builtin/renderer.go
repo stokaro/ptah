@@ -3006,7 +3006,7 @@ func mysqlForeignKeyTableParticipants(database schemamodel.Database, defaultSche
 			database.Tables,
 			*owner,
 			schemaprep.ParseForeignKeyReference(field.Foreign).Table,
-			defaultSchema,
+			tablelookup.Scope{DefaultSchema: defaultSchema},
 		))
 	}
 	for _, constraint := range database.Constraints {
@@ -3015,7 +3015,7 @@ func mysqlForeignKeyTableParticipants(database schemamodel.Database, defaultSche
 		}
 		owner := constraintOwnerTable(database.Tables, constraint)
 		add(owner)
-		add(referencedTable(database.Tables, *owner, constraint.ForeignTable, defaultSchema))
+		add(referencedTable(database.Tables, *owner, constraint.ForeignTable, tablelookup.Scope{DefaultSchema: defaultSchema}))
 	}
 	return participants
 }
@@ -3180,7 +3180,7 @@ func (v foreignKeyValidation) fieldKeys() ([]foreignKeyBinding, error) {
 			return nil, invalidSchemaForeignKeyError(v.dialect, err.Error())
 		}
 		reference := schemaprep.ParseForeignKeyReference(field.Foreign)
-		target := referencedTable(v.database.Tables, *owner, reference.Table, identifier.ForDialect(v.dialect).DefaultSchema)
+		target := referencedTable(v.database.Tables, *owner, reference.Table, tablelookup.ScopeOf(v.dialect, ""))
 		if target == nil && referencesUndescribedSchema(v.database, v.dialect, reference.Table) {
 			continue
 		}
@@ -3188,7 +3188,8 @@ func (v foreignKeyValidation) fieldKeys() ([]foreignKeyBinding, error) {
 			return nil, invalidSchemaForeignKeyError(
 				v.dialect,
 				fmt.Sprintf("field %q references unknown table %q", field.Name, reference.Table)+
-					sqlident.NamesakeHint(v.dialect, "table", reference.Table, tableNames(v.database.Tables)),
+					sqlident.NamesakeHint(v.dialect, "table", reference.Table, tableNames(v.database.Tables))+
+					tablelookup.SessionSchemaHint(v.database.Tables, reference.Table, tablelookup.ScopeOf(v.dialect, "")),
 			)
 		}
 		referencedColumns := reference.ReferencedColumns()
@@ -3245,7 +3246,7 @@ func (v foreignKeyValidation) constraintKeys() ([]foreignKeyBinding, error) {
 			return nil, invalidSchemaForeignKeyError(v.dialect, err.Error())
 		}
 		columns := constraint.ForeignColumnsOrDefault()
-		target := referencedTable(v.database.Tables, *owner, constraint.ForeignTable, identifier.ForDialect(v.dialect).DefaultSchema)
+		target := referencedTable(v.database.Tables, *owner, constraint.ForeignTable, tablelookup.ScopeOf(v.dialect, ""))
 		if target == nil && referencesUndescribedSchema(v.database, v.dialect, constraint.ForeignTable) {
 			continue
 		}
@@ -3253,7 +3254,8 @@ func (v foreignKeyValidation) constraintKeys() ([]foreignKeyBinding, error) {
 			return nil, invalidSchemaForeignKeyError(
 				v.dialect,
 				fmt.Sprintf("constraint %q references unknown table %q", constraint.Name, constraint.ForeignTable)+
-					sqlident.NamesakeHint(v.dialect, "table", constraint.ForeignTable, tableNames(v.database.Tables)),
+					sqlident.NamesakeHint(v.dialect, "table", constraint.ForeignTable, tableNames(v.database.Tables))+
+					tablelookup.SessionSchemaHint(v.database.Tables, constraint.ForeignTable, tablelookup.ScopeOf(v.dialect, "")),
 			)
 		}
 		if err := validateSchemaForeignKeyColumns(
@@ -3858,11 +3860,10 @@ func constraintOwnerTable(tables []schemamodel.Table, constraint schemamodel.Con
 	return nil
 }
 
-// referencedTable finds the declared table reference names from owner, with
-// defaultSchema the schema the dialect places a table declared without one in
-// ([tablelookup.ResolveReference]).
-func referencedTable(tables []schemamodel.Table, owner schemamodel.Table, reference, defaultSchema string) *schemamodel.Table {
-	resolved := tablelookup.ResolveReference(tables, owner, reference, defaultSchema)
+// referencedTable finds the declared table reference names from owner, as
+// the target reads it under scope ([tablelookup.ResolveReference]).
+func referencedTable(tables []schemamodel.Table, owner schemamodel.Table, reference string, scope tablelookup.Scope) *schemamodel.Table {
+	resolved := tablelookup.ResolveReference(tables, owner, reference, scope)
 	for i := range tables {
 		if tables[i].QualifiedName() == resolved {
 			return &tables[i]

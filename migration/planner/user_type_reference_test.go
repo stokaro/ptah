@@ -218,41 +218,53 @@ func TestCompare_ACreatedColumnIsTypedByTheComparisonsVocabulary(t *testing.T) {
 // TestCompare_AForeignKeyResolvesAgainstTheComparisonsTables is the reference
 // half of the vocabulary assertion above.
 //
-// A foreign key names the table it points at, and the declaration says which
-// schema that table lives in. A child in `app` referencing `parents` means
-// `app.parents`, and resolving it needs the declared table list — which a
-// creation cannot carry, because the referenced table is usually one the diff
-// does not touch.
+// A foreign key names the table it points at, and the target says which schema
+// a reference without one reaches. On MySQL a child in `app` referencing
+// `parents` means `app.parents`, and resolving it needs the declared table
+// list -- which a creation cannot carry, because the referenced table is
+// usually one the diff does not touch. PostgreSQL reads the same reference in
+// the session's default schema, so the plan writes it as declared, and the
+// next comparison keys it where the server put it (stokaro/ptah#7459).
 //
 // Driving the comparison is the point: the hand-built rows elsewhere supply the
 // list themselves, so they pin that the planner USES it, not that a real plan
 // has it.
 func TestCompare_AForeignKeyResolvesAgainstTheComparisonsTables(t *testing.T) {
-	c := qt.New(t)
-
-	desired := &schemamodel.Database{
-		Tables: []schemamodel.Table{
-			{StructName: "Parent", Name: "parents", Schema: "app"},
-			{StructName: "Child", Name: "children", Schema: "app"},
-		},
-		Fields: []schemamodel.Field{
-			{StructName: "Parent", Name: "id", Type: "SERIAL", Primary: true},
-			{StructName: "Child", Name: "id", Type: "SERIAL", Primary: true},
-			{StructName: "Child", Name: "parent_id", Type: "INTEGER", Foreign: "parents(id)"},
-		},
+	tests := []struct {
+		dialect string
+		want    string
+	}{
+		{dialect: platform.MySQL, want: "REFERENCES `app`.`parents`"},
+		{dialect: platform.Postgres, want: `REFERENCES "parents"`},
 	}
+	for _, test := range tests {
+		t.Run(test.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			desired := &schemamodel.Database{
+				Tables: []schemamodel.Table{
+					{StructName: "Parent", Name: "parents", Schema: "app"},
+					{StructName: "Child", Name: "children", Schema: "app"},
+				},
+				Fields: []schemamodel.Field{
+					{StructName: "Parent", Name: "id", Type: "INTEGER", Primary: true},
+					{StructName: "Child", Name: "id", Type: "INTEGER", Primary: true},
+					{StructName: "Child", Name: "parent_id", Type: "INTEGER", Foreign: "parents(id)"},
+				},
+			}
 
-	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, &catalog.Database{}, platform.Postgres, must.Must(builtin.New())))
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, &catalog.Database{}, test.dialect, must.Must(builtin.New())))
 
-	c.Assert(diff.DeclaredTables, qt.HasLen, 2,
-		qt.Commentf("the comparison carries the declared tables a reference resolves against"))
+			c.Assert(diff.DeclaredTables, qt.HasLen, 2,
+				qt.Commentf("the comparison carries the declared tables a reference resolves against"))
 
-	sql, err := planner.GenerateSchemaDiffSQL(
-		context.Background(), must.Must(builtin.New()),
-		diff, platform.Postgres,
-	)
+			sql, err := planner.GenerateSchemaDiffSQL(
+				context.Background(), must.Must(builtin.New()),
+				diff, test.dialect,
+			)
 
-	c.Assert(err, qt.IsNil)
-	c.Assert(sql, qt.Contains, `REFERENCES "app"."parents"`,
-		qt.Commentf("the reference resolves to the schema the declaration puts the parent in\n%s", sql))
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Contains, test.want,
+				qt.Commentf("the reference reaches the table the target reads it as\n%s", sql))
+		})
+	}
 }

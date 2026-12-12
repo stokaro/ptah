@@ -242,6 +242,7 @@ func (p *Planner) addForeignKeyConstraintsForNewTables(result []ast.Node, diff *
 		result,
 		diff.TablesAdded.Qualified(diff.DeclaredUserTypes, p.targetDialect()).InDependencyOrder(),
 		diff.DeclaredTables,
+		tablelookup.ScopeOf(p.targetDialect(), diff.EffectiveIdentifierSemantics(p.targetDialect()).DefaultSchema),
 	)
 }
 
@@ -257,10 +258,11 @@ func (p *Planner) addForeignKeyConstraints(
 	result []ast.Node,
 	creations difftypes.TableChanges,
 	declaredTables []schemamodel.Table,
+	scope tablelookup.Scope,
 ) []ast.Node {
 	for _, creation := range creations {
-		result = p.addRegularForeignKeys(result, creation, declaredTables)
-		result = p.addSelfReferencingForeignKeys(result, creation, declaredTables)
+		result = p.addRegularForeignKeys(result, creation, declaredTables, scope)
+		result = p.addSelfReferencingForeignKeys(result, creation, declaredTables, scope)
 	}
 
 	return result
@@ -271,6 +273,7 @@ func (p *Planner) addRegularForeignKeys(
 	result []ast.Node,
 	creation difftypes.TableCreation,
 	declaredTables []schemamodel.Table,
+	scope tablelookup.Scope,
 ) []ast.Node {
 	table := creation.Table
 	for _, field := range creation.Fields {
@@ -283,10 +286,10 @@ func (p *Planner) addRegularForeignKeys(
 			continue
 		}
 		fkRef := astForeignKeyReference(parsed)
-		fkRef.Table = tablelookup.ResolveReference(declaredTables, table, fkRef.Table, identifier.ForDialect(p.targetDialect()).DefaultSchema)
-		if fkRef.Table == table.QualifiedName() {
+		if tablelookup.ResolveReference(declaredTables, table, fkRef.Table, scope) == table.QualifiedName() {
 			continue
 		}
+		fkRef.Table = tablelookup.WrittenReference(declaredTables, table, fkRef.Table, scope)
 		withFieldForeignKeyClauses(fkRef, field)
 		result = append(result, p.createForeignKeyAlterStatement(table.QualifiedName(), foreignKeyName(table.Name, field), []string{field.Name}, fkRef))
 	}
@@ -298,13 +301,14 @@ func (p *Planner) addSelfReferencingForeignKeys(
 	result []ast.Node,
 	creation difftypes.TableCreation,
 	declaredTables []schemamodel.Table,
+	scope tablelookup.Scope,
 ) []ast.Node {
 	table := creation.Table
 	for _, selfRefFK := range creation.SelfReferencingForeignKeys {
 		parsed := schemaprep.ParseForeignKeyReference(selfRefFK.Foreign)
 		if parsed != nil {
 			fkRef := astForeignKeyReference(parsed)
-			fkRef.Table = tablelookup.ResolveReference(declaredTables, table, fkRef.Table, identifier.ForDialect(p.targetDialect()).DefaultSchema)
+			fkRef.Table = tablelookup.WrittenReference(declaredTables, table, fkRef.Table, scope)
 			fkRef.OnDelete = selfRefFK.OnDelete
 			fkRef.OnUpdate = selfRefFK.OnUpdate
 			result = append(result, p.createForeignKeyAlterStatement(table.QualifiedName(), selfReferencingForeignKeyName(table.Name, selfRefFK), []string{selfRefFK.FieldName}, fkRef))

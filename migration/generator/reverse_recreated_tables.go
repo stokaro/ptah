@@ -176,7 +176,7 @@ func recreatedForeignKeyName(prior *schemamodel.Database, table schemamodel.Tabl
 	}
 	// The prior schema is a database read, which names the schema of every
 	// table it holds alike, so no default schema joins two spellings here.
-	if tablelookup.ResolveReference(prior.Tables, table, ref.Table, "") == table.QualifiedName() {
+	if tablelookup.ResolveReference(prior.Tables, table, ref.Table, tablelookup.Scope{}) == table.QualifiedName() {
 		return "", false
 	}
 	if field.ForeignKeyName != "" {
