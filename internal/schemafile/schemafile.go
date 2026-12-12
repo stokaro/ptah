@@ -278,8 +278,12 @@ func gateSchemaScope(ctx context.Context, opts Options, paths []string, load fun
 	}
 	if topLevel {
 		// A primary key name on an engine whose grammar has no named primary
-		// key is dropped where the key is created, so it is refused whatever
-		// format declared it.
+		// key is dropped where the key is created, so a load that names its
+		// dialect refuses it whatever format declared it. A load with no
+		// dialect cannot tell; the render refuses the name per target
+		// (internal/modelast) and the comparison per server
+		// (migration/schemadiff), which a desired state from --schema-cmd or
+		// an external schema reaches too.
 		if err := schemaprep.ValidatePrimaryKeyNames(db, opts.Dialect); err != nil {
 			return nil, err
 		}

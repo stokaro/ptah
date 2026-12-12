@@ -43,6 +43,10 @@ func PrimaryKeyNameRefusal(dialect, name string) string {
 // primary key ([descriptor.Comparison.PrimaryKeyUnnamed]), as on ClickHouse.
 // The error wraps [ErrPrimaryKeyNameLost].
 //
+// A schema file load that names its dialect, the render for each target and
+// the comparison against each server call it, so a name is refused whichever
+// way the desired state arrives.
+//
 // It follows the engine's grammar, as a SQL file is read in it. MySQL and
 // MariaDB accept CONSTRAINT items_pk PRIMARY KEY (id) and name the key
 // PRIMARY, so a SQL or DBML file naming the key there loads, as the statement

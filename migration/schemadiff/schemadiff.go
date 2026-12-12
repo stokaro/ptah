@@ -513,6 +513,12 @@ func validateDeclaredBeforeComparison(
 	if err := schemaprep.ValidateCheckNamesAs(desired, info.Dialect, info.IdentifierSemantics.Normalize(info.Dialect)); err != nil {
 		return err
 	}
+	// A primary key name the server's grammar has no place for would be
+	// dropped by the plan's CREATE TABLE, whichever source produced the
+	// desired state: a schema file, --schema-cmd or an external schema.
+	if err := schemaprep.ValidatePrimaryKeyNames(desired, info.Dialect); err != nil {
+		return err
+	}
 	// So does a second key over one column list, where the server holds one.
 	if err := schemaprep.ValidateKeyColumnLists(desired, info.Dialect); err != nil {
 		return err
