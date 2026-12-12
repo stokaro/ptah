@@ -95,11 +95,17 @@ func (c Cleanup) DropTail() string {
 	return tail
 }
 
-// RelationDropTail is the end of a DROP TABLE or DROP VIEW that Ptah's own
-// cleanup runs on the engine: " RESTRICT" where Restrict holds, then
-// [Cleanup.DropTail]. RESTRICT comes first because it belongs to the drop
-// itself, and SYNC and the drop settings end every drop of the cleanup. The
-// zero value answers "".
+// RelationDropTail is the end of each DROP TABLE and DROP VIEW in the plan a
+// scoped cleanup of the user's objects runs on the engine, as `schema clean`
+// does: " RESTRICT" where Restrict holds, then [Cleanup.DropTail]. RESTRICT
+// comes first because it belongs to the drop itself, and SYNC and the drop
+// settings end every drop of the cleanup. The zero value answers "".
+//
+// A DROP TABLE of a table Ptah created for its own use, such as the revision
+// table a shadow replay leaves or the sentinel a capability probe writes, ends
+// with [Cleanup.DropTail] alone. Each engine that sets Restrict refuses
+// dependents on a DROP that names no CASCADE, so the keyword changes no
+// outcome there; the plan writes it so the statement a reader reviews says so.
 func (c Cleanup) RelationDropTail() string {
 	if c.Restrict {
 		return " RESTRICT" + c.DropTail()
