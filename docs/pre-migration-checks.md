@@ -113,6 +113,10 @@ narrows before it shows the plan and again right before the statement that
 converts it, and refuses while a row would change, under the same rounding
 choice.
 
+A change of `real` to `text` is the same case for a conversion Ptah reads no
+values of: the up file keeps every value, and the down file casts the text back
+to `real`, so its check refuses while the column holds a value that is not NULL.
+
 A check of kind `rounded-values` or `time-zone-loss` is evaluated a second time
 where the body converts the column it names, under a table lock that keeps
 writers out until the conversion has run, so a row written after the first

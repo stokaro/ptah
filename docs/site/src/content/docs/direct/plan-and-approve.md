@@ -558,6 +558,9 @@ user's, while `"numeric"` and `"float8"` are PostgreSQL's types. MySQL's `FLOAT(
 so a conversion to one counts the same way, unless it keeps every value. Declare a type
 Ptah reads, or ask for the change with `--allow-value-rounding`.
 
+A generated down file reads its direction the same way: `real` declared `text` converts
+every value going up, and its down file, which casts the text back, carries the check.
+
 Text or bytes declared as a number or a time counts the same way: the server parses
 each value, and `'0.1234567891'` reads `0.123457` under MySQL's `FLOAT` and
 `0.12345679` under ClickHouse's `Float32`, while no type of the column says how many
