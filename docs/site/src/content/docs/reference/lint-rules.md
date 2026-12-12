@@ -104,7 +104,9 @@ rename, so it asks for no starting state and never prints the notice.
 
 `integrity/drop-untyped-constraint`, `integrity/drop-check` and
 `integrity/drop-primary-key` read the starting state to learn whether a
-constraint the file drops and adds back comes back as it was.
+constraint the file drops and adds back comes back as it was. A drop that
+cascades, such as `DROP CONSTRAINT p_pkey CASCADE`, stays reported, since it
+also drops the foreign keys that reference the key.
 `integrity/drop-foreign-key` asks for it only for a drop the file adds a
 foreign key back for under the same name. Any other foreign key drop is
 reported from the text alone, and the notice above does not name the rule for
