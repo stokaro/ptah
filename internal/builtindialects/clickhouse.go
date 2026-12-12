@@ -295,6 +295,13 @@ func clickHouse() descriptor.Dialect {
 			// which columns a table holds NOT NULL
 			// (schemapreparation.Table.ColumnNullability).
 			PrimaryKeyNullable: true,
+			// A primary key is the PRIMARY KEY clause of a MergeTree table,
+			// or its ORDER BY where the clause is left out, and takes no
+			// name. Measured on 26.11 and 24.10, CREATE TABLE refuses
+			// CONSTRAINT pk PRIMARY KEY (id) with a syntax error (code 62),
+			// and system.tables reports the key as primary_key, an
+			// expression.
+			PrimaryKeyUnnamed: true,
 			// ClickHouse stores a default with every operation it groups in
 			// parentheses, 1 + 2 * 3 as 1 + (2 * 3), so a default is compared
 			// as the operations internal/precedence reads.

@@ -227,16 +227,19 @@ func (w *transactionWriter) IsDryRun() bool { return w.writer.IsDryRun() }
 // DropAllTables destroys, whatever its engine, with what decides how and when
 // it is dropped: the engine and the creation statement say whether it is a
 // view, a dictionary or a table, and the loading dependents name the objects
-// the server refuses to keep without it. Both pinned lines, 24.10 and 26.11,
-// carry the two loading_dependent columns. An empty database parameter stands
-// for the connection's current database, which DropAllTables cleans.
+// the server refuses to keep without it. The UUID and the engine of the
+// database name the storage table of a materialized view
+// ([viewStorageName]). Both pinned lines, 24.10 and 26.11, carry the two
+// loading_dependent columns and take the join. An empty database parameter
+// stands for the connection's current database, which DropAllTables cleans.
 const cleanupObjectsQuery = `
-	SELECT database, name, engine, create_table_query,
-	       loading_dependent_database, loading_dependent_table, toString(uuid)
-	FROM system.tables
-	WHERE database = if(? = '', currentDatabase(), ?)
-	  AND is_temporary = 0
-	ORDER BY name
+	SELECT t.database, t.name, t.engine, t.create_table_query,
+	       t.loading_dependent_database, t.loading_dependent_table, toString(t.uuid), d.engine
+	FROM system.tables AS t
+	INNER JOIN system.databases AS d ON d.name = t.database
+	WHERE t.database = if(? = '', currentDatabase(), ?)
+	  AND t.is_temporary = 0
+	ORDER BY t.name
 `
 
 // cleanupDropTail ends every drop of a cleanup: SYNC, so the drop returns
@@ -287,26 +290,21 @@ type cleanupObject struct {
 // plain view do not hold the table they read, and drop in any order.
 //
 // Within that order views go first, and as whole objects, after one table: the
-// storage table a materialized view owns in an Atomic database,
-// ".inner_id.<the view's UUID>" ([storagePriority]). 24.10 drops that table
-// under the server's max_table_size_to_drop when DROP VIEW drops it, whatever
-// the statement's SETTINGS say. Dropped first, the storage leaves the view in
-// system.tables, and measured on server 26.7.3.19 a SELECT from the view then
-// fails with "Table ... does not exist. (UNKNOWN_TABLE)"; the DROP VIEW that
-// follows removes it. A view created with TO INNER UUID names its storage
-// the same way: measured on 24.10 and 26.11, the storage of a view whose UUID
-// is u, created with TO INNER UUID 'i', is ".inner_id.u" and carries the UUID
-// i as its own. Every other storage table, listed too, is skipped by IF
-// EXISTS after DROP VIEW removed it with its view. No other storage name is
-// derived: in an Ordinary database a materialized view "mv" created with TO
-// owns no storage at all, while ".inner.mv" is what a storage-owning view of
-// that name WOULD be called, so a real table spelled that way -- the view's
-// own TO target included -- would be dropped before the view reading it.
-// Measured on 26.7.3.19:
-//
-//	CREATE TABLE wf9d_ord2.`.inner.mv` (c UInt64) ENGINE = MergeTree ORDER BY tuple()
-//	CREATE MATERIALIZED VIEW wf9d_ord2.mv TO wf9d_ord2.`.inner.mv` AS SELECT …
-//	-> both accepted; system.tables reports ".inner.mv" MergeTree and "mv" MaterializedView
+// storage table a materialized view owns ([storagePriority]), named
+// ".inner_id.<the view's UUID>" in an Atomic database and ".inner.<the view's
+// name>" in an Ordinary one ([viewStorageName]). 24.10 drops that table under
+// the server's max_table_size_to_drop when DROP VIEW drops it, whatever the
+// statement's SETTINGS say, and so does 26.11 in an Ordinary database: there
+// DROP VIEW of a view holding a row fails with code 359 on ".inner.<name>" on
+// both lines. Dropped first, the storage leaves the view in system.tables, and
+// measured on server 26.7.3.19 a SELECT from the view then fails with "Table
+// ... does not exist. (UNKNOWN_TABLE)"; the DROP VIEW that follows removes it.
+// A view created with TO INNER UUID names its storage the same way: measured
+// on 24.10 and 26.11, the storage of a view whose UUID is u, created with TO
+// INNER UUID 'i', is ".inner_id.u" and carries the UUID i as its own. A view
+// created with TO <table> owns no storage, whatever its target is called, so
+// a user's table named like a storage table, the view's own TO target
+// included, is a table, dropped after the views.
 //
 // The cleanup catalog's plan, which a scoped cleanup runs, and
 // DropDatabaseRealm drop in this order too, from the same inventory
@@ -352,13 +350,13 @@ func readCleanupObjects(ctx context.Context, q dbreset.Querier, database string)
 	var objects []cleanupObject
 	owners := make(map[string]string)
 	for rows.Next() {
-		var database, name, engine, createSQL, uuid string
+		var database, name, engine, createSQL, uuid, databaseEngine string
 		var dependentDatabases, dependentNames []string
-		if err := rows.Scan(&database, &name, &engine, &createSQL, &dependentDatabases, &dependentNames, &uuid); err != nil {
+		if err := rows.Scan(&database, &name, &engine, &createSQL, &dependentDatabases, &dependentNames, &uuid, &databaseEngine); err != nil {
 			return nil, fmt.Errorf("clickhouse: scan object to drop: %w", err)
 		}
-		if engine == "MaterializedView" && uuid != zeroUUID {
-			owners[innerStoragePrefix+uuid] = name
+		if storage := viewStorageName(engine, createSQL, name, uuid, databaseEngine); storage != "" {
+			owners[storage] = name
 		}
 		dropKind, priority := cleanupDropKind(engine, createSQL)
 		object := cleanupObject{
@@ -387,14 +385,50 @@ func readCleanupObjects(ctx context.Context, q dbreset.Querier, database string)
 	return objects, nil
 }
 
+// viewStorageName names the storage table a materialized view owns, from the
+// view's row of [cleanupObjectsQuery], and returns "" for every other object
+// and for a view that owns none.
+//
+// A view owns storage only when its stored statement carries a storage
+// engine rather than a TO target. Measured on 26.11 and 24.10, the server
+// stores a view created with ENGINE, and one created with TO INNER UUID,
+// with `ENGINE = ...` and no TO, and a view created with TO <table> with
+// that TO, whatever the target is called: a view whose target is a table
+// the user named ".inner_id.<the view's UUID>", or ".inner.<the view's name>"
+// in an Ordinary database, owns no storage, and the table is the user's.
+//
+// The name comes from the engine of the view's database: an Ordinary
+// database names the storage ".inner.<the view's name>", and every other
+// database that gives the view a UUID, Atomic and Replicated, names it
+// ".inner_id.<the view's UUID>". Measured on both lines, an Ordinary database
+// gives every object the UUID of zeros, and a view of another engine with
+// that UUID has no storage name to derive.
+func viewStorageName(engine, createSQL, name, uuid, databaseEngine string) string {
+	if engine != "MaterializedView" {
+		return ""
+	}
+	if _, storageEngine := storedViewStorage(createSQL); !storageEngine {
+		return ""
+	}
+	switch {
+	case databaseEngine == ordinaryDatabaseEngine:
+		return ordinaryStoragePrefix + name
+	case uuid != zeroUUID:
+		return innerStoragePrefix + uuid
+	default:
+		return ""
+	}
+}
+
 // innerStoragePrefix and the UUID of a materialized view name the table that
-// holds its rows in an Atomic database, where the view owns one. zeroUUID is
-// the UUID of every object of an Ordinary database, where the storage is
-// named after the view instead, and is not derived: a real table can carry
-// that name ([Writer.DropAllTables]).
+// holds its rows in a database that gives the view a UUID, and
+// ordinaryStoragePrefix and the view's name name it in an Ordinary database,
+// which gives every object the UUID zeroUUID ([viewStorageName]).
 const (
-	innerStoragePrefix = ".inner_id."
-	zeroUUID           = "00000000-0000-0000-0000-000000000000"
+	innerStoragePrefix     = ".inner_id."
+	ordinaryStoragePrefix  = ".inner."
+	ordinaryDatabaseEngine = "Ordinary"
+	zeroUUID               = "00000000-0000-0000-0000-000000000000"
 )
 
 // storagePriority ranks a materialized view's storage table before every

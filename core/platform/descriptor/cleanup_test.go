@@ -91,13 +91,49 @@ func TestCleanupDropTail(t *testing.T) {
 			cleanup: descriptor.Cleanup{Sync: true, DropSettings: "SETTINGS a = 0, b = 0"},
 			want:    " SYNC SETTINGS a = 0, b = 0",
 		},
-		{name: "RESTRICT is left to the drop of an object", cleanup: descriptor.Cleanup{Restrict: true}, want: ""},
+		{name: "RESTRICT is left to the drop of a relation", cleanup: descriptor.Cleanup{Restrict: true}, want: ""},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
 			c.Assert(test.cleanup.DropTail(), qt.Equals, test.want)
+		})
+	}
+}
+
+// The end of a DROP TABLE or DROP VIEW composes RESTRICT with the end of
+// every drop: a descriptor with both keeps its SYNC and its drop settings
+// after RESTRICT rather than losing them to it.
+func TestCleanupRelationDropTail(t *testing.T) {
+	tests := []struct {
+		name    string
+		cleanup descriptor.Cleanup
+		want    string
+	}{
+		{name: "the zero value", want: ""},
+		{name: "RESTRICT alone", cleanup: descriptor.Cleanup{Restrict: true}, want: " RESTRICT"},
+		{
+			name:    "SYNC and the settings alone",
+			cleanup: descriptor.Cleanup{Sync: true, DropSettings: "SETTINGS a = 0"},
+			want:    " SYNC SETTINGS a = 0",
+		},
+		{
+			name:    "RESTRICT, then SYNC and the settings",
+			cleanup: descriptor.Cleanup{Restrict: true, Sync: true, DropSettings: "SETTINGS a = 0, b = 0"},
+			want:    " RESTRICT SYNC SETTINGS a = 0, b = 0",
+		},
+		{
+			name:    "RESTRICT and the settings without SYNC",
+			cleanup: descriptor.Cleanup{Restrict: true, DropSettings: "SETTINGS a = 0"},
+			want:    " RESTRICT SETTINGS a = 0",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(test.cleanup.RelationDropTail(), qt.Equals, test.want)
 		})
 	}
 }

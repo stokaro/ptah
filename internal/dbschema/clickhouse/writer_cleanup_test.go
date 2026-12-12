@@ -679,15 +679,15 @@ func databaseRealmInventoryQuery(database string, rows ...[]driver.Value) sqlMoc
 	}
 }
 
-// realmInventoryRow is one row of the reset's inventory of database: an
-// object whose UUID is uuid, which the objects named by dependents in the
-// same database need to load.
+// realmInventoryRow is one row of the reset's inventory of database, an
+// Atomic database: an object whose UUID is uuid, which the objects named by
+// dependents in the same database need to load.
 func realmInventoryRow(database, name, engine, createSQL, uuid string, dependents ...string) []driver.Value {
 	databases := make([]string, 0, len(dependents))
 	for range dependents {
 		databases = append(databases, database)
 	}
-	return []driver.Value{database, name, engine, createSQL, databases, append(make([]string, 0), dependents...), uuid}
+	return []driver.Value{database, name, engine, createSQL, databases, append(make([]string, 0), dependents...), uuid, "Atomic"}
 }
 
 func databaseRealmPreflightQueries(

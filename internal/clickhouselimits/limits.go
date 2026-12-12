@@ -20,9 +20,9 @@ import (
 // as changed, leaves nothing behind: measured on 26.11 and 24.10, a server
 // value of 1 for both fails DROP TABLE ... SYNC of a table with a row with
 // code 359, and DROP TABLE, DROP VIEW, DROP DICTIONARY and DROP DATABASE run
-// under the clause. A READONLY constraint of the session's settings profile,
-// or readonly = 1, refuses the override with code 452 on both lines unless it
-// holds the value 0.
+// under the clause. A READONLY constraint of the session's settings profile
+// that holds a value other than 0, or a MIN constraint above 0, refuses the
+// override with code 452 on both lines, and readonly = 1 with code 164.
 var DropSizeSettings = []string{"max_table_size_to_drop", "max_partition_size_to_drop"}
 
 // Kind says which way a limit's value is stricter and what its 0 means, or

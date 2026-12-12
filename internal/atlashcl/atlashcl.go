@@ -1613,16 +1613,23 @@ func (p *parser) parsePrimaryKey(block *hclsyntax.Block) (primaryKeySpec, error)
 	return spec, nil
 }
 
-// refusePrimaryKeyLabel refuses a primary_key label on a dialect whose server
-// gives every primary key a name of its own
-// ([descriptor.Comparison.PrimaryKeyName]): MySQL and MariaDB call each one
-// PRIMARY whatever the statement wrote, so the name would be dropped where
-// the key is created, without a word. A label spelling the server's own name
-// asks for nothing it loses.
+// refusePrimaryKeyLabel refuses a primary_key label on a dialect whose
+// server keeps no name the label could give the key, so the name would be
+// dropped where the key is created, without a word: one that gives every
+// primary key a name of its own ([descriptor.Comparison.PrimaryKeyName]), as
+// MySQL and MariaDB call each one PRIMARY whatever the statement wrote, and
+// one whose primary key has no name at all
+// ([descriptor.Comparison.PrimaryKeyUnnamed]), as ClickHouse's is a clause of
+// the table. A label spelling the server's own name asks for nothing it loses.
 func (p *parser) refusePrimaryKeyLabel(block *hclsyntax.Block, label string) error {
 	described, ok := platform.Lookup(p.dialect)
-	if !ok || described.Comparison.PrimaryKeyName == "" ||
-		strings.EqualFold(label, described.Comparison.PrimaryKeyName) {
+	switch {
+	case !ok:
+		return nil
+	case described.Comparison.PrimaryKeyUnnamed:
+		return p.blockError(block, "primary_key label %q: %s keeps no name for a primary key, which is a clause of "+
+			"the table, so the key cannot carry the name; remove the label", label, p.dialect)
+	case described.Comparison.PrimaryKeyName == "" || strings.EqualFold(label, described.Comparison.PrimaryKeyName):
 		return nil
 	}
 	return p.blockError(block, "primary_key label %q: %s names every primary key %s, so the key cannot carry the name; remove the label",

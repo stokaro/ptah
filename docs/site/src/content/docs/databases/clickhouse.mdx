@@ -774,8 +774,8 @@ The other settings of 26.11 whose names speak of a dialect, a parser or a
 syntax replay by their type: the `enable_*_dialect` settings and
 `polyglot_dialect` only enable or tune a value of `dialect`; `max_query_size`,
 `max_parser_depth` and `max_parser_backtracks` are limits whose breach fails
-the statement; `readonly` makes later writes fail, which fails the replay, and
-`readonly = 1` is refused with the session (see the drop size limits below).
+the statement; and a session with `readonly` at 1 or 2 is refused before the
+history runs (see the drop size limits below).
 
 ### Settings of the dev connection
 
@@ -889,15 +889,27 @@ clause the drop of the revision table fails with code 359 and every object
 stays.
 
 On 24.10, `DROP VIEW` of a materialized view drops its storage table under the
-server's value whatever the statement's `SETTINGS` say, so every cleanup drops
-that table first, with the clause: the reset, a scoped `schema clean` and the
-dev cleanup after a replay. The storage of a view created with `TO INNER UUID`
-is named after the view's own UUID too, and goes the same way.
+server's value whatever the statement's `SETTINGS` say, and so do both lines in
+an `Ordinary` database, so every cleanup drops that table first, with the
+clause: the reset, a scoped `schema clean` and the dev cleanup after a replay.
+A view owns storage when the server stores it with an engine rather than a `TO`
+target, as it stores a view created with `TO INNER UUID`. The storage is
+named `.inner_id.<the view's UUID>` in an `Atomic` database and
+`.inner.<the view's name>` in an `Ordinary` one. A view created with
+`TO <table>` owns no storage, whatever the table is called, so a table the
+user named like a storage table is dropped as a table, and a scoped clean that
+selects only the view keeps it.
 
-A session that cannot change either setting,
-because a `READONLY` constraint of the user's settings profile or
-`readonly = 1` holds it at a value other than 0, is refused before the history
-runs, since both lines refuse the override there with code 452.
+Before the history runs, the replay runs the cleanup's clause on the dev
+session itself, as `SELECT toUInt64(getSetting('readonly')) SETTINGS
+max_table_size_to_drop = 0, max_partition_size_to_drop = 0`, so the check and
+the cleanup cannot disagree. A session the server refuses the clause on is
+refused with the server's code and message: a `READONLY` constraint of the
+user's settings profile, or a `MIN` constraint above 0, fails it with code 452
+on both lines, and `readonly = 1` fails it with code 164. A session at
+`readonly = 2` runs the clause but cannot create the revision table, which the
+server refuses with code 164, so it is refused at the same point with that
+reason.
 
 Every allowed limit was run on both lines over that history, set in the URL at
 its smallest value and at larger ones, and leaves nothing behind. A value low
@@ -972,10 +984,16 @@ a `System` engine nor of the `MergeTree` family, and refuses a read of one,
 however the statement names it: after `FROM`, through `loop`, or as the target
 of a `Buffer` or an `Alias` table. `merge()` and a `Merge` table pick tables by
 a pattern, so either over such a database is refused while it holds one of
-those tables. These include the server's own views and `Proxy` tables, which
-the replay cannot tell from a user's: a view a user creates in
-`INFORMATION_SCHEMA` has the same engine, UUID, metadata path and modification
-time as the server's views there.
+those tables.
+
+These include the server's own views and `Proxy` tables, such as
+`INFORMATION_SCHEMA.TABLES`, on a run that trusts its SQL too, and the
+refusal says why: the replay cannot tell them from a user's. A view a user
+creates in `INFORMATION_SCHEMA` has the same engine, UUID, metadata path,
+data path and modification time as the server's views there. The server
+writes `SQL SECURITY INVOKER` into the stored statement of its own views, and a
+user who writes that clause gets it too. A user can also drop one of the
+server's views there and create another under its name.
 
 `EXECUTE AS` is refused on every run, with or without such a limit. On 26.11 it
 runs the statements after it, or the statement it holds, as another user,
@@ -1047,7 +1065,7 @@ Some settings change the read itself, and the replay names them where it can:
   24.10 (code 396); the clean check, as `max_rows_in_set=4` does (code 191);
   the cleanup listing; or the shadow catalog read, as `max_columns_to_read=10`
   does (code 161). It can stop the write of a revision too, as
-  `max_memory_usage=1` does on 24.10 and `readonly=2` on both lines. Every
+  `max_memory_usage=1` does on 24.10. Every
   read and statement of the connection runs through the connector, so each of
   these errors names the URL's limits and the profile the same way, and says
   whether the limit stopped a read or a statement. A memory error (code 241)
@@ -1099,6 +1117,11 @@ the comparison reads the key columns from those clauses as the server does: the
 `PRIMARY KEY` clause, or `ORDER BY` without one, and every column either names,
 inside an expression too. A table identical to its SQL or YAML declaration
 therefore compares as identical.
+
+A primary key has no name on ClickHouse: the server refuses
+`CONSTRAINT pk PRIMARY KEY (id)` with a syntax error, code 62. So an HCL
+`primary_key` block with a label, such as `primary_key "items_pk"`, is
+refused before anything is planned, rather than read as an unnamed key.
 
 Membership in the key does not make a column `NOT NULL`. ClickHouse refuses a
 key element whose value can be NULL: a `Nullable` column on its own, such as

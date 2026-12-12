@@ -81,13 +81,18 @@ import (
 // the target of a Buffer or an Alias table ([reach]). merge() and a Merge
 // table pick tables by a pattern, so over a catalog database either is
 // refused while the session lists any table of it. The server's own tables of
-// other engines, its views and Proxy tables among them, are refused with them:
-// the guard cannot tell them from a user's table of the same engine. Measured
-// on 26.11 and 24.10, a view a user creates in INFORMATION_SCHEMA has the
-// engine of the server's views there, a UUID of zeros, an empty metadata path
-// and a modification time of 1970, as they do, and a user can drop a view of
-// the server there and create another of the same name, so neither a column
-// of system.tables nor a name tells the two apart.
+// other engines, its views and Proxy tables among them, are refused with them,
+// INFORMATION_SCHEMA.TABLES on a run that trusts its SQL included, and the
+// refusal says why: the guard cannot tell them from a user's table of the same
+// engine. Measured on 26.11 and 24.10, a view a user creates in
+// INFORMATION_SCHEMA has the engine of the server's views there, a UUID of
+// zeros, an empty metadata path, no data path, has_own_data 0 and a
+// modification time of 1970, as they do. The one difference in the row is the
+// SQL SECURITY INVOKER the server writes into the stored statement of its own
+// views, and a user who writes that clause gets it too. A user can also drop a
+// view of the server there, INFORMATION_SCHEMA.STATISTICS for one, and create
+// another of the same name, which stands until the server restarts. So neither
+// a column of system.tables nor a name tells the two apart.
 
 // remoteTableFunctions are the table functions, lower case, that send a query
 // to another server as the user the call names: remote, remoteSecure,

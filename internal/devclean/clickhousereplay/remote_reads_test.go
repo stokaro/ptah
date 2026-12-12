@@ -91,7 +91,7 @@ func TestSessionGuardValidate_FailurePathRemoteRead(t *testing.T) {
 			name:      "a Distributed table a user created in system",
 			changed:   distinct,
 			statement: "INSERT INTO t SELECT DISTINCT x FROM system.d",
-			wantErr: fmt.Sprintf(outside, `system\.d, a table of the server's catalog the guard cannot tell is local,`,
+			wantErr: fmt.Sprintf(outside, `system\.d, a table of the server's catalog the guard cannot tell is local,`+catalogWhy,
 				"max_rows_in_distinct",
 			),
 		},
@@ -99,7 +99,23 @@ func TestSessionGuardValidate_FailurePathRemoteRead(t *testing.T) {
 			name:      "a view a user created in INFORMATION_SCHEMA",
 			changed:   distinct,
 			statement: "INSERT INTO t SELECT DISTINCT x FROM INFORMATION_SCHEMA.v",
-			wantErr: fmt.Sprintf(outside, `INFORMATION_SCHEMA\.v, a table of the server's catalog the guard cannot tell is local,`,
+			wantErr: fmt.Sprintf(outside, `INFORMATION_SCHEMA\.v, a table of the server's catalog the guard cannot tell is local,`+catalogWhy,
+				"max_rows_in_distinct",
+			),
+		},
+		{
+			name:      "the server's own INFORMATION_SCHEMA.TABLES",
+			changed:   distinct,
+			statement: "INSERT INTO t SELECT DISTINCT table_name FROM INFORMATION_SCHEMA.TABLES",
+			wantErr: fmt.Sprintf(outside, `INFORMATION_SCHEMA\.TABLES, a table of the server's catalog the guard cannot tell is local,`+catalogWhy,
+				"max_rows_in_distinct",
+			),
+		},
+		{
+			name:      "the server's own information_schema.tables",
+			changed:   distinct,
+			statement: "INSERT INTO t SELECT DISTINCT table_name FROM information_schema.tables",
+			wantErr: fmt.Sprintf(outside, `information_schema\.tables, a table of the server's catalog the guard cannot tell is local,`+catalogWhy,
 				"max_rows_in_distinct",
 			),
 		},
@@ -107,43 +123,43 @@ func TestSessionGuardValidate_FailurePathRemoteRead(t *testing.T) {
 			name:      "merge over a catalog database that holds a table a user created",
 			changed:   distinct,
 			statement: "INSERT INTO t SELECT DISTINCT x FROM merge('system', '^d$')",
-			wantErr:   fmt.Sprintf(outside, `database system, which holds a table of the server's catalog the guard cannot tell is local,`, "max_rows_in_distinct"),
+			wantErr:   fmt.Sprintf(outside, `database system, which holds a table of the server's catalog the guard cannot tell is local,`+catalogWhy, "max_rows_in_distinct"),
 		},
 		{
 			name:      "a Merge table over a catalog database that holds a table a user created",
 			changed:   distinct,
 			statement: "CREATE TABLE m (x UInt64) ENGINE = Merge('system', '^d$')",
-			wantErr:   fmt.Sprintf(outside, `database system, which holds a table of the server's catalog the guard cannot tell is local,`, "max_rows_in_distinct"),
+			wantErr:   fmt.Sprintf(outside, `database system, which holds a table of the server's catalog the guard cannot tell is local,`+catalogWhy, "max_rows_in_distinct"),
 		},
 		{
 			name:      "loop over a table a user created in system",
 			changed:   distinct,
 			statement: "INSERT INTO t SELECT DISTINCT x FROM loop('system', 'd')",
-			wantErr:   fmt.Sprintf(outside, `system\.d, a table of the server's catalog the guard cannot tell is local,`, "max_rows_in_distinct"),
+			wantErr:   fmt.Sprintf(outside, `system\.d, a table of the server's catalog the guard cannot tell is local,`+catalogWhy, "max_rows_in_distinct"),
 		},
 		{
 			name:      "an Alias table of a table a user created in system",
 			changed:   distinct,
 			statement: "CREATE TABLE al ENGINE = Alias('system', 'd')",
-			wantErr:   fmt.Sprintf(outside, `system\.d, a table of the server's catalog the guard cannot tell is local,`, "max_rows_in_distinct"),
+			wantErr:   fmt.Sprintf(outside, `system\.d, a table of the server's catalog the guard cannot tell is local,`+catalogWhy, "max_rows_in_distinct"),
 		},
 		{
 			name:      "an Alias table of a qualified table a user created in system",
 			changed:   distinct,
 			statement: "CREATE TABLE al ENGINE = Alias(system.d)",
-			wantErr:   fmt.Sprintf(outside, `system\.d, a table of the server's catalog the guard cannot tell is local,`, "max_rows_in_distinct"),
+			wantErr:   fmt.Sprintf(outside, `system\.d, a table of the server's catalog the guard cannot tell is local,`+catalogWhy, "max_rows_in_distinct"),
 		},
 		{
 			name:      "a Buffer table over a table a user created in system",
 			changed:   distinct,
 			statement: "CREATE TABLE bf (x UInt64) ENGINE = Buffer('system', 'd', 1, 10, 100, 10000, 1000000, 10000000, 100000000)",
-			wantErr:   fmt.Sprintf(outside, `system\.d, a table of the server's catalog the guard cannot tell is local,`, "max_rows_in_distinct"),
+			wantErr:   fmt.Sprintf(outside, `system\.d, a table of the server's catalog the guard cannot tell is local,`+catalogWhy, "max_rows_in_distinct"),
 		},
 		{
 			name:      "a table created as a table a user created in system",
 			changed:   distinct,
 			statement: "CREATE TABLE c AS system.d",
-			wantErr:   fmt.Sprintf(outside, `system\.d, a table of the server's catalog the guard cannot tell is local,`, "max_rows_in_distinct"),
+			wantErr:   fmt.Sprintf(outside, `system\.d, a table of the server's catalog the guard cannot tell is local,`+catalogWhy, "max_rows_in_distinct"),
 		},
 		{
 			name:      "a table of another database renamed into the dev database",
@@ -250,7 +266,8 @@ func TestSessionGuardValidate_FailurePathRemoteRead(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			guard := sessionGuard(c, printingServer{
-				sent: new([]string), changed: test.changed, tableFunctions: serverTableFunctions, catalog: serverCatalog,
+				sent: new([]string), changed: test.changed, tableFunctions: serverTableFunctions,
+				catalog: serverCatalog + serverViews,
 			})
 
 			err := guard.Validate(test.statement, replay.Scope{Database: "ptah_dev", TrustedSQL: true})
@@ -263,11 +280,19 @@ func TestSessionGuardValidate_FailurePathRemoteRead(t *testing.T) {
 
 // serverTableFunctions is the server's list of table functions the guard
 // reads: futureRemote is one the guard does not classify. serverCatalog is its
-// list of the tables a user created in its catalog databases.
+// list of the tables a user created in its catalog databases, and
+// serverViews the server's own views of INFORMATION_SCHEMA in both
+// spellings, which the same list holds alike.
 const (
 	serverTableFunctions = "remote\nnumbers\nfutureremote"
 	serverCatalog        = "system.d\nINFORMATION_SCHEMA.v"
+	serverViews          = "\nINFORMATION_SCHEMA.TABLES\ninformation_schema.tables"
 )
+
+// catalogWhy is the reason a refusal of a table of the server's catalog
+// gives, after the table, for the guard's not telling it from a user's.
+const catalogWhy = ` since a user can create a table or a view in that database, or replace one of the server's, ` +
+	`and no column of system\.tables tells the server's own from a user's,`
 
 // A run that trusts its SQL replays a read through another server, and an
 // object outside the dev database, where the session bounds no limit an

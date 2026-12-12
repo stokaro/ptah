@@ -379,42 +379,79 @@ func TestSessionGuardValidateSession_FailurePathLimit(t *testing.T) {
 	}
 }
 
-// Ptah's cleanup lifts the drop sizes on each DROP with a SETTINGS clause, so
-// a session that cannot change one, at a value other than 0, is refused on
-// every run: a table larger than the limit would stay behind. The read lists
-// what a READONLY constraint of the profile or readonly = 1 holds.
-func TestSessionGuardValidateSession_FailurePathFixedDropSize(t *testing.T) {
-	const refusal = `the dev session cannot change %s, which a ` +
-		`READONLY constraint of the settings profile of the connection's user, or readonly = 1, holds at a value ` +
-		`other than 0, and Ptah's cleanup lifts it on each DROP with SETTINGS max_table_size_to_drop = 0, ` +
-		`max_partition_size_to_drop = 0, so a table larger than the limit would stay behind after the replay; give ` +
-		`the dev connection a user whose settings profile lets the setting change or holds it at 0`
+// The guard asks the server whether the cleanup's drops can run on the
+// session by running the cleanup's own SETTINGS clause, so a session the
+// server refuses the clause on is refused before the history runs, on every
+// run, with the server's reason: a READONLY constraint and a MIN constraint
+// above 0 of the profile fail it with code 452, and readonly = 1 with code
+// 164. A session where the clause runs at readonly = 2 is refused too: the
+// replay creates tables, which the server refuses there.
+func TestSessionGuardValidateSession_FailurePathDropSettings(t *testing.T) {
+	const refused = `the server refuses SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0, which ` +
+		`Ptah's cleanup ends each DROP with, on the dev session \(code %d: %s\), so a table larger than the limit ` +
+		`would stay behind after the replay; give the dev connection a user whose settings profile lets both ` +
+		`settings change to 0, with no READONLY constraint and no MIN constraint above 0, and leave readonly out ` +
+		`of the dev URL and the profile`
+	const readOnly = `the dev session is read-only \(readonly = 2\), and the replay creates its revision table and ` +
+		`the history's objects, which the server refuses in read-only mode with code 164; leave readonly out of ` +
+		`the dev URL and of the settings profile of the connection's user`
 	tests := []struct {
-		name  string
-		fixed string
+		name     string
+		readonly uint64
+		err      error
+		wantErr  string
 	}{
-		{name: "the table drop size", fixed: "max_table_size_to_drop"},
-		{name: "both drop sizes", fixed: "max_partition_size_to_drop, max_table_size_to_drop"},
+		{
+			name:    "a MIN constraint above 0",
+			err:     &clickhousedriver.Exception{Code: 452, Message: "Setting max_table_size_to_drop shouldn't be less than 1"},
+			wantErr: fmt.Sprintf(refused, 452, "Setting max_table_size_to_drop shouldn't be less than 1"),
+		},
+		{
+			name:    "a READONLY constraint",
+			err:     &clickhousedriver.Exception{Code: 452, Message: "Setting max_partition_size_to_drop should not be changed"},
+			wantErr: fmt.Sprintf(refused, 452, "Setting max_partition_size_to_drop should not be changed"),
+		},
+		{
+			name:    "readonly = 1",
+			err:     &clickhousedriver.Exception{Code: 164, Message: "Cannot modify 'max_table_size_to_drop' setting in readonly mode"},
+			wantErr: fmt.Sprintf(refused, 164, "Cannot modify 'max_table_size_to_drop' setting in readonly mode"),
+		},
+		{name: "readonly = 2", readonly: 2, wantErr: readOnly},
 	}
 	for _, trusted := range []bool{false, true} {
 		for _, test := range tests {
 			t.Run(fmt.Sprintf("%s trusted=%t", test.name, trusted), func(t *testing.T) {
 				c := qt.New(t)
-				server := printingServer{sent: new([]string), fixedDropSizes: test.fixed}
+				server := printingServer{sent: new([]string), readonly: test.readonly, dropSettingsErr: test.err}
 
 				err := validateSession(c, server, replay.Scope{Database: "ptah_dev", TrustedSQL: trusted})
 
-				c.Assert(err, qt.ErrorMatches, fmt.Sprintf(refusal, test.fixed))
+				c.Assert(err, qt.ErrorMatches, test.wantErr)
 				c.Assert(err, qt.ErrorIs, replay.ErrRefused)
 			})
 		}
 	}
 }
 
-// The guard refuses a session that cannot change a drop size the cleanup
-// lifts, so the drop sizes it reads are the ones the cleanup's SETTINGS clause
-// sets to 0.
-func TestDropSizesTheGuardReadsAreTheOnesTheCleanupLifts(t *testing.T) {
+// A probe that fails for any other reason is no refusal: the guard reports
+// the failed read, with the hints of a failed read after it.
+func TestSessionGuardValidateSession_FailurePathDropSettingsUnread(t *testing.T) {
+	c := qt.New(t)
+	server := printingServer{
+		sent:            new([]string),
+		dropSettingsErr: &clickhousedriver.Exception{Code: 497, Message: "Not enough privileges"},
+	}
+
+	err := validateSession(c, server, replay.Scope{Database: "ptah_dev"})
+
+	c.Assert(err, qt.ErrorMatches, `read whether the dev session can lift the limits on a dropped table's size: `+
+		`code: 497, message: Not enough privileges; .*`)
+	c.Assert(err, qt.Not(qt.ErrorIs), replay.ErrRefused)
+}
+
+// The probe is the cleanup's own clause: the SETTINGS the ClickHouse
+// descriptor ends each drop of a cleanup with, which lifts both drop sizes.
+func TestSessionGuardValidateSession_HappyPathDropSettingsProbe(t *testing.T) {
 	c := qt.New(t)
 	described, ok := platform.Lookup(platform.ClickHouse)
 	c.Assert(ok, qt.IsTrue)
@@ -422,7 +459,13 @@ func TestDropSizesTheGuardReadsAreTheOnesTheCleanupLifts(t *testing.T) {
 	for _, name := range clickhouselimits.DropSizeSettings {
 		lifted = append(lifted, name+" = 0")
 	}
+	var probes []string
+
+	err := validateSession(c, printingServer{sent: new([]string), probes: &probes}, replay.Scope{Database: "ptah_dev"})
+
+	c.Assert(err, qt.IsNil)
 	c.Assert(described.Cleanup.DropSettings, qt.Equals, "SETTINGS "+strings.Join(lifted, ", "))
+	c.Assert(probes, qt.DeepEquals, []string{"SELECT toUInt64(getSetting('readonly')) " + described.Cleanup.DropSettings})
 }
 
 // A statement that sets an overflow mode to anything but throw keeps what it

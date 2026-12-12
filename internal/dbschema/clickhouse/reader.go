@@ -330,9 +330,11 @@ func (r *Reader) readRowPolicyState(ctx context.Context, dbName string, schema *
 // needs no such name: both servers refuse a refreshable view there unless it
 // is APPEND, and an APPEND refresh inserts into the target directly.
 //
-// DropAllTables derives nothing: it takes its table inventory after
-// the views are dropped, so the guess above cannot make the reset leave a table
-// behind.
+// The cleanup (DropAllTables and the cleanup catalog) does not use this
+// expression. It reads each view's create_table_query, which both lines store
+// with the TO clause of a view created TO a table and without one for a view
+// that owns storage, and the engine of its database, so it names the storage of
+// exactly the views that own one.
 const materializedViewInnerTablesSubquery = `
 		SELECT arrayJoin(` + innerTableNamesExpression + `)
 		FROM system.tables

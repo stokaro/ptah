@@ -491,6 +491,16 @@ jobs:
       # of every table holding a row, so a server other tests share cannot
       # carry it. A service container takes no configuration file, so a step
       # below copies one in and reloads the configuration.
+      #
+      # Every leg starts both, though a few tests use them. A service belongs
+      # to the job, so each leg of the matrix starts it, and a leg cannot tell
+      # in advance whether it runs those tests: testcontour splits the tests
+      # among the shards inside each shard, from the timings the plan job
+      # hands it, so the workflow could pick their shard only by listing the
+      # tests a second time. The smoke leg runs none of them; leaving the
+      # servers out of it would take an image expression, which the readers
+      # of the pinned images here (renovate.json and the capability cells
+      # test) do not read.
       clickhouse-drop-limit:
         image: clickhouse/clickhouse-server:26.11
         env:
@@ -895,13 +905,22 @@ jobs:
           done
           echo "ClickHouse with Keeper is ready!"
 
-          for port in 8126 8127; do
-            echo "Waiting for the ClickHouse server on port $port..."
+          # The drop-limit servers get a deadline of their own: a server that
+          # never answers fails here, naming itself, rather than at the job
+          # timeout.
+          for server in 8126:26.11 8127:24.10; do
+            port=${server%%:*} line=${server#*:}
+            echo "Waiting for the drop-limit ClickHouse $line server on port $port..."
+            deadline=$((SECONDS + 180))
             until curl --silent --fail "http://127.0.0.1:$port/ping"; do
-              echo "The ClickHouse server on port $port is unavailable - sleeping"
+              if [ "$SECONDS" -ge "$deadline" ]; then
+                echo "::error::the drop-limit ClickHouse $line server on port $port did not answer /ping within 180 seconds"
+                exit 1
+              fi
+              echo "The drop-limit ClickHouse $line server on port $port is unavailable - sleeping"
               sleep 2
             done
-            echo "The ClickHouse server on port $port is ready!"
+            echo "The drop-limit ClickHouse $line server on port $port is ready!"
           done
 
           echo "Waiting for CockroachDB..."

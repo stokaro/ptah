@@ -3,6 +3,8 @@
 package integration_test
 
 import (
+	"context"
+	"fmt"
 	"regexp"
 	"testing"
 
@@ -89,6 +91,166 @@ func TestCleanupDropsAViewStorageFirstUnderAServerDropLimitE2E(t *testing.T) {
 
 			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
 			c.Assert(catalogReadBack(c, target, []string{heldTables}), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// A materialized view named to, or as, owns the storage its UUID names like
+// any other: the server stores its name without quotes, 24.10 for both names
+// and 26.11 for to, as in `CREATE MATERIALIZED VIEW db.to (...) ENGINE = ...`,
+// and the cleanup reads past that name to the storage clause. Without it the
+// cleanup reads the name as a TO target, leaves the storage to DROP VIEW, and
+// db drop-all fails on 24.10 with code 359 and leaves every object.
+func TestCleanupDropsTheStorageOfAViewNamedLikeAKeywordE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouseDropLimit},
+		{name: "24.10", engine: dbtarget.ClickHouse2410DropLimit},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), limitedDropDatabase, renameInPath)
+			conn := connectDevDialect(c, target)
+			for _, statement := range []string{
+				"CREATE TABLE src (x UInt64) ENGINE = MergeTree ORDER BY x",
+				"CREATE MATERIALIZED VIEW `to` ENGINE = MergeTree ORDER BY x AS SELECT x FROM src",
+				"CREATE MATERIALIZED VIEW `as` ENGINE = MergeTree ORDER BY x AS SELECT x FROM src",
+				"INSERT INTO src VALUES (1), (2)",
+			} {
+				_, err := conn.ExecContext(c.Context(), statement)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+			}
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "db", "drop-all", "--auto-approve", "--db-url", target)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(catalogReadBack(c, target, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// ordinaryDatabase creates a scratch database of the Ordinary engine through
+// adminURL, which the server creates only under
+// allow_deprecated_database_ordinary, and returns the URL naming it.
+func ordinaryDatabase(c *qt.C, adminURL string) string {
+	c.Helper()
+	admin := connectDevDialect(c, adminURL)
+	name := devDialectScratchName()
+	creator := connectDevDialect(c, adminURL+"?allow_deprecated_database_ordinary=1")
+	_, err := creator.ExecContext(c.Context(), "CREATE DATABASE "+name+" ENGINE = Ordinary")
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() {
+		_, dropErr := admin.ExecContext(context.WithoutCancel(c.Context()), fmt.Sprintf(limitedDropDatabase, name))
+		c.Check(dropErr, qt.IsNil)
+	})
+	return renameInPath(c, adminURL, name)
+}
+
+// In an Ordinary database a materialized view's storage is named after the
+// view, ".inner.<name>", and both lines drop it under the server's limit when
+// DROP VIEW drops it: measured on 26.11 and 24.10 with a limit of 1 byte, DROP
+// VIEW fails with code 359 on ".inner.mvo" whatever the statement's settings
+// say. So the reset and a scoped clean drop that storage first. Without it db
+// drop-all and the scoped clean fail at DROP VIEW and leave every object. The
+// reset also drops ".inner.mvt", the user's table that mvt sends its rows to,
+// as a table after the views: mvt owns no storage.
+func TestCleanupDropsAnOrdinaryViewStorageFirstUnderAServerDropLimitE2E(t *testing.T) {
+	const (
+		target = "CREATE TABLE `.inner.mvt` (x UInt64) ENGINE = MergeTree ORDER BY x"
+		toView = "CREATE MATERIALIZED VIEW mvt TO `.inner.mvt` AS SELECT x FROM src"
+	)
+	tests := []struct {
+		name    string
+		engine  dbtarget.Engine
+		program clirun.Target
+		verb    []string
+		extra   []string
+		want    [][]string
+	}{
+		{
+			name: "26.11/db drop-all", engine: dbtarget.ClickHouseDropLimit, program: clirun.Ptah,
+			verb: []string{"db", "drop-all", "--auto-approve", "--db-url"}, extra: []string{target, toView}, want: [][]string{{}},
+		},
+		{
+			name: "24.10/db drop-all", engine: dbtarget.ClickHouse2410DropLimit, program: clirun.Ptah,
+			verb: []string{"db", "drop-all", "--auto-approve", "--db-url"}, extra: []string{target, toView}, want: [][]string{{}},
+		},
+		{
+			name: "26.11/schema clean --exclude", engine: dbtarget.ClickHouseDropLimit, program: clirun.Compat,
+			verb: []string{"schema", "clean", "--exclude", "keep", "--auto-approve", "--url"}, want: [][]string{{"keep MergeTree"}},
+		},
+		{
+			name: "24.10/schema clean --exclude", engine: dbtarget.ClickHouse2410DropLimit, program: clirun.Compat,
+			verb: []string{"schema", "clean", "--exclude", "keep", "--auto-approve", "--url"}, want: [][]string{{"keep MergeTree"}},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := ordinaryDatabase(c, dbtarget.URL(c, test.engine))
+			conn := connectDevDialect(c, target)
+			statements := append([]string{
+				"CREATE TABLE src (x UInt64) ENGINE = MergeTree ORDER BY x",
+				"CREATE TABLE keep (x UInt64) ENGINE = MergeTree ORDER BY x",
+				"CREATE MATERIALIZED VIEW mvo ENGINE = MergeTree ORDER BY x AS SELECT x FROM src",
+			}, test.extra...)
+			statements = append(statements, "INSERT INTO src VALUES (1), (2)", "INSERT INTO keep VALUES (1)")
+			for _, statement := range statements {
+				_, err := conn.ExecContext(c.Context(), statement)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+			}
+
+			got := clirun.Run(c, test.program, clirun.Options{Dir: c.TempDir()}, append(test.verb, target)...)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(catalogReadBack(c, target, []string{heldTables}), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// A materialized view created with TO a table the user named
+// ".inner_id.<the view's UUID>", the name the server gives the storage of a
+// view of that UUID, owns no storage: the server stores the view with its TO
+// target. A scoped clean that selects the view drops the view and keeps the
+// table, which the selection never named, with its row. Without the read of
+// the stored TO the plan drops the table as the view's storage.
+func TestSchemaCleanKeepsAViewTargetNamedLikeItsStorageE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			conn := connectDevDialect(c, target)
+			var uuid string
+			c.Assert(conn.QueryRowContext(c.Context(), "SELECT toString(generateUUIDv4())").Scan(&uuid), qt.IsNil)
+			for _, statement := range []string{
+				"CREATE TABLE src (x UInt64) ENGINE = MergeTree ORDER BY x",
+				"CREATE TABLE `.inner_id." + uuid + "` (x UInt64) ENGINE = MergeTree ORDER BY x",
+				"CREATE MATERIALIZED VIEW mvc UUID '" + uuid + "' TO `.inner_id." + uuid + "` AS SELECT x FROM src",
+				"INSERT INTO src VALUES (1)",
+			} {
+				_, err := conn.ExecContext(c.Context(), statement)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+			}
+
+			got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir()},
+				"schema", "clean", "--include", "mvc", "--auto-approve", "--url", target)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(catalogReadBack(c, target, []string{heldTables, "SELECT toString(count()) FROM `.inner_id." + uuid + "`"}),
+				qt.DeepEquals, [][]string{{".inner_id." + uuid + " MergeTree", "src MergeTree"}, {"1"}})
 		})
 	}
 }
