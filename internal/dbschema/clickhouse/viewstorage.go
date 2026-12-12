@@ -363,6 +363,13 @@ var settingRefusedCodes = []int32{164, 452}
 // view's storage to another name with its UUID, the view keeps writing into
 // it, and a user's table can then take the name the storage had. A view
 // created with TO <table> owns no storage, whatever its target is called.
+//
+// The table a refresh writes, ".tmp.inner_id.<the view's UUID>", goes with
+// its view too, whatever the view's storage ([refreshTablePrefix]). Measured
+// on 24.10 under a server value of max_table_size_to_drop = 1, a refresh that
+// fails leaves that table holding rows, and DROP VIEW then fails with code
+// 359 on it whatever the statement's SETTINGS say; dropped first under them,
+// it leaves DROP VIEW to run. 26.11 leaves no such table.
 func viewStorageOwners(objects []catalogObject) map[string]string {
 	byUUID := make(map[string]string, len(objects))
 	names := make(map[string]bool, len(objects))
@@ -374,6 +381,9 @@ func viewStorageOwners(objects []catalogObject) map[string]string {
 	}
 	owners := make(map[string]string)
 	for _, object := range objects {
+		if refresh := refreshTablePrefix + object.uuid; object.engine == "MaterializedView" && object.uuid != zeroUUID && names[refresh] {
+			owners[refresh] = object.name
+		}
 		storage, owns := ownedViewStorage(object)
 		switch {
 		case !owns:

@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -20,9 +22,10 @@ import (
 const limitedDropDatabase = "DROP DATABASE IF EXISTS %s" + dropTail
 
 // droppedKind is the start of a planned ClickHouse drop: the drop of a
-// materialized view's storage table up to the UUID its name carries, or the
+// materialized view's storage table, or of the table a refresh of a
+// refreshable view writes, up to the UUID its name carries, or the
 // statement's kind.
-var droppedKind = regexp.MustCompile("^DROP (TABLE IF EXISTS `[^`]+`\\.`\\.inner_id\\.|VIEW|TABLE)")
+var droppedKind = regexp.MustCompile("^DROP (TABLE IF EXISTS `[^`]+`\\.`\\.(tmp\\.)?inner_id\\.|VIEW|TABLE)")
 
 // storageViews creates, in the URL's database, two materialized views
 // holding rows of the table src: one created with TO INNER UUID and one
@@ -420,6 +423,76 @@ func TestDBDropAllDryRunListsAViewStorageFirstE2E(t *testing.T) {
 				"DROP TABLE",
 				"DROP TABLE",
 			}, qt.Commentf("%s", plan.Stdout))
+		})
+	}
+}
+
+// A refresh of a refreshable view writes ".tmp.inner_id.<the view's UUID>"
+// and exchanges it with the view's storage. Under a server value of
+// max_table_size_to_drop = 1, 24.10 fails to drop what the exchange leaves
+// and keeps that table holding rows; DROP VIEW then fails with code 359 on it
+// whatever the statement's SETTINGS say. db drop-all lists the table with the
+// view's storage, before the view, and drops it under the drop settings, so
+// the database ends empty. 26.11 leaves no such table. Without the ranking
+// the dry run does not list the table, and the cleanup fails at DROP VIEW and
+// leaves the view, its storage, the table and src.
+func TestDBDropAllDropsALeftoverRefreshTableFirstE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+		// leftover is the count of tables a refresh left holding rows.
+		leftover string
+		want     []string
+	}{
+		{
+			name: "26.11", engine: dbtarget.ClickHouseDropLimit, leftover: "0",
+			want: []string{"inner_id.", "DROP VIEW", "DROP TABLE"},
+		},
+		{
+			name: "24.10", engine: dbtarget.ClickHouse2410DropLimit, leftover: "1",
+			want: []string{"inner_id.", "tmp.inner_id.", "DROP VIEW", "DROP TABLE"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), limitedDropDatabase, renameInPath)
+			conn := connectDevDialect(c, target)
+			for _, statement := range []string{
+				"CREATE TABLE src (x UInt64) ENGINE = MergeTree ORDER BY x",
+				"INSERT INTO src VALUES (1), (2)",
+				"CREATE MATERIALIZED VIEW mvr REFRESH EVERY 1 HOUR ENGINE = MergeTree ORDER BY x AS SELECT x FROM src",
+				"SYSTEM REFRESH VIEW mvr",
+			} {
+				_, err := conn.ExecContext(c.Context(), statement)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+			}
+			// A failed refresh is the state under test, so the server's
+			// report of it is logged rather than asserted.
+			_, waited := conn.ExecContext(c.Context(), "SYSTEM WAIT VIEW mvr")
+			c.Logf("SYSTEM WAIT VIEW mvr: %v", waited)
+			_, err := conn.ExecContext(c.Context(), "SYSTEM STOP VIEW mvr")
+			c.Assert(err, qt.IsNil)
+			c.Assert(catalogReadBack(c, target, []string{
+				"SELECT toString(count()) FROM system.tables WHERE database = currentDatabase() " +
+					"AND startsWith(name, '.tmp.inner_id.') AND total_rows > 0",
+			}), qt.DeepEquals, [][]string{{test.leftover}})
+
+			plan := runPtahIn(c, "db", "drop-all", "--db-url", target, "--dry-run")
+
+			c.Assert(plan.ExitCode, qt.Equals, 0, historyComment(plan))
+			var kinds []string
+			for _, change := range plannedCleanupChanges(plan.Stdout) {
+				kinds = append(kinds, strings.TrimPrefix(droppedKind.FindString(change),
+					"DROP TABLE IF EXISTS `"+databaseNameOf(c, target)+"`.`."))
+			}
+			c.Assert(slices.Compact(kinds), qt.DeepEquals, test.want, qt.Commentf("%s", plan.Stdout))
+
+			dropped := runPtahIn(c, "db", "drop-all", "--auto-approve", "--db-url", target)
+
+			c.Assert(dropped.ExitCode, qt.Equals, 0, historyComment(dropped))
+			c.Assert(catalogReadBack(c, target, []string{heldTables}), qt.DeepEquals, [][]string{{}})
 		})
 	}
 }

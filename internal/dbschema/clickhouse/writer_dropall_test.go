@@ -228,7 +228,9 @@ func TestWriterDropAllTables_IgnoresADependentInAnotherDatabase(t *testing.T) {
 // named ".inner_id.<the view's UUID>" goes after the views, as the TO target of
 // a view or as a table that took the name of a renamed storage. A table under
 // the former name of a storage moved to another database goes before the
-// views, because 24.10 drops it with DROP VIEW under the server's limit.
+// views, because 24.10 drops it with DROP VIEW under the server's limit. So
+// does the table a failed refresh of a refreshable view leaves,
+// ".tmp.inner_id.<the view's UUID>".
 func TestWriterDropAllTables_DropsAViewStorageFirst(t *testing.T) {
 	const tail = " SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"
 	tests := []struct {
@@ -267,6 +269,24 @@ func TestWriterDropAllTables_DropsAViewStorageFirst(t *testing.T) {
 				"DROP TABLE IF EXISTS `ptah_test`.`renamed`" + tail,
 				"DROP VIEW IF EXISTS `ptah_test`.`mv`" + tail,
 				"DROP TABLE IF EXISTS `ptah_test`.`.inner_id.u1`" + tail,
+				"DROP TABLE IF EXISTS `ptah_test`.`src`" + tail,
+			},
+		},
+		{
+			name: "a refreshable view whose failed refresh left its tmp table",
+			rows: []catalogRow{
+				withUUID(cleanupRow(".inner_id.u7", "MergeTree", "CREATE TABLE ptah_test.`.inner_id.u7` (`x` UInt64) ENGINE = MergeTree ORDER BY x"), "s7"),
+				withUUID(cleanupRow(".tmp.inner_id.u7", "MergeTree", "CREATE TABLE ptah_test.`.tmp.inner_id.u7` (`x` UInt64) ENGINE = MergeTree ORDER BY x"), "t7"),
+				withUUID(cleanupRow("_tmp_replace_1", "MergeTree", "CREATE TABLE ptah_test._tmp_replace_1 (`x` UInt64) ENGINE = MergeTree ORDER BY x"), "t8"),
+				storedAs(withUUID(cleanupRow("mvr", "MaterializedView", "CREATE MATERIALIZED VIEW ptah_test.mvr REFRESH EVERY 1 HOUR (`x` UInt64) ENGINE = MergeTree ORDER BY x AS SELECT x FROM ptah_test.src"), "u7"),
+					"CREATE MATERIALIZED VIEW ptah_test.mvr UUID 'u7' REFRESH EVERY 1 HOUR (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192 AS SELECT x FROM ptah_test.src"),
+				withUUID(cleanupRow("src", "MergeTree", "CREATE TABLE ptah_test.src (`x` UInt64) ENGINE = MergeTree ORDER BY x"), "u4"),
+			},
+			want: []string{
+				"DROP TABLE IF EXISTS `ptah_test`.`.inner_id.u7`" + tail,
+				"DROP TABLE IF EXISTS `ptah_test`.`.tmp.inner_id.u7`" + tail,
+				"DROP VIEW IF EXISTS `ptah_test`.`mvr`" + tail,
+				"DROP TABLE IF EXISTS `ptah_test`.`_tmp_replace_1`" + tail,
 				"DROP TABLE IF EXISTS `ptah_test`.`src`" + tail,
 			},
 		},

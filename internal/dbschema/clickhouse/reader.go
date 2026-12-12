@@ -304,10 +304,12 @@ func (r *Reader) readRowPolicyState(ctx context.Context, dbName string, schema *
 // writes into ".tmp.inner_id.<the view's uuid>" and then exchanges it with the
 // view's target. The view's storage and a TO target both get this table.
 // Measured on 26.9.21.9 and 24.10.4.191, the table is a MergeTree table with
-// its own UUID, and it exists only for the duration of the refresh. A read that
-// meets it reports a table nobody declared, and a read that catches it while it
-// is being created refuses its empty engine. So the set holds that name too,
-// derived from the view's UUID. A database that gives the view no UUID needs
+// its own UUID. A refresh that succeeds removes it; measured on 24.10 under a
+// server drop limit, a refresh that fails leaves it holding rows until the
+// view is dropped, and the cleanup drops it with the view
+// ([viewStorageOwners]). A read that meets it reports a table nobody
+// declared, and a read that catches it while it is being created refuses its
+// empty engine. So the set holds that name too, derived from the view's UUID. A database that gives the view no UUID needs
 // no such name: both servers refuse a refreshable view in an Ordinary database
 // unless it is APPEND, and an APPEND refresh inserts into the target directly.
 //
