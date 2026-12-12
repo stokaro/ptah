@@ -760,7 +760,7 @@ func (p *Planner) validateColumnModification(tableName string, colDiff difftypes
 			),
 		}
 	}
-	if err := refuseBareLengthNarrowing(tableName, colDiff); err != nil {
+	if err := refuseCutValues(tableName, colDiff); err != nil {
 		return err
 	}
 	var unsupported []string
@@ -788,31 +788,95 @@ func (p *Planner) validateColumnModification(tableName string, colDiff difftypes
 	}
 }
 
-// refuseBareLengthNarrowing refuses a type change to a character or binary
-// type declared with no length, where the column holds a longer one. SQL
-// Server gives such a column a length of 1 ([sqlservertype.BareLength]), so
-// `ALTER COLUMN [ai] varchar` on a column that holds nvarchar(max) asks for
-// varchar(1), and the server answers a longer value with Msg 2628 after the
-// plan has started. The declaration rarely means that, since a bare varchar
-// holds any length on other engines, so the plan stops before its first
-// statement and names the length; declaring it, varchar(1) included, plans
-// the change.
-func refuseBareLengthNarrowing(tableName string, colDiff difftypes.ColumnDiff) error {
-	held, declared, found := strings.Cut(colDiff.Changes["type"], " -> ")
-	length, bare := sqlservertype.BareLength(declared)
-	if !found || !bare || !colDiff.TypeNarrows {
+// refuseCutValues refuses a type change that cuts the values a column holds.
+// One is a change to a character or binary type declared with no length,
+// where a value the column holds does not fit.
+// SQL Server gives such a column a length of 1 ([sqlservertype.BareLength]),
+// so `ALTER COLUMN [ai] varchar` on a column that holds nvarchar(max) asks for
+// varchar(1). The declaration rarely means that, since a bare varchar holds
+// any length on other engines, so the plan stops before its first statement
+// and names the length; declaring it, varchar(1) included, plans the change.
+//
+// Over a longer character or binary column the server answers a longer value
+// with Msg 2628 after the plan has started. Over an int, a date or a time, and
+// a few more ([sqlservertype.CutsToOne]), it stores each value cut to one
+// character or byte, an int over 9 as *, and reports nothing.
+//
+// A date or time changed to a character type shorter than the text of its
+// values is refused too ([refuseTimeTextCut]).
+func refuseCutValues(tableName string, colDiff difftypes.ColumnDiff) error {
+	held, declared, found := typeChangeOf(colDiff)
+	if !found {
 		return nil
 	}
-	name := strings.TrimSpace(declared)
+	length, bare := sqlservertype.BareLength(declared)
+	switch {
+	case bare && sqlservertype.CutsToOne(held, declared):
+		return bareLengthRefusal(tableName, colDiff.ColumnName, held, declared, length,
+			"so the ALTER COLUMN stores each value cut to fit, or * for a number, and SQL Server reports no error")
+	case bare && colDiff.TypeNarrows:
+		return bareLengthRefusal(tableName, colDiff.ColumnName, held, declared, length,
+			"so a longer value fails the ALTER COLUMN with Msg 2628")
+	default:
+		return refuseTimeTextCut(tableName, colDiff.ColumnName, held, declared)
+	}
+}
+
+// typeChangeOf answers the type a SQL Server column holds and the one its
+// change writes, with their sizes. The `type` entry of the change folds a
+// change between two families to their names, `date -> varchar` for a
+// varchar(4) declaration, so the held type is the catalog's
+// ([difftypes.ColumnDiff.PreviousType]) and the declared one is what the
+// renderer writes for the declaration, where the change carries them.
+func typeChangeOf(colDiff difftypes.ColumnDiff) (held, declared string, found bool) {
+	held, declared, found = strings.Cut(colDiff.Changes["type"], " -> ")
+	if !found {
+		return "", "", false
+	}
+	held = cmp.Or(strings.TrimSpace(colDiff.PreviousType), strings.TrimSpace(held))
+	declared = strings.TrimSpace(declared)
+	if strings.TrimSpace(colDiff.Desired.Type) != "" {
+		effective := schemaprep.EffectiveFieldForPlatform(colDiff.Desired, platform.SQLServer)
+		declared = sqlservertype.Declaration{Type: effective.Type, Verbatim: effective.TypeRawSQL || effective.TypeIsDeclaredText}.Rendered()
+	}
+	return held, declared, true
+}
+
+// bareLengthRefusal is the refusal of a bare declared type over held, whose
+// values SQL Server treats as consequence says.
+func bareLengthRefusal(tableName, column, held, declared string, length int, consequence string) error {
 	return &ptaherr.CapabilityError{
 		Dialect: platform.SQLServer,
 		Feature: "column modification",
 		Err:     ptaherr.ErrUnsupportedFeature,
 		Message: fmt.Sprintf(
 			"%s.%s is declared %s with no length, which SQL Server creates as %s(%d), and the column holds %s, "+
-				"so a longer value fails the ALTER COLUMN with Msg 2628; declare the length the column should hold, "+
-				"or %s(%d) to shorten it",
-			tableName, colDiff.ColumnName, name, name, length, strings.TrimSpace(held), name, length,
+				"%s; declare the length the column should hold, or %s(%d) to shorten it",
+			tableName, column, declared, declared, length, held, consequence, declared, length,
+		),
+	}
+}
+
+// refuseTimeTextCut refuses a change of a date or time column to a character
+// type shorter than the text SQL Server writes for its values
+// ([sqlservertype.TimeTextLength]). Measured on SQL Server 2025, a date under
+// varchar(4) is stored as 2020 and a datetime2 under nvarchar(26) loses its
+// last digit, with no error. Every value is written at the same length, so
+// every one is cut.
+func refuseTimeTextCut(tableName, column, held, declared string) error {
+	text, isTime := sqlservertype.TimeTextLength(held)
+	length, sized := sqlservertype.CharacterLength(declared)
+	if !isTime || !sized || length >= text {
+		return nil
+	}
+	return &ptaherr.CapabilityError{
+		Dialect: platform.SQLServer,
+		Feature: "column modification",
+		Err:     ptaherr.ErrUnsupportedFeature,
+		Message: fmt.Sprintf(
+			"%s.%s holds %s, whose values SQL Server writes as %d characters, and is declared %s, "+
+				"so the ALTER COLUMN cuts every value and SQL Server reports no error; declare a length of at least %d",
+			tableName, column, held, text, declared, text,
 		),
 	}
 }

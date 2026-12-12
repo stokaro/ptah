@@ -1406,6 +1406,13 @@ A character or binary type declared with no length is one character or byte long
 in a column. A change of a longer column to such a type is refused by name, because
 the server's `ALTER COLUMN` fails with `2628` as soon as a value is longer; declare
 the length the column should hold, or `varchar(1)` to shorten it on purpose.
+The change is refused too where the server cuts each value with no error: under a
+bare `char` or `varchar` a number of up to four bytes is stored as `*`, and a date
+or time keeps its first character; under a bare `nchar` or `nvarchar` a date, a time
+or a binary value is cut; under a bare `binary` or `varbinary` a number keeps one
+byte. A date or time changed to a character type with a stated length is refused
+when the type is shorter than the text the server writes for the value, such as
+`varchar(4)` over a `date`, which needs 10 characters.
 
 Three types have a second name, and each is compared by the name the catalog
 reports: `rowversion` is `timestamp`, `sysname` is `nvarchar(128)`, and `dec` is

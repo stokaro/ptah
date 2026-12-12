@@ -12,6 +12,7 @@ package sqlservertype
 import (
 	"cmp"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"ptah.run/internal/defaultlit"
@@ -118,6 +119,121 @@ func BareLength(declaredType string) (int, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// typeFamily groups SQL Server types by what an ALTER COLUMN to a short
+// character or binary type does to their values.
+type typeFamily int
+
+const (
+	familyOther typeFamily = iota
+	familyBit
+	familyCharacter
+	familyNational
+	familyBinary
+	familySmallInteger
+	familyBigInteger
+	familyLooseNumber
+	familyTime
+)
+
+// familyOf is the family of a type name, under any of its spellings.
+func familyOf(typeName string) typeFamily {
+	switch strings.Join(strings.Fields(Base(typeName)), " ") {
+	case "BIT":
+		return familyBit
+	case "VARCHAR", "CHAR VARYING", "CHARACTER VARYING", "CHAR", "CHARACTER", "TEXT":
+		return familyCharacter
+	case "NVARCHAR", "NCHAR VARYING", "NATIONAL CHAR VARYING", "NATIONAL CHARACTER VARYING", "NCHAR",
+		"NATIONAL CHAR", "NATIONAL CHARACTER", "NTEXT", "SYSNAME":
+		return familyNational
+	case "VARBINARY", "BINARY VARYING", "BINARY", "IMAGE", "ROWVERSION", "TIMESTAMP":
+		return familyBinary
+	case "INT", "INTEGER", "SMALLINT", "TINYINT":
+		return familySmallInteger
+	case "BIGINT":
+		return familyBigInteger
+	case "DECIMAL", "DEC", "NUMERIC", "FLOAT", "REAL", "DOUBLE PRECISION", "MONEY", "SMALLMONEY", "UNIQUEIDENTIFIER":
+		return familyLooseNumber
+	case "DATE", "TIME", "DATETIME", "DATETIME2", "SMALLDATETIME", "DATETIMEOFFSET":
+		return familyTime
+	default:
+		return familyOther
+	}
+}
+
+// CutsToOne reports whether an ALTER COLUMN from held to the character or
+// binary type declared, at a length of 1, stores a value that does not fit
+// without an error. Measured on SQL Server 2025, a char or varchar column
+// takes an int, smallint or tinyint over 9 as *, and a date or time as its
+// first character; an nchar or nvarchar column takes a date or time, and a
+// binary value, cut; a binary or varbinary column takes the last byte of a
+// number, a decimal, a float, money or a uniqueidentifier. The server refuses
+// every other conversion that does not fit, loudly: a bigint with Msg 8115, a
+// decimal 8115, a float 232, money 234, a uniqueidentifier 8170, a character
+// or binary value 2628, xml 6354, and a date under a binary type 257. bit fits.
+func CutsToOne(held, declared string) bool {
+	source := familyOf(held)
+	switch familyOf(declared) {
+	case familyCharacter:
+		return source == familySmallInteger || source == familyTime
+	case familyNational:
+		return source == familyTime || source == familyBinary
+	case familyBinary:
+		return source == familySmallInteger || source == familyBigInteger || source == familyLooseNumber
+	default:
+		return false
+	}
+}
+
+// TimeTextLength answers the length of the text an ALTER COLUMN to a character
+// type writes for every value of a date or time type, and false for any other
+// type. Measured on SQL Server 2025: date is 2020-01-01, ten characters;
+// time(p) is 12:34:56 and p digits after a point; datetime2(p) is the date, a
+// space and the time; datetimeoffset(p) adds +01:00 after a space; datetime and
+// smalldatetime are Jan  1 2020 12:34PM, nineteen. A precision not written is
+// 7. Each value is the same length, so a shorter column cuts every one.
+func TimeTextLength(typeName string) (int, bool) {
+	if familyOf(typeName) != familyTime {
+		return 0, false
+	}
+	precision := 7
+	if open := strings.Index(typeName, "("); open >= 0 {
+		digits, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(typeName[open+1:]), ")")))
+		if err != nil {
+			return 0, false
+		}
+		precision = digits
+	}
+	fraction := 0
+	if precision > 0 {
+		fraction = precision + 1
+	}
+	switch Base(typeName) {
+	case "DATE":
+		return 10, true
+	case "TIME":
+		return 8 + fraction, true
+	case "DATETIME2":
+		return 19 + fraction, true
+	case "DATETIMEOFFSET":
+		return 26 + fraction, true
+	default:
+		return 19, true
+	}
+}
+
+// CharacterLength answers the length a character type, national or not, is
+// declared with, and false for max, for a type with no length and for any
+// other type.
+func CharacterLength(typeName string) (int, bool) {
+	family := familyOf(typeName)
+	open := strings.Index(typeName, "(")
+	if (family != familyCharacter && family != familyNational) || open < 0 {
+		return 0, false
+	}
+	length, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(typeName[open+1:]), ")")))
+	return length, err == nil
 }
 
 // Declaration is a column's declared type, as the renderer reads it.

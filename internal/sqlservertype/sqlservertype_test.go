@@ -270,3 +270,100 @@ func TestBareLength_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// TestCutsToOne_HappyPath names the conversions to a one-character or
+// one-byte column that SQL Server 2025 stores cut, with no error.
+func TestCutsToOne_HappyPath(t *testing.T) {
+	tests := []struct{ held, declared string }{
+		{"int", "varchar"}, {"SMALLINT", "char"}, {"tinyint", "character varying"},
+		{"date", "varchar"}, {"DATETIME2(7)", "nchar"}, {"time(3)", "nvarchar"}, {"datetimeoffset", "char"},
+		{"varbinary(10)", "nvarchar"}, {"binary(4)", "nchar"},
+		{"int", "varbinary"}, {"bigint", "binary"}, {"decimal(10,2)", "varbinary"}, {"float", "binary"},
+		{"money", "varbinary"}, {"uniqueidentifier", "binary"},
+	}
+	for _, test := range tests {
+		t.Run(test.held+" under "+test.declared, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlservertype.CutsToOne(test.held, test.declared), qt.IsTrue)
+		})
+	}
+}
+
+// TestCutsToOne_FailurePath names the conversions the server refuses loudly
+// when a value does not fit, and bit, which always fits.
+func TestCutsToOne_FailurePath(t *testing.T) {
+	tests := []struct{ held, declared string }{
+		{"bit", "varchar"}, {"bit", "varbinary"}, {"bigint", "varchar"}, {"int", "nvarchar"},
+		{"decimal(10,2)", "char"}, {"float", "varchar"}, {"money", "nchar"}, {"uniqueidentifier", "varchar"},
+		{"date", "varbinary"}, {"varchar(10)", "varchar"}, {"varbinary(10)", "varchar"}, {"xml", "nvarchar"},
+	}
+	for _, test := range tests {
+		t.Run(test.held+" under "+test.declared, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlservertype.CutsToOne(test.held, test.declared), qt.IsFalse)
+		})
+	}
+}
+
+// TestTimeTextLength_HappyPath pins the length of the text SQL Server 2025
+// writes for each date and time type under an ALTER COLUMN to varchar(50).
+func TestTimeTextLength_HappyPath(t *testing.T) {
+	tests := []struct {
+		typeName string
+		want     int
+	}{
+		{"date", 10}, {"TIME", 16}, {"time(0)", 8}, {"time(3)", 12}, {"datetime2", 27}, {"DATETIME2(0)", 19},
+		{"datetime2(3)", 23}, {"datetimeoffset", 34}, {"datetimeoffset(0)", 26}, {"datetime", 19}, {"smalldatetime", 19},
+	}
+	for _, test := range tests {
+		t.Run(test.typeName, func(t *testing.T) {
+			c := qt.New(t)
+			got, isTime := sqlservertype.TimeTextLength(test.typeName)
+			c.Assert(isTime, qt.IsTrue)
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestTimeTextLength_FailurePath answers false for a type that is not a date
+// or a time, and for a precision that is not a number.
+func TestTimeTextLength_FailurePath(t *testing.T) {
+	for _, typeName := range []string{"int", "varchar(10)", "datetime2(x)"} {
+		t.Run(typeName, func(t *testing.T) {
+			c := qt.New(t)
+			got, isTime := sqlservertype.TimeTextLength(typeName)
+			c.Assert(isTime, qt.IsFalse)
+			c.Assert(got, qt.Equals, 0)
+		})
+	}
+}
+
+// TestCharacterLength_HappyPath reads the declared length of a character
+// type, national or not.
+func TestCharacterLength_HappyPath(t *testing.T) {
+	tests := []struct {
+		typeName string
+		want     int
+	}{{"varchar(4)", 4}, {"NVARCHAR( 26 )", 26}, {"char(25)", 25}, {"national character varying(3)", 3}}
+	for _, test := range tests {
+		t.Run(test.typeName, func(t *testing.T) {
+			c := qt.New(t)
+			got, sized := sqlservertype.CharacterLength(test.typeName)
+			c.Assert(sized, qt.IsTrue)
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestCharacterLength_FailurePath answers false for max, a bare type and a
+// type that is not a character type.
+func TestCharacterLength_FailurePath(t *testing.T) {
+	for _, typeName := range []string{"varchar(max)", "varchar", "varbinary(10)", "int"} {
+		t.Run(typeName, func(t *testing.T) {
+			c := qt.New(t)
+			got, sized := sqlservertype.CharacterLength(typeName)
+			c.Assert(sized, qt.IsFalse)
+			c.Assert(got, qt.Equals, 0)
+		})
+	}
+}

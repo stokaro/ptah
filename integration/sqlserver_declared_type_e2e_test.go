@@ -203,7 +203,7 @@ func sqlServerTableCount(c *qt.C, url string) int {
 }
 
 // TestCompatSQLServerFileBareVarchar_FailurePath applies a SQL file that
-// declares ai varchar, with no length, over a column that holds nvarchar(max).
+// declares n varchar, with no length, over a column that holds nvarchar(max).
 // SQL Server creates such a column as varchar(1), so the ALTER COLUMN failed
 // with Msg 2628 after the plan had started. The plan stops before its first
 // statement, names the column and the length, and the column keeps its type
@@ -223,6 +223,78 @@ func TestCompatSQLServerFileBareVarchar_FailurePath(t *testing.T) {
 		"and the column holds NVARCHAR(MAX), so a longer value fails the ALTER COLUMN with Msg 2628")
 	c.Assert(sqlServerColumnType(c, database), qt.Equals, "nvarchar")
 	c.Assert(sqlServerVarcharValue(c, database), qt.Equals, "abc")
+}
+
+// TestCompatSQLServerFileCutsValues_FailurePath applies a SQL file that
+// changes a number or a time to a character type its values do not fit, a
+// change SQL Server makes with each value cut and no error: measured on SQL
+// Server 2025, a bare varchar stores an int holding 1234 as *, and a date or
+// datetime2 as 2, and varchar(4) stores a date as 2020. The plan stops before
+// its first statement, and the column keeps its type and value
+// (stokaro/ptah#7458, stokaro/ptah#7489).
+func TestCompatSQLServerFileCutsValues_FailurePath(t *testing.T) {
+	tests := []struct {
+		name     string
+		held     string
+		value    string
+		declared string
+		want     string
+		text     string
+	}{
+		{name: "int under a bare varchar", held: "int", value: "1234", declared: "varchar",
+			want: "so the ALTER COLUMN stores each value cut to fit, or * for a number, and SQL Server reports no error", text: "1234"},
+		{name: "date under a bare varchar", held: "date", value: "'2020-01-01'", declared: "varchar",
+			want: "so the ALTER COLUMN stores each value cut to fit", text: "2020-01-01"},
+		{name: "datetime2 under a bare varchar", held: "datetime2", value: "'2020-01-01'", declared: "varchar",
+			want: "so the ALTER COLUMN stores each value cut to fit", text: "2020-01-01 00:00:00.0000000"},
+		{name: "date under varchar(4)", held: "date", value: "'2020-01-01'", declared: "varchar(4)",
+			want: "whose values SQL Server writes as 10 characters, and is declared varchar(4)", text: "2020-01-01"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n "+test.held+" NULL)",
+				"INSERT INTO dbo.t VALUES (1, "+test.value+")")
+			dev := sqlServerTableOf(c)
+
+			applied := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "apply", "--url", database,
+				"--to", sqlServerCompatSchemaFile(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n "+test.declared+" NULL);\n"),
+				"--dev-url", dev, "--auto-approve")
+
+			c.Assert(applied.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+			c.Assert(applied.Stderr, qt.Contains, test.want)
+			c.Assert(sqlServerColumnType(c, database), qt.Equals, test.held)
+			c.Assert(sqlServerValueText(c, database), qt.Equals, test.text)
+		})
+	}
+}
+
+// TestSchemaApplySQLServerBareCharCutsADate_FailurePath applies a native
+// schema file that declares a bare char over a date column. SQL Server
+// creates the column as one character and stores 2020-01-01 as 2 with no
+// error, so the plan stops before its first statement (stokaro/ptah#7489).
+func TestSchemaApplySQLServerBareCharCutsADate_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n date NULL)",
+		"INSERT INTO dbo.t VALUES (1, '2020-01-01')")
+	document := sqlServerSchemaFile(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n char NULL);\n")
+
+	applied := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database, "--to", document, "--auto-approve")
+
+	c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+	c.Assert(applied.Stderr, qt.Contains, "so the ALTER COLUMN stores each value cut to fit")
+	c.Assert(sqlServerColumnType(c, database), qt.Equals, "date")
+	c.Assert(sqlServerValueText(c, database), qt.Equals, "2020-01-01")
+}
+
+// sqlServerValueText reads dbo.t.n of the row whose id is 1 as SQL Server
+// writes it as text.
+func sqlServerValueText(c *qt.C, database string) string {
+	c.Helper()
+	var value string
+	c.Assert(connectDevDialect(c, database).QueryRowContext(c.Context(),
+		"SELECT CONVERT(nvarchar(60), n) FROM dbo.t WHERE id = 1").Scan(&value), qt.IsNil)
+	return value
 }
 
 // TestCompatSQLServerFileStatedVarchar_HappyPath is the control: the same
