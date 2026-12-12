@@ -248,3 +248,57 @@ func TestSQLServerNewTableBesideASynonymThePlanDrops_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// holderAndViewStatements is [holderStatements] with each view created or
+// dropped as `create view <name>` or `drop view <name>`, in plan order.
+func holderAndViewStatements(nodes []ast.Node) []string {
+	var statements []string
+	for _, node := range nodes {
+		statements = append(statements, holderStatements([]ast.Node{node})...)
+		switch node := node.(type) {
+		case *ast.CreateViewNode:
+			statements = append(statements, "create view "+node.Name)
+		case *ast.DropViewNode:
+			statements = append(statements, "drop view "+node.Name)
+		}
+	}
+	return statements
+}
+
+// TestSQLServerSynonymOfADerivedKeyNameTheServerNeverGave_HappyPath drops nt,
+// whose primary key the server named PK__nt__3213E83FD94F154F, and adds a
+// synonym nt_pkey that a new view v reads (r19). The read lists the key under
+// the server's name, so nothing holds nt_pkey: the plan creates the synonym
+// ahead of the view and drops the table after it, and the rollback creates
+// the table again and drops the synonym in the dependent window. Freed with the
+// table, the derived name would hold the synonym's create after the table
+// drop, past the view that reads it, and the plan is refused with "create
+// after read".
+func TestSQLServerSynonymOfADerivedKeyNameTheServerNeverGave_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := &catalog.Database{
+		Tables: []catalog.Table{
+			{Name: "u", Columns: []catalog.Column{{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true}}},
+			{Name: "nt", Columns: []catalog.Column{{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true}}},
+		},
+		Constraints: []catalog.Constraint{
+			{Name: "PK__u__3213E83F", TableName: "u", Type: "PRIMARY KEY", ColumnName: "id", ColumnNames: []string{"id"}, GeneratedName: true},
+			{Name: "PK__nt__3213E83FD94F154F", TableName: "nt", Type: "PRIMARY KEY", ColumnName: "id", ColumnNames: []string{"id"}, GeneratedName: true},
+		},
+		FeatureCoverage: must.Must(synonym.Coverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)),
+	}
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "U", Name: "u", PrimaryKey: []string{"id"}}},
+		Fields: []schemamodel.Field{{StructName: "U", Name: "id", Type: "int", Primary: true}},
+		Views:  []schemamodel.View{{Name: "v", Body: "SELECT id FROM dbo.nt_pkey"}},
+		FeatureObjects: must.Must(schemaext.NewObjects(synonym.DeclaredObject(synonym.DesiredSynonym{
+			Synonym: synonym.Synonym{Schema: "dbo", Name: "nt_pkey", Target: "dbo.u"},
+		}))),
+		FeatureCoverage: must.Must(synonym.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil)),
+	}
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"create synonym dbo.nt_pkey", "create view v", "drop table nt"})
+	c.Assert(holderAndViewStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"create table nt", "drop synonym dbo.nt_pkey", "drop view v"})
+}

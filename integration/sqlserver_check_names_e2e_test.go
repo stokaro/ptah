@@ -765,7 +765,10 @@ func TestMigrationsReclaimASQLServerNameAfterTheConstraintThatHoldsIt_HappyPath(
 // the down of a view moved off a synonym the plan drops (zdep3c). Where the
 // synonym is named t_n_check and the plan changes the type of n under its
 // CHECK (zdep3), the down creates the synonym after the column change gives
-// the CHECK back its server name and before the view.
+// the CHECK back its server name and before the view. A synonym nt_pkey
+// beside the drop of nt, whose key the server named, is created ahead of the
+// view too (zsyn19): nothing holds nt_pkey, and waiting for the drop of nt,
+// the synonym would come after the view, and the plan is refused.
 func TestMigrationsCreateASQLServerSynonymAheadOfTheViewThatReadsIt_HappyPath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -793,6 +796,11 @@ func TestMigrationsCreateASQLServerSynonymAheadOfTheViewThatReadsIt_HappyPath(t 
 			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n" +
 				"CREATE VIEW v AS SELECT id, 1 AS one FROM dbo.u;\n",
 			holders: []string{"SYNONYM dbo.t_n_check"},
+		},
+		{
+			name:    "zsyn19: the up of a synonym named as the key of a dropped table, which the server named",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE nt (id int PRIMARY KEY)"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE SYNONYM nt_pkey FOR dbo.u;\nCREATE VIEW v AS SELECT id FROM dbo.nt_pkey;\n",
 		},
 	}
 	for _, test := range tests {

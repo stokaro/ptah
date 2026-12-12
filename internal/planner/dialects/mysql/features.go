@@ -403,9 +403,13 @@ func constraintNamesTaken(builder objectidentity.Builder, nodes []ast.Node, dial
 // dialect, each in the schema of its table: the ones it drops by name, and
 // every constraint and named DEFAULT of a table it drops, as the comparison
 // read the table or, in a rollback, as the forward plan created it. A table
-// with a key column frees the name the render writes for a key nobody named
-// ([schemaprep.DerivedPrimaryKeyName]) too, since a table the forward plan
-// created carries its key on the column.
+// with a key column whose read lists no primary key frees the name the render
+// writes for a key nobody named ([schemaprep.DerivedPrimaryKeyName]) too,
+// since a table the forward plan created carries its key on the column. A
+// read that lists the key frees the name it lists, and nothing holds the
+// derived one: measured on SQL Server 2025, a table whose key the server
+// named PK__nt__3213E83FD94F154F holds no nt_pkey, and a synonym nt_pkey
+// that a new view reads is created ahead of the view, before the table goes.
 func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.SchemaDiff, dialect string) schemaNames {
 	freed := make(schemaNames)
 	for _, removal := range diff.ConstraintsRemoved {
@@ -419,11 +423,17 @@ func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.Schema
 			freed.add(builder, removal.Name, column.DefaultConstraintName)
 		}
 		derived, writes := schemaprep.DerivedPrimaryKeyName(removal.Name, dialect)
-		if writes && slices.ContainsFunc(removal.Current.Table.Columns, func(column catalog.Column) bool { return column.IsPrimaryKey }) {
+		if writes && slices.ContainsFunc(removal.Current.Table.Columns, func(column catalog.Column) bool { return column.IsPrimaryKey }) &&
+			!slices.ContainsFunc(removal.Current.Constraints, listedPrimaryKey) {
 			freed.add(builder, removal.Name, derived)
 		}
 	}
 	return freed
+}
+
+// listedPrimaryKey reports a primary key a read lists under a name.
+func listedPrimaryKey(constraint catalog.Constraint) bool {
+	return strings.EqualFold(strings.TrimSpace(constraint.Type), "PRIMARY KEY") && strings.TrimSpace(constraint.Name) != ""
 }
 
 // constraintNamesOf answers the table node creates or changes and the
