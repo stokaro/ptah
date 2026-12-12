@@ -18,6 +18,7 @@ import (
 	"ptah.run/dialect/timescaledb/tsschema"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/convert/dbschematogo"
+	"ptah.run/internal/lintbaseline"
 	"ptah.run/internal/schemalineage"
 )
 
@@ -73,7 +74,7 @@ func readBaselineState(ctx context.Context,
 		dependents:  dependents,
 		hypertables: baselineHypertablesOf(schema, version),
 		objects:     baselineObjectsOf(schema, version, info.Schema, listed),
-		constraints: baselineConstraintsOf(schema, version),
+		constraints: lintbaseline.Constraints(schema, version),
 		read:        lintext.BaselineRead{Version: version, Listed: listed},
 	}, nil
 }
@@ -277,53 +278,6 @@ func baselineColumnsOf(schema *catalog.Database, version int64) []lintext.Baseli
 		}
 	}
 	return columns
-}
-
-// baselineConstraintsOf lists every named constraint of the read schema as the
-// state version starts from. A constraint without a name cannot be the subject
-// of a DROP CONSTRAINT and is left out.
-func baselineConstraintsOf(schema *catalog.Database, version int64) []lintext.BaselineConstraint {
-	var constraints []lintext.BaselineConstraint
-	for _, constraint := range schema.Constraints {
-		if strings.TrimSpace(constraint.Name) == "" {
-			continue
-		}
-		kind := baselineConstraintKind(constraint.Type)
-		held := lintext.BaselineConstraint{
-			Version: version,
-			Schema:  constraint.Schema,
-			Table:   constraint.TableName,
-			Name:    constraint.Name,
-			Kind:    kind,
-			// A disabled constraint checks no row either, and SQL Server
-			// marks it untrusted as well.
-			NotValid: constraint.NotValid || constraint.Disabled,
-		}
-		switch {
-		case kind == lintext.BaselineCheck && constraint.CheckClause != nil:
-			held.Check = *constraint.CheckClause
-		case kind != lintext.BaselineCheck:
-			held.Columns = slices.Clone(constraint.ColumnNamesOrDefault())
-		}
-		constraints = append(constraints, held)
-	}
-	return constraints
-}
-
-// baselineConstraintKind is the kind the reader's constraint type names.
-func baselineConstraintKind(readType string) lintext.BaselineConstraintKind {
-	switch strings.ToUpper(strings.TrimSpace(readType)) {
-	case "PRIMARY KEY":
-		return lintext.BaselinePrimaryKey
-	case "FOREIGN KEY":
-		return lintext.BaselineForeignKey
-	case "UNIQUE":
-		return lintext.BaselineUnique
-	case "CHECK":
-		return lintext.BaselineCheck
-	default:
-		return lintext.BaselineOtherConstraint
-	}
 }
 
 // columnDefault is the column's DEFAULT expression as the reader read it,

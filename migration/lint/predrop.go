@@ -645,7 +645,7 @@ func generatedAtStart(file *File, index int, owner, column string) bool {
 	if file.baseline.Unread() {
 		// A live database names the schema of every row it reports, so a
 		// qualified reference is matched as written.
-		held, ok := file.generatedAtStart.Column(owner, column)
+		held, ok := file.atStart.Column(owner, column)
 		return ok && held.Generated
 	}
 	table, ok := stateRef(file, owner)

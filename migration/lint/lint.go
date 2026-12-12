@@ -413,6 +413,15 @@ type Options struct {
 	// describes reads Baseline instead.
 	GeneratedAtStart []lintext.BaselineColumn
 
+	// ConstraintsAtStart carries the named constraints a live database
+	// reports for the version about to run, for a run that reads no starting
+	// state: the apply gate of `ptah migrations up` passes the target's under
+	// the first pending version. Only the constraint drop rules read it, to
+	// tell a constraint a migration drops and adds back as it was from one it
+	// changes or loses ([lintext.BaselineConstraint]). A version Baseline
+	// describes reads BaselineConstraints instead.
+	ConstraintsAtStart []lintext.BaselineConstraint
+
 	// BaselineDependents carries what reads each column in the state a version
 	// starts from, for the rule that reports a drop by naming what breaks.
 	//

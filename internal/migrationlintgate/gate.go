@@ -122,6 +122,11 @@ type Pending struct {
 	// ([lint.Options.GeneratedAtStart]). Empty leaves every drop of a column
 	// the migration adds back as generated reported.
 	GeneratedAtStart []lintext.BaselineColumn
+	// ConstraintsAtStart is the named constraints the target reports before
+	// the first pending version runs, under that version
+	// ([lint.Options.ConstraintsAtStart]). Empty leaves every drop of a
+	// constraint the migration adds back reported.
+	ConstraintsAtStart []lintext.BaselineConstraint
 }
 
 // ServerVersionNote is what the policy's declared server version resolved to
@@ -261,6 +266,7 @@ func AnalyzeWithPolicy(
 ) ([]lint.Finding, error) {
 	options := policy.options(pathPrefix)
 	options.GeneratedAtStart = pending.GeneratedAtStart
+	options.ConstraintsAtStart = pending.ConstraintsAtStart
 	options.Selection = lint.VersionSelection{
 		Versions:    pending.Versions,
 		Repeatables: pending.Repeatables,

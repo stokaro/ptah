@@ -904,13 +904,27 @@ type constraintRef struct {
 // foreign key is not compared, since its referenced table and actions are not
 // read here, so its drop stays reported, as is every drop of a run that read
 // no state.
+//
+// The state is the one the run read for the file's version, or else the
+// constraints a live database reports ([Options.ConstraintsAtStart]): the
+// apply gate of `ptah migrations up` reads the target's for the first pending
+// version, which starts from the target as it stands.
 func constraintsAddedBack(file *File, index int) bool {
-	if file.baseline.Unread() {
-		return false
-	}
+	state := file.baseline
+	lookup, resolvable := "", false
 	stmt := &file.Statements[index]
 	table := lintkit.AlterTableReference(stmt.Words, stmt.sourceWords).Normalized
-	lookup, resolvable := stateRef(file, table)
+	switch {
+	case !file.baseline.Unread():
+		lookup, resolvable = stateRef(file, table)
+	case !file.atStart.Unread():
+		// A live database is read as a whole, so a reference is matched as
+		// written: a table of the connection's own schema under its bare
+		// name, and one of another schema under its qualified name.
+		state, lookup, resolvable = file.atStart, table, true
+	default:
+		return false
+	}
 	drops := droppedConstraints(stmt)
 	if table == "" || !resolvable || len(drops) == 0 {
 		return false
@@ -923,7 +937,7 @@ func constraintsAddedBack(file *File, index int) bool {
 		}
 	}
 	for _, drop := range drops {
-		held, found := drop.heldIn(file, lookup)
+		held, found := drop.heldIn(state, lookup)
 		if !found || !slices.ContainsFunc(added, func(add constraintRef) bool { return drop.addedBackBy(add, held) }) {
 			return false
 		}
@@ -931,13 +945,13 @@ func constraintsAddedBack(file *File, index int) bool {
 	return true
 }
 
-// heldIn is the constraint r drops as the starting state of file records it
-// on the table lookup names.
-func (r constraintRef) heldIn(file *File, lookup string) (lintext.BaselineConstraint, bool) {
+// heldIn is the constraint r drops as state records it on the table lookup
+// names.
+func (r constraintRef) heldIn(state lintkit.State, lookup string) (lintext.BaselineConstraint, bool) {
 	if r.primaryKey {
-		return file.baseline.TablePrimaryKey(lookup)
+		return state.TablePrimaryKey(lookup)
 	}
-	return file.baseline.TableConstraint(lookup, r.name)
+	return state.TableConstraint(lookup, r.name)
 }
 
 // addedBackBy reports whether add restores held, the constraint r drops.

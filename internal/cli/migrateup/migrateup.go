@@ -37,6 +37,7 @@ import (
 	"ptah.run/internal/deploymentreport"
 	"ptah.run/internal/driftgate"
 	"ptah.run/internal/errorkind"
+	"ptah.run/internal/lintbaseline"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationlintgate"
 	"ptah.run/internal/onlineddl"
@@ -811,7 +812,7 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 		emit, preflightOutput(cmd, opts, runtime))
 	if !opts.allowDestructive {
 		preflightHook = dbcli.CombineMigrationHooks(
-			lockedDestructiveLintHook(lintRuntime, migrationsFS, lintPolicy, lintPathPrefix, generatedColumnsOf(conn)),
+			lockedDestructiveLintHook(lintRuntime, migrationsFS, lintPolicy, lintPathPrefix, startStateOf(conn)),
 			preflightHook,
 		)
 	}
@@ -1487,46 +1488,55 @@ func pendingWork(plan migrator.MigrationPlan) migrationlintgate.Pending {
 	return pending
 }
 
-// generatedColumnsOf reads the generated columns of the database conn reaches,
-// as the state the first pending version starts from, or is nil where the
-// gate has no use for them. Only a PostgreSQL plan rebuilds a generated
-// column around a type change, so only there does the gate ask.
-func generatedColumnsOf(conn *dbschema.DatabaseConnection) func(context.Context, int64) ([]lintext.BaselineColumn, error) {
-	if conn.Info().Dialect != platform.Postgres {
-		return nil
-	}
-	return func(ctx context.Context, version int64) ([]lintext.BaselineColumn, error) {
+// startState is what the target reports about the state the first pending
+// version starts from: the generated columns and the named constraints.
+type startState struct {
+	generated   []lintext.BaselineColumn
+	constraints []lintext.BaselineConstraint
+}
+
+// startStateOf reads the state the first pending version starts from off the
+// database conn reaches, which is that version's starting state. The
+// generated columns are read on PostgreSQL alone, since only a PostgreSQL plan
+// rebuilds a generated column around a type change. The constraints are read
+// on every engine: a plan drops a constraint around a column change and adds
+// it back, as SQL Server refuses ALTER COLUMN under a CHECK.
+func startStateOf(conn *dbschema.DatabaseConnection) func(context.Context, int64) (startState, error) {
+	generatedToo := conn.Info().Dialect == platform.Postgres
+	return func(ctx context.Context, version int64) (startState, error) {
 		schema, err := conn.Reader().ReadSchemaContext(ctx)
 		if err != nil {
-			return nil, err
+			return startState{}, err
 		}
-		var columns []lintext.BaselineColumn
+		state := startState{constraints: lintbaseline.Constraints(schema, version)}
 		for _, table := range schema.Tables {
 			for _, column := range table.Columns {
-				if column.GeneratedExpression != nil && strings.TrimSpace(*column.GeneratedExpression) != "" {
-					columns = append(columns, lintext.BaselineColumn{
+				if generatedToo && column.GeneratedExpression != nil && strings.TrimSpace(*column.GeneratedExpression) != "" {
+					state.generated = append(state.generated, lintext.BaselineColumn{
 						Version: version, Schema: table.Schema, Table: table.Name, Name: column.Name, Generated: true,
 					})
 				}
 			}
 		}
-		return columns, nil
+		return state, nil
 	}
 }
 
 // lockedDestructiveLintHook refuses a plan whose pending migrations carry a
 // blocking data-safety finding. The gate reads no starting state, so where it
-// would refuse it reads the target's generated columns, if generated asks for
-// them, and judges again: a generated column a migration drops and adds back
-// as generated loses no value a client wrote, and only the target can say the
-// column was generated. The read happens on the refusing path alone, so a
-// clean plan costs no schema read.
+// would refuse it reads the state of the target, which the first pending
+// version starts from, and judges again: a generated column a migration drops
+// and adds back as generated loses no value a client wrote, and a constraint
+// it drops and adds back as the target holds it loses nothing either. Only
+// the target can say the column was generated or what the constraint was. The
+// read happens on the refusing path alone, so a clean plan costs no schema
+// read.
 func lockedDestructiveLintHook(
 	runtime lint.Runtime,
 	fsys fs.FS,
 	policy migrationlintgate.Policy,
 	pathPrefix string,
-	generated func(context.Context, int64) ([]lintext.BaselineColumn, error),
+	start func(context.Context, int64) (startState, error),
 ) migrator.PreMigrationHook {
 	return func(ctx context.Context, plan migrator.MigrationPlan) error {
 		pending := pendingWork(plan)
@@ -1534,11 +1544,12 @@ func lockedDestructiveLintHook(
 		if err != nil {
 			return fmt.Errorf("error checking pending migration safety: %w", err)
 		}
-		if len(findings) > 0 && generated != nil && len(pending.Versions) > 0 {
-			pending.GeneratedAtStart, err = generated(ctx, pending.Versions[0])
+		if len(findings) > 0 && start != nil && len(pending.Versions) > 0 {
+			state, err := start(ctx, pending.Versions[0])
 			if err != nil {
-				return fmt.Errorf("error reading the generated columns of the target: %w", err)
+				return fmt.Errorf("error reading the state of the target: %w", err)
 			}
+			pending.GeneratedAtStart, pending.ConstraintsAtStart = state.generated, state.constraints
 			findings, err = migrationlintgate.AnalyzeWithPolicy(ctx, runtime, fsys, pending, policy, pathPrefix)
 			if err != nil {
 				return fmt.Errorf("error checking pending migration safety: %w", err)

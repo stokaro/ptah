@@ -1229,11 +1229,26 @@ name. The name alone does not say the constraint came back, since a foreign
 key added back as `CHECK (1 = 1)` keeps its name. So `migrations lint
 --dev-url` reads the state each version starts from and leaves out a drop whose
 add-back is of the same kind with the same definition: a `CHECK` with the
-condition the server holds, or a unique constraint on the same columns. A
-primary key dropped by name and a foreign key are still reported, as is every
-drop of a run that reads no state. `migrations up` reads none, so a file that changes a column under a
-`CHECK` asks for `--allow-destructive`. A `CHECK` the server named comes back
-under another name, as the next paragraph says, so its drop is reported too.
+condition the server holds, or a unique constraint on the same columns.
+`migrations up` judges the same way: where it would refuse a pending
+migration, it reads the target, which is the state the first pending version
+starts from, and applies a file whose every drop comes back. A later pending
+version starts from a state the target does not show, so its drops ask for
+`--allow-destructive`.
+
+A `CHECK` added back `WITH NOCHECK` checks none of the rows the table holds, so
+it restores only a `CHECK` the state holds untrusted or disabled. Over a
+trusted `CHECK` the drop is reported: a row the file inserts between the drop
+and the add-back stays, and the `CHECK` stays untrusted. Every name of a
+`DROP CONSTRAINT a, b` list counts as dropped, and every constraint of an
+`ADD CONSTRAINT a ..., CONSTRAINT b ...` list as added.
+
+A primary key dropped by name and a foreign key are still reported, as is every
+drop of a run that reads no state. The file has to name the table the way the
+state does: a table of `dbo` without a schema, as a plan writes one declared
+without a schema, and a table of any other schema with it. A `CHECK` the server
+named comes back under another name, as the next paragraph says, so its drop
+is reported too.
 
 A `CHECK` the server named, such as `CK__t__n__4AB81AF0`, comes back under the
 name of the unnamed declaration the comparison pairs it with: `t_n_check` for

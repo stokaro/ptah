@@ -338,9 +338,10 @@ type File struct {
 	// baseline is the schema state this file's version starts from, when the
 	// caller supplied one. Rules read it for facts the statement cannot carry.
 	baseline lintkit.State
-	// generatedAtStart is the generated columns a live database reports for
-	// this file's version, read where baseline is unread.
-	generatedAtStart lintkit.State
+	// atStart is the generated columns and the named constraints a live
+	// database reports for this file's version, read where baseline is
+	// unread ([Options.GeneratedAtStart], [Options.ConstraintsAtStart]).
+	atStart lintkit.State
 	// dependents is what reads each column in that same starting state.
 	dependents baselineDependents
 	// split reports a file whose SQL is split into statements: an up or a
@@ -646,7 +647,7 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 		Reads:       opts.BaselineRead,
 	})
 	dependents := newBaselineDependentIndex(opts.BaselineDependents)
-	generatedAtStart := lintkit.NewStates(lintext.Baseline{Columns: opts.GeneratedAtStart})
+	atStart := lintkit.NewStates(lintext.Baseline{Columns: opts.GeneratedAtStart, Constraints: opts.ConstraintsAtStart})
 	known := knownNames(rules)
 	// Validated above, so a second compile cannot fail here.
 	naming, _ := compileNamingConfig(opts.Naming)
@@ -680,7 +681,7 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 		}
 		file.transactionOwner = opts.TransactionOwner
 		file.complexity = opts.Complexity
-		file.generatedAtStart = generatedAtStart[file.Version]
+		file.atStart = atStart[file.Version]
 		file.extensions = opts.Extensions
 		files = append(files, file)
 	}
