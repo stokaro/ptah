@@ -496,11 +496,14 @@ The rows are read as for a time declared as a number. PostgreSQL refuses such a
 change itself.
 
 On SQL Server, `varchar`, `char` and `text` hold the characters of the code page of
-the column's collation, where `nvarchar`, `nchar` and `ntext` hold any Unicode
-character. An `nvarchar` column declared `varchar` replaces each character the code
-page lacks without an error: `N'Привет Ω'` is stored as `'?????? O'`. The rows are
-read the same way, and a value counts where the bytes it reads back differ, apart
-from trailing spaces.
+their collation, where `nvarchar`, `nchar` and `ntext` hold any Unicode character.
+An `nvarchar` column declared `varchar` replaces each character the code page lacks
+without an error: `N'Привет Ω'` is stored as `'?????? O'`. The plan writes no
+`COLLATE`, so the column takes the database's default collation, whatever
+collation it held: a `Cyrillic_General_CI_AS` column holding `N'Привет'` is stored
+as `'??????'` in a `SQL_Latin1_General_CP1_CI_AS` database. The rows are read in
+that default collation, and a value counts where the bytes it reads back differ,
+apart from trailing spaces.
 
 So before the plan runs, `ptah schema plan` and `ptah schema apply` read each such
 table in full and count, for each column, the rows whose value the server's own `CAST`

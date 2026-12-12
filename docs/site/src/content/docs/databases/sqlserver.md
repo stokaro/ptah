@@ -1393,7 +1393,9 @@ before any work, with the line and column and the type to declare instead:
 would refuse the statement with `Cannot find data type`.
 
 A column that holds `nvarchar` and is declared `varchar` keeps only the characters
-of its code page, so the change carries the same check as a rounding type change:
+of the code page of the database's default collation, which the column takes since
+the plan writes no `COLLATE`. So the change carries the same check as a rounding
+type change:
 `ptah-compat schema apply` refuses it while a row holds another character, unless
 `PTAH_ALLOW_VALUE_ROUNDING=1` is set; see
 [A change that rounds stored values](../../direct/plan-and-approve/#a-change-that-rounds-stored-values).

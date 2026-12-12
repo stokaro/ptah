@@ -93,28 +93,69 @@ func sqlServerVarcharValue(c *qt.C, url string) string {
 	return value
 }
 
-// TestCompatSQLServerFileVarcharKeepsCharacters_FailurePath changes an
-// nvarchar(20) column holding N'Привет Ω' to the varchar(20) a SQL file
-// declares, with ptah-compat. varchar holds the code page of the column's
-// collation, and the server stores the value as '?????? O' with no error, so
-// the apply reads the rows first, refuses before the change, names the
-// column, and keeps the value. Without the check the change ran and the value
-// was lost (stokaro/ptah#7372).
+// TestCompatSQLServerFileVarcharKeepsCharacters_FailurePath changes a
+// national character column to the varchar(20) a SQL file declares, with
+// ptah-compat. varchar holds the code page of its collation, and the server
+// stores a character outside it as ? with no error, so the apply reads the
+// rows first, refuses before the change, names the column, and keeps the
+// value. Without the check the change ran and the value was lost
+// (stokaro/ptah#7372).
+//
+// The ALTER COLUMN writes no COLLATE, so the column takes the database's
+// default collation, SQL_Latin1_General_CP1_CI_AS here: a Cyrillic column
+// holding N'Привет' loses it too, where a cast in the column's own collation
+// keeps every character. The check reads an ntext column, whose value RTRIM
+// refuses with Msg 8116 (stokaro/ptah#7487).
 func TestCompatSQLServerFileVarcharKeepsCharacters_FailurePath(t *testing.T) {
-	c := qt.New(t)
-	database := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n nvarchar(20) NULL)",
-		"INSERT INTO dbo.t VALUES (1, N'Привет Ω')")
-	dev := sqlServerTableOf(c)
+	tests := []struct {
+		name  string
+		setup []string
+		want  string
+		held  string
+		value string
+	}{
+		{
+			name:  "nvarchar of the database collation",
+			setup: []string{"CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n nvarchar(20) NULL)", "INSERT INTO dbo.t VALUES (1, N'Привет Ω')"},
+			want:  `column "n" of table "dbo.t" from NVARCHAR(20) to varchar(20), where 1 row holds a value with a character the code page lacks`,
+			held:  "nvarchar",
+			value: "Привет Ω",
+		},
+		{
+			name: "nvarchar of a Cyrillic collation",
+			setup: []string{
+				"CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n nvarchar(20) COLLATE Cyrillic_General_CI_AS NULL)",
+				"INSERT INTO dbo.t VALUES (1, N'Привет')",
+			},
+			want:  `column "n" of table "dbo.t" from NVARCHAR(20) to varchar(20), where 1 row holds a value with a character the code page lacks`,
+			held:  "nvarchar",
+			value: "Привет",
+		},
+		{
+			name:  "ntext",
+			setup: []string{"CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n ntext NULL)", "INSERT INTO dbo.t VALUES (1, N'Привет Ω')"},
+			want:  `column "n" of table "dbo.t" from NTEXT to varchar(20), where 1 row holds a value with a character the code page lacks`,
+			held:  "ntext",
+			value: "Привет Ω",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c, test.setup...)
+			dev := sqlServerTableOf(c)
 
-	applied := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "apply", "--url", database,
-		"--to", sqlServerCompatSchemaFile(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n varchar(20) NULL);\n"),
-		"--dev-url", dev, "--auto-approve")
+			applied := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "apply", "--url", database,
+				"--to", sqlServerCompatSchemaFile(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n varchar(20) NULL);\n"),
+				"--dev-url", dev, "--auto-approve")
 
-	c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0)
-	c.Assert(applied.Stderr, qt.Contains, `column "n" of table "dbo.t" from NVARCHAR(20) to varchar(20), where 1 row holds a value with a character the code page lacks`)
-	c.Assert(applied.Stderr, qt.Contains, "PTAH_ALLOW_VALUE_ROUNDING=1")
-	c.Assert(sqlServerColumnType(c, database), qt.Equals, "nvarchar")
-	c.Assert(sqlServerVarcharValue(c, database), qt.Equals, "Привет Ω")
+			c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+			c.Assert(applied.Stderr, qt.Contains, test.want)
+			c.Assert(applied.Stderr, qt.Contains, "PTAH_ALLOW_VALUE_ROUNDING=1")
+			c.Assert(sqlServerColumnType(c, database), qt.Equals, test.held)
+			c.Assert(sqlServerVarcharValue(c, database), qt.Equals, test.value)
+		})
+	}
 }
 
 // TestCompatSQLServerFilePortableName_FailurePath applies a SQL file that

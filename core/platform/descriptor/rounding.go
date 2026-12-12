@@ -67,9 +67,12 @@ type Rounding struct {
 	// holds the characters of a code page ([Comparison.CodePageText]), with
 	// the placeholders RoundTrip has. It compares bytes rather than text: a
 	// collation that ignores case or accents reads a replaced character as
-	// the one it replaced. Such as `CAST(RTRIM({column}) AS varbinary(max))
-	// <> CAST(RTRIM(CAST(CAST({column} AS {type}) AS nvarchar(max))) AS
-	// varbinary(max))`.
+	// the one it replaced. The conversion has to run in the collation the
+	// column takes after the change, not the one it holds: on SQL Server an
+	// ALTER COLUMN without COLLATE takes the database's default. Such as
+	// `CAST(RTRIM(CAST({column} AS nvarchar(max))) AS varbinary(max)) <>
+	// CAST(RTRIM(CAST(CAST(CAST({column} AS nvarchar(max)) COLLATE
+	// DATABASE_DEFAULT AS {type}) AS nvarchar(max))) AS varbinary(max))`.
 	CodePage string `json:"code_page,omitempty"`
 	// CastTypes maps a type name, in lowercase, to the spelling the server's
 	// CAST takes for the type, where it does not take the name a statement

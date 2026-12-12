@@ -1147,7 +1147,7 @@ func WordingOf(dialect string, change Change) Wording {
 		}
 	case typechange.LossCharacters:
 		return Wording{
-			Loss:    "keeps only the characters of the column's code page",
+			Loss:    "keeps only the characters of the code page of the database's default collation",
 			Values:  "with a character the code page lacks, which the server replaces without an error",
 			Result:  "replaces each character the code page lacks with another, such as ?",
 			Refused: "a row holds a character the code page lacks",
