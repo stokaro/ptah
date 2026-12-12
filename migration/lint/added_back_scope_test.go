@@ -54,6 +54,11 @@ var (
 	appCheckAB = lintext.BaselineConstraint{
 		Version: 2, Schema: "app", Table: "t", Name: "ck_ab", Kind: lintext.BaselineCheck, Check: "([a]>[b])",
 	}
+	// unscopedKey is the primary key of dbo.t, named pk_t, as a SQL Server
+	// read that names no schema writes it.
+	unscopedKey = lintext.BaselineConstraint{
+		Version: 2, Table: "t", Name: "pk_t", Kind: lintext.BaselinePrimaryKey, Columns: []string{"id", "k"},
+	}
 	// unscopedForeignKey is the foreign key of the example in
 	// stokaro/ptah#7484 as a SQL Server read that names no schema writes it.
 	unscopedForeignKey = lintext.BaselineConstraint{
@@ -106,7 +111,9 @@ const qualifiedCheckAddBack = "ALTER TABLE [dbo].[t] DROP CONSTRAINT [ck_ab];\n"
 // plans every table with its schema, so [dbo].[t] in the file and t in the
 // state are one table (stokaro/ptah#7485), in the dev database's state and in
 // the target's alike, and so are [dbo].[t] and t within the file. A bare t
-// reads the default schema's table where another schema holds a t too.
+// reads the default schema's table where another schema holds a t too. A
+// primary key dropped by its name comes back under that name on the same
+// columns.
 func TestAnalyzeFS_AddedBackInDefaultSchema_HappyPath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -128,6 +135,13 @@ func TestAnalyzeFS_AddedBackInDefaultSchema_HappyPath(t *testing.T) {
 			options: readIn("sqlserver", "dbo", unscopedCheckAB),
 			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [ck_ab];\n" +
 				"ALTER TABLE t ADD CONSTRAINT ck_ab CHECK ([a] < [b]);",
+		},
+		{
+			name:    "a primary key dropped by its name",
+			options: readIn("sqlserver", "dbo", unscopedKey),
+			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [pk_t];\n" +
+				"ALTER TABLE [dbo].[t] ALTER COLUMN [k] bigint NOT NULL;\n" +
+				"ALTER TABLE [dbo].[t] ADD CONSTRAINT [pk_t] PRIMARY KEY CLUSTERED ([id], [k]);",
 		},
 		{
 			name:    "a bare name a second schema also holds",
@@ -157,7 +171,8 @@ func TestAnalyzeFS_AddedBackInDefaultSchema_HappyPath(t *testing.T) {
 // references the default schema does not join to a state written without a
 // schema: one read by a host that does not say its default schema, one
 // qualified by another schema than the default one, and an add-back on a table
-// of another schema.
+// of another schema. A primary key dropped by its name and added back on other
+// columns, or under another name, stays reported too.
 func TestAnalyzeFS_AddedBackInDefaultSchema_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -173,6 +188,18 @@ func TestAnalyzeFS_AddedBackInDefaultSchema_FailurePath(t *testing.T) {
 			name:    "a state whose default schema is another one",
 			options: targetIn("sqlserver", "app", unscopedCheckAB),
 			sql:     qualifiedCheckAddBack,
+		},
+		{
+			name:    "a primary key dropped by its name, added back on other columns",
+			options: readIn("sqlserver", "dbo", unscopedKey),
+			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [pk_t];\n" +
+				"ALTER TABLE [dbo].[t] ADD CONSTRAINT [pk_t] PRIMARY KEY ([id]);",
+		},
+		{
+			name:    "a primary key dropped by its name, added back under another",
+			options: readIn("sqlserver", "dbo", unscopedKey),
+			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [pk_t];\n" +
+				"ALTER TABLE [dbo].[t] ADD CONSTRAINT [pk_t2] PRIMARY KEY ([id], [k]);",
 		},
 		{
 			name:    "added back to the table of another schema",

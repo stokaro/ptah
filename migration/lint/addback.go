@@ -294,10 +294,12 @@ func (r constraintRef) heldIn(state lintkit.State, lookup string) (lintext.Basel
 	return state.TableConstraint(lookup, r.name)
 }
 
-// addedBackBy reports whether add, of the name r drops, restores held, the
-// constraint r drops.
+// addedBackBy reports whether add restores held, the constraint r drops: a
+// primary key for DROP PRIMARY KEY, which names the key by its kind alone,
+// and a constraint of the name r drops otherwise, a primary key dropped by
+// its name among them.
 func (r constraintRef) addedBackBy(add constraintRef, held lintext.BaselineConstraint, scope addBackScope) bool {
-	if r.primaryKey != add.primaryKey || !r.primaryKey && (r.name == "" || add.name != r.name) {
+	if r.primaryKey && !add.primaryKey || !r.primaryKey && (r.name == "" || add.name != r.name) {
 		return false
 	}
 	return restores(add, held, scope)
