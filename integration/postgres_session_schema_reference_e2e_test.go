@@ -94,3 +94,84 @@ func TestSchemaApplyKeepsAPostgresKeyQualified_HappyPath(t *testing.T) {
 	c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
 	c.Assert(again.Stdout, qt.Contains, "Schemas are synced")
 }
+
+// postgresBlockReferenceDocument declares owners and accounts in app, and
+// users in app with a single-column key to owners and a two-column key to
+// accounts, each naming its target by the block label alone.
+const postgresBlockReferenceDocument = `
+schema "app" {
+}
+
+table "owners" {
+  schema = schema.app
+  column "id" {
+    type = bigint
+  }
+  primary_key {
+    columns = [column.id]
+  }
+}
+
+table "accounts" {
+  schema = schema.app
+  column "tenant_id" {
+    type = bigint
+  }
+  column "id" {
+    type = bigint
+  }
+  primary_key {
+    columns = [column.tenant_id, column.id]
+  }
+}
+
+table "users" {
+  schema = schema.app
+  column "id" {
+    type = bigint
+  }
+  column "tenant_id" {
+    type = bigint
+  }
+  column "account_id" {
+    type = bigint
+  }
+  column "owner_id" {
+    type = bigint
+  }
+  primary_key {
+    columns = [column.id]
+  }
+  foreign_key "users_account_fk" {
+    columns     = [column.tenant_id, column.account_id]
+    ref_columns = [table.accounts.column.tenant_id, table.accounts.column.id]
+  }
+  foreign_key "users_owner_fk" {
+    columns     = [column.owner_id]
+    ref_columns = [table.owners.column.id]
+  }
+}
+`
+
+// TestSchemaApplyReadsAPostgresHCLKeyInTheBlocksSchema_HappyPath applies an
+// HCL document whose keys from app.users name owners and accounts by the
+// block label, as the pinned Atlas community binary writes a reference. The
+// blocks are in app, so both keys reference the tables of app, and the next
+// plan finds nothing to do. Written without a schema, PostgreSQL would read
+// the names in public, where neither table is, and the plan is refused
+// before it runs (stokaro/ptah#7459).
+func TestSchemaApplyReadsAPostgresHCLKeyInTheBlocksSchema_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	database := postgresScratchDevURL(c, "ptah_block_reference")
+	document := filepath.Join(c.TempDir(), "schema.hcl")
+	c.Assert(os.WriteFile(document, []byte(postgresBlockReferenceDocument), 0o600), qt.IsNil)
+
+	applied := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database,
+		"--schema-file", document, "--auto-approve")
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+	c.Assert(postgresForeignKeyTargets(c, database), qt.Equals, "users_account_fk -> app.accounts,users_owner_fk -> app.owners")
+	again := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "diff", "--from", database, "--to", document)
+	c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
+	c.Assert(again.Stdout, qt.Contains, "Schemas are synced")
+}

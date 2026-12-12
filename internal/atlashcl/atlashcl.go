@@ -418,9 +418,8 @@ type parser struct {
 	// blocks, collected before the walk so a dropped body can name one that is
 	// declared further down -- see droppedSchemaRoot.
 	declaredSchemas []string
-	// pendingForeignRefs holds the single-column foreign key targets that can
-	// only be read once every table block is known; see
-	// [parser.resolveDocumentTableRefs].
+	// pendingForeignRefs holds the foreign key targets that can only be read
+	// once every table block is known; see [parser.resolveDocumentTableRefs].
 	pendingForeignRefs []pendingForeignRef
 	// tableSettings holds the blocks that declare a setting of a table they
 	// name, attached once every table block is known; see
@@ -1888,6 +1887,12 @@ func (p *parser) applyForeignKey(table schemamodel.Table, fieldsStart int, block
 	// A column's reference has no room for the disabled state, so a disabled
 	// key stays a constraint of the table, as a read describes it.
 	if len(spec.columns) > 1 || spec.disabled {
+		p.pendingForeignRefs = append(p.pendingForeignRefs, pendingForeignRef{
+			field:      -1,
+			constraint: len(p.db.Constraints),
+			owner:      table,
+			table:      spec.foreignTable,
+		})
 		p.db.Constraints = append(p.db.Constraints, schemamodel.Constraint{
 			StructName:     table.StructName,
 			Name:           spec.name,
@@ -1919,10 +1924,11 @@ func (p *parser) applyForeignKey(table schemamodel.Table, fieldsStart int, block
 		field.Deferrable = spec.deferrable
 		field.Initially = spec.initially
 		p.pendingForeignRefs = append(p.pendingForeignRefs, pendingForeignRef{
-			field:  i,
-			owner:  table,
-			table:  spec.foreignTable,
-			column: spec.foreignColumns[0],
+			field:      i,
+			constraint: -1,
+			owner:      table,
+			table:      spec.foreignTable,
+			column:     spec.foreignColumns[0],
 		})
 		return nil
 	}

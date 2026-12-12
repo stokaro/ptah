@@ -6,6 +6,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/hclext"
 	"ptah.run/internal/atlashcl"
 )
 
@@ -52,16 +53,16 @@ table "users" {
 `
 
 // TestParseReadsForeignKeySchemaOffTheReferencedBlock covers the reference
-// spellings a single-column foreign key can arrive in.
+// spellings a single-column foreign key can arrive in, read for the dialect
+// the row names.
 //
-// The first row is the one that made this code exist: it is the pinned Atlas
-// community binary's OWN inspect output for a cross-schema foreign key,
-// and a reader that drops the schema reads it as `users(id)`, silently. The
-// multi-column form of the same key never lost it, because schemamodel.Finalize
-// resolves a Constraint's ForeignTable and nothing resolved a Field's Foreign.
+// The first row is the pinned Atlas community binary's OWN inspect output for
+// a cross-schema foreign key, and a reader that drops the schema reads it as
+// `users(id)`, silently.
 func TestParseReadsForeignKeySchemaOffTheReferencedBlock(t *testing.T) {
 	tests := []struct {
 		name        string
+		dialect     string
 		reference   string
 		extraTables string
 		want        string
@@ -76,13 +77,30 @@ func TestParseReadsForeignKeySchemaOffTheReferencedBlock(t *testing.T) {
 				" this is the spelling the pinned binary writes and the one Ptah now writes",
 		},
 		{
-			name:        "same-schema short form keeps the short name",
+			name:        "same-schema short form keeps the short name where the table's schema reads it",
+			dialect:     "sqlite",
 			reference:   "table.users.column.id",
 			extraTables: publicUsersTable,
 			want:        "users(id)",
-			why: "`public.users` is in the declaring table's own schema, which every reader of this IR" +
-				" already has in hand; writing it out renders `REFERENCES \"main\".\"users\"` on SQLite," +
-				" which that engine refuses with `near \".\": syntax error`",
+			why: "SQLite reads a bare reference in the declaring table's own schema, where `public.users` is;" +
+				" writing it out renders `REFERENCES \"main\".\"users\"` there, which that engine refuses with" +
+				" `near \".\": syntax error`",
+		},
+		{
+			name:        "same-schema short form gains its schema where the session's schema reads it",
+			dialect:     "postgres",
+			reference:   "table.users.column.id",
+			extraTables: publicUsersTable,
+			want:        "public.users(id)",
+			why: "PostgreSQL reads a bare reference in the session's default schema, which is not always the" +
+				" declaring table's, so the block's schema is written out (stokaro/ptah#7459)",
+		},
+		{
+			name:        "same-schema short form gains its schema for no dialect",
+			reference:   "table.users.column.id",
+			extraTables: publicUsersTable,
+			want:        "public.users(id)",
+			why:         "the engine that reads the name is not known, so the block's schema is written out",
 		},
 		{
 			name:      "author-written schema survives",
@@ -111,7 +129,8 @@ func TestParseReadsForeignKeySchemaOffTheReferencedBlock(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			db, err := atlashcl.Parse(t.Context(), foreignKeyDocument(test.reference, test.extraTables), "schema.hcl")
+			db, err := atlashcl.ParseWithOptions(t.Context(), foreignKeyDocument(test.reference, test.extraTables), "schema.hcl",
+				atlashcl.Options{Dialect: test.dialect, HCL: hclext.None()})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(fieldByName(db.Fields, "posts", "author_id").Foreign, qt.Equals, test.want,
@@ -204,6 +223,71 @@ data {
 			c.Assert(db.ManagedData, qt.HasLen, 1)
 			c.Assert(db.ManagedData[0].Table, qt.Equals, "users")
 			c.Assert(db.ManagedData[0].Schema, qt.Equals, test.wantSchema, qt.Commentf("%s", test.why))
+		})
+	}
+}
+
+// compositeForeignKeyDocument writes a document whose `users` table in `app`
+// holds a two-column foreign key to `accounts`, declared in `app` too.
+const compositeForeignKeyDocument = `
+schema "app" {
+}
+
+table "accounts" {
+  schema = schema.app
+  column "tenant_id" {
+    type = bigint
+  }
+  column "id" {
+    type = bigint
+  }
+  primary_key {
+    columns = [column.tenant_id, column.id]
+  }
+}
+
+table "users" {
+  schema = schema.app
+  column "tenant_id" {
+    type = bigint
+  }
+  column "account_id" {
+    type = bigint
+  }
+  foreign_key "users_account_fk" {
+    columns     = [column.tenant_id, column.account_id]
+    ref_columns = [table.accounts.column.tenant_id, table.accounts.column.id]
+  }
+}
+`
+
+// TestParseReadsMultiColumnForeignKeySchemaOffTheReferencedBlock reads a
+// two-column key, which the parser records as a constraint of the table, for
+// each dialect. The reference names the `accounts` block in `app`, so it is
+// written with that schema wherever a bare name would be read in the
+// session's default schema; schemamodel.Finalize keeps a bare reference as
+// written, so nothing after the reader writes it.
+func TestParseReadsMultiColumnForeignKeySchemaOffTheReferencedBlock(t *testing.T) {
+	tests := []struct {
+		name    string
+		dialect string
+		want    string
+	}{
+		{name: "the session's schema reads a bare name", dialect: "postgres", want: "app.accounts"},
+		{name: "no dialect", dialect: "", want: "app.accounts"},
+		{name: "the table's schema reads a bare name", dialect: "sqlite", want: "accounts"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			db, err := atlashcl.ParseWithOptions(t.Context(), []byte(compositeForeignKeyDocument), "schema.hcl",
+				atlashcl.Options{Dialect: test.dialect, HCL: hclext.None()})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(db.Constraints, qt.HasLen, 1)
+			c.Assert(db.Constraints[0].Name, qt.Equals, "users_account_fk")
+			c.Assert(db.Constraints[0].ForeignTable, qt.Equals, test.want)
 		})
 	}
 }
