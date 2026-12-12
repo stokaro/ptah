@@ -208,7 +208,7 @@ func splitList(list string) []string {
 // splitTarget splits the object a privilege is granted on, such as `*.*`,
 // db.* or `my db`.t, into its database and table, unquoted. It reports false
 // for an object it cannot read.
-func splitTarget(words []string) (string, string, bool) {
+func splitTarget(words []string) (database, table string, ok bool) {
 	if len(words) != 1 {
 		return "", "", false
 	}
