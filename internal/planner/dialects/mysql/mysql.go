@@ -760,6 +760,9 @@ func (p *Planner) validateColumnModification(tableName string, colDiff difftypes
 			),
 		}
 	}
+	if err := refuseBareLengthNarrowing(tableName, colDiff); err != nil {
+		return err
+	}
 	var unsupported []string
 	for changeType := range colDiff.Changes {
 		switch changeType {
@@ -781,6 +784,35 @@ func (p *Planner) validateColumnModification(tableName string, colDiff difftypes
 			tableName,
 			colDiff.ColumnName,
 			strings.Join(unsupported, ", "),
+		),
+	}
+}
+
+// refuseBareLengthNarrowing refuses a type change to a character or binary
+// type declared with no length, where the column holds a longer one. SQL
+// Server gives such a column a length of 1 ([sqlservertype.BareLength]), so
+// `ALTER COLUMN [ai] varchar` on a column that holds nvarchar(max) asks for
+// varchar(1), and the server answers a longer value with Msg 2628 after the
+// plan has started. The declaration rarely means that, since a bare varchar
+// holds any length on other engines, so the plan stops before its first
+// statement and names the length; declaring it, varchar(1) included, plans
+// the change.
+func refuseBareLengthNarrowing(tableName string, colDiff difftypes.ColumnDiff) error {
+	held, declared, found := strings.Cut(colDiff.Changes["type"], " -> ")
+	length, bare := sqlservertype.BareLength(declared)
+	if !found || !bare || !colDiff.TypeNarrows {
+		return nil
+	}
+	name := strings.TrimSpace(declared)
+	return &ptaherr.CapabilityError{
+		Dialect: platform.SQLServer,
+		Feature: "column modification",
+		Err:     ptaherr.ErrUnsupportedFeature,
+		Message: fmt.Sprintf(
+			"%s.%s is declared %s with no length, which SQL Server creates as %s(%d), and the column holds %s, "+
+				"so a longer value fails the ALTER COLUMN with Msg 2628; declare the length the column should hold, "+
+				"or %s(%d) to shorten it",
+			tableName, colDiff.ColumnName, name, name, length, strings.TrimSpace(held), name, length,
 		),
 	}
 }

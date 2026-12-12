@@ -42,6 +42,10 @@ import (
 // that comparison for an index qualified by its table, and TriggerKey for a
 // trigger.
 //
+// TypeNames, with PortableTypeNames and EngineTypeNames, is an option of the
+// read: what a document's column types mean, which the native and the
+// compatibility command trees choose differently.
+//
 // ConvertScript is the exception, and it is plugin debt: the YDB owner parses
 // YQL itself and converts its tables, columns, indexes and views through it,
 // handing over its own statements with a Converter and reading names and
@@ -59,7 +63,7 @@ func TestPackageContract_OutsideCallersUseReadOnly(t *testing.T) {
 	// of Read's failure contract.
 	used := referencedSymbolsOutsidePackage(c, root)
 
-	c.Assert(used, qt.DeepEquals, []string{"ConvertScript", "Document", "ErrNameInUse", "ErrStoredNameCollision", "ErrUnmodeledStatement", "Load", "LocateName", "NameCollision", "NameFollower", "NameKey", "NewDocument", "NewNameFollower", "Options", "Read", "ReadLoad", "ReadOnto", "ReadWith", "ReadsAsLoad", "Redeclaration", "RedeclarationRecord", "Scope", "StatementNames", "StoredName", "StoredNameRecord", "Table", "TableMemberKey", "TriggerKey", "WithNotValidAllowances"},
+	c.Assert(used, qt.DeepEquals, []string{"ConvertScript", "Document", "EngineTypeNames", "ErrNameInUse", "ErrStoredNameCollision", "ErrUnmodeledStatement", "Load", "LocateName", "NameCollision", "NameFollower", "NameKey", "NewDocument", "NewNameFollower", "Options", "PortableTypeNames", "Read", "ReadLoad", "ReadOnto", "ReadWith", "ReadsAsLoad", "Redeclaration", "RedeclarationRecord", "Scope", "StatementNames", "StoredName", "StoredNameRecord", "Table", "TableMemberKey", "TriggerKey", "TypeNames", "WithNotValidAllowances"},
 		qt.Commentf("another package reached past Read into the conversion internals; "+
 			"either it wants SQL read into the model, which Read does, or it wants a "+
 			"conversion service, which this package deliberately is not"))

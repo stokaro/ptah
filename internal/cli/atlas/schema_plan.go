@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/safety"
 )
 
@@ -226,6 +227,7 @@ func runAtlasSchemaPlan(cmd *cobra.Command, opts atlasSchemaPlanOptions) error {
 
 		// Atlas-compatible surface; see internal/cli/atlas/schema_apply.go.
 		IgnoreUnknownHCLNames: true,
+		SQLTypeNames:          sqlschema.EngineTypeNames,
 		ExcludeSources:        opts.excludeSources,
 		Vars:                  schemaVars,
 		Diagnostics:           cmd.ErrOrStderr(),

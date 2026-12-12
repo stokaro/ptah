@@ -123,6 +123,59 @@ func TestServerBuilt_FailurePath(t *testing.T) {
 	}
 }
 
+// TestForeign_HappyPath holds the portable names SQL Server has no type of,
+// each measured on SQL Server 2025 as a CREATE TABLE the server refuses, with
+// the type a portable reading writes for it. A SQL schema file read in the
+// server's own types refuses each, naming that type (stokaro/ptah#7372).
+func TestForeign_HappyPath(t *testing.T) {
+	tests := []struct {
+		declared string
+		want     string
+	}{
+		{"int4", "INT"},
+		{"serial", "INT IDENTITY(1,1)"},
+		{"BIGSERIAL", "BIGINT IDENTITY(1,1)"},
+		{"smallserial", "SMALLINT IDENTITY(1,1)"},
+		{"boolean", "BIT"},
+		{"bool", "BIT"},
+		{"citext", "NVARCHAR(MAX)"},
+		{"bytea", "VARBINARY(MAX)"},
+		{"blob", "VARBINARY(MAX)"},
+		{"timestamptz", "DATETIMEOFFSET"},
+		{"timestamptz(3)", "DATETIMEOFFSET(3)"},
+		{"timestamp(3)", "DATETIME2(3)"},
+		{"timestamp with time zone", "DATETIMEOFFSET"},
+		{"timestamp without time zone", "DATETIME2"},
+	}
+	for _, test := range tests {
+		t.Run(test.declared, func(t *testing.T) {
+			c := qt.New(t)
+			written, foreign := sqlservertype.Foreign(test.declared)
+			c.Assert(foreign, qt.IsTrue)
+			c.Assert(written, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestForeign_FailurePath holds names that are types of the server's own,
+// measured on SQL Server 2025 as a column the server builds, and a name
+// neither the server nor the mapping knows, which may be a type the database
+// declares and is left to the server.
+func TestForeign_FailurePath(t *testing.T) {
+	tests := []string{
+		"integer", "double precision", "text", "varchar", "varchar(20)", "character varying(5)", "char", "character(5)",
+		"timestamp", "TIMESTAMP", "rowversion", "sysname", "dec(5,1)", "nvarchar(20)", "dbo.phone",
+	}
+	for _, declared := range tests {
+		t.Run(declared, func(t *testing.T) {
+			c := qt.New(t)
+			written, foreign := sqlservertype.Foreign(declared)
+			c.Assert(foreign, qt.IsFalse)
+			c.Assert(written, qt.Equals, "")
+		})
+	}
+}
+
 // TestBase holds what the comparison reads as a type's name.
 func TestBase(t *testing.T) {
 	tests := []struct {
@@ -138,6 +191,82 @@ func TestBase(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(sqlservertype.Base(test.name), qt.Equals, test.want)
+		})
+	}
+}
+
+// TestStored holds the names the catalog reports for a type with a second
+// name, measured on SQL Server 2025, and a name it reports as written.
+func TestStored(t *testing.T) {
+	tests := []struct {
+		typeName string
+		want     string
+	}{
+		{"rowversion", "TIMESTAMP"},
+		{"ROWVERSION", "TIMESTAMP"},
+		{"sysname", "NVARCHAR(128)"},
+		{"dec(5,1)", "DECIMAL(5,1)"},
+		{"dec", "DECIMAL"},
+		{"decimal(5,1)", "decimal(5,1)"},
+		{"timestamp", "timestamp"},
+	}
+	for _, test := range tests {
+		t.Run(test.typeName, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlservertype.Stored(test.typeName), qt.Equals, test.want)
+		})
+	}
+}
+
+// TestDeclaration_NotNullByDefault holds the declarations whose column the
+// server builds NOT NULL unless it says NULL, measured on SQL Server 2025:
+// rowversion, a timestamp named for the server, and sysname. A portable
+// timestamp is DATETIME2, which takes the session's nullability.
+func TestDeclaration_NotNullByDefault(t *testing.T) {
+	tests := []struct {
+		name        string
+		declaration sqlservertype.Declaration
+		want        bool
+	}{
+		{"rowversion", sqlservertype.Declaration{Type: "rowversion"}, true},
+		{"a timestamp named for the server", sqlservertype.Declaration{Type: "timestamp", Verbatim: true}, true},
+		{"sysname", sqlservertype.Declaration{Type: "sysname"}, true},
+		{"a portable timestamp", sqlservertype.Declaration{Type: "timestamp"}, false},
+		{"nvarchar(128)", sqlservertype.Declaration{Type: "nvarchar(128)", Verbatim: true}, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(test.declaration.NotNullByDefault(), qt.Equals, test.want)
+		})
+	}
+}
+
+// TestBareLength_HappyPath holds the character and binary types declared
+// with no length, each measured on SQL Server 2025 as a column of length 1.
+func TestBareLength_HappyPath(t *testing.T) {
+	for _, declared := range []string{
+		"varchar", "VARCHAR", "char varying", "character varying", "nvarchar", "nchar varying",
+		"varbinary", "binary varying", "char", "character", "nchar", "national char", "binary",
+	} {
+		t.Run(declared, func(t *testing.T) {
+			c := qt.New(t)
+			length, bare := sqlservertype.BareLength(declared)
+			c.Assert(bare, qt.IsTrue)
+			c.Assert(length, qt.Equals, 1)
+		})
+	}
+}
+
+// TestBareLength_FailurePath holds types that state a length, and types with
+// no length to state.
+func TestBareLength_FailurePath(t *testing.T) {
+	for _, declared := range []string{"varchar(1)", "varchar(max)", "nchar(5)", "text", "ntext", "int", "NVARCHAR(MAX)"} {
+		t.Run(declared, func(t *testing.T) {
+			c := qt.New(t)
+			length, bare := sqlservertype.BareLength(declared)
+			c.Assert(bare, qt.IsFalse)
+			c.Assert(length, qt.Equals, 0)
 		})
 	}
 }

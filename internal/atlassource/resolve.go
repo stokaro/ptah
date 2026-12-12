@@ -164,6 +164,12 @@ type ResolveOptions struct {
 	// tool, and not to Ptah's own commands, where an unmodeled name is a typo
 	// worth naming. See [ptah.run/internal/schemafile.Options].
 	IgnoreUnknownHCLNames bool
+	// SQLTypeNames is what the column types of a SQL schema file mean on an
+	// engine whose renderer maps portable type names. The zero value reads
+	// them as portable names, as Ptah's own commands do; the Atlas-compatible
+	// command tree reads them in the engine's own types. See
+	// [ptah.run/internal/schemafile.Options.SQLTypeNames].
+	SQLTypeNames sqlschema.TypeNames
 	// ReportIgnored receives a warning line per name dropped under
 	// IgnoreUnknownHCLNames. See
 	// [ptah.run/internal/schemafile.Options.ReportIgnored]: the tolerance
@@ -425,6 +431,7 @@ func (s Set) resolve(ctx context.Context, opts ResolveOptions, finish HoldFunc) 
 			CoverageVocabulary:    opts.Runtime.CoverageVocabulary(),
 			Relations:             featureselect.RelationsOf(opts.Runtime),
 			IgnoreUnknownHCLNames: opts.IgnoreUnknownHCLNames,
+			SQLTypeNames:          opts.SQLTypeNames,
 			Notices:               opts.ReportIgnored,
 			ReportIgnored:         opts.ReportIgnored,
 			SchemaScope:           opts.SchemaScope,

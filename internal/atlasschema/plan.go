@@ -44,6 +44,7 @@ import (
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/sqlsafety"
+	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/txrequire"
 	"ptah.run/internal/typechange"
 	"ptah.run/internal/urlname"
@@ -270,6 +271,10 @@ type PlanFileOptions struct {
 	// IgnoreUnknownHCLNames is the Atlas-compatible surface's unknown-name
 	// policy; see [ApplyOptions.IgnoreUnknownHCLNames].
 	IgnoreUnknownHCLNames bool
+	// SQLTypeNames is what the column types of a SQL schema file mean on
+	// an engine whose renderer maps portable type names; see
+	// [ptah.run/internal/schemafile.Options.SQLTypeNames].
+	SQLTypeNames sqlschema.TypeNames
 }
 
 // StalePlanError reports that the target database no longer matches the
@@ -412,6 +417,7 @@ func PreparePlanFileReportingUndecided(
 		ProjectRoots: opts.ProjectRoots,
 
 		IgnoreUnknownHCLNames:  opts.IgnoreUnknownHCLNames,
+		SQLTypeNames:           opts.SQLTypeNames,
 		Vars:                   opts.Vars,
 		Diagnostics:            opts.Diagnostics,
 		WarnUndescribedSchemas: opts.WarnUndescribedSchemas,

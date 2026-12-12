@@ -1881,7 +1881,15 @@ func portableColumnTypeChange(genCol schemamodel.Field, dbCol catalog.Column, db
 	if !dbCol.TypeIsDeclaredText {
 		current = strings.TrimSpace(sqlservertype.Map(current))
 	}
-	rendered := renderedDeclaredType(genCol, dialect)
+	// Each side compares by the name the catalog reports for a type with a
+	// second name: rowversion is TIMESTAMP, sysname NVARCHAR(128) and dec
+	// DECIMAL. Compared as written, each planned an ALTER COLUMN on every run
+	// (stokaro/ptah#7460). Both sides are types as the server reads them here.
+	current = strings.TrimSpace(sqlservertype.Stored(current))
+	rendered := strings.TrimSpace(sqlservertype.Stored(renderedDeclaredType(genCol, dialect)))
+	if strings.EqualFold(declared, current) {
+		return ""
+	}
 	if strings.EqualFold(rendered, declared) {
 		return declaredColumnTypeChange(genCol, current, dialect)
 	}

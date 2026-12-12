@@ -209,7 +209,7 @@ func TestMSSQL_StringDefault_HappyPath(t *testing.T) {
 		{name: "NVARCHAR", column: ast.NewColumn("n", "NVARCHAR(5)").SetDefault("日本"), want: "[n] NVARCHAR(5) DEFAULT N'日本'"},
 		{name: "NCHAR, quoted", column: ast.NewColumn("n", "NCHAR(2)").SetDefault("'日本'"), want: "[n] NCHAR(2) DEFAULT N'日本'"},
 		{name: "NTEXT", column: ast.NewColumn("n", "NTEXT").SetDefault("it's"), want: "[n] NTEXT DEFAULT N'it''s'"},
-		{name: "SYSNAME", column: ast.NewColumn("n", "sysname").SetDefault("dbo"), want: "[n] sysname DEFAULT N'dbo'"},
+		{name: "SYSNAME", column: ast.NewColumn("n", "sysname").SetDefault("dbo"), want: "[n] sysname NULL DEFAULT N'dbo'"},
 		{name: "portable TEXT", column: ast.NewColumn("n", "TEXT").SetDefault("日本"), want: "[n] NVARCHAR(MAX) DEFAULT N'日本'"},
 		{name: "portable VARCHAR", column: ast.NewColumn("n", "VARCHAR(5)").SetDefault("日本"), want: "[n] NVARCHAR(5) DEFAULT N'日本'"},
 		{name: "VARCHAR named for SQL Server", column: verbatim(ast.NewColumn("n", "varchar(5)").SetDefault("ab")), want: "[n] varchar(5) DEFAULT 'ab'"},

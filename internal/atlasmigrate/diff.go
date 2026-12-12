@@ -48,6 +48,7 @@ import (
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
 	"ptah.run/internal/sqlitevirtual"
+	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/sqlscript"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/urlname"
@@ -142,6 +143,10 @@ type DiffOptions struct {
 	// IgnoreUnknownHCLNames selects the desired-state HCL unknown-name policy;
 	// see [ptah.run/internal/atlassource.ResolveOptions].
 	IgnoreUnknownHCLNames bool
+	// SQLTypeNames is what the column types of a SQL schema file mean on
+	// an engine whose renderer maps portable type names; see
+	// [ptah.run/internal/schemafile.Options.SQLTypeNames].
+	SQLTypeNames sqlschema.TypeNames
 	// UnrequestedSchemas is what an HCL desired state's `schema` block outside
 	// Schemas does; see [ptah.run/internal/schemafile.UnrequestedSchemaPolicy].
 	UnrequestedSchemas schemafile.UnrequestedSchemaPolicy
@@ -632,6 +637,7 @@ func resolveDesiredState(
 		ConnectTimeout:            opts.SourceConnectTimeout,
 		DevLockHeld:               true,
 		IgnoreUnknownHCLNames:     opts.IgnoreUnknownHCLNames,
+		SQLTypeNames:              opts.SQLTypeNames,
 		ReportIgnored:             opts.Diagnostics,
 		Vars:                      opts.Vars,
 		ValidateSchema:            opts.ValidateDesiredSchema,

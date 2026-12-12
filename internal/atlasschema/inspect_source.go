@@ -28,6 +28,7 @@ import (
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/rolescope"
 	"ptah.run/internal/schemafile"
+	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/migrationfile"
 )
@@ -91,6 +92,10 @@ type InspectSourceOptions struct {
 	// IgnoreUnknownHCLNames is the Atlas-compatible surface's unknown-name
 	// policy; see [ptah.run/internal/atlassource.ResolveOptions].
 	IgnoreUnknownHCLNames bool
+	// SQLTypeNames is what the column types of a SQL schema file mean on
+	// an engine whose renderer maps portable type names; see
+	// [ptah.run/internal/schemafile.Options.SQLTypeNames].
+	SQLTypeNames sqlschema.TypeNames
 	// UnrequestedSchemas is what an HCL desired state's `schema` block outside
 	// Schemas does; see [ptah.run/internal/schemafile.UnrequestedSchemaPolicy].
 	UnrequestedSchemas schemafile.UnrequestedSchemaPolicy
@@ -530,6 +535,7 @@ func loadInspectDeclaration(
 			DatabaseURL:           devURL,
 			Dialect:               dialect,
 			IgnoreUnknownHCLNames: opts.IgnoreUnknownHCLNames,
+			SQLTypeNames:          opts.SQLTypeNames,
 			ReportIgnored:         opts.Diagnostics,
 			SchemaScope:           schemaScope,
 			SchemaScopeFlag:       schemaScopeFlag,
@@ -552,6 +558,7 @@ func loadInspectDeclaration(
 		DialectSource:             opts.urlNames().DevSource(),
 		ValidateLocalSchemaSource: opts.ValidateLocalSchemaSource,
 		IgnoreUnknownHCLNames:     opts.IgnoreUnknownHCLNames,
+		SQLTypeNames:              opts.SQLTypeNames,
 		ReportIgnored:             opts.Diagnostics,
 		SchemaScope:               schemaScope,
 		SchemaScopeFlag:           schemaScopeFlag,

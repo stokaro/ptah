@@ -55,6 +55,7 @@ import (
 	"ptah.run/internal/schemavalidate"
 	"ptah.run/internal/sqliteforeignkeys"
 	"ptah.run/internal/sqlitevirtual"
+	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/sqlscript"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
@@ -140,6 +141,10 @@ type ApplyOptions struct {
 	// IgnoreUnknownHCLNames is the Atlas-compatible surface's unknown-name
 	// policy; see [ptah.run/internal/atlassource.ResolveOptions].
 	IgnoreUnknownHCLNames bool
+	// SQLTypeNames is what the column types of a SQL schema file mean on
+	// an engine whose renderer maps portable type names; see
+	// [ptah.run/internal/schemafile.Options.SQLTypeNames].
+	SQLTypeNames sqlschema.TypeNames
 	// UnrequestedSchemas is what an HCL desired state's `schema` block outside
 	// Schemas does; see [ptah.run/internal/schemafile.UnrequestedSchemaPolicy].
 	UnrequestedSchemas schemafile.UnrequestedSchemaPolicy
@@ -302,6 +307,10 @@ type ApplyRuntimeOptions struct {
 	// IgnoreUnknownHCLNames is the Atlas-compatible surface's unknown-name
 	// policy; see [ApplyOptions.IgnoreUnknownHCLNames].
 	IgnoreUnknownHCLNames bool
+	// SQLTypeNames is what the column types of a SQL schema file mean on
+	// an engine whose renderer maps portable type names; see
+	// [ptah.run/internal/schemafile.Options.SQLTypeNames].
+	SQLTypeNames sqlschema.TypeNames
 	// UnrequestedSchemas is [ApplyOptions.UnrequestedSchemas].
 	UnrequestedSchemas schemafile.UnrequestedSchemaPolicy
 	// OmitNullBackfill is [ApplyOptions.OmitNullBackfill].
@@ -1227,6 +1236,7 @@ func loadDesiredApplySchema(
 			Dialect:               conn.Info().Dialect,
 			NameFolding:           conn.Info().NameFolding,
 			IgnoreUnknownHCLNames: opts.IgnoreUnknownHCLNames,
+			SQLTypeNames:          opts.SQLTypeNames,
 			ReportIgnored:         opts.Diagnostics,
 			SchemaScope:           schemaScope,
 			SchemaScopeFlag:       schemaScopeFlag,
@@ -1279,6 +1289,7 @@ func loadDesiredApplySchema(
 		RequestedSchemas:          opts.Schemas,
 		UnrequestedSchemas:        opts.UnrequestedSchemas,
 		IgnoreUnknownHCLNames:     opts.IgnoreUnknownHCLNames,
+		SQLTypeNames:              opts.SQLTypeNames,
 		ReportIgnored:             opts.Diagnostics,
 		Vars:                      opts.Vars,
 		ValidateSchema:            opts.ValidateDesiredSchema,
@@ -1468,6 +1479,7 @@ func PrepareApply(
 		WarnUndescribedSchemas: opts.WarnUndescribedSchemas,
 		RefuseUnmatchedExclude: true,
 		IgnoreUnknownHCLNames:  opts.IgnoreUnknownHCLNames,
+		SQLTypeNames:           opts.SQLTypeNames,
 		UnrequestedSchemas:     opts.UnrequestedSchemas,
 		Vars:                   opts.Vars,
 	}

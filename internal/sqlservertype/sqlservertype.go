@@ -10,6 +10,7 @@
 package sqlservertype
 
 import (
+	"cmp"
 	"regexp"
 	"strings"
 
@@ -51,6 +52,38 @@ func Map(declaredType string) string {
 	}
 }
 
+// Foreign reports a portable name SQL Server has no type of, with the type
+// [Map] writes for it, and false for any other name. Measured on SQL Server
+// 2025 by creating a column of each name: int4, serial, bigserial,
+// smallserial, boolean, bool, citext, bytea, blob and timestamptz answer Msg
+// 2715 (Cannot find data type), timestamp(3) Msg 2716, and timestamp with or
+// without time zone Msg 102. integer, double precision, text, varchar,
+// character varying, char, character and a bare timestamp are types of the
+// server's own, so they are not foreign.
+//
+// It answers for the names [Map] rewrites, and SMALLSERIAL, which the
+// preparation writes as SMALLINT with IDENTITY. A name neither knows is left
+// to the server, since it may name a type the database declares.
+func Foreign(declaredType string) (string, bool) {
+	if parts := portableTimestamp.FindStringSubmatch(declaredType); parts != nil {
+		if strings.EqualFold(parts[1], "timestamp") && parts[2] == "" && parts[3] == "" {
+			return "", false
+		}
+		mapped, _ := mapPortableTimestamp(declaredType)
+		return cmp.Or(mapped, "DATETIMEOFFSET"), true
+	}
+	switch Base(declaredType) {
+	case "SERIAL", "BIGSERIAL":
+		return Map(declaredType) + " IDENTITY(1,1)", true
+	case "SMALLSERIAL":
+		return "SMALLINT IDENTITY(1,1)", true
+	case "INT4", "BOOLEAN", "BOOL", "CITEXT", "BYTEA", "BLOB":
+		return Map(declaredType), true
+	default:
+		return "", false
+	}
+}
+
 func mapPortableTimestamp(declaredType string) (string, bool) {
 	parts := portableTimestamp.FindStringSubmatch(declaredType)
 	if parts == nil || (strings.EqualFold(parts[1], "timestamptz") && parts[3] != "") {
@@ -65,6 +98,26 @@ func mapPortableTimestamp(declaredType string) (string, bool) {
 		return typeName + "(" + parts[2] + ")", true
 	}
 	return typeName, true
+}
+
+// BareLength reports a character or binary type declared with no length,
+// with the length SQL Server gives the column: varchar, nvarchar, varbinary,
+// char, nchar and binary, under any of their spellings. Measured on SQL Server
+// 2025, a column declared varchar holds varchar(1), and so does each of the
+// others. A CAST takes the same bare name as 30, so a statement that relies on
+// the bare name means one thing in a column and another in an expression.
+func BareLength(declaredType string) (int, bool) {
+	if strings.Contains(declaredType, "(") {
+		return 0, false
+	}
+	switch strings.Join(strings.Fields(Base(declaredType)), " ") {
+	case "VARCHAR", "CHAR VARYING", "CHARACTER VARYING", "NVARCHAR", "NCHAR VARYING", "NATIONAL CHAR VARYING",
+		"NATIONAL CHARACTER VARYING", "VARBINARY", "BINARY VARYING", "CHAR", "CHARACTER", "NCHAR",
+		"NATIONAL CHAR", "NATIONAL CHARACTER", "BINARY":
+		return 1, true
+	default:
+		return 0, false
+	}
 }
 
 // Declaration is a column's declared type, as the renderer reads it.
@@ -122,6 +175,46 @@ func BareNumber(declaredType, value string) bool {
 	switch Base(Map(declaredType)) {
 	case "TINYINT", "SMALLINT", "INT", "BIGINT", "DECIMAL", "NUMERIC", "FLOAT", "REAL", "MONEY", "SMALLMONEY":
 		return defaultlit.IsPlainNumber(strings.TrimSpace(value))
+	default:
+		return false
+	}
+}
+
+// Stored is the spelling the catalog reports for a type of the server's own
+// that has a second name, and typeName as it stands for any other type: a
+// rowversion is TIMESTAMP, sysname is NVARCHAR(128) and dec is DECIMAL.
+// Measured on SQL Server 2025, sys.columns names a rowversion column
+// timestamp, a dec(5,1) column decimal(5,1), and a sysname column nvarchar of
+// 256 bytes under the user type sysname. Compared as written, each of the
+// three planned an ALTER COLUMN on every run, and the one to rowversion fails
+// with Msg 4927.
+//
+// It reads a type as the server reads it, so it is asked of a type that is
+// written as it stands ([Declaration.Rendered]), never of a portable name:
+// there timestamp is DATETIME2.
+func Stored(typeName string) string {
+	switch Base(typeName) {
+	case "ROWVERSION":
+		return "TIMESTAMP"
+	case "SYSNAME":
+		return "NVARCHAR(128)"
+	case "DEC":
+		return replaceTypeName(strings.TrimSpace(typeName), "DECIMAL")
+	default:
+		return typeName
+	}
+}
+
+// NotNullByDefault reports that the declaration renders a type whose column is
+// NOT NULL unless it says NULL: a rowversion, under either name, and sysname.
+// Measured on SQL Server 2025, CREATE TABLE p (a rowversion, b sysname)
+// builds both NOT NULL, and a rowversion NULL or sysname NULL builds a
+// nullable column. Any other type takes the session's nullability, which
+// makes a column nullable when it says neither.
+func (d Declaration) NotNullByDefault() bool {
+	switch Base(d.Rendered()) {
+	case "TIMESTAMP", "ROWVERSION", "SYSNAME":
+		return true
 	default:
 		return false
 	}

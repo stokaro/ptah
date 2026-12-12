@@ -35,6 +35,7 @@ import (
 	"ptah.run/internal/routineext"
 	routinebuiltin "ptah.run/internal/routineext/builtin"
 	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/sqlservertype"
 	"ptah.run/internal/sqlident"
 )
 
@@ -150,9 +151,22 @@ func fieldFromColumn(column *ast.ColumnNode, structName, sourcePlatform string) 
 		Comment: column.Comment,
 	}
 
+	// A read that takes the engine's own type names marks each type so
+	// ([EngineTypeNames]); written as a portable name, a SQL Server file's
+	// varchar(20) becomes NVARCHAR(20) (stokaro/ptah#7372).
+	field.TypeIsDeclaredText = column.TypeIsDeclaredText && strings.TrimSpace(column.Type) != ""
+
 	// PostgreSQL identity columns are implicitly NOT NULL, even when the SQL
 	// omits that clause. Preserve the server semantics in desired-state diffs.
 	if factsOf(sourcePlatform).columns.IdentityNotNull && column.IdentityGeneration != "" {
+		field.Nullable = false
+	}
+	// So is a SQL Server rowversion or sysname column that does not say NULL,
+	// as the server builds it. Read as nullable, `af rowversion` planned
+	// ALTER COLUMN [af] rowversion NULL against the column the same file
+	// created, which the server refuses with Msg 4927 (stokaro/ptah#7460).
+	if field.Nullable && !column.ExplicitNull && factsOf(sourcePlatform).typesNamedForEngine &&
+		(sqlservertype.Declaration{Type: column.Type, Verbatim: column.TypeIsDeclaredText}).NotNullByDefault() {
 		field.Nullable = false
 	}
 

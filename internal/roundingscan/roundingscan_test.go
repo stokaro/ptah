@@ -695,6 +695,10 @@ func TestAssertion_HappyPath(t *testing.T) {
 		{"MySQL an integer", "mysql",
 			roundingscan.Change{Table: "prices", Column: "whole", HeldType: "decimal(8,3)", DeclaredType: "INT"},
 			"SELECT CASE WHEN EXISTS (SELECT 1 FROM `prices` WHERE `whole` <> CAST(`whole` AS SIGNED)) THEN 0 ELSE 1 END"},
+		{"SQL Server nvarchar under varchar", "sqlserver",
+			roundingscan.Change{Table: "dbo.t", Column: "a", HeldType: "nvarchar(20)", DeclaredType: "varchar(20)"},
+			"SELECT CASE WHEN EXISTS (SELECT 1 FROM [dbo].[t] WHERE CAST(RTRIM([a]) AS varbinary(max)) <> " +
+				"CAST(RTRIM(CAST(CAST([a] AS varchar(20)) AS nvarchar(max))) AS varbinary(max))) THEN 0 ELSE 1 END"},
 		{"SQL Server datetime", "sqlserver",
 			roundingscan.Change{Table: "dbo.prices", Column: "at", HeldType: "datetime2(3)", DeclaredType: "datetime", Temporal: true},
 			"SELECT CASE WHEN EXISTS (SELECT 1 FROM [dbo].[prices] WHERE CAST([at] AS datetime2(7)) <> " +

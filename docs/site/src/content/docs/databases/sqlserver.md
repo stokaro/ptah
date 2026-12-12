@@ -119,7 +119,9 @@ names every missing column the run reads: `seed_path`, `checksum` and
 - T-SQL rendering with bracket-quoted identifiers and schema-qualified names
   such as `dbo.users`.
 - `IDENTITY(start,increment)` for auto-increment columns and
-  `NVARCHAR`/`NVARCHAR(MAX)` string mapping. A change to a column's identity
+  `NVARCHAR`/`NVARCHAR(MAX)` string mapping for portable type names.
+  `ptah-compat` reads a SQL schema file in SQL Server's own types instead; see
+  [Type names in a SQL schema file](#type-names-in-a-sql-schema-file). A change to a column's identity
   is refused by name, because `ALTER COLUMN` has no `IDENTITY`; create the
   column again instead.
   `SERIAL`, `BIGSERIAL` and `SMALLSERIAL` are written as `INT`, `BIGINT` and
@@ -1368,6 +1370,38 @@ An integer-to-`bit` change is rated destructive because values outside
 `ptah schema apply` refuse it; see
 [A change that rounds stored values](../../direct/plan-and-approve/#a-change-that-rounds-stored-values). The `datetime2(3)` change gains precision and is rated
 as a warning.
+
+### Type names in a SQL schema file
+
+The two binaries read the type names of a SQL schema file differently, because
+each reads the file its users write. Native `ptah` reads them as the portable
+names above, so one file serves every engine: `varchar(50)` is `nvarchar(50)` and
+`timestamp` is `datetime2`. `ptah-compat` reads a SQL schema file as SQL Server
+reads it, as the Atlas CLI does: `varchar`, `char` and `text` are the server's
+code-page types, and `timestamp` is a `rowversion`. A Go, YAML or HCL schema is
+read the same way by both.
+
+A file read by `ptah-compat` that names a type SQL Server does not have is refused
+before any work, with the line and column and the type to declare instead:
+`boolean` is `bit`, `bytea` is `varbinary(max)`, `citext` is `nvarchar(max)`,
+`timestamptz` is `datetimeoffset`, and `serial` is `int IDENTITY(1,1)`. The server
+would refuse the statement with `Cannot find data type`.
+
+A column that holds `nvarchar` and is declared `varchar` keeps only the characters
+of its code page, so the change carries the same check as a rounding type change:
+`ptah-compat schema apply` refuses it while a row holds another character, unless
+`PTAH_ALLOW_VALUE_ROUNDING=1` is set; see
+[A change that rounds stored values](../../direct/plan-and-approve/#a-change-that-rounds-stored-values).
+
+A character or binary type declared with no length is one character or byte long
+in a column. A change of a longer column to such a type is refused by name, because
+the server's `ALTER COLUMN` fails with `2628` as soon as a value is longer; declare
+the length the column should hold, or `varchar(1)` to shorten it on purpose.
+
+Three types have a second name, and each is compared by the name the catalog
+reports: `rowversion` is `timestamp`, `sysname` is `nvarchar(128)`, and `dec` is
+`decimal`. A `rowversion` or `sysname` column is `NOT NULL` unless it says `NULL`,
+as the server builds it, and Ptah writes `NULL` on a nullable one.
 
 `ptah migrations lint` reports `ALTER COLUMN c datetime2(0) NULL` as `data-dependent/alter-column-type`, with or
 without brackets around the names, since SQL Server names the new type with no word

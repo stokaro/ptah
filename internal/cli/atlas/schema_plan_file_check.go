@@ -13,6 +13,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/featureselect"
 	"ptah.run/internal/schemafile"
+	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/migrator"
 )
 
@@ -106,6 +107,7 @@ func verifyAtlasSchemaPlanFile(
 		Dialect:               conn.Info().Dialect,
 		NameFolding:           conn.Info().NameFolding,
 		IgnoreUnknownHCLNames: true,
+		SQLTypeNames:          sqlschema.EngineTypeNames,
 		SchemaScope:           schemaScope,
 		SchemaScopeFlag:       schemaScopeFlag,
 		Vars:                  schemaVars,

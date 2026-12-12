@@ -43,6 +43,7 @@ import (
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/sqlitevirtual"
+	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/urlname"
 	migrationlint "ptah.run/migration/lint"
 	"ptah.run/migration/migrator"
@@ -425,6 +426,7 @@ func withAtlasSchemaApplyPolicy(
 	policy atlascompatpolicy.Policy,
 ) atlasschema.ApplyRuntimeOptions {
 	runtime.IgnoreUnknownHCLNames = policy.IgnoreUnknownHCLNames()
+	runtime.SQLTypeNames = sqlschema.EngineTypeNames
 	runtime.UnrequestedSchemas = atlasUnrequestedSchemas(policy)
 	runtime.OmitNullBackfill = !policy.FillsNullRowsWithDefault()
 	runtime.ValidateDesiredSchema = policy.ValidateDesiredSchema
@@ -925,6 +927,7 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 			Dialect:               conn.Info().Dialect,
 			NameFolding:           conn.Info().NameFolding,
 			IgnoreUnknownHCLNames: opts.policy.IgnoreUnknownHCLNames(),
+			SQLTypeNames:          sqlschema.EngineTypeNames,
 			SchemaScope:           schemaScope,
 			SchemaScopeFlag:       schemaScopeFlag,
 			Vars:                  schemaVars,

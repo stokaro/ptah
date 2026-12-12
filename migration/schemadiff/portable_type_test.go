@@ -1,6 +1,7 @@
 package schemadiff_test
 
 import (
+	"fmt"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -152,6 +153,62 @@ func TestCompareSQLServerType_ATypeNamedForTheTargetIsComparedAsNamed(t *testing
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			diff := comparedSQLServerType(c, test.field, test.held)
+			c.Assert(diff.TablesModified, qt.HasLen, 1)
+			c.Assert(diff.TablesModified[0].ColumnsModified[0].Changes["type"], qt.Not(qt.Equals), "")
+		})
+	}
+}
+
+// TestCompareSQLServerType_ASecondNameIsTheTypeTheCatalogNames holds the types the
+// server has under two names. sys.columns reports a rowversion as timestamp, a sysname
+// column under its user type, and a dec as decimal, so a declaration in the other name
+// planned an ALTER COLUMN on every run; the one to rowversion fails with Msg 4927
+// (stokaro/ptah#7460). Each is asked as a portable reading and as a reading of the
+// engine's own types.
+func TestCompareSQLServerType_ASecondNameIsTheTypeTheCatalogNames(t *testing.T) {
+	tests := []struct {
+		name     string
+		held     string
+		declared string
+	}{
+		{"rowversion", "TIMESTAMP", "rowversion"},
+		{"sysname under its user type", "SYSNAME", "sysname"},
+		{"nvarchar(128) under sysname", "SYSNAME", "nvarchar(128)"},
+		{"sysname over nvarchar(128)", "NVARCHAR(128)", "sysname"},
+		{"dec", "DECIMAL(5,1)", "dec(5,1)"},
+		{"decimal over dec", "DECIMAL(5,1)", "DEC(5,1)"},
+	}
+	for _, test := range tests {
+		for _, declaredText := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, declared text %t", test.name, declaredText), func(t *testing.T) {
+				c := qt.New(t)
+				diff := comparedSQLServerType(c, schemamodel.Field{Type: test.declared, TypeIsDeclaredText: declaredText}, test.held)
+				c.Assert(diff.TablesModified, qt.HasLen, 0)
+			})
+		}
+	}
+}
+
+// TestCompareSQLServerType_AnEngineTypeIsComparedAsNamed holds a file read in SQL Server's
+// own types, as ptah-compat reads one: varchar(20) is the server's varchar, so a column
+// that holds nvarchar(20) is changed to it, and timestamp is a rowversion, so a column
+// that holds datetime2 is changed too (stokaro/ptah#7372). Read as portable names the
+// same declarations match those columns.
+func TestCompareSQLServerType_AnEngineTypeIsComparedAsNamed(t *testing.T) {
+	tests := []struct {
+		name     string
+		held     string
+		declared string
+	}{
+		{"varchar over nvarchar", "NVARCHAR(20)", "varchar(20)"},
+		{"char over nchar", "NCHAR(5)", "char(5)"},
+		{"text over nvarchar(max)", "NVARCHAR(MAX)", "text"},
+		{"timestamp over datetime2", "DATETIME2", "timestamp"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			diff := comparedSQLServerType(c, schemamodel.Field{Type: test.declared, TypeIsDeclaredText: true}, test.held)
 			c.Assert(diff.TablesModified, qt.HasLen, 1)
 			c.Assert(diff.TablesModified[0].ColumnsModified[0].Changes["type"], qt.Not(qt.Equals), "")
 		})

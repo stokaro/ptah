@@ -167,7 +167,7 @@ func Changes(diff *difftypes.SchemaDiff, dialect string) []Change {
 
 // states reports whether rules state a condition for any kind of change.
 func states(rules descriptor.Rounding) bool {
-	return rules.Decimal != "" || rules.Temporal != "" || rules.RoundTrip != "" || rules.Arrays != ""
+	return rules.Decimal != "" || rules.Temporal != "" || rules.RoundTrip != "" || rules.Arrays != "" || rules.CodePage != ""
 }
 
 // ErrNotAType is the error for a type spelling outside the grammar a condition
@@ -474,7 +474,9 @@ func countsEveryValue(loss typechange.Loss) bool {
 // they do not. A time under a number, and a number under a time, is read with
 // the condition rules state for such a change
 // ([descriptor.Rounding.TimeAndNumber]), and through the round trip where they
-// state none.
+// state none. A national character type under one of a code page is read with
+// the condition rules state for it ([descriptor.Rounding.CodePage]), and not at
+// all where they state none.
 func template(rules descriptor.Rounding, loss typechange.Loss) string {
 	switch {
 	case loss.Composite != "" && !slices.Contains(rules.Composites, loss.Composite):
@@ -485,6 +487,8 @@ func template(rules descriptor.Rounding, loss typechange.Loss) string {
 		return ""
 	case loss.Array && countsEveryValue(loss):
 		return rules.Arrays
+	case loss.Kind == typechange.LossCharacters:
+		return rules.CodePage
 	case (loss.Kind == typechange.LossTimeAsNumber || loss.Kind == typechange.LossNumberAsTime) && rules.TimeAndNumber != "":
 		return rules.TimeAndNumber
 	case loss.Array, loss.Kind == typechange.LossSignificantDigits, loss.Kind == typechange.LossTimeOfDay,
@@ -1140,6 +1144,13 @@ func WordingOf(dialect string, change Change) Wording {
 			Values:  "the time does not keep, which the server rounds or cuts without an error",
 			Result:  "reads each value as a time and rounds or cuts what the time does not keep",
 			Refused: "a row holds a value the time would not keep",
+		}
+	case typechange.LossCharacters:
+		return Wording{
+			Loss:    "keeps only the characters of the column's code page",
+			Values:  "with a character the code page lacks, which the server replaces without an error",
+			Result:  "replaces each character the code page lacks with another, such as ?",
+			Refused: "a row holds a character the code page lacks",
 		}
 	case typechange.LossRange:
 		return Wording{

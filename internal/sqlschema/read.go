@@ -95,6 +95,10 @@ type Options struct {
 	// connection read it. The zero value is a document read before any server
 	// answered; see [parser.WithNameFolding].
 	NameFolding catalog.NameFolding
+	// TypeNames is what the document's column types mean on an engine whose
+	// renderer maps portable type names. The zero value reads them as
+	// portable names.
+	TypeNames TypeNames
 }
 
 // ReadWith is [ReadOnto] with the owners and the coverage vocabulary the
@@ -204,6 +208,9 @@ func convert(
 		return schemamodel.Database{}, nil, err
 	}
 	if err := refuseTemporaryObjects(statements, parsed, dialect); err != nil {
+		return schemamodel.Database{}, nil, locatedRefusal(parsed, err)
+	}
+	if err := takeEngineTypeNames(statements, parsed, dialect, opts.TypeNames); err != nil {
 		return schemamodel.Database{}, nil, locatedRefusal(parsed, err)
 	}
 	redeclared, err := document.followStoredNames(statements, dialect, opts.NameFolding, opts.StoredNames)

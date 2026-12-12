@@ -3118,6 +3118,7 @@ func (p *Parser) handleNull(column *ast.ColumnNode) error {
 	}
 	p.advance()
 	column.Nullable = true
+	column.ExplicitNull = true
 	p.nullColumn = column
 	return nil
 }

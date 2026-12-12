@@ -495,6 +495,13 @@ the seconds since 1970 and cuts the fraction. SQL Server reads days since 1900 u
 The rows are read as for a time declared as a number. PostgreSQL refuses such a
 change itself.
 
+On SQL Server, `varchar`, `char` and `text` hold the characters of the code page of
+the column's collation, where `nvarchar`, `nchar` and `ntext` hold any Unicode
+character. An `nvarchar` column declared `varchar` replaces each character the code
+page lacks without an error: `N'Привет Ω'` is stored as `'?????? O'`. The rows are
+read the same way, and a value counts where the bytes it reads back differ, apart
+from trailing spaces.
+
 So before the plan runs, `ptah schema plan` and `ptah schema apply` read each such
 table in full and count, for each column, the rows whose value the server's own `CAST`
 to the declared type changes. The `CAST` rounds or cuts as the server's `ALTER` does.

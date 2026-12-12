@@ -14,8 +14,9 @@ import (
 // TestCompatMigrateDiffE2E_AWidthChangeIsPlanned changes the width of an nvarchar
 // column. Unreported, the change wrote no statement and a repeat diff read as synced,
 // so the column kept its old width. The file runs on the server, and the width reads
-// back from the catalog, forward and after the rollback. A varchar on the same server
-// is the control: its change was always reported.
+// back from the catalog, forward and after the rollback, in bytes. A varchar on the
+// same server is the control: ptah-compat reads the file in SQL Server's own types, so
+// varchar(50) is the single-byte varchar, 50 bytes wide (stokaro/ptah#7372).
 func TestCompatMigrateDiffE2E_AWidthChangeIsPlanned(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -32,7 +33,7 @@ func TestCompatMigrateDiffE2E_AWidthChangeIsPlanned(t *testing.T) {
 		{
 			name:   "varchar",
 			before: "CREATE TABLE t (id bigint PRIMARY KEY, c varchar(50));\n", after: "CREATE TABLE t (id bigint PRIMARY KEY, c varchar(70));\n",
-			wantFirst: "100", wantThen: "140",
+			wantFirst: "50", wantThen: "70",
 		},
 	}
 	const width = "SELECT CAST(max_length AS varchar(10)) FROM sys.columns WHERE object_id = OBJECT_ID('t') AND name = 'c'"
