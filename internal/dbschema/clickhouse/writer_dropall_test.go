@@ -26,17 +26,29 @@ const cleanupObjectsQuery = `
 	ORDER BY name
 `
 
-// viewStorageQuery is the read that says which table holds the rows of each
-// materialized view, under the setting that writes the storage's UUID into the
-// view's stored statement. The reader, the cleanup and the reset listing all
-// take it.
-const viewStorageQuery = `
-	SELECT name, toString(uuid), engine, if(engine = 'MaterializedView', create_table_query, '')
+// viewStorageQueries are the read that says which table holds the rows of
+// each materialized view, under the setting that writes the storage's UUID
+// into the view's stored statement, by whether it names its database or reads
+// the connection's current one. The reader, the cleanup and the reset listing
+// all take it.
+var viewStorageQueries = map[bool]string{
+	true: `
+	SELECT name, toString(uuid), engine, create_table_query
 	FROM system.tables
-	WHERE database = if(? = '', currentDatabase(), ?)
-	  AND is_temporary = 0
+	WHERE database = ?
 	ORDER BY name
-	SETTINGS show_table_uuid_in_table_create_query_if_not_nil = 1`
+	SETTINGS show_table_uuid_in_table_create_query_if_not_nil = 1`,
+	false: `
+	SELECT name, toString(uuid), engine, create_table_query
+	FROM system.tables
+	WHERE database = currentDatabase()
+	ORDER BY name
+	SETTINGS show_table_uuid_in_table_create_query_if_not_nil = 1`,
+}
+
+// storageSettingsClause ends each of viewStorageQueries; a session that
+// refuses the setting is read again without it.
+const storageSettingsClause = "\n\tSETTINGS show_table_uuid_in_table_create_query_if_not_nil = 1"
 
 // cleanupObjectsColumns are the columns of cleanupObjectsQuery.
 var cleanupObjectsColumns = []string{
@@ -44,10 +56,10 @@ var cleanupObjectsColumns = []string{
 }
 
 // catalogRow is one object of a database as the catalog lists it to a
-// cleanup: its row of cleanupObjectsQuery and its row of viewStorageQuery.
+// cleanup: its row of cleanupObjectsQuery and its row of viewStorageQueries.
 type catalogRow struct {
 	database, name, engine, createSQL string
-	// uuid is the object's UUID, and stored the statement viewStorageQuery
+	// uuid is the object's UUID, and stored the statement viewStorageQueries
 	// reads for it, createSQL where empty.
 	uuid, stored string
 	dependents   []string
@@ -70,7 +82,7 @@ func withUUID(row catalogRow, uuid string) catalogRow {
 }
 
 // storedAs is row whose statement, read under the setting of
-// viewStorageQuery, is statement: a view that owns storage in an Atomic
+// viewStorageQueries, is statement: a view that owns storage in an Atomic
 // database names the storage's UUID there.
 func storedAs(row catalogRow, statement string) catalogRow {
 	row.stored = statement
@@ -92,24 +104,25 @@ func (row catalogRow) inventoryRow() []driver.Value {
 	return []driver.Value{row.database, row.name, row.engine, row.createSQL, databases, append(make([]string, 0), row.dependents...)}
 }
 
-// storageRow is row as viewStorageQuery lists it.
+// storageRow is row as viewStorageQueries lists it.
 func (row catalogRow) storageRow() []driver.Value {
-	statement := ""
-	if row.engine == "MaterializedView" {
-		statement = cmp.Or(row.stored, row.createSQL)
-	}
-	return []driver.Value{row.name, row.uuid, row.engine, statement}
+	return []driver.Value{row.name, row.uuid, row.engine, cmp.Or(row.stored, row.createSQL)}
 }
 
-// storageQuery is viewStorageQuery over database answering rows.
+// storageQuery is viewStorageQueries over database, the connection's current
+// one where empty, answering rows.
 func storageQuery(database string, rows ...catalogRow) sqlMockQuery {
 	listed := make([][]driver.Value, 0, len(rows))
 	for _, row := range rows {
 		listed = append(listed, row.storageRow())
 	}
+	var args []driver.NamedValue
+	if database != "" {
+		args = []driver.NamedValue{{Ordinal: 1, Value: database}}
+	}
 	return sqlMockQuery{
-		sql:    viewStorageQuery,
-		args:   []driver.NamedValue{{Ordinal: 1, Value: database}, {Ordinal: 2, Value: database}},
+		sql:    viewStorageQueries[database != ""],
+		args:   args,
 		result: dbtest.QueryResult{Columns: []string{"name", "uuid", "engine", "statement"}, Rows: listed},
 	}
 }
@@ -344,7 +357,7 @@ func settingRefusedQueries(rows ...catalogRow) []sqlMockQuery {
 	refused := storageQuery("")
 	refused.err = &clickhousedriver.Exception{Code: 164, Message: "Cannot modify 'show_table_uuid_in_table_create_query_if_not_nil' setting in readonly mode"}
 	unset := storageQuery("", rows...)
-	unset.sql = strings.TrimSuffix(unset.sql, "\n\tSETTINGS show_table_uuid_in_table_create_query_if_not_nil = 1")
+	unset.sql = strings.TrimSuffix(unset.sql, storageSettingsClause)
 	return []sqlMockQuery{refused, unset}
 }
 
@@ -403,7 +416,7 @@ func TestWriterDropAllTables_RefusesAStorageItCannotAskTheServerFor(t *testing.T
 
 // renamedStorageRows are the objects of an Atomic database whose view mv
 // keeps its rows in renamed, the table its storage was renamed to, as 24.10
-// and 26.11 store them under the setting of viewStorageQuery: the view's
+// and 26.11 store them under the setting of viewStorageQueries: the view's
 // statement names the UUID s1 of renamed, and the user's table that took the
 // storage's former name ".inner_id.u1" carries a UUID of its own.
 func renamedStorageRows() []catalogRow {

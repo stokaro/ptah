@@ -154,7 +154,7 @@ func readOnlyStorageReaderQuery(storage []catalogRow, tables []string) dbtest.Qu
 		switch {
 		case strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil"):
 			return dbtest.QueryResult{}, &clickhousedriver.Exception{Code: 164, Message: "Cannot modify setting in readonly mode"}
-		case strings.Contains(query, "if(engine = 'MaterializedView', create_table_query, '')"):
+		case query == strings.TrimSuffix(storageQuery("analytics").sql, storageSettingsClause):
 			return storageQuery("analytics", storage...).result, nil
 		default:
 			return answer(query, args)

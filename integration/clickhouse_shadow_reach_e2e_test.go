@@ -1411,6 +1411,13 @@ func TestCheckpointShadowRefusesAConnectionSettingE2E(t *testing.T) {
 			wantErr:    `(?s).*(failed to get ClickHouse version|read the settings the dev session changes): code: 241, .*; ` + limitInURL + `max_memory_usage` + orProfile + `\n.*`,
 		},
 		{
+			name:       "26.11/an AST depth limit the read of the session's settings exceeds",
+			engine:     dbtarget.ClickHouse,
+			connection: "?max_ast_depth=10",
+			step:       "INSERT INTO local_t VALUES ('a')",
+			wantErr:    `(?s).*read the settings the dev session changes: code: 167, .*; ` + limitInURL + `max_ast_depth` + orProfile + `\n.*`,
+		},
+		{
 			name:       "24.10/an AST depth limit the read of the session's settings exceeds",
 			engine:     dbtarget.ClickHouse2410,
 			connection: "?max_ast_depth=10",
@@ -2085,7 +2092,7 @@ func TestCheckpointShadowRefusesAFixedDropSizeE2E(t *testing.T) {
 // URL, or the settings profile. migrations validate reaches the guard's read
 // before it reads the dev database, and its --dev-url takes the dev lock, which
 // needs a loopback host. checkpoint cannot reach the same read: its clean check
-// reads 5 columns and its cleanup listing 8 before the replay starts the
+// reads 5 columns and its cleanup listing 7 before the replay starts the
 // guard, so every column limit that passes them passes the guard's read too,
 // measured on 26.11 with max_columns_to_read from 4 to 8.
 func TestMigrationsValidateNamesAColumnLimitAtTheGuardReadE2E(t *testing.T) {
@@ -2121,7 +2128,8 @@ func TestMigrationsValidateNamesAColumnLimitAtTheGuardReadE2E(t *testing.T) {
 // Every read of the dev database names the limit of the URL that stops it,
 // and so does a statement of the replay. Each row sets a value of a limit
 // that passes the reads before the one it stops: the clean check reads 5
-// columns and an IN set of 5 rows, the cleanup listing 8 columns, the read of
+// columns and an IN set of 5 rows, and so does its read of which table holds
+// each materialized view's rows, the cleanup listing 7 columns, the read of
 // the revision table 10 and the shadow catalog read of the tables 11. On 24.10
 // a memory limit of 1 byte passes every read and stops the INSERT of the first
 // revision. readonly = 2 is refused before the replay
@@ -2171,6 +2179,12 @@ func TestCheckpointNamesTheLimitThatStopsADevReadE2E(t *testing.T) {
 			engine:     dbtarget.ClickHouse,
 			connection: "?max_temporary_non_const_columns=1",
 			wantErr:    cleanCheck + `code: 166, .*` + inURL + `max_temporary_non_const_columns` + orProfile + `the read\n`,
+		},
+		{
+			name:       "26.11/a column limit at the cleanup listing",
+			engine:     dbtarget.ClickHouse,
+			connection: "?max_columns_to_read=5",
+			wantErr:    listing + `code: 161, .*` + inURL + `max_columns_to_read` + orProfile + `the read\n`,
 		},
 		{
 			name:       "24.10/a column limit at the cleanup listing",

@@ -241,16 +241,30 @@ func storedInnerUUID(statement string) string {
 	return ""
 }
 
-// viewStorageQuery lists every persistent object of a database with its UUID
-// and engine, and the stored statement of each materialized view. An empty
-// database parameter stands for the connection's current database.
+// viewStorageQuery returns the read of every persistent object of database
+// with its UUID, engine and stored statement, and the read's arguments. An
+// empty database stands for the connection's current database.
 // [readViewStorageObjects] runs it with [storageUUIDSettings].
-const viewStorageQuery = `
-	SELECT name, toString(uuid), engine, if(engine = 'MaterializedView', create_table_query, '')
+//
+// The clean check of a dev database runs the read before the read of the
+// session's settings and the cleanup's listing, so it stays within the limits
+// a URL sets to stop one of those: 5 columns, as many as the clean check's own
+// listing, and an AST 7 deep. Measured on 24.10 and 26.11, the read with
+// is_temporary = 0, and with an if over the argument choosing the current
+// database in SQL, takes 6 columns and an AST 12 deep, so
+// max_columns_to_read = 5 and max_ast_depth = 10 stopped it first. A
+// temporary table is listed under the database "", which no database the
+// condition names equals, so the read needs no is_temporary.
+func viewStorageQuery(database string) (string, []any) {
+	const head = `
+	SELECT name, toString(uuid), engine, create_table_query
 	FROM system.tables
-	WHERE database = if(? = '', currentDatabase(), ?)
-	  AND is_temporary = 0
-	ORDER BY name`
+	WHERE database = `
+	if database == "" {
+		return head + "currentDatabase()\n\tORDER BY name", nil
+	}
+	return head + "?\n\tORDER BY name", []any{database}
+}
 
 // storageUUIDSettings makes the server write the UUID of a materialized
 // view's storage into the view's stored statement. Measured on 24.10 and
@@ -264,7 +278,8 @@ const viewStorageQuery = `
 const storageUUIDSettings = `
 	SETTINGS show_table_uuid_in_table_create_query_if_not_nil = 1`
 
-// catalogObject is one row of [viewStorageQuery].
+// catalogObject is one row of [viewStorageQuery]. The statement is read for
+// every object, and only a materialized view's is parsed.
 type catalogObject struct {
 	name, uuid, engine, statement string
 }
@@ -285,10 +300,11 @@ type viewStorageRead struct {
 // ([ownedViewStorage]).
 func readViewStorageObjects(ctx context.Context, q dbreset.Querier, database string) (viewStorageRead, error) {
 	var read viewStorageRead
-	rows, err := q.QueryContext(ctx, viewStorageQuery+storageUUIDSettings, database, database)
+	query, args := viewStorageQuery(database)
+	rows, err := q.QueryContext(ctx, query+storageUUIDSettings, args...)
 	if exception, ok := errors.AsType[*clickhousedriver.Exception](err); ok && slices.Contains(settingRefusedCodes, exception.Code) {
 		read.refused = err
-		rows, err = q.QueryContext(ctx, viewStorageQuery, database, database)
+		rows, err = q.QueryContext(ctx, query, args...)
 	}
 	if err != nil {
 		return viewStorageRead{}, fmt.Errorf("clickhouse: read the storage of materialized views: %w", err)
