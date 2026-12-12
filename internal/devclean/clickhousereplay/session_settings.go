@@ -6,10 +6,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
+
 	"ptah.run/core/platform"
-	"ptah.run/internal/clickhouselimits"
 	"ptah.run/internal/clickhousereadfailure"
 	"ptah.run/internal/devclean/replay"
 )
@@ -186,39 +188,53 @@ func refuseChangedSettings(ctx context.Context, session replay.Session, scope re
 		"sets it with SET or SETTINGS"}
 }
 
-// fixedDropSizesQuery lists, in order, the limits on the size of a dropped
-// table or partition ([clickhouselimits.DropSizeSettings]) that the session
-// cannot change and holds at a value other than 0. Measured on 26.11 and 24.10,
-// system.settings marks a setting read-only under a READONLY constraint of the
-// user's settings profile and marks every setting read-only under readonly =
-// 1, and under either an override to another value fails with code 452. At
-// readonly = 2 no setting is marked. A READONLY constraint at 0 holds the
-// value the override sets, and the override runs; the session check refuses
-// that value as a lifted bound ([refuseChangedSettings]).
-var fixedDropSizesQuery = "SELECT arrayStringConcat(arraySort(groupArray(name)), ', ') FROM system.settings " +
-	"WHERE name IN ('" + strings.Join(clickhouselimits.DropSizeSettings, "', '") + "') " +
-	"AND readonly != 0 AND value != '0'"
+// dropSizesProbe is the statement that asks the dev session whether Ptah's
+// cleanup can run its drops: a read of readonly under the SETTINGS clause the
+// cleanup ends each DROP with ([dropSettings]), so the precondition and the
+// cleanup share one predicate, the server's. Measured on 26.11 and 24.10, the
+// clause fails with code 452 where the settings profile of the connection's
+// user holds a drop size with a READONLY constraint, or with a MIN constraint
+// above 0, and with code 164 at readonly = 1; it runs under a value the
+// server's configuration sets and under a plain value of the profile, which
+// the cleanup then lifts.
+func dropSizesProbe() string {
+	return "SELECT toUInt64(getSetting('readonly')) " + dropSettings()
+}
 
-// refuseFixedDropSizes refuses a session that cannot lift a limit on the size
-// of a dropped table or partition. Ptah's cleanup lifts both on each DROP
-// with the descriptor's drop settings, whatever the server's configuration
-// holds, which system.settings does not list as changed; where the session
-// cannot change one, a table larger than the limit stays behind after the
-// replay.
+// refusedDropSettingsCodes are the codes the server refuses the cleanup's
+// SETTINGS clause with on a session ([dropSizesProbe]):
+// SETTING_CONSTRAINT_VIOLATION and READONLY.
+var refusedDropSettingsCodes = []int32{452, 164}
+
+// refuseFixedDropSizes refuses a session on which Ptah's cleanup cannot run
+// its drops, before any statement of the replay runs. The cleanup lifts the
+// limits on a dropped table's size on each DROP with the descriptor's drop
+// settings, whatever the server's configuration holds; where the server
+// refuses that clause on the session, a table larger than the limit stays
+// behind after the replay. It refuses a read-only session too: the replay
+// creates its revision table and the history's objects, which the server
+// refuses at readonly = 2 with code 164 though the clause runs there.
 func refuseFixedDropSizes(ctx context.Context, session replay.Session) error {
-	var fixed string
-	if err := session.QueryRowContext(ctx, fixedDropSizesQuery).Scan(&fixed); err != nil {
+	var readonly uint64
+	err := session.QueryRowContext(ctx, dropSizesProbe()).Scan(&readonly)
+	var exception *clickhousedriver.Exception
+	switch {
+	case errors.As(err, &exception) && slices.Contains(refusedDropSettingsCodes, exception.Code):
+		return &replay.SessionRefusal{Reason: fmt.Sprintf("the server refuses %s, which Ptah's cleanup ends each "+
+			"DROP with, on the dev session (code %d: %s), so a table larger than the limit would stay behind after "+
+			"the replay; give the dev connection a user whose settings profile lets both settings change to 0, "+
+			"with no READONLY constraint and no MIN constraint above 0, and leave readonly out of the dev URL and "+
+			"the profile", dropSettings(), exception.Code, exception.Message)}
+	case err != nil:
 		return fmt.Errorf("read whether the dev session can lift the limits on a dropped table's size: %w",
 			clickhousereadfailure.Annotate(err, clickhousereadfailure.UnknownURL()))
+	case readonly != 0:
+		return &replay.SessionRefusal{Reason: fmt.Sprintf("the dev session is read-only (readonly = %d), and the "+
+			"replay creates its revision table and the history's objects, which the server refuses in read-only "+
+			"mode with code 164; leave readonly out of the dev URL and of the settings profile of the connection's "+
+			"user", readonly)}
 	}
-	if fixed == "" {
-		return nil
-	}
-	return &replay.SessionRefusal{Reason: "the dev session cannot change " + fixed + ", which a READONLY constraint " +
-		"of the settings profile of the connection's user, or readonly = 1, holds at a value other than 0, and " +
-		"Ptah's cleanup lifts it on each DROP with " + dropSettings() + ", so a table larger " +
-		"than the limit would stay behind after the replay; give the dev connection a user whose settings profile " +
-		"lets the setting change or holds it at 0"}
+	return nil
 }
 
 // dropSettings is the clause the ClickHouse descriptor ends a cleanup's

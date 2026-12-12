@@ -38,12 +38,12 @@ func (replaySession) QueryRowContext(_ context.Context, query string, args ...an
 // database, and its question whether a name is a database the session
 // reaches, then the ClickHouse guard's read of its database's engine, of
 // the server's default replica path, of its Keeper connections, of the
-// settings the session changes, of the drop sizes it cannot change, of its
-// settings and of its MergeTree settings. A query holding none of them is the
+// settings the session changes, its probe of the cleanup's drop settings, of
+// its settings and of its MergeTree settings. A query holding none of them is the
 // MySQL or MariaDB guard's.
 var replaySessionMarkers = []string{
 	"standard_conforming_strings", "DB_NAME()", "HAS_DBACCESS", "system.databases", "default_replica_path",
-	"zookeeper_connection", "WHERE changed", "readonly != 0", "system.settings", "system.merge_tree_settings",
+	"zookeeper_connection", "WHERE changed", "getSetting('readonly')", "system.settings", "system.merge_tree_settings",
 }
 
 // replaySessionAnswers are the rows of the session guards' queries, by the
@@ -54,9 +54,9 @@ var replaySessionMarkers = []string{
 // leaves the guard to the rule it reads without a session; a SQL Server guard
 // reads the database, and learns that the session reaches every database, so
 // that every name of another database is refused; a ClickHouse guard learns
-// that the session changes no setting, filters no table and can change both
-// drop sizes, and reads a few settings with their types, and the MergeTree
-// settings.
+// that the session changes no setting, filters no table, runs the cleanup's
+// drop settings and may write, and reads a few settings with their types,
+// and the MergeTree settings.
 var replaySessionAnswers = map[int]dataext.Row{
 	-1: replaySessionRow{"utf8mb4", "replay@%", "[]"},
 	0: replaySessionRow{
@@ -70,7 +70,7 @@ var replaySessionAnswers = map[int]dataext.Row{
 	4: replaySessionRow{"/clickhouse/tables/{uuid}/{shard}"},
 	5: countRow{},
 	6: replaySessionRow{hex.EncodeToString([]byte("{}")) + "\n"},
-	7: replaySessionRow{""},
+	7: writableRow{},
 	8: replaySessionRow{"max_threads\tMaxThreads\nmutations_sync\tUInt64\nformat_schema_source\tString"},
 	9: replaySessionRow{"index_granularity\nstorage_policy"},
 }
@@ -103,6 +103,17 @@ func (countRow) Scan(dest ...any) error {
 }
 
 func (countRow) Err() error { return nil }
+
+// writableRow is the probe of the cleanup's drop settings answering
+// readonly = 0: the server runs the clause, and the session may write.
+type writableRow struct{}
+
+func (writableRow) Scan(dest ...any) error {
+	*dest[0].(*uint64) = 0
+	return nil
+}
+
+func (writableRow) Err() error { return nil }
 
 // reachedDatabaseRow is HAS_DBACCESS answering 1.
 type reachedDatabaseRow struct{}

@@ -1923,32 +1923,92 @@ func profileUserURL(c *qt.C, adminURL, shadow, settings string) string {
 	return profileUser(c, adminURL, shadow, settings)
 }
 
-// A READONLY constraint of the settings profile holds a drop size the
-// cleanup cannot lift: both lines refuse the override with code 452. The
-// session check refuses the session before the history runs, so nothing is
-// left behind, at the default value too. readonly = 1 holds both drop sizes
-// the same way, and could not apply a history anyway. A server whose
-// configuration sets both drop sizes refuses the session the same way.
+// The guard runs the cleanup's own SETTINGS clause on the session before the
+// history runs, so a session the server refuses that clause on is refused
+// with the server's reason and leaves nothing behind: a READONLY constraint
+// of the settings profile and a MIN constraint above 0 fail it with code 452
+// on both lines, at a drop size's default too, and readonly = 1 fails it with
+// code 164. Without the probe a MIN constraint passes the read of
+// system.settings, which marks no setting read-only for it, and the cleanup
+// fails with code 452 and leaves the history's tables. readonly = 2 runs the
+// clause and refuses every CREATE with code 164, so it is refused before the
+// replay creates its revision table. A server whose configuration sets both
+// drop sizes refuses the session the same way.
 func TestCheckpointShadowRefusesAFixedDropSizeE2E(t *testing.T) {
+	const (
+		refused  = `(?s).*the server refuses SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0, which Ptah's cleanup ends each DROP with, on the dev session \(code %s.*`
+		readOnly = `(?s).*the dev session is read-only \(readonly = 2\), and the replay creates its revision table.*`
+	)
 	tests := []struct {
-		name    string
-		engine  dbtarget.Engine
-		profile string
-		fixed   string
+		name       string
+		engine     dbtarget.Engine
+		profile    string
+		connection string
+		wantErr    string
 	}{
-		{name: "26.11/a table drop size", engine: dbtarget.ClickHouse, profile: "max_table_size_to_drop = 1 READONLY", fixed: "max_table_size_to_drop"},
-		{name: "24.10/a table drop size", engine: dbtarget.ClickHouse2410, profile: "max_table_size_to_drop = 1 READONLY", fixed: "max_table_size_to_drop"},
-		{name: "26.11/a partition drop size at its default", engine: dbtarget.ClickHouse, profile: "max_partition_size_to_drop = 50000000000 READONLY", fixed: "max_partition_size_to_drop"},
-		{name: "24.10/a partition drop size at its default", engine: dbtarget.ClickHouse2410, profile: "max_partition_size_to_drop = 50000000000 READONLY", fixed: "max_partition_size_to_drop"},
-		{name: "26.11/readonly", engine: dbtarget.ClickHouse, profile: "readonly = 1", fixed: "max_partition_size_to_drop, max_table_size_to_drop"},
-		{name: "24.10/readonly", engine: dbtarget.ClickHouse2410, profile: "readonly = 1", fixed: "max_partition_size_to_drop, max_table_size_to_drop"},
 		{
-			name: "26.11/a table drop size of the server's configuration", engine: dbtarget.ClickHouseDropLimit,
-			profile: "max_table_size_to_drop = 1 READONLY", fixed: "max_table_size_to_drop",
+			name: "26.11/a READONLY table drop size", engine: dbtarget.ClickHouse, profile: "max_table_size_to_drop = 1 READONLY",
+			wantErr: fmt.Sprintf(refused, `452: Setting max_table_size_to_drop should not be changed`),
 		},
 		{
-			name: "24.10/a table drop size of the server's configuration", engine: dbtarget.ClickHouse2410DropLimit,
-			profile: "max_table_size_to_drop = 1 READONLY", fixed: "max_table_size_to_drop",
+			name: "24.10/a READONLY table drop size", engine: dbtarget.ClickHouse2410, profile: "max_table_size_to_drop = 1 READONLY",
+			wantErr: fmt.Sprintf(refused, `452: Setting max_table_size_to_drop should not be changed`),
+		},
+		{
+			name: "26.11/a READONLY partition drop size at its default", engine: dbtarget.ClickHouse,
+			profile: "max_partition_size_to_drop = 50000000000 READONLY",
+			wantErr: fmt.Sprintf(refused, `452: Setting max_partition_size_to_drop should not be changed`),
+		},
+		{
+			name: "24.10/a READONLY partition drop size at its default", engine: dbtarget.ClickHouse2410,
+			profile: "max_partition_size_to_drop = 50000000000 READONLY",
+			wantErr: fmt.Sprintf(refused, `452: Setting max_partition_size_to_drop should not be changed`),
+		},
+		{
+			name: "26.11/a table drop size with a MIN of 1", engine: dbtarget.ClickHouse, profile: "max_table_size_to_drop = 1 MIN 1",
+			wantErr: fmt.Sprintf(refused, `452: Setting max_table_size_to_drop shouldn't be less than 1`),
+		},
+		{
+			name: "24.10/a table drop size with a MIN of 1", engine: dbtarget.ClickHouse2410, profile: "max_table_size_to_drop = 1 MIN 1",
+			wantErr: fmt.Sprintf(refused, `452: Setting max_table_size_to_drop shouldn't be less than 1`),
+		},
+		{
+			name: "26.11/a partition drop size with a MIN of 1", engine: dbtarget.ClickHouse, profile: "max_partition_size_to_drop = 1 MIN 1",
+			wantErr: fmt.Sprintf(refused, `452: Setting max_partition_size_to_drop shouldn't be less than 1`),
+		},
+		{
+			name: "24.10/a partition drop size with a MIN of 1", engine: dbtarget.ClickHouse2410, profile: "max_partition_size_to_drop = 1 MIN 1",
+			wantErr: fmt.Sprintf(refused, `452: Setting max_partition_size_to_drop shouldn't be less than 1`),
+		},
+		{
+			name: "26.11/readonly = 1 in the profile", engine: dbtarget.ClickHouse, profile: "readonly = 1",
+			wantErr: fmt.Sprintf(refused, `164: Cannot modify 'max_table_size_to_drop' setting in readonly mode`),
+		},
+		{
+			name: "24.10/readonly = 1 in the profile", engine: dbtarget.ClickHouse2410, profile: "readonly = 1",
+			wantErr: fmt.Sprintf(refused, `164: Cannot modify 'max_table_size_to_drop' setting in readonly mode`),
+		},
+		{name: "26.11/readonly = 2 in the URL", engine: dbtarget.ClickHouse, connection: "?readonly=2", wantErr: readOnly},
+		{name: "24.10/readonly = 2 in the URL", engine: dbtarget.ClickHouse2410, connection: "?readonly=2", wantErr: readOnly},
+		{
+			name: "26.11/a READONLY table drop size of the server's configuration", engine: dbtarget.ClickHouseDropLimit,
+			profile: "max_table_size_to_drop = 1 READONLY",
+			wantErr: fmt.Sprintf(refused, `452: Setting max_table_size_to_drop should not be changed`),
+		},
+		{
+			name: "24.10/a READONLY table drop size of the server's configuration", engine: dbtarget.ClickHouse2410DropLimit,
+			profile: "max_table_size_to_drop = 1 READONLY",
+			wantErr: fmt.Sprintf(refused, `452: Setting max_table_size_to_drop should not be changed`),
+		},
+		{
+			name: "26.11/a MIN of 1 over the server's configuration", engine: dbtarget.ClickHouseDropLimit,
+			profile: "max_table_size_to_drop = 1 MIN 1",
+			wantErr: fmt.Sprintf(refused, `452: Setting max_table_size_to_drop shouldn't be less than 1`),
+		},
+		{
+			name: "24.10/a MIN of 1 over the server's configuration", engine: dbtarget.ClickHouse2410DropLimit,
+			profile: "max_table_size_to_drop = 1 MIN 1",
+			wantErr: fmt.Sprintf(refused, `452: Setting max_table_size_to_drop shouldn't be less than 1`),
 		},
 	}
 
@@ -1962,12 +2022,12 @@ func TestCheckpointShadowRefusesAFixedDropSizeE2E(t *testing.T) {
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
 				"migrations", "checkpoint",
 				"--migrations-dir", dir,
-				"--shadow-db", profileUser(c, adminURL, shadow, test.profile),
+				"--shadow-db", profileUserURL(c, adminURL, shadow, test.profile)+test.connection,
 				"--dry-run",
 			)
 
 			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
-			c.Assert(got.Stderr, qt.Matches, `(?s).*the dev session cannot change `+test.fixed+`, which a READONLY constraint .*`)
+			c.Assert(got.Stderr, qt.Matches, test.wantErr)
 			var left uint64
 			err := connectDevDialect(c, adminURL).QueryRowContext(c.Context(),
 				"SELECT count() FROM system.tables WHERE database = ?", databaseNameOf(c, shadow)).Scan(&left)
@@ -2022,8 +2082,8 @@ func TestMigrationsValidateNamesAColumnLimitAtTheGuardReadE2E(t *testing.T) {
 // columns and an IN set of 5 rows, the cleanup listing 8 columns, the read of
 // the revision table 10 and the shadow catalog read of the tables 11. On 24.10
 // a memory limit of 1 byte passes every read and stops the INSERT of the first
-// revision, and readonly = 2 stops the CREATE of the revision table on both
-// lines.
+// revision. readonly = 2 is refused before the replay
+// (TestCheckpointShadowRefusesAFixedDropSizeE2E).
 func TestCheckpointNamesTheLimitThatStopsADevReadE2E(t *testing.T) {
 	const (
 		cleanCheck = `check that the dev database is clean: clean check: `
@@ -2031,7 +2091,6 @@ func TestCheckpointNamesTheLimitThatStopsADevReadE2E(t *testing.T) {
 		revisions  = `replay migrations: `
 		shadowRead = `read shadow schema: clickhouse: read tables: `
 		revision   = `replay migrations: failed to record pending migration 1: clickhouse: SQL execution failed: `
-		table      = `replay migrations: failed to initialize migrations table: failed to create migrations table .*: `
 		inURL      = `; a limit in the URL's settings `
 		orProfile  = ` or in the settings profile of the connection's user stopped `
 	)
@@ -2100,12 +2159,6 @@ func TestCheckpointNamesTheLimitThatStopsADevReadE2E(t *testing.T) {
 			engine:     dbtarget.ClickHouse2410,
 			connection: "?max_memory_usage=1",
 			wantErr:    revision + `code: 241, .*` + inURL + `max_memory_usage` + orProfile + `the statement\nSQL: INSERT INTO `,
-		},
-		{
-			name:       "26.11/readonly at the revision table",
-			engine:     dbtarget.ClickHouse,
-			connection: "?readonly=2",
-			wantErr:    table + `code: 164, .*` + inURL + `readonly` + orProfile + `the statement\n`,
 		},
 	}
 
