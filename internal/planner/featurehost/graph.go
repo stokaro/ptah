@@ -104,8 +104,12 @@ type ReclaimWindow struct {
 	// prerequisite removals.
 	At int
 	// Frees reports whether the plan removes a constraint or another object
-	// that holds the name subject, the object a feature step creates, takes.
-	Frees func(subject objectidentity.ID) bool
+	// that may hold the name subject, the object a feature step creates,
+	// takes, and whether the target's identifier semantics say it surely
+	// does. A create a common statement reads stays ahead of its reader where
+	// the name is only possibly freed, and is refused where it surely is
+	// ([Graph.Schedule]).
+	Frees func(subject objectidentity.ID) (may, sure bool)
 }
 
 // CommonDependency orders common nodes without depending on assigned step IDs.
@@ -159,7 +163,7 @@ type Graph struct {
 	types         bool
 	lifecycle     bool
 	takes         func(objectidentity.ID) bool
-	frees         func(objectidentity.ID) bool
+	frees         func(objectidentity.ID) (may, sure bool)
 	read          map[objectidentity.Key]bool
 	sequenceLast  plangraph.StepID
 }
@@ -463,33 +467,50 @@ func (g *Graph) stepWindow(phase featureplan.Phase, effects []plangraph.Effect, 
 		}
 	}
 	window, err := g.window(phase, drops, rebuilds)
-	if g.moves(phase, effects, plangraph.Create, g.readByCommon) {
+	read := g.moves(phase, effects, plangraph.Create, g.readByCommon)
+	if read {
 		window = g.readAheadSpan()
 		if subject, held := g.readAndReclaimed(effects); held {
-			return window, fmt.Errorf("%w: the plan creates %s, which a statement of the plan reads, and frees its name only after that statement runs, "+
-				"so no order creates %s before its reader; make the change in two migrations, the first removing what holds the name and the second creating %s",
-				ptaherr.ErrInvalidSchemaDiff, subjectPhrase(subject), subjectPhrase(subject), subjectPhrase(subject))
+			return window, fmt.Errorf("%[1]w: the plan creates %[2]s, which a statement of the plan reads, and frees its name only after that statement runs, "+
+				"so no order creates %[2]s before its reader; make the change in two migrations, the first removing what holds the name and the second creating %[2]s",
+				ptaherr.ErrInvalidSchemaDiff, subjectPhrase(subject))
 		}
 	}
 	if g.moves(phase, effects, plangraph.Drop, g.takes) {
 		window = g.windows[releaseWindow]
 	}
-	if g.moves(phase, effects, plangraph.Create, g.frees) {
+	if !read && g.moves(phase, effects, plangraph.Create, g.mayFree) {
 		window = g.windows[reclaimWindow]
 	}
 	return window, err
 }
 
+// mayFree reports whether a common removal may free the name subject takes
+// ([ReclaimWindow]).
+func (g *Graph) mayFree(subject objectidentity.ID) bool {
+	if g.frees == nil {
+		return false
+	}
+	may, _ := g.frees(subject)
+	return may
+}
+
 // readAndReclaimed answers the object a step with effects creates that a
-// common statement reads and whose name a common removal frees. The read
-// orders the create ahead of the views, and the reclaim window after the
-// removals that free the name, which run later, so no order satisfies both.
+// common statement reads and whose name a common removal surely frees. The
+// read orders the create ahead of the views, and the reclaim window after the
+// removals that free the name, which run later, so no order satisfies both. A
+// name a removal only may free keeps the create ahead of its reader: measured
+// on SQL Server 2025, a table S and a synonym s are two names under
+// Latin1_General_CS_AS, and refusing there would refuse a plan that applies.
 func (g *Graph) readAndReclaimed(effects []plangraph.Effect) (objectidentity.ID, bool) {
 	if g.frees == nil {
 		return objectidentity.ID{}, false
 	}
 	for _, effect := range effects {
-		if effect.Action == plangraph.Create && g.readByCommon(effect.Subject) && g.frees(effect.Subject) {
+		if effect.Action != plangraph.Create || !g.readByCommon(effect.Subject) {
+			continue
+		}
+		if _, sure := g.frees(effect.Subject); sure {
 			return effect.Subject, true
 		}
 	}

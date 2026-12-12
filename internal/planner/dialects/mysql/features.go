@@ -2,7 +2,6 @@ package mysql
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"strings"
 
@@ -183,14 +182,18 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 	if windows.Release != nil {
 		release := *windows.Release
 		taken := constraintNamesTaken(builder, nodes, target)
-		maps.Copy(taken, objectNamesOf(builder, nodes, createdObjectNames))
-		release.Takes = holdersNamed(diff.Features.CurrentObjects, taken)
+		objectNamesOf(taken, nodes, createdObjectNames)
+		holds := holdersNamed(diff.Features.CurrentObjects, taken)
+		release.Takes = func(subject objectidentity.ID) bool {
+			may, _ := holds(subject)
+			return may
+		}
 		windows.Release = &release
 	}
 	if windows.Reclaim != nil {
 		reclaim := *windows.Reclaim
 		freed := constraintNamesFreed(builder, diff, target, p.checksDroppedAhead(diff))
-		maps.Copy(freed, objectNamesOf(builder, nodes, droppedObjectNames))
+		objectNamesOf(freed, nodes, droppedObjectNames)
 		reclaim.Frees = holdersNamed(diff.Features.DesiredObjects, freed)
 		windows.Reclaim = &reclaim
 	}
@@ -315,18 +318,21 @@ func (p *Planner) reclaimWindow(at int) *featurehost.ReclaimWindow {
 	return &featurehost.ReclaimWindow{At: at}
 }
 
-// holdersNamed answers whether subject is an object of a kind whose objects
-// hold a name in the object namespace of their schema
-// ([schemaext.SchemaNameHolder]), among objects, and whether names holds its
-// name. An object of another kind never moves, such as an extended property,
-// whose identity has no table parent either.
-func holdersNamed(objects schemaext.Objects, names schemaNames) func(objectidentity.ID) bool {
+// holdersNamed answers, for subject, an object of a kind whose objects hold a
+// name in the object namespace of their schema ([schemaext.SchemaNameHolder])
+// among objects, whether names may hold its name and whether it surely does
+// ([schemaNames.holds]). An object of another kind never moves, such as an
+// extended property, whose identity has no table parent either.
+func holdersNamed(objects schemaext.Objects, names schemaNames) func(objectidentity.ID) (may, sure bool) {
 	kinds := make(map[objectidentity.Kind]bool)
 	for _, ref := range schemaext.SchemaNames(objects) {
 		kinds[ref.Kind] = true
 	}
-	return func(subject objectidentity.ID) bool {
-		return kinds[subject.Kind] && names.holds(subject)
+	return func(subject objectidentity.ID) (bool, bool) {
+		if !kinds[subject.Kind] {
+			return false, false
+		}
+		return names.holds(subject)
 	}
 }
 
@@ -370,63 +376,110 @@ func significantName(semantics identifier.Semantics, name string) string {
 	return name
 }
 
-// schemaNames is a set of names in the object namespaces of schemas,
-// compared without case, so a case-sensitive collation may move a feature
-// step that did not need to move. Nothing common reads a dependent object
-// the windows move, so either order is safe.
-type schemaNames map[string]bool
+// schemaNames is a set of names in the object namespaces of schemas, as the
+// identifier semantics of builder compare them ([schemaNames.holds]).
+type schemaNames struct {
+	builder objectidentity.Builder
+	// same holds the identity key of each name ([objectidentity.Part]).
+	same map[string]bool
+	// spelled holds each name under its spelling without case.
+	spelled map[string][]objectidentity.ID
+}
+
+// newSchemaNames is an empty set compared under the semantics of builder.
+func newSchemaNames(builder objectidentity.Builder) schemaNames {
+	return schemaNames{builder: builder, same: make(map[string]bool), spelled: make(map[string][]objectidentity.ID)}
+}
 
 // add puts the name of a constraint of table in the set.
-func (n schemaNames) add(builder objectidentity.Builder, table, name string) {
-	if strings.TrimSpace(name) == "" {
+func (n schemaNames) add(table, name string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
 		return
 	}
-	ref := builder.Table(table)
+	schema := n.builder.Table(table).Schema.Source
 	if parsed, ok := tableref.Parse(table); ok {
-		ref = builder.TableParts(parsed.Schema, parsed.Name)
+		schema = parsed.Schema
 	}
-	n[schemaNameKey(ref.Schema.Normalized, name)] = true
+	id := n.builder.TableParts(schema, name)
+	n.same[identityKeyOf(id)] = true
+	n.spelled[spellingKeyOf(id)] = append(n.spelled[spellingKeyOf(id)], id)
 }
 
-// holds reports whether the set holds the name of subject in its schema.
-func (n schemaNames) holds(subject objectidentity.ID) bool {
-	return n[schemaNameKey(subject.Schema.Normalized, subject.Name.Source)]
+// holds reports whether the set may hold the name of subject in its schema,
+// and whether it surely does. It surely does where the identifier semantics
+// read one of its names and subject's as one name: the same spelling, or two
+// spellings a server the comparison asked put in one class. It may where one
+// of its names is spelled as subject's without case too, unless the server
+// put the two in two classes: measured on SQL Server 2025, a database under
+// Latin1_General_CS_AS holds a table S and a synonym s side by side, and one
+// under a case-insensitive collation refuses the second with error 2714.
+func (n schemaNames) holds(subject objectidentity.ID) (may, sure bool) {
+	id := n.builder.TableParts(subject.Schema.Source, strings.TrimSpace(subject.Name.Source))
+	if n.same[identityKeyOf(id)] {
+		return true, true
+	}
+	semantics := n.builder.Semantics()
+	return slices.ContainsFunc(n.spelled[spellingKeyOf(id)], func(held objectidentity.ID) bool {
+		return !partsApart(semantics, held.Schema.Source, id.Schema.Source) && !partsApart(semantics, held.Name.Source, id.Name.Source)
+	}), false
 }
+
+// identityKeyOf keys id as its identifier semantics compare it.
+func identityKeyOf(id objectidentity.ID) string {
+	return id.Schema.Normalized + "\x00" + id.Name.Normalized
+}
+
+// spellingKeyOf keys id by its spelling without case.
+func spellingKeyOf(id objectidentity.ID) string {
+	return strings.ToLower(id.Schema.Source) + "\x00" + strings.ToLower(id.Name.Source)
+}
+
+// partsApart reports whether semantics place a and b, two parts of a name,
+// in two classes: each has a class, and the classes differ. A part a server
+// was not asked about has none, and neither has any part under rules that
+// know no collation.
+func partsApart(semantics identifier.Semantics, a, b string) bool {
+	keyA, keyB := semantics.TableConflictKey(a), semantics.TableConflictKey(b)
+	return keyA != keyB && keyA != unclassifiedName && keyB != unclassifiedName
+}
+
+// unclassifiedName is the conflict key of a name the identifier semantics
+// give no class.
+var unclassifiedName = identifier.ComparisonCatalogUnknown.ConflictKey("")
 
 // constraintNamesTaken answers the names the statements of nodes give a
 // constraint on dialect, each in the schema of its table.
 func constraintNamesTaken(builder objectidentity.Builder, nodes []ast.Node, dialect string) schemaNames {
-	taken := make(schemaNames)
+	taken := newSchemaNames(builder)
 	for _, node := range nodes {
 		table, names := constraintNamesOf(node, dialect)
 		for _, name := range names {
-			taken.add(builder, table, name)
+			taken.add(table, name)
 		}
 	}
 	return taken
 }
 
-// objectNamesOf answers the names in the object namespace of their schema
-// that the statements of nodes create or drop, as names reads them off each
-// statement. A table, a view, a routine and a sequence share that namespace
+// objectNamesOf puts in held the names in the object namespace of their
+// schema that the statements of nodes create or drop, as names reads them off
+// each statement. A table, a view, a routine and a sequence share that namespace
 // with a synonym and a security policy, so a common statement that creates
 // one takes a name a feature object the plan drops holds
 // ([featurehost.ReleaseWindow]), and one that drops one frees a name a
 // feature object the plan creates takes ([featurehost.ReclaimWindow]).
 // Measured on SQL Server 2025, CREATE SYNONYM s fails with error 2714 while
 // the table s exists, and so does CREATE TABLE s while the synonym s does.
-func objectNamesOf(builder objectidentity.Builder, nodes []ast.Node, names func(ast.Node) []string) schemaNames {
-	held := make(schemaNames)
+func objectNamesOf(held schemaNames, nodes []ast.Node, names func(ast.Node) []string) {
 	for _, node := range nodes {
 		for _, name := range names(node) {
 			leaf := name
 			if ref, ok := tableref.Parse(name); ok {
 				leaf = ref.Name
 			}
-			held.add(builder, name, leaf)
+			held.add(name, leaf)
 		}
 	}
-	return held
 }
 
 // createdObjectNames answers the name of the table, view, routine or
@@ -442,7 +495,7 @@ func createdObjectNames(node ast.Node) []string {
 	case *ast.CreateFunctionNode:
 		return []string{node.Name}
 	case *ast.CreateSequenceNode:
-		return []string{node.Name}
+		return []string{sequenceName(node.Schema, node.Name)}
 	default:
 		return nil
 	}
@@ -469,10 +522,19 @@ func droppedObjectNames(node ast.Node) []string {
 		}
 		return names
 	case *ast.DropSequenceNode:
-		return []string{node.Name}
+		return []string{sequenceName(node.Schema, node.Name)}
 	default:
 		return nil
 	}
+}
+
+// sequenceName is the name of a sequence a node writes in schema, qualified
+// where the node states the schema apart from the name.
+func sequenceName(schema, name string) string {
+	if schema == "" {
+		return name
+	}
+	return tableref.Canonical(schema, name)
 }
 
 // constraintNamesFreed answers the names of the constraints diff removes on
@@ -489,23 +551,23 @@ func droppedObjectNames(node ast.Node) []string {
 // A CHECK ahead lists is left out: it goes ahead of the views
 // ([Planner.checksDroppedAhead]), so nothing has to wait for it.
 func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.SchemaDiff, dialect string, ahead map[constraintHostKey]struct{}) schemaNames {
-	freed := make(schemaNames)
+	freed := newSchemaNames(builder)
 	for _, removal := range diff.ConstraintsRemoved {
 		if _, early := ahead[removal.Identity]; !early {
-			freed.add(builder, removal.TableName, removal.Name)
+			freed.add(removal.TableName, removal.Name)
 		}
 	}
 	for _, removal := range diff.TablesRemoved {
 		for _, constraint := range removal.Current.Constraints {
-			freed.add(builder, removal.Name, constraint.Name)
+			freed.add(removal.Name, constraint.Name)
 		}
 		for _, column := range removal.Current.Table.Columns {
-			freed.add(builder, removal.Name, column.DefaultConstraintName)
+			freed.add(removal.Name, column.DefaultConstraintName)
 		}
 		derived, writes := schemaprep.DerivedPrimaryKeyName(removal.Name, dialect)
 		if writes && slices.ContainsFunc(removal.Current.Table.Columns, func(column catalog.Column) bool { return column.IsPrimaryKey }) &&
 			!slices.ContainsFunc(removal.Current.Constraints, listedPrimaryKey) {
-			freed.add(builder, removal.Name, derived)
+			freed.add(removal.Name, derived)
 		}
 	}
 	return freed
@@ -551,10 +613,11 @@ func (p *Planner) checksDroppedAhead(diff *difftypes.SchemaDiff) map[constraintH
 			readded[removal.Identity] || dropped[strings.ToLower(removal.TableName)] {
 			continue
 		}
-		names := make(schemaNames)
-		names.add(builder, removal.TableName, removal.Name)
+		names := newSchemaNames(builder)
+		names.add(removal.TableName, removal.Name)
 		if slices.ContainsFunc(holders, func(holder objectidentity.ID) bool {
-			return names.holds(builder.TableParts(holder.Schema.Source, holder.Name.Source))
+			may, _ := names.holds(holder)
+			return may
 		}) {
 			ahead[removal.Identity] = struct{}{}
 		}
@@ -660,11 +723,6 @@ func unnamedCreatedKey(table *ast.CreateTableNode) bool {
 // namedPrimaryKey reports a PRIMARY KEY constraint that carries a name.
 func namedPrimaryKey(constraint *ast.ConstraintNode) bool {
 	return constraint != nil && constraint.Type == ast.PrimaryKeyConstraint && strings.TrimSpace(constraint.Name) != ""
-}
-
-// schemaNameKey keys a name in the namespace of schema, without case.
-func schemaNameKey(schema, name string) string {
-	return strings.ToLower(schema) + "\x00" + strings.ToLower(strings.TrimSpace(name))
 }
 
 func hasFeatureChanges(diff *difftypes.SchemaDiff) bool {

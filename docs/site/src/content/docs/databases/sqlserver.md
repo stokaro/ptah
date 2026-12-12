@@ -680,11 +680,13 @@ and nothing is lost.
 A plan that replaces a table, a view, a routine or a sequence with a synonym or
 a security policy of its name, or replaces one of those with a table, a view, a
 routine or a sequence, drops the old object before it creates the new one, in
-the up and in the down. Where a view the plan creates reads such a synonym, no
-order exists: the view has to follow the synonym, and the synonym the drop of
-the table, which runs after the views. The plan is refused and asks for two
-migrations, the first removing what holds the name and the second creating the
-synonym.
+the up and in the down. Where a view the plan creates reads such a synonym and
+the server reads the two names as one, no order exists: the view has to follow
+the synonym, and the synonym the drop of the table, which runs after the views.
+The plan is refused and asks for two migrations, the first removing what holds
+the name and the second creating the synonym. Under a case-sensitive collation
+a table `S` and a synonym `s` are two names, and the plan creates the synonym
+ahead of the view.
 
 `schema diff` of two schema files, in both binaries, asks the dev database how
 it compares the names the two files hold, and pairs them the way it answers.

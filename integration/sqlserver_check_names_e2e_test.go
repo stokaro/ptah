@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1328,14 +1329,17 @@ func sqlServerNamespaceRows(c *qt.C, url string) string {
 // takes (zck), and a synonym t_n_check that a view reads whose name a CHECK
 // takes (zckr), need the CHECK dropped ahead of the views: the view resolves
 // the synonym when it is created, and the synonym exists only once the CHECK
-// is gone.
+// is gone. Under Latin1_General_CS_AS a table S and a synonym s are two names,
+// so a synonym s that a new view reads goes ahead of the view while the plan
+// drops S (cs1); read as one name, the plan is refused.
 func TestMigrationsGiveASQLServerNameToAnotherKindOfObject_HappyPath(t *testing.T) {
 	tests := []struct {
-		name    string
-		held    []string
-		desired string
-		up      string
-		down    string
+		name      string
+		collation string
+		held      []string
+		desired   string
+		up        string
+		down      string
 	}{
 		{
 			name:    "k1: a view s replaced with a synonym s",
@@ -1380,6 +1384,14 @@ func TestMigrationsGiveASQLServerNameToAnotherKindOfObject_HappyPath(t *testing.
 			down:    "s SN,u U",
 		},
 		{
+			name:      "cs1: a synonym s a new view reads beside a table S the plan drops, case-sensitive",
+			collation: "Latin1_General_CS_AS",
+			held:      []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE S (id int)"},
+			desired:   "CREATE TABLE u (id int PRIMARY KEY);\nCREATE SYNONYM s FOR dbo.u;\nCREATE VIEW v AS SELECT id FROM dbo.s;\n",
+			up:        "s SN,u U,v V",
+			down:      "S U,u U",
+		},
+		{
 			name:    "zts: a table s replaced with a synonym s",
 			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE s (id int PRIMARY KEY)"},
 			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE SYNONYM s FOR dbo.u;\n",
@@ -1414,7 +1426,7 @@ func TestMigrationsGiveASQLServerNameToAnotherKindOfObject_HappyPath(t *testing.
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			database := sqlServerTableOf(c, test.held...)
+			database := sqlServerDatabaseHolding(c, cmp.Or(test.collation, "SQL_Latin1_General_CP1_CI_AS"), test.held...)
 			desired := sqlServerSources(c, test.desired, "")
 			migrations := sqlServerGeneratedMigration(c, database, desired)
 

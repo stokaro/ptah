@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/featureplan"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
+	"ptah.run/core/ptaherr"
 	"ptah.run/internal/planner/featurehost"
 )
 
@@ -136,7 +137,9 @@ func reclaimNodes() []ast.Node {
 // remove a constraint that holds the name "freed".
 func reclaimWindows() featurehost.Windows {
 	return featurehost.Windows{Creation: 1, Dependent: 1, Removal: 1, Reclaim: &featurehost.ReclaimWindow{At: 2,
-		Frees: func(subject objectidentity.ID) bool { return subject.Name.Normalized == "freed" }}}
+		Frees: func(subject objectidentity.ID) (bool, bool) {
+			return subject.Name.Normalized == "freed", subject.Name.Normalized == "freed"
+		}}}
 }
 
 // TestGraph_ReclaimWindow_HappyPath schedules a feature step against a host
@@ -280,4 +283,64 @@ func TestGraph_ReadAhead_HappyPath(t *testing.T) {
 			c.Assert(comments(nodes), qt.DeepEquals, test.want)
 		})
 	}
+}
+
+// readAndReclaimGraph is [readAheadGraph] with a reclaim window after the
+// table drops, which surely free the name "freed" and may free the names
+// "maybe" and "unread", and with a view that reads "freed" and "maybe".
+func readAndReclaimGraph(c *qt.C) *featurehost.Graph {
+	c.Helper()
+	extension := func(name string) objectidentity.ID {
+		return objectidentity.ID{Kind: objectidentity.KindExtension, Name: objectidentity.Part{Source: name, Normalized: name}}
+	}
+	metadata := []featureplan.CommonStep{{}, {Effects: []plangraph.Effect{
+		{Subject: extension("freed"), Action: plangraph.Read}, {Subject: extension("maybe"), Action: plangraph.Read},
+	}}, {}}
+	nodes := []ast.Node{ast.NewComment("changes column"), ast.NewComment("creates view"), ast.NewComment("drop tables")}
+	windows := featurehost.Windows{Creation: 1, Dependent: 2, Removal: 2, Reclaim: &featurehost.ReclaimWindow{At: 3,
+		Frees: func(subject objectidentity.ID) (bool, bool) {
+			name := subject.Name.Normalized
+			return name == "freed" || name == "maybe" || name == "unread", name == "freed"
+		}}}
+	return must.Must(featurehost.NewGraph("example.org/host", nodes, metadata, windows))
+}
+
+// TestGraph_ReadAheadOfANamePossiblyReclaimed_HappyPath schedules the create
+// of an object whose name the table drops may free but need not. Read by the
+// view, it stays ahead of its reader, since only the target knows whether the
+// name is held; read by nothing, it waits for the drops.
+func TestGraph_ReadAheadOfANamePossiblyReclaimed_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		want []string
+	}{
+		{name: "maybe", want: []string{"changes column", "step", "creates view", "drop tables"}},
+		{name: "unread", want: []string{"changes column", "creates view", "drop tables", "step"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			nodes, err := readAndReclaimGraph(c).Schedule(t.Context(),
+				releaseResult(featureplan.PhaseDependent, []plangraph.Action{plangraph.Create}, []string{test.name}))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(comments(nodes), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestGraph_ReadAheadOfANameSurelyReclaimed_FailurePath refuses the create of
+// an object the view reads and whose name the table drops surely free: the
+// read orders it ahead of the view, and the name is free only after the view.
+func TestGraph_ReadAheadOfANameSurelyReclaimed_FailurePath(t *testing.T) {
+	c := qt.New(t)
+
+	nodes, err := readAndReclaimGraph(c).Schedule(t.Context(),
+		releaseResult(featureplan.PhaseDependent, []plangraph.Action{plangraph.Create}, []string{"freed"}))
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+	c.Assert(err, qt.ErrorMatches, `(?s).*the plan creates extension freed, which a statement of the plan reads, and frees its name only after that statement runs, `+
+		`so no order creates extension freed before its reader; make the change in two migrations.*`)
+	c.Assert(nodes, qt.IsNil)
 }
