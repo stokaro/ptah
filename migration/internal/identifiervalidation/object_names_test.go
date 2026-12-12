@@ -1,0 +1,53 @@
+package identifiervalidation_test
+
+import (
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
+
+	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/mssql/mssqlschema"
+	"ptah.run/feature/synonym"
+	"ptah.run/migration/internal/identifiervalidation"
+)
+
+// TestObjectNames_FeatureObjectsThatHoldAName lists the names of the
+// declared feature objects that hold a name in the object namespace of their
+// schema, which the shared namespace check compares with the tables and
+// constraints. The comparison asks the server about this list, and a name it
+// never asked about has no class under the collation: left out, a security
+// policy t_n_check declared in Go beside the table t reads as a possible
+// namesake of t, and a plan that keeps the policy is refused on SQL Server
+// 2025 with "may have the same catalog identity".
+func TestObjectNames_FeatureObjectsThatHoldAName(t *testing.T) {
+	tests := []struct {
+		name   string
+		object schemaext.Object
+		want   []string
+	}{
+		{
+			name: "a security policy",
+			object: must.Must(mssqlschema.DesiredSecurityPolicyObject(mssqlschema.SecurityPolicyRef("dbo", "t_n_check"),
+				mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{{
+					Type: mssqlschema.Filter, Function: mssqlschema.ObjectName{Schema: "dbo", Name: "fn_rls"},
+					Arguments: []string{"owner"}, Table: mssqlschema.ObjectName{Schema: "dbo", Name: "t"},
+				}}})),
+			want: []string{"dbo", "t_n_check"},
+		},
+		{
+			name:   "a synonym of no schema",
+			object: synonym.DeclaredObject(synonym.DesiredSynonym{Synonym: synonym.Synonym{Name: "s", Target: "dbo.u"}}),
+			want:   []string{"s"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := &schemamodel.Database{FeatureObjects: must.Must(schemaext.NewObjects(test.object))}
+
+			c.Assert(identifiervalidation.ObjectNames(desired, "sqlserver"), qt.DeepEquals, test.want)
+		})
+	}
+}

@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"ptah.run/core/difftypes"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/objectidentity"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -96,8 +96,10 @@ func validateRoles(desired *schemamodel.Database, dialect string, semantics iden
 
 // ObjectNames lists the names of the views, materialized views, routines,
 // sequences and triggers desired declares, with the table each trigger is on,
-// and the names of the constraints it declares on dialect
-// ([DeclaredConstraints]). A
+// the names of the constraints it declares on dialect
+// ([DeclaredConstraints]), and the names of its feature objects that hold a
+// name in the object namespace of their schema ([schemaext.SchemaNames]),
+// which the shared namespace check compares with the others. A
 // schema-qualified name contributes its schema and its name, each without its
 // quotes. A nil desired lists nothing.
 //
@@ -130,6 +132,9 @@ func ObjectNames(desired *schemamodel.Database, dialect string) []string {
 	}
 	for _, constraint := range DeclaredConstraints(desired, dialect) {
 		names = append(names, constraint.Name)
+	}
+	for _, ref := range schemaext.SchemaNames(desired.FeatureObjects) {
+		names = appendQualifiedIdentifier(names, featureName(ref))
 	}
 	return names
 }
