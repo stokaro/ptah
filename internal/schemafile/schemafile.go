@@ -34,6 +34,7 @@ import (
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/schemamerge"
+	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemaselection"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/valuecontext"
@@ -276,6 +277,11 @@ func gateSchemaScope(ctx context.Context, opts Options, paths []string, load fun
 		return nil, err
 	}
 	if topLevel {
+		// A name the engine cannot give a primary key is dropped where the key
+		// is created, so it is refused whatever format declared it.
+		if err := schemaprep.ValidatePrimaryKeyNames(db, opts.Dialect); err != nil {
+			return nil, err
+		}
 		if err := valuecontext.BindSource(ctx, opts.Contexts, opts.Dialect, opts.DatabaseURL, db); err != nil {
 			return nil, err
 		}

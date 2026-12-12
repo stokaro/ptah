@@ -2631,6 +2631,10 @@ clickhouse keeps no name for a primary key, which is a clause of the table, so
 the key cannot carry the name; remove the label`. A block takes one label at
 most.
 
+The same rule refuses a primary key name in a SQL or DBML schema file,
+such as `CONSTRAINT items_pk PRIMARY KEY (id)` in a SQL file for MySQL, which
+the server accepts while it names the key `PRIMARY`.
+
 Measured on 2026-12-10 with a file declaring `items (id int NOT NULL)` and
 `primary_key "items_pk" { columns = [column.id] }`, against PostgreSQL 18
 holding `items (id int PRIMARY KEY)`, whose key the server named

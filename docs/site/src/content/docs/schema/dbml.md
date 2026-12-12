@@ -77,6 +77,11 @@ part of what it says, and the others carry no order to preserve.
 | ``Checks { `expr` }`` and ``check: `expr` `` | a CHECK constraint |
 | `Enum` | an enum type |
 
+A primary key `name` is refused where the engine cannot give the key that
+name: on ClickHouse, which keeps no name for a primary key, and on MySQL and
+MariaDB for any name but `PRIMARY`. Created there, the key would lose the name
+without a word.
+
 A **literal default and an expression default stay apart** in both directions.
 `default: 'now()'` is the six-character string; ``default: `now()` `` is the
 call. They are different columns, and Ptah keeps them different.
