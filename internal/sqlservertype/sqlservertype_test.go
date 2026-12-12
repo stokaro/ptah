@@ -444,10 +444,12 @@ func TestRowversion_HappyPath(t *testing.T) {
 	}
 }
 
-// TestRowversion_FailurePath holds the types a portable timestamp writes and
-// a binary type of the same width, none of them a rowversion.
+// TestRowversion_FailurePath holds the types a portable timestamp writes, a
+// portable timestamp with a precision, which SQL Server refuses as a
+// rowversion width with Msg 2716, and a binary type of the same width, none of
+// them a rowversion.
 func TestRowversion_FailurePath(t *testing.T) {
-	for _, typeName := range []string{"datetime2", "DATETIME2(3)", "datetimeoffset", "binary(8)", "varbinary(8)"} {
+	for _, typeName := range []string{"datetime2", "DATETIME2(3)", "datetimeoffset", "timestamp(6)", "TIMESTAMP(3)", "binary(8)", "varbinary(8)"} {
 		t.Run(typeName, func(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(sqlservertype.Rowversion(typeName), qt.IsFalse)

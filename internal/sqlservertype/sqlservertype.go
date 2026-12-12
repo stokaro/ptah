@@ -259,8 +259,11 @@ func NumberTextLength(held, declared string) (int, bool) {
 // Rowversion reports whether typeName names a rowversion, under either of its
 // names: the catalog calls it TIMESTAMP. SQL Server refuses an ALTER COLUMN to
 // a rowversion with Msg 4927 and one of a rowversion column with Msg 4928.
+//
+// A rowversion takes no width: SQL Server refuses timestamp(6) with Msg 2716,
+// so a name with a parameter list is the portable timestamp, a datetime2.
 func Rowversion(typeName string) bool {
-	return Base(Stored(typeName)) == "TIMESTAMP"
+	return strings.EqualFold(strings.TrimSpace(Stored(typeName)), "TIMESTAMP")
 }
 
 // CharacterLength answers the length a character type, national or not, is
