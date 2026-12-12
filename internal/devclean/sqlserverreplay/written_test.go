@@ -69,6 +69,11 @@ func TestGuard_AcceptsTheStatementsTheRendererWrites(t *testing.T) {
 			table:     "users",
 			operation: &ast.DropConstraintOperation{ConstraintName: "PK__users__3213E83F", GeneratedName: true, PrimaryKey: true},
 		},
+		{
+			name:      "disable of a CHECK added back unnamed",
+			table:     "dbo.users",
+			operation: &ast.DisableConstraintOperation{ConstraintName: "CK__users__n__4AB81AF0", GeneratedName: true, CheckExpression: "([n]>(0))"},
+		},
 		{name: "default drop on an unqualified table", table: "users", operation: &ast.AlterColumnOperation{ColumnName: "status", Action: ast.AlterColumnDropDefault}},
 		{
 			name:      "default drop with a quote and a bracket in the names",
@@ -237,6 +242,17 @@ func TestGuard_RefusesWhatTheRendererDoesNotWrite(t *testing.T) {
 			name:      "server-named CHECK drop with a statement after it",
 			statement: strings.Replace(generatedDrop, "EXEC (@drop);", "EXEC (@drop); DROP TABLE [dbo].[orders];", 1),
 			operation: "EXEC/EXECUTE sublanguage",
+		},
+		{
+			name: "disable of a CHECK added back unnamed, with a statement after it",
+			statement: strings.Replace(sqlserverexec.GeneratedDisable{Table: []string{"dbo", "users"}, Definition: "([n]>(0))"}.Statement(),
+				"EXEC (@disable);", "EXEC (@disable); DROP TABLE [dbo].[orders];", 1),
+			operation: "EXEC/EXECUTE sublanguage",
+		},
+		{
+			name:      "disable of a CHECK added back unnamed on a table in another database",
+			statement: sqlserverexec.GeneratedDisable{Table: []string{"a6688_other", "dbo", "users"}, Definition: "([n]>(0))"}.Statement(),
+			operation: `cross-database target "a6688_other.dbo.users"`,
 		},
 		{
 			name:      "server-named CHECK drop on a table in another database",

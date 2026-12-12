@@ -385,6 +385,19 @@ func (op *ValidateConstraintOperation) alterOperation() {}
 type DisableConstraintOperation struct {
 	// ConstraintName is the name of the constraint to disable.
 	ConstraintName string
+	// GeneratedName reports that the plan adds the CHECK just before,
+	// without a name and without checking the rows the table holds
+	// ([AddConstraintOperation.Disabled]), so the server names it and no
+	// name is known when the plan is written. ConstraintName is then the
+	// name another database gave it. A renderer finds the CHECK by
+	// CheckExpression among the CHECKs the server named that are enabled
+	// and not trusted, the state that ADD leaves; two such CHECKs of one
+	// definition cannot be told apart, and disabling either is the same
+	// change.
+	GeneratedName bool
+	// CheckExpression is the CHECK's condition as the database holds it. A
+	// renderer reads it only with GeneratedName.
+	CheckExpression string
 }
 
 // Accept hands the visitor this operation.

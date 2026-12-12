@@ -168,9 +168,12 @@ func reverseConstraintAdditions(
 // enforces, the rollback fails with error 547 on any row the constraint
 // refuses, measured on SQL Server 2025 (stokaro/ptah#7370).
 //
-// The statement that disables a constraint names it, so one the server named
-// goes back under the name it held: left to the server, it gets another name,
-// and the disable finds nothing.
+// A CHECK the server named goes back unnamed, as the database held it, and
+// the disable finds it by its condition: the name the server gave it in the
+// database the migration was made from is one no other database gave it,
+// and added back under that name it is no longer one the server named
+// (stokaro/ptah#7461). A foreign key the server named goes back under the
+// name it held, since the statement that disables it names it.
 func restoredDisables(
 	additions difftypes.ConstraintAdditions,
 	dbSchema *catalog.Database,
@@ -190,11 +193,8 @@ func restoredDisables(
 		if !held[tableMemberKey{table: add.TableName, member: add.Name}] {
 			continue
 		}
-		additions[i].GeneratedName = false
-		// The constraint goes back under the name it held, so the disable
-		// finds it by that name and carries no definition to find it by.
 		// HeldDisabled describes a validation, not a disable.
-		disables = append(disables, difftypes.ConstraintValidation{
+		disable := difftypes.ConstraintValidation{
 			TableName:       add.TableName,
 			Name:            add.Name,
 			Type:            "",
@@ -204,7 +204,13 @@ func restoredDisables(
 			Deferrable:      false,
 			Initially:       "",
 			HeldDisabled:    false,
-		})
+		}
+		if add.GeneratedName && strings.EqualFold(add.Type, "CHECK") && strings.TrimSpace(add.CheckExpression) != "" {
+			disable.Type, disable.GeneratedName, disable.CheckExpression = "CHECK", true, add.CheckExpression
+		} else {
+			additions[i].GeneratedName = false
+		}
+		disables = append(disables, disable)
 	}
 	return disables
 }

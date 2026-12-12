@@ -160,17 +160,28 @@ func constraintStatements(nodes []ast.Node) []string {
 		for _, operation := range alter.Operations {
 			switch op := operation.(type) {
 			case *ast.AddConstraintOperation:
-				statements = append(statements, "add "+op.Constraint.Name+map[bool]string{true: " unchecked"}[op.Disabled])
+				statements = append(statements,
+					"add "+op.Constraint.Name+map[bool]string{true: "(unnamed)"}[op.Constraint.Name == ""]+
+						map[bool]string{true: " unchecked"}[op.Disabled])
 			case *ast.DropConstraintOperation:
 				statements = append(statements, "drop "+op.ConstraintName)
 			case *ast.ValidateConstraintOperation:
 				statements = append(statements, "validate "+op.ConstraintName)
 			case *ast.DisableConstraintOperation:
-				statements = append(statements, "disable "+op.ConstraintName)
+				statements = append(statements, disableStatement(op))
 			}
 		}
 	}
 	return statements
+}
+
+// disableStatement names the CHECK op disables: by its name, or, for one the
+// plan added back unnamed, by the condition the lookup finds it by.
+func disableStatement(op *ast.DisableConstraintOperation) string {
+	if op.GeneratedName {
+		return "disable unnamed CHECK " + op.CheckExpression
+	}
+	return "disable " + op.ConstraintName
 }
 
 // TestReverseOfARemovedDisabledConstraint adds back disabled, in the
@@ -178,9 +189,11 @@ func constraintStatements(nodes []ast.Node) []string {
 // replaces: unchecked, then disabled. Measured on SQL Server 2025, added
 // checked it fails with error 547 on any row the CHECK refuses, and without
 // such a row it comes back enabled where the change found it disabled. One
-// the server named goes back under the name it held, which the disable
-// names. A CHECK held enabled comes back checked, and Oracle, which plans no
-// disable, adds it back checked (stokaro/ptah#7370).
+// the server named goes back unnamed, as the database held it, and the
+// disable finds it by its condition: under the name read here it would hold
+// a name the server gave in no other database (stokaro/ptah#7461). A CHECK
+// held enabled comes back checked, and Oracle, which plans no disable, adds
+// it back checked (stokaro/ptah#7370).
 func TestReverseOfARemovedDisabledConstraint(t *testing.T) {
 	disabled := catalog.Constraint{CheckClause: new("n > 1"), Disabled: true, NotValid: true}
 	serverNamed := catalog.Constraint{CheckClause: new("n > 1"), Disabled: true, NotValid: true, GeneratedName: true}
@@ -204,8 +217,10 @@ func TestReverseOfARemovedDisabledConstraint(t *testing.T) {
 		},
 		{
 			name: "dropped, named by the server", dialect: platform.SQLServer, desired: uncheckedTable(), held: serverNamed,
-			disabled:   []difftypes.ConstraintValidation{{TableName: "t", Name: "t_n_positive"}},
-			statements: []string{"add t_n_positive unchecked", "disable t_n_positive"},
+			disabled: []difftypes.ConstraintValidation{{
+				TableName: "t", Name: "t_n_positive", Type: "CHECK", GeneratedName: true, CheckExpression: "n > 1",
+			}},
+			statements: []string{"add (unnamed) unchecked", "disable unnamed CHECK n > 1"},
 		},
 		{
 			name: "control: dropped, held enabled", dialect: platform.SQLServer, desired: uncheckedTable(),

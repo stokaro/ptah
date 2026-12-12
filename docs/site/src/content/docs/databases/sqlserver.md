@@ -986,9 +986,9 @@ whatever the database's collation, or the table's primary key. The file then run
 on a staging or production copy as on the database it was generated against.
 
 The lookup reads the constraints marked `is_system_named` and the one that holds
-the name read. A generated rollback, and a script written from the database, add
-such a constraint back under that name, and the server then marks the name as its
-author's, so the migration still finds it when it runs again. Where a table holds
+the name read. A script written from the database adds such a constraint back
+under that name, and the server then marks the name as its author's, so the
+migration still finds it when it runs again. Where a table holds
 two such `CHECK`s of one definition, the one in the state read is dropped. `CHECK`s
 of one definition in one state cannot be told apart, so the statement drops any one
 of them, the one under the name read where the table holds it.
@@ -1097,8 +1097,14 @@ row the table took in between. A constraint the migration created disabled,
 alone or with its table, is dropped by the rollback without being checked. A
 constraint the database held disabled and the migration dropped or replaced
 is added back the same way a plan creates one, without checking the rows,
-and disabled. One whose name the server chose is added back under that name,
-since the statement that disables it names it.
+and disabled. A `CHECK` whose name the server chose is added back without a
+name, so the server of the database the rollback runs on names it, and the
+statement that disables it looks the name up: the `CHECK` of the table the
+server named, with the definition read, enabled and not trusted, which is the
+state the add leaves it in. Added back under the name read, it would hold a
+name that server never gave it, marked as its author's. A foreign key the
+server named is added back under the name read, since the statement that
+disables it names it.
 
 A constraint that is enabled and not trusted has no spelling: a schema file
 that writes `WITH NOCHECK ADD` is refused with `unsupported ALTER operation`.
@@ -1262,7 +1268,9 @@ differ only in the case or the spaces of a literal keep their own names.
 Two such `CHECK`s on the column take two names, and a `CHECK` over more than
 one column comes back too. The next plan pairs each with its declaration and
 plans nothing, and the rollback drops the names and adds each `CHECK` back
-unnamed, so the server names it again. The up of a generated migration finds a
+unnamed, so the server names it again. One the database held disabled is
+disabled again by its definition (see
+[Checks and foreign keys the server does not check](#checks-and-foreign-keys-the-server-does-not-check)). The up of a generated migration finds a
 `CHECK` the server named by its definition, as a drop of one does (see
 [Unique constraints and checks nobody named](#unique-constraints-and-checks-nobody-named)).
 

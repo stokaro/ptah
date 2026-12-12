@@ -52,31 +52,64 @@ func validateConstraints(result []ast.Node, diff *difftypes.SchemaDiff) []ast.No
 // holds: a row the constraint refuses fails a checked ADD although the
 // constraint ends disabled, and a rollback that restores a constraint the
 // database held disabled meets exactly such rows.
+//
+// A CHECK the server named is added back unnamed, so the server names it
+// again where the plan runs ([generatedCheckDisable]). The disable pairs with
+// such an ADD of the same condition on its table and finds the CHECK by that
+// condition ([ast.DisableConstraintOperation.GeneratedName]). One that pairs
+// with no such ADD disables a CHECK the database holds, by its name.
 func disableConstraints(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
 	type member struct{ table, name string }
 	disables := make(map[member]bool, len(diff.ConstraintsDisabled))
+	unnamed := make(map[member]int)
 	for _, disabled := range diff.ConstraintsDisabled {
+		if generatedCheckDisable(disabled) {
+			unnamed[member{disabled.TableName, strings.TrimSpace(disabled.CheckExpression)}]++
+			continue
+		}
 		disables[member{disabled.TableName, disabled.Name}] = true
 	}
+	added := make(map[member]int)
 	for _, node := range result {
 		alter, ok := node.(*ast.AlterTableNode)
 		if !ok {
 			continue
 		}
 		for _, operation := range alter.Operations {
-			if add, ok := operation.(*ast.AddConstraintOperation); ok && add.Constraint != nil &&
-				disables[member{alter.Name, add.Constraint.Name}] {
+			add, ok := operation.(*ast.AddConstraintOperation)
+			if !ok || add.Constraint == nil {
+				continue
+			}
+			condition := member{alter.Name, strings.TrimSpace(add.Constraint.Expression)}
+			switch {
+			case add.Constraint.Name != "" && disables[member{alter.Name, add.Constraint.Name}]:
 				add.Disabled = true
+			case add.Constraint.Name == "" && add.Constraint.Type == ast.CheckConstraint && !add.Disabled &&
+				added[condition] < unnamed[condition]:
+				add.Disabled = true
+				added[condition]++
 			}
 		}
 	}
 	for _, disabled := range diff.ConstraintsDisabled {
+		disable := &ast.DisableConstraintOperation{ConstraintName: disabled.Name}
+		condition := member{disabled.TableName, strings.TrimSpace(disabled.CheckExpression)}
+		if generatedCheckDisable(disabled) && added[condition] > 0 {
+			added[condition]--
+			disable.GeneratedName, disable.CheckExpression = true, disabled.CheckExpression
+		}
 		result = append(result, &ast.AlterTableNode{
 			Name:       disabled.TableName,
-			Operations: []ast.AlterOperation{&ast.DisableConstraintOperation{ConstraintName: disabled.Name}},
+			Operations: []ast.AlterOperation{disable},
 		})
 	}
 	return result
+}
+
+// generatedCheckDisable reports whether disabled disables a CHECK the server
+// named that its condition finds.
+func generatedCheckDisable(disabled difftypes.ConstraintValidation) bool {
+	return disabled.GeneratedName && strings.EqualFold(disabled.Type, "CHECK") && strings.TrimSpace(disabled.CheckExpression) != ""
 }
 
 // checksAddedFirst holds each descriptor's CheckAddedFirst.

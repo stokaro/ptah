@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/engine/builtin/internal/dialects/mssql"
+	"ptah.run/internal/sqlserverexec"
 )
 
 // TestMSSQL_ValidateConstraint_HappyPath renders the validation the comparison
@@ -78,6 +79,24 @@ func TestMSSQL_DisableConstraint_HappyPath(t *testing.T) {
 			c.Assert(sql, qt.Equals, test.want)
 		})
 	}
+}
+
+// TestMSSQL_DisableGeneratedCheck_HappyPath renders the disable of a CHECK the
+// plan added back unnamed, which the server names where the plan runs, as the
+// lookup that finds it by its condition. Disabled by the name read from the
+// database the plan was made from, it fails wherever the server named it
+// otherwise, and added back under that name it holds a name no server gave it
+// (stokaro/ptah#7461).
+func TestMSSQL_DisableGeneratedCheck_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	alter := &ast.AlterTableNode{Name: "dbo.t", Operations: []ast.AlterOperation{&ast.DisableConstraintOperation{
+		ConstraintName: "CK__t__n__4AB81AF0", GeneratedName: true, CheckExpression: "([n]>(0))",
+	}}}
+
+	sql, err := mssql.New().Render(alter)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.Equals, sqlserverexec.GeneratedDisable{Table: []string{"dbo", "t"}, Definition: "([n]>(0))"}.Statement()+"\n")
 }
 
 // TestMSSQL_AddDisabledConstraint_HappyPath renders the ADD of a constraint
