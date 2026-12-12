@@ -333,7 +333,7 @@ Maps a Go struct field to a database column.
 | `default` | No | Literal column default. On a text column it is a string: `default="now()"` stores the five characters, and plans a change against a column whose default is the call. |
 | `default_expr` | No | SQL default expression. |
 | `enum` | No | Comma-separated enum values. |
-| `foreign` | No | Foreign key reference in table(column) form. |
+| `foreign` | No | Foreign key reference in table(column) form. A table written without a schema is read as the engine reads one in SQL: PostgreSQL, CockroachDB, YugabyteDB and SQL Server read it in the session's default schema, so a key to a table of another schema names it, `app.users`. |
 | `foreign_key_name` | No | Explicit foreign key constraint name. |
 | `generated` | No | Generated column expression. |
 | `generated_kind` | No | Generated column kind: STORED or VIRTUAL, on SQL Server also PERSISTED, and on ClickHouse MATERIALIZED, ALIAS or EPHEMERAL. Only ClickHouse's EPHEMERAL stands without `generated`; any other kind without an expression is refused. |
@@ -476,7 +476,7 @@ Declares a table constraint.
 | `comment` | No | Constraint comment. |
 | `foreign_column` | No | Single referenced column for FOREIGN KEY constraints. |
 | `foreign_columns` | No | Comma-separated referenced columns for composite FOREIGN KEY constraints. |
-| `foreign_table` | No | Referenced table for FOREIGN KEY constraints. |
+| `foreign_table` | No | Referenced table for FOREIGN KEY constraints. A table written without a schema is read as the engine reads one in SQL: PostgreSQL, CockroachDB, YugabyteDB and SQL Server read it in the session's default schema, so a key to a table of another schema names it, `app.users`. |
 | `include` | No | Comma-separated INCLUDE columns for a covering UNIQUE or PRIMARY KEY constraint. Order is preserved. |
 | `key_block_size` | No | Block-size hint for a MySQL-family `PRIMARY KEY`. Any other constraint type refuses it when the source is read. Declare a unique index to give a `UNIQUE` key this option. |
 | `name` | No | Constraint name. |
