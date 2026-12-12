@@ -332,7 +332,9 @@ func TestSchemaCleanDropsARenamedViewStorageAndKeepsItsFormerNameE2E(t *testing.
 // table, under the server's drop limit, and leaves the moved storage; 26.11
 // drops only the view. A scoped clean that selects only the view keeps the
 // table, so it is refused on both lines before it drops anything, and every
-// object keeps its rows. Without the refusal, the clean on 24.10 drops the
+// object keeps its rows; its dry run is refused with the same reason, where
+// without the check it prints a plan the run refuses. Without the refusal,
+// the clean on 24.10 drops the
 // user's table with its row. A clean that drops the table too drops it before
 // the view and keeps the moved storage; dropped after the view, the table
 // stops DROP VIEW on 24.10 with code 359.
@@ -366,6 +368,13 @@ func TestSchemaCleanRefusesAViewWhoseStorageMovedToAnotherDatabaseE2E(t *testing
 				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
 			}
 
+			planned := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir()},
+				"schema", "clean", "--include", "mv", "--dry-run", "--url", target)
+
+			c.Assert(planned.ExitCode, qt.Equals, 1, historyComment(planned))
+			c.Assert(planned.Stderr, qt.Contains,
+				`cleanup would drop objects it keeps: dropping "mv" drops table ".inner_id.`+uuid+`", which the plan keeps.`)
+
 			got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir()},
 				"schema", "clean", "--include", "mv", "--auto-approve", "--url", target)
 
@@ -392,7 +401,8 @@ func TestSchemaCleanRefusesAViewWhoseStorageMovedToAnotherDatabaseE2E(t *testing
 
 // The dry run of db drop-all lists the drops in the order the reset runs
 // them: the storage table of each materialized view first, then the views,
-// then the tables.
+// then the tables. Each statement names the database, the views and tables
+// the reader reports as the storage tables the cleanup catalog lists.
 func TestDBDropAllDryRunListsAViewStorageFirstE2E(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -415,6 +425,8 @@ func TestDBDropAllDryRunListsAViewStorageFirstE2E(t *testing.T) {
 			for _, change := range plannedCleanupChanges(plan.Stdout) {
 				kinds = append(kinds, droppedKind.FindString(change))
 			}
+			c.Assert(plannedCleanupChanges(plan.Stdout), qt.All(qt.Matches),
+				"DROP (TABLE|VIEW) IF EXISTS `"+regexp.QuoteMeta(databaseNameOf(c, target))+"`\\.`[^`]+`"+regexp.QuoteMeta(dropTail))
 			c.Assert(kinds, qt.DeepEquals, []string{
 				"DROP TABLE IF EXISTS `" + databaseNameOf(c, target) + "`.`.inner_id.",
 				"DROP TABLE IF EXISTS `" + databaseNameOf(c, target) + "`.`.inner_id.",

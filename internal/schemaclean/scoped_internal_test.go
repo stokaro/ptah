@@ -387,6 +387,63 @@ func TestRefuseCollateralDrops_HappyPath(t *testing.T) {
 	}
 }
 
+// TestApplyUnscopedPlan_FailurePath refuses, on the path an unscoped plan
+// runs, a plan whose drop the server extends to an object it keeps, after the
+// caller's validation and before any drop is sent.
+func TestApplyUnscopedPlan_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	var asked []collateralAsk
+	writer := acmeCollateralWriter{asked: &asked, collateral: []dbreset.Dependent{{Source: "mv", Name: ".inner_id.u1", Kind: "table"}}}
+	executor := &cleanupRetryTransaction{}
+	var validated []bool
+
+	err := applyUnscopedPlan(t.Context(), writer, executor, nil, []Change{
+		{Type: ObjectTypeMaterializedView, Schema: "analytics", Name: "mv", Cmd: "DROP VIEW mv"},
+	}, ApplyPlanOptions{ValidateBeforeExecute: func(validator catalog.SchemaExecutor) error {
+		validated = append(validated, validator == catalog.SchemaExecutor(executor))
+		return nil
+	}})
+
+	c.Assert(err, qt.ErrorMatches, `cleanup would drop objects it keeps: dropping "mv" drops table "\.inner_id\.u1", which the plan keeps\. .*`)
+	c.Assert(validated, qt.DeepEquals, []bool{true})
+	c.Assert(asked, qt.DeepEquals, []collateralAsk{{Schema: "analytics", Names: []string{"mv"}}})
+	c.Assert(executor.queries, qt.IsNil)
+}
+
+// TestApplyUnscopedPlan_FailurePathValidation ends the plan at the caller's
+// validation, before the writer is asked about collateral drops.
+func TestApplyUnscopedPlan_FailurePathValidation(t *testing.T) {
+	c := qt.New(t)
+	var asked []collateralAsk
+	executor := &cleanupRetryTransaction{}
+	refused := errors.New("schema changed after cleanup confirmation")
+
+	err := applyUnscopedPlan(t.Context(), acmeCollateralWriter{asked: &asked}, executor, nil, []Change{
+		{Type: ObjectTypeMaterializedView, Schema: "analytics", Name: "mv", Cmd: "DROP VIEW mv"},
+	}, ApplyPlanOptions{ValidateBeforeExecute: func(catalog.SchemaExecutor) error { return refused }})
+
+	c.Assert(err, qt.ErrorIs, refused)
+	c.Assert(asked, qt.IsNil)
+	c.Assert(executor.queries, qt.IsNil)
+}
+
+// TestApplyUnscopedPlan_HappyPath runs a plan that drops every object the
+// server drops with it, in the plan's order.
+func TestApplyUnscopedPlan_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	var asked []collateralAsk
+	writer := acmeCollateralWriter{asked: &asked, collateral: []dbreset.Dependent{{Source: "mv", Name: ".inner_id.u1", Kind: "table"}}}
+	executor := &cleanupRetryTransaction{}
+
+	err := applyUnscopedPlan(t.Context(), writer, executor, nil, []Change{
+		{Type: ObjectTypeTable, Schema: "analytics", Name: ".inner_id.u1", Cmd: "DROP TABLE `.inner_id.u1`"},
+		{Type: ObjectTypeMaterializedView, Schema: "analytics", Name: "mv", Cmd: "DROP VIEW mv"},
+	}, ApplyPlanOptions{})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(executor.queries, qt.DeepEquals, []string{"DROP TABLE `.inner_id.u1`", "DROP VIEW mv"})
+}
+
 // TestRefuseCollateralDrops_WriterWithoutCollateral runs the plan for a
 // writer whose server drops nothing beyond what a statement names.
 func TestRefuseCollateralDrops_WriterWithoutCollateral(t *testing.T) {

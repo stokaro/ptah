@@ -240,6 +240,9 @@ func InspectWithOptions(ctx context.Context, conn *dbschema.DatabaseConnection, 
 		return planFromObjects(objects, dialect, nil), nil
 	}
 	objects := cleanupObjects(schema, dialect)
+	if cleanupOf(dialect).QualifiedDrops {
+		objects = inConnectedSchema(objects, dialect, conn.Info().Schema)
+	}
 	runtimeObjects, err := inspectRuntimeObjects(ctx, conn, nil)
 	if err != nil {
 		return Plan{}, err
@@ -351,15 +354,45 @@ func ApplyPlanWithOptions(
 		}
 		return applyScopedPlan(ctx, conn, changes, opts, run.savepoint)
 	}
+	return applyUnscopedPlan(ctx, conn.SchemaWriter(), conn.Writer(), conn, changes, opts)
+}
+
+// applyUnscopedPlan runs changes on a dialect whose cleanup is not schema
+// scoped, each drop on its own through executor: the caller's validation,
+// then the refusal of a drop the server extends to an object the plan keeps
+// ([refuseCollateralDrops]), read through q from writer's catalog, and then
+// the drops.
+func applyUnscopedPlan(
+	ctx context.Context,
+	writer catalog.SchemaWriter,
+	executor catalog.SchemaExecutor,
+	q dbreset.Querier,
+	changes []Change,
+	opts ApplyPlanOptions,
+) error {
 	if opts.ValidateBeforeExecute != nil {
-		if err := opts.ValidateBeforeExecute(conn.Writer()); err != nil {
+		if err := opts.ValidateBeforeExecute(executor); err != nil {
 			return err
 		}
 	}
-	if err := refuseCollateralDrops(ctx, conn.SchemaWriter(), conn, changes); err != nil {
+	if err := refuseCollateralDrops(ctx, writer, q, changes); err != nil {
 		return err
 	}
-	return applyPlanChanges(ctx, conn.Writer(), changes)
+	return applyPlanChanges(ctx, executor, changes)
+}
+
+// RefuseCollateralDrops returns the refusal [ApplyPlanWithOptions] returns
+// for plan before it drops anything, when the server would drop, with an
+// object plan drops, an object plan keeps, and nil otherwise. A caller that
+// prints a plan without running it, such as a dry run, calls it so that the
+// printed plan is refused where the run would be. It reads conn's catalog and
+// answers nil on a database a provider serves, whose plan names every object
+// the provider removes.
+func RefuseCollateralDrops(ctx context.Context, conn *dbschema.DatabaseConnection, plan Plan) error {
+	if servedByProvider(conn) {
+		return nil
+	}
+	return refuseCollateralDrops(ctx, conn.SchemaWriter(), conn, executableChanges(plan))
 }
 
 // ExecutionChanges returns the plan's changes in the order [ApplyPlan] runs
@@ -414,9 +447,6 @@ func applyScopedPlan(
 	if err := refuseUnselectedDependents(ctx, conn, changes); err != nil {
 		return errors.Join(err, cleanupRollbackError(tx.Rollback()))
 	}
-	if err := refuseCollateralDrops(ctx, conn.SchemaWriter(), conn, changes); err != nil {
-		return errors.Join(err, cleanupRollbackError(tx.Rollback()))
-	}
 	if err := applyScopedPlanChanges(ctx, tx, savepoint, changes); err != nil {
 		return errors.Join(err, cleanupRollbackError(tx.Rollback()))
 	}
@@ -451,9 +481,6 @@ func applyUnheldScopedPlan(
 		}
 	}
 	if err := refuseUnselectedDependents(ctx, conn, changes); err != nil {
-		return err
-	}
-	if err := refuseCollateralDrops(ctx, conn.SchemaWriter(), conn, changes); err != nil {
 		return err
 	}
 	return applyUnheldScopedPlanChanges(ctx, conn.Writer(), changes)
@@ -843,6 +870,26 @@ func describedOf(dialect string) descriptor.Dialect {
 func defaultSchemaOf(dialect string) string {
 	described, _ := platform.Lookup(dialect)
 	return described.DefaultSchema
+}
+
+// inConnectedSchema gives each of objects that names no schema the drop
+// statement that names schema, the connection's, where the plan names every
+// object it drops with its schema ([descriptor.Cleanup.QualifiedDrops]). The
+// object keeps its empty schema, which scopes, execution depths and the report
+// read as the connection's already. An empty schema changes nothing.
+func inConnectedSchema(objects []Object, dialect, schema string) []Object {
+	if strings.TrimSpace(schema) == "" {
+		return objects
+	}
+	for i := range objects {
+		if objects[i].Schema != "" || strings.TrimSpace(objects[i].Command) != "" {
+			continue
+		}
+		qualified := objects[i]
+		qualified.Schema = schema
+		objects[i].Command = dropCommand(dialect, qualified)
+	}
+	return objects
 }
 
 // cleanupObjects turns the reader's schema snapshot into plan rows. Tables are
@@ -1678,7 +1725,10 @@ type collateralWriter interface {
 //
 // Unlike [refuseUnselectedDependents] it is a gate: the server would not
 // refuse the drop, so a catalog the writer cannot read refuses the plan.
-// Every offending pair is reported.
+// Every offending pair is reported. Only ClickHouse's writer lists such
+// objects, and its cleanup is not schema scoped, so the unscoped plan
+// ([applyUnscopedPlan]) and a dry run ([RefuseCollateralDrops]) ask it; a
+// scoped plan does not.
 func refuseCollateralDrops(ctx context.Context, writer catalog.SchemaWriter, q dbreset.Querier, changes []Change) error {
 	finder, ok := writer.(collateralWriter)
 	if !ok {

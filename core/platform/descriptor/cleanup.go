@@ -77,6 +77,12 @@ type Cleanup struct {
 	// ViewsFirst reports that the writer drops views before the foreign keys
 	// and tables they read, and routines after the tables.
 	ViewsFirst bool `json:"views_first,omitempty"`
+	// QualifiedDrops reports that the plan names every object it drops with
+	// its schema. The writer's catalog lists the objects the reader leaves
+	// out with their schema, so an object the reader reports with none is
+	// named in the connection's schema too, and every statement of a plan
+	// reads alike.
+	QualifiedDrops bool `json:"qualified_drops,omitempty"`
 }
 
 // DropTail is the end of every DROP that Ptah's own cleanup runs on the

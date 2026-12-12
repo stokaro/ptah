@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -273,6 +274,22 @@ func TestWriterDropAllTables_DropsAViewStorageFirst(t *testing.T) {
 			},
 		},
 		{
+			name: "a renamed storage of view as.as, which 24.10 stores with its names unquoted",
+			rows: []catalogRow{
+				inDatabase(withUUID(cleanupRow(".inner_id.u1", "MergeTree", "CREATE TABLE as.`.inner_id.u1` (`x` UInt64) ENGINE = MergeTree ORDER BY x"), "u9"), "as"),
+				inDatabase(storedAs(withUUID(cleanupRow("as", "MaterializedView", "CREATE MATERIALIZED VIEW as.as (`x` UInt64) ENGINE = MergeTree ORDER BY x AS SELECT x FROM as.src"), "u1"),
+					"CREATE MATERIALIZED VIEW as.as UUID 'u1' TO INNER UUID 's1' (`x` UInt64) ENGINE = MergeTree ORDER BY x AS SELECT x FROM as.src"), "as"),
+				inDatabase(withUUID(cleanupRow("renamed", "MergeTree", "CREATE TABLE as.renamed (`x` UInt64) ENGINE = MergeTree ORDER BY x"), "s1"), "as"),
+				inDatabase(withUUID(cleanupRow("src", "MergeTree", "CREATE TABLE as.src (`x` UInt64) ENGINE = MergeTree ORDER BY x"), "u4"), "as"),
+			},
+			want: []string{
+				"DROP TABLE IF EXISTS `as`.`renamed`" + tail,
+				"DROP VIEW IF EXISTS `as`.`as`" + tail,
+				"DROP TABLE IF EXISTS `as`.`.inner_id.u1`" + tail,
+				"DROP TABLE IF EXISTS `as`.`src`" + tail,
+			},
+		},
+		{
 			name: "a refreshable view whose failed refresh left its tmp table",
 			rows: []catalogRow{
 				withUUID(cleanupRow(".inner_id.u7", "MergeTree", "CREATE TABLE ptah_test.`.inner_id.u7` (`x` UInt64) ENGINE = MergeTree ORDER BY x"), "s7"),
@@ -385,8 +402,16 @@ func TestWriterDropAllTables_FailurePath(t *testing.T) {
 // setting with code 164: the read with the setting, refused, then the read
 // without it, which lists rows.
 func settingRefusedQueries(rows ...catalogRow) []sqlMockQuery {
+	return refusedSettingQueries(&clickhousedriver.Exception{
+		Code: 164, Message: "Cannot modify 'show_table_uuid_in_table_create_query_if_not_nil' setting in readonly mode",
+	}, rows...)
+}
+
+// refusedSettingQueries are [settingRefusedQueries] on a session whose server
+// refuses the setting with refusal.
+func refusedSettingQueries(refusal error, rows ...catalogRow) []sqlMockQuery {
 	refused := storageQuery("")
-	refused.err = &clickhousedriver.Exception{Code: 164, Message: "Cannot modify 'show_table_uuid_in_table_create_query_if_not_nil' setting in readonly mode"}
+	refused.err = refusal
 	unset := storageQuery("", rows...)
 	unset.sql = strings.TrimSuffix(unset.sql, storageSettingsClause)
 	return []sqlMockQuery{refused, unset}
@@ -427,22 +452,39 @@ func TestWriterDropAllTables_NamesAZeroUUIDStorageOnASessionThatMayNotSetTheRead
 // before it drops anything. Without the refusal it drops that table as the
 // view's storage.
 func TestWriterDropAllTables_RefusesAStorageItCannotAskTheServerFor(t *testing.T) {
-	c := qt.New(t)
-	queries := settingRefusedQueries(
-		withUUID(cleanupRow(".inner_id.u1", "MergeTree", "CREATE TABLE ptah_test.`.inner_id.u1` (`x` UInt64) ENGINE = MergeTree ORDER BY x"), "s1"),
-		withUUID(cleanupRow("mv", "MaterializedView", "CREATE MATERIALIZED VIEW ptah_test.mv (`x` UInt64) ENGINE = MergeTree ORDER BY x AS SELECT x FROM ptah_test.src"), "u1"),
-	)
-	db := openClickHouseSQLMock(t, c, queries, nil)
+	tests := []struct {
+		name    string
+		refusal *clickhousedriver.Exception
+	}{
+		{
+			name:    "readonly = 1",
+			refusal: &clickhousedriver.Exception{Code: 164, Message: "Cannot modify 'show_table_uuid_in_table_create_query_if_not_nil' setting in readonly mode"},
+		},
+		{
+			name:    "a CONST constraint of the settings profile",
+			refusal: &clickhousedriver.Exception{Code: 452, Message: "Setting show_table_uuid_in_table_create_query_if_not_nil should not be changed"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			queries := refusedSettingQueries(test.refusal,
+				withUUID(cleanupRow(".inner_id.u1", "MergeTree", "CREATE TABLE ptah_test.`.inner_id.u1` (`x` UInt64) ENGINE = MergeTree ORDER BY x"), "s1"),
+				withUUID(cleanupRow("mv", "MaterializedView", "CREATE MATERIALIZED VIEW ptah_test.mv (`x` UInt64) ENGINE = MergeTree ORDER BY x AS SELECT x FROM ptah_test.src"), "u1"),
+			)
+			db := openClickHouseSQLMock(t, c, queries, nil)
 
-	err := clickhouse.NewClickHouseWriter(db.SQL, "ptah_test").DropAllTables(t.Context())
+			err := clickhouse.NewClickHouseWriter(db.SQL, "ptah_test").DropAllTables(t.Context())
 
-	c.Assert(err, qt.ErrorMatches, `clickhouse: cannot tell which table holds the rows of materialized view "mv": `+
-		`the session refused show_table_uuid_in_table_create_query_if_not_nil, `+
-		`and a table under the name of the view's storage may be another table: code: 164, message: .*`)
-	var exception *clickhousedriver.Exception
-	c.Assert(err, qt.ErrorAs, &exception)
-	c.Assert(exception.Code, qt.Equals, int32(164))
-	assertClickHouseSQLMockComplete(c, db, queries, nil)
+			c.Assert(err, qt.ErrorMatches, fmt.Sprintf(`clickhouse: cannot tell which table holds the rows of materialized view "mv": `+
+				`the session refused show_table_uuid_in_table_create_query_if_not_nil, `+
+				`and a table under the name of the view's storage may be another table: code: %d, message: .*`, test.refusal.Code))
+			var exception *clickhousedriver.Exception
+			c.Assert(err, qt.ErrorAs, &exception)
+			c.Assert(exception.Code, qt.Equals, test.refusal.Code)
+			assertClickHouseSQLMockComplete(c, db, queries, nil)
+		})
+	}
 }
 
 // movedStorageRows are the objects of an Atomic database whose view mv keeps
