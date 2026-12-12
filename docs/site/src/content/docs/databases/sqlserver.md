@@ -850,6 +850,10 @@ CREATE NONCLUSTERED INDEX [order_totals_orders] ON [dbo].[order_totals] ([orders
 
 The view keeps `SCHEMABINDING` and `VIEW_METADATA` in the order written.
 `ENCRYPTION` is refused, because the server then reports no body to compare.
+A connected database that holds a view created `WITH ENCRYPTION` is refused by
+name when it is read, for the same reason, and so is one holding a view the
+connection may select from but lacks `VIEW DEFINITION` on, with the permission
+to grant.
 `CLUSTERED` is kept on the index, and a connected database reports it back.
 Ptah creates a view's indexes after the view, with its clustered index first:
 the server refuses any other index on a view that has no unique clustered index
@@ -1330,7 +1334,8 @@ collation, and `NULL` to `NOT NULL`. A column the `WHERE` of filtered statistics
 reads, and a column a view or function created `WITH SCHEMABINDING` reads, block
 every change of type, collation or nullability, a longer length too. Ptah reads all
 of them and refuses such a change before any statement runs, naming the statistics,
-the view or the function. The plan drops a view the schema leaves out after the
+the view or the function. A view or function in another schema counts, and so does
+one created `WITH ENCRYPTION`. The plan drops a view the schema leaves out after the
 column changes, so that view blocks the change as well; drop it in a change of its
 own first. Statistics the server creates for an index or on its own do not block a
 change.
@@ -1371,7 +1376,9 @@ An `NVARCHAR(50)` declaration differs from a `VARCHAR(50)` column. The portable
 A word the server also takes as a type of its own matches the column it builds from that word too:
 `text` over `text`, `char(5)` over `char(5)`, and `varchar(50)` over `varchar(50)`. Any
 other column plans a change: `varchar(max)` declared `text`, `tinyint` declared `boolean`,
-and `datetime2(3)` declared `timestamp`, which writes `datetime2`.
+and `datetime2(3)` declared `timestamp`, which writes `datetime2`. A `rowversion`,
+which the server builds from the word `timestamp` and the catalog names
+`timestamp`, does not match a declared `timestamp` either: it holds no time.
 An integer-to-`bit` change is rated destructive because values outside
 `0` and `1` collapse, and while a row holds such a value, `ptah schema plan` and
 `ptah schema apply` refuse it; see
@@ -1414,9 +1421,23 @@ The change is refused too where the server cuts each value with no error: under 
 bare `char` or `varchar` a number of up to four bytes is stored as `*`, and a date
 or time keeps its first character; under a bare `nchar` or `nvarchar` a date, a time
 or a binary value is cut; under a bare `binary` or `varbinary` a number keeps one
-byte. A date or time changed to a character type with a stated length is refused
+byte.
+
+A date or time changed to a character type with a stated length is refused
 when the type is shorter than the text the server writes for the value, such as
-`varchar(4)` over a `date`, which needs 10 characters.
+`varchar(4)` over a `date`, which needs 10 characters. A `datetime` or
+`smalldatetime` is written with the month name of the session's language, so it
+needs 25 characters: 19 in English, `janv  1 2020 12:34PM` in French, and up to 25
+in Bulgarian. An `int`, `smallint` or `tinyint` changed to a `char(n)` or
+`varchar(n)` shorter than its longest value, 11, 6 or 3 characters, is refused,
+because the server stores `*` for a value that does not fit; under `nchar(n)` or
+`nvarchar(n)` the server refuses such a value, and the change is planned.
+
+Three changes the server refuses after the plan has started are refused before any
+statement: a change to a `rowversion` (`Msg 4927`), a change of a `rowversion`
+column (`Msg 4928`), and an `ntext` column declared `text` (`Msg 4927`). The refusal
+names the remedy: add a new column in place of the old one, or declare
+`nvarchar(max)` in a change of its own before `text`.
 
 Three types have a second name, and each is compared by the name the catalog
 reports: `rowversion` is `timestamp`, `sysname` is `nvarchar(128)`, and `dec` is
