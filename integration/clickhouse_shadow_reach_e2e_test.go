@@ -2225,7 +2225,9 @@ func remoteNames(database, password, other string) *strings.Replacer {
 // Distributed table a user created in system is refused the same way however
 // a statement names it: in a table position, through merge, loop or a Merge,
 // Buffer or Alias table, each of which keeps part of the rows on both lines
-// without the refusal.
+// without the refusal. The server's own INFORMATION_SCHEMA.TABLES is refused
+// with them, and the refusal says why: a user can create or replace a view
+// there, and no column of system.tables tells it from the server's.
 func TestCheckpointShadowRefusesARemoteReadUnderASessionLimitE2E(t *testing.T) {
 	const (
 		distinct      = "?max_rows_in_distinct=500000"
@@ -2236,12 +2238,15 @@ func TestCheckpointShadowRefusesARemoteReadUnderASessionLimitE2E(t *testing.T) {
 			`another server under that bound.*`
 		outsideRefusal = `(?s).*rejects {other}\.d outside the dev database because the dev session bounds %s, and an ` +
 			`object outside the dev database can be a Distributed table.*`
+		catalogWhy = ` since a user can create a table or a view in that database, or replace one of the ` +
+			`server's, and no column of system\.tables tells the server's own from a user's, because the dev ` +
+			`session bounds %s, and an object outside the dev database can be a Distributed table.*`
 		catalogRefusal = `(?s).*rejects system\.{other}_d, a table of the server's catalog the guard cannot tell is ` +
-			`local, because the dev session bounds %s, and an object outside the dev database can be a Distributed ` +
-			`table.*`
+			`local,` + catalogWhy
 		catalogDatabaseRefusal = `(?s).*rejects database system, which holds a table of the server's catalog the ` +
-			`guard cannot tell is local, because the dev session bounds %s, and an object outside the dev database ` +
-			`can be a Distributed table.*`
+			`guard cannot tell is local,` + catalogWhy
+		serverViewRefusal = `(?s).*rejects INFORMATION_SCHEMA\.TABLES, a table of the server's catalog the guard ` +
+			`cannot tell is local,` + catalogWhy
 		buffer = "CREATE TABLE bf (x UInt64) ENGINE = Buffer('system', '{other}_d', 1, 10, 100, 10000, 1000000, " +
 			"10000000, 100000000)"
 	)
@@ -2383,6 +2388,18 @@ func TestCheckpointShadowRefusesARemoteReadUnderASessionLimitE2E(t *testing.T) {
 			connection: distinct,
 			step:       []string{"INSERT INTO t SELECT DISTINCT x FROM loop('system', '{other}_d')"},
 			wantErr:    fmt.Sprintf(catalogRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name: "26.11/a DISTINCT over the server's own INFORMATION_SCHEMA.TABLES", engine: dbtarget.ClickHouse,
+			connection: distinct,
+			step:       []string{"INSERT INTO t SELECT DISTINCT length(table_name) FROM INFORMATION_SCHEMA.TABLES"},
+			wantErr:    fmt.Sprintf(serverViewRefusal, "max_rows_in_distinct"),
+		},
+		{
+			name: "24.10/a DISTINCT over the server's own INFORMATION_SCHEMA.TABLES", engine: dbtarget.ClickHouse2410,
+			connection: distinct,
+			step:       []string{"INSERT INTO t SELECT DISTINCT length(table_name) FROM INFORMATION_SCHEMA.TABLES"},
+			wantErr:    fmt.Sprintf(serverViewRefusal, "max_rows_in_distinct"),
 		},
 		{
 			name: "26.11/an IN through a Distributed table of another database", engine: dbtarget.ClickHouse, connection: set,
