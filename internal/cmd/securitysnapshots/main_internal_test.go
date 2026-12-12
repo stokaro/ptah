@@ -355,6 +355,22 @@ func TestAdvisoryContent_HappyPath(t *testing.T) {
 	c.Assert(whole, qt.DeepEquals, reviewedPage)
 }
 
+func clickhousePage(preamble string) []byte {
+	return []byte("---\nagent:\n  instructions: " + preamble + "\n---\n\n> ## Agent Instructions\n> " + preamble +
+		"\n\n# Security changelog\n\n## Fixed in ClickHouse v26.10.3.7, 2026-10-30\n\n### [CVE-2026-116366](https://www.cve.org/cverecord?id=CVE-2026-116366)\n")
+}
+
+func TestAdvisoryContent_ClickHouseSkipsTheSitePreamble_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	first, err := advisoryContent("clickhouse", clickhousePage("use the search API"))
+	c.Assert(err, qt.IsNil)
+	second, err := advisoryContent("clickhouse", clickhousePage("use the command-line tool"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(first), qt.Equals, "# Security changelog\n\n## Fixed in ClickHouse v26.10.3.7, 2026-10-30\n\n"+
+		"### [CVE-2026-116366](https://www.cve.org/cverecord?id=CVE-2026-116366)\n")
+	c.Assert(second, qt.DeepEquals, first)
+}
+
 func TestAdvisoryContent_FailurePath(t *testing.T) {
 	tests := []struct {
 		name string
@@ -372,6 +388,13 @@ func TestAdvisoryContent_FailurePath(t *testing.T) {
 			c.Assert(got, qt.IsNil)
 		})
 	}
+}
+
+func TestAdvisoryContent_ClickHouseWithoutTheHeading_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	got, err := advisoryContent("clickhouse", []byte("# Changelog\n\n## Security changelog\n\nCVE-2026-116366\n"))
+	c.Assert(err, qt.ErrorMatches, `security changelog heading missing from the ClickHouse page`)
+	c.Assert(got, qt.IsNil)
 }
 
 func mysqlReviewedSnapshot(c *qt.C, matrix string) vulnerability.VersionedSnapshot {

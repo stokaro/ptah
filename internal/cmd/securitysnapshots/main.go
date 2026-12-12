@@ -64,6 +64,12 @@ var mysqlMatrixHeading = regexp.MustCompile(`<(?i:h4)\s(?:[^>]*\s)?(?i:id)\s*=\s
 // where the MySQL matrix ends.
 var appendixHeading = regexp.MustCompile(`<(?i:h4)\s(?:[^>]*\s)?(?i:id)\s*=\s*["']?Appendix`)
 
+// clickhouseChangelogHeading opens the advisories on ClickHouse's security
+// changelog. The documentation site serves the page with a preamble for
+// automated readers above that heading, and the preamble changes without the
+// advisories changing.
+var clickhouseChangelogHeading = regexp.MustCompile(`(?m)^# Security changelog[ \t]*\r?$`)
+
 // mysqlMatrixMarkers name the MySQL risk matrix on a page whatever its
 // markup, compared without regard to case. A page carrying one without a
 // heading mysqlMatrixHeading reads has changed shape.
@@ -426,9 +432,18 @@ func scheduledUpdate(index []byte, now time.Time) (time.Time, error) {
 // changes on each request, so the MySQL snapshot reviews its own matrix. The
 // guide's pages carry scores, dates and row IDs that change without the
 // advisories changing, so the SQL Server snapshot reviews its engine rows.
+// ClickHouse's changelog follows a site preamble, so the ClickHouse snapshot
+// reviews the page from its heading on.
 func advisoryContent(product string, source []byte) ([]byte, error) {
 	if product == "sqlserver" {
 		return guideContent(source)
+	}
+	if product == "clickhouse" {
+		heading := clickhouseChangelogHeading.FindIndex(source)
+		if heading == nil {
+			return nil, errors.New("security changelog heading missing from the ClickHouse page")
+		}
+		return source[heading[0]:], nil
 	}
 	if product != "mysql" {
 		return source, nil
