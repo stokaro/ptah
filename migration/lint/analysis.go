@@ -639,15 +639,18 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 	}
 	scope := newSchemaScope(opts.SchemaScope)
 	baseline := lintkit.NewStates(lintext.Baseline{
-		Columns:     opts.Baseline,
-		Indexes:     opts.BaselineIndexes,
-		Hypertables: opts.BaselineHypertables,
-		Objects:     opts.BaselineObjects,
-		Constraints: opts.BaselineConstraints,
-		Reads:       opts.BaselineRead,
+		Columns:       opts.Baseline,
+		Indexes:       opts.BaselineIndexes,
+		Hypertables:   opts.BaselineHypertables,
+		Objects:       opts.BaselineObjects,
+		Constraints:   opts.BaselineConstraints,
+		DefaultSchema: opts.BaselineDefaultSchema,
+		Reads:         opts.BaselineRead,
 	})
 	dependents := newBaselineDependentIndex(opts.BaselineDependents)
-	atStart := lintkit.NewStates(lintext.Baseline{Columns: opts.GeneratedAtStart, Constraints: opts.ConstraintsAtStart})
+	atStart := lintkit.NewStates(lintext.Baseline{
+		Columns: opts.GeneratedAtStart, Constraints: opts.ConstraintsAtStart, DefaultSchema: opts.DefaultSchemaAtStart,
+	})
 	known := knownNames(rules)
 	// Validated above, so a second compile cannot fail here.
 	naming, _ := compileNamingConfig(opts.Naming)

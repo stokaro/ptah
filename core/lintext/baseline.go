@@ -22,6 +22,14 @@ type Baseline struct {
 	// Constraints are the named constraints of the same states' tables, from
 	// the same read.
 	Constraints []BaselineConstraint `json:"constraints,omitempty"`
+	// DefaultSchema is the schema the connection that read the states
+	// resolves a name without a schema in, whose objects the rows write
+	// without a schema ([BaselineObject.Schema]). A rule then takes a
+	// reference qualified by it, such as `dbo.t` on SQL Server, as the table
+	// a row names `t`, and a reference without a schema as one of it. Empty
+	// where the host does not know it, which leaves a qualified reference to
+	// a row written without a schema unmatched.
+	DefaultSchema string `json:"default_schema,omitempty"`
 	// Reads lists every version whose state the host read, a version whose
 	// state held nothing among them. A listed version with no row starts
 	// from an empty schema; a version with rows was read whether or not it
@@ -156,6 +164,18 @@ type BaselineConstraint struct {
 	// disabled on Oracle. An add-back that checks no row, such as SQL
 	// Server's WITH NOCHECK ADD, restores only such a constraint.
 	NotValid bool `json:"not_valid,omitempty"`
+	// ForeignSchema and ForeignTable are the table a foreign key references,
+	// as the server spells them, and ForeignColumns its referenced columns in
+	// key order. ForeignSchema follows the rule [BaselineObject.Schema]
+	// states. Empty for every other kind.
+	ForeignSchema  string   `json:"foreign_schema,omitempty"`
+	ForeignTable   string   `json:"foreign_table,omitempty"`
+	ForeignColumns []string `json:"foreign_columns,omitempty"`
+	// OnDelete and OnUpdate are a foreign key's referential actions, such as
+	// CASCADE or SET NULL. Empty, or NO ACTION in any case and with an
+	// underscore for the space, is a key without the clause.
+	OnDelete string `json:"on_delete,omitempty"`
+	OnUpdate string `json:"on_update,omitempty"`
 }
 
 // BaselineSubject names the statements of one file that one rule would judge

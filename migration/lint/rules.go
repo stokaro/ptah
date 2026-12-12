@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode"
 
 	"ptah.run/core/lintext"
 	"ptah.run/core/platform/capability"
@@ -543,7 +542,7 @@ func columnDroppedRule() Rule {
 				if !lintkit.IsAlterTable(stmt.Words) {
 					continue
 				}
-				subjects := withoutNewColumns(droppedColumnSubjects(stmt.Words, stmt.sourceWords), own[i])
+				subjects := withoutNewColumns(droppedColumnSubjects(file.dialect, stmt.Words, stmt.sourceWords), own[i])
 				if len(subjects) == 0 {
 					continue
 				}
@@ -638,7 +637,7 @@ func droppedColumnStatements(file *File) []int {
 	var indexes []int
 	for i := range file.Statements {
 		stmt := &file.Statements[i]
-		if lintkit.IsAlterTable(stmt.Words) && len(droppedColumnSubjects(stmt.Words, stmt.sourceWords)) > 0 {
+		if lintkit.IsAlterTable(stmt.Words) && len(droppedColumnSubjects(file.dialect, stmt.Words, stmt.sourceWords)) > 0 {
 			indexes = append(indexes, i)
 		}
 	}
@@ -649,7 +648,7 @@ func droppedColumnStatements(file *File) []int {
 // something reads, naming every reader.
 func droppedColumnReaderFindings(file *File, stmt *Statement, index int) []Finding {
 	var findings []Finding
-	for _, subject := range droppedColumnSubjects(stmt.Words, stmt.sourceWords) {
+	for _, subject := range droppedColumnSubjects(file.dialect, stmt.Words, stmt.sourceWords) {
 		readers := readersAtColumnDrop(file, index, subject.Name,
 			file.dependents.readers(lintkit.NormalizeIdent(subject.Parent), lintkit.NormalizeIdent(subject.Name)))
 		if len(readers) == 0 {
@@ -859,179 +858,29 @@ func namedConstraintDropStatements(file *File) []int {
 		// SQL Server drops a constraint the server named by a lookup of its
 		// name, which no word of the statement spells as DROP CONSTRAINT.
 		_, generated := sqlserverexec.ReadGeneratedDrop(file.Statements[i].SQL)
-		if generated || lintkit.IsAlterTable(w) && scanDropNamedConstraint(w) {
+		if generated || lintkit.IsAlterTable(w) && dropsNamedConstraint(file.dialect, w) {
 			drops = append(drops, i)
 		}
 	}
 	return drops
 }
 
-// constraintRef is a constraint an ALTER TABLE clause drops or adds: by its
-// normalized name, or as the table's primary key, which the MySQL-family
-// DROP PRIMARY KEY names by its kind alone. An added one carries its kind and
-// its definition: the normalized columns of a key, or a CHECK's condition.
-// unchecked marks one added without checking the rows the table holds: SQL
-// Server's WITH NOCHECK ADD.
-type constraintRef struct {
-	name       string
-	primaryKey bool
-	kind       lintext.BaselineConstraintKind
-	columns    []string
-	check      string
-	unchecked  bool
-}
-
-// constraintsAddedBack reports whether a later statement of file adds back,
-// on the same table, every constraint the statement at index drops: of the
-// same name, or a primary key for DROP PRIMARY KEY, of the kind and with the
-// definition the starting state holds for it.
-//
-// A planner writes that shape on purpose. SQL Server refuses ALTER COLUMN
-// while a CHECK or a foreign key reads the column, and MySQL refuses a type
-// change under a foreign key, so a type change drops the constraint, alters
-// the column and adds the constraint back. Nothing is lost: the table holds
-// the constraint after the file as before it (stokaro/ptah#7379).
-//
-// The name alone does not say the constraint came back: a foreign key added
-// back as CHECK (1 = 1) under its name leaves orphan rows unchecked. So the
-// state must have been read, and must hold the dropped constraint. A primary
-// key or a unique constraint comes back on the same columns and a CHECK with
-// the same condition, compared with the spaces outside string literals and
-// any parentheses around the whole taken out. A CHECK added back WITH NOCHECK
-// checks none of the rows the table holds, so it restores only one the state
-// holds unchecked ([lintext.BaselineConstraint.NotValid]): over a trusted
-// CHECK it keeps a row the file wrote in between that the CHECK refuses. A
-// foreign key is not compared, since its referenced table and actions are not
-// read here, so its drop stays reported, as is every drop of a run that read
-// no state.
-//
-// The state is the one the run read for the file's version, or else the
-// constraints a live database reports ([Options.ConstraintsAtStart]): the
-// apply gate of `ptah migrations up` reads the target's for the first pending
-// version, which starts from the target as it stands.
-func constraintsAddedBack(file *File, index int) bool {
-	state := file.baseline
-	lookup, resolvable := "", false
-	stmt := &file.Statements[index]
-	table := lintkit.AlterTableReference(stmt.Words, stmt.sourceWords).Normalized
-	switch {
-	case !file.baseline.Unread():
-		lookup, resolvable = stateRef(file, table)
-	case !file.atStart.Unread():
-		// A live database is read as a whole, so a reference is matched as
-		// written: a table of the connection's own schema under its bare
-		// name, and one of another schema under its qualified name.
-		state, lookup, resolvable = file.atStart, table, true
-	default:
-		return false
+// dropsNamedConstraint reports an ALTER TABLE w that drops a constraint by
+// name: with DROP CONSTRAINT, or on SQL Server with any constraint item of a
+// DROP list, `DROP x` and `DROP COLUMN a, CONSTRAINT ck` among them
+// ([dropListItems]).
+func dropsNamedConstraint(dialect string, w []string) bool {
+	if lintOf(dialect).DropListKinds {
+		return len(dropListConstraints(w)) > 0
 	}
-	drops := droppedConstraints(stmt)
-	if table == "" || !resolvable || len(drops) == 0 {
-		return false
-	}
-	var added []constraintRef
-	for i := index + 1; i < len(file.Statements); i++ {
-		later := &file.Statements[i]
-		if lintkit.IsAlterTable(later.Words) && lintkit.AlterTableReference(later.Words, later.sourceWords).Normalized == table {
-			added = append(added, addedConstraints(later)...)
-		}
-	}
-	for _, drop := range drops {
-		held, found := drop.heldIn(state, lookup)
-		if !found || !slices.ContainsFunc(added, func(add constraintRef) bool { return drop.addedBackBy(add, held) }) {
-			return false
-		}
-	}
-	return true
-}
-
-// heldIn is the constraint r drops as state records it on the table lookup
-// names.
-func (r constraintRef) heldIn(state lintkit.State, lookup string) (lintext.BaselineConstraint, bool) {
-	if r.primaryKey {
-		return state.TablePrimaryKey(lookup)
-	}
-	return state.TableConstraint(lookup, r.name)
-}
-
-// addedBackBy reports whether add restores held, the constraint r drops.
-func (r constraintRef) addedBackBy(add constraintRef, held lintext.BaselineConstraint) bool {
-	switch {
-	case r.primaryKey != add.primaryKey, !r.primaryKey && (r.name == "" || add.name != r.name), add.kind != held.Kind:
-		return false
-	case add.unchecked && held.Kind == lintext.BaselineCheck && !held.NotValid:
-		return false
-	case held.Kind == lintext.BaselineCheck:
-		return held.Check != "" && sameCondition(add.check, held.Check)
-	case held.Kind == lintext.BaselinePrimaryKey, held.Kind == lintext.BaselineUnique:
-		return len(held.Columns) > 0 && slices.Equal(add.columns, normalizedIdents(held.Columns))
-	default:
-		return false
-	}
-}
-
-// normalizedIdents is names in the linter's normalized form.
-func normalizedIdents(names []string) []string {
-	normalized := make([]string, 0, len(names))
-	for _, name := range names {
-		normalized = append(normalized, lintkit.NormalizeIdent(name))
-	}
-	return normalized
-}
-
-// sameCondition reports whether two CHECK conditions are the same text once
-// the spaces outside string literals, and parentheses around the whole, are
-// taken out. A condition written in another spelling than the server holds,
-// such as n > 0 for ([n]>(0)), is not the same.
-func sameCondition(a, b string) bool {
-	return a != "" && bareCondition(a) == bareCondition(b)
-}
-
-// bareCondition is condition without the spaces outside string literals and
-// without parentheses around the whole.
-func bareCondition(condition string) string {
-	var b strings.Builder
-	quoted := false
-	for _, r := range condition {
-		if r == '\'' {
-			quoted = !quoted
-		}
-		if quoted || !unicode.IsSpace(r) {
-			b.WriteRune(r)
-		}
-	}
-	text := b.String()
-	for len(text) >= 2 && text[0] == '(' && closingParen(text) == len(text)-1 {
-		text = text[1 : len(text)-1]
-	}
-	return text
-}
-
-// closingParen is the index of the parenthesis that closes the one text
-// opens with, outside string literals, or -1.
-func closingParen(text string) int {
-	depth, quoted := 0, false
-	for i, r := range text {
-		switch {
-		case r == '\'':
-			quoted = !quoted
-		case quoted:
-		case r == '(':
-			depth++
-		case r == ')':
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
-	}
-	return -1
+	return scanDropNamedConstraint(w)
 }
 
 // droppedConstraints lists the constraints the clauses of stmt drop: DROP
 // CONSTRAINT, DROP FOREIGN KEY and DROP CHECK by name, and DROP PRIMARY KEY.
 // A drop whose name cannot be read is listed without one, which nothing adds
-// back.
+// back. On SQL Server they are the constraint items of the DROP lists
+// ([dropListItems]).
 //
 // SQL Server drops several constraints in one clause, DROP CONSTRAINT a, b or
 // DROP CONSTRAINT a, CONSTRAINT b, so a clause after a DROP CONSTRAINT that
@@ -1039,8 +888,15 @@ func closingParen(text string) int {
 // more. Left out, the file that adds back a and not b would read as restoring
 // every constraint the statement drops. A clause another engine refuses only
 // lists one more drop to add back, which keeps the drop reported.
-func droppedConstraints(stmt *Statement) []constraintRef {
+func droppedConstraints(dialect string, stmt *Statement) []constraintRef {
 	var drops []constraintRef
+	if lintOf(dialect).DropListKinds {
+		for _, item := range dropListConstraints(stmt.Words) {
+			name, _, _ := lintkit.IdentifierAt(stmt.Words, stmt.sourceWords, item.at)
+			drops = append(drops, constraintRef{name: name.Normalized})
+		}
+		return drops
+	}
 	listing := false
 	for _, start := range lintkit.ClauseStarts(stmt.Words) {
 		w := stmt.Words[start:]
@@ -1078,78 +934,6 @@ var clauseOpeners = []string{
 	"RENAME", "REPLICA", "RESET", "SET", "VALIDATE", "WITH",
 }
 
-// addedConstraints lists the constraints the clauses of stmt add: ADD
-// CONSTRAINT name, and ADD PRIMARY KEY with or without a name, each with its
-// kind and definition, and CONSTRAINT name in the list a SQL Server ADD
-// opens. SQL Server writes WITH CHECK or WITH NOCHECK in front of ADD, for the
-// constraints the statement adds checked or unchecked, and the choice holds
-// for every one after it.
-func addedConstraints(stmt *Statement) []constraintRef {
-	var adds []constraintRef
-	unchecked, listing := false, false
-	for _, start := range lintkit.ClauseStarts(stmt.Words) {
-		at := start
-		if lintkit.HasWordPrefix(stmt.Words[at:], "WITH", "CHECK") || lintkit.HasWordPrefix(stmt.Words[at:], "WITH", "NOCHECK") {
-			unchecked = stmt.Words[at+1] == "NOCHECK"
-			at += 2
-		}
-		// SQL Server adds several constraints in one clause, ADD CONSTRAINT
-		// a ..., CONSTRAINT b ...; every one is added as the WITH says.
-		switch {
-		case lintkit.HasWordPrefix(stmt.Words[at:], "ADD"):
-			at, listing = at+1, true
-		case listing && lintkit.HasWordPrefix(stmt.Words[at:], "CONSTRAINT"):
-		default:
-			listing = false
-			continue
-		}
-		add := constraintRef{unchecked: unchecked}
-		if lintkit.HasWordPrefix(stmt.Words[at:], "CONSTRAINT") {
-			name, next, ok := lintkit.IdentifierAt(stmt.Words, stmt.sourceWords, at+1)
-			if !ok {
-				continue
-			}
-			add.name, at = name.Normalized, next
-		}
-		add.primaryKey = lintkit.HasWordPrefix(stmt.Words[at:], "PRIMARY", "KEY")
-		add.kind, add.columns, add.check = addedDefinition(stmt, at)
-		if add.name != "" || add.primaryKey {
-			adds = append(adds, add)
-		}
-	}
-	return adds
-}
-
-// addedDefinition reads the kind and the definition of the constraint whose
-// kind word stands at index at of stmt: the normalized key columns of a
-// primary key or a unique constraint, and the source text of a CHECK's
-// condition, parentheses included.
-func addedDefinition(stmt *Statement, at int) (lintext.BaselineConstraintKind, []string, string) {
-	w := stmt.Words
-	var kind lintext.BaselineConstraintKind
-	switch {
-	case lintkit.HasWordPrefix(w[at:], "PRIMARY", "KEY"):
-		kind, at = lintext.BaselinePrimaryKey, at+2
-	case lintkit.HasWordPrefix(w[at:], "UNIQUE"):
-		kind, at = lintext.BaselineUnique, at+1
-	case lintkit.HasWordPrefix(w[at:], "FOREIGN", "KEY"):
-		return lintext.BaselineForeignKey, nil, ""
-	case lintkit.HasWordPrefix(w[at:], "CHECK"):
-		end := lintkit.ClauseEndFrom(w, at+1)
-		return lintext.BaselineCheck, nil, strings.Join(stmt.sourceWords[at+1:min(end, len(stmt.sourceWords))], " ")
-	default:
-		return lintext.BaselineOtherConstraint, nil, ""
-	}
-	for at < len(w) && (w[at] == "CLUSTERED" || w[at] == "NONCLUSTERED" || w[at] == "KEY" || w[at] == "INDEX") {
-		at++
-	}
-	columns, _, ok := lintkit.KeyColumnList(w, stmt.sourceWords, at)
-	if !ok {
-		return kind, nil, ""
-	}
-	return kind, normalizedIdents(columns), ""
-}
-
 // droppedConstraintSubjects names each constraint an ALTER TABLE drops with
 // DROP CONSTRAINT, with the kind the starting state records for it. A
 // constraint the state does not hold, or a state nobody read, leaves the kind
@@ -1165,11 +949,8 @@ func droppedConstraintSubjects(file *File, stmt *Statement) []Subject {
 	table := lintkit.AlterTableReference(stmt.Words, stmt.sourceWords)
 	lookup, resolvable := stateRef(file, table.Normalized)
 	var subjects []Subject
-	for _, start := range lintkit.ClauseStarts(stmt.Words) {
-		if !lintkit.HasWordPrefix(stmt.Words[start:], "DROP", "CONSTRAINT") {
-			continue
-		}
-		name, _, ok := lintkit.IdentifierAt(stmt.Words, stmt.sourceWords, lintkit.SkipIfExists(stmt.Words, start+2))
+	for _, at := range constraintDropNames(file.dialect, stmt.Words) {
+		name, _, ok := lintkit.IdentifierAt(stmt.Words, stmt.sourceWords, at)
 		if !ok {
 			continue
 		}
@@ -1182,6 +963,25 @@ func droppedConstraintSubjects(file *File, stmt *Statement) []Subject {
 		subjects = append(subjects, subject)
 	}
 	return subjects
+}
+
+// constraintDropNames are the indexes of the names the ALTER TABLE w drops a
+// constraint by: after DROP CONSTRAINT, or on SQL Server the constraint items
+// of its DROP lists ([dropListItems]).
+func constraintDropNames(dialect string, w []string) []int {
+	var names []int
+	if lintOf(dialect).DropListKinds {
+		for _, item := range dropListConstraints(w) {
+			names = append(names, item.at)
+		}
+		return names
+	}
+	for _, start := range lintkit.ClauseStarts(w) {
+		if lintkit.HasWordPrefix(w[start:], "DROP", "CONSTRAINT") {
+			names = append(names, lintkit.SkipIfExists(w, start+2))
+		}
+	}
+	return names
 }
 
 // alterTableDropRule builds an all-dialect, error-severity rule that fires when
@@ -1233,20 +1033,80 @@ func alterTableDropRule(code, title string, scan func([]string) bool, message st
 }
 
 // foreignKeyDroppedRule reports a foreign key an ALTER TABLE drops by kind,
-// DROP FOREIGN KEY, from the statement alone. A foreign key added back is not
-// compared ([constraintRef.addedBackBy]), so the starting state could exempt no
-// drop, and the rule does not ask for it: a run without one is not told a
-// baseline is missing, and a run with a dev database replays no version for it.
+// DROP FOREIGN KEY, unless the file adds it back with the definition the
+// starting state holds ([constraintsAddedBack]).
+//
+// Only a drop the file adds a foreign key back for under the same name, on
+// the same table, can be exempt, so only such a drop asks for the starting
+// state: a file that drops a key and adds none back is reported from the
+// statement alone, a run without a dev database is not told a baseline is
+// missing for it, and a run with one replays no version for it.
 func foreignKeyDroppedRule() Rule {
-	const message = "dropping a foreign key removes referential-integrity enforcement; verify no application invariant relies on the database rejecting orphan rows before applying"
+	const (
+		code    = "integrity/drop-foreign-key"
+		title   = "foreign key dropped"
+		message = "dropping a foreign key removes referential-integrity enforcement; verify no application invariant relies on the database rejecting orphan rows before applying"
+	)
+	drops := func(file *File) []int {
+		var indexes []int
+		for i := range file.Statements {
+			if lintkit.IsAlterTable(file.Statements[i].Words) && scanDropForeignKey(file.Statements[i].Words) {
+				indexes = append(indexes, i)
+			}
+		}
+		return indexes
+	}
 	return Rule{
-		Name:     "integrity/drop-foreign-key",
-		Title:    "foreign key dropped",
+		Name:     code,
+		Title:    title,
 		Severity: SeverityError,
-		CheckStatement: func(stmt *Statement) (bool, string) {
-			return lintkit.IsAlterTable(stmt.Words) && scanDropForeignKey(stmt.Words), message
+		Input:    InputBaselineRefinement,
+		BaselineSubjects: func(file *File) []int {
+			if !file.IsUp {
+				return nil
+			}
+			return slices.DeleteFunc(drops(file), func(index int) bool { return !foreignKeyAddedBackByName(file, index) })
+		},
+		CheckFile: func(file *File) []Finding {
+			if !file.IsUp {
+				return nil
+			}
+			var findings []Finding
+			for _, i := range drops(file) {
+				if constraintsAddedBack(file, i) {
+					continue
+				}
+				findings = append(findings, Finding{
+					Rule:     code,
+					Title:    title,
+					Severity: SeverityError,
+					File:     file.Path,
+					Line:     file.Statements[i].Line,
+					Message:  message,
+					Context:  statementFindingContext(i),
+				})
+			}
+			return findings
 		},
 	}
+}
+
+// foreignKeyAddedBackByName reports whether a later statement of file adds a
+// foreign key, to the table the statement at index drops one of, under a name
+// the statement drops: the drops the starting state could exempt.
+func foreignKeyAddedBackByName(file *File, index int) bool {
+	stmt := &file.Statements[index]
+	table := lintkit.AlterTableReference(stmt.Words, stmt.sourceWords).Normalized
+	var names []string
+	for _, drop := range droppedConstraints(file.dialect, stmt) {
+		names = append(names, drop.name)
+	}
+	for _, later := range laterAdds(file, index, addBackScope{}, table) {
+		if later.add.kind == lintext.BaselineForeignKey && later.add.name != "" && slices.Contains(names, later.add.name) {
+			return true
+		}
+	}
+	return false
 }
 
 func checkConstraintDroppedRule() Rule {
@@ -2061,9 +1921,17 @@ func droppedChangefeed(w []string, j int) bool {
 // The COLUMN keyword is optional in PostgreSQL and the MySQL family, so a
 // clause-head DROP followed by an identifier counts unless the identifier is
 // a known non-column DROP target (DROP CONSTRAINT, DROP PRIMARY KEY, ...).
-func droppedColumnSubjects(w, sourceWords []string) []Subject {
+func droppedColumnSubjects(dialect string, w, sourceWords []string) []Subject {
 	table := lintkit.AlterTableReference(w, sourceWords)
 	var subjects []Subject
+	if lintOf(dialect).DropListKinds {
+		for _, item := range dropListItems(w) {
+			if item.column {
+				subjects = append(subjects, Subject{Kind: SubjectColumn, Name: lintkit.SourceWordAt(w, sourceWords, item.at), Parent: table.Name})
+			}
+		}
+		return subjects
+	}
 	for _, i := range lintkit.ClauseStarts(w) {
 		if i >= len(w) || w[i] != "DROP" {
 			continue

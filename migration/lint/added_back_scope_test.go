@@ -1,0 +1,517 @@
+package lint_test
+
+import (
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/core/lintext"
+	"ptah.run/internal/builtintest"
+	"ptah.run/internal/sqlserverexec"
+	"ptah.run/migration/lint"
+	"ptah.run/migration/migrationfile"
+)
+
+// analyzeAddedBackOptions lints change as version 2 of a two-version
+// directory under options, and returns the constraint-drop rule codes it
+// reports.
+func analyzeAddedBackOptions(c *qt.C, change string, options lint.Options) []string {
+	c.Helper()
+	options.DirFormat = migrationfile.DirFormatAtlas
+	options.Selection = lint.VersionSelection{Versions: []int64{2}, Restricted: true}
+	analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), fixture(map[string]string{
+		"1_base.sql":   "SELECT 1;",
+		"2_change.sql": change,
+	}), options)
+	c.Assert(err, qt.IsNil)
+	return constraintDropRules(rulesOf(analysis.Findings()))
+}
+
+// readIn is the options of a run whose dev database read state for version
+// 2 over a connection whose default schema is schema.
+func readIn(dialect, schema string, state ...lintext.BaselineConstraint) lint.Options {
+	return lint.Options{
+		Dialect:               dialect,
+		BaselineConstraints:   state,
+		BaselineDefaultSchema: schema,
+		BaselineRead:          []lintext.BaselineRead{{Version: 2}},
+	}
+}
+
+// targetIn is the options of an apply gate that read state from a target
+// whose default schema is schema.
+func targetIn(dialect, schema string, state ...lintext.BaselineConstraint) lint.Options {
+	return lint.Options{Dialect: dialect, ConstraintsAtStart: state, DefaultSchemaAtStart: schema}
+}
+
+var (
+	// unscopedCheckAB is a CHECK of dbo.t as a SQL Server read that names no
+	// schema writes it: without the schema.
+	unscopedCheckAB = lintext.BaselineConstraint{
+		Version: 2, Table: "t", Name: "ck_ab", Kind: lintext.BaselineCheck, Check: "([a]<[b])",
+	}
+	// appCheckAB is a CHECK of the same name on app.t, beside dbo.t's.
+	appCheckAB = lintext.BaselineConstraint{
+		Version: 2, Schema: "app", Table: "t", Name: "ck_ab", Kind: lintext.BaselineCheck, Check: "([a]>[b])",
+	}
+	// unscopedForeignKey is the foreign key of the example in
+	// stokaro/ptah#7484 as a SQL Server read that names no schema writes it.
+	unscopedForeignKey = lintext.BaselineConstraint{
+		Version: 2, Table: "c", Name: "fk_c_p", Kind: lintext.BaselineForeignKey, Columns: []string{"p_id"},
+		ForeignTable: "p", ForeignColumns: []string{"id"},
+	}
+	unscopedCascadingKey = lintext.BaselineConstraint{
+		Version: 2, Table: "c", Name: "fk_c_p", Kind: lintext.BaselineForeignKey, Columns: []string{"p_id"},
+		ForeignTable: "p", ForeignColumns: []string{"id"}, OnDelete: "CASCADE", OnUpdate: "NO_ACTION",
+	}
+	unscopedUntrustedKey = lintext.BaselineConstraint{
+		Version: 2, Table: "c", Name: "fk_c_p", Kind: lintext.BaselineForeignKey, Columns: []string{"p_id"},
+		ForeignTable: "p", ForeignColumns: []string{"id"}, NotValid: true,
+	}
+	mysqlForeignKey = lintext.BaselineConstraint{
+		Version: 2, Table: "c", Name: "fk_c_p", Kind: lintext.BaselineForeignKey, Columns: []string{"p_id"},
+		ForeignTable: "p", ForeignColumns: []string{"id"}, OnDelete: "SET NULL",
+	}
+	// appKey and appSessionKey are a key of app.c to p: of app on MySQL,
+	// which reads a bare reference in the referencing table's schema, and of
+	// dbo on SQL Server, which reads it in the session's default schema.
+	appKey = lintext.BaselineConstraint{
+		Version: 2, Schema: "app", Table: "c", Name: "fk_c_p", Kind: lintext.BaselineForeignKey, Columns: []string{"p_id"},
+		ForeignSchema: "app", ForeignTable: "p", ForeignColumns: []string{"id"},
+	}
+	appSessionKey = lintext.BaselineConstraint{
+		Version: 2, Schema: "app", Table: "c", Name: "fk_c_p", Kind: lintext.BaselineForeignKey, Columns: []string{"p_id"},
+		ForeignTable: "p", ForeignColumns: []string{"id"},
+	}
+	postgresUntrustedKey = lintext.BaselineConstraint{
+		Version: 2, Schema: "public", Table: "c", Name: "fk_c_p", Kind: lintext.BaselineForeignKey,
+		Columns: []string{"p_id"}, ForeignSchema: "public", ForeignTable: "p", ForeignColumns: []string{"id"}, NotValid: true,
+	}
+	postgresTrustedKey = lintext.BaselineConstraint{
+		Version: 2, Schema: "public", Table: "c", Name: "fk_c_p", Kind: lintext.BaselineForeignKey,
+		Columns: []string{"p_id"}, ForeignSchema: "public", ForeignTable: "p", ForeignColumns: []string{"id"},
+	}
+)
+
+// The add-back of stokaro/ptah#7379 written as Ptah plans it on SQL Server,
+// every table qualified by its schema.
+const qualifiedCheckAddBack = "ALTER TABLE [dbo].[t] DROP CONSTRAINT [ck_ab];\n" +
+	"ALTER TABLE [dbo].[t] ALTER COLUMN [a] bigint NULL;\n" +
+	"ALTER TABLE [dbo].[t] ADD CONSTRAINT [ck_ab] CHECK (([a]<[b]));"
+
+// TestAnalyzeFS_AddedBackInDefaultSchema_HappyPath pins that a table of the
+// file and a table of the starting state are keyed by one identity, a name
+// without a schema resolving in the connection's default schema. A SQL Server
+// read that names no schema writes the tables of dbo without one, and Ptah
+// plans every table with its schema, so [dbo].[t] in the file and t in the
+// state are one table (stokaro/ptah#7485), in the dev database's state and in
+// the target's alike, and so are [dbo].[t] and t within the file. A bare t
+// reads the default schema's table where another schema holds a t too.
+func TestAnalyzeFS_AddedBackInDefaultSchema_HappyPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		options lint.Options
+		sql     string
+	}{
+		{
+			name:    "the dev database's state written without the schema",
+			options: readIn("sqlserver", "dbo", unscopedCheckAB),
+			sql:     qualifiedCheckAddBack,
+		},
+		{
+			name:    "the target's state written without the schema",
+			options: targetIn("sqlserver", "dbo", unscopedCheckAB),
+			sql:     qualifiedCheckAddBack,
+		},
+		{
+			name:    "dropped qualified and added back without the schema",
+			options: readIn("sqlserver", "dbo", unscopedCheckAB),
+			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [ck_ab];\n" +
+				"ALTER TABLE t ADD CONSTRAINT ck_ab CHECK ([a] < [b]);",
+		},
+		{
+			name:    "a bare name a second schema also holds",
+			options: targetIn("sqlserver", "dbo", heldCheckAB, appCheckAB),
+			sql: "ALTER TABLE t DROP CONSTRAINT ck_ab;\n" +
+				"ALTER TABLE t ADD CONSTRAINT ck_ab CHECK ([a] < [b]);",
+		},
+		{
+			name:    "dropped without the schema from a state that names it",
+			options: targetIn("sqlserver", "dbo", heldCheckAB),
+			sql: "ALTER TABLE t DROP CONSTRAINT ck_ab;\n" +
+				"ALTER TABLE [dbo].[t] ADD CONSTRAINT [ck_ab] CHECK ([a] < [b]);",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := analyzeAddedBackOptions(c, test.sql, test.options)
+
+			c.Assert(got, qt.IsNil)
+		})
+	}
+}
+
+// TestAnalyzeFS_AddedBackInDefaultSchema_FailurePath pins the qualified
+// references the default schema does not join to a state written without a
+// schema: one read by a host that does not say its default schema, one
+// qualified by another schema than the default one, and an add-back on a table
+// of another schema.
+func TestAnalyzeFS_AddedBackInDefaultSchema_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		options lint.Options
+		sql     string
+	}{
+		{
+			name:    "a state whose default schema is not known",
+			options: readIn("sqlserver", "", unscopedCheckAB),
+			sql:     qualifiedCheckAddBack,
+		},
+		{
+			name:    "a state whose default schema is another one",
+			options: targetIn("sqlserver", "app", unscopedCheckAB),
+			sql:     qualifiedCheckAddBack,
+		},
+		{
+			name:    "added back to the table of another schema",
+			options: readIn("sqlserver", "dbo", unscopedCheckAB),
+			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [ck_ab];\n" +
+				"ALTER TABLE [app].[t] ADD CONSTRAINT [ck_ab] CHECK (([a]<[b]));",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := analyzeAddedBackOptions(c, test.sql, test.options)
+
+			c.Assert(got, qt.DeepEquals, []string{"integrity/drop-untyped-constraint"})
+		})
+	}
+}
+
+// TestAnalyzeFS_ForeignKeyAddedBack_HappyPath pins the foreign keys a file
+// adds back as the starting state holds them: the same columns, the same
+// referenced table and columns, and the same ON DELETE and ON UPDATE actions,
+// NO ACTION written or left out alike. A key the state holds unchecked may
+// come back unchecked (stokaro/ptah#7484). A referenced table written without
+// a schema is in the session's default schema on SQL Server and in the
+// referencing table's schema on MySQL.
+func TestAnalyzeFS_ForeignKeyAddedBack_HappyPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		options lint.Options
+		sql     string
+	}{
+		{
+			name:    "the SQL Server example of the issue",
+			options: readIn("sqlserver", "dbo", unscopedForeignKey),
+			sql: "ALTER TABLE [dbo].[c] DROP CONSTRAINT [fk_c_p];\n" +
+				"ALTER TABLE [dbo].[c] ALTER COLUMN [p_id] bigint NULL;\n" +
+				"ALTER TABLE [dbo].[c] ADD CONSTRAINT [fk_c_p] FOREIGN KEY ([p_id]) REFERENCES [dbo].[p] ([id]);",
+		},
+		{
+			name:    "a SQL Server reference written without the schema",
+			options: targetIn("sqlserver", "dbo", unscopedForeignKey),
+			sql: "ALTER TABLE [dbo].[c] DROP CONSTRAINT [fk_c_p];\n" +
+				"ALTER TABLE [dbo].[c] ADD CONSTRAINT [fk_c_p] FOREIGN KEY ([p_id]) REFERENCES p ([id]) ON UPDATE NO ACTION;",
+		},
+		{
+			name:    "the same actions in another order",
+			options: readIn("sqlserver", "dbo", unscopedCascadingKey),
+			sql: "ALTER TABLE [dbo].[c] DROP CONSTRAINT [fk_c_p];\n" +
+				"ALTER TABLE [dbo].[c] ADD CONSTRAINT [fk_c_p] FOREIGN KEY ([p_id]) REFERENCES [dbo].[p] ([id]) " +
+				"ON UPDATE NO ACTION ON DELETE CASCADE;",
+		},
+		{
+			name:    "a key held unchecked, added back unchecked",
+			options: readIn("sqlserver", "dbo", unscopedUntrustedKey),
+			sql: "ALTER TABLE [dbo].[c] DROP CONSTRAINT [fk_c_p];\n" +
+				"ALTER TABLE [dbo].[c] WITH NOCHECK ADD CONSTRAINT [fk_c_p] FOREIGN KEY ([p_id]) REFERENCES [dbo].[p] ([id]);",
+		},
+		{
+			name:    "a MySQL key dropped by kind",
+			options: readIn("mysql", "", mysqlForeignKey),
+			sql: "ALTER TABLE c DROP FOREIGN KEY fk_c_p;\n" +
+				"ALTER TABLE c ADD CONSTRAINT fk_c_p FOREIGN KEY (p_id) REFERENCES p (id) ON DELETE SET NULL;",
+		},
+		{
+			name:    "a MySQL reference without the schema, in the referencing table's",
+			options: readIn("mysql", "", appKey),
+			sql: "ALTER TABLE app.c DROP FOREIGN KEY fk_c_p;\n" +
+				"ALTER TABLE app.c ADD CONSTRAINT fk_c_p FOREIGN KEY (p_id) REFERENCES p (id);",
+		},
+		{
+			name:    "a SQL Server reference without the schema, in the session's",
+			options: readIn("sqlserver", "dbo", appSessionKey),
+			sql: "ALTER TABLE [app].[c] DROP CONSTRAINT [fk_c_p];\n" +
+				"ALTER TABLE [app].[c] ADD CONSTRAINT [fk_c_p] FOREIGN KEY ([p_id]) REFERENCES p ([id]);",
+		},
+		{
+			name:    "a PostgreSQL key held and added back NOT VALID",
+			options: readIn("postgres", "public", postgresUntrustedKey),
+			sql: "ALTER TABLE c DROP CONSTRAINT fk_c_p;\n" +
+				"ALTER TABLE c ADD CONSTRAINT fk_c_p FOREIGN KEY (p_id) REFERENCES p (id) NOT VALID;",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := analyzeAddedBackOptions(c, test.sql, test.options)
+
+			c.Assert(got, qt.IsNil)
+		})
+	}
+}
+
+// TestAnalyzeFS_ForeignKeyAddedBack_FailurePath pins the foreign key
+// add-backs that do not restore the key the starting state holds, each of
+// which leaves the drop reported: another referenced table, schema or
+// column, another action, other columns, a definition with a part the
+// reading does not know, and a key added back unchecked over a trusted one.
+func TestAnalyzeFS_ForeignKeyAddedBack_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		options lint.Options
+		sql     string
+		want    []string
+	}{
+		{
+			name:    "another referenced table",
+			options: readIn("sqlserver", "dbo", unscopedForeignKey),
+			sql: "ALTER TABLE [dbo].[c] DROP CONSTRAINT [fk_c_p];\n" +
+				"ALTER TABLE [dbo].[c] ADD CONSTRAINT [fk_c_p] FOREIGN KEY ([p_id]) REFERENCES [dbo].[q] ([id]);",
+			want: []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "the referenced table of another schema",
+			options: readIn("sqlserver", "dbo", unscopedForeignKey),
+			sql: "ALTER TABLE [dbo].[c] DROP CONSTRAINT [fk_c_p];\n" +
+				"ALTER TABLE [dbo].[c] ADD CONSTRAINT [fk_c_p] FOREIGN KEY ([p_id]) REFERENCES [app].[p] ([id]);",
+			want: []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "another referenced column",
+			options: readIn("sqlserver", "dbo", unscopedForeignKey),
+			sql: "ALTER TABLE [dbo].[c] DROP CONSTRAINT [fk_c_p];\n" +
+				"ALTER TABLE [dbo].[c] ADD CONSTRAINT [fk_c_p] FOREIGN KEY ([p_id]) REFERENCES [dbo].[p] ([code]);",
+			want: []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "another column",
+			options: readIn("sqlserver", "dbo", unscopedForeignKey),
+			sql: "ALTER TABLE [dbo].[c] DROP CONSTRAINT [fk_c_p];\n" +
+				"ALTER TABLE [dbo].[c] ADD CONSTRAINT [fk_c_p] FOREIGN KEY ([q_id]) REFERENCES [dbo].[p] ([id]);",
+			want: []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "an ON DELETE the state does not hold",
+			options: readIn("sqlserver", "dbo", unscopedForeignKey),
+			sql: "ALTER TABLE [dbo].[c] DROP CONSTRAINT [fk_c_p];\n" +
+				"ALTER TABLE [dbo].[c] ADD CONSTRAINT [fk_c_p] FOREIGN KEY ([p_id]) REFERENCES [dbo].[p] ([id]) ON DELETE CASCADE;",
+			want: []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "no ON DELETE where the state holds one",
+			options: readIn("sqlserver", "dbo", unscopedCascadingKey),
+			sql: "ALTER TABLE [dbo].[c] DROP CONSTRAINT [fk_c_p];\n" +
+				"ALTER TABLE [dbo].[c] ADD CONSTRAINT [fk_c_p] FOREIGN KEY ([p_id]) REFERENCES [dbo].[p] ([id]);",
+			want: []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "an ON UPDATE the state does not hold",
+			options: readIn("sqlserver", "dbo", unscopedForeignKey),
+			sql: "ALTER TABLE [dbo].[c] DROP CONSTRAINT [fk_c_p];\n" +
+				"ALTER TABLE [dbo].[c] ADD CONSTRAINT [fk_c_p] FOREIGN KEY ([p_id]) REFERENCES [dbo].[p] ([id]) ON UPDATE SET NULL;",
+			want: []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "a trusted key added back unchecked",
+			options: readIn("sqlserver", "dbo", unscopedForeignKey),
+			sql: "ALTER TABLE [dbo].[c] DROP CONSTRAINT [fk_c_p];\n" +
+				"ALTER TABLE [dbo].[c] WITH NOCHECK ADD CONSTRAINT [fk_c_p] FOREIGN KEY ([p_id]) REFERENCES [dbo].[p] ([id]);",
+			want: []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "a key added back NOT FOR REPLICATION",
+			options: readIn("sqlserver", "dbo", unscopedForeignKey),
+			sql: "ALTER TABLE [dbo].[c] DROP CONSTRAINT [fk_c_p];\n" +
+				"ALTER TABLE [dbo].[c] ADD CONSTRAINT [fk_c_p] FOREIGN KEY ([p_id]) REFERENCES [dbo].[p] ([id]) NOT FOR REPLICATION;",
+			want: []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "a MySQL key added back with another action",
+			options: readIn("mysql", "", mysqlForeignKey),
+			sql: "ALTER TABLE c DROP FOREIGN KEY fk_c_p;\n" +
+				"ALTER TABLE c ADD CONSTRAINT fk_c_p FOREIGN KEY (p_id) REFERENCES p (id) ON DELETE CASCADE;",
+			want: []string{"integrity/drop-foreign-key"},
+		},
+		{
+			name:    "a trusted PostgreSQL key added back NOT VALID",
+			options: readIn("postgres", "public", postgresTrustedKey),
+			sql: "ALTER TABLE c DROP CONSTRAINT fk_c_p;\n" +
+				"ALTER TABLE c ADD CONSTRAINT fk_c_p FOREIGN KEY (p_id) REFERENCES p (id) NOT VALID;",
+			want: []string{"integrity/drop-untyped-constraint"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := analyzeAddedBackOptions(c, test.sql, test.options)
+
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// The batches SQL Server writes to drop a constraint the server named: the
+// CHECK ([n]>(0)) of dbo.t, one of two such twins, and the primary key.
+var (
+	generatedCheckN = sqlserverexec.GeneratedDrop{
+		Table: []string{"dbo", "t"}, Name: "CK__t__n__4AB81AF0", Definition: "([n]>(0))",
+	}.Statement()
+	generatedTwinN = sqlserverexec.GeneratedDrop{
+		Table: []string{"dbo", "t"}, Definition: "([n]>(0))", Twins: 1,
+	}.Statement()
+	generatedDisabledN = sqlserverexec.GeneratedDrop{
+		Table: []string{"dbo", "t"}, Definition: "([n]>(0))", State: &sqlserverexec.ConstraintState{Disabled: true, Untrusted: true},
+	}.Statement()
+	generatedKey = sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, PrimaryKey: true}.Statement()
+	disableN     = sqlserverexec.GeneratedDisable{Table: []string{"dbo", "t"}, Definition: "([n]>(0))"}.Statement()
+
+	heldUnscopedUncheckedN = lintext.BaselineConstraint{
+		Version: 2, Table: "t", Name: "CK__t__n__4AB81AF0", Kind: lintext.BaselineCheck, Check: "([n]>(0))", NotValid: true,
+	}
+	heldUnscopedKey = lintext.BaselineConstraint{
+		Version: 2, Table: "t", Name: "PK__t__3213E83F", Kind: lintext.BaselinePrimaryKey, Columns: []string{"id"},
+	}
+)
+
+// TestAnalyzeFS_GeneratedDropAddedBack_HappyPath pins the drops SQL Server
+// writes for a constraint the server named, by a lookup when the batch runs,
+// that the file adds back. The batch carries the CHECK's definition, so the
+// add-back is matched with it under any name or none, and a run that read no
+// state judges it too. A CHECK the batch selects disabled, or the state holds
+// unchecked, may come back unchecked. A primary key comes back on the columns
+// the state holds for it.
+func TestAnalyzeFS_GeneratedDropAddedBack_HappyPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		options lint.Options
+		sql     string
+	}{
+		{
+			name:    "a CHECK added back under the name the target declares",
+			options: lint.Options{Dialect: "sqlserver"},
+			sql: generatedCheckN + "\nALTER TABLE [dbo].[t] ALTER COLUMN [n] bigint NULL;\n" +
+				"ALTER TABLE [dbo].[t] ADD CONSTRAINT [t_n_check] CHECK (([n]>(0)));",
+		},
+		{
+			name:    "a CHECK added back unnamed",
+			options: lint.Options{Dialect: "sqlserver"},
+			sql:     generatedCheckN + "\nALTER TABLE [dbo].[t] ADD CHECK (([n]>(0)));",
+		},
+		{
+			name:    "a CHECK the batch selects disabled, added back unchecked and disabled",
+			options: lint.Options{Dialect: "sqlserver"},
+			sql:     generatedDisabledN + "\nALTER TABLE [dbo].[t] WITH NOCHECK ADD CHECK (([n]>(0)));\n" + disableN,
+		},
+		{
+			name:    "a CHECK the state holds unchecked, added back unchecked",
+			options: readIn("sqlserver", "dbo", heldUnscopedUncheckedN),
+			sql:     generatedCheckN + "\nALTER TABLE [dbo].[t] WITH NOCHECK ADD CHECK (([n]>(0)));",
+		},
+		{
+			name:    "a primary key added back on the columns the state holds",
+			options: targetIn("sqlserver", "dbo", heldUnscopedKey),
+			sql:     generatedKey + "\nALTER TABLE [dbo].[t] ADD CONSTRAINT [pk_t] PRIMARY KEY CLUSTERED ([id]);",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := analyzeAddedBackOptions(c, test.sql, test.options)
+
+			c.Assert(got, qt.IsNil)
+		})
+	}
+}
+
+// TestAnalyzeFS_GeneratedDropAddedBack_FailurePath pins the add-backs that
+// leave a drop SQL Server writes for a constraint the server named reported:
+// a CHECK of another condition, one added back unchecked over a CHECK whose
+// trust nothing read, one added before the drop, twins of which one comes back, a CHECK added under a
+// name the file drops, which is that drop's add-back, and a primary key whose
+// columns no state carries or the state holds otherwise.
+func TestAnalyzeFS_GeneratedDropAddedBack_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		options lint.Options
+		sql     string
+		want    []string
+	}{
+		{
+			name:    "a CHECK of another condition",
+			options: lint.Options{Dialect: "sqlserver"},
+			sql:     generatedCheckN + "\nALTER TABLE [dbo].[t] ADD CHECK (([n]>=(0)));",
+			want:    []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "a CHECK added back unchecked with no state read",
+			options: lint.Options{Dialect: "sqlserver"},
+			sql:     generatedCheckN + "\nALTER TABLE [dbo].[t] WITH NOCHECK ADD CHECK (([n]>(0)));",
+			want:    []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "a CHECK added back to another table",
+			options: lint.Options{Dialect: "sqlserver"},
+			sql:     generatedCheckN + "\nALTER TABLE [dbo].[u] ADD CHECK (([n]>(0)));",
+			want:    []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "a CHECK added before the drop",
+			options: lint.Options{Dialect: "sqlserver"},
+			sql:     "ALTER TABLE [dbo].[t] ADD CHECK (([n]>(0)));\n" + generatedCheckN,
+			want:    []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "two twins dropped and one added back",
+			options: lint.Options{Dialect: "sqlserver"},
+			sql:     generatedTwinN + "\n" + generatedTwinN + "\nALTER TABLE [dbo].[t] ADD CHECK (([n]>(0)));",
+			want:    []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "a CHECK added under a name the file drops",
+			options: lint.Options{Dialect: "sqlserver"},
+			sql: generatedCheckN + "\nALTER TABLE [dbo].[t] DROP CONSTRAINT [t_n_check];\n" +
+				"ALTER TABLE [dbo].[t] ADD CONSTRAINT [t_n_check] CHECK (([n]>(0)));",
+			want: []string{"integrity/drop-untyped-constraint", "integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "a primary key with no state read",
+			options: lint.Options{Dialect: "sqlserver"},
+			sql:     generatedKey + "\nALTER TABLE [dbo].[t] ADD CONSTRAINT [pk_t] PRIMARY KEY ([id]);",
+			want:    []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "a primary key on other columns",
+			options: targetIn("sqlserver", "dbo", heldUnscopedKey),
+			sql:     generatedKey + "\nALTER TABLE [dbo].[t] ADD CONSTRAINT [pk_t] PRIMARY KEY ([id], [n]);",
+			want:    []string{"integrity/drop-untyped-constraint"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := analyzeAddedBackOptions(c, test.sql, test.options)
+
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}

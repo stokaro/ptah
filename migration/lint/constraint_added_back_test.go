@@ -64,7 +64,7 @@ var (
 	}
 	heldForeignKey = lintext.BaselineConstraint{
 		Version: 2, Schema: "dbo", Table: "orders", Name: "fk_orders_customer", Kind: lintext.BaselineForeignKey,
-		Columns: []string{"customer_id"},
+		Columns: []string{"customer_id"}, ForeignSchema: "dbo", ForeignTable: "customers", ForeignColumns: []string{"id"},
 	}
 	heldUnique = lintext.BaselineConstraint{
 		Version: 2, Schema: "dbo", Table: "t", Name: "uq_code", Kind: lintext.BaselineUnique, Columns: []string{"code"},
@@ -189,11 +189,11 @@ func TestAnalyzeFS_ConstraintAddedBack_HappyPath(t *testing.T) {
 // under the same name does not restore. The name alone says nothing: a
 // foreign key added back as CHECK (1 = 1) leaves orphan rows unchecked. So
 // each of these is still reported: an add-back of another kind, a CHECK with
-// a weaker condition, a primary key on other columns, a foreign key, whose
-// referenced table the state does not carry, a constraint the state does not
-// hold, and the shapes no add-back pairs with (stokaro/ptah#7379). A trusted
-// CHECK added back WITH NOCHECK keeps a row the file wrote in between that the
-// CHECK refuses, so it does not restore the CHECK either (stokaro/ptah#7470).
+// a weaker condition, a primary key on other columns, a constraint the state
+// does not hold, and the shapes no add-back pairs with (stokaro/ptah#7379). A
+// trusted CHECK or foreign key added back WITH NOCHECK keeps a row the file
+// wrote in between that the constraint refuses, so it does not restore the
+// constraint either (stokaro/ptah#7470).
 // A SQL Server DROP CONSTRAINT list drops every name in it, so an add-back of
 // the first alone leaves the drop reported (stokaro/ptah#7475).
 func TestAnalyzeFS_ConstraintAddedBack_FailurePath(t *testing.T) {
@@ -270,7 +270,7 @@ func TestAnalyzeFS_ConstraintAddedBack_FailurePath(t *testing.T) {
 			want: []string{"integrity/drop-untyped-constraint"},
 		},
 		{
-			name:    "a SQL Server foreign key added back as a foreign key",
+			name:    "a trusted SQL Server foreign key added back unchecked",
 			dialect: "sqlserver",
 			state:   []lintext.BaselineConstraint{heldForeignKey},
 			sql: "ALTER TABLE [dbo].[orders] DROP CONSTRAINT [fk_orders_customer];\n" +
@@ -418,11 +418,13 @@ func unmetDropRules(analysis lint.Analysis) []string {
 }
 
 // TestAnalyzeFS_ForeignKeyDropNeedsNoBaseline pins that the foreign key drop
-// rule asks for no starting state. A foreign key added back is never compared,
-// so the state could exempt no drop: a run without a dev database reports the
-// drop and does not name the rule as having run without the baseline, and a
-// run with one replays no version for it. The CHECK rule beside it still asks,
-// which shows the run would report a rule that does (stokaro/ptah#7471).
+// rule asks for the starting state only for a drop the file adds a key back
+// for under the same name, the only drop the state could exempt. A drop with
+// no add-back is reported without it: a run without a dev database does not
+// name the rule as having run without the baseline, and a run with one replays
+// no version for it (stokaro/ptah#7471). The CHECK rule beside it still asks,
+// which shows the run would report a rule that does, and a drop the file adds
+// back makes the foreign key rule ask too (stokaro/ptah#7484).
 func TestAnalyzeFS_ForeignKeyDropNeedsNoBaseline(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -442,6 +444,18 @@ func TestAnalyzeFS_ForeignKeyDropNeedsNoBaseline(t *testing.T) {
 			wantFindings: []string{"integrity/drop-foreign-key", "integrity/drop-check"},
 			wantUnmet:    []string{"integrity/drop-check"},
 			wantVersions: []int64{1},
+		},
+		{
+			name:         "a foreign key drop the file adds back",
+			sql:          "ALTER TABLE t DROP FOREIGN KEY fk;\nALTER TABLE t ADD CONSTRAINT fk FOREIGN KEY (p_id) REFERENCES p (id);",
+			wantFindings: []string{"integrity/drop-foreign-key"},
+			wantUnmet:    []string{"integrity/drop-foreign-key"},
+			wantVersions: []int64{1},
+		},
+		{
+			name:         "a foreign key drop the file adds another key for",
+			sql:          "ALTER TABLE t DROP FOREIGN KEY fk;\nALTER TABLE t ADD CONSTRAINT fk2 FOREIGN KEY (p_id) REFERENCES p (id);",
+			wantFindings: []string{"integrity/drop-foreign-key"},
 		},
 	}
 	for _, test := range tests {

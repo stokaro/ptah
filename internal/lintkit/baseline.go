@@ -1,6 +1,7 @@
 package lintkit
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -57,6 +58,11 @@ type State struct {
 	// either, which is what makes dropping it safe here and not once the state
 	// carries several schemas.
 	schemaless bool
+	// defaultSchema is [lintext.Baseline.DefaultSchema] in the linter's
+	// normalized form. The constraints of a row written without a schema are
+	// filed under that schema too, and a bare reference to a table of
+	// constraints reads that schema's first.
+	defaultSchema string
 }
 
 // objectKey is where [State] files a [lintext.BaselineObject]: its kind and
@@ -102,6 +108,7 @@ func NewStates(baseline lintext.Baseline) map[int64]State {
 				listed:             make(map[lintext.BaselineObjectKind]bool),
 				schemas:            make(map[string]bool),
 				schemaless:         true,
+				defaultSchema:      NormalizeIdent(baseline.DefaultSchema),
 			}
 		}
 		return state
@@ -163,7 +170,9 @@ func NewStates(baseline lintext.Baseline) map[int64]State {
 	for _, constraint := range constraints {
 		state := stateOf(constraint.Version)
 		nameSchema(&state, constraint.Schema)
-		for _, key := range baselineTableKeys(constraint.Schema, constraint.Table) {
+		// A row written without a schema is in the connection's default
+		// schema, so a reference qualified by it names the row too.
+		for _, key := range baselineTableKeys(cmp.Or(constraint.Schema, baseline.DefaultSchema), constraint.Table) {
 			state.byTableConstraints[key] = append(state.byTableConstraints[key], constraint)
 		}
 		index[constraint.Version] = state
@@ -385,8 +394,16 @@ func (b State) tableConstraint(tableRef string, match func(lintext.BaselineConst
 	if len(b.byTableConstraints) == 0 || tableRef == "" {
 		return lintext.BaselineConstraint{}, false
 	}
-	constraints := b.exactTableConstraints(tableRef)
-	if constraints == nil && b.schemaless {
+	var constraints []lintext.BaselineConstraint
+	if b.defaultSchema != "" && !strings.Contains(tableRef, ".") {
+		constraints = b.exactTableConstraints(b.defaultSchema + "." + tableRef)
+	}
+	if constraints == nil {
+		constraints = b.exactTableConstraints(tableRef)
+	}
+	// A state that knows its default schema files its rows under it, so a
+	// reference qualified by another schema names a table it did not read.
+	if constraints == nil && b.schemaless && b.defaultSchema == "" {
 		if dot := strings.LastIndex(tableRef, "."); dot >= 0 {
 			constraints = b.exactTableConstraints(tableRef[dot+1:])
 		}
@@ -586,6 +603,21 @@ func lacks[K comparable, V any](b State, byName map[K][]V, key K, qualified stri
 	// The schema is held when any row of the state names it: the reader that
 	// produced the row read every object of that schema.
 	return b.schemas[qualified[:dot]]
+}
+
+// FindTableConstraint returns the first constraint of the table tableRef
+// names that match accepts, resolving the reference, in the linter's
+// normalized form, as [State.TableConstraint] does.
+func (b State) FindTableConstraint(tableRef string, match func(lintext.BaselineConstraint) bool) (lintext.BaselineConstraint, bool) {
+	return b.tableConstraint(tableRef, match)
+}
+
+// IsDefaultSchema reports that schema, in the linter's normalized form, is
+// the one the connection that read the state resolves a name without a
+// schema in ([lintext.Baseline.DefaultSchema]). The state answers a table
+// reference qualified by it.
+func (b State) IsDefaultSchema(schema string) bool {
+	return b.defaultSchema != "" && schema == b.defaultSchema
 }
 
 // NamesSchemas reports a state that was read and whose rows name the schema

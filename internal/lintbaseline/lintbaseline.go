@@ -40,9 +40,22 @@ func Constraints(schema *catalog.Database, version int64) []lintext.BaselineCons
 		case kind != lintext.BaselineCheck:
 			held.Columns = slices.Clone(constraint.ColumnNamesOrDefault())
 		}
+		if kind == lintext.BaselineForeignKey && constraint.ForeignTable != nil {
+			held.ForeignSchema, held.ForeignTable = constraint.ForeignSchema, *constraint.ForeignTable
+			held.ForeignColumns = slices.Clone(constraint.ForeignColumnsOrDefault())
+			held.OnDelete, held.OnUpdate = deref(constraint.DeleteRule), deref(constraint.UpdateRule)
+		}
 		constraints = append(constraints, held)
 	}
 	return constraints
+}
+
+// deref is *s, or empty for nil.
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // constraintKind maps a reader's constraint type to the baseline's kinds.

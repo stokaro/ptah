@@ -1,0 +1,525 @@
+package lint
+
+import (
+	"slices"
+	"strings"
+	"unicode"
+
+	"ptah.run/core/lintext"
+	"ptah.run/core/platform"
+	"ptah.run/internal/lintkit"
+	"ptah.run/internal/sqlserverexec"
+)
+
+// constraintRef is a constraint an ALTER TABLE clause drops or adds: by its
+// normalized name, or as the table's primary key, which the MySQL-family
+// DROP PRIMARY KEY names by its kind alone. An added one carries its kind and
+// its definition: the normalized columns of a key, a CHECK's condition, and
+// what a foreign key references. unchecked marks one added without checking
+// the rows the table holds: SQL Server's WITH NOCHECK ADD, or PostgreSQL's
+// NOT VALID on a foreign key.
+type constraintRef struct {
+	name       string
+	primaryKey bool
+	kind       lintext.BaselineConstraintKind
+	columns    []string
+	check      string
+	foreign    foreignRef
+	unchecked  bool
+}
+
+// foreignRef is what an added foreign key references: the table, as the
+// file's tables are keyed ([addBackScope.referencedKey]), its normalized
+// columns, and the referential actions, normalized by [referentialAction].
+// opaque marks a definition with a part this reading does not know, such as
+// NOT FOR REPLICATION or a column list after SET NULL, which restores nothing.
+type foreignRef struct {
+	table    string
+	columns  []string
+	onDelete string
+	onUpdate string
+	opaque   bool
+}
+
+// addBackScope is what an add-back is judged against: the state the file
+// starts from, and how its table names and the file's meet.
+type addBackScope struct {
+	state lintkit.State
+	// ownerSchema reports a dialect that reads a referenced table written
+	// without a schema in the schema of the table that references it, as
+	// MySQL does, rather than in the session's default schema
+	// ([descriptor.Schemas.BareReferenceInSessionSchema]).
+	ownerSchema bool
+}
+
+// addBackScopeOf is the scope a drop of table in file is judged in, the name
+// the state files the table under, and whether that name was found. The state
+// is the one the run read for the file's version, or else the constraints a
+// live database reports ([Options.ConstraintsAtStart]): the apply gate of
+// `ptah migrations up` reads the target's for the first pending version,
+// which starts from the target as it stands. A live database is read as a
+// whole, so a reference is looked up as written, the state resolving one
+// without a schema in the connection's default schema. Where neither was read
+// the scope holds an empty state and the name is not found.
+func addBackScopeOf(file *File, table string) (addBackScope, string, bool) {
+	described, known := platform.Lookup(file.dialect)
+	scope := addBackScope{ownerSchema: known && !described.Schemas.BareReferenceInSessionSchema}
+	switch {
+	case !file.baseline.Unread():
+		scope.state = file.baseline
+		lookup, resolvable := stateRef(file, table)
+		return scope, lookup, resolvable
+	case !file.atStart.Unread():
+		scope.state = file.atStart
+		return scope, table, table != ""
+	default:
+		return scope, "", false
+	}
+}
+
+// tableKey is ref, a normalized table reference, as a table of the file and
+// a table of the state compare: a reference qualified by the schema the
+// state's connection resolves a name without a schema in
+// ([lintkit.State.IsDefaultSchema]) is that table's bare name. So [dbo].[t],
+// dbo.t and t are one table on a SQL Server connection whose default schema
+// is dbo. A state that does not know its default schema compares references
+// as written.
+func (s addBackScope) tableKey(ref string) string {
+	if schema, table, qualified := strings.Cut(ref, "."); qualified && !strings.Contains(table, ".") && s.state.IsDefaultSchema(schema) {
+		return table
+	}
+	return ref
+}
+
+// referencedKey is ref, the table a foreign key of the table owner references,
+// keyed as [addBackScope.tableKey] keys it. A reference without a schema is
+// in owner's schema where the dialect reads it there.
+func (s addBackScope) referencedKey(owner, ref string) string {
+	if schema, _, qualified := strings.Cut(owner, "."); s.ownerSchema && qualified && !strings.Contains(ref, ".") {
+		ref = schema + "." + ref
+	}
+	return s.tableKey(ref)
+}
+
+// heldReferencedKey is the table held, a foreign key of the state,
+// references, keyed as [addBackScope.tableKey] keys it. A row written without
+// a schema is in the connection's default schema, which the key leaves out.
+func (s addBackScope) heldReferencedKey(held lintext.BaselineConstraint) string {
+	table := lintkit.NormalizeIdent(held.ForeignTable)
+	if held.ForeignSchema == "" {
+		return table
+	}
+	return s.tableKey(lintkit.NormalizeIdent(held.ForeignSchema) + "." + table)
+}
+
+// constraintsAddedBack reports whether a later statement of file adds back,
+// on the same table, every constraint the statement at index drops: of the
+// same name, or a primary key for DROP PRIMARY KEY, of the kind and with the
+// definition the starting state holds for it.
+//
+// A planner writes that shape on purpose. SQL Server refuses ALTER COLUMN
+// while a CHECK or a foreign key reads the column, and MySQL refuses a type
+// change under a foreign key, so a type change drops the constraint, alters
+// the column and adds the constraint back. Nothing is lost: the table holds
+// the constraint after the file as before it (stokaro/ptah#7379).
+//
+// The name alone does not say the constraint came back: a foreign key added
+// back as CHECK (1 = 1) under its name leaves orphan rows unchecked. So the
+// state must have been read, and must hold the dropped constraint. A primary
+// key or a unique constraint comes back on the same columns, a CHECK with the
+// same condition, compared with the spaces outside string literals and any
+// parentheses around the whole taken out, and a foreign key on the same
+// columns, referencing the same table and columns, with the same ON DELETE
+// and ON UPDATE actions. A CHECK or a foreign key added back without checking
+// the rows the table holds restores only one the state holds unchecked
+// ([lintext.BaselineConstraint.NotValid]): over a trusted one it keeps a row
+// the file wrote in between that the constraint refuses. Every drop of a run
+// that read no state stays reported.
+//
+// The drop SQL Server writes for a constraint the server named is matched by
+// definition ([generatedDropAddedBack]).
+func constraintsAddedBack(file *File, index int) bool {
+	stmt := &file.Statements[index]
+	if generated, ok := sqlserverexec.ReadGeneratedDrop(stmt.SQL); ok {
+		return generatedDropAddedBack(file, index, generated)
+	}
+	table := lintkit.AlterTableReference(stmt.Words, stmt.sourceWords).Normalized
+	scope, lookup, resolvable := addBackScopeOf(file, table)
+	drops := droppedConstraints(file.dialect, stmt)
+	if table == "" || !resolvable || len(drops) == 0 {
+		return false
+	}
+	var added []constraintRef
+	for _, later := range laterAdds(file, index, scope, table) {
+		added = append(added, later.add)
+	}
+	for _, drop := range drops {
+		held, found := drop.heldIn(scope.state, lookup)
+		if !found || !slices.ContainsFunc(added, func(add constraintRef) bool { return drop.addedBackBy(add, held, scope) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// laterAdd is a constraint a statement of a file adds, and the statement's
+// position.
+type laterAdd struct {
+	at  int
+	add constraintRef
+}
+
+// laterAdds lists the constraints the statements of file after index add to
+// table, as scope keys it, with the table a foreign key among them references
+// keyed too.
+func laterAdds(file *File, index int, scope addBackScope, table string) []laterAdd {
+	key := scope.tableKey(table)
+	var adds []laterAdd
+	for i := index + 1; i < len(file.Statements); i++ {
+		later := &file.Statements[i]
+		if !lintkit.IsAlterTable(later.Words) {
+			continue
+		}
+		owner := lintkit.AlterTableReference(later.Words, later.sourceWords).Normalized
+		if scope.tableKey(owner) != key {
+			continue
+		}
+		for _, add := range addedConstraints(later) {
+			if add.kind == lintext.BaselineForeignKey {
+				add.foreign.table = scope.referencedKey(owner, add.foreign.table)
+			}
+			adds = append(adds, laterAdd{at: i, add: add})
+		}
+	}
+	return adds
+}
+
+// generatedDropAddedBack reports whether a later statement of file adds back
+// the constraint the SQL Server batch at index drops by a lookup
+// ([sqlserverexec.GeneratedDrop]). The batch names no constraint: it finds
+// the table's primary key, or the CHECK whose definition is the one it
+// carries, when it runs. So an add-back is matched by definition under any
+// name or none, as the planner writes one: under the name the target
+// declares, or unnamed for the server to name.
+//
+// A CHECK is compared with the definition the batch carries, which needs no
+// state. Whether it was trusted is the state the batch selects, else what the
+// starting state holds for a CHECK of that definition, and else unknown,
+// which an add-back WITH NOCHECK does not restore. A primary key's columns
+// are not in the batch, so they come from the starting state, and a run that
+// read none keeps the drop reported.
+//
+// One add-back restores one drop. Two server-named CHECKs of one definition
+// dropped and one added back leave the second drop reported, and a
+// constraint added under a name the file drops on the table is that drop's
+// add-back, not this one's.
+func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedDrop) bool {
+	table := generatedTableRef(drop.Table)
+	scope, lookup, _ := addBackScopeOf(file, table)
+	key := scope.tableKey(table)
+	namedDrops := make(map[string]bool)
+	for i := range file.Statements {
+		stmt := &file.Statements[i]
+		if lintkit.IsAlterTable(stmt.Words) && scope.tableKey(lintkit.AlterTableReference(stmt.Words, stmt.sourceWords).Normalized) == key {
+			for _, named := range droppedConstraints(file.dialect, stmt) {
+				namedDrops[named.name] = true
+			}
+		}
+	}
+	adds := slices.DeleteFunc(laterAdds(file, -1, scope, table), func(later laterAdd) bool {
+		return later.add.name != "" && namedDrops[later.add.name]
+	})
+	used := make([]bool, len(adds))
+	for i := range file.Statements {
+		twin, ok := sqlserverexec.ReadGeneratedDrop(file.Statements[i].SQL)
+		if !ok || scope.tableKey(generatedTableRef(twin.Table)) != key || twin.PrimaryKey != drop.PrimaryKey ||
+			!drop.PrimaryKey && !sameCondition(twin.Definition, drop.Definition) {
+			continue
+		}
+		held, found := generatedHeld(scope, lookup, twin)
+		restored := -1
+		for k, later := range adds {
+			if !used[k] && later.at > i && found && restores(later.add, held, scope) {
+				restored, used[k] = k, true
+				break
+			}
+		}
+		if i == index {
+			return restored >= 0
+		}
+	}
+	return false
+}
+
+// generatedTableRef is the table a [sqlserverexec.GeneratedDrop] names, in
+// the linter's normalized form.
+func generatedTableRef(parts []string) string {
+	normalized := make([]string, 0, len(parts))
+	for _, part := range parts {
+		normalized = append(normalized, lintkit.NormalizeIdent(part))
+	}
+	return strings.Join(normalized, ".")
+}
+
+// generatedHeld is the constraint drop finds as [generatedDropAddedBack]
+// judges it, and whether it can be judged. lookup is the name the state files
+// the table under, empty where no state was read or the state cannot name it.
+func generatedHeld(scope addBackScope, lookup string, drop sqlserverexec.GeneratedDrop) (lintext.BaselineConstraint, bool) {
+	if drop.PrimaryKey {
+		if lookup == "" {
+			return lintext.BaselineConstraint{}, false
+		}
+		return scope.state.TablePrimaryKey(lookup)
+	}
+	held := lintext.BaselineConstraint{Kind: lintext.BaselineCheck, Check: drop.Definition}
+	if drop.State != nil {
+		held.NotValid = drop.State.Disabled || drop.State.Untrusted
+		return held, true
+	}
+	// An empty lookup names no table, so the state finds nothing and the
+	// CHECK counts as trusted.
+	read, found := scope.state.FindTableConstraint(lookup, func(constraint lintext.BaselineConstraint) bool {
+		return constraint.Kind == lintext.BaselineCheck && sameCondition(constraint.Check, drop.Definition)
+	})
+	held.NotValid = found && read.NotValid
+	return held, true
+}
+
+// heldIn is the constraint r drops as state records it on the table lookup
+// names.
+func (r constraintRef) heldIn(state lintkit.State, lookup string) (lintext.BaselineConstraint, bool) {
+	if r.primaryKey {
+		return state.TablePrimaryKey(lookup)
+	}
+	return state.TableConstraint(lookup, r.name)
+}
+
+// addedBackBy reports whether add, of the name r drops, restores held, the
+// constraint r drops.
+func (r constraintRef) addedBackBy(add constraintRef, held lintext.BaselineConstraint, scope addBackScope) bool {
+	if r.primaryKey != add.primaryKey || !r.primaryKey && (r.name == "" || add.name != r.name) {
+		return false
+	}
+	return restores(add, held, scope)
+}
+
+// restores reports whether add defines held again: the same kind, and the
+// definition [constraintsAddedBack] compares.
+func restores(add constraintRef, held lintext.BaselineConstraint, scope addBackScope) bool {
+	switch {
+	case add.kind != held.Kind:
+		return false
+	case add.unchecked && !held.NotValid && (held.Kind == lintext.BaselineCheck || held.Kind == lintext.BaselineForeignKey):
+		return false
+	case held.Kind == lintext.BaselineCheck:
+		return held.Check != "" && sameCondition(add.check, held.Check)
+	case held.Kind == lintext.BaselinePrimaryKey, held.Kind == lintext.BaselineUnique:
+		return len(held.Columns) > 0 && slices.Equal(add.columns, normalizedIdents(held.Columns))
+	case held.Kind == lintext.BaselineForeignKey:
+		return len(held.Columns) > 0 && slices.Equal(add.columns, normalizedIdents(held.Columns)) &&
+			!add.foreign.opaque && held.ForeignTable != "" && add.foreign.table == scope.heldReferencedKey(held) &&
+			slices.Equal(add.foreign.columns, normalizedIdents(held.ForeignColumns)) &&
+			add.foreign.onDelete == referentialAction(held.OnDelete) && add.foreign.onUpdate == referentialAction(held.OnUpdate)
+	default:
+		return false
+	}
+}
+
+// referentialAction is a foreign key action in one spelling: upper case,
+// words separated by one space, and empty for NO ACTION, which a key without
+// the clause takes. RESTRICT stays apart from NO ACTION: PostgreSQL checks the
+// two at different times.
+func referentialAction(action string) string {
+	normalized := strings.Join(strings.Fields(strings.ReplaceAll(strings.ToUpper(action), "_", " ")), " ")
+	if normalized == "NO ACTION" {
+		return ""
+	}
+	return normalized
+}
+
+// normalizedIdents is names in the linter's normalized form.
+func normalizedIdents(names []string) []string {
+	normalized := make([]string, 0, len(names))
+	for _, name := range names {
+		normalized = append(normalized, lintkit.NormalizeIdent(name))
+	}
+	return normalized
+}
+
+// sameCondition reports whether two CHECK conditions are the same text once
+// the spaces outside string literals, and parentheses around the whole, are
+// taken out. A condition written in another spelling than the server holds,
+// such as n > 0 for ([n]>(0)), is not the same.
+func sameCondition(a, b string) bool {
+	return a != "" && bareCondition(a) == bareCondition(b)
+}
+
+// bareCondition is condition without the spaces outside string literals and
+// without parentheses around the whole.
+func bareCondition(condition string) string {
+	var b strings.Builder
+	quoted := false
+	for _, r := range condition {
+		if r == '\'' {
+			quoted = !quoted
+		}
+		if quoted || !unicode.IsSpace(r) {
+			b.WriteRune(r)
+		}
+	}
+	text := b.String()
+	for len(text) >= 2 && text[0] == '(' && closingParen(text) == len(text)-1 {
+		text = text[1 : len(text)-1]
+	}
+	return text
+}
+
+// closingParen is the index of the parenthesis that closes the one text
+// opens with, outside string literals, or -1.
+func closingParen(text string) int {
+	depth, quoted := 0, false
+	for i, r := range text {
+		switch {
+		case r == '\'':
+			quoted = !quoted
+		case quoted:
+		case r == '(':
+			depth++
+		case r == ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// addedConstraints lists the constraints the clauses of stmt add: ADD
+// CONSTRAINT name, ADD PRIMARY KEY with or without a name, and ADD CHECK and
+// the other kinds without one, each with its kind and definition, and
+// CONSTRAINT name in the list a SQL Server ADD opens. SQL Server writes WITH
+// CHECK or WITH NOCHECK in front of ADD, for the constraints the statement
+// adds checked or unchecked, and the choice holds for every one after it.
+func addedConstraints(stmt *Statement) []constraintRef {
+	var adds []constraintRef
+	unchecked, listing := false, false
+	for _, start := range lintkit.ClauseStarts(stmt.Words) {
+		at := start
+		if lintkit.HasWordPrefix(stmt.Words[at:], "WITH", "CHECK") || lintkit.HasWordPrefix(stmt.Words[at:], "WITH", "NOCHECK") {
+			unchecked = stmt.Words[at+1] == "NOCHECK"
+			at += 2
+		}
+		// SQL Server adds several constraints in one clause, ADD CONSTRAINT
+		// a ..., CONSTRAINT b ...; every one is added as the WITH says.
+		switch {
+		case lintkit.HasWordPrefix(stmt.Words[at:], "ADD"):
+			at, listing = at+1, true
+		case listing && lintkit.HasWordPrefix(stmt.Words[at:], "CONSTRAINT"):
+		default:
+			listing = false
+			continue
+		}
+		var name string
+		if lintkit.HasWordPrefix(stmt.Words[at:], "CONSTRAINT") {
+			ident, next, ok := lintkit.IdentifierAt(stmt.Words, stmt.sourceWords, at+1)
+			if !ok {
+				continue
+			}
+			name, at = ident.Normalized, next
+		}
+		add := addedDefinition(stmt, at)
+		add.name, add.primaryKey = name, lintkit.HasWordPrefix(stmt.Words[at:], "PRIMARY", "KEY")
+		add.unchecked = add.unchecked || unchecked
+		if add.name != "" || add.kind != lintext.BaselineOtherConstraint {
+			adds = append(adds, add)
+		}
+	}
+	return adds
+}
+
+// addedDefinition reads the kind and the definition of the constraint whose
+// kind word stands at index at of stmt: the normalized key columns of a
+// primary key or a unique constraint, the source text of a CHECK's condition,
+// parentheses included, and the columns and reference of a foreign key.
+func addedDefinition(stmt *Statement, at int) constraintRef {
+	w := stmt.Words
+	var kind lintext.BaselineConstraintKind
+	switch {
+	case lintkit.HasWordPrefix(w[at:], "PRIMARY", "KEY"):
+		kind, at = lintext.BaselinePrimaryKey, at+2
+	case lintkit.HasWordPrefix(w[at:], "UNIQUE"):
+		kind, at = lintext.BaselineUnique, at+1
+	case lintkit.HasWordPrefix(w[at:], "FOREIGN", "KEY"):
+		return addedForeignKey(stmt, at+2)
+	case lintkit.HasWordPrefix(w[at:], "CHECK"):
+		end := lintkit.ClauseEndFrom(w, at+1)
+		return constraintRef{kind: lintext.BaselineCheck, check: strings.Join(stmt.sourceWords[at+1:min(end, len(stmt.sourceWords))], " ")}
+	default:
+		return constraintRef{kind: lintext.BaselineOtherConstraint}
+	}
+	for at < len(w) && (w[at] == "CLUSTERED" || w[at] == "NONCLUSTERED" || w[at] == "KEY" || w[at] == "INDEX") {
+		at++
+	}
+	columns, _, ok := lintkit.KeyColumnList(w, stmt.sourceWords, at)
+	if !ok {
+		return constraintRef{kind: kind}
+	}
+	return constraintRef{kind: kind, columns: normalizedIdents(columns)}
+}
+
+// addedForeignKey reads the foreign key whose column list opens at index at
+// of stmt: ( columns ) REFERENCES table [( columns )], then the ON DELETE and
+// ON UPDATE actions in either order, and PostgreSQL's NOT VALID, which adds
+// the key unchecked. Any other word makes the reference opaque.
+func addedForeignKey(stmt *Statement, at int) constraintRef {
+	w := stmt.Words
+	add := constraintRef{kind: lintext.BaselineForeignKey}
+	end := min(lintkit.ClauseEndFrom(w, at), len(w))
+	columns, next, ok := lintkit.KeyColumnList(w, stmt.sourceWords, at)
+	if !ok || !lintkit.HasWordPrefix(w[next:], "REFERENCES") {
+		add.foreign.opaque = true
+		return add
+	}
+	add.columns = normalizedIdents(columns)
+	table, next := lintkit.TableRefAt(w, stmt.sourceWords, next+1)
+	add.foreign.table = table.Normalized
+	if referenced, after, ok := lintkit.KeyColumnList(w, stmt.sourceWords, next); ok {
+		add.foreign.columns, next = normalizedIdents(referenced), after
+	}
+	for next < end && !add.foreign.opaque {
+		switch {
+		case lintkit.HasWordPrefix(w[next:end], "ON", "DELETE"):
+			add.foreign.onDelete, next, add.foreign.opaque = actionAt(w[:end], next+2)
+		case lintkit.HasWordPrefix(w[next:end], "ON", "UPDATE"):
+			add.foreign.onUpdate, next, add.foreign.opaque = actionAt(w[:end], next+2)
+		case lintkit.HasWordPrefix(w[next:end], "NOT", "VALID"):
+			add.unchecked, next = true, next+2
+		default:
+			add.foreign.opaque = true
+		}
+	}
+	return add
+}
+
+// actionAt reads the referential action at index at of w, normalized by
+// [referentialAction], the index after it, and whether it could not be read.
+// An action followed by a column list, as PostgreSQL's SET NULL (a) writes,
+// is not read.
+func actionAt(w []string, at int) (string, int, bool) {
+	var words int
+	switch {
+	case lintkit.HasWordPrefix(w[at:], "CASCADE"), lintkit.HasWordPrefix(w[at:], "RESTRICT"):
+		words = 1
+	case lintkit.HasWordPrefix(w[at:], "NO", "ACTION"), lintkit.HasWordPrefix(w[at:], "SET", "NULL"),
+		lintkit.HasWordPrefix(w[at:], "SET", "DEFAULT"):
+		words = 2
+	default:
+		return "", at, true
+	}
+	next := at + words
+	if next < len(w) && w[next] == "(" {
+		return "", next, true
+	}
+	return referentialAction(strings.Join(w[at:next], " ")), next, false
+}

@@ -163,13 +163,14 @@ func requestBaseline(opts Options) *lintext.Baseline {
 		objects = append(objects, object)
 	}
 	return &lintext.Baseline{
-		Columns:     slices.Clone(opts.Baseline),
-		Indexes:     slices.Clone(opts.BaselineIndexes),
-		Hypertables: slices.Clone(opts.BaselineHypertables),
-		Dependents:  slices.Clone(opts.BaselineDependents),
-		Objects:     objects,
-		Constraints: slices.Clone(opts.BaselineConstraints),
-		Reads:       reads,
+		Columns:       slices.Clone(opts.Baseline),
+		Indexes:       slices.Clone(opts.BaselineIndexes),
+		Hypertables:   slices.Clone(opts.BaselineHypertables),
+		Dependents:    slices.Clone(opts.BaselineDependents),
+		Objects:       objects,
+		Constraints:   slices.Clone(opts.BaselineConstraints),
+		DefaultSchema: opts.BaselineDefaultSchema,
+		Reads:         reads,
 	}
 }
 

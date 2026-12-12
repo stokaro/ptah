@@ -159,6 +159,9 @@ END`,
 			NotNullConsequence: "SQL Server scans the table once to check every row and a row holding NULL fails the statement " +
 				"(Msg 515, Cannot insert the value NULL into column); a DEFAULT constraint applies to new rows only",
 			TypeRestatements: "restated",
+			// Measured on SQL Server 2025: ALTER TABLE dbo.tt DROP c3 removed
+			// the CHECK c3, and DROP COLUMN a, CONSTRAINT ck drops both.
+			DropListKinds: true,
 		},
 
 		// How a schema file's names are read, and how unnamed indexes and CHECKs are named.

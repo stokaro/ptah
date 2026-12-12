@@ -301,8 +301,14 @@ func stateRef(file *File, ref string) (string, bool) {
 	if dot < 0 || file.baseline.NamesSchemas() {
 		return ref, true
 	}
-	if namesRunSchema(file, lastComponent(ref[:dot])) {
+	qualifier := lastComponent(ref[:dot])
+	if namesRunSchema(file, qualifier) {
 		return ref[dot+1:], true
+	}
+	// The state files a row its read wrote without a schema under the
+	// connection's default schema too.
+	if file.baseline.IsDefaultSchema(qualifier) {
+		return ref, true
 	}
 	return "", false
 }
@@ -546,7 +552,7 @@ func newColumnDrops(file *File) map[int]map[string]bool {
 			continue
 		}
 		absent := absentColumnDrops(file, i)
-		for _, subject := range droppedColumnSubjects(stmt.Words, stmt.sourceWords) {
+		for _, subject := range droppedColumnSubjects(file.dialect, stmt.Words, stmt.sourceWords) {
 			column := lintkit.NormalizeIdent(subject.Name)
 			if absent[column] || regenerated[i][column] ||
 				lintkit.RefersToCreated(created, owner) || lintkit.RefersToCreated(added[column], owner) {
@@ -594,7 +600,7 @@ func regeneratedColumns(file *File) map[int]map[string]bool {
 	for _, i := range regeneratedDropStatements(file) {
 		stmt := &file.Statements[i]
 		owner := lintkit.AlterTableReference(stmt.Words, stmt.sourceWords).Normalized
-		for _, subject := range droppedColumnSubjects(stmt.Words, stmt.sourceWords) {
+		for _, subject := range droppedColumnSubjects(file.dialect, stmt.Words, stmt.sourceWords) {
 			column := lintkit.NormalizeIdent(subject.Name)
 			if addsGeneratedColumnFrom(file, i, owner, column) && generatedAtStart(file, i, owner, column) {
 				if regenerated[i] == nil {
@@ -622,7 +628,7 @@ func regeneratedDropStatements(file *File) []int {
 		if owner == "" {
 			continue
 		}
-		for _, subject := range droppedColumnSubjects(stmt.Words, stmt.sourceWords) {
+		for _, subject := range droppedColumnSubjects(file.dialect, stmt.Words, stmt.sourceWords) {
 			if addsGeneratedColumnFrom(file, i, owner, lintkit.NormalizeIdent(subject.Name)) {
 				statements = append(statements, i)
 				break
