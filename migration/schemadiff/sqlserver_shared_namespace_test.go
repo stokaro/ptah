@@ -10,8 +10,10 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/feature/synonym"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -187,6 +189,14 @@ func reportTable(desired schemamodel.Database, table schemamodel.Table, n schema
 	return desired
 }
 
+// withSynonym is desired with a synonym dbo.name for dbo.u.
+func withSynonym(desired schemamodel.Database, name string) schemamodel.Database {
+	desired.FeatureObjects = must.Must(schemaext.NewObjects(synonym.DeclaredObject(synonym.DesiredSynonym{
+		Synonym: synonym.Synonym{Schema: "dbo", Name: name, Target: "dbo.u"},
+	})))
+	return desired
+}
+
 func TestValidateDesiredSchema_SQLServerConstraintsAndTriggersBesideOtherKinds_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -198,6 +208,19 @@ func TestValidateDesiredSchema_SQLServerConstraintsAndTriggersBesideOtherKinds_F
 			desired: reportView(reportTable(schemamodel.Database{}, schemamodel.Table{Name: "t1", PrimaryKeyName: "REPORT"}, schemamodel.Field{})),
 			want: `target view dbo\.Report and constraint dbo\.REPORT on dbo\.t1 may have the same catalog identity, ` +
 				`and sqlserver keeps both kinds in one namespace in a schema`,
+		},
+		{
+			// Measured on SQL Server 2025: CREATE SYNONYM x beside the CHECK x
+			// of dbo.t1 fails with error 2714 (r22b).
+			name:    "a column check named as a synonym",
+			desired: new(withSynonym(reportTable(schemamodel.Database{}, schemamodel.Table{Name: "t1"}, schemamodel.Field{Check: "n > 0", CheckName: "x"}), "x")),
+			want: `target constraint dbo\.x on dbo\.t1 and synonym dbo\.x are one name, ` +
+				`and sqlserver keeps both kinds in one namespace in a schema`,
+		},
+		{
+			name:    "an unnamed primary key beside a synonym of its derived name in another case",
+			desired: new(withSynonym(reportTable(schemamodel.Database{}, schemamodel.Table{Name: "t1", PrimaryKey: []string{"n"}}, schemamodel.Field{Primary: true}), "T1_PKEY")),
+			want:    `target constraint dbo\.t1_pkey on dbo\.t1 and synonym dbo\.T1_PKEY may have the same catalog identity`,
 		},
 		{
 			name: "a column check named as a procedure",
@@ -337,6 +360,19 @@ func TestValidateDesiredSchema_SQLServerConstraintsAndTriggersBesideOtherKinds_H
 				Fields: []schemamodel.Field{{StructName: "T1", Name: "id", Type: "INT", Primary: true}},
 				Views:  []schemamodel.View{{Name: "t1_pkey", Body: "SELECT 1 AS a"}},
 			},
+		},
+		{
+			// A synonym holds its name in its own schema.
+			name:    "a column check named as a synonym of another schema",
+			dialect: platform.SQLServer,
+			desired: new(withSynonym(reportTable(schemamodel.Database{}, schemamodel.Table{Schema: "sales", Name: "t1"}, schemamodel.Field{Check: "n > 0", CheckName: "x"}), "x")),
+		},
+		{
+			// The name Ptah derives for the check passes over the synonym:
+			// t1_n_check1 (schemaprep.FeatureNamesBesideChecks).
+			name:    "an unnamed column check beside a synonym of its name",
+			dialect: platform.SQLServer,
+			desired: new(withSynonym(reportTable(schemamodel.Database{}, schemamodel.Table{Name: "t1"}, schemamodel.Field{Check: "n > 0"}), "t1_n_check")),
 		},
 		{
 			// The name Ptah derives for the check passes over the procedure:
