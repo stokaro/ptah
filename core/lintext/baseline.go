@@ -150,6 +150,12 @@ type BaselineConstraint struct {
 	// Check is a CHECK's condition as the server holds it, and empty for
 	// every other kind.
 	Check string `json:"check,omitempty"`
+	// NotValid reports a CHECK or a foreign key the server holds without
+	// having checked every row against it: one added WITH NOCHECK or
+	// disabled on SQL Server, NOT VALID on PostgreSQL, NOT VALIDATED or
+	// disabled on Oracle. An add-back that checks no row, such as SQL
+	// Server's WITH NOCHECK ADD, restores only such a constraint.
+	NotValid bool `json:"not_valid,omitempty"`
 }
 
 // BaselineSubject names the statements of one file that one rule would judge

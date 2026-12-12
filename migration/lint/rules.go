@@ -870,12 +870,15 @@ func namedConstraintDropStatements(file *File) []int {
 // normalized name, or as the table's primary key, which the MySQL-family
 // DROP PRIMARY KEY names by its kind alone. An added one carries its kind and
 // its definition: the normalized columns of a key, or a CHECK's condition.
+// unchecked marks one added without checking the rows the table holds: SQL
+// Server's WITH NOCHECK ADD.
 type constraintRef struct {
 	name       string
 	primaryKey bool
 	kind       lintext.BaselineConstraintKind
 	columns    []string
 	check      string
+	unchecked  bool
 }
 
 // constraintsAddedBack reports whether a later statement of file adds back,
@@ -894,9 +897,13 @@ type constraintRef struct {
 // state must have been read, and must hold the dropped constraint. A primary
 // key or a unique constraint comes back on the same columns and a CHECK with
 // the same condition, compared with the spaces outside string literals and
-// any parentheses around the whole taken out. A foreign key is not compared,
-// since its referenced table and actions are not read here, so its drop stays
-// reported, as is every drop of a run that read no state.
+// any parentheses around the whole taken out. A CHECK added back WITH NOCHECK
+// checks none of the rows the table holds, so it restores only one the state
+// holds unchecked ([lintext.BaselineConstraint.NotValid]): over a trusted
+// CHECK it keeps a row the file wrote in between that the CHECK refuses. A
+// foreign key is not compared, since its referenced table and actions are not
+// read here, so its drop stays reported, as is every drop of a run that read
+// no state.
 func constraintsAddedBack(file *File, index int) bool {
 	if file.baseline.Unread() {
 		return false
@@ -937,6 +944,8 @@ func (r constraintRef) heldIn(file *File, lookup string) (lintext.BaselineConstr
 func (r constraintRef) addedBackBy(add constraintRef, held lintext.BaselineConstraint) bool {
 	switch {
 	case r.primaryKey != add.primaryKey, !r.primaryKey && (r.name == "" || add.name != r.name), add.kind != held.Kind:
+		return false
+	case add.unchecked && held.Kind == lintext.BaselineCheck && !held.NotValid:
 		return false
 	case held.Kind == lintext.BaselineCheck:
 		return held.Check != "" && sameCondition(add.check, held.Check)
@@ -1009,22 +1018,36 @@ func closingParen(text string) int {
 // CONSTRAINT, DROP FOREIGN KEY and DROP CHECK by name, and DROP PRIMARY KEY.
 // A drop whose name cannot be read is listed without one, which nothing adds
 // back.
+//
+// SQL Server drops several constraints in one clause, DROP CONSTRAINT a, b or
+// DROP CONSTRAINT a, CONSTRAINT b, so a clause after a DROP CONSTRAINT that
+// opens with CONSTRAINT, or with a word no other clause opens with, drops one
+// more. Left out, the file that adds back a and not b would read as restoring
+// every constraint the statement drops. A clause another engine refuses only
+// lists one more drop to add back, which keeps the drop reported.
 func droppedConstraints(stmt *Statement) []constraintRef {
 	var drops []constraintRef
+	listing := false
 	for _, start := range lintkit.ClauseStarts(stmt.Words) {
 		w := stmt.Words[start:]
 		var at int
 		switch {
 		case lintkit.HasWordPrefix(w, "DROP", "PRIMARY", "KEY"):
 			drops = append(drops, constraintRef{primaryKey: true})
+			listing = false
 			continue
 		case lintkit.HasWordPrefix(w, "DROP", "CONSTRAINT"):
-			at = lintkit.SkipIfExists(stmt.Words, start+2)
+			at, listing = lintkit.SkipIfExists(stmt.Words, start+2), true
 		case lintkit.HasWordPrefix(w, "DROP", "FOREIGN", "KEY"):
-			at = lintkit.SkipIfExists(stmt.Words, start+3)
+			at, listing = lintkit.SkipIfExists(stmt.Words, start+3), false
 		case lintkit.HasWordPrefix(w, "DROP", "CHECK"):
-			at = lintkit.SkipIfExists(stmt.Words, start+2)
+			at, listing = lintkit.SkipIfExists(stmt.Words, start+2), false
+		case listing && lintkit.HasWordPrefix(w, "CONSTRAINT"):
+			at = lintkit.SkipIfExists(stmt.Words, start+1)
+		case listing && len(w) > 0 && !slices.Contains(clauseOpeners, w[0]):
+			at = start
 		default:
+			listing = false
 			continue
 		}
 		name, _, _ := lintkit.IdentifierAt(stmt.Words, stmt.sourceWords, at)
@@ -1033,22 +1056,40 @@ func droppedConstraints(stmt *Statement) []constraintRef {
 	return drops
 }
 
+// clauseOpeners are the words an ALTER TABLE clause opens with that do not
+// continue a SQL Server DROP CONSTRAINT list ([droppedConstraints]).
+var clauseOpeners = []string{
+	"ADD", "ALGORITHM", "ALTER", "ATTACH", "CHANGE", "CHECK", "CLUSTER", "COLUMN", "CONVERT", "DETACH", "DISABLE",
+	"DROP", "ENABLE", "FORCE", "INHERIT", "LOCK", "MODIFY", "NO", "NOCHECK", "NOT", "OF", "ORDER", "OWNER", "PERIOD",
+	"RENAME", "REPLICA", "RESET", "SET", "VALIDATE", "WITH",
+}
+
 // addedConstraints lists the constraints the clauses of stmt add: ADD
 // CONSTRAINT name, and ADD PRIMARY KEY with or without a name, each with its
-// kind and definition. SQL Server writes WITH CHECK or WITH NOCHECK in front
-// of ADD, for a constraint it adds checked or unchecked.
+// kind and definition, and CONSTRAINT name in the list a SQL Server ADD
+// opens. SQL Server writes WITH CHECK or WITH NOCHECK in front of ADD, for the
+// constraints the statement adds checked or unchecked, and the choice holds
+// for every one after it.
 func addedConstraints(stmt *Statement) []constraintRef {
 	var adds []constraintRef
+	unchecked, listing := false, false
 	for _, start := range lintkit.ClauseStarts(stmt.Words) {
 		at := start
 		if lintkit.HasWordPrefix(stmt.Words[at:], "WITH", "CHECK") || lintkit.HasWordPrefix(stmt.Words[at:], "WITH", "NOCHECK") {
+			unchecked = stmt.Words[at+1] == "NOCHECK"
 			at += 2
 		}
-		if !lintkit.HasWordPrefix(stmt.Words[at:], "ADD") {
+		// SQL Server adds several constraints in one clause, ADD CONSTRAINT
+		// a ..., CONSTRAINT b ...; every one is added as the WITH says.
+		switch {
+		case lintkit.HasWordPrefix(stmt.Words[at:], "ADD"):
+			at, listing = at+1, true
+		case listing && lintkit.HasWordPrefix(stmt.Words[at:], "CONSTRAINT"):
+		default:
+			listing = false
 			continue
 		}
-		at++
-		var add constraintRef
+		add := constraintRef{unchecked: unchecked}
 		if lintkit.HasWordPrefix(stmt.Words[at:], "CONSTRAINT") {
 			name, next, ok := lintkit.IdentifierAt(stmt.Words, stmt.sourceWords, at+1)
 			if !ok {
@@ -1177,9 +1218,21 @@ func alterTableDropRule(code, title string, scan func([]string) bool, message st
 	}
 }
 
+// foreignKeyDroppedRule reports a foreign key an ALTER TABLE drops by kind,
+// DROP FOREIGN KEY, from the statement alone. A foreign key added back is not
+// compared ([constraintRef.addedBackBy]), so the starting state could exempt no
+// drop, and the rule does not ask for it: a run without one is not told a
+// baseline is missing, and a run with a dev database replays no version for it.
 func foreignKeyDroppedRule() Rule {
-	return alterTableDropRule("integrity/drop-foreign-key", "foreign key dropped", scanDropForeignKey,
-		"dropping a foreign key removes referential-integrity enforcement; verify no application invariant relies on the database rejecting orphan rows before applying")
+	const message = "dropping a foreign key removes referential-integrity enforcement; verify no application invariant relies on the database rejecting orphan rows before applying"
+	return Rule{
+		Name:     "integrity/drop-foreign-key",
+		Title:    "foreign key dropped",
+		Severity: SeverityError,
+		CheckStatement: func(stmt *Statement) (bool, string) {
+			return lintkit.IsAlterTable(stmt.Words) && scanDropForeignKey(stmt.Words), message
+		},
+	}
 }
 
 func checkConstraintDroppedRule() Rule {

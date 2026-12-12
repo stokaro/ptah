@@ -295,6 +295,9 @@ func baselineConstraintsOf(schema *catalog.Database, version int64) []lintext.Ba
 			Table:   constraint.TableName,
 			Name:    constraint.Name,
 			Kind:    kind,
+			// A disabled constraint checks no row either, and SQL Server
+			// marks it untrusted as well.
+			NotValid: constraint.NotValid || constraint.Disabled,
 		}
 		switch {
 		case kind == lintext.BaselineCheck && constraint.CheckClause != nil:

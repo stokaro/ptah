@@ -1,6 +1,7 @@
 package lint_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -50,6 +51,17 @@ var (
 	heldCheckAB = lintext.BaselineConstraint{
 		Version: 2, Schema: "dbo", Table: "t", Name: "ck_ab", Kind: lintext.BaselineCheck, Check: "([a]<[b])",
 	}
+	// heldUncheckedN is a CHECK the server holds without having checked
+	// every row: added WITH NOCHECK, or disabled.
+	heldUncheckedN = lintext.BaselineConstraint{
+		Version: 2, Schema: "dbo", Table: "t", Name: "ck_n", Kind: lintext.BaselineCheck, Check: "([n]>(0))", NotValid: true,
+	}
+	heldUncheckedAB = lintext.BaselineConstraint{
+		Version: 2, Schema: "dbo", Table: "t", Name: "ck_ab", Kind: lintext.BaselineCheck, Check: "([a]<[b])", NotValid: true,
+	}
+	heldTrustedN = lintext.BaselineConstraint{
+		Version: 2, Schema: "dbo", Table: "t", Name: "ck_n", Kind: lintext.BaselineCheck, Check: "([n]>(0))",
+	}
 	heldForeignKey = lintext.BaselineConstraint{
 		Version: 2, Schema: "dbo", Table: "orders", Name: "fk_orders_customer", Kind: lintext.BaselineForeignKey,
 		Columns: []string{"customer_id"},
@@ -76,7 +88,11 @@ var (
 // MySQL refuses the change under a foreign key. The add-back is the same kind
 // with the same definition: a CHECK the same condition, spaces and
 // parentheses around the whole aside, and a key the same columns. Nothing is
-// lost, so the drop is not reported (stokaro/ptah#7379).
+// lost, so the drop is not reported (stokaro/ptah#7379). A CHECK the server
+// holds unchecked may come back WITH NOCHECK, which checks no row either, and
+// WITH CHECK, which checks every row; a key comes back checked whatever the
+// statement says (stokaro/ptah#7470). A SQL Server ADD list adds every
+// constraint in it (stokaro/ptah#7475).
 func TestAnalyzeFS_ConstraintAddedBack_HappyPath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -93,11 +109,43 @@ func TestAnalyzeFS_ConstraintAddedBack_HappyPath(t *testing.T) {
 				"ALTER TABLE [dbo].[t] ADD CONSTRAINT [ck_ab] CHECK ([a] < [b]);",
 		},
 		{
-			name:    "a SQL Server CHECK added back unchecked",
+			name:    "a SQL Server CHECK held unchecked, added back unchecked",
 			dialect: "sqlserver",
-			state:   []lintext.BaselineConstraint{heldCheckAB},
-			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [ck_ab];\n" +
-				"ALTER TABLE [dbo].[t] WITH NOCHECK ADD CONSTRAINT [ck_ab] CHECK (([a]<[b]));",
+			state:   []lintext.BaselineConstraint{heldUncheckedN},
+			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [ck_n];\n" +
+				"INSERT INTO [dbo].[t] ([id], [n]) VALUES (1, -5);\n" +
+				"ALTER TABLE [dbo].[t] WITH NOCHECK ADD CONSTRAINT [ck_n] CHECK (([n]>(0)));",
+		},
+		{
+			name:    "a SQL Server CHECK held unchecked, added back unchecked and disabled again",
+			dialect: "sqlserver",
+			state:   []lintext.BaselineConstraint{heldUncheckedN},
+			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [ck_n];\n" +
+				"ALTER TABLE [dbo].[t] ALTER COLUMN [n] bigint NULL;\n" +
+				"ALTER TABLE [dbo].[t] WITH NOCHECK ADD CONSTRAINT [ck_n] CHECK (([n]>(0)));\n" +
+				"ALTER TABLE [dbo].[t] NOCHECK CONSTRAINT [ck_n];",
+		},
+		{
+			name:    "a SQL Server CHECK held unchecked, added back checked",
+			dialect: "sqlserver",
+			state:   []lintext.BaselineConstraint{heldUncheckedN},
+			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [ck_n];\n" +
+				"ALTER TABLE [dbo].[t] WITH CHECK ADD CONSTRAINT [ck_n] CHECK (([n]>(0)));",
+		},
+		{
+			name:    "a SQL Server list of two drops, both added back in a list",
+			dialect: "sqlserver",
+			state:   []lintext.BaselineConstraint{heldCheckAB, heldTrustedN},
+			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [ck_ab], CONSTRAINT [ck_n];\n" +
+				"ALTER TABLE [dbo].[t] ALTER COLUMN [n] bigint NULL;\n" +
+				"ALTER TABLE [dbo].[t] ADD CONSTRAINT [ck_ab] CHECK ([a] < [b]), CONSTRAINT [ck_n] CHECK (([n]>(0)));",
+		},
+		{
+			name:    "a SQL Server unique constraint added back with NOCHECK, which checks a key anyway",
+			dialect: "sqlserver",
+			state:   []lintext.BaselineConstraint{heldUnique},
+			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [uq_code];\n" +
+				"ALTER TABLE [dbo].[t] WITH NOCHECK ADD CONSTRAINT [uq_code] UNIQUE ([code]);",
 		},
 		{
 			name:    "a SQL Server unique constraint on the same column",
@@ -143,7 +191,11 @@ func TestAnalyzeFS_ConstraintAddedBack_HappyPath(t *testing.T) {
 // each of these is still reported: an add-back of another kind, a CHECK with
 // a weaker condition, a primary key on other columns, a foreign key, whose
 // referenced table the state does not carry, a constraint the state does not
-// hold, and the shapes no add-back pairs with (stokaro/ptah#7379).
+// hold, and the shapes no add-back pairs with (stokaro/ptah#7379). A trusted
+// CHECK added back WITH NOCHECK keeps a row the file wrote in between that the
+// CHECK refuses, so it does not restore the CHECK either (stokaro/ptah#7470).
+// A SQL Server DROP CONSTRAINT list drops every name in it, so an add-back of
+// the first alone leaves the drop reported (stokaro/ptah#7475).
 func TestAnalyzeFS_ConstraintAddedBack_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -183,6 +235,38 @@ func TestAnalyzeFS_ConstraintAddedBack_FailurePath(t *testing.T) {
 			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [ck_ab];\n" +
 				"UPDATE [dbo].[t] SET [a] = [b] + 50;\n" +
 				"ALTER TABLE [dbo].[t] WITH NOCHECK ADD CONSTRAINT [ck_ab] CHECK ([a] < [b] + 100);",
+			want: []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "a trusted SQL Server CHECK added back unchecked after a row it refuses",
+			dialect: "sqlserver",
+			state:   []lintext.BaselineConstraint{heldTrustedN},
+			sql: "ALTER TABLE t DROP CONSTRAINT ck_n;\n" +
+				"INSERT INTO t (id, n) VALUES (1, -5);\n" +
+				"ALTER TABLE t WITH NOCHECK ADD CONSTRAINT ck_n CHECK (([n]>(0)));",
+			want: []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "a trusted SQL Server CHECK added back unchecked second in a list",
+			dialect: "sqlserver",
+			state:   []lintext.BaselineConstraint{heldUncheckedAB, heldTrustedN},
+			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [ck_ab], [ck_n];\n" +
+				"ALTER TABLE [dbo].[t] WITH NOCHECK ADD CONSTRAINT [ck_ab] CHECK ([a] < [b]), CONSTRAINT [ck_n] CHECK (([n]>(0)));",
+			want: []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "a SQL Server list of two drops, one added back",
+			dialect: "sqlserver",
+			state:   []lintext.BaselineConstraint{heldCheckAB, heldTrustedN},
+			sql:     "ALTER TABLE [dbo].[t] DROP CONSTRAINT [ck_ab], [ck_n];\nALTER TABLE [dbo].[t] ADD CONSTRAINT [ck_ab] CHECK ([a] < [b]);",
+			want:    []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "a SQL Server list of two drops naming CONSTRAINT twice, one added back",
+			dialect: "sqlserver",
+			state:   []lintext.BaselineConstraint{heldCheckAB, heldTrustedN},
+			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [ck_ab], CONSTRAINT IF EXISTS [ck_n];\n" +
+				"ALTER TABLE [dbo].[t] ADD CONSTRAINT [ck_ab] CHECK ([a] < [b]);",
 			want: []string{"integrity/drop-untyped-constraint"},
 		},
 		{
@@ -317,6 +401,61 @@ func TestLintFS_ConstraintAddedBack_WithoutState(t *testing.T) {
 			got := constraintDropRules(lintOneDialect(c, test.dialect, test.sql))
 
 			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// unmetDropRules lists the constraint-drop rules analysis names as having run
+// without the input they declared.
+func unmetDropRules(analysis lint.Analysis) []string {
+	var rules []string
+	for _, unmet := range analysis.UnmetInputs() {
+		if strings.HasPrefix(unmet.Rule, "integrity/drop-") && !slices.Contains(rules, unmet.Rule) {
+			rules = append(rules, unmet.Rule)
+		}
+	}
+	return rules
+}
+
+// TestAnalyzeFS_ForeignKeyDropNeedsNoBaseline pins that the foreign key drop
+// rule asks for no starting state. A foreign key added back is never compared,
+// so the state could exempt no drop: a run without a dev database reports the
+// drop and does not name the rule as having run without the baseline, and a
+// run with one replays no version for it. The CHECK rule beside it still asks,
+// which shows the run would report a rule that does (stokaro/ptah#7471).
+func TestAnalyzeFS_ForeignKeyDropNeedsNoBaseline(t *testing.T) {
+	tests := []struct {
+		name         string
+		sql          string
+		wantFindings []string
+		wantUnmet    []string
+		wantVersions []int64
+	}{
+		{
+			name:         "a foreign key drop",
+			sql:          "ALTER TABLE t DROP FOREIGN KEY fk;",
+			wantFindings: []string{"integrity/drop-foreign-key"},
+		},
+		{
+			name:         "a CHECK drop beside it",
+			sql:          "ALTER TABLE t DROP FOREIGN KEY fk;\nALTER TABLE t DROP CHECK ck;",
+			wantFindings: []string{"integrity/drop-foreign-key", "integrity/drop-check"},
+			wantUnmet:    []string{"integrity/drop-check"},
+			wantVersions: []int64{1},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), fixture(map[string]string{
+				"0000000001_x.up.sql":   test.sql + "\n",
+				"0000000001_x.down.sql": "-- restore\n",
+			}), lint.Options{Dialect: "mysql"})
+			c.Assert(err, qt.IsNil)
+
+			c.Assert(constraintDropRules(rulesOf(analysis.Findings())), qt.DeepEquals, test.wantFindings)
+			c.Assert(unmetDropRules(analysis), qt.DeepEquals, test.wantUnmet)
+			c.Assert(analysis.BaselineVersions(), qt.DeepEquals, test.wantVersions)
 		})
 	}
 }
