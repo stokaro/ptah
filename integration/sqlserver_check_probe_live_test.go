@@ -42,14 +42,18 @@ func TestResolveCheckExpressionsInParallelOnOneSQLServer_HappyPath(t *testing.T)
 	ctx, cancel := context.WithTimeout(c.Context(), 3*time.Minute)
 	c.Cleanup(cancel)
 	results := make(chan error, len(connections)*5)
-	resolved := make(chan string, len(connections)*5)
+	resolved := make(chan map[string]string, len(connections)*5)
 	var runs sync.WaitGroup
 	for _, connection := range connections {
 		runs.Go(func() {
 			for range 5 {
 				got, err := dbexprprobe.ResolveCheckExpressions(ctx, connection, probes)
 				results <- err
-				resolved <- got["19"].Expression
+				expressions := make(map[string]string, len(got))
+				for key, expression := range got {
+					expressions[key] = expression.Expression
+				}
+				resolved <- expressions
 			}
 		})
 	}
@@ -63,7 +67,11 @@ func TestResolveCheckExpressionsInParallelOnOneSQLServer_HappyPath(t *testing.T)
 		failures = append(failures, err)
 	}
 	c.Assert(errors.Join(failures...), qt.IsNil)
-	for expression := range resolved {
-		c.Assert(expression, qt.Equals, "([n]>(19))")
+	want := make(map[string]string, len(probes))
+	for index := range probes {
+		want[strconv.Itoa(index)] = fmt.Sprintf("([n]>(%d))", index)
+	}
+	for expressions := range resolved {
+		c.Assert(expressions, qt.DeepEquals, want)
 	}
 }
