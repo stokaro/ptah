@@ -277,8 +277,9 @@ func gateSchemaScope(ctx context.Context, opts Options, paths []string, load fun
 		return nil, err
 	}
 	if topLevel {
-		// A name the engine cannot give a primary key is dropped where the key
-		// is created, so it is refused whatever format declared it.
+		// A primary key name on an engine whose grammar has no named primary
+		// key is dropped where the key is created, so it is refused whatever
+		// format declared it.
 		if err := schemaprep.ValidatePrimaryKeyNames(db, opts.Dialect); err != nil {
 			return nil, err
 		}

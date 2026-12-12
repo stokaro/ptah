@@ -22,16 +22,16 @@ var ErrPrimaryKeyNameLost = errors.New("the engine cannot give the primary key t
 // PRIMARY whatever the statement wrote. A name spelling the server's own asks
 // for nothing it loses.
 //
-// It is the one rule every schema format reads: the HCL reader refuses a
-// primary_key label by it, and a schema file of any format is refused by
-// [ValidatePrimaryKeyNames]. Two copies agree until one of them is extended.
+// The HCL reader refuses a primary_key label by it. A schema file in another
+// format is refused by the narrower [ValidatePrimaryKeyNames], and both read
+// the first case through [unnamedPrimaryKeyReason].
 func PrimaryKeyNameRefusal(dialect, name string) string {
 	described, ok := platform.Lookup(dialect)
 	switch {
 	case !ok || name == "":
 		return ""
 	case described.Comparison.PrimaryKeyUnnamed:
-		return fmt.Sprintf("%s keeps no name for a primary key, which is a clause of the table", dialect)
+		return unnamedPrimaryKeyReason(dialect)
 	case described.Comparison.PrimaryKeyName == "" || strings.EqualFold(name, described.Comparison.PrimaryKeyName):
 		return ""
 	}
@@ -39,17 +39,31 @@ func PrimaryKeyNameRefusal(dialect, name string) string {
 }
 
 // ValidatePrimaryKeyNames refuses the first table of database, in declaration
-// order, whose primary key carries a name dialect cannot give it
-// ([PrimaryKeyNameRefusal]). The error wraps [ErrPrimaryKeyNameLost].
+// order, whose primary key carries a name where dialect's grammar has no named
+// primary key ([descriptor.Comparison.PrimaryKeyUnnamed]), as on ClickHouse.
+// The error wraps [ErrPrimaryKeyNameLost].
+//
+// It follows the engine's grammar, as a SQL file is read in it. MySQL and
+// MariaDB accept CONSTRAINT items_pk PRIMARY KEY (id) and name the key
+// PRIMARY, so a SQL or DBML file naming the key there loads, as the statement
+// runs on the server. The HCL reader refuses that name too
+// ([PrimaryKeyNameRefusal]).
 func ValidatePrimaryKeyNames(database *schemamodel.Database, dialect string) error {
-	if database == nil {
+	described, ok := platform.Lookup(dialect)
+	if database == nil || !ok || !described.Comparison.PrimaryKeyUnnamed {
 		return nil
 	}
 	for _, table := range database.Tables {
-		if reason := PrimaryKeyNameRefusal(dialect, table.PrimaryKeyName); reason != "" {
+		if table.PrimaryKeyName != "" {
 			return fmt.Errorf("%w: table %q declares primary key %q, and %s, so the key cannot carry the name; remove the name",
-				ErrPrimaryKeyNameLost, table.QualifiedName(), table.PrimaryKeyName, reason)
+				ErrPrimaryKeyNameLost, table.QualifiedName(), table.PrimaryKeyName, unnamedPrimaryKeyReason(dialect))
 		}
 	}
 	return nil
+}
+
+// unnamedPrimaryKeyReason is the reason a dialect whose primary key has no
+// name ([descriptor.Comparison.PrimaryKeyUnnamed]) refuses every name for it.
+func unnamedPrimaryKeyReason(dialect string) string {
+	return dialect + " keeps no name for a primary key, which is a clause of the table"
 }

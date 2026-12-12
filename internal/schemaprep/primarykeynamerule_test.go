@@ -34,12 +34,31 @@ func TestPrimaryKeyNameRefusal(t *testing.T) {
 	}
 }
 
+// TestValidatePrimaryKeyNames_HappyPath pins the schemas a schema file may
+// declare a primary key name in: every engine whose grammar names a primary
+// key, MySQL and MariaDB included, which accept CONSTRAINT items_pk PRIMARY
+// KEY and name the key PRIMARY, and a dialect with no descriptor. A nil
+// database declares nothing, on ClickHouse too.
 func TestValidatePrimaryKeyNames_HappyPath(t *testing.T) {
-	c := qt.New(t)
-	database := &schemamodel.Database{Tables: []schemamodel.Table{{Name: "items", PrimaryKeyName: "items_pk"}}}
+	named := &schemamodel.Database{Tables: []schemamodel.Table{{Name: "items", PrimaryKeyName: "items_pk"}}}
+	tests := []struct {
+		name     string
+		database *schemamodel.Database
+		dialect  string
+	}{
+		{name: "PostgreSQL", database: named, dialect: "postgres"},
+		{name: "MySQL", database: named, dialect: "mysql"},
+		{name: "MariaDB", database: named, dialect: "mariadb"},
+		{name: "no descriptor", database: named, dialect: "nosuchdb"},
+		{name: "no database on ClickHouse", dialect: "clickhouse"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
 
-	c.Assert(schemaprep.ValidatePrimaryKeyNames(database, "postgres"), qt.IsNil)
-	c.Assert(schemaprep.ValidatePrimaryKeyNames(nil, "clickhouse"), qt.IsNil)
+			c.Assert(schemaprep.ValidatePrimaryKeyNames(test.database, test.dialect), qt.IsNil)
+		})
+	}
 }
 
 func TestValidatePrimaryKeyNames_FailurePath(t *testing.T) {

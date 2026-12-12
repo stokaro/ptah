@@ -1585,18 +1585,21 @@ CREATE TABLE "pets" (
   in an earlier one, or drop the statement. Every other `ALTER TABLE` operation
   is refused the same way.
 
-- A primary key name the engine cannot give the key is refused, because
-  creating the key would drop the name without a word. ClickHouse keeps no name
-  for a primary key, which is a clause of the table, and MySQL and MariaDB name
-  every primary key `PRIMARY`:
+- A primary key name is refused on ClickHouse, whose grammar has no named
+  primary key: the key is a clause of the table, and creating it would drop
+  the name without a word.
 
   ```text
-  table "items" declares primary key "items_pk", and mysql names every primary
-  key PRIMARY, so the key cannot carry the name; remove the name
+  table "items" declares primary key "items_pk", and clickhouse keeps no name
+  for a primary key, which is a clause of the table, so the key cannot carry
+  the name; remove the name
   ```
 
-  `CONSTRAINT PRIMARY PRIMARY KEY` is accepted on MySQL and MariaDB. The same
-  rule holds for DBML and HCL schema files.
+  The refusal follows the engine's grammar, as the file is read in it. MySQL
+  and MariaDB accept `CONSTRAINT items_pk PRIMARY KEY (id)` and name the key
+  `PRIMARY`, so the file loads there. A DBML file follows the same rule. An HCL
+  `primary_key` label is refused on MySQL and MariaDB too, for any name but
+  `PRIMARY`.
 
 - A routine whose body Ptah did not parse is refused rather than dropped. The
   parser understands the outer boundary of every `CREATE PROCEDURE` and

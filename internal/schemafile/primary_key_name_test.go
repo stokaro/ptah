@@ -1,7 +1,6 @@
 package schemafile_test
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -33,15 +32,19 @@ func loadPrimaryKeyNameSource(c *qt.C, file, source, dialect string) (*schemamod
 	})
 }
 
-// TestLoadPath_PrimaryKeyName_HappyPath pins the documents that keep a primary
-// key name: on PostgreSQL, which gives the key the name, and on MySQL with the
-// name the server gives every key.
+// TestLoadPath_PrimaryKeyName_HappyPath pins the documents that load with a
+// primary key name: on PostgreSQL, which gives the key the name, and on MySQL
+// and MariaDB, whose grammar takes CONSTRAINT items_pk PRIMARY KEY and whose
+// server names the key PRIMARY. A file is read in the engine's grammar, so it
+// loads there as the statement runs; the HCL reader refuses the name.
 func TestLoadPath_PrimaryKeyName_HappyPath(t *testing.T) {
 	tests := []struct {
 		name, file, source, dialect, want string
 	}{
 		{name: "SQL on PostgreSQL", file: "schema.sql", source: primaryKeyNameSources["schema.sql"], dialect: "postgres", want: "items_pk"},
 		{name: "DBML on PostgreSQL", file: "schema.dbml", source: primaryKeyNameSources["schema.dbml"], dialect: "postgres", want: "items_pk"},
+		{name: "SQL on MySQL", file: "schema.sql", source: primaryKeyNameSources["schema.sql"], dialect: "mysql", want: "items_pk"},
+		{name: "DBML on MariaDB", file: "schema.dbml", source: primaryKeyNameSources["schema.dbml"], dialect: "mariadb", want: "items_pk"},
 		{
 			name: "the server's own name on MySQL", file: "schema.sql", dialect: "mysql", want: "PRIMARY",
 			source: "CREATE TABLE items (id INT, CONSTRAINT PRIMARY PRIMARY KEY (id));\n",
@@ -61,24 +64,17 @@ func TestLoadPath_PrimaryKeyName_HappyPath(t *testing.T) {
 }
 
 // TestLoadPath_PrimaryKeyName_FailurePath pins the refusal of a primary key
-// name the engine cannot give the key, in each format that carries one:
-// ClickHouse keeps no name for a primary key, and MySQL and MariaDB name every
-// key PRIMARY. Without the refusal each document loads, and the name is
+// name on ClickHouse, whose grammar has no named primary key, in each format
+// that carries one. Without the refusal each document loads, and the name is
 // dropped where the key is created, without a word.
 func TestLoadPath_PrimaryKeyName_FailurePath(t *testing.T) {
-	const (
-		unnamed = `.*table "items" declares primary key "items_pk", and clickhouse keeps no name for a primary key, ` +
-			`which is a clause of the table, so the key cannot carry the name; remove the name`
-		renamed = `.*table "items" declares primary key "items_pk", and %s names every primary key PRIMARY, ` +
-			`so the key cannot carry the name; remove the name`
-	)
+	const unnamed = `.*table "items" declares primary key "items_pk", and clickhouse keeps no name for a primary key, ` +
+		`which is a clause of the table, so the key cannot carry the name; remove the name`
 	tests := []struct {
 		name, file, dialect, wantErr string
 	}{
 		{name: "SQL on ClickHouse", file: "schema.sql", dialect: "clickhouse", wantErr: unnamed},
 		{name: "DBML on ClickHouse", file: "schema.dbml", dialect: "clickhouse", wantErr: unnamed},
-		{name: "SQL on MySQL", file: "schema.sql", dialect: "mysql", wantErr: fmt.Sprintf(renamed, "mysql")},
-		{name: "DBML on MariaDB", file: "schema.dbml", dialect: "mariadb", wantErr: fmt.Sprintf(renamed, "mariadb")},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
