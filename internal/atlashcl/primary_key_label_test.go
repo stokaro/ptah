@@ -46,6 +46,7 @@ func TestParsePrimaryKeyLabel_HappyPath(t *testing.T) {
 		{name: "SQLite", dialect: platform.SQLite, header: `"items_pk" `, want: "items_pk"},
 		{name: "no dialect", dialect: "", header: `"items_pk" `, want: "items_pk"},
 		{name: "no label", dialect: platform.Postgres, header: "", want: ""},
+		{name: "no label on ClickHouse", dialect: platform.ClickHouse, header: "", want: ""},
 		{name: "the name MySQL gives every key", dialect: platform.MySQL, header: `"PRIMARY" `, want: "PRIMARY"},
 	}
 	for _, test := range tests {
@@ -64,8 +65,9 @@ func TestParsePrimaryKeyLabel_HappyPath(t *testing.T) {
 }
 
 // TestParsePrimaryKeyLabel_FailurePath refuses what a label cannot say. MySQL
-// and MariaDB name every primary key PRIMARY whatever the statement wrote, so
-// a label there would be dropped where the key is created; the pinned binary
+// and MariaDB name every primary key PRIMARY whatever the statement wrote, and
+// a ClickHouse primary key is a clause of the table with no name at all, so a
+// label there would be dropped where the key is created; the pinned binary
 // drops it without a word, and Ptah is stricter here deliberately. A key has
 // one name, so a second label is refused too.
 func TestParsePrimaryKeyLabel_FailurePath(t *testing.T) {
@@ -82,6 +84,16 @@ func TestParsePrimaryKeyLabel_FailurePath(t *testing.T) {
 		{
 			name: "MariaDB", dialect: platform.MariaDB, header: `"items_pk" `,
 			wantErr: `.*primary_key label "items_pk": mariadb names every primary key PRIMARY, so the key cannot carry the name; remove the label`,
+		},
+		{
+			name: "ClickHouse", dialect: platform.ClickHouse, header: `"items_pk" `,
+			wantErr: `.*primary_key label "items_pk": clickhouse keeps no name for a primary key, which is a clause of ` +
+				`the table, so the key cannot carry the name; remove the label`,
+		},
+		{
+			name: "ClickHouse, the name MySQL gives every key", dialect: platform.ClickHouse, header: `"PRIMARY" `,
+			wantErr: `.*primary_key label "PRIMARY": clickhouse keeps no name for a primary key, which is a clause of ` +
+				`the table, so the key cannot carry the name; remove the label`,
 		},
 		{
 			name: "two labels", dialect: platform.Postgres, header: `"items_pk" "again" `,

@@ -2625,7 +2625,11 @@ plans nothing over a key named otherwise, as on the binary. MySQL
 and MariaDB name every primary key `PRIMARY`, so a label that spells another
 name is refused before anything is planned: `primary_key label "items_pk":
 mysql names every primary key PRIMARY, so the key cannot carry the name;
-remove the label`. A block takes one label at most.
+remove the label`. A ClickHouse primary key is a clause of the table and has
+no name, so any label is refused there: `primary_key label "items_pk":
+clickhouse keeps no name for a primary key, which is a clause of the table, so
+the key cannot carry the name; remove the label`. A block takes one label at
+most.
 
 Measured on 2026-12-10 with a file declaring `items (id int NOT NULL)` and
 `primary_key "items_pk" { columns = [column.id] }`, against PostgreSQL 18
@@ -2640,8 +2644,8 @@ holding `items (id int PRIMARY KEY)`, whose key the server named
 
 The binary drops a name the author wrote, so a later statement that names the
 key, such as `ALTER TABLE items DROP CONSTRAINT items_pk`, fails against a
-database the binary built. On MySQL and MariaDB the name cannot exist, and
-refusing the label says so where the binary keeps silent.
+database the binary built. On MySQL, MariaDB and ClickHouse the name cannot
+exist, and refusing the label says so where the binary keeps silent.
 `PTAH_ATLAS_STRICT_COMPAT=1` keeps both: it refuses capabilities the binary
 lacks, and does not reproduce a defect.
 

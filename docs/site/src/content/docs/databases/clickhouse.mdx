@@ -1100,6 +1100,11 @@ the comparison reads the key columns from those clauses as the server does: the
 inside an expression too. A table identical to its SQL or YAML declaration
 therefore compares as identical.
 
+A primary key has no name on ClickHouse: the server refuses
+`CONSTRAINT pk PRIMARY KEY (id)` with a syntax error, code 62. So an HCL
+`primary_key` block with a label, such as `primary_key "items_pk"`, is
+refused before anything is planned, rather than read as an unnamed key.
+
 Membership in the key does not make a column `NOT NULL`. ClickHouse refuses a
 key element whose value can be NULL: a `Nullable` column on its own, such as
 `d` in `ORDER BY (id, d)`, one read through a function that passes NULL on,
