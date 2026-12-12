@@ -56,6 +56,12 @@ var storedViews = []struct {
 		statement: "CREATE MATERIALIZED VIEW analytics.routed TO analytics.dst (`c` UInt64) AS SELECT c FROM analytics.src"},
 	{name: "routed_away", want: schemaext.Knowledge{State: schemaext.Complete},
 		statement: "CREATE MATERIALIZED VIEW analytics.routed_away TO archive.`my dst` (`c` UInt64) AS SELECT c FROM analytics.src"},
+	// A target database named like the AS before the query: 24.10 stores
+	// the name bare and 26.11 quotes it, measured on both lines.
+	{name: "routed_to_as", want: schemaext.Knowledge{State: schemaext.Complete},
+		statement: "CREATE MATERIALIZED VIEW analytics.routed_to_as TO as.dst (`c` UInt64) AS SELECT c FROM analytics.src"},
+	{name: "routed_to_quoted_as", want: schemaext.Knowledge{State: schemaext.Complete},
+		statement: "CREATE MATERIALIZED VIEW analytics.routed_to_quoted_as TO `as`.dst (`c` UInt64) AS SELECT c FROM analytics.src"},
 	{name: "routed_refreshed", want: schemaext.Knowledge{State: schemaext.Complete},
 		statement: "CREATE MATERIALIZED VIEW analytics.routed_refreshed REFRESH EVERY 1 HOUR TO analytics.dst (`c` UInt64) AS SELECT c FROM analytics.src"},
 	{name: "routed_unreadable", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
@@ -120,6 +126,8 @@ func TestReadSchemaReadsTheViewTarget(t *testing.T) {
 		{view: "routed", want: &chschema.ObservedViewStorage{ViewTarget: chschema.ViewTarget{Table: "dst"}}},
 		{view: "routed_away", want: &chschema.ObservedViewStorage{ViewTarget: chschema.ViewTarget{Schema: "archive", Table: "my dst"}}},
 		{view: "routed_refreshed", want: &chschema.ObservedViewStorage{ViewTarget: chschema.ViewTarget{Table: "dst"}}},
+		{view: "routed_to_as", want: &chschema.ObservedViewStorage{ViewTarget: chschema.ViewTarget{Schema: "as", Table: "dst"}}},
+		{view: "routed_to_quoted_as", want: &chschema.ObservedViewStorage{ViewTarget: chschema.ViewTarget{Schema: "as", Table: "dst"}}},
 		{view: "plain"},
 		{view: "keyed"},
 	}
