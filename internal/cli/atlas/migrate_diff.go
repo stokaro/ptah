@@ -399,6 +399,7 @@ func runAtlasMigrateDiff(
 		UnrequestedSchemas:        atlasUnrequestedSchemas(opts.policy),
 		OmitNullBackfill:          !opts.policy.FillsNullRowsWithDefault(),
 		MarkFileModeRefusals:      !opts.policy.IsStrictCE(),
+		WriteRoundingChecks:       !opts.policy.IsStrictCE(),
 		ValidateDesiredSchema:     opts.policy.ValidateDesiredSchema,
 		ValidateInspectedSchema:   opts.policy.ValidateInspectedSchema,
 		ValidateLiveObject:        atlasLiveSchemaObjectValidator(opts.policy),

@@ -161,6 +161,12 @@ type DiffOptions struct {
 	// selects it from its compatibility policy, because the community binary
 	// writes no such tag.
 	MarkFileModeRefusals bool
+	// WriteRoundingChecks writes, in each Atlas-layout file that converts a
+	// column to a type that rounds or cuts its values, the `-- +ptah check`
+	// that refuses the file while a row would change; see
+	// [writeRoundingChecks]. The caller selects it from its compatibility
+	// policy, because the community binary writes no such check.
+	WriteRoundingChecks bool
 	// ValidateDesiredSchema applies a caller-selected policy after the desired
 	// source is resolved and before migration-directory planning. Nil accepts
 	// every modeled object.

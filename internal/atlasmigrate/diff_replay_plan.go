@@ -137,6 +137,10 @@ func (p replayedDiffPlanner) plan(
 			if err != nil {
 				return err
 			}
+			files, err = writeRoundingChecks(replayConn.Info().Dialect, &respelled, opts, files)
+			if err != nil {
+				return err
+			}
 			planned.contents, err = markFileModeRefusals(ctx, replayConn, opts, files)
 			return err
 		},
