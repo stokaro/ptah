@@ -78,6 +78,8 @@ type testOptions struct {
 	sqlTypeNames sqlschema.TypeNames
 	// resetDevDatabase is [TestCommandConfig.ResetDevDatabase].
 	resetDevDatabase bool
+	// sourceTakesEveryKind is [TestCommandConfig.SourceTakesEveryKind].
+	sourceTakesEveryKind bool
 }
 
 // sourceFlag reports which desired-schema selector this run used, for a
@@ -156,12 +158,22 @@ type TestCommandConfig struct {
 	// --db-url names a throwaway database, and what the cases built stays
 	// there to be read.
 	ResetDevDatabase bool
+	// SourceTakesEveryKind reports that the flag the surface forwards to
+	// --root-dir is defined for a schema file and a database as well as for a
+	// directory of Go annotations, as ptah-compat's -u/--url is. The note that
+	// --root-dir named something other than such a directory would then name
+	// a flag the operator did not type and send them to one their surface does
+	// not have, so it is not written. The native command leaves it false.
+	SourceTakesEveryKind bool
 }
 
 // NewSchemaTestCommandWith returns the `schema test` command with config's
 // policies.
 func NewSchemaTestCommandWith(config TestCommandConfig) *cobra.Command {
-	opts := testOptions{sqlTypeNames: config.SQLTypeNames, resetDevDatabase: config.ResetDevDatabase}
+	opts := testOptions{
+		sqlTypeNames: config.SQLTypeNames, resetDevDatabase: config.ResetDevDatabase,
+		sourceTakesEveryKind: config.SourceTakesEveryKind,
+	}
 	cmd := &cobra.Command{
 		Use:          "test",
 		Short:        "Run declarative schema tests",
@@ -433,7 +445,7 @@ func resolveTestDesiredSchema(ctx context.Context, diag io.Writer, opts testOpti
 	}
 	set, err := atlassource.ClassifySet("--"+testRootDirFlag, []string{opts.rootDir}, atlassource.ProjectEnv{}, nil)
 	if err == nil && set.Kind == atlassource.KindDatabase {
-		if err := noteRootDirShape(diag, testSourceDBURLFlag, opts.rootDir); err != nil {
+		if err := noteRootDirShape(diag, opts, testSourceDBURLFlag); err != nil {
 			return nil, err
 		}
 		return resolveTestDesiredDatabase(ctx, diag, opts, set, opts.rootDir, selection)
@@ -450,7 +462,7 @@ func resolveTestDesiredSchema(ctx context.Context, diag io.Writer, opts testOpti
 		}
 		return scopeTestAuthoredSchema(ctx, opts, parsed, selection)
 	}
-	if err := noteRootDirShape(diag, testSchemaFileFlag, opts.rootDir); err != nil {
+	if err := noteRootDirShape(diag, opts, testSchemaFileFlag); err != nil {
 		return nil, err
 	}
 	return resolveTestSchemaFiles(ctx, opts, []string{opts.rootDir}, opts.rootDir, selection)
@@ -463,11 +475,15 @@ func resolveTestDesiredSchema(ctx context.Context, diag io.Writer, opts testOpti
 // selectors were added for, and refusing it would break an invocation this
 // repository documented as supported. Saying nothing is the other wrong answer,
 // because the flag name is what made the run surprising in the first place
-// (stokaro/ptah#2571).
-func noteRootDirShape(diag io.Writer, flag, source string) error {
+// (stokaro/ptah#2571). A surface whose source flag takes every kind of source
+// writes no note ([TestCommandConfig.SourceTakesEveryKind]).
+func noteRootDirShape(diag io.Writer, opts testOptions, flag string) error {
+	if opts.sourceTakesEveryKind {
+		return nil
+	}
 	if _, err := fmt.Fprintf(diag,
 		"note: --%s named %s, which is not a directory of Go annotations; --%s selects it exactly\n",
-		testRootDirFlag, dburldisplay.Format(source), flag,
+		testRootDirFlag, dburldisplay.Format(opts.rootDir), flag,
 	); err != nil {
 		return fmt.Errorf("write desired-state note: %w", err)
 	}

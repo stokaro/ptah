@@ -468,3 +468,28 @@ func writeDockerDevProject(c *qt.C, t *testing.T, workspace testVerbWorkspace) {
 			"  dev = \"docker://notanengine/16/dev\"\n"+
 			"}\n"), 0o600), qt.IsNil)
 }
+
+// TestCompatSchemaTest_SchemaFileURLWritesNoNativeNote runs `schema test` with
+// -u naming a SQL schema file. The flag takes a schema file as well as a
+// directory of Go annotations, so the run writes no note naming --root-dir or
+// --schema-file, native flags this surface does not have
+// (stokaro/ptah#7502).
+func TestCompatSchemaTest_SchemaFileURLWritesNoNativeNote(t *testing.T) {
+	c := qt.New(t)
+	dir := c.TempDir()
+	schemaPath := filepath.Join(dir, "schema.sql")
+	c.Assert(os.WriteFile(schemaPath, []byte("CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT NOT NULL);\n"), 0o600), qt.IsNil)
+	casesDir := filepath.Join(dir, "cases")
+	c.Assert(os.MkdirAll(casesDir, 0o750), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(casesDir, "items.yaml"), []byte(
+		"cases:\n  - name: table exists\n    steps:\n      - assert:\n          query: SELECT count(*) FROM items\n          scalar: 0\n",
+	), 0o600), qt.IsNil)
+
+	out, err := atlastest.RunCompatCommand(t, "schema", "test", casesDir, "-u", "file://"+filepath.ToSlash(schemaPath))
+
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Not(qt.Contains), "note:")
+	c.Assert(out, qt.Not(qt.Contains), "--root-dir")
+	c.Assert(out, qt.Not(qt.Contains), "--schema-file")
+	c.Assert(out, qt.Contains, "1 passed")
+}

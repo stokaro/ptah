@@ -57,6 +57,33 @@ func TestCompatSchemaValidate_ChecksEveryDialect(t *testing.T) {
 	c.Assert(postgres, qt.Equals, compatRun{})
 }
 
+// TestCompatSchemaValidate_ReadsSQLServerTypes_FailurePath validates a SQL
+// file declaring a portable boolean for SQL Server. The compatibility surface
+// reads a SQL schema file in the engine's own types, as every other verb of
+// it does, so the run reports the type the server lacks and names BIT. Read
+// in portable names, the run passed (stokaro/ptah#7502).
+func TestCompatSchemaValidate_ReadsSQLServerTypes_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	schema := writeSchemaFile(c, c.TempDir(), "schema.sql", "CREATE TABLE t (id int NOT NULL PRIMARY KEY, flag boolean NULL);\n")
+
+	run := runTree(atlas.NewCompatCommand("atlas"), "schema", "validate", "--schema-file", schema, "--dialect", "sqlserver")
+
+	c.Assert(run.code, qt.Equals, 1)
+	c.Assert(run.stdout, qt.Contains, `column "flag" declares type "boolean", which SQL Server does not have`)
+	c.Assert(run.stdout, qt.Contains, "so declare BIT")
+}
+
+// TestCompatSchemaValidate_ReadsSQLServerTypes_HappyPath is the control: the
+// same file declaring BIT, the server's own type, validates.
+func TestCompatSchemaValidate_ReadsSQLServerTypes_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	schema := writeSchemaFile(c, c.TempDir(), "schema.sql", "CREATE TABLE t (id int NOT NULL PRIMARY KEY, flag bit NULL);\n")
+
+	run := runTree(atlas.NewCompatCommand("atlas"), "schema", "validate", "--schema-file", schema, "--dialect", "sqlserver")
+
+	c.Assert(run, qt.Equals, compatRun{})
+}
+
 // TestCompatRepeatedFlags_HelpNamesHowValuesAreForwarded reads the flag type
 // each repeatable flag prints, which follows the native flag it forwards to: a
 // value per occurrence (stringArray) where the native flag repeats, and a

@@ -1254,7 +1254,12 @@ func atlasSchemaTestNativeCommand() *cobra.Command {
 	// The --dev-url database is a dev database here, so the run claims it and
 	// empties it again, as every verb of this surface that takes --dev-url
 	// does.
-	cmd := schema.NewSchemaTestCommandWith(schema.TestCommandConfig{SQLTypeNames: sqlschema.EngineTypeNames, ResetDevDatabase: true})
+	// -u/--url takes a schema file and a database as well as a directory of Go
+	// annotations, so the native note that --root-dir named a file would name
+	// flags this surface does not have.
+	cmd := schema.NewSchemaTestCommandWith(schema.TestCommandConfig{
+		SQLTypeNames: sqlschema.EngineTypeNames, ResetDevDatabase: true, SourceTakesEveryKind: true,
+	})
 	if err := cmdflags.DisableEnvBinding(cmd.Flags(), atlasVarFlagName); err != nil {
 		panic(err)
 	}
@@ -2299,8 +2304,11 @@ func atlasSchemaTestSourceValueWithEnv(
 	}
 }
 
+// atlasSchemaValidateNativeCommand reads a SQL schema file in the engine's own
+// type names, as every verb of this surface does: `flag boolean` is refused on
+// SQL Server, which has no such type.
 func atlasSchemaValidateNativeCommand() *cobra.Command {
-	return schema.NewSchemaValidateCommand()
+	return schema.NewSchemaValidateCommandWith(schema.ValidateCommandConfig{SQLTypeNames: sqlschema.EngineTypeNames})
 }
 
 // atlasSchemaValidateVerb mirrors the native `schema validate` onto the

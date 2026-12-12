@@ -1389,7 +1389,8 @@ code-page types, and `timestamp` is a `rowversion`. A Go, YAML or HCL schema is
 read the same way by both. The SQL output of a schema program is read as a SQL
 schema file is: in SQL Server's own types for an `atlas.hcl` `data "external_schema"`
 program and for `ptah-compat schema test`, and in portable names for `--schema-cmd`
-and `ptah schema test`.
+and `ptah schema test`. `ptah-compat schema validate` reads a SQL schema file in
+SQL Server's own types, and `ptah schema validate` in portable names.
 
 A file read by `ptah-compat` that names a type SQL Server does not have is refused
 before any work, with the line and column and the type to declare instead:

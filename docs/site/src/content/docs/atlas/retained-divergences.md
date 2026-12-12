@@ -2541,6 +2541,30 @@ For this schema apply, `ptah-compat` exits `1` where the binary exits `0`.
 `integration/valuerounding/rollback_waiver_e2e_test.go` and
 `integration/compat_migrate_diff_layout_rounding_e2e_test.go`
 
+## A PostgreSQL string column changed to another type
+
+**Type.** Divergence: a defect not copied
+
+**Current boundary.** PostgreSQL converts a string type to a number, a time or
+any type outside the string category only through an explicit cast. A plan
+that changes such a column writes `USING` with the cast, and drops a kept
+default before the change and sets it after. `PTAH_ATLAS_STRICT_COMPAT=1`
+writes the same statement. The community binary v1.3.0 writes the change
+without the cast, and PostgreSQL refuses it. For `code varchar(10) NOT NULL
+DEFAULT '1'` declared as `code integer NOT NULL DEFAULT 1`:
+
+| Step | Binary | `ptah-compat` |
+| --- | --- | --- |
+| the statement | `ALTER TABLE "public"."t" ALTER COLUMN "code" TYPE integer` | `ALTER TABLE "public"."t" ALTER COLUMN "code" DROP DEFAULT, ALTER COLUMN "code" TYPE integer USING "code"::integer, ALTER COLUMN "code" SET DEFAULT 1` |
+| PostgreSQL 19 | `column "code" cannot be cast automatically to type integer` | applied |
+
+A change between two string types keeps the assignment cast, which refuses a
+value too long for the new length. Strict mode keeps the cast: matching the
+binary would write a migration the server refuses.
+
+**Evidence.** `engine/builtin/internal/dialects/postgres/modify_column_string_cast_test.go`,
+`integration/valuerounding/rollback_file_e2e_test.go`
+
 ## A drop that would remove an excluded object
 
 **Type.** Divergence: a defect not copied

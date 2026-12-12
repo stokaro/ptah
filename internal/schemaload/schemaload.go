@@ -70,8 +70,10 @@ type Options struct {
 	// engine whose renderer maps portable type names; see
 	// [schemafile.Options.SQLTypeNames]. The zero value reads portable names,
 	// as Ptah's own commands do. A schema command's output is read in portable
-	// names whatever this says: the one caller that selects the engine's
-	// types, ptah-compat schema test, refuses an external schema program.
+	// names whatever this says: of the callers that select the engine's types,
+	// ptah-compat schema test refuses an external schema program, and
+	// ptah-compat schema validate selects no project environment that could
+	// name one.
 	SQLTypeNames sqlschema.TypeNames
 	// ProjectEnv is the evaluated atlas.hcl environment an `env://` schema file
 	// is expanded through. The zero value keeps the refusal
