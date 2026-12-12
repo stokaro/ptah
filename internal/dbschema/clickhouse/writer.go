@@ -227,19 +227,18 @@ func (w *transactionWriter) IsDryRun() bool { return w.writer.IsDryRun() }
 // DropAllTables destroys, whatever its engine, with what decides how and when
 // it is dropped: the engine and the creation statement say whether it is a
 // view, a dictionary or a table, and the loading dependents name the objects
-// the server refuses to keep without it. The UUID and the engine of the
-// database name the storage table of a materialized view
-// ([viewStorageName]). Both pinned lines, 24.10 and 26.11, carry the two
-// loading_dependent columns and take the join. An empty database parameter
-// stands for the connection's current database, which DropAllTables cleans.
+// the server refuses to keep without it. Both pinned lines, 24.10 and 26.11,
+// carry the two loading_dependent columns. An empty database parameter stands
+// for the connection's current database, which DropAllTables cleans. Which
+// table is the storage of a materialized view is read apart
+// ([readViewStorageObjects]).
 const cleanupObjectsQuery = `
-	SELECT t.database, t.name, t.engine, t.create_table_query,
-	       t.loading_dependent_database, t.loading_dependent_table, toString(t.uuid), d.engine
-	FROM system.tables AS t
-	INNER JOIN system.databases AS d ON d.name = t.database
-	WHERE t.database = if(? = '', currentDatabase(), ?)
-	  AND t.is_temporary = 0
-	ORDER BY t.name
+	SELECT database, name, engine, create_table_query,
+	       loading_dependent_database, loading_dependent_table
+	FROM system.tables
+	WHERE database = if(? = '', currentDatabase(), ?)
+	  AND is_temporary = 0
+	ORDER BY name
 `
 
 // cleanupDropTail ends every drop of a cleanup: SYNC, so the drop returns
@@ -290,21 +289,20 @@ type cleanupObject struct {
 // plain view do not hold the table they read, and drop in any order.
 //
 // Within that order views go first, and as whole objects, after one table: the
-// storage table a materialized view owns ([storagePriority]), named
-// ".inner_id.<the view's UUID>" in an Atomic database and ".inner.<the view's
-// name>" in an Ordinary one ([viewStorageName]). 24.10 drops that table under
-// the server's max_table_size_to_drop when DROP VIEW drops it, whatever the
-// statement's SETTINGS say, and so does 26.11 in an Ordinary database: there
-// DROP VIEW of a view holding a row fails with code 359 on ".inner.<name>" on
-// both lines. Dropped first, the storage leaves the view in system.tables, and
-// measured on server 26.7.3.19 a SELECT from the view then fails with "Table
-// ... does not exist. (UNKNOWN_TABLE)"; the DROP VIEW that follows removes it.
-// A view created with TO INNER UUID names its storage the same way: measured
-// on 24.10 and 26.11, the storage of a view whose UUID is u, created with TO
-// INNER UUID 'i', is ".inner_id.u" and carries the UUID i as its own. A view
-// created with TO <table> owns no storage, whatever its target is called, so
-// a user's table named like a storage table, the view's own TO target
-// included, is a table, dropped after the views.
+// storage table a materialized view owns ([storagePriority]), the table whose
+// UUID the view's statement names, or ".inner.<the view's name>" in a database
+// that gives tables no UUID ([viewStorageOwners]). 24.10 drops that table
+// under the server's max_table_size_to_drop when DROP VIEW drops it, whatever
+// the statement's SETTINGS say, and so does 26.11 in an Ordinary or a Memory
+// database: there DROP VIEW of a view holding a row fails with code 359 on
+// ".inner.<name>" on both lines. Dropped first, the storage leaves the view in
+// system.tables, and measured on server 26.7.3.19 a SELECT from the view then
+// fails with "Table ... does not exist. (UNKNOWN_TABLE)"; the DROP VIEW that
+// follows removes it. A view created with TO <table> owns no storage,
+// whatever its target is called, and neither does a table that took the name
+// of a storage renamed away: each is a table, dropped after the views. Measured
+// on 24.10 and 26.11, with the renamed storage dropped first, DROP VIEW leaves
+// the table that holds the storage's former name.
 //
 // The cleanup catalog's plan, which a scoped cleanup runs, and
 // DropDatabaseRealm drop in this order too, from the same inventory
@@ -339,8 +337,17 @@ func (w *Writer) DropAllTables(ctx context.Context) error {
 // readCleanupObjects reads [cleanupObjectsQuery] through q, over database, or
 // over the connection's current database where database is empty. Each object
 // comes with the statement that drops it, qualified with its database, and a
-// materialized view's storage table with the view that owns it.
+// materialized view's storage table with the view that owns it
+// ([viewStorageRead.cleanupOwners]).
 func readCleanupObjects(ctx context.Context, q dbreset.Querier, database string) ([]cleanupObject, error) {
+	storages, err := readViewStorageObjects(ctx, q, database)
+	if err != nil {
+		return nil, err
+	}
+	owners, err := storages.cleanupOwners()
+	if err != nil {
+		return nil, err
+	}
 	rows, err := q.QueryContext(ctx, cleanupObjectsQuery, database, database)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: list objects to drop: %w", err)
@@ -348,15 +355,11 @@ func readCleanupObjects(ctx context.Context, q dbreset.Querier, database string)
 	defer rows.Close()
 
 	var objects []cleanupObject
-	owners := make(map[string]string)
 	for rows.Next() {
-		var database, name, engine, createSQL, uuid, databaseEngine string
+		var database, name, engine, createSQL string
 		var dependentDatabases, dependentNames []string
-		if err := rows.Scan(&database, &name, &engine, &createSQL, &dependentDatabases, &dependentNames, &uuid, &databaseEngine); err != nil {
+		if err := rows.Scan(&database, &name, &engine, &createSQL, &dependentDatabases, &dependentNames); err != nil {
 			return nil, fmt.Errorf("clickhouse: scan object to drop: %w", err)
-		}
-		if storage := viewStorageName(engine, createSQL, name, uuid, databaseEngine); storage != "" {
-			owners[storage] = name
 		}
 		dropKind, priority := cleanupDropKind(engine, createSQL)
 		object := cleanupObject{
@@ -385,50 +388,14 @@ func readCleanupObjects(ctx context.Context, q dbreset.Querier, database string)
 	return objects, nil
 }
 
-// viewStorageName names the storage table a materialized view owns, from the
-// view's row of [cleanupObjectsQuery], and returns "" for every other object
-// and for a view that owns none.
-//
-// A view owns storage only when its stored statement carries a storage
-// engine rather than a TO target. Measured on 26.11 and 24.10, the server
-// stores a view created with ENGINE, and one created with TO INNER UUID,
-// with `ENGINE = ...` and no TO, and a view created with TO <table> with
-// that TO, whatever the target is called: a view whose target is a table
-// the user named ".inner_id.<the view's UUID>", or ".inner.<the view's name>"
-// in an Ordinary database, owns no storage, and the table is the user's.
-//
-// The name comes from the engine of the view's database: an Ordinary
-// database names the storage ".inner.<the view's name>", and every other
-// database that gives the view a UUID, Atomic and Replicated, names it
-// ".inner_id.<the view's UUID>". Measured on both lines, an Ordinary database
-// gives every object the UUID of zeros, and a view of another engine with
-// that UUID has no storage name to derive.
-func viewStorageName(engine, createSQL, name, uuid, databaseEngine string) string {
-	if engine != "MaterializedView" {
-		return ""
-	}
-	if _, storageEngine := storedViewStorage(createSQL); !storageEngine {
-		return ""
-	}
-	switch {
-	case databaseEngine == ordinaryDatabaseEngine:
-		return ordinaryStoragePrefix + name
-	case uuid != zeroUUID:
-		return innerStoragePrefix + uuid
-	default:
-		return ""
-	}
-}
-
-// innerStoragePrefix and the UUID of a materialized view name the table that
-// holds its rows in a database that gives the view a UUID, and
-// ordinaryStoragePrefix and the view's name name it in an Ordinary database,
-// which gives every object the UUID zeroUUID ([viewStorageName]).
+// innerStoragePrefix and the UUID of a materialized view name the table the
+// server creates for its rows in a database that gives the view a UUID, and
+// ordinaryStoragePrefix and the view's name name it in a database that gives
+// every object the UUID zeroUUID, Ordinary or Memory ([ownedViewStorage]).
 const (
-	innerStoragePrefix     = ".inner_id."
-	ordinaryStoragePrefix  = ".inner."
-	ordinaryDatabaseEngine = "Ordinary"
-	zeroUUID               = "00000000-0000-0000-0000-000000000000"
+	innerStoragePrefix    = ".inner_id."
+	ordinaryStoragePrefix = ".inner."
+	zeroUUID              = "00000000-0000-0000-0000-000000000000"
 )
 
 // storagePriority ranks a materialized view's storage table before every
@@ -509,8 +476,9 @@ var resetObjectKinds = map[databaseRealmObjectKind]string{
 
 // ResetObjects lists what a reset of the database drops, through the query the
 // realm reset a replay runs: every persistent object in it, sorted by name. A
-// materialized view's `.inner` table is left out, since it goes with the view,
-// which is listed. The reset a rehearsal runs drops the views and tables of
+// materialized view's storage table is left out, since it goes with the view,
+// which is listed ([viewStorageOwners]); a user's table named like one is
+// listed. The reset a rehearsal runs drops the views and tables of
 // these. An object the realm reset cannot classify is named by its engine, and
 // that reset refuses the database anyway. The scope is PostgreSQL's and is not
 // read.
@@ -524,6 +492,14 @@ func (w *Writer) ResetObjects(ctx context.Context, _ dbreset.Scope) ([]dbreset.O
 			return nil, fmt.Errorf("clickhouse: read current database: %w", err)
 		}
 	}
+	storages, err := readViewStorageObjects(ctx, w.db, database)
+	if err != nil {
+		return nil, err
+	}
+	owners, err := storages.cleanupOwners()
+	if err != nil {
+		return nil, err
+	}
 	rows, err := w.db.QueryContext(ctx, databaseRealmObjectsQuery, database)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: list persistent objects in database %q: %w", database, err)
@@ -535,7 +511,7 @@ func (w *Writer) ResetObjects(ctx context.Context, _ dbreset.Scope) ([]dbreset.O
 		if err := rows.Scan(&object.name, &object.engine, &object.createSQL); err != nil {
 			return nil, fmt.Errorf("clickhouse: scan persistent object in database %q: %w", database, err)
 		}
-		if strings.HasPrefix(object.name, ".inner") {
+		if _, storage := owners[object.name]; storage {
 			continue
 		}
 		kind, known := resetObjectKinds[classifyDatabaseRealmObject(object.engine, object.createSQL)]

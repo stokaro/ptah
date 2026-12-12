@@ -36,7 +36,7 @@ import (
 // that any unanticipated view-style engine still gets filtered out even if it
 // somehow matches a MergeTree pattern. The allowlist alone is not enough for
 // materialized views, whose own storage table is a real MergeTree table; see
-// materializedViewInnerTablesSubquery.
+// Reader.viewStorageTables.
 
 // Reader reads schema information from a ClickHouse server.
 //
@@ -105,11 +105,15 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		return nil, err
 	}
 
-	tables, constraints, err := r.readTables(ctx, dbName)
+	storage, err := r.viewStorageTables(ctx, dbName)
+	if err != nil {
+		return nil, err
+	}
+	tables, constraints, err := r.readTables(ctx, dbName, storage)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read tables: %w", err)
 	}
-	indexes, indexKnowledge, err := r.readSkippingIndexes(ctx, dbName)
+	indexes, indexKnowledge, err := r.readSkippingIndexes(ctx, dbName, storage)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read indexes: %w", err)
 	}
@@ -267,57 +271,34 @@ func (r *Reader) readRowPolicyState(ctx context.Context, dbName string, schema *
 	return err
 }
 
-// materializedViewInnerTablesSubquery names the tables ClickHouse creates for
-// the materialized views in one database: each view's storage, and the
-// temporary table a refresh writes.
+// viewStorageTables names the tables of dbName the server keeps for its
+// materialized views: the storage of each view that owns one, and the table a
+// refresh of each view writes. The table read and the index read leave them
+// out.
 //
 // A materialized view declared with a storage clause rather than a TO target
 // owns a real MergeTree table, and that table is in the same database with the
 // same engine as a table the user declared. Measured on server 26.7.3.19,
 // creating two materialized views left system.tables reporting
 // ".inner_id.<uuid>" MergeTree rows next to "users", so the table read has to
-// subtract them by name or every materialized view arrives as a table nobody
-// declared -- and, once planning followed, as a DROP TABLE for the storage of a
-// view the desired schema still asks for.
+// subtract them or every materialized view arrives as a table nobody declared
+// -- and, once planning followed, as a DROP TABLE for the storage of a view
+// the desired schema still asks for.
 //
-// Which spelling the storage has is decided per view, by the view's own row,
-// not by emitting both. A database engine of Atomic gives every table a UUID and
-// names the storage ".inner_id.<the view's uuid>"; an Ordinary database leaves
-// the UUID at all zeros and names it ".inner.<view name>". Measured on both ends
-// of the range this preset covers, 26.7.3.19 and 24.10.4.191:
+// Which table that is, is decided per view the way the cleanup decides it
+// ([viewStorageOwners]): from the view's stored statement, which carries a TO
+// target for a view that owns no storage and the UUID of its storage for one
+// that does. A name is not enough. A leading dot is legal in a quoted
+// ClickHouse name, and measured on 24.10 and 26.11 both accept
 //
-//	database engine   system.tables rows for a view named "mv"
-//	Atomic            mv (uuid a5bb…)  .inner_id.a5bb…  (uuid of its own)
-//	Ordinary          mv (uuid 0000…)  .inner.mv        (uuid 0000…)
+//	CREATE TABLE `.inner_id.<uuid>` (x UInt64) ENGINE = MergeTree ORDER BY x
+//	CREATE MATERIALIZED VIEW mvc UUID '<uuid>' TO `.inner_id.<uuid>` AS SELECT x FROM src
 //
-// Subtracting both spellings unconditionally deletes a real table from the read.
-// A leading dot is legal in a quoted ClickHouse name, and on the same servers
-//
-//	CREATE TABLE `.inner.mv` (x UInt64) ENGINE = MergeTree ORDER BY x
-//
-// succeeds in an Atomic database alongside the view "mv" whose storage is
-// ".inner_id.<uuid>". The union arm invented ".inner.mv" and filtered that
-// user table out of both the table read and the index read.
-//
-// The set stays derived from the materialized views themselves rather than from
-// a leading-dot name pattern, so a declared table is never dropped from the read
-// merely for how it is spelled.
-//
-// One case this still cannot separate, and it is a derivation rather than an
-// answer: in an ORDINARY database a materialized view "mv" created with
-// TO <target> owns no storage, and ".inner.mv" is nevertheless exactly what a
-// storage-owning view of that name would be called. Measured on 26.7.3.19, both
-// statements are accepted and the target may even be that table:
-//
-//	CREATE TABLE wf9d_ord2.`.inner.mv` (c UInt64) ENGINE = MergeTree ORDER BY tuple()
-//	CREATE MATERIALIZED VIEW wf9d_ord2.mv TO wf9d_ord2.`.inner.mv` AS SELECT …
-//
-// so a real table spelled that way is subtracted from the table and index reads.
-// system.tables on 26.7.3.19 answers this exactly, with target_database and
-// target_table, and the read cannot use them: 24.10.4.191's system.tables has 34
-// columns and neither of those two, and naming a column a supported server does
-// not have turns a working read into an error. An Atomic database is unaffected
-// -- the derived name carries the view's own UUID.
+// so the table a view writes TO can carry the name the server would give the
+// view's storage, and it is the user's table. A table can also take the name
+// of a storage that was renamed away, and the storage keeps its UUID under its
+// new name. Subtracted by name, each is missing from the read, a plan creates
+// a table that exists, and a plan never removes one the declaration dropped.
 //
 // A refreshable view adds one more table while a refresh runs. The refresh
 // writes into ".tmp.inner_id.<the view's uuid>" and then exchanges it with the
@@ -326,30 +307,34 @@ func (r *Reader) readRowPolicyState(ctx context.Context, dbName string, schema *
 // its own UUID, and it exists only for the duration of the refresh. A read that
 // meets it reports a table nobody declared, and a read that catches it while it
 // is being created refuses its empty engine. So the set holds that name too,
-// derived from the view's UUID like the storage name. An Ordinary database
-// needs no such name: both servers refuse a refreshable view there unless it
-// is APPEND, and an APPEND refresh inserts into the target directly.
+// derived from the view's UUID. A database that gives the view no UUID needs
+// no such name: both servers refuse a refreshable view in an Ordinary database
+// unless it is APPEND, and an APPEND refresh inserts into the target directly.
 //
-// The cleanup (DropAllTables and the cleanup catalog) does not use this
-// expression. It reads each view's create_table_query, which both lines store
-// with the TO clause of a view created TO a table and without one for a view
-// that owns storage, and the engine of its database, so it names the storage of
-// exactly the views that own one.
-const materializedViewInnerTablesSubquery = `
-		SELECT arrayJoin(` + innerTableNamesExpression + `)
-		FROM system.tables
-		WHERE database = ? AND engine = 'MaterializedView'
-`
+// A session that may not set [storageUUIDSettings] reads without it, and the
+// storage of each view is then the table under the name the server gave it.
+// The read drops nothing, so a read-only user can still describe a database;
+// the cleanup refuses there instead ([viewStorageRead.cleanupOwners]).
+func (r *Reader) viewStorageTables(ctx context.Context, dbName string) (map[string]bool, error) {
+	read, err := readViewStorageObjects(ctx, r.db, dbName)
+	if err != nil {
+		return nil, err
+	}
+	tables := make(map[string]bool)
+	for table := range viewStorageOwners(read.objects) {
+		tables[table] = true
+	}
+	for _, object := range read.objects {
+		if object.engine == "MaterializedView" && object.uuid != zeroUUID {
+			tables[refreshTablePrefix+object.uuid] = true
+		}
+	}
+	return tables, nil
+}
 
-// innerTableNamesExpression names the tables ClickHouse keeps for the
-// materialized-view row it is evaluated over, choosing the spelling the row's
-// own database engine uses: the view's storage, and in an Atomic database the
-// temporary table a refresh writes.
-const innerTableNamesExpression = `if(
-		         uuid = toUUID('00000000-0000-0000-0000-000000000000'),
-		         [concat('.inner.', name)],
-		         [concat('.inner_id.', toString(uuid)), concat('.tmp.inner_id.', toString(uuid))]
-		       )`
+// refreshTablePrefix and the UUID of a refreshable materialized view name the
+// table a refresh writes before it exchanges it with the view's target.
+const refreshTablePrefix = ".tmp.inner_id."
 
 func (r *Reader) resolveDatabaseName(ctx context.Context) (string, error) {
 	if r.schema != "" {
@@ -362,14 +347,15 @@ func (r *Reader) resolveDatabaseName(ctx context.Context) (string, error) {
 	return name, nil
 }
 
-// readTables reads the tables of dbName, and the CHECK constraints their
-// CREATE TABLE statements list.
-func (r *Reader) readTables(ctx context.Context, dbName string) ([]catalog.Table, []catalog.Constraint, error) {
+// readTables reads the tables of dbName but those in storage
+// ([Reader.viewStorageTables]), and the CHECK constraints their CREATE TABLE
+// statements list.
+func (r *Reader) readTables(ctx context.Context, dbName string, storage map[string]bool) ([]catalog.Table, []catalog.Constraint, error) {
 	columnsByTable, err := r.readColumnsByTable(ctx, dbName)
 	if err != nil {
 		return nil, nil, fmt.Errorf("clickhouse: read columns: %w", err)
 	}
-	listed, err := r.listTables(ctx, dbName)
+	listed, err := r.listTables(ctx, dbName, storage)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -426,8 +412,8 @@ const readTableEnginesPredicate = `
 `
 
 // listTables reads the tables of dbName whose engine stores rows, leaving out
-// the storage of materialized views.
-func (r *Reader) listTables(ctx context.Context, dbName string) ([]tableRow, error) {
+// the tables in storage.
+func (r *Reader) listTables(ctx context.Context, dbName string, storage map[string]bool) ([]tableRow, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT name, comment, sorting_key, primary_key,
 		       engine_full, partition_key, sampling_key, create_table_query
@@ -436,9 +422,8 @@ func (r *Reader) listTables(ctx context.Context, dbName string) ([]tableRow, err
 		  AND is_temporary = 0
 		  AND (`+readTableEnginesPredicate+`)
 		  AND engine NOT LIKE '%View'
-		  AND name NOT IN (`+materializedViewInnerTablesSubquery+`)
 		ORDER BY name
-	`, dbName, dbName)
+	`, dbName)
 	if err != nil {
 		return nil, err
 	}
@@ -452,6 +437,9 @@ func (r *Reader) listTables(ctx context.Context, dbName string) ([]tableRow, err
 			&row.engineFull, &row.partitionKey, &row.samplingKey, &row.createQuery,
 		); err != nil {
 			return nil, err
+		}
+		if storage[row.name] {
+			continue
 		}
 		listed = append(listed, row)
 	}
@@ -752,7 +740,7 @@ func (r *Reader) skippingIndexTablePresent(ctx context.Context) (bool, error) {
 // system.data_skipping_indices lists every skipping index with its settings,
 // so a server that has it establishes them for the whole database, including
 // the absence of any index it does not list. Without it nothing is known.
-func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string) ([]catalog.Index, schemaext.Knowledge, error) {
+func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string, storage map[string]bool) ([]catalog.Index, schemaext.Knowledge, error) {
 	// system.data_skipping_indices was added in 21.x; on very old servers it
 	// is absent. Feature-detect by probing system.tables before querying so
 	// real failures aren't swallowed by an error-substring sniff.
@@ -772,7 +760,7 @@ func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string) ([]cata
 	// rather than degrading: every release line Ptah tests, 24.10 through 26.9,
 	// has it, and a read without it would have to report each index's settings
 	// as unknown.
-	// The same inner-table subtraction the table read applies: an index on a
+	// The same storage subtraction the table read applies: an index on a
 	// materialized view's storage belongs to a table this reader does not
 	// report, and an index whose TableName names nothing in the schema is a
 	// change the comparator cannot resolve.
@@ -780,9 +768,8 @@ func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string) ([]cata
 		SELECT table, name, expr, type_full, granularity
 		FROM system.data_skipping_indices
 		WHERE database = ?
-		  AND table NOT IN (`+materializedViewInnerTablesSubquery+`)
 		ORDER BY table, name
-	`, dbName, dbName)
+	`, dbName)
 	if err != nil {
 		return nil, schemaext.Knowledge{}, fmt.Errorf("read system.data_skipping_indices with its type_full column, "+
 			"which every release line Ptah tests (24.10 through 26.9) has; a server without it is not supported: %w", err)
@@ -797,6 +784,9 @@ func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string) ([]cata
 		)
 		if err := rows.Scan(&table, &name, &expr, &idxType, &granularity); err != nil {
 			return nil, schemaext.Knowledge{}, err
+		}
+		if storage[table] {
+			continue
 		}
 		settings, err := observedIndexSettings(idxType, granularity)
 		if err != nil {

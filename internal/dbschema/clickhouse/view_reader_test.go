@@ -52,6 +52,17 @@ func clickHouseViewReaderQuery(
 				"Current active users",
 			}},
 		}, nil
+	// The read of which table holds each materialized view's rows. The view
+	// keeps them in a storage table the table read does not list.
+	case strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil"):
+		return dbtest.QueryResult{
+			Columns: []string{"name", "uuid", "engine", "statement"},
+			Rows: [][]driver.Value{{
+				"user_counts", "u1", "MaterializedView",
+				"CREATE MATERIALIZED VIEW analytics.user_counts UUID 'u1' TO INNER UUID 's1' (`c` UInt64) " +
+					"ENGINE = MergeTree ORDER BY tuple() AS SELECT count() AS c FROM analytics.users",
+			}},
+		}, nil
 	// The materialized-view read also selects create_table_query, because the
 	// refresh schedule of a refreshable view survives nowhere else
 	// (stokaro/ptah#1802). This row is a PLAIN view, so the statement carries
@@ -107,7 +118,8 @@ func clickHouseMaterializedViewReaderFailureQuery(
 	args []driver.NamedValue,
 ) (dbtest.QueryResult, error) {
 	if strings.Contains(query, "engine = 'MaterializedView'") &&
-		!strings.Contains(query, "engine LIKE '%MergeTree'") {
+		!strings.Contains(query, "engine LIKE '%MergeTree'") &&
+		!strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil") {
 		return dbtest.QueryResult{}, fmt.Errorf("catalog unavailable")
 	}
 	return clickHouseViewReaderQuery(query, args)
@@ -121,16 +133,16 @@ func TestReaderReadSchema_LoadsPlainViews(t *testing.T) {
 	schema, err := reader.ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
-	// Nine: the five catalog reads this test has always made, the two RBAC
+	// Eleven: the five catalog reads this test has always made, the two RBAC
 	// reads — system.roles and system.grants — that a ClickHouse reader makes
 	// because the dialect carries capability.RoleManagement,
-	// system.row_policies, which it now makes for capability.RowLevelSecurity
-	// (stokaro/ptah#1736), and system.view_refreshes, which tells a refreshable
-	// materialized view from a plain one (stokaro/ptah#1802). The count is
-	// asserted rather than ignored because it is what would catch the reader
-	// issuing one statement per role, per policy — or per view
-	// (stokaro/ptah#1025).
-	c.Assert(db.QueryCount(), qt.Equals, 10)
+	// system.row_policies, which it makes for capability.RowLevelSecurity
+	// (stokaro/ptah#1736), system.view_refreshes, which tells a refreshable
+	// materialized view from a plain one (stokaro/ptah#1802), and the read of
+	// which table holds each materialized view's rows. The count is asserted
+	// rather than ignored because it is what would catch the reader issuing one
+	// statement per role, per policy — or per view (stokaro/ptah#1025).
+	c.Assert(db.QueryCount(), qt.Equals, 11)
 	c.Assert(schema.Views, qt.DeepEquals, []catalog.View{{
 		Name:        "active_users",
 		Body:        "SELECT id, name FROM users WHERE active = true",

@@ -1,9 +1,13 @@
 package clickhouse
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+
+	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 
 	"ptah.run/catalog"
 	"ptah.run/core/objectidentity"
@@ -12,6 +16,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
+	"ptah.run/internal/dbreset"
 	"ptah.run/internal/lexer"
 )
 
@@ -131,6 +136,8 @@ func storedViewStorage(statement string) (string, bool) {
 		case depth != 0, objectNamePart(tokens, i):
 		case token.MatchIdentifierValue("AS"):
 			return "", false
+		case innerUUIDClause(tokens, i):
+			// TO INNER UUID names the storage's UUID and is not a target.
 		case token.MatchIdentifierValue("TO") && i+1 < len(tokens):
 			return "TO " + strings.TrimSpace(statement[tokens[i+1].Start:tokens[viewClauseEnd(tokens, i+1, true)].Start]), false
 		case token.MatchIdentifierValue("ENGINE") && i+2 < len(tokens) && tokens[i+1].MatchOperatorValue("="):
@@ -198,4 +205,208 @@ func tokenValues(text string) []string {
 		values = append(values, token.Value)
 	}
 	return values
+}
+
+// innerUUIDClause reports whether tokens[i] begins `TO INNER UUID '<uuid>'`,
+// the clause that names the UUID of the table a materialized view keeps its
+// rows in. A view is created with it, and the server writes it into the stored
+// statement of every view that owns storage in a database that gives tables a
+// UUID when the read sets [storageUUIDSettings]. It is part of the storage the
+// view owns, not a TO target: the view still states its engine after it.
+func innerUUIDClause(tokens []lexer.Token, i int) bool {
+	return i+3 < len(tokens) && tokens[i].MatchIdentifierValue("TO") && tokens[i+1].MatchIdentifierValue("INNER") &&
+		tokens[i+2].MatchIdentifierValue("UUID") && tokens[i+3].Type == lexer.TokenString &&
+		strings.HasPrefix(tokens[i+3].Value, "'")
+}
+
+// storedInnerUUID returns the UUID a stored CREATE MATERIALIZED VIEW names in
+// its TO INNER UUID clause ([innerUUIDClause]), and "" for a statement without
+// one.
+func storedInnerUUID(statement string) string {
+	tokens := engineFullTokens(statement)
+	depth := 0
+	for i, token := range tokens {
+		switch {
+		case token.MatchOperatorValue("("):
+			depth++
+		case token.MatchOperatorValue(")"):
+			depth--
+		case depth != 0, objectNamePart(tokens, i):
+		case token.MatchIdentifierValue("AS"):
+			return ""
+		case innerUUIDClause(tokens, i):
+			return strings.Trim(tokens[i+3].Value, "'")
+		}
+	}
+	return ""
+}
+
+// viewStorageQuery lists every persistent object of a database with its UUID
+// and engine, and the stored statement of each materialized view. An empty
+// database parameter stands for the connection's current database.
+// [readViewStorageObjects] runs it with [storageUUIDSettings].
+const viewStorageQuery = `
+	SELECT name, toString(uuid), engine, if(engine = 'MaterializedView', create_table_query, '')
+	FROM system.tables
+	WHERE database = if(? = '', currentDatabase(), ?)
+	  AND is_temporary = 0
+	ORDER BY name`
+
+// storageUUIDSettings makes the server write the UUID of a materialized
+// view's storage into the view's stored statement. Measured on 24.10 and
+// 26.11, a view that owns storage in an Atomic database is stored as
+// `CREATE MATERIALIZED VIEW db.mv UUID '<view>' TO INNER UUID '<storage>' (...)
+// ENGINE = ...`, and the table that holds its rows reports the UUID
+// <storage>, whatever it is called. A view created with TO <table>, every
+// view of a database that gives tables no UUID, Ordinary or Memory, and a
+// refreshable view, whose refresh exchanges its storage for a new table, are
+// stored without the clause.
+const storageUUIDSettings = `
+	SETTINGS show_table_uuid_in_table_create_query_if_not_nil = 1`
+
+// catalogObject is one row of [viewStorageQuery].
+type catalogObject struct {
+	name, uuid, engine, statement string
+}
+
+// viewStorageRead is what [readViewStorageObjects] read: the objects of the
+// database, and the server's refusal of [storageUUIDSettings], nil where the
+// read set it.
+type viewStorageRead struct {
+	objects []catalogObject
+	refused error
+}
+
+// readViewStorageObjects reads [viewStorageQuery] through q over database,
+// with [storageUUIDSettings]. A session that may not change a setting, at
+// readonly = 1 or under a constraint on that one, refuses the clause with code
+// 164 or 452; the read then goes without it and records the refusal, and each
+// view's storage is named as the server names it when it creates the view
+// ([ownedViewStorage]).
+func readViewStorageObjects(ctx context.Context, q dbreset.Querier, database string) (viewStorageRead, error) {
+	var read viewStorageRead
+	rows, err := q.QueryContext(ctx, viewStorageQuery+storageUUIDSettings, database, database)
+	if exception, ok := errors.AsType[*clickhousedriver.Exception](err); ok && slices.Contains(settingRefusedCodes, exception.Code) {
+		read.refused = err
+		rows, err = q.QueryContext(ctx, viewStorageQuery, database, database)
+	}
+	if err != nil {
+		return viewStorageRead{}, fmt.Errorf("clickhouse: read the storage of materialized views: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var object catalogObject
+		if err := rows.Scan(&object.name, &object.uuid, &object.engine, &object.statement); err != nil {
+			return viewStorageRead{}, fmt.Errorf("clickhouse: scan the storage of materialized views: %w", err)
+		}
+		read.objects = append(read.objects, object)
+	}
+	if err := rows.Err(); err != nil {
+		return viewStorageRead{}, fmt.Errorf("clickhouse: iterate the storage of materialized views: %w", err)
+	}
+	return read, nil
+}
+
+// cleanupOwners returns [viewStorageOwners] for a cleanup, which drops what it
+// returns, and refuses where the read could not ask the server which table a
+// view keeps its rows in. Without [storageUUIDSettings], the storage of a view
+// in a database that gives it a UUID is known only by the name the server
+// gave it, and a user's table can hold that name after the storage was
+// renamed away, so a drop by that name can drop the user's table. A database
+// that gives every object the UUID of zeros needs no setting: the server
+// itself finds the storage there by its name.
+func (r viewStorageRead) cleanupOwners() (map[string]string, error) {
+	if r.refused != nil {
+		for _, object := range r.objects {
+			if storage, owns := ownedViewStorage(object); owns && storage.uuid == "" && object.uuid != zeroUUID {
+				return nil, fmt.Errorf(
+					"clickhouse: cannot tell which table holds the rows of materialized view %q: "+
+						"the session refused show_table_uuid_in_table_create_query_if_not_nil, "+
+						"and a table under the name of the view's storage may be another table: %w",
+					object.name, r.refused,
+				)
+			}
+		}
+	}
+	return viewStorageOwners(r.objects), nil
+}
+
+// settingRefusedCodes are the codes a session refuses a query's SETTINGS
+// clause with: READONLY and SETTING_CONSTRAINT_VIOLATION.
+var settingRefusedCodes = []int32{164, 452}
+
+// viewStorageOwners returns, for each table of objects that holds the rows of
+// a materialized view of objects, the name of that view. The reader leaves
+// these tables out of what it describes, and the cleanup drops each before
+// its view and with it.
+//
+// A table is a view's storage only where the server says so
+// ([ownedViewStorage]): by its UUID where the view's statement names one, and
+// by the name the server gives the storage otherwise. A name alone is not
+// evidence where a UUID is: measured on 24.10 and 26.11, RENAME TABLE moves a
+// view's storage to another name with its UUID, the view keeps writing into
+// it, and a user's table can then take the name the storage had. A view
+// created with TO <table> owns no storage, whatever its target is called.
+func viewStorageOwners(objects []catalogObject) map[string]string {
+	byUUID := make(map[string]string, len(objects))
+	names := make(map[string]bool, len(objects))
+	for _, object := range objects {
+		names[object.name] = true
+		if object.uuid != zeroUUID {
+			byUUID[object.uuid] = object.name
+		}
+	}
+	owners := make(map[string]string)
+	for _, object := range objects {
+		storage, owns := ownedViewStorage(object)
+		switch {
+		case !owns:
+		case storage.uuid != "":
+			if name, found := byUUID[storage.uuid]; found {
+				owners[name] = object.name
+			}
+		case names[storage.name]:
+			owners[storage.name] = object.name
+		}
+	}
+	return owners
+}
+
+// viewStorage identifies the table a materialized view keeps its rows in: by
+// its UUID, or where the view's statement names none, by its name.
+type viewStorage struct {
+	uuid, name string
+}
+
+// ownedViewStorage identifies the storage a materialized view owns, and
+// reports false for every other object and for a view that owns none.
+//
+// A view owns storage only when its stored statement carries a storage
+// engine rather than a TO target. Measured on 26.11 and 24.10, the server
+// stores a view created with ENGINE, and one created with TO INNER UUID, with
+// `ENGINE = ...` and no TO target, and a view created with TO <table> with
+// that TO, whatever the target is called.
+//
+// The storage is the table whose UUID the statement's TO INNER UUID names
+// ([storageUUIDSettings]). A view whose statement names none keeps its rows in
+// the table the server names after it: measured on both lines,
+// ".inner.<the view's name>" in a database that gives the view the UUID of
+// zeros, Ordinary and Memory alike, and ".inner_id.<the view's UUID>" in one
+// that gives it a UUID, for a refreshable view and where the read could not
+// set [storageUUIDSettings].
+func ownedViewStorage(object catalogObject) (viewStorage, bool) {
+	if object.engine != "MaterializedView" {
+		return viewStorage{}, false
+	}
+	if _, engine := storedViewStorage(object.statement); !engine {
+		return viewStorage{}, false
+	}
+	switch inner := storedInnerUUID(object.statement); {
+	case inner != "":
+		return viewStorage{uuid: inner}, true
+	case object.uuid == zeroUUID:
+		return viewStorage{name: ordinaryStoragePrefix + object.name}, true
+	default:
+		return viewStorage{name: innerStoragePrefix + object.uuid}, true
+	}
 }

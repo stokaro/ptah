@@ -2,48 +2,17 @@ package clickhouse_test
 
 import (
 	"database/sql/driver"
+	"slices"
 	"strings"
 	"testing"
 
+	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/catalog"
 	"ptah.run/internal/dbschema/clickhouse"
 	"ptah.run/internal/dbschema/dbtest"
 )
-
-// innerStorageNameExpression is the expression the reader subtracts by, spelled
-// out here rather than imported so the test pins SQL a reader would have to
-// change on purpose.
-//
-// One row of system.tables, one storage name. Which spelling that is follows the
-// database engine, and the materialized view's own row says which: an Atomic
-// database gives the view a UUID and names its storage ".inner_id.<that uuid>",
-// an Ordinary database leaves the UUID at all zeros and names it
-// ".inner.<view name>". Measured on 26.7.3.19 and on 24.10.4.191, the two ends
-// of the range this preset covers.
-//
-// Emitting both spellings for every view subtracts a name no view owns. A
-// leading dot is legal in a quoted ClickHouse name, so a real table can be
-// called ".inner.user_counts" in an Atomic database where the view "user_counts"
-// stores its rows elsewhere -- and that table then disappears from the table
-// read, from the index read, and from what DropAllTables destroys.
-//
-// An Atomic view also names ".tmp.inner_id.<that uuid>", the table a refresh
-// writes before it exchanges it with the view's target. Measured on 26.9.21.9 and
-// 24.10.4.191, the table exists while a refresh runs. Both servers refuse a
-// refreshable view in an Ordinary database unless it is APPEND, which writes
-// into the target directly, so the Ordinary arm has no such name.
-//
-// The Atomic half of that is pinned live, in
-// TestInnerTableSubtractionKeepsADeclaredDotNameLive and
-// TestReadDuringARefreshLeavesItsTemporaryTableOutLive. The Ordinary half is
-// not: Ordinary is deprecated and needs allow_deprecated_database_ordinary to
-// create at all, so this text is what holds that arm in place.
-const innerStorageNameExpression = `if(
-		         uuid = toUUID('00000000-0000-0000-0000-000000000000'),
-		         [concat('.inner.', name)],
-		         [concat('.inner_id.', toString(uuid)), concat('.tmp.inner_id.', toString(uuid))]
-		       )`
 
 // clickHouseIndexPresentReaderQuery answers like clickHouseViewReaderQuery but
 // reports system.data_skipping_indices as present, so the index read is issued
@@ -67,41 +36,153 @@ func clickHouseIndexPresentReaderQuery(
 	}
 }
 
-func recordingClickHouseReaderQuery(recorded *[]string) dbtest.QueryHandler {
+// storageReaderQuery answers the reader of database analytics with the
+// objects storage lists to the read of the views' storage, a MergeTree table
+// for each name in tables, and one skipping index on each of those tables.
+func storageReaderQuery(storage []catalogRow, tables []string) dbtest.QueryHandler {
 	return func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
-		*recorded = append(*recorded, query)
-		return clickHouseIndexPresentReaderQuery(query, args)
-	}
-}
-
-func clickHouseQueriesContaining(recorded []string, needle string) []string {
-	var matched []string
-	for _, query := range recorded {
-		if !strings.Contains(query, needle) {
-			continue
+		switch {
+		case strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil"):
+			return storageQuery("analytics", storage...).result, nil
+		case strings.Contains(query, "engine LIKE '%MergeTree'"):
+			rows := make([][]driver.Value, 0, len(tables))
+			for _, table := range tables {
+				rows = append(rows, []driver.Value{
+					table, "", "x", "x", "MergeTree ORDER BY x SETTINGS index_granularity = 8192", "", "",
+					"CREATE TABLE analytics.`" + table + "` (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192",
+				})
+			}
+			return dbtest.QueryResult{Columns: []string{
+				"name", "comment", "sorting_key", "primary_key",
+				"engine_full", "partition_key", "sampling_key", "create_table_query",
+			}, Rows: rows}, nil
+		case strings.Contains(query, "FROM system.data_skipping_indices"):
+			rows := make([][]driver.Value, 0, len(tables))
+			for _, table := range tables {
+				rows = append(rows, []driver.Value{table, "idx", "x", "minmax", uint64(1)})
+			}
+			return dbtest.QueryResult{Columns: []string{"table", "name", "expr", "type_full", "granularity"}, Rows: rows}, nil
+		default:
+			return clickHouseIndexPresentReaderQuery(query, args)
 		}
-		matched = append(matched, query)
 	}
-	return matched
 }
 
-// TestReaderReadSchema_SubtractsInnerStorageByOneSpellingPerView pins that both
-// reads which subtract materialized-view storage pick the spelling from the
-// view's own row rather than subtracting every spelling a view might have had.
-func TestReaderReadSchema_SubtractsInnerStorageByOneSpellingPerView(t *testing.T) {
-	c := qt.New(t)
-	var recorded []string
-	db := dbtest.OpenOneConnection(t, recordingClickHouseReaderQuery(&recorded))
-	reader := clickhouse.NewClickHouseReader(db.SQL, "analytics")
+// TestReaderReadSchema_LeavesOutTheTablesTheServerKeepsForViews pins which
+// tables the table read and the index read leave out as the server's own for
+// a materialized view: the storage the view's stored statement names by UUID,
+// whatever it is called, the storage named after the view where the statement
+// names none, as for a refreshable view and in a database that gives every
+// object the UUID of zeros, and the table a refresh writes. A
+// table named like a view's storage is the user's table and is read: the TO
+// target of a view that owns no storage, and a table that took the name of a
+// storage renamed away. Subtracted by name, either is missing from the read,
+// and a plan creates a table that exists.
+func TestReaderReadSchema_LeavesOutTheTablesTheServerKeepsForViews(t *testing.T) {
+	tests := []struct {
+		name    string
+		storage []catalogRow
+		tables  []string
+		want    []string
+	}{
+		{
+			name: "a storage renamed away and a table under its former name",
+			storage: []catalogRow{
+				withUUID(cleanupRow(".inner_id.u1", "MergeTree", ""), "u9"),
+				storedAs(withUUID(cleanupRow("mv", "MaterializedView", ""), "u1"),
+					"CREATE MATERIALIZED VIEW analytics.mv UUID 'u1' TO INNER UUID 's1' (`x` UInt64) ENGINE = MergeTree ORDER BY x AS SELECT x FROM analytics.src"),
+				withUUID(cleanupRow("renamed", "MergeTree", ""), "s1"),
+				withUUID(cleanupRow("src", "MergeTree", ""), "u4"),
+			},
+			tables: []string{".inner_id.u1", "renamed", "src"},
+			want:   []string{".inner_id.u1", "src"},
+		},
+		{
+			name: "a TO target named like the view's storage",
+			storage: []catalogRow{
+				withUUID(cleanupRow(".inner_id.u3", "MergeTree", ""), "s3"),
+				withUUID(cleanupRow("mvc", "MaterializedView",
+					"CREATE MATERIALIZED VIEW analytics.mvc UUID 'u3' TO analytics.`.inner_id.u3` (`x` UInt64) AS SELECT x FROM analytics.src"), "u3"),
+				withUUID(cleanupRow("src", "MergeTree", ""), "u4"),
+			},
+			tables: []string{".inner_id.u3", "src"},
+			want:   []string{".inner_id.u3", "src"},
+		},
+		{
+			name:    "a storage named after the view where every object has the UUID of zeros",
+			storage: ordinaryViewRows(),
+			tables:  []string{".inner.mvo", ".inner.mvt", "src"},
+			want:    []string{".inner.mvt", "src"},
+		},
+		{
+			name: "the table a refresh writes",
+			storage: []catalogRow{
+				withUUID(cleanupRow(".inner_id.u1", "MergeTree", ""), "s1"),
+				withUUID(cleanupRow(".tmp.inner_id.u1", "MergeTree", ""), "s7"),
+				storedAs(withUUID(cleanupRow("mv", "MaterializedView", ""), "u1"),
+					"CREATE MATERIALIZED VIEW analytics.mv UUID 'u1' REFRESH EVERY 1 HOUR (`x` UInt64) ENGINE = MergeTree ORDER BY x AS SELECT x FROM analytics.src"),
+				withUUID(cleanupRow("src", "MergeTree", ""), "u4"),
+			},
+			tables: []string{".inner_id.u1", ".tmp.inner_id.u1", "src"},
+			want:   []string{"src"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := dbtest.OpenOneConnection(t, storageReaderQuery(test.storage, test.tables))
 
-	_, err := reader.ReadSchemaContext(t.Context())
+			schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
+
+			c.Assert(err, qt.IsNil)
+			var indexed []string
+			for _, index := range schema.Indexes {
+				indexed = append(indexed, index.TableName)
+			}
+			c.Assert(clickHouseTableNames(schema), qt.DeepEquals, test.want)
+			c.Assert(slices.Compact(indexed), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestReaderReadSchema_ReadsOnASessionThatMayNotSetTheStorageRead pins the read
+// on a session that refuses the setting the read of the views' storage sets,
+// as readonly = 1 refuses every setting with code 164: the read goes without
+// it, and the storage of a view is the table under the name the server gave
+// it. A read-only user describes a database through this path. Without the
+// second read the whole read fails.
+func TestReaderReadSchema_ReadsOnASessionThatMayNotSetTheStorageRead(t *testing.T) {
+	c := qt.New(t)
+	storage := []catalogRow{
+		withUUID(cleanupRow(".inner_id.u1", "MergeTree", ""), "s1"),
+		storedAs(withUUID(cleanupRow("mv", "MaterializedView", ""), "u1"),
+			"CREATE MATERIALIZED VIEW analytics.mv UUID 'u1' (`x` UInt64) ENGINE = MergeTree ORDER BY x AS SELECT x FROM analytics.src"),
+		withUUID(cleanupRow("src", "MergeTree", ""), "u4"),
+	}
+	answer := storageReaderQuery(storage, []string{".inner_id.u1", "src"})
+	db := dbtest.OpenOneConnection(t, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+		switch {
+		case strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil"):
+			return dbtest.QueryResult{}, &clickhousedriver.Exception{Code: 164, Message: "Cannot modify setting in readonly mode"}
+		case strings.Contains(query, "if(engine = 'MaterializedView', create_table_query, '')"):
+			return storageQuery("analytics", storage...).result, nil
+		default:
+			return answer(query, args)
+		}
+	})
+
+	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
-	tableQueries := clickHouseQueriesContaining(recorded, "engine LIKE '%MergeTree'")
-	c.Assert(tableQueries, qt.HasLen, 1)
-	c.Assert(tableQueries[0], qt.Contains, innerStorageNameExpression)
+	c.Assert(clickHouseTableNames(schema), qt.DeepEquals, []string{"src"})
+}
 
-	indexQueries := clickHouseQueriesContaining(recorded, "FROM system.data_skipping_indices")
-	c.Assert(indexQueries, qt.HasLen, 1)
-	c.Assert(indexQueries[0], qt.Contains, innerStorageNameExpression)
+// clickHouseTableNames returns the names of the tables a read reported, in the
+// order the reader produced them.
+func clickHouseTableNames(schema *catalog.Database) []string {
+	names := make([]string, 0, len(schema.Tables))
+	for _, table := range schema.Tables {
+		names = append(names, table.Name)
+	}
+	return names
 }

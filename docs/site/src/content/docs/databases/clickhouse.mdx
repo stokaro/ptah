@@ -890,15 +890,35 @@ stays.
 
 On 24.10, `DROP VIEW` of a materialized view drops its storage table under the
 server's value whatever the statement's `SETTINGS` say, and so do both lines in
-an `Ordinary` database, so every cleanup drops that table first, with the
-clause: the reset, a scoped `schema clean` and the dev cleanup after a replay.
-A view owns storage when the server stores it with an engine rather than a `TO`
-target, as it stores a view created with `TO INNER UUID`. The storage is
-named `.inner_id.<the view's UUID>` in an `Atomic` database and
-`.inner.<the view's name>` in an `Ordinary` one. A view created with
-`TO <table>` owns no storage, whatever the table is called, so a table the
-user named like a storage table is dropped as a table, and a scoped clean that
-selects only the view keeps it.
+an `Ordinary` or a `Memory` database, so every cleanup drops that table first,
+with the clause: the reset, a scoped `schema clean` and the dev cleanup after a
+replay. A view owns storage when the server stores it with an engine rather
+than a `TO` target, as it stores a view created with `TO INNER UUID`.
+
+Ptah finds the storage by what the server reports, not by its name:
+
+- In a database that gives each object a UUID, such as `Atomic`, the server
+  keeps the view's statement with `TO INNER UUID '<uuid>'`, and the storage is
+  the table of that UUID under whatever name it has. After `RENAME TABLE` the
+  storage keeps its UUID, and a table the user then creates under its old name,
+  `.inner_id.<the view's UUID>`, is the user's table.
+- A refreshable view is kept without that clause, and its storage is the table
+  named `.inner_id.<the view's UUID>`.
+- An `Ordinary` or a `Memory` database gives every object the UUID of zeros,
+  and there the storage is `.inner.<the view's name>`.
+- A view created with `TO <table>` owns no storage, whatever the table is
+  called.
+
+A table that is not a view's storage is read by `db read` and the schema diff,
+is dropped as a table by the reset, and is kept by a scoped clean that selects
+only the view.
+
+Ptah asks for the UUID with the query setting
+`show_table_uuid_in_table_create_query_if_not_nil = 1`. A session that may not
+change settings (`readonly = 1`, or a `READONLY` constraint on that setting)
+refuses it. A read on such a session takes the storage by the name the server
+gives it. A cleanup refuses instead, before it drops anything, when a view in
+the database has a UUID, because a table under that name may be the user's.
 
 Before the history runs, the replay runs the cleanup's clause on the dev
 session itself, as `SELECT toUInt64(getSetting('readonly')) SETTINGS

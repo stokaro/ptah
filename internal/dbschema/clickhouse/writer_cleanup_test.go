@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -105,12 +106,14 @@ func TestWriterDropDatabaseRealm_DropsPersistentObjectsInDependencyOrder(t *test
 	for _, object := range objects {
 		listed = append(listed, []driver.Value{object[0], object[1], object[2]})
 	}
-	queries := append(
+	queries := slices.Concat(
 		databaseRealmPreflightQueries(database, privilegesQuery, "Atomic"),
-		sqlMockQuery{
-			sql:    databaseRealmObjectsQuery,
-			args:   queryArgs,
-			result: dbtest.QueryResult{Columns: []string{"name", "engine", "create_table_query"}, Rows: listed},
+		[]sqlMockQuery{
+			sqlMockQuery{
+				sql:    databaseRealmObjectsQuery,
+				args:   queryArgs,
+				result: dbtest.QueryResult{Columns: []string{"name", "engine", "create_table_query"}, Rows: listed},
+			},
 		},
 		databaseRealmInventoryQuery(database,
 			realmInventoryRow(database, objects[0][0], objects[0][1], objects[0][2], "i1"),
@@ -123,13 +126,15 @@ func TestWriterDropDatabaseRealm_DropsPersistentObjectsInDependencyOrder(t *test
 			realmInventoryRow(database, objects[7][0], objects[7][1], objects[7][2], "i8"),
 			realmInventoryRow(database, objects[8][0], objects[8][1], objects[8][2], "i9"),
 		),
-		databaseRealmGrantedQuery(privilegesQuery),
-		databaseRealmGlobalGrantedQuery(),
-		databaseRealmNoExternalDependencyQuery(database),
-		sqlMockQuery{
-			sql:    databaseRealmObjectsQuery,
-			args:   queryArgs,
-			result: dbtest.QueryResult{Columns: []string{"name", "engine", "create_table_query"}},
+		[]sqlMockQuery{
+			databaseRealmGrantedQuery(privilegesQuery),
+			databaseRealmGlobalGrantedQuery(),
+			databaseRealmNoExternalDependencyQuery(database),
+			sqlMockQuery{
+				sql:    databaseRealmObjectsQuery,
+				args:   queryArgs,
+				result: dbtest.QueryResult{Columns: []string{"name", "engine", "create_table_query"}},
+			},
 		},
 	)
 	execs := []sqlMockExec{
@@ -191,16 +196,20 @@ func TestWriterDropDatabaseRealm_VerifiesPersistentObjectsAreGone(t *testing.T) 
 			{"events", "MergeTree", "CREATE TABLE analytics.events (id UInt64) ENGINE = MergeTree ORDER BY id"},
 		},
 	}
-	queries := append(
+	queries := slices.Concat(
 		databaseRealmPreflightQueries(database, privilegesQuery, "Atomic"),
-		sqlMockQuery{sql: databaseRealmObjectsQuery, args: queryArgs, result: objectRows},
+		[]sqlMockQuery{
+			sqlMockQuery{sql: databaseRealmObjectsQuery, args: queryArgs, result: objectRows},
+		},
 		databaseRealmInventoryQuery(database,
 			realmInventoryRow(database, "events", "MergeTree", "CREATE TABLE analytics.events (id UInt64) ENGINE = MergeTree ORDER BY id", "i1"),
 		),
-		databaseRealmGrantedQuery(privilegesQuery),
-		databaseRealmGlobalGrantedQuery(),
-		databaseRealmNoExternalDependencyQuery(database),
-		sqlMockQuery{sql: databaseRealmObjectsQuery, args: queryArgs, result: objectRows},
+		[]sqlMockQuery{
+			databaseRealmGrantedQuery(privilegesQuery),
+			databaseRealmGlobalGrantedQuery(),
+			databaseRealmNoExternalDependencyQuery(database),
+			sqlMockQuery{sql: databaseRealmObjectsQuery, args: queryArgs, result: objectRows},
+		},
 	)
 	execs := []sqlMockExec{
 		{sql: "DROP TABLE IF EXISTS `analytics`.`events` SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"},
@@ -457,26 +466,30 @@ func TestWriterDropDatabaseRealm_PostCleanupVisibilityLossFailsClosed(t *testing
 	database := "analytics"
 	privilegesQuery := databaseRealmPrivilegesQuery(database)
 	queryArgs := []driver.NamedValue{{Ordinal: 1, Value: database}}
-	queries := append(
+	queries := slices.Concat(
 		databaseRealmPreflightQueries(database, privilegesQuery, "Atomic"),
-		sqlMockQuery{
-			sql:  databaseRealmObjectsQuery,
-			args: queryArgs,
-			result: dbtest.QueryResult{
-				Columns: []string{"name", "engine", "create_table_query"},
-				Rows: [][]driver.Value{
-					{"events", "MergeTree", "CREATE TABLE analytics.events (id UInt64) ENGINE = MergeTree ORDER BY id"},
+		[]sqlMockQuery{
+			sqlMockQuery{
+				sql:  databaseRealmObjectsQuery,
+				args: queryArgs,
+				result: dbtest.QueryResult{
+					Columns: []string{"name", "engine", "create_table_query"},
+					Rows: [][]driver.Value{
+						{"events", "MergeTree", "CREATE TABLE analytics.events (id UInt64) ENGINE = MergeTree ORDER BY id"},
+					},
 				},
 			},
 		},
 		databaseRealmInventoryQuery(database,
 			realmInventoryRow(database, "events", "MergeTree", "CREATE TABLE analytics.events (id UInt64) ENGINE = MergeTree ORDER BY id", "i1"),
 		),
-		sqlMockQuery{
-			sql: privilegesQuery,
-			result: dbtest.QueryResult{
-				Columns: []string{"result"},
-				Rows:    [][]driver.Value{{int64(0)}},
+		[]sqlMockQuery{
+			sqlMockQuery{
+				sql: privilegesQuery,
+				result: dbtest.QueryResult{
+					Columns: []string{"result"},
+					Rows:    [][]driver.Value{{int64(0)}},
+				},
 			},
 		},
 	)
@@ -497,15 +510,17 @@ func TestWriterDropDatabaseRealm_DropFailureStopsBeforeResidualVerification(t *t
 	database := "analytics"
 	dropErr := errors.New("drop failed")
 	privilegesQuery := databaseRealmPrivilegesQuery(database)
-	queries := append(
+	queries := slices.Concat(
 		databaseRealmPreflightQueries(database, privilegesQuery, "Atomic"),
-		sqlMockQuery{
-			sql:  databaseRealmObjectsQuery,
-			args: []driver.NamedValue{{Ordinal: 1, Value: database}},
-			result: dbtest.QueryResult{
-				Columns: []string{"name", "engine", "create_table_query"},
-				Rows: [][]driver.Value{
-					{"events", "MergeTree", "CREATE TABLE analytics.events (id UInt64) ENGINE = MergeTree ORDER BY id"},
+		[]sqlMockQuery{
+			sqlMockQuery{
+				sql:  databaseRealmObjectsQuery,
+				args: []driver.NamedValue{{Ordinal: 1, Value: database}},
+				result: dbtest.QueryResult{
+					Columns: []string{"name", "engine", "create_table_query"},
+					Rows: [][]driver.Value{
+						{"events", "MergeTree", "CREATE TABLE analytics.events (id UInt64) ENGINE = MergeTree ORDER BY id"},
+					},
 				},
 			},
 		},
@@ -535,14 +550,18 @@ func TestWriterDropDatabaseRealm_IsIdempotentWhenDatabaseIsEmpty(t *testing.T) {
 		args:   queryArgs,
 		result: dbtest.QueryResult{Columns: []string{"name", "engine", "create_table_query"}},
 	}
-	oneRun := append(
+	oneRun := slices.Concat(
 		databaseRealmPreflightQueries(database, privilegesQuery, "Atomic"),
-		emptyObjectsQuery,
+		[]sqlMockQuery{
+			emptyObjectsQuery,
+		},
 		databaseRealmInventoryQuery(database),
-		databaseRealmGrantedQuery(privilegesQuery),
-		databaseRealmGlobalGrantedQuery(),
-		databaseRealmNoExternalDependencyQuery(database),
-		emptyObjectsQuery,
+		[]sqlMockQuery{
+			databaseRealmGrantedQuery(privilegesQuery),
+			databaseRealmGlobalGrantedQuery(),
+			databaseRealmNoExternalDependencyQuery(database),
+			emptyObjectsQuery,
+		},
 	)
 	queries := append(append(make([]sqlMockQuery, 0), oneRun...), oneRun...)
 	db := openClickHouseSQLMock(t, c, queries, nil)
@@ -671,23 +690,15 @@ func databaseRealmVersionResult(version string) sqlMockQuery {
 
 // databaseRealmInventoryQuery is the reset's inventory of database, which
 // the realm cleanup drops from, answering rows ([realmInventoryRow]).
-func databaseRealmInventoryQuery(database string, rows ...[]driver.Value) sqlMockQuery {
-	return sqlMockQuery{
-		sql:    cleanupObjectsQuery,
-		args:   []driver.NamedValue{{Ordinal: 1, Value: database}, {Ordinal: 2, Value: database}},
-		result: dbtest.QueryResult{Columns: cleanupObjectsColumns, Rows: rows},
-	}
+func databaseRealmInventoryQuery(database string, rows ...catalogRow) []sqlMockQuery {
+	return cleanupQueries(database, rows...)
 }
 
-// realmInventoryRow is one row of the reset's inventory of database, an
-// Atomic database: an object whose UUID is uuid, which the objects named by
-// dependents in the same database need to load.
-func realmInventoryRow(database, name, engine, createSQL, uuid string, dependents ...string) []driver.Value {
-	databases := make([]string, 0, len(dependents))
-	for range dependents {
-		databases = append(databases, database)
-	}
-	return []driver.Value{database, name, engine, createSQL, databases, append(make([]string, 0), dependents...), uuid, "Atomic"}
+// realmInventoryRow is one object of database, an Atomic database: an object
+// whose UUID is uuid, which the objects named by dependents in the same
+// database need to load.
+func realmInventoryRow(database, name, engine, createSQL, uuid string, dependents ...string) catalogRow {
+	return withUUID(inDatabase(cleanupRow(name, engine, createSQL, dependents...), database), uuid)
 }
 
 func databaseRealmPreflightQueries(
