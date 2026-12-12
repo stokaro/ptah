@@ -427,9 +427,14 @@ func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.Schema
 }
 
 // constraintNamesOf answers the table node creates or changes and the
-// constraint names it gives on dialect: the named CHECKs of its columns, its
-// named constraints, and the name the render writes for a primary key of a
-// created table nobody named ([schemaprep.DerivedPrimaryKeyName]).
+// constraint names it gives on dialect: the named CHECKs and DEFAULTs of its
+// columns, its named constraints, and the name the render writes for a
+// primary key of a created table nobody named
+// ([schemaprep.DerivedPrimaryKeyName]). A DEFAULT is a constraint of its own
+// on SQL Server, added under its name in CREATE TABLE, in ADD COLUMN and in
+// ADD CONSTRAINT ... DEFAULT ... FOR ([ast.DefaultValue.ConstraintName]), so
+// it takes the name as a CHECK does. Measured on SQL Server 2025, CREATE TABLE
+// with CONSTRAINT df_x DEFAULT 0 fails with error 2714 beside a synonym df_x.
 func constraintNamesOf(node ast.Node, dialect string) (string, []string) {
 	var names []string
 	named := func(name string) {
@@ -441,6 +446,7 @@ func constraintNamesOf(node ast.Node, dialect string) (string, []string) {
 	case *ast.CreateTableNode:
 		for _, column := range node.Columns {
 			named(column.CheckName)
+			named(defaultConstraintName(column.Default))
 		}
 		for _, constraint := range node.Constraints {
 			named(constraint.Name)
@@ -455,6 +461,11 @@ func constraintNamesOf(node ast.Node, dialect string) (string, []string) {
 			case *ast.AddColumnOperation:
 				if operation.Column != nil {
 					named(operation.Column.CheckName)
+					named(defaultConstraintName(operation.Column.Default))
+				}
+			case *ast.AlterColumnOperation:
+				if operation.Action == ast.AlterColumnSetDefault {
+					named(defaultConstraintName(operation.Default))
 				}
 			case *ast.AddConstraintOperation:
 				if operation.Constraint != nil {
@@ -466,6 +477,15 @@ func constraintNamesOf(node ast.Node, dialect string) (string, []string) {
 	default:
 		return "", nil
 	}
+}
+
+// defaultConstraintName is the name a column default is added under, empty
+// for no default and for one the server names.
+func defaultConstraintName(value *ast.DefaultValue) string {
+	if value == nil {
+		return ""
+	}
+	return value.ConstraintName
 }
 
 // unnamedCreatedKey reports whether table declares a primary key nobody

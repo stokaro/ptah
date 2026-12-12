@@ -173,8 +173,9 @@ func newTableBesideASynonym(name string, table schemamodel.Table, fields ...sche
 
 // TestSQLServerNewTableBesideASynonymThePlanDrops_HappyPath adds a table whose
 // constraint takes the name of a synonym the plan drops: the CHECK of nt
-// (zsyn5u), the foreign key of t (zfksd) or the primary key of nt, under the
-// name the render writes for it (zsyn5p). A SQL schema file carries a key
+// (zsyn5u), the foreign key of t (zfksd), the DEFAULT of nt.n named df_x
+// (zdf), or the primary key of nt, under the name the render writes for it
+// (zsyn5p). A SQL schema file carries a key
 // nobody named on its column, and the rollback's removal of such a table
 // lists no constraint, so the name the render derives frees the synonym's. The plan drops the synonym ahead
 // of the table, and the rollback creates it again after it drops the table.
@@ -209,6 +210,16 @@ func TestSQLServerNewTableBesideASynonymThePlanDrops_HappyPath(t *testing.T) {
 			},
 			forward:  []string{"drop synonym dbo.fk_t_n_check", "create table t", "add fk_t_n_check"},
 			rollback: []string{"drop fk_t_n_check", "drop table t", "create synonym dbo.fk_t_n_check"},
+		},
+		{
+			name: "zdf: a DEFAULT named as the synonym", synonym: "df_x",
+			table: schemamodel.Table{StructName: "N", Name: "nt", PrimaryKey: []string{"id"}},
+			fields: []schemamodel.Field{
+				{StructName: "N", Name: "id", Type: "int", Primary: true},
+				{StructName: "N", Name: "n", Type: "int", Nullable: true, Default: "0", DefaultSet: true, DefaultConstraintName: "df_x"},
+			},
+			forward:  []string{"drop synonym dbo.df_x", "create table nt"},
+			rollback: []string{"drop table nt", "create synonym dbo.df_x"},
 		},
 		{
 			name: "zsyn5p: a primary key nobody named", synonym: "nt_pkey",

@@ -672,8 +672,8 @@ func TestMigrationsNameASQLServerCheckPastAForeignKeyName_HappyPath(t *testing.T
 // out, and runs the migration through a whole cycle: a CHECK named nt_n_check
 // (zsyn5), a CHECK nobody named, which derives nt_n_check (zsyn5u), and a
 // foreign key nobody named on t.n_check, which derives fk_t_n_check (zfksd),
-// and a primary key nobody named, which the render writes as nt_pkey
-// (zsyn5p). The up drops the synonym ahead of the table, and the down creates
+// a DEFAULT named df_x (zdf), and a primary key nobody named, which the
+// render writes as nt_pkey (zsyn5p). The up drops the synonym ahead of the table, and the down creates
 // it again after it drops the table. Created ahead of the table removals, the
 // synonym meets the constraint that still holds its name, the down fails with
 // error 2714, and the migration is left dirty.
@@ -708,6 +708,12 @@ func TestMigrationsReclaimASQLServerNameAfterTheConstraintThatHoldsIt_HappyPath(
 			table:       "CREATE TABLE t (id int PRIMARY KEY, n_check int REFERENCES u (id));\n",
 			constraints: []string{"t.fk_t_n_check F -> u (id)", "t.t_pkey PK (id)", "u.* PK (id)"},
 			holders:     []string{"SYNONYM dbo.fk_t_n_check"},
+		},
+		{
+			name: "zdf: a DEFAULT named as the synonym", synonym: "df_x",
+			table:       "CREATE TABLE nt (id int PRIMARY KEY, n int CONSTRAINT df_x DEFAULT 0);\n",
+			constraints: []string{"nt.df_x D n ((0))", "nt.nt_pkey PK (id)", "u.* PK (id)"},
+			holders:     []string{"SYNONYM dbo.df_x"},
 		},
 		{
 			name: "zsyn5p: a primary key nobody named", synonym: "nt_pkey",
