@@ -1624,15 +1624,11 @@ func dropTableCommand(dialect, name string) string {
 	return "DROP TABLE IF EXISTS " + name + dropSuffix(dialect)
 }
 
-// dropSuffix is what a DROP TABLE or DROP VIEW ends with on dialect: RESTRICT
-// where a drop refuses dependents, and otherwise the end of every drop of the
-// dialect's cleanup ([descriptor.Cleanup.DropTail]).
+// dropSuffix is what a DROP TABLE or DROP VIEW ends with on dialect
+// ([descriptor.Cleanup.RelationDropTail]): RESTRICT where a drop refuses
+// dependents, then the end of every drop of the dialect's cleanup.
 func dropSuffix(dialect string) string {
-	cleanup := cleanupOf(dialect)
-	if cleanup.Restrict {
-		return " RESTRICT"
-	}
-	return cleanup.DropTail()
+	return cleanupOf(dialect).RelationDropTail()
 }
 
 func isCleanupTableType(tableType string) bool {

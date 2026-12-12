@@ -105,11 +105,15 @@ type reach struct {
 	catalog map[string]bool
 }
 
-// The suffixes say why [reach] names a target.
+// The suffixes say why [reach] names a target. catalogReason says why the
+// guard cannot tell the server's own tables and views of its catalog
+// databases from a user's: see the measurement in remote_reads.go.
 const (
 	outsideTheDevDatabase = " outside the dev database"
-	catalogTable          = ", a table of the server's catalog the guard cannot tell is local,"
-	catalogDatabase       = ", which holds a table of the server's catalog the guard cannot tell is local,"
+	catalogReason         = " since a user can create a table or a view in that database, or replace one of the " +
+		"server's, and no column of system.tables tells the server's own from a user's,"
+	catalogTable    = ", a table of the server's catalog the guard cannot tell is local," + catalogReason
+	catalogDatabase = ", which holds a table of the server's catalog the guard cannot tell is local," + catalogReason
 )
 
 // table names the table db.name, with the reason, when a replay may not read

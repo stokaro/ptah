@@ -145,6 +145,11 @@ type Comparison struct {
 	// "PRIMARY". Empty means a primary key keeps the name it is declared
 	// with, and one declared with none is named after its table.
 	PrimaryKeyName string `json:"primary_key_name,omitempty"`
+	// PrimaryKeyUnnamed reports that a primary key has no name on the
+	// server: the key is a clause of the table rather than a constraint, so
+	// no statement creates it under a name and no catalog keeps one. A name
+	// a declaration gives the key is lost where the table is created.
+	PrimaryKeyUnnamed bool `json:"primary_key_unnamed,omitempty"`
 	// ConstraintComments reports that a constraint carries a comment the
 	// catalog reports, so a changed comment is a changed constraint.
 	ConstraintComments bool `json:"constraint_comments,omitempty"`

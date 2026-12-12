@@ -92,9 +92,14 @@ type printingServer struct {
 	sent    *[]string
 	changed [][4]string
 	filters string
-	// fixedDropSizes is what the session's read of the drop sizes it cannot
-	// change returns.
-	fixedDropSizes string
+	// readonly is what the session's probe of the cleanup's drop settings
+	// reads, and dropSettingsErr the error the server refuses that probe
+	// with, none where it is nil.
+	readonly        uint64
+	dropSettingsErr error
+	// probes records the probes of the drop settings the session was sent,
+	// where it is not nil.
+	probes *[]string
 	// tableFunctions and catalog are what the reads of the server's table
 	// functions and of its catalog's tables return, one name per line.
 	tableFunctions string
@@ -115,8 +120,11 @@ func (s printingServer) QueryRowContext(_ context.Context, query string, args ..
 		return answer{text: s.tableFunctions}
 	case strings.Contains(query, "NOT startsWith(engine, 'System')"):
 		return answer{text: s.catalog}
-	case strings.Contains(query, "readonly != 0"):
-		return answer{text: s.fixedDropSizes}
+	case strings.Contains(query, "getSetting('readonly')"):
+		if s.probes != nil {
+			*s.probes = append(*s.probes, query)
+		}
+		return answer{count: s.readonly, err: s.dropSettingsErr}
 	case strings.Contains(query, "WHERE changed"):
 		return answer{text: changedSettingLines(cmp.Or(s.filters, "{}"), s.changed)}
 	case strings.Contains(query, "system.merge_tree_settings"):
