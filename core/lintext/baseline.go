@@ -176,6 +176,27 @@ type BaselineConstraint struct {
 	// underscore for the space, is a key without the clause.
 	OnDelete string `json:"on_delete,omitempty"`
 	OnUpdate string `json:"on_update,omitempty"`
+	// GeneratedName reports a constraint whose name the server chose,
+	// because its declaration gave none, such as SQL Server's
+	// CK__items__n__4CA06362.
+	GeneratedName bool `json:"generated_name,omitempty"`
+	// Match is a foreign key's MATCH type, FULL or PARTIAL, and empty for
+	// MATCH SIMPLE.
+	Match string `json:"match,omitempty"`
+	// NullsNotDistinct reports a unique constraint declared NULLS NOT
+	// DISTINCT, which takes two rows whose key is NULL as duplicates.
+	NullsNotDistinct bool `json:"nulls_not_distinct,omitempty"`
+	// WithoutOverlaps reports a primary key or a unique constraint whose
+	// last column is kept from overlapping, and Period a temporal foreign
+	// key.
+	WithoutOverlaps bool `json:"without_overlaps,omitempty"`
+	Period          bool `json:"period,omitempty"`
+	// Include are the columns a covering key carries beside its key columns.
+	Include []string `json:"include,omitempty"`
+	// Deferrable reports a constraint whose check a transaction may defer,
+	// and NotEnforced one the server keeps and does not check.
+	Deferrable  bool `json:"deferrable,omitempty"`
+	NotEnforced bool `json:"not_enforced,omitempty"`
 }
 
 // BaselineSubject names the statements of one file that one rule would judge

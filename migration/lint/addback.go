@@ -14,30 +14,37 @@ import (
 // constraintRef is a constraint an ALTER TABLE clause drops or adds: by its
 // normalized name, or as the table's primary key, which the MySQL-family
 // DROP PRIMARY KEY names by its kind alone. An added one carries its kind and
-// its definition: the normalized columns of a key, a CHECK's condition, and
-// what a foreign key references. unchecked marks one added without checking
-// the rows the table holds: SQL Server's WITH NOCHECK ADD, or PostgreSQL's
-// NOT VALID on a foreign key.
+// its definition: the normalized columns of a key, whether a unique one is
+// NULLS NOT DISTINCT, a CHECK's condition, and what a foreign key
+// references. unchecked marks one added without checking the rows the table
+// holds: SQL Server's WITH NOCHECK ADD, or PostgreSQL's NOT VALID on a
+// foreign key. opaque marks a key whose definition goes on past its column
+// list, such as SQL Server's WITH (IGNORE_DUP_KEY = ON), which this reading
+// does not compare and which restores nothing.
 type constraintRef struct {
-	name       string
-	primaryKey bool
-	kind       lintext.BaselineConstraintKind
-	columns    []string
-	check      string
-	foreign    foreignRef
-	unchecked  bool
+	name             string
+	primaryKey       bool
+	kind             lintext.BaselineConstraintKind
+	columns          []string
+	nullsNotDistinct bool
+	check            string
+	foreign          foreignRef
+	unchecked        bool
+	opaque           bool
 }
 
 // foreignRef is what an added foreign key references: the table, as the
 // file's tables are keyed ([addBackScope.referencedKey]), its normalized
-// columns, and the referential actions, normalized by [referentialAction].
-// opaque marks a definition with a part this reading does not know, such as
-// NOT FOR REPLICATION or a column list after SET NULL, which restores nothing.
+// columns, the referential actions, normalized by [referentialAction], and
+// the MATCH type, normalized by [matchType]. opaque marks a definition with a
+// part this reading does not know, such as NOT FOR REPLICATION or a column
+// list after SET NULL, which restores nothing.
 type foreignRef struct {
 	table    string
 	columns  []string
 	onDelete string
 	onUpdate string
+	match    string
 	opaque   bool
 }
 
@@ -179,11 +186,12 @@ type laterAdd struct {
 
 // laterAdds lists the constraints the statements of file after index add to
 // table, as scope keys it, with the table a foreign key among them references
-// keyed too.
+// keyed too, up to the first statement that may put another table under the
+// name ([replacesTable]).
 func laterAdds(file *File, index int, scope addBackScope, table string) []laterAdd {
 	key := scope.tableKey(table)
 	var adds []laterAdd
-	for i := index + 1; i < len(file.Statements); i++ {
+	for i := index + 1; i < len(file.Statements) && !replacesTable(&file.Statements[i], table); i++ {
 		later := &file.Statements[i]
 		if !lintkit.IsAlterTable(later.Words) {
 			continue
@@ -200,6 +208,54 @@ func laterAdds(file *File, index int, scope addBackScope, table string) []laterA
 		}
 	}
 	return adds
+}
+
+// replacesTable reports whether stmt may leave another table, or none, under
+// the name table: it renames a table, moves one to another schema, or drops
+// or creates a table of table's name. An add-back after it lands on whatever
+// the name then means, so it restores nothing on the table the constraint was
+// dropped from: `ALTER TABLE t RENAME TO t_old; CREATE TABLE t (...)` and an
+// ADD CONSTRAINT on t leave t_old without the constraint. A table is compared
+// by its last name component, and every rename and move counts, whichever
+// table it names: a rename reads several spellings, sp_rename among them, and
+// a wrong match only keeps a drop reported.
+func replacesTable(stmt *Statement, table string) bool {
+	w := stmt.Words
+	switch {
+	case lintkit.ContainsWord(w, "SP_RENAME"), lintkit.HasWordPrefix(w, "ALTER", "SCHEMA") && lintkit.ContainsWord(w, "TRANSFER"):
+		return true
+	case lintkit.IsAlterTable(w) && lintkit.AnyAlterClause(w, func(clause []string) bool {
+		return lintkit.HasWordPrefix(clause, "SET", "SCHEMA")
+	}):
+		return true
+	case slices.ContainsFunc(renamedNames(w, stmt.sourceWords), func(name renamedName) bool { return name.kind == SubjectTable }):
+		return true
+	}
+	name := lastComponent(table)
+	if created := lintkit.CreatedTable(w, stmt.sourceWords).Normalized; created != "" {
+		return lastComponent(created) == name
+	}
+	return slices.ContainsFunc(droppedTableRefs(stmt), func(dropped string) bool { return lastComponent(dropped) == name })
+}
+
+// droppedTableRefs are the normalized tables a DROP TABLE statement names.
+func droppedTableRefs(stmt *Statement) []string {
+	w := stmt.Words
+	if !lintkit.HasWordPrefix(w, "DROP", "TABLE") {
+		return nil
+	}
+	var refs []string
+	for at := lintkit.SkipIfExists(w, 2); at < len(w); at++ {
+		ref, next := lintkit.TableRefAt(w, stmt.sourceWords, at)
+		if ref.Normalized == "" {
+			break
+		}
+		refs, at = append(refs, ref.Normalized), next
+		if at >= len(w) || w[at] != "," {
+			break
+		}
+	}
+	return refs
 }
 
 // generatedDropAddedBack reports whether a later statement of file adds back
@@ -245,9 +301,13 @@ func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedD
 			continue
 		}
 		held, found := generatedHeld(scope, lookup, twin)
+		barrier := i + 1
+		for barrier < len(file.Statements) && !replacesTable(&file.Statements[barrier], table) {
+			barrier++
+		}
 		restored := -1
 		for k, later := range adds {
-			if !used[k] && later.at > i && found && restores(later.add, held, scope) {
+			if !used[k] && later.at > i && later.at < barrier && found && restores(later.add, held, scope) {
 				restored, used[k] = k, true
 				break
 			}
@@ -284,12 +344,22 @@ func generatedHeld(scope addBackScope, lookup string, drop sqlserverexec.Generat
 		held.NotValid = drop.State.Disabled || drop.State.Untrusted
 		return held, true
 	}
-	// An empty lookup names no table, so the state finds nothing and the
-	// CHECK counts as trusted.
-	read, found := scope.state.FindTableConstraint(lookup, func(constraint lintext.BaselineConstraint) bool {
-		return constraint.Kind == lintext.BaselineCheck && sameCondition(constraint.Check, drop.Definition)
+	// The batch drops a CHECK of the definition that the server named, or
+	// that carries the name the batch records, and the state cannot say which
+	// of several such CHECKs that is. So the CHECK counts as unchecked only
+	// where every candidate is, and a trusted one among them keeps an
+	// add-back WITH NOCHECK reported, whatever the order of their names. An
+	// empty lookup names no table, so the state finds nothing and the CHECK
+	// counts as trusted.
+	candidate := func(constraint lintext.BaselineConstraint) bool {
+		return constraint.Kind == lintext.BaselineCheck && sameCondition(constraint.Check, drop.Definition) &&
+			(constraint.GeneratedName || drop.Name != "" && lintkit.NormalizeIdent(constraint.Name) == lintkit.NormalizeIdent(drop.Name))
+	}
+	_, found := scope.state.FindTableConstraint(lookup, candidate)
+	_, trusted := scope.state.FindTableConstraint(lookup, func(constraint lintext.BaselineConstraint) bool {
+		return candidate(constraint) && !constraint.NotValid
 	})
-	held.NotValid = found && read.NotValid
+	held.NotValid = found && !trusted
 	return held, true
 }
 
@@ -314,25 +384,47 @@ func (r constraintRef) addedBackBy(add constraintRef, held lintext.BaselineConst
 }
 
 // restores reports whether add defines held again: the same kind, and the
-// definition [constraintsAddedBack] compares.
+// definition [constraintsAddedBack] compares. A held constraint with a part
+// the add-back is not compared on, such as WITHOUT OVERLAPS, INCLUDE or
+// DEFERRABLE, is restored by none: an add-back that leaves the part out keeps
+// a weaker constraint under the same name.
 func restores(add constraintRef, held lintext.BaselineConstraint, scope addBackScope) bool {
 	switch {
-	case add.kind != held.Kind:
+	case add.kind != held.Kind || uncomparedPart(held):
 		return false
 	case add.unchecked && !held.NotValid && (held.Kind == lintext.BaselineCheck || held.Kind == lintext.BaselineForeignKey):
 		return false
 	case held.Kind == lintext.BaselineCheck:
 		return held.Check != "" && sameCondition(add.check, held.Check)
 	case held.Kind == lintext.BaselinePrimaryKey, held.Kind == lintext.BaselineUnique:
-		return len(held.Columns) > 0 && slices.Equal(add.columns, normalizedIdents(held.Columns))
+		return len(held.Columns) > 0 && slices.Equal(add.columns, normalizedIdents(held.Columns)) &&
+			!add.opaque && add.nullsNotDistinct == held.NullsNotDistinct
 	case held.Kind == lintext.BaselineForeignKey:
 		return len(held.Columns) > 0 && slices.Equal(add.columns, normalizedIdents(held.Columns)) &&
 			!add.foreign.opaque && held.ForeignTable != "" && add.foreign.table == scope.heldReferencedKey(held) &&
 			slices.Equal(add.foreign.columns, normalizedIdents(held.ForeignColumns)) &&
-			add.foreign.onDelete == referentialAction(held.OnDelete) && add.foreign.onUpdate == referentialAction(held.OnUpdate)
+			add.foreign.onDelete == referentialAction(held.OnDelete) && add.foreign.onUpdate == referentialAction(held.OnUpdate) &&
+			add.foreign.match == matchType(held.Match)
 	default:
 		return false
 	}
+}
+
+// uncomparedPart reports a held constraint with a part [restores] does not
+// compare.
+func uncomparedPart(held lintext.BaselineConstraint) bool {
+	return held.WithoutOverlaps || held.Period || len(held.Include) > 0 || held.Deferrable || held.NotEnforced
+}
+
+// matchType is a foreign key's MATCH type in one spelling: upper case, and
+// empty for MATCH SIMPLE, which a key without the clause takes and MySQL
+// reports as NONE.
+func matchType(match string) string {
+	normalized := strings.ToUpper(strings.TrimSpace(match))
+	if normalized == "SIMPLE" || normalized == "NONE" {
+		return ""
+	}
+	return normalized
 }
 
 // referentialAction is a foreign key action in one spelling: upper case,
@@ -357,23 +449,21 @@ func normalizedIdents(names []string) []string {
 }
 
 // sameCondition reports whether two CHECK conditions are the same text once
-// the spaces outside string literals, and parentheses around the whole, are
-// taken out. A condition written in another spelling than the server holds,
-// such as n > 0 for ([n]>(0)), is not the same.
+// the spaces outside string literals and quoted identifiers, and parentheses
+// around the whole, are taken out. A condition written in another spelling
+// than the server holds, such as n > 0 for ([n]>(0)), is not the same, and
+// neither is [my col] > 0 and [mycol] > 0, which read two columns.
 func sameCondition(a, b string) bool {
 	return a != "" && bareCondition(a) == bareCondition(b)
 }
 
-// bareCondition is condition without the spaces outside string literals and
-// without parentheses around the whole.
+// bareCondition is condition without the spaces outside quoted spans
+// ([quotedSpans]) and without parentheses around the whole.
 func bareCondition(condition string) string {
 	var b strings.Builder
-	quoted := false
-	for _, r := range condition {
-		if r == '\'' {
-			quoted = !quoted
-		}
-		if quoted || !unicode.IsSpace(r) {
+	inside := quotedSpans(condition)
+	for i, r := range condition {
+		if inside[i] || !unicode.IsSpace(r) {
 			b.WriteRune(r)
 		}
 	}
@@ -384,15 +474,43 @@ func bareCondition(condition string) string {
 	return text
 }
 
+// quotedSpans marks each byte of text that stands inside a quoted span, the
+// quotes included: a string literal in single quotes, and an identifier in
+// brackets, double quotes or backticks. A quote doubled inside a span of its
+// kind, as ” and ]] are, stays inside it.
+func quotedSpans(text string) []bool {
+	inside := make([]bool, len(text))
+	var closing byte
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case closing == 0 && (c == '\'' || c == '"' || c == '`'):
+			closing = c
+		case closing == 0 && c == '[':
+			closing = ']'
+		case closing != 0 && c == closing && i+1 < len(text) && text[i+1] == closing:
+			inside[i] = true
+			i++
+		case closing != 0 && c == closing:
+			closing = 0
+			inside[i] = true
+			continue
+		case closing == 0:
+			continue
+		}
+		inside[i] = true
+	}
+	return inside
+}
+
 // closingParen is the index of the parenthesis that closes the one text
-// opens with, outside string literals, or -1.
+// opens with, outside quoted spans, or -1.
 func closingParen(text string) int {
-	depth, quoted := 0, false
+	depth := 0
+	inside := quotedSpans(text)
 	for i, r := range text {
 		switch {
-		case r == '\'':
-			quoted = !quoted
-		case quoted:
+		case inside[i]:
 		case r == '(':
 			depth++
 		case r == ')':
@@ -468,20 +586,35 @@ func addedDefinition(stmt *Statement, at int) constraintRef {
 	default:
 		return constraintRef{kind: lintext.BaselineOtherConstraint}
 	}
-	for at < len(w) && (w[at] == "CLUSTERED" || w[at] == "NONCLUSTERED" || w[at] == "KEY" || w[at] == "INDEX") {
-		at++
+	end := min(lintkit.ClauseEndFrom(w, at), len(w))
+	add := constraintRef{kind: kind}
+	for at < end {
+		switch {
+		case w[at] == "CLUSTERED" || w[at] == "NONCLUSTERED" || w[at] == "KEY" || w[at] == "INDEX":
+			at++
+			continue
+		case lintkit.HasWordPrefix(w[at:end], "NULLS", "NOT", "DISTINCT"):
+			add.nullsNotDistinct, at = true, at+3
+			continue
+		case lintkit.HasWordPrefix(w[at:end], "NULLS", "DISTINCT"):
+			at += 2
+			continue
+		}
+		break
 	}
-	columns, _, ok := lintkit.KeyColumnList(w, stmt.sourceWords, at)
+	columns, next, ok := lintkit.KeyColumnList(w, stmt.sourceWords, at)
 	if !ok {
-		return constraintRef{kind: kind}
+		return add
 	}
-	return constraintRef{kind: kind, columns: normalizedIdents(columns)}
+	add.columns, add.opaque = normalizedIdents(columns), next < end
+	return add
 }
 
 // addedForeignKey reads the foreign key whose column list opens at index at
-// of stmt: ( columns ) REFERENCES table [( columns )], then the ON DELETE and
-// ON UPDATE actions in either order, and PostgreSQL's NOT VALID, which adds
-// the key unchecked. Any other word makes the reference opaque.
+// of stmt: ( columns ) REFERENCES table [( columns )], then the MATCH type and
+// the ON DELETE and ON UPDATE actions in any order, and PostgreSQL's NOT
+// VALID, which adds the key unchecked. Any other word makes the reference
+// opaque.
 func addedForeignKey(stmt *Statement, at int) constraintRef {
 	w := stmt.Words
 	add := constraintRef{kind: lintext.BaselineForeignKey}
@@ -505,6 +638,8 @@ func addedForeignKey(stmt *Statement, at int) constraintRef {
 			add.foreign.onUpdate, next, add.foreign.opaque = actionAt(w[:end], next+2)
 		case lintkit.HasWordPrefix(w[next:end], "NOT", "VALID"):
 			add.unchecked, next = true, next+2
+		case lintkit.HasWordPrefix(w[next:end], "MATCH") && next+1 < end:
+			add.foreign.match, next = matchType(w[next+1]), next+2
 		default:
 			add.foreign.opaque = true
 		}

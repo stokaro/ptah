@@ -32,7 +32,15 @@ func Constraints(schema *catalog.Database, version int64) []lintext.BaselineCons
 			Kind:    kind,
 			// A disabled constraint checks no row either, and SQL Server
 			// marks it untrusted as well.
-			NotValid: constraint.NotValid || constraint.Disabled,
+			NotValid:         constraint.NotValid || constraint.Disabled,
+			GeneratedName:    constraint.GeneratedName,
+			Match:            constraint.Match,
+			NullsNotDistinct: constraint.NullsDistinct != nil && !*constraint.NullsDistinct,
+			WithoutOverlaps:  constraint.WithoutOverlaps,
+			Period:           constraint.Period,
+			Include:          slices.Clone(constraint.IncludeColumns),
+			Deferrable:       constraint.Deferrable,
+			NotEnforced:      constraint.NotEnforced,
 		}
 		switch {
 		case kind == lintext.BaselineCheck && constraint.CheckClause != nil:
