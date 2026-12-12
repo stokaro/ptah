@@ -210,7 +210,7 @@ jobs:
     runs-on: ubuntu-latest
     # A push or a pull request runs the contour without the race detector. The
     # nightly `complete integration contour` in atlas-reference.yml asks for
-    # it, and the limits here are sized for that slower run. A hung test fails
+    # it, and the limit here is sized for each of the two runs. A hung test fails
     # its package at the contour's --timeout, which sits below this limit, so a
     # hang ends with the package's goroutine dump rather than a canceled job.
     # Measured on the race run 44080683951: the race detector adds about 13% to
@@ -218,8 +218,11 @@ jobs:
     # against the 40-minute --timeout, and the parts balanced on the timings of
     # a run without it come to at most 21 minutes of tests, beside 7 to 9
     # minutes of setup and listing. Balanced by test count, its slowest leg
-    # took 39 minutes.
-    timeout-minutes: 60
+    # took 39 minutes. On the race runs 48359791197 and 48621232655 the legs
+    # took 32 to 50 minutes, and the rerun of 48864669137 stopped a leg at a
+    # 60-minute limit while its tests still ran, so the race run gets 90
+    # minutes. A run without the race detector keeps 60.
+    timeout-minutes: ${{ inputs.race && 90 || 60 }}
     strategy:
       # Every leg runs to its end. A shard canceled because another failed
       # sends no report, and the gate could then say only that its tests are
