@@ -104,7 +104,8 @@ const Command = "migrations status"
 
 // NewFailureDocument is what `migrations status --json` prints when it fails
 // with err: the status contract version, the command and the error, and none
-// of the status fields. A document carrying error is never a status.
+// of the status fields. A run that connected before it failed adds the
+// server's dialect. A document carrying error is never a status.
 func NewFailureDocument(err error) errorkind.Failure {
 	return errorkind.NewFailure(migrator.StatusContractVersion, Command, err)
 }
@@ -116,6 +117,9 @@ type statusDocument struct {
 	enabled bool
 	out     io.Writer
 	written bool
+	// dialect is the dialect the target server reported once the run
+	// connected, and empty before. Both documents name it once it is known.
+	dialect string
 }
 
 // writeStatus writes status as the run's document. Where mig runs its
@@ -126,6 +130,7 @@ func (d *statusDocument) writeStatus(mig *migrator.Migrator, status *migrator.Mi
 	d.written = true
 	document := *status
 	document.Command = Command
+	document.Dialect = d.dialect
 	if mig.KeyedByPosition() {
 		encoded, err := json.Marshal(&document)
 		if err != nil {
@@ -137,15 +142,18 @@ func (d *statusDocument) writeStatus(mig *migrator.Migrator, status *migrator.Mi
 }
 
 // writeFailure writes the failure document for err, unless the run already
-// wrote its document or was not asked for one.
+// wrote its document or was not asked for one. A run that connected before it
+// failed names the server's dialect in it.
 func (d *statusDocument) writeFailure(err error) error {
 	if !d.enabled || d.written {
 		return nil
 	}
 	d.written = true
+	failure := NewFailureDocument(err)
+	failure.Dialect = d.dialect
 	encoder := json.NewEncoder(d.out)
 	encoder.SetIndent("", "  ")
-	if encodeErr := encoder.Encode(NewFailureDocument(err)); encodeErr != nil {
+	if encodeErr := encoder.Encode(failure); encodeErr != nil {
 		return fmt.Errorf("write the JSON result: %w", encodeErr)
 	}
 	return nil
@@ -351,6 +359,7 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 		return fmt.Errorf("error connecting to database: %w", errorkind.TargetConnection(err))
 	}
 	defer dbschema.CloseAndWarn(conn)
+	document.dialect = conn.Info().Dialect
 	// A status is a read, and an account that may only read the database has
 	// to be able to ask for one. With the writer in dry-run mode the migrator
 	// inspects the migrations table instead of creating it, and an absent

@@ -82,6 +82,14 @@ type MigrationStatus struct {
 	// as "migrations status". It is empty in a status a caller computed, and
 	// in the status a run document carries.
 	Command string `json:"command,omitempty"`
+	// Dialect names the dialect of the database server the status was read
+	// from, as the connection reports it once connected, such as "postgres",
+	// "mysql" or "mariadb". It is the server's own dialect rather than the one
+	// the URL scheme names: a mysql:// URL that reaches MariaDB reads
+	// "mariadb". Like Command, it is set by the command that prints the status
+	// as its document, and is empty in a status a caller computed and in the
+	// status a run document carries, which names the dialect itself.
+	Dialect string `json:"dialect,omitempty"`
 	// Migrations is every migration the directory holds, in directory order,
 	// with what the file is, what the database recorded for it, and whether the
 	// two still agree. The version lists above answer "which versions"; this

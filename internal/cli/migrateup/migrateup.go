@@ -682,6 +682,9 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 		return err
 	}
 	defer dbschema.CloseAndWarn(conn)
+	// From here on every document names the server that answered, including
+	// the document of a run that fails before it selects anything.
+	document.Dialect = conn.Info().Dialect
 
 	// Before any migrator call: a decision taken after the first write answers
 	// nothing.

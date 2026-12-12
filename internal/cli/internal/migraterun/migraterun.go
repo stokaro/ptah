@@ -121,6 +121,11 @@ type Document struct {
 	Command string
 	// Direction is the direction the command runs.
 	Direction migrator.MigrationDirection
+	// Dialect is the dialect the target server reported once the run
+	// connected, and empty before. The command sets it as soon as the
+	// connection opens, so every document written after that names the
+	// server, and the document of a run that never connected names none.
+	Dialect string
 	// Migrator is the run's migrator once one exists. It is the only witness
 	// to a log entry the table did not get, so every document that follows it
 	// asks it, whichever path the run took to get there.
@@ -134,14 +139,15 @@ type Document struct {
 }
 
 // Write writes the run's evidence as its document, and does nothing without
-// --json or once a document was written. The command and the direction are
-// the document's own.
+// --json or once a document was written. The command, the dialect and the
+// direction are the document's own.
 func (d *Document) Write(evidence migrator.RunEvidence) error {
 	if !d.Enabled || d.written {
 		return nil
 	}
 	d.written = true
 	evidence.Command = d.Command
+	evidence.Dialect = d.Dialect
 	evidence.Direction = d.Direction
 	if d.Migrator != nil && !evidence.NotStarted {
 		evidence.MigrationLog = d.Migrator.MigrationLogReport()
