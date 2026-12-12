@@ -154,10 +154,11 @@ func answeringOneView(query string, _ []driver.NamedValue) (dbtest.QueryResult, 
 		return dbtest.QueryResult{}, nil
 	}
 	return dbtest.QueryResult{
-		Columns: []string{"schema_name", "view_name", "definition"},
+		Columns: []string{"schema_name", "view_name", "definition", "is_encrypted"},
 		Rows: [][]driver.Value{{
 			"shop", "paid_orders",
 			"CREATE VIEW shop.paid_orders AS SELECT id, total FROM shop.orders WHERE total > 0;",
+			int64(0),
 		}},
 	}, nil
 }

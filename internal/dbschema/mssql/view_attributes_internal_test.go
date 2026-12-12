@@ -157,15 +157,17 @@ func answeringABoundView(query string, _ []driver.NamedValue) (dbtest.QueryResul
 		return dbtest.QueryResult{}, nil
 	}
 	return dbtest.QueryResult{
-		Columns: []string{"schema_name", "view_name", "definition"},
+		Columns: []string{"schema_name", "view_name", "definition", "is_encrypted"},
 		Rows: [][]driver.Value{
 			{
 				"shop", "bound_orders",
 				"CREATE VIEW shop.bound_orders WITH SCHEMABINDING AS SELECT id, total FROM shop.orders;",
+				int64(0),
 			},
 			{
 				"shop", "plain_orders",
 				"CREATE VIEW shop.plain_orders AS SELECT id FROM shop.orders;",
+				int64(0),
 			},
 		},
 	}, nil
