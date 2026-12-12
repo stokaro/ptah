@@ -417,3 +417,46 @@ func TestSQLServerSynonymReplacingATableOfItsName_HappyPath(t *testing.T) {
 	c.Assert(holderStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop table s", "create synonym .s"})
 	c.Assert(holderStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop synonym .s", "create table s"})
 }
+
+// TestSQLServerSynonymReadByAViewTakingTheNameOfACheck_HappyPath drops the
+// CHECK s of t and creates a synonym s that a new view v reads (r1). SQL
+// Server resolves the names of a view when it creates it, so the synonym has
+// to exist before v, and it can exist only once the CHECK is gone. A CHECK has
+// no dependents, so the plan drops it ahead of the views. The down drops the
+// synonym, which SQL Server lets go while a view reads it, ahead of the CHECK
+// that takes its name back, and the view after. Dropped with the other
+// constraint removals, after the views, the CHECK holds the name the synonym
+// takes, and the plan is refused with "create after read".
+func TestSQLServerSynonymReadByAViewTakingTheNameOfACheck_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := keyedTables("u", "t")
+	current.Constraints = append(current.Constraints, catalog.Constraint{Name: "s", TableName: "t", Type: "CHECK", ColumnName: "n", ColumnNames: []string{"n"}, CheckClause: new("([n]>(0))")})
+	desired := synonymsOf(keyedDeclaration("u", "t"), "s")
+	desired.Views = []schemamodel.View{{Name: "v", Body: "SELECT id FROM dbo.s"}}
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop s", "create synonym .s", "create view v"})
+	c.Assert(holderAndViewStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop synonym .s", "add s", "drop view v"})
+}
+
+// TestSQLServerCheckGivingUpItsNameToASynonymAViewReads_HappyPath is the
+// rollback shape (r2): the database holds a synonym t_n_check that a view v
+// reads, and the declaration drops both and adds a CHECK t_n_check on t, the
+// name the reader of a schema file gives an unnamed CHECK on n. The down
+// drops the CHECK ahead of the views, creates the synonym, and then the view.
+func TestSQLServerCheckGivingUpItsNameToASynonymAViewReads_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := keyedTables("u", "t")
+	current.FeatureObjects = must.Must(schemaext.NewObjects(synonym.ObservedObject(synonym.ObservedSynonym{
+		Synonym: synonym.Synonym{Schema: "dbo", Name: "t_n_check", Target: "dbo.u"},
+	})))
+	current.Views = []catalog.View{{Name: "v", Schema: "dbo", Body: "SELECT id FROM dbo.t_n_check"}}
+	desired := synonymsOf(keyedDeclaration("u", "t"))
+	desired.Constraints = []schemamodel.Constraint{{StructName: "t", Table: "t", Type: "CHECK", Name: "t_n_check", CheckExpression: "n > 0"}}
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop synonym dbo.t_n_check", "add t_n_check", "drop view dbo.v"})
+	c.Assert(holderAndViewStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop t_n_check", "create synonym dbo.t_n_check", "create view dbo.v"})
+}

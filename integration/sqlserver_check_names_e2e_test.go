@@ -1322,7 +1322,10 @@ func sqlServerNamespaceRows(c *qt.C, url string) string {
 // the holder before it creates the new object, and the down does the same the
 // other way round. A table s replaced with a synonym s (zts) and a synonym
 // replaced with a table (zst) each fail with error 2714 when the create runs
-// first.
+// first. A CHECK s whose name a synonym that a new view reads takes (zck), and
+// a synonym t_n_check that a view reads whose name a CHECK takes (zckr), need
+// the CHECK dropped ahead of the views: the view resolves the synonym when it
+// is created, and the synonym exists only once the CHECK is gone.
 func TestMigrationsGiveASQLServerNameToAnotherKindOfObject_HappyPath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -1344,6 +1347,23 @@ func TestMigrationsGiveASQLServerNameToAnotherKindOfObject_HappyPath(t *testing.
 			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE TABLE s (id int PRIMARY KEY);\n",
 			up:      "s U,u U",
 			down:    "s SN,u U",
+		},
+		{
+			name:    "zck: a CHECK s whose name a synonym a new view reads takes",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE t (id int PRIMARY KEY, n int CONSTRAINT s CHECK (n > 0))"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE TABLE t (id int PRIMARY KEY, n int);\nCREATE SYNONYM s FOR dbo.u;\nCREATE VIEW v AS SELECT id FROM dbo.s;\n",
+			up:      "s SN,t U,u U,v V",
+			down:    "s C,t U,u U",
+		},
+		{
+			name: "zckr: a synonym a view reads whose name a CHECK takes",
+			held: []string{
+				"CREATE TABLE u (id int PRIMARY KEY)", "CREATE SYNONYM t_n_check FOR dbo.u",
+				"CREATE TABLE t (id int PRIMARY KEY, n int)", "CREATE VIEW v AS SELECT id FROM dbo.t_n_check",
+			},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n",
+			up:      "t U,t_n_check C,u U",
+			down:    "t U,t_n_check SN,u U,v V",
 		},
 	}
 	for _, test := range tests {
