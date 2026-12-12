@@ -1030,6 +1030,17 @@ migration gets written. An unrecognized `--dir` query key is ignored;
 directory is verified over that layout's covered file set before the dev
 database is opened.
 
+In full Ptah compatibility mode, an Atlas-layout file whose statement converts a
+column to a type that rounds or cuts its values carries the
+`-- +ptah check kind=rounded-values` a native generated migration carries, and
+`migrate apply` reads the rows of the database the file runs on before the
+conversion; see
+[A check a generated file carries](../../versioned/integrity-and-safety/#a-check-a-generated-file-carries).
+With `PTAH_ALLOW_VALUE_ROUNDING=1` the file carries a note that no check reads
+the rows instead. `atlas.sum` hashes the file as written. Strict Community
+Edition mode writes the file the community binary writes, with no check,
+because it refuses a Ptah check in a migration it applies.
+
 Goose carries a whole-file `-- +goose NO TRANSACTION` directive when either the
 forward or exact reverse plan requires no-transaction execution. The directive
 governs both sections. golang-migrate, Flyway, dbmate, and Liquibase remain

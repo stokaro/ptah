@@ -2507,10 +2507,13 @@ checks alone. A widening can therefore carry only a down check, which reads
 values written after the up file ran. The rollback's choice also reaches
 verification on `--dev-url`, with or without `--format`.
 
-The community binary's `migrate apply` reads the directive as a comment. A file
-with no such check, such as one `migrate diff` writes, is applied and rounds as
-the binary rounds. Under `PTAH_ATLAS_STRICT_COMPAT=1` the check is a Ptah
-directive, so `migrate apply` refuses the file; see
+`ptah-compat migrate diff` writes the check into each Atlas-layout file whose
+statement converts such a column, where the community binary writes the file
+without it. The community binary's `migrate apply` reads the directive as a
+comment, and a file with no such check is applied and rounds as the binary
+rounds. Under `PTAH_ATLAS_STRICT_COMPAT=1` the check is a Ptah directive, so
+`migrate apply` refuses the file, and `migrate diff` writes the file the binary
+writes, with no check; see
 [A check a generated file carries](../../versioned/integrity-and-safety/#a-check-a-generated-file-carries).
 
 Measured on 2026-11-25 with the community binary v1.4.0 on PostgreSQL 18.6, a
