@@ -2,6 +2,7 @@ package atlasschema
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -81,6 +82,7 @@ type creationScope struct {
 // once, and every call returns that answer.
 func inspectCreationPlan(
 	runtime CreationPlanRuntime,
+	resolver schemadiff.IdentifierResolver,
 	desired *schemamodel.Database,
 	read *catalog.Database,
 	info catalog.ServerInfo,
@@ -95,7 +97,7 @@ func inspectCreationPlan(
 	)
 	return func(ctx context.Context) ([]atlasreport.SchemaChange, []int, error) {
 		once.Do(func() {
-			changes, explaining, err = planCreation(ctx, runtime, desired, read, info, scope, diagnostics)
+			changes, explaining, err = planCreation(ctx, runtime, resolver, desired, read, info, scope, diagnostics)
 		})
 		return changes, explaining, err
 	}
@@ -147,10 +149,13 @@ func newCreationDatabase(
 }
 
 // planCreation plans desired from the database [newCreationDatabase] builds
-// for read, and writes the note naming what that database holds already.
+// for read, and writes the note naming what that database holds already. A
+// non-nil resolver is asked how its server compares the names the plan meets;
+// see [InspectOptions.identifiers].
 func planCreation(
 	ctx context.Context,
 	runtime CreationPlanRuntime,
+	resolver schemadiff.IdentifierResolver,
 	desired *schemamodel.Database,
 	read *catalog.Database,
 	info catalog.ServerInfo,
@@ -163,6 +168,13 @@ func planCreation(
 		return nil, nil, err
 	}
 	leftOut.report(diagnostics)
+	if resolver != nil {
+		semantics, err := schemadiff.ResolveIdentifierSemantics(ctx, resolver, desired, empty, runtime)
+		if err != nil {
+			return nil, nil, fmt.Errorf("resolve identifiers on the inspected server: %w", err)
+		}
+		info.IdentifierSemantics = semantics
+	}
 	compared, err := schemadiff.CompareWithDatabaseInfo(ctx, desired, empty, info, options, runtime)
 	if err != nil {
 		return nil, nil, err

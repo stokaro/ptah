@@ -461,6 +461,7 @@ func inspectOnDev(
 				// it creates IF NOT EXISTS is a no-op beside a kept one, so the
 				// dev database's own are left out of what the directory built.
 				schema = baseline.WithoutEnvironment(schema, devclean.Environment{})
+				validatedOpts.identifiers = replayConn
 				rendered, err = renderInspectStartingPoint(ctx, schema, nil, replayConn.Info(), baseline, validatedOpts)
 				return err
 			},
@@ -489,6 +490,7 @@ func inspectOnDev(
 				if err != nil {
 					return err
 				}
+				validatedOpts.identifiers = materializedConn
 				rendered, err = renderInspectStartingPoint(ctx, schema, declared, materializedConn.Info(), baseline, validatedOpts)
 				return err
 			},
