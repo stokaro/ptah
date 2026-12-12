@@ -39,13 +39,14 @@ func (replaySession) QueryRowContext(_ context.Context, query string, args ...an
 // reaches, then the ClickHouse guard's read of its database's engine, of
 // the server's default replica path, of its Keeper connections, of the
 // settings the session changes, its probe of the cleanup's drop settings, of
-// its settings and of its MergeTree settings, its read of the server's version
-// and its check of the cleanup's grants. A query holding none of them is the
-// MySQL or MariaDB guard's.
+// its settings and of its MergeTree settings, its read of the server's version,
+// its check of the cleanup's grants and its probe of the setting the cleanup
+// reads view storage with. A query holding none of them is the MySQL or
+// MariaDB guard's.
 var replaySessionMarkers = []string{
 	"standard_conforming_strings", "DB_NAME()", "HAS_DBACCESS", "system.databases", "default_replica_path",
 	"zookeeper_connection", "WHERE changed", "getSetting('readonly')", "system.settings", "system.merge_tree_settings",
-	"version()", "CHECK GRANT",
+	"version()", "CHECK GRANT", "show_table_uuid_in_table_create_query_if_not_nil",
 }
 
 // replaySessionAnswers are the rows of the session guards' queries, by the
@@ -78,6 +79,7 @@ var replaySessionAnswers = map[int]dataext.Row{
 	9:  replaySessionRow{"index_granularity\nstorage_policy"},
 	10: replaySessionRow{"26.11.1.1"},
 	11: countRow{},
+	12: countRow{},
 }
 
 type replaySessionRow []string
