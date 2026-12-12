@@ -1928,7 +1928,7 @@ func profileUserURL(c *qt.C, adminURL, shadow, settings string) string {
 // with the server's reason and leaves nothing behind: a READONLY constraint
 // of the settings profile and a MIN constraint above 0 fail it with code 452
 // on both lines, at a drop size's default too, and readonly = 1 fails it with
-// code 164. Without the probe a MIN constraint passes the read of
+// code 164, which is refused as a read-only session. Without the probe a MIN constraint passes the read of
 // system.settings, which marks no setting read-only for it, and the cleanup
 // fails with code 452 and leaves the history's tables. readonly = 2 runs the
 // clause and refuses every CREATE with code 164, so it is refused before the
@@ -1938,6 +1938,10 @@ func TestCheckpointShadowRefusesAFixedDropSizeE2E(t *testing.T) {
 	const (
 		refused  = `(?s).*the server refuses SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0, which Ptah's cleanup ends each DROP with, on the dev session \(code %s.*`
 		readOnly = `(?s).*the dev session is read-only \(readonly = 2\), and the replay creates its revision table.*`
+		// readOnlyRefused is the refusal at readonly = 1, where the server
+		// refuses the clause itself: nothing can be created on the session.
+		readOnlyRefused = `(?s).*the dev session is read-only \(code 164: Cannot modify 'max_table_size_to_drop' setting in readonly mode\), ` +
+			`and the replay creates its revision table and the history's objects, which the server refuses in read-only mode;.*`
 	)
 	tests := []struct {
 		name       string
@@ -1982,11 +1986,11 @@ func TestCheckpointShadowRefusesAFixedDropSizeE2E(t *testing.T) {
 		},
 		{
 			name: "26.11/readonly = 1 in the profile", engine: dbtarget.ClickHouse, profile: "readonly = 1",
-			wantErr: fmt.Sprintf(refused, `164: Cannot modify 'max_table_size_to_drop' setting in readonly mode`),
+			wantErr: readOnlyRefused,
 		},
 		{
 			name: "24.10/readonly = 1 in the profile", engine: dbtarget.ClickHouse2410, profile: "readonly = 1",
-			wantErr: fmt.Sprintf(refused, `164: Cannot modify 'max_table_size_to_drop' setting in readonly mode`),
+			wantErr: readOnlyRefused,
 		},
 		{name: "26.11/readonly = 2 in the URL", engine: dbtarget.ClickHouse, connection: "?readonly=2", wantErr: readOnly},
 		{name: "24.10/readonly = 2 in the URL", engine: dbtarget.ClickHouse2410, connection: "?readonly=2", wantErr: readOnly},

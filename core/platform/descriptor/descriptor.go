@@ -730,6 +730,7 @@ func (d Dialect) validate() error {
 		d.validateSystemSchemas,
 		d.validateMigration,
 		d.validateCleanup,
+		d.validateComparison,
 		d.validateRevisionTable,
 		d.validateAllPrivileges,
 		d.validateRounding,

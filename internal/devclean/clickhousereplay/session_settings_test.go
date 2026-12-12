@@ -395,6 +395,9 @@ func TestSessionGuardValidateSession_FailurePathDropSettings(t *testing.T) {
 	const readOnly = `the dev session is read-only \(readonly = 2\), and the replay creates its revision table and ` +
 		`the history's objects, which the server refuses in read-only mode with code 164; leave readonly out of ` +
 		`the dev URL and of the settings profile of the connection's user`
+	const readOnlyRefused = `the dev session is read-only \(code 164: %s\), and the replay creates its revision ` +
+		`table and the history's objects, which the server refuses in read-only mode; leave readonly out of the dev ` +
+		`URL and of the settings profile of the connection's user`
 	tests := []struct {
 		name     string
 		readonly uint64
@@ -414,7 +417,7 @@ func TestSessionGuardValidateSession_FailurePathDropSettings(t *testing.T) {
 		{
 			name:    "readonly = 1",
 			err:     &clickhousedriver.Exception{Code: 164, Message: "Cannot modify 'max_table_size_to_drop' setting in readonly mode"},
-			wantErr: fmt.Sprintf(refused, 164, "Cannot modify 'max_table_size_to_drop' setting in readonly mode"),
+			wantErr: fmt.Sprintf(readOnlyRefused, "Cannot modify 'max_table_size_to_drop' setting in readonly mode"),
 		},
 		{name: "readonly = 2", readonly: 2, wantErr: readOnly},
 	}

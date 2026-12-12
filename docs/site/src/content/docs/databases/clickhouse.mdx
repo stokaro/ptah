@@ -926,10 +926,10 @@ max_table_size_to_drop = 0, max_partition_size_to_drop = 0`, so the check and
 the cleanup cannot disagree. A session the server refuses the clause on is
 refused with the server's code and message: a `READONLY` constraint of the
 user's settings profile, or a `MIN` constraint above 0, fails it with code 452
-on both lines, and `readonly = 1` fails it with code 164. A session at
+on both lines. A read-only session is refused because the replay can create
+nothing on it: `readonly = 1` fails the clause with code 164, and a session at
 `readonly = 2` runs the clause but cannot create the revision table, which the
-server refuses with code 164, so it is refused at the same point with that
-reason.
+server refuses with code 164.
 
 Every allowed limit was run on both lines over that history, set in the URL at
 its smallest value and at larger ones, and leaves nothing behind. A value low
