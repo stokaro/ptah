@@ -2192,14 +2192,7 @@ func (r *Renderer) renderPostgreSQLModifyColumn(tableName string, op *ast.Modify
 	if op.HasChanged {
 		changed = op.Changed
 	}
-	// No assignment cast reaches an enum from the old default either, so a
-	// column that keeps or gains a default loses it before the TYPE clause and
-	// takes it back after: `default for column "s" cannot be cast
-	// automatically to type status` otherwise.
-	// A string column cast to a type outside the string category is in the same
-	// place: no assignment cast converts its default ([castsFromString]).
-	enumDefault := changed.Type && (column.EnumType || castsFromString(op.PreviousType, column.Type)) &&
-		(column.Default != nil || changed.Default)
+	enumDefault := movesDefaultAroundTheCast(op, changed)
 	if enumDefault {
 		r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s DROP DEFAULT;", r.escapeQualifiedIdentifier(tableName), r.escapeIdentifier(column.Name))
 	}
@@ -2230,6 +2223,19 @@ func (r *Renderer) renderPostgreSQLModifyColumn(tableName string, op *ast.Modify
 	if changed.Identity && !identityLeaves {
 		r.writeColumnIdentityChange(tableName, op)
 	}
+}
+
+// movesDefaultAroundTheCast reports whether a column modification drops the
+// column's default before the TYPE clause and takes it back after. No
+// assignment cast reaches an enum from the old default, so a column that keeps
+// or gains a default fails with `default for column "s" cannot be cast
+// automatically to type status` otherwise. A string column cast to a type
+// outside the string category is in the same place: no assignment cast
+// converts its default ([castsFromString]).
+func movesDefaultAroundTheCast(op *ast.ModifyColumnOperation, changed ast.ColumnProperties) bool {
+	column := op.Column
+	return changed.Type && (column.EnumType || castsFromString(op.PreviousType, column.Type)) &&
+		(column.Default != nil || changed.Default)
 }
 
 // writeColumnIdentityChange writes the clause that gives a column its identity. A
@@ -2375,23 +2381,31 @@ func (r *Renderer) writeColumnTypeChange(tableName string, column *ast.ColumnNod
 	if collation != "" {
 		targetType += " " + collation
 	}
-	if column.EnumType {
+	r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s TYPE %s%s;",
+		r.escapeQualifiedIdentifier(tableName), r.escapeIdentifier(column.Name), targetType,
+		r.typeChangeUsing(column, previousType, targetType, castType))
+	return true
+}
+
+// typeChangeUsing is the USING clause of an ALTER COLUMN ... TYPE that gives
+// column targetType, with the space before it, and empty where the server
+// converts the values by its own assignment cast. castType is targetType
+// without its collation.
+func (r *Renderer) typeChangeUsing(column *ast.ColumnNode, previousType, targetType, castType string) string {
+	switch {
+	case column.EnumType:
 		// Through text: no cast reaches an enum from another enum, and every
 		// type a column can leave casts to text. An array goes through text[].
 		via := "text"
 		if strings.HasSuffix(strings.TrimSpace(targetType), "[]") {
 			via = "text[]"
 		}
-		r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s TYPE %s USING %s::%s::%s;",
-			r.escapeQualifiedIdentifier(tableName), r.escapeIdentifier(column.Name), targetType, r.escapeIdentifier(column.Name), via, targetType)
-	} else if castsFromString(previousType, column.Type) {
-		r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s TYPE %s USING %s::%s;",
-			r.escapeQualifiedIdentifier(tableName), r.escapeIdentifier(column.Name), targetType, r.escapeIdentifier(column.Name), castType)
-	} else {
-		r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s TYPE %s;",
-			r.escapeQualifiedIdentifier(tableName), r.escapeIdentifier(column.Name), targetType)
+		return fmt.Sprintf(" USING %s::%s::%s", r.escapeIdentifier(column.Name), via, targetType)
+	case castsFromString(previousType, column.Type):
+		return fmt.Sprintf(" USING %s::%s", r.escapeIdentifier(column.Name), castType)
+	default:
+		return ""
 	}
-	return true
 }
 
 // castsFromString reports a change from a type of PostgreSQL's string category

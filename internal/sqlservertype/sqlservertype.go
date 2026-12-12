@@ -198,8 +198,8 @@ func TimeTextLength(typeName string) (int, bool) {
 		return 0, false
 	}
 	precision := 7
-	if open := strings.Index(typeName, "("); open >= 0 {
-		digits, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(typeName[open+1:]), ")")))
+	if _, args, found := strings.Cut(typeName, "("); found {
+		digits, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(args), ")")))
 		if err != nil {
 			return 0, false
 		}
