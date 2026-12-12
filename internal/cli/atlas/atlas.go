@@ -40,6 +40,7 @@ import (
 	"ptah.run/internal/cmdforward"
 	"ptah.run/internal/execpolicy"
 	"ptah.run/internal/rundiag"
+	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/migrator"
 )
 
@@ -1246,7 +1247,14 @@ func atlasMigrateVersionValue(value string) (string, error) {
 // and can decide it to be empty; a verb that grows the same shape needs the
 // same opt-out, and for the same reason.
 func atlasSchemaTestNativeCommand() *cobra.Command {
-	cmd := schema.NewSchemaTestCommand()
+	// A SQL schema file means SQL Server's own types here, as it does for
+	// `schema apply` on this surface: the community binary runs the file on
+	// the dev database.
+	//
+	// The --dev-url database is a dev database here, so the run claims it and
+	// empties it again, as every verb of this surface that takes --dev-url
+	// does.
+	cmd := schema.NewSchemaTestCommandWith(schema.TestCommandConfig{SQLTypeNames: sqlschema.EngineTypeNames, ResetDevDatabase: true})
 	if err := cmdflags.DisableEnvBinding(cmd.Flags(), atlasVarFlagName); err != nil {
 		panic(err)
 	}

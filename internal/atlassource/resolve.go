@@ -50,11 +50,11 @@ import (
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
+	"ptah.run/internal/sourcereaders"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/urlname"
 	"ptah.run/internal/valuecontext"
 	"ptah.run/migration/migrationfile"
-	"ptah.run/sourceformats"
 )
 
 // Runtime is what a resolution needs of the selected providers.
@@ -509,8 +509,14 @@ func (s Set) resolveRemoteSchema(ctx context.Context, opts ResolveOptions) (Stat
 func (s Set) resolveExternalSchema(ctx context.Context, opts ResolveOptions) (State, error) {
 	command := s.Sources[0].Command
 	command.Dialect = opts.Dialect
-	formats := sourceformats.NewWithNotices(opts.Runtime.YAML(), opts.Runtime.SQL(), opts.Runtime.HCL(), opts.Runtime.CoverageVocabulary(), featureselect.RelationsOf(opts.Runtime),
-		opts.ReportIgnored, s.Flag+" "+strconv.Quote(s.Sources[0].Raw))
+	// The program's SQL is a schema file under another name, so it is read
+	// with the type names a schema file is ([ResolveOptions.SQLTypeNames]).
+	formats := sourcereaders.New(sourcereaders.Config{
+		YAML: opts.Runtime.YAML(), SQL: opts.Runtime.SQL(), HCL: opts.Runtime.HCL(),
+		Vocabulary: opts.Runtime.CoverageVocabulary(), Relations: featureselect.RelationsOf(opts.Runtime),
+		Notices: opts.ReportIgnored, Source: s.Flag + " " + strconv.Quote(s.Sources[0].Raw),
+		TypeNames: opts.SQLTypeNames,
+	})
 	schema, err := schemasource.Run(ctx, formats, command)
 	if err != nil {
 		return State{}, fmt.Errorf("%s %q: %w", s.Flag, s.Sources[0].Raw, err)

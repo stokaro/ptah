@@ -34,9 +34,9 @@ import (
 	"ptah.run/internal/schemaartifact"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemaroot"
+	"ptah.run/internal/sourcereaders"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/valuecontext"
-	"ptah.run/sourceformats"
 )
 
 // Owners selects the feature owners each source format reads.
@@ -66,6 +66,11 @@ type Options struct {
 	Owners Owners
 	// SchemaFiles are SQL, YAML, HCL, DBML, or OCI desired-schema sources (repeatable).
 	SchemaFiles []string
+	// SQLTypeNames is what the column types of a SQL schema file mean on an
+	// engine whose renderer maps portable type names; see
+	// [schemafile.Options.SQLTypeNames]. The zero value reads portable names,
+	// as Ptah's own commands do.
+	SQLTypeNames sqlschema.TypeNames
 	// ProjectEnv is the evaluated atlas.hcl environment an `env://` schema file
 	// is expanded through. The zero value keeps the refusal
 	// [rejectEnvReference] writes, which is what a run that selected no project
@@ -498,8 +503,14 @@ func (o Options) loadCommand(ctx context.Context, command schemasource.Command) 
 	if o.Owners == nil {
 		return nil, fmt.Errorf("schema command: %w", yamlext.ErrUnselected)
 	}
-	formats := sourceformats.NewWithNotices(o.Owners.YAML(), o.Owners.SQL(), o.Owners.HCL(), o.Owners.CoverageVocabulary(), o.relations(),
-		o.notices(), "schema command "+commandDisplay(command))
+	// A command's SQL is read with the type names a schema file of this load
+	// is ([Options.SQLTypeNames]).
+	formats := sourcereaders.New(sourcereaders.Config{
+		YAML: o.Owners.YAML(), SQL: o.Owners.SQL(), HCL: o.Owners.HCL(),
+		Vocabulary: o.Owners.CoverageVocabulary(), Relations: o.relations(),
+		Notices: o.notices(), Source: "schema command " + commandDisplay(command),
+		TypeNames: o.SQLTypeNames,
+	})
 	return schemasource.Run(ctx, formats, command)
 }
 
@@ -686,6 +697,7 @@ func (o Options) schemaFileOptions() schemafile.Options {
 		Vars:               o.Vars,
 		VarValues:          o.VarValues,
 		Notices:            o.notices(),
+		SQLTypeNames:       o.SQLTypeNames,
 		// HCL tolerance is off here, so an unknown HCL name is refused and
 		// this carries what a DBML document declares and the model drops.
 		ReportIgnored: o.notices(),

@@ -313,3 +313,136 @@ func TestCompatSQLServerFileStatedVarchar_HappyPath(t *testing.T) {
 	c.Assert(sqlServerColumnType(c, database), qt.Equals, "varchar")
 	c.Assert(sqlServerVarcharValue(c, database), qt.Equals, "abc")
 }
+
+// sqlServerTypeNameTestDir writes schema.sql, which declares n varchar(20),
+// and a case asserting the type SQL Server gives n, and returns the
+// directory holding both.
+func sqlServerTypeNameTestDir(c *qt.C, wantType string) string {
+	c.Helper()
+	dir := c.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(dir, "schema.sql"),
+		[]byte("CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n varchar(20) NULL);\n"), 0o600), qt.IsNil)
+	c.Assert(os.MkdirAll(filepath.Join(dir, "cases"), 0o750), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dir, "cases", "cases.yaml"), []byte(`cases:
+  - name: read the type of n
+    steps:
+      - name: type
+        assert:
+          query: SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 't' AND COLUMN_NAME = 'n'
+          scalar: `+wantType+`
+`), 0o600), qt.IsNil)
+	return dir
+}
+
+// TestCompatSchemaTestReadsSQLServerTypes_HappyPath runs ptah-compat schema
+// test over a SQL file that declares n varchar(20). The file is read in SQL
+// Server's own types, as `schema apply` reads it on this surface, so the case
+// finds the single-byte varchar. The run claims the --dev-url database and
+// empties it on the way out, so the table the run built is gone afterwards
+// (stokaro/ptah#7491).
+func TestCompatSchemaTestReadsSQLServerTypes_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	dev := sqlServerTableOf(c)
+
+	run := clirun.Run(c, clirun.Compat, clirun.Options{Dir: sqlServerTypeNameTestDir(c, "varchar")},
+		"schema", "test", "-u", "file://schema.sql", "cases", "--dev-url", dev)
+
+	c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+	c.Assert(run.Stdout, qt.Contains, "1 cases, 1 passed, 0 failed")
+	c.Assert(sqlServerTableCount(c, dev), qt.Equals, 0)
+}
+
+// TestCompatSchemaTestRefusesADevDatabaseHoldingATable_FailurePath runs
+// ptah-compat schema test over a --dev-url database that holds a table. The
+// reset at the end of the run would drop it, so the run is refused before
+// any case runs and the table stays.
+func TestCompatSchemaTestRefusesADevDatabaseHoldingATable_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	dev := sqlServerTableOf(c, "CREATE TABLE dbo.kept (id int NOT NULL PRIMARY KEY)")
+
+	run := clirun.Run(c, clirun.Compat, clirun.Options{Dir: sqlServerTypeNameTestDir(c, "varchar")},
+		"schema", "test", "-u", "file://schema.sql", "cases", "--dev-url", dev)
+
+	c.Assert(run.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+	c.Assert(run.Stderr, qt.Contains, "is not clean")
+	c.Assert(sqlServerTableCount(c, dev), qt.Equals, 1)
+}
+
+// TestSchemaTestReadsPortableSQLServerTypes_HappyPath runs the native ptah
+// schema test over the same file. The native command reads it in portable
+// names, so the case finds the Unicode nvarchar, and the throwaway --db-url
+// database keeps the table the run built.
+func TestSchemaTestReadsPortableSQLServerTypes_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	dev := sqlServerTableOf(c)
+
+	run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: sqlServerTypeNameTestDir(c, "nvarchar")},
+		"schema", "test", "--dir", "cases", "--schema-file", "schema.sql", "--db-url", dev)
+
+	c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+	c.Assert(run.Stdout, qt.Contains, "1 cases, 1 passed, 0 failed")
+	c.Assert(sqlServerTableCount(c, dev), qt.Equals, 1)
+}
+
+// TestCompatSQLServerFileTypeSynonyms_HappyPath applies a SQL file whose
+// columns use the SQL-standard spellings SQL Server takes for its character
+// types, char varying(20) and national character varying(20), with
+// ptah-compat. The server builds varchar(20) and nvarchar(20), and the next
+// diff compares each spelling with the type it built and finds nothing to do.
+// The parser refused both spellings (stokaro/ptah#7491).
+func TestCompatSQLServerFileTypeSynonyms_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c)
+	dev := sqlServerTableOf(c)
+	document := sqlServerCompatSchemaFile(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, "+
+		"n char varying(20) NULL, w national character varying(20) NULL);\n")
+
+	applied := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "apply", "--url", database,
+		"--to", document, "--dev-url", dev, "--auto-approve")
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+	var types string
+	c.Assert(connectDevDialect(c, database).QueryRowContext(c.Context(),
+		"SELECT STRING_AGG(DATA_TYPE + '(' + CAST(CHARACTER_MAXIMUM_LENGTH AS varchar(10)) + ')', ',') "+
+			"WITHIN GROUP (ORDER BY COLUMN_NAME) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 't' AND COLUMN_NAME <> 'id'").Scan(&types),
+		qt.IsNil)
+	c.Assert(types, qt.Equals, "varchar(20),nvarchar(20)")
+	again := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "diff", "--from", database, "--to", document,
+		"--dev-url", dev)
+	c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", again.Stdout, again.Stderr))
+	c.Assert(again.Stdout, qt.Equals, "Schemas are synced, no changes to be made.\n")
+}
+
+// TestCompatSchemaInspectSQLServerFileWithTheSQLHelper_HappyPath inspects a
+// SQL file on a SQL Server dev database with ptah-compat and writes the plan
+// that creates it through the template helper sql. The plan compares names
+// under the database collation, which only the server knows, so it asks the
+// dev database; with the server description alone the comparison was refused
+// as an invalid identifier semantics snapshot (stokaro/ptah#7491).
+func TestCompatSchemaInspectSQLServerFileWithTheSQLHelper_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	dev := sqlServerTableOf(c)
+	document := sqlServerCompatSchemaFile(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n varchar(20) NULL);\n")
+
+	inspected := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "inspect", "--url", document,
+		"--dev-url", dev, "--format", "{{ sql . }}")
+
+	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", inspected.Stdout, inspected.Stderr))
+	c.Assert(inspected.Stdout, qt.Contains, "-- Create \"t\" table\nCREATE TABLE [dbo].[t] (")
+	c.Assert(inspected.Stdout, qt.Contains, "[n] VARCHAR(20)")
+	c.Assert(sqlServerTableCount(c, dev), qt.Equals, 0)
+}
+
+// TestCompatSchemaInspectSQLServerDatabaseWithTheSQLHelper_HappyPath is the
+// same helper over a SQL Server database the command reads.
+func TestCompatSchemaInspectSQLServerDatabaseWithTheSQLHelper_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n varchar(20) NULL)")
+
+	inspected := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "inspect", "--url", database,
+		"--format", "{{ sql . }}")
+
+	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", inspected.Stdout, inspected.Stderr))
+	c.Assert(inspected.Stdout, qt.Contains, "-- Create \"t\" table\nCREATE TABLE [dbo].[t] (")
+	c.Assert(inspected.Stdout, qt.Contains, "[n] VARCHAR(20)")
+}

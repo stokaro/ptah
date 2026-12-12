@@ -29,11 +29,13 @@ import (
 	"ptah.run/internal/cli/internal/testexternal"
 	"ptah.run/internal/cli/internal/testprofile"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/devclean"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
+	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/dbtest"
 )
@@ -71,6 +73,11 @@ type testOptions struct {
 	schemas     []string
 	vars        []string
 	profile     *dbtest.ProfileOptions
+	// sqlTypeNames is what the column types of a SQL schema file mean; see
+	// [TestCommandConfig.SQLTypeNames].
+	sqlTypeNames sqlschema.TypeNames
+	// resetDevDatabase is [TestCommandConfig.ResetDevDatabase].
+	resetDevDatabase bool
 }
 
 // sourceFlag reports which desired-schema selector this run used, for a
@@ -128,7 +135,33 @@ func joinWithAnd(items []string) string {
 // applies a desired schema to a throwaway database once and runs declarative
 // YAML test cases against it.
 func NewSchemaTestCommand() *cobra.Command {
-	opts := testOptions{}
+	return NewSchemaTestCommandWith(TestCommandConfig{})
+}
+
+// TestCommandConfig is what a command tree decides about `schema test` that
+// no flag says.
+type TestCommandConfig struct {
+	// SQLTypeNames is what the column types of a SQL schema file mean on an
+	// engine whose renderer maps portable type names. The native command
+	// leaves the zero value and reads portable names, as every native verb
+	// does; the Atlas-compatible tree selects [sqlschema.EngineTypeNames], as
+	// it does for `schema apply` (see
+	// [ptah.run/internal/schemafile.Options.SQLTypeNames]).
+	SQLTypeNames sqlschema.TypeNames
+	// ResetDevDatabase claims the database the cases run on as a dev
+	// database and empties it when the run ends, whatever its outcome. A
+	// database that already holds objects is refused before any case runs,
+	// as every Atlas-compatible verb taking --dev-url refuses one, since the
+	// reset would drop them. The native command leaves it false: its
+	// --db-url names a throwaway database, and what the cases built stays
+	// there to be read.
+	ResetDevDatabase bool
+}
+
+// NewSchemaTestCommandWith returns the `schema test` command with config's
+// policies.
+func NewSchemaTestCommandWith(config TestCommandConfig) *cobra.Command {
+	opts := testOptions{sqlTypeNames: config.SQLTypeNames, resetDevDatabase: config.ResetDevDatabase}
 	cmd := &cobra.Command{
 		Use:          "test",
 		Short:        "Run declarative schema tests",
@@ -297,6 +330,13 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) e
 		return err
 	}
 	defer releaseDev()
+	if opts.resetDevDatabase && strings.TrimSpace(dbURL) != "" {
+		reset, err := claimTestDevDatabase(ctx, dbURL)
+		if err != nil {
+			return err
+		}
+		defer reset(diag)
+	}
 
 	cases, err = dbtest.LoadCasesOfKind(
 		opts.dir, dbtest.AtlasTestKindSchema,
@@ -742,6 +782,32 @@ func testSchemaFilesRead(desired *schemamodel.Database, label string, err error)
 
 // testServerDialect answers the dialect of the server dbURL reaches, over a
 // connection opened as the cases' own is and closed before they run.
+// claimTestDevDatabase claims the database dbURL names for the run, refusing
+// one that is not clean, and returns the reset that empties it again; see
+// [TestCommandConfig.ResetDevDatabase]. A failed reset is reported on diag
+// rather than returned: it must not replace the verdict of the cases.
+func claimTestDevDatabase(ctx context.Context, dbURL string) (func(diag io.Writer), error) {
+	conn, err := dbschema.ConnectToDatabase(ctx, dbURL)
+	if err != nil {
+		return nil, fmt.Errorf("connect to test database: %w", err)
+	}
+	baseline, err := devclean.Claim(ctx, conn)
+	if err != nil {
+		dbschema.CloseAndWarn(conn)
+		return nil, err
+	}
+	return func(diag io.Writer) {
+		defer dbschema.CloseAndWarn(conn)
+		// A canceled run still hands the dev database back empty; see
+		// [devclean.CleanupContext].
+		cleanupCtx, release := devclean.CleanupContext(ctx, devclean.CleanupGrace)
+		defer release()
+		if err := devclean.Reset(cleanupCtx, conn, baseline); err != nil {
+			_, _ = fmt.Fprintf(diag, "warning: reset the dev database after the tests: %v\n", err)
+		}
+	}, nil
+}
+
 func testServerDialect(ctx context.Context, dbURL string) (string, error) {
 	conn, err := dbschema.ConnectToDatabase(ctx, dbURL)
 	if err != nil {
@@ -758,5 +824,6 @@ func loadTestSchemaFiles(ctx context.Context, opts testOptions, files []string, 
 		Owners:      opts.runtime,
 		SchemaFiles: files, Vars: opts.vars, PlainHTTP: opts.plainHTTP,
 		Dialect: dialect, DatabaseURL: opts.dbURL,
+		SQLTypeNames: opts.sqlTypeNames,
 	})
 }
