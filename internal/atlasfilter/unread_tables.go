@@ -36,6 +36,16 @@ func (s *exclusionState) noteRemovalBlockers(blockers []catalog.RemovalBlocker) 
 	}
 }
 
+// An object that reads a table's columns and blocks a change of them is
+// outside the description for the same reason, and kept the same way.
+// Statistics are named under their table's schema; a schema-bound view's name
+// carries its own.
+func (s *exclusionState) noteColumnDependents(dependents []catalog.ColumnDependent) {
+	for _, dependent := range dependents {
+		s.matches(string(dependent.Kind), s.nameCandidates(dependent.Schema, dependent.Name)...)
+	}
+}
+
 // An object of a kind Ptah does not model is outside the description, and a
 // report names it so that nobody reads the report as covering it. A selection
 // that leaves the object out says the run is not about it, so the report does

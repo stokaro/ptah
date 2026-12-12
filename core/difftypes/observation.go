@@ -46,6 +46,12 @@ func TableObservationFor(current *catalog.Database, table catalog.Table, dialect
 			result.RemovalBlockers = append(result.RemovalBlockers, blocker)
 		}
 	}
+	for _, dependent := range current.ColumnDependents {
+		if tableidentity.Subject(dependent.Schema, dependent.Table, dialect, semantics).Key() == parent.Key() {
+			dependent.Columns = slices.Clone(dependent.Columns)
+			result.ColumnDependents = append(result.ColumnDependents, dependent)
+		}
+	}
 	return result
 }
 

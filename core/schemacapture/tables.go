@@ -91,6 +91,10 @@ type TableObservation struct {
 	// the table, as catalog.Database.RemovalBlockers holds them. The planning
 	// service of the table's engine reads them to refuse a drop they block.
 	RemovalBlockers []catalog.RemovalBlocker
+	// ColumnDependents are the objects the read found reading columns of the
+	// table, as catalog.Database.ColumnDependents holds them. The planner of
+	// the table's engine reads them to refuse a column change they block.
+	ColumnDependents []catalog.ColumnDependent
 }
 
 // HasTable reports whether an observation was captured at comparison time.
@@ -116,6 +120,10 @@ func (o TableObservation) Clone() TableObservation {
 	o.RemovalBlockers = slices.Clone(o.RemovalBlockers)
 	for i := range o.RemovalBlockers {
 		o.RemovalBlockers[i].Columns = slices.Clone(o.RemovalBlockers[i].Columns)
+	}
+	o.ColumnDependents = slices.Clone(o.ColumnDependents)
+	for i := range o.ColumnDependents {
+		o.ColumnDependents[i].Columns = slices.Clone(o.ColumnDependents[i].Columns)
 	}
 	return o
 }

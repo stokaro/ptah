@@ -263,6 +263,7 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 	s.noteTablesOutOfScope(filtered.TablesOutOfScope)
 	filtered.UnmodeledObjects = s.filterUnmodeledObjects(filtered.UnmodeledObjects)
 	s.noteRemovalBlockers(filtered.RemovalBlockers)
+	s.noteColumnDependents(filtered.ColumnDependents)
 	s.noteRolesOutOfScope(filtered.RolesOutOfScope)
 	s.noteSchemasOutOfScope(filtered.SchemasOutOfScope)
 	s.noteUnreadRoles(filtered.UnreadRoles)
@@ -2650,6 +2651,8 @@ func cloneDatabase(schema *catalog.Database) *catalog.Database {
 		RemovalBlockers:       slices.Clone(schema.RemovalBlockers),
 		SchemaRemovalBlockers: maps.Clone(schema.SchemaRemovalBlockers),
 		TableRemovalBlockers:  maps.Clone(schema.TableRemovalBlockers),
+		// So is an object that reads a kept table's columns.
+		ColumnDependents: slices.Clone(schema.ColumnDependents),
 		// The planning context is what a filtered read established outside its
 		// scope, for planning only. A filter narrows the compared description
 		// and leaves the context as it is; without it a provider's plan cannot

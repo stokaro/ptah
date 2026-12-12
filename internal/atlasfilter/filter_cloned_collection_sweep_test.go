@@ -270,6 +270,16 @@ func clonedCollectionRows() []clonedCollectionRow {
 					catalog.RemovalBlocker{Schema: "public", Table: "users", Kind: "change_stream", Name: "stream_one", Columns: []string{"id"}})
 			},
 		},
+		{
+			// Not filtered, for the reason RemovalBlockers is not: a plan that
+			// changes a column of a kept table must still see what reads it.
+			field: "ColumnDependents", present: "users_email_stats", absent: "nosuch_stats",
+			seed: func(s *catalog.Database) {
+				s.ColumnDependents = append(s.ColumnDependents, catalog.ColumnDependent{
+					Schema: "public", Table: "users", Kind: catalog.ColumnDependentStatistics, Name: "users_email_stats", Columns: []string{"email"},
+				})
+			},
+		},
 	}
 }
 

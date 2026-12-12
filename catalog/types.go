@@ -334,6 +334,12 @@ type Database struct {
 	// narrowing the description cannot make the database lose the object.
 	RemovalBlockers []RemovalBlocker `json:"-"`
 
+	// ColumnDependents lists the objects this read found that read columns of
+	// a table and stand in the way of a change of them ([ColumnDependent]).
+	// Like RemovalBlockers it is a fact about the read, never serialized and
+	// never compared, and a filter keeps it.
+	ColumnDependents []ColumnDependent `json:"-"`
+
 	// SchemaRemovalBlockers maps a schema name, as the read spells it, to one
 	// object a selection left outside the description that the schema holds.
 	// Dropping the schema would remove the object too, so a comparison does

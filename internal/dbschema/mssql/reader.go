@@ -122,6 +122,12 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	}
 	schema.Views = views
 
+	dependents, err := r.readColumnDependents(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("sqlserver: read column dependents: %w", err)
+	}
+	schema.ColumnDependents = dependents
+
 	sequences, err := r.readSequences(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("sqlserver: read sequences: %w", err)
