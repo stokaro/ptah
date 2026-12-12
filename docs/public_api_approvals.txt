@@ -1162,3 +1162,10 @@ v0.41.0 ptah.run/migration/dbtest
 # Conversion by value. Pre-v1, so no compatibility is owed.
 v0.40.0 ptah.run/core/platform/descriptor
 v0.41.0 ptah.run/core/platform/descriptor
+
+# lintext.BaselineConstraint carries a key's columns and a CHECK's condition,
+# so the linter can tell an add-back that restores a constraint from one that
+# only reuses its name (stokaro/ptah#7379). The slice field makes
+# BaselineConstraint not comparable with ==; nothing in Ptah compares one by
+# value. Pre-v1, so no compatibility is owed.
+v0.41.0 ptah.run/core/lintext

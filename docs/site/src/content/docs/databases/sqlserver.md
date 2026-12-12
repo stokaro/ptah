@@ -1200,9 +1200,9 @@ name. The name alone does not say the constraint came back, since a foreign
 key added back as `CHECK (1 = 1)` keeps its name. So `migrations lint
 --dev-url` reads the state each version starts from and leaves out a drop whose
 add-back is of the same kind with the same definition: a `CHECK` with the
-condition the server holds, a primary key or unique constraint on the same
-columns. A foreign key is still reported, as is every drop of a run that reads
-no state. `migrations up` reads none, so a file that changes a column under a
+condition the server holds, or a unique constraint on the same columns. A
+primary key dropped by name and a foreign key are still reported, as is every
+drop of a run that reads no state. `migrations up` reads none, so a file that changes a column under a
 `CHECK` asks for `--allow-destructive`. A `CHECK` the server named comes back
 under another name, as the next paragraph says, so its drop is reported too.
 
