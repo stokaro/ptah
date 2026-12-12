@@ -241,23 +241,26 @@ func refuseTableColumnChangeDependents(
 }
 
 // refuseReadDependents refuses a change of a column that statistics made with
-// CREATE STATISTICS, or a view created WITH SCHEMABINDING, reads. Measured on
-// SQL Server 2025, statistics refuse what an index refuses: a type change
-// other than a longer length, a collation change and NULL to NOT NULL. A
-// schema-bound view refuses every change of type, collation or nullability,
-// a longer varchar too. The plan models statistics nowhere, and drops a view
-// the declaration leaves out after the column changes, so neither is out of
-// the way when the ALTER COLUMN runs; without the refusal the server answered
-// it with Msg 5074 after the plan had started (stokaro/ptah#7436).
+// CREATE STATISTICS, or a view or function created WITH SCHEMABINDING, reads.
+// Measured on SQL Server 2025, statistics refuse what an index refuses for a
+// key column: a type change other than a longer length, a collation change
+// and NULL to NOT NULL. A column the WHERE of filtered statistics reads, and
+// one a schema-bound view or function reads, refuses every change of type,
+// collation or nullability, a longer varchar and NOT NULL to NULL too. The
+// plan models statistics and functions nowhere, and drops a view the
+// declaration leaves out after the column changes, so none is out of the way
+// when the ALTER COLUMN runs; without the refusal the server answered it with
+// Msg 5074 after the plan had started (stokaro/ptah#7436, stokaro/ptah#7487,
+// stokaro/ptah#7493).
 func refuseReadDependents(
 	table difftypes.TableDiff,
 	columns sqlservercolumnchange.Columns,
 	semantics identifier.Semantics,
 ) error {
 	for _, dependent := range table.Current.ColumnDependents {
-		blocked := columns.IndexBlocked
-		if dependent.Kind == catalog.ColumnDependentSchemaBoundView {
-			blocked = columns.ComputedBlocked
+		blocked := columns.ComputedBlocked
+		if dependent.Kind == catalog.ColumnDependentStatistics {
+			blocked = columns.IndexBlocked
 		}
 		if column, found := firstBlocked(dependent.Columns, blocked, semantics); found {
 			return refuseDependent(table.TableName, column, string(dependent.Kind), dependent.Name)

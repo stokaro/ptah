@@ -1324,14 +1324,16 @@ rollback of each runs the same steps the other way. `NOT NULL` to
 `migrations generate` refuses it. A `CHECK`, a default and a foreign key take a
 change of nullability in place.
 
-Statistics made with `CREATE STATISTICS` block what an index blocks: a change of
-type other than a longer length, a change of collation, and `NULL` to `NOT NULL`. A
-view created `WITH SCHEMABINDING` blocks every change of type, collation or
-nullability of a column it reads, a longer length too. Ptah reads both and refuses
-such a change before any statement runs, naming the statistics or the view. The plan
-drops a view the schema leaves out after the column changes, so that view blocks the
-change as well; drop it in a change of its own first. Statistics the server creates
-for an index or on its own do not block a change.
+Statistics made with `CREATE STATISTICS` block what an index blocks for a column
+they are built on: a change of type other than a longer length, a change of
+collation, and `NULL` to `NOT NULL`. A column the `WHERE` of filtered statistics
+reads, and a column a view or function created `WITH SCHEMABINDING` reads, block
+every change of type, collation or nullability, a longer length too. Ptah reads all
+of them and refuses such a change before any statement runs, naming the statistics,
+the view or the function. The plan drops a view the schema leaves out after the
+column changes, so that view blocks the change as well; drop it in a change of its
+own first. Statistics the server creates for an index or on its own do not block a
+change.
 
 A temporal column's precision is compared. `datetime2`, `datetimeoffset` and `time`
 hold seven fractional-second digits where a column declares none, so `datetime2` and

@@ -16,24 +16,28 @@ import (
 	"ptah.run/migration/schemadiff"
 )
 
-// statisticsOnS is statistics made with CREATE STATISTICS on t.s, and
-// viewOverS a view of dbo created WITH SCHEMABINDING that reads t.s, as the
-// SQL Server reader records them.
+// statisticsOnS is statistics made with CREATE STATISTICS on t.s,
+// statisticsFilteredOnS statistics whose WHERE reads t.s, viewOverS a view of
+// dbo created WITH SCHEMABINDING that reads t.s, and functionOverS such a
+// function, as the SQL Server reader records them.
 var (
-	statisticsOnS  = catalog.ColumnDependent{Table: "t", Kind: catalog.ColumnDependentStatistics, Name: "st_s", Columns: []string{"s"}}
-	viewOverS      = catalog.ColumnDependent{Table: "t", Kind: catalog.ColumnDependentSchemaBoundView, Name: "dbo.v", Columns: []string{"id", "s"}}
-	statisticsOnID = catalog.ColumnDependent{Table: "t", Kind: catalog.ColumnDependentStatistics, Name: "st_id", Columns: []string{"id"}}
-	heldViewV      = catalog.View{Name: "v", Body: "SELECT id, s FROM dbo.t"}
+	statisticsOnS         = catalog.ColumnDependent{Table: "t", Kind: catalog.ColumnDependentStatistics, Name: "st_s", Columns: []string{"s"}}
+	statisticsFilteredOnS = catalog.ColumnDependent{Table: "t", Kind: catalog.ColumnDependentStatisticsFilter, Name: "st_f", Columns: []string{"s"}}
+	functionOverS         = catalog.ColumnDependent{Table: "t", Kind: catalog.ColumnDependentSchemaBoundFunction, Name: "dbo.f", Columns: []string{"s"}}
+	viewOverS             = catalog.ColumnDependent{Table: "t", Kind: catalog.ColumnDependentSchemaBoundView, Name: "dbo.v", Columns: []string{"id", "s"}}
+	statisticsOnID        = catalog.ColumnDependent{Table: "t", Kind: catalog.ColumnDependentStatistics, Name: "st_id", Columns: []string{"id"}}
+	heldViewV             = catalog.View{Name: "v", Body: "SELECT id, s FROM dbo.t"}
 )
 
 // TestColumnChangeUnderAReadDependent_FailurePath refuses a change of t.s that
 // SQL Server refuses while statistics or a schema-bound view reads the column,
 // measured on SQL Server 2025: statistics refuse int to bigint and NULL to NOT
 // NULL as an index does, and a schema-bound view refuses every change, a
-// longer nvarchar too. The plan models no statistics, and drops a view the
+// longer nvarchar too, as do a schema-bound function and the WHERE of filtered
+// statistics. The plan models no statistics or functions, and drops a view the
 // declaration leaves out after the column changes, so without the refusal the
 // server answered the ALTER COLUMN with Msg 5074 after the plan had started
-// (stokaro/ptah#7436).
+// (stokaro/ptah#7436, stokaro/ptah#7487, stokaro/ptah#7493).
 func TestColumnChangeUnderAReadDependent_FailurePath(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -64,6 +68,17 @@ func TestColumnChangeUnderAReadDependent_FailurePath(t *testing.T) {
 			name: "longer nvarchar under a schema-bound view the declaration drops", held: "NVARCHAR(10)", declared: "nvarchar(20)",
 			dependent: viewOverS, views: []catalog.View{heldViewV},
 			want: `.*column "s" of table "t" cannot change while schema-bound view "dbo.v" depends on it.*`,
+		},
+		{
+			name: "longer nvarchar under the filter of statistics", held: "NVARCHAR(10)", declared: "nvarchar(20)",
+			dependent: statisticsFilteredOnS,
+			want: `.*column "s" of table "t" cannot change while filtered statistics "st_f" depends on it: ` +
+				`SQL Server refuses the ALTER COLUMN with error 5074; drop the filtered statistics in a change of its own first`,
+		},
+		{
+			name: "longer nvarchar under a schema-bound function", held: "NVARCHAR(10)", declared: "nvarchar(20)",
+			dependent: functionOverS,
+			want:      `.*column "s" of table "t" cannot change while schema-bound function "dbo.f" depends on it.*`,
 		},
 	}
 	for _, test := range tests {

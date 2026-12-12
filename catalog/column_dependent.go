@@ -3,9 +3,9 @@ package catalog
 // ColumnDependent records an object a read found that reads columns of a
 // table, where nothing else in the description says it does, and that the
 // database keeps standing while a change of those columns would alter what it
-// reads. On SQL Server these are statistics made with CREATE STATISTICS and a
-// view created WITH SCHEMABINDING: the server refuses an ALTER COLUMN of a
-// column either reads with Msg 5074.
+// reads. On SQL Server these are statistics made with CREATE STATISTICS, and
+// views and functions created WITH SCHEMABINDING: the server refuses an ALTER
+// COLUMN of a column one of them reads with Msg 5074.
 //
 // Nothing compares a dependent and no document records one: the planner of
 // the table's engine reads it to refuse a column change the database would
@@ -18,7 +18,7 @@ type ColumnDependent struct {
 	// Kind says what the object is.
 	Kind ColumnDependentKind `json:"kind"`
 	// Name is the object's name as the engine spells it: a statistics name,
-	// or a view's name qualified by its schema.
+	// or a view's or function's name qualified by its schema.
 	Name string `json:"name"`
 	// Columns are the table's columns the object reads, each once.
 	Columns []string `json:"columns"`
@@ -33,7 +33,14 @@ const (
 	// recorded: the index is described, and an automatic one is dropped with
 	// the change.
 	ColumnDependentStatistics ColumnDependentKind = "statistics"
+	// ColumnDependentStatisticsFilter is a statistics object made with CREATE
+	// STATISTICS ... WHERE, and its columns are the ones the WHERE reads. The
+	// key columns of the same object are a [ColumnDependentStatistics].
+	ColumnDependentStatisticsFilter ColumnDependentKind = "filtered statistics"
 	// ColumnDependentSchemaBoundView is a view created WITH SCHEMABINDING
 	// that reads the columns.
 	ColumnDependentSchemaBoundView ColumnDependentKind = "schema-bound view"
+	// ColumnDependentSchemaBoundFunction is a scalar or table-valued function
+	// created WITH SCHEMABINDING that reads the columns.
+	ColumnDependentSchemaBoundFunction ColumnDependentKind = "schema-bound function"
 )
