@@ -309,7 +309,16 @@ Before a replay creates anything, Ptah runs `CHECK GRANT SHOW DATABASES, SHOW
 TABLES, DROP TABLE, DROP VIEW, DROP DICTIONARY` on the dev database and refuses
 the session when the dev connection's user lacks one of them: without them, the
 cleanup after the run cannot drop what the run created. ClickHouse 24.10 has no
-`CHECK GRANT`, so a session there is not checked.
+`CHECK GRANT`, and a user there cannot read `system.grants` or
+`system.role_grants` (code 497), so on 24.10 the check reads the statements
+`SHOW GRANTS` prints for the user and for each role `enabledRoles()` names. A
+privilege counts when the user holds it or a role enabled in the session does.
+A granted role that is not a default role is not enabled in the session, and
+on both lines the refusal names it:
+
+```text
+error: checkpoint generation failed: the dev connection's user cannot drop what the run creates in database `dev`, and the cleanup after the run drops every table, view and dictionary there; grant SHOW DATABASES, SHOW TABLES, DROP TABLE, DROP VIEW, DROP DICTIONARY on `dev`.* to that user, or to a role of that user that is a default role (SET DEFAULT ROLE); the user holds `dropper`, which is not enabled: SET DEFAULT ROLE `dropper` TO `app` enables it in every session
+```
 
 The narrower reset used by shadow verification, by the `schema apply` dev
 rehearsal, by checkpoints, by `schema clean` and by `db drop-all` removes every
@@ -323,7 +332,7 @@ reads, and a table that calls a dictionary with `dictGet` in a `DEFAULT` before
 that dictionary.
 
 `db drop-all --dry-run` lists the drops in that order, the storage tables
-included. A scoped `schema clean` runs its plan in the same order, and its
+included, each name qualified with the database. A scoped `schema clean` runs its plan in the same order, and its
 selectors keep or drop a view's storage table with the view. The dev-database
 replay cleanup above drops in the same order. Unlike that cleanup, the reset
 does not check other databases first, and it does not verify the database is
@@ -909,7 +918,14 @@ Ptah finds the storage by what the server reports, not by its name:
   storage keeps its UUID, and a table the user then creates under its old name,
   `.inner_id.<the view's UUID>`, is the user's table.
 - A refreshable view is kept without that clause, and its storage is the table
-  named `.inner_id.<the view's UUID>`.
+  named `.inner_id.<the view's UUID>`. A refresh writes into
+  `.tmp.inner_id.<the view's UUID>` and then swaps it in. On 24.10 a refresh
+  that fails leaves that table holding rows, and under the server's drop limit
+  `DROP VIEW` then fails with code 359 on it, whatever the statement's
+  `SETTINGS` say. On both lines `DROP VIEW` also drops a table of that name. So
+  every cleanup drops it before the view, with the clause, and
+  `db drop-all --dry-run` lists it after the storage. 26.11 leaves no such
+  table.
 - An `Ordinary` or a `Memory` database gives every object the UUID of zeros,
   and there the storage is `.inner.<the view's name>`.
 - A view created with `TO <table>` owns no storage, whatever the table is
@@ -924,15 +940,24 @@ a user's table can then take the storage's former name. On 24.10, `DROP VIEW`
 then drops that table under the server's drop limit and keeps the moved
 storage; 26.11 drops only the view. So the cleanup drops that table before the
 views, with the clause, and a scoped clean that drops the view and keeps the
-table is refused before it drops anything, on both lines. Add the table to the
-selection, or leave the view out of it.
+table is refused before it drops anything, on both lines, and so is its
+`--dry-run`. Add the table to the selection, or leave the view out of it.
 
 Ptah asks for the UUID with the query setting
 `show_table_uuid_in_table_create_query_if_not_nil = 1`. A session that may not
 change settings (`readonly = 1`, or a `READONLY` constraint on that setting)
-refuses it. A read on such a session takes the storage by the name the server
-gives it. A cleanup refuses instead, before it drops anything, when a view in
-the database has a UUID, because a table under that name may be the user's.
+refuses it, with code 164 or 452, and the error says which of the two forbids
+the setting. A read on such a session takes the storage by the name the server
+gives it and logs a warning that names each view it read that way. A cleanup
+refuses instead, before it drops anything, when a view in the database has a
+UUID, because a table under that name may be the user's.
+
+Before the history runs, the replay also runs `SELECT toUInt64(1) SETTINGS
+show_table_uuid_in_table_create_query_if_not_nil = 1` on the dev session, and
+refuses a session the server refuses it on: without the setting, the cleanup
+after the replay would refuse to drop a view that owns storage and leave the
+replay's objects behind. A session it cannot read the answer from for another
+reason, such as a missing grant, is not refused by this check.
 
 Before the history runs, the replay runs the cleanup's clause on the dev
 session itself, as `SELECT toUInt64(getSetting('readonly')) SETTINGS
@@ -1155,8 +1180,10 @@ therefore compares as identical.
 A primary key has no name on ClickHouse: the server refuses
 `CONSTRAINT pk PRIMARY KEY (id)` with a syntax error, code 62. So an HCL
 `primary_key` block with a label, such as `primary_key "items_pk"`, and a
-primary key name in a SQL or DBML schema file are refused before anything is
-planned, rather than read as an unnamed key.
+primary key name in a SQL or DBML schema file, in the output of
+`--schema-cmd` or in an `external_schema` program's output, are refused before
+anything is rendered or planned, rather than read as an unnamed key. A render
+with no `--dialect` refuses the name for its ClickHouse target.
 
 Membership in the key does not make a column `NOT NULL`. ClickHouse refuses a
 key element whose value can be NULL: a `Nullable` column on its own, such as
