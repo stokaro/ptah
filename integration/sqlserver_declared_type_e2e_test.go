@@ -255,7 +255,7 @@ func TestCompatSQLServerFileCutsValues_FailurePath(t *testing.T) {
 		{name: "datetime under one character less than its English text", held: "datetime", value: "'2020-01-01T12:34:00'",
 			declared: "varchar(18)",
 			want: "refusing a type change that writes each value as text in the session's language, cut to the length and to the code page " +
-				"of the database's default collation, while the table holds values it would change: " +
+				"of the database's default collation while the table holds values it would change: " +
 				`column "n" of table "dbo.t" from DATETIME to varchar(18), ` +
 				"where 1 row holds a value whose text the new type does not hold",
 			text: "Jan  1 2020 12:34PM"},

@@ -184,7 +184,7 @@ func TestParseChecks_FailurePath(t *testing.T) {
 		{
 			name:    "unknown key",
 			sql:     `-- +ptah check name="x" assert="SELECT 1" bogus=1` + "\nSELECT 1;\n",
-			wantErr: `unknown \+ptah check key "bogus" \(want name, assert, on_fail, phase, kind\)`,
+			wantErr: `unknown \+ptah check key "bogus" \(want name, assert, on_fail, phase, kind, keep\)`,
 		},
 		{
 			name:    "unknown kind",
@@ -270,6 +270,15 @@ func TestCheckDirective_RoundTrip(t *testing.T) {
 			phase: migrator.CheckPhaseBefore,
 		},
 		{
+			name: "a rounded-values check naming a type to keep",
+			check: migrator.Check{
+				Kind: migrator.CheckKindRoundedValues, Name: "dbo.t.n", Keep: `declare "nchar(25)"`,
+				Assert: "SELECT 1",
+			},
+			line:  `-- +ptah check kind=rounded-values name="dbo.t.n" keep="declare ""nchar(25)""" assert="SELECT 1"`,
+			phase: migrator.CheckPhaseBefore,
+		},
+		{
 			name:  "a check after the body",
 			check: migrator.Check{Name: "seeded", Assert: "SELECT count(*) > 0 FROM t", Phase: migrator.CheckPhaseAfter},
 			line:  `-- +ptah check name="seeded" phase=after assert="SELECT count(*) > 0 FROM t"`,
@@ -291,6 +300,7 @@ func TestCheckDirective_RoundTrip(t *testing.T) {
 			c.Assert(parsed[0].Name, qt.Equals, test.check.Name)
 			c.Assert(parsed[0].Assert, qt.Equals, test.check.Assert)
 			c.Assert(parsed[0].Phase, qt.Equals, test.phase)
+			c.Assert(parsed[0].Keep, qt.Equals, test.check.Keep)
 		})
 	}
 }
@@ -304,6 +314,7 @@ func TestCheckDirective_FailurePath(t *testing.T) {
 	}{
 		{"a line break in the assert", migrator.Check{Name: "x", Assert: "SELECT 1\nDROP TABLE t"}},
 		{"a carriage return in the name", migrator.Check{Name: "x\ry", Assert: "SELECT 1"}},
+		{"a line break in the type to keep", migrator.Check{Name: "x", Assert: "SELECT 1", Keep: "nchar(25)\nDROP TABLE t"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -311,7 +322,7 @@ func TestCheckDirective_FailurePath(t *testing.T) {
 
 			line, err := test.check.Directive()
 
-			c.Assert(err, qt.ErrorMatches, `a \+ptah check directive is one line, and its name or assert holds a line break`)
+			c.Assert(err, qt.ErrorMatches, `a \+ptah check directive is one line, and its name, assert or keep holds a line break`)
 			c.Assert(line, qt.Equals, "")
 		})
 	}

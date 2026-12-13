@@ -31,6 +31,7 @@ Keys:
 | `on_fail` | no | What to do when the assertion is not satisfied. Only `abort` is supported; it is the default. |
 | `phase` | no | When the predicate is evaluated: `before` the body (the default) or `after` it. |
 | `kind` | no | `rounded-values`, `time-zone-loss`, or no `kind` for an ordinary check. Any other value is refused. |
+| `keep` | no | For `kind=rounded-values`, the type that holds every value, which a failed check names as the remedy. |
 
 - `kind=rounded-values` is the check `ptah migrations generate` writes in each
   direction whose column type change rounds or cuts the values it converts:
@@ -45,6 +46,11 @@ Keys:
   or `ptah-compat migrate down`) skips this kind and `time-zone-loss`
   and warns once for each check skipped; `--skip-checks` skips it with
   every other check and warns the same way. The kind refuses `phase=after`.
+  Where the change takes something from a value that no other value can stand
+  in for, such as a SQL Server `datetime` under `varchar(25)`, whose text
+  depends on the session's language, the check carries `keep`, and a failed
+  check names that type, `nchar(25)` or `nvarchar(25)` here, rather than asking
+  for values the new type keeps.
 - `kind=time-zone-loss` requires a column losing its time zone or offset to
   hold no non-NULL value, or for an array no non-NULL element, even when
   fractional precision stays unchanged.

@@ -889,6 +889,6 @@ func TestWordingOf_SQLServerTimeText(t *testing.T) {
 	got := roundingscan.WordingOf("sqlserver", roundingscan.Change{Table: "t", Column: "at", HeldType: "datetime", DeclaredType: "varchar(34)"})
 
 	c.Assert(got.Loss, qt.Equals, "writes each value as text in the session's language, cut to the length and to the code page "+
-		"of the database's default collation,")
+		"of the database's default collation")
 	c.Assert(got.Keep, qt.Equals, "declare nchar(25) or nvarchar(25), which hold the text of any value in any language,")
 }

@@ -86,6 +86,27 @@ func TestMigrateUp_RoundedValuesCheckRefuses(t *testing.T) {
 	}
 }
 
+// TestMigrateUp_RoundedValuesCheckNamesTheTypeToKeep holds a failed check of
+// kind rounded-values that names a type to keep to the refusal that offers the
+// type as the remedy, in place of the values the new type keeps, which no value
+// stands in for when the change takes something from every one.
+func TestMigrateUp_RoundedValuesCheckNamesTheTypeToKeep(t *testing.T) {
+	c := qt.New(t)
+	check := `-- +ptah check kind=rounded-values name="users.id" keep="declare nchar(25) or nvarchar(25)" ` +
+		`assert="SELECT count(*) = 0 FROM users"` + "\n"
+	conn, m := roundingFixture{usersRows: 1, up: check + "DROP TABLE users;\n"}.open(c)
+
+	err := m.WithValueRounding(migrator.ValueRounding{Request: "--allow-value-rounding"}).MigrateUp(context.Background())
+
+	var checkErr *migrator.CheckFailedError
+	c.Assert(err, qt.ErrorAs, &checkErr)
+	c.Assert(checkErr.Keep, qt.Equals, "declare nchar(25) or nvarchar(25)")
+	c.Assert(checkErr, qt.ErrorMatches, `pre-migration check users\.id for migration 1 was not satisfied: .*without an error; `+
+		`declare nchar\(25\) or nvarchar\(25\), or explicitly convert the values in a reviewed migration, `+
+		`or ask for the change with --allow-value-rounding \(assert: SELECT count\(\*\) = 0 FROM users\)`)
+	c.Assert(tableExists(c, conn, "users"), qt.IsTrue)
+}
+
 // TestMigrateUp_AllowedValueRoundingSkipsTheRoundedValuesCheck applies the body a failing
 // check of kind rounded-values guards once the run allows the rounding, warns of the
 // skipped check, and still evaluates the ordinary check beside it, which holds here.

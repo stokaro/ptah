@@ -97,6 +97,25 @@ func TestChecked_NamesWhatTheChangeTakes(t *testing.T) {
 	}
 }
 
+// TestChecked_NamesTheTypeToKeep writes, for a datetime under varchar(25) on
+// SQL Server, a check that names the national types as the type to keep, so
+// the refusal of a failed check offers them, as the refusal of the plan does,
+// and the migrator reads the type back from the directive.
+func TestChecked_NamesTheTypeToKeep(t *testing.T) {
+	c := qt.New(t)
+	change := roundingscan.Change{Table: "dbo.t", Column: "n", HeldType: "datetime", DeclaredType: "varchar(25)"}
+
+	block, err := roundingcheck.Checked("sqlserver", []roundingscan.Change{change})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(block, qt.Contains, `-- +ptah check kind=rounded-values name="dbo.t.n" `+
+		`keep="declare nchar(25) or nvarchar(25), which hold the text of any value in any language" assert=`)
+	checks, err := migrator.ParseChecks(block+"ALTER TABLE t ALTER COLUMN n varchar(25);\n", "sqlserver")
+	c.Assert(err, qt.IsNil)
+	c.Assert(checks, qt.HasLen, 1)
+	c.Assert(checks[0].Keep, qt.Equals, "declare nchar(25) or nvarchar(25), which hold the text of any value in any language")
+}
+
 // TestAllowed_NamesWhatTheChangeTakes writes the note of a change made without a
 // scan in the words of its kind.
 func TestAllowed_NamesWhatTheChangeTakes(t *testing.T) {

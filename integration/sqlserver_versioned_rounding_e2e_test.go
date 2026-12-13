@@ -192,3 +192,31 @@ func TestCompatMigrateDiffStrictWritesNoRoundingCheck_HappyPath(t *testing.T) {
 	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 	c.Assert(postgresNType(c, target), qt.Equals, "numeric(8,1)")
 }
+
+// TestCompatMigrateApplyNamesTheTypeToKeepForASQLServerTimeText_FailurePath
+// writes a migration that puts a datetime column under varchar(18), one
+// character less than the English text of 2020-01-01 12:34, and applies it.
+// The failed check names nchar(25) and nvarchar(25), which hold the text of
+// any value in any language, as the refusal of the plan does, where a check
+// that names no type offers only values the new type keeps, and no value of a
+// time is written in fewer characters in every language.
+func TestCompatMigrateApplyNamesTheTypeToKeepForASQLServerTimeText_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	target := sqlServerTableOf(c)
+	change := sqlServerVersionedRounding{
+		before: "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n datetime NULL);\n",
+		after:  "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n varchar(18) NULL);\n",
+		insert: "INSERT INTO dbo.t VALUES (1, '2020-01-01T12:34:00')",
+	}
+	dir, written := diffVersions(c, target, sqlServerScratch, change, nil)
+
+	applied := clirun.Run(c, clirun.Compat, clirun.Options{}, "migrate", "apply",
+		"--dir", "file://"+filepath.ToSlash(dir), "--url", target)
+
+	c.Assert(written, qt.Contains, `keep="declare nchar(25) or nvarchar(25), which hold the text of any value in any language"`)
+	c.Assert(applied.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+	c.Assert(applied.Stdout+applied.Stderr, qt.Contains, "without an error; declare nchar(25) or nvarchar(25), which hold "+
+		"the text of any value in any language, or explicitly convert the values in a reviewed migration, "+
+		"or ask for the change with PTAH_ALLOW_VALUE_ROUNDING=1")
+	c.Assert(sqlServerColumnType(c, target), qt.Equals, "datetime")
+}

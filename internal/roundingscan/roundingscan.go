@@ -1155,7 +1155,7 @@ func WordingOf(dialect string, change Change) Wording {
 	case typechange.LossTimeText:
 		return Wording{
 			Loss: "writes each value as text in the session's language, cut to the length and to the code page " +
-				"of the database's default collation,",
+				"of the database's default collation",
 			Values: "whose text the new type does not hold, which the server cuts or replaces without an error",
 			Result: "writes each value as text in the session's language, cut to the length, " +
 				"with each character the code page lacks replaced by another, such as ?",

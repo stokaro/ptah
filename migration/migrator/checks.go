@@ -79,23 +79,29 @@ func (k CheckKind) guardsValueLoss() bool {
 // check in error output; OnFail selects the failure behavior; Phase selects
 // whether the predicate is evaluated before or after the migration body, and
 // is [CheckPhaseBefore] when the directive names none; Kind is the class a
-// run may waive the check with, and empty for an ordinary check.
+// run may waive the check with, and empty for an ordinary check; Keep names
+// the type that holds every value, for a check of kind
+// [CheckKindRoundedValues] whose change takes something from a value no other
+// value can stand in for, and a failed check names it as the remedy. Keep is
+// empty for any other check.
 type Check struct {
 	Name   string
 	Assert string
 	OnFail OnFail
 	Phase  CheckPhase
 	Kind   CheckKind
+	Keep   string
 }
 
 // Directive is the `-- +ptah check` line [ParseChecks] reads back as c, on
 // one line with no line break: name and assert are always quoted, each double
-// quote inside doubled, and on_fail, phase and kind are written only where
-// they differ from what a directive that omits them selects. A Name or Assert
-// that holds a line break cannot be written as one line, and is refused.
+// quote inside doubled, keep is quoted where it is set, and on_fail, phase and
+// kind are written only where they differ from what a directive that omits
+// them selects. A Name, Assert or Keep that holds a line break cannot be
+// written as one line, and is refused.
 func (c Check) Directive() (string, error) {
-	if strings.ContainsAny(c.Name+c.Assert, "\r\n") {
-		return "", errors.New("a +ptah check directive is one line, and its name or assert holds a line break")
+	if strings.ContainsAny(c.Name+c.Assert+c.Keep, "\r\n") {
+		return "", errors.New("a +ptah check directive is one line, and its name, assert or keep holds a line break")
 	}
 	var line strings.Builder
 	line.WriteString("-- +ptah check")
@@ -103,6 +109,9 @@ func (c Check) Directive() (string, error) {
 		line.WriteString(" kind=" + string(c.Kind))
 	}
 	line.WriteString(" name=" + quoteCheckValue(c.Name))
+	if c.Keep != "" {
+		line.WriteString(" keep=" + quoteCheckValue(c.Keep))
+	}
 	if c.Phase != "" && c.Phase != CheckPhaseBefore {
 		line.WriteString(" phase=" + string(c.Phase))
 	}
@@ -238,8 +247,10 @@ func (c *Check) set(key, value string) error {
 			return fmt.Errorf("unsupported +ptah check kind=%q (want %s or %s)", value, CheckKindRoundedValues, CheckKindTimeZoneLoss)
 		}
 		c.Kind = CheckKind(value)
+	case "keep":
+		c.Keep = value
 	default:
-		return fmt.Errorf("unknown +ptah check key %q (want name, assert, on_fail, phase, kind)", key)
+		return fmt.Errorf("unknown +ptah check key %q (want name, assert, on_fail, phase, kind, keep)", key)
 	}
 	return nil
 }
@@ -263,6 +274,10 @@ type CheckFailedError struct {
 	// A check of kind [CheckKindRoundedValues] that ran and did not hold says
 	// what a row holds and how the run asks to waive it.
 	Kind CheckKind
+	// Keep is the check's [Check.Keep]: the type a failed check of kind
+	// [CheckKindRoundedValues] names as the remedy, and empty where the
+	// directive names none.
+	Keep string
 	// versionLabel names Version as its file name spells it, for an Atlas
 	// file whose version is not a number; empty otherwise.
 	versionLabel string
@@ -299,6 +314,9 @@ func (e *CheckFailedError) Error() string {
 	}
 	if e.Kind == CheckKindRoundedValues {
 		how := "store values the new type keeps"
+		if e.Keep != "" {
+			how = e.Keep + ", or explicitly convert the values in a reviewed migration"
+		}
 		if e.request != "" {
 			how += ", or ask for the change with " + e.request
 		}
@@ -426,7 +444,7 @@ func runCheckGroup(
 		if err != nil {
 			return &CheckFailedError{
 				Version: version.number, Name: check.Name, Assert: check.Assert, Phase: check.Phase, Err: err,
-				Kind: check.Kind, versionLabel: version.label, request: group.roundingRequest,
+				Kind: check.Kind, Keep: check.Keep, versionLabel: version.label, request: group.roundingRequest,
 			}
 		}
 		if assertionPassed(result) {
@@ -436,7 +454,7 @@ func runCheckGroup(
 		if group.mode == checkGroupAll {
 			return &CheckFailedError{
 				Version: version.number, Name: check.Name, Assert: check.Assert, Phase: check.Phase,
-				Kind: check.Kind, versionLabel: version.label, request: group.roundingRequest,
+				Kind: check.Kind, Keep: check.Keep, versionLabel: version.label, request: group.roundingRequest,
 			}
 		}
 	}
@@ -619,6 +637,7 @@ func validateCheckGroups(groups []checkGroup, rule assertionRule, version versio
 					Assert:       check.Assert,
 					Phase:        check.Phase,
 					Kind:         check.Kind,
+					Keep:         check.Keep,
 					Err:          err,
 					request:      group.roundingRequest,
 				}

@@ -234,6 +234,7 @@ func TestPlanGeneratedMigrationSpecs_UnreadRollbackChecksForNoValue(t *testing.T
 	c.Assert(specs[0].DownSQL, qt.Contains, `-- column "amount" of table "prices" goes from numeric(8,3) to numeric(8,1), `+
 		`which converts from or to a type Ptah reads no values of; the check refuses the migration while the column holds a non-NULL value`)
 	c.Assert(specs[0].DownSQL, qt.Contains, `-- +ptah check kind=rounded-values name="prices.amount" `+
+		`keep="keep the type the column holds" `+
 		`assert="SELECT CASE WHEN EXISTS (SELECT 1 FROM ""prices"" WHERE ""amount"" IS NOT NULL) THEN 0 ELSE 1 END"`)
 }
 
@@ -351,5 +352,6 @@ func TestPlanGeneratedMigrationSpecs_TextBackToANumberChecksForNoValue(t *testin
 	c.Assert(specs[0].DownSQL, qt.Contains, `-- column "amount" of table "prices" goes from text to real, `+
 		`which converts from or to a type Ptah reads no values of; the check refuses the migration while the column holds a non-NULL value`)
 	c.Assert(specs[0].DownSQL, qt.Contains, `-- +ptah check kind=rounded-values name="prices.amount" `+
+		`keep="keep the type the column holds" `+
 		`assert="SELECT CASE WHEN EXISTS (SELECT 1 FROM ""prices"" WHERE ""amount"" IS NOT NULL) THEN 0 ELSE 1 END"`)
 }
