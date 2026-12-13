@@ -25,10 +25,9 @@ func TestOracleGenerateKeepsATableThatDiffersFromTheRevisionTableInCaseE2E(t *te
 	c := qt.New(t)
 	ctx := c.Context()
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
-	runAsAccount(c, ctx, conn, []string{"CREATE TABLE schema_migrations (id NUMBER(10) PRIMARY KEY)"})
-	inspected := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "inspect", "--db-url", dbURL, "--format", "sql")
-	c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
-	schema := writeDeclaredSchema(c, inspected.Stdout+"\nCREATE TABLE extra (id NUMBER(10) PRIMARY KEY);\n")
+	held := "CREATE TABLE schema_migrations (id NUMBER(10) PRIMARY KEY)"
+	runAsAccount(c, ctx, conn, []string{held})
+	schema := writeDeclaredSchema(c, held+";\nCREATE TABLE extra (id NUMBER(10) PRIMARY KEY);\n")
 	migrations := filepath.Join(c.TempDir(), "migrations")
 	c.Assert(os.MkdirAll(migrations, 0o750), qt.IsNil)
 
