@@ -4,7 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -35,46 +35,51 @@ func TestEveryHistoryReaderLocatesIt(t *testing.T) {
 func historyReaders(c *qt.C) (readers, skipping []string) {
 	c.Helper()
 	fset := token.NewFileSet()
-	pkgs, err := parser.ParseDir(fset, ".", func(info fs.FileInfo) bool {
-		return !strings.HasSuffix(info.Name(), "_test.go")
-	}, 0)
+	entries, err := os.ReadDir(".")
 	c.Assert(err, qt.IsNil)
-	calls := map[string]map[string]bool{}
+	var files []*ast.File
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, entry.Name(), nil, 0)
+		c.Assert(err, qt.IsNil)
+		files = append(files, file)
+	}
+	calls := make(map[string]map[string]bool)
 	var contextual []string
-	for _, pkg := range pkgs {
-		for _, file := range pkg.Files {
-			for _, decl := range file.Decls {
-				fn, ok := decl.(*ast.FuncDecl)
-				if !ok || fn.Body == nil {
-					continue
-				}
-				name := fn.Name.Name
-				if fn.Recv != nil {
-					name = "." + name
-				}
-				if migratorMethod(fn) && fn.Name.IsExported() && takesContext(fn) {
-					contextual = append(contextual, name)
-				}
-				called := map[string]bool{}
-				ast.Inspect(fn.Body, func(node ast.Node) bool {
-					switch x := node.(type) {
-					case *ast.SelectorExpr:
-						called["."+x.Sel.Name] = true
-					case *ast.Ident:
-						called[x.Name] = true
-					}
-					return true
-				})
-				calls[name] = called
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
 			}
+			name := fn.Name.Name
+			if fn.Recv != nil {
+				name = "." + name
+			}
+			if migratorMethod(fn) && fn.Name.IsExported() && takesContext(fn) {
+				contextual = append(contextual, name)
+			}
+			called := make(map[string]bool)
+			ast.Inspect(fn.Body, func(node ast.Node) bool {
+				switch x := node.(type) {
+				case *ast.SelectorExpr:
+					called["."+x.Sel.Name] = true
+				case *ast.Ident:
+					called[x.Name] = true
+				}
+				return true
+			})
+			calls[name] = called
 		}
 	}
 	for _, method := range contextual {
-		if !reaches(calls, method, ".metadataTableSchemaName", map[string]bool{}) {
+		if !reaches(calls, method, ".metadataTableSchemaName", make(map[string]bool)) {
 			continue
 		}
 		readers = append(readers, method)
-		if !reaches(calls, method, ".locateHistory", map[string]bool{}) {
+		if !reaches(calls, method, ".locateHistory", make(map[string]bool)) {
 			skipping = append(skipping, method)
 		}
 	}

@@ -67,47 +67,22 @@ func validateConstraints(result []ast.Node, diff *difftypes.SchemaDiff) []ast.No
 // with an ADD that references u. A paired disable then names the table as
 // the ADD does, so its lookup resolves the name the way the ADD did.
 func disableConstraints(result []ast.Node, diff *difftypes.SchemaDiff, semantics identifier.Semantics) []ast.Node {
-	type member struct{ table, name string }
-	disables := make(map[member]bool, len(diff.ConstraintsDisabled))
-	unnamed := make(map[member]int)
+	disables := make(map[disabledMember]bool, len(diff.ConstraintsDisabled))
+	unnamed := make(map[disabledMember]int)
 	for _, disabled := range diff.ConstraintsDisabled {
 		if definition, ok := generatedDefinition(disabled, semantics); ok {
-			unnamed[member{disabled.TableName, definition}]++
+			unnamed[disabledMember{disabled.TableName, definition}]++
 			continue
 		}
-		disables[member{disabled.TableName, disabled.Name}] = true
+		disables[disabledMember{disabled.TableName, disabled.Name}] = true
 	}
-	added := make(map[member]int)
-	spelled := make(map[member]string)
-	for _, node := range result {
-		alter, ok := node.(*ast.AlterTableNode)
-		if !ok {
-			continue
-		}
-		for _, operation := range alter.Operations {
-			add, ok := operation.(*ast.AddConstraintOperation)
-			if !ok || add.Constraint == nil {
-				continue
-			}
-			definition := member{alter.Name, addedDefinition(add.Constraint, semantics)}
-			switch {
-			case add.Constraint.Name != "" && disables[member{alter.Name, add.Constraint.Name}]:
-				add.Disabled = true
-			case add.Constraint.Name == "" && definition.name != "" && !add.Disabled && added[definition] < unnamed[definition]:
-				add.Disabled = true
-				added[definition]++
-				if add.Constraint.Reference != nil {
-					spelled[definition] = add.Constraint.Reference.Table
-				}
-			}
-		}
-	}
+	added, spelled := markDisabledAdds(result, disables, unnamed, semantics)
 	for _, disabled := range diff.ConstraintsDisabled {
 		disable := &ast.DisableConstraintOperation{ConstraintName: disabled.Name}
 		if definition, ok := generatedDefinition(disabled, semantics); ok {
 			disable.GeneratedName = true
 			disable.CheckExpression, disable.Columns, disable.ForeignTable = disabled.CheckExpression, slices.Clone(disabled.Columns), disabled.ForeignTable
-			if key := (member{disabled.TableName, definition}); added[key] > 0 {
+			if key := (disabledMember{disabled.TableName, definition}); added[key] > 0 {
 				added[key]--
 				disable.Added = true
 				if table, found := spelled[key]; found {
@@ -121,6 +96,44 @@ func disableConstraints(result []ast.Node, diff *difftypes.SchemaDiff, semantics
 		})
 	}
 	return result
+}
+
+// disabledMember is a constraint of a table [disableConstraints] disables: by
+// its name, or by its definition where the server named it.
+type disabledMember struct{ table, name string }
+
+// markDisabledAdds marks each ADD of result that adds a constraint the plan
+// disables: one of a name disables holds, and as many unnamed ones of each
+// definition as unnamed counts. It returns how many unnamed ADDs of each
+// definition it marked, and the referenced table as such an ADD names it.
+func markDisabledAdds(
+	result []ast.Node, disables map[disabledMember]bool, unnamed map[disabledMember]int, semantics identifier.Semantics,
+) (added map[disabledMember]int, spelled map[disabledMember]string) {
+	added, spelled = make(map[disabledMember]int), make(map[disabledMember]string)
+	for _, node := range result {
+		alter, ok := node.(*ast.AlterTableNode)
+		if !ok {
+			continue
+		}
+		for _, operation := range alter.Operations {
+			add, ok := operation.(*ast.AddConstraintOperation)
+			if !ok || add.Constraint == nil {
+				continue
+			}
+			definition := disabledMember{alter.Name, addedDefinition(add.Constraint, semantics)}
+			switch {
+			case add.Constraint.Name != "" && disables[disabledMember{alter.Name, add.Constraint.Name}]:
+				add.Disabled = true
+			case add.Constraint.Name == "" && definition.name != "" && !add.Disabled && added[definition] < unnamed[definition]:
+				add.Disabled = true
+				added[definition]++
+				if add.Constraint.Reference != nil {
+					spelled[definition] = add.Constraint.Reference.Table
+				}
+			}
+		}
+	}
+	return added, spelled
 }
 
 // generatedDefinition is what finds the constraint disabled disables where

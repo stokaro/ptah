@@ -14,23 +14,23 @@ import (
 )
 
 // sqlServerTables declares u, keyed by id, and t, whose u_id the database
-// keys to u. Neither names a schema, as a description of dbo does not.
-func sqlServerTables(keyed bool, disabled bool) *schemamodel.Database {
-	desired := &schemamodel.Database{
+// keys to u, with the constraints given. Neither names a schema, as a
+// description of dbo does not.
+func sqlServerTables(constraints ...schemamodel.Constraint) *schemamodel.Database {
+	return &schemamodel.Database{
 		Tables: []schemamodel.Table{{StructName: "u", Name: "u"}, {StructName: "t", Name: "t"}},
 		Fields: []schemamodel.Field{
 			{StructName: "u", Name: "id", Type: "int", Primary: true},
 			{StructName: "t", Name: "id", Type: "int", Primary: true},
 			{StructName: "t", Name: "u_id", Type: "int", Nullable: true},
 		},
+		Constraints: constraints,
 	}
-	if keyed {
-		desired.Constraints = []schemamodel.Constraint{{
-			StructName: "t", Type: "FOREIGN KEY", Table: "t", Columns: []string{"u_id"},
-			ForeignTable: "u", ForeignColumns: []string{"id"}, Disabled: disabled,
-		}}
-	}
-	return desired
+}
+
+// sqlServerKey is the unnamed key from t.u_id to u a declaration states.
+var sqlServerKey = schemamodel.Constraint{
+	StructName: "t", Type: "FOREIGN KEY", Table: "t", Columns: []string{"u_id"}, ForeignTable: "u", ForeignColumns: []string{"id"},
 }
 
 // sqlServerHolding is a read of dbo that covers no particular schema, so it
@@ -74,7 +74,7 @@ func TestCompare_SQLServerServerNamedKeyNamesItsTargetWithASchema(t *testing.T) 
 
 	t.Run("removed", func(t *testing.T) {
 		c := qt.New(t)
-		diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), sqlServerTables(false, false), sqlServerHolding(false),
+		diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), sqlServerTables(), sqlServerHolding(false),
 			info, nil, must.Must(builtin.New()))
 		c.Assert(err, qt.IsNil)
 		c.Assert(diff.ConstraintsRemoved, qt.HasLen, 1)
@@ -84,7 +84,7 @@ func TestCompare_SQLServerServerNamedKeyNamesItsTargetWithASchema(t *testing.T) 
 
 	t.Run("enabled", func(t *testing.T) {
 		c := qt.New(t)
-		diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), sqlServerTables(true, false), sqlServerHolding(true),
+		diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), sqlServerTables(sqlServerKey), sqlServerHolding(true),
 			info, nil, must.Must(builtin.New()))
 		c.Assert(err, qt.IsNil)
 		c.Assert(diff.ConstraintsValidated, qt.DeepEquals, []difftypes.ConstraintValidation{{
