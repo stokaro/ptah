@@ -73,12 +73,18 @@ and does not describe.
 An object that belongs to the server rather than to the database, such as a
 ClickHouse workload entity or a role, survives the reset of the shadow
 database. The checkpoint reads the shadow database once before the replay,
-leaves out of the file what that read found, and names it on stderr. A role
-the server held stays in the file when a grant, a membership, an owner or a
-row-level security policy the replay created names it, as a history that runs
-`CREATE ROLE IF NOT EXISTS` and grants to the role does on a server an earlier
-run left the role on. The grants and memberships the server held for a role
-the checkpoint leaves out are left out with it.
+leaves out of the file what that read found, and names it on stderr.
+
+A role the server held stays in the file when the history's SQL names it, in
+any letter case and inside a string or a comment too, or when something the
+replay created refers to it: a grant on a table or a view the replay created,
+the owner of an object it created, or a row-level security policy. So a history
+that runs `CREATE ROLE IF NOT EXISTS` writes the same file on a server an
+earlier run left the role on, and two checkpoints of one history on one shadow
+server write the same file. The grants and memberships of a role the
+checkpoint leaves out are left out with it. A role the history creates under a
+name its SQL does not spell, such as one built by dynamic SQL, is left out by a
+second run unless something the replay created refers to it.
 
 On MySQL and MariaDB, a read of the shadow database names the object of each
 grant with the shadow database's name. The checkpoint writes the table, the

@@ -552,7 +552,7 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 	if err != nil {
 		return "", "", fmt.Errorf("checkpoint generation failed: read shadow schema: %w", err)
 	}
-	heldRoles := preexisting.LeaveOutRoles(shadowConn.Info().Dialect, held, shadowSchema)
+	heldRoles := preexisting.LeaveOutRoles(shadowConn.Info().Dialect, historyText(migrations), held, shadowSchema)
 	logingrants.Report(opts.Diagnostics, shadowSchema)
 	preexisting.Report(opts.Diagnostics, slices.Concat(leftOut.LeftOut(), heldRoles))
 	// The grants name the shadow database, which is never the database the
@@ -583,6 +583,16 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 		return "", "", err
 	}
 	return markCheckpointFileMode(ctx, shadowConn, withCarriedRows(bodies, bootstrap), bodies.down)
+}
+
+// historyText returns the up SQL of each migration a replay runs, which
+// [preexisting.LeaveOutRoles] reads for the roles the history names.
+func historyText(migrations []*migrator.Migration) []string {
+	texts := make([]string, 0, len(migrations))
+	for _, migration := range migrations {
+		texts = append(texts, migration.UpSQL)
+	}
+	return texts
 }
 
 // heldSubjects names the feature objects schema holds and the subjects its
