@@ -726,13 +726,30 @@ func ValidateDesiredSchema(ctx context.Context, service schemavalidation.Runtime
 	// declaration does (stokaro/ptah#1138).
 	target := selected.Name()
 	result, err := schemavalidation.Validate(ctx, service, schemavalidation.Request{
-		Target: target, Capabilities: caps, Identifiers: info.IdentifierSemantics.Normalize(info.Dialect),
+		Target: target, Capabilities: caps, Identifiers: sessionIdentifiers(info),
 		Schema: schemaprep.QualifyDeclaredUserTypes(scoped, info.Dialect),
 	})
 	if err != nil {
 		return err
 	}
 	return result.Err(target)
+}
+
+// sessionIdentifiers is the identifier rules a validation of the desired
+// state reads for the session info describes: the rules [identifier.Semantics.Normalize]
+// keeps, with the session's default schema, search path and catalog
+// collation, which say how the server reads a reference written without a
+// schema. Before the comparison asks the server about the names it compares,
+// a SQL Server session's rules hold no resolved names, so Normalize takes the
+// dialect's offline rules, whose default schema is dbo; a user whose default
+// schema is app reads REFERENCES u as app.u where app holds u, and a
+// validation by the offline rules refuses it.
+func sessionIdentifiers(info catalog.ServerInfo) identifier.Semantics {
+	identifiers := info.IdentifierSemantics.Normalize(info.Dialect)
+	identifiers.DefaultSchema = cmp.Or(info.IdentifierSemantics.DefaultSchema, identifiers.DefaultSchema)
+	identifiers.SearchPath = slices.Clone(info.IdentifierSemantics.SearchPath)
+	identifiers.CatalogCollation = cmp.Or(identifiers.CatalogCollation, info.IdentifierSemantics.CatalogCollation)
+	return identifiers
 }
 
 // comparesServerDatabases reports whether a comparison of a whole server of

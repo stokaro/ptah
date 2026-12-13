@@ -5,6 +5,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/tablelookup"
 )
@@ -198,6 +199,78 @@ func TestWrittenReference(t *testing.T) {
 			got := tablelookup.WrittenReference([]schemamodel.Table{u, s2U, s2C}, s2C, test.reference, test.scope)
 
 			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestResolveReference_CaseInsensitiveCatalog resolves a reference written in
+// another case than the declared table. SQL Server under a case-insensitive
+// collation, the one it installs by default, reads REFERENCES u as dbo.U, so
+// the scope of the dialect, and of a session whose catalog collation ignores
+// case, finds U; a case-sensitive or binary collation, and a target that
+// compares names as written, find none and keep the reference.
+func TestResolveReference_CaseInsensitiveCatalog(t *testing.T) {
+	dboU := schemamodel.Table{Schema: "dbo", Name: "U"}
+	appT := schemamodel.Table{Schema: "app", Name: "t"}
+	withCollation := func(collation string) tablelookup.Scope {
+		semantics := identifier.ForSQLServerCatalog(collation)
+		semantics.SearchPath = []string{"dbo"}
+		return tablelookup.SessionScopeOf("sqlserver", semantics)
+	}
+	tests := []struct {
+		name  string
+		scope tablelookup.Scope
+		want  string
+	}{
+		{name: "SQL Server offline", scope: tablelookup.ScopeOf("sqlserver", ""), want: "dbo.U"},
+		{name: "a case-insensitive collation", scope: withCollation("SQL_Latin1_General_CP1_CI_AS"), want: "dbo.U"},
+		{name: "a case-sensitive collation", scope: withCollation("Latin1_General_CS_AS"), want: "u"},
+		{name: "a binary collation", scope: withCollation("Latin1_General_BIN2"), want: "u"},
+		{name: "PostgreSQL", scope: tablelookup.Scope{DefaultSchema: "dbo", BareInSession: true}, want: "u"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := tablelookup.ResolveReference([]schemamodel.Table{dboU, appT}, appT, "u", test.scope)
+
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestSessionSchemaHint names the schemas the session reads a reference
+// without a schema in: the default schema alone offline, and the search path
+// a connection reported, in order, for a SQL Server user whose default schema
+// is app. A table in a schema of the path is not hinted at, since the server
+// reads the reference as that table.
+func TestSessionSchemaHint(t *testing.T) {
+	s1U := schemamodel.Table{Schema: "s1", Name: "u"}
+	appU := schemamodel.Table{Schema: "app", Name: "u"}
+	session := tablelookup.Scope{DefaultSchema: "app", BareInSession: true, SearchPath: []string{"app", "dbo"}}
+	tests := []struct {
+		name   string
+		tables []schemamodel.Table
+		scope  tablelookup.Scope
+		want   string
+	}{
+		{
+			name: "offline", tables: []schemamodel.Table{s1U}, scope: tablelookup.ScopeOf("sqlserver", ""),
+			want: "; the target reads a reference without a schema in the session's default schema dbo, " +
+				"and the schema declares u in s1: write s1.u to name it",
+		},
+		{
+			name: "a session's search path", tables: []schemamodel.Table{s1U}, scope: session,
+			want: "; the target reads a reference without a schema in the schemas of the session's search path, app, dbo, " +
+				"in that order, and the schema declares u in s1: write s1.u to name it",
+		},
+		{name: "a table on the path", tables: []schemamodel.Table{appU}, scope: session, want: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(tablelookup.SessionSchemaHint(test.tables, "u", test.scope), qt.Equals, test.want)
 		})
 	}
 }

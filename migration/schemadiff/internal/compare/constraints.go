@@ -244,7 +244,10 @@ func pairedConstraints(
 // writes it as declared: a reference the default schema resolves stays as
 // written and keys there, and one a later schema of the path resolves, such
 // as dbo.u for a session whose default schema app holds no u, keys in that
-// schema, where the server put the key (stokaro/ptah#7459).
+// schema, where the server put the key (stokaro/ptah#7459). So does one the
+// target reads as a table spelled otherwise, as SQL Server under a
+// case-insensitive collation reads u as a declared U: the catalog records the
+// key against U.
 func resolveReferencesInTheirTablesSchema(
 	constraints map[tableMemberKey]schemamodel.Constraint,
 	desired *schemamodel.Database,
@@ -253,7 +256,8 @@ func resolveReferencesInTheirTablesSchema(
 ) {
 	scope := tablelookup.SessionScopeOf(dialect, semantics)
 	for key, constraint := range constraints {
-		if constraint.ForeignTable == "" || scope.BareInSession && !resolvedPastTheDefaultSchema(desired.Tables, constraint.ForeignTable, scope) {
+		if constraint.ForeignTable == "" || scope.BareInSession && !resolvedPastTheDefaultSchema(desired.Tables, constraint.ForeignTable, scope) &&
+			!resolvedInAnotherSpelling(desired.Tables, constraint.ForeignTable, scope) {
 			continue
 		}
 		index := slices.IndexFunc(desired.Tables, func(table schemamodel.Table) bool {
@@ -276,6 +280,22 @@ func resolvedPastTheDefaultSchema(tables []schemamodel.Table, reference string, 
 	resolved := tablelookup.ResolveReference(tables, schemamodel.Table{}, reference, scope)
 	schema, _, qualified := strings.Cut(resolved, ".")
 	return qualified && schema != scope.DefaultSchema
+}
+
+// resolvedInAnotherSpelling reports a reference written without a schema that
+// scope resolves to a declared table whose name is spelled otherwise, which
+// a target that compares names without regard to case does
+// ([tablelookup.Scope.CaseInsensitive]).
+func resolvedInAnotherSpelling(tables []schemamodel.Table, reference string, scope tablelookup.Scope) bool {
+	if strings.Contains(reference, ".") {
+		return false
+	}
+	resolved := tablelookup.ResolveReference(tables, schemamodel.Table{}, reference, scope)
+	_, name, qualified := strings.Cut(resolved, ".")
+	if !qualified {
+		name = resolved
+	}
+	return name != reference
 }
 
 // collectDatabaseConstraints keys the database's constraints by table and name,

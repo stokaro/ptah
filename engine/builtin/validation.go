@@ -20,7 +20,7 @@ func (s validationService) ValidateSchema(ctx context.Context, request schemaval
 		return schemavalidation.Result{}, err
 	}
 	result := schemavalidation.Result{Complete: true}
-	if err := validateSchemaWithCapabilities(ctx, s.declarations, request.Schema, request.Target, request.Capabilities); err != nil {
+	if err := validateSchemaWithCapabilities(ctx, s.declarations, request.Schema, request.Target, request.Capabilities, request.Identifiers); err != nil {
 		if ctx.Err() != nil {
 			return schemavalidation.Result{}, ctx.Err()
 		}
