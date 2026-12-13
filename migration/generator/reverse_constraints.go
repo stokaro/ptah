@@ -5,7 +5,6 @@ package generator
 
 import (
 	"cmp"
-	"ptah.run/internal/foreignkeyscope"
 	"slices"
 	"strings"
 
@@ -15,6 +14,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/constraintscope"
+	"ptah.run/internal/foreignkeyscope"
 	"ptah.run/internal/schemaprep"
 )
 

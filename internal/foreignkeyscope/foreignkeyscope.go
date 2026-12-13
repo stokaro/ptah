@@ -291,4 +291,3 @@ func heldTargetSchema(held catalog.Constraint, dialect string, semantics identif
 	}
 	return cmp.Or(held.ForeignSchema, semantics.DefaultSchema)
 }
-

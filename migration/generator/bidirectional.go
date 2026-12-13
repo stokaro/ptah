@@ -3,7 +3,6 @@ package generator
 import (
 	"context"
 	"fmt"
-	"ptah.run/internal/foreignkeyscope"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
@@ -18,6 +17,7 @@ import (
 	"ptah.run/internal/backslashmode"
 	"ptah.run/internal/concurrentindex"
 	"ptah.run/internal/convert/dbschematogo"
+	"ptah.run/internal/foreignkeyscope"
 	"ptah.run/internal/planshape"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlitevirtual"
