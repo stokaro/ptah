@@ -311,19 +311,24 @@ the session when the dev connection's user lacks one of them: without them, the
 cleanup after the run cannot drop what the run created. ClickHouse 24.10 has no
 `CHECK GRANT`, and a user there cannot read `system.grants` or
 `system.role_grants` (code 497), so on 24.10 the check reads the statements
-`SHOW GRANTS` prints for the user and for each role `enabledRoles()` names. A
-privilege counts when the user holds it or a role enabled in the session does,
-each with its own grants and revokes, as the server counts them: a `REVOKE` of
-the user takes nothing from a role. A `*` is a pattern only outside
-backquotes, as the server prints it: `` `dev-*`.* `` names the database
-`dev-*`, and `` `dev-`*.* `` every database whose name begins with `dev-`. A
-grant the check cannot read gives nothing, and a `REVOKE` it cannot read takes
-away each privilege it names, or every DROP privilege where it cannot read the
-names. `SHOW GRANTS FINAL` is not used, because on 24.10 and 26.11 it merges
-the grants of a role the user holds but has not enabled. Two grantees that
-each hold a privilege on part of the dev database are not combined, so 24.10
-refuses such a user although the server would let it drop; 26.11's
-`CHECK GRANT` accepts it.
+`SHOW GRANTS` prints for the user and for each role `enabledRoles()` names. It
+reads them as the server applies them:
+
+- A privilege counts when the user holds it or a role enabled in the session
+  does, each with its own grants and revokes: a `REVOKE` of the user takes
+  nothing from a role.
+- A `*` is a pattern only outside backquotes, as the server prints it:
+  `` `dev-*`.* `` names the database `dev-*`, and `` `dev-`*.* `` every
+  database whose name begins with `dev-`.
+- A grant the check cannot read gives nothing. A `REVOKE` it cannot read takes
+  away each privilege it names, or every DROP privilege where it cannot read
+  the names.
+- Two grantees that each hold a privilege on part of the dev database are not
+  combined, so 24.10 refuses such a user although the server would let it
+  drop; 26.11's `CHECK GRANT` accepts it.
+
+`SHOW GRANTS FINAL` is not used, because on 24.10 and 26.11 it merges the
+grants of a role the user holds but has not enabled.
 
 A granted role that is not a default role is not enabled in the session, and
 on both lines the refusal names it. `SET DEFAULT ROLE` replaces the user's
@@ -343,8 +348,9 @@ dev database may not read either table (code 497, measured on 24.10 and
 checkpoint would leave a skipping index out, or write a view without its
 `REFRESH` clause. Before the run creates anything, Ptah runs
 `SELECT count() FROM <table> WHERE 0` on each table and refuses a session the
-server refuses either read on, naming the tables to grant `SELECT` on. The
-read also takes `system.merge_tree_settings` for a nullable sorting key and
+server refuses either read on, naming the tables to grant `SELECT` on.
+
+The read also takes `system.merge_tree_settings` for a nullable sorting key and
 `system.server_settings` for a `Replicated` engine without arguments; a
 refused read of those fails the run with the server's message, and the
 cleanup after it still runs.
