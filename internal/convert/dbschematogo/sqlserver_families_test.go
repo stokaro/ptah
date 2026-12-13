@@ -8,11 +8,13 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/synonym"
 	"ptah.run/internal/convert/dbschematogo"
+	"ptah.run/internal/unreadviews"
 )
 
 // TestConvert_CarriesSynonyms pins that a synonym a read found reaches the IR
@@ -119,8 +121,47 @@ var unconvertedFamilies = map[string]string{
 	"SchemasOutOfScope":         "a report about the schemas the read did not cover, not an object",
 	"UnregisteredVirtualTables": "a report about SQLite virtual tables no module registered",
 	"UnreadTables":              "tables the read found and does not describe, which no declaration names",
+	"UnreadViews":               "views the read holds no definition of, which no schema can describe, so the conversion refuses them",
 	"UnreadRoles":               "principals whose privileges the read did not read, which only the reach rules read",
 	"UnmodeledObjects":          "objects of a kind Ptah does not model, which no declaration can name",
 	"RemovalBlockers":           "objects outside the model that block a drop, which only a plan reads",
+	"ColumnDependents":          "objects outside the model that block a column change, which only a plan reads",
 	"TablesOutOfScope":          "the names of tables a selector took out of the read, which only a comparison reads",
+}
+
+// TestConvert_RefusesAReadHoldingAnUnreadView_FailurePath refuses a read that
+// holds a view it has no definition of, naming every such view. The schema
+// would leave the view out, so a comparison reaching it would drop the view,
+// and a checkpoint or generated model would lose it.
+func TestConvert_RefusesAReadHoldingAnUnreadView_FailurePath(t *testing.T) {
+	c := qt.New(t)
+
+	converted, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), &catalog.Database{
+		Views: []catalog.View{{Schema: "dbo", Name: "vr", Body: "SELECT 1 AS one"}},
+		UnreadViews: []catalog.UnreadView{
+			{Schema: "dbo", Name: "ve", Reason: "it is created WITH ENCRYPTION"},
+			{Schema: "dbo", Name: "vh", Reason: "the connection lacks VIEW DEFINITION on it"},
+		},
+	}, "sqlserver", must.Must(builtin.New()))
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err, qt.ErrorMatches, `(?s).*the read holds no definition of 2 views: dbo\.ve: it is created WITH ENCRYPTION; `+
+		`dbo\.vh: the connection lacks VIEW DEFINITION on it\..*`)
+	c.Assert(converted, qt.IsNil)
+}
+
+// TestConvert_ConvertsAReportedRead_HappyPath converts the read a reporting
+// consumer passed through unreadviews.Reported: the views the read holds a
+// definition of are converted.
+func TestConvert_ConvertsAReportedRead_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	read := &catalog.Database{
+		Views:       []catalog.View{{Schema: "dbo", Name: "vr", Body: "SELECT 1 AS one"}},
+		UnreadViews: []catalog.UnreadView{{Schema: "dbo", Name: "ve", Reason: "it is created WITH ENCRYPTION"}},
+	}
+
+	converted, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), unreadviews.Reported(nil, read), "sqlserver", must.Must(builtin.New()))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(converted.Views, qt.HasLen, 1)
 }

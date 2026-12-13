@@ -2192,11 +2192,7 @@ func (r *Renderer) renderPostgreSQLModifyColumn(tableName string, op *ast.Modify
 	if op.HasChanged {
 		changed = op.Changed
 	}
-	// No assignment cast reaches an enum from the old default either, so a
-	// column that keeps or gains a default loses it before the TYPE clause and
-	// takes it back after: `default for column "s" cannot be cast
-	// automatically to type status` otherwise.
-	enumDefault := changed.Type && column.EnumType && (column.Default != nil || changed.Default)
+	enumDefault := movesDefaultAroundTheCast(op, changed)
 	if enumDefault {
 		r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s DROP DEFAULT;", r.escapeQualifiedIdentifier(tableName), r.escapeIdentifier(column.Name))
 	}
@@ -2206,7 +2202,7 @@ func (r *Renderer) renderPostgreSQLModifyColumn(tableName string, op *ast.Modify
 	if identityLeaves {
 		r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s DROP IDENTITY;", r.escapeQualifiedIdentifier(tableName), r.escapeIdentifier(column.Name))
 	}
-	if changesTypeClause(changed) && !r.writeColumnTypeChange(tableName, column) {
+	if changesTypeClause(changed) && !r.writeColumnTypeChange(tableName, column, op.PreviousType) {
 		return
 	}
 	if changed.Nullability {
@@ -2227,6 +2223,19 @@ func (r *Renderer) renderPostgreSQLModifyColumn(tableName string, op *ast.Modify
 	if changed.Identity && !identityLeaves {
 		r.writeColumnIdentityChange(tableName, op)
 	}
+}
+
+// movesDefaultAroundTheCast reports whether a column modification drops the
+// column's default before the TYPE clause and takes it back after. No
+// assignment cast reaches an enum from the old default, so a column that keeps
+// or gains a default fails with `default for column "s" cannot be cast
+// automatically to type status` otherwise. A string column cast to a type
+// outside the string category is in the same place: no assignment cast
+// converts its default ([castsFromString]).
+func movesDefaultAroundTheCast(op *ast.ModifyColumnOperation, changed ast.ColumnProperties) bool {
+	column := op.Column
+	return changed.Type && (column.EnumType || castsFromString(op.PreviousType, column.Type)) &&
+		(column.Default != nil || changed.Default)
 }
 
 // writeColumnIdentityChange writes the clause that gives a column its identity. A
@@ -2336,8 +2345,9 @@ func changesTypeClause(changed ast.ColumnProperties) bool {
 }
 
 // writeColumnTypeChange writes the TYPE clause of a column modification, and
-// reports whether the type could be rendered at all.
-func (r *Renderer) writeColumnTypeChange(tableName string, column *ast.ColumnNode) bool {
+// reports whether the type could be rendered at all. previousType is the type
+// the column holds, where the plan knows it.
+func (r *Renderer) writeColumnTypeChange(tableName string, column *ast.ColumnNode, previousType string) bool {
 	// Process the column type with enum support
 	columnType, err := r.processFieldType(column.Type, r.currentEnums)
 	if err != nil {
@@ -2362,6 +2372,7 @@ func (r *Renderer) writeColumnTypeChange(tableName string, column *ast.ColumnNod
 		targetType = columnType
 	}
 	targetType = serialStorageType(targetType)
+	castType := targetType
 	collation, err := r.columnCollationClause(column)
 	if err != nil {
 		r.w.WriteLinef("-- %s: %s", r.dialectUpper, err.Error())
@@ -2370,20 +2381,59 @@ func (r *Renderer) writeColumnTypeChange(tableName string, column *ast.ColumnNod
 	if collation != "" {
 		targetType += " " + collation
 	}
-	if column.EnumType {
+	r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s TYPE %s%s;",
+		r.escapeQualifiedIdentifier(tableName), r.escapeIdentifier(column.Name), targetType,
+		r.typeChangeUsing(column, previousType, targetType, castType))
+	return true
+}
+
+// typeChangeUsing is the USING clause of an ALTER COLUMN ... TYPE that gives
+// column targetType, with the space before it, and empty where the server
+// converts the values by its own assignment cast. castType is targetType
+// without its collation.
+func (r *Renderer) typeChangeUsing(column *ast.ColumnNode, previousType, targetType, castType string) string {
+	switch {
+	case column.EnumType:
 		// Through text: no cast reaches an enum from another enum, and every
 		// type a column can leave casts to text. An array goes through text[].
 		via := "text"
 		if strings.HasSuffix(strings.TrimSpace(targetType), "[]") {
 			via = "text[]"
 		}
-		r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s TYPE %s USING %s::%s::%s;",
-			r.escapeQualifiedIdentifier(tableName), r.escapeIdentifier(column.Name), targetType, r.escapeIdentifier(column.Name), via, targetType)
-	} else {
-		r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s TYPE %s;",
-			r.escapeQualifiedIdentifier(tableName), r.escapeIdentifier(column.Name), targetType)
+		return fmt.Sprintf(" USING %s::%s::%s", r.escapeIdentifier(column.Name), via, targetType)
+	case castsFromString(previousType, column.Type):
+		return fmt.Sprintf(" USING %s::%s", r.escapeIdentifier(column.Name), castType)
+	default:
+		return ""
 	}
-	return true
+}
+
+// castsFromString reports a change from a type of PostgreSQL's string category
+// to a type outside it, which ALTER COLUMN ... TYPE takes only with a USING
+// cast. A conversion from a string type is an explicit cast, never an
+// assignment one, so `ALTER COLUMN a TYPE real` on a text column fails with
+// SQLSTATE 42804 even when every value is NULL: the rollback of every change
+// to text. A change between two string types keeps its assignment cast, since
+// an explicit cast to varchar(5) cuts a longer value where the assignment
+// refuses it. An array changes with its element.
+func castsFromString(previousType, newType string) bool {
+	return previousType != "" && stringCategory(previousType) && !stringCategory(newType)
+}
+
+// stringCategory reports a type of PostgreSQL's string category, or an array
+// of one.
+func stringCategory(typ string) bool {
+	name := strings.ToLower(strings.TrimSpace(typ))
+	name = strings.TrimSpace(strings.TrimSuffix(name, "[]"))
+	if open := strings.IndexByte(name, '('); open >= 0 {
+		name = strings.TrimSpace(name[:open])
+	}
+	switch name {
+	case "text", "varchar", "character varying", "char", "character", "bpchar", "name", "citext":
+		return true
+	default:
+		return false
+	}
 }
 
 // writeColumnNullabilityChange writes the NOT NULL clause of a column

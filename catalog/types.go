@@ -311,6 +311,26 @@ type Database struct {
 	// make the database lose a table.
 	UnreadTables []UnreadTable `json:"-"`
 
+	// UnreadViews lists the views this read found and holds no definition of,
+	// each with the reader's reason ([UnreadView]); nil means none. The SQL
+	// Server reader fills it, for a view created WITH ENCRYPTION and for one
+	// the connection lacks VIEW DEFINITION on; no other reader does. A view
+	// named here is one the database holds and [Database.Views] leaves out.
+	//
+	// A read holding one fails closed: every consumer that turns the read into
+	// something else refuses while the list is not empty after the run's
+	// selection, naming every view. That covers the conversion into a desired
+	// schema, which a comparison, a checkpoint and a generated model all go
+	// through, and the current side of a comparison. Only a consumer that
+	// reads and reports, and writes nothing derived from the database, goes on,
+	// with a note naming each view.
+	//
+	// It is a fact about the read and the connection, not part of the
+	// description, so it is never serialized. Unlike [Database.UnreadTables],
+	// a selection that leaves a view out leaves its record out too: the run
+	// is then not about that view.
+	UnreadViews []UnreadView `json:"-"`
+
 	// UnmodeledObjects lists the objects this read found of a kind Ptah does not
 	// model, and the kinds it could not list, for a report to name. Nothing
 	// compares them, so a difference never comes from one and no plan touches
@@ -333,6 +353,12 @@ type Database struct {
 	// from this read names nothing about it. A filter keeps the list, since
 	// narrowing the description cannot make the database lose the object.
 	RemovalBlockers []RemovalBlocker `json:"-"`
+
+	// ColumnDependents lists the objects this read found that read columns of
+	// a table and stand in the way of a change of them ([ColumnDependent]).
+	// Like RemovalBlockers it is a fact about the read, never serialized and
+	// never compared, and a filter keeps it.
+	ColumnDependents []ColumnDependent `json:"-"`
 
 	// SchemaRemovalBlockers maps a schema name, as the read spells it, to one
 	// object a selection left outside the description that the schema holds.

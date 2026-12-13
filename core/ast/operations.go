@@ -69,8 +69,9 @@ type ModifyColumnOperation struct {
 	// Column contains the new column definition
 	Column *ColumnNode
 	// PreviousType is the best-known existing database type before the
-	// modification. Renderers ignore this metadata; safety analysis uses it to
-	// distinguish narrowing changes from other column modifications.
+	// modification. Safety analysis uses it to distinguish narrowing changes
+	// from other column modifications. The PostgreSQL renderer reads it to cast
+	// a string column to a type no assignment cast reaches.
 	PreviousType string
 	// TypeNarrows reports that a value the column holds may not fit the new type, as
 	// the comparison read the two on the target engine. Renderers ignore it. Safety

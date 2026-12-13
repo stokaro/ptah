@@ -37,7 +37,9 @@ import (
 	"ptah.run/internal/unmodelednote"
 	"ptah.run/internal/unreadroles"
 	"ptah.run/internal/unreadtables"
+	"ptah.run/internal/unreadviews"
 	"ptah.run/internal/urlname"
+	"ptah.run/migration/schemadiff"
 )
 
 // InspectRuntime supplies conversion, reporting, and schema rendering through
@@ -88,6 +90,13 @@ type InspectOptions struct {
 	// dev database they materialized, whose cluster objects answer nothing
 	// they asked.
 	reportUnmodeled bool
+	// identifiers is the connection the inspected schema was read through,
+	// which the creation plan of the `sql` helper asks how its server compares
+	// the names it plans. On SQL Server that answer comes from the database
+	// collation, which no offline rule knows, and a plan without it was
+	// refused as an invalid identifier semantics snapshot. Nil plans with the
+	// server description alone.
+	identifiers schemadiff.IdentifierResolver
 	// OmitAtlasRefusedBlocks renders HCL for the Atlas-compatible surface,
 	// which leaves out the top-level block types the pinned Atlas community
 	// binary refuses as a feature -- unless something else in the document
@@ -199,6 +208,7 @@ func Inspect(ctx context.Context, conn *dbschema.DatabaseConnection, opts Inspec
 	logingrants.Report(opts.Diagnostics, schema)
 	validatedOpts := opts
 	validatedOpts.reportUnmodeled = true
+	validatedOpts.identifiers = conn
 	validatedOpts.PrepareSchema = nil
 	validatedOpts.ValidateSchema = nil
 	return renderInspectSchema(ctx, schema, conn.Info(), validatedOpts)
@@ -220,7 +230,10 @@ func validateInspectSchema(ctx context.Context, schema *catalog.Database, dialec
 	if opts.ValidateSchema == nil {
 		return nil
 	}
-	model, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, schema, dialect, opts.Runtime)
+	// The validation sees the read before the selection; the views it holds no
+	// definition of are noted after the selection, from the scoped schema, so
+	// they are passed over here without a note.
+	model, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, unreadviews.Reported(nil, schema), dialect, opts.Runtime)
 	if err != nil {
 		return err
 	}
@@ -296,6 +309,10 @@ func renderInspectSchema(
 	// said the description reports the module's tables as ordinary ones. See
 	// stokaro/ptah#1028.
 	sqlitevirtual.ReportUnclassified(opts.Diagnostics, schema)
+	// A view the read holds no definition of is in no rendered document; from
+	// the scoped schema, so a view a selector left out is not named. Inspection
+	// only reports, so it notes the view where every conversion refuses it.
+	schema = unreadviews.Reported(opts.Diagnostics, schema)
 	// From the SCOPED schema for the same reason, and it is the same failure:
 	// `--exclude conditions` removes the hypertable from the document, and a
 	// note emitted before the projection would still name it as a table the
@@ -373,7 +390,7 @@ func creationPlanOf(
 		return nil
 	}
 	scope := creationScope{describeSchemas: describesSchemas(info, opts), partial: readIsPartial(opts, info)}
-	return inspectCreationPlan(opts.SQLCreationPlan, desired, read, info, scope, opts.Diagnostics)
+	return inspectCreationPlan(opts.SQLCreationPlan, opts.identifiers, desired, read, info, scope, opts.Diagnostics)
 }
 
 // readIsPartial reports whether the read covers part of the database rather

@@ -55,6 +55,10 @@ func (e *RefusalError) Error() string {
 		selectAll = fmt.Sprintf("select the whole table (--include %s) to drop it", pattern)
 	}
 	switch blocker.Cause {
+	case catalog.SelectionBindingLeftOut:
+		return head + fmt.Sprintf("%s, which the selection leaves out, is created WITH SCHEMABINDING over it, so the server "+
+			"refuses the drop while the %s exists; %s, drop the %s first, or exclude the table (--exclude %s) to leave it alone",
+			blocker.Object, boundNoun(blocker.Object), keep, boundNoun(blocker.Object), pattern)
 	case catalog.SelectionKindExcluded:
 		return head + fmt.Sprintf("--exclude %q keeps %s out of the read, so it is not known whether the %s holds any; "+
 			"%s, exclude the %s (--exclude %s) to leave it alone, or run without that selector to drop it",
@@ -68,6 +72,13 @@ func (e *RefusalError) Error() string {
 		return head + fmt.Sprintf("it would remove %s, which the selection excludes; %s, or exclude the whole %s (--exclude %s) to leave it alone",
 			blocker.Object, keep, noun, pattern)
 	}
+}
+
+// boundNoun is the first word of a [catalog.SelectionBindingLeftOut]
+// blocker's object, "view" or "function".
+func boundNoun(object string) string {
+	noun, _, _ := strings.Cut(object, " ")
+	return noun
 }
 
 // Unwrap returns [ErrRemovalBlocked].

@@ -234,6 +234,7 @@ func TestPlanGeneratedMigrationSpecs_UnreadRollbackChecksForNoValue(t *testing.T
 	c.Assert(specs[0].DownSQL, qt.Contains, `-- column "amount" of table "prices" goes from numeric(8,3) to numeric(8,1), `+
 		`which converts from or to a type Ptah reads no values of; the check refuses the migration while the column holds a non-NULL value`)
 	c.Assert(specs[0].DownSQL, qt.Contains, `-- +ptah check kind=rounded-values name="prices.amount" `+
+		`keep="keep the type the column holds" `+
 		`assert="SELECT CASE WHEN EXISTS (SELECT 1 FROM ""prices"" WHERE ""amount"" IS NOT NULL) THEN 0 ELSE 1 END"`)
 }
 
@@ -321,4 +322,36 @@ func TestPlanGeneratedMigrationSpecs_SplitWideningChecksOnlyTheTransactionalDown
 	c.Assert(specs[1].DownSQL, qt.Contains, roundingCheckLine+"\n")
 	c.Assert(specs[1].DownSQL, qt.Contains, `ALTER TABLE "prices" ALTER COLUMN "amount" TYPE numeric(8,1)`)
 	c.Assert(strings.Index(specs[1].DownSQL, roundingCheckLine) < strings.Index(specs[1].DownSQL, "ALTER TABLE"), qt.IsTrue)
+}
+
+// TestPlanGeneratedMigrationSpecs_TextBackToANumberChecksForNoValue is a change of a
+// real column to text, whose forward conversion keeps every value and whose
+// rollback converts text back to real, which this build reads no values of. The down
+// file carries the check that refuses it while the column holds a value, as the up
+// file of text to real would. Without it, `migrations down` cast the text written
+// since the up back to real unread, and the server rounded each value
+// (stokaro/ptah#7416).
+func TestPlanGeneratedMigrationSpecs_TextBackToANumberChecksForNoValue(t *testing.T) {
+	c := qt.New(t)
+	desired := roundingDeclaration()
+	desired.Fields[0].Type = "text"
+	current := roundingRead()
+	current.Tables[0].Columns[0].DataType = "real"
+	current.Tables[0].Columns[0].ColumnType = "real"
+	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", builtintest.Runtime())
+	c.Assert(err, qt.IsNil)
+
+	specs, _, err := planGeneratedMigrationSpecs(c.Context(), must.Must(builtin.New()),
+		diff, desired, current, postgresInfo(capability.Postgres16()), 100, "to_text",
+		DiffPolicy{ValueRoundingRequest: "--allow-value-rounding"}, atlasmigrate.Qualifier{},
+	)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(specs, qt.HasLen, 1)
+	c.Assert(specs[0].UpSQL, qt.Not(qt.Contains), "+ptah check")
+	c.Assert(specs[0].DownSQL, qt.Contains, `-- column "amount" of table "prices" goes from text to real, `+
+		`which converts from or to a type Ptah reads no values of; the check refuses the migration while the column holds a non-NULL value`)
+	c.Assert(specs[0].DownSQL, qt.Contains, `-- +ptah check kind=rounded-values name="prices.amount" `+
+		`keep="keep the type the column holds" `+
+		`assert="SELECT CASE WHEN EXISTS (SELECT 1 FROM ""prices"" WHERE ""amount"" IS NOT NULL) THEN 0 ELSE 1 END"`)
 }

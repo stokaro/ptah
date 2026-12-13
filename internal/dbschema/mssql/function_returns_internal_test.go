@@ -42,11 +42,11 @@ func answeringThreeRoutines(query string, _ []driver.NamedValue) (dbtest.QueryRe
 		return dbtest.QueryResult{}, nil
 	}
 	routine := func(name, objectType, definition string) []driver.Value {
-		return []driver.Value{"dbo", name, objectType, definition, int64(0), "CALLER", "", false, false, false, false, int64(0), int64(0)}
+		return []driver.Value{"dbo", name, objectType, definition, int64(0), int64(0), "CALLER", "", false, false, false, false, int64(0), int64(0)}
 	}
 	return dbtest.QueryResult{
 		Columns: []string{
-			"schema_name", "name", "type", "definition", "encrypted", "execute_as", "principal",
+			"schema_name", "name", "type", "definition", "encrypted", "hidden", "execute_as", "principal",
 			"is_schema_bound", "is_recompiled", "null_on_null_input", "uses_native_compilation", "inline_type", "is_inlineable",
 		},
 		Rows: [][]driver.Value{

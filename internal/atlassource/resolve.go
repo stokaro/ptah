@@ -29,6 +29,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpublication"
+	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/chpolicyexport"
@@ -50,11 +51,11 @@ import (
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
+	"ptah.run/internal/sourcereaders"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/urlname"
 	"ptah.run/internal/valuecontext"
 	"ptah.run/migration/migrationfile"
-	"ptah.run/sourceformats"
 )
 
 // Runtime is what a resolution needs of the selected providers.
@@ -158,12 +159,28 @@ type ResolveOptions struct {
 	// universe that was never introspected selects nothing, and nothing is
 	// indistinguishable from an empty database.
 	Schemas []string
+	// Include and Exclude are the run's include and exclude selectors. A
+	// database source, and a source replayed on the dev database, applies them
+	// to the views its read holds no definition of before the read becomes the
+	// desired schema (see [atlasfilter.UnreadViewsKept]), because that
+	// conversion refuses every such view the read still holds, and a view the
+	// run leaves out is not the run's to refuse. The rest of the selection is
+	// the caller's, on [State.DB] and [State.Schema]. Empty keeps every such
+	// view, so a caller that passes no selection refuses too much rather than
+	// losing a view.
+	Include, Exclude []string
 	// IgnoreUnknownHCLNames accepts and drops schema-HCL names Ptah does not
 	// model instead of refusing the file. Off by default: it belongs to the
 	// Atlas-compatible command tree, which reads files written for another
 	// tool, and not to Ptah's own commands, where an unmodeled name is a typo
 	// worth naming. See [ptah.run/internal/schemafile.Options].
 	IgnoreUnknownHCLNames bool
+	// SQLTypeNames is what the column types of a SQL schema file mean on an
+	// engine whose renderer maps portable type names. The zero value reads
+	// them as portable names, as Ptah's own commands do; the Atlas-compatible
+	// command tree reads them in the engine's own types. See
+	// [ptah.run/internal/schemafile.Options.SQLTypeNames].
+	SQLTypeNames sqlschema.TypeNames
 	// ReportIgnored receives a warning line per name dropped under
 	// IgnoreUnknownHCLNames. See
 	// [ptah.run/internal/schemafile.Options.ReportIgnored]: the tolerance
@@ -425,6 +442,7 @@ func (s Set) resolve(ctx context.Context, opts ResolveOptions, finish HoldFunc) 
 			CoverageVocabulary:    opts.Runtime.CoverageVocabulary(),
 			Relations:             featureselect.RelationsOf(opts.Runtime),
 			IgnoreUnknownHCLNames: opts.IgnoreUnknownHCLNames,
+			SQLTypeNames:          opts.SQLTypeNames,
 			Notices:               opts.ReportIgnored,
 			ReportIgnored:         opts.ReportIgnored,
 			SchemaScope:           opts.SchemaScope,
@@ -502,8 +520,14 @@ func (s Set) resolveRemoteSchema(ctx context.Context, opts ResolveOptions) (Stat
 func (s Set) resolveExternalSchema(ctx context.Context, opts ResolveOptions) (State, error) {
 	command := s.Sources[0].Command
 	command.Dialect = opts.Dialect
-	formats := sourceformats.NewWithNotices(opts.Runtime.YAML(), opts.Runtime.SQL(), opts.Runtime.HCL(), opts.Runtime.CoverageVocabulary(), featureselect.RelationsOf(opts.Runtime),
-		opts.ReportIgnored, s.Flag+" "+strconv.Quote(s.Sources[0].Raw))
+	// The program's SQL is a schema file under another name, so it is read
+	// with the type names a schema file is ([ResolveOptions.SQLTypeNames]).
+	formats := sourcereaders.New(sourcereaders.Config{
+		YAML: opts.Runtime.YAML(), SQL: opts.Runtime.SQL(), HCL: opts.Runtime.HCL(),
+		Vocabulary: opts.Runtime.CoverageVocabulary(), Relations: featureselect.RelationsOf(opts.Runtime),
+		Notices: opts.ReportIgnored, Source: s.Flag + " " + strconv.Quote(s.Sources[0].Raw),
+		TypeNames: opts.SQLTypeNames,
+	})
 	schema, err := schemasource.Run(ctx, formats, command)
 	if err != nil {
 		return State{}, fmt.Errorf("%s %q: %w", s.Flag, s.Sources[0].Raw, err)
@@ -566,7 +590,11 @@ func (s Set) resolveDatabase(ctx context.Context, opts ResolveOptions, finish Ho
 			return err
 		}
 	}
-	desired, err := DesiredFromRead(ctx, schema, conn.Info().Dialect, opts.Runtime)
+	convertible, err := opts.convertibleRead(schema, conn.Info())
+	if err != nil {
+		return fmt.Errorf("select %s database schema: %w", s.Flag, err)
+	}
+	desired, err := DesiredFromRead(ctx, convertible, conn.Info().Dialect, opts.Runtime)
 	if err != nil {
 		return fmt.Errorf("convert %s database schema: %w", s.Flag, err)
 	}
@@ -768,7 +796,11 @@ func (s Set) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, op
 			return State{}, err
 		}
 	}
-	desired, err := DesiredFromRead(ctx, schema, conn.Info().Dialect, opts.Runtime)
+	convertible, err := opts.convertibleRead(schema, conn.Info())
+	if err != nil {
+		return State{}, fmt.Errorf("select dev database schema: %w", err)
+	}
+	desired, err := DesiredFromRead(ctx, convertible, conn.Info().Dialect, opts.Runtime)
 	if err != nil {
 		return State{}, fmt.Errorf("convert dev database schema: %w", err)
 	}
@@ -781,6 +813,35 @@ func (s Set) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, op
 		NameFolding:   conn.Info().NameFolding,
 		Address:       conn.Info().URL,
 	}, nil
+}
+
+// convertibleRead is the read a database-backed source turns into its desired
+// schema: read itself, with only the views it holds no definition of that the
+// run's selection keeps. The conversion refuses every such view left;
+// [State.DB] keeps them all, for the caller's selection. No source opts out of
+// the refusal: a desired schema is something made from the read, and a read
+// that only reports does not resolve a source.
+func (o ResolveOptions) convertibleRead(read *catalog.Database, info catalog.ServerInfo) (*catalog.Database, error) {
+	if read == nil || len(read.UnreadViews) == 0 {
+		return read, nil
+	}
+	if len(o.Include) == 0 && len(o.Exclude) == 0 {
+		return read, nil
+	}
+	kept, err := atlasfilter.UnreadViewsKept(read, atlasfilter.Scope{
+		Include:       o.Include,
+		Exclude:       o.Exclude,
+		DefaultSchema: cmp.Or(info.Schema, schemaselection.DialectDefault(info.Dialect)),
+		Dialect:       info.Dialect,
+		NameFolding:   info.NameFolding,
+		Selections:    o.Runtime.Selections(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	selected := *read
+	selected.UnreadViews = kept
+	return &selected, nil
 }
 
 // DesiredFromRead is the desired form of a database read: the schema a

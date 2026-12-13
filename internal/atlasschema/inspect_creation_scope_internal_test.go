@@ -52,7 +52,7 @@ func planScopedRead(c *qt.C, read *catalog.Database, scope creationScope) (state
 	info := catalog.ServerInfo{Dialect: platform.Postgres, Schema: "public", IdentifierSemantics: identifier.ForDialect(platform.Postgres)}
 	desired := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(context.Background(), read, platform.Postgres, runtime))
 	var diagnostics bytes.Buffer
-	changes, _, err := inspectCreationPlan(runtime, desired, read, info, scope, &diagnostics)(context.Background())
+	changes, _, err := inspectCreationPlan(runtime, nil, desired, read, info, scope, &diagnostics)(context.Background())
 	var cmds []string
 	for _, change := range changes {
 		cmds = append(cmds, change.Cmd)
@@ -278,7 +278,7 @@ func TestInspectCreationPlan_PlansOnce(t *testing.T) {
 	info := catalog.ServerInfo{Dialect: platform.Postgres, Schema: "public", IdentifierSemantics: identifier.ForDialect(platform.Postgres)}
 	desired := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(context.Background(), read, platform.Postgres, runtime))
 	var diagnostics bytes.Buffer
-	plan := inspectCreationPlan(runtime, desired, read, info, creationScope{describeSchemas: true, partial: true}, &diagnostics)
+	plan := inspectCreationPlan(runtime, nil, desired, read, info, creationScope{describeSchemas: true, partial: true}, &diagnostics)
 
 	first, _, firstErr := plan(context.Background())
 	second, _, secondErr := plan(context.Background())

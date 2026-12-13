@@ -1417,8 +1417,14 @@ func renderColumn(column *ast.ColumnNode) (string, error) {
 	if column.Primary {
 		parts = append(parts, "PRIMARY KEY")
 	} else {
-		if !column.Nullable {
+		// A rowversion or sysname column is NOT NULL unless it says NULL, so
+		// a nullable one says it; without it the server built the column NOT
+		// NULL, and the next plan changed it back (stokaro/ptah#7460).
+		switch {
+		case !column.Nullable:
 			parts = append(parts, "NOT NULL")
+		case columnDeclaration(column).NotNullByDefault():
+			parts = append(parts, "NULL")
 		}
 		if column.Unique {
 			parts = append(parts, "UNIQUE")

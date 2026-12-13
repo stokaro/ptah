@@ -182,3 +182,18 @@ func TestSchemaValidateRefusesAPinAcrossSeveralTargets(t *testing.T) {
 	c.Assert(code, qt.Equals, 2)
 	c.Assert(out, qt.Contains, "one server version cannot describe all of them")
 }
+
+// TestSchemaValidateReadsPortableTypesForSQLServer is the native half of the
+// type-name policy: Ptah's own `schema validate` reads a SQL schema file in
+// portable names, as every native verb does, so a boolean is the BIT it
+// writes and the file validates. The compatibility surface reads the same
+// file in SQL Server's own types and refuses it (stokaro/ptah#7502).
+func TestSchemaValidateReadsPortableTypesForSQLServer(t *testing.T) {
+	c := qt.New(t)
+	path := writeSchemaSQLFile(c, t.TempDir(), "schema.sql", "CREATE TABLE t (id int NOT NULL PRIMARY KEY, flag boolean NULL);\n")
+
+	out, code := validateExitCode(c, "--schema-file", path, "--dialect", "sqlserver")
+
+	c.Assert(code, qt.Equals, 0)
+	c.Assert(out, qt.Equals, "")
+}

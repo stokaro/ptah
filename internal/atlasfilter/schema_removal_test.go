@@ -273,3 +273,53 @@ func TestScopeDatabase_NamesAnObjectAheadOfAnUnreadKind(t *testing.T) {
 		"app": {Object: "table app.t", Cause: catalog.SelectionExcluded, Pattern: "app"},
 	})
 }
+
+// boundViewDatabase is a SQL Server read of dbo holding t1, t2, a view vr
+// created WITH SCHEMABINDING over t2, and a schema-bound function f over t1.
+func boundViewDatabase() *catalog.Database {
+	return &catalog.Database{
+		Schemas:   []catalog.Schema{{Name: "dbo"}},
+		Tables:    []catalog.Table{{Name: "t1", Columns: []catalog.Column{{Name: "id"}}}, {Name: "t2", Columns: []catalog.Column{{Name: "id"}}}},
+		Views:     []catalog.View{{Name: "vr", Body: "SELECT id FROM dbo.t2"}},
+		Functions: []catalog.Function{{Name: "f"}},
+		ColumnDependents: []catalog.ColumnDependent{
+			{Table: "t2", Kind: catalog.ColumnDependentSchemaBoundView, Name: "dbo.vr", Columns: []string{"id"}},
+			{Table: "t1", Kind: catalog.ColumnDependentSchemaBoundFunction, Name: "dbo.f", Columns: []string{"id"}},
+			{Table: "t1", Kind: catalog.ColumnDependentStatistics, Name: "st", Columns: []string{"id"}},
+		},
+	}
+}
+
+// TestScopeDatabase_BlocksTheDropOfATableABoundModuleLeftOutBinds leaves a
+// schema-bound view or function out of the run. The server refuses to drop
+// the table it binds while it exists, and the run does not drop it, so the
+// table's drop is blocked and names the module. A module the run keeps, or
+// one that binds no kept table, blocks nothing.
+func TestScopeDatabase_BlocksTheDropOfATableABoundModuleLeftOutBinds(t *testing.T) {
+	tests := []struct {
+		name  string
+		scope atlasfilter.Scope
+		want  map[string]catalog.SelectionBlocker
+	}{
+		{name: "the view excluded", scope: atlasfilter.Scope{Exclude: []string{"dbo.vr"}},
+			want: map[string]catalog.SelectionBlocker{"t2": {Object: "view dbo.vr", Cause: catalog.SelectionBindingLeftOut, Pattern: "t2"}}},
+		{name: "the function excluded", scope: atlasfilter.Scope{Exclude: []string{"dbo.f"}},
+			want: map[string]catalog.SelectionBlocker{"t1": {Object: "function dbo.f", Cause: catalog.SelectionBindingLeftOut, Pattern: "t1"}}},
+		{name: "the table included alone", scope: atlasfilter.Scope{Include: []string{"dbo.t2"}},
+			want: map[string]catalog.SelectionBlocker{"t2": {Object: "view dbo.vr", Cause: catalog.SelectionBindingLeftOut, Pattern: "t2"}}},
+		{name: "the view excluded with its table", scope: atlasfilter.Scope{Exclude: []string{"dbo.vr", "dbo.t2"}}, want: nil},
+		{name: "nothing left out", scope: atlasfilter.Scope{Exclude: []string{"dbo.other"}}, want: nil},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			scope := test.scope
+			scope.Selections, scope.DefaultSchema, scope.Dialect = ownerSelections(), "dbo", "sqlserver"
+
+			filtered, err := atlasfilter.ScopeDatabase(boundViewDatabase(), scope)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(filtered.TableRemovalBlockers, qt.DeepEquals, test.want)
+		})
+	}
+}

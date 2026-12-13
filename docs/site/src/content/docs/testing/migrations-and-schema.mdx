@@ -161,6 +161,14 @@ On `ptah-compat schema test`, an explicit `--url` uses the run's `--var`
 values. A source selected through `data.hcl_schema` uses only that block's
 `vars`; even an empty block scope prevents the run-wide values from leaking in.
 
+`ptah-compat schema test` treats its `--dev-url` database as a dev database, as
+every `ptah-compat` command that takes `--dev-url` does: a database that already
+holds tables or other objects is refused before any case runs, and the run empties
+the database again when it ends, whatever the outcome. `ptah schema test --db-url`
+leaves what the cases built in its throwaway database. On SQL Server,
+`ptah-compat schema test` reads a SQL schema file in the server's own type names;
+see [Type names in a SQL schema file](../../databases/sqlserver/#type-names-in-a-sql-schema-file).
+
 ## Read migration test reports
 
 The HTML format keeps summary counts, each case, and every step result in one

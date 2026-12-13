@@ -57,6 +57,7 @@ import (
 	"ptah.run/internal/schemavalidate"
 	"ptah.run/internal/servertarget"
 	"ptah.run/internal/sqlitevirtual"
+	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
@@ -167,6 +168,10 @@ type DiffOptions struct {
 	// IgnoreUnknownHCLNames is the Atlas-compatible surface's unknown-name
 	// policy; see [ptah.run/internal/atlassource.ResolveOptions].
 	IgnoreUnknownHCLNames bool
+	// SQLTypeNames is what the column types of a SQL schema file mean on
+	// an engine whose renderer maps portable type names; see
+	// [ptah.run/internal/schemafile.Options.SQLTypeNames].
+	SQLTypeNames sqlschema.TypeNames
 	// UnrequestedSchemas is what an HCL desired state's `schema` block outside
 	// Schemas does; see [ptah.run/internal/schemafile.UnrequestedSchemaPolicy].
 	UnrequestedSchemas schemafile.UnrequestedSchemaPolicy
@@ -301,6 +306,11 @@ func DiffReportingChanges(ctx context.Context, opts DiffOptions) (atlasreport.Sc
 		// requested schema, so the diff answers "synced" for a database it
 		// never looked at.
 		Schemas: opts.Schemas,
+		// A database side refuses the views its read holds no definition of
+		// as it becomes a desired schema, and one the run leaves out is not
+		// the run's to refuse.
+		Include: opts.Include,
+		Exclude: slices.Concat(opts.Exclude, opts.ImplicitExclude),
 		// Two databases are compared as they are, a MySQL-family server as
 		// the whole server, and so is a database beside a dev server, which
 		// compares whole servers too (stokaro/ptah#3885). Beside a dev
@@ -312,6 +322,7 @@ func DiffReportingChanges(ctx context.Context, opts DiffOptions) (atlasreport.Sc
 			isDevServer(opts.DevURL) || readsFromServerWithoutDev(opts.DevURL, fromSet),
 		ConnectTimeout:            opts.ConnectTimeout,
 		IgnoreUnknownHCLNames:     opts.IgnoreUnknownHCLNames,
+		SQLTypeNames:              opts.SQLTypeNames,
 		ReportIgnored:             opts.Diagnostics,
 		Vars:                      opts.Vars,
 		ValidateSchema:            opts.ValidateSchema,

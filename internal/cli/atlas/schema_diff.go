@@ -25,6 +25,7 @@ import (
 	"ptah.run/internal/envbool"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/sqlitevirtual"
+	"ptah.run/internal/sqlschema"
 )
 
 type atlasSchemaDiffOptions struct {
@@ -261,6 +262,7 @@ func runAtlasSchemaDiff(cmd *cobra.Command, opts atlasSchemaDiffOptions) error {
 
 		DevServerDisposable:       devServerDisposable,
 		IgnoreUnknownHCLNames:     opts.policy.IgnoreUnknownHCLNames(),
+		SQLTypeNames:              sqlschema.EngineTypeNames,
 		UnrequestedSchemas:        atlasUnrequestedSchemas(opts.policy),
 		OmitNullBackfill:          !opts.policy.FillsNullRowsWithDefault(),
 		ValidateSchema:            opts.policy.ValidateDesiredSchema,

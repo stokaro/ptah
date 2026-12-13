@@ -29,11 +29,13 @@ import (
 	"ptah.run/internal/cli/internal/testexternal"
 	"ptah.run/internal/cli/internal/testprofile"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/devclean"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
+	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/dbtest"
 )
@@ -71,6 +73,13 @@ type testOptions struct {
 	schemas     []string
 	vars        []string
 	profile     *dbtest.ProfileOptions
+	// sqlTypeNames is what the column types of a SQL schema file mean; see
+	// [TestCommandConfig.SQLTypeNames].
+	sqlTypeNames sqlschema.TypeNames
+	// resetDevDatabase is [TestCommandConfig.ResetDevDatabase].
+	resetDevDatabase bool
+	// sourceTakesEveryKind is [TestCommandConfig.SourceTakesEveryKind].
+	sourceTakesEveryKind bool
 }
 
 // sourceFlag reports which desired-schema selector this run used, for a
@@ -128,7 +137,43 @@ func joinWithAnd(items []string) string {
 // applies a desired schema to a throwaway database once and runs declarative
 // YAML test cases against it.
 func NewSchemaTestCommand() *cobra.Command {
-	opts := testOptions{}
+	return NewSchemaTestCommandWith(TestCommandConfig{})
+}
+
+// TestCommandConfig is what a command tree decides about `schema test` that
+// no flag says.
+type TestCommandConfig struct {
+	// SQLTypeNames is what the column types of a SQL schema file mean on an
+	// engine whose renderer maps portable type names. The native command
+	// leaves the zero value and reads portable names, as every native verb
+	// does; the Atlas-compatible tree selects [sqlschema.EngineTypeNames], as
+	// it does for `schema apply` (see
+	// [ptah.run/internal/schemafile.Options.SQLTypeNames]).
+	SQLTypeNames sqlschema.TypeNames
+	// ResetDevDatabase claims the database the cases run on as a dev
+	// database and empties it when the run ends, whatever its outcome. A
+	// database that already holds objects is refused before any case runs,
+	// as every Atlas-compatible verb taking --dev-url refuses one, since the
+	// reset would drop them. The native command leaves it false: its
+	// --db-url names a throwaway database, and what the cases built stays
+	// there to be read.
+	ResetDevDatabase bool
+	// SourceTakesEveryKind reports that the flag the surface forwards to
+	// --root-dir is defined for a schema file and a database as well as for a
+	// directory of Go annotations, as ptah-compat's -u/--url is. The note that
+	// --root-dir named something other than such a directory would then name
+	// a flag the operator did not type and send them to one their surface does
+	// not have, so it is not written. The native command leaves it false.
+	SourceTakesEveryKind bool
+}
+
+// NewSchemaTestCommandWith returns the `schema test` command with config's
+// policies.
+func NewSchemaTestCommandWith(config TestCommandConfig) *cobra.Command {
+	opts := testOptions{
+		sqlTypeNames: config.SQLTypeNames, resetDevDatabase: config.ResetDevDatabase,
+		sourceTakesEveryKind: config.SourceTakesEveryKind,
+	}
 	cmd := &cobra.Command{
 		Use:          "test",
 		Short:        "Run declarative schema tests",
@@ -297,6 +342,13 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) e
 		return err
 	}
 	defer releaseDev()
+	if opts.resetDevDatabase && strings.TrimSpace(dbURL) != "" {
+		reset, err := claimTestDevDatabase(ctx, dbURL)
+		if err != nil {
+			return err
+		}
+		defer reset(diag)
+	}
 
 	cases, err = dbtest.LoadCasesOfKind(
 		opts.dir, dbtest.AtlasTestKindSchema,
@@ -393,7 +445,7 @@ func resolveTestDesiredSchema(ctx context.Context, diag io.Writer, opts testOpti
 	}
 	set, err := atlassource.ClassifySet("--"+testRootDirFlag, []string{opts.rootDir}, atlassource.ProjectEnv{}, nil)
 	if err == nil && set.Kind == atlassource.KindDatabase {
-		if err := noteRootDirShape(diag, testSourceDBURLFlag, opts.rootDir); err != nil {
+		if err := noteRootDirShape(diag, opts, testSourceDBURLFlag); err != nil {
 			return nil, err
 		}
 		return resolveTestDesiredDatabase(ctx, diag, opts, set, opts.rootDir, selection)
@@ -410,7 +462,7 @@ func resolveTestDesiredSchema(ctx context.Context, diag io.Writer, opts testOpti
 		}
 		return scopeTestAuthoredSchema(ctx, opts, parsed, selection)
 	}
-	if err := noteRootDirShape(diag, testSchemaFileFlag, opts.rootDir); err != nil {
+	if err := noteRootDirShape(diag, opts, testSchemaFileFlag); err != nil {
 		return nil, err
 	}
 	return resolveTestSchemaFiles(ctx, opts, []string{opts.rootDir}, opts.rootDir, selection)
@@ -423,11 +475,15 @@ func resolveTestDesiredSchema(ctx context.Context, diag io.Writer, opts testOpti
 // selectors were added for, and refusing it would break an invocation this
 // repository documented as supported. Saying nothing is the other wrong answer,
 // because the flag name is what made the run surprising in the first place
-// (stokaro/ptah#2571).
-func noteRootDirShape(diag io.Writer, flag, source string) error {
+// (stokaro/ptah#2571). A surface whose source flag takes every kind of source
+// writes no note ([TestCommandConfig.SourceTakesEveryKind]).
+func noteRootDirShape(diag io.Writer, opts testOptions, flag string) error {
+	if opts.sourceTakesEveryKind {
+		return nil
+	}
 	if _, err := fmt.Fprintf(diag,
 		"note: --%s named %s, which is not a directory of Go annotations; --%s selects it exactly\n",
-		testRootDirFlag, dburldisplay.Format(source), flag,
+		testRootDirFlag, dburldisplay.Format(opts.rootDir), flag,
 	); err != nil {
 		return fmt.Errorf("write desired-state note: %w", err)
 	}
@@ -740,6 +796,32 @@ func testSchemaFilesRead(desired *schemamodel.Database, label string, err error)
 	return desired, nil
 }
 
+// claimTestDevDatabase claims the database dbURL names for the run, refusing
+// one that is not clean, and returns the reset that empties it again; see
+// [TestCommandConfig.ResetDevDatabase]. A failed reset is reported on diag
+// rather than returned: it must not replace the verdict of the cases.
+func claimTestDevDatabase(ctx context.Context, dbURL string) (func(diag io.Writer), error) {
+	conn, err := dbschema.ConnectToDatabase(ctx, dbURL)
+	if err != nil {
+		return nil, fmt.Errorf("connect to test database: %w", err)
+	}
+	baseline, err := devclean.Claim(ctx, conn)
+	if err != nil {
+		dbschema.CloseAndWarn(conn)
+		return nil, err
+	}
+	return func(diag io.Writer) {
+		defer dbschema.CloseAndWarn(conn)
+		// A canceled run still hands the dev database back empty; see
+		// [devclean.CleanupContext].
+		cleanupCtx, release := devclean.CleanupContext(ctx, devclean.CleanupGrace)
+		defer release()
+		if err := devclean.Reset(cleanupCtx, conn, baseline); err != nil {
+			_, _ = fmt.Fprintf(diag, "warning: reset the dev database after the tests: %v\n", err)
+		}
+	}, nil
+}
+
 // testServerDialect answers the dialect of the server dbURL reaches, over a
 // connection opened as the cases' own is and closed before they run.
 func testServerDialect(ctx context.Context, dbURL string) (string, error) {
@@ -758,5 +840,6 @@ func loadTestSchemaFiles(ctx context.Context, opts testOptions, files []string, 
 		Owners:      opts.runtime,
 		SchemaFiles: files, Vars: opts.vars, PlainHTTP: opts.plainHTTP,
 		Dialect: dialect, DatabaseURL: opts.dbURL,
+		SQLTypeNames: opts.sqlTypeNames,
 	})
 }

@@ -62,6 +62,9 @@ type Parser struct {
 	// statementStarts is where the statement each top-level node came from
 	// begins in the text; see [Parser.StatementStart].
 	statementStarts map[ast.Node]int
+	// columnTypeStarts is where the type of each column definition begins in
+	// the text; see [Parser.ColumnTypeStart].
+	columnTypeStarts map[*ast.ColumnNode]int
 	// temporaryTriggers are the triggers a CREATE TEMP TRIGGER or CREATE
 	// TEMPORARY TRIGGER created, with the word as written; see
 	// [Parser.TemporaryTrigger].
@@ -3118,6 +3121,7 @@ func (p *Parser) handleNull(column *ast.ColumnNode) error {
 	}
 	p.advance()
 	column.Nullable = true
+	column.ExplicitNull = true
 	p.nullColumn = column
 	return nil
 }
@@ -4148,6 +4152,8 @@ func (p *Parser) parseColumnDefinition(table *ast.CreateTableNode) (*ast.ColumnN
 // parseColumnDefinitionAfterName reads the rest of a column definition whose
 // name the caller has already read.
 func (p *Parser) parseColumnDefinitionAfterName(table *ast.CreateTableNode, columnName string) (*ast.ColumnNode, error) {
+	p.skipWhitespace()
+	typeStart := p.current.Start
 	// Get column type. SQLite permits columns without an explicit type.
 	columnType, err := p.parseOptionalColumnType()
 	if err != nil {
@@ -4158,6 +4164,7 @@ func (p *Parser) parseColumnDefinitionAfterName(table *ast.CreateTableNode, colu
 	}
 
 	column := ast.NewColumn(columnName, columnType)
+	p.recordColumnTypeStart(column, typeStart)
 	// Added before its constraints are read, so the table body records the
 	// column ahead of the table-level elements its own clauses add: a second
 	// CHECK on the column, or a named UNIQUE or PRIMARY KEY. MySQL numbers
@@ -4220,11 +4227,13 @@ func (p *Parser) handleMultiWordType(typeName string) string {
 			typeName += " " + p.current.Value
 			p.advance()
 		}
-	case "CHARACTER", "BIT":
+	case "CHARACTER", "CHAR", "NCHAR", "BINARY", "BIT":
 		if secondWord == "VARYING" {
 			typeName += " " + p.current.Value
 			p.advance()
 		}
+	case "NATIONAL":
+		typeName = p.appendNationalType(typeName)
 	case "TIME", "TIMESTAMP":
 		if secondWord != "WITH" && secondWord != "WITHOUT" {
 			break
@@ -4234,6 +4243,26 @@ func (p *Parser) handleMultiWordType(typeName string) string {
 		typeName = p.appendIntervalFields(typeName)
 	}
 
+	return typeName
+}
+
+// appendNationalType consumes the words behind NATIONAL: `national character
+// varying(20)`, `national char(5)` and `national text`, which SQL Server reads
+// as nvarchar(20), nchar(5) and ntext.
+func (p *Parser) appendNationalType(typeName string) string {
+	switch strings.ToUpper(p.current.Value) {
+	case "CHARACTER", "CHAR":
+		typeName += " " + p.current.Value
+		p.advance()
+		p.skipWhitespace()
+		if p.current.Type == lexer.TokenIdentifier && p.current.MatchIdentifierValue("VARYING") {
+			typeName += " " + p.current.Value
+			p.advance()
+		}
+	case "TEXT":
+		typeName += " " + p.current.Value
+		p.advance()
+	}
 	return typeName
 }
 
@@ -6289,6 +6318,22 @@ func (p *Parser) recordStatementStarts(nodes []ast.Node, start int) {
 // position of its own; this is the one it can name.
 func (p *Parser) StatementStart(node ast.Node) (int, bool) {
 	start, found := p.statementStarts[node]
+	return start, found
+}
+
+func (p *Parser) recordColumnTypeStart(column *ast.ColumnNode, start int) {
+	if p.columnTypeStarts == nil {
+		p.columnTypeStarts = make(map[*ast.ColumnNode]int)
+	}
+	p.columnTypeStarts[column] = start
+}
+
+// ColumnTypeStart returns the byte offset, in the text given to [NewParser],
+// where the type of a column definition this parse read begins. A refusal of
+// the type a column declares names this position rather than the start of
+// the statement, which may be lines above it.
+func (p *Parser) ColumnTypeStart(column *ast.ColumnNode) (int, bool) {
+	start, found := p.columnTypeStarts[column]
 	return start, found
 }
 

@@ -149,6 +149,9 @@ func compareReportingUndecidedAdditions(
 	if err != nil {
 		return nil, Diagnostics{}, err
 	}
+	if err := refuseUnreadViews(database, opts.Dialect); err != nil {
+		return nil, Diagnostics{}, err
+	}
 	if caps.Len() == 0 {
 		caps = capability.ForDialect(opts.Dialect)
 	}

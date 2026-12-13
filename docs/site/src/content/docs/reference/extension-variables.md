@@ -271,9 +271,11 @@ Set it to `1` and the plan reads no rows. The run warns once for each column, an
 server converts each value to what the new type keeps. See
 [A change that rounds stored values](../../direct/plan-and-approve/#a-change-that-rounds-stored-values).
 
-`ptah-compat migrate apply` and `ptah-compat migrate down` evaluate the
-`-- +ptah check kind=rounded-values` each generated direction carries for such a
-column, and refuse the migration while a row would change, with nothing applied.
+`ptah-compat migrate diff` writes a `-- +ptah check kind=rounded-values` into each
+file that converts such a column, in every layout it writes, and with the
+variable set to `1` a note that no check reads the rows instead. `ptah-compat migrate apply` and
+`ptah-compat migrate down` evaluate the check each generated direction carries,
+and refuse the migration while a row would change, with nothing applied.
 Set the variable to `1` and the run
 skips those checks alone, warns once for each, and evaluates every other check. See
 [A check a generated file carries](../../versioned/integrity-and-safety/#a-check-a-generated-file-carries).

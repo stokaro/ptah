@@ -70,6 +70,7 @@ func (s *scopeSelection) projectDatabase(db *catalog.Database) (*catalog.Databas
 	}
 	out.Schemas = s.keepDatabaseSchemas(db, out, slices.Concat(extensionSchemas, features.schemas))
 	protectSchemaContents(db, db, out, s.def, s.containerPatterns, catalog.SelectionNotIncluded)
+	protectBoundTables(db, out, s.def, s.containerPatterns)
 	if len(s.selectors) > 0 {
 		for _, kind := range kindsNotIncluded(s.selectors) {
 			for _, schema := range out.Schemas {
@@ -90,6 +91,9 @@ func (s *scopeSelection) projectDatabaseTopLevel(
 	featureRoles []string,
 ) {
 	out.Views = keep(db.Views, func(view catalog.View) bool {
+		return s.selected(typeList("view"), view.Schema, view.Name)
+	})
+	out.UnreadViews = keep(db.UnreadViews, func(view catalog.UnreadView) bool {
 		return s.selected(typeList("view"), view.Schema, view.Name)
 	})
 	out.MatViews = keep(db.MatViews, func(view catalog.MaterializedView) bool {

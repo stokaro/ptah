@@ -12,6 +12,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/catalog"
 	"ptah.run/internal/dbschema/dbtest"
 )
 
@@ -139,12 +140,52 @@ func TestReadViews_CarriesTheBodyRatherThanTheStatement(t *testing.T) {
 	db := dbtest.Open(t, answeringOneView)
 	reader := NewSQLServerReader(db.SQL, "shop")
 
-	views, err := reader.readViews(t.Context())
+	views, unread, err := reader.readViews(t.Context())
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(unread, qt.HasLen, 0)
+	c.Assert(views, qt.HasLen, 1)
+	c.Assert(views[0].Name, qt.Equals, "paid_orders")
+	c.Assert(views[0].Body, qt.Equals, "SELECT id, total FROM shop.orders WHERE total > 0")
+}
+
+// TestReadViews_RecordsAViewItHoldsNoDefinitionOf reads a server that answers
+// no definition of two views: one created WITH ENCRYPTION, and one the
+// connection holds no VIEW DEFINITION on. Each is recorded by name and reason
+// among the unread views and left out of the views, where it would compare as
+// an empty view.
+func TestReadViews_RecordsAViewItHoldsNoDefinitionOf(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(t, answeringUnreadableViews)
+	reader := NewSQLServerReader(db.SQL, "shop")
+
+	views, unread, err := reader.readViews(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(views, qt.HasLen, 1)
 	c.Assert(views[0].Name, qt.Equals, "paid_orders")
-	c.Assert(views[0].Body, qt.Equals, "SELECT id, total FROM shop.orders WHERE total > 0")
+	c.Assert(unread, qt.DeepEquals, []catalog.UnreadView{
+		{Schema: "shop", Name: "hidden", Reason: "the connection lacks VIEW DEFINITION on it, so the server answers no definition of it; " +
+			"grant VIEW DEFINITION on it to read it"},
+		{Schema: "shop", Name: "locked", Reason: "it is created WITH ENCRYPTION, and the server answers no definition of it"},
+	})
+}
+
+// answeringUnreadableViews is a server holding a view the connection lacks
+// VIEW DEFINITION on, an encrypted view and a view it answers the definition
+// of.
+func answeringUnreadableViews(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
+	if !strings.Contains(query, "FROM sys.views") {
+		return dbtest.QueryResult{}, nil
+	}
+	return dbtest.QueryResult{
+		Columns: []string{"schema_name", "view_name", "definition", "is_encrypted"},
+		Rows: [][]driver.Value{
+			{"shop", "hidden", nil, int64(0)},
+			{"shop", "locked", nil, int64(1)},
+			{"shop", "paid_orders", "CREATE VIEW shop.paid_orders AS SELECT id FROM shop.orders;", int64(0)},
+		},
+	}, nil
 }
 
 // answeringOneView is a server holding one view, whose OBJECT_DEFINITION is the
@@ -154,10 +195,11 @@ func answeringOneView(query string, _ []driver.NamedValue) (dbtest.QueryResult, 
 		return dbtest.QueryResult{}, nil
 	}
 	return dbtest.QueryResult{
-		Columns: []string{"schema_name", "view_name", "definition"},
+		Columns: []string{"schema_name", "view_name", "definition", "is_encrypted"},
 		Rows: [][]driver.Value{{
 			"shop", "paid_orders",
 			"CREATE VIEW shop.paid_orders AS SELECT id, total FROM shop.orders WHERE total > 0;",
+			int64(0),
 		}},
 	}, nil
 }

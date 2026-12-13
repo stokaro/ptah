@@ -31,12 +31,14 @@ Keys:
 | `on_fail` | no | What to do when the assertion is not satisfied. Only `abort` is supported; it is the default. |
 | `phase` | no | When the predicate is evaluated: `before` the body (the default) or `after` it. |
 | `kind` | no | `rounded-values`, `time-zone-loss`, or no `kind` for an ordinary check. Any other value is refused. |
+| `keep` | no | For `kind=rounded-values`, the type that holds every value, which a failed check names as the remedy. |
 
 - `kind=rounded-values` is the check `ptah migrations generate` writes in each
   direction whose column type change rounds or cuts the values it converts:
   fewer digits after the point, including a float under a decimal or an
   integer, fewer significant digits under a floating-point type, no time of day
-  under a date, or an array of these. Its assertion reads a value converted to
+  under a date, an array of these, or on SQL Server an `nvarchar` under a
+  `varchar`, which holds only its code page's characters. Its assertion reads a value converted to
   or from a float, a value under a date, or an array back in the type the
   column holds. A run
   asked to round the values (`--allow-value-rounding` on `ptah migrations up` or
@@ -44,6 +46,11 @@ Keys:
   or `ptah-compat migrate down`) skips this kind and `time-zone-loss`
   and warns once for each check skipped; `--skip-checks` skips it with
   every other check and warns the same way. The kind refuses `phase=after`.
+  Where the change takes something from a value that no other value can stand
+  in for, such as a SQL Server `datetime` under `varchar(25)`, whose text
+  depends on the session's language, the check carries `keep`, and a failed
+  check names that type, `nchar(25)` or `nvarchar(25)` here, rather than asking
+  for values the new type keeps.
 - `kind=time-zone-loss` requires a column losing its time zone or offset to
   hold no non-NULL value, or for an array no non-NULL element, even when
   fractional precision stays unchanged.
@@ -111,6 +118,10 @@ with `--plan` executes no down file; it reads the rows of each column it
 narrows before it shows the plan and again right before the statement that
 converts it, and refuses while a row would change, under the same rounding
 choice.
+
+A change of `real` to `text` is the same case for a conversion Ptah reads no
+values of: the up file keeps every value, and the down file casts the text back
+to `real`, so its check refuses while the column holds a value that is not NULL.
 
 A check of kind `rounded-values` or `time-zone-loss` is evaluated a second time
 where the body converts the column it names, under a table lock that keeps

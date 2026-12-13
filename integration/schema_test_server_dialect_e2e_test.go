@@ -47,33 +47,52 @@ func cockroachIndexVisible(c *qt.C, url string) bool {
 }
 
 // TestSchemaTestReadsTheSchemaFileForTheCockroachDBServerE2E runs `ptah schema
-// test` and `ptah-compat schema test`, which forwards to it, through a
-// postgres:// URL that reaches CockroachDB 25.4. The schema file is read as
-// the server's dialect, the case passes, and the index it created is read
-// back invisible from the server.
+// test` through a postgres:// URL that reaches CockroachDB 25.4. The schema
+// file is read as the server's dialect, the case passes, and the index it
+// created is read back invisible from the server.
 func TestSchemaTestReadsTheSchemaFileForTheCockroachDBServerE2E(t *testing.T) {
-	tests := []struct {
-		name    string
-		program clirun.Target
-		args    []string
-	}{
-		{name: "ptah schema test", program: clirun.Ptah, args: []string{"schema", "test", "--dir", "cases", "--schema-file", "schema.sql", "--db-url"}},
-		{name: "ptah-compat schema test", program: clirun.Compat, args: []string{"schema", "test", "-u", "file://schema.sql", "cases", "--dev-url"}},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			dev := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.CockroachDB25),
-				"DROP DATABASE IF EXISTS %s CASCADE", renameInPath)
-			dir := schemaTestServerDialectDir(c, cockroachNotVisibleSchema)
+	c := qt.New(t)
+	dev := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.CockroachDB25),
+		"DROP DATABASE IF EXISTS %s CASCADE", renameInPath)
+	dir := schemaTestServerDialectDir(c, cockroachNotVisibleSchema)
 
-			run := clirun.Run(c, test.program, clirun.Options{Dir: dir}, append(test.args, postgresFamilyDriverURL(c, dev))...)
+	run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
+		"schema", "test", "--dir", "cases", "--schema-file", "schema.sql", "--db-url", postgresFamilyDriverURL(c, dev))
 
-			c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
-			c.Assert(run.Stdout, qt.Contains, "1 cases, 1 passed, 0 failed")
-			c.Assert(cockroachIndexVisible(c, dev), qt.IsFalse)
-		})
-	}
+	c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+	c.Assert(run.Stdout, qt.Contains, "1 cases, 1 passed, 0 failed")
+	c.Assert(cockroachIndexVisible(c, dev), qt.IsFalse)
+}
+
+// TestCompatSchemaTestReadsTheSchemaFileForTheCockroachDBServerE2E runs
+// `ptah-compat schema test`, which forwards to `ptah schema test`, through a
+// postgres:// URL that reaches CockroachDB 25.4. The schema file is read as
+// the server's dialect, and the case reads the index invisible. The run
+// empties its --dev-url database on the way out, so the table is gone
+// afterwards.
+func TestCompatSchemaTestReadsTheSchemaFileForTheCockroachDBServerE2E(t *testing.T) {
+	c := qt.New(t)
+	dev := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.CockroachDB25),
+		"DROP DATABASE IF EXISTS %s CASCADE", renameInPath)
+	dir := schemaTestServerDialectDir(c, cockroachNotVisibleSchema)
+	c.Assert(os.WriteFile(filepath.Join(dir, "cases", "cases.yaml"), []byte(`cases:
+  - name: read the index
+    steps:
+      - name: invisible
+        assert:
+          query: SELECT count(DISTINCT index_name) FROM [SHOW INDEXES FROM t] WHERE index_name = 'v_idx' AND NOT visible
+          scalar: "1"
+`), 0o600), qt.IsNil)
+
+	run := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir},
+		"schema", "test", "-u", "file://schema.sql", "cases", "--dev-url", postgresFamilyDriverURL(c, dev))
+
+	c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+	c.Assert(run.Stdout, qt.Contains, "1 cases, 1 passed, 0 failed")
+	var tables int
+	c.Assert(connectDevDialect(c, dev).QueryRowContext(c.Context(),
+		"SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'").Scan(&tables), qt.IsNil)
+	c.Assert(tables, qt.Equals, 0)
 }
 
 // TestSchemaTestReadsTheSchemaFileForTheMariaDBServerE2E runs `ptah schema

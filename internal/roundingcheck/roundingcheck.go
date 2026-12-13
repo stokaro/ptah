@@ -48,11 +48,13 @@ func Checked(dialect string, changes []roundingscan.Change) (string, error) {
 		if words.Zone {
 			kind = migrator.CheckKindTimeZoneLoss
 		}
-		directive, err := migrator.Check{
-			Kind:   kind,
-			Name:   Name(change),
-			Assert: assertion,
-		}.Directive()
+		check := migrator.Check{Kind: kind, Name: Name(change), Assert: assertion}
+		if !words.Zone {
+			// A failed check names the type that keeps every value, where one
+			// does, as the refusal of the plan does.
+			check.Keep = strings.TrimSuffix(words.Keep, ",")
+		}
+		directive, err := check.Directive()
 		if err != nil {
 			return "", fmt.Errorf("write the check of %s: %w", column(change), err)
 		}

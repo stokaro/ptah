@@ -40,6 +40,7 @@ import (
 	"ptah.run/internal/cmdforward"
 	"ptah.run/internal/execpolicy"
 	"ptah.run/internal/rundiag"
+	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/migrator"
 )
 
@@ -1246,7 +1247,19 @@ func atlasMigrateVersionValue(value string) (string, error) {
 // and can decide it to be empty; a verb that grows the same shape needs the
 // same opt-out, and for the same reason.
 func atlasSchemaTestNativeCommand() *cobra.Command {
-	cmd := schema.NewSchemaTestCommand()
+	// A SQL schema file means SQL Server's own types here, as it does for
+	// `schema apply` on this surface: the community binary runs the file on
+	// the dev database.
+	//
+	// The --dev-url database is a dev database here, so the run claims it and
+	// empties it again, as every verb of this surface that takes --dev-url
+	// does.
+	// -u/--url takes a schema file and a database as well as a directory of Go
+	// annotations, so the native note that --root-dir named a file would name
+	// flags this surface does not have.
+	cmd := schema.NewSchemaTestCommandWith(schema.TestCommandConfig{
+		SQLTypeNames: sqlschema.EngineTypeNames, ResetDevDatabase: true, SourceTakesEveryKind: true,
+	})
 	if err := cmdflags.DisableEnvBinding(cmd.Flags(), atlasVarFlagName); err != nil {
 		panic(err)
 	}
@@ -2213,7 +2226,7 @@ func logFormatWritesReportDirectly(args []string) bool {
 }
 
 // atlasEnvAwareSourceFlags binds the selected project environment into the
-// test verbs' desired-state source flag.
+// desired-state source flag of `schema test` and `schema validate`.
 //
 // The flag list is built at registration, where no environment exists yet, so
 // the mapper it carries could only ever refuse `env://`. Rewriting the entry
@@ -2221,9 +2234,14 @@ func logFormatWritesReportDirectly(args []string) bool {
 // mapper the environment the run actually selected, which is what --to and
 // --from have had all along (stokaro/ptah#1761).
 //
-// Verbs other than `schema test` are returned untouched, and so is a run that
-// selected no environment: with nothing selected there is no attribute to read,
-// and the mapper's own refusal still names the scheme and the attribute. A file
+// `schema validate` forwards to a native command that reads the
+// environment from flags this surface does not forward, so without the binding
+// an `env://` value reached it unexpanded, and its refusal asked for the
+// --env the run had passed.
+//
+// Other verbs are returned untouched, and so is a run that selected no
+// environment: with nothing selected there is no attribute to read, and the
+// mapper's own refusal still names the scheme and the attribute. A file
 // --config names without --env is loaded with no environment in it, so it is
 // such a run too, as it is for --to.
 func atlasEnvAwareSourceFlags(
@@ -2231,7 +2249,14 @@ func atlasEnvAwareSourceFlags(
 	verb atlasVerb,
 	project atlasVerbArgs,
 ) ([]atlasargs.Flag, error) {
-	if group != "schema" || verb.use != "test" || !project.projectLoaded || project.projectFlags.envName == "" {
+	sourceFlag, mapper := "", atlasSchemaTestSourceValueWithEnv
+	switch verb.use {
+	case "test":
+		sourceFlag = "url"
+	case "validate":
+		sourceFlag, mapper = "schema-file", atlasSchemaValidateSourceValueWithEnv
+	}
+	if group != "schema" || sourceFlag == "" || !project.projectLoaded || project.projectFlags.envName == "" {
 		return verb.flags, nil
 	}
 	baseDir, err := atlasProjectConfigBaseDir(project.projectFlags)
@@ -2246,12 +2271,50 @@ func atlasEnvAwareSourceFlags(
 	}
 	out := slices.Clone(verb.flags)
 	for i := range out {
-		if out[i].Name != "url" {
+		if out[i].Name != sourceFlag {
 			continue
 		}
-		out[i].MapValue = atlasSchemaTestSourceValueWithEnv(projectEnv)
+		out[i].MapValue = mapper(projectEnv)
 	}
 	return out, nil
+}
+
+// atlasSchemaValidateSourceValueWithEnv maps one --schema-file value of
+// `schema validate`, expanding an `env://` reference through the selected
+// environment into the schema file it names. Any other value is mapped as
+// [atlasSchemaFileValue] maps it. An environment naming several sources, or a
+// source that is no local schema file, is refused: each value forwards to one
+// native --schema-file, which reads a file.
+func atlasSchemaValidateSourceValueWithEnv(
+	projectEnv atlassource.ProjectEnv,
+) func(string) (string, error) {
+	return func(value string) (string, error) {
+		trimmed := strings.TrimSpace(value)
+		if !strings.HasPrefix(strings.ToLower(trimmed), "env://") {
+			return atlasSchemaFileValue(value)
+		}
+		set, err := atlassource.ClassifySet("--schema-file", []string{trimmed}, projectEnv, nil)
+		if err != nil {
+			return "", err
+		}
+		if len(set.Sources) != 1 || set.Sources[0].Kind != atlassource.KindLocalFile {
+			return "", fmt.Errorf("%q names %d desired-state sources of kind %s, and this flag forwards one schema file; "+
+				"name the schema file itself, or repeat --schema-file once for each", value, len(set.Sources), set.Kind)
+		}
+		return atlasargs.LocalDirValue(set.Sources[0].Raw)
+	}
+}
+
+// atlasSchemaFileValue maps one --schema-file value of `schema validate` to
+// the path the native --schema-file reads: a file:// URL to its local path, as
+// --to and --dir read one, and a bare path as given. Without it the native
+// command reads the URL as a relative path and reports that `file:/x.sql`
+// does not exist.
+func atlasSchemaFileValue(value string) (string, error) {
+	if !strings.HasPrefix(strings.TrimSpace(value), "file://") {
+		return value, nil
+	}
+	return atlasargs.LocalDirValue(value)
 }
 
 // atlasSchemaTestSourceValueWithEnv maps one desired-state source URL for
@@ -2291,8 +2354,11 @@ func atlasSchemaTestSourceValueWithEnv(
 	}
 }
 
+// atlasSchemaValidateNativeCommand reads a SQL schema file in the engine's own
+// type names, as every verb of this surface does: `flag boolean` is refused on
+// SQL Server, which has no such type.
 func atlasSchemaValidateNativeCommand() *cobra.Command {
-	return schema.NewSchemaValidateCommand()
+	return schema.NewSchemaValidateCommandWith(schema.ValidateCommandConfig{SQLTypeNames: sqlschema.EngineTypeNames})
 }
 
 // atlasSchemaValidateVerb mirrors the native `schema validate` onto the
@@ -2303,6 +2369,14 @@ func atlasSchemaValidateNativeCommand() *cobra.Command {
 // strict mode. There is no flag oracle for it on the community surface, so the
 // flag set is the native one, named here rather than guessed at
 // (stokaro/ptah#1711).
+// atlasSchemaFileFlag is the --schema-file flag of `schema validate`, whose
+// values are mapped by [atlasSchemaFileValue].
+func atlasSchemaFileFlag() atlasargs.Flag {
+	flag := atlasargs.NativeStringArray("schema-file", "", "YAML, HCL, or SQL desired-schema file (repeatable)", "schema-file")
+	flag.MapValue = atlasSchemaFileValue
+	return flag
+}
+
 func atlasSchemaValidateVerb() atlasVerb {
 	return atlasVerb{
 		use:        "validate",
@@ -2313,7 +2387,7 @@ func atlasSchemaValidateVerb() atlasVerb {
 		flags: []atlasargs.Flag{
 			atlasargs.NativeStringArray("dialect", "", "Target dialect to validate against (repeatable)", "dialect"),
 			atlasargs.NativeStringArray("root-dir", "", "Root directory to scan for Go entities (repeatable)", "root-dir"),
-			atlasargs.NativeStringArray("schema-file", "", "YAML, HCL, or SQL desired-schema file (repeatable)", "schema-file"),
+			atlasSchemaFileFlag(),
 			atlasargs.NativeString("server-version", "", "Server version whose capability preset one target is validated against", "server-version"),
 		},
 	}

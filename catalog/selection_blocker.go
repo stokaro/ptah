@@ -39,4 +39,9 @@ const (
 	// SelectionKindNotIncluded is a kind no --include pattern can select, so
 	// the read leaves it out as it does for [SelectionKindExcluded].
 	SelectionKindNotIncluded SelectionCause = "kind-not-included"
+	// SelectionBindingLeftOut is a view or function created WITH
+	// SCHEMABINDING over the table that the selection leaves out. A drop
+	// would not remove it: the server refuses to drop the table while it
+	// exists, and the run does not drop what it leaves out.
+	SelectionBindingLeftOut SelectionCause = "binding-left-out"
 )

@@ -495,6 +495,16 @@ the seconds since 1970 and cuts the fraction. SQL Server reads days since 1900 u
 The rows are read as for a time declared as a number. PostgreSQL refuses such a
 change itself.
 
+On SQL Server, `varchar`, `char` and `text` hold the characters of the code page of
+their collation, where `nvarchar`, `nchar` and `ntext` hold any Unicode character.
+An `nvarchar` column declared `varchar` replaces each character the code page lacks
+without an error: `N'Привет Ω'` is stored as `'?????? O'`. The plan writes no
+`COLLATE`, so the column takes the database's default collation, whatever
+collation it held: a `Cyrillic_General_CI_AS` column holding `N'Привет'` is stored
+as `'??????'` in a `SQL_Latin1_General_CP1_CI_AS` database. The rows are read in
+that default collation, and a value counts where the bytes it reads back differ,
+apart from trailing spaces.
+
 So before the plan runs, `ptah schema plan` and `ptah schema apply` read each such
 table in full and count, for each column, the rows whose value the server's own `CAST`
 to the declared type changes. The `CAST` rounds or cuts as the server's `ALTER` does.
@@ -550,6 +560,9 @@ user's, while `"numeric"` and `"float8"` are PostgreSQL's types. MySQL's `FLOAT(
 `DOUBLE(M,D)` and `REAL(M,D)` round a value on every write, and no `CAST` reads them,
 so a conversion to one counts the same way, unless it keeps every value. Declare a type
 Ptah reads, or ask for the change with `--allow-value-rounding`.
+
+A generated down file reads its direction the same way: `real` declared `text` converts
+every value going up, and its down file, which casts the text back, carries the check.
 
 Text or bytes declared as a number or a time counts the same way: the server parses
 each value, and `'0.1234567891'` reads `0.123457` under MySQL's `FLOAT` and

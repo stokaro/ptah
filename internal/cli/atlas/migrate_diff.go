@@ -28,6 +28,7 @@ import (
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/sqlitevirtual"
+	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/generator"
 )
@@ -394,9 +395,11 @@ func runAtlasMigrateDiff(
 		Diagnostics:               cmd.ErrOrStderr(),
 		Vars:                      schemaVars,
 		IgnoreUnknownHCLNames:     opts.policy.IgnoreUnknownHCLNames(),
+		SQLTypeNames:              sqlschema.EngineTypeNames,
 		UnrequestedSchemas:        atlasUnrequestedSchemas(opts.policy),
 		OmitNullBackfill:          !opts.policy.FillsNullRowsWithDefault(),
 		MarkFileModeRefusals:      !opts.policy.IsStrictCE(),
+		WriteRoundingChecks:       !opts.policy.IsStrictCE(),
 		ValidateDesiredSchema:     opts.policy.ValidateDesiredSchema,
 		ValidateInspectedSchema:   opts.policy.ValidateInspectedSchema,
 		ValidateLiveObject:        atlasLiveSchemaObjectValidator(opts.policy),

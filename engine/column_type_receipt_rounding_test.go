@@ -147,19 +147,27 @@ var (
 // owner answers with the readings its provider states. Double under Float and
 // Timestamp under Datetime round the values, Int32 under Utf8 keeps them, and
 // Int32 under a name with no reading is recorded as a conversion whose values
-// nothing reads, which the apply refuses.
+// nothing reads, which the apply refuses. The rollback is read the same way:
+// text cast back to Float or Int32 is a conversion nothing reads, so the down
+// file carries a check. Without it, Float declared Utf8 wrote a down file that
+// cast the text back unread, and YDB cut 0.1234567891 to 0.12345679
+// (stokaro/ptah#7416).
 func TestColumnTypeReceiptReadsTheProvidersReadings(t *testing.T) {
 	tests := []struct {
 		name     string
 		held     string
 		declared string
 		forward  *difftypes.Rounding
+		reverse  *difftypes.Rounding
 	}{
-		{"a double under a 32-bit float", "Double", "Float", &difftypes.Rounding{HeldType: "Double", DeclaredType: "Float"}},
+		{"a double under a 32-bit float", "Double", "Float", &difftypes.Rounding{HeldType: "Double", DeclaredType: "Float"}, nil},
 		{"a timestamp under a datetime of whole seconds", "Timestamp", "Datetime",
-			&difftypes.Rounding{Temporal: true, HeldType: "Timestamp", DeclaredType: "Datetime"}},
-		{"an integer under text", "Int32", "Utf8", nil},
-		{"an integer under a name with no reading", "Int32", "Json", &difftypes.Rounding{HeldType: "Int32", DeclaredType: "Json", Unread: true}},
+			&difftypes.Rounding{Temporal: true, HeldType: "Timestamp", DeclaredType: "Datetime"}, nil},
+		{"an integer under text", "Int32", "Utf8", nil, &difftypes.Rounding{HeldType: "Utf8", DeclaredType: "Int32", Unread: true}},
+		{"a float under text", "Float", "Utf8", nil, &difftypes.Rounding{HeldType: "Utf8", DeclaredType: "Float", Unread: true}},
+		{"an integer under a name with no reading", "Int32", "Json",
+			&difftypes.Rounding{HeldType: "Int32", DeclaredType: "Json", Unread: true},
+			&difftypes.Rounding{HeldType: "Json", DeclaredType: "Int32", Unread: true}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -173,6 +181,7 @@ func TestColumnTypeReceiptReadsTheProvidersReadings(t *testing.T) {
 			column := receiptColumn(c, "custom-read", test.held, test.declared)
 
 			c.Assert(column.Rounding, qt.DeepEquals, test.forward)
+			c.Assert(column.ReverseRounding, qt.DeepEquals, test.reverse)
 		})
 	}
 }

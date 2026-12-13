@@ -19,6 +19,7 @@ import (
 	"ptah.run/internal/cli/internal/testexternal"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/schemafile"
+	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/dbtest"
 	"ptah.run/migration/migrator"
 )
@@ -227,6 +228,7 @@ func atlasPlanTestSchemaResolver(
 		}
 		return schemafile.Load(ctx, path, schemafile.Options{
 			Dialect: conn.Info().Dialect, YAML: runtime.YAML(), SQL: runtime.SQL(), CoverageVocabulary: runtime.CoverageVocabulary(),
+			SQLTypeNames: sqlschema.EngineTypeNames,
 		})
 	}
 }

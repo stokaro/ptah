@@ -720,6 +720,7 @@ than a silent narrowing:
 | `on_fail` | `abort` only — there is no `warn`, `skip` or `continue` |
 | `phase` | `before` (the default) or `after` the migration body |
 | `kind` | `rounded-values`, `time-zone-loss`, or no `kind` for an ordinary check |
+| `keep` | for `kind=rounded-values`, the type a failed check names as the remedy |
 
 An assertion of any other shape fails closed before the migration runs, and so
 does a write-shaped one. On SQL Server, `NEXT VALUE FOR` is refused statically
@@ -760,7 +761,13 @@ servers without an error: each stored value is rounded or cut.
 refuses while a row would change; see
 [a change that rounds stored values](../../direct/plan-and-approve/#a-change-that-rounds-stored-values).
 The file runs later, often on another database, so each direction whose conversion
-rounds or cuts values carries one check for each such column, above the statements:
+rounds or cuts values carries one check for each such column, above the statements.
+
+`ptah-compat migrate diff` writes the same check into a file of every layout it
+writes, except under `PTAH_ATLAS_STRICT_COMPAT=1`. In a goose or dbmate file the
+check follows the up directive, and in a Liquibase file it follows the changeset
+line. `ptah-compat migrate apply` reads it in each layout; the tool that owns a
+foreign layout reads it as a comment:
 
 ```sql
 -- column "amount" of table "prices" goes from numeric(8,3) to numeric(8,1), which keeps fewer digits after the point; the check refuses the migration while a row holds a value the server would round or cut

@@ -359,7 +359,13 @@ func toDBColumn(field schemamodel.Field, ordinal int, literalAsRead func(columnT
 		Name:       field.Name,
 		DataType:   field.Type,
 		ColumnType: field.Type,
-		IsNullable: nullable,
+		// A type a declaration names in the target engine's own words is one
+		// a catalog would report, and the comparison reads it so rather than
+		// as a portable name to map. Without it, a comparison of two SQL
+		// Server files under ptah-compat mapped the current side's varchar(20)
+		// to nvarchar(20) and planned nothing for a change to nvarchar(20).
+		TypeIsDeclaredText: field.TypeIsDeclaredText,
+		IsNullable:         nullable,
 		// A description's own name for the NOT NULL, so a comparison between
 		// two descriptions sees it the way it sees one read from a catalog.
 		NotNullConstraintName: field.NotNullConstraintName,

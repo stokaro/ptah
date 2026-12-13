@@ -19,6 +19,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/devdocker"
+	"ptah.run/internal/sqlschema"
 )
 
 type atlasSchemaInspectOptions struct {
@@ -266,6 +267,7 @@ func runAtlasSchemaInspect(cmd *cobra.Command, opts atlasSchemaInspectOptions) e
 
 		// Atlas-compatible surface; see internal/cli/atlas/schema_apply.go.
 		IgnoreUnknownHCLNames: opts.policy.IgnoreUnknownHCLNames(),
+		SQLTypeNames:          sqlschema.EngineTypeNames,
 		UnrequestedSchemas:    atlasInspectUnrequestedSchemas(opts.policy),
 		ValidateDesiredSchema: opts.policy.ValidateDesiredSchema,
 		PrepareInspectedSchema: func(ctx context.Context, current *catalog.Database, info catalog.ServerInfo) (*catalog.Database, error) {

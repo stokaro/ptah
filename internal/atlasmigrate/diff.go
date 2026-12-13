@@ -48,6 +48,7 @@ import (
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
 	"ptah.run/internal/sqlitevirtual"
+	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/sqlscript"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/urlname"
@@ -139,6 +140,10 @@ type DiffOptions struct {
 	// IgnoreUnknownHCLNames selects the desired-state HCL unknown-name policy;
 	// see [ptah.run/internal/atlassource.ResolveOptions].
 	IgnoreUnknownHCLNames bool
+	// SQLTypeNames is what the column types of a SQL schema file mean on
+	// an engine whose renderer maps portable type names; see
+	// [ptah.run/internal/schemafile.Options.SQLTypeNames].
+	SQLTypeNames sqlschema.TypeNames
 	// UnrequestedSchemas is what an HCL desired state's `schema` block outside
 	// Schemas does; see [ptah.run/internal/schemafile.UnrequestedSchemaPolicy].
 	UnrequestedSchemas schemafile.UnrequestedSchemaPolicy
@@ -153,6 +158,12 @@ type DiffOptions struct {
 	// selects it from its compatibility policy, because the community binary
 	// writes no such tag.
 	MarkFileModeRefusals bool
+	// WriteRoundingChecks writes, in each file that converts a column to a
+	// type that rounds or cuts its values, in every layout, the
+	// `-- +ptah check` that refuses the file while a row would change; see
+	// [writeRoundingChecks]. The caller selects it from its compatibility
+	// policy, because the community binary writes no such check.
+	WriteRoundingChecks bool
 	// ValidateDesiredSchema applies a caller-selected policy after the desired
 	// source is resolved and before migration-directory planning. Nil accepts
 	// every modeled object.
@@ -620,15 +631,21 @@ func resolveDesiredState(
 		DialectFromServer: true,
 		// A --to database naming no database is read as the whole server, to
 		// match a dev server; against a dev database it is refused below.
-		ServerScope:               true,
-		DevURL:                    devURL,
-		SchemaScope:               schemaScope,
-		SchemaScopeFlag:           schemaScopeFlag,
-		RequestedSchemas:          opts.Schemas,
-		UnrequestedSchemas:        opts.UnrequestedSchemas,
+		ServerScope:        true,
+		DevURL:             devURL,
+		SchemaScope:        schemaScope,
+		SchemaScopeFlag:    schemaScopeFlag,
+		RequestedSchemas:   opts.Schemas,
+		UnrequestedSchemas: opts.UnrequestedSchemas,
+		// A --to database, or a source replayed on the dev database, refuses
+		// the views its read holds no definition of as it becomes the desired
+		// schema; one the run leaves out is not the run's to refuse.
+		Include:                   opts.Include,
+		Exclude:                   opts.Exclude,
 		ConnectTimeout:            opts.SourceConnectTimeout,
 		DevLockHeld:               true,
 		IgnoreUnknownHCLNames:     opts.IgnoreUnknownHCLNames,
+		SQLTypeNames:              opts.SQLTypeNames,
 		ReportIgnored:             opts.Diagnostics,
 		Vars:                      opts.Vars,
 		ValidateSchema:            opts.ValidateDesiredSchema,

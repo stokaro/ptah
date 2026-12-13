@@ -31,7 +31,8 @@ func (r *Reader) readFunctions(ctx context.Context) ([]catalog.Function, error) 
 
 	query := `
 		SELECT s.name, o.name, o.type, ISNULL(m.definition, ''),
-			   CASE WHEN m.definition IS NULL THEN 1 ELSE 0 END AS encrypted,
+			   ISNULL(OBJECTPROPERTY(o.object_id, 'IsEncrypted'), 0) AS encrypted,
+			   CASE WHEN m.definition IS NULL THEN 1 ELSE 0 END AS hidden,
 			   ISNULL(CONVERT(varchar(30), m.execute_as_principal_id), 'CALLER') AS execute_as,
 			   CASE WHEN m.execute_as_principal_id > 0 THEN ISNULL(USER_NAME(m.execute_as_principal_id), '') ELSE '' END AS principal,
 			   m.is_schema_bound, m.is_recompiled, m.null_on_null_input,
@@ -52,7 +53,7 @@ func (r *Reader) readFunctions(ctx context.Context) ([]catalog.Function, error) 
 	for rows.Next() {
 		var row routineOptionsRow
 		var schema, name, objectType, definition string
-		if err := rows.Scan(&schema, &name, &objectType, &definition, &row.encrypted, &row.executeAs, &row.principal,
+		if err := rows.Scan(&schema, &name, &objectType, &definition, &row.encrypted, &row.hidden, &row.executeAs, &row.principal,
 			&row.schemaBound, &row.recompiled, &row.nullOnNullInput, &row.nativelyCompiled, &row.inlined, &row.inlineable); err != nil {
 			return nil, err
 		}
@@ -470,8 +471,11 @@ func isWordByte(b byte) bool {
 }
 
 // routineOptionsRow is what sys.sql_modules reports of a routine's header.
+// sys.sql_modules holds no definition of a routine created WITH ENCRYPTION, nor
+// of one the connection lacks VIEW DEFINITION on, which it may still execute;
+// OBJECTPROPERTY's IsEncrypted tells the two apart, as the view reader does.
 type routineOptionsRow struct {
-	encrypted               int
+	encrypted, hidden       int
 	executeAs, principal    string
 	schemaBound, recompiled bool
 	nullOnNullInput         bool
@@ -503,6 +507,9 @@ func (row routineOptionsRow) facets(kind, routine string) (schemaext.Facets, err
 	switch {
 	case row.encrypted == 1:
 		return schemaext.Facets{}, refuse("ENCRYPTION", "and sys.sql_modules holds no definition of it")
+	case row.hidden == 1:
+		return schemaext.Facets{}, fmt.Errorf("%w: sqlserver %s %s: the connection lacks VIEW DEFINITION on it, so the server "+
+			"answers no definition of it; grant VIEW DEFINITION on it to read the schema", ptaherr.ErrUnsupportedFeature, kind, routine)
 	case row.nativelyCompiled:
 		return schemaext.Facets{}, refuse("NATIVE_COMPILATION", "which Ptah cannot write")
 	case row.inlineOption != "":

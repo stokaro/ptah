@@ -135,9 +135,10 @@ func TestReadViews_CarriesTheAttributes(t *testing.T) {
 	db := dbtest.Open(t, answeringABoundView)
 	reader := NewSQLServerReader(db.SQL, "shop")
 
-	views, err := reader.readViews(t.Context())
+	views, unread, err := reader.readViews(t.Context())
 
 	c.Assert(err, qt.IsNil)
+	c.Assert(unread, qt.HasLen, 0)
 	c.Assert(views, qt.HasLen, 2)
 	c.Assert(views[0].Name, qt.Equals, "bound_orders")
 	c.Assert(views[0].Attributes, qt.DeepEquals, []string{"SCHEMABINDING"})
@@ -157,15 +158,17 @@ func answeringABoundView(query string, _ []driver.NamedValue) (dbtest.QueryResul
 		return dbtest.QueryResult{}, nil
 	}
 	return dbtest.QueryResult{
-		Columns: []string{"schema_name", "view_name", "definition"},
+		Columns: []string{"schema_name", "view_name", "definition", "is_encrypted"},
 		Rows: [][]driver.Value{
 			{
 				"shop", "bound_orders",
 				"CREATE VIEW shop.bound_orders WITH SCHEMABINDING AS SELECT id, total FROM shop.orders;",
+				int64(0),
 			},
 			{
 				"shop", "plain_orders",
 				"CREATE VIEW shop.plain_orders AS SELECT id FROM shop.orders;",
+				int64(0),
 			},
 		},
 	}, nil

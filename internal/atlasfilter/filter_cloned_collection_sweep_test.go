@@ -103,6 +103,14 @@ func clonedCollectionRows() []clonedCollectionRow {
 			},
 		},
 		{
+			// Filtered as a view is: a view the read holds no definition of
+			// leaves the comparison's refusal where a selector leaves it out.
+			field: "UnreadViews", present: "v_locked", absent: "nosuch_unread_view",
+			seed: func(s *catalog.Database) {
+				s.UnreadViews = append(s.UnreadViews, catalog.UnreadView{Name: "v_locked", Reason: "it is created WITH ENCRYPTION"})
+			},
+		},
+		{
 			field: "MatViews", present: "mv_users", absent: "nosuch_matview",
 			seed: func(s *catalog.Database) {
 				s.MatViews = append(s.MatViews, catalog.MaterializedView{Name: "mv_users"})
@@ -268,6 +276,16 @@ func clonedCollectionRows() []clonedCollectionRow {
 			seed: func(s *catalog.Database) {
 				s.RemovalBlockers = append(s.RemovalBlockers,
 					catalog.RemovalBlocker{Schema: "public", Table: "users", Kind: "change_stream", Name: "stream_one", Columns: []string{"id"}})
+			},
+		},
+		{
+			// Not filtered, for the reason RemovalBlockers is not: a plan that
+			// changes a column of a kept table must still see what reads it.
+			field: "ColumnDependents", present: "users_email_stats", absent: "nosuch_stats",
+			seed: func(s *catalog.Database) {
+				s.ColumnDependents = append(s.ColumnDependents, catalog.ColumnDependent{
+					Schema: "public", Table: "users", Kind: catalog.ColumnDependentStatistics, Name: "users_email_stats", Columns: []string{"email"},
+				})
 			},
 		},
 	}

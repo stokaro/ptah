@@ -43,6 +43,66 @@ func protectSchemaContents(before, tablesRead, after *catalog.Database, defaultS
 	}
 }
 
+// protectBoundTables records, for each table after keeps, a view or function
+// created WITH SCHEMABINDING over it ([catalog.ColumnDependent]) that before
+// holds and after leaves out. The server refuses to drop a table such a module
+// binds, and a run that leaves the module out does not drop it. Unrecorded,
+// the comparison plans the table's drop, and the server answers it with
+// Msg 3729 after the plan has started.
+func protectBoundTables(before, after *catalog.Database, defaultSchema string, patterns containerPatterns) {
+	if len(after.ColumnDependents) == 0 {
+		return
+	}
+	read, kept := boundModules(before, defaultSchema), boundModules(after, defaultSchema)
+	tables := keptTables(after, defaultSchema)
+	for _, dependent := range after.ColumnDependents {
+		noun, bound := boundModuleNoun(dependent.Kind)
+		_, wasRead := read[dependent.Name]
+		_, isKept := kept[dependent.Name]
+		if !bound || !wasRead || isKept {
+			continue
+		}
+		ref := exactIdentities.TableParts(cmp.Or(dependent.Schema, defaultSchema), dependent.Table)
+		table, held := tables[ref.Key()]
+		if !held {
+			continue
+		}
+		blockTableRemoval(after, table, patterns, catalog.SelectionBlocker{
+			Object: noun + " " + dependent.Name, Cause: catalog.SelectionBindingLeftOut,
+		})
+	}
+}
+
+// boundModuleNoun names the module a schema-bound column dependent is, and
+// reports false for a dependent that binds nothing, such as statistics.
+func boundModuleNoun(kind catalog.ColumnDependentKind) (string, bool) {
+	switch kind {
+	case catalog.ColumnDependentSchemaBoundView:
+		return "view", true
+	case catalog.ColumnDependentSchemaBoundFunction:
+		return "function", true
+	default:
+		return "", false
+	}
+}
+
+// boundModules holds the views, the unread views and the functions of
+// database, each named schema.name as [catalog.ColumnDependent.Name] names a
+// module, with defaultSchema for one the read left unqualified.
+func boundModules(database *catalog.Database, defaultSchema string) map[string]struct{} {
+	modules := make(map[string]struct{}, len(database.Views)+len(database.UnreadViews)+len(database.Functions))
+	for _, view := range database.Views {
+		modules[cmp.Or(view.Schema, defaultSchema)+"."+view.Name] = struct{}{}
+	}
+	for _, view := range database.UnreadViews {
+		modules[cmp.Or(view.Schema, defaultSchema)+"."+view.Name] = struct{}{}
+	}
+	for _, function := range database.Functions {
+		modules[cmp.Or(function.Schema, defaultSchema)+"."+function.Name] = struct{}{}
+	}
+	return modules
+}
+
 // containerPatterns spells a database or a table as a selector names it on
 // one run: from the realm, where the first part of a pattern is a schema, or
 // from the connection's schema, where it is an object and a table in another

@@ -231,6 +231,22 @@ END`,
 			Decimal:   "{column} <> CAST({column} AS {type})",
 			Temporal:  "CAST({column} AS {domain}) <> CAST(CAST({column} AS {type}) AS {domain})",
 			RoundTrip: "CAST({column} AS {held}) <> CAST(CAST({column} AS {type}) AS {held})",
+			// Measured on SQL Server 2025, N'Привет Ω' under varchar(20) of
+			// SQL_Latin1_General_CP1_CI_AS is stored as '?????? O' with no
+			// error. The value is compared as bytes, since an accent- or
+			// case-insensitive collation reads a replaced character as the
+			// one it replaced, and with trailing spaces taken off, which char
+			// pads with. nvarchar(max) holds any value the column holds, and
+			// RTRIM refuses ntext with Msg 8116, so the value is cast first.
+			// An ALTER COLUMN without COLLATE gives the column the database's
+			// default collation, and its code page decides what is replaced:
+			// an nvarchar column of Cyrillic_General_CI_AS holding N'Привет'
+			// is stored as '??????' under a SQL_Latin1_General_CP1_CI_AS
+			// database, where a cast in the column's own collation keeps every
+			// character. The plan writes no COLLATE on SQL Server
+			// (stokaro/ptah#7373), so the value is cast in DATABASE_DEFAULT.
+			CodePage: "CAST(RTRIM(CAST({column} AS nvarchar(max))) AS varbinary(max)) <> " +
+				"CAST(RTRIM(CAST(CAST(CAST({column} AS nvarchar(max)) COLLATE DATABASE_DEFAULT AS {type}) AS nvarchar(max))) AS varbinary(max))",
 			Domains: map[string]string{
 				"datetime2": "datetime2(7)", "datetimeoffset": "datetimeoffset(7)", "time": "time(7)",
 				"datetime": "datetime2(7)", "smalldatetime": "datetime2(7)",
@@ -261,6 +277,10 @@ END`,
 			DeclaredSchemas:          true,
 			MapsPortableTypes:        true,
 			BitStoresBoolean:         true,
+			// varchar holds the code page of its collation, so an nvarchar
+			// value outside it is replaced without an error
+			// ([descriptor.Rounding.CodePage]).
+			CodePageText: true,
 			// Measured on 2025, ALTER COLUMN reads a number as days since 1900
 			// under datetime, storing 1.0000001 as 00:00:00.010, and under
 			// smalldatetime, which rounds to the minute. It refuses the ALTER

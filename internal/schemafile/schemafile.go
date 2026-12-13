@@ -104,6 +104,18 @@ type Options struct {
 	// managed (stokaro/ptah#1709).
 	IgnoreUnknownHCLNames bool
 
+	// SQLTypeNames is what the column types of a SQL schema file mean on an
+	// engine whose renderer maps portable type names, SQL Server today.
+	//
+	// Like [Options.IgnoreUnknownHCLNames], the split is by COMMAND TREE.
+	// internal/cli/atlas selects [sqlschema.EngineTypeNames]: the community
+	// binary runs a SQL schema file on its dev database, so varchar(20) there
+	// is SQL Server's single-byte varchar and boolean is refused. The native
+	// `ptah` commands leave the zero value, [sqlschema.PortableTypeNames], and
+	// read a SQL schema file in the portable names a Go struct or a YAML file
+	// declares (stokaro/ptah#7372).
+	SQLTypeNames sqlschema.TypeNames
+
 	// ReportIgnored receives one warning line per top-level name accepted and
 	// dropped under [Options.IgnoreUnknownHCLNames], naming the construct and
 	// the line it was written on, and one per construct a DBML document
@@ -1053,6 +1065,7 @@ func readSQLFile(
 		Redeclared:  redeclarationReporter(ctx, opts.Notices, "schema file "+path),
 		Source:      "schema file " + path,
 		NameFolding: opts.NameFolding,
+		TypeNames:   opts.SQLTypeNames,
 	})
 	if err != nil {
 		return nil, nil, sqlFileRefusal(path, err)

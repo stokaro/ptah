@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemavalidate"
 	"ptah.run/internal/servertarget"
+	"ptah.run/internal/sqlschema"
 )
 
 const (
@@ -35,16 +36,30 @@ type schemaValidateOptions struct {
 	noSkipped     bool
 	configPath    string
 	envName       string
+	sqlTypeNames  sqlschema.TypeNames
 }
 
-// NewSchemaValidateCommand returns the native `schema validate` command, so
-// the Atlas-compatible surface can forward its own verb to the same body.
+// ValidateCommandConfig is what a command tree decides about `schema validate`
+// that no flag says.
+type ValidateCommandConfig struct {
+	// SQLTypeNames is what the column types of a SQL schema file mean on an
+	// engine whose renderer maps portable type names. The native command
+	// leaves the zero value and reads portable names; the Atlas-compatible
+	// tree selects [sqlschema.EngineTypeNames], as every verb of that tree
+	// that reads a SQL schema file does.
+	SQLTypeNames sqlschema.TypeNames
+}
+
+// NewSchemaValidateCommand returns the native `schema validate` command.
 func NewSchemaValidateCommand() *cobra.Command {
-	return newSchemaValidateCommand()
+	return NewSchemaValidateCommandWith(ValidateCommandConfig{})
 }
 
-func newSchemaValidateCommand() *cobra.Command {
-	opts := schemaValidateOptions{}
+// NewSchemaValidateCommandWith returns the `schema validate` command with
+// config's policies, so the Atlas-compatible surface can forward its own verb
+// to the same body.
+func NewSchemaValidateCommandWith(config ValidateCommandConfig) *cobra.Command {
+	opts := schemaValidateOptions{sqlTypeNames: config.SQLTypeNames}
 	cmd := &cobra.Command{
 		Use:   "validate",
 		Short: "Report structural problems in a desired schema without a database",
@@ -138,6 +153,7 @@ func runSchemaValidate(cmd *cobra.Command, opts schemaValidateOptions) error {
 			RootDirs:        opts.rootDirs,
 			Owners:          runtime,
 			SchemaFiles:     opts.schemaFiles,
+			SQLTypeNames:    opts.sqlTypeNames,
 			ProjectEnv:      schemaSourceEnv,
 			EnvSelectorFlag: dbcli.SchemaSourceEnvSelectorFlag(cmd),
 			Dialect:         dialect,
