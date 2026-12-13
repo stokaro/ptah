@@ -1098,4 +1098,3 @@ func verifyMigrationDirUnchanged(w *migrationWriterDir, expected fsnapshot.Snaps
 	}
 	return nil
 }
-
