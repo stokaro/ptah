@@ -77,6 +77,24 @@ without a schema through it, naming each name and both schemas. Qualify the
 names, or leave the parameter out for a user whose default schema is the one
 to read.
 
+A migration file is applied later, by whichever login runs it, so a name
+written without a schema stays that way in it. `ptah migrations generate` and
+`migrate diff` in `ptah-compat` write `ALTER TABLE [u] ADD [c] int` for a
+desired `u`, and SQL Server resolves `[u]` in the default schema of the login
+that applies the file. Measured on SQL Server 2022, a file planned as `sa` and
+applied by a login whose default schema `app` holds a `u` beside `dbo.u` adds
+the column to `app.u`. The rest of the file resolves by the same rule. A
+comment on `u` reads its schema from the table `[u]` reaches when the batch
+runs, and the existence guard of a sequence written without a schema looks in
+the default schema of the login, so one file never changes `app.u` and
+comments on `dbo.u`.
+
+To pin the schema, write it in the desired schema: a desired `dbo.u` is
+written as `[dbo].[u]`. `--qualifier` is refused for SQL Server. A plan saved
+by `ptah schema plan` is bound to the read it was computed from:
+`ptah schema apply --plan` reads the target again through the applying login
+and refuses the plan when that login reaches another schema.
+
 `ptah schema diff` through such a URL reads that schema alone and compares a
 table the desired schema declares in another schema as absent. Where the
 desired schema declares, in the schema read, a foreign key to a table it
