@@ -31,7 +31,7 @@ Keys:
 | `on_fail` | no | What to do when the assertion is not satisfied. Only `abort` is supported; it is the default. |
 | `phase` | no | When the predicate is evaluated: `before` the body (the default) or `after` it. |
 | `kind` | no | `rounded-values`, `time-zone-loss`, or no `kind` for an ordinary check. Any other value is refused. |
-| `keep` | no | For `kind=rounded-values`, the type that holds every value, or the types, such as `nchar(25) or nvarchar(25)`, which a failed check asks to declare. Refused on any other check. |
+| `keep` | no | For `kind=rounded-values`, the type that holds every value, or the types, such as `nchar(25) or nvarchar(25)`, which a failed check asks to declare. Refused on any other check, whatever its value, and refused empty. |
 
 - `kind=rounded-values` is the check `ptah migrations generate` writes in each
   direction whose column type change rounds or cuts the values it converts:

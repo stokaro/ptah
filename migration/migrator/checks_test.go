@@ -193,6 +193,17 @@ func TestParseChecks_FailurePath(t *testing.T) {
 				`and an ordinary check takes none`,
 		},
 		{
+			name: "an empty keep on an ordinary check",
+			sql:  `-- +ptah check name="x" keep="" assert="SELECT 1"` + "\nSELECT 1;\n",
+			wantErr: `\+ptah check keep names the type a failed check of kind=rounded-values asks to declare, ` +
+				`and an ordinary check takes none`,
+		},
+		{
+			name:    "an empty keep on a rounded-values check",
+			sql:     `-- +ptah check kind=rounded-values name="x" keep="" assert="SELECT 1"` + "\nSELECT 1;\n",
+			wantErr: `\+ptah check keep="" names no type; name the type that holds every value, or leave the key out`,
+		},
+		{
 			name: "keep on a time-zone-loss check, named before its kind",
 			sql:  `-- +ptah check keep="datetimeoffset" kind=time-zone-loss name="x" assert="SELECT 1"` + "\nSELECT 1;\n",
 			wantErr: `\+ptah check keep names the type a failed check of kind=rounded-values asks to declare, ` +

@@ -105,8 +105,11 @@ func (c Check) Directive() (string, error) {
 	if strings.ContainsAny(c.Name+c.Assert+c.Keep, "\r\n") {
 		return "", errors.New("a +ptah check directive is one line, and its name, assert or keep holds a line break")
 	}
-	if err := c.keepRefusal(); err != nil {
-		return "", err
+	// An empty Keep is written as no key, so only a set one is refused.
+	if c.Keep != "" {
+		if err := keepRefusal(c.Kind); err != nil {
+			return "", err
+		}
 	}
 	var line strings.Builder
 	line.WriteString("-- +ptah check")
@@ -225,8 +228,15 @@ func parseCheckArgs(args, dialect string) (Check, error) {
 		return Check{}, fmt.Errorf("+ptah check kind=%s reads the rows before the body and takes no phase=%s",
 			check.Kind, CheckPhaseAfter)
 	}
-	if err := check.keepRefusal(); err != nil {
-		return Check{}, err
+	// The key itself is refused where it means nothing, whatever its value:
+	// keep="" on an ordinary check is as much a mistake as keep="text".
+	if seen["keep"] {
+		if err := keepRefusal(check.Kind); err != nil {
+			return Check{}, err
+		}
+		if check.Keep == "" {
+			return Check{}, fmt.Errorf(`+ptah check keep="" names no type; name the type that holds every value, or leave the key out`)
+		}
 	}
 	if statements := sqlutil.SplitStatementsForDialect(dialect, check.Assert); len(statements) > 1 {
 		return Check{}, fmt.Errorf("+ptah check assert must be a single statement, got %d", len(statements))
@@ -263,21 +273,21 @@ func (c *Check) set(key, value string) error {
 	return nil
 }
 
-// keepRefusal refuses a Keep on a check of any kind but
-// [CheckKindRoundedValues], naming the kind, for the directive that is read
-// and the one that is written alike. Only a failed rounded-values check asks
-// to declare a type; elsewhere keep would be read by nothing, and the author
-// would believe it was.
-func (c Check) keepRefusal() error {
-	if c.Keep == "" || c.Kind == CheckKindRoundedValues {
+// keepRefusal refuses keep on a check of kind, naming the kind, unless kind
+// is [CheckKindRoundedValues], for the directive that is read and the one
+// that is written alike. Only a failed rounded-values check asks to declare a
+// type; elsewhere keep would be read by nothing, and the author would believe
+// it was.
+func keepRefusal(kind CheckKind) error {
+	if kind == CheckKindRoundedValues {
 		return nil
 	}
-	kind := "an ordinary check"
-	if c.Kind != "" {
-		kind = "kind=" + string(c.Kind)
+	named := "an ordinary check"
+	if kind != "" {
+		named = "kind=" + string(kind)
 	}
 	return fmt.Errorf("+ptah check keep names the type a failed check of kind=%s asks to declare, and %s takes none",
-		CheckKindRoundedValues, kind)
+		CheckKindRoundedValues, named)
 }
 
 // CheckFailedError reports a pre-migration assertion check that was not
