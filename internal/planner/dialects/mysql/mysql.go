@@ -2655,6 +2655,9 @@ func (p *Planner) refuseUnplannableChanges(diff *difftypes.SchemaDiff) error {
 	if err := p.refuseColumnChangeDependents(diff); err != nil {
 		return err
 	}
+	if err := p.refuseDropsUnderForeignKeysFromOutside(diff); err != nil {
+		return err
+	}
 	// A nil diff is refused as invalid further on, where every planner refuses it.
 	if diff != nil {
 		if err := p.refuseUnreadRoutinePrivileges(diff); err != nil {

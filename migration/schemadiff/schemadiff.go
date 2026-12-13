@@ -351,6 +351,7 @@ func compareReportingUndecidedAdditions(
 	// target: a part out of scope survives a rewrite only if the plan carries
 	// it.
 	diff.CurrentOutOfScope = database.OutOfScope
+	diff.CurrentRemovalBlockers = slices.Clone(database.RemovalBlockers)
 	// Where the read happened, for the statements YDB takes only with an
 	// absolute path, and every grant and partial revoke it reported, for a
 	// plan that recreates an object and must give it its grants back.

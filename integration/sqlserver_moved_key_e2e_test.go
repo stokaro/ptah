@@ -3,10 +3,13 @@
 package integration_test
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // The schema k1r holds and declares: u's primary key is t_n_check, on id, and
@@ -280,4 +283,52 @@ func TestMigrationsMoveASQLServerKeyUnderAForeignKeyOfAnotherSchema_HappyPath(t 
 
 	c.Assert(up, qt.DeepEquals, []string{"c.* PK (id)", "c.fk_s2 F -> u (id)", "u.u_b PK (k)", "u.u_id_uq UQ (id)"})
 	c.Assert(down, qt.DeepEquals, []string{"c.* PK (id)", "c.fk_s2 F -> u (id)", "u.u_a PK (id)"})
+}
+
+// TestMigrationsRefuseASQLServerKeyDropUnderAForeignKeyOfAnUnreadSchema_FailurePath
+// reads only dbo while s2.c.fk_s2 references dbo.u (id), and generates a
+// migration from a file that moves the primary key of dbo.u off id (p5), or
+// drops dbo.u (p6). The plan never sees the foreign key, so it cannot drop it
+// first and add it back, and the server refuses the drop after the migration
+// has started: error 3725 for the key, error 3726 for the table. The plan is
+// refused before anything runs instead, naming the foreign key and its
+// schema, and the database keeps its keys. Reading both schemas runs the
+// move ([TestMigrationsMoveASQLServerKeyUnderAForeignKeyOfAnotherSchema_HappyPath];
+// stokaro/ptah#7409).
+func TestMigrationsRefuseASQLServerKeyDropUnderAForeignKeyOfAnUnreadSchema_FailurePath(t *testing.T) {
+	tests := []struct {
+		name     string
+		document string
+		want     string
+	}{
+		{
+			name:     "p5: the primary key moves",
+			document: "CREATE TABLE u (id int NOT NULL CONSTRAINT u_id_uq UNIQUE, k int NOT NULL, CONSTRAINT u_b PRIMARY KEY (k));\n",
+			want:     `the plan drops primary key constraint "u_a" of table "dbo.u", which foreign key "s2.fk_s2" references from schema "s2"`,
+		},
+		{
+			name:     "p6: the table goes",
+			document: "CREATE TABLE v (id int PRIMARY KEY);\n",
+			want:     `the plan drops table "dbo.u", which foreign key "s2.fk_s2" references from schema "s2"`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c,
+				"CREATE SCHEMA s2",
+				"CREATE TABLE dbo.u (id int NOT NULL, k int NOT NULL, CONSTRAINT u_a PRIMARY KEY (id))",
+				"INSERT INTO dbo.u VALUES (1, 1)",
+				"CREATE TABLE s2.c (id int PRIMARY KEY, uid int CONSTRAINT fk_s2 REFERENCES dbo.u (id))",
+				"INSERT INTO s2.c VALUES (1, 1)")
+
+			generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "generate", "--db-url", database,
+				"--migrations-dir", filepath.Join(c.TempDir(), "m"), "--schema-file", sqlServerSchemaFile(c, test.document))
+
+			c.Assert(generated.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(generated.Stderr, qt.Contains, test.want)
+			c.Assert(generated.Stderr, qt.Contains, `add schema "s2" to the schemas the run reads`)
+			c.Assert(sqlServerConstraintRows(c, database), qt.DeepEquals, []string{"c.* PK (id)", "c.fk_s2 F -> u (id)", "u.u_a PK (id)"})
+		})
+	}
 }

@@ -1004,8 +1004,15 @@ columns a key of their own, such as a `UNIQUE`. This holds for a foreign key in 
 schema the read covers. The rollback drops that `UNIQUE` before it adds the foreign key back:
 SQL Server binds the foreign key to one of the keys over its columns, so added while
 the `UNIQUE` stands, it may take the `UNIQUE`, and the drop after it fails with error
-3725. A foreign key in a schema the read leaves out is not seen, and the apply fails
-with error 3725; name its schema in `--schemas`.
+3725.
+
+A foreign key in a schema the read leaves out is not compared, so the plan cannot
+drop it first and add it back. The read still lists it, because `sys.foreign_keys`
+holds every foreign key of the database. A plan that drops or moves the key it
+references, or drops its table, is refused before anything runs, and the refusal
+names the foreign key and its schema. The server would refuse the drop with error
+3725, or error 3726 for the table. Add that schema to the schemas the run reads,
+with `--schemas` (`--schema` in `ptah-compat`).
 
 ## Unique constraints and checks nobody named
 

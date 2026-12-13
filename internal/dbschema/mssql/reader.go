@@ -144,6 +144,10 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		return nil, err
 	}
 
+	if err := r.recordForeignKeysFromOutside(ctx, schema); err != nil {
+		return nil, err
+	}
+
 	sequences, err := r.readSequences(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("sqlserver: read sequences: %w", err)
