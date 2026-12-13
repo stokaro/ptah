@@ -61,55 +61,18 @@ func validateConstraints(result []ast.Node, diff *difftypes.SchemaDiff) []ast.No
 // and not trusted ([ast.DisableConstraintOperation.Added]). One that pairs
 // with no such ADD disables a constraint the database holds, found by its
 // definition too, since the name is the one another database gave it.
-//
-// A foreign key's definition keys the table it references by identity, so
-// a disable that names dbo.u, as one of a key the database holds does, pairs
-// with an ADD that references u. A paired disable then names the table as
-// the ADD does, so its lookup resolves the name the way the ADD did.
-func disableConstraints(result []ast.Node, diff *difftypes.SchemaDiff, semantics identifier.Semantics) []ast.Node {
-	disables := make(map[disabledMember]bool, len(diff.ConstraintsDisabled))
-	unnamed := make(map[disabledMember]int)
+func disableConstraints(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
+	type member struct{ table, name string }
+	disables := make(map[member]bool, len(diff.ConstraintsDisabled))
+	unnamed := make(map[member]int)
 	for _, disabled := range diff.ConstraintsDisabled {
-		if definition, ok := generatedDefinition(disabled, semantics); ok {
-			unnamed[disabledMember{disabled.TableName, definition}]++
+		if definition, ok := generatedDefinition(disabled); ok {
+			unnamed[member{disabled.TableName, definition}]++
 			continue
 		}
-		disables[disabledMember{disabled.TableName, disabled.Name}] = true
+		disables[member{disabled.TableName, disabled.Name}] = true
 	}
-	added, spelled := markDisabledAdds(result, disables, unnamed, semantics)
-	for _, disabled := range diff.ConstraintsDisabled {
-		disable := &ast.DisableConstraintOperation{ConstraintName: disabled.Name}
-		if definition, ok := generatedDefinition(disabled, semantics); ok {
-			disable.GeneratedName = true
-			disable.CheckExpression, disable.Columns, disable.ForeignTable = disabled.CheckExpression, slices.Clone(disabled.Columns), disabled.ForeignTable
-			if key := (disabledMember{disabled.TableName, definition}); added[key] > 0 {
-				added[key]--
-				disable.Added = true
-				if table, found := spelled[key]; found {
-					disable.ForeignTable = table
-				}
-			}
-		}
-		result = append(result, &ast.AlterTableNode{
-			Name:       disabled.TableName,
-			Operations: []ast.AlterOperation{disable},
-		})
-	}
-	return result
-}
-
-// disabledMember is a constraint of a table [disableConstraints] disables: by
-// its name, or by its definition where the server named it.
-type disabledMember struct{ table, name string }
-
-// markDisabledAdds marks each ADD of result that adds a constraint the plan
-// disables: one of a name disables holds, and as many unnamed ones of each
-// definition as unnamed counts. It returns how many unnamed ADDs of each
-// definition it marked, and the referenced table as such an ADD names it.
-func markDisabledAdds(
-	result []ast.Node, disables map[disabledMember]bool, unnamed map[disabledMember]int, semantics identifier.Semantics,
-) (added map[disabledMember]int, spelled map[disabledMember]string) {
-	added, spelled = make(map[disabledMember]int), make(map[disabledMember]string)
+	added := make(map[member]int)
 	for _, node := range result {
 		alter, ok := node.(*ast.AlterTableNode)
 		if !ok {
@@ -120,34 +83,46 @@ func markDisabledAdds(
 			if !ok || add.Constraint == nil {
 				continue
 			}
-			definition := disabledMember{alter.Name, addedDefinition(add.Constraint, semantics)}
+			definition := member{alter.Name, addedDefinition(add.Constraint)}
 			switch {
-			case add.Constraint.Name != "" && disables[disabledMember{alter.Name, add.Constraint.Name}]:
+			case add.Constraint.Name != "" && disables[member{alter.Name, add.Constraint.Name}]:
 				add.Disabled = true
 			case add.Constraint.Name == "" && definition.name != "" && !add.Disabled && added[definition] < unnamed[definition]:
 				add.Disabled = true
 				added[definition]++
-				if add.Constraint.Reference != nil {
-					spelled[definition] = add.Constraint.Reference.Table
-				}
 			}
 		}
 	}
-	return added, spelled
+	for _, disabled := range diff.ConstraintsDisabled {
+		disable := &ast.DisableConstraintOperation{ConstraintName: disabled.Name}
+		if definition, ok := generatedDefinition(disabled); ok {
+			disable.GeneratedName = true
+			disable.CheckExpression, disable.Columns, disable.ForeignTable = disabled.CheckExpression, slices.Clone(disabled.Columns), disabled.ForeignTable
+			if key := (member{disabled.TableName, definition}); added[key] > 0 {
+				added[key]--
+				disable.Added = true
+			}
+		}
+		result = append(result, &ast.AlterTableNode{
+			Name:       disabled.TableName,
+			Operations: []ast.AlterOperation{disable},
+		})
+	}
+	return result
 }
 
 // generatedDefinition is what finds the constraint disabled disables where
 // the server named it: a CHECK's condition, or a foreign key's columns and
 // the table it references. ok is false for a constraint a user named, and
 // for one whose definition the diff does not carry.
-func generatedDefinition(disabled difftypes.ConstraintValidation, semantics identifier.Semantics) (string, bool) {
+func generatedDefinition(disabled difftypes.ConstraintValidation) (string, bool) {
 	switch {
 	case !disabled.GeneratedName:
 		return "", false
 	case strings.EqualFold(disabled.Type, "CHECK") && strings.TrimSpace(disabled.CheckExpression) != "":
 		return "CHECK " + strings.TrimSpace(disabled.CheckExpression), true
 	case strings.EqualFold(disabled.Type, "FOREIGN KEY") && len(disabled.Columns) > 0 && disabled.ForeignTable != "":
-		return foreignKeyDefinition(disabled.Columns, disabled.ForeignTable, semantics), true
+		return foreignKeyDefinition(disabled.Columns, disabled.ForeignTable), true
 	default:
 		return "", false
 	}
@@ -156,21 +131,21 @@ func generatedDefinition(disabled difftypes.ConstraintValidation, semantics iden
 // addedDefinition is the definition [generatedDefinition] gives the
 // constraint an ADD creates, and empty for a kind no disable finds by its
 // definition.
-func addedDefinition(constraint *ast.ConstraintNode, semantics identifier.Semantics) string {
+func addedDefinition(constraint *ast.ConstraintNode) string {
 	switch {
 	case constraint.Type == ast.CheckConstraint:
 		return "CHECK " + strings.TrimSpace(constraint.Expression)
 	case constraint.Type == ast.ForeignKeyConstraint && constraint.Reference != nil:
-		return foreignKeyDefinition(constraint.Columns, constraint.Reference.Table, semantics)
+		return foreignKeyDefinition(constraint.Columns, constraint.Reference.Table)
 	default:
 		return ""
 	}
 }
 
 // foreignKeyDefinition is a foreign key's definition as
-// [generatedDefinition] keys it, with the referenced table's identity key.
-func foreignKeyDefinition(columns []string, table string, semantics identifier.Semantics) string {
-	return "FOREIGN KEY (" + strings.Join(columns, ",") + ") REFERENCES " + semantics.QualifiedTableIdentityKey(table)
+// [generatedDefinition] keys it.
+func foreignKeyDefinition(columns []string, table string) string {
+	return "FOREIGN KEY (" + strings.Join(columns, ",") + ") REFERENCES " + table
 }
 
 // checksAddedFirst holds each descriptor's CheckAddedFirst.

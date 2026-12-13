@@ -2968,7 +2968,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// 5.65. Disable the constraints the declaration disables, once every
 	// constraint the plan adds exists.
 	disabled := len(result)
-	result = disableConstraints(result, diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))
+	result = disableConstraints(result, diff)
 	checks.retarget(result[disabled:])
 
 	// 5.7. Grant privileges once the objects they name exist.
