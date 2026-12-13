@@ -25,13 +25,18 @@ func described() schemamodel.Database {
 }
 
 // TestOutside_HappyPath names the schema of a reference into a schema the
-// description holds nothing of, on each dialect that accepts such a key.
+// description holds nothing of, on each dialect that accepts such a key. A
+// session's default schema, where one is given, is where a table declared
+// without a schema is, so the dialect's default schema is then one the
+// description holds nothing of; MySQL's description names no database, so a
+// session's database changes nothing there.
 func TestOutside_HappyPath(t *testing.T) {
 	tests := []struct {
-		name      string
-		dialect   string
-		reference string
-		schema    string
+		name          string
+		dialect       string
+		reference     string
+		defaultSchema string
+		schema        string
 	}{
 		{name: "mysql", dialect: "mysql", reference: "crm.customers", schema: "crm"},
 		{name: "mariadb", dialect: "mariadb", reference: "crm.customers", schema: "crm"},
@@ -49,12 +54,15 @@ func TestOutside_HappyPath(t *testing.T) {
 		{name: "oracle, a keyword schema in upper case", dialect: "oracle", reference: "AUDIT.customers", schema: "AUDIT"},
 		{name: "oracle, a keyword schema quoted in upper case", dialect: "oracle", reference: `"AUDIT".customers`, schema: "AUDIT"},
 		{name: "oracle, a quoted lower-case account", dialect: "oracle", reference: `"ledger".entries`, schema: "ledger"},
+		{name: "postgres, public beside a table the session creates in s2", dialect: "postgres", reference: "public.customers", defaultSchema: "s2", schema: "public"},
+		{name: "sqlserver, dbo beside a table the session creates in app", dialect: "sqlserver", reference: "dbo.customers", defaultSchema: "app", schema: "dbo"},
+		{name: "mysql, the session's database", dialect: "mysql", reference: "app.customers", defaultSchema: "app", schema: "app"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			schema, outside := foreignkeyscope.Outside(described(), test.dialect, test.reference)
+			schema, outside := foreignkeyscope.Outside(described(), test.dialect, test.reference, test.defaultSchema)
 
 			c.Assert(outside, qt.IsTrue)
 			c.Assert(schema, qt.Equals, test.schema)
@@ -64,13 +72,15 @@ func TestOutside_HappyPath(t *testing.T) {
 
 // TestOutside_FailurePath keeps a reference inside the description: an
 // unqualified one, one into a schema the description holds a table of, one
-// into public on PostgreSQL beside an unqualified table, and any reference on
-// a dialect that does not accept a key out of its description.
+// into public on PostgreSQL beside an unqualified table, or into the schema a
+// session creates that table in, and any reference on a dialect that does not
+// accept a key out of its description.
 func TestOutside_FailurePath(t *testing.T) {
 	tests := []struct {
-		name      string
-		dialect   string
-		reference string
+		name          string
+		dialect       string
+		reference     string
+		defaultSchema string
 	}{
 		{name: "unqualified", dialect: "postgres", reference: "customers"},
 		{name: "a described schema", dialect: "mysql", reference: "audit.customers"},
@@ -84,12 +94,14 @@ func TestOutside_FailurePath(t *testing.T) {
 		{name: "yugabytedb", dialect: "yugabytedb", reference: "crm.customers"},
 		{name: "sqlserver, a described schema", dialect: "sqlserver", reference: "audit.customers"},
 		{name: "sqlserver, dbo beside an unqualified table", dialect: "sqlserver", reference: "dbo.customers"},
+		{name: "postgres, s2 beside a table the session creates there", dialect: "postgres", reference: "s2.customers", defaultSchema: "s2"},
+		{name: "sqlserver, app beside a table the session creates there", dialect: "sqlserver", reference: "app.customers", defaultSchema: "app"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			schema, outside := foreignkeyscope.Outside(described(), test.dialect, test.reference)
+			schema, outside := foreignkeyscope.Outside(described(), test.dialect, test.reference, test.defaultSchema)
 
 			c.Assert(outside, qt.IsFalse)
 			c.Assert(schema, qt.Equals, "")

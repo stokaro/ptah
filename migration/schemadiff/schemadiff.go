@@ -656,7 +656,7 @@ func validateKeysIntoComparedSchemas(desired *schemamodel.Database, database *ca
 		if into {
 			continue
 		}
-		schema, outside := foreignkeyscope.Outside(*desired, dialect, reference.Table)
+		schema, outside := foreignkeyscope.Outside(*desired, dialect, reference.Table, current)
 		if outside && held[foreignkeyscope.ReferencedSchemaKey(semantics, reference.Table)] {
 			return &ptaherr.RenderError{
 				Dialect: dialect,

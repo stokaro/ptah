@@ -3195,7 +3195,7 @@ func (v foreignKeyValidation) fieldKeys() ([]foreignKeyBinding, error) {
 		}
 		reference := schemaprep.ParseForeignKeyReference(field.Foreign)
 		target := referencedTable(v.database.Tables, *owner, reference.Table, v.references)
-		if target == nil && referencesUndescribedSchema(v.database, v.dialect, reference.Table) {
+		if target == nil && referencesUndescribedSchema(v.database, v.dialect, reference.Table, v.references) {
 			continue
 		}
 		if target == nil {
@@ -3261,7 +3261,7 @@ func (v foreignKeyValidation) constraintKeys() ([]foreignKeyBinding, error) {
 		}
 		columns := constraint.ForeignColumnsOrDefault()
 		target := referencedTable(v.database.Tables, *owner, constraint.ForeignTable, v.references)
-		if target == nil && referencesUndescribedSchema(v.database, v.dialect, constraint.ForeignTable) {
+		if target == nil && referencesUndescribedSchema(v.database, v.dialect, constraint.ForeignTable, v.references) {
 			continue
 		}
 		if target == nil {
@@ -3305,9 +3305,10 @@ func (v foreignKeyValidation) constraintKeys() ([]foreignKeyBinding, error) {
 // Refusing it as an unknown table would leave `db read`, `schema inspect
 // --format sql` and `schema compare` unable to describe a schema holding such a
 // key at all. [foreignkeyscope.Outside] decides which keys those are, and the
-// comparison asks it too.
-func referencesUndescribedSchema(database schemamodel.Database, dialect, reference string) bool {
-	_, outside := foreignkeyscope.Outside(database, dialect, reference)
+// comparison asks it too. A table declared without a schema is in the default
+// schema of scope, the session's where a connection reported one.
+func referencesUndescribedSchema(database schemamodel.Database, dialect, reference string, scope tablelookup.Scope) bool {
+	_, outside := foreignkeyscope.Outside(database, dialect, reference, scope.DefaultSchema)
 	return outside
 }
 
