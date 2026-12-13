@@ -17,9 +17,10 @@ import (
 // references, in a lookup the server resolves when it runs, so the lookup
 // has to name [dbo].[u]: for that login [u] resolves app.u, counts no key,
 // and refuses with "expects 1 foreign key ... finds 0". The command reads
-// the schemas it compares and keeps dbo; a read that covers no schema list
-// writes dbo.u as u, which TestCompare_SQLServerServerNamedKeyNamesItsTarget-
-// WithASchema covers. The drop is destructive, so the run allows it.
+// the schemas it compares and keeps dbo; a read no schema list scopes writes
+// dbo.u as u, and TestPlannerFindsASQLServerServerNamedKeyIntoDboAsAnother-
+// UserLive_HappyPath runs that plan. The drop is destructive, so the run
+// allows it.
 func TestMigrationsUpFindsASQLServerServerNamedKeyIntoDboAsAnotherUser_HappyPath(t *testing.T) {
 	const declared = "CREATE SCHEMA s1;\nGO\nCREATE SCHEMA app;\nGO\n" +
 		"CREATE TABLE dbo.u (id int NOT NULL PRIMARY KEY);\n" +
