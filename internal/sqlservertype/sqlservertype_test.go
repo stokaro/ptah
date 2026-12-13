@@ -89,7 +89,6 @@ func TestServerBuilt_HappyPath(t *testing.T) {
 	}{
 		{"text", "text"},
 		{"TEXT", "TEXT"},
-		{"timestamp", "timestamp"},
 		{"varchar", "VARCHAR"},
 		{"varchar(50)", "VARCHAR(50)"},
 		{"character varying(50)", "VARCHAR(50)"},
@@ -112,7 +111,7 @@ func TestServerBuilt_HappyPath(t *testing.T) {
 func TestServerBuilt_FailurePath(t *testing.T) {
 	tests := []string{
 		"boolean", "bool", "bytea", "blob", "citext", "timestamptz", "timestamp with time zone",
-		"timestamp without time zone", "timestamp(3)", "text(10)", "integer", "double precision", "nvarchar(50)",
+		"timestamp", "TIMESTAMP", "timestamp without time zone", "timestamp(3)", "text(10)", "integer", "double precision", "nvarchar(50)",
 	}
 	for _, declared := range tests {
 		t.Run(declared, func(t *testing.T) {

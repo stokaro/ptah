@@ -257,13 +257,15 @@ func (d Declaration) Rendered() string {
 // ServerBuilt is the type the server builds from a portable name that is also the name
 // of one of its own types, spelled as declared, and false for any other name. Measured
 // on SQL Server 2025 by creating a column of each name and reading it back: `text` is
-// TEXT, `varchar(50)` is VARCHAR(50), `character(5)` is CHAR(5) and `timestamp` is
-// TIMESTAMP. A column built by hand under one of these words holds what the word means
-// to the server, and declaring the same word changes nothing about it. The server
-// refuses every other name [Map] rewrites, or builds what [Map] writes.
+// TEXT, `varchar(50)` is VARCHAR(50) and `character(5)` is CHAR(5). A column built by
+// hand under one of these words holds the kind of value the portable word asks for, and
+// declaring the same word changes nothing about it. The server builds a rowversion
+// from `timestamp`, which holds no time, so the portable word, a DATETIME2, does not
+// match it (stokaro/ptah#7504). The server refuses every other name [Map] rewrites, or
+// builds what [Map] writes.
 func ServerBuilt(declaredType string) (string, bool) {
 	switch Base(declaredType) {
-	case "TEXT", "TIMESTAMP":
+	case "TEXT":
 		if strings.Contains(declaredType, "(") {
 			return "", false
 		}

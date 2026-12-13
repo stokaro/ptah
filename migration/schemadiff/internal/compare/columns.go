@@ -1887,7 +1887,11 @@ func renderedDeclaredType(field schemamodel.Field, dialect string) string {
 func portableColumnTypeChange(genCol schemamodel.Field, dbCol catalog.Column, dbRawType, dialect string) string {
 	declared := strings.TrimSpace(genCol.Type)
 	current := strings.TrimSpace(dbRawType)
-	if strings.EqualFold(declared, current) {
+	// The type the declaration writes is what matches the catalog's word, never
+	// the declared word: a portable timestamp writes a DATETIME2, and the
+	// catalog names a rowversion TIMESTAMP (stokaro/ptah#7504).
+	written := strings.TrimSpace(renderedDeclaredType(genCol, dialect))
+	if strings.EqualFold(written, current) {
 		return ""
 	}
 	if !dbCol.TypeIsDeclaredText {
@@ -1902,10 +1906,7 @@ func portableColumnTypeChange(genCol schemamodel.Field, dbCol catalog.Column, db
 	// timestamp declares a DATETIME2, and compared as a word with the folded
 	// rowversion it matched (stokaro/ptah#7488).
 	current = strings.TrimSpace(sqlservertype.Stored(current))
-	rendered := strings.TrimSpace(sqlservertype.Stored(renderedDeclaredType(genCol, dialect)))
-	if strings.EqualFold(rendered, current) {
-		return ""
-	}
+	rendered := strings.TrimSpace(sqlservertype.Stored(written))
 	if strings.EqualFold(rendered, declared) {
 		return declaredColumnTypeChange(genCol, current, dialect)
 	}
@@ -1916,8 +1917,8 @@ func portableColumnTypeChange(genCol schemamodel.Field, dbCol catalog.Column, db
 	}
 	// The column the server builds from the declared word matches only a
 	// column the server built: in a comparison of two files the current side
-	// is a declaration, and a rowversion declared there is not a column built
-	// by hand under the word timestamp (stokaro/ptah#7488).
+	// is a declaration, and a TEXT declared there is not a column built by
+	// hand under the word text (stokaro/ptah#7488).
 	if built, named := sqlservertype.ServerBuilt(declared); named && dbCol.TypeIsDeclaredText &&
 		sqlservertype.Base(built) == sqlservertype.Base(current) &&
 		writtenColumnTypeChange(genCol, built, current, dialect) == "" {

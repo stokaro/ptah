@@ -85,7 +85,7 @@ func TestCompatMigrateApplyRefusesASQLServerRoundingItDiffed_FailurePath(t *test
 				"--dir", "file://"+filepath.ToSlash(dir), "--url", target)
 
 			c.Assert(written, qt.Contains, `-- +ptah check kind=rounded-values name="dbo.t.n"`)
-			c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+			c.Assert(applied.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 			c.Assert(applied.Stdout+applied.Stderr, qt.Contains, "PTAH_ALLOW_VALUE_ROUNDING=1")
 			c.Assert(sqlServerColumnType(c, target), qt.Equals, change.held)
 			c.Assert(sqlServerVarcharValue(c, target), qt.Equals, change.value)
@@ -166,7 +166,7 @@ func TestCompatMigrateApplyRefusesAPostgreSQLRoundingItDiffed_FailurePath(t *tes
 		"--dir", "file://"+filepath.ToSlash(dir), "--url", target)
 
 	c.Assert(written, qt.Contains, `-- +ptah check kind=rounded-values name="public.t.n"`)
-	c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+	c.Assert(applied.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 	c.Assert(applied.Stdout+applied.Stderr, qt.Contains, "PTAH_ALLOW_VALUE_ROUNDING=1")
 	c.Assert(postgresNType(c, target), qt.Equals, "numeric(8,3)")
 }

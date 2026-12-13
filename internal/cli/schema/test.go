@@ -780,8 +780,6 @@ func testSchemaFilesRead(desired *schemamodel.Database, label string, err error)
 	return desired, nil
 }
 
-// testServerDialect answers the dialect of the server dbURL reaches, over a
-// connection opened as the cases' own is and closed before they run.
 // claimTestDevDatabase claims the database dbURL names for the run, refusing
 // one that is not clean, and returns the reset that empties it again; see
 // [TestCommandConfig.ResetDevDatabase]. A failed reset is reported on diag
@@ -808,6 +806,8 @@ func claimTestDevDatabase(ctx context.Context, dbURL string) (func(diag io.Write
 	}, nil
 }
 
+// testServerDialect answers the dialect of the server dbURL reaches, over a
+// connection opened as the cases' own is and closed before they run.
 func testServerDialect(ctx context.Context, dbURL string) (string, error) {
 	conn, err := dbschema.ConnectToDatabase(ctx, dbURL)
 	if err != nil {

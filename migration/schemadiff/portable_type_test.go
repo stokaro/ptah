@@ -75,7 +75,6 @@ func TestCompareSQLServerType_ANameAndTheTypeItWritesAreOneType(t *testing.T) {
 		{"the server's varchar", "VARCHAR(1)", "varchar"},
 		{"the server's varchar with a length", "VARCHAR(50)", "character varying(50)"},
 		{"the server's varchar MAX", "VARCHAR(MAX)", "varchar(max)"},
-		{"the server's timestamp", "TIMESTAMP", "timestamp"},
 		{"a name the renderer leaves alone", "NVARCHAR(50)", "nvarchar(50)"},
 	}
 	for _, test := range tests {
@@ -121,6 +120,7 @@ func TestCompareSQLServerType_ARealDifferenceIsAChange(t *testing.T) {
 		{"one character under lowercase varchar", "NVARCHAR(1)", "varchar", false},
 		{"one character under the exact VARCHAR", "NVARCHAR(1)", "VARCHAR", false},
 		{"a longer length of the server's varchar", "VARCHAR(50)", "varchar(20)", true},
+		{"a rowversion under timestamp", "TIMESTAMP", "timestamp", false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
