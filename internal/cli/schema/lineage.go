@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/catalog"
 	"ptah.run/dbschema"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
@@ -217,8 +220,10 @@ func runSchemaLineageLive(cmd *cobra.Command, opts schemaLineageOptions) error {
 		return cmdutil.Fail(cmd, fmt.Errorf("read database schema: %w", err))
 	}
 	// The lineage only reads and writes nothing derived from the database, so
-	// a view the read holds no definition of is noted rather than refused, and
-	// the note says the lineage traces nothing through it.
+	// a view the read holds no definition of is noted rather than refused. The
+	// answer reports it as undecided too, on the channel of the edges: a view
+	// whose body was not read must not look like a view that reads nothing.
+	unread := live.UnreadViews
 	live = unreadviews.ReportedWith(cmd.ErrOrStderr(), live, "whose columns this lineage does not trace")
 	// The dialect the server reports rather than the flag: a lineage traced
 	// against a live database is about that database, and a routine body is
@@ -237,10 +242,29 @@ func runSchemaLineageLive(cmd *cobra.Command, opts schemaLineageOptions) error {
 		return cmdutil.Fail(cmd, err)
 	}
 	document := lineageDocument{
-		Result:   schemalineage.DeriveForDialect(database, dialect),
+		Result:   withUnreadViews(schemalineage.DeriveForDialect(database, dialect), unread),
 		Routines: routines,
 	}
 	return writeLineage(cmd.OutOrStdout(), opts.format, document)
+}
+
+// withUnreadViews adds to result one undecided entry for each view the read
+// holds no definition of, in the order of the view names. Left out, such a
+// view reads as one with no dependencies, and a column only it reads looks
+// safe to drop.
+func withUnreadViews(result schemalineage.Result, unread []catalog.UnreadView) schemalineage.Result {
+	if len(unread) == 0 {
+		return result
+	}
+	undecided := slices.Clone(result.Undecided)
+	for _, view := range unread {
+		undecided = append(undecided, schemalineage.Undecided{
+			View: view.QualifiedName(), Reason: view.Reason,
+		})
+	}
+	slices.SortStableFunc(undecided, func(a, b schemalineage.Undecided) int { return strings.Compare(a.View, b.View) })
+	result.Undecided = undecided
+	return result
 }
 
 func writeLineageJSON(w io.Writer, document lineageDocument) error {

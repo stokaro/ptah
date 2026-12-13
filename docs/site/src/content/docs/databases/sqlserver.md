@@ -885,9 +885,10 @@ one created `WITH ENCRYPTION` or one the connection may select from but lacks
 `ptah-compat schema inspect` only report what they read, so they go on, write no
 statement for the view, and name it, with its schema, and the reason on stderr.
 `ptah schema stats`, `ptah schema security` and `ptah schema lineage` report too
-and go on the same way: their note says the counts leave the view out, the
-findings do not analyze its body or grants, or the lineage traces none of its
-columns.
+and go on the same way. Their note says the counts leave the view out, the
+findings do not analyze its body, though its grants are still checked, or the
+lineage traces none of its columns. The lineage also lists the view among the
+views not fully resolved, so a column only that view reads does not look unused.
 
 Every other command refuses the read while such a view is part of it, on either
 side of a comparison: a plan, a diff or an apply cannot tell whether the view

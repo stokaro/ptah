@@ -3,14 +3,17 @@
 package integration_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/clirun"
+	"ptah.run/internal/schemalineage"
 )
 
 // sqlServerEncryptedViewSetup is a table and a view created WITH ENCRYPTION
@@ -301,6 +304,12 @@ func TestCompatSchemaApplySQLServerEncryptedViewOnTheCurrentSide_FailurePath(t *
 // goes on: it exits 0, writes its report, and a note names the view and says
 // what the report lacks for it. Refused, each exits 2 on any database that
 // holds an encrypted view.
+//
+// The view is granted to public. The grant is read from the catalog, so the
+// security report judges it as for any view, and only the body goes unread.
+// The lineage reports the view as not fully resolved, beside the edges: left
+// out, the view that reads t.n would look like no view at all, and t.n like a
+// column nothing reads.
 func TestSchemaReportsSQLServerBesideAnEncryptedView_HappyPath(t *testing.T) {
 	tests := []struct {
 		verb   string
@@ -308,13 +317,15 @@ func TestSchemaReportsSQLServerBesideAnEncryptedView_HappyPath(t *testing.T) {
 		report string
 	}{
 		{verb: "stats", lacks: "which the counts below leave out", report: "ptah_schema_"},
-		{verb: "security", lacks: "whose body and grants this report does not analyze", report: "0 error, 0 warning"},
-		{verb: "lineage", lacks: "whose columns this lineage does not trace", report: "No view or routine columns to trace."},
+		{verb: "security", lacks: "whose body this report does not analyze",
+			report: "privileges on table dbo.ve are granted to PUBLIC, which every role holds"},
+		{verb: "lineage", lacks: "whose columns this lineage does not trace",
+			report: "1 view(s) not fully resolved:\n  dbo.ve: it is created WITH ENCRYPTION, and the server answers no definition of it\n"},
 	}
 	for _, test := range tests {
 		t.Run(test.verb, func(t *testing.T) {
 			c := qt.New(t)
-			database := sqlServerTableOf(c, sqlServerEncryptedViewSetup...)
+			database := sqlServerTableOf(c, append(slices.Clone(sqlServerEncryptedViewSetup), "GRANT SELECT ON dbo.ve TO public")...)
 
 			run := runPtahIn(c, "schema", test.verb, "--db-url", database)
 
@@ -324,6 +335,28 @@ func TestSchemaReportsSQLServerBesideAnEncryptedView_HappyPath(t *testing.T) {
 			c.Assert(run.Stdout, qt.Contains, test.report)
 		})
 	}
+}
+
+// TestSchemaLineageSQLServerEncryptedViewIsUndecided_HappyPath reads the JSON
+// lineage of the database holding the encrypted ve over t.n. The document a
+// consumer parses carries the view as undecided, so the answer to "what reads
+// t.n" is not an empty list; the note on stderr alone never reaches it.
+func TestSchemaLineageSQLServerEncryptedViewIsUndecided_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c, sqlServerEncryptedViewSetup...)
+
+	run := runPtahIn(c, "schema", "lineage", "--db-url", database, "--format", "json")
+
+	c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+	var document struct {
+		Edges     []schemalineage.Edge      `json:"edges"`
+		Undecided []schemalineage.Undecided `json:"undecided"`
+	}
+	c.Assert(json.Unmarshal([]byte(run.Stdout), &document), qt.IsNil)
+	c.Assert(document.Edges, qt.HasLen, 0)
+	c.Assert(document.Undecided, qt.DeepEquals, []schemalineage.Undecided{
+		{View: "dbo.ve", Reason: "it is created WITH ENCRYPTION, and the server answers no definition of it"},
+	})
 }
 
 // TestSQLServerCheckpointOfAnEncryptedView_FailurePath writes a checkpoint of
