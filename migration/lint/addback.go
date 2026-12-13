@@ -540,15 +540,16 @@ func generatedHeld(scope addBackScope, lookup string, drop sqlserverexec.Generat
 
 // generatedForeignKeyHeld is the foreign key a generated drop finds, as the
 // starting state records it, and whether it can be judged. The batch carries
-// only the key's columns, so what it references and its actions come from
-// the state: a foreign key on those columns that the server named or that
-// carries the name the batch records.
+// the key's columns and the table it references, so the key's actions and
+// referenced columns come from the state: a foreign key on those columns that
+// the server named or that carries the name the batch records.
 //
-// A table may hold two such keys that reference different tables, and the
-// batch drops whichever it finds, so the drop is judged only where every
-// candidate is the same key, and else stays reported. Its trust is the state
-// the batch selects, where it selects one; else the key counts as unchecked
-// only where every candidate is, as a CHECK does.
+// The batch names the referenced table as the session that runs it resolves
+// the name, so a table holding such keys to two tables leaves the drop
+// unjudged, and it stays reported: it is judged only where every candidate is
+// the same key. Its trust is the state the batch selects, where it selects
+// one; else the key counts as unchecked only where every candidate is, as a
+// CHECK does.
 func generatedForeignKeyHeld(scope addBackScope, lookup string, drop sqlserverexec.GeneratedDrop) (lintext.BaselineConstraint, bool) {
 	if lookup == "" {
 		return lintext.BaselineConstraint{}, false

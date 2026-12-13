@@ -440,10 +440,11 @@ var (
 	disableN     = sqlserverexec.GeneratedState{Table: []string{"dbo", "t"}, Definition: "([n]>(0))", Added: true}.Statement()
 
 	generatedForeignKey = sqlserverexec.GeneratedDrop{
-		Table: []string{"dbo", "t"}, Name: "FK__t__u_id__4AB81AF0", Columns: []string{"u_id"},
+		Table: []string{"dbo", "t"}, Name: "FK__t__u_id__4AB81AF0", Columns: []string{"u_id"}, Referenced: []string{"dbo", "u"},
 	}.Statement()
 	generatedDisabledForeignKey = sqlserverexec.GeneratedDrop{
-		Table: []string{"dbo", "t"}, Columns: []string{"u_id"}, State: &sqlserverexec.ConstraintState{Disabled: true, Untrusted: true},
+		Table: []string{"dbo", "t"}, Columns: []string{"u_id"}, Referenced: []string{"dbo", "u"},
+		State: &sqlserverexec.ConstraintState{Disabled: true, Untrusted: true},
 	}.Statement()
 	disableForeignKey = sqlserverexec.GeneratedState{
 		Table: []string{"dbo", "t"}, Columns: []string{"u_id"}, Referenced: []string{"dbo", "u"}, Added: true,

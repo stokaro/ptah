@@ -11,7 +11,7 @@ import (
 // GeneratedDrop is a constraint whose name the server chose, found by what
 // identifies it rather than by that name: the primary key of Table, the CHECK
 // of Table whose definition is Definition, or the foreign key of Table on
-// Columns.
+// Columns that references Referenced.
 //
 // SQL Server names an unnamed constraint after its table and a hash, as
 // CK__t__n__4AB81AF0, and the hash differs in every database the same table
@@ -38,11 +38,15 @@ type GeneratedDrop struct {
 	// ignore case, ([s]='a') would match a CHECK ([s]='A') beside it.
 	Definition string
 	// Columns are a foreign key's columns in constraint order, without
-	// quotes, and select a foreign key rather than a CHECK. The lookup takes
-	// a foreign key of Table on exactly these columns, whatever it
-	// references: the twins a plan counts for it ([GeneratedDrop.Twins]) are
-	// the server-named foreign keys on the same columns.
-	Columns []string
+	// quotes, and select a foreign key rather than a CHECK. Referenced is the
+	// parts of the name of the table it references, without quotes. The
+	// lookup takes a foreign key of Table on exactly these columns that
+	// references that table: a table may hold one key on the same columns
+	// for each of two tables, as s1.u and dbo.u, and the twins a plan counts
+	// for it ([GeneratedDrop.Twins]) are the server-named foreign keys on the
+	// same columns to the same table.
+	Columns    []string
+	Referenced []string
 	// State selects, among CHECKs of one definition or foreign keys on one
 	// column list, the one in the state it names. A table may hold two
 	// server-named CHECKs of one definition, one enabled and one disabled.
@@ -97,9 +101,11 @@ func (d GeneratedDrop) batch() string {
 	catalog, predicate, noun := "sys.key_constraints", "c.type = 'PK'", "primary key"
 	switch {
 	case d.foreignKey():
-		declared += "@columns nvarchar(max) = " + UnicodeLiteral(quotedList(d.Columns)) + ", "
+		declared += "@columns nvarchar(max) = " + UnicodeLiteral(quotedList(d.Columns)) +
+			", @referenced nvarchar(max) = " + UnicodeLiteral(QuoteQualifiedName(d.Referenced)) + ", "
 		catalog, noun = "sys.foreign_keys", "foreign key"
-		predicate = "(SELECT STRING_AGG(QUOTENAME(COL_NAME(k.parent_object_id, k.parent_column_id)), N',')" +
+		predicate = "c.referenced_object_id = OBJECT_ID(@referenced)" +
+			" AND (SELECT STRING_AGG(QUOTENAME(COL_NAME(k.parent_object_id, k.parent_column_id)), N',')" +
 			" WITHIN GROUP (ORDER BY k.constraint_column_id) FROM sys.foreign_key_columns AS k" +
 			" WHERE k.constraint_object_id = c.object_id) = @columns"
 	case !d.PrimaryKey:
@@ -123,7 +129,8 @@ func (d GeneratedDrop) batch() string {
 	switch {
 	case d.foreignKey():
 		message = UnicodeLiteral(described+", and finds ") + ", @found, " +
-			UnicodeLiteral("; it drops none. The columns it looks for are ") + ", @columns"
+			UnicodeLiteral("; it drops none. It looks for a foreign key that references ") + ", @referenced, " +
+			UnicodeLiteral(" on the columns ") + ", @columns"
 	case !d.PrimaryKey:
 		message = UnicodeLiteral(described+", and finds ") + ", @found, " +
 			UnicodeLiteral("; it drops none. The definition it looks for is ") + ", @definition"
@@ -192,6 +199,10 @@ func ReadGeneratedDrop(stmt string) (GeneratedDrop, bool) {
 	if foreignKey {
 		columns, found := declaredLiteral(inner, "columns")
 		if drop.Columns, ok = parseQuotedList(columns); !found || !ok {
+			return GeneratedDrop{}, false
+		}
+		referenced, found := declaredLiteral(inner, "referenced")
+		if drop.Referenced, ok = parseQualifiedName(referenced); !found || !ok {
 			return GeneratedDrop{}, false
 		}
 	}

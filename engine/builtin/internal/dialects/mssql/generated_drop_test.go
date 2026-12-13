@@ -61,18 +61,20 @@ func TestMSSQL_DropGeneratedConstraint_HappyPath(t *testing.T) {
 		{
 			name: "a foreign key",
 			operation: &ast.DropConstraintOperation{
-				ConstraintName: "FK__t__u_id__4AB81AF0", GeneratedName: true, ForeignKey: true, Columns: []string{"u_id", "v"},
+				ConstraintName: "FK__t__u_id__4AB81AF0", GeneratedName: true, ForeignKey: true, Columns: []string{"u_id", "v"}, ForeignTable: "s1.u",
 			},
-			want: sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Name: "FK__t__u_id__4AB81AF0", Columns: []string{"u_id", "v"}}.Statement() + "\n",
+			want: sqlserverexec.GeneratedDrop{
+				Table: []string{"dbo", "t"}, Name: "FK__t__u_id__4AB81AF0", Columns: []string{"u_id", "v"}, Referenced: []string{"s1", "u"},
+			}.Statement() + "\n",
 		},
 		{
 			name: "a disabled foreign key beside a twin",
 			operation: &ast.DropConstraintOperation{
-				ConstraintName: "FK__t__u_id__4AB81AF0", GeneratedName: true, ForeignKey: true, Columns: []string{"u_id"},
+				ConstraintName: "FK__t__u_id__4AB81AF0", GeneratedName: true, ForeignKey: true, Columns: []string{"u_id"}, ForeignTable: "u",
 				TwinState: true, Disabled: true, Twins: 1,
 			},
 			want: sqlserverexec.GeneratedDrop{
-				Table: []string{"dbo", "t"}, Name: "FK__t__u_id__4AB81AF0", Columns: []string{"u_id"},
+				Table: []string{"dbo", "t"}, Name: "FK__t__u_id__4AB81AF0", Columns: []string{"u_id"}, Referenced: []string{"u"},
 				State: &sqlserverexec.ConstraintState{Disabled: true}, Twins: 1,
 			}.Statement() + "\n",
 		},
@@ -85,6 +87,13 @@ func TestMSSQL_DropGeneratedConstraint_HappyPath(t *testing.T) {
 			name:      "a server-named foreign key whose columns the operation leaves out",
 			operation: &ast.DropConstraintOperation{ConstraintName: "FK__t__u_id__4AB81AF0", GeneratedName: true, ForeignKey: true},
 			want:      "ALTER TABLE [dbo].[t] DROP CONSTRAINT [FK__t__u_id__4AB81AF0];\n",
+		},
+		{
+			name: "a server-named foreign key whose referenced table the operation leaves out",
+			operation: &ast.DropConstraintOperation{
+				ConstraintName: "FK__t__u_id__4AB81AF0", GeneratedName: true, ForeignKey: true, Columns: []string{"u_id"},
+			},
+			want: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [FK__t__u_id__4AB81AF0];\n",
 		},
 		{
 			name:      "a server-named constraint with nothing to find it by",

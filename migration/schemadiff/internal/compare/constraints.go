@@ -357,6 +357,9 @@ func appendConstraintRemoval(
 		info.CheckExpression = *dbConstraint.CheckClause
 		info.Deferrable, info.Initially = dbConstraint.Deferrable, dbConstraint.Initially
 	}
+	if dbConstraint.GeneratedName && strings.EqualFold(dbConstraint.Type, "FOREIGN KEY") {
+		info.ForeignTable = dbConstraint.QualifiedForeignTableName()
+	}
 	if twins := generatedTwins(dbConstraint, held); len(twins) > 0 {
 		info.TwinState, info.Disabled, info.NotValid = true, dbConstraint.Disabled, dbConstraint.NotValid
 		info.Twins = len(twinsInState(dbConstraint, twins))
@@ -367,8 +370,8 @@ func appendConstraintRemoval(
 // generatedTwins returns the constraints of held, the constraints the
 // database holds, whose name the server chose on dbConstraint's table, of its
 // kind and with the definition a removal finds it by: the CHECK's condition
-// and deferral, or the foreign key's columns. A removal of one of such twins
-// finds it by its state as well.
+// and deferral, or the foreign key's columns and the table it references. A
+// removal of one of such twins finds it by its state as well.
 func generatedTwins(dbConstraint catalog.Constraint, held []catalog.Constraint) []catalog.Constraint {
 	if !dbConstraint.GeneratedName {
 		return nil
@@ -384,7 +387,8 @@ func generatedTwins(dbConstraint catalog.Constraint, held []catalog.Constraint) 
 			other.QualifiedTableName() != dbConstraint.QualifiedTableName() || !strings.EqualFold(other.Type, dbConstraint.Type):
 		case check && (strings.TrimSpace(getStringValue(other.CheckClause)) != strings.TrimSpace(getStringValue(dbConstraint.CheckClause)) ||
 			other.Deferrable != dbConstraint.Deferrable || !strings.EqualFold(other.Initially, dbConstraint.Initially)):
-		case !check && !slices.Equal(other.ColumnNamesOrDefault(), dbConstraint.ColumnNamesOrDefault()):
+		case !check && (!slices.Equal(other.ColumnNamesOrDefault(), dbConstraint.ColumnNamesOrDefault()) ||
+			other.QualifiedForeignTableName() != dbConstraint.QualifiedForeignTableName()):
 		default:
 			twins = append(twins, other)
 		}

@@ -245,6 +245,9 @@ func generatedNameRemoval(
 		removal.CheckExpression = add.CheckExpression
 		removal.Deferrable, removal.Initially = add.Deferrable, add.Initially
 	}
+	if strings.EqualFold(add.Type, "FOREIGN KEY") {
+		removal.ForeignTable = add.ForeignTable
+	}
 	if slices.ContainsFunc(restored, func(other difftypes.ConstraintRemovalInfo) bool {
 		return sameGeneratedDefinition(removal, other)
 	}) {
@@ -255,8 +258,13 @@ func generatedNameRemoval(
 
 // sameGeneratedDefinition reports whether other is a server-named constraint
 // of removal's table and kind that removal's definition also finds: the
-// CHECK's condition and deferral, or the key's columns, which are what a
-// removal of a server-named constraint finds it by.
+// CHECK's condition and deferral, or the key's columns, which with the table
+// a foreign key references are what a removal of a server-named constraint
+// finds it by. A foreign key is compared by its columns alone, since the
+// addition spells the referenced table as the declaration does and the
+// removal as the database does; a key on the same columns to another table
+// then only adds the state to the lookup, which finds the key added enabled
+// either way.
 func sameGeneratedDefinition(removal, other difftypes.ConstraintRemovalInfo) bool {
 	switch {
 	case !other.GeneratedName || !strings.EqualFold(other.TableName, removal.TableName) ||

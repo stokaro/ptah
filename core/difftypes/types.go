@@ -559,6 +559,13 @@ type ConstraintRemovalInfo struct {
 	// its name differs. It is empty for every other constraint.
 	CheckExpression string `json:"check_expression,omitempty"`
 
+	// ForeignTable is the table a foreign key whose name the server chose
+	// references, qualified as the database holds it. With Columns it is what
+	// finds the key where its name differs, since a table may hold a key on
+	// the same columns for each of two tables. It is empty for every other
+	// constraint.
+	ForeignTable string `json:"foreign_table,omitempty"`
+
 	// Deferrable and Initially are the deferral of that CHECK, as the
 	// database holds it, with Initially "deferred" or "immediate". A
 	// replacement that changes only the deferral holds the same condition and

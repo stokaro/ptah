@@ -58,21 +58,23 @@ func TestGeneratedDropStatement(t *testing.T) {
 		{
 			name: "a foreign key, disabled, beside a twin",
 			drop: sqlserverexec.GeneratedDrop{
-				Table: []string{"dbo", "t"}, Name: "FK__t__u_id__4D94879B", Columns: []string{"u_id", "v"},
+				Table: []string{"dbo", "t"}, Name: "FK__t__u_id__4D94879B", Columns: []string{"u_id", "v"}, Referenced: []string{"s1", "u"},
 				State: &sqlserverexec.ConstraintState{Disabled: true, Untrusted: true}, Twins: 1,
 			},
 			want: "EXEC sp_executesql N'DECLARE @recorded sysname = N''FK__t__u_id__4D94879B'', @own int," +
-				" @columns nvarchar(max) = N''[u_id],[v]'', @found int, @name sysname;" +
+				" @columns nvarchar(max) = N''[u_id],[v]'', @referenced nvarchar(max) = N''[s1].[u]'', @found int, @name sysname;" +
 				" SELECT @found = COUNT(*), @name = MAX(c.name), @own = SUM(CASE WHEN c.name = @recorded THEN 1 ELSE 0 END)" +
 				" FROM sys.foreign_keys AS c WHERE c.parent_object_id = OBJECT_ID(N''[dbo].[t]'')" +
 				" AND (c.is_system_named = 1 OR c.name = @recorded)" +
+				" AND c.referenced_object_id = OBJECT_ID(@referenced)" +
 				" AND (SELECT STRING_AGG(QUOTENAME(COL_NAME(k.parent_object_id, k.parent_column_id)), N'','')" +
 				" WITHIN GROUP (ORDER BY k.constraint_column_id) FROM sys.foreign_key_columns AS k" +
 				" WHERE k.constraint_object_id = c.object_id) = @columns AND c.is_disabled = 1 AND c.is_not_trusted = 1;" +
 				" IF @found <= 0 OR @found > 2 BEGIN DECLARE @message nvarchar(2048) = LEFT(CONCAT(" +
 				"N''the migration expects 1 to 2 foreign keys on table [dbo].[t] named by the server or named FK__t__u_id__4D94879B" +
 				" with is_disabled 1 and is_not_trusted 1, and finds '', @found," +
-				" N''; it drops none. The columns it looks for are '', @columns), 2048); THROW 50000, @message, 1; END;" +
+				" N''; it drops none. It looks for a foreign key that references '', @referenced, N'' on the columns '', @columns)," +
+				" 2048); THROW 50000, @message, 1; END;" +
 				" IF @own > 0 SET @name = @recorded;" +
 				" DECLARE @drop nvarchar(max) = N''ALTER TABLE [dbo].[t] DROP CONSTRAINT '' + QUOTENAME(@name); EXEC (@drop);';",
 		},
@@ -136,11 +138,14 @@ func TestReadGeneratedDrop_HappyPath(t *testing.T) {
 		{name: "a quote in the definition", drop: sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Definition: "([s]<>'a''b')"}},
 		{name: "a definition naming the collation", drop: sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Definition: "([s]=N'Latin1_General_BIN2')"}},
 		{name: "a primary key", drop: sqlserverexec.GeneratedDrop{Table: []string{"s2", "t]x"}, PrimaryKey: true}},
-		{name: "a foreign key", drop: sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Name: "FK__t__u_id__4D94879B", Columns: []string{"u_id"}}},
+		{
+			name: "a foreign key",
+			drop: sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Name: "FK__t__u_id__4D94879B", Columns: []string{"u_id"}, Referenced: []string{"u"}},
+		},
 		{
 			name: "a foreign key on a column with a bracket, in a state",
 			drop: sqlserverexec.GeneratedDrop{
-				Table: []string{"dbo", "t"}, Columns: []string{"a]b", "c"},
+				Table: []string{"dbo", "t"}, Columns: []string{"a]b", "c"}, Referenced: []string{"s1", "u]v"},
 				State: &sqlserverexec.ConstraintState{Untrusted: true}, Twins: 1, TwinsKept: 1,
 			},
 		},
@@ -169,7 +174,7 @@ func TestReadGeneratedDrop_HappyPath(t *testing.T) {
 // guard does not accept a statement that only looks like it.
 func TestReadGeneratedDrop_FailurePath(t *testing.T) {
 	statement := sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Name: "CK__t__n__4AB81AF0", Definition: "([n]>(0))"}.Statement()
-	foreignKey := sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Columns: []string{"u_id"}}.Statement()
+	foreignKey := sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Columns: []string{"u_id"}, Referenced: []string{"s1", "u"}}.Statement()
 	tests := []struct {
 		name string
 		stmt string
@@ -185,6 +190,8 @@ func TestReadGeneratedDrop_FailurePath(t *testing.T) {
 		{name: "a plain drop", stmt: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [CK__t__n__4AB81AF0];"},
 		{name: "a foreign key matched on part of its columns", stmt: strings.Replace(foreignKey, ") = @columns", ") LIKE @columns", 1)},
 		{name: "a foreign key column list that is not quoted", stmt: strings.Replace(foreignKey, "N''[u_id]''", "N''u_id''", 1)},
+		{name: "a foreign key to any table", stmt: strings.Replace(foreignKey, "c.referenced_object_id = OBJECT_ID(@referenced) AND ", "", 1)},
+		{name: "a referenced table that is not quoted", stmt: strings.Replace(foreignKey, "N''[s1].[u]''", "N''s1.u''", 1)},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

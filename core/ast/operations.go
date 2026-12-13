@@ -486,6 +486,12 @@ type DropConstraintOperation struct {
 	// Columns are the constraint's columns in constraint order, where they are
 	// known. A renderer reads them only with GeneratedName.
 	Columns []string
+	// ForeignTable is the table a foreign key references, qualified as the
+	// database holds it, for a renderer that finds a foreign key by its
+	// columns and the table it references: a table may hold a key on the same
+	// columns for each of two tables. A renderer reads it only with
+	// GeneratedName.
+	ForeignTable string
 	// CheckExpression is a CHECK constraint's condition as the database holds
 	// it, and empty for every other kind. A renderer reads it only with
 	// GeneratedName.
