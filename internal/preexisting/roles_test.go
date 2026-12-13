@@ -86,7 +86,7 @@ func TestLeaveOutRoles(t *testing.T) {
 		},
 		{
 			name:      "held and named in another letter case inside a string",
-			history:   []string{"GRANT SELECT ON t1 TO 'reader'@'%';"},
+			history:   []string{"GRANT SELECT ON t1 TO 'READER'@'%';"},
 			held:      &catalog.Database{Roles: roles("Reader")},
 			after:     &catalog.Database{Roles: roles("Reader")},
 			wantRoles: []string{"Reader"},
