@@ -1046,10 +1046,10 @@ with its table. The same holds for a default constraint named as the synonym, an
 the derived name of a key the server named: a synonym `nt_pkey` beside the drop of
 `nt`, whose key the server named, does not wait for the drop.
 
-The other way round, a `CHECK` the plan drops whose name a synonym or a security
-policy the plan creates takes is dropped ahead of the views, since nothing depends on
-a `CHECK`. A view the plan creates that reads the synonym then finds it, in the up and
-in a rollback that gives the name back to the synonym. An index name does not count, because SQL Server keeps index names per
+The other way round, a `CHECK` or a foreign key the plan drops whose name a synonym
+or a security policy the plan creates takes is dropped ahead of the views, since
+nothing depends on either. A view the plan creates that reads the synonym then finds
+it, in the up and in a rollback that gives the name back to the synonym. An index name does not count, because SQL Server keeps index names per
 table. The names compare without case, because the default collation,
 `SQL_Latin1_General_CP1_CI_AS`, refuses `t_n_check` beside `T_N_CHECK` with error
 2714. Under a case-sensitive collation this only passes over a name that was free.

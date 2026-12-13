@@ -469,8 +469,8 @@ func TestSQLServerCheckGivingUpItsNameToASynonymAViewReads_HappyPath(t *testing.
 // TestSQLServerSynonymReadByAViewTakingTheNameOfATable_FailurePath replaces a
 // table s with a synonym s that a new view v reads (r24). The view has to
 // follow the synonym, and the synonym the drop of the table, which runs after
-// the views; the plan refuses and says to make the change in two migrations,
-// rather than reporting the contradiction it cannot schedule.
+// the views; the plan refuses, names the view and says to make the change in
+// two steps, rather than reporting the contradiction it cannot schedule.
 func TestSQLServerSynonymReadByAViewTakingTheNameOfATable_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	desired := synonymsOf(keyedDeclaration("u"), "s")
@@ -562,4 +562,82 @@ func TestSQLServerRollbackOfASynonymReplacedByATable_FailurePath(t *testing.T) {
 		`so no order creates synonym dbo\.s before its reader; make the change in two steps, two migrations or two applies, `+
 		`the first changing or removing view dbo\.v and the second removing synonym dbo\.s`)
 	c.Assert(plan, qt.IsNil)
+}
+
+// heldForeignKeyS holds u, and t with a column uid and the foreign key s over
+// it to u.
+func heldForeignKeyS() *catalog.Database {
+	current := keyedTables("u", "t")
+	current.Tables[1].Columns = append(current.Tables[1].Columns, catalog.Column{Name: "uid", DataType: "int", IsNullable: "YES"})
+	current.Constraints = []catalog.Constraint{{
+		Name: "s", TableName: "t", Type: "FOREIGN KEY", ColumnName: "uid", ColumnNames: []string{"uid"},
+		ForeignTable: new("u"), ForeignColumn: new("id"), ForeignColumns: []string{"id"},
+	}}
+	return current
+}
+
+// TestSQLServerForeignKeyGivingUpItsNameToASynonymAViewReads_HappyPath drops
+// the foreign key s of t and creates a synonym s that a new view v reads. A
+// foreign key has no dependents, so the up drops it ahead of the views,
+// creates the synonym, and then the view; the rollback drops the synonym and
+// adds the key back. Dropped with the other constraint removals, after the
+// views, the key held the name until after the view, and the plan was refused
+// with "no order creates synonym dbo.s before its reader" (stokaro/ptah#7462).
+// Where the column under the key changes its type too, the key is dropped
+// once, ahead of the column change.
+func TestSQLServerForeignKeyGivingUpItsNameToASynonymAViewReads_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		uidType  string
+		forward  []string
+		rollback []string
+	}{
+		{
+			name:     "the column kept",
+			uidType:  "int",
+			forward:  []string{"drop s", "create synonym .s", "create view v"},
+			rollback: []string{"drop synonym .s", "add s", "drop view v"},
+		},
+		{
+			name:     "the column widened",
+			uidType:  "bigint",
+			forward:  []string{"drop s", "alter uid", "create synonym .s", "create view v"},
+			rollback: []string{"drop synonym .s", "alter uid", "add s", "drop view v"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := synonymsOf(keyedDeclaration("u", "t"), "s")
+			desired.Fields = append(desired.Fields, schemamodel.Field{StructName: "t", Name: "uid", Type: test.uidType, Nullable: true})
+			desired.Views = []schemamodel.View{{Name: "v", Body: "SELECT id FROM dbo.s"}}
+
+			plan := planBothWays(c, platform.SQLServer, desired, heldForeignKeyS())
+
+			c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, test.forward)
+			c.Assert(holderAndViewStatements(plan.Reverse.Nodes), qt.DeepEquals, test.rollback)
+		})
+	}
+}
+
+// TestSQLServerForeignKeyTakingTheNameOfASynonymAViewReads_HappyPath is the
+// rollback shape: the database holds a synonym s that a view v reads, and the
+// declaration drops both and adds a foreign key s on t. The down drops the key
+// ahead of the views, creates the synonym, and then the view
+// (stokaro/ptah#7462).
+func TestSQLServerForeignKeyTakingTheNameOfASynonymAViewReads_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := keyedTables("u", "t")
+	current.Tables[1].Columns = append(current.Tables[1].Columns, catalog.Column{Name: "uid", DataType: "int", IsNullable: "YES"})
+	current.FeatureObjects = must.Must(schemaext.NewObjects(synonym.ObservedObject(synonym.ObservedSynonym{
+		Synonym: synonym.Synonym{Schema: "dbo", Name: "s", Target: "dbo.u"},
+	})))
+	current.Views = []catalog.View{{Name: "v", Schema: "dbo", Body: "SELECT id FROM dbo.s"}}
+	desired := synonymsOf(keyedDeclaration("u", "t"))
+	desired.Fields = append(desired.Fields, schemamodel.Field{StructName: "t", Name: "uid", Type: "int", Nullable: true, Foreign: "u(id)", ForeignKeyName: "s"})
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop synonym dbo.s", "add s", "drop view dbo.v"})
+	c.Assert(holderAndViewStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop s", "create synonym dbo.s", "create view dbo.v"})
 }

@@ -1360,7 +1360,8 @@ func sqlServerNamespaceRows(c *qt.C, url string) string {
 // takes (zckr), need the CHECK dropped ahead of the views: the view resolves
 // the synonym when it is created, and the synonym exists only once the CHECK
 // is gone, and so does a CHECK over a column the plan widens, which goes once
-// (zckt). A view S that a synonym s a new view reads replaces is dropped ahead
+// (zckt). A foreign key goes ahead of the views the same way, in the up and in
+// the down (zfk, zfkr; stokaro/ptah#7462). A view S that a synonym s a new view reads replaces is dropped ahead
 // of the views under a case-insensitive collation (zvs): dropped with the
 // other views, it held the name until after the view that reads the
 // synonym, and the plan was refused although that order exists
@@ -1440,6 +1441,24 @@ func TestMigrationsGiveASQLServerNameToAnotherKindOfObject_HappyPath(t *testing.
 				"CREATE SYNONYM s FOR dbo.u;\nCREATE VIEW v AS SELECT id FROM dbo.s;\n",
 			up:   "s SN,t U,u U,v V",
 			down: "s C,t U,u U",
+		},
+		{
+			name: "zfk: a foreign key s whose name a synonym a new view reads takes",
+			held: []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE t (id int PRIMARY KEY, uid int CONSTRAINT s REFERENCES u (id))"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE TABLE t (id int PRIMARY KEY, uid int);\n" +
+				"CREATE SYNONYM s FOR dbo.u;\nCREATE VIEW v AS SELECT id FROM dbo.s;\n",
+			up:   "s SN,t U,u U,v V",
+			down: "t U,u U",
+		},
+		{
+			name: "zfkr: a synonym a view reads whose name a foreign key takes",
+			held: []string{
+				"CREATE TABLE u (id int PRIMARY KEY)", "CREATE SYNONYM s FOR dbo.u",
+				"CREATE TABLE t (id int PRIMARY KEY, uid int)", "CREATE VIEW v AS SELECT id FROM dbo.s",
+			},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE TABLE t (id int PRIMARY KEY, uid int CONSTRAINT s REFERENCES u (id));\n",
+			up:      "t U,u U",
+			down:    "s SN,t U,u U,v V",
 		},
 		{
 			name:    "zts: a table s replaced with a synonym s",
