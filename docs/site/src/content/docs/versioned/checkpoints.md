@@ -61,14 +61,21 @@ A checkpoint writes the read of the shadow database as the schema the history
 leaves, so a read that could not establish part of it is refused rather than
 written as a checkpoint that leaves the part out. The error names each part
 and the reason, and, where the server refused the read, the grant that lets
-the connection's user read it. On
-ClickHouse that is a system table the server refused the user, a materialized
-view stored with an engine Ptah does not model, or a dictionary; see
-[ClickHouse dev-database cleanup](../../databases/clickhouse/#dev-database-cleanup).
-On an engine a provider serves it is a part the provider did not describe for
-any reason but the read's scope: one it did not inspect, cannot read or could
-not resolve, such as the YDB roles and memberships of a server that refuses to
-list its principals, and a table the provider found and does not describe.
+the connection's user read it. The parts differ by engine:
+
+- On ClickHouse a part is a system table the server refused the user, a
+  materialized view stored with an engine Ptah does not model, or a
+  dictionary; see
+  [ClickHouse dev-database cleanup](../../databases/clickhouse/#dev-database-cleanup).
+- On an engine a provider serves, a part is one the provider did not describe
+  for any reason but the read's scope: one it did not inspect, cannot read or
+  could not resolve, such as the YDB roles and memberships of a server that
+  refuses to list its principals, and a table the provider found and does not
+  describe.
+- A kind the provider records with provenance `derived-from-target` is not a
+  part. The record says the engine can hold such objects, not that the
+  database holds one, as the Spanner provider records every change stream on
+  every read. The read keeps the record.
 
 An object that belongs to the server rather than to the database, such as a
 ClickHouse workload entity or a role, survives the reset of the shadow

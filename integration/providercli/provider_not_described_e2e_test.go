@@ -12,6 +12,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
+	"ptah.run/core/coverage"
 	"ptah.run/dbschema"
 	"ptah.run/internal/providerhost"
 	"ptah.run/internal/readscope"
@@ -133,15 +134,14 @@ func TestProviderNotDescribedCommonKind_FailurePath(t *testing.T) {
 	c.Assert(stdout, qt.Not(qt.Contains), `table "items"`)
 }
 
-// A read written as a snapshot, as a checkpoint writes the schema its replay
-// built, refuses a kind the provider records as one it cannot read: the file
-// would leave out every object of the kind the database holds. The same read
-// without the mark records the kind, as
-// [TestProviderNotDescribedKindReachesTheDocument_HappyPath] shows.
-func TestProviderNotDescribedKindSnapshotRead_FailurePath(t *testing.T) {
-	c := qt.New(t)
+// snapshotReadOfNotDescribed reads the fixture database marked as a snapshot,
+// as a checkpoint reads the schema its replay built, from the provider whose
+// every read records fixture_stream as not described with provenance.
+func snapshotReadOfNotDescribed(c *qt.C, provenance string) (*catalog.Database, error) {
+	c.Helper()
 	spec := fixtureReleaseSpec(c, "constraints", testutils.FixtureRelease{})
-	spec.Environment = append(spec.Environment, "FIXTURE_CONSTRAINT_MODE=text", "FIXTURE_NOT_DESCRIBED=fixture_stream")
+	spec.Environment = append(spec.Environment, "FIXTURE_CONSTRAINT_MODE=text", "FIXTURE_NOT_DESCRIBED=fixture_stream",
+		"FIXTURE_NOT_DESCRIBED_PROVENANCE="+provenance)
 	f := newProviderCLI(c, spec)
 	host, err := providerhost.Start(c.Context(), spec)
 	c.Assert(err, qt.IsNil)
@@ -151,8 +151,36 @@ func TestProviderNotDescribedKindSnapshotRead_FailurePath(t *testing.T) {
 	connection, err := dbschema.ConnectToDatabase(ctx, f.address)
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { c.Check(connection.Close(), qt.IsNil) })
+	return dbschema.ReadSchemaWithSchemasContext(readscope.Snapshot(ctx), connection, nil)
+}
 
-	observed, err := dbschema.ReadSchemaWithSchemasContext(readscope.Snapshot(ctx), connection, nil)
+// A read written as a snapshot passes a kind the provider records as one it
+// cannot read when the record is derived from the target: it says the engine
+// can hold such objects, not that this database holds one, as the Spanner
+// provider records every change stream on every read. The read keeps the
+// record, as the same read without the mark does in
+// [TestProviderNotDescribedKindReachesTheDocument_HappyPath].
+func TestProviderNotDescribedKindSnapshotRead_HappyPath(t *testing.T) {
+	c := qt.New(t)
+
+	observed, err := snapshotReadOfNotDescribed(c, "derived-from-target")
+
+	c.Assert(err, qt.IsNil)
+	record, recorded := observed.NotDescribed.Limit("fixture_stream")
+	c.Assert(recorded, qt.IsTrue)
+	c.Assert(record, qt.DeepEquals, coverage.Object{Kind: "fixture_stream", Reason: coverage.Unsupported, Provenance: coverage.DerivedFromTarget})
+	c.Assert(observed.UnmodeledObjects, qt.DeepEquals, []catalog.UnmodeledObject{{
+		Kind: "fixture stream", Reason: "the provider does not describe this object kind",
+	}})
+}
+
+// A read written as a snapshot refuses a kind the provider observed in this
+// database and cannot read: the file would leave out every object of the kind
+// the database holds.
+func TestProviderObservedNotDescribedKindSnapshotRead_FailurePath(t *testing.T) {
+	c := qt.New(t)
+
+	observed, err := snapshotReadOfNotDescribed(c, "observed")
 
 	c.Assert(err, qt.ErrorIs, readscope.ErrSnapshotIncomplete)
 	c.Assert(err, qt.ErrorMatches, `(?s).*a snapshot of the database would leave out what the read could not establish: `+
