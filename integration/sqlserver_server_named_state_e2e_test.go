@@ -191,3 +191,78 @@ func TestMigrationsWidenAColumnUnderASQLServerForeignKeyTheServerNamed_HappyPath
 	c.Assert(synced.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", synced.Stdout, synced.Stderr))
 	c.Assert(synced.Stdout, qt.Contains, "Schemas are synced")
 }
+
+// TestMigrationsWidenAColumnUnderSQLServerForeignKeysOnOneColumn_HappyPath
+// widens t.code and the columns its foreign keys reference, where t holds
+// more than one foreign key on code: two the server named to dbo.u, which
+// the lookup cannot tell apart; one the server named to dbo.u and one to
+// s1.u; or fk_t_code, the name the declaration derives, named by its author,
+// beside one the server named. It generates the migration from one database
+// and applies it to that database and to another, where the server named
+// every key otherwise, with --allow-destructive: a key the declaration does
+// not hold is dropped for good. Each applies, and each database ends synced
+// with the declaration. Counted alone, the twins' drops each expect one key and the
+// first finds two; found by the columns alone, both drops of the keys to two
+// tables take the key to s1.u; and found by its columns, the declaration's
+// key resolves to the server-named one, so both drops take it and the second
+// finds none.
+func TestMigrationsWidenAColumnUnderSQLServerForeignKeysOnOneColumn_HappyPath(t *testing.T) {
+	const (
+		u     = "CREATE TABLE dbo.u (code nvarchar(10) CONSTRAINT pk_u PRIMARY KEY)"
+		t10   = "CREATE TABLE dbo.t (id int CONSTRAINT pk_t PRIMARY KEY, code nvarchar(10))"
+		toU   = "ALTER TABLE dbo.t ADD FOREIGN KEY (code) REFERENCES dbo.u (code)"
+		wideU = "CREATE TABLE dbo.u (code nvarchar(20) CONSTRAINT pk_u PRIMARY KEY);\n"
+		wideT = "CREATE TABLE dbo.t (id int CONSTRAINT pk_t PRIMARY KEY, code nvarchar(20) REFERENCES dbo.u (code));\n"
+	)
+	tests := []struct {
+		name     string
+		schemas  string
+		setup    []string
+		document string
+	}{
+		{name: "twins the server named", schemas: "dbo", setup: []string{u, t10, toU, toU}, document: wideU + wideT},
+		{
+			name: "keys the server named to two tables", schemas: "dbo,s1",
+			setup: []string{
+				"CREATE SCHEMA s1", u, "CREATE TABLE s1.u (code nvarchar(10) CONSTRAINT pk_s1_u PRIMARY KEY)", t10, toU,
+				"ALTER TABLE dbo.t ADD FOREIGN KEY (code) REFERENCES s1.u (code)",
+			},
+			document: "CREATE SCHEMA s1;\n" + wideU + "CREATE TABLE s1.u (code nvarchar(20) CONSTRAINT pk_s1_u PRIMARY KEY);\n" +
+				"CREATE TABLE dbo.t (id int CONSTRAINT pk_t PRIMARY KEY, code nvarchar(20) REFERENCES dbo.u (code),\n" +
+				"  FOREIGN KEY (code) REFERENCES s1.u (code));\n",
+		},
+		{
+			name:     "a key its author named beside one the server named",
+			schemas:  "dbo",
+			setup:    []string{u, t10, "ALTER TABLE dbo.t ADD CONSTRAINT fk_t_code FOREIGN KEY (code) REFERENCES dbo.u (code)", toU},
+			document: wideU + wideT,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			source := sqlServerTableOf(c, test.setup...)
+			target := sqlServerTableOf(c, append([]string{"CREATE TABLE dbo.shift (id int)", "DROP TABLE dbo.shift"}, test.setup...)...)
+			document := filepath.Join(c.TempDir(), "schema.sql")
+			c.Assert(os.WriteFile(document, []byte(test.document), 0o600), qt.IsNil)
+			dir := c.TempDir()
+			generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "generate", "--db-url", source,
+				"--schemas", test.schemas, "--schema-file", document, "--migrations-dir", dir)
+			c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated.Stdout, generated.Stderr))
+
+			upSource := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", source, "--migrations-dir", dir,
+				"--allow-destructive")
+			upTarget := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", target, "--migrations-dir", dir,
+				"--allow-destructive")
+			sourceSynced := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "diff", "--from", source, "--to", document,
+				"--schemas", test.schemas)
+			targetSynced := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "diff", "--from", target, "--to", document,
+				"--schemas", test.schemas)
+
+			c.Assert(upSource.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", upSource.Stdout, upSource.Stderr))
+			c.Assert(upTarget.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", upTarget.Stdout, upTarget.Stderr))
+			c.Assert(sourceSynced.Stdout, qt.Contains, "Schemas are synced", qt.Commentf("stderr:\n%s", sourceSynced.Stderr))
+			c.Assert(targetSynced.Stdout, qt.Contains, "Schemas are synced", qt.Commentf("stderr:\n%s", targetSynced.Stderr))
+		})
+	}
+}
