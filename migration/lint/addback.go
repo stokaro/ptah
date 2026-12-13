@@ -447,24 +447,52 @@ func generatedHeld(scope addBackScope, lookup string, drop sqlserverexec.Generat
 }
 
 // generatedForeignKeyHeld is the foreign key a generated drop finds, as the
-// starting state records it, and whether a state was read that holds one.
-// The batch carries only the key's columns, so what it references and its
-// actions come from the state: a foreign key on those columns that the server
-// named or that carries the name the batch records. Its trust is the state
-// the batch selects, where it selects one, and else the state's.
+// starting state records it, and whether it can be judged. The batch carries
+// only the key's columns, so what it references and its actions come from
+// the state: a foreign key on those columns that the server named or that
+// carries the name the batch records.
+//
+// A table may hold two such keys that reference different tables, and the
+// batch drops whichever it finds, so the drop is judged only where every
+// candidate is the same key, and else stays reported. Its trust is the state
+// the batch selects, where it selects one; else the key counts as unchecked
+// only where every candidate is, as a CHECK does.
 func generatedForeignKeyHeld(scope addBackScope, lookup string, drop sqlserverexec.GeneratedDrop) (lintext.BaselineConstraint, bool) {
 	if lookup == "" {
 		return lintext.BaselineConstraint{}, false
 	}
 	columns := normalizedIdents(drop.Columns)
-	held, found := scope.state.FindTableConstraint(lookup, func(constraint lintext.BaselineConstraint) bool {
+	candidate := func(constraint lintext.BaselineConstraint) bool {
 		return constraint.Kind == lintext.BaselineForeignKey && slices.Equal(normalizedIdents(constraint.Columns), columns) &&
 			(constraint.GeneratedName || drop.Name != "" && lintkit.NormalizeIdent(constraint.Name) == lintkit.NormalizeIdent(drop.Name))
+	}
+	held, found := scope.state.FindTableConstraint(lookup, candidate)
+	if !found {
+		return lintext.BaselineConstraint{}, false
+	}
+	if _, other := scope.state.FindTableConstraint(lookup, func(constraint lintext.BaselineConstraint) bool {
+		return candidate(constraint) && !sameKeyTarget(scope, constraint, held)
+	}); other {
+		return lintext.BaselineConstraint{}, false
+	}
+	_, trusted := scope.state.FindTableConstraint(lookup, func(constraint lintext.BaselineConstraint) bool {
+		return candidate(constraint) && !constraint.NotValid
 	})
-	if found && drop.State != nil {
+	held.NotValid = !trusted
+	if drop.State != nil {
 		held.NotValid = drop.State.Disabled || drop.State.Untrusted
 	}
-	return held, found
+	return held, true
+}
+
+// sameKeyTarget reports whether two foreign keys of one table reference the
+// same table and columns with the same actions and MATCH type, the parts
+// [restoresForeignKey] compares an add-back on.
+func sameKeyTarget(scope addBackScope, a, b lintext.BaselineConstraint) bool {
+	return scope.heldReferencedKey(a) == scope.heldReferencedKey(b) &&
+		slices.Equal(normalizedIdents(a.ForeignColumns), normalizedIdents(b.ForeignColumns)) &&
+		referentialAction(a.OnDelete) == referentialAction(b.OnDelete) && referentialAction(a.OnUpdate) == referentialAction(b.OnUpdate) &&
+		matchType(a.Match) == matchType(b.Match)
 }
 
 // heldIn is the constraint r drops as state records it on the table lookup

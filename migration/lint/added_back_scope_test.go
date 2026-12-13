@@ -460,6 +460,13 @@ var (
 		ForeignSchema: "dbo", ForeignTable: "u", ForeignColumns: []string{"id"}, OnDelete: "NO ACTION", OnUpdate: "NO ACTION",
 		GeneratedName: true,
 	}
+	// heldServerNamedForeignKeyToV is a second foreign key the server named
+	// on t.u_id, which references dbo.v.
+	heldServerNamedForeignKeyToV = lintext.BaselineConstraint{
+		Version: 2, Table: "t", Name: "FK__t__u_id__5BC9C9F1", Kind: lintext.BaselineForeignKey, Columns: []string{"u_id"},
+		ForeignSchema: "dbo", ForeignTable: "v", ForeignColumns: []string{"id"}, OnDelete: "NO ACTION", OnUpdate: "NO ACTION",
+		GeneratedName: true,
+	}
 )
 
 // TestAnalyzeFS_GeneratedDropAddedBack_HappyPath pins the drops SQL Server
@@ -469,7 +476,8 @@ var (
 // state judges it too. A CHECK the batch selects disabled, or the state holds
 // unchecked, may come back unchecked. A primary key comes back on the columns
 // the state holds for it, and a foreign key, found by its columns, comes back
-// on them with the referenced table and columns the state holds for it.
+// on them with the referenced table and columns the state holds for it, and
+// unchecked where the batch selects it disabled or the state holds it so.
 func TestAnalyzeFS_GeneratedDropAddedBack_HappyPath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -514,6 +522,15 @@ func TestAnalyzeFS_GeneratedDropAddedBack_HappyPath(t *testing.T) {
 			sql: generatedDisabledForeignKey + "\nALTER TABLE [dbo].[t] WITH NOCHECK ADD FOREIGN KEY ([u_id]) REFERENCES [dbo].[u] ([id]);\n" +
 				disableForeignKey,
 		},
+		{
+			name: "a foreign key the state holds unchecked, added back unchecked",
+			options: readIn("sqlserver", "dbo", lintext.BaselineConstraint{
+				Version: 2, Table: "t", Name: "FK__t__u_id__4AB81AF0", Kind: lintext.BaselineForeignKey, Columns: []string{"u_id"},
+				ForeignSchema: "dbo", ForeignTable: "u", ForeignColumns: []string{"id"}, OnDelete: "NO ACTION", OnUpdate: "NO ACTION",
+				GeneratedName: true, NotValid: true,
+			}),
+			sql: generatedForeignKey + "\nALTER TABLE [dbo].[t] WITH NOCHECK ADD FOREIGN KEY ([u_id]) REFERENCES [dbo].[u] ([id]);",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -532,8 +549,10 @@ func TestAnalyzeFS_GeneratedDropAddedBack_HappyPath(t *testing.T) {
 // trust nothing read, one added before the drop, twins of which one comes back, a CHECK added under a
 // name the file drops, which is that drop's add-back, a primary key whose
 // columns no state carries or the state holds otherwise, and a foreign key
-// that no state carries, that comes back referencing another table, or that
-// comes back unchecked where the state holds it trusted.
+// that no state carries, that comes back referencing another table, that
+// comes back unchecked where the state holds it trusted, or that the state
+// cannot tell from a second server-named key on its columns that references
+// another table, which the batch may drop instead.
 func TestAnalyzeFS_GeneratedDropAddedBack_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -607,6 +626,22 @@ func TestAnalyzeFS_GeneratedDropAddedBack_FailurePath(t *testing.T) {
 			options: readIn("sqlserver", "dbo", heldServerNamedForeignKey),
 			sql:     generatedForeignKey + "\nALTER TABLE [dbo].[t] WITH NOCHECK ADD FOREIGN KEY ([u_id]) REFERENCES [dbo].[u] ([id]);",
 			want:    []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "one of two foreign keys on its columns that reference different tables",
+			options: readIn("sqlserver", "dbo", heldServerNamedForeignKey, heldServerNamedForeignKeyToV),
+			sql:     generatedForeignKey + "\nALTER TABLE [dbo].[t] ADD FOREIGN KEY ([u_id]) REFERENCES [dbo].[u] ([id]);",
+			want:    []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name: "a foreign key twin of a trusted one added back unchecked",
+			options: readIn("sqlserver", "dbo", heldServerNamedForeignKey, lintext.BaselineConstraint{
+				Version: 2, Table: "t", Name: "FK__t__u_id__5BC9C9F1", Kind: lintext.BaselineForeignKey, Columns: []string{"u_id"},
+				ForeignSchema: "dbo", ForeignTable: "u", ForeignColumns: []string{"id"}, OnDelete: "NO ACTION", OnUpdate: "NO ACTION",
+				GeneratedName: true, NotValid: true,
+			}),
+			sql:  generatedForeignKey + "\nALTER TABLE [dbo].[t] WITH NOCHECK ADD FOREIGN KEY ([u_id]) REFERENCES [dbo].[u] ([id]);",
+			want: []string{"integrity/drop-untyped-constraint"},
 		},
 	}
 	for _, test := range tests {
