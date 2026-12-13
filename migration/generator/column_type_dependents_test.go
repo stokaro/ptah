@@ -1323,6 +1323,31 @@ func TestColumnTypeChangeUnderAUserNamedKeyBesideAServerNamedTwin_HappyPath(t *t
 	c.Assert(foreignKeyLookups(plan.Forward.Nodes), qt.DeepEquals, []string{"FK__t__code__4AB81AF0 (code) REFERENCES u"})
 }
 
+// TestColumnTypeChangeUnderAKeyDeclaredByTheServersName_HappyPath widens
+// t.code where the database holds two foreign keys the server named on it to
+// u, and the declaration names one of them, FK__t__code__4AB81AF0, and leaves
+// another unnamed. The named declaration takes its key by name; the unnamed one
+// takes the other key, never the one already taken, so each key is dropped
+// once. Taking the first key again, the plan drops it twice and the second
+// lookup finds none.
+func TestColumnTypeChangeUnderAKeyDeclaredByTheServersName_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	desired, current := widenedKeyTables(false)
+	desired.Constraints = []schemamodel.Constraint{{
+		Name: "FK__t__code__4AB81AF0", Type: "FOREIGN KEY", Table: "t", Columns: []string{"code"},
+		ForeignTable: "u", ForeignColumns: []string{"code"},
+	}}
+	current.Constraints = []catalog.Constraint{
+		heldForeignKey("FK__t__code__4AB81AF0", "u", true), heldForeignKey("FK__t__code__5BC9C9F1", "u", true),
+	}
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(foreignKeyLookups(plan.Forward.Nodes), qt.DeepEquals, []string{
+		"FK__t__code__4AB81AF0 (code) REFERENCES u, twins 1, kept 0", "FK__t__code__5BC9C9F1 (code) REFERENCES u, twins 1, kept 0",
+	})
+}
+
 // TestRemovalOfServerNamedForeignKeysOnOneColumn_HappyPath removes, with no
 // column change, the foreign keys the server named from t.code. Two keys to
 // one table are twins the lookup cannot tell apart, so each removal counts

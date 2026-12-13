@@ -93,6 +93,14 @@ A URL that pins no `search_path` can still resolve to a schema other than
 resolves to `app` in a database that holds a schema `app`, and to `public` in
 one that does not. The rules below apply to such a connection.
 
+The migration history stays in the schema that holds it. A migration that
+creates the schema named after the connecting role moves the current schema
+there for every later session, so `ptah migrations up` names the schema of its
+history tables in every statement: where `"$user"` gives the current schema and
+that schema holds no history, the history stays in the first schema of the path
+that holds one. A schema the URL's `search_path` names explicitly, such as
+`tenant1` in `search_path=tenant1,public`, keeps a history of its own.
+
 A desired name written without a schema is placed in one schema before the
 comparison, and every statement the plan writes names its schema:
 `CREATE TABLE notes` is planned as `CREATE TABLE "public"."notes"`. A drop or an

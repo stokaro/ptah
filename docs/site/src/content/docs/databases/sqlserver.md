@@ -55,6 +55,12 @@ it reaches `dbo.u` beside a table `s1.u`, and for a user whose default schema
 `app` holds no `u` it reaches `dbo.u` too. Ptah writes the reference as the
 file writes it and compares the key with the table of the first of those
 schemas that declares one. Write `s1.u` to reference the table of `s1`.
+Names compare under the catalog collation, as the server compares them: under
+the default, case-insensitive collation `REFERENCES u` reaches a declared
+`dbo.U`, and under a case-sensitive or binary one it does not. Where no schema
+of that order declares the table, the refusal names the schemas in the order
+the server tries them, such as `app, dbo` for a user whose default schema is
+`app`.
 
 A reference written with a schema keeps it:
 `REFERENCES dbo.u` stays `[dbo].[u]` for a table declared as `u`, since a user
@@ -70,6 +76,13 @@ refuses a desired schema that writes a table, a view, a routine or a sequence
 without a schema through it, naming each name and both schemas. Qualify the
 names, or leave the parameter out for a user whose default schema is the one
 to read.
+
+`ptah schema diff` through such a URL reads that schema alone and compares a
+table the desired schema declares in another schema as absent. Where the
+desired schema declares, in the schema read, a foreign key to a table it
+declares in another schema, the diff is refused, since the plan would create a
+table the key already references, and the refusal names the schemas to pass to
+`--schemas`.
 
 A dev database works in a schema by the same rule, and a rehearsal needs the
 dev database to read the target's schema and to create an unqualified name
@@ -1005,7 +1018,7 @@ by the name it read. It looks the name up when it runs: the `CHECK` of the table
 whose definition `sys.check_constraints` holds as the one read, such as
 `([n]>(0))`, compared exactly whatever the database's collation, the table's
 primary key, or the foreign key of the table on exactly the columns read, in key
-order, whatever it references. The file then runs on a staging or production copy
+order, that references the table read. The file then runs on a staging or production copy
 as on the database it was generated against.
 
 The lookup reads the constraints marked `is_system_named` and the one that holds
@@ -1339,7 +1352,8 @@ of that definition the server named is untrusted in the state. A `CHECK` of
 the same definition that a user named does not count.
 
 A primary key the server named comes back on the columns the state holds for
-it. A foreign key the server named is found by its columns, and comes back on
+it. A foreign key the server named is found by its columns and the table it
+references, and comes back on
 them with the table, the columns and the actions the state holds for it, so a
 run that reads no state keeps its drop reported.
 

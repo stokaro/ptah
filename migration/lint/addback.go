@@ -218,7 +218,7 @@ func addsToTheTableLater(file *File, index int, table string) []constraintRef {
 	var adds []constraintRef
 	for i := index + 1; i < len(file.Statements) && !breaksAddBack(&file.Statements[i], table); i++ {
 		later := &file.Statements[i]
-		if lintkit.IsAlterTable(later.Words) && !alterTableOnly(later.Words) &&
+		if lintkit.IsAlterTable(later.Words) &&
 			lastComponent(lintkit.AlterTableReference(later.Words, later.sourceWords).Normalized) == lastComponent(table) {
 			adds = append(adds, addedConstraints(later)...)
 		}
@@ -253,7 +253,7 @@ func laterAdds(file *File, index int, scope addBackScope, table string) []laterA
 	var adds []laterAdd
 	for i := index + 1; i < len(file.Statements) && !breaksAddBack(&file.Statements[i], table); i++ {
 		later := &file.Statements[i]
-		if !lintkit.IsAlterTable(later.Words) || alterTableOnly(later.Words) {
+		if !lintkit.IsAlterTable(later.Words) {
 			continue
 		}
 		owner := lintkit.AlterTableReference(later.Words, later.sourceWords).Normalized
@@ -282,6 +282,11 @@ func laterAdds(file *File, index int, scope addBackScope, table string) []laterA
 // that set a comment, and the lookup batches Ptah writes for SQL Server
 // ([sqlserverexec]). A drop with anything else before its add-back stays
 // reported, which over-reports and never lets a loss through.
+//
+// The search for an add-back asks this of each statement before it reads the
+// statement as an add-back, so an ALTER TABLE ONLY that adds the constraint
+// back ends the search unread: on a partitioned or inherited table it adds
+// the constraint to the parent alone, and the partitions keep none.
 func breaksAddBack(stmt *Statement, table string) bool {
 	return !allowedBetweenDropAndAddBack(stmt) || replacesTable(stmt, table)
 }

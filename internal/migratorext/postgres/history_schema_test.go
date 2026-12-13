@@ -109,6 +109,11 @@ func TestHistorySchema_HappyPath(t *testing.T) {
 			want:    "public", wantAsked: 2,
 		},
 		{
+			name:    "a quoted name with a comma that names the current schema",
+			session: historySession{current: "Ap,p", role: "Ap,p", path: `"Ap,p", "$user", public`, holding: "public"},
+			want:    "Ap,p", wantAsked: 1,
+		},
+		{
 			name:    "an unquoted entry folds to lower case",
 			session: historySession{current: "app", role: "app", path: `APP, "$user"`, holding: "public"},
 			want:    "app", wantAsked: 1,
