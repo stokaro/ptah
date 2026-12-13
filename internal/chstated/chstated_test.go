@@ -62,10 +62,11 @@ func oneView(knowledge schemaext.Knowledge) []schemaext.SubjectCoverage {
 	}}
 }
 
-// TestRequireIndexes_HappyPath passes a read that established the skipping
+// TestRequireIndexesPart_HappyPath asks [chstated.Require] for the
+// [chstated.Indexes] part and passes a read that established the skipping
 // indexes, and one that carries no ClickHouse index record, such as a read of
 // another dialect.
-func TestRequireIndexes_HappyPath(t *testing.T) {
+func TestRequireIndexesPart_HappyPath(t *testing.T) {
 	t.Run("established", func(t *testing.T) {
 		c := qt.New(t)
 		c.Assert(chstated.Require(indexCoverage(c, schemaext.Knowledge{State: schemaext.Complete}), "a SQL document", chstated.Indexes), qt.IsNil)
@@ -76,10 +77,11 @@ func TestRequireIndexes_HappyPath(t *testing.T) {
 	})
 }
 
-// TestRequireIndexes_FailurePath refuses a read whose skipping indexes are
+// TestRequireIndexesPart_FailurePath asks [chstated.Require] for the
+// [chstated.Indexes] part and refuses a read whose skipping indexes are
 // unknown, naming the reason, the format and, for a refusal of the account,
 // the table to grant SELECT on.
-func TestRequireIndexes_FailurePath(t *testing.T) {
+func TestRequireIndexesPart_FailurePath(t *testing.T) {
 	tests := []struct {
 		name      string
 		knowledge schemaext.Knowledge
@@ -118,18 +120,20 @@ func TestRequireIndexes_FailurePath(t *testing.T) {
 	}
 }
 
-// TestRequireSchedules_HappyPath passes a read that established every
+// TestRequireSchedulesPart_HappyPath asks [chstated.Require] for the
+// [chstated.Schedules] part and passes a read that established every
 // schedule.
-func TestRequireSchedules_HappyPath(t *testing.T) {
+func TestRequireSchedulesPart_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	complete := schemaext.Knowledge{State: schemaext.Complete}
 	known := must.Must(chschema.RefreshCoverage(schemaext.Observed, complete, oneView(complete)))
 	c.Assert(chstated.Require(known, "a SQL document", chstated.Schedules), qt.IsNil)
 }
 
-// TestRequireSchedules_FailurePath refuses a read that could not establish
+// TestRequireSchedulesPart_FailurePath asks [chstated.Require] for the
+// [chstated.Schedules] part and refuses a read that could not establish
 // the schedules as a whole, or one view's.
-func TestRequireSchedules_FailurePath(t *testing.T) {
+func TestRequireSchedulesPart_FailurePath(t *testing.T) {
 	complete := schemaext.Knowledge{State: schemaext.Complete}
 	refused := schemaext.Knowledge{State: schemaext.Uninspected,
 		Reason: "the account may not read system.view_refreshes, so which views refresh on a schedule is unknown"}

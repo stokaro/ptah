@@ -166,6 +166,43 @@ func TestIntrospectRefusesGoFilesWithoutTheSkippingIndexesE2E(t *testing.T) {
 	}
 }
 
+// An account the server refuses both system.data_skipping_indices and
+// system.view_refreshes gets one refusal from introspect that names both
+// parts, so its owner grants both tables after one run, and no Go file. The
+// database holds a skipping index and a refreshable view.
+func TestIntrospectNamesEveryPartItCouldNotEstablishE2E(t *testing.T) {
+	for _, server := range []struct {
+		name   string
+		engine dbtarget.Engine
+	}{{name: "26.11", engine: dbtarget.ClickHouse}, {name: "24.10", engine: dbtarget.ClickHouse2410}} {
+		engine := server.engine
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, engine)
+			database := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			for _, statement := range []string{
+				indexedTable,
+				"CREATE MATERIALIZED VIEW mv REFRESH EVERY 1 HOUR ENGINE = MergeTree ORDER BY x AS SELECT x FROM t",
+			} {
+				_, err := connectDevDialect(c, database).ExecContext(c.Context(), statement)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+			}
+			names := grantedDevUser(c, adminURL, databaseNameOf(c, database), introspectUser)
+			out := filepath.Join(c.TempDir(), "models")
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"introspect", "--db-url", connectedAs(c, database, names.Replace("{user}")), "--out", out, "--single-file")
+
+			c.Assert(got.ExitCode, qt.Equals, 2, historyComment(got))
+			c.Assert(got.Stderr, qt.Contains, "its refresh schedule was not captured (the account may not read system.view_refreshes")
+			c.Assert(got.Stderr, qt.Contains, "; and ClickHouse skipping indexes were not captured (the account may not read "+
+				"system.data_skipping_indices")
+			_, err := os.Stat(out)
+			c.Assert(err, qt.ErrorIs, fs.ErrNotExist)
+		})
+	}
+}
+
 // The control: the same account granted SELECT on
 // system.data_skipping_indices gets the Go file with the index.
 func TestIntrospectWritesTheSkippingIndexOfAnAccountThatReadsItE2E(t *testing.T) {

@@ -2149,8 +2149,9 @@ drop them.
 
 `ptah introspect` refuses before it writes a file, and an export that also
 misses the refresh schedules names both parts. HCL and Go output write the
-settings as ClickHouse platform properties. A ClickHouse `ADD INDEX` or
-`DROP INDEX` operation sent to another target is refused. See the
+type and the granularity of a skipping index as ClickHouse platform properties.
+A ClickHouse `ADD INDEX` or `DROP INDEX` operation sent to another target is
+refused. See the
 [ClickHouse skipping-index reference](https://clickhouse.com/docs/reference/statements/alter/skipping-index).
 
 A secondary index declaring a PostgreSQL or MySQL access method is refused the
