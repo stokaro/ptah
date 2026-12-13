@@ -409,7 +409,8 @@ func TestGuard_AcceptsTheBatchesTheRendererWrites(t *testing.T) {
 }
 
 // TestGuard_RefusesASetThatStopsTheSessionRunning_FailurePath pins that a SET
-// turning on NOEXEC, PARSEONLY or FMTONLY is refused whatever the run trusts:
+// turning on NOEXEC, PARSEONLY, FMTONLY, SHOWPLAN_XML, SHOWPLAN_ALL or
+// SHOWPLAN_TEXT is refused whatever the run trusts:
 // the session then runs nothing after it, the replay's cleanup included, and
 // the cleanup reads an empty catalog.
 func TestGuard_RefusesASetThatStopsTheSessionRunning_FailurePath(t *testing.T) {
@@ -421,6 +422,10 @@ func TestGuard_RefusesASetThatStopsTheSessionRunning_FailurePath(t *testing.T) {
 		{name: "NOEXEC", statement: "SET NOEXEC ON", operation: "SET NOEXEC ON"},
 		{name: "PARSEONLY", statement: "SET PARSEONLY ON", operation: "SET PARSEONLY ON"},
 		{name: "FMTONLY", statement: "SET FMTONLY ON", operation: "SET FMTONLY ON"},
+		{name: "SHOWPLAN_XML", statement: "SET SHOWPLAN_XML ON", operation: "SET SHOWPLAN_XML ON"},
+		{name: "SHOWPLAN_ALL", statement: "SET SHOWPLAN_ALL ON", operation: "SET SHOWPLAN_ALL ON"},
+		{name: "SHOWPLAN_TEXT", statement: "SET SHOWPLAN_TEXT ON", operation: "SET SHOWPLAN_TEXT ON"},
+		{name: "SHOWPLAN_TEXT in lower case", statement: "set showplan_text on", operation: "SET SHOWPLAN_TEXT ON"},
 		{name: "NOEXEC in a list", statement: "SET ANSI_NULLS, NOEXEC ON", operation: "SET NOEXEC ON"},
 		{name: "NOEXEC after a statement", statement: "ALTER TABLE dbo.t DROP CONSTRAINT ck SET NOEXEC ON", operation: "SET NOEXEC ON"},
 	}
@@ -437,9 +442,12 @@ func TestGuard_RefusesASetThatStopsTheSessionRunning_FailurePath(t *testing.T) {
 
 // TestGuard_AcceptsASetThatKeepsTheSessionRunning_HappyPath is the control
 // for the refusal above: the same options turned off, and other options, are
-// replayed.
+// replayed. The STATISTICS options run each statement and report on it.
 func TestGuard_AcceptsASetThatKeepsTheSessionRunning_HappyPath(t *testing.T) {
-	statements := []string{"SET NOEXEC OFF", "SET PARSEONLY OFF", "SET ANSI_NULLS ON", "SET XACT_ABORT ON", "SET NOCOUNT, ANSI_WARNINGS ON"}
+	statements := []string{
+		"SET NOEXEC OFF", "SET PARSEONLY OFF", "SET SHOWPLAN_XML OFF", "SET ANSI_NULLS ON", "SET XACT_ABORT ON",
+		"SET NOCOUNT, ANSI_WARNINGS ON", "SET STATISTICS XML ON", "SET STATISTICS PROFILE ON",
+	}
 	for _, statement := range statements {
 		t.Run(statement, func(t *testing.T) {
 			c := qt.New(t)

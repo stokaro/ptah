@@ -382,18 +382,23 @@ func TestMigrationsRefuseASQLServerAddBackAfterAStatementOffTheList_FailurePath(
 	}
 }
 
-// TestMigrationsLintRefusesToReplayASQLServerSetNoexec_FailurePath lints,
-// with a dev database, a file that drops a CHECK and adds it back after SET
-// NOEXEC ON, which leaves the add-back unrun. The dev replay refuses the SET,
+// TestMigrationsLintRefusesToReplayASQLServerSetThatStopsTheSession_FailurePath lints,
+// with a dev database, a file that drops a CHECK and adds it back after a SET
+// that stops the session running statements: NOEXEC, or one of the SHOWPLAN
+// options, which leave the add-back unrun. The dev replay refuses the SET,
 // which would leave its own cleanup unrun too, and migrations lint fails on
 // the refusal.
-func TestMigrationsLintRefusesToReplayASQLServerSetNoexec_FailurePath(t *testing.T) {
-	c := qt.New(t)
-	dir := lintDirectory(c, "CREATE TABLE dbo.t (id int PRIMARY KEY, n int NULL, CONSTRAINT ck_n CHECK (n > 0));\n",
-		"ALTER TABLE t DROP CONSTRAINT ck_n;\nSET NOEXEC ON;\nALTER TABLE t ADD CONSTRAINT ck_n CHECK (([n]>(0)));\n")
+func TestMigrationsLintRefusesToReplayASQLServerSetThatStopsTheSession_FailurePath(t *testing.T) {
+	for _, option := range []string{"NOEXEC", "SHOWPLAN_XML", "SHOWPLAN_ALL", "SHOWPLAN_TEXT"} {
+		t.Run(option, func(t *testing.T) {
+			c := qt.New(t)
+			dir := lintDirectory(c, "CREATE TABLE dbo.t (id int PRIMARY KEY, n int NULL, CONSTRAINT ck_n CHECK (n > 0));\n",
+				"ALTER TABLE t DROP CONSTRAINT ck_n;\nSET "+option+" ON;\nALTER TABLE t ADD CONSTRAINT ck_n CHECK (([n]>(0)));\n")
 
-	lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
+			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
 
-	c.Assert(lint.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", lint.Stdout))
-	c.Assert(lint.Stdout+lint.Stderr, qt.Contains, "sqlserver migration replay rejects SET NOEXEC ON")
+			c.Assert(lint.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", lint.Stdout))
+			c.Assert(lint.Stdout+lint.Stderr, qt.Contains, "sqlserver migration replay rejects SET "+option+" ON")
+		})
+	}
 }
