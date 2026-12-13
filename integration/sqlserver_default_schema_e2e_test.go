@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -114,4 +115,45 @@ func TestSchemaDiffSQLServerSaysNothingOfADatabaseHoldingOnlyDboE2E(t *testing.T
 	c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 	c.Assert(got.Stdout, qt.Contains, "CREATE TABLE [app].[t1]")
 	c.Assert(got.Stderr, qt.Not(qt.Contains), "Note:")
+}
+
+// TestSchemaDiffSQLServerRefusesAKeyBeyondTheSchemaItReadE2E diffs a database
+// holding dbo.u and s1.t, whose key references dbo.u, through a URL naming
+// schema s1, against a file declaring both, the key written as REFERENCES u.
+// The server reads u in s1 and then in dbo, so the key references dbo.u,
+// which the read at s1 alone leaves out: the diff is refused and names the
+// schemas to pass. Read as absent, dbo.u gets a CREATE TABLE that fails on
+// this database. With --schemas naming both, the diff finds nothing to do.
+func TestSchemaDiffSQLServerRefusesAKeyBeyondTheSchemaItReadE2E(t *testing.T) {
+	c := qt.New(t)
+	dbURL := sqlServerRoleScratchDatabase(c)
+	conn := connectDevDialect(c, dbURL)
+	for _, batch := range []string{
+		"CREATE SCHEMA s1",
+		"CREATE TABLE dbo.u (id INT NOT NULL PRIMARY KEY)",
+		"CREATE TABLE s1.t (id INT NOT NULL PRIMARY KEY, u_id INT NULL, CONSTRAINT fk_t_u FOREIGN KEY (u_id) REFERENCES dbo.u (id))",
+	} {
+		_, err := conn.ExecContext(c.Context(), batch)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", batch))
+	}
+	parsed, err := url.Parse(dbURL)
+	c.Assert(err, qt.IsNil)
+	query := parsed.Query()
+	query.Set("schema", "s1")
+	parsed.RawQuery = query.Encode()
+	schema := filepath.Join(c.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(schema, []byte("CREATE TABLE dbo.u (id INT NOT NULL PRIMARY KEY);\nGO\n"+
+		"CREATE TABLE s1.t (id INT NOT NULL PRIMARY KEY, u_id INT NULL, CONSTRAINT fk_t_u FOREIGN KEY (u_id) REFERENCES u (id));\nGO\n"), 0o600), qt.IsNil)
+
+	refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute},
+		"schema", "diff", "--from", parsed.String(), "--to", schema)
+	both := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute},
+		"schema", "diff", "--from", parsed.String(), "--to", schema, "--schemas", "s1,dbo")
+
+	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", refused.Stdout))
+	c.Assert(refused.Stdout, qt.Not(qt.Contains), "CREATE TABLE")
+	c.Assert(refused.Stderr, qt.Contains, `--to declares s1.t with a foreign key to dbo.u, in schema "dbo", and the --from database `+
+		`was read at schema "s1" alone, so the plan would create dbo.u: pass --schemas s1,dbo to compare both`)
+	c.Assert(both.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", both.Stdout, both.Stderr))
+	c.Assert(both.Stdout, qt.Equals, "Schemas are synced, no changes to be made.\n")
 }

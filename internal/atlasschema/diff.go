@@ -57,6 +57,7 @@ import (
 	"ptah.run/internal/schemavalidate"
 	"ptah.run/internal/servertarget"
 	"ptah.run/internal/sqlitevirtual"
+	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
 	"ptah.run/internal/urlname"
@@ -950,6 +951,9 @@ func diffResolvedStates(
 		ReportOmitted(opts.Diagnostics, omitted)
 	}
 	noteOneSchemaReads(opts, dialect, fromState, toState)
+	if err := refuseReferencesBeyondOneSchemaReads(oneSchemaReads(dialect, opts.Schemas, fromState, toState)); err != nil {
+		return comparedDiff{}, err
+	}
 	return comparedDiff{
 		compared: compared,
 		diff:     diff,
@@ -1045,6 +1049,11 @@ func diffComparisonLimits(fromState, toState atlassource.State, from, to *catalo
 type oneSchemaRead struct {
 	side, other, schema string
 	beyond              []string
+	// declared is the other side's desired state, and references is how the
+	// database side's server reads a reference written without a schema
+	// ([refuseReferencesBeyondOneSchemaReads]).
+	declared   *schemamodel.Database
+	references tablelookup.Scope
 }
 
 // oneSchemaReads names each database side of a diff read at one schema of a
@@ -1081,7 +1090,13 @@ func oneSchemaReads(dialect string, requested []string, fromState, toState atlas
 		if state.DB != nil && state.DB.SchemasOutOfScope != nil && len(state.DB.SchemasOutOfScope) == 0 {
 			continue
 		}
-		read := oneSchemaRead{side: side.name, other: side.otherName, schema: state.DefaultSchema}
+		read := oneSchemaRead{
+			side: side.name, other: side.otherName, schema: state.DefaultSchema,
+			declared: side.other.Schema, references: tablelookup.ScopeOf(dialect, state.DefaultSchema),
+		}
+		if state.IdentifierSemantics != nil {
+			read.references = tablelookup.SessionScopeOf(dialect, *state.IdentifierSemantics)
+		}
 		// A declaration DeclaredSchemaNames cannot read names no schema here;
 		// the comparison that follows refuses it.
 		declared, _ := schemascope.DeclaredSchemaNames(side.other.Schema)
