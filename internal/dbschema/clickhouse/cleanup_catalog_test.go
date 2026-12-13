@@ -2,7 +2,6 @@ package clickhouse_test
 
 import (
 	"database/sql/driver"
-	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -56,21 +55,15 @@ func TestCleanupCatalogObjects_HappyPath(t *testing.T) {
 				},
 			},
 		},
-		{
-			sql:  cleanupObjectsQuery,
-			args: args,
-			result: dbtest.QueryResult{
-				Columns: cleanupObjectsColumns,
-				Rows: [][]driver.Value{
-					cleanupRow(".inner_id.u1", "MergeTree", "CREATE TABLE ptah_test.`.inner_id.u1` (id UInt64) ENGINE = MergeTree ORDER BY id"),
-					cleanupRow(".inner_id.u3", "MergeTree", "CREATE TABLE ptah_test.`.inner_id.u3` (id UInt64) ENGINE = MergeTree ORDER BY id"),
-					withUUID(cleanupRow("crafted", "MaterializedView", "CREATE MATERIALIZED VIEW ptah_test.crafted TO ptah_test.`.inner_id.u3` (`id` UInt64) AS SELECT id FROM ptah_test.t"), "u3"),
-					withUUID(cleanupRow("mv", "MaterializedView", "CREATE MATERIALIZED VIEW ptah_test.mv (id UInt64) ENGINE = MergeTree ORDER BY id AS SELECT id FROM ptah_test.t"), "u1"),
-					cleanupRow("t", "MergeTree", "CREATE TABLE ptah_test.t (id UInt64) ENGINE = MergeTree ORDER BY id"),
-				},
-			},
-		},
 	}
+	queries = append(queries, cleanupQueries("ptah_test",
+		withUUID(cleanupRow(".inner_id.u1", "MergeTree", "CREATE TABLE ptah_test.`.inner_id.u1` (id UInt64) ENGINE = MergeTree ORDER BY id"), "s1"),
+		withUUID(cleanupRow(".inner_id.u3", "MergeTree", "CREATE TABLE ptah_test.`.inner_id.u3` (id UInt64) ENGINE = MergeTree ORDER BY id"), "s3"),
+		withUUID(cleanupRow("crafted", "MaterializedView", "CREATE MATERIALIZED VIEW ptah_test.crafted TO ptah_test.`.inner_id.u3` (`id` UInt64) AS SELECT id FROM ptah_test.t"), "u3"),
+		storedAs(withUUID(cleanupRow("mv", "MaterializedView", "CREATE MATERIALIZED VIEW ptah_test.mv (id UInt64) ENGINE = MergeTree ORDER BY id AS SELECT id FROM ptah_test.t"), "u1"),
+			"CREATE MATERIALIZED VIEW ptah_test.mv UUID 'u1' TO INNER UUID 's1' (id UInt64) ENGINE = MergeTree ORDER BY id AS SELECT id FROM ptah_test.t"),
+		cleanupRow("t", "MergeTree", "CREATE TABLE ptah_test.t (id UInt64) ENGINE = MergeTree ORDER BY id"),
+	)...)
 	db := openClickHouseSQLMock(t, c, queries, nil)
 
 	objects, err := clickhouse.NewClickHouseWriter(db.SQL, "ptah_test").CleanupCatalog().Objects(t.Context(), db.SQL, "ptah_test")
@@ -104,12 +97,8 @@ func TestCleanupCatalogObjects_HappyPathOrdinary(t *testing.T) {
 			args:   args,
 			result: dbtest.QueryResult{Columns: []string{"database", "name", "engine", "create_table_query"}},
 		},
-		{
-			sql:    cleanupObjectsQuery,
-			args:   args,
-			result: dbtest.QueryResult{Columns: cleanupObjectsColumns, Rows: ordinaryViewRows()},
-		},
 	}
+	queries = append(queries, cleanupQueries("ptah_test", ordinaryViewRows()...)...)
 	db := openClickHouseSQLMock(t, c, queries, nil)
 
 	objects, err := clickhouse.NewClickHouseWriter(db.SQL, "ptah_test").CleanupCatalog().Objects(t.Context(), db.SQL, "ptah_test")
@@ -139,21 +128,16 @@ func TestCleanupCatalogObjects_HappyPathViewNamedLikeAKeyword(t *testing.T) {
 			args:   args,
 			result: dbtest.QueryResult{Columns: []string{"database", "name", "engine", "create_table_query"}},
 		},
-		{
-			sql:  cleanupObjectsQuery,
-			args: args,
-			result: dbtest.QueryResult{
-				Columns: cleanupObjectsColumns,
-				Rows: [][]driver.Value{
-					inDatabase(cleanupRow(".inner_id.u1", "MergeTree", "CREATE TABLE to.`.inner_id.u1` (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192"), "to"),
-					inDatabase(cleanupRow(".inner_id.u2", "MergeTree", "CREATE TABLE to.`.inner_id.u2` (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192"), "to"),
-					inDatabase(withUUID(cleanupRow("as", "MaterializedView", "CREATE MATERIALIZED VIEW to.as (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192 AS SELECT x FROM to.src"), "u1"), "to"),
-					inDatabase(cleanupRow("src", "MergeTree", "CREATE TABLE to.src (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192"), "to"),
-					inDatabase(withUUID(cleanupRow("to", "MaterializedView", "CREATE MATERIALIZED VIEW to.to (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192 AS SELECT x FROM to.src"), "u2"), "to"),
-				},
-			},
-		},
 	}
+	queries = append(queries, cleanupQueries("to",
+		inDatabase(withUUID(cleanupRow(".inner_id.u1", "MergeTree", "CREATE TABLE to.`.inner_id.u1` (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192"), "s1"), "to"),
+		inDatabase(withUUID(cleanupRow(".inner_id.u2", "MergeTree", "CREATE TABLE to.`.inner_id.u2` (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192"), "s2"), "to"),
+		inDatabase(storedAs(withUUID(cleanupRow("as", "MaterializedView", "CREATE MATERIALIZED VIEW to.as (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192 AS SELECT x FROM to.src"), "u1"),
+			"CREATE MATERIALIZED VIEW to.as UUID 'u1' TO INNER UUID 's1' (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192 AS SELECT x FROM to.src"), "to"),
+		inDatabase(cleanupRow("src", "MergeTree", "CREATE TABLE to.src (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192"), "to"),
+		inDatabase(storedAs(withUUID(cleanupRow("to", "MaterializedView", "CREATE MATERIALIZED VIEW to.to (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192 AS SELECT x FROM to.src"), "u2"),
+			"CREATE MATERIALIZED VIEW to.to UUID 'u2' TO INNER UUID 's2' (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192 AS SELECT x FROM to.src"), "to"),
+	)...)
 	db := openClickHouseSQLMock(t, c, queries, nil)
 
 	objects, err := clickhouse.NewClickHouseWriter(db.SQL, "to").CleanupCatalog().Objects(t.Context(), db.SQL, "to")
@@ -172,24 +156,17 @@ func TestCleanupCatalogObjects_HappyPathViewNamedLikeAKeyword(t *testing.T) {
 	assertClickHouseSQLMockComplete(c, db, queries, nil)
 }
 
-// inDatabase is row in database name.
-func inDatabase(row []driver.Value, name string) []driver.Value {
-	changed := slices.Clone(row)
-	changed[0] = name
-	return changed
-}
-
 // ordinaryViewRows are the objects of an Ordinary database, as 26.11 and
 // 24.10 store them: a materialized view mvo with its storage ".inner.mvo", a
 // materialized view mvt whose TO target is the user's table ".inner.mvt", and
 // the table src both read.
-func ordinaryViewRows() [][]driver.Value {
-	return [][]driver.Value{
-		inOrdinary(cleanupRow(".inner.mvo", "MergeTree", "CREATE TABLE ptah_test.`.inner.mvo` (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192")),
-		inOrdinary(cleanupRow(".inner.mvt", "MergeTree", "CREATE TABLE ptah_test.`.inner.mvt` (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192")),
-		inOrdinary(cleanupRow("mvo", "MaterializedView", "CREATE MATERIALIZED VIEW ptah_test.mvo (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192 AS SELECT x FROM ptah_test.src")),
-		inOrdinary(cleanupRow("mvt", "MaterializedView", "CREATE MATERIALIZED VIEW ptah_test.mvt TO ptah_test.`.inner.mvt` (`x` UInt64) AS SELECT x FROM ptah_test.src")),
-		inOrdinary(cleanupRow("src", "MergeTree", "CREATE TABLE ptah_test.src (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192")),
+func ordinaryViewRows() []catalogRow {
+	return []catalogRow{
+		cleanupRow(".inner.mvo", "MergeTree", "CREATE TABLE ptah_test.`.inner.mvo` (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192"),
+		cleanupRow(".inner.mvt", "MergeTree", "CREATE TABLE ptah_test.`.inner.mvt` (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192"),
+		cleanupRow("mvo", "MaterializedView", "CREATE MATERIALIZED VIEW ptah_test.mvo (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192 AS SELECT x FROM ptah_test.src"),
+		cleanupRow("mvt", "MaterializedView", "CREATE MATERIALIZED VIEW ptah_test.mvt TO ptah_test.`.inner.mvt` (`x` UInt64) AS SELECT x FROM ptah_test.src"),
+		cleanupRow("src", "MergeTree", "CREATE TABLE ptah_test.src (`x` UInt64) ENGINE = MergeTree ORDER BY x SETTINGS index_granularity = 8192"),
 	}
 }
 
@@ -201,22 +178,14 @@ func ordinaryViewRows() [][]driver.Value {
 // dictionary's kind sorts before a table's.
 func TestCleanupCatalogViewDepths_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	args := []driver.NamedValue{{Ordinal: 1, Value: "ptah_test"}, {Ordinal: 2, Value: "ptah_test"}}
-	queries := []sqlMockQuery{{
-		sql:  cleanupObjectsQuery,
-		args: args,
-		result: dbtest.QueryResult{
-			Columns: cleanupObjectsColumns,
-			Rows: [][]driver.Value{
-				cleanupRow("lookup", "Dictionary", "CREATE DICTIONARY ptah_test.lookup (id UInt64, v String) PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'source')) LIFETIME(0) LAYOUT(FLAT())", "lookup_table"),
-				cleanupRow("lookup_table", "Dictionary", "CREATE TABLE ptah_test.lookup_table (id UInt64, v String) ENGINE = Dictionary(ptah_test.lookup)"),
-				withUUID(cleanupRow("mv", "MaterializedView", "CREATE MATERIALIZED VIEW ptah_test.mv (id UInt64) ENGINE = MergeTree ORDER BY id AS SELECT id FROM ptah_test.source"), "u1"),
-				cleanupRow("source", "MergeTree", "CREATE TABLE ptah_test.source (id UInt64, v String) ENGINE = MergeTree ORDER BY id", "lookup"),
-				cleanupRow("v", "View", "CREATE VIEW ptah_test.v AS SELECT id FROM ptah_test.source"),
-				cleanupRow(".inner_id.u1", "MergeTree", "CREATE TABLE ptah_test.`.inner_id.u1` (id UInt64) ENGINE = MergeTree ORDER BY id"),
-			},
-		},
-	}}
+	queries := cleanupQueries("ptah_test",
+		cleanupRow("lookup", "Dictionary", "CREATE DICTIONARY ptah_test.lookup (id UInt64, v String) PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 'source')) LIFETIME(0) LAYOUT(FLAT())", "lookup_table"),
+		cleanupRow("lookup_table", "Dictionary", "CREATE TABLE ptah_test.lookup_table (id UInt64, v String) ENGINE = Dictionary(ptah_test.lookup)"),
+		withUUID(cleanupRow("mv", "MaterializedView", "CREATE MATERIALIZED VIEW ptah_test.mv (id UInt64) ENGINE = MergeTree ORDER BY id AS SELECT id FROM ptah_test.source"), "u1"),
+		cleanupRow("source", "MergeTree", "CREATE TABLE ptah_test.source (id UInt64, v String) ENGINE = MergeTree ORDER BY id", "lookup"),
+		cleanupRow("v", "View", "CREATE VIEW ptah_test.v AS SELECT id FROM ptah_test.source"),
+		cleanupRow(".inner_id.u1", "MergeTree", "CREATE TABLE ptah_test.`.inner_id.u1` (id UInt64) ENGINE = MergeTree ORDER BY id"),
+	)
 	db := openClickHouseSQLMock(t, c, queries, nil)
 
 	depths, err := clickhouse.NewClickHouseWriter(db.SQL, "ptah_test").CleanupCatalog().ViewDepths(t.Context(), db.SQL, "ptah_test")

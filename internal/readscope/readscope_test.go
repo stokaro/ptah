@@ -6,6 +6,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/objectidentity"
 	"ptah.run/internal/readscope"
 )
 
@@ -26,6 +27,52 @@ func TestIsAuthored(t *testing.T) {
 			c.Assert(readscope.IsAuthored(test.ctx), qt.Equals, test.wanted)
 		})
 	}
+}
+
+// A read is written as a snapshot only when the run says so; an authored
+// read of a dev database is not a snapshot by itself.
+func TestIsSnapshot(t *testing.T) {
+	tests := []struct {
+		name   string
+		ctx    context.Context
+		wanted bool
+	}{
+		{name: "a run that says nothing", ctx: t.Context(), wanted: false},
+		{name: "a read of what the run created", ctx: readscope.Authored(t.Context()), wanted: false},
+		{name: "a read written as a snapshot", ctx: readscope.Snapshot(readscope.Authored(t.Context())), wanted: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(readscope.IsSnapshot(test.ctx), qt.Equals, test.wanted)
+		})
+	}
+}
+
+// LeaveOut answers true for an object ctx says the server held, and the
+// record names each such object once, in the order the read met it.
+func TestLeaveOut(t *testing.T) {
+	c := qt.New(t)
+	all := objectidentity.ID{Kind: "ptah.run/clickhouse/workload-entity", Name: objectidentity.Part{Source: "all", Normalized: "all"}}
+	io := objectidentity.ID{Kind: "ptah.run/clickhouse/workload-entity", Name: objectidentity.Part{Source: "io", Normalized: "io"}}
+	built := objectidentity.ID{Kind: "ptah.run/clickhouse/workload-entity", Name: objectidentity.Part{Source: "built", Normalized: "built"}}
+	ctx, record := readscope.Held(t.Context(), []objectidentity.ID{all, io})
+
+	answers := []bool{
+		readscope.LeaveOut(ctx, io), readscope.LeaveOut(ctx, built), readscope.LeaveOut(ctx, all), readscope.LeaveOut(ctx, io),
+		readscope.LeaveOut(t.Context(), all),
+	}
+
+	c.Assert(answers, qt.DeepEquals, []bool{true, false, true, true, false})
+	c.Assert(record.LeftOut(), qt.DeepEquals, []objectidentity.ID{io, all})
+}
+
+// A record no read was told about names nothing.
+func TestHeldObjectsLeftOut_NilRecord(t *testing.T) {
+	c := qt.New(t)
+	var record *readscope.HeldObjects
+
+	c.Assert(record.LeftOut(), qt.IsNil)
 }
 
 func TestIsBuilt(t *testing.T) {

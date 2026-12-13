@@ -2363,8 +2363,9 @@ It preserves both key expressions, including equal or empty keys. Coverage is
 complete only for tables retained in that read. Each skipping index carries a
 `chschema.ObservedIndex` with the full type and unsigned granularity from
 `system.data_skipping_indices`; the key expression stays in the common
-columns. Index coverage is complete for the database when that catalog table
-exists and unknown otherwise. A server whose catalog table has no `type_full`
+columns. Index coverage is complete for the database when the read of that
+catalog table succeeds, and uninspected when the server refuses it for
+privilege or answers that it is unknown. A server whose catalog table has no `type_full`
 column fails the read with an error that names the column.
 `chreport.Service` supplies the storage-settings count and omission label for
 formats that cannot retain facets.

@@ -1,5 +1,7 @@
 package descriptor
 
+import "fmt"
+
 // Comparison states facts about an engine that comparing a declared schema
 // with the catalog it is applied to depends on. migration/schemadiff,
 // internal/indexbacking, internal/foreignkeyscope, internal/dbexprprobe,
@@ -148,7 +150,8 @@ type Comparison struct {
 	// PrimaryKeyUnnamed reports that a primary key has no name on the
 	// server: the key is a clause of the table rather than a constraint, so
 	// no statement creates it under a name and no catalog keeps one. A name
-	// a declaration gives the key is lost where the table is created.
+	// a declaration gives the key is lost where the table is created. A
+	// descriptor that sets it states no PrimaryKeyName.
 	PrimaryKeyUnnamed bool `json:"primary_key_unnamed,omitempty"`
 	// ConstraintComments reports that a constraint carries a comment the
 	// catalog reports, so a changed comment is a changed constraint.
@@ -476,4 +479,14 @@ type ObjectNamespace struct {
 	// Triggers reports that the triggers of a table are in the namespace, in
 	// the schema of their table.
 	Triggers bool `json:"triggers,omitempty"`
+}
+
+// validateComparison checks the fields of [Comparison] that contradict each
+// other.
+func (d Dialect) validateComparison() error {
+	if d.Comparison.PrimaryKeyUnnamed && d.Comparison.PrimaryKeyName != "" {
+		return fmt.Errorf("%w: dialect %q: a primary key the server keeps no name for cannot be named %q",
+			ErrInvalidDescriptor, d.Name, d.Comparison.PrimaryKeyName)
+	}
+	return nil
 }

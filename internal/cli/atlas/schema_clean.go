@@ -227,6 +227,12 @@ func runAtlasSchemaClean(
 	if err := serverClean.Refuse(conn.Info(), plan); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	// So is a plan that keeps an object the server drops with one it lists:
+	// the run refuses it before it drops anything, and a dry run that printed
+	// the plan would promise a run that does not happen.
+	if err := schemaclean.RefuseCollateralDrops(cmd.Context(), conn, plan); err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	if formatOutput && !opts.dryRun {
 		if err := validateAtlasSchemaCleanActualFormat(opts, conn, plan); err != nil {
 			return cmdutil.Fail(cmd, err)

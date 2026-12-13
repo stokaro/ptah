@@ -150,6 +150,9 @@ func clickHouse() descriptor.Dialect {
 			// a server's configuration can set below what a replay wrote
 			// (internal/clickhouselimits.DropSizeSettings).
 			DropSettings: "SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0",
+			// The cleanup catalog names its objects with their database;
+			// the reader's tables and views carry none.
+			QualifiedDrops: true,
 		},
 
 		// Lint: what migration lint reads.

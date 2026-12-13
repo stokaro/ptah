@@ -1824,6 +1824,13 @@ func walkCommonDatabase(
 	if err := schemaprep.ValidateCheckNames(&database, targetPlatform); err != nil {
 		return err
 	}
+	// A primary key name the target's grammar has no place for would be
+	// dropped from the CREATE TABLE without a word, so the render refuses it
+	// for that target, whatever format declared it and whether or not the
+	// load named a dialect.
+	if err := schemaprep.ValidatePrimaryKeyNames(&database, targetPlatform); err != nil {
+		return err
+	}
 	// The same holds for a second key over one column list.
 	if err := schemaprep.ValidateKeyColumnLists(&database, targetPlatform); err != nil {
 		return err

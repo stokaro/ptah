@@ -19,6 +19,7 @@ import (
 	"ptah.run/core/coverage"
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/dbschema/dbtest"
+	"ptah.run/internal/readscope"
 )
 
 // TestIsRoleReadDenied_SeparatesARefusalFromAFault holds the distinction the
@@ -239,6 +240,33 @@ func TestReadRolesInto_RecordsWhatARefusedAccountDidNotLookAt(t *testing.T) {
 	// (stokaro/ptah#1346).
 	c.Assert(schema.NotDescribed.Objects, qt.DeepEquals,
 		[]coverage.Object{coverage.Refused(coverage.Role)})
+}
+
+// TestSnapshotRefusal_RefusesWhatARefusedAccountDidNotLookAt refuses, for a
+// read written as a snapshot, the description an account DBA_ROLES refuses
+// leaves, naming the part and the grant that shows it, and passes one that
+// read the roles.
+func TestSnapshotRefusal_RefusesWhatARefusedAccountDidNotLookAt(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(t, refusingRoleCatalog)
+	schema := &catalog.Database{}
+	c.Assert(NewOracleReader(db.SQL, "APP").readRolesInto(t.Context(), schema), qt.IsNil)
+
+	err := snapshotRefusal(schema)
+
+	c.Assert(err, qt.ErrorIs, readscope.ErrSnapshotIncomplete)
+	c.Assert(err, qt.ErrorMatches, `oracle: a snapshot of the database would leave out what the read could not establish: `+
+		`the roles and their grants \(the account may not read DBA_ROLES; grant SELECT on SYS.DBA_ROLES to the connection's user\)`)
+}
+
+// TestSnapshotRefusal_KeepsARoleRead passes a read that read the roles.
+func TestSnapshotRefusal_KeepsARoleRead(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(t, answeringRoleCatalog)
+	schema := &catalog.Database{}
+	c.Assert(NewOracleReader(db.SQL, "APP").readRolesInto(t.Context(), schema), qt.IsNil)
+
+	c.Assert(snapshotRefusal(schema), qt.IsNil)
 }
 
 // TestReadRolesInto_SurfacesAFaultRatherThanDescribingAroundIt is the control

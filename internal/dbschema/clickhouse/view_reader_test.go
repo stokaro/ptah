@@ -33,10 +33,9 @@ func clickHouseViewReaderQuery(
 		return dbtest.QueryResult{
 			Columns: []string{"table", "name", "type", "default_kind", "default_expression", "position", "comment"},
 		}, nil
-	case strings.Contains(query, "name = 'data_skipping_indices'"):
+	case strings.Contains(query, "FROM system.data_skipping_indices"):
 		return dbtest.QueryResult{
-			Columns: []string{"count()"},
-			Rows:    [][]driver.Value{{uint64(0)}},
+			Columns: []string{"table", "name", "expr", "type_full", "granularity"},
 		}, nil
 	case strings.Contains(query, "engine LIKE '%MergeTree'"):
 		return dbtest.QueryResult{Columns: []string{
@@ -50,6 +49,17 @@ func clickHouseViewReaderQuery(
 				"active_users",
 				"SELECT id, name FROM analytics.users WHERE active = true",
 				"Current active users",
+			}},
+		}, nil
+	// The read of which table holds each materialized view's rows. The view
+	// keeps them in a storage table the table read does not list.
+	case strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil"):
+		return dbtest.QueryResult{
+			Columns: []string{"name", "uuid", "engine", "statement"},
+			Rows: [][]driver.Value{{
+				"user_counts", "u1", "MaterializedView",
+				"CREATE MATERIALIZED VIEW analytics.user_counts UUID 'u1' TO INNER UUID 's1' (`c` UInt64) " +
+					"ENGINE = MergeTree ORDER BY tuple() AS SELECT count() AS c FROM analytics.users",
 			}},
 		}, nil
 	// The materialized-view read also selects create_table_query, because the
@@ -71,6 +81,10 @@ func clickHouseViewReaderQuery(
 	// empty answer is what a database of plain views gives.
 	case strings.Contains(query, "FROM system.view_refreshes"):
 		return dbtest.QueryResult{Columns: []string{"view"}}, nil
+	// A snapshot lists the objects of the database to find the ones the read
+	// does not describe. This database holds none.
+	case strings.Contains(query, "SELECT name, engine FROM system.tables"):
+		return dbtest.QueryResult{Columns: []string{"name", "engine"}}, nil
 	// The reader also describes roles and grants now that ClickHouse carries
 	// capability.RoleManagement. These tests are about views, so the catalogs
 	// answer empty rather than being left to the unexpected-query arm — which
@@ -107,7 +121,8 @@ func clickHouseMaterializedViewReaderFailureQuery(
 	args []driver.NamedValue,
 ) (dbtest.QueryResult, error) {
 	if strings.Contains(query, "engine = 'MaterializedView'") &&
-		!strings.Contains(query, "engine LIKE '%MergeTree'") {
+		!strings.Contains(query, "engine LIKE '%MergeTree'") &&
+		!strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil") {
 		return dbtest.QueryResult{}, fmt.Errorf("catalog unavailable")
 	}
 	return clickHouseViewReaderQuery(query, args)
@@ -121,16 +136,16 @@ func TestReaderReadSchema_LoadsPlainViews(t *testing.T) {
 	schema, err := reader.ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
-	// Nine: the five catalog reads this test has always made, the two RBAC
+	// Eleven: the five catalog reads this test has always made, the two RBAC
 	// reads — system.roles and system.grants — that a ClickHouse reader makes
 	// because the dialect carries capability.RoleManagement,
-	// system.row_policies, which it now makes for capability.RowLevelSecurity
-	// (stokaro/ptah#1736), and system.view_refreshes, which tells a refreshable
-	// materialized view from a plain one (stokaro/ptah#1802). The count is
-	// asserted rather than ignored because it is what would catch the reader
-	// issuing one statement per role, per policy — or per view
-	// (stokaro/ptah#1025).
-	c.Assert(db.QueryCount(), qt.Equals, 10)
+	// system.row_policies, which it makes for capability.RowLevelSecurity
+	// (stokaro/ptah#1736), system.view_refreshes, which tells a refreshable
+	// materialized view from a plain one (stokaro/ptah#1802), and the read of
+	// which table holds each materialized view's rows. The count is asserted
+	// rather than ignored because it is what would catch the reader issuing one
+	// statement per role, per policy — or per view (stokaro/ptah#1025).
+	c.Assert(db.QueryCount(), qt.Equals, 11)
 	c.Assert(schema.Views, qt.DeepEquals, []catalog.View{{
 		Name:        "active_users",
 		Body:        "SELECT id, name FROM users WHERE active = true",
@@ -320,15 +335,19 @@ func refreshCatalogQuery(failure error) dbtest.QueryHandler {
 // Which views refresh on a schedule is then unknown, so each view's schedule
 // is uninspected: never absent, which would plan a replacement of a view that
 // does refresh, and never a failed read of a schema that may hold no
-// refreshable view at all (stokaro/ptah#4278). The server answers an
-// invisible table as an unknown one, so both read the same way.
+// refreshable view at all (stokaro/ptah#4278). The reason says which answer
+// the server gave: a refusal of the account, which a grant lifts, or a server
+// without the table, which no grant does.
 func TestReaderReadSchema_AnUnreadableRefreshCatalogLeavesSchedulesUninspected(t *testing.T) {
 	for _, test := range []struct {
-		name    string
-		failure error
+		name       string
+		failure    error
+		wantReason string
 	}{
-		{"access denied", &clickhousedriver.Exception{Code: 497, Name: "ACCESS_DENIED", Message: "lowpriv: Not enough privileges."}},
-		{"unknown or invisible table", &clickhousedriver.Exception{Code: 60, Name: "UNKNOWN_TABLE", Message: "Table system.view_refreshes does not exist."}},
+		{"access denied", &clickhousedriver.Exception{Code: 497, Name: "ACCESS_DENIED", Message: "lowpriv: Not enough privileges."},
+			"the account may not read system.view_refreshes, so which views refresh on a schedule is unknown"},
+		{"unknown table", &clickhousedriver.Exception{Code: 60, Name: "UNKNOWN_TABLE", Message: "Table system.view_refreshes does not exist."},
+			"the server has no system.view_refreshes table, so which views refresh on a schedule is unknown"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -341,7 +360,7 @@ func TestReaderReadSchema_AnUnreadableRefreshCatalogLeavesSchedulesUninspected(t
 			c.Assert(schema.MatViews[0].Facets.IsZero(), qt.IsTrue)
 			knowledge := schema.FeatureCoverage.Lookup(chschema.RefreshKind, matViewSubject("user_counts"))
 			c.Assert(knowledge.State, qt.Equals, schemaext.Uninspected)
-			c.Assert(knowledge.Reason, qt.Contains, "may not read system.view_refreshes")
+			c.Assert(knowledge.Reason, qt.Equals, test.wantReason)
 		})
 	}
 }

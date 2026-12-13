@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/dbschema/mysql"
+	"ptah.run/internal/readscope"
 )
 
 // A read of mysql.user proves that roles are visible, but the privilege views
@@ -61,6 +62,56 @@ func TestReader_RecordsHiddenRoleGrants(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A read written as a snapshot, as a checkpoint writes the schema a replayed
+// history left, refuses an account the privilege views hide the roles from,
+// naming the server, the part and the grant that shows it, rather than
+// writing a file without the roles. A read that shows the roles passes.
+func TestReader_SnapshotRefusesHiddenRoleGrants(t *testing.T) {
+	tests := []struct {
+		version, engine string
+	}{
+		{version: dbtest.MySQLVersion, engine: "mysql"},
+		{version: dbtest.MariaDBVersion, engine: "mariadb"},
+	}
+	for _, test := range tests {
+		version := test.version
+		t.Run(version, func(t *testing.T) {
+			c := qt.New(t)
+			db := dbtest.Open(t, dbtest.MySQLSession(version, []string{
+				"GRANT SELECT, SHOW VIEW, TRIGGER, SHOW CREATE ROUTINE ON `R_LC`.* TO `app`@`%`",
+				"GRANT SHOW_ROUTINE ON *.* TO `app`@`%`",
+				"GRANT SELECT ON mysql.user TO `app`@`%`",
+			}, foldedPrivileges(visibleCatalog{selected: "R_LC", databases: []string{"R_LC"}, tables: []string{"items"}}.answer)))
+
+			got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(readscope.Snapshot(t.Context()))
+
+			c.Assert(err, qt.ErrorIs, readscope.ErrSnapshotIncomplete)
+			c.Assert(err, qt.ErrorMatches, test.engine+`: a snapshot of the database would leave out what the read could not establish: `+
+				`the roles, their grants and their memberships \(the account may not read the mysql database; `+
+				`grant SELECT on mysql.\* to the connection's user\)`)
+			c.Assert(got, qt.IsNil)
+		})
+	}
+}
+
+// The same read passes as a snapshot where the account may read the mysql
+// database.
+func TestReader_SnapshotKeepsVisibleRoleGrants(t *testing.T) {
+	c := qt.New(t)
+	session := dbtest.MySQLSession(dbtest.MySQLVersion, []string{
+		"GRANT SELECT, SHOW VIEW, TRIGGER ON `R_LC`.* TO `app`@`%`",
+		"GRANT SHOW_ROUTINE ON *.* TO `app`@`%`",
+		"GRANT SELECT ON mysql.* TO `app`@`%`",
+	}, wideGrantsOf([][]driver.Value{{"lc2_r", "R%", "SELECT"}}, nil,
+		foldedPrivileges(visibleCatalog{selected: "R_LC", tables: []string{"items"}}.answer)))
+	db := dbtest.Open(t, session)
+
+	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(readscope.Snapshot(t.Context()))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.Roles, qt.HasLen, 1)
 }
 
 func grantVisibilityScope(selected any) string {

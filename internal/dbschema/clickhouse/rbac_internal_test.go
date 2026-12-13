@@ -348,6 +348,8 @@ func answerClickHouse(query string, args []driver.NamedValue, server rbacServer)
 		return dbtest.QueryResult{Columns: []string{"name", "create_query"}}, nil
 	case strings.Contains(query, "SELECT count()"):
 		return dbtest.QueryResult{Columns: []string{"count()"}, Rows: [][]driver.Value{{uint64(0)}}}, nil
+	case strings.Contains(query, "FROM system.data_skipping_indices"):
+		return dbtest.QueryResult{Columns: []string{"table", "name", "expr", "type_full", "granularity"}}, nil
 	case strings.Contains(query, "FROM system.tables"), strings.Contains(query, "FROM system.columns"):
 		return dbtest.QueryResult{}, nil
 	default:

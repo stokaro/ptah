@@ -29,6 +29,8 @@ type ReplayGuard struct {
 	realm ReplayRealm
 	// trustSQL answers [replay.Scope.TrustedSQL]; see [NewDevReplayGuard].
 	trustSQL bool
+	// resultUnread answers [replay.Scope.ResultUnread]; see [ResultUnread].
+	resultUnread bool
 	// trustRemedy ends a refusal that trust would lift, when trustSQL is not
 	// set; see [NewDevReplayGuard].
 	trustRemedy string
@@ -161,8 +163,26 @@ type replayGuardOwner interface {
 // the refusal. conn is the session the run executes its statements on, or a
 // pool whose every session has the settings and the account that one starts
 // with.
-func NewDevReplayGuardFor(ctx context.Context, conn *dbschema.DatabaseConnection) (*ReplayGuard, error) {
-	return guardFor(ctx, conn, NewDevReplayGuard(conn.Info()))
+//
+// An option says what the caller does with the dev database after the run;
+// with none, the session is read as for a run whose result is read.
+func NewDevReplayGuardFor(ctx context.Context, conn *dbschema.DatabaseConnection, options ...SessionOption) (*ReplayGuard, error) {
+	guard := NewDevReplayGuard(conn.Info())
+	for _, option := range options {
+		option(guard)
+	}
+	return guardFor(ctx, conn, guard)
+}
+
+// SessionOption says what a caller of [NewDevReplayGuardFor] does with the dev
+// database after the run, which decides what the session is read for.
+type SessionOption func(*ReplayGuard)
+
+// ResultUnread is the option of a caller that reads nothing back from the dev
+// database after the run, as [replay.Scope.ResultUnread] says: a check that
+// exists only so that read is complete does not refuse its session.
+func ResultUnread(guard *ReplayGuard) {
+	guard.resultUnread = true
 }
 
 // ShadowTrust is a caller's answer to trust for a replay on a shadow
@@ -231,6 +251,7 @@ func (g *ReplayGuard) validateSession(ctx context.Context, session replay.Sessio
 	}
 	scope := g.realm.scope(g.info.Schema)
 	scope.TrustedSQL = g.trustSQL
+	scope.ResultUnread = g.resultUnread
 	guard, err := reader.ValidateSession(ctx, session, scope)
 	if err == nil {
 		g.guard = guard

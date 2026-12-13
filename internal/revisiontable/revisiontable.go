@@ -24,7 +24,9 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/featureselect"
+	"ptah.run/internal/sqlident"
 )
 
 const (
@@ -129,6 +131,19 @@ func NativeNames() []string {
 	return []string{Ptah, PtahLog, PtahRepeatable, Tags, ApplyLog, Seeds}
 }
 
+// SQLName is how Ptah writes one of its bookkeeping tables in a statement:
+// quoted in the dialect's quotes, and qualified by schema when schema is not
+// empty. Every writer of a table in [DefaultNames], or of a configured
+// revision table, spells it with SQLName, so the server stores the name as
+// written and [IsNative] and [WithoutOn] find it by comparing exactly. Written
+// bare, the name is folded where the server folds unquoted names: Oracle
+// stores schema_seeds as SCHEMA_SEEDS, which no exact comparison with
+// schema_seeds finds, and `migrations generate` then plans
+// `DROP TABLE SCHEMA_SEEDS PURGE` for the seed ledger.
+func SQLName(dialect, schema, table string) string {
+	return sqlident.Qualified(dialect, schema, table)
+}
+
 // IsNative reports whether name is one of [NativeNames].
 //
 // It is the predicate a schema reader leaves Ptah's own bookkeeping out with,
@@ -205,6 +220,26 @@ func Without(schema *catalog.Database, names []string) *catalog.Database {
 	return WithoutTables(schema, func(table string) bool {
 		return slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, table) })
 	})
+}
+
+// WithoutOn is [Without] under the table name rules of the server info
+// describes, for a caller that holds a connection. Where the server keeps
+// table names apart by case, a table is removed only when its name is one of
+// names exactly: the migrator writes a revision table's name quoted, so the
+// server stores it as configured. A server keeps table names apart by case
+// when its identifier semantics compare table names exactly or state the fold
+// of an unquoted name, and no lower_case_table_names setting folds them. So
+// on ClickHouse, PostgreSQL, Oracle or MySQL with lower_case_table_names 0, a
+// user's table Schema_Migrations stays beside the revision table
+// schema_migrations. Elsewhere names compare without regard to case, as
+// [Without] compares them.
+func WithoutOn(schema *catalog.Database, names []string, info catalog.ServerInfo) *catalog.Database {
+	semantics := info.IdentifierSemantics
+	apart := semantics.TableNames == identifier.ComparisonExact || semantics.UnquotedFold != ""
+	if !apart || info.NameFolding == catalog.NameFoldingFolds {
+		return Without(schema, names)
+	}
+	return WithoutTables(schema, func(table string) bool { return slices.Contains(names, table) })
 }
 
 // WithoutTables is [Without] for the tables named answers true for, given each

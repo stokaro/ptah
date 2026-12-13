@@ -514,3 +514,43 @@ func TestRevisionTableCoverageMatchesWriterBehavior(t *testing.T) {
 		})
 	}
 }
+
+// TestInConnectedSchema_HappyPath names, on ClickHouse, the objects the reader
+// reports with no schema in the connection's database, as the cleanup
+// catalog names the rest, and leaves an object that names its schema, or
+// carries its own statement, as it is.
+func TestInConnectedSchema_HappyPath(t *testing.T) {
+	const tail = " SYNC SETTINGS max_table_size_to_drop = 0, max_partition_size_to_drop = 0"
+	c := qt.New(t)
+
+	objects := inConnectedSchema([]Object{
+		{Type: ObjectTypeTable, Name: "src"},
+		{Type: ObjectTypeMaterializedView, Name: "mv"},
+		{Type: ObjectTypeView, Name: "v"},
+		{Type: ObjectTypeTable, Schema: "other", Name: "kept"},
+		{Type: ObjectTypeTable, Name: ".inner_id.u1", Command: "DROP TABLE IF EXISTS `analytics`.`.inner_id.u1`" + tail},
+	}, "clickhouse", "analytics")
+
+	commands := make([]string, 0, len(objects))
+	for _, object := range objects {
+		commands = append(commands, dropCommand("clickhouse", object))
+	}
+	c.Assert(commands, qt.DeepEquals, []string{
+		"DROP TABLE IF EXISTS `analytics`.`src`" + tail,
+		"DROP VIEW IF EXISTS `analytics`.`mv`" + tail,
+		"DROP VIEW IF EXISTS `analytics`.`v`" + tail,
+		"DROP TABLE IF EXISTS `other`.`kept`" + tail,
+		"DROP TABLE IF EXISTS `analytics`.`.inner_id.u1`" + tail,
+	})
+	c.Assert(objects[0].Schema, qt.Equals, "")
+}
+
+// TestInConnectedSchema_HappyPathWithoutSchema leaves every object as it is
+// when the connection names no schema.
+func TestInConnectedSchema_HappyPathWithoutSchema(t *testing.T) {
+	c := qt.New(t)
+
+	objects := inConnectedSchema([]Object{{Type: ObjectTypeTable, Name: "src"}}, "clickhouse", "")
+
+	c.Assert(objects, qt.DeepEquals, []Object{{Type: ObjectTypeTable, Name: "src"}})
+}

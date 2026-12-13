@@ -2077,7 +2077,7 @@ so a `--dry-run` or `--format` report is not narrower than the apply:
 | MySQL, MariaDB | Foreign keys, tables, views, stored functions and procedures, events, and MariaDB sequences. |
 | SQLite | Tables and views. |
 | SQL Server | Foreign keys and tables. Views are not dropped, so they are not reported. |
-| ClickHouse | Tables of every engine, views, materialized views, live and window views, and dictionaries. A materialized view is removed with `DROP VIEW`, after the storage table it owns, which the plan drops first and a selector keeps or drops with its view. |
+| ClickHouse | Tables of every engine, views, materialized views, live and window views, and dictionaries. A materialized view is removed with `DROP VIEW`, after the storage table it owns and the table a failed refresh left, which the plan drops first and a selector keeps or drops with its view. Each `Cmd` names its object with the database. |
 
 On a database an executable provider serves, the plan is the provider's own
 list of what its cleanup removes, each object under the provider's name for its
@@ -2106,6 +2106,12 @@ ClickHouse orders every object by the loading dependencies its catalog reports,
 so a Dictionary-engine table goes before the dictionary it reads.
 Every PostgreSQL-family target retries selected dependencies after a `RESTRICT`
 refusal.
+
+Where the server drops a second object with a listed one, a plan that keeps
+that object is refused before anything is dropped, and so is its `--dry-run`.
+ClickHouse 24.10 does this
+with `DROP VIEW` to a table that took the name of a materialized view's storage
+after the storage moved to another database.
 
 Whether an external dependency undoes the earlier selected drops depends on the
 server:

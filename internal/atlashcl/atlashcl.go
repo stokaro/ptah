@@ -20,7 +20,6 @@ import (
 
 	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
-	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -28,6 +27,7 @@ import (
 	"ptah.run/internal/hcldiag"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/pgindexstorage"
+	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/temporalkeys"
 )
@@ -1614,26 +1614,15 @@ func (p *parser) parsePrimaryKey(block *hclsyntax.Block) (primaryKeySpec, error)
 }
 
 // refusePrimaryKeyLabel refuses a primary_key label on a dialect whose
-// server keeps no name the label could give the key, so the name would be
-// dropped where the key is created, without a word: one that gives every
-// primary key a name of its own ([descriptor.Comparison.PrimaryKeyName]), as
-// MySQL and MariaDB call each one PRIMARY whatever the statement wrote, and
-// one whose primary key has no name at all
-// ([descriptor.Comparison.PrimaryKeyUnnamed]), as ClickHouse's is a clause of
-// the table. A label spelling the server's own name asks for nothing it loses.
+// server cannot give the key that name, so the name would be dropped where
+// the key is created, without a word ([schemaprep.PrimaryKeyNameRefusal]).
+// The refusal is the parser's, with the block's position; every other schema
+// format is refused by the same rule after it is read.
 func (p *parser) refusePrimaryKeyLabel(block *hclsyntax.Block, label string) error {
-	described, ok := platform.Lookup(p.dialect)
-	switch {
-	case !ok:
-		return nil
-	case described.Comparison.PrimaryKeyUnnamed:
-		return p.blockError(block, "primary_key label %q: %s keeps no name for a primary key, which is a clause of "+
-			"the table, so the key cannot carry the name; remove the label", label, p.dialect)
-	case described.Comparison.PrimaryKeyName == "" || strings.EqualFold(label, described.Comparison.PrimaryKeyName):
-		return nil
+	if reason := schemaprep.PrimaryKeyNameRefusal(p.dialect, label); reason != "" {
+		return p.blockError(block, "primary_key label %q: %s, so the key cannot carry the name; remove the label", label, reason)
 	}
-	return p.blockError(block, "primary_key label %q: %s names every primary key %s, so the key cannot carry the name; remove the label",
-		label, p.dialect, described.Comparison.PrimaryKeyName)
+	return nil
 }
 
 func (p *parser) parsePrimaryKeyBody(block *hclsyntax.Block) (primaryKeySpec, error) {

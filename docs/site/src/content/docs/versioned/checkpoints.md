@@ -57,6 +57,42 @@ ptah migrations checkpoint --migrations-dir ./migrations \
   --shadow-db "sqlite://$(mktemp -u).db" --dry-run
 ```
 
+A checkpoint writes the read of the shadow database as the schema the history
+leaves, so a read that could not establish part of it is refused rather than
+written as a checkpoint that leaves the part out. The error names each part
+and the reason, and, where the server refused the read, the grant that lets
+the connection's user read it. The parts differ by engine:
+
+- On ClickHouse a part is a system table the server refused the user, a
+  materialized view stored with an engine Ptah does not model, or a
+  dictionary; see
+  [ClickHouse dev-database cleanup](../../databases/clickhouse/#dev-database-cleanup).
+- On an engine a provider serves, a part is one the provider did not describe
+  for any reason but the read's scope: one it did not inspect, cannot read or
+  could not resolve, such as the YDB roles and memberships of a server that
+  refuses to list its principals, and a table the provider found and does not
+  describe.
+- A kind the provider records with provenance `derived-from-target` is not a
+  part. The record says the engine can hold such objects, not that the
+  database holds one, as the Spanner provider records every change stream on
+  every read. The read keeps the record.
+
+An object that belongs to the server rather than to the database, such as a
+ClickHouse workload entity or a role, survives the reset of the shadow
+database. The checkpoint reads the shadow database once before the replay,
+leaves out of the file what that read found, and names it on stderr.
+
+A role the server held stays in the file when the history's SQL names it, in
+any letter case and inside a string or a comment too, or when something the
+replay created refers to it: a grant on a table or a view the replay created,
+the owner of an object it created, or a row-level security policy. So a history
+that runs `CREATE ROLE IF NOT EXISTS` writes the same file on a server an
+earlier run left the role on, and two checkpoints of one history on one shadow
+server write the same file. The grants and memberships of a role the
+checkpoint leaves out are left out with it. A role the history creates under a
+name its SQL does not spell, such as one built by dynamic SQL, is left out by a
+second run unless something the replay created refers to it.
+
 On MySQL and MariaDB, a read of the shadow database names the object of each
 grant with the shadow database's name. The checkpoint writes the table, the
 column or the routine alone, as it writes the tables themselves, and a grant on

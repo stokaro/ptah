@@ -99,6 +99,34 @@ func TestHint(t *testing.T) {
 			want:   "a limit in the URL's settings readonly or in " + profile + " stopped the read",
 		},
 		{
+			name:   "a setting a read-only session may not change, readonly in the URL",
+			err:    &clickhousedriver.Exception{Code: 164, Message: "Cannot modify 'show_table_uuid_in_table_create_query_if_not_nil' setting in readonly mode"},
+			origin: clickhousereadfailure.FromURL([]string{"max_rows_to_read", "readonly"}),
+			want: "the session may not change show_table_uuid_in_table_create_query_if_not_nil, which the read sets: " +
+				"a read-only setting in the URL's settings readonly or in " + profile + " forbids it",
+		},
+		{
+			name:   "a setting a read-only session may not change, the URL unknown",
+			err:    &clickhousedriver.Exception{Code: 164, Message: "Cannot modify 'show_table_uuid_in_table_create_query_if_not_nil' setting in readonly mode"},
+			origin: clickhousereadfailure.UnknownURL(),
+			want: "the session may not change show_table_uuid_in_table_create_query_if_not_nil, which the read sets: " +
+				"a read-only setting in the URL's query string or in " + profile + " forbids it",
+		},
+		{
+			name:   "a CONST constraint of the settings profile",
+			err:    &clickhousedriver.Exception{Code: 452, Message: "Setting show_table_uuid_in_table_create_query_if_not_nil should not be changed"},
+			origin: clickhousereadfailure.FromURL(nil),
+			want: "the session may not change show_table_uuid_in_table_create_query_if_not_nil, which the read sets: " +
+				"a constraint on it in " + profile + " forbids the value",
+		},
+		{
+			name:   "a MIN constraint of the settings profile",
+			err:    &clickhousedriver.Exception{Code: 452, Message: "Setting max_table_size_to_drop shouldn't be less than 1"},
+			origin: clickhousereadfailure.UnknownURL(),
+			want: "the session may not change max_table_size_to_drop, which the read sets: " +
+				"a constraint on it in " + profile + " forbids the value",
+		},
+		{
 			name:   "an AST depth limit, the URL unknown",
 			err:    &clickhousedriver.Exception{Code: 167, Message: "AST is too deep. Maximum: 10"},
 			origin: clickhousereadfailure.UnknownURL(),

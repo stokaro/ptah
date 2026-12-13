@@ -13,7 +13,7 @@ import (
 	"ptah.run/internal/envbool"
 	"ptah.run/internal/migratorext"
 	"ptah.run/internal/migratorext/builtin"
-	"ptah.run/internal/sqlident"
+	"ptah.run/internal/revisiontable"
 )
 
 // AllowForeignMetadataTableEnvVar accepts a metadata table this connection
@@ -225,7 +225,7 @@ func refuseForeignSchema(
 // so the qualified name is one quoted path rather than two quoted parts, which
 // YQL would read as a cluster and a table.
 func (m *Migrator) qualifiedMetadataTable(table string) string {
-	return sqlident.Qualified(m.connectionDialect(), m.metadataTableSchemaName(), table)
+	return revisiontable.SQLName(m.connectionDialect(), m.metadataTableSchemaName(), table)
 }
 
 // metadataObjectName is a metadata table's name as SQL Server's OBJECT_ID

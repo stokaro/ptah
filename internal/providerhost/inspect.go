@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/coverage"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/readscope"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
 )
@@ -65,6 +66,11 @@ func (r reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error
 	notDescribed(result, snapshot)
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if readscope.IsSnapshot(ctx) {
+		if err := snapshotRefusal(r.session.remote.GetEngine(), result, snapshot); err != nil {
+			return nil, err
+		}
 	}
 	return result, nil
 }

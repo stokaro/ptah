@@ -210,7 +210,7 @@ func unreadRelationReason(table, engine string) string {
 func rowPolicyCoverage(readErr error, unread []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
 	knowledge := schemaext.Knowledge{State: schemaext.Complete}
 	if readErr != nil {
-		knowledge, unread = schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the account may not read system.row_policies"}, nil
+		knowledge, unread = schemaext.Knowledge{State: schemaext.Uninspected, Reason: rowPoliciesRefusedReason}, nil
 	}
 	return chschema.RowPolicyCoverage(schemaext.Observed, knowledge, unread)
 }

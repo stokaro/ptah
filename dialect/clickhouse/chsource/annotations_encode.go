@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chpolicysource"
+	"ptah.run/internal/chstated"
 )
 
 // annotationEncoder writes the refresh schedules and the row policies of one
@@ -42,7 +43,7 @@ func (annotationEncoder) EncodeAnnotations(ctx context.Context, request annotati
 		}
 		result.Attributes = append(result.Attributes, attributes)
 	}
-	if err := requireCapturedSchedules(request.Coverage, "a Go annotation"); err != nil {
+	if err := chstated.Require(request.Coverage, "a Go annotation", chstated.Schedules); err != nil {
 		return annotation.EncodeResult{}, err
 	}
 	if err := chpolicysource.RequireDescribed(request.Coverage); err != nil {
@@ -80,34 +81,6 @@ func refreshAttributes(slot annotation.SlotFacets) (annotation.SlotAttributes, e
 	// empty.
 	return annotation.SlotAttributes{Slot: slot.Slot,
 		Attributes: []annotation.EncodedAttribute{{Name: "refresh", Value: schedule.Clause()}}}, nil
-}
-
-// requireCapturedSchedules refuses a schedule the read could not capture,
-// such as a stored clause a reader could not parse: each source states every
-// view's schedule, so the view would be written as a plain one, and applying
-// it would remove the schedule (stokaro/ptah#4278).
-func requireCapturedSchedules(coverage schemaext.Coverage, format string) error {
-	for _, record := range coverage.KindRecords() {
-		if record.Model.Kind == chschema.RefreshKind && (record.Knowledge.Unscoped().State == schemaext.Unrepresentable || record.Knowledge.Unscoped().State == schemaext.Uninspected) {
-			return fmt.Errorf("%w: ClickHouse refresh schedules were not captured (%s), and %s states every schedule", ptaherr.ErrUnsupportedFeature, record.Knowledge.Unscoped().Reason, format)
-		}
-	}
-	for _, record := range coverage.SubjectRecords() {
-		if record.Kind != chschema.RefreshKind || (record.Knowledge.State != schemaext.Unrepresentable && record.Knowledge.State != schemaext.Uninspected) {
-			continue
-		}
-		return fmt.Errorf("%w: materialized view %s: its refresh schedule was not captured (%s), and %s states every schedule, "+
-			"so the view would be written as a plain one", ptaherr.ErrUnsupportedFeature, qualifiedSubject(record.Subject), record.Knowledge.Reason, format)
-	}
-	return nil
-}
-
-// qualifiedSubject spells a subject as schema.name.
-func qualifiedSubject(subject objectidentity.ID) string {
-	if subject.Schema.Source == "" {
-		return subject.Name.Source
-	}
-	return subject.Schema.Source + "." + subject.Name.Source
 }
 
 // rowPolicyDirectiveOf writes one row policy beside the declared table it

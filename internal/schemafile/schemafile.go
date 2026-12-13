@@ -34,6 +34,7 @@ import (
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/schemamerge"
+	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemaselection"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/valuecontext"
@@ -276,6 +277,16 @@ func gateSchemaScope(ctx context.Context, opts Options, paths []string, load fun
 		return nil, err
 	}
 	if topLevel {
+		// A primary key name on an engine whose grammar has no named primary
+		// key is dropped where the key is created, so a load that names its
+		// dialect refuses it whatever format declared it. A load with no
+		// dialect cannot tell; the render refuses the name per target
+		// (internal/modelast) and the comparison per server
+		// (migration/schemadiff), which a desired state from --schema-cmd or
+		// an external schema reaches too.
+		if err := schemaprep.ValidatePrimaryKeyNames(db, opts.Dialect); err != nil {
+			return nil, err
+		}
 		if err := valuecontext.BindSource(ctx, opts.Contexts, opts.Dialect, opts.DatabaseURL, db); err != nil {
 			return nil, err
 		}

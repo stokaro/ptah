@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"slices"
 	"strings"
 	"time"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -22,6 +24,7 @@ import (
 	"ptah.run/internal/logingrants"
 	"ptah.run/internal/planstyle"
 	"ptah.run/internal/portablegrants"
+	"ptah.run/internal/preexisting"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/migration/internal/shadowdb"
@@ -514,6 +517,15 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 		return "", "", fmt.Errorf("checkpoint generation failed: no migrations found in %s", opts.MigrationsDir)
 	}
 
+	// The reset empties the database, not the server: an object that belongs
+	// to the server, such as a ClickHouse workload entity or a role, is still
+	// there, and the read after the replay returns it beside what the replay
+	// built.
+	held, err := dbschema.ReadSchemaWithSchemasContext(readscope.Authored(ctx), shadowConn, opts.Schemas)
+	if err != nil {
+		return "", "", fmt.Errorf("checkpoint generation failed: read the shadow database before the replay: %w", err)
+	}
+
 	mig := shadowdb.GuardedMigrator(lease, migrator.NewMigrator(shadowConn, migrator.NewRegisteredMigrationProvider(migrations...)).
 		WithMigrationLockTimeout(opts.MigrationLockTimeout).
 		WithMigrationsEngine(opts.MigrationsEngine).
@@ -529,11 +541,20 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 		return "", "", fmt.Errorf("checkpoint generation failed: %w", err)
 	}
 
-	shadowSchema, err := dbschema.ReadSchemaWithSchemasContext(readscope.Authored(ctx), shadowConn, opts.Schemas)
+	// The checkpoint writes the read out as the schema the history leaves, so
+	// a part the read could not establish is refused rather than left out of
+	// the file (readscope.Snapshot).
+	// A checkpoint writes what the replay created, so the read leaves out
+	// the objects the server held before the replay, and the checkpoint
+	// names them (readscope.Held).
+	heldCtx, leftOut := readscope.Held(readscope.Authored(ctx), heldSubjects(held))
+	shadowSchema, err := dbschema.ReadSchemaWithSchemasContext(readscope.Snapshot(heldCtx), shadowConn, opts.Schemas)
 	if err != nil {
 		return "", "", fmt.Errorf("checkpoint generation failed: read shadow schema: %w", err)
 	}
+	heldRoles := preexisting.LeaveOutRoles(shadowConn.Info().Dialect, historyText(migrations), held, shadowSchema)
 	logingrants.Report(opts.Diagnostics, shadowSchema)
+	preexisting.Report(opts.Diagnostics, slices.Concat(leftOut.LeftOut(), heldRoles))
 	// The grants name the shadow database, which is never the database the
 	// checkpoint is replayed into; without the rewrite a replay elsewhere
 	// grants on objects that do not exist there.
@@ -562,6 +583,27 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 		return "", "", err
 	}
 	return markCheckpointFileMode(ctx, shadowConn, withCarriedRows(bodies, bootstrap), bodies.down)
+}
+
+// historyText returns the up SQL of each migration a replay runs, which
+// [preexisting.LeaveOutRoles] reads for the roles the history names.
+func historyText(migrations []*migrator.Migration) []string {
+	texts := make([]string, 0, len(migrations))
+	for _, migration := range migrations {
+		texts = append(texts, migration.UpSQL)
+	}
+	return texts
+}
+
+// heldSubjects names the feature objects schema holds and the subjects its
+// coverage records, which a read describes without an object, such as a
+// ClickHouse workload entity of a form Ptah does not model.
+func heldSubjects(schema *catalog.Database) []objectidentity.ID {
+	subjects := schema.FeatureObjects.Refs()
+	for _, record := range schema.FeatureCoverage.SubjectRecords() {
+		subjects = append(subjects, record.Subject)
+	}
+	return subjects
 }
 
 // withCarriedRows is the up body of a checkpoint carrying rows: the schema,

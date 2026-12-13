@@ -104,6 +104,26 @@ type printingServer struct {
 	// functions and of its catalog's tables return, one name per line.
 	tableFunctions string
 	catalog        string
+	// version is what the session's read of the server's version returns,
+	// 26.11.1.1 where it is empty, and dropDenied makes the check of the
+	// cleanup's grants answer 0. grantChecks records the grant checks the
+	// session was sent, where it is not nil.
+	version     string
+	dropDenied  bool
+	grantChecks *[]string
+	// uuidSettingErr is the error the server refuses the probe of the
+	// setting the cleanup reads view storage under with, none where it is
+	// nil, and uuidProbes records those probes, where it is not nil.
+	uuidSettingErr error
+	uuidProbes     *[]string
+	// enabledRoles, defaultRoles and user are what enabledRoles(),
+	// defaultRoles() and currentUser() answer.
+	enabledRoles []string
+	defaultRoles []string
+	user         string
+	// catalogErrs holds, by system table, the error the server answers the
+	// probe of a read of that table with; a table it does not hold is read.
+	catalogErrs map[string]error
 }
 
 func (s printingServer) QueryRowContext(_ context.Context, query string, args ...any) dataext.Row {
@@ -120,6 +140,11 @@ func (s printingServer) QueryRowContext(_ context.Context, query string, args ..
 		return answer{text: s.tableFunctions}
 	case strings.Contains(query, "NOT startsWith(engine, 'System')"):
 		return answer{text: s.catalog}
+	case strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil"):
+		if s.uuidProbes != nil {
+			*s.uuidProbes = append(*s.uuidProbes, query)
+		}
+		return answer{count: 1, err: s.uuidSettingErr}
 	case strings.Contains(query, "getSetting('readonly')"):
 		if s.probes != nil {
 			*s.probes = append(*s.probes, query)
@@ -127,6 +152,26 @@ func (s printingServer) QueryRowContext(_ context.Context, query string, args ..
 		return answer{count: s.readonly, err: s.dropSettingsErr}
 	case strings.Contains(query, "WHERE changed"):
 		return answer{text: changedSettingLines(cmp.Or(s.filters, "{}"), s.changed)}
+	case strings.Contains(query, "version()"):
+		return answer{text: cmp.Or(s.version, "26.11.1.1")}
+	case strings.Contains(query, "enabledRoles()"):
+		return answer{roles: s.enabledRoles, defaults: s.defaultRoles, text: s.user}
+	case strings.HasSuffix(query, " WHERE 0"):
+		for table, err := range s.catalogErrs {
+			if strings.Contains(query, " "+table+" ") {
+				return answer{err: err}
+			}
+		}
+		return answer{}
+	case strings.HasPrefix(query, "CHECK GRANT"):
+		if s.grantChecks != nil {
+			*s.grantChecks = append(*s.grantChecks, query)
+		}
+		granted := uint64(1)
+		if s.dropDenied {
+			granted = 0
+		}
+		return answer{count: granted}
 	case strings.Contains(query, "system.merge_tree_settings"):
 		return answer{text: strings.Join(measuredStorageSettings, "\n")}
 	case strings.Contains(query, "system.settings"):
@@ -145,6 +190,10 @@ type answer struct {
 	text  string
 	count uint64
 	err   error
+	// roles is the array a read of roles answers first, and defaults the
+	// array it answers second, with text after them.
+	roles    []string
+	defaults []string
 }
 
 func (a answer) Scan(dest ...any) error {
@@ -156,6 +205,16 @@ func (a answer) Scan(dest ...any) error {
 		*target = a.text
 	case *uint64:
 		*target = a.count
+	case *[]string:
+		*target = a.roles
+	}
+	for _, rest := range dest[1:] {
+		switch target := rest.(type) {
+		case *[]string:
+			*target = a.defaults
+		case *string:
+			*target = a.text
+		}
 	}
 	return nil
 }

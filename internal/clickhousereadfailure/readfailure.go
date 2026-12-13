@@ -170,6 +170,8 @@ const profileOfTheUser = "the settings profile of the connection's user"
 //     to create a profile that does;
 //   - a time limit, in the URL's time limits where it sets one and in the
 //     settings profile of the connection's user;
+//   - a setting the read sets and the session may not change, under
+//     readonly or a constraint of the settings profile;
 //   - another limit the read exceeds, in the URL's limits and in the settings
 //     profile. A limit is a name [clickhouselimits.IsLimit] reports, one the
 //     replay guard refuses included, so the hint names no setting the guard
@@ -202,9 +204,49 @@ func Hint(err error, origin Origin) string {
 	}
 }
 
+// readonlySettingName reads the setting a read-only session refuses to change
+// out of the server's message, which both lines word as "Cannot modify
+// 'show_table_uuid_in_table_create_query_if_not_nil' setting in readonly
+// mode", code 164.
+var readonlySettingName = regexp.MustCompile(`Cannot modify '([^']+)' setting in readonly mode`)
+
+// constraintCode is the code the server refuses a setting with when a
+// constraint of the user's settings profile forbids the value
+// (SETTING_CONSTRAINT_VIOLATION).
+const constraintCode = 452
+
+// constrainedSettingName reads the constrained setting out of a code 452
+// message. Measured on both lines: "Setting X should not be changed" for a
+// READONLY or CONST constraint, and "Setting X shouldn't be less than 1" for a
+// MIN one.
+var constrainedSettingName = regexp.MustCompile(`Setting (\S+) (?:should not|shouldn't)`)
+
+// refusedSettingHint names the setting the session may not change where
+// stopped, a read or a statement, sets one the server refuses: readonly
+// forbids every change, with code 164 and a message naming the setting, and a
+// constraint of the settings profile forbids the value, with code 452. Neither
+// is a limit the read exceeded, so the hint says what refuses the change. It
+// reports whether exception is such a refusal.
+func refusedSettingHint(exception *clickhousedriver.Exception, origin Origin, stopped string) (string, bool) {
+	if match := readonlySettingName.FindStringSubmatch(exception.Message); exception.Code == 164 && match != nil {
+		return "the session may not change " + match[1] + ", which " + stopped + " sets: a read-only setting in " +
+			origin.where(func(name string) bool { return name == "readonly" }) + " forbids it", true
+	}
+	if match := constrainedSettingName.FindStringSubmatch(exception.Message); exception.Code == constraintCode && match != nil {
+		return "the session may not change " + match[1] + ", which " + stopped + " sets: a constraint on it in " +
+			profileOfTheUser + " forbids the value", true
+	}
+	return "", false
+}
+
 // limitHint names the limit that stopped stopped, a read or a statement: a
-// time limit or another one. It reports whether exception is a limit's.
+// time limit or another one, or the setting the session may not change
+// ([refusedSettingHint]). It reports whether exception is a limit's or such a
+// refusal.
 func limitHint(exception *clickhousedriver.Exception, origin Origin, stopped string) (string, bool) {
+	if hint, ok := refusedSettingHint(exception, origin, stopped); ok {
+		return hint, true
+	}
 	switch {
 	case exception.Code == memoryLimitCode:
 		return memoryHint(exception.Message, origin, stopped), true

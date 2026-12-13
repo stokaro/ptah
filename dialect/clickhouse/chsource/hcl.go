@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chpolicysource"
+	"ptah.run/internal/chstated"
 )
 
 // HCL contributes ClickHouse row_policy blocks, materialized view refresh
@@ -77,7 +78,7 @@ func (hclSource) DecodeHCL(ctx context.Context, request hclext.Request) (hclext.
 // EncodeHCL writes policies, schedules and column storage clauses through
 // the shared HCL writer.
 func (hclSource) EncodeHCL(ctx context.Context, request hclext.EncodeRequest) (hclext.EncodeResult, error) {
-	if err := requireCapturedSchedules(request.Coverage, "an HCL schema"); err != nil {
+	if err := chstated.Require(request.Coverage, "an HCL schema", chstated.Schedules); err != nil {
 		return hclext.EncodeResult{}, err
 	}
 	if err := chpolicysource.RequireRecorded(request.Coverage, request.NotDescribed); err != nil {
