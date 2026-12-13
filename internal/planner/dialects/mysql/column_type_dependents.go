@@ -226,10 +226,10 @@ func refuseReleasedCheckNamesHeldByDrops(diff *difftypes.SchemaDiff, semantics i
 // droppedHolderOf answers the kind and the name of a table, a routine, a
 // sequence or a DML trigger diff drops that holds the name of taken, and
 // false where none does. A trigger is named in the schema of its table.
-func droppedHolderOf(diff *difftypes.SchemaDiff, taken sqlservercolumnchange.TakenName, semantics identifier.Semantics) (string, string, bool) {
-	for _, name := range diff.TablesRemoved.Names() {
-		if taken.HeldBy("", name, semantics) {
-			return "table", name, true
+func droppedHolderOf(diff *difftypes.SchemaDiff, taken sqlservercolumnchange.TakenName, semantics identifier.Semantics) (kind, name string, found bool) {
+	for _, table := range diff.TablesRemoved.Names() {
+		if taken.HeldBy("", table, semantics) {
+			return "table", table, true
 		}
 	}
 	for _, routine := range slices.Concat(diff.FunctionsRemoved, diff.ProceduresRemoved) {
@@ -237,9 +237,9 @@ func droppedHolderOf(diff *difftypes.SchemaDiff, taken sqlservercolumnchange.Tak
 			return routineKind(routine), routine.Name, true
 		}
 	}
-	for _, name := range diff.SequencesRemoved.Names() {
-		if taken.HeldBy("", name, semantics) {
-			return "sequence", name, true
+	for _, sequence := range diff.SequencesRemoved.Names() {
+		if taken.HeldBy("", sequence, semantics) {
+			return "sequence", sequence, true
 		}
 	}
 	for _, trigger := range diff.TriggersRemoved {

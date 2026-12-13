@@ -83,22 +83,7 @@ func refuseCreatesBesideKeptNamesakes(diff *difftypes.SchemaDiff, current *catal
 	hosted := func(noun string, hosted identifiervalidation.Hosted) namespaceObject {
 		return object(noun, hosted.QualifiedName(semantics.DefaultSchema), qualifiedObjectName(hosted.Table, semantics.DefaultSchema))
 	}
-	dropped := make(map[string]bool, len(diff.ConstraintsRemoved))
-	for _, removed := range diff.ConstraintsRemoved {
-		dropped[identifiervalidation.Hosted{Name: removed.Name, Table: removed.TableName}.QualifiedName(semantics.DefaultSchema)] = true
-	}
-	var kept []namespaceObject
-	for _, constraint := range current.Constraints {
-		candidate := hosted("constraint", identifiervalidation.Hosted{
-			Name: constraint.Name, Table: tableref.Canonical(constraint.Schema, constraint.TableName),
-		})
-		if !dropped[candidate.name] {
-			kept = append(kept, candidate)
-		}
-	}
-	for _, held := range keptDefaults(diff, current) {
-		kept = append(kept, hosted("default constraint", held))
-	}
+	kept := keptConstraints(diff, current, semantics, hosted)
 	if len(kept) == 0 {
 		return nil
 	}
@@ -142,6 +127,33 @@ func refuseCreatesBesideKeptNamesakes(diff *difftypes.SchemaDiff, current *catal
 		}
 	}
 	return nil
+}
+
+// keptConstraints lists the constraints of current the diff does not drop,
+// and the named DEFAULTs it keeps, each as hosted describes it.
+func keptConstraints(
+	diff *difftypes.SchemaDiff,
+	current *catalog.Database,
+	semantics identifier.Semantics,
+	hosted func(string, identifiervalidation.Hosted) namespaceObject,
+) []namespaceObject {
+	dropped := make(map[string]bool, len(diff.ConstraintsRemoved))
+	for _, removed := range diff.ConstraintsRemoved {
+		dropped[identifiervalidation.Hosted{Name: removed.Name, Table: removed.TableName}.QualifiedName(semantics.DefaultSchema)] = true
+	}
+	var kept []namespaceObject
+	for _, constraint := range current.Constraints {
+		candidate := hosted("constraint", identifiervalidation.Hosted{
+			Name: constraint.Name, Table: tableref.Canonical(constraint.Schema, constraint.TableName),
+		})
+		if !dropped[candidate.name] {
+			kept = append(kept, candidate)
+		}
+	}
+	for _, held := range keptDefaults(diff, current) {
+		kept = append(kept, hosted("default constraint", held))
+	}
+	return kept
 }
 
 // keptDefaults lists the named DEFAULTs of current the diff keeps, each with

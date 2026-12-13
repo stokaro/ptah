@@ -1,6 +1,7 @@
 package builtin_test
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -32,12 +33,9 @@ func TestReportFeatures_ReportsEveryRegisteredModel(t *testing.T) {
 			for _, definition := range report.Definitions {
 				reported[definition.Kind] = true
 			}
-			var unreported []schemaext.Kind
-			for _, codec := range runtime.Codecs().Definitions() {
-				if codec.Representation == representation && !reported[codec.Kind] {
-					unreported = append(unreported, codec.Kind)
-				}
-			}
+			unreported := slices.DeleteFunc(slices.Clone(runtime.Codecs().Definitions()), func(codec schemaext.CodecIdentity) bool {
+				return codec.Representation != representation || reported[codec.Kind]
+			})
 			c.Assert(unreported, qt.HasLen, 0)
 		})
 	}

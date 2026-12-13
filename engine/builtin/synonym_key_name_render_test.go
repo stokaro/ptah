@@ -73,5 +73,5 @@ func TestGetOrderedCreateStatements_LongKeyNameBesideASynonym_HappyPath(t *testi
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(strings.Join(statements, "\n"), qt.Contains, "CONSTRAINT ["+sqlservername.NumberedPrimaryKey(table, 1)+"] PRIMARY KEY ([id])")
-	c.Assert(len(sqlservername.NumberedPrimaryKey(table, 1)), qt.Equals, 128)
+	c.Assert(sqlservername.NumberedPrimaryKey(table, 1), qt.HasLen, 128)
 }

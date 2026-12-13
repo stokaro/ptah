@@ -68,58 +68,57 @@ func namesOutOfScope(read, filtered *catalog.Database, dialect string) []catalog
 	if read == nil || filtered == nil || read == filtered || !sharesConstraintNamespace(dialect) {
 		return slices.Clone(read.NamesOutOfScope)
 	}
-	names := slices.Clone(read.NamesOutOfScope)
-	add := func(name catalog.ObjectName) {
-		if strings.TrimSpace(name.Name) != "" {
-			names = append(names, name)
-		}
-	}
+	names := slices.Concat(
+		read.NamesOutOfScope,
+		leftOut(read.Tables, filtered.Tables, func(table catalog.Table) catalog.ObjectName {
+			return catalog.ObjectName{Schema: table.Schema, Name: table.Name, Kind: "table"}
+		}),
+		leftOut(read.Constraints, filtered.Constraints, func(constraint catalog.Constraint) catalog.ObjectName {
+			return catalog.ObjectName{Schema: constraint.Schema, Table: constraint.TableName, Name: constraint.Name, Kind: "constraint"}
+		}),
+		leftOut(read.Views, filtered.Views, func(view catalog.View) catalog.ObjectName {
+			return catalog.ObjectName{Schema: view.Schema, Name: view.Name, Kind: "view"}
+		}),
+		leftOut(read.Functions, filtered.Functions, func(function catalog.Function) catalog.ObjectName {
+			return catalog.ObjectName{Schema: function.Schema, Name: function.Name, Kind: "function"}
+		}),
+		leftOut(read.Sequences, filtered.Sequences, func(sequence catalog.Sequence) catalog.ObjectName {
+			return catalog.ObjectName{Schema: sequence.Schema, Name: sequence.Name, Kind: "sequence"}
+		}),
+		leftOut(read.Triggers, filtered.Triggers, func(trigger catalog.Trigger) catalog.ObjectName {
+			return catalog.ObjectName{Schema: trigger.Schema, Table: trigger.Table, Name: trigger.Name, Kind: "trigger"}
+		}),
+	)
 	for _, table := range read.Tables {
 		if slices.ContainsFunc(filtered.Tables, func(held catalog.Table) bool { return held.Schema == table.Schema && held.Name == table.Name }) {
 			continue
 		}
-		add(catalog.ObjectName{Schema: table.Schema, Name: table.Name, Kind: "table"})
 		for _, column := range table.Columns {
-			add(catalog.ObjectName{Schema: table.Schema, Table: table.Name, Name: column.DefaultConstraintName, Kind: "default"})
+			names = append(names, catalog.ObjectName{Schema: table.Schema, Table: table.Name, Name: column.DefaultConstraintName, Kind: "default"})
 		}
 	}
-	for _, constraint := range read.Constraints {
-		if !slices.ContainsFunc(filtered.Constraints, func(held catalog.Constraint) bool {
-			return held.Schema == constraint.Schema && held.TableName == constraint.TableName && held.Name == constraint.Name
-		}) {
-			add(catalog.ObjectName{Schema: constraint.Schema, Table: constraint.TableName, Name: constraint.Name, Kind: "constraint"})
-		}
-	}
-	for _, view := range read.Views {
-		if !slices.ContainsFunc(filtered.Views, func(held catalog.View) bool { return held.Schema == view.Schema && held.Name == view.Name }) {
-			add(catalog.ObjectName{Schema: view.Schema, Name: view.Name, Kind: "view"})
-		}
-	}
-	for _, function := range read.Functions {
-		if !slices.ContainsFunc(filtered.Functions, func(held catalog.Function) bool {
-			return held.Schema == function.Schema && held.Name == function.Name
-		}) {
-			add(catalog.ObjectName{Schema: function.Schema, Name: function.Name, Kind: "function"})
-		}
-	}
-	for _, sequence := range read.Sequences {
-		if !slices.ContainsFunc(filtered.Sequences, func(held catalog.Sequence) bool {
-			return held.Schema == sequence.Schema && held.Name == sequence.Name
-		}) {
-			add(catalog.ObjectName{Schema: sequence.Schema, Name: sequence.Name, Kind: "sequence"})
-		}
-	}
-	for _, trigger := range read.Triggers {
-		if !slices.ContainsFunc(filtered.Triggers, func(held catalog.Trigger) bool {
-			return held.Schema == trigger.Schema && held.Table == trigger.Table && held.Name == trigger.Name
-		}) {
-			add(catalog.ObjectName{Schema: trigger.Schema, Table: trigger.Table, Name: trigger.Name, Kind: "trigger"})
-		}
-	}
+	names = slices.DeleteFunc(names, func(name catalog.ObjectName) bool { return strings.TrimSpace(name.Name) == "" })
 	slices.SortFunc(names, func(a, b catalog.ObjectName) int {
 		return strings.Compare(objectNameKey(a), objectNameKey(b))
 	})
 	return slices.Compact(names)
+}
+
+// leftOut names each object of read that kept does not hold, as name gives
+// it; two objects are the same when name gives them the same schema, table
+// and name.
+func leftOut[T any](read, kept []T, name func(T) catalog.ObjectName) []catalog.ObjectName {
+	held := make(map[catalog.ObjectName]bool, len(kept))
+	for _, object := range kept {
+		held[name(object)] = true
+	}
+	var names []catalog.ObjectName
+	for _, object := range read {
+		if named := name(object); !held[named] {
+			names = append(names, named)
+		}
+	}
+	return names
 }
 
 // objectNameKey orders names out of scope by schema, name, kind and table,
