@@ -46,9 +46,9 @@ func TestLeaveOutRoles(t *testing.T) {
 		wantMemberships int
 	}{
 		{
-			name:  "held and unnamed",
-			held:  &catalog.Database{Roles: []catalog.Role{{Name: "other_app"}}, Grants: []catalog.Grant{heldGrant}},
-			after: &catalog.Database{Roles: []catalog.Role{{Name: "app"}, {Name: "other_app"}}, Grants: []catalog.Grant{heldGrant}},
+			name:        "held and unnamed",
+			held:        &catalog.Database{Roles: []catalog.Role{{Name: "other_app"}}, Grants: []catalog.Grant{heldGrant}},
+			after:       &catalog.Database{Roles: []catalog.Role{{Name: "app"}, {Name: "other_app"}}, Grants: []catalog.Grant{heldGrant}},
 			wantLeftOut: roleIDs("other_app"), wantRoles: []string{"app"},
 		},
 		{
@@ -85,7 +85,7 @@ func TestLeaveOutRoles(t *testing.T) {
 				RoleMemberships: []catalog.RoleMembership{{Role: "a", Member: "b"}}},
 			after: &catalog.Database{Roles: []catalog.Role{{Name: "a"}, {Name: "b"}},
 				RoleMemberships: []catalog.RoleMembership{{Role: "a", Member: "b"}}},
-			wantLeftOut: roleIDs("a", "b"), wantRoles: []string{},
+			wantLeftOut: roleIDs("a", "b"), wantRoles: make([]string, 0),
 		},
 		{
 			name:      "nothing held",
