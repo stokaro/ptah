@@ -130,7 +130,11 @@ get, so each has its own:
   [SQL Server](../../databases/sqlserver/).
 - On Oracle the table is created from a PL/SQL block that ignores `ORA-00955`
   (name already used). The same block runs on Oracle 21, which has no
-  `IF NOT EXISTS`, and on Oracle 23.
+  `IF NOT EXISTS`, and on Oracle 23. Ptah writes the name quoted, as it writes
+  every table of its own, so Oracle stores it in lower case as
+  `"schema_seeds"`. A table `SCHEMA_SEEDS` is not the ledger; to keep its
+  records as the ledger, rename it with
+  `ALTER TABLE SCHEMA_SEEDS RENAME TO "schema_seeds"` before the next run.
 - On Spanner the [provider](../../extend/providers/spanner/) creates the
   table, with `checksum` as `TEXT` and `applied_at` as `TIMESTAMPTZ`: Spanner's
   PostgreSQL interface has neither `CHAR(64)`, which arrives as `bpchar`, nor

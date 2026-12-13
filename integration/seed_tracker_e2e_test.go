@@ -16,6 +16,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/exeext"
+	"ptah.run/internal/revisiontable"
 )
 
 const (
@@ -80,7 +81,7 @@ func assertSeedCreatesItsTracker(c *qt.C, repoRoot, dbURL, dropTableIfExists str
 
 	table := fmt.Sprintf("seed_tracker_e2e_%d", time.Now().UnixNano()%1_000_000_000)
 	dropTables := func() {
-		for _, name := range []string{table, "schema_seeds"} {
+		for _, name := range []string{table, revisiontable.SQLName(conn.Info().Dialect, "", revisiontable.Seeds)} {
 			_, dropErr := conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf(dropTableIfExists, name))
 			c.Check(dropErr, qt.IsNil)
 		}
@@ -113,7 +114,8 @@ func assertSeedCreatesItsTracker(c *qt.C, repoRoot, dbURL, dropTableIfExists str
 	c.Assert(rows, qt.Equals, 1)
 
 	var env string
-	recorded := sqlutil.Rebind(conn.Info().Dialect, "SELECT env FROM schema_seeds WHERE seed_path = ?")
+	recorded := sqlutil.Rebind(conn.Info().Dialect,
+		"SELECT env FROM "+revisiontable.SQLName(conn.Info().Dialect, "", revisiontable.Seeds)+" WHERE seed_path = ?")
 	c.Assert(conn.QueryRowContext(ctx, recorded, "010_widgets.test.sql").Scan(&env), qt.IsNil)
 	c.Assert(env, qt.Equals, "test")
 }

@@ -96,3 +96,28 @@ func TestWithoutOn(t *testing.T) {
 		})
 	}
 }
+
+// SQLName writes a bookkeeping table quoted, so the server stores the name as
+// written and the exact comparison of [revisiontable.IsNative] finds it. The
+// Oracle row is the defect a bare name meets: Oracle stores a bare
+// schema_seeds as SCHEMA_SEEDS, which IsNative does not match, and a plan
+// drops the seed ledger.
+func TestSQLName(t *testing.T) {
+	tests := []struct {
+		name, dialect, schema, table, want string
+	}{
+		{name: "Oracle seed ledger", dialect: platform.Oracle, table: revisiontable.Seeds, want: `"schema_seeds"`},
+		{name: "PostgreSQL revision table in a schema", dialect: platform.Postgres, schema: "app", table: revisiontable.Ptah, want: `"app"."schema_migrations"`},
+		{name: "MySQL tags table", dialect: platform.MySQL, table: revisiontable.Tags, want: "`ptah_migration_tags`"},
+		{name: "SQL Server seed ledger in dbo", dialect: platform.SQLServer, schema: "dbo", table: revisiontable.Seeds, want: "[dbo].[schema_seeds]"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := revisiontable.SQLName(test.dialect, test.schema, test.table)
+
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}

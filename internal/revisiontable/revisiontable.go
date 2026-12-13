@@ -26,6 +26,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/featureselect"
+	"ptah.run/internal/sqlident"
 )
 
 const (
@@ -128,6 +129,19 @@ func DefaultNames() []string {
 // [Seeds].
 func NativeNames() []string {
 	return []string{Ptah, PtahLog, PtahRepeatable, Tags, ApplyLog, Seeds}
+}
+
+// SQLName is how Ptah writes one of its bookkeeping tables in a statement:
+// quoted in the dialect's quotes, and qualified by schema when schema is not
+// empty. Every writer of a table in [DefaultNames], or of a configured
+// revision table, spells it with SQLName, so the server stores the name as
+// written and [IsNative] and [WithoutOn] find it by comparing exactly. Written
+// bare, the name is folded where the server folds unquoted names: Oracle
+// stores schema_seeds as SCHEMA_SEEDS, which no exact comparison with
+// schema_seeds finds, and `migrations generate` then plans
+// `DROP TABLE SCHEMA_SEEDS PURGE` for the seed ledger.
+func SQLName(dialect, schema, table string) string {
+	return sqlident.Qualified(dialect, schema, table)
 }
 
 // IsNative reports whether name is one of [NativeNames].

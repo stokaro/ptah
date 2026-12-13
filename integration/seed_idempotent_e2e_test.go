@@ -32,6 +32,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/exeext"
+	"ptah.run/internal/revisiontable"
 )
 
 type idempotentSeedTarget struct {
@@ -78,7 +79,7 @@ func TestSeedIdempotentToleratesADuplicateRowE2E(t *testing.T) {
 			defer dbschema.CloseAndWarn(conn)
 
 			drop := func() {
-				for _, name := range []string{target.table, "schema_seeds"} {
+				for _, name := range []string{target.table, revisiontable.SQLName(conn.Info().Dialect, "", revisiontable.Seeds)} {
 					_, _ = conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf(target.dropTable, name))
 				}
 			}
@@ -110,7 +111,8 @@ func TestSeedIdempotentToleratesADuplicateRowE2E(t *testing.T) {
 			c.Assert(conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+target.table).Scan(&rows), qt.IsNil)
 			c.Assert(rows, qt.Equals, 2)
 			var recorded int
-			c.Assert(conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_seeds").Scan(&recorded), qt.IsNil)
+			ledger := revisiontable.SQLName(conn.Info().Dialect, "", revisiontable.Seeds)
+			c.Assert(conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+ledger).Scan(&recorded), qt.IsNil)
 			c.Assert(recorded, qt.Equals, 2)
 		})
 	}

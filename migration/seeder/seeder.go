@@ -459,8 +459,10 @@ func ensureTracker(ctx context.Context, conn *dbschema.DatabaseConnection) error
 }
 
 // trackerTable is the tracker table as the seeder's statements name it:
-// schema_seeds, qualified by the schema the connection keeps Ptah's tables in
-// where it names one (catalog.ServerInfo.MetadataSchema). On SQL Server that
+// schema_seeds, quoted as [revisiontable.SQLName] writes every bookkeeping
+// table, so a reader finds it under the name as written, and qualified by the
+// schema the connection keeps Ptah's tables in where it names one
+// (catalog.ServerInfo.MetadataSchema). On SQL Server that
 // is the URL's schema parameter, else dbo, so every account that seeds one
 // database reads and writes one ledger, whatever its default schema. Left
 // unqualified there, the ledger is created in the default schema of the first
@@ -468,10 +470,7 @@ func ensureTracker(ctx context.Context, conn *dbschema.DatabaseConnection) error
 // second one and applies every seed again.
 func trackerTable(conn *dbschema.DatabaseConnection) string {
 	info := conn.Info()
-	if info.MetadataSchema == "" {
-		return trackerName
-	}
-	return sqlident.Quote(info.Dialect, info.MetadataSchema) + "." + sqlident.Quote(info.Dialect, trackerName)
+	return revisiontable.SQLName(info.Dialect, info.MetadataSchema, trackerName)
 }
 
 // refuseStrandedLedger refuses a run that would read an empty ledger in the

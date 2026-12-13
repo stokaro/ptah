@@ -31,7 +31,7 @@ const oracleSeedFenceFile = "001_protected_fence.dev.sql"
 // does nothing where no run created the tracker: ORA-00942 is table or view
 // does not exist.
 const oracleDeleteFenceRow = `BEGIN
-    EXECUTE IMMEDIATE 'DELETE FROM schema_seeds WHERE seed_path = ''` + oracleSeedFenceFile + `''';
+    EXECUTE IMMEDIATE 'DELETE FROM "schema_seeds" WHERE seed_path = ''` + oracleSeedFenceFile + `''';
 EXCEPTION
     WHEN OTHERS THEN
         IF SQLCODE != -942 THEN
