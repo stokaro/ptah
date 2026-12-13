@@ -382,7 +382,10 @@ func (m *Migrator) applyUpMigrationOwnTransactionsOnSession(
 	executionCtx := m.withOwnTransactionProgress(ctx, migration, startedAt, run, session, MigrationDirectionUp)
 	executionCtx = session.withBeginCommitter(executionCtx)
 	executionCtx = m.withPostgresIndexObservation(executionCtx, executionConn)
-	err := migration.executeUp(executionCtx, executionConn, migrationExecutionNoTransaction)
+	err := m.refuseAddedBackOutsideATransaction(ctx, migration)
+	if err == nil {
+		err = migration.executeUp(executionCtx, executionConn, migrationExecutionNoTransaction)
+	}
 	if err == nil {
 		err = m.commitOneQueryEnd(executionCtx, migration, startedAt, session, run.statements, MigrationDirectionUp)
 	}

@@ -1345,7 +1345,11 @@ name lands on whatever the name then means, so it restores nothing.
 migration, it reads the target, which is the state the first pending version
 starts from, and applies a file whose every drop comes back. A later pending
 version starts from a state the target does not show, so its drops ask for
-`--allow-destructive`.
+`--allow-destructive`. A database DDL trigger can still rename the table and
+create another under its name between the drop and the add-back. So before
+the migration commits, `migrations up` checks that each such constraint is on
+the same `object_id` with the definition it had, and rolls the migration back
+where it is not ([lint rules](../../reference/lint-rules/)).
 
 A `CHECK` or a foreign key added back `WITH NOCHECK` checks none of the rows
 the table holds, so it restores only one the state holds untrusted or

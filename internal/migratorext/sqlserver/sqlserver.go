@@ -1,7 +1,8 @@
 // Package sqlserver gives migration/migrator what SQL Server does differently
 // from what its descriptor states: the catalog queries about the migrator's
-// own tables, the statement grammar a no-transaction run reads, and what it
-// adds to proving a check assertion read-only.
+// own tables, the statement grammar a no-transaction run reads, what it
+// adds to proving a check assertion read-only, and the check that a
+// constraint a migration drops and adds back came back to its table.
 package sqlserver
 
 import (
@@ -25,6 +26,9 @@ func Services() migratorext.Services {
 		BlockBegin: true,
 		// A name that begins with # is a temporary table.
 		HashTemporaryNames: true,
+		// DDL rolls back with the transaction, and a database DDL trigger can
+		// replace the table an add-back names.
+		AddedBack: addedBackGuard{},
 	}
 }
 

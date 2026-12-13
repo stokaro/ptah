@@ -148,9 +148,31 @@ stay reported:
   every schema the connection's search path tries before the one that holds
   the table.
 
-One assumption remains: an event trigger defined outside the file is assumed
-not to change session state, such as `search_path`, when an `ALTER TABLE` or
-`CREATE INDEX` between the drop and the add-back fires it.
+No reading of the file can prove that a statement on that list runs no user
+code. On PostgreSQL 17, `ALTER TABLE t VALIDATE CONSTRAINT` runs a CHECK that
+calls a function, `ADD CONSTRAINT ... CHECK (n === n)` runs a user operator,
+`ADD COLUMN v d` runs the default of the domain `d`, and a type change runs
+again every CHECK on the column. Each of these can set `search_path` and move
+the add-back to another table. On SQL Server, a database DDL trigger can
+rename the table and create another under its name.
+
+So `ptah migrations up` verifies on the server each drop the starting state
+clears. Before the migration commits, inside its transaction, it reads every
+such constraint again. The constraint must be on the same table object it was
+dropped from (the PostgreSQL oid, the SQL Server `object_id`), with the
+definition the server held before the migration ran. If not, the migration is
+rolled back, and the refusal names the constraint, the table it was dropped
+from and where it landed, and points to `--allow-destructive`.
+
+The exemption therefore holds only where that check can roll back. That means
+PostgreSQL and SQL Server, for a migration that runs in a transaction.
+Elsewhere the drop needs `--allow-destructive`: under `txmode none`, and on an
+engine whose DDL does not roll back with the transaction, such as CockroachDB
+and YugabyteDB. MySQL and MariaDB are the exception, and need no check: no
+statement on the list can run user code there. Measured on MySQL 8.4 and
+MariaDB 11.4, a CHECK, a column DEFAULT, a generated column, a functional
+index and a partition expression all refuse a stored function, and neither
+engine has a trigger on DDL.
 
 `integrity/drop-foreign-key` asks for it only for a drop the file adds a
 foreign key back for under the same name. Any other foreign key drop is

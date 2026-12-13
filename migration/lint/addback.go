@@ -147,7 +147,20 @@ func (s addBackScope) heldReferencedKey(held lintext.BaselineConstraint) string 
 //
 // The drop SQL Server writes for a constraint the server named is matched by
 // definition ([generatedDropAddedBack]).
+//
+// No reading of the file can prove that the statements between the drop and
+// the add-back run no code a user wrote, so the apply gate verifies each
+// add-back this clears on the server before the migration commits
+// ([Analysis.AddedBack]).
 func constraintsAddedBack(file *File, index int) bool {
+	_, restored := restoredConstraints(file, index)
+	return restored
+}
+
+// restoredConstraints returns the constraints the statement at index drops,
+// as the starting state holds them, and whether a later statement adds every
+// one of them back ([constraintsAddedBack]).
+func restoredConstraints(file *File, index int) ([]lintext.BaselineConstraint, bool) {
 	stmt := &file.Statements[index]
 	if generated, ok := sqlserverexec.ReadGeneratedDrop(stmt.SQL); ok {
 		return generatedDropAddedBack(file, index, generated)
@@ -156,19 +169,48 @@ func constraintsAddedBack(file *File, index int) bool {
 	scope, lookup, resolvable := addBackScopeOf(file, table)
 	drops := droppedConstraints(file.dialect, stmt)
 	if table == "" || !resolvable || len(drops) == 0 || cascades(stmt.Words) {
-		return false
+		return nil, false
 	}
 	var added []constraintRef
 	for _, later := range laterAdds(file, index, scope, table) {
 		added = append(added, later.add)
 	}
+	restored := make([]lintext.BaselineConstraint, 0, len(drops))
 	for _, drop := range drops {
 		held, found := drop.heldIn(scope.state, lookup)
 		if !found || !slices.ContainsFunc(added, func(add constraintRef) bool { return drop.addedBackBy(add, held, scope) }) {
-			return false
+			return nil, false
+		}
+		restored = append(restored, held)
+	}
+	return restored, true
+}
+
+// addedBack returns the constraints the selected up files drop and add back
+// ([Analysis.AddedBack]), each with the version of its file.
+func addedBack(files []File) []lintext.BaselineConstraint {
+	var restored []lintext.BaselineConstraint
+	for i := range files {
+		file := &files[i]
+		if !file.Selected || !file.IsUp || file.baseline.Unread() && file.atStart.Unread() {
+			continue
+		}
+		for index := range file.Statements {
+			stmt := &file.Statements[index]
+			if _, generated := sqlserverexec.ReadGeneratedDrop(stmt.SQL); !generated && !lintkit.IsAlterTable(stmt.Words) {
+				continue
+			}
+			held, ok := restoredConstraints(file, index)
+			if !ok {
+				continue
+			}
+			for _, constraint := range held {
+				constraint.Version = file.Version
+				restored = append(restored, constraint)
+			}
 		}
 	}
-	return true
+	return restored
 }
 
 // addBackVersions returns the versions of the selected up files that hold a
@@ -445,7 +487,7 @@ func droppedTableRefs(stmt *Statement) []string {
 // dropped and one added back leave the second drop reported, and a
 // constraint added under a name the file drops on the table is that drop's
 // add-back, not this one's.
-func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedDrop) bool {
+func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedDrop) ([]lintext.BaselineConstraint, bool) {
 	table := generatedTableRef(drop.Table)
 	scope, lookup, _ := addBackScopeOf(file, table)
 	key := scope.tableKey(table)
@@ -476,11 +518,14 @@ func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedD
 				break
 			}
 		}
+		if i == index && restored >= 0 {
+			return []lintext.BaselineConstraint{held}, true
+		}
 		if i == index {
-			return restored >= 0
+			return nil, false
 		}
 	}
-	return false
+	return nil, false
 }
 
 // sameGeneratedKind reports whether two generated drops find constraints of
@@ -563,11 +608,14 @@ func generatedHeld(scope addBackScope, lookup string, drop sqlserverexec.Generat
 		return constraint.Kind == lintext.BaselineCheck && sameCondition(constraint.Check, drop.Definition) &&
 			(constraint.GeneratedName || drop.Name != "" && lintkit.NormalizeIdent(constraint.Name) == lintkit.NormalizeIdent(drop.Name))
 	}
-	_, found := scope.state.FindTableConstraint(lookup, candidate)
+	match, found := scope.state.FindTableConstraint(lookup, candidate)
 	_, trusted := scope.state.FindTableConstraint(lookup, func(constraint lintext.BaselineConstraint) bool {
 		return candidate(constraint) && !constraint.NotValid
 	})
 	held.NotValid = found && !trusted
+	// The name and the table say where the server holds the CHECK, which
+	// the apply gate reads again after the migration ([Analysis.AddedBack]).
+	held.Schema, held.Table, held.Name, held.GeneratedName = match.Schema, match.Table, match.Name, match.GeneratedName
 	return held, true
 }
 

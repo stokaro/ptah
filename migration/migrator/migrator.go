@@ -231,6 +231,18 @@ type MigrateUpOptions struct {
 	// preview can say how much of the guard it did not answer instead of
 	// dropping it silently.
 	ChecksDeferredObserver ChecksDeferredObserver
+	// AddedBack names, for a version, the constraints it drops and adds back
+	// that the caller let through without review because the file restores
+	// them. The migrator reads each one inside the version's transaction
+	// before the body runs and again before the commit, and rolls the version
+	// back with an [*AddedBackLostError] where a constraint is not on the
+	// table object it was dropped from with the definition it had. A version
+	// that would run outside a transaction, or on an engine whose DDL does
+	// not roll back with one, is refused before the run changes anything,
+	// unless the engine's ALTER TABLE runs no code a user wrote. It is read
+	// after Preflight returns, so a preflight hook may decide it. Nil names
+	// none.
+	AddedBack func(version int64) []AddedBackConstraint
 }
 
 // ChecksDeferredObserver is notified with the migration versions whose checks
@@ -2387,6 +2399,10 @@ func (m *Migrator) migrateUpLocked(ctx context.Context, opts MigrateUpOptions) e
 	if err := m.admitUpPlan(ctx, opts, plan, migrationsToApply); err != nil {
 		return err
 	}
+	ctx, err = m.admitAddedBack(ctx, opts, migrationsToApply)
+	if err != nil {
+		return err
+	}
 	if span := rootSpanFromContext(ctx); span != nil {
 		span.SetAttributes(
 			m.VersionAttribute("migration.current_version", currentVersion),
@@ -3649,11 +3665,19 @@ func (m *Migrator) applyUpMigrationInExistingTransaction(
 	}
 	executionCtx := scoped.withPostgresIndexObservation(ctx, txConn)
 	executionCtx = withStatementBound(executionCtx, txConn, timeouts)
+	addedBack, err := m.readAddedBack(ctx, txConn, migration)
+	if err != nil {
+		err = m.restoreTimeoutsAfterFailure(ctx, migration.Version, restoreTimeouts, err)
+		return err
+	}
 	if err := migration.executeUp(executionCtx, txConn, migrationExecutionTransactional); err != nil {
 		err = m.restoreTimeoutsAfterFailure(ctx, migration.Version, restoreTimeouts, err)
 		return fmt.Errorf("failed to apply migration %d: %w", m.versionText(migration.Version), err)
 	}
 	if err := m.restoreTimeouts(ctx, migration.Version, restoreTimeouts); err != nil {
+		return err
+	}
+	if err := addedBack.verify(ctx, txConn); err != nil {
 		return err
 	}
 	if err := scoped.refuseUpCompletionOverUnsafeIndex(ctx, txConn, migration); err != nil {
@@ -3741,9 +3765,24 @@ func (m *Migrator) applyUpMigrationTransactionalOnSession(ctx context.Context, m
 	if err != nil {
 		return err
 	}
+	// Read in the transaction before the body runs and checked in it after,
+	// so a constraint that came back elsewhere rolls the body back.
+	var addedBack addedBackCheck
 	return m.runTransactionalMigration(ctx, migration, startedAt, transactionMigration{
-		direction: MigrationDirectionUp, timeouts: timeouts, execute: migration.executeUp,
-		verify: (*Migrator).refuseUpCompletionOverUnsafeIndex,
+		direction: MigrationDirectionUp, timeouts: timeouts,
+		execute: func(ctx context.Context, conn *dbschema.DatabaseConnection, mode migrationExecutionMode) error {
+			var err error
+			if addedBack, err = m.readAddedBack(ctx, conn, migration); err != nil {
+				return err
+			}
+			return migration.executeUp(ctx, conn, mode)
+		},
+		verify: func(scoped *Migrator, ctx context.Context, conn *dbschema.DatabaseConnection, migration *Migration) error {
+			if err := addedBack.verify(ctx, conn); err != nil {
+				return err
+			}
+			return scoped.refuseUpCompletionOverUnsafeIndex(ctx, conn, migration)
+		},
 		record: func(ctx context.Context, conn *dbschema.DatabaseConnection) error {
 			return m.completeMigrationRevisionOn(ctx, conn, migration, startedAt)
 		},
@@ -3918,7 +3957,11 @@ func (m *Migrator) applyUpMigrationNoTransactionOnSession(
 	// migration had any revision row.
 	executionCtx := m.withRecordedStatementProgress(ctx, migration, startedAt, MigrationDirectionUp)
 	executionCtx = m.withPostgresIndexObservation(executionCtx, executionConn)
-	if err := migration.executeUp(executionCtx, executionConn, migrationExecutionNoTransaction); err != nil {
+	err := m.refuseAddedBackOutsideATransaction(ctx, migration)
+	if err == nil {
+		err = migration.executeUp(executionCtx, executionConn, migrationExecutionNoTransaction)
+	}
+	if err != nil {
 		failure := m.failMigrationWithDirtyStateWithMode(
 			ctx,
 			migration,

@@ -4,6 +4,7 @@
 package migrateup
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -810,9 +811,11 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 	}
 	preflightHook := dbcli.LockedMigrationPreflightHook(opts.dryRun, upPreflightOptions(resolvedOpts, dbURL, conn, mig),
 		emit, preflightOutput(cmd, opts, runtime))
+	var addedBack *addedBackRecord
 	if !opts.allowDestructive {
+		addedBack = &addedBackRecord{}
 		preflightHook = dbcli.CombineMigrationHooks(
-			lockedDestructiveLintHook(lintRuntime, migrationsFS, lintPolicy, lintPathPrefix, startStateOf(conn)),
+			lockedDestructiveLintHook(lintRuntime, migrationsFS, lintPolicy, lintPathPrefix, startStateOf(conn), addedBack),
 			preflightHook,
 		)
 	}
@@ -829,7 +832,7 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 
 	// Run migrations
 	startedAt := time.Now()
-	outcome := applyPendingMigrations(cmd, conn, mig, opts, toVersion, preflightHook, planGuards{expected, drift}, document)
+	outcome := applyPendingMigrations(cmd, conn, mig, opts, toVersion, preflightHook, addedBack.of, planGuards{expected, drift}, document)
 	reportDriftCheck(cmd, emit, drift)
 	// A pre-migration hook is work a run does before applying something, so a
 	// selection that came out empty passes none of them, the report above
@@ -1112,6 +1115,7 @@ func applyPendingMigrations(
 	opts *options,
 	toVersion int64,
 	preflightHook migrator.PreMigrationHook,
+	addedBack func(int64) []migrator.AddedBackConstraint,
 	guards planGuards,
 	document *migraterun.Document,
 ) migrateUpOutcome {
@@ -1135,6 +1139,9 @@ func applyPendingMigrations(
 		RefuseTargetVersionAlreadyPassed: true,
 		AllowDirty:                       opts.allowDirty,
 		Preflight:                        preflightHook,
+		// What the destructive gate let through because a file adds the
+		// constraint back; the migrator verifies it before each commit.
+		AddedBack: addedBack,
 		PlanObserver: func(_ context.Context, plan migrator.MigrationPlan) {
 			outcome.plan = &plan
 		},
@@ -1541,12 +1548,18 @@ func startStateOf(conn *dbschema.DatabaseConnection) func(context.Context, int64
 // the target can say the column was generated or what the constraint was. The
 // read happens on the refusing path alone, so a clean plan costs no schema
 // read.
+//
+// The files cannot prove that nothing between a drop and its add-back runs
+// code a user wrote, so the constraints a judgment with the state lets
+// through go into record, and the migrator verifies each one on the server
+// before the version commits ([migrator.MigrateUpOptions.AddedBack]).
 func lockedDestructiveLintHook(
 	runtime lint.Runtime,
 	fsys fs.FS,
 	policy migrationlintgate.Policy,
 	pathPrefix string,
 	start func(context.Context, int64) (startState, error),
+	record *addedBackRecord,
 ) migrator.PreMigrationHook {
 	return func(ctx context.Context, plan migrator.MigrationPlan) error {
 		pending := pendingWork(plan)
@@ -1567,10 +1580,12 @@ func lockedDestructiveLintHook(
 			}
 			pending.GeneratedAtStart, pending.ConstraintsAtStart = state.generated, state.constraints
 			pending.DefaultSchemaAtStart, pending.SearchPathAtStart = state.defaultSchema, state.searchPath
-			findings, err = migrationlintgate.AnalyzeWithPolicy(ctx, runtime, fsys, pending, policy, pathPrefix)
+			judged, err := migrationlintgate.AnalyzePending(ctx, runtime, fsys, pending, policy, pathPrefix)
 			if err != nil {
 				return fmt.Errorf("error checking pending migration safety: %w", err)
 			}
+			findings = judged.Findings
+			record.set(judged.AddedBack, state.defaultSchema)
 		}
 		if len(findings) > 0 {
 			return fmt.Errorf(
@@ -1581,6 +1596,37 @@ func lockedDestructiveLintHook(
 		}
 		return nil
 	}
+}
+
+// addedBackRecord holds the constraints the destructive gate let through
+// because a pending version adds them back, for the migrator to verify. A nil
+// record holds none: the gate did not run, as under --allow-destructive.
+type addedBackRecord struct {
+	byVersion map[int64][]migrator.AddedBackConstraint
+}
+
+// set records constraints, rows of the state the gate judged with. A row the
+// state wrote without a schema is in defaultSchema, the schema the read
+// writes no schema for.
+func (r *addedBackRecord) set(constraints []lintext.BaselineConstraint, defaultSchema string) {
+	if r == nil {
+		return
+	}
+	r.byVersion = make(map[int64][]migrator.AddedBackConstraint)
+	for _, constraint := range constraints {
+		r.byVersion[constraint.Version] = append(r.byVersion[constraint.Version], migrator.AddedBackConstraint{
+			Schema: cmp.Or(constraint.Schema, defaultSchema), Table: constraint.Table, Name: constraint.Name,
+			GeneratedName: constraint.GeneratedName,
+		})
+	}
+}
+
+// of is [migrator.MigrateUpOptions.AddedBack].
+func (r *addedBackRecord) of(version int64) []migrator.AddedBackConstraint {
+	if r == nil {
+		return nil
+	}
+	return r.byVersion[version]
 }
 
 // gateRefusal names what the gate refused on: the data-safety wording the
