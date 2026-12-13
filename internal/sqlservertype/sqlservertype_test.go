@@ -562,6 +562,13 @@ func TestUnalterableChange_HappyPath(t *testing.T) {
 		{"image", "text", sqlservertype.LargeObjectRetyped},
 		{"image", "ntext", sqlservertype.LargeObjectRetyped},
 		{"ntext", "image", sqlservertype.LargeObjectRetyped},
+		{"NVARCHAR(MAX)", "image", sqlservertype.ImageTypeClash},
+		{"nchar(5)", "image", sqlservertype.ImageTypeClash},
+		{"sysname", "image", sqlservertype.ImageTypeClash},
+		{"int", "image", sqlservertype.ImageTypeClash},
+		{"datetime2", "image", sqlservertype.ImageTypeClash},
+		{"xml", "image", sqlservertype.ImageTypeClash},
+		{"sql_variant", "image", sqlservertype.ImageTypeClash},
 	}
 	for _, test := range tests {
 		t.Run(test.current+" to "+test.declared, func(t *testing.T) {
@@ -572,11 +579,13 @@ func TestUnalterableChange_HappyPath(t *testing.T) {
 }
 
 // TestUnalterableChange_FailurePath holds changes SQL Server makes in place,
-// and a portable timestamp with a precision, which is no rowversion.
+// a portable timestamp with a precision, which is no rowversion, and a type of
+// no known family, which is left to the server.
 func TestUnalterableChange_FailurePath(t *testing.T) {
 	tests := []struct{ current, declared string }{
 		{"timestamp(6)", "datetime2(3)"}, {"ntext", "nvarchar(max)"}, {"nvarchar(max)", "text"}, {"text", "varchar(max)"},
-		{"int", "bigint"}, {"text", "text"},
+		{"int", "bigint"}, {"text", "text"}, {"varchar(max)", "image"}, {"char(10)", "image"}, {"varbinary(10)", "image"},
+		{"binary(10)", "image"}, {"dbo.alias", "image"},
 	}
 	for _, test := range tests {
 		t.Run(test.current+" to "+test.declared, func(t *testing.T) {
@@ -594,6 +603,7 @@ func TestLargeObjectSteps_HappyPath(t *testing.T) {
 		want              []string
 	}{
 		{"text", "ntext", []string{"varchar(max)"}},
+		{"TEXT", "image", []string{"varchar(max)"}},
 		{"NTEXT", "text", []string{"nvarchar(max)"}},
 		{"image", "text", []string{"varbinary(max)", "varchar(max)"}},
 		{"image", "ntext", []string{"varbinary(max)", "nvarchar(max)"}},
@@ -608,16 +618,51 @@ func TestLargeObjectSteps_HappyPath(t *testing.T) {
 	}
 }
 
-// TestLargeObjectSteps_FailurePath holds text and ntext under image, which no
-// ALTER COLUMN reaches: varchar(max) and nvarchar(max) refuse varbinary(max)
-// with Msg 257.
+// TestLargeObjectSteps_FailurePath holds ntext under image, which no ALTER
+// COLUMN reaches: nvarchar(max) refuses image with Msg 206, so the values
+// convert only through CONVERT.
 func TestLargeObjectSteps_FailurePath(t *testing.T) {
-	for _, current := range []string{"text", "ntext"} {
-		t.Run(current, func(t *testing.T) {
+	c := qt.New(t)
+
+	got, ok := sqlservertype.LargeObjectSteps("ntext", "image")
+
+	c.Assert(ok, qt.IsFalse)
+	c.Assert(got, qt.IsNil)
+}
+
+// TestNational holds the national character types under their spellings, and
+// a code-page type and a binary type, which are not.
+func TestNational(t *testing.T) {
+	tests := []struct {
+		typ  string
+		want bool
+	}{
+		{"nvarchar(max)", true}, {"NCHAR(5)", true}, {"ntext", true}, {"sysname", true}, {"national character varying(4)", true},
+		{"varchar(max)", false}, {"text", false}, {"varbinary(8)", false},
+	}
+	for _, test := range tests {
+		t.Run(test.typ, func(t *testing.T) {
 			c := qt.New(t)
-			got, ok := sqlservertype.LargeObjectSteps(current, "image")
-			c.Assert(ok, qt.IsFalse)
-			c.Assert(got, qt.IsNil)
+			c.Assert(sqlservertype.National(test.typ), qt.Equals, test.want)
+		})
+	}
+}
+
+// TestHoldsRowversion holds the types measured on SQL Server 2025 to keep the
+// 8 bytes of a rowversion, and those that cut, pad, refuse or rewrite them.
+func TestHoldsRowversion(t *testing.T) {
+	tests := []struct {
+		typ  string
+		want bool
+	}{
+		{"bigint", true}, {"binary(8)", true}, {"varbinary(8)", true}, {"VARBINARY(MAX)", true}, {"varbinary(16)", true},
+		{"int", false}, {"binary(4)", false}, {"binary(10)", false}, {"varbinary(4)", false}, {"datetime2(6)", false},
+		{"varchar(20)", false}, {"binary", false},
+	}
+	for _, test := range tests {
+		t.Run(test.typ, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlservertype.HoldsRowversion(test.typ), qt.Equals, test.want)
 		})
 	}
 }
@@ -632,27 +677,6 @@ func TestNationalOf(t *testing.T) {
 		t.Run(test.typ, func(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(sqlservertype.NationalOf(test.typ), qt.Equals, test.want)
-		})
-	}
-}
-
-// TestHeldOf holds the type a column holds, from the catalog's type and the
-// left side of the comparison's change: a rowversion as the change names it,
-// and the catalog's type where the change names only its family.
-func TestHeldOf(t *testing.T) {
-	tests := []struct{ name, read, changed, want string }{
-		{"a server's rowversion", "timestamp", "TIMESTAMP", "TIMESTAMP"},
-		{"a portable timestamp of a file", "timestamp", "DATETIME2", "DATETIME2"},
-		{"a text the change folds", "text", "varchar", "text"},
-		{"an ntext the change folds", "NTEXT", "nvarchar", "NTEXT"},
-		{"a portable text of a file", "text", "nvarchar", "nvarchar"},
-		{"no catalog type", "", "INT", "INT"},
-		{"an integer the change spells otherwise", "int", "integer", "int"},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			c.Assert(sqlservertype.HeldOf(test.read, test.changed), qt.Equals, test.want)
 		})
 	}
 }

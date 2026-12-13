@@ -157,7 +157,8 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerSilentCut_FailurePath(t *testi
 			want: `flags\.ai holds INT, which SQL Server stores in 4 bytes, and is declared binary\(2\), ` +
 				`so the ALTER COLUMN keeps the low 2 bytes of each value and SQL Server reports no error; declare a length of at least 4`},
 		{name: "smallint under varbinary(1)", declared: "varbinary(1)", held: "SMALLINT",
-			want: `.*holds SMALLINT, which SQL Server stores in 2 bytes, and is declared varbinary\(1\).*`},
+			want: `.*holds SMALLINT, which SQL Server stores in 2 bytes, and is declared varbinary\(1\), ` +
+				`so the ALTER COLUMN keeps the low byte of each value.*`},
 		{name: "bigint under binary(4)", declared: "binary(4)", held: "BIGINT",
 			want: `.*holds BIGINT, which SQL Server stores in 8 bytes.*declare a length of at least 8`},
 	}
@@ -294,6 +295,7 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerUnalterableType_FailurePath(t 
 	tests := []struct {
 		name     string
 		desired  schemamodel.Field
+		notNull  bool
 		change   string
 		previous string
 		want     string
@@ -301,9 +303,9 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerUnalterableType_FailurePath(t 
 		{name: "int to rowversion", desired: schemamodel.Field{Type: "rowversion", TypeIsDeclaredText: true}, change: "integer -> rowversion",
 			previous: "int",
 			want: `flags\.ai holds int and is declared rowversion, and SQL Server refuses to change a column to a rowversion ` +
-				`with Msg 4927; in a migration written by hand, drop the column and add a rowversion column in its place, ` +
-				`which the server fills with new values: ALTER TABLE \[flags\] DROP COLUMN \[ai\]; ` +
-				`ALTER TABLE \[flags\] ADD \[ai\] rowversion NULL`},
+				`with Msg 4927; drop the column and add a rowversion column in its place, which the server fills with new values, ` +
+				`in a migration written by hand, each statement in a batch of its own:\n` +
+				`ALTER TABLE \[flags\] DROP COLUMN \[ai\];\nGO\nALTER TABLE \[flags\] ADD \[ai\] rowversion NULL;` + replaced},
 		{name: "int to the server's timestamp", desired: schemamodel.Field{Type: "timestamp", TypeIsDeclaredText: true},
 			change: "INT -> timestamp", want: `.*holds INT and is declared rowversion.*Msg 4927.*`},
 		{name: "datetime2(3) to rowversion", desired: schemamodel.Field{Type: "rowversion", TypeIsDeclaredText: true},
@@ -313,10 +315,27 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerUnalterableType_FailurePath(t 
 		{name: "rowversion to datetime2", desired: schemamodel.Field{Type: "datetime2", TypeIsDeclaredText: true},
 			change: "TIMESTAMP -> datetime2",
 			want: `flags\.ai holds a rowversion, and SQL Server refuses to change the type of a rowversion column with Msg 4928; ` +
-				`in a migration written by hand, add a column of the new type, copy the values where it takes a rowversion, ` +
-				`as binary\(8\) and bigint do, drop the rowversion column and rename the new one: ` +
-				`ALTER TABLE \[flags\] ADD \[ai_new\] datetime2 NULL; UPDATE \[flags\] SET \[ai_new\] = \[ai\]; ` +
-				`ALTER TABLE \[flags\] DROP COLUMN \[ai\]; EXEC sp_rename N'\[flags\]\.\[ai_new\]', N'ai', N'COLUMN'`},
+				`datetime2 keeps no rowversion whole, so no copy keeps the values: declare bigint or binary\(8\) to keep them, ` +
+				`or give them up by dropping the column and adding one of the new type, which holds NULL in every row, ` +
+				`in a migration written by hand, each statement in a batch of its own:\n` +
+				`ALTER TABLE \[flags\] DROP COLUMN \[ai\];\nGO\nALTER TABLE \[flags\] ADD \[ai\] datetime2 NULL;` + replaced},
+		{name: "rowversion to int", desired: schemamodel.Field{Type: "int", TypeIsDeclaredText: true}, change: "TIMESTAMP -> int",
+			want: `.*Msg 4928; int keeps no rowversion whole, so no copy keeps the values.*`},
+		{name: "rowversion to binary(4)", desired: schemamodel.Field{Type: "binary(4)", TypeIsDeclaredText: true},
+			change: "TIMESTAMP -> binary", want: `.*Msg 4928; binary\(4\) keeps no rowversion whole.*`},
+		{name: "rowversion to varchar(20)", desired: schemamodel.Field{Type: "varchar(20)", TypeIsDeclaredText: true},
+			change: "TIMESTAMP -> varchar", want: `.*Msg 4928; varchar\(20\) keeps no rowversion whole.*`},
+		{name: "rowversion to bigint", desired: schemamodel.Field{Type: "bigint", TypeIsDeclaredText: true}, change: "TIMESTAMP -> bigint",
+			want: `flags\.ai holds a rowversion, and SQL Server refuses to change the type of a rowversion column with Msg 4928; ` +
+				`add a column of bigint, which keeps the 8 bytes of each value, copy the values, drop the rowversion column ` +
+				`and rename the new one, in a migration written by hand, each statement in a batch of its own:\n` +
+				`ALTER TABLE \[flags\] ADD \[ai_new\] bigint NULL;\nGO\nUPDATE \[flags\] SET \[ai_new\] = \[ai\];\nGO\n` +
+				`ALTER TABLE \[flags\] DROP COLUMN \[ai\];\nGO\nEXEC sp_rename N'\[flags\]\.\[ai_new\]', N'ai', N'COLUMN';` + replaced},
+		{name: "rowversion to binary(8) NOT NULL", desired: schemamodel.Field{Type: "binary(8)", TypeIsDeclaredText: true}, notNull: true,
+			change: "TIMESTAMP -> binary",
+			want:   `.*Msg 4928; add a column of binary\(8\).*N'COLUMN';\nGO\nALTER TABLE \[flags\] ALTER COLUMN \[ai\] binary\(8\) NOT NULL;\n.*`},
+		{name: "rowversion to varbinary(max)", desired: schemamodel.Field{Type: "varbinary(max)", TypeIsDeclaredText: true},
+			change: "TIMESTAMP -> varbinary", want: `.*Msg 4928; add a column of varbinary\(max\), which keeps the 8 bytes.*`},
 		{name: "rowversion to a portable timestamp", desired: schemamodel.Field{Type: "timestamp"}, change: "timestamp -> datetime2",
 			want: `.*holds a rowversion.*Msg 4928.*`},
 		{name: "ntext to text", desired: schemamodel.Field{Type: "text", TypeIsDeclaredText: true}, change: "NTEXT -> text",
@@ -331,14 +350,25 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerUnalterableType_FailurePath(t 
 			want: `.*declare varbinary\(max\), then nvarchar\(max\), each in a change of its own, then ntext`},
 		{name: "text to image", desired: schemamodel.Field{Type: "image", TypeIsDeclaredText: true}, change: "TEXT -> image",
 			want: `flags\.ai holds TEXT and is declared image, and SQL Server refuses that change with Msg 4927; ` +
-				`SQL Server converts it to bytes only through CONVERT, so in a migration written by hand: ` +
-				`ALTER TABLE \[flags\] ADD \[ai_new\] image NULL; ` +
-				`UPDATE \[flags\] SET \[ai_new\] = CONVERT\(varbinary\(max\), CONVERT\(varchar\(max\), \[ai\]\)\); ` +
-				`ALTER TABLE \[flags\] DROP COLUMN \[ai\]; EXEC sp_rename N'\[flags\]\.\[ai_new\]', N'ai', N'COLUMN'`},
+				`declare varchar\(max\) in a change of its own first, then image`},
 		{name: "ntext to image", desired: schemamodel.Field{Type: "image", TypeIsDeclaredText: true}, change: "NTEXT -> image",
-			want: `.*CONVERT\(nvarchar\(max\), \[ai\]\).*`},
+			want: `flags\.ai holds NTEXT and is declared image, and SQL Server refuses that change with Msg 4927; ` +
+				`SQL Server converts the values to bytes only through CONVERT, in a migration written by hand, each statement ` +
+				`in a batch of its own:\nALTER TABLE \[flags\] ADD \[ai_new\] image NULL;\nGO\n` +
+				`UPDATE \[flags\] SET \[ai_new\] = CONVERT\(varbinary\(max\), CONVERT\(nvarchar\(max\), \[ai\]\)\);\nGO\n` +
+				`ALTER TABLE \[flags\] DROP COLUMN \[ai\];\nGO\nEXEC sp_rename N'\[flags\]\.\[ai_new\]', N'ai', N'COLUMN';` + replaced},
+		{name: "nvarchar(max) to image", desired: schemamodel.Field{Type: "image", TypeIsDeclaredText: true}, change: "nvarchar -> image",
+			previous: "NVARCHAR(MAX)",
+			want: `flags\.ai holds NVARCHAR\(MAX\) and is declared image, and SQL Server refuses that change with Msg 206 ` +
+				`\(operand type clash\); SQL Server converts the values to bytes only through CONVERT.*` +
+				`CONVERT\(varbinary\(max\), CONVERT\(nvarchar\(max\), \[ai\]\)\).*`},
+		{name: "nchar(5) to image", desired: schemamodel.Field{Type: "image", TypeIsDeclaredText: true}, change: "nchar -> image",
+			previous: "nchar(5)", want: `.*holds nchar\(5\) and is declared image.*Msg 206.*CONVERT\(nvarchar\(max\), \[ai\]\).*`},
+		{name: "int to image", desired: schemamodel.Field{Type: "image", TypeIsDeclaredText: true}, change: "int -> image",
+			previous: "int", want: `.*holds int and is declared image.*Msg 206.*CONVERT\(varbinary\(max\), \[ai\]\);.*`},
 		{name: "text to image as a server read folds it", desired: schemamodel.Field{Type: "image", TypeIsDeclaredText: true},
-			change: "varchar -> image", previous: "text", want: `.*holds text and is declared image.*CONVERT.*`},
+			change: "varchar -> image", previous: "text",
+			want: `.*holds text and is declared image.*Msg 4927; declare varchar\(max\) in a change of its own first, then image`},
 		{name: "ntext to text as a server read folds it", desired: schemamodel.Field{Type: "text", TypeIsDeclaredText: true},
 			change: "nvarchar -> text", previous: "ntext", want: `.*holds ntext and is declared text.*Msg 4927.*`},
 	}
@@ -346,7 +376,7 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerUnalterableType_FailurePath(t 
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			desired := test.desired
-			desired.Name, desired.StructName, desired.Nullable = "ai", "Flag", true
+			desired.Name, desired.StructName, desired.Nullable = "ai", "Flag", !test.notNull
 			diff := oneModifiedColumn(desired, map[string]string{"type": test.change})
 			diff.TablesModified[0].ColumnsModified[0].PreviousType = test.previous
 
@@ -358,6 +388,10 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerUnalterableType_FailurePath(t 
 		})
 	}
 }
+
+// replaced is the note that ends each remedy that replaces a column.
+const replaced = `\nThe new column is the table's last, and SQL Server refuses to drop a column a default, a constraint or an ` +
+	`index uses, so drop those before the column and declare them again on the new one in the same migration`
 
 // TestGenerateSchemaDiffSQLStatements_SQLServerUnalterableType_HappyPath is
 // the control: a portable timestamp read from a file of two, whose catalog
@@ -373,7 +407,11 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerUnalterableType_HappyPath(t *t
 		want     string
 	}{
 		{name: "a portable timestamp to timestamptz", desired: schemamodel.Field{Type: "timestamptz"},
-			change: "datetime2 -> datetimeoffset", previous: "timestamp", want: "ALTER TABLE [flags] ALTER COLUMN [ai] DATETIMEOFFSET NULL"},
+			change: "datetime2 -> datetimeoffset", previous: "DATETIME2", want: "ALTER TABLE [flags] ALTER COLUMN [ai] DATETIMEOFFSET NULL"},
+		{name: "varchar(max) to image", desired: schemamodel.Field{Type: "image", TypeIsDeclaredText: true},
+			change: "varchar -> image", previous: "VARCHAR(MAX)", want: "ALTER TABLE [flags] ALTER COLUMN [ai] image NULL"},
+		{name: "varbinary(10) to image", desired: schemamodel.Field{Type: "image", TypeIsDeclaredText: true},
+			change: "varbinary -> image", previous: "VARBINARY(10)", want: "ALTER TABLE [flags] ALTER COLUMN [ai] image NULL"},
 		{name: "ntext to nvarchar(max)", desired: schemamodel.Field{Type: "nvarchar(max)", TypeIsDeclaredText: true},
 			change: "NTEXT -> nvarchar", previous: "NTEXT", want: "ALTER TABLE [flags] ALTER COLUMN [ai] nvarchar(max) NULL"},
 		{name: "nvarchar(max) to text", desired: schemamodel.Field{Type: "text", TypeIsDeclaredText: true},
@@ -410,9 +448,10 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerRowversionNullability_FailureP
 	}{
 		{name: "NOT NULL to NULL", nullable: true, change: "false -> true",
 			want: `flags\.ai is a rowversion, and SQL Server refuses to change the nullability of a rowversion column with Msg 4927; ` +
-				`in a migration written by hand, drop the column and add it again, which fills it with new values: ` +
-				`ALTER TABLE \[flags\] DROP COLUMN \[ai\]; ALTER TABLE \[flags\] ADD \[ai\] rowversion NULL`},
-		{name: "NULL to NOT NULL", nullable: false, change: "true -> false", want: `.*ADD \[ai\] rowversion NOT NULL`},
+				`drop the column and add it again, which fills it with new values, in a migration written by hand, each statement ` +
+				`in a batch of its own:\nALTER TABLE \[flags\] DROP COLUMN \[ai\];\nGO\nALTER TABLE \[flags\] ADD \[ai\] rowversion NULL;` +
+				replaced},
+		{name: "NULL to NOT NULL", nullable: false, change: "true -> false", want: `.*ADD \[ai\] rowversion NOT NULL;.*`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

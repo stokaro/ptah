@@ -613,9 +613,10 @@ func columnsWithDesiredDomains(
 		!storedAs(ctx.storedType, dbRawType, dialect) && !generatedTypeDerived(genCol, dbCol, dialect) {
 		colDiff.Changes["type"] = change
 		colDiff.TypeNarrows = typeChangeNarrows(change, dbRawType, renderedDeclaredType(declared, dialect), dialect)
-		colDiff.Rounding, colDiff.ReverseRounding = typeChangeRounding(change, dbRawType, renderedDeclaredType(declared, dialect), dialect,
+		held := heldType(dbCol, dbRawType, dialect)
+		colDiff.Rounding, colDiff.ReverseRounding = typeChangeRounding(change, dbRawType, held, renderedDeclaredType(declared, dialect), dialect,
 			ctx.baseTypes)
-		colDiff.PreviousType = strings.TrimSpace(dbRawType)
+		colDiff.PreviousType = held
 	}
 
 	applyNullableChange(&colDiff, genCol, dbCol, dialect, ctx)
@@ -1816,9 +1817,9 @@ type columnBaseTypes struct {
 // the planner refuses it by name before any statement runs
 // ([sqlservertype.UnalterableChange]), where a read of the rows would refuse it
 // first by a cast the server cannot make, such as a rowversion read as a time.
-func typeChangeRounding(change, dbRawType, renderedType, dialect string, baseTypes columnBaseTypes) (forward, reverse *difftypes.Rounding) {
-	if changed, _, found := strings.Cut(change, " -> "); found && comparisonOf(dialect).MapsPortableTypes &&
-		sqlservertype.UnalterableChange(sqlservertype.HeldOf(dbRawType, changed), renderedType) != sqlservertype.Alterable {
+// held is the type the column holds ([heldType]), which the planner reads too.
+func typeChangeRounding(change, dbRawType, held, renderedType, dialect string, baseTypes columnBaseTypes) (forward, reverse *difftypes.Rounding) {
+	if comparisonOf(dialect).MapsPortableTypes && sqlservertype.UnalterableChange(held, renderedType) != sqlservertype.Alterable {
 		return nil, nil
 	}
 	before, after := typeChangeOperands(change, dbRawType, renderedType, dialect)
@@ -1861,6 +1862,23 @@ func typeChangeOperands(change, dbRawType, renderedType, dialect string) (before
 		return before, after
 	}
 	return dbRawType, renderedType
+}
+
+// heldType is the type a column holds, as the catalog spells it, for
+// [difftypes.ColumnDiff.PreviousType]. In a comparison of two files the
+// current side is a declaration, and on an engine whose renderer writes a
+// portable name as a type of its own the column holds the type written, as
+// [portableColumnTypeChange] reads it: a portable text is the NVARCHAR(MAX) it
+// writes on SQL Server, which changes to image only through CONVERT, where a
+// TEXT changes through varchar(max). Read as the word, the remedy would
+// convert the Unicode text through varchar(max) and store ? for each character
+// the code page lacks. A read of a server, which marks its side with
+// [catalog.Column.TypeIsDeclaredText], holds the catalog's type.
+func heldType(dbCol catalog.Column, dbRawType, dialect string) string {
+	if comparisonOf(dialect).MapsPortableTypes && !dbCol.TypeIsDeclaredText {
+		return strings.TrimSpace(sqlservertype.Map(dbRawType))
+	}
+	return strings.TrimSpace(dbRawType)
 }
 
 // renderedDeclaredType is the type the renderer writes for a declaration, on an engine

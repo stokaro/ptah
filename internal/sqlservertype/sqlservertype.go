@@ -330,40 +330,24 @@ const (
 	// LargeObjectRetyped is a text, ntext or image column given another of
 	// the three, which SQL Server refuses with Msg 4927.
 	LargeObjectRetyped
+	// ImageTypeClash is a column of a type image does not convert from given
+	// image, which SQL Server refuses with Msg 206 (operand type clash):
+	// nvarchar(max) and the other types [UnalterableChange] names.
+	ImageTypeClash
 )
-
-// HeldOf is the type a column holds, for [UnalterableChange], from the type
-// the catalog read (read) and the left side of the comparison's change
-// (changed). The change names a rowversion as the server holds it: a read of a
-// server keeps TIMESTAMP, and a comparison of two files writes the DATETIME2
-// a portable timestamp declares, where the catalog's word is timestamp in both.
-// For any other type the change may name only the family, varchar for a text
-// column, so the catalog's type is taken where it is of the change's family.
-// A portable text a file declares as the desired side reaches the change as
-// nvarchar, the NVARCHAR(MAX) it writes, and the change is taken. As the
-// current side of a comparison of two files it reaches the change as varchar
-// and is taken as a text column: its column is an NVARCHAR(MAX), which SQL
-// Server refuses to change to image too (Msg 206, operand type clash), so the
-// refusal of the change and the CONVERT of its remedy hold for it.
-func HeldOf(read, changed string) string {
-	read, changed = strings.TrimSpace(read), strings.TrimSpace(changed)
-	switch {
-	case Rowversion(changed), Rowversion(read), read == "":
-		return changed
-	case changed == "" || familyOf(read) == familyOf(changed):
-		return read
-	default:
-		return changed
-	}
-}
 
 // UnalterableChange answers how SQL Server refuses an ALTER COLUMN of a column
 // holding current to declared, and [Alterable] for a change it makes. Measured
 // on SQL Server 2025: a rowversion column changed to datetime2 or binary(8)
-// fails with Msg 4928, an int changed to rowversion with Msg 4927, and every
-// change between text, ntext and image with Msg 4927. current is the type the
-// server holds ([HeldOf]). The planner refuses such a change by name, and the
-// comparison reads no values for it (migration/schemadiff), so the two agree.
+// fails with Msg 4928, an int changed to rowversion with Msg 4927, every
+// change between text, ntext and image with Msg 4927, and a change to image
+// with Msg 206 from nvarchar, nchar, nvarchar(max), sysname, bit, int, bigint,
+// decimal, uniqueidentifier, date, datetime2, xml and sql_variant, where
+// varchar, char, varbinary and binary of any length change in place. current
+// is the type the column holds, as the comparison records it
+// ([ptah.run/core/difftypes.ColumnDiff.PreviousType]). The planner refuses
+// such a change by name, and the comparison reads no values for it
+// (migration/schemadiff), so the two agree.
 func UnalterableChange(current, declared string) Unalterable {
 	switch {
 	case Rowversion(current) && !Rowversion(declared):
@@ -372,19 +356,38 @@ func UnalterableChange(current, declared string) Unalterable {
 		return RowversionDeclared
 	case largeObject(current) && largeObject(declared) && Base(current) != Base(declared):
 		return LargeObjectRetyped
+	case Base(declared) == "IMAGE" && clashesWithImage(current):
+		return ImageTypeClash
 	default:
 		return Alterable
+	}
+}
+
+// clashesWithImage reports whether SQL Server refuses to change a column of
+// typeName to image with Msg 206. A type of no family this package knows, such
+// as an alias type, is left to the server.
+func clashesWithImage(typeName string) bool {
+	switch familyOf(typeName) {
+	case familyNational, familyBit, familySmallInteger, familyBigInteger, familyLooseNumber, familyTime:
+		return true
+	default:
+		switch Base(typeName) {
+		case "XML", "SQL_VARIANT":
+			return true
+		default:
+			return false
+		}
 	}
 }
 
 // LargeObjectSteps answers the types an ALTER COLUMN from the large object
 // type current reaches declared through, one change each, and false where no
 // chain of ALTER COLUMN reaches it. Measured on SQL Server 2025: text takes
-// ntext through varchar(max), ntext takes text through nvarchar(max), and
-// image takes text through varbinary(max) and varchar(max), and ntext through
-// varbinary(max) and nvarchar(max). Neither varchar(max) nor nvarchar(max)
-// takes varbinary(max) (Msg 257), so text and ntext reach image only through
-// CONVERT.
+// ntext through varchar(max), and image through varchar(max), keeping each
+// byte of a NULL, an empty and a code-page value; ntext takes text through
+// nvarchar(max); image takes text through varbinary(max) and varchar(max), and
+// ntext through varbinary(max) and nvarchar(max). An nvarchar(max) column
+// does not take image (Msg 206), so ntext reaches image only through CONVERT.
 func LargeObjectSteps(current, declared string) ([]string, bool) {
 	steps, found := largeObjectSteps[[2]string{Base(current), Base(declared)}]
 	return steps, found
@@ -392,6 +395,7 @@ func LargeObjectSteps(current, declared string) ([]string, bool) {
 
 var largeObjectSteps = map[[2]string][]string{
 	{"TEXT", "NTEXT"}:  {"varchar(max)"},
+	{"TEXT", "IMAGE"}:  {"varchar(max)"},
 	{"NTEXT", "TEXT"}:  {"nvarchar(max)"},
 	{"IMAGE", "TEXT"}:  {"varbinary(max)", "varchar(max)"},
 	{"IMAGE", "NTEXT"}: {"varbinary(max)", "nvarchar(max)"},
@@ -429,6 +433,32 @@ func NationalOf(typeName string) string {
 // so a name with a parameter list is the portable timestamp, a datetime2.
 func Rowversion(typeName string) bool {
 	return strings.EqualFold(strings.TrimSpace(Stored(typeName)), "TIMESTAMP")
+}
+
+// National reports whether typeName is a national character type, under any
+// of its spellings: nchar, nvarchar, ntext and sysname.
+func National(typeName string) bool {
+	return familyOf(typeName) == familyNational
+}
+
+// HoldsRowversion reports whether a column of typeName keeps every byte of a
+// rowversion copied into it. Measured on SQL Server 2025, bigint, binary(8),
+// varbinary(8) and varbinary(max) keep all 8; int and binary(4) keep the low
+// or the high 4 with no error, a longer binary pads the value, datetime2
+// refuses the copy with Msg 206, and varchar stores the bytes as characters.
+func HoldsRowversion(typeName string) bool {
+	switch strings.Join(strings.Fields(Base(typeName)), " ") {
+	case "BIGINT":
+		return true
+	case "BINARY":
+		length, sized := BinaryLength(typeName)
+		return sized && length == 8
+	case "VARBINARY", "BINARY VARYING":
+		length, sized := BinaryLength(typeName)
+		return !sized && strings.Contains(strings.ToUpper(typeName), "MAX") || sized && length >= 8
+	default:
+		return false
+	}
 }
 
 // CharacterLength answers the length a character type, national or not, is

@@ -833,57 +833,88 @@ func refuseCutValues(tableName string, colDiff difftypes.ColumnDiff) error {
 // after the plan has started ([sqlservertype.UnalterableChange]), and a change
 // of a rowversion column's nullability, which restates the type and fails
 // with Msg 4927 (measured on SQL Server 2025, NOT NULL to NULL and back). The
-// type the server holds is read from the catalog and the change together
-// ([sqlservertype.HeldOf]), as the comparison reads it, and the message names
-// the held type as the catalog spells it ([typeChangeOf]). A table holds one rowversion
-// column, and the planner drops no column on its own, so each remedy is a
-// migration written by hand.
+// type the column holds is the comparison's
+// ([difftypes.ColumnDiff.PreviousType]), which the comparison reads for its
+// rounding too, and the message names it as the catalog spells it
+// ([typeChangeOf]). A table holds one rowversion column, and the planner drops
+// no column on its own, so each remedy is a migration written by hand
+// ([columnReplacement]).
 func refuseUnalterableType(tableName string, colDiff difftypes.ColumnDiff) error {
 	changed, _, found := strings.Cut(colDiff.Changes["type"], " -> ")
-	current := sqlservertype.HeldOf(colDiff.PreviousType, changed)
+	current := cmp.Or(strings.TrimSpace(colDiff.PreviousType), strings.TrimSpace(changed))
 	declared := declaredTypeOf(colDiff)
+	table, column := bracketed(tableName), bracketed(colDiff.ColumnName)
 	if !found {
 		if _, nullability := colDiff.Changes["nullable"]; !nullability || !sqlservertype.Rowversion(declared) {
 			return nil
 		}
-		return unalterableRefusal(tableName, colDiff.ColumnName, fmt.Sprintf(
+		return unalterableRefusal(tableName, colDiff.ColumnName,
 			"is a rowversion, and SQL Server refuses to change the nullability of a rowversion column with Msg 4927; "+
-				"in a migration written by hand, drop the column and add it again, which fills it with new values: "+
-				"ALTER TABLE %[1]s DROP COLUMN %[2]s; ALTER TABLE %[1]s ADD %[2]s rowversion %[3]s",
-			bracketed(tableName), bracketed(colDiff.ColumnName), nullabilityOf(colDiff)))
+				"drop the column and add it again, which fills it with new values, "+columnReplacement(
+				fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", table, column),
+				fmt.Sprintf("ALTER TABLE %s ADD %s rowversion %s", table, column, nullabilityOf(colDiff))))
 	}
 	held, declared, _ := typeChangeOf(colDiff)
-	table, column := bracketed(tableName), bracketed(colDiff.ColumnName)
 	var problem string
 	switch sqlservertype.UnalterableChange(current, declared) {
 	case sqlservertype.RowversionRetyped:
-		problem = fmt.Sprintf(
-			"holds a rowversion, and SQL Server refuses to change the type of a rowversion column with Msg 4928; "+
-				"in a migration written by hand, add a column of the new type, copy the values where it takes a rowversion, "+
-				"as binary(8) and bigint do, drop the rowversion column and rename the new one: "+
-				"ALTER TABLE %[1]s ADD %[2]s %[3]s NULL; UPDATE %[1]s SET %[2]s = %[4]s; "+
-				"ALTER TABLE %[1]s DROP COLUMN %[4]s; EXEC sp_rename N'%[5]s', N'%[6]s', N'COLUMN'",
-			table, bracketed(colDiff.ColumnName+"_new"), declared, column,
-			escapedLiteral(table+"."+bracketed(colDiff.ColumnName+"_new")), escapedLiteral(colDiff.ColumnName))
+		problem = rowversionRemedy(table, colDiff, declared)
 	case sqlservertype.RowversionDeclared:
 		problem = fmt.Sprintf(
-			"holds %[1]s and is declared rowversion, and SQL Server refuses to change a column to a rowversion with Msg 4927; "+
-				"in a migration written by hand, drop the column and add a rowversion column in its place, "+
-				"which the server fills with new values: ALTER TABLE %[2]s DROP COLUMN %[3]s; ALTER TABLE %[2]s ADD %[3]s rowversion %[4]s",
-			held, table, column, nullabilityOf(colDiff))
+			"holds %s and is declared rowversion, and SQL Server refuses to change a column to a rowversion with Msg 4927; "+
+				"drop the column and add a rowversion column in its place, which the server fills with new values, ", held) +
+			columnReplacement(
+				fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", table, column),
+				fmt.Sprintf("ALTER TABLE %s ADD %s rowversion %s", table, column, nullabilityOf(colDiff)))
 	case sqlservertype.LargeObjectRetyped:
-		problem = largeObjectRemedy(table, colDiff.ColumnName, held, declared)
+		problem = largeObjectRemedy(table, colDiff.ColumnName, held, declared,
+			fmt.Sprintf("holds %s and is declared %s, and SQL Server refuses that change with Msg 4927; ", held, declared))
+	case sqlservertype.ImageTypeClash:
+		problem = largeObjectRemedy(table, colDiff.ColumnName, held, declared,
+			fmt.Sprintf("holds %s and is declared %s, and SQL Server refuses that change with Msg 206 (operand type clash); ", held, declared))
 	default:
 		return nil
 	}
 	return unalterableRefusal(tableName, colDiff.ColumnName, problem)
 }
 
-// largeObjectRemedy is the refusal of a change between text, ntext and image,
-// with the changes that reach declared ([sqlservertype.LargeObjectSteps]), or
-// the statements that convert the values where none does.
-func largeObjectRemedy(table, columnName, held, declared string) string {
-	refused := fmt.Sprintf("holds %s and is declared %s, and SQL Server refuses that change with Msg 4927; ", held, declared)
+// rowversionRemedy is the refusal of a change of a rowversion column to
+// declared. A type that holds a rowversion's 8 bytes
+// ([sqlservertype.HoldsRowversion]) gets the statements that copy the values
+// into a new column. Any other type keeps none of them, and copied they would
+// be cut, padded or refused, so the remedy says so and gives the statements
+// that replace the column without its values.
+func rowversionRemedy(table string, colDiff difftypes.ColumnDiff, declared string) string {
+	refused := "holds a rowversion, and SQL Server refuses to change the type of a rowversion column with Msg 4928; "
+	column, added := bracketed(colDiff.ColumnName), bracketed(colDiff.ColumnName+"_new")
+	if !sqlservertype.HoldsRowversion(declared) {
+		return refused + fmt.Sprintf("%s keeps no rowversion whole, so no copy keeps the values: declare bigint or binary(8) "+
+			"to keep them, or give them up by dropping the column and adding one of the new type, which holds NULL in every row, ",
+			declared) + columnReplacement(
+			fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", table, column),
+			fmt.Sprintf("ALTER TABLE %s ADD %s %s NULL", table, column, declared))
+	}
+	statements := []string{
+		fmt.Sprintf("ALTER TABLE %s ADD %s %s NULL", table, added, declared),
+		fmt.Sprintf("UPDATE %s SET %s = %s", table, added, column),
+		fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", table, column),
+		fmt.Sprintf("EXEC sp_rename N'%s', N'%s', N'COLUMN'", escapedLiteral(table+"."+added), escapedLiteral(colDiff.ColumnName)),
+	}
+	if !colDiff.Desired.Nullable {
+		// The copy fills every row, since a rowversion is never NULL, so the
+		// column takes the NOT NULL it is declared with once it is filled.
+		statements = append(statements, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s %s NOT NULL", table, column, declared))
+	}
+	return refused + fmt.Sprintf("add a column of %s, which keeps the 8 bytes of each value, copy the values, drop the rowversion "+
+		"column and rename the new one, ", declared) + columnReplacement(statements...)
+}
+
+// largeObjectRemedy is refused followed by the changes that reach declared
+// ([sqlservertype.LargeObjectSteps]), or by the statements that convert the
+// values where none does: the bytes of the text in the type the column holds,
+// nvarchar(max) for a national type, so a character the database's code page
+// lacks keeps its bytes.
+func largeObjectRemedy(table, columnName, held, declared, refused string) string {
 	steps, found := sqlservertype.LargeObjectSteps(held, declared)
 	switch {
 	case found && len(steps) == 1:
@@ -892,22 +923,36 @@ func largeObjectRemedy(table, columnName, held, declared string) string {
 		return refused + fmt.Sprintf("declare %s, each in a change of its own, then %s", strings.Join(steps, ", then "), declared)
 	default:
 		column, added := bracketed(columnName), bracketed(columnName+"_new")
-		return refused + fmt.Sprintf(
-			"SQL Server converts it to bytes only through CONVERT, so in a migration written by hand: "+
-				"ALTER TABLE %[1]s ADD %[2]s %[3]s NULL; UPDATE %[1]s SET %[2]s = CONVERT(varbinary(max), CONVERT(%[4]s, %[5]s)); "+
-				"ALTER TABLE %[1]s DROP COLUMN %[5]s; EXEC sp_rename N'%[6]s', N'%[7]s', N'COLUMN'",
-			table, added, declared, maxTypeOf(held), column,
-			escapedLiteral(table+"."+added), escapedLiteral(columnName))
+		return refused + "SQL Server converts the values to bytes only through CONVERT, " + columnReplacement(
+			fmt.Sprintf("ALTER TABLE %s ADD %s %s NULL", table, added, declared),
+			fmt.Sprintf("UPDATE %s SET %s = CONVERT(varbinary(max), %s)", table, added, convertedText(held, column)),
+			fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", table, column),
+			fmt.Sprintf("EXEC sp_rename N'%s', N'%s', N'COLUMN'", escapedLiteral(table+"."+added), escapedLiteral(columnName)))
 	}
 }
 
-// maxTypeOf is the max type text or ntext converts to: varchar(max) or
-// nvarchar(max).
-func maxTypeOf(largeObject string) string {
-	if sqlservertype.Base(largeObject) == "NTEXT" {
-		return "nvarchar(max)"
+// convertedText is column as the text CONVERT reads it: in nvarchar(max) for a
+// national type, in varchar(max) for text, and as it is for any other type.
+func convertedText(held, column string) string {
+	switch {
+	case sqlservertype.National(held):
+		return "CONVERT(nvarchar(max), " + column + ")"
+	case sqlservertype.Base(held) == "TEXT":
+		return "CONVERT(varchar(max), " + column + ")"
+	default:
+		return column
 	}
-	return "varchar(max)"
+}
+
+// columnReplacement is the migration written by hand that replaces a column
+// with statements: each in a batch of its own, since a batch that adds a
+// column cannot name it (Msg 207), with the GO line sqlcmd and a migration
+// file read between batches, followed by what the replacement does not carry.
+func columnReplacement(statements ...string) string {
+	return "in a migration written by hand, each statement in a batch of its own:\n" +
+		strings.Join(statements, ";\nGO\n") + ";\n" +
+		"The new column is the table's last, and SQL Server refuses to drop a column a default, a constraint or an index uses, " +
+		"so drop those before the column and declare them again on the new one in the same migration"
 }
 
 func unalterableRefusal(tableName, column, problem string) error {
@@ -1051,14 +1096,18 @@ func refuseNumberBytesCut(tableName, column, held, declared string) error {
 	if !integer || !sized || length >= size {
 		return nil
 	}
+	kept := fmt.Sprintf("the low %d bytes", length)
+	if length == 1 {
+		kept = "the low byte"
+	}
 	return &ptaherr.CapabilityError{
 		Dialect: platform.SQLServer,
 		Feature: "column modification",
 		Err:     ptaherr.ErrUnsupportedFeature,
 		Message: fmt.Sprintf(
 			"%s.%s holds %s, which SQL Server stores in %d bytes, and is declared %s, "+
-				"so the ALTER COLUMN keeps the low %d bytes of each value and SQL Server reports no error; declare a length of at least %d",
-			tableName, column, held, size, declared, length, size,
+				"so the ALTER COLUMN keeps %s of each value and SQL Server reports no error; declare a length of at least %d",
+			tableName, column, held, size, declared, kept, size,
 		),
 	}
 }
