@@ -137,6 +137,12 @@ func TestAnalyzeFS_AddedBackWithoutAPart_FailurePath(t *testing.T) {
 				"ALTER TABLE u ADD CONSTRAINT u_k_key UNIQUE (k) DEFERRABLE;",
 		},
 		{
+			name:    "a deferrable unique constraint added back without DEFERRABLE",
+			options: readIn("postgres", "public", postgresDeferrableKey),
+			sql: "ALTER TABLE u DROP CONSTRAINT u_k_key;\n" +
+				"ALTER TABLE u ADD CONSTRAINT u_k_key UNIQUE (k);",
+		},
+		{
 			name:    "a unique constraint added back WITH IGNORE_DUP_KEY",
 			options: readIn("sqlserver", "dbo", sqlServerUniqueK),
 			sql: "ALTER TABLE [dbo].[u] DROP CONSTRAINT [uq_k];\n" +
