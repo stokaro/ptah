@@ -92,6 +92,9 @@ func (m *Migrator) RevisionLayoutBase(ctx context.Context) (bool, error) {
 	// can carry a policy or an expression the planner evaluates, and an
 	// adoption preflight reaches here without Initialize having run. It
 	// creates nothing, so it asks only about a table that exists.
+	if err := m.locateHistory(ctx); err != nil {
+		return false, err
+	}
 	if err := m.refuseForeignMetadataRead(ctx, m.migrationsTableName()); err != nil {
 		return false, err
 	}
@@ -869,8 +872,15 @@ func (m *Migrator) createsMetadataTable(ctx context.Context, table string) (bool
 }
 
 // metadataTableExists reports whether the metadata table named table exists,
-// asking the engine's catalog.
+// asking the engine's catalog. It locates the history first
+// ([Migrator.locateHistory]), as every read and write of the history does, so
+// a reader that asks before anything else looks where the writers wrote: the
+// connection's current schema moves to a schema a migration created under
+// the role's name, and the history stays where it was.
 func (m *Migrator) metadataTableExists(ctx context.Context, table string) (bool, error) {
+	if err := m.locateHistory(ctx); err != nil {
+		return false, err
+	}
 	return m.tableExistsIn(ctx, m.metadataTableSchemaName(), table)
 }
 

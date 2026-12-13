@@ -113,6 +113,10 @@ func (m *Migrator) withMigrationLock(ctx context.Context, operation string, fn f
 	if m.conn == nil || m.conn.Writer().IsDryRun() || m.migrationLockSkipped {
 		return fn(ctx)
 	}
+	// The lock's table, where the engine keeps one, sits beside the history.
+	if err := m.locateHistory(ctx); err != nil {
+		return err
+	}
 
 	dialect := m.conn.Info().Dialect
 	held := migrationLockHolder{conn: m.conn, name: m.effectiveMigrationLockName(), scope: m.migrationLockScope()}

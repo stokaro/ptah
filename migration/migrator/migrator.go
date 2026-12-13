@@ -1314,6 +1314,15 @@ func (m *Migrator) connectionMetadataSchema() string {
 // session's search path, the tables move whenever a migration creates a
 // schema the path names before theirs, and the next run reads an empty
 // history and applies every migration again.
+//
+// It is the one place the history is located. Every exported method that
+// takes a context and names a history table reaches it before naming one:
+// through Initialize, the run session, the lock, or the catalog check every
+// read starts with ([Migrator.metadataTableExists]). A method that skips it
+// names the connection's current schema: after a migration creates a schema
+// under the role's name, `migrations log` finds no log there and reports no
+// operations while public holds them. TestEveryHistoryReaderLocatesIt holds
+// the rule.
 func (m *Migrator) locateHistory(ctx context.Context) error {
 	if m.historyLocated || m.conn == nil || m.migrationsSchema != "" {
 		return nil
