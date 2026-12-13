@@ -36,11 +36,13 @@ func TestEveryHistoryReaderLocatesIt(t *testing.T) {
 	c.Assert(contextless, qt.DeepEquals, contextlessHistoryReaders)
 }
 
-// TestHistoryIsLocatedBeforeAnyReturn holds the other half of the rule: a
-// function that calls locateHistory calls it before any return statement
-// but one that returns an error, so a branch that returns early, such as a
-// dry run or a run without the lock, cannot skip it and hand its caller a
-// migrator that names an unlocated history. A returned error ends the run.
+// TestHistoryIsLocatedBeforeAnyReturn holds the other half of the rule: in a
+// function that calls locateHistory, the call dominates every return but one
+// that returns an error, so a branch that returns early, such as a dry run or
+// a run without the lock, cannot skip it and hand its caller a migrator that
+// names an unlocated history. A returned error ends the run. Nested blocks
+// are read, and a call under a condition locates only what follows it inside
+// the condition.
 func TestHistoryIsLocatedBeforeAnyReturn(t *testing.T) {
 	c := qt.New(t)
 	graph := loadCallGraph(c)
@@ -240,21 +242,16 @@ func (g callGraph) historyReaders() (readers, skipping, contextless []string) {
 }
 
 // locateCallers returns the functions that call locateHistory, and those of
-// them with a return statement before the statement that calls it.
+// them with a path to a return that no call of it dominates
+// ([callGraph.walkLocated]).
 func (g callGraph) locateCallers() (callers, early []string) {
 	for name, fn := range g.decls {
 		if !g.edges[name]["(*Migrator).locateHistory"] || name == "(*Migrator).locateHistory" {
 			continue
 		}
 		callers = append(callers, name)
-		for _, stmt := range fn.Body.List {
-			if g.namesLocate(stmt) {
-				break
-			}
-			if returnsOtherThanErr(stmt) {
-				early = append(early, name)
-				break
-			}
+		if _, unlocated := g.walkLocated(fn.Body.List); unlocated {
+			early = append(early, name)
 		}
 	}
 	slices.Sort(callers)
@@ -262,12 +259,77 @@ func (g callGraph) locateCallers() (callers, early []string) {
 	return callers, early
 }
 
-// namesLocate reports whether node names locateHistory.
-func (g callGraph) namesLocate(node ast.Node) bool {
+// walkLocated reads list, a statement list, in order: located reports that
+// every path through it calls locateHistory, and unlocated that some path
+// reaches a return that does not return an error ([returnsErr]) before such
+// a call. A call dominates what follows it only where it runs on every path:
+// a call inside an if without an else, a loop or a case of a switch locates
+// the returns after it in that block and none after the block. So wrapping
+// the call in a condition, such as a dry run's, reports every return that
+// follows the condition.
+func (g callGraph) walkLocated(list []ast.Stmt) (located, unlocated bool) {
+	for _, stmt := range list {
+		if g.locatesFirst(stmt) {
+			return true, false
+		}
+		if g.returnsUnlocated(stmt) {
+			return false, true
+		}
+	}
+	return false, false
+}
+
+// locatesFirst reports a statement that calls locateHistory on every path
+// through it before any return it holds.
+func (g callGraph) locatesFirst(stmt ast.Stmt) bool {
+	switch x := stmt.(type) {
+	case *ast.ExprStmt:
+		return g.locatesIn(x.X)
+	case *ast.AssignStmt:
+		return slices.ContainsFunc(x.Rhs, func(e ast.Expr) bool { return g.locatesIn(e) })
+	case *ast.ReturnStmt:
+		return slices.ContainsFunc(x.Results, func(e ast.Expr) bool { return g.locatesIn(e) })
+	case *ast.DeclStmt:
+		return g.locatesIn(x)
+	case *ast.IfStmt:
+		if x.Init != nil && g.locatesFirst(x.Init) || g.locatesIn(x.Cond) {
+			return true
+		}
+		thenLocated, _ := g.walkLocated(x.Body.List)
+		return thenLocated && x.Else != nil && g.locatesFirst(x.Else)
+	case *ast.BlockStmt:
+		located, _ := g.walkLocated(x.List)
+		return located
+	case *ast.LabeledStmt:
+		return g.locatesFirst(x.Stmt)
+	}
+	return false
+}
+
+// locatesIn reports whether evaluating expr calls locateHistory: the call
+// itself, or a function literal it passes to a call, which the callee runs,
+// as a lock helper does. The right operand of && or || may not run, and a
+// function literal stored or deferred runs later, so neither counts.
+func (g callGraph) locatesIn(expr ast.Node) bool {
 	found := false
-	ast.Inspect(node, func(n ast.Node) bool {
-		if ident, ok := n.(*ast.Ident); ok {
-			if obj, ok := g.info.Uses[ident].(*types.Func); ok && funcName(obj) == "(*Migrator).locateHistory" {
+	ast.Inspect(expr, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.BinaryExpr:
+			if x.Op == token.LAND || x.Op == token.LOR {
+				found = found || g.locatesIn(x.X)
+				return false
+			}
+		case *ast.FuncLit:
+			return false
+		case *ast.CallExpr:
+			for _, arg := range x.Args {
+				if lit, ok := arg.(*ast.FuncLit); ok {
+					located, _ := g.walkLocated(lit.Body.List)
+					found = found || located
+				}
+			}
+		case *ast.Ident:
+			if obj, ok := g.info.Uses[x].(*types.Func); ok && funcName(obj) == "(*Migrator).locateHistory" {
 				found = true
 			}
 		}
@@ -276,20 +338,43 @@ func (g callGraph) namesLocate(node ast.Node) bool {
 	return found
 }
 
-// returnsOtherThanErr reports whether stmt holds, outside a function
-// literal, a return statement that does not return an error ([returnsErr]).
-func returnsOtherThanErr(stmt ast.Stmt) bool {
-	found := false
-	ast.Inspect(stmt, func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.FuncLit:
-			return false
-		case *ast.ReturnStmt:
-			found = !returnsErr(x)
+// returnsUnlocated reports whether stmt, which does not locate the history
+// on every path ([callGraph.locatesFirst]), holds a path to a return that
+// does not return an error with no call of locateHistory before it. A return
+// inside a function literal leaves the literal, not the function, and is not
+// read.
+func (g callGraph) returnsUnlocated(stmt ast.Stmt) bool {
+	switch x := stmt.(type) {
+	case *ast.ReturnStmt:
+		return !returnsErr(x)
+	case *ast.IfStmt:
+		if _, unlocated := g.walkLocated(x.Body.List); unlocated {
+			return true
 		}
-		return !found
-	})
-	return found
+		return x.Else != nil && g.returnsUnlocated(x.Else)
+	case *ast.BlockStmt:
+		_, unlocated := g.walkLocated(x.List)
+		return unlocated
+	case *ast.LabeledStmt:
+		return g.returnsUnlocated(x.Stmt)
+	case *ast.ForStmt:
+		return g.returnsUnlocated(x.Body)
+	case *ast.RangeStmt:
+		return g.returnsUnlocated(x.Body)
+	case *ast.SwitchStmt:
+		return g.returnsUnlocated(x.Body)
+	case *ast.TypeSwitchStmt:
+		return g.returnsUnlocated(x.Body)
+	case *ast.SelectStmt:
+		return g.returnsUnlocated(x.Body)
+	case *ast.CaseClause:
+		_, unlocated := g.walkLocated(x.Body)
+		return unlocated
+	case *ast.CommClause:
+		_, unlocated := g.walkLocated(x.Body)
+		return unlocated
+	}
+	return false
 }
 
 // returnsErr reports a return statement whose last result is an error that
