@@ -30,7 +30,7 @@ import (
 type historySchema struct{}
 
 // Locate implements [migratorext.HistorySchema].
-func (historySchema) Locate(ctx context.Context, q migratorext.Queryer, table string) (string, error) {
+func (historySchema) Locate(ctx context.Context, q migratorext.Queryer, tables ...string) (string, error) {
 	var current sql.NullString
 	var role, setting string
 	if err := q.QueryRowContext(ctx,
@@ -41,6 +41,18 @@ func (historySchema) Locate(ctx context.Context, q migratorext.Queryer, table st
 	if !current.Valid || !reachedThroughUser(setting, role, current.String) {
 		return current.String, nil
 	}
+	for _, table := range tables {
+		holding, held, err := holdingSchema(ctx, q, table)
+		if err != nil || held {
+			return holding, err
+		}
+	}
+	return current.String, nil
+}
+
+// holdingSchema is the first schema of the session's path that holds table,
+// and whether one does.
+func holdingSchema(ctx context.Context, q migratorext.Queryer, table string) (string, bool, error) {
 	var holding sql.NullString
 	err := q.QueryRowContext(ctx, sqlutil.Rebind(platform.Postgres, `
 SELECT path.name
@@ -55,11 +67,11 @@ ORDER BY path.position
 LIMIT 1`), table).Scan(&holding)
 	switch {
 	case err == sql.ErrNoRows:
-		return current.String, nil
+		return "", false, nil
 	case err != nil:
-		return "", fmt.Errorf("failed to find the schema of the migration history: %w", err)
+		return "", false, fmt.Errorf("failed to find the schema of the migration history: %w", err)
 	}
-	return holding.String, nil
+	return holding.String, true, nil
 }
 
 // reachedThroughUser reports whether current, the session's current schema,

@@ -177,10 +177,13 @@ type ResidueScope struct {
 // nothing configures one and the engine resolves a name without a schema
 // along a path that a migration can change.
 type HistorySchema interface {
-	// Locate returns the schema of q's session that holds the table named
-	// table, or the schema an unqualified CREATE TABLE of it targets where
-	// none holds it. An empty schema leaves the table unqualified.
-	Locate(ctx context.Context, q Queryer, table string) (string, error)
+	// Locate returns the schema of q's session that holds the first of
+	// tables that some schema holds, or the schema an unqualified CREATE
+	// TABLE targets where none holds any of them. The order of tables is a
+	// preference: the migrator names its revision table first, so its
+	// history stays where that table is, and the other tables it keeps
+	// beside it after. An empty schema leaves the tables unqualified.
+	Locate(ctx context.Context, q Queryer, tables ...string) (string, error)
 }
 
 // Services is what one engine gives the migrator. A nil service, or a false

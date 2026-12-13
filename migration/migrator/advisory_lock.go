@@ -110,12 +110,13 @@ func (m *Migrator) withMigrationLock(ctx context.Context, operation string, fn f
 	// Every run goes through here, with the lock or without it, so the
 	// statements it executes are rewritten as the run's validator says.
 	ctx = withStatementRewriter(ctx, m.statementValidator)
-	if m.conn == nil || m.conn.Writer().IsDryRun() || m.migrationLockSkipped {
-		return fn(ctx)
-	}
-	// The lock's table, where the engine keeps one, sits beside the history.
+	// Before the run without a lock returns: fn names the history either way,
+	// and the lock's table, where the engine keeps one, sits beside it.
 	if err := m.locateHistory(ctx); err != nil {
 		return err
+	}
+	if m.conn == nil || m.conn.Writer().IsDryRun() || m.migrationLockSkipped {
+		return fn(ctx)
 	}
 
 	dialect := m.conn.Info().Dialect

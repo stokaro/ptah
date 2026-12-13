@@ -79,6 +79,9 @@ func (m *Migrator) RevisionLayoutBase(ctx context.Context) (bool, error) {
 	if err := m.validateMetadataInputs(); err != nil {
 		return false, err
 	}
+	if err := m.locateHistory(ctx); err != nil {
+		return false, err
+	}
 	store, err := m.conn.HistoryStore()
 	if err != nil {
 		return false, err
@@ -92,9 +95,6 @@ func (m *Migrator) RevisionLayoutBase(ctx context.Context) (bool, error) {
 	// can carry a policy or an expression the planner evaluates, and an
 	// adoption preflight reaches here without Initialize having run. It
 	// creates nothing, so it asks only about a table that exists.
-	if err := m.locateHistory(ctx); err != nil {
-		return false, err
-	}
 	if err := m.refuseForeignMetadataRead(ctx, m.migrationsTableName()); err != nil {
 		return false, err
 	}

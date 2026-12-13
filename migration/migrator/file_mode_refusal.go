@@ -29,11 +29,16 @@ func FileModeRefusal(ctx context.Context, conn *dbschema.DatabaseConnection, bod
 	if conn == nil {
 		return errors.New("file mode refusal requires a database connection")
 	}
+	migration := CreateMigrationFromSQL(1, "file mode refusal", body, "")
+	m := NewMigrator(conn, NewRegisteredMigrationProvider(migration))
+	// The check compares the body with the revision table's name, so it names
+	// the table where the history is.
+	if err := m.locateHistory(ctx); err != nil {
+		return err
+	}
 	if !usesTransactionalProgressWitness(conn.Info().Dialect, MigrationTxModeFile) {
 		return nil
 	}
-	migration := CreateMigrationFromSQL(1, "file mode refusal", body, "")
-	m := NewMigrator(conn, NewRegisteredMigrationProvider(migration))
 	if err := m.validateTransactionalProgressSQL(migration, MigrationDirectionUp); err != nil {
 		return err
 	}

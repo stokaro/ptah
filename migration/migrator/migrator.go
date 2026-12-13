@@ -1321,8 +1321,11 @@ func (m *Migrator) connectionMetadataSchema() string {
 // read starts with ([Migrator.metadataTableExists]). A method that skips it
 // names the connection's current schema: after a migration creates a schema
 // under the role's name, `migrations log` finds no log there and reports no
-// operations while public holds them. TestEveryHistoryReaderLocatesIt holds
-// the rule.
+// operations while public holds them. A function that calls it calls it
+// before any return but one that returns an error, so a dry run or a run
+// without the lock cannot hand its caller an unlocated migrator.
+// TestEveryHistoryReaderLocatesIt and TestHistoryIsLocatedBeforeAnyReturn
+// hold the rule.
 func (m *Migrator) locateHistory(ctx context.Context) error {
 	if m.historyLocated || m.conn == nil || m.migrationsSchema != "" {
 		return nil
@@ -1332,7 +1335,10 @@ func (m *Migrator) locateHistory(ctx context.Context) error {
 		m.historyLocated = true
 		return nil
 	}
-	schema, err := locator.Locate(ctx, m.conn, m.migrationsTableName())
+	// The revision table first, so a history stays where it is; then the
+	// schema apply log, so a database only schema apply has written keeps
+	// its log where the first apply put it.
+	schema, err := locator.Locate(ctx, m.conn, m.migrationsTableName(), revisiontable.ApplyLog)
 	if err != nil {
 		return err
 	}
@@ -1422,6 +1428,11 @@ func (m *Migrator) Initialize(ctx context.Context) error {
 	if err := m.validateMetadataInputs(); err != nil {
 		return err
 	}
+	// Before any other return, so every caller that goes on to name a table
+	// names the located one ([Migrator.locateHistory]).
+	if err := m.locateHistory(ctx); err != nil {
+		return err
+	}
 
 	// Skip if already initialized. The memoized result is only valid for the
 	// dry-run mode it was computed under: a real Initialize records that the
@@ -1438,9 +1449,6 @@ func (m *Migrator) Initialize(ctx context.Context) error {
 	}
 	if store != nil {
 		return m.initializeProviderHistory(ctx, store)
-	}
-	if err := m.locateHistory(ctx); err != nil {
-		return err
 	}
 
 	// Before any statement, including the dry run's inspection: a named engine
