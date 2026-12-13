@@ -1,6 +1,7 @@
 package sqlserverreplay
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -28,6 +29,13 @@ func (g guard) validateReplayStatementBase(tokens []lexer.Token, scope replay.Sc
 	}
 	if replay.UsesTemporaryObject(tokens) || containsTemporaryTarget(tokens) {
 		return replay.Refuse(platform.SQLServer, "temporary object")
+	}
+	if option, ok := sqlServerRunStopper(tokens); ok {
+		return &replay.Refusal{
+			Dialect:   platform.SQLServer,
+			Operation: "SET " + option + " ON",
+			Reason:    "the session then compiles what follows without running it, the replay's cleanup included, on every run",
+		}
 	}
 	if scope.TrustedSQL {
 		return nil
@@ -350,4 +358,31 @@ func containsTemporaryTarget(tokens []lexer.Token) bool {
 		}
 	}
 	return false
+}
+
+// sqlServerRunStopper returns the option a SET statement turns on that makes
+// the session stop running the statements after it: NOEXEC and PARSEONLY,
+// which compile a statement and run none, and FMTONLY, which returns the shape
+// of a result and runs nothing else. One SET may name several options before
+// its ON. The replay runs a migration and then its cleanup on one session, so
+// the option would leave the replay unrun and the cleanup reading nothing,
+// whatever the run trusts.
+func sqlServerRunStopper(tokens []lexer.Token) (string, bool) {
+	if len(tokens) < 3 || replay.NormalizedIdentifier(tokens[0]) != "SET" {
+		return "", false
+	}
+	var stopper string
+	for _, token := range tokens[1:] {
+		switch word := replay.NormalizedIdentifier(token); word {
+		case "NOEXEC", "PARSEONLY", "FMTONLY":
+			stopper = cmp.Or(stopper, word)
+		case "ON":
+			return stopper, stopper != ""
+		case "":
+			if token.Value != "," {
+				return "", false
+			}
+		}
+	}
+	return "", false
 }
