@@ -85,6 +85,9 @@ ptah_schema_partition_schemes{dialect="sqlite"} 0
 # HELP ptah_schema_mssql_placements SQL Server tables and indexes stored on a data space other than PRIMARY.
 # TYPE ptah_schema_mssql_placements gauge
 ptah_schema_mssql_placements{dialect="sqlite"} 0
+# HELP ptah_schema_mssql_routine_options SQL Server routines that state EXECUTE AS a user, SCHEMABINDING, RECOMPILE or RETURNS NULL ON NULL INPUT.
+# TYPE ptah_schema_mssql_routine_options gauge
+ptah_schema_mssql_routine_options{dialect="sqlite"} 0
 # HELP ptah_schema_security_policies SQL Server security policies.
 # TYPE ptah_schema_security_policies gauge
 ptah_schema_security_policies{dialect="sqlite"} 0
@@ -142,6 +145,9 @@ ptah_schema_postgres_foreign_key_delete_column_lists{dialect="sqlite"} 0
 # HELP ptah_schema_postgres_role_settings Role configuration settings a declaration names or a role holds.
 # TYPE ptah_schema_postgres_role_settings gauge
 ptah_schema_postgres_role_settings{dialect="sqlite"} 0
+# HELP ptah_schema_postgres_function_properties PostgreSQL functions that state LEAKPROOF, STRICT or PARALLEL.
+# TYPE ptah_schema_postgres_function_properties gauge
+ptah_schema_postgres_function_properties{dialect="sqlite"} 0
 # HELP ptah_schema_postgres_partitioned_tables Tables with a captured PostgreSQL partition key.
 # TYPE ptah_schema_postgres_partitioned_tables gauge
 ptah_schema_postgres_partitioned_tables{dialect="sqlite"} 0
