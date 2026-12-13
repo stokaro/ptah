@@ -619,3 +619,39 @@ func TestAnalyzeFS_GeneratedDropAddedBack_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// TestAnalyzeFS_GeneratedDropSubject_HappyPath pins the subject of the
+// finding on a drop SQL Server writes for a constraint the server named. The
+// batch names no constraint, since the name is looked up when it runs, so
+// the subject carries the table and the kind the batch finds: a CHECK by its
+// definition, the primary key, or a foreign key by its columns.
+func TestAnalyzeFS_GeneratedDropSubject_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		sql  string
+		want lintext.BaselineConstraintKind
+	}{
+		{name: "a CHECK", sql: generatedCheckN, want: lintext.BaselineCheck},
+		{name: "a primary key", sql: generatedKey, want: lintext.BaselinePrimaryKey},
+		{name: "a foreign key", sql: generatedForeignKey, want: lintext.BaselineForeignKey},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), fixture(map[string]string{
+				"1_base.sql":   "SELECT 1;",
+				"2_change.sql": test.sql,
+			}), lint.Options{
+				Dialect: "sqlserver", DirFormat: migrationfile.DirFormatAtlas,
+				Selection: lint.VersionSelection{Versions: []int64{2}, Restricted: true},
+			})
+			c.Assert(err, qt.IsNil)
+			var subjects []lint.Subject
+			for _, finding := range analysis.Findings() {
+				subjects = append(subjects, finding.Context.Subjects...)
+			}
+
+			c.Assert(subjects, qt.DeepEquals, []lint.Subject{{Kind: lint.SubjectConstraint, Parent: "[dbo].[t]", ConstraintType: test.want}})
+		})
+	}
+}
