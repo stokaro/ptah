@@ -38,7 +38,7 @@ func callsUnknownFunction(w []string) bool {
 			start -= 2
 		}
 		switch {
-		case start > 0 && objectBeforeList[w[start-1]]:
+		case start > 0 && namesObjectBeforeList(w, start-1):
 		case start < i-1:
 			return true
 		case parenthesizedSyntax[w[i-1]] || pureFunctions[w[i-1]]:
@@ -63,13 +63,23 @@ func callableWord(word string) bool {
 	}) < 0 && (word[0] < '0' || word[0] > '9')
 }
 
-// objectBeforeList holds the words after which a name is a table, an index or
-// an index method that a parenthesized list follows, not a call:
-// `INSERT INTO t (a)`, `ON t (n)`, `REFERENCES u (id)`, `USING btree (n)`,
-// `INDEX i (n)`.
-var objectBeforeList = map[string]bool{
-	"INTO": true, "ON": true, "REFERENCES": true, "USING": true, "INDEX": true, "KEY": true, "TABLE": true,
-	"CONSTRAINT": true, "JOIN": true,
+// namesObjectBeforeList reports whether the word of w at at is one after
+// which a name is a table, an index or an index method that a parenthesized
+// list follows, not a call: `REFERENCES u (id)`, `INDEX i (n)`, and in a
+// CREATE INDEX `ON t (n)` and `USING btree (n)`, or `EXCLUDE USING gist (c
+// WITH &&)`. ON and USING name an object only there: elsewhere a call may
+// follow either, as in `ALTER COLUMN n TYPE text USING f(n)` or a FROM item
+// `JOIN u ON f(u.n)`, and JOIN, USING and INTO lead a function in FROM.
+func namesObjectBeforeList(w []string, at int) bool {
+	switch w[at] {
+	case "REFERENCES", "INDEX", "KEY", "TABLE", "CONSTRAINT":
+		return true
+	case "ON":
+		return createsIndex(w)
+	case "USING":
+		return createsIndex(w) || at > 0 && w[at-1] == "EXCLUDE"
+	}
+	return false
 }
 
 // parenthesizedSyntax holds the keywords a parenthesis follows and the types

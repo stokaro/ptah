@@ -255,7 +255,10 @@ func TestMigrationsRefuseAPostgresAddBackThatLosesAConstraint_FailurePath(t *tes
 // INSERT ... SELECT whose set_config('search_path', ...) runs on a row of t
 // moves the bare name t too, a detached partition keeps no constraint the
 // partitioned table adds back, and a child that leaves its parent keeps no
-// CHECK the parent adds back. migrations up refuses each without
+// CHECK the parent adds back. So does a set_config that a BEFORE INSERT
+// trigger runs for an INSERT whose text calls nothing, one a DELETE calls as
+// a FROM item, and one the drop statement's own ALTER COLUMN ... USING calls
+// on a row of t. migrations up refuses each without
 // --allow-destructive and leaves every constraint of public as it was.
 func TestMigrationsRefuseAPostgresAddBackAfterAStatementOffTheList_FailurePath(t *testing.T) {
 	tests := []struct {
@@ -308,6 +311,26 @@ func TestMigrationsRefuseAPostgresAddBackAfterAStatementOffTheList_FailurePath(t
 			init: "CREATE TABLE pa (id int, n int, CONSTRAINT pa_ck CHECK (n > 0));\nCREATE TABLE ch () INHERITS (pa);\n",
 			change: "ALTER TABLE pa DROP CONSTRAINT pa_ck;\nALTER TABLE ch NO INHERIT pa;\n" +
 				"ALTER TABLE pa ADD CONSTRAINT pa_ck CHECK (n > 0);\n",
+		},
+		{
+			name: "an INSERT a trigger sets the search path for",
+			init: postgresCheckedTable + "CREATE SCHEMA s1;\nCREATE TABLE s1.t (id int PRIMARY KEY, n int);\n" +
+				"CREATE FUNCTION setsp() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN PERFORM set_config('search_path', 's1', true); RETURN NEW; END$$;\n" +
+				"CREATE TRIGGER t_setsp BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION setsp();\n",
+			change: "ALTER TABLE t DROP CONSTRAINT ck;\nINSERT INTO t VALUES (2, 2);\n" +
+				"ALTER TABLE t ADD CONSTRAINT ck CHECK (n > 0);\n",
+		},
+		{
+			name: "a DELETE that sets the search path in a FROM item",
+			init: postgresCheckedTable + "CREATE SCHEMA s1;\nCREATE TABLE s1.t (id int PRIMARY KEY, n int);\n",
+			change: "ALTER TABLE t DROP CONSTRAINT ck;\nDELETE FROM t USING set_config('search_path', 's1', true) AS s WHERE t.id < 0;\n" +
+				"ALTER TABLE t ADD CONSTRAINT ck CHECK (n > 0);\n",
+		},
+		{
+			name: "a drop that sets the search path in its own clauses",
+			init: postgresCheckedTable + "CREATE SCHEMA s1;\nCREATE TABLE s1.t (id int PRIMARY KEY, n int);\nINSERT INTO t VALUES (1, 1);\n",
+			change: "ALTER TABLE t DROP CONSTRAINT ck, ALTER COLUMN n TYPE bigint USING (n + length(set_config('search_path', 's1', true)) * 0);\n" +
+				"ALTER TABLE t ADD CONSTRAINT ck CHECK (n > 0);\n",
 		},
 	}
 	for _, test := range tests {

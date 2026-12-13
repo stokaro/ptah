@@ -278,9 +278,16 @@ func laterAdds(file *File, index int, scope addBackScope, table string) []laterA
 // ALTER SCHEMA ... RENAME), whether the later statements run at all
 // (SET NOEXEC ON), or what the name means. On the list are an ALTER TABLE
 // without ONLY that renames or moves no table, CREATE INDEX and DROP INDEX,
-// INSERT, UPDATE, DELETE and MERGE, COMMENT ON and the SQL Server procedures
-// that set a comment, and the lookup batches Ptah writes for SQL Server
-// ([sqlserverexec]). An ALTER TABLE that attaches or detaches a partition,
+// COMMENT ON and the SQL Server procedures that set a comment, and the lookup
+// batches Ptah writes for SQL Server ([sqlserverexec]). No statement that
+// reads or writes rows is on it: INSERT, UPDATE, DELETE and MERGE run user
+// code with no call in their text, through a trigger, a rule, a column
+// default, a view, an operator or a function a bare name resolves to.
+// Measured on PostgreSQL 17, a BEFORE INSERT trigger that calls
+// set_config('search_path', 's1', true) moves the add-back to s1.t, and a
+// SQL Server trigger may run DDL. A planner writes no such statement between
+// a drop and its add-back, so a data fix written there needs
+// --allow-destructive. An ALTER TABLE that attaches or detaches a partition,
 // or adds or removes a parent, is not on it, whatever table it names: it
 // changes which tables a constraint of a partitioned or inherited table
 // covers, and an add-back after it covers another set than the drop did. A
@@ -304,8 +311,7 @@ func allowedBetweenDropAndAddBack(stmt *Statement) bool {
 	switch {
 	case lintkit.IsAlterTable(w):
 		return !alterTableOnly(w) && !movesPartitionsOrParents(w)
-	case lintkit.HasWordPrefix(w, "INSERT"), lintkit.HasWordPrefix(w, "UPDATE"), lintkit.HasWordPrefix(w, "DELETE"),
-		lintkit.HasWordPrefix(w, "MERGE"), lintkit.HasWordPrefix(w, "COMMENT", "ON"), lintkit.HasWordPrefix(w, "DROP", "INDEX"):
+	case lintkit.HasWordPrefix(w, "COMMENT", "ON"), lintkit.HasWordPrefix(w, "DROP", "INDEX"):
 		return true
 	case createsIndex(w), setsCommentProperty(w):
 		return true
@@ -499,8 +505,13 @@ func sameGeneratedKind(a, b sqlserverexec.GeneratedDrop) bool {
 // statement, set_config('search_path', ...) or a DETACH PARTITION among them,
 // so a later add-back may resolve another table or cover other partitions.
 // The statement that calls it may still be the add-back: the server resolves
-// its names before its expressions run.
+// its names before its expressions run. The drop statement is read the same
+// way: `ALTER TABLE t DROP CONSTRAINT ck, ALTER COLUMN n TYPE bigint USING
+// (f(n))` runs f before any later statement, so no add-back can follow it.
 func tableBarrier(file *File, index int, table string) int {
+	if index >= 0 && callsUnknownFunction(file.Statements[index].Words) {
+		return index + 1
+	}
 	for i := index + 1; i < len(file.Statements); i++ {
 		stmt := &file.Statements[i]
 		switch {

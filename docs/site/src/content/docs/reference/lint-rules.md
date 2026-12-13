@@ -114,20 +114,28 @@ stay reported:
 - a drop with a statement between it and its add-back that is not on the
   list of statements that leave the add-back in place: `ALTER TABLE` without
   `ONLY` that renames or moves no table, `CREATE INDEX`, `DROP INDEX`,
-  `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COMMENT ON` and the SQL Server
-  procedures that set a comment, and the SQL Server lookup batches Ptah
-  writes. Any other statement may change where the add-back's table name
-  resolves, as `SET search_path`, `CREATE SCHEMA` and `EXECUTE AS` do, or
-  whether the add-back runs at all, as `SET NOEXEC ON` does;
-- a drop with a statement between it and its add-back that calls a function
-  outside a short list of built-ins that only compute a value, such as
-  `lower`, `coalesce` or `now`. Any other function may run any statement:
-  `UPDATE t SET n = n WHERE set_config('search_path', 's1', true) IS NOT
-  NULL` moves the add-back to `s1.t` once `t` holds a row. A function
-  qualified by a schema counts as unknown, whatever its name. The add-back
-  itself may call one, since its table name resolves before its expressions
-  run. A schema-qualified table name is no defense here, because such a
-  function can also rename, move or detach the table;
+  `COMMENT ON` and the SQL Server procedures that set a comment, and the SQL
+  Server lookup batches Ptah writes. Any other statement may change where
+  the add-back's table name resolves, as `SET search_path`, `CREATE SCHEMA`
+  and `EXECUTE AS` do, or whether the add-back runs at all, as `SET NOEXEC
+  ON` does;
+- a drop with a statement between it and its add-back that reads or writes
+  rows, on every engine: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`,
+  `SELECT`, `CALL` or `DO`. Such a statement runs user code that its text
+  does not show, through a trigger, a rule, a column default, a view, an
+  operator or a function a bare name resolves to, and that code may set
+  `search_path`. A planner writes no such statement between a drop and its
+  add-back, so a data fix written there needs `--allow-destructive`;
+- a drop with a statement between it and its add-back, or a drop statement
+  itself, that calls a function outside a short list of built-ins that only
+  compute a value, such as `lower`, `coalesce` or `now`. Any other function
+  may run any statement: `ALTER TABLE t ALTER COLUMN n TYPE text USING
+  set_config('search_path', 's1', true)` moves the add-back to `s1.t` once
+  `t` holds a row. A function qualified by a schema counts as unknown,
+  whatever its name. The add-back itself may call one, since its table name
+  resolves before its expressions run. A schema-qualified table name is no
+  defense here, because such a function can also rename, move or detach the
+  table;
 - a drop with an `ALTER TABLE` between it and its add-back that attaches or
   detaches a partition (`ATTACH PARTITION`, `DETACH PARTITION`) or adds or
   removes a parent (`INHERIT`, `NO INHERIT`), whatever table it names. The
@@ -139,6 +147,11 @@ stay reported:
 - a drop of a table written without a schema, where the run did not read
   every schema the connection's search path tries before the one that holds
   the table.
+
+One assumption remains: an event trigger defined outside the file is assumed
+not to change session state, such as `search_path`, when an `ALTER TABLE` or
+`CREATE INDEX` between the drop and the add-back fires it.
+
 `integrity/drop-foreign-key` asks for it only for a drop the file adds a
 foreign key back for under the same name. Any other foreign key drop is
 reported from the text alone, and the notice above does not name the rule for

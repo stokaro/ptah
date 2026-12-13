@@ -263,10 +263,10 @@ const (
 
 // TestAnalyzeFS_AddedBackAfterAnAllowedStatement_HappyPath pins the
 // statements an add-back may follow and still restore the drop: an ALTER
-// TABLE, an index created or dropped, a row written, a comment set, and on
-// SQL Server the lookup batch Ptah writes. Built-ins, type modifiers, column
-// lists and index methods are not calls of an unknown function, and the
-// add-back's own expressions run after its names resolve.
+// TABLE, an index created or dropped, a comment set, and on SQL Server the
+// lookup batch Ptah writes. Built-ins, type modifiers, column lists and index
+// methods are not calls of an unknown function, and the add-back's own
+// expressions run after its names resolve.
 func TestAnalyzeFS_AddedBackAfterAnAllowedStatement_HappyPath(t *testing.T) {
 	postgres, sqlServer := readIn("postgres", "public", publicKey), readIn("sqlserver", "dbo", unscopedKey)
 	tests := []struct {
@@ -277,9 +277,6 @@ func TestAnalyzeFS_AddedBackAfterAnAllowedStatement_HappyPath(t *testing.T) {
 		{name: "an ALTER TABLE", options: postgres, sql: postgresKeyDrop + "ALTER TABLE t ALTER COLUMN id TYPE bigint;" + postgresKeyAdd},
 		{name: "a CREATE UNIQUE INDEX", options: postgres, sql: postgresKeyDrop + "CREATE UNIQUE INDEX t_n ON t (n);" + postgresKeyAdd},
 		{name: "a DROP INDEX", options: postgres, sql: postgresKeyDrop + "DROP INDEX t_n;" + postgresKeyAdd},
-		{name: "an INSERT", options: postgres, sql: postgresKeyDrop + "INSERT INTO t (id) VALUES (1);" + postgresKeyAdd},
-		{name: "an UPDATE", options: postgres, sql: postgresKeyDrop + "UPDATE t SET n = 1;" + postgresKeyAdd},
-		{name: "a DELETE", options: postgres, sql: postgresKeyDrop + "DELETE FROM t WHERE n IS NULL;" + postgresKeyAdd},
 		{name: "a COMMENT ON", options: postgres, sql: postgresKeyDrop + "COMMENT ON TABLE t IS 'kept';" + postgresKeyAdd},
 		{
 			name: "a SQL Server comment", options: sqlServer,
@@ -294,10 +291,17 @@ func TestAnalyzeFS_AddedBackAfterAnAllowedStatement_HappyPath(t *testing.T) {
 			name: "a SQL Server lookup batch", options: sqlServer,
 			sql: sqlServerKeyDrop + sqlserverexec.GeneratedState{Table: []string{"dbo", "t"}, Definition: "([n]>(0))", Enable: true}.Statement() + sqlServerKeyAdd,
 		},
-		{name: "an UPDATE through built-ins", options: postgres, sql: postgresKeyDrop + "UPDATE t SET n = coalesce(n, 0) + length('x') WHERE n IN (1, 2);" + postgresKeyAdd},
 		{
-			name: "an INSERT of a cast value", options: postgres,
-			sql: postgresKeyDrop + "INSERT INTO public.t (id, n) VALUES (1, CAST('2' AS numeric(10,2)));" + postgresKeyAdd,
+			name: "a column type changed through built-ins", options: postgres,
+			sql: postgresKeyDrop + "ALTER TABLE t ALTER COLUMN n TYPE bigint USING coalesce(n, 0) + length('x');" + postgresKeyAdd,
+		},
+		{
+			name: "a default of a cast value", options: postgres,
+			sql: postgresKeyDrop + "ALTER TABLE public.t ALTER COLUMN n SET DEFAULT CAST('2' AS numeric(10,2));" + postgresKeyAdd,
+		},
+		{
+			name: "an exclusion constraint with a method", options: postgres,
+			sql: postgresKeyDrop + "ALTER TABLE t ADD CONSTRAINT t_n_excl EXCLUDE USING gist (n WITH =);" + postgresKeyAdd,
 		},
 		{name: "an ADD COLUMN with a type modifier", options: postgres, sql: postgresKeyDrop + "ALTER TABLE t ADD COLUMN v varchar(10);" + postgresKeyAdd},
 		{name: "a CREATE INDEX with a method", options: postgres, sql: postgresKeyDrop + "CREATE INDEX t_n ON t USING btree (lower(n));" + postgresKeyAdd},
@@ -317,14 +321,33 @@ func TestAnalyzeFS_AddedBackAfterAnAllowedStatement_HappyPath(t *testing.T) {
 	}
 }
 
+// TestAnalyzeFS_MySQLKeyAddedBackAfterAnUpdate_FailurePath pins that a row
+// written between a MySQL foreign key's drop and its add-back keeps the drop
+// reported, as on the other engines: an UPDATE fires the table's triggers.
+// The same file without the UPDATE restores the key
+// (TestAnalyzeFS_ForeignKeyAddedBack_HappyPath, "a MySQL key dropped by
+// kind").
+func TestAnalyzeFS_MySQLKeyAddedBackAfterAnUpdate_FailurePath(t *testing.T) {
+	c := qt.New(t)
+
+	got := analyzeAddedBackOptions(c, "ALTER TABLE c DROP FOREIGN KEY fk_c_p;\nUPDATE c SET p_id = NULL;\n"+
+		"ALTER TABLE c ADD CONSTRAINT fk_c_p FOREIGN KEY (p_id) REFERENCES p (id) ON DELETE SET NULL;", readIn("mysql", "", mysqlForeignKey))
+
+	c.Assert(got, qt.Contains, "integrity/drop-foreign-key")
+}
+
 // TestAnalyzeFS_AddedBackAfterAnotherStatement_FailurePath pins that a
 // statement off the list keeps the drop reported, since it may change where
 // the add-back's bare name resolves or whether the add-back runs at all, and
 // that an ALTER TABLE ONLY adds nothing back: on a partitioned table it
 // leaves the partitions without the constraint. A statement on the list that
 // calls a function the list does not know keeps it reported too, since the
-// function may set the search path, and so does a change of partitions or
-// parents, which changes the tables the constraint covers.
+// function may set the search path, and so does a drop statement that calls
+// one, and a change of partitions or parents, which changes the tables the
+// constraint covers. A statement that reads or writes rows is off the list
+// on every engine, with or without a call in its text: each row below that
+// carries none ran user code on PostgreSQL 17 that moved the add-back to
+// s1.t, through what its comment names.
 func TestAnalyzeFS_AddedBackAfterAnotherStatement_FailurePath(t *testing.T) {
 	postgres, sqlServer := readIn("postgres", "public", publicKey), readIn("sqlserver", "dbo", unscopedKey)
 	tests := []struct {
@@ -359,6 +382,40 @@ func TestAnalyzeFS_AddedBackAfterAnotherStatement_FailurePath(t *testing.T) {
 		},
 		{name: "a NO INHERIT", options: postgres, sql: postgresKeyDrop + "ALTER TABLE c NO INHERIT t;" + postgresKeyAdd},
 		{name: "an INHERIT", options: postgres, sql: postgresKeyDrop + "ALTER TABLE c INHERIT t;" + postgresKeyAdd},
+		// A BEFORE INSERT trigger, a rule DO ALSO SELECT set_config(...), or
+		// a column DEFAULT f().
+		{name: "an INSERT", options: postgres, sql: postgresKeyDrop + "INSERT INTO t (id) VALUES (1);" + postgresKeyAdd},
+		{name: "an UPDATE", options: postgres, sql: postgresKeyDrop + "UPDATE t SET n = 1;" + postgresKeyAdd},
+		{name: "a DELETE", options: postgres, sql: postgresKeyDrop + "DELETE FROM t WHERE n IS NULL;" + postgresKeyAdd},
+		{name: "a MERGE", options: postgres, sql: postgresKeyDrop + "MERGE INTO t USING u ON t.id = u.id WHEN MATCHED THEN DELETE;" + postgresKeyAdd},
+		// A view whose query calls set_config.
+		{name: "an UPDATE from a view", options: postgres, sql: postgresKeyDrop + "UPDATE t SET n = v.n FROM v WHERE t.id = v.id;" + postgresKeyAdd},
+		// A user operator === whose function calls set_config.
+		{name: "an UPDATE through an operator", options: postgres, sql: postgresKeyDrop + "UPDATE t SET n = n WHERE n === 1;" + postgresKeyAdd},
+		// public.lower(int), which a bare lower on an int column resolves to.
+		{name: "an UPDATE through a built-in's name", options: postgres, sql: postgresKeyDrop + "UPDATE t SET n = lower(n);" + postgresKeyAdd},
+		// A function setsp(t), which attribute notation calls.
+		{name: "a DELETE through attribute notation", options: postgres, sql: postgresKeyDrop + "DELETE FROM t WHERE t.setsp IS NOT NULL;" + postgresKeyAdd},
+		{
+			name: "an UPDATE that calls a function in a JOIN condition", options: postgres,
+			sql: postgresKeyDrop + "UPDATE t SET n = t.n FROM t AS t2 JOIN t AS t3 ON set_config('search_path', 's1', true) IS NOT NULL " +
+				"WHERE t.id = t2.id;" + postgresKeyAdd,
+		},
+		{
+			name: "a DELETE that calls a function in USING", options: postgres,
+			sql: postgresKeyDrop + "DELETE FROM t USING set_config('search_path', 's1', true) AS s WHERE t.id < 0;" + postgresKeyAdd,
+		},
+		{
+			name: "a drop that calls a function in its own clauses", options: postgres,
+			sql: "ALTER TABLE t DROP CONSTRAINT t_pkey, ALTER COLUMN n TYPE bigint USING (n + length(set_config('search_path', 's1', true)) * 0);" +
+				postgresKeyAdd,
+		},
+		{
+			name: "a column type changed through a function", options: postgres,
+			sql: postgresKeyDrop + "ALTER TABLE t ALTER COLUMN n TYPE text USING set_config('search_path', 's1', true);" + postgresKeyAdd,
+		},
+		// A trigger, which on SQL Server may run DDL.
+		{name: "a SQL Server INSERT", options: sqlServer, sql: sqlServerKeyDrop + "INSERT INTO t (id, k) VALUES (1, 1);" + sqlServerKeyAdd},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
