@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"maps"
 	"slices"
 	"strconv"
 	"testing"
@@ -99,9 +100,7 @@ func loadCallGraph(c *qt.C) callGraph {
 		}
 		collectFieldStores(file, pkg, graph, fields)
 	}
-	for field, stored := range fields {
-		graph.edges[field] = stored
-	}
+	maps.Copy(graph.edges, fields)
 	return graph
 }
 

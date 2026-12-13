@@ -81,7 +81,7 @@ func TestHistorySchema_SeveralTables_HappyPath(t *testing.T) {
 	}{
 		{name: "the revision table", holdingOf: map[string]string{"schema_migrations": "public", "ptah_schema_apply_log": "postgres"}, want: "public", wantAsked: 2},
 		{name: "the schema apply log alone", holdingOf: map[string]string{"ptah_schema_apply_log": "public"}, want: "public", wantAsked: 3},
-		{name: "neither", holdingOf: map[string]string{}, want: "postgres", wantAsked: 3},
+		{name: "neither", holdingOf: make(map[string]string), want: "postgres", wantAsked: 3},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
