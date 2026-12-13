@@ -579,6 +579,7 @@ func tableBarrier(file *File, index int, table string) int {
 	for i := index + 1; i < len(file.Statements); i++ {
 		stmt := &file.Statements[i]
 		switch {
+		case readsCommentSchema(stmt):
 		case breaksAddBack(stmt, table):
 			return i
 		case callsUnknownFunction(stmt.Words):
@@ -586,6 +587,15 @@ func tableBarrier(file *File, index int, table string) int {
 		}
 	}
 	return len(file.Statements)
+}
+
+// readsCommentSchema reports the declaration a SQL Server comment batch
+// reads its table's schema with ([sqlserverexec.ReadSchemaDeclaration]). It
+// reads the catalog and nothing else, and the call after it is the
+// procedure that sets the comment.
+func readsCommentSchema(stmt *Statement) bool {
+	_, ok := sqlserverexec.ReadSchemaDeclaration(stmt.SQL)
+	return ok
 }
 
 // generatedTableRef is the table a [sqlserverexec.GeneratedDrop] names, in

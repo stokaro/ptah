@@ -44,9 +44,10 @@ const defaultTableReach = 2
 // validateWrittenStatement answers a statement the SQL Server
 // renderer writes where T-SQL has no DDL for the change: an sp_rename call,
 // the batches that drop or replace a column's default, whose name the server
-// gave it, the batch that drops a primary key or CHECK the server named, and
-// the batch that enables or disables a CHECK or a foreign key the server
-// named. Each is an EXEC, which [guard.validateReplayStatement]
+// gave it, the batch that drops a primary key or CHECK the server named, the
+// batch that enables or disables a CHECK or a foreign key the server named,
+// and the batch that sets a comment on a table written without a schema. Each
+// is an EXEC, which [guard.validateReplayStatement]
 // refuses because it can run anything. These do only what their shape says,
 // and internal/sqlserverexec, which writes the shape, reads it back, so a
 // statement in any other shape is not one of them: written is false, and the
@@ -78,7 +79,25 @@ func (g guard) validateWrittenStatement(stmt string, scope replay.Scope) (writte
 	if replace, ok := sqlserverexec.ReadDefaultReplace(stmt); ok {
 		return true, g.validateDefaultReplace(replace, scope)
 	}
+	if call, ok := sqlserverexec.ReadResolvedSchemaCall(stmt); ok {
+		return true, validateResolvedSchemaCall(call)
+	}
 	return false, nil
+}
+
+// validateResolvedSchemaCall refuses the batch that sets a comment on a table
+// written without a schema unless its call sets, changes or drops an extended
+// property the cleanup takes back, on a table inside the dev database. The
+// declaration before the call reads the catalog and nothing else.
+func validateResolvedSchemaCall(call sqlserverexec.ResolvedSchemaCall) error {
+	tokens, err := sqlServerTokens(call.Call)
+	if err != nil {
+		return err
+	}
+	if !sqlServerConfinedExtendedProperty(tokens) {
+		return replay.Refuse(platform.SQLServer, "EXEC/EXECUTE sublanguage")
+	}
+	return validateSQLServerDefaultTable([]string{call.Table})
 }
 
 // validateSQLServerRename refuses an sp_rename whose type the guard does not

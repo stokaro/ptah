@@ -33,6 +33,19 @@ func TestGuard_RefusesAStatementWhereverTheBatchHoldsIt(t *testing.T) {
 			operation: "DROP DATABASE",
 		},
 		{
+			name: "a resolved-schema batch whose call runs another procedure",
+			statement: "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[t]'')); " +
+				"EXEC dbo.reshape @schema = @ptah_schema;';",
+			operation: "EXEC/EXECUTE sublanguage",
+		},
+		{
+			name: "a resolved-schema batch that comments on a temporary table",
+			statement: "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[#t]'')); " +
+				"EXEC sp_addextendedproperty @name = N''MS_Description'', @value = N''x'', @level0type = N''SCHEMA'', " +
+				"@level0name = @ptah_schema, @level1type = N''TABLE'', @level1name = N''#t'';';",
+			operation: "temporary object",
+		},
+		{
 			name:      "sp_executesql after a CREATE TABLE with no separator",
 			statement: "CREATE TABLE dbo.t (id int) EXEC sp_executesql N'DROP TABLE other.dbo.t'",
 			operation: "EXEC/EXECUTE sublanguage",
@@ -387,6 +400,17 @@ func TestGuard_AcceptsTheBatchesTheRendererWrites(t *testing.T) {
 			name: "a comment that reads at",
 			statement: "EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'at', @level0type = N'SCHEMA', " +
 				"@level0name = N'dbo', @level1type = N'TABLE', @level1name = N't';",
+		},
+		{
+			name: "a sequence without a schema created where it is missing",
+			statement: "IF NOT EXISTS (SELECT 1 FROM sys.sequences sq JOIN sys.schemas sc ON sc.schema_id = sq.schema_id " +
+				"WHERE sq.schema_id = COALESCE(SCHEMA_ID(), 1) AND sq.name = 'order_seq')\n    EXEC('CREATE SEQUENCE [order_seq] AS bigint START WITH 1');",
+		},
+		{
+			name: "a comment on a table without a schema, resolved when it runs",
+			statement: "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[t]'')); " +
+				"EXEC sp_addextendedproperty @name = N''MS_Description'', @value = N''at'', @level0type = N''SCHEMA'', " +
+				"@level0name = @ptah_schema, @level1type = N''TABLE'', @level1name = N''t'';';",
 		},
 		{name: "two statements with no separator", statement: "CREATE TABLE dbo.t (id int) CREATE INDEX ix ON dbo.t (id)"},
 		{name: "a block", statement: "BEGIN UPDATE dbo.t SET a = 1 DELETE FROM dbo.u END"},

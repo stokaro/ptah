@@ -284,6 +284,14 @@ func TestAnalyzeFS_AddedBackAfterAnAllowedStatement_HappyPath(t *testing.T) {
 				"@level0name = N'dbo', @level1type = N'TABLE', @level1name = N't';" + sqlServerKeyAdd,
 		},
 		{
+			name: "a SQL Server comment on a table without a schema", options: sqlServer,
+			sql: sqlServerKeyDrop + sqlserverexec.ResolvedSchemaCall{
+				Table: "t",
+				Call: "EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'kept', @level0type = N'SCHEMA', " +
+					"@level0name = @ptah_schema, @level1type = N'TABLE', @level1name = N't';",
+			}.Statement() + sqlServerKeyAdd,
+		},
+		{
 			name: "a SQL Server CREATE UNIQUE NONCLUSTERED INDEX", options: sqlServer,
 			sql: sqlServerKeyDrop + "CREATE UNIQUE NONCLUSTERED INDEX ix_n ON t (n);" + sqlServerKeyAdd,
 		},
@@ -365,6 +373,11 @@ func TestAnalyzeFS_AddedBackAfterAnotherStatement_FailurePath(t *testing.T) {
 		{name: "an EXECUTE AS USER", options: sqlServer, sql: sqlServerKeyDrop + "EXECUTE AS USER = 'rp2u';" + sqlServerKeyAdd},
 		{name: "a SET NOEXEC ON", options: sqlServer, sql: sqlServerKeyDrop + "SET NOEXEC ON;" + sqlServerKeyAdd},
 		{name: "an EXEC of another procedure", options: sqlServer, sql: sqlServerKeyDrop + "EXEC dbo.reshape;" + sqlServerKeyAdd},
+		{
+			name: "a resolved-schema batch that runs another procedure", options: sqlServer,
+			sql: sqlServerKeyDrop + sqlserverexec.ResolvedSchemaCall{Table: "t", Call: "EXEC dbo.reshape @schema = @ptah_schema;"}.Statement() +
+				sqlServerKeyAdd,
+		},
 		{
 			name: "an UPDATE that sets the search path", options: postgres,
 			sql: postgresKeyDrop + "UPDATE t SET n = n WHERE set_config('search_path', 's1', true) IS NOT NULL;" + postgresKeyAdd,
