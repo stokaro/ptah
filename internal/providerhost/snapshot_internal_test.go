@@ -2,14 +2,13 @@ package providerhost
 
 // White-box testing required: snapshotRefusal decides on wire records that no
 // fixture provider sends through the public inspection path. The constraints
-// fixture sends one not-described record, unsupported, and
-// TestProviderNotDescribedKindSnapshotRead_HappyPath and
-// TestProviderObservedNotDescribedKindSnapshotRead_FailurePath drive it
-// through that path with each provenance; a table the provider does not
-// describe is reached there too, by
-// TestProviderUnreadTablesSnapshotRead_FailurePath. The not-inspected and
-// unresolved records, the unrepresentable common kind and the unrepresentable
-// subject are reached only here.
+// fixture sends one not-described record, with the reason and the provenance
+// its environment names, and TestProviderNotDescribedKindSnapshotRead_HappyPath
+// and TestProviderNotDescribedKindSnapshotRead_FailurePath drive it through
+// that path; a table the provider does not describe is reached there too, by
+// TestProviderUnreadTablesSnapshotRead_FailurePath. The unresolved records,
+// the unrepresentable common kind and the unrepresentable subject are reached
+// only here.
 
 import (
 	"testing"
@@ -189,6 +188,16 @@ func TestSnapshotRefusalNamesWhatTheReadDoesNotDescribe_FailurePath(t *testing.T
 				`the sequence s \(the provider did not inspect it\)`,
 		},
 		{
+			name:   "kinds derived from the target that the provider did not inspect or could not resolve",
+			result: &catalog.Database{},
+			snapshot: &protocol.Schema{NotDescribed: []*protocol.SchemaCoverageLimit{
+				{Kind: "sequence", Reason: string(coverage.NotInspected), Provenance: string(coverage.DerivedFromTarget)},
+				{Kind: "view", Reason: string(coverage.Unresolved), Provenance: string(coverage.DerivedFromTarget)},
+			}},
+			wantErr: `ydb: a snapshot of the database would leave out what the read could not establish: ` +
+				`the sequence objects \(the provider did not inspect it\) and the view objects \(the provider could not resolve what it depends on\)`,
+		},
+		{
 			name:   "a whole-kind record for a kind its coverage names",
 			result: &catalog.Database{},
 			snapshot: &protocol.Schema{CommonObjects: refusedRoles, NotDescribed: []*protocol.SchemaCoverageLimit{
@@ -238,10 +247,11 @@ func TestSnapshotRefusalKeepsACompleteRead_HappyPath(t *testing.T) {
 	}
 }
 
-// A read written as a snapshot passes a not-described record derived from the
-// target, whatever its reason: it says the engine can hold such objects, not
-// that the database holds one. The Spanner provider sends the first row on
-// every read.
+// A read written as a snapshot passes a not-described record of a kind the
+// provider cannot read, derived from the target: it says the engine can hold
+// such objects, not that the database holds one. The Spanner provider sends
+// the first row on every read. A record outside the selection passes whatever
+// its provenance, since the selection the read was given decides it.
 func TestSnapshotRefusalKeepsARecordDerivedFromTheTarget_HappyPath(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -249,8 +259,8 @@ func TestSnapshotRefusalKeepsARecordDerivedFromTheTarget_HappyPath(t *testing.T)
 	}{
 		{name: "a kind the provider cannot read",
 			record: &protocol.SchemaCoverageLimit{Kind: "change_stream", Reason: string(coverage.Unsupported), Provenance: string(coverage.DerivedFromTarget)}},
-		{name: "a kind the provider did not inspect",
-			record: &protocol.SchemaCoverageLimit{Kind: "sequence", Reason: string(coverage.NotInspected), Provenance: string(coverage.DerivedFromTarget)}},
+		{name: "an object outside the selection",
+			record: &protocol.SchemaCoverageLimit{Kind: "schema", Name: "extra", Reason: string(coverage.OutsideScope), Provenance: string(coverage.Observed)}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

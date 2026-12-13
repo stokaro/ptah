@@ -137,11 +137,11 @@ func TestProviderNotDescribedCommonKind_FailurePath(t *testing.T) {
 // snapshotReadOfNotDescribed reads the fixture database marked as a snapshot,
 // as a checkpoint reads the schema its replay built, from the provider whose
 // every read records fixture_stream as not described with provenance.
-func snapshotReadOfNotDescribed(c *qt.C, provenance string) (*catalog.Database, error) {
+func snapshotReadOfNotDescribed(c *qt.C, reason, provenance string) (*catalog.Database, error) {
 	c.Helper()
 	spec := fixtureReleaseSpec(c, "constraints", testutils.FixtureRelease{})
 	spec.Environment = append(spec.Environment, "FIXTURE_CONSTRAINT_MODE=text", "FIXTURE_NOT_DESCRIBED=fixture_stream",
-		"FIXTURE_NOT_DESCRIBED_PROVENANCE="+provenance)
+		"FIXTURE_NOT_DESCRIBED_REASON="+reason, "FIXTURE_NOT_DESCRIBED_PROVENANCE="+provenance)
 	f := newProviderCLI(c, spec)
 	host, err := providerhost.Start(c.Context(), spec)
 	c.Assert(err, qt.IsNil)
@@ -163,7 +163,7 @@ func snapshotReadOfNotDescribed(c *qt.C, provenance string) (*catalog.Database, 
 func TestProviderNotDescribedKindSnapshotRead_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
-	observed, err := snapshotReadOfNotDescribed(c, "derived-from-target")
+	observed, err := snapshotReadOfNotDescribed(c, "unsupported", "derived-from-target")
 
 	c.Assert(err, qt.IsNil)
 	record, recorded := observed.NotDescribed.Limit("fixture_stream")
@@ -175,15 +175,88 @@ func TestProviderNotDescribedKindSnapshotRead_HappyPath(t *testing.T) {
 }
 
 // A read written as a snapshot refuses a kind the provider observed in this
-// database and cannot read: the file would leave out every object of the kind
-// the database holds.
-func TestProviderObservedNotDescribedKindSnapshotRead_FailurePath(t *testing.T) {
+// database and cannot read, since the file would leave out every object of the
+// kind the database holds, and a kind derived from the target that the
+// provider did not inspect, since the provider did not look at a kind this
+// engine can hold.
+func TestProviderNotDescribedKindSnapshotRead_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name, reason, provenance, wantPart string
+	}{
+		{name: "observed and unreadable", reason: "unsupported", provenance: "observed",
+			wantPart: `the fixture_stream objects \(the provider cannot read it\)`},
+		{name: "derived from the target and not inspected", reason: "not-inspected", provenance: "derived-from-target",
+			wantPart: `the fixture_stream objects \(the provider did not inspect it\)`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			observed, err := snapshotReadOfNotDescribed(c, test.reason, test.provenance)
+
+			c.Assert(err, qt.ErrorIs, readscope.ErrSnapshotIncomplete)
+			c.Assert(err, qt.ErrorMatches, `(?s).*a snapshot of the database would leave out what the read could not establish: `+
+				test.wantPart+`.*`)
+			c.Assert(observed, qt.IsNil)
+		})
+	}
+}
+
+// checkpointOfNotDescribed writes a checkpoint of the fixture migration
+// directory, replayed on the dev database of the provider whose every read
+// records the kind fixture_stream with reason, derived from the target, and
+// returns the command's diagnostics, its exit code and the written up file,
+// which is empty when none was written.
+func checkpointOfNotDescribed(c *qt.C, reason string) (diagnostics string, code int, written string) {
+	c.Helper()
+	dir := c.TempDir()
+	spec := devdbSpec(c, dir)
+	spec.Environment = append(spec.Environment, "FIXTURE_NOT_DESCRIBED=fixture_stream", "FIXTURE_NOT_DESCRIBED_REASON="+reason)
+	f := devCLI{providerCLI: newProviderCLI(c, spec), dir: dir}
+	migrations := hashedMigrations(c)
+	before, err := filepath.Glob(filepath.Join(migrations, "*.up.sql"))
+	c.Assert(err, qt.IsNil)
+
+	_, diagnostics, code = executeProviderCLI(c.Context(), []string{
+		"migrations", "checkpoint", "--provider-config", f.manifestPath, "--shadow-db", "docker://fixture/1",
+		"--migrations-dir", migrations,
+	})
+
+	f.assertStopped(c)
+	after, err := filepath.Glob(filepath.Join(migrations, "*.up.sql"))
+	c.Assert(err, qt.IsNil)
+	for _, path := range after[len(before):] {
+		data, err := os.ReadFile(path) // #nosec G304 -- the checkpoint the command wrote into the test's own directory
+		c.Assert(err, qt.IsNil)
+		written += string(data)
+	}
+	return diagnostics, code, written
+}
+
+// A checkpoint replayed on an engine whose provider cannot read a kind it can
+// hold writes what the replay built and says what it leaves out: a note names
+// the kind, and the file carries the not-described line a document made from
+// the read carries, so a later reader of the file does not take the absence
+// of such an object for a removal.
+func TestProviderCheckpointReportsAKindTheProviderCannotRead_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
-	observed, err := snapshotReadOfNotDescribed(c, "observed")
+	diagnostics, code, written := checkpointOfNotDescribed(c, "unsupported")
 
-	c.Assert(err, qt.ErrorIs, readscope.ErrSnapshotIncomplete)
-	c.Assert(err, qt.ErrorMatches, `(?s).*a snapshot of the database would leave out what the read could not establish: `+
-		`the fixture_stream objects \(the provider cannot read it\).*`)
-	c.Assert(observed, qt.IsNil)
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+	c.Assert(diagnostics, qt.Contains, "note: the checkpoint does not describe fixture_stream objects, which the provider "+
+		"cannot read on this engine: an object of those kinds the history creates is not in the file\n")
+	c.Assert(written, qt.Contains, "-- ptah:not-described fixture_stream reason=unsupported provenance=derived-from-target\n")
+	c.Assert(written, qt.Contains, `CREATE TABLE "records" ("id" INTEGER);`)
+}
+
+// A checkpoint refuses a kind the provider did not inspect, derived from the
+// target or not, and writes no file.
+func TestProviderCheckpointReportsAKindTheProviderCannotRead_FailurePath(t *testing.T) {
+	c := qt.New(t)
+
+	diagnostics, code, written := checkpointOfNotDescribed(c, "not-inspected")
+
+	c.Assert(code, qt.Not(qt.Equals), 0)
+	c.Assert(diagnostics, qt.Contains, "the fixture_stream objects (the provider did not inspect it)")
+	c.Assert(written, qt.Equals, "")
 }

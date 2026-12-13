@@ -8,10 +8,15 @@
 // line by the version it links. FIXTURE_DEV_TRUST=undeclared serves the
 // provider as one built before contract 25.43, which declares no trust in
 // replayed SQL, and FIXTURE_TRUST_LOG names a file the provider records the
-// trust of each session and guard request in.
+// trust of each session and guard request in. Where FIXTURE_NOT_DESCRIBED
+// names a kind, the engine declares it and every read records it as not
+// described, with the reason FIXTURE_NOT_DESCRIBED_REASON names, or
+// unsupported, and the provenance FIXTURE_NOT_DESCRIBED_PROVENANCE names, or
+// derived-from-target.
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"strconv"
@@ -54,6 +59,12 @@ func main() {
 	}
 	if os.Getenv("FIXTURE_DEV_TRUST") == "undeclared" {
 		description = devdb.UntrustingDescription()
+	}
+	if kind := os.Getenv("FIXTURE_NOT_DESCRIBED"); kind != "" {
+		owner.NotDescribed = []*protocol.SchemaCoverageLimit{{Kind: kind,
+			Reason:     cmp.Or(os.Getenv("FIXTURE_NOT_DESCRIBED_REASON"), "unsupported"),
+			Provenance: cmp.Or(os.Getenv("FIXTURE_NOT_DESCRIBED_PROVENANCE"), "derived-from-target")}}
+		devdb.DeclareNotDescribed(description, owner.NotDescribed)
 	}
 	if os.Getenv("FIXTURE_RELEASE_LINES") == "linked" {
 		description.Features = append(description.Features, provider.LinkedReleaseLinesFeature)
