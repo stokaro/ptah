@@ -9,6 +9,7 @@ package seeder
 // binary against live servers.
 
 import (
+	"regexp"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -194,4 +195,31 @@ func TestTrackerDDL_OracleCreatesTheQuotedLedger(t *testing.T) {
 	ddl := trackerDDL(platform.Oracle, trackerTableIn(platform.Oracle, ""))
 
 	c.Assert(ddl, qt.Contains, `EXECUTE IMMEDIATE 'CREATE TABLE "schema_seeds" (`)
+}
+
+// TestFoldedLedgerRefusal_NamesTheSchema pins the rename the refusal names: in
+// the schema the connection keeps Ptah's tables in where it names one, since a
+// rename run in another schema finds no such table, and with an unqualified
+// new name, which Oracle requires of RENAME TO.
+func TestFoldedLedgerRefusal_NamesTheSchema(t *testing.T) {
+	tests := []struct {
+		name, schema, want string
+	}{
+		{name: "the connection's own schema", want: `found seed ledger SCHEMA_SEEDS, which an unquoted name created, and no ` +
+			`"schema_seeds", where this run keeps and reads it: rename the table with ALTER TABLE SCHEMA_SEEDS RENAME TO ` +
+			`"schema_seeds" to keep using its records; or drop it to start a new ledger, which applies every seed again`},
+		{name: "a metadata schema", schema: "PTAH_META", want: `found seed ledger "PTAH_META".SCHEMA_SEEDS, which an unquoted ` +
+			`name created, and no "PTAH_META"."schema_seeds", where this run keeps and reads it: rename the table with ` +
+			`ALTER TABLE "PTAH_META".SCHEMA_SEEDS RENAME TO "schema_seeds" to keep using its records; or drop it to ` +
+			`start a new ledger, which applies every seed again`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := foldedLedgerRefusal(platform.Oracle, test.schema, "SCHEMA_SEEDS")
+
+			c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(test.want))
+		})
+	}
 }

@@ -544,11 +544,24 @@ func refuseFoldedLedger(ctx context.Context, conn *dbschema.DatabaseConnection) 
 	if err != nil || !held {
 		return err
 	}
-	quoted := sqlident.Quote(info.Dialect, trackerName)
+	return foldedLedgerRefusal(info.Dialect, info.MetadataSchema, folded)
+}
+
+// foldedLedgerRefusal is the refusal of [refuseFoldedLedger] for the ledger
+// folded found in schema, the schema the connection keeps Ptah's tables in,
+// or the connection's own schema where that is empty. Both tables are named
+// in schema where the connection names one, since a statement run elsewhere
+// renames nothing. The new name of a RENAME TO stays unqualified: it names a
+// table in the schema of the one renamed, and Oracle refuses a qualified one.
+func foldedLedgerRefusal(dialect, schema, folded string) error {
+	found := folded
+	if schema != "" {
+		found = sqlident.Quote(dialect, schema) + "." + folded
+	}
 	return fmt.Errorf("found seed ledger %s, which an unquoted name created, and no %s, where this run keeps and "+
 		"reads it: rename the table with ALTER TABLE %s RENAME TO %s to keep using its records; or drop it to start "+
 		"a new ledger, which applies every seed again",
-		folded, quoted, folded, quoted)
+		found, trackerTableIn(dialect, schema), found, sqlident.Quote(dialect, trackerName))
 }
 
 // ledgerColumns are the columns of the tracker table, in the order the record
