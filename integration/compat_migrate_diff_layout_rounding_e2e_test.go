@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -32,6 +33,7 @@ func diffLayoutVersions(c *qt.C, target, format, insert string) (dirURL string, 
 	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 	_, err := connectDevDialect(c, target).ExecContext(c.Context(), insert)
 	c.Assert(err, qt.IsNil)
+	time.Sleep(time.Second) // the version is a timestamp in seconds, and two files may not share one
 	second := clirun.Run(c, clirun.Compat, clirun.Options{}, "migrate", "diff", "--dir", dirURL,
 		"--to", sqlServerCompatSchemaFile(c, postgresRounding.after), "--dev-url", postgresScratch(c), "second")
 	c.Assert(second.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", second.Stdout, second.Stderr))
