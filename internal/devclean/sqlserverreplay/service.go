@@ -236,7 +236,7 @@ func (g guard) validateStatement(statement sqlserverbatch.Statement, scope repla
 // batch instead of refusing the EXEC; see [constantSQLServerExec].
 func (g guard) validateUnit(text string, scope replay.Scope, depth int) error {
 	if !scope.TrustedSQL {
-		if written, err := g.validateWrittenStatement(text, scope); written {
+		if written, err := g.validateWrittenStatement(text, scope, depth); written {
 			return err
 		}
 		if batch, ok := constantSQLServerExec(text); ok {

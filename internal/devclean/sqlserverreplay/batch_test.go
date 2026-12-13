@@ -33,6 +33,20 @@ func TestGuard_RefusesAStatementWhereverTheBatchHoldsIt(t *testing.T) {
 			operation: "DROP DATABASE",
 		},
 		{
+			name: "a resolved-schema statement that drops a database",
+			statement: "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[t]'')); " +
+				"DECLARE @ptah_statement nvarchar(max) = CONCAT(N''ALTER TABLE '', QUOTENAME(@ptah_schema), N''.[t] ADD c int " +
+				"DROP DATABASE other;''); EXEC sp_executesql @ptah_statement;';",
+			operation: "DROP DATABASE",
+		},
+		{
+			name: "a resolved-schema statement on a temporary table",
+			statement: "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[#t]'')); " +
+				"DECLARE @ptah_statement nvarchar(max) = CONCAT(N''ALTER TABLE '', QUOTENAME(@ptah_schema), N''.[#t] ADD c int;''); " +
+				"EXEC sp_executesql @ptah_statement;';",
+			operation: "temporary object",
+		},
+		{
 			name: "a resolved-schema batch whose call runs another procedure",
 			statement: "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[t]'')); " +
 				"EXEC dbo.reshape @schema = @ptah_schema;';",
@@ -411,6 +425,13 @@ func TestGuard_AcceptsTheBatchesTheRendererWrites(t *testing.T) {
 			statement: "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[t]'')); " +
 				"EXEC sp_addextendedproperty @name = N''MS_Description'', @value = N''at'', @level0type = N''SCHEMA'', " +
 				"@level0name = @ptah_schema, @level1type = N''TABLE'', @level1name = N''t'';';",
+		},
+		{
+			name: "a security policy on a table without a schema, resolved when it runs",
+			statement: "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[t]'')); " +
+				"DECLARE @ptah_statement nvarchar(max) = CONCAT(N''CREATE SECURITY POLICY '', QUOTENAME(@ptah_schema), " +
+				"N''.[p]\n    ADD FILTER PREDICATE [dbo].[fn](n) ON '', QUOTENAME(@ptah_schema), N''.[t]\n    " +
+				"WITH (STATE = ON, SCHEMABINDING = ON);''); EXEC sp_executesql @ptah_statement;';",
 		},
 		{name: "two statements with no separator", statement: "CREATE TABLE dbo.t (id int) CREATE INDEX ix ON dbo.t (id)"},
 		{name: "a block", statement: "BEGIN UPDATE dbo.t SET a = 1 DELETE FROM dbo.u END"},

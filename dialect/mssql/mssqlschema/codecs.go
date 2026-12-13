@@ -23,7 +23,8 @@ const (
 	desiredDefinition = `{"type":"object","required":["predicates"],"additionalProperties":false,"properties":{` +
 		`"predicates":{"type":"array","items":` + predicateDefinition + `},` +
 		`"enabled":{"type":"boolean"},"schema_binding":{"type":"boolean"},"not_for_replication":{"const":true},` +
-		`"struct_name":{"type":"string","minLength":1},"normalized":{"type":"array","minItems":1,"items":` + predicateDefinition + `}}}`
+		`"struct_name":{"type":"string","minLength":1},"resolve_table_schema":{"const":true},"resolve_schema":{"const":true},` +
+		`"normalized":{"type":"array","minItems":1,"items":` + predicateDefinition + `}}}`
 	observedDefinition = `{"type":"object","required":["predicates","enabled","schema_binding","not_for_replication"],` +
 		`"additionalProperties":false,"properties":{` +
 		`"predicates":{"type":"array","items":` + predicateDefinition + `},` +

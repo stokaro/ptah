@@ -31,10 +31,13 @@ const DefaultSchema = "dbo"
 // with the table it is on already resolved.
 type Attributes struct {
 	// Name is the policy's name, qualified by its schema or not. An
-	// unqualified policy is created in its table's schema.
+	// unqualified policy is created in its table's schema, which it reads
+	// with its table's where the declaration writes none.
 	Name string
 	// TableSchema and Table name the table the predicates bind. An empty
-	// schema is [DefaultSchema].
+	// schema is [DefaultSchema] for comparison, and the statements that
+	// create the policy read it from the table when they run
+	// ([mssqlschema.DesiredSecurityPolicy.ResolveTableSchema]).
 	TableSchema, Table string
 	// For is the command, in any letter case. Empty and ALL cover every
 	// operation.
@@ -84,7 +87,10 @@ func (a Attributes) Policy() (objectidentity.ID, mssqlschema.DesiredSecurityPoli
 	if table.Schema == "" {
 		table.Schema = DefaultSchema
 	}
-	policy := mssqlschema.DesiredSecurityPolicy{StructName: a.StructName}
+	policy := mssqlschema.DesiredSecurityPolicy{StructName: a.StructName, ResolveTableSchema: a.TableSchema == ""}
+	if name, _ := tableref.Parse(a.Name); policy.ResolveTableSchema && !name.Qualified {
+		policy.ResolveSchema = true
+	}
 	for _, clause := range []struct {
 		text      string
 		kind      mssqlschema.PredicateType
@@ -203,6 +209,11 @@ func (c *Collector) Add(origin string, attributes Attributes, targets []string) 
 		c.policies[ref.Key()] = &collected{ref: ref, policy: policy, origins: []string{origin}, targets: slices.Clone(targets)}
 		c.order = append(c.order, ref.Key())
 		return nil
+	}
+	if entry.policy.ResolveTableSchema != policy.ResolveTableSchema || entry.policy.ResolveSchema != policy.ResolveSchema {
+		return fmt.Errorf("%w: %s and %s both declare security policy %s.%s, and only one writes the schema of the policy "+
+			"or its table; write it in both or in neither, since one statement creates the policy",
+			ptaherr.ErrInvalidAttributeValue, strings.Join(entry.origins, ", "), origin, ref.Schema.Source, ref.Name.Source)
 	}
 	merged := entry.policy.Copy()
 	merged.Predicates = append(merged.Predicates, policy.Predicates...)

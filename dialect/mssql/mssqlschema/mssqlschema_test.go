@@ -281,6 +281,8 @@ func TestCodecs_RefuseWhatTheModelCannotHold(t *testing.T) {
 		{name: "an empty argument list", codec: desired, input: `{"predicates":[{"type":"FILTER",` + fn + `,"arguments":[],` + table + `}]}`},
 		{name: "an empty struct name", codec: desired, input: `{"predicates":[],"struct_name":""}`},
 		{name: "replication spelled out as false", codec: desired, input: `{"predicates":[],"not_for_replication":false}`},
+		{name: "a resolved table schema spelled out as false", codec: desired, input: `{"predicates":[],"resolve_table_schema":false}`},
+		{name: "a resolved policy schema without its table's", codec: desired, input: `{"predicates":[],"resolve_schema":true}`},
 		{name: "the predicates not a list", codec: desired, input: `{"predicates":{}}`},
 		{name: "a state that is not a boolean", codec: observed, input: `{"predicates":[],"enabled":"ON","schema_binding":true,"not_for_replication":false}`},
 		{name: "two filters on one table in two cases", codec: desired, input: `{"predicates":[{"type":"FILTER",` + fn + `,` + table + `},` +
@@ -335,7 +337,7 @@ func TestCodecs_DefinitionsNameTheEncodedKeys(t *testing.T) {
 	}{
 		{name: "desired", codec: mssqlschema.Codecs()[0],
 			full: &mssqlschema.DesiredSecurityPolicy{Predicates: full, Enabled: &on, SchemaBinding: &on, NotForReplication: true, StructName: "T",
-				Normalized: full},
+				ResolveTableSchema: true, ResolveSchema: true, Normalized: full},
 			bare: &mssqlschema.DesiredSecurityPolicy{Predicates: bare}},
 		{name: "observed", codec: mssqlschema.Codecs()[1],
 			full: &mssqlschema.ObservedSecurityPolicy{Predicates: full, Enabled: true},

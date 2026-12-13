@@ -46,7 +46,8 @@ const defaultTableReach = 2
 // the batches that drop or replace a column's default, whose name the server
 // gave it, the batch that drops a primary key or CHECK the server named, the
 // batch that enables or disables a CHECK or a foreign key the server named,
-// and the batch that sets a comment on a table written without a schema. Each
+// the batch that sets a comment on a table written without a schema, and the
+// batch that runs a statement naming such a table in two parts. Each
 // is an EXEC, which [guard.validateReplayStatement]
 // refuses because it can run anything. These do only what their shape says,
 // and internal/sqlserverexec, which writes the shape, reads it back, so a
@@ -57,7 +58,7 @@ const defaultTableReach = 2
 // database, as in otherdb..sp_rename or master.sys.sp_rename, runs in that
 // database and renames its objects there. Measured on SQL Server 2022 and
 // 2025.
-func (g guard) validateWrittenStatement(stmt string, scope replay.Scope) (written bool, err error) {
+func (g guard) validateWrittenStatement(stmt string, scope replay.Scope, depth int) (written bool, err error) {
 	if rename, ok := sqlserverexec.ReadRename(stmt); ok {
 		return true, validateSQLServerRename(rename)
 	}
@@ -79,10 +80,29 @@ func (g guard) validateWrittenStatement(stmt string, scope replay.Scope) (writte
 	if replace, ok := sqlserverexec.ReadDefaultReplace(stmt); ok {
 		return true, g.validateDefaultReplace(replace, scope)
 	}
+	if resolved, ok := sqlserverexec.ReadResolvedSchemaStatement(stmt); ok {
+		return true, g.validateResolvedSchemaStatement(resolved, scope, depth)
+	}
 	if call, ok := sqlserverexec.ReadResolvedSchemaCall(stmt); ok {
 		return true, validateResolvedSchemaCall(call)
 	}
 	return false, nil
+}
+
+// resolvedSchemaJudged is the schema the guard puts in the places of a
+// [sqlserverexec.ResolvedSchemaStatement] to judge the statement it runs. The
+// batch reads a schema of the dev database, and a name of two parts is
+// confined to the database whichever schema it names.
+const resolvedSchemaJudged = "dbo"
+
+// validateResolvedSchemaStatement refuses the batch that runs a statement
+// naming a table written without a schema in two parts, unless the statement
+// it runs passes as the same statement written in a migration with the
+// schema in its places. The declaration before it reads the catalog and
+// nothing else, so the table it reads the schema of is not judged: a
+// temporary table the statement names is refused there.
+func (g guard) validateResolvedSchemaStatement(resolved sqlserverexec.ResolvedSchemaStatement, scope replay.Scope, depth int) error {
+	return g.validateBatch(resolved.With(resolvedSchemaJudged), scope, depth+1)
 }
 
 // validateResolvedSchemaCall refuses the batch that sets a comment on a table
