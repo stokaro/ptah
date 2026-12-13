@@ -185,7 +185,7 @@ func TestColumnDroppedWithReaders_SaysWhatItCannotJudge(t *testing.T) {
 		want []string
 	}{
 		{name: "the view stands", sql: "ALTER TABLE users DROP COLUMN email;",
-			want: []string{"cannot judge whether dropping email breaks view dbo.ve: dbo.ve: its definition is encrypted"}},
+			want: []string{"cannot judge whether dropping email breaks view dbo.ve: its definition is encrypted"}},
 		{name: "the view is dropped first", sql: "DROP VIEW dbo.ve; ALTER TABLE users DROP COLUMN email;", want: make([]string, 0)},
 	}
 	for _, test := range tests {
@@ -212,4 +212,55 @@ func TestColumnDroppedWithReaders_AnUndecidedViewFailsClosed(t *testing.T) {
 	findings := findingsFor(analysis.Findings(), "dependency/drop-column-in-use")
 	c.Assert(findings, qt.HasLen, 1)
 	c.Assert(findings[0].Severity, qt.Equals, lint.SeverityError)
+}
+
+// TestColumnDroppedWithReaders_MatchesAViewInTheDefaultSchema releases a view
+// the file drops under the name the dialect's default schema gives it, whether
+// the read or the file leaves that schema out. Compared as written, the drop
+// of active_users left public.active_users standing, and the finding said the
+// column drop breaks a view the file had already dropped.
+func TestColumnDroppedWithReaders_MatchesAViewInTheDefaultSchema(t *testing.T) {
+	tests := []struct {
+		name, reader, sql string
+		want              int
+	}{
+		{name: "a qualified reader dropped unqualified", reader: "public.active_users",
+			sql: "DROP VIEW active_users; ALTER TABLE users DROP COLUMN email;"},
+		{name: "an unqualified reader dropped qualified", reader: "active_users",
+			sql: "DROP VIEW public.active_users; ALTER TABLE users DROP COLUMN email;"},
+		{name: "a qualified reader rebuilt unqualified still reading the column", reader: "public.active_users",
+			sql: "DROP VIEW public.active_users; CREATE VIEW active_users AS SELECT email FROM users; ALTER TABLE users DROP COLUMN email;", want: 1},
+		{name: "a reader in another schema", reader: "rpt.active_users",
+			sql: "DROP VIEW active_users; ALTER TABLE users DROP COLUMN email;", want: 1},
+		{name: "an unqualified reader dropped in another schema", reader: "active_users",
+			sql: "DROP VIEW rpt.active_users; ALTER TABLE users DROP COLUMN email;", want: 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			analysis := columnReaderAnalysis(c, test.sql, []lintext.BaselineDependent{
+				{Version: 1, Table: "users", Column: "email", Dependent: test.reader, Kind: "view"},
+			})
+
+			c.Assert(messagesFor(analysis, "dependency/drop-column-in-use"), qt.HasLen, test.want)
+		})
+	}
+}
+
+// TestColumnDroppedWithReaders_NamesEachUndecidedViewOnce raises one
+// cannot-judge finding per view whose reads are unknown, each naming its view
+// once with its own reason.
+func TestColumnDroppedWithReaders_NamesEachUndecidedViewOnce(t *testing.T) {
+	c := qt.New(t)
+
+	analysis := dropEmailAnalysis(c, []lintext.BaselineDependent{
+		{Version: 1, Dependent: "dbo.ve", Kind: "view", Undecided: "its definition is encrypted"},
+		{Version: 1, Dependent: "dbo.vh", Kind: "view", Undecided: "its definition is hidden"},
+	})
+
+	c.Assert(messagesFor(analysis, "dependency/drop-column-in-use"), qt.DeepEquals, []string{
+		"cannot judge whether dropping email breaks view dbo.ve: its definition is encrypted",
+		"cannot judge whether dropping email breaks view dbo.vh: its definition is hidden",
+	})
 }
