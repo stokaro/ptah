@@ -811,9 +811,8 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 	}
 	preflightHook := dbcli.LockedMigrationPreflightHook(opts.dryRun, upPreflightOptions(resolvedOpts, dbURL, conn, mig),
 		emit, preflightOutput(cmd, opts, runtime))
-	var addedBack *addedBackRecord
+	addedBack := &addedBackRecord{} // stays empty where --allow-destructive turns the gate off
 	if !opts.allowDestructive {
-		addedBack = &addedBackRecord{}
 		preflightHook = dbcli.CombineMigrationHooks(
 			lockedDestructiveLintHook(lintRuntime, migrationsFS, lintPolicy, lintPathPrefix, startStateOf(conn), addedBack),
 			preflightHook,

@@ -103,7 +103,7 @@ func (m *Migrator) admitAddedBack(
 		if err != nil {
 			return ctx, err
 		}
-		if err := m.refuseUnverifiedAddBack(migration, constraints, mode == MigrationTxModeNone); err != nil {
+		if err := m.refuseUnverifiedAddBack(migration, constraints, mode); err != nil {
 			return ctx, err
 		}
 		byVersion[migration.Version] = constraints
@@ -112,18 +112,22 @@ func (m *Migrator) admitAddedBack(
 }
 
 // refuseUnverifiedAddBack refuses constraints, which migration drops and adds
-// back, where the add-back cannot be verified before the migration commits.
-func (m *Migrator) refuseUnverifiedAddBack(migration *Migration, constraints []AddedBackConstraint, outsideATransaction bool) error {
+// back in mode, where the add-back cannot be verified before the migration
+// commits.
+func (m *Migrator) refuseUnverifiedAddBack(migration *Migration, constraints []AddedBackConstraint, mode MigrationTxMode) error {
 	services := m.services()
 	if len(constraints) == 0 || services.AlterRunsNoUserCode {
 		return nil
 	}
-	if services.AddedBack != nil && m.conn != nil && m.conn.Info().Capabilities.Has(capability.TransactionalDDL) && !outsideATransaction {
+	if services.AddedBack != nil && m.conn != nil && m.conn.Info().Capabilities.Has(capability.TransactionalDDL) &&
+		mode != MigrationTxModeNone {
 		return nil
 	}
 	first := constraints[0]
 	return fmt.Errorf(
-		"migration %d drops constraint %s on %s.%s and adds it back; a statement between them may run code that moves the add-back to another table, and Ptah verifies the add-back only inside a transaction that rolls DDL back, which this migration does not run in on %s; rerun with --allow-destructive after review",
+		"migration %d drops constraint %s on %s.%s and adds it back; a statement between them may run code that moves "+
+			"the add-back to another table, and Ptah verifies the add-back only inside a transaction that rolls DDL back, "+
+			"which this migration does not run in on %s; rerun with --allow-destructive after review",
 		m.versionText(migration.Version), first.Name, first.Schema, first.Table, cmp.Or(m.connectionDialect(), "this engine"),
 	)
 }
@@ -145,7 +149,7 @@ func (m *Migrator) readAddedBack(ctx context.Context, conn *dbschema.DatabaseCon
 	if len(constraints) == 0 || services.AlterRunsNoUserCode || conn == nil || conn.Writer().IsDryRun() {
 		return addedBackCheck{}, nil
 	}
-	if err := m.refuseUnverifiedAddBack(migration, constraints, false); err != nil {
+	if err := m.refuseUnverifiedAddBack(migration, constraints, MigrationTxModeFile); err != nil {
 		return addedBackCheck{}, err
 	}
 	refs := make([]migratorext.AddedBackRef, 0, len(constraints))
@@ -182,5 +186,5 @@ func (c addedBackCheck) verify(ctx context.Context, conn *dbschema.DatabaseConne
 // back a constraint the migrator would have to verify, when the migration
 // runs outside a transaction after all, as a body replayed without one does.
 func (m *Migrator) refuseAddedBackOutsideATransaction(ctx context.Context, migration *Migration) error {
-	return m.refuseUnverifiedAddBack(migration, addedBackOf(ctx, migration), true)
+	return m.refuseUnverifiedAddBack(migration, addedBackOf(ctx, migration), MigrationTxModeNone)
 }

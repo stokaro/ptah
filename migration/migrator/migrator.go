@@ -2396,10 +2396,7 @@ func (m *Migrator) migrateUpLocked(ctx context.Context, opts MigrateUpOptions) e
 		VersionKeys:          migrationVersionKeys(migrationsToApply),
 		Repeatables:          repeatableWork,
 	}
-	if err := m.admitUpPlan(ctx, opts, plan, migrationsToApply); err != nil {
-		return err
-	}
-	ctx, err = m.admitAddedBack(ctx, opts, migrationsToApply)
+	ctx, err = m.admitUpPlan(ctx, opts, plan, migrationsToApply)
 	if err != nil {
 		return err
 	}
@@ -2928,21 +2925,26 @@ func notifyChecksDeferredObserver(ctx context.Context, observer ChecksDeferredOb
 // of it executes, in this order: the observer sees the plan, the guard decides
 // whether it may run at all, the transaction modes are validated, and the
 // pre-migration hook runs last. The observer comes first so that it still
-// records a plan the steps after it refuse.
+// records a plan the steps after it refuse. After the hook, it reads the
+// constraints the hook let through as added back, and returns ctx carrying
+// them ([Migrator.admitAddedBack]).
 func (m *Migrator) admitUpPlan(
 	ctx context.Context,
 	opts MigrateUpOptions,
 	plan MigrationPlan,
 	migrations []*Migration,
-) error {
+) (context.Context, error) {
 	notifyMigrationPlanObserver(ctx, opts.PlanObserver, plan)
 	if err := runMigrationPlanGuard(ctx, opts.PlanGuard, plan); err != nil {
-		return err
+		return ctx, err
 	}
 	if err := m.validateUpTransactionMode(ctx, migrations); err != nil {
-		return err
+		return ctx, err
 	}
-	return runPreMigrationHook(ctx, opts.Preflight, plan)
+	if err := runPreMigrationHook(ctx, opts.Preflight, plan); err != nil {
+		return ctx, err
+	}
+	return m.admitAddedBack(ctx, opts, migrations)
 }
 
 func runMigrationPlanGuard(ctx context.Context, guard MigrationPlanGuard, plan MigrationPlan) error {
