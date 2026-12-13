@@ -3,6 +3,7 @@
 package oracle_test
 
 import (
+	"context"
 	"database/sql/driver"
 	"strings"
 	"sync/atomic"
@@ -66,4 +67,32 @@ func TestReader_ParsesAgainAfterConcurrentDDL_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `oracle: read constraints: ORA-12847: retry parsing due to concurrent DDL operation.*`)
 	c.Assert(read, qt.IsNil)
 	c.Assert(sent.Load(), qt.Equals, int32(5))
+}
+
+// TestReader_ParsesAgainAfterConcurrentDDL_Canceled reads an account whose
+// constraint query the server answers with ORA-12847 once, the context ending
+// as the answer arrives. The reader stops waiting for the next attempt and
+// reports the server's error with the context's, sending the query once. A
+// wait that does not watch the context sleeps out its pause and reports the
+// context's error alone.
+func TestReader_ParsesAgainAfterConcurrentDDL_Canceled(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithCancel(c.Context())
+	c.Cleanup(cancel)
+	var sent atomic.Int32
+	answer := concurrentDDLCatalog(100, &sent)
+	db := dbtest.Open(c, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+		result, err := answer(query, args)
+		if err != nil {
+			cancel()
+		}
+		return result, err
+	})
+
+	read, err := oracle.NewOracleReader(db.SQL, "APP").ReadSchemaContext(ctx)
+
+	c.Assert(err, qt.ErrorIs, context.Canceled)
+	c.Assert(err, qt.ErrorMatches, `(?s)oracle: read constraints: ORA-12847: retry parsing due to concurrent DDL operation.*context canceled`)
+	c.Assert(read, qt.IsNil)
+	c.Assert(sent.Load(), qt.Equals, int32(1))
 }
