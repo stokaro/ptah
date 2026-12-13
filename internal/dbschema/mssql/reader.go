@@ -703,6 +703,14 @@ func (r *Reader) readKeyConstraints(ctx context.Context) ([]catalog.Constraint, 
 	return constraints, nil
 }
 
+// readForeignKeys reads every foreign key with its state and whether the
+// server named it. A foreign key the server named, because its declaration
+// gave none, is marked [catalog.Constraint.GeneratedName]: measured on SQL
+// Server 2025, an unnamed u_id int REFERENCES u (id) on t is held as
+// FK__t__u_id__4CA06362, a name that differs from one database to the next,
+// with is_system_named 1. The comparison then pairs it with a foreign key a
+// declaration leaves unnamed, and a plan finds it by its columns rather than
+// by that name.
 func (r *Reader) readForeignKeys(ctx context.Context) ([]catalog.Constraint, error) {
 	query := `
 		SELECT
@@ -711,7 +719,7 @@ func (r *Reader) readForeignKeys(ctx context.Context) ([]catalog.Constraint, err
 			fk.delete_referential_action_desc,
 			fk.update_referential_action_desc,
 			fkc.constraint_column_id,
-			fk.is_disabled, fk.is_not_trusted
+			fk.is_disabled, fk.is_not_trusted, fk.is_system_named
 		FROM sys.foreign_keys AS fk
 		JOIN sys.tables AS t ON t.object_id = fk.parent_object_id
 		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
@@ -738,10 +746,10 @@ func (r *Reader) readForeignKeys(ctx context.Context) ([]catalog.Constraint, err
 			refSchema, refTable, refColumn      string
 			deleteRule, updateRule              string
 			ordinal                             int
-			disabled, notTrusted                bool
+			disabled, notTrusted, systemNamed   bool
 		)
 		if err := rows.Scan(&schemaName, &tableName, &name, &column, &refSchema, &refTable, &refColumn, &deleteRule, &updateRule, &ordinal,
-			&disabled, &notTrusted); err != nil {
+			&disabled, &notTrusted, &systemNamed); err != nil {
 			return nil, err
 		}
 		key := catalogObjectKey{
@@ -761,6 +769,7 @@ func (r *Reader) readForeignKeys(ctx context.Context) ([]catalog.Constraint, err
 				UpdateRule:    normalizeRule(updateRule),
 				Disabled:      disabled,
 				NotValid:      notTrusted,
+				GeneratedName: systemNamed,
 			}
 			byKey[key] = constraint
 			order = append(order, key)
