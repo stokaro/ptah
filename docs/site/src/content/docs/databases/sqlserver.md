@@ -83,11 +83,21 @@ written without a schema stays that way in it. `ptah migrations generate` and
 desired `u`, and SQL Server resolves `[u]` in the default schema of the login
 that applies the file. Measured on SQL Server 2022, a file planned as `sa` and
 applied by a login whose default schema `app` holds a `u` beside `dbo.u` adds
-the column to `app.u`. The rest of the file resolves by the same rule. A
-comment on `u` reads its schema from the table `[u]` reaches when the batch
-runs, and the existence guard of a sequence written without a schema looks in
-the default schema of the login, so one file never changes `app.u` and
-comments on `dbo.u`.
+the column to `app.u`.
+
+The rest of the file resolves by the same rule, so one file never changes
+`app.u` in one statement and `dbo.u` in another:
+
+- A comment on `u` reads its schema from the table `[u]` reaches when the
+  batch runs.
+- The existence guard of a sequence written without a schema looks in the
+  default schema of the login.
+- A security policy on `u` reads its schema the same way, since a
+  schema-bound policy takes only a two-part table name. It is created in that
+  schema when its own name has none.
+- A key the server named is found by its table and the table it references,
+  each named as the read names it. A key added back around a column change or
+  by a rollback references the table as the read names it.
 
 To pin the schema, write it in the desired schema: a desired `dbo.u` is
 written as `[dbo].[u]`. `--qualifier` is refused for SQL Server. A plan saved
@@ -2291,7 +2301,10 @@ before it plans the cascade; an offline render cannot make that check.
   refused when the schema is read, because SQL Server scopes a predicate
   inside the function body. SQL Server stores some predicate arguments
   rewritten, such as a `CAST`; a comparison against a connected database asks
-  the server how it stores the declaration.
+  the server how it stores the declaration. A policy on a table declared
+  without a schema is compared in `dbo`, and the statement that creates it
+  binds the table SQL Server resolves the name to when the statement runs
+  (see [Connecting](#connecting)).
 - Column drift planning handles type, nullability, and default changes, and
   the `CHECK`s that read a column whose type changes (see
   [Column defaults](#column-defaults)). A change of a computed column's
