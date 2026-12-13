@@ -720,8 +720,7 @@ func (r *Renderer) renderCreateSequence(node *ast.CreateSequenceNode) error {
 		return nil
 	}
 	r.w.WriteLinef("IF NOT EXISTS (SELECT 1 FROM sys.sequences sq JOIN sys.schemas sc "+
-		"ON sc.schema_id = sq.schema_id WHERE %s AND sq.name = %s)",
-		sequenceSchemaCondition(node.Name, node.Schema), escapeStringLiteral(unquoteIdentifier(node.Name)))
+		"ON sc.schema_id = sq.schema_id WHERE %s)", sequenceGuardCondition(node.Name, node.Schema))
 	r.w.WriteLinef("    EXEC(%s);", escapeStringLiteral(statement))
 	return nil
 }
@@ -798,17 +797,28 @@ func sequenceIdentifier(name, schema string) string {
 	return escapeQualifiedIdentifier(schema + "." + name)
 }
 
-// sequenceSchemaCondition is the existence guard's condition on the schema
-// of the sequence CREATE SEQUENCE creates. A name written without a schema is
-// created in the default schema of the login that runs the statement, or in
-// dbo for one with none, so the guard reads that schema when it runs: a
-// literal dbo would find dbo.s for a login whose default schema is app and
-// skip creating app.s, or miss app.s and create it twice.
-func sequenceSchemaCondition(name, schema string) string {
-	if strings.TrimSpace(schema) == "" && !strings.Contains(name, ".") {
-		return "sq.schema_id = COALESCE(SCHEMA_ID(), 1)"
+// sequenceGuardCondition is the existence guard's condition on the schema
+// and the name of the sequence CREATE SEQUENCE creates, split as
+// [sequenceIdentifier] writes them: a name that carries its schema is the
+// schema and the last part, and the schema field is then not written. A name
+// written without a schema is created in the default schema of the login that
+// runs the statement, or in dbo for one with none, so the guard reads that
+// schema when it runs: a literal dbo would find dbo.s for a login whose
+// default schema is app and skip creating app.s, or miss app.s and create it
+// twice, and for a name that carries app it would look for app.s in dbo.
+func sequenceGuardCondition(name, schema string) string {
+	if strings.Contains(name, ".") {
+		parts := splitQualifiedIdentifier(name)
+		schema, name = "", parts[len(parts)-1]
+		if len(parts) > 1 {
+			schema = parts[len(parts)-2]
+		}
 	}
-	return "sc.name = " + escapeStringLiteral(sequenceSchemaOrDefault(schema))
+	condition := "sq.schema_id = COALESCE(SCHEMA_ID(), 1)"
+	if strings.TrimSpace(schema) != "" {
+		condition = "sc.name = " + escapeStringLiteral(sequenceSchemaOrDefault(schema))
+	}
+	return condition + " AND sq.name = " + escapeStringLiteral(unquoteIdentifier(name))
 }
 
 // sequenceSchemaOrDefault names the schema an unqualified sequence lands in,

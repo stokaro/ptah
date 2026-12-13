@@ -81,6 +81,30 @@ func TestRenderer_CreateSequenceGuardLooksInTheSchemaItCreatesIn(t *testing.T) {
 		"    EXEC('CREATE SEQUENCE [ b].[s]');\n")
 }
 
+// TestRenderer_CreateSequenceGuardReadsTheSchemaItsNameCarries pins that a
+// sequence whose name carries its schema is looked for there, under its last
+// part: a guard that looked for app.s in dbo never found the sequence, and a
+// second run of the file failed on the CREATE SEQUENCE it should have
+// skipped. A dot inside one bracketed part is part of the name, and the guard
+// reads the login's schema for it.
+func TestRenderer_CreateSequenceGuardReadsTheSchemaItsNameCarries(t *testing.T) {
+	tests := []struct {
+		name, sequence, want string
+	}{
+		{name: "a plain name", sequence: "app.s", want: "sc.name = 'app' AND sq.name = 's'"},
+		{name: "a bracketed name", sequence: "[app].[s]", want: "sc.name = 'app' AND sq.name = 's'"},
+		{name: "a dot inside the name", sequence: "[a.s]", want: "sq.schema_id = COALESCE(SCHEMA_ID(), 1) AND sq.name = 'a.s'"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			sql, err := New().Render(ast.NewCreateSequence(test.sequence).SetIfNotExists())
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Contains, "WHERE "+test.want+")\n")
+		})
+	}
+}
+
 // TestRenderer_SequenceCacheOfZeroBecomesNoCache pins the second clause the
 // engine refuses: `CACHE 0` is `The cache size for sequence object must be
 // greater than 0`, and NO CACHE is what a cache of zero means.
