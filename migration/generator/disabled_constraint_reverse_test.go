@@ -353,3 +353,74 @@ func TestReverseOfARemovedDisabledForeignKey(t *testing.T) {
 		})
 	}
 }
+
+// validatedStatements names, in plan order, the constraint each enable of
+// nodes finds: by its name, or for one the server named by its definition.
+func validatedStatements(nodes []ast.Node) []string {
+	var statements []string
+	for _, node := range nodes {
+		alter, ok := node.(*ast.AlterTableNode)
+		if !ok {
+			continue
+		}
+		for _, operation := range alter.Operations {
+			if op, ok := operation.(*ast.ValidateConstraintOperation); ok {
+				statements = append(statements, "validate "+map[bool]string{true: "server-named", false: op.ConstraintName}[op.GeneratedName]+
+					" "+op.CheckExpression+strings.Join(op.Columns, ", ")+" "+op.ForeignTable)
+			}
+		}
+	}
+	return statements
+}
+
+// TestEnableOfAServerNamedConstraint enables a CHECK or a foreign key the
+// server named and the database holds disabled, which an unnamed declaration
+// pairs with, by its definition: a CHECK by its condition, a foreign key by
+// its columns and the table it references. The rollback disables the CHECK
+// the same way, among every one the server named rather than among the ones
+// a statement before adds. By the name read here, both fail with error 4917
+// on a database whose server named the constraint otherwise
+// (stokaro/ptah#7482).
+func TestEnableOfAServerNamedConstraint(t *testing.T) {
+	check := catalog.Constraint{
+		Name: "CK__t__n__4AB81AF0", TableName: "t", Type: "CHECK", CheckClause: new("n > 0"),
+		Disabled: true, NotValid: true, GeneratedName: true,
+	}
+	key := catalog.Constraint{Disabled: true, NotValid: true, GeneratedName: true}
+	declaredCheck := checkedTable("n > 0", false)
+	declaredCheck.Constraints[0].Name = ""
+	declaredKey := unkeyedTablesOfU()
+	declaredKey.Constraints = []schemamodel.Constraint{{
+		StructName: "T", Type: "FOREIGN KEY", Table: "t", Columns: []string{"u_id"}, ForeignTable: "u", ForeignColumns: []string{"id"},
+	}}
+	held := heldTable()
+	held.Constraints = []catalog.Constraint{check}
+	tests := []struct {
+		name      string
+		desired   *schemamodel.Database
+		held      *catalog.Database
+		validated []string
+		disabled  []string
+	}{
+		{
+			name: "a CHECK", desired: declaredCheck, held: held,
+			validated: []string{"validate server-named n > 0 "},
+			disabled:  []string{"disable server-named CHECK n > 0"},
+		},
+		{
+			name: "a foreign key", desired: declaredKey, held: serverKeyedTables(key),
+			validated: []string{"validate server-named u_id u"},
+			disabled:  []string{"disable server-named FOREIGN KEY (u_id) REFERENCES u"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			plan := planBothWays(c, platform.SQLServer, test.desired, test.held)
+
+			c.Assert(validatedStatements(plan.Forward.Nodes), qt.DeepEquals, test.validated)
+			c.Assert(constraintStatements(plan.Reverse.Nodes), qt.DeepEquals, test.disabled)
+		})
+	}
+}
