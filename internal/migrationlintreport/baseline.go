@@ -434,18 +434,29 @@ func numericDataType(column catalog.Column) string {
 // columns they read. A drop can then say what it breaks instead of only that it
 // deletes data, which is what #1270's criterion 9 asked for.
 //
-// What the analysis could not resolve is not reported here. An undecided view
-// contributes no dependent, so the rule stays silent about it rather than
-// naming a reader it did not establish -- the rule reports a fact, and the
-// analysis's own undecided list is where the gaps are stated.
+// What the analysis could not resolve in a body it read is not reported here.
+// An undecided view contributes no dependent, so the rule stays silent about
+// it rather than naming a reader it did not establish -- the rule reports a
+// fact, and the analysis's own undecided list is where the gaps are stated. A
+// view the read holds no body of is another case, which
+// [unreadViewDependents] answers from the server's dependency records.
 func baselineDependentsOf(ctx context.Context, schema *catalog.Database, version int64, dialect string, runtime baselineRuntime) ([]lintext.BaselineDependent, error) {
-	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, schema, dialect, runtime)
+	// A view the read holds no definition of has no body to resolve, so the
+	// conversion is given the read without it and its readers come from the
+	// server's dependency records instead (unreadViewDependents).
+	converted := schema
+	if len(schema.UnreadViews) > 0 {
+		withoutUnread := *schema
+		withoutUnread.UnreadViews = nil
+		converted = &withoutUnread
+	}
+	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, converted, dialect, runtime)
 	if err != nil {
 		return nil, err
 	}
 	tableSchemas := tableSchemasByName(schema)
 
-	dependents := make([]lintext.BaselineDependent, 0)
+	dependents := unreadViewDependents(schema.UnreadViews, version)
 	for _, edge := range schemalineage.Derive(desired).Edges {
 		dependents = append(dependents, lintext.BaselineDependent{
 			Version: version, Schema: tableSchemas[edge.FromTable],
@@ -465,6 +476,31 @@ func baselineDependentsOf(ctx context.Context, schema *catalog.Database, version
 		})
 	}
 	return dependents, nil
+}
+
+// unreadViewDependents are the readers the views a read holds no definition
+// of stand for: one per column the server's dependency records say a view
+// reads, and one undecided record for a view whose records could not be read
+// either. Without them, a column only such a view reads would look unread,
+// and a drop of it would pass with no finding.
+func unreadViewDependents(views []catalog.UnreadView, version int64) []lintext.BaselineDependent {
+	dependents := make([]lintext.BaselineDependent, 0)
+	for _, view := range views {
+		if !view.ReadsKnown {
+			dependents = append(dependents, lintext.BaselineDependent{
+				Version: version, Dependent: view.QualifiedName(), Kind: viewKinds[false],
+				Undecided: view.Reason + ", and what it reads could not be read either",
+			})
+			continue
+		}
+		for _, read := range view.Reads {
+			dependents = append(dependents, lintext.BaselineDependent{
+				Version: version, Schema: read.Schema, Table: read.Table, Column: read.Column,
+				Dependent: view.QualifiedName(), Kind: viewKinds[false],
+			})
+		}
+	}
+	return dependents
 }
 
 // tableSchemasByName maps each table to the schema the server spells it in, so

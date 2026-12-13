@@ -487,3 +487,73 @@ func TestSchemaApplySQLServerDropUnderAnExcludedBoundView_FailurePath(t *testing
 		`WITH SCHEMABINDING over it, so the server refuses the drop while the view exists`)
 	c.Assert(sqlServerObjectCount(c, database, "t2"), qt.Equals, "1")
 }
+
+// TestMigrationsLintSQLServerDropOfAColumnAnEncryptedViewReads_FailurePath
+// lints a history whose first version creates dbo.t and the view ve over
+// t.id and t.n, and whose second drops n. Lint replays the first version on
+// the dev database and reads what reads each column there. The view's body
+// answers that for a readable view; for an encrypted one the server's
+// dependency records do, since no grant makes the body readable. Either way
+// the drop is the error that ve reads n, on the finding channel, and the run
+// exits 1.
+func TestMigrationsLintSQLServerDropOfAColumnAnEncryptedViewReads_FailurePath(t *testing.T) {
+	tests := []struct {
+		name string
+		view string
+	}{
+		{name: "a readable view", view: "CREATE VIEW dbo.ve AS SELECT id, n FROM dbo.t;"},
+		{name: "an encrypted view", view: "CREATE VIEW dbo.ve WITH ENCRYPTION AS SELECT id, n FROM dbo.t;"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := c.TempDir()
+			for name, body := range map[string]string{
+				"0000000001_init.up.sql": "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n nvarchar(10) NULL);\nGO\n" +
+					test.view + "\nGO\n",
+				"0000000001_init.down.sql": "DROP VIEW dbo.ve;\nGO\nDROP TABLE dbo.t;\n",
+				"0000000002_drop.up.sql":   "ALTER TABLE dbo.t DROP COLUMN n;\n",
+				"0000000002_drop.down.sql": "ALTER TABLE dbo.t ADD n nvarchar(10) NULL;\n",
+			} {
+				c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)
+			}
+
+			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
+
+			c.Assert(lint.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", lint.Stdout, lint.Stderr))
+			c.Assert(lint.Stdout, qt.Contains, "dependency/drop-column-in-use")
+			c.Assert(lint.Stdout, qt.Contains, "dropping n breaks view ")
+			c.Assert(lint.Stdout, qt.Not(qt.Contains), "cannot judge")
+		})
+	}
+}
+
+// TestMigrationsLintSQLServerDropBesideABrokenEncryptedView_FailurePath lints
+// a history whose encrypted view ve reads t.m, whose second version drops m,
+// and whose third drops n. Before the third version the view reads a column
+// gone from its table, so the server refuses to answer its dependency records
+// (Msg 207), and its body is encrypted: what it reads is not known. The drop
+// of n is then the error that the rule cannot judge ve, never a pass, and the
+// drop of m is the error that ve reads it.
+func TestMigrationsLintSQLServerDropBesideABrokenEncryptedView_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	dir := c.TempDir()
+	for name, body := range map[string]string{
+		"0000000001_init.up.sql": "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n nvarchar(10) NULL, m int NULL);\nGO\n" +
+			"CREATE VIEW dbo.ve WITH ENCRYPTION AS SELECT id, m FROM dbo.t;\nGO\n",
+		"0000000001_init.down.sql": "DROP VIEW dbo.ve;\nGO\nDROP TABLE dbo.t;\n",
+		"0000000002_m.up.sql":      "ALTER TABLE dbo.t DROP COLUMN m;\n",
+		"0000000002_m.down.sql":    "ALTER TABLE dbo.t ADD m int NULL;\n",
+		"0000000003_n.up.sql":      "ALTER TABLE dbo.t DROP COLUMN n;\n",
+		"0000000003_n.down.sql":    "ALTER TABLE dbo.t ADD n nvarchar(10) NULL;\n",
+	} {
+		c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)
+	}
+
+	lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
+
+	c.Assert(lint.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", lint.Stdout, lint.Stderr))
+	c.Assert(lint.Stdout, qt.Contains, "dropping m breaks view dbo.ve")
+	c.Assert(lint.Stdout, qt.Contains, "[error] dependency/drop-column-in-use: cannot judge whether dropping n breaks view dbo.ve: "+
+		"dbo.ve: it is created WITH ENCRYPTION, and the server answers no definition of it, and what it reads could not be read either")
+}

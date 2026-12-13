@@ -899,6 +899,14 @@ on. For a view the connection lacks `VIEW DEFINITION` on, the refusal says to
 grant it. `ptah db drop-all` drops tables and leaves views, so such a view does
 not stop it.
 
+`ptah migrations lint` takes no selection. It reads what such a view reads from
+the server's dependency records instead of its body: SQL Server answers them for
+an encrypted view. A drop of a column the view reads is then the
+`dependency/drop-column-in-use` error, as for a readable view. Where the
+records cannot be read either, for a view without `VIEW DEFINITION` or one that
+reads a column gone from its table, the drop of any column is the same error,
+saying the rule cannot judge that view.
+
 `DENY VIEW DEFINITION` on a view hides it from a connection that is not a member
 of `db_owner`: measured on SQL Server 2025, `sys.objects`, `sys.views` and
 `OBJECT_ID` answer nothing for it, so the read holds no trace of the view and

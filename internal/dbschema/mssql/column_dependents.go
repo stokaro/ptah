@@ -3,6 +3,7 @@ package mssql
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/internal/revisiontable"
@@ -15,6 +16,9 @@ func (r *Reader) recordViews(ctx context.Context, schema *catalog.Database) erro
 	views, unread, err := r.readViews(ctx)
 	if err != nil {
 		return fmt.Errorf("sqlserver: read views: %w", err)
+	}
+	if err := r.readUnreadViewReads(ctx, unread); err != nil {
+		return fmt.Errorf("sqlserver: read the columns of views with no definition: %w", err)
 	}
 	schema.Views, schema.UnreadViews = views, unread
 	dependents, err := r.readColumnDependents(ctx)
@@ -126,4 +130,66 @@ func (r *Reader) readColumnDependents(ctx context.Context) ([]catalog.ColumnDepe
 		return nil, err
 	}
 	return dependents, nil
+}
+
+// readUnreadViewReads records, for each encrypted view among unread, the
+// table columns it reads ([catalog.UnreadView.Reads]), from
+// sys.dm_sql_referenced_entities. Measured on SQL Server 2025, the function
+// answers the columns of a view created WITH ENCRYPTION, whose definition no
+// grant makes readable. A view the connection lacks VIEW DEFINITION on is left
+// with ReadsKnown false: the function answers no rows for it, which would read
+// as a view that reads nothing. A call the server refuses, as it refuses one on
+// a view whose column is gone from its table (Msg 207), leaves that view with
+// ReadsKnown false too, and the read goes on.
+func (r *Reader) readUnreadViewReads(ctx context.Context, unread []catalog.UnreadView) error {
+	const query = `
+		SELECT rs.name, t.name, c.name
+		FROM sys.dm_sql_referenced_entities(@p1, N'OBJECT') AS d
+		JOIN sys.tables AS t ON t.object_id = d.referenced_id
+		JOIN sys.schemas AS rs ON rs.schema_id = t.schema_id
+		JOIN sys.columns AS c ON c.object_id = t.object_id AND c.column_id = d.referenced_minor_id
+		WHERE d.referenced_minor_id > 0
+		ORDER BY rs.name, t.name, c.column_id`
+	for i := range unread {
+		if unread[i].Reason != encryptedViewReason {
+			continue
+		}
+		reads, err := r.queryUnreadViewReads(ctx, query, quoteName(unread[i].Schema)+"."+quoteName(unread[i].Name))
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			continue
+		}
+		unread[i].Reads, unread[i].ReadsKnown = reads, true
+	}
+	return nil
+}
+
+// queryUnreadViewReads runs query for the view named, and answers the columns
+// it reads.
+func (r *Reader) queryUnreadViewReads(ctx context.Context, query, view string) ([]catalog.UnreadViewRead, error) {
+	rows, err := r.db.QueryContext(ctx, query, view)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var reads []catalog.UnreadViewRead
+	for rows.Next() {
+		var read catalog.UnreadViewRead
+		if err := rows.Scan(&read.Schema, &read.Table, &read.Column); err != nil {
+			return nil, err
+		}
+		read.Schema = r.outputSchema(read.Schema)
+		reads = append(reads, read)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return reads, nil
+}
+
+// quoteName brackets one SQL Server name, as QUOTENAME does.
+func quoteName(name string) string {
+	return "[" + strings.ReplaceAll(name, "]", "]]") + "]"
 }

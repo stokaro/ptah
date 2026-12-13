@@ -323,7 +323,9 @@ type Database struct {
 	// schema, which a comparison, a checkpoint and a generated model all go
 	// through, and the current side of a comparison. Only a consumer that
 	// reads and reports, and writes nothing derived from the database, goes on,
-	// with a note naming each view.
+	// with a note naming each view. The migration linter goes on too: it takes
+	// such a view's readers from the server's dependency records
+	// ([UnreadView.Reads]), and a rule that cannot judge the view says so.
 	//
 	// It is a fact about the read and the connection, not part of the
 	// description, so it is never serialized. Unlike [Database.UnreadTables],

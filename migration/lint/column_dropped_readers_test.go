@@ -168,3 +168,48 @@ func TestColumnDroppedWithReaders_ReportsItsInputWhenTheRunSuppliesNone(t *testi
 	c.Assert(messagesFor(analysis, "dependency/drop-column-in-use"), qt.HasLen, 0)
 	c.Assert(analysis.UnmetInputs(), qt.Not(qt.HasLen), 0)
 }
+
+// TestColumnDroppedWithReaders_SaysWhatItCannotJudge drops a column beside a
+// view whose reads are not known: its definition could not be read, and
+// neither could the server's records of what it depends on. The finding says
+// the rule cannot judge the view, on the channel of every other finding;
+// silent, the drop would read as one nothing stands in the way of. The view
+// dropped earlier in the file no longer stands there.
+func TestColumnDroppedWithReaders_SaysWhatItCannotJudge(t *testing.T) {
+	undecided := []lintext.BaselineDependent{
+		{Version: 1, Dependent: "dbo.ve", Kind: "view", Undecided: "its definition is encrypted"},
+	}
+	tests := []struct {
+		name string
+		sql  string
+		want []string
+	}{
+		{name: "the view stands", sql: "ALTER TABLE users DROP COLUMN email;",
+			want: []string{"cannot judge whether dropping email breaks view dbo.ve: dbo.ve: its definition is encrypted"}},
+		{name: "the view is dropped first", sql: "DROP VIEW dbo.ve; ALTER TABLE users DROP COLUMN email;", want: make([]string, 0)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			analysis := columnReaderAnalysis(c, test.sql, undecided)
+
+			c.Assert(messagesFor(analysis, "dependency/drop-column-in-use"), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestColumnDroppedWithReaders_AnUndecidedViewFailsClosed holds the
+// cannot-judge finding to the rule's error: the view may read the column, and
+// a run that passed would let the drop break it with nothing said.
+func TestColumnDroppedWithReaders_AnUndecidedViewFailsClosed(t *testing.T) {
+	c := qt.New(t)
+
+	analysis := dropEmailAnalysis(c, []lintext.BaselineDependent{
+		{Version: 1, Dependent: "dbo.ve", Kind: "view", Undecided: "its definition is encrypted"},
+	})
+
+	findings := findingsFor(analysis.Findings(), "dependency/drop-column-in-use")
+	c.Assert(findings, qt.HasLen, 1)
+	c.Assert(findings[0].Severity, qt.Equals, lint.SeverityError)
+}
