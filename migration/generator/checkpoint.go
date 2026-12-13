@@ -529,7 +529,10 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 		return "", "", fmt.Errorf("checkpoint generation failed: %w", err)
 	}
 
-	shadowSchema, err := dbschema.ReadSchemaWithSchemasContext(readscope.Authored(ctx), shadowConn, opts.Schemas)
+	// The checkpoint writes the read out as the schema the history leaves, so
+	// a part the read could not establish is refused rather than left out of
+	// the file (readscope.Snapshot).
+	shadowSchema, err := dbschema.ReadSchemaWithSchemasContext(readscope.Snapshot(readscope.Authored(ctx)), shadowConn, opts.Schemas)
 	if err != nil {
 		return "", "", fmt.Errorf("checkpoint generation failed: read shadow schema: %w", err)
 	}

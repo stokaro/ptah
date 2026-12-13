@@ -100,7 +100,22 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 // it carries [capability.RowLevelSecurity] and the run's selection does not
 // leave every row policy out ([readscope.Owned]). Functions and other shapes with no
 // direct equivalent in Ptah's ClickHouse model remain empty.
+//
+// A read whose context carries [readscope.Snapshot] refuses rather than report
+// a part of the database as not inspected; see [snapshotRefusal].
 func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error) {
+	schema, err := r.readSchema(ctx)
+	if err != nil || !readscope.IsSnapshot(ctx) {
+		return schema, err
+	}
+	if err := snapshotRefusal(schema); err != nil {
+		return nil, err
+	}
+	return schema, nil
+}
+
+// readSchema is [Reader.ReadSchemaContext] without the snapshot refusal.
+func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	dbName, err := r.resolveDatabaseName(ctx)
 	if err != nil {
 		return nil, err
@@ -217,7 +232,7 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 // declares no policy and claims every one.
 func leaveRowPoliciesOut(schema *catalog.Database) error {
 	known, err := chschema.RowPolicyCoverage(schemaext.Observed,
-		schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the run's selection leaves row policies out"}, nil)
+		schemaext.Knowledge{State: schemaext.Uninspected, Reason: rowPoliciesLeftOutReason}, nil)
 	if err != nil {
 		return err
 	}
@@ -581,8 +596,7 @@ func (r *Reader) readMaterializedViews(ctx context.Context, dbName string) ([]ca
 		if !isAccessDenied(err) && !isUnknownTable(err) {
 			return nil, nil, fmt.Errorf("read system.view_refreshes: %w", err)
 		}
-		return views, append(limits, refreshLimits(views, schemaext.Knowledge{State: schemaext.Uninspected,
-			Reason: "the account may not read system.view_refreshes, so which views refresh on a schedule is unknown"})...), nil
+		return views, append(limits, refreshLimits(views, schemaext.Knowledge{State: schemaext.Uninspected, Reason: refreshesRefusedReason})...), nil
 	}
 	for i := range views {
 		if !refreshable[views[i].Name] {
@@ -763,10 +777,9 @@ func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string, storage
 	`, dbName)
 	switch {
 	case isAccessDenied(err):
-		return nil, schemaext.Knowledge{State: schemaext.Uninspected,
-			Reason: "the account may not read system.data_skipping_indices, so the skipping indexes are unknown"}, nil
+		return nil, schemaext.Knowledge{State: schemaext.Uninspected, Reason: indexesRefusedReason}, nil
 	case isUnknownTable(err):
-		return nil, schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the server has no system.data_skipping_indices table"}, nil
+		return nil, schemaext.Knowledge{State: schemaext.Uninspected, Reason: indexesMissingReason}, nil
 	case err != nil:
 		return nil, schemaext.Knowledge{}, fmt.Errorf("read system.data_skipping_indices with its type_full column, "+
 			"which every release line Ptah tests (24.10 through 26.9) has; a server without it is not supported: %w", err)

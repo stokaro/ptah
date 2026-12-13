@@ -24,6 +24,7 @@ package readscope
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"ptah.run/core/schemaext"
@@ -95,6 +96,31 @@ func Authored(ctx context.Context) context.Context {
 func IsAuthored(ctx context.Context) bool {
 	authored, _ := ctx.Value(authoredKey{}).(bool)
 	return authored
+}
+
+type snapshotKey struct{}
+
+// Snapshot returns ctx saying that the read is written out as a snapshot of
+// the database, as a checkpoint writes the schema a replayed history left. A
+// snapshot that leaves out a part of the database is a wrong file, not an
+// incomplete one, so a reader that would report a part as not inspected,
+// because the server refused it a catalog or for any other reason, refuses
+// the read instead and names each part. Other reads keep reporting the part
+// as not inspected, which a comparison treats as undecided.
+//
+// A reader that refuses wraps [ErrSnapshotIncomplete].
+func Snapshot(ctx context.Context) context.Context {
+	return context.WithValue(ctx, snapshotKey{}, true)
+}
+
+// ErrSnapshotIncomplete is the error a read marked [Snapshot] wraps when it
+// could not establish a part of the database.
+var ErrSnapshotIncomplete = errors.New("a snapshot of the database would leave out what the read could not establish")
+
+// IsSnapshot reports whether ctx carries [Snapshot].
+func IsSnapshot(ctx context.Context) bool {
+	snapshot, _ := ctx.Value(snapshotKey{}).(bool)
+	return snapshot
 }
 
 type builtKey struct{}

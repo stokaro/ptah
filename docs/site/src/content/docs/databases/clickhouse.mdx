@@ -350,6 +350,24 @@ checkpoint would leave a skipping index out, or write a view without its
 `SELECT count() FROM <table> WHERE 0` on each table and refuses a session the
 server refuses either read on, naming the tables to grant `SELECT` on.
 
+A checkpoint writes that read as the schema the history leaves, so it refuses a
+read that reports any part of the database as unknown, and writes nothing. The
+cleanup after the run still runs. The read takes row policies from
+`system.row_policies`, roles and grants from `system.grants`, `system.roles`
+and `system.role_grants`, and, on a server with workload entities, the entities
+from `system.resources` and `system.workloads`. On 24.10 and 26.11 a user whose
+grants name only its dev database gets code 497 from each of them, except
+`system.row_policies` for a user granted `ALL` on the database. 24.10 has no
+workload entity tables and accepts a grant on them. The refusal names each
+unknown part, the reason, and the tables to grant `SELECT` on:
+
+```text
+error: checkpoint generation failed: read shadow schema: clickhouse: a snapshot of the database would leave out what the read could not establish: the roles, their grants and their memberships (the account may not read the access catalog; grant SELECT on system.grants, system.roles and system.role_grants to the connection's user)
+```
+
+Other commands that read a dev database report those parts as unknown, and a
+comparison leaves them undecided.
+
 The read also takes `system.merge_tree_settings` for a nullable sorting key and
 `system.server_settings` for a `Replicated` engine without arguments; a
 refused read of those fails the run with the server's message, and the
@@ -2819,7 +2837,8 @@ Three more boundaries shape what a run does:
   did not look. Comparison then withholds every declared role instead of
   planning a `CREATE ROLE` it could not verify, and nothing destructive can
   follow, because removal is decided from live rows and there are none.
-  `ptah-compat schema inspect` says so on stderr.
+  `ptah-compat schema inspect` says so on stderr. A checkpoint refuses such a
+  read; see [Dev-database cleanup](#dev-database-cleanup).
 
 Two operational notes. ClickHouse RBAC statements carry no `ON CLUSTER` clause,
 so on a cluster they affect the connected replica only; Ptah does not model
@@ -2975,7 +2994,8 @@ describes everything else and records the row policies as not inspected. A SQL
 or HCL export of that read declares no policy, and its header carries
 `ptah:not-described policy`. A plan from that document keeps the policies the
 server holds, even when the account that applies it can see them. A Go export
-of such a read is refused, because a Go schema cannot carry that record.
+of such a read is refused, because a Go schema cannot carry that record. A
+checkpoint refuses such a read; see [Dev-database cleanup](#dev-database-cleanup).
 
 A run that manages only tables can leave the row policies out on purpose. An
 exclusion that names every row policy keeps the read away from
@@ -3279,7 +3299,8 @@ The read queries `system.resources` and `system.workloads`.
 `system.tables` lists them only to an account granted them, so an account that
 does not see both, or is refused them, leaves the entities not inspected, and
 nothing is planned for them. A schema that `ptah schema inspect` writes from
-such a read starts with `ptah:not-described workload_entity`. A selector `*[type=workload_entity]` leaves every entity out of a run
+such a read starts with `ptah:not-described workload_entity`, and a checkpoint
+refuses such a read. A selector `*[type=workload_entity]` leaves every entity out of a run
 and keeps the read away from both tables.
 
 Ptah manages the entities of the server it connects to. Definitions in the

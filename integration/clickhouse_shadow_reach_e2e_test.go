@@ -1649,13 +1649,11 @@ func profileUser(c *qt.C, adminURL, shadow, settings string) string {
 	admin := connectDevDialect(c, adminURL)
 	database := databaseNameOf(c, shadow)
 	name := "ptah_" + database
-	for _, statement := range []string{
+	for _, statement := range append([]string{
 		"CREATE SETTINGS PROFILE " + name + " SETTINGS " + settings,
 		"CREATE USER " + name + " IDENTIFIED BY '" + connectingRolePassword + "' SETTINGS PROFILE '" + name + "'",
 		"GRANT ALL ON " + database + ".* TO " + name,
-		"GRANT SELECT ON system.data_skipping_indices TO " + name,
-		"GRANT SELECT ON system.view_refreshes TO " + name,
-	} {
+	}, catalogGrants(name)...) {
 		_, err := admin.ExecContext(c.Context(), statement)
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
 	}
@@ -2208,15 +2206,140 @@ func TestCheckpointShadowKeepsTheSkippingIndexOfAUserThatReadsTheCatalogE2E(t *t
 	}
 }
 
+// A checkpoint writes the read after the run as the schema the history
+// leaves, so a dev user the server refuses one of the system tables that read
+// needs is refused after the history runs, naming each part the read could
+// not establish and the tables to grant SELECT on, and the database is left
+// empty. Measured on 24.10 and 26.11, such a user's checkpoint without the
+// refusal exits 0: without the access catalog it leaves out the role the
+// history creates and its grant, without system.row_policies the row policies, and on 26.11
+// without system.resources and system.workloads the workload entities.
+func TestCheckpointShadowRefusesAReadThatLeavesAPartUnknownE2E(t *testing.T) {
+	const prefix = "(?s).*checkpoint generation failed: read shadow schema: clickhouse: a snapshot of the database " +
+		"would leave out what the read could not establish: "
+	indexReader := []string{
+		"GRANT SELECT ON system.data_skipping_indices TO {user}",
+		"GRANT SELECT ON system.view_refreshes TO {user}",
+	}
+	accessReader := []string{
+		"GRANT SELECT ON system.grants TO {user}",
+		"GRANT SELECT ON system.roles TO {user}",
+		"GRANT SELECT ON system.role_grants TO {user}",
+	}
+	workloadReader := []string{
+		"GRANT SELECT ON system.resources TO {user}",
+		"GRANT SELECT ON system.workloads TO {user}",
+	}
+	policyReader := []string{"GRANT SELECT ON system.row_policies TO {user}"}
+	const roles = "the roles, their grants and their memberships \\(the account may not read the access catalog; " +
+		"grant SELECT on system.grants, system.roles and system.role_grants to the connection's user\\)"
+	const policies = "the row policies \\(the account may not read system.row_policies; " +
+		"grant SELECT on system.row_policies to the connection's user\\)"
+	const workloads = "the workload entities \\(the account sees 0 of system.resources and system.workloads in " +
+		"system.tables, which lists a system table only to an account granted it; " +
+		"grant SELECT on system.resources and system.workloads to the connection's user\\)"
+	tests := []struct {
+		name    string
+		engine  dbtarget.Engine
+		grants  []string
+		refused string
+	}{
+		{name: "26.11/the access catalog", engine: dbtarget.ClickHouse,
+			grants: slices.Concat(roleCreator, indexReader, policyReader, workloadReader), refused: prefix + roles + "$"},
+		{name: "24.10/the access catalog", engine: dbtarget.ClickHouse2410,
+			grants: slices.Concat(roleCreator, indexReader, policyReader), refused: prefix + roles + "$"},
+		{name: "26.11/row policies", engine: dbtarget.ClickHouse,
+			grants: slices.Concat(roleCreator, indexReader, accessReader, workloadReader), refused: prefix + policies + "$"},
+		{name: "24.10/row policies", engine: dbtarget.ClickHouse2410,
+			grants: slices.Concat(roleCreator, indexReader, accessReader), refused: prefix + policies + "$"},
+		{name: "26.11/workload entities", engine: dbtarget.ClickHouse,
+			grants: slices.Concat(roleCreator, indexReader, accessReader, policyReader), refused: prefix + workloads + "$"},
+		{name: "26.11/every part", engine: dbtarget.ClickHouse,
+			grants: slices.Concat(roleCreator, indexReader), refused: prefix + policies + ", " + workloads + " and " + roles + "$"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			names := grantedDevUser(c, adminURL, databaseNameOf(c, shadow), test.grants)
+			dir := writeStepDirectory(c, [][]string{{indexedTable, names.Replace("CREATE ROLE {role2}"), names.Replace("GRANT SELECT ON t TO {role2}")}})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(os.Environ(), "PTAH_TRUST_REPLAY_SQL=1")},
+				"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", connectedAs(c, shadow, names.Replace("{user}")), "--dry-run")
+
+			c.Assert(got.ExitCode, qt.Equals, 2, historyComment(got))
+			c.Assert(strings.TrimSpace(got.Stderr), qt.Matches, test.refused)
+			c.Assert(catalogReadBack(c, adminURL, []string{
+				"SELECT name FROM system.tables WHERE database = '" + databaseNameOf(c, shadow) + "'",
+			}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// A dev user that may read every system table the read after a run needs gets
+// a checkpoint that carries the role the history creates and its grant, on
+// both lines.
+func TestCheckpointShadowCarriesTheRoleOfAUserThatReadsTheCatalogE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			names := grantedDevUser(c, adminURL, databaseNameOf(c, shadow), slices.Concat(roleCreator, catalogReader))
+			dir := writeStepDirectory(c, [][]string{{indexedTable, names.Replace("CREATE ROLE {role2}"), names.Replace("GRANT SELECT ON t TO {role2}")}})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(os.Environ(), "PTAH_TRUST_REPLAY_SQL=1")},
+				"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", connectedAs(c, shadow, names.Replace("{user}")), "--dry-run")
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(got.Stdout, qt.Contains, names.Replace("CREATE ROLE IF NOT EXISTS `{role2}`;"))
+			c.Assert(got.Stdout, qt.Contains, names.Replace("`.`t` TO `{role2}`;"))
+			c.Assert(got.Stdout, qt.Contains, "ADD INDEX `s_bf` s TYPE bloom_filter(0.01) GRANULARITY 2")
+			c.Assert(catalogReadBack(c, adminURL, []string{
+				"SELECT name FROM system.tables WHERE database = '" + databaseNameOf(c, shadow) + "'",
+			}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// roleCreator is [dropUser] that may also create and drop roles and grant
+// SELECT on the dev database, for a history that creates a role and grants it
+// SELECT on a table. The read keeps a role only where it holds a grant on the
+// database.
+var roleCreator = append(slices.Clone(dropUser),
+	"GRANT CREATE ROLE, DROP ROLE ON *.* TO {user}", "GRANT SELECT ON {db}.* TO {user} WITH GRANT OPTION")
+
 // indexedTable is a table with a skipping index.
 const indexedTable = "CREATE TABLE t (x UInt64, s String, INDEX s_bf s TYPE bloom_filter(0.01) GRANULARITY 2) " +
 	"ENGINE = MergeTree ORDER BY x"
 
 // catalogReader lets the user read the system tables the read after a run
-// takes skipping indexes and refresh schedules from.
-var catalogReader = []string{
-	"GRANT SELECT ON system.data_skipping_indices TO {user}",
-	"GRANT SELECT ON system.view_refreshes TO {user}",
+// takes skipping indexes, refresh schedules, row policies, roles and grants,
+// and workload entities from.
+var catalogReader = catalogGrants("{user}")
+
+// catalogGrants returns the statements that let user read the system tables
+// the read after a run needs: a checkpoint refuses a read that could not
+// inspect one of them. 24.10 has no system.resources or system.workloads and
+// accepts the grant on both.
+func catalogGrants(user string) []string {
+	tables := []string{
+		"system.data_skipping_indices", "system.view_refreshes", "system.row_policies",
+		"system.grants", "system.roles", "system.role_grants", "system.resources", "system.workloads",
+	}
+	statements := make([]string, len(tables))
+	for i, table := range tables {
+		statements[i] = "GRANT SELECT ON " + table + " TO " + user
+	}
+	return statements
 }
 
 // dropUser creates a user that holds on the dev database what a replay and
@@ -3194,15 +3317,13 @@ func impersonatedUser(c *qt.C, adminURL, shadow string) (target, connection stri
 	profile := cuttingProfile(c, adminURL, shadow)
 	target = "ptah_as_" + database
 	impersonator := "ptah_by_" + database
-	for _, statement := range []string{
+	for _, statement := range append([]string{
 		"CREATE USER " + target + " IDENTIFIED BY '" + connectingRolePassword + "' SETTINGS PROFILE '" + profile + "'",
 		"CREATE USER " + impersonator + " IDENTIFIED BY '" + connectingRolePassword + "'",
 		"GRANT ALL ON " + database + ".* TO " + target,
 		"GRANT ALL ON " + database + ".* TO " + impersonator,
-		"GRANT SELECT ON system.data_skipping_indices TO " + impersonator,
-		"GRANT SELECT ON system.view_refreshes TO " + impersonator,
 		"GRANT IMPERSONATE ON " + target + " TO " + impersonator,
-	} {
+	}, catalogGrants(impersonator)...) {
 		_, err := admin.ExecContext(c.Context(), statement)
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
 	}

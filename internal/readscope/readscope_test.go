@@ -28,6 +28,26 @@ func TestIsAuthored(t *testing.T) {
 	}
 }
 
+// A read is written as a snapshot only when the run says so; an authored
+// read of a dev database is not a snapshot by itself.
+func TestIsSnapshot(t *testing.T) {
+	tests := []struct {
+		name   string
+		ctx    context.Context
+		wanted bool
+	}{
+		{name: "a run that says nothing", ctx: t.Context(), wanted: false},
+		{name: "a read of what the run created", ctx: readscope.Authored(t.Context()), wanted: false},
+		{name: "a read written as a snapshot", ctx: readscope.Snapshot(readscope.Authored(t.Context())), wanted: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(readscope.IsSnapshot(test.ctx), qt.Equals, test.wanted)
+		})
+	}
+}
+
 func TestIsBuilt(t *testing.T) {
 	tests := []struct {
 		name   string
