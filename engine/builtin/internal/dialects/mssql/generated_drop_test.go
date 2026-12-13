@@ -11,11 +11,12 @@ import (
 )
 
 // TestMSSQL_DropGeneratedConstraint_HappyPath renders the drop of a primary
-// key or a CHECK whose name the server chose as the lookup
+// key, a CHECK or a foreign key whose name the server chose as the lookup
 // [sqlserverexec.GeneratedDrop] writes. The name read from one database, such
 // as CK__t__n__4AB81AF0, is not the name another database holding the same
 // table gave it, and the drop by that name fails there with error 3728
-// (stokaro/ptah#7378). The lookup carries that name too, which finds the
+// (stokaro/ptah#7378, stokaro/ptah#7482). A foreign key is found by its
+// columns. The lookup carries that name too, which finds the
 // constraint where a down migration added it back under it, and the twins the
 // operation counts. A constraint the author named, and a server-named one the
 // operation says too little to find, are dropped by name.
@@ -58,9 +59,32 @@ func TestMSSQL_DropGeneratedConstraint_HappyPath(t *testing.T) {
 			want:      sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Name: "PK__t__3213E83F", PrimaryKey: true}.Statement() + "\n",
 		},
 		{
+			name: "a foreign key",
+			operation: &ast.DropConstraintOperation{
+				ConstraintName: "FK__t__u_id__4AB81AF0", GeneratedName: true, ForeignKey: true, Columns: []string{"u_id", "v"},
+			},
+			want: sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Name: "FK__t__u_id__4AB81AF0", Columns: []string{"u_id", "v"}}.Statement() + "\n",
+		},
+		{
+			name: "a disabled foreign key beside a twin",
+			operation: &ast.DropConstraintOperation{
+				ConstraintName: "FK__t__u_id__4AB81AF0", GeneratedName: true, ForeignKey: true, Columns: []string{"u_id"},
+				TwinState: true, Disabled: true, Twins: 1,
+			},
+			want: sqlserverexec.GeneratedDrop{
+				Table: []string{"dbo", "t"}, Name: "FK__t__u_id__4AB81AF0", Columns: []string{"u_id"},
+				State: &sqlserverexec.ConstraintState{Disabled: true}, Twins: 1,
+			}.Statement() + "\n",
+		},
+		{
 			name:      "a named CHECK",
 			operation: &ast.DropConstraintOperation{ConstraintName: "ck_n", CheckExpression: "([n]>(0))"},
 			want:      "ALTER TABLE [dbo].[t] DROP CONSTRAINT [ck_n];\n",
+		},
+		{
+			name:      "a server-named foreign key whose columns the operation leaves out",
+			operation: &ast.DropConstraintOperation{ConstraintName: "FK__t__u_id__4AB81AF0", GeneratedName: true, ForeignKey: true},
+			want:      "ALTER TABLE [dbo].[t] DROP CONSTRAINT [FK__t__u_id__4AB81AF0];\n",
 		},
 		{
 			name:      "a server-named constraint with nothing to find it by",

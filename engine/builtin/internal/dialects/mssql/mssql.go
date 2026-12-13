@@ -409,8 +409,8 @@ func (r *Renderer) writeDropConstraint(table string, op *ast.DropConstraintOpera
 
 // generatedDrop is the lookup that drops the constraint op names, when the
 // server chose that name and op says enough to find the constraint without
-// it: a primary key, which a table holds one of, or a CHECK by its definition
-// as the database holds it. Another database holding the same table gave the
+// it: a primary key, which a table holds one of, a CHECK by its definition
+// as the database holds it, or a foreign key by its columns. Another database holding the same table gave the
 // constraint another name, so a drop by the name read here fails there with
 // error 3728 (stokaro/ptah#7378). The name read here still finds the
 // constraint where it was added back under that name, as a down migration
@@ -424,14 +424,17 @@ func generatedDrop(table string, op *ast.DropConstraintOperation) (sqlserverexec
 	switch {
 	case op.PrimaryKey:
 		drop.PrimaryKey = true
+		return drop, true
 	case op.CheckExpression != "":
 		drop.Definition = op.CheckExpression
-		if op.TwinState {
-			drop.State = &sqlserverexec.ConstraintState{Disabled: op.Disabled, Untrusted: op.NotValid}
-			drop.Twins, drop.TwinsKept = op.Twins, op.TwinsKept
-		}
+	case op.ForeignKey && len(op.Columns) > 0:
+		drop.Columns = slices.Clone(op.Columns)
 	default:
 		return sqlserverexec.GeneratedDrop{}, false
+	}
+	if op.TwinState {
+		drop.State = &sqlserverexec.ConstraintState{Disabled: op.Disabled, Untrusted: op.NotValid}
+		drop.Twins, drop.TwinsKept = op.Twins, op.TwinsKept
 	}
 	return drop, true
 }

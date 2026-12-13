@@ -328,7 +328,9 @@ func droppedTableRefs(stmt *Statement) []string {
 // starting state holds for a CHECK of that definition, and else unknown,
 // which an add-back WITH NOCHECK does not restore. A primary key's columns
 // are not in the batch, so they come from the starting state, and a run that
-// read none keeps the drop reported.
+// read none keeps the drop reported. A foreign key's batch carries its
+// columns alone, so the table it references and its actions come from the
+// starting state the same way.
 //
 // One add-back restores one drop. Two server-named CHECKs of one definition
 // dropped and one added back leave the second drop reported, and a
@@ -353,8 +355,7 @@ func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedD
 	used := make([]bool, len(adds))
 	for i := range file.Statements {
 		twin, ok := sqlserverexec.ReadGeneratedDrop(file.Statements[i].SQL)
-		if !ok || scope.tableKey(generatedTableRef(twin.Table)) != key || twin.PrimaryKey != drop.PrimaryKey ||
-			!drop.PrimaryKey && !sameCondition(twin.Definition, drop.Definition) {
+		if !ok || scope.tableKey(generatedTableRef(twin.Table)) != key || !sameGeneratedKind(twin, drop) {
 			continue
 		}
 		held, found := generatedHeld(scope, lookup, twin)
@@ -371,6 +372,20 @@ func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedD
 		}
 	}
 	return false
+}
+
+// sameGeneratedKind reports whether two generated drops find constraints of
+// one kind and one definition: the table's primary key, a CHECK of one
+// condition, or a foreign key on one column list.
+func sameGeneratedKind(a, b sqlserverexec.GeneratedDrop) bool {
+	switch {
+	case a.PrimaryKey || b.PrimaryKey:
+		return a.PrimaryKey && b.PrimaryKey
+	case len(a.Columns) > 0 || len(b.Columns) > 0:
+		return slices.Equal(normalizedIdents(a.Columns), normalizedIdents(b.Columns))
+	default:
+		return sameCondition(a.Definition, b.Definition)
+	}
 }
 
 // tableBarrier is the position of the first statement of file after index
@@ -404,6 +419,9 @@ func generatedHeld(scope addBackScope, lookup string, drop sqlserverexec.Generat
 		}
 		return scope.state.TablePrimaryKey(lookup)
 	}
+	if len(drop.Columns) > 0 {
+		return generatedForeignKeyHeld(scope, lookup, drop)
+	}
 	held := lintext.BaselineConstraint{Kind: lintext.BaselineCheck, Check: drop.Definition}
 	if drop.State != nil {
 		held.NotValid = drop.State.Disabled || drop.State.Untrusted
@@ -426,6 +444,27 @@ func generatedHeld(scope addBackScope, lookup string, drop sqlserverexec.Generat
 	})
 	held.NotValid = found && !trusted
 	return held, true
+}
+
+// generatedForeignKeyHeld is the foreign key a generated drop finds, as the
+// starting state records it, and whether a state was read that holds one.
+// The batch carries only the key's columns, so what it references and its
+// actions come from the state: a foreign key on those columns that the server
+// named or that carries the name the batch records. Its trust is the state
+// the batch selects, where it selects one, and else the state's.
+func generatedForeignKeyHeld(scope addBackScope, lookup string, drop sqlserverexec.GeneratedDrop) (lintext.BaselineConstraint, bool) {
+	if lookup == "" {
+		return lintext.BaselineConstraint{}, false
+	}
+	columns := normalizedIdents(drop.Columns)
+	held, found := scope.state.FindTableConstraint(lookup, func(constraint lintext.BaselineConstraint) bool {
+		return constraint.Kind == lintext.BaselineForeignKey && slices.Equal(normalizedIdents(constraint.Columns), columns) &&
+			(constraint.GeneratedName || drop.Name != "" && lintkit.NormalizeIdent(constraint.Name) == lintkit.NormalizeIdent(drop.Name))
+	})
+	if found && drop.State != nil {
+		held.NotValid = drop.State.Disabled || drop.State.Untrusted
+	}
+	return held, found
 }
 
 // heldIn is the constraint r drops as state records it on the table lookup

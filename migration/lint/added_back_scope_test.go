@@ -424,7 +424,8 @@ func TestAnalyzeFS_ForeignKeyAddedBack_FailurePath(t *testing.T) {
 }
 
 // The batches SQL Server writes to drop a constraint the server named: the
-// CHECK ([n]>(0)) of dbo.t, one of two such twins, and the primary key.
+// CHECK ([n]>(0)) of dbo.t, one of two such twins, the primary key, and the
+// foreign key on u_id, enabled and disabled.
 var (
 	generatedCheckN = sqlserverexec.GeneratedDrop{
 		Table: []string{"dbo", "t"}, Name: "CK__t__n__4AB81AF0", Definition: "([n]>(0))",
@@ -438,11 +439,26 @@ var (
 	generatedKey = sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, PrimaryKey: true}.Statement()
 	disableN     = sqlserverexec.GeneratedState{Table: []string{"dbo", "t"}, Definition: "([n]>(0))", Added: true}.Statement()
 
+	generatedForeignKey = sqlserverexec.GeneratedDrop{
+		Table: []string{"dbo", "t"}, Name: "FK__t__u_id__4AB81AF0", Columns: []string{"u_id"},
+	}.Statement()
+	generatedDisabledForeignKey = sqlserverexec.GeneratedDrop{
+		Table: []string{"dbo", "t"}, Columns: []string{"u_id"}, State: &sqlserverexec.ConstraintState{Disabled: true, Untrusted: true},
+	}.Statement()
+	disableForeignKey = sqlserverexec.GeneratedState{
+		Table: []string{"dbo", "t"}, Columns: []string{"u_id"}, Referenced: []string{"dbo", "u"}, Added: true,
+	}.Statement()
+
 	heldUnscopedUncheckedN = lintext.BaselineConstraint{
 		Version: 2, Table: "t", Name: "CK__t__n__4AB81AF0", Kind: lintext.BaselineCheck, Check: "([n]>(0))", NotValid: true,
 	}
 	heldUnscopedKey = lintext.BaselineConstraint{
 		Version: 2, Table: "t", Name: "PK__t__3213E83F", Kind: lintext.BaselinePrimaryKey, Columns: []string{"id"},
+	}
+	heldServerNamedForeignKey = lintext.BaselineConstraint{
+		Version: 2, Table: "t", Name: "FK__t__u_id__4AB81AF0", Kind: lintext.BaselineForeignKey, Columns: []string{"u_id"},
+		ForeignSchema: "dbo", ForeignTable: "u", ForeignColumns: []string{"id"}, OnDelete: "NO ACTION", OnUpdate: "NO ACTION",
+		GeneratedName: true,
 	}
 )
 
@@ -452,7 +468,8 @@ var (
 // add-back is matched with it under any name or none, and a run that read no
 // state judges it too. A CHECK the batch selects disabled, or the state holds
 // unchecked, may come back unchecked. A primary key comes back on the columns
-// the state holds for it.
+// the state holds for it, and a foreign key, found by its columns, comes back
+// on them with the referenced table and columns the state holds for it.
 func TestAnalyzeFS_GeneratedDropAddedBack_HappyPath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -485,6 +502,18 @@ func TestAnalyzeFS_GeneratedDropAddedBack_HappyPath(t *testing.T) {
 			options: targetIn("sqlserver", "dbo", heldUnscopedKey),
 			sql:     generatedKey + "\nALTER TABLE [dbo].[t] ADD CONSTRAINT [pk_t] PRIMARY KEY CLUSTERED ([id]);",
 		},
+		{
+			name:    "a foreign key added back unnamed around a column change",
+			options: readIn("sqlserver", "dbo", heldServerNamedForeignKey),
+			sql: generatedForeignKey + "\nALTER TABLE [dbo].[t] ALTER COLUMN [u_id] bigint NULL;\n" +
+				"ALTER TABLE [dbo].[t] ADD FOREIGN KEY ([u_id]) REFERENCES [dbo].[u] ([id]);",
+		},
+		{
+			name:    "a foreign key the batch selects disabled, added back unchecked and disabled",
+			options: readIn("sqlserver", "dbo", heldServerNamedForeignKey),
+			sql: generatedDisabledForeignKey + "\nALTER TABLE [dbo].[t] WITH NOCHECK ADD FOREIGN KEY ([u_id]) REFERENCES [dbo].[u] ([id]);\n" +
+				disableForeignKey,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -501,8 +530,10 @@ func TestAnalyzeFS_GeneratedDropAddedBack_HappyPath(t *testing.T) {
 // leave a drop SQL Server writes for a constraint the server named reported:
 // a CHECK of another condition, one added back unchecked over a CHECK whose
 // trust nothing read, one added before the drop, twins of which one comes back, a CHECK added under a
-// name the file drops, which is that drop's add-back, and a primary key whose
-// columns no state carries or the state holds otherwise.
+// name the file drops, which is that drop's add-back, a primary key whose
+// columns no state carries or the state holds otherwise, and a foreign key
+// that no state carries, that comes back referencing another table, or that
+// comes back unchecked where the state holds it trusted.
 func TestAnalyzeFS_GeneratedDropAddedBack_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -557,6 +588,24 @@ func TestAnalyzeFS_GeneratedDropAddedBack_FailurePath(t *testing.T) {
 			name:    "a primary key on other columns",
 			options: targetIn("sqlserver", "dbo", heldUnscopedKey),
 			sql:     generatedKey + "\nALTER TABLE [dbo].[t] ADD CONSTRAINT [pk_t] PRIMARY KEY ([id], [n]);",
+			want:    []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "a foreign key with no state read",
+			options: lint.Options{Dialect: "sqlserver"},
+			sql:     generatedForeignKey + "\nALTER TABLE [dbo].[t] ADD FOREIGN KEY ([u_id]) REFERENCES [dbo].[u] ([id]);",
+			want:    []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "a foreign key added back referencing another table",
+			options: readIn("sqlserver", "dbo", heldServerNamedForeignKey),
+			sql:     generatedForeignKey + "\nALTER TABLE [dbo].[t] ADD FOREIGN KEY ([u_id]) REFERENCES [dbo].[v] ([id]);",
+			want:    []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "a trusted foreign key added back unchecked",
+			options: readIn("sqlserver", "dbo", heldServerNamedForeignKey),
+			sql:     generatedForeignKey + "\nALTER TABLE [dbo].[t] WITH NOCHECK ADD FOREIGN KEY ([u_id]) REFERENCES [dbo].[u] ([id]);",
 			want:    []string{"integrity/drop-untyped-constraint"},
 		},
 	}

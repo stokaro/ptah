@@ -941,8 +941,11 @@ var clauseOpeners = []string{
 func droppedConstraintSubjects(file *File, stmt *Statement) []Subject {
 	if generated, ok := sqlserverexec.ReadGeneratedDrop(stmt.SQL); ok {
 		kind := lintext.BaselineCheck
-		if generated.PrimaryKey {
+		switch {
+		case generated.PrimaryKey:
 			kind = lintext.BaselinePrimaryKey
+		case len(generated.Columns) > 0:
+			kind = lintext.BaselineForeignKey
 		}
 		return []Subject{{Kind: SubjectConstraint, Parent: sqlserverexec.QuoteQualifiedName(generated.Table), ConstraintType: kind}}
 	}
