@@ -1634,7 +1634,7 @@ func (s *exclusionState) filterViews(views []catalog.View) []catalog.View {
 // filterUnreadViews leaves out a view the read holds no definition of where a
 // selector leaves out a view of that name, as [exclusionState.filterViews]
 // leaves out one it read: the run is then not about the view, and the
-// comparison's refusal of an unread view no longer reaches it.
+// comparison's refusal of an unread view does not reach it.
 func (s *exclusionState) filterUnreadViews(views []catalog.UnreadView) []catalog.UnreadView {
 	return keep(views, func(view catalog.UnreadView) bool {
 		return !s.matches("view", s.nameCandidates(view.Schema, view.Name)...) && !s.schemaExcluded(view.Schema)

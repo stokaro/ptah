@@ -100,6 +100,25 @@ func TestSchemaApplySQLServerTimestampOverARowversion_FailurePath(t *testing.T) 
 	}
 }
 
+// TestSchemaDiffSQLServerTextFileToImage_FailurePath diffs two native schema
+// files whose column changes from a portable text to image. The comparison of
+// two files names the current side's text by its family, varchar, and the
+// plan takes the held type from the file, so the change is refused before any
+// statement is written: SQL Server answers the ALTER COLUMN of the
+// NVARCHAR(MAX) a portable text writes with Msg 206. Taken from the change, the
+// held varchar read as a change SQL Server makes, and the diff wrote it.
+func TestSchemaDiffSQLServerTextFileToImage_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	from := sqlServerSchemaFile(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n text NULL);\n")
+	to := sqlServerSchemaFile(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n image NULL);\n")
+
+	diffed := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "diff", "--from", from, "--to", to, "--dev-url", sqlServerTableOf(c))
+
+	c.Assert(diffed.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", diffed.Stdout, diffed.Stderr))
+	c.Assert(diffed.Stderr, qt.Contains, "dbo.t.n holds text and is declared image, and SQL Server refuses that change")
+	c.Assert(diffed.Stdout, qt.Not(qt.Contains), "ALTER COLUMN")
+}
+
 // TestCompatSQLServerFileDatetimeUnderAFrenchLogin_HappyPath is the control
 // for the text a datetime is written as: run by a login whose default
 // language is French, a change of a datetime column to varchar(25) keeps the

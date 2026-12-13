@@ -339,8 +339,12 @@ const (
 // a portable timestamp declares, where the catalog's word is timestamp in both.
 // For any other type the change may name only the family, varchar for a text
 // column, so the catalog's type is taken where it is of the change's family.
-// A portable text, whose column is NVARCHAR(MAX), is not, and the change is
-// taken.
+// A portable text a file declares as the desired side reaches the change as
+// nvarchar, the NVARCHAR(MAX) it writes, and the change is taken. As the
+// current side of a comparison of two files it reaches the change as varchar
+// and is taken as a text column: its column is an NVARCHAR(MAX), which SQL
+// Server refuses to change to image too (Msg 206, operand type clash), so the
+// refusal of the change and the CONVERT of its remedy hold for it.
 func HeldOf(read, changed string) string {
 	read, changed = strings.TrimSpace(read), strings.TrimSpace(changed)
 	switch {
