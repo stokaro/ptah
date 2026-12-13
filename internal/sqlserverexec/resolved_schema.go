@@ -30,12 +30,12 @@ type ResolvedSchemaCall struct {
 // runs the call. It is one statement, so a runner that sends statements one
 // at a time sends the declaration and the call together.
 func (c ResolvedSchemaCall) Statement() string {
-	return "EXEC sp_executesql " + UnicodeLiteral(c.prefix()+c.Call) + ";"
+	return "EXEC sp_executesql " + UnicodeLiteral(c.batch()) + ";"
 }
 
-// prefix is the batch text before the call.
-func (c ResolvedSchemaCall) prefix() string {
-	return resolvedSchemaHead + UnicodeLiteral(QuoteName(c.Table)) + resolvedSchemaTail
+// batch is the text sp_executesql runs: the declaration, then the call.
+func (c ResolvedSchemaCall) batch() string {
+	return resolvedSchemaHead + UnicodeLiteral(QuoteName(c.Table)) + resolvedSchemaTail + c.Call
 }
 
 const (
@@ -61,6 +61,19 @@ func ReadResolvedSchemaCall(stmt string) (ResolvedSchemaCall, bool) {
 	if !ok || next != len(read) {
 		return ResolvedSchemaCall{}, false
 	}
+	resolved, ok := ReadResolvedSchemaBatch(batch)
+	if !ok || !sameStatement(stmt, resolved.Statement()) {
+		return ResolvedSchemaCall{}, false
+	}
+	return resolved, true
+}
+
+// ReadResolvedSchemaBatch reads batch, the text sp_executesql runs in a
+// [ResolvedSchemaCall.Statement], back into the call. It reports false for
+// every other text. A reader that has already taken the literal apart, such
+// as a SQL schema file parser, reads it here, so the shape stays declared in
+// one place.
+func ReadResolvedSchemaBatch(batch string) (ResolvedSchemaCall, bool) {
 	rest, ok := strings.CutPrefix(batch, resolvedSchemaHead+"N'")
 	if !ok {
 		return ResolvedSchemaCall{}, false
@@ -80,7 +93,7 @@ func ReadResolvedSchemaCall(stmt string) (ResolvedSchemaCall, bool) {
 		return ResolvedSchemaCall{}, false
 	}
 	resolved := ResolvedSchemaCall{Table: name[0], Call: call}
-	if !sameStatement(stmt, resolved.Statement()) {
+	if resolved.batch() != batch {
 		return ResolvedSchemaCall{}, false
 	}
 	return resolved, true
