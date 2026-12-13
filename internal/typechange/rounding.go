@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"ptah.run/internal/normalize"
+	"ptah.run/internal/sqlservertype"
 )
 
 // Rounding is a type change that keeps fewer digits after the point than the type the
@@ -136,6 +137,17 @@ const (
 	// stored as '?????? O' under varchar(20) of the default collation, with
 	// no error.
 	LossCharacters
+	// LossTimeText is a datetime or smalldatetime under a char or varchar
+	// type of an engine whose char and varchar hold a code page
+	// ([Engine.CodePageText]): SQL Server writes the value with the month
+	// name of the session's language, and the column holds the bytes of the
+	// code page of the database's default collation
+	// (sqlservertype.TextInSessionLanguage). Measured on SQL Server 2025 with
+	// a Bulgarian login, varchar(25) of a UTF-8 collation keeps the first 16
+	// of the 25 characters of 2020-09-01 12:34, and
+	// SQL_Latin1_General_CP1_CI_AS keeps "?????????  1 2020 12:34PM", with no
+	// error.
+	LossTimeText
 )
 
 // Loss is a column type change that changes a value the column holds without an
@@ -420,6 +432,9 @@ func (e Engine) losesElement(oldType, newType string) (Loss, bool) {
 	}
 	if e.CodePageText && underCodePage(oldType, newType) {
 		return Loss{Kind: LossCharacters}, true
+	}
+	if e.CodePageText && sqlservertype.TextInSessionLanguage(oldType, newType) {
+		return Loss{Kind: LossTimeText}, true
 	}
 	return Loss{}, false
 }

@@ -700,6 +700,11 @@ func TestAssertion_HappyPath(t *testing.T) {
 			"SELECT CASE WHEN EXISTS (SELECT 1 FROM [dbo].[t] WHERE CAST(RTRIM(CAST([a] AS nvarchar(max))) AS varbinary(max)) <> " +
 				"CAST(RTRIM(CAST(CAST(CAST([a] AS nvarchar(max)) COLLATE DATABASE_DEFAULT AS varchar(20)) AS nvarchar(max))) AS varbinary(max))) " +
 				"THEN 0 ELSE 1 END"},
+		{"SQL Server datetime under varchar, in the session's language", "sqlserver",
+			roundingscan.Change{Table: "dbo.t", Column: "at", HeldType: "datetime", DeclaredType: "varchar(25)"},
+			"SELECT CASE WHEN EXISTS (SELECT 1 FROM [dbo].[t] WHERE CAST(RTRIM(CAST([at] AS nvarchar(max))) AS varbinary(max)) <> " +
+				"CAST(RTRIM(CAST(CAST(CAST([at] AS nvarchar(max)) COLLATE DATABASE_DEFAULT AS varchar(25)) AS nvarchar(max))) AS varbinary(max))) " +
+				"THEN 0 ELSE 1 END"},
 		{"SQL Server datetime", "sqlserver",
 			roundingscan.Change{Table: "dbo.prices", Column: "at", HeldType: "datetime2(3)", DeclaredType: "datetime", Temporal: true},
 			"SELECT CASE WHEN EXISTS (SELECT 1 FROM [dbo].[prices] WHERE CAST([at] AS datetime2(7)) <> " +
@@ -873,4 +878,17 @@ func TestUnread_LeavesTheRestToTheScan(t *testing.T) {
 			c.Assert(roundingscan.Unread(test.dialect, test.changes, "--allow-value-rounding"), qt.IsNil)
 		})
 	}
+}
+
+// TestWordingOf_SQLServerTimeText names a datetime under varchar by the text
+// the session writes, and names the national types that hold any value's text
+// in any language as the type to declare.
+func TestWordingOf_SQLServerTimeText(t *testing.T) {
+	c := qt.New(t)
+
+	got := roundingscan.WordingOf("sqlserver", roundingscan.Change{Table: "t", Column: "at", HeldType: "datetime", DeclaredType: "varchar(34)"})
+
+	c.Assert(got.Loss, qt.Equals, "writes each value as text in the session's language, cut to the length and to the code page "+
+		"of the database's default collation,")
+	c.Assert(got.Keep, qt.Equals, "declare nchar(25) or nvarchar(25), which hold the text of any value in any language,")
 }

@@ -105,14 +105,14 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerStatedLength_HappyPath(t *test
 // a column to a type SQL Server fills with each value cut, and reports no
 // error: a bare character or binary type, one character or byte long, over a
 // number or a time, and a character type shorter than the text of a time or
-// of an int, smallint or tinyint. Measured on SQL Server 2025, an int holding
-// 1234 under varchar is stored as *, a datetime2 holding 2020-01-01 under
-// varchar as 2, an int under varbinary as 0xD2, a date under varchar(4) as
-// 2020, a datetime under varchar(19) in French as janv  1 2020 12:34P, and an
-// int holding 1234 under varchar(3) as *. The plan is refused before any
-// statement, whether the comparison reads the change as narrowing or not
-// (stokaro/ptah#7458, stokaro/ptah#7489, stokaro/ptah#7500,
-// stokaro/ptah#7503).
+// of an int, smallint or tinyint, and a binary type shorter than an integer's
+// bytes. Measured on SQL Server 2025, an int holding 1234 under varchar is
+// stored as *, a datetime2 holding 2020-01-01 under varchar as 2, an int under
+// varbinary as 0xD2, a date under varchar(4) as 2020, a datetime under
+// nvarchar(19) in French as janv  1 2020 12:34P, an int holding 1234 under
+// varchar(3) as *, and an int holding 70000 under binary(2) as 0x1170. The
+// plan is refused before any statement, whether the comparison reads the
+// change as narrowing or not.
 func TestGenerateSchemaDiffSQLStatements_SQLServerSilentCut_FailurePath(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -140,18 +140,26 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerSilentCut_FailurePath(t *testi
 			want: `.*holds DATETIME2\(7\), whose values SQL Server writes as up to 27 characters.*`},
 		{name: "datetimeoffset(0) under char(25)", declared: "char(25)", held: "DATETIMEOFFSET(0)",
 			want: `.*holds DATETIMEOFFSET\(0\), whose values SQL Server writes as up to 26 characters.*`},
-		{name: "datetime under the English length", declared: "varchar(19)", held: "DATETIME",
-			want: `.*holds DATETIME, whose values SQL Server writes as up to 25 characters, and is declared varchar\(19\).*`},
-		{name: "smalldatetime under varchar(24)", declared: "varchar(24)", held: "SMALLDATETIME",
+		{name: "datetime under the English length", declared: "nvarchar(19)", held: "DATETIME",
+			want: `.*holds DATETIME, whose values SQL Server writes as up to 25 characters, and is declared nvarchar\(19\).*`},
+		{name: "smalldatetime under nchar(24)", declared: "nchar(24)", held: "SMALLDATETIME",
 			want: `.*holds SMALLDATETIME, whose values SQL Server writes as up to 25 characters.*declare a length of at least 25`},
 		{name: "int under varchar(3)", declared: "varchar(3)", held: "INT",
 			want: `flags\.ai holds INT, whose values SQL Server writes as up to 11 characters, and is declared varchar\(3\), ` +
 				`so the ALTER COLUMN stores \* for a value that does not fit and SQL Server reports no error; ` +
 				`declare a length of at least 11, or nvarchar\(3\), which refuses a value that does not fit`},
 		{name: "smallint under char(5)", declared: "char(5)", held: "SMALLINT",
-			want: `.*holds SMALLINT, whose values SQL Server writes as up to 6 characters, and is declared char\(5\).*`},
+			want: `.*holds SMALLINT, whose values SQL Server writes as up to 6 characters, and is declared char\(5\).*` +
+				`declare a length of at least 6, or nchar\(5\), which refuses a value that does not fit`},
 		{name: "tinyint under varchar(2)", declared: "varchar(2)", held: "TINYINT",
 			want: `.*holds TINYINT, whose values SQL Server writes as up to 3 characters.*`},
+		{name: "int under binary(2)", declared: "binary(2)", held: "INT",
+			want: `flags\.ai holds INT, which SQL Server stores in 4 bytes, and is declared binary\(2\), ` +
+				`so the ALTER COLUMN keeps the low 2 bytes of each value and SQL Server reports no error; declare a length of at least 4`},
+		{name: "smallint under varbinary(1)", declared: "varbinary(1)", held: "SMALLINT",
+			want: `.*holds SMALLINT, which SQL Server stores in 2 bytes, and is declared varbinary\(1\).*`},
+		{name: "bigint under binary(4)", declared: "binary(4)", held: "BIGINT",
+			want: `.*holds BIGINT, which SQL Server stores in 8 bytes.*declare a length of at least 8`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -175,7 +183,10 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerSilentCut_FailurePath(t *testi
 // the text of a time or a number each plan the ALTER COLUMN. Measured on SQL
 // Server 2025, a decimal under varchar fails with Msg 8115, a bigint with
 // 8115, an int under nvarchar(3) and a bigint under varchar(3) with 8115, a
-// date under varbinary with 257, and bit fits.
+// date under varbinary with 257, and bit fits. A binary type as long as an
+// integer's bytes keeps every value: 70000 under binary(4) is 0x00011170. A
+// datetime under char or varchar is left to the read of the rows, which runs
+// in the session's language ([sqlservertype.TextInSessionLanguage]).
 func TestGenerateSchemaDiffSQLStatements_SQLServerLoudOrFittingCut_HappyPath(t *testing.T) {
 	tests := []struct {
 		declared string
@@ -190,8 +201,14 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerLoudOrFittingCut_HappyPath(t *
 		{declared: "nvarchar(27)", held: "DATETIME2(7)"},
 		{declared: "varchar(19)", held: "DATETIME2(0)"},
 		{declared: "varchar(max)", held: "DATETIMEOFFSET(7)"},
-		{declared: "varchar(25)", held: "DATETIME"},
-		{declared: "varchar(25)", held: "SMALLDATETIME"},
+		{declared: "nvarchar(25)", held: "DATETIME"},
+		{declared: "nchar(25)", held: "SMALLDATETIME"},
+		{declared: "varchar(19)", held: "DATETIME"},
+		{declared: "char(10)", held: "SMALLDATETIME"},
+		{declared: "binary(1)", held: "TINYINT"},
+		{declared: "binary(4)", held: "INT"},
+		{declared: "varbinary(8)", held: "INT"},
+		{declared: "binary(8)", held: "BIGINT"},
 		{declared: "varchar(11)", held: "INT"},
 		{declared: "char(6)", held: "SMALLINT"},
 		{declared: "varchar(3)", held: "TINYINT"},
@@ -269,32 +286,61 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerFoldedCut_HappyPath(t *testing
 // TestGenerateSchemaDiffSQLStatements_SQLServerUnalterableType_FailurePath
 // changes a column in a way SQL Server refuses after the plan has started.
 // Measured on SQL Server 2025, an ALTER COLUMN to a rowversion fails with
-// Msg 4927, one of a rowversion column with Msg 4928, and one of an ntext
-// column to text with Msg 4927. The plan is refused before any statement and
-// names the remedy (stokaro/ptah#7503, stokaro/ptah#7504).
+// Msg 4927, one of a rowversion column with Msg 4928, and every change between
+// text, ntext and image with Msg 4927. The plan is refused before any statement
+// and names the remedy, a migration written by hand where no change Ptah plans
+// reaches the type.
 func TestGenerateSchemaDiffSQLStatements_SQLServerUnalterableType_FailurePath(t *testing.T) {
 	tests := []struct {
-		name    string
-		desired schemamodel.Field
-		change  string
-		want    string
+		name     string
+		desired  schemamodel.Field
+		change   string
+		previous string
+		want     string
 	}{
-		{name: "int to rowversion", desired: schemamodel.Field{Type: "rowversion", TypeIsDeclaredText: true}, change: "INT -> rowversion",
-			want: `flags\.ai holds INT and is declared rowversion, and SQL Server refuses to change a column to a rowversion ` +
-				`with Msg 4927; add a rowversion column and drop this one in its place`},
+		{name: "int to rowversion", desired: schemamodel.Field{Type: "rowversion", TypeIsDeclaredText: true}, change: "integer -> rowversion",
+			previous: "int",
+			want: `flags\.ai holds int and is declared rowversion, and SQL Server refuses to change a column to a rowversion ` +
+				`with Msg 4927; in a migration written by hand, drop the column and add a rowversion column in its place, ` +
+				`which the server fills with new values: ALTER TABLE \[flags\] DROP COLUMN \[ai\]; ` +
+				`ALTER TABLE \[flags\] ADD \[ai\] rowversion NULL`},
 		{name: "int to the server's timestamp", desired: schemamodel.Field{Type: "timestamp", TypeIsDeclaredText: true},
 			change: "INT -> timestamp", want: `.*holds INT and is declared rowversion.*Msg 4927.*`},
+		{name: "datetime2(3) to rowversion", desired: schemamodel.Field{Type: "rowversion", TypeIsDeclaredText: true},
+			change: "datetime2 -> rowversion", previous: "datetime2(3)", want: `.*holds datetime2\(3\) and is declared rowversion.*`},
 		{name: "a portable rowversion", desired: schemamodel.Field{Type: "rowversion"}, change: "binary -> rowversion",
 			want: `.*declared rowversion.*Msg 4927.*`},
 		{name: "rowversion to datetime2", desired: schemamodel.Field{Type: "datetime2", TypeIsDeclaredText: true},
 			change: "TIMESTAMP -> datetime2",
 			want: `flags\.ai holds a rowversion, and SQL Server refuses to change the type of a rowversion column with Msg 4928; ` +
-				`add a column of the new type and drop the rowversion column in its place`},
+				`in a migration written by hand, add a column of the new type, copy the values where it takes a rowversion, ` +
+				`as binary\(8\) and bigint do, drop the rowversion column and rename the new one: ` +
+				`ALTER TABLE \[flags\] ADD \[ai_new\] datetime2 NULL; UPDATE \[flags\] SET \[ai_new\] = \[ai\]; ` +
+				`ALTER TABLE \[flags\] DROP COLUMN \[ai\]; EXEC sp_rename N'\[flags\]\.\[ai_new\]', N'ai', N'COLUMN'`},
 		{name: "rowversion to a portable timestamp", desired: schemamodel.Field{Type: "timestamp"}, change: "timestamp -> datetime2",
 			want: `.*holds a rowversion.*Msg 4928.*`},
 		{name: "ntext to text", desired: schemamodel.Field{Type: "text", TypeIsDeclaredText: true}, change: "NTEXT -> text",
-			want: `flags\.ai holds ntext and is declared text, and SQL Server refuses that change with Msg 4927; ` +
+			want: `flags\.ai holds NTEXT and is declared text, and SQL Server refuses that change with Msg 4927; ` +
 				`declare nvarchar\(max\) in a change of its own first, then text`},
+		{name: "text to ntext", desired: schemamodel.Field{Type: "ntext", TypeIsDeclaredText: true}, change: "TEXT -> ntext",
+			want: `.*holds TEXT and is declared ntext.*Msg 4927; declare varchar\(max\) in a change of its own first, then ntext`},
+		{name: "image to text", desired: schemamodel.Field{Type: "text", TypeIsDeclaredText: true}, change: "IMAGE -> text",
+			want: `.*holds IMAGE and is declared text.*Msg 4927; declare varbinary\(max\), then varchar\(max\), ` +
+				`each in a change of its own, then text`},
+		{name: "image to ntext", desired: schemamodel.Field{Type: "ntext", TypeIsDeclaredText: true}, change: "IMAGE -> ntext",
+			want: `.*declare varbinary\(max\), then nvarchar\(max\), each in a change of its own, then ntext`},
+		{name: "text to image", desired: schemamodel.Field{Type: "image", TypeIsDeclaredText: true}, change: "TEXT -> image",
+			want: `flags\.ai holds TEXT and is declared image, and SQL Server refuses that change with Msg 4927; ` +
+				`SQL Server converts it to bytes only through CONVERT, so in a migration written by hand: ` +
+				`ALTER TABLE \[flags\] ADD \[ai_new\] image NULL; ` +
+				`UPDATE \[flags\] SET \[ai_new\] = CONVERT\(varbinary\(max\), CONVERT\(varchar\(max\), \[ai\]\)\); ` +
+				`ALTER TABLE \[flags\] DROP COLUMN \[ai\]; EXEC sp_rename N'\[flags\]\.\[ai_new\]', N'ai', N'COLUMN'`},
+		{name: "ntext to image", desired: schemamodel.Field{Type: "image", TypeIsDeclaredText: true}, change: "NTEXT -> image",
+			want: `.*CONVERT\(nvarchar\(max\), \[ai\]\).*`},
+		{name: "text to image as a server read folds it", desired: schemamodel.Field{Type: "image", TypeIsDeclaredText: true},
+			change: "varchar -> image", previous: "text", want: `.*holds text and is declared image.*CONVERT.*`},
+		{name: "ntext to text as a server read folds it", desired: schemamodel.Field{Type: "text", TypeIsDeclaredText: true},
+			change: "nvarchar -> text", previous: "ntext", want: `.*holds ntext and is declared text.*Msg 4927.*`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -302,6 +348,7 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerUnalterableType_FailurePath(t 
 			desired := test.desired
 			desired.Name, desired.StructName, desired.Nullable = "ai", "Flag", true
 			diff := oneModifiedColumn(desired, map[string]string{"type": test.change})
+			diff.TablesModified[0].ColumnsModified[0].PreviousType = test.previous
 
 			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, platform.SQLServer)
 
@@ -347,4 +394,51 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerUnalterableType_HappyPath(t *t
 			c.Assert(got[0], qt.Contains, test.want)
 		})
 	}
+}
+
+// TestGenerateSchemaDiffSQLStatements_SQLServerRowversionNullability_FailurePath
+// changes only the nullability of a rowversion column. The ALTER COLUMN
+// restates the type, and SQL Server 2025 refuses it with Msg 4927, NOT NULL to
+// NULL and back, so the plan is refused before any statement with the
+// statements of a migration written by hand.
+func TestGenerateSchemaDiffSQLStatements_SQLServerRowversionNullability_FailurePath(t *testing.T) {
+	tests := []struct {
+		name     string
+		nullable bool
+		change   string
+		want     string
+	}{
+		{name: "NOT NULL to NULL", nullable: true, change: "false -> true",
+			want: `flags\.ai is a rowversion, and SQL Server refuses to change the nullability of a rowversion column with Msg 4927; ` +
+				`in a migration written by hand, drop the column and add it again, which fills it with new values: ` +
+				`ALTER TABLE \[flags\] DROP COLUMN \[ai\]; ALTER TABLE \[flags\] ADD \[ai\] rowversion NULL`},
+		{name: "NULL to NOT NULL", nullable: false, change: "true -> false", want: `.*ADD \[ai\] rowversion NOT NULL`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := schemamodel.Field{Name: "ai", Type: "rowversion", StructName: "Flag", Nullable: test.nullable, TypeIsDeclaredText: true}
+			diff := oneModifiedColumn(desired, map[string]string{"nullable": test.change})
+
+			got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, platform.SQLServer)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, `(?s).*`+test.want+`.*`)
+			c.Assert(got, qt.IsNil)
+		})
+	}
+}
+
+// TestGenerateSchemaDiffSQLStatements_SQLServerRowversionNullability_HappyPath
+// is the control: the nullability of a binary(8) column changes in place.
+func TestGenerateSchemaDiffSQLStatements_SQLServerRowversionNullability_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	desired := schemamodel.Field{Name: "ai", Type: "binary(8)", StructName: "Flag", Nullable: true, TypeIsDeclaredText: true}
+	diff := oneModifiedColumn(desired, map[string]string{"nullable": "false -> true"})
+
+	got, err := planner.GenerateSchemaDiffSQLStatements(context.Background(), must.Must(builtin.New()), diff, platform.SQLServer)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.HasLen, 1)
+	c.Assert(got[0], qt.Contains, "ALTER TABLE [flags] ALTER COLUMN [ai] binary(8) NULL")
 }

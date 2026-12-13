@@ -824,44 +824,129 @@ func refuseCutValues(tableName string, colDiff difftypes.ColumnDiff) error {
 			"so a longer value fails the ALTER COLUMN with Msg 2628")
 	default:
 		return cmp.Or(refuseTimeTextCut(tableName, colDiff.ColumnName, held, declared),
-			refuseNumberTextCut(tableName, colDiff.ColumnName, held, declared))
+			refuseNumberTextCut(tableName, colDiff.ColumnName, held, declared),
+			refuseNumberBytesCut(tableName, colDiff.ColumnName, held, declared))
 	}
 }
 
-// refuseUnalterableType refuses a type change SQL Server answers with an
-// error after the plan has started. Measured on SQL Server 2025, an ALTER
-// COLUMN to a rowversion fails with Msg 4927, one of a rowversion column with
-// Msg 4928, and one of an ntext column to text with Msg 4927; an ntext column
-// changed to nvarchar(max) takes text in a second change. The held type is
-// read from the change, which carries the type the server holds, since in a
-// comparison of two files the catalog's spelling of a portable timestamp is
-// the word timestamp and names a DATETIME2.
+// refuseUnalterableType refuses a change SQL Server answers with an error
+// after the plan has started ([sqlservertype.UnalterableChange]), and a change
+// of a rowversion column's nullability, which restates the type and fails
+// with Msg 4927 (measured on SQL Server 2025, NOT NULL to NULL and back). The
+// type the server holds is read from the catalog and the change together
+// ([sqlservertype.HeldOf]), as the comparison reads it, and the message names
+// the held type as the catalog spells it ([typeChangeOf]). A table holds one rowversion
+// column, and the planner drops no column on its own, so each remedy is a
+// migration written by hand.
 func refuseUnalterableType(tableName string, colDiff difftypes.ColumnDiff) error {
-	current, _, found := strings.Cut(colDiff.Changes["type"], " -> ")
+	changed, _, found := strings.Cut(colDiff.Changes["type"], " -> ")
+	current := sqlservertype.HeldOf(colDiff.PreviousType, changed)
+	declared := declaredTypeOf(colDiff)
 	if !found {
-		return nil
+		if _, nullability := colDiff.Changes["nullable"]; !nullability || !sqlservertype.Rowversion(declared) {
+			return nil
+		}
+		return unalterableRefusal(tableName, colDiff.ColumnName, fmt.Sprintf(
+			"is a rowversion, and SQL Server refuses to change the nullability of a rowversion column with Msg 4927; "+
+				"in a migration written by hand, drop the column and add it again, which fills it with new values: "+
+				"ALTER TABLE %[1]s DROP COLUMN %[2]s; ALTER TABLE %[1]s ADD %[2]s rowversion %[3]s",
+			bracketed(tableName), bracketed(colDiff.ColumnName), nullabilityOf(colDiff)))
 	}
-	_, declared, _ := typeChangeOf(colDiff)
+	held, declared, _ := typeChangeOf(colDiff)
+	table, column := bracketed(tableName), bracketed(colDiff.ColumnName)
 	var problem string
-	switch {
-	case sqlservertype.Rowversion(current):
-		problem = "holds a rowversion, and SQL Server refuses to change the type of a rowversion column with Msg 4928; " +
-			"add a column of the new type and drop the rowversion column in its place"
-	case sqlservertype.Rowversion(declared):
-		problem = fmt.Sprintf("holds %s and is declared rowversion, and SQL Server refuses to change a column to a rowversion "+
-			"with Msg 4927; add a rowversion column and drop this one in its place", strings.TrimSpace(current))
-	case sqlservertype.Base(current) == "NTEXT" && sqlservertype.Base(declared) == "TEXT":
-		problem = "holds ntext and is declared text, and SQL Server refuses that change with Msg 4927; " +
-			"declare nvarchar(max) in a change of its own first, then text"
+	switch sqlservertype.UnalterableChange(current, declared) {
+	case sqlservertype.RowversionRetyped:
+		problem = fmt.Sprintf(
+			"holds a rowversion, and SQL Server refuses to change the type of a rowversion column with Msg 4928; "+
+				"in a migration written by hand, add a column of the new type, copy the values where it takes a rowversion, "+
+				"as binary(8) and bigint do, drop the rowversion column and rename the new one: "+
+				"ALTER TABLE %[1]s ADD %[2]s %[3]s NULL; UPDATE %[1]s SET %[2]s = %[4]s; "+
+				"ALTER TABLE %[1]s DROP COLUMN %[4]s; EXEC sp_rename N'%[5]s', N'%[6]s', N'COLUMN'",
+			table, bracketed(colDiff.ColumnName+"_new"), declared, column,
+			escapedLiteral(table+"."+bracketed(colDiff.ColumnName+"_new")), escapedLiteral(colDiff.ColumnName))
+	case sqlservertype.RowversionDeclared:
+		problem = fmt.Sprintf(
+			"holds %[1]s and is declared rowversion, and SQL Server refuses to change a column to a rowversion with Msg 4927; "+
+				"in a migration written by hand, drop the column and add a rowversion column in its place, "+
+				"which the server fills with new values: ALTER TABLE %[2]s DROP COLUMN %[3]s; ALTER TABLE %[2]s ADD %[3]s rowversion %[4]s",
+			held, table, column, nullabilityOf(colDiff))
+	case sqlservertype.LargeObjectRetyped:
+		problem = largeObjectRemedy(table, colDiff.ColumnName, held, declared)
 	default:
 		return nil
 	}
+	return unalterableRefusal(tableName, colDiff.ColumnName, problem)
+}
+
+// largeObjectRemedy is the refusal of a change between text, ntext and image,
+// with the changes that reach declared ([sqlservertype.LargeObjectSteps]), or
+// the statements that convert the values where none does.
+func largeObjectRemedy(table, columnName, held, declared string) string {
+	refused := fmt.Sprintf("holds %s and is declared %s, and SQL Server refuses that change with Msg 4927; ", held, declared)
+	steps, found := sqlservertype.LargeObjectSteps(held, declared)
+	switch {
+	case found && len(steps) == 1:
+		return refused + fmt.Sprintf("declare %s in a change of its own first, then %s", steps[0], declared)
+	case found:
+		return refused + fmt.Sprintf("declare %s, each in a change of its own, then %s", strings.Join(steps, ", then "), declared)
+	default:
+		column, added := bracketed(columnName), bracketed(columnName+"_new")
+		return refused + fmt.Sprintf(
+			"SQL Server converts it to bytes only through CONVERT, so in a migration written by hand: "+
+				"ALTER TABLE %[1]s ADD %[2]s %[3]s NULL; UPDATE %[1]s SET %[2]s = CONVERT(varbinary(max), CONVERT(%[4]s, %[5]s)); "+
+				"ALTER TABLE %[1]s DROP COLUMN %[5]s; EXEC sp_rename N'%[6]s', N'%[7]s', N'COLUMN'",
+			table, added, declared, maxTypeOf(held), column,
+			escapedLiteral(table+"."+added), escapedLiteral(columnName))
+	}
+}
+
+// maxTypeOf is the max type text or ntext converts to: varchar(max) or
+// nvarchar(max).
+func maxTypeOf(largeObject string) string {
+	if sqlservertype.Base(largeObject) == "NTEXT" {
+		return "nvarchar(max)"
+	}
+	return "varchar(max)"
+}
+
+func unalterableRefusal(tableName, column, problem string) error {
 	return &ptaherr.CapabilityError{
 		Dialect: platform.SQLServer,
 		Feature: "column modification",
 		Err:     ptaherr.ErrUnsupportedFeature,
-		Message: fmt.Sprintf("%s.%s %s", tableName, colDiff.ColumnName, problem),
+		Message: fmt.Sprintf("%s.%s %s", tableName, column, problem),
 	}
+}
+
+// bracketed quotes each part of a SQL Server name, schema.table or a column,
+// in brackets.
+func bracketed(name string) string {
+	parts := strings.Split(name, ".")
+	for i, part := range parts {
+		parts[i] = "[" + strings.ReplaceAll(part, "]", "]]") + "]"
+	}
+	return strings.Join(parts, ".")
+}
+
+// escapedLiteral doubles each quote of text for a N'...' literal.
+func escapedLiteral(text string) string {
+	return strings.ReplaceAll(text, "'", "''")
+}
+
+// nullabilityOf is the NULL or NOT NULL the column is declared with.
+func nullabilityOf(colDiff difftypes.ColumnDiff) string {
+	if colDiff.Desired.Nullable {
+		return "NULL"
+	}
+	return "NOT NULL"
+}
+
+// declaredTypeOf is the type the renderer writes for the column's declaration
+// on SQL Server.
+func declaredTypeOf(colDiff difftypes.ColumnDiff) string {
+	effective := schemaprep.EffectiveFieldForPlatform(colDiff.Desired, platform.SQLServer)
+	return sqlservertype.Declaration{Type: effective.Type, Verbatim: effective.TypeRawSQL || effective.TypeIsDeclaredText}.Rendered()
 }
 
 // typeChangeOf answers the type a SQL Server column holds and the one its
@@ -878,8 +963,7 @@ func typeChangeOf(colDiff difftypes.ColumnDiff) (held, declared string, found bo
 	held = cmp.Or(strings.TrimSpace(colDiff.PreviousType), strings.TrimSpace(held))
 	declared = strings.TrimSpace(declared)
 	if strings.TrimSpace(colDiff.Desired.Type) != "" {
-		effective := schemaprep.EffectiveFieldForPlatform(colDiff.Desired, platform.SQLServer)
-		declared = sqlservertype.Declaration{Type: effective.Type, Verbatim: effective.TypeRawSQL || effective.TypeIsDeclaredText}.Rendered()
+		declared = declaredTypeOf(colDiff)
 	}
 	return held, declared, true
 }
@@ -906,10 +990,16 @@ func bareLengthRefusal(tableName, column, held, declared string, length int, con
 // last digit, with no error. A datetime is written in the language of the
 // session that runs the change, so a length that holds the English text can
 // cut the French or Bulgarian one.
+//
+// A datetime or smalldatetime under char or varchar is left to the plan's
+// read of the rows ([sqlservertype.TextInSessionLanguage]): its text is in
+// the session's language and the column counts bytes of the database's code
+// page, so no length is safe for every session and database, and a check run
+// in the session reads what the change does to each value.
 func refuseTimeTextCut(tableName, column, held, declared string) error {
 	text, isTime := sqlservertype.TimeTextLength(held)
 	length, sized := sqlservertype.CharacterLength(declared)
-	if !isTime || !sized || length >= text {
+	if !isTime || !sized || length >= text || sqlservertype.TextInSessionLanguage(held, declared) {
 		return nil
 	}
 	return &ptaherr.CapabilityError{
@@ -944,8 +1034,31 @@ func refuseNumberTextCut(tableName, column, held, declared string) error {
 		Message: fmt.Sprintf(
 			"%s.%s holds %s, whose values SQL Server writes as up to %d characters, and is declared %s, "+
 				"so the ALTER COLUMN stores * for a value that does not fit and SQL Server reports no error; "+
-				"declare a length of at least %d, or nvarchar(%d), which refuses a value that does not fit",
-			tableName, column, held, text, declared, text, length,
+				"declare a length of at least %d, or %s, which refuses a value that does not fit",
+			tableName, column, held, text, declared, text, sqlservertype.NationalOf(declared),
+		),
+	}
+}
+
+// refuseNumberBytesCut refuses a change of an integer column to a binary or
+// varbinary type shorter than the bytes the integer is stored in
+// ([sqlservertype.NumberByteLength]). Measured on SQL Server 2025, 70000 under
+// binary(2) is stored as 0x1170, with no error. A bare binary type is refused
+// by [refuseCutValues] already.
+func refuseNumberBytesCut(tableName, column, held, declared string) error {
+	size, integer := sqlservertype.NumberByteLength(held)
+	length, sized := sqlservertype.BinaryLength(declared)
+	if !integer || !sized || length >= size {
+		return nil
+	}
+	return &ptaherr.CapabilityError{
+		Dialect: platform.SQLServer,
+		Feature: "column modification",
+		Err:     ptaherr.ErrUnsupportedFeature,
+		Message: fmt.Sprintf(
+			"%s.%s holds %s, which SQL Server stores in %d bytes, and is declared %s, "+
+				"so the ALTER COLUMN keeps the low %d bytes of each value and SQL Server reports no error; declare a length of at least %d",
+			tableName, column, held, size, declared, length, size,
 		),
 	}
 }

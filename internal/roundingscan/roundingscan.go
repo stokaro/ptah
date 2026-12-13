@@ -487,7 +487,7 @@ func template(rules descriptor.Rounding, loss typechange.Loss) string {
 		return ""
 	case loss.Array && countsEveryValue(loss):
 		return rules.Arrays
-	case loss.Kind == typechange.LossCharacters:
+	case loss.Kind == typechange.LossCharacters, loss.Kind == typechange.LossTimeText:
 		return rules.CodePage
 	case (loss.Kind == typechange.LossTimeAsNumber || loss.Kind == typechange.LossNumberAsTime) && rules.TimeAndNumber != "":
 		return rules.TimeAndNumber
@@ -1151,6 +1151,16 @@ func WordingOf(dialect string, change Change) Wording {
 			Values:  "with a character the code page lacks, which the server replaces without an error",
 			Result:  "replaces each character the code page lacks with another, such as ?",
 			Refused: "a row holds a character the code page lacks",
+		}
+	case typechange.LossTimeText:
+		return Wording{
+			Loss: "writes each value as text in the session's language, cut to the length and to the code page " +
+				"of the database's default collation,",
+			Values: "whose text the new type does not hold, which the server cuts or replaces without an error",
+			Result: "writes each value as text in the session's language, cut to the length, " +
+				"with each character the code page lacks replaced by another, such as ?",
+			Refused: "a row holds a value whose text the new type would not keep",
+			Keep:    "declare nchar(25) or nvarchar(25), which hold the text of any value in any language,",
 		}
 	case typechange.LossRange:
 		return Wording{

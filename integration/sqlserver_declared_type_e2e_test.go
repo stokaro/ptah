@@ -230,10 +230,11 @@ func TestCompatSQLServerFileBareVarchar_FailurePath(t *testing.T) {
 // change SQL Server makes with each value cut and no error: measured on SQL
 // Server 2025, a bare varchar stores an int holding 1234 as *, and a date or
 // datetime2 as 2, varchar(4) stores a date as 2020, varchar(3) stores an int
-// holding 1234 as *, and varchar(19) stores a datetime as janv  1 2020 12:34P
-// in French. The plan stops before its first statement, and the column keeps
-// its type and value (stokaro/ptah#7458, stokaro/ptah#7489,
-// stokaro/ptah#7500, stokaro/ptah#7503).
+// holding 1234 as *, varchar(18) stores a datetime as Jan  1 2020 12:34P in
+// English, and binary(2) stores an int holding 70000 as 0x1170. The plan stops
+// before its first statement, and the column keeps its type and value. A
+// datetime under varchar is refused by a read of the rows, in the session's
+// language; under nvarchar, by its length.
 func TestCompatSQLServerFileCutsValues_FailurePath(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -251,13 +252,27 @@ func TestCompatSQLServerFileCutsValues_FailurePath(t *testing.T) {
 			want: "so the ALTER COLUMN stores each value cut to fit", text: "2020-01-01 00:00:00.0000000"},
 		{name: "date under varchar(4)", held: "date", value: "'2020-01-01'", declared: "varchar(4)",
 			want: "whose values SQL Server writes as up to 10 characters, and is declared varchar(4)", text: "2020-01-01"},
-		{name: "datetime under the English length", held: "datetime", value: "'2020-01-01T12:34:00'", declared: "varchar(19)",
-			want: "whose values SQL Server writes as up to 25 characters, and is declared varchar(19)", text: "Jan  1 2020 12:34PM"},
+		{name: "datetime under one character less than its English text", held: "datetime", value: "'2020-01-01T12:34:00'",
+			declared: "varchar(18)",
+			want: "refusing a type change that writes each value as text in the session's language, cut to the length and to the code page " +
+				"of the database's default collation, while the table holds values it would change: " +
+				`column "n" of table "dbo.t" from DATETIME to varchar(18), ` +
+				"where 1 row holds a value whose text the new type does not hold",
+			text: "Jan  1 2020 12:34PM"},
+		{name: "datetime under nvarchar(19)", held: "datetime", value: "'2020-01-01T12:34:00'", declared: "nvarchar(19)",
+			want: "whose values SQL Server writes as up to 25 characters, and is declared nvarchar(19)", text: "Jan  1 2020 12:34PM"},
 		{name: "int under varchar(3)", held: "int", value: "1234", declared: "varchar(3)",
 			want: "whose values SQL Server writes as up to 11 characters, and is declared varchar(3), " +
 				"so the ALTER COLUMN stores * for a value that does not fit", text: "1234"},
 		{name: "smallint under char(5)", held: "smallint", value: "-12345", declared: "char(5)",
-			want: "whose values SQL Server writes as up to 6 characters, and is declared char(5)", text: "-12345"},
+			want: "whose values SQL Server writes as up to 6 characters, and is declared char(5), so the ALTER COLUMN stores * " +
+				"for a value that does not fit and SQL Server reports no error; declare a length of at least 6, or nchar(5), " +
+				"which refuses a value that does not fit", text: "-12345"},
+		{name: "int under binary(2)", held: "int", value: "70000", declared: "binary(2)",
+			want: "dbo.t.n holds INT, which SQL Server stores in 4 bytes, and is declared binary(2), so the ALTER COLUMN keeps " +
+				"the low 2 bytes of each value and SQL Server reports no error; declare a length of at least 4", text: "70000"},
+		{name: "smallint under varbinary(1)", held: "smallint", value: "300", declared: "varbinary(1)",
+			want: "dbo.t.n holds SMALLINT, which SQL Server stores in 2 bytes, and is declared varbinary(1)", text: "300"},
 		{name: "tinyint under varchar(2)", held: "tinyint", value: "255", declared: "varchar(2)",
 			want: "whose values SQL Server writes as up to 3 characters, and is declared varchar(2)", text: "255"},
 	}

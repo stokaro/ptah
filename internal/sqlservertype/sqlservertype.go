@@ -232,6 +232,27 @@ func TimeTextLength(typeName string) (int, bool) {
 // [TimeTextLength].
 const longestDateTimeText = 25
 
+// TextInSessionLanguage reports a datetime or smalldatetime held under a char
+// or varchar type declared. SQL Server writes such a value with the month name
+// of the session's language, and char and varchar count bytes in the code page
+// of the database's default collation, so whether a value keeps its text
+// depends on the session and the database rather than on the types. Measured
+// on SQL Server 2025 with a Bulgarian login, 2020-09-01 12:34 is written with
+// the nine Cyrillic letters of September in 25 characters, which a UTF-8
+// collation stores in 34 bytes, so varchar(25) keeps the first 16 characters,
+// and SQL_Latin1_General_CP1_CI_AS stores "?????????  1 2020 12:34PM" at any
+// length. A plan reads the rows in the session that runs it instead
+// (internal/typechange), and nchar(25) or nvarchar(25) holds the text of any
+// value in any language ([TimeTextLength]).
+func TextInSessionLanguage(held, declared string) bool {
+	switch Base(held) {
+	case "DATETIME", "SMALLDATETIME":
+		return familyOf(declared) == familyCharacter && Base(declared) != "TEXT"
+	default:
+		return false
+	}
+}
+
 // NumberTextLength answers the length of the longest text an ALTER COLUMN to
 // the char or varchar type declared writes for a value of held, an int,
 // smallint or tinyint, and false for any other pair. Measured on SQL Server
@@ -253,6 +274,146 @@ func NumberTextLength(held, declared string) (int, bool) {
 		return 3, true
 	default:
 		return 0, false
+	}
+}
+
+// NumberByteLength answers the bytes SQL Server stores an int, smallint,
+// tinyint or bigint in, and false for any other type. Measured on SQL Server
+// 2025, an ALTER COLUMN of such a column to a binary or varbinary type shorter
+// than this keeps the low bytes of each value with no error: 70000 under
+// binary(2) is 0x1170, 300 under binary(1) 0x2C, and 5000000000 under
+// binary(4) 0x2A05F200. A type of this length or longer keeps every value.
+func NumberByteLength(held string) (int, bool) {
+	switch strings.Join(strings.Fields(Base(held)), " ") {
+	case "TINYINT":
+		return 1, true
+	case "SMALLINT":
+		return 2, true
+	case "INT", "INTEGER":
+		return 4, true
+	case "BIGINT":
+		return 8, true
+	default:
+		return 0, false
+	}
+}
+
+// BinaryLength answers the length a binary or varbinary type is declared
+// with, and false for max, for a type with no length and for any other type.
+func BinaryLength(typeName string) (int, bool) {
+	switch strings.Join(strings.Fields(Base(typeName)), " ") {
+	case "BINARY", "VARBINARY", "BINARY VARYING":
+	default:
+		return 0, false
+	}
+	_, arguments, found := strings.Cut(typeName, "(")
+	if !found {
+		return 0, false
+	}
+	length, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(arguments), ")")))
+	return length, err == nil
+}
+
+// Unalterable is how SQL Server answers an ALTER COLUMN it refuses after a
+// plan has started ([UnalterableChange]).
+type Unalterable int
+
+const (
+	// Alterable is a change SQL Server makes in place.
+	Alterable Unalterable = iota
+	// RowversionRetyped is a rowversion column given another type, which SQL
+	// Server refuses with Msg 4928.
+	RowversionRetyped
+	// RowversionDeclared is a column of another type given a rowversion,
+	// which SQL Server refuses with Msg 4927.
+	RowversionDeclared
+	// LargeObjectRetyped is a text, ntext or image column given another of
+	// the three, which SQL Server refuses with Msg 4927.
+	LargeObjectRetyped
+)
+
+// HeldOf is the type a column holds, for [UnalterableChange], from the type
+// the catalog read (read) and the left side of the comparison's change
+// (changed). The change names a rowversion as the server holds it: a read of a
+// server keeps TIMESTAMP, and a comparison of two files writes the DATETIME2
+// a portable timestamp declares, where the catalog's word is timestamp in both.
+// For any other type the change may name only the family, varchar for a text
+// column, so the catalog's type is taken where it is of the change's family.
+// A portable text, whose column is NVARCHAR(MAX), is not, and the change is
+// taken.
+func HeldOf(read, changed string) string {
+	read, changed = strings.TrimSpace(read), strings.TrimSpace(changed)
+	switch {
+	case Rowversion(changed), Rowversion(read), read == "":
+		return changed
+	case changed == "" || familyOf(read) == familyOf(changed):
+		return read
+	default:
+		return changed
+	}
+}
+
+// UnalterableChange answers how SQL Server refuses an ALTER COLUMN of a column
+// holding current to declared, and [Alterable] for a change it makes. Measured
+// on SQL Server 2025: a rowversion column changed to datetime2 or binary(8)
+// fails with Msg 4928, an int changed to rowversion with Msg 4927, and every
+// change between text, ntext and image with Msg 4927. current is the type the
+// server holds ([HeldOf]). The planner refuses such a change by name, and the
+// comparison reads no values for it (migration/schemadiff), so the two agree.
+func UnalterableChange(current, declared string) Unalterable {
+	switch {
+	case Rowversion(current) && !Rowversion(declared):
+		return RowversionRetyped
+	case Rowversion(declared) && !Rowversion(current):
+		return RowversionDeclared
+	case largeObject(current) && largeObject(declared) && Base(current) != Base(declared):
+		return LargeObjectRetyped
+	default:
+		return Alterable
+	}
+}
+
+// LargeObjectSteps answers the types an ALTER COLUMN from the large object
+// type current reaches declared through, one change each, and false where no
+// chain of ALTER COLUMN reaches it. Measured on SQL Server 2025: text takes
+// ntext through varchar(max), ntext takes text through nvarchar(max), and
+// image takes text through varbinary(max) and varchar(max), and ntext through
+// varbinary(max) and nvarchar(max). Neither varchar(max) nor nvarchar(max)
+// takes varbinary(max) (Msg 257), so text and ntext reach image only through
+// CONVERT.
+func LargeObjectSteps(current, declared string) ([]string, bool) {
+	steps, found := largeObjectSteps[[2]string{Base(current), Base(declared)}]
+	return steps, found
+}
+
+var largeObjectSteps = map[[2]string][]string{
+	{"TEXT", "NTEXT"}:  {"varchar(max)"},
+	{"NTEXT", "TEXT"}:  {"nvarchar(max)"},
+	{"IMAGE", "TEXT"}:  {"varbinary(max)", "varchar(max)"},
+	{"IMAGE", "NTEXT"}: {"varbinary(max)", "nvarchar(max)"},
+}
+
+func largeObject(typeName string) bool {
+	switch Base(typeName) {
+	case "TEXT", "NTEXT", "IMAGE":
+		return true
+	default:
+		return false
+	}
+}
+
+// NationalOf is the national character type of the same kind as the char or
+// varchar type typeName, with its length: nchar(5) for char(5) and
+// nvarchar(5) for varchar(5). Any other type is answered as it is.
+func NationalOf(typeName string) string {
+	trimmed := strings.TrimSpace(typeName)
+	switch strings.Join(strings.Fields(Base(trimmed)), " ") {
+	case "CHAR", "CHARACTER":
+		return replaceTypeName(trimmed, "nchar")
+	case "VARCHAR", "CHAR VARYING", "CHARACTER VARYING":
+		return replaceTypeName(trimmed, "nvarchar")
+	default:
+		return trimmed
 	}
 }
 

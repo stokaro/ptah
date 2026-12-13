@@ -278,6 +278,8 @@ func TestEngineLoses_HappyPath(t *testing.T) {
 		{"SQL Server's nvarchar under varchar", sqlServerEngine, "NVARCHAR(20)", "varchar(20)", typechange.Loss{Kind: typechange.LossCharacters}},
 		{"SQL Server's nchar under char", sqlServerEngine, "nchar(5)", "char(5)", typechange.Loss{Kind: typechange.LossCharacters}},
 		{"SQL Server's nvarchar(max) under text", sqlServerEngine, "nvarchar(max)", "text", typechange.Loss{Kind: typechange.LossCharacters}},
+		{"SQL Server's datetime under varchar", sqlServerEngine, "datetime", "varchar(34)", typechange.Loss{Kind: typechange.LossTimeText}},
+		{"SQL Server's smalldatetime under char", sqlServerEngine, "SMALLDATETIME", "char(25)", typechange.Loss{Kind: typechange.LossTimeText}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -304,6 +306,8 @@ func TestEngineLoses_FailurePath(t *testing.T) {
 		{"SQL Server's varchar under nvarchar", sqlServerEngine, "varchar(20)", "nvarchar(20)"},
 		{"SQL Server's nvarchar under a longer nvarchar", sqlServerEngine, "nvarchar(20)", "nvarchar(40)"},
 		{"nvarchar under varchar where the engine holds no code page", postgresEngine, "nvarchar(20)", "varchar(20)"},
+		{"SQL Server's datetime under nvarchar", sqlServerEngine, "datetime", "nvarchar(25)"},
+		{"a datetime under varchar where the engine holds no code page", postgresEngine, "datetime", "varchar(34)"},
 		{"an array of arrays under an array", clickHouseEngine, "Array(Array(Decimal(8, 3)))", "Array(Decimal(8, 1))"},
 		{"more fractional-second digits", postgresEngine, "timestamp(0)", "timestamp(6)"},
 		{"a zone added", postgresEngine, "timestamp", "timestamptz"},

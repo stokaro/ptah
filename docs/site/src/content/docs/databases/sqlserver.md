@@ -850,10 +850,17 @@ CREATE NONCLUSTERED INDEX [order_totals_orders] ON [dbo].[order_totals] ([orders
 
 The view keeps `SCHEMABINDING` and `VIEW_METADATA` in the order written.
 `ENCRYPTION` is refused, because the server then reports no body to compare.
-A connected database that holds a view created `WITH ENCRYPTION` is refused by
-name when it is read, for the same reason, and so is one holding a view the
-connection may select from but lacks `VIEW DEFINITION` on, with the permission
-to grant.
+
+A view in the schemas a read covers whose definition the server does not answer,
+one created `WITH ENCRYPTION` or one the connection may select from but lacks
+`VIEW DEFINITION` on, is read without a body. `ptah db read` and
+`ptah-compat schema inspect` go on, write no statement for the view, and name it
+and the reason on stderr. A command that compares the database with a desired
+schema refuses the run while the view is part of it, because it cannot tell
+whether the view matches; the refusal names the view, and an exclusion such as
+`--exclude dbo.ve` or `--exclude '*.ve'` lets the run go on. `ptah db drop-all`
+drops tables and leaves views, so such a view does not stop it.
+
 `CLUSTERED` is kept on the index, and a connected database reports it back.
 Ptah creates a view's indexes after the view, with its clustered index first:
 the server refuses any other index on a view that has no unique clustered index
@@ -1378,7 +1385,9 @@ A word the server also takes as a type of its own matches the column it builds f
 other column plans a change: `varchar(max)` declared `text`, `tinyint` declared `boolean`,
 and `datetime2(3)` declared `timestamp`, which writes `datetime2`. A `rowversion`,
 which the server builds from the word `timestamp` and the catalog names
-`timestamp`, does not match a declared `timestamp` either: it holds no time.
+`timestamp`, does not match a declared `timestamp` either: it holds no time. The
+change is refused before any statement, since the server refuses any change of
+the type of a `rowversion` column, as described below.
 An integer-to-`bit` change is rated destructive because values outside
 `0` and `1` collapse, and while a row holds such a value, `ptah schema plan` and
 `ptah schema apply` refuse it; see
@@ -1426,18 +1435,46 @@ byte.
 A date or time changed to a character type with a stated length is refused
 when the type is shorter than the text the server writes for the value, such as
 `varchar(4)` over a `date`, which needs 10 characters. A `datetime` or
-`smalldatetime` is written with the month name of the session's language, so it
-needs 25 characters: 19 in English, `janv  1 2020 12:34PM` in French, and up to 25
-in Bulgarian. An `int`, `smallint` or `tinyint` changed to a `char(n)` or
-`varchar(n)` shorter than its longest value, 11, 6 or 3 characters, is refused,
-because the server stores `*` for a value that does not fit; under `nchar(n)` or
-`nvarchar(n)` the server refuses such a value, and the change is planned.
+`smalldatetime` is written with the month name of the session's language: 19
+characters in English, `janv  1 2020 12:34PM` in French, and 25 in Bulgarian,
+whose month names are Cyrillic.
 
-Three changes the server refuses after the plan has started are refused before any
-statement: a change to a `rowversion` (`Msg 4927`), a change of a `rowversion`
-column (`Msg 4928`), and an `ntext` column declared `text` (`Msg 4927`). The refusal
-names the remedy: add a new column in place of the old one, or declare
-`nvarchar(max)` in a change of its own before `text`.
+Under `nchar(n)` or `nvarchar(n)` the length
+counts characters, so 25 holds the text in any language and a shorter length is
+refused. Under `char(n)` or `varchar(n)` the length counts bytes in the code page
+of the database's default collation: the Bulgarian text takes 34 bytes under a
+UTF-8 collation, and a code page without Cyrillic letters stores each one as `?`
+at any length. So the plan reads the rows in the session that runs it, and a row
+whose text the type would not hold refuses the change, naming `nchar(25)` and
+`nvarchar(25)` as the types that hold the text in any language. The server makes
+each of these changes with no error.
+
+An `int`, `smallint` or `tinyint` changed to a `char(n)` or `varchar(n)` shorter
+than its longest value, 11, 6 or 3 characters, is refused, because the server
+stores `*` for a value that does not fit; the refusal names the national type of
+the same length, such as `nchar(5)` for `char(5)`, under which the server refuses
+such a value. An integer changed to a `binary(n)` or `varbinary(n)` shorter than
+its storage size, 1, 2, 4 or 8 bytes for `tinyint`, `smallint`, `int` and
+`bigint`, is refused too: the server keeps the low bytes of each value with no
+error, so an `int` holding 70000 under `binary(2)` reads `0x1170`.
+
+Changes the server refuses after the plan has started are refused before any
+statement, and each refusal names its remedy, with the statements where it is a
+migration written by hand:
+
+- a change of a column to a `rowversion` (`Msg 4927`): drop the column and add a
+  `rowversion` column in its place, which the server fills with new values;
+- a change of the type of a `rowversion` column (`Msg 4928`): add a column of the
+  new type, copy the values where it takes a rowversion, as `binary(8)` and
+  `bigint` do, drop the `rowversion` column and rename the new one;
+- a change of the nullability of a `rowversion` column (`Msg 4927`): drop the
+  column and add it again;
+- a change between `text`, `ntext` and `image` (`Msg 4927`): declare
+  `nvarchar(max)` before `text` for an `ntext` column, `varchar(max)` before
+  `ntext` for a `text` column, and `varbinary(max)` and then `varchar(max)` or
+  `nvarchar(max)` for an `image` column, each in a change of its own. The server
+  converts `text` and `ntext` to bytes only through `CONVERT`, so a change to
+  `image` is a migration written by hand.
 
 Three types have a second name, and each is compared by the name the catalog
 reports: `rowversion` is `timestamp`, `sysname` is `nvarchar(128)`, and `dec` is
@@ -1525,7 +1562,8 @@ it back: `ENCRYPTION`, `NATIVE_COMPILATION`, `INLINE` and `FOR REPLICATION`
 among them. A SQL schema file that writes one is refused when it is read, and
 so is a database holding a routine created with `ENCRYPTION`,
 `NATIVE_COMPILATION` or an explicit `INLINE` setting, `INLINE = OFF` included;
-the refusal names the routine. `CALLED ON NULL INPUT`, the default, is accepted.
+the refusal names the routine. A routine the connection lacks `VIEW DEFINITION`
+on is refused by name too, with the permission to grant. `CALLED ON NULL INPUT`, the default, is accepted.
 
 T-SQL has no volatility clause. SQL Server judges a function deterministic
 from its body and `SCHEMABINDING`, and no declaration states that verdict, so

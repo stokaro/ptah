@@ -1811,7 +1811,16 @@ type columnBaseTypes struct {
 // the reverse record: without its Unread, a change from real to text wrote a
 // down file that converted the text back with no check, and `migrations down`
 // rounded the values written since the up (stokaro/ptah#7416).
+//
+// A change the server refuses outright reads no values in either direction:
+// the planner refuses it by name before any statement runs
+// ([sqlservertype.UnalterableChange]), where a read of the rows would refuse it
+// first by a cast the server cannot make, such as a rowversion read as a time.
 func typeChangeRounding(change, dbRawType, renderedType, dialect string, baseTypes columnBaseTypes) (forward, reverse *difftypes.Rounding) {
+	if changed, _, found := strings.Cut(change, " -> "); found && comparisonOf(dialect).MapsPortableTypes &&
+		sqlservertype.UnalterableChange(sqlservertype.HeldOf(dbRawType, changed), renderedType) != sqlservertype.Alterable {
+		return nil, nil
+	}
 	before, after := typeChangeOperands(change, dbRawType, renderedType, dialect)
 	before = baseTypes.held.Resolve(builtInsOf(dialect), before)
 	after = baseTypes.declared.Resolve(builtInsOf(dialect), storedtype.Of(dialect, after))

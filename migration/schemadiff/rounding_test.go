@@ -232,3 +232,89 @@ func TestCompareColumn_NoRoundingWhereEveryDigitStays(t *testing.T) {
 		})
 	}
 }
+
+// TestCompareColumn_SQLServerTimeTextAsTheSessionWritesIt holds a datetime and a
+// smalldatetime put under a char or varchar declared for SQL Server. The server
+// writes each value in the session's language, and the column holds bytes of the
+// database's code page, so the change is marked for the plan's read of the rows,
+// whatever its length. Measured on SQL Server 2025 with a Bulgarian login, a UTF-8
+// collation keeps 16 characters of 2020-09-01 12:34 under varchar(25). A portable
+// varchar renders as nvarchar, which counts characters, and carries no record.
+func TestCompareColumn_SQLServerTimeTextAsTheSessionWritesIt(t *testing.T) {
+	tests := []struct {
+		held     string
+		declared string
+		verbatim bool
+		want     *difftypes.Rounding
+	}{
+		{"DATETIME", "varchar(34)", true, &difftypes.Rounding{HeldType: "DATETIME", DeclaredType: "varchar(34)"}},
+		{"SMALLDATETIME", "char(25)", true, &difftypes.Rounding{HeldType: "SMALLDATETIME", DeclaredType: "char(25)"}},
+		{"DATETIME", "nvarchar(25)", true, nil},
+		{"DATETIME", "varchar(34)", false, nil},
+	}
+	for _, test := range tests {
+		t.Run(test.held+" under "+test.declared, func(t *testing.T) {
+			c := qt.New(t)
+			declaration := temporalDeclaration(test.declared)
+			declaration.Fields[0].TypeIsDeclaredText = test.verbatim
+
+			diff, err := schemadiff.CompareWithDialect(c.Context(), declaration, heldTemporalColumn(test.held), "sqlserver",
+				builtintest.Runtime())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.TablesModified, qt.HasLen, 1)
+			c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
+			c.Assert(diff.TablesModified[0].ColumnsModified[0].Rounding, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestCompareColumn_SQLServerUnalterableReadsNoValues holds the changes SQL
+// Server refuses with Msg 4927 or 4928, each read from a server. The planner
+// refuses each by name, so the comparison marks none for a read of the rows,
+// whose cast would fail first: a rowversion read as a time is Msg 529.
+func TestCompareColumn_SQLServerUnalterableReadsNoValues(t *testing.T) {
+	tests := []struct{ held, declared string }{
+		{"timestamp", "datetime2(6)"},
+		{"timestamp", "int"},
+		{"int", "rowversion"},
+		{"text", "image"},
+		{"ntext", "text"},
+	}
+	for _, test := range tests {
+		t.Run(test.held+" to "+test.declared, func(t *testing.T) {
+			c := qt.New(t)
+			declaration := temporalDeclaration(test.declared)
+			declaration.Fields[0].TypeIsDeclaredText = true
+			served := heldTemporalColumn(test.held)
+			served.Tables[0].Columns[0].TypeIsDeclaredText = true
+
+			diff, err := schemadiff.CompareWithDialect(c.Context(), declaration, served, "sqlserver", builtintest.Runtime())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.TablesModified, qt.HasLen, 1)
+			c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
+			column := diff.TablesModified[0].ColumnsModified[0]
+			c.Assert(column.Changes["type"], qt.Not(qt.Equals), "")
+			c.Assert(column.Rounding, qt.IsNil)
+			c.Assert(column.ReverseRounding, qt.IsNil)
+		})
+	}
+}
+
+// TestCompareColumn_SQLServerPortableTimestampReadsValues is the control: in a
+// comparison of two files a portable timestamp declares a DATETIME2, which
+// datetime2(3) rounds, so the change is marked for a read of the rows.
+func TestCompareColumn_SQLServerPortableTimestampReadsValues(t *testing.T) {
+	c := qt.New(t)
+	declaration := temporalDeclaration("datetime2(3)")
+	declaration.Fields[0].TypeIsDeclaredText = true
+
+	diff, err := schemadiff.CompareWithDialect(c.Context(), declaration, heldTemporalColumn("timestamp"), "sqlserver",
+		builtintest.Runtime())
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.TablesModified, qt.HasLen, 1)
+	c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
+	c.Assert(diff.TablesModified[0].ColumnsModified[0].Rounding, qt.Not(qt.IsNil))
+}
