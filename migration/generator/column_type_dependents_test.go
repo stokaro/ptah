@@ -1275,7 +1275,9 @@ func TestColumnTypeChangeUnderServerNamedForeignKeyTwins_HappyPath(t *testing.T)
 // Each drop finds its key by the table it references as well as by its
 // columns, and counts no twin: the key to the other table is not one. Found
 // by the columns alone, both lookups take the key to s1.u, the second finds
-// two, and the migration stops halfway.
+// two, and the migration stops halfway. The key to dbo.u is disabled, and the
+// declaration of the key to u takes its state, never that of the key to s1.u
+// the database lists first.
 func TestColumnTypeChangeUnderServerNamedForeignKeysToTwoTables_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	desired, current := widenedKeyTables(false)
@@ -1288,15 +1290,17 @@ func TestColumnTypeChangeUnderServerNamedForeignKeysToTwoTables_HappyPath(t *tes
 	current.Tables = append(current.Tables, catalog.Table{Name: "u", Schema: "s1", Columns: []catalog.Column{
 		{Name: "code", DataType: "NVARCHAR", ColumnType: "NVARCHAR(10)", IsNullable: "NO", IsPrimaryKey: true, TypeIsDeclaredText: true},
 	}})
-	current.Constraints = []catalog.Constraint{
-		heldForeignKey("FK__t__code__4AB81AF0", "u", true), heldForeignKey("FK__t__code__5BC9C9F1", "s1.u", true),
-	}
+	toU := heldForeignKey("FK__t__code__4AB81AF0", "u", true)
+	toU.Disabled, toU.NotValid = true, true
+	current.Constraints = []catalog.Constraint{heldForeignKey("FK__t__code__5BC9C9F1", "s1.u", true), toU}
 
 	plan := planBothWays(c, platform.SQLServer, desired, current)
 
 	c.Assert(foreignKeyLookups(plan.Forward.Nodes), qt.DeepEquals, []string{
 		"FK__t__code__4AB81AF0 (code) REFERENCES u", "FK__t__code__5BC9C9F1 (code) REFERENCES s1.u",
 	})
+	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.Contains, "disable unnamed FOREIGN KEY (code) REFERENCES u")
+	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.Not(qt.Contains), "disable unnamed FOREIGN KEY (code) REFERENCES s1.u")
 }
 
 // TestColumnTypeChangeUnderAUserNamedKeyBesideAServerNamedTwin_HappyPath
