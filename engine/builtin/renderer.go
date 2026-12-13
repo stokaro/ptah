@@ -1764,6 +1764,9 @@ func prepareDatabaseForRendering(
 			return schemamodel.Database{}, err
 		}
 	}
+	if err := validateConstraintTables(prepared, dialect); err != nil {
+		return schemamodel.Database{}, err
+	}
 	constraintKeys, err := prepareForeignKeyConstraints(prepared.Constraints, dialect, caps)
 	if err != nil {
 		return schemamodel.Database{}, err
@@ -3310,6 +3313,32 @@ func (v foreignKeyValidation) constraintKeys() ([]foreignKeyBinding, error) {
 func referencesUndescribedSchema(database schemamodel.Database, dialect, reference string, scope tablelookup.Scope) bool {
 	_, outside := foreignkeyscope.Outside(database, dialect, reference, scope.DefaultSchema)
 	return outside
+}
+
+// validateConstraintTables refuses a constraint whose table names no table the
+// schema declares. A render writes a primary key, unique key or CHECK inside
+// the CREATE TABLE of its table, matched as [constraintOwnerTable] matches it,
+// so without the refusal the constraint is in no statement and the render
+// says nothing: a YAML constraint naming ITEMS for items, or a table of
+// another file that was never added to the sources. A composite merges its
+// sources before the render, so a table another source declares is found.
+// The foreign key validation refuses a foreign key in its own words, so it is
+// left to it.
+func validateConstraintTables(database schemamodel.Database, dialect string) error {
+	for _, constraint := range database.Constraints {
+		if constraint.Table == "" || schemaprep.IsForeignKeyConstraint(constraint) ||
+			constraintOwnerTable(database.Tables, constraint) != nil {
+			continue
+		}
+		return &ptaherr.RenderError{
+			Dialect: dialect,
+			Err:     ptaherr.ErrInvalidSchemaDiff,
+			Message: fmt.Sprintf("constraint %q names table %q, which the schema does not declare; "+
+				"a table is named as the schema declares it, letter case and schema included",
+				constraint.Name, constraint.Table),
+		}
+	}
+	return nil
 }
 
 func isEmbeddedHelperStruct(embeddedFields []schemamodel.EmbeddedField, structName string) bool {
