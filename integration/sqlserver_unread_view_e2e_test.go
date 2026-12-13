@@ -295,6 +295,37 @@ func TestCompatSchemaApplySQLServerEncryptedViewOnTheCurrentSide_FailurePath(t *
 	c.Assert(sqlServerNVarcharLength(c, current), qt.Equals, 20)
 }
 
+// TestSchemaReportsSQLServerBesideAnEncryptedView_HappyPath runs each native
+// verb that only reports on a database holding the encrypted ve. No grant
+// makes the view readable and none of the verbs takes a selection, so each
+// goes on: it exits 0, writes its report, and a note names the view and says
+// what the report lacks for it. Refused, each exits 2 on any database that
+// holds an encrypted view.
+func TestSchemaReportsSQLServerBesideAnEncryptedView_HappyPath(t *testing.T) {
+	tests := []struct {
+		verb   string
+		lacks  string
+		report string
+	}{
+		{verb: "stats", lacks: "which the counts below leave out", report: "ptah_schema_"},
+		{verb: "security", lacks: "whose body and grants this report does not analyze", report: "0 error, 0 warning"},
+		{verb: "lineage", lacks: "whose columns this lineage does not trace", report: "No view or routine columns to trace."},
+	}
+	for _, test := range tests {
+		t.Run(test.verb, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c, sqlServerEncryptedViewSetup...)
+
+			run := runPtahIn(c, "schema", test.verb, "--db-url", database)
+
+			c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+			c.Assert(run.Stderr, qt.Contains, "note: 1 view this read holds no definition of, "+test.lacks+
+				": dbo.ve: it is created WITH ENCRYPTION")
+			c.Assert(run.Stdout, qt.Contains, test.report)
+		})
+	}
+}
+
 // TestSQLServerCheckpointOfAnEncryptedView_FailurePath writes a checkpoint of
 // a history that creates an encrypted view, with each binary. The replayed
 // read holds no definition of the view, and a checkpoint made from it would

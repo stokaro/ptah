@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemalineage"
 	"ptah.run/internal/schemaload"
+	"ptah.run/internal/unreadviews"
 )
 
 const (
@@ -215,6 +216,10 @@ func runSchemaLineageLive(cmd *cobra.Command, opts schemaLineageOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("read database schema: %w", err))
 	}
+	// The lineage only reads and writes nothing derived from the database, so
+	// a view the read holds no definition of is noted rather than refused, and
+	// the note says the lineage traces nothing through it.
+	live = unreadviews.ReportedWith(cmd.ErrOrStderr(), live, "whose columns this lineage does not trace")
 	// The dialect the server reports rather than the flag: a lineage traced
 	// against a live database is about that database, and a routine body is
 	// read by its own engine's parser.
