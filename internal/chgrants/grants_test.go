@@ -12,7 +12,7 @@ import (
 // and 26.11 for a user and its enabled roles, and returns the DROP privileges
 // no grantee gives on every object of the dev database.
 func TestMissingDrops(t *testing.T) {
-	all := []string{"DROP TABLE", "DROP VIEW", "DROP DICTIONARY"}
+	all := []string{"DROP TABLE", "DROP DICTIONARY"}
 	tests := []struct {
 		name     string
 		grantees [][]string
@@ -66,8 +66,8 @@ func TestMissingDrops(t *testing.T) {
 		},
 		{
 			name:     "a revoke whose object cannot be read takes what it names",
-			grantees: [][]string{{"GRANT DROP ON *.* TO dev", "REVOKE DROP VIEW ON pt*ah.* FROM dev"}},
-			want:     []string{"DROP VIEW"},
+			grantees: [][]string{{"GRANT DROP ON *.* TO dev", "REVOKE DROP DICTIONARY ON pt*ah.* FROM dev"}},
+			want:     []string{"DROP DICTIONARY"},
 		},
 		{
 			name:     "a revoke that cannot be read takes every privilege",
@@ -97,6 +97,14 @@ func TestMissingDrops(t *testing.T) {
 			want: []string{"DROP TABLE"},
 		},
 		{
+			name:     "a revoke of DROP VIEW alone, which DROP TABLE covers",
+			grantees: [][]string{{"GRANT DROP ON *.* TO dev", "REVOKE DROP VIEW ON ptah_dev.* FROM dev"}},
+		},
+		{
+			name:     "a revoke on a database named with an escaped backquote",
+			grantees: [][]string{{"GRANT DROP ON *.* TO dev", "REVOKE DROP TABLE ON `a\\`b`.* FROM dev"}},
+		},
+		{
 			name:     "a column list",
 			grantees: [][]string{{"GRANT SELECT(x, y), DROP ON ptah_dev.* TO dev"}},
 		},
@@ -120,6 +128,54 @@ func TestMissingDrops(t *testing.T) {
 	}
 }
 
+// The server escapes inside backquotes with a backslash and never doubles a
+// backquote: measured on 24.10 and 26.11, it prints the database ptah\dev as
+// `ptah\\dev` and a`b as `a\`b`. The check reads each name back as the
+// server does, so a grant or a revoke on such a database applies to it, and an
+// escaped backquote does not end the name.
+func TestMissingDropsReadsAnEscapedName(t *testing.T) {
+	tests := []struct {
+		name     string
+		database string
+		grantees [][]string
+		want     []string
+	}{
+		{
+			name:     "a revoke on a database named with a backslash",
+			database: `ptah\dev`,
+			grantees: [][]string{{"GRANT DROP ON *.* TO dev", "REVOKE DROP TABLE ON `ptah\\\\dev`.* FROM dev"}},
+			want:     []string{"DROP TABLE"},
+		},
+		{
+			name:     "a grant on a database named with a backslash",
+			database: `ptah\dev`,
+			grantees: [][]string{{"GRANT DROP TABLE, DROP DICTIONARY ON `ptah\\\\dev`.* TO dev"}},
+		},
+		{
+			name:     "a grant on a database named with a backquote",
+			database: "a`b",
+			grantees: [][]string{{"GRANT DROP TABLE, DROP DICTIONARY ON `a\\`b`.* TO dev"}},
+		},
+		{
+			name:     "a revoke on a database named with a backquote",
+			database: "a`b",
+			grantees: [][]string{{"GRANT DROP ON *.* TO dev", "REVOKE DROP DICTIONARY ON `a\\`b`.* FROM dev"}},
+			want:     []string{"DROP DICTIONARY"},
+		},
+		{
+			name:     "a doubled backquote reads as one, as the server reads it",
+			database: "a`b",
+			grantees: [][]string{{"GRANT DROP TABLE, DROP DICTIONARY ON `a``b`.* TO dev"}},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(chgrants.MissingDrops(test.database, test.grantees), qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // TestGrantedRoles returns the roles the role grants SHOW GRANTS prints give
 // the grantee, and nothing for a privilege grant.
 func TestGrantedRoles(t *testing.T) {
@@ -127,10 +183,10 @@ func TestGrantedRoles(t *testing.T) {
 
 	roles := chgrants.GrantedRoles([]string{
 		"GRANT SHOW, SELECT ON ptah_dev.* TO dev",
-		"GRANT dropper, `reader role` TO dev WITH ADMIN OPTION",
+		"GRANT dropper, `reader role`, `quote\\`role` TO dev WITH ADMIN OPTION",
 		"GRANT dropper TO dev",
 		"REVOKE DROP TABLE ON ptah_dev.t FROM dev",
 	})
 
-	c.Assert(roles, qt.DeepEquals, []string{"dropper", "reader role"})
+	c.Assert(roles, qt.DeepEquals, []string{"dropper", "reader role", "quote`role"})
 }

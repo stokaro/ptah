@@ -81,6 +81,10 @@ func clickHouseViewReaderQuery(
 	// empty answer is what a database of plain views gives.
 	case strings.Contains(query, "FROM system.view_refreshes"):
 		return dbtest.QueryResult{Columns: []string{"view"}}, nil
+	// A snapshot lists the objects of the database to find the ones the read
+	// does not describe. This database holds none.
+	case strings.Contains(query, "SELECT name, engine FROM system.tables"):
+		return dbtest.QueryResult{Columns: []string{"name", "engine"}}, nil
 	// The reader also describes roles and grants now that ClickHouse carries
 	// capability.RoleManagement. These tests are about views, so the catalogs
 	// answer empty rather than being left to the unexpected-query arm — which
@@ -331,15 +335,19 @@ func refreshCatalogQuery(failure error) dbtest.QueryHandler {
 // Which views refresh on a schedule is then unknown, so each view's schedule
 // is uninspected: never absent, which would plan a replacement of a view that
 // does refresh, and never a failed read of a schema that may hold no
-// refreshable view at all (stokaro/ptah#4278). The server answers an
-// invisible table as an unknown one, so both read the same way.
+// refreshable view at all (stokaro/ptah#4278). The reason says which answer
+// the server gave: a refusal of the account, which a grant lifts, or a server
+// without the table, which no grant does.
 func TestReaderReadSchema_AnUnreadableRefreshCatalogLeavesSchedulesUninspected(t *testing.T) {
 	for _, test := range []struct {
-		name    string
-		failure error
+		name       string
+		failure    error
+		wantReason string
 	}{
-		{"access denied", &clickhousedriver.Exception{Code: 497, Name: "ACCESS_DENIED", Message: "lowpriv: Not enough privileges."}},
-		{"unknown or invisible table", &clickhousedriver.Exception{Code: 60, Name: "UNKNOWN_TABLE", Message: "Table system.view_refreshes does not exist."}},
+		{"access denied", &clickhousedriver.Exception{Code: 497, Name: "ACCESS_DENIED", Message: "lowpriv: Not enough privileges."},
+			"the account may not read system.view_refreshes, so which views refresh on a schedule is unknown"},
+		{"unknown table", &clickhousedriver.Exception{Code: 60, Name: "UNKNOWN_TABLE", Message: "Table system.view_refreshes does not exist."},
+			"the server has no system.view_refreshes table, so which views refresh on a schedule is unknown"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -352,7 +360,7 @@ func TestReaderReadSchema_AnUnreadableRefreshCatalogLeavesSchedulesUninspected(t
 			c.Assert(schema.MatViews[0].Facets.IsZero(), qt.IsTrue)
 			knowledge := schema.FeatureCoverage.Lookup(chschema.RefreshKind, matViewSubject("user_counts"))
 			c.Assert(knowledge.State, qt.Equals, schemaext.Uninspected)
-			c.Assert(knowledge.Reason, qt.Contains, "may not read system.view_refreshes")
+			c.Assert(knowledge.Reason, qt.Equals, test.wantReason)
 		})
 	}
 }

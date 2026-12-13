@@ -644,11 +644,7 @@ func (w *Writer) checkDatabaseRealmPrivileges(ctx context.Context) error {
 		return fmt.Errorf("clickhouse: check database-realm cleanup privileges for %q: %w", w.schema, err)
 	}
 	if granted != 1 {
-		return fmt.Errorf(
-			"clickhouse: database-realm cleanup requires SHOW DATABASES, SHOW TABLES, "+
-				"DROP TABLE, DROP VIEW, and DROP DICTIONARY on %s.*",
-			quoteIdent(w.schema),
-		)
+		return fmt.Errorf("clickhouse: database-realm cleanup requires %s on %s.*", chgrants.Cleanup, quoteIdent(w.schema))
 	}
 	if err := w.db.QueryRowContext(ctx, databaseRealmGlobalPrivilegesQuery).Scan(&granted); err != nil {
 		return fmt.Errorf("clickhouse: check global catalog visibility: %w", err)

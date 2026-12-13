@@ -32,22 +32,28 @@ type catalogRead struct {
 // system.columns and system.settings, and is refused these with code 497
 // under the server's default access control
 // (select_from_system_db_requires_grant). The reader reports what such a
-// refusal hides as uninspected, and a checkpoint written from that read
-// leaves the skipping index out, or writes the view without its REFRESH
-// clause, and exits 0.
+// refusal hides as uninspected: a checkpoint refuses that read after the run,
+// and a plan from it leaves the skipping indexes and the refresh schedules
+// undecided. Refusing the session first saves the run.
 var catalogReads = []catalogRead{
 	{table: "system.data_skipping_indices", holds: "skipping indexes"},
 	{table: "system.view_refreshes", holds: "refresh schedules"},
 }
 
 // refuseUnreadableCatalog refuses a session whose user may not read a table of
-// [catalogReads], before the replay creates anything. A table the server does
-// not have holds nothing to read. The reader reads system.merge_tree_settings
+// [catalogReads], before the replay creates anything, unless the caller reads
+// nothing back after the run ([replay.Scope.ResultUnread]): validating or
+// linting a history reads no index and no schedule, and a user that may not
+// read these tables validates it as well as one that may. A table the server
+// does not have holds nothing to read. The reader reads system.merge_tree_settings
 // and system.server_settings only for a nullable sorting key or a Replicated
 // engine without arguments; a refused read of those fails the run with the
 // server's message, and the cleanup after it still runs, so they are not
 // checked here.
-func refuseUnreadableCatalog(ctx context.Context, session replay.Session) error {
+func refuseUnreadableCatalog(ctx context.Context, session replay.Session, scope replay.Scope) error {
+	if scope.ResultUnread {
+		return nil
+	}
 	var tables, holds []string
 	for _, read := range catalogReads {
 		var rows uint64

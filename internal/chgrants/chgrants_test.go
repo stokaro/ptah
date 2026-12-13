@@ -14,5 +14,5 @@ func TestCheckCleanup(t *testing.T) {
 	c := qt.New(t)
 
 	c.Assert(chgrants.CheckCleanup("`dev`"), qt.Equals,
-		"CHECK GRANT SHOW DATABASES, SHOW TABLES, DROP TABLE, DROP VIEW, DROP DICTIONARY ON `dev`.*")
+		"CHECK GRANT SHOW DATABASES, SHOW TABLES, DROP TABLE, DROP DICTIONARY ON `dev`.*")
 }

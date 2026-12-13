@@ -25,8 +25,12 @@ package readscope
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
+	"sync"
 
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
 )
 
@@ -121,6 +125,101 @@ var ErrSnapshotIncomplete = errors.New("a snapshot of the database would leave o
 func IsSnapshot(ctx context.Context) bool {
 	snapshot, _ := ctx.Value(snapshotKey{}).(bool)
 	return snapshot
+}
+
+type heldKey struct{}
+
+// HeldObjects is the record of a read told which objects the server held
+// before the run ([Held]): the ones the read left out. Its methods are safe
+// for concurrent use, since a reader may read parts of a database at once.
+type HeldObjects struct {
+	held     map[objectidentity.Key]bool
+	mu       sync.Mutex
+	leftOut  []objectidentity.ID
+	recorded map[objectidentity.Key]bool
+}
+
+// Held returns ctx saying that the server held subjects before the run, and
+// the record of what a read under it leaves out. A read marked [Snapshot]
+// describes what the run built, so it leaves such an object out and answers
+// for none of them: a checkpoint writes what its replay created, and an object
+// that belongs to the server rather than to the database, such as a
+// ClickHouse workload entity, survives the reset of the database the replay
+// runs on. The caller names what the read left out from the record.
+func Held(ctx context.Context, subjects []objectidentity.ID) (context.Context, *HeldObjects) {
+	record := &HeldObjects{held: make(map[objectidentity.Key]bool, len(subjects)), recorded: make(map[objectidentity.Key]bool)}
+	for _, subject := range subjects {
+		record.held[subject.Key()] = true
+	}
+	return context.WithValue(ctx, heldKey{}, record), record
+}
+
+// LeaveOut reports whether ctx carries [Held] naming subject, and if it does,
+// records that the read left subject out. A reader calls it for each object
+// of a kind that belongs to the server, and leaves out the ones it answers
+// true for.
+func LeaveOut(ctx context.Context, subject objectidentity.ID) bool {
+	record, _ := ctx.Value(heldKey{}).(*HeldObjects)
+	if record == nil || !record.held[subject.Key()] {
+		return false
+	}
+	record.mu.Lock()
+	defer record.mu.Unlock()
+	if !record.recorded[subject.Key()] {
+		record.recorded[subject.Key()] = true
+		record.leftOut = append(record.leftOut, subject)
+	}
+	return true
+}
+
+// LeftOut returns the objects a read under [Held] left out, in the order the
+// read met them. A nil record has none.
+func (h *HeldObjects) LeftOut() []objectidentity.ID {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.leftOut)
+}
+
+// UnreadPart is a part of the database a read could not establish.
+type UnreadPart struct {
+	// Part names what the read left out, as "the roles".
+	Part string
+	// Reason says why, as "the account may not read the access catalog".
+	Reason string
+	// Grant is what lets the connection's user read the part, as "SELECT on
+	// mysql.*", and empty where no grant helps.
+	Grant string
+}
+
+// SnapshotIncomplete is the error a reader whose read is marked [Snapshot]
+// returns when the read could not establish parts, each reader with the same
+// shape: engine, [ErrSnapshotIncomplete], then each part with its reason and
+// the grant to the connection's user that lets it read the part. It returns
+// nil when parts is empty.
+func SnapshotIncomplete(engine string, parts []UnreadPart) error {
+	if len(parts) == 0 {
+		return nil
+	}
+	described := make([]string, len(parts))
+	for i, part := range parts {
+		described[i] = part.Part + " (" + part.Reason
+		if part.Grant != "" {
+			described[i] += "; grant " + part.Grant + " to the connection's user"
+		}
+		described[i] += ")"
+	}
+	return fmt.Errorf("%s: %w: %s", engine, ErrSnapshotIncomplete, JoinNames(described))
+}
+
+// JoinNames joins names as a list in prose: "a", "a and b", "a, b and c".
+func JoinNames(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 type builtKey struct{}

@@ -88,8 +88,7 @@ type sqlMockExec struct {
 func TestWriterDropDatabaseRealm_DropsPersistentObjectsInDependencyOrder(t *testing.T) {
 	c := qt.New(t)
 	database := "analytics`realm"
-	privilegesQuery := "CHECK GRANT SHOW DATABASES, SHOW TABLES, DROP TABLE, DROP VIEW, " +
-		"DROP DICTIONARY ON `analytics``realm`.*"
+	privilegesQuery := "CHECK GRANT SHOW DATABASES, SHOW TABLES, DROP TABLE, DROP DICTIONARY ON `analytics``realm`.*"
 	queryArgs := []driver.NamedValue{{Ordinal: 1, Value: database}}
 	objects := [][]string{
 		{".inner_id.u1", "MergeTree", "CREATE TABLE `analytics``realm`.`.inner_id.u1` (id UInt64) ENGINE = MergeTree ORDER BY id"},
@@ -643,8 +642,7 @@ func TestWriterDropDatabaseRealm_DryRunNeedsNoDatabase(t *testing.T) {
 }
 
 func databaseRealmPrivilegesQuery(database string) string {
-	return "CHECK GRANT SHOW DATABASES, SHOW TABLES, DROP TABLE, DROP VIEW, " +
-		"DROP DICTIONARY ON `" + database + "`.*"
+	return "CHECK GRANT SHOW DATABASES, SHOW TABLES, DROP TABLE, DROP DICTIONARY ON `" + database + "`.*"
 }
 
 func databaseRealmGrantedQuery(privilegesQuery string) sqlMockQuery {
@@ -811,7 +809,7 @@ func TestWriterDropDatabaseRealm_UsesTheSuppliedCapabilitySet(t *testing.T) {
 			caps:    capability.ClickHouse2411(),
 			then:    deniedPrivileges,
 			wantErr: "clickhouse: database-realm cleanup requires SHOW DATABASES, SHOW TABLES, " +
-				"DROP TABLE, DROP VIEW, and DROP DICTIONARY on .*",
+				"DROP TABLE, DROP DICTIONARY on .*",
 		},
 		{
 			// And the mirror: a modern banner with a set below the step is

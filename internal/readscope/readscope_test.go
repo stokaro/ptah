@@ -6,6 +6,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/objectidentity"
 	"ptah.run/internal/readscope"
 )
 
@@ -46,6 +47,32 @@ func TestIsSnapshot(t *testing.T) {
 			c.Assert(readscope.IsSnapshot(test.ctx), qt.Equals, test.wanted)
 		})
 	}
+}
+
+// LeaveOut answers true for an object ctx says the server held, and the
+// record names each such object once, in the order the read met it.
+func TestLeaveOut(t *testing.T) {
+	c := qt.New(t)
+	all := objectidentity.ID{Kind: "ptah.run/clickhouse/workload-entity", Name: objectidentity.Part{Source: "all", Normalized: "all"}}
+	io := objectidentity.ID{Kind: "ptah.run/clickhouse/workload-entity", Name: objectidentity.Part{Source: "io", Normalized: "io"}}
+	built := objectidentity.ID{Kind: "ptah.run/clickhouse/workload-entity", Name: objectidentity.Part{Source: "built", Normalized: "built"}}
+	ctx, record := readscope.Held(t.Context(), []objectidentity.ID{all, io})
+
+	answers := []bool{
+		readscope.LeaveOut(ctx, io), readscope.LeaveOut(ctx, built), readscope.LeaveOut(ctx, all), readscope.LeaveOut(ctx, io),
+		readscope.LeaveOut(t.Context(), all),
+	}
+
+	c.Assert(answers, qt.DeepEquals, []bool{true, false, true, true, false})
+	c.Assert(record.LeftOut(), qt.DeepEquals, []objectidentity.ID{io, all})
+}
+
+// A record no read was told about names nothing.
+func TestHeldObjectsLeftOut_NilRecord(t *testing.T) {
+	c := qt.New(t)
+	var record *readscope.HeldObjects
+
+	c.Assert(record.LeftOut(), qt.IsNil)
 }
 
 func TestIsBuilt(t *testing.T) {

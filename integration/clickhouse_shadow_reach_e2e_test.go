@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,8 +15,12 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/atlascompat"
+	"ptah.run/core/platform"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
+	"ptah.run/internal/sqlident"
+	"ptah.run/migration/migrationfile"
 )
 
 // A shadow replay runs a migration directory on a scratch database of a
@@ -1858,7 +1863,8 @@ func TestCheckpointShadowRefusesALimitThatLeavesResidueE2E(t *testing.T) {
 }
 
 // dropSizeHistory is a history of 30 tables with a row in each, and a
-// materialized view that stores what one of them is given.
+// materialized view that stores what one of them is given, in the storage Ptah
+// gives a view, so a checkpoint writes it.
 func dropSizeHistory() [][]string {
 	tables := make([]string, 0, 31)
 	rows := make([]string, 0, 30)
@@ -1866,7 +1872,7 @@ func dropSizeHistory() [][]string {
 		tables = append(tables, fmt.Sprintf("CREATE TABLE t%d (s String) ENGINE = MergeTree ORDER BY s", index))
 		rows = append(rows, fmt.Sprintf("INSERT INTO t%d VALUES ('a')", index))
 	}
-	tables = append(tables, "CREATE MATERIALIZED VIEW mv ENGINE = MergeTree ORDER BY s AS SELECT s FROM t0")
+	tables = append(tables, "CREATE MATERIALIZED VIEW mv ENGINE = MergeTree ORDER BY tuple() AS SELECT s FROM t0")
 	return [][]string{tables, rows}
 }
 
@@ -2087,6 +2093,99 @@ func TestCheckpointShadowRefusesAQuotedGrantThatCannotDropE2E(t *testing.T) {
 	}
 }
 
+// The server escapes inside backquotes with a backslash and never doubles a
+// backquote: on 24.10 and 26.11 SHOW GRANTS prints the database <dev>\x as
+// `<dev>\\x`. A user whose DROP on every database is revoked on such a dev
+// database is refused before the history runs, on both lines, and the
+// database stays empty. Read with the escape kept, the 24.10 check finds the
+// revoke on another database: the replay runs, the cleanup fails with code
+// 497, and the history's tables stay.
+func TestCheckpointShadowRefusesARevokeOnAnEscapedNameE2E(t *testing.T) {
+	escapedRevoke := slices.Concat(quotedDevUser, []string{"GRANT DROP ON *.* TO {user}", "REVOKE DROP TABLE ON {dbq}.* FROM {user}"})
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+		{name: "24.10 with a drop limit", engine: dbtarget.ClickHouse2410DropLimit},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := suffixedDevDatabase(c, adminURL, `\x`)
+			names := grantedDevUser(c, adminURL, databaseNameOf(c, shadow), escapedRevoke)
+			dir := writeStepDirectory(c, [][]string{{"CREATE TABLE t (x UInt64) ENGINE = MergeTree ORDER BY x"}})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", connectedAs(c, shadow, names.Replace("{user}")), "--dry-run")
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Contains, names.Replace("the dev connection's user cannot drop what the run creates in database {dbq}, "+
+				"and the cleanup after the run drops every table, view and dictionary there; grant SHOW DATABASES, SHOW TABLES, DROP TABLE, DROP DICTIONARY on {dbq}.*"))
+			c.Assert(catalogReadBack(c, adminURL, []string{
+				"SELECT name FROM system.tables WHERE database = " + clickHouseString(databaseNameOf(c, shadow)),
+			}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// A user that can drop what the run creates passes the check, on both lines,
+// and the checkpoint replays a history of a table, a view and a materialized
+// view and cleans up after it, when:
+//   - its DROP privileges name a dev database named with a backslash, which
+//     the server prints escaped; read with the escape kept, the grant names
+//     another database and 24.10 refuses the user;
+//   - its DROP on every database is revoked on a database named with a
+//     backquote, which the server prints escaped; read with the escaped
+//     backquote ending the name, the revoke cannot be read, takes every DROP
+//     privilege, and 24.10 refuses the user;
+//   - its DROP VIEW on the dev database is revoked: the server drops a plain
+//     and a materialized view for a user that holds DROP TABLE there, so
+//     asking for DROP VIEW refuses a user whose cleanup runs.
+func TestCheckpointShadowAcceptsAUserWhoseGrantsReadAsTheServerReadsThemE2E(t *testing.T) {
+	escapedGrant := slices.Concat(quotedDevUser, []string{"GRANT DROP TABLE, DROP DICTIONARY ON {dbq}.* TO {user}"})
+	escapedRevoke := slices.Concat(quotedDevUser, []string{"GRANT DROP ON *.* TO {user}", "REVOKE DROP TABLE ON `{db}\\`b`.* FROM {user}"})
+	viewRevoke := slices.Concat(quotedDevUser, []string{"GRANT DROP ON *.* TO {user}", "REVOKE DROP VIEW ON {dbq}.* FROM {user}"})
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+		suffix string
+		grants []string
+	}{
+		{name: "26.11/a grant on a database named with a backslash", engine: dbtarget.ClickHouse, suffix: `\x`, grants: escapedGrant},
+		{name: "24.10/a grant on a database named with a backslash", engine: dbtarget.ClickHouse2410, suffix: `\x`, grants: escapedGrant},
+		{name: "26.11/a revoke on a database named with a backquote", engine: dbtarget.ClickHouse, grants: escapedRevoke},
+		{name: "24.10/a revoke on a database named with a backquote", engine: dbtarget.ClickHouse2410, grants: escapedRevoke},
+		{name: "26.11/a revoke of DROP VIEW", engine: dbtarget.ClickHouse, grants: viewRevoke},
+		{name: "24.10/a revoke of DROP VIEW", engine: dbtarget.ClickHouse2410, grants: viewRevoke},
+		{name: "24.10 with a drop limit/a revoke of DROP VIEW", engine: dbtarget.ClickHouse2410DropLimit, grants: viewRevoke},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := suffixedDevDatabase(c, adminURL, test.suffix)
+			names := grantedDevUser(c, adminURL, databaseNameOf(c, shadow), test.grants)
+			dir := writeStepDirectory(c, [][]string{{
+				"CREATE TABLE t (x UInt64) ENGINE = MergeTree ORDER BY x",
+				"CREATE TABLE t2 (x UInt64) ENGINE = MergeTree ORDER BY x",
+				"CREATE VIEW v AS SELECT x FROM t",
+				"CREATE MATERIALIZED VIEW mv TO t2 AS SELECT x FROM t",
+			}})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", connectedAs(c, shadow, names.Replace("{user}")), "--dry-run")
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(catalogReadBack(c, adminURL, []string{
+				"SELECT name FROM system.tables WHERE database = " + clickHouseString(databaseNameOf(c, shadow)),
+			}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
 // The refusal of a user whose DROP role is not a default role names the
 // statement that enables it, and that statement keeps the default role the
 // user creates its tables with: SET DEFAULT ROLE replaces the user's default
@@ -2140,8 +2239,8 @@ func TestCheckpointShadowRemedyKeepsTheDefaultRolesE2E(t *testing.T) {
 // A dev user that may not read system.data_skipping_indices and
 // system.view_refreshes is refused before the history runs, and the database
 // stays empty: the read after the run takes skipping indexes and refresh
-// schedules from them. Measured on 24.10 and 26.11, such a user's checkpoint
-// without the check leaves a history's skipping index out and exits 0.
+// schedules from them. Without the check the checkpoint refuses only after the
+// history ran, when the read reports both as unknown.
 func TestCheckpointShadowRefusesAUserThatCannotReadTheCatalogE2E(t *testing.T) {
 	const refused = "(?s).*the dev connection's user may not read system.data_skipping_indices and " +
 		"system.view_refreshes \\(code 497\\), from which Ptah reads the skipping indexes and refresh schedules of what " +
@@ -2171,6 +2270,100 @@ func TestCheckpointShadowRefusesAUserThatCannotReadTheCatalogE2E(t *testing.T) {
 			}), qt.DeepEquals, [][]string{{}})
 		})
 	}
+}
+
+// A replay whose result nothing reads back does not probe the system tables
+// the read after a run needs. On 26.11, `migrations validate --dev-url`,
+// `migrations lint --dev-url` and compat `migrate validate --dev-url` replay a
+// history with a skipping index for a user that holds what the replay and its
+// cleanup need on the dev database, plus SHOW DATABASES and SHOW TABLES on
+// every database, and no privilege on a system table: each exits 0 and leaves
+// the database empty. With the probe run for every replay, each refuses that
+// user. 24.10 is not a row: these verbs run the database-realm cleanup, which
+// needs CHECK GRANT, and 24.10 refuses them for every user.
+func TestDevReplayThatReadsNothingBackAcceptsAUserThatCannotReadTheCatalogE2E(t *testing.T) {
+	tests := []struct {
+		name    string
+		program clirun.Target
+		args    []string
+	}{
+		{name: "migrations validate", program: clirun.Ptah, args: []string{"migrations", "validate", "--dir", "{dir}", "--dev-url", "{dev}"}},
+		{name: "migrations lint", program: clirun.Ptah, args: []string{"migrations", "lint", "--dir", "{dir}", "--dev-url", "{dev}"}},
+		{name: "compat migrate validate", program: clirun.Compat, args: []string{"migrate", "validate", "--dir", "file://{dir}", "--dev-url", "{dev}"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, dbtarget.ClickHouse)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			names := grantedDevUser(c, adminURL, databaseNameOf(c, shadow), slices.Concat(dropUser, catalogLister))
+			dir := writeHashedAtlasHistory(c, indexedTable+";\n")
+			args := strings.NewReplacer("{dir}", filepath.ToSlash(dir), "{dev}", connectedAs(c, shadow, names.Replace("{user}")))
+
+			got := clirun.Run(c, test.program, clirun.Options{Dir: c.TempDir()}, replacedArgs(args, test.args)...)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(catalogReadBack(c, adminURL, []string{
+				"SELECT name FROM system.tables WHERE database = '" + databaseNameOf(c, shadow) + "'",
+			}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// The same user's checkpoint reads the replayed schema back, so it is refused
+// before the history runs, on 26.11 and 24.10, and the database stays empty.
+func TestCheckpointShadowRefusesAListingUserThatCannotReadTheCatalogE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			names := grantedDevUser(c, adminURL, databaseNameOf(c, shadow), slices.Concat(dropUser, catalogLister))
+			dir := writeStepDirectory(c, [][]string{{indexedTable}})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", connectedAs(c, shadow, names.Replace("{user}")), "--dry-run")
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Contains, "the dev connection's user may not read system.data_skipping_indices and system.view_refreshes (code 497)")
+			c.Assert(catalogReadBack(c, adminURL, []string{
+				"SELECT name FROM system.tables WHERE database = '" + databaseNameOf(c, shadow) + "'",
+			}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// catalogLister grants the user SHOW DATABASES and SHOW TABLES on every
+// database, which lets it list every database and table and read no system
+// table it is refused otherwise.
+var catalogLister = []string{"GRANT SHOW DATABASES, SHOW TABLES ON *.* TO {user}"}
+
+// writeHashedAtlasHistory writes an Atlas-format directory of one migration
+// holding body, with its atlas.sum, and returns its path.
+func writeHashedAtlasHistory(c *qt.C, body string) string {
+	c.Helper()
+	dir := c.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(dir, "20260101000000_init.sql"), []byte(body), 0o600), qt.IsNil)
+	sum, err := atlascompat.ComputeSum(os.DirFS(dir), migrationfile.DirFormatAtlas)
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dir, atlascompat.AtlasSumFileName), sum.Bytes(), 0o600), qt.IsNil)
+	return dir
+}
+
+// replacedArgs is args with each one passed through names.
+func replacedArgs(names *strings.Replacer, args []string) []string {
+	replaced := make([]string, len(args))
+	for i, arg := range args {
+		replaced[i] = names.Replace(arg)
+	}
+	return replaced
 }
 
 // A dev user granted SELECT on the system tables the read after a run needs
@@ -2349,12 +2542,12 @@ var dropUser = []string{
 	"GRANT CREATE, INSERT, SELECT, ALTER UPDATE, DROP TABLE, DROP VIEW, DROP DICTIONARY ON {db}.* TO {user}",
 }
 
-// quotedDevUser creates a user that holds on a dev database named with a dash
+// quotedDevUser creates a user that holds on a dev database the server quotes
 // what a replay needs but the DROP privileges, and may read the system tables
 // the read after the run needs; a statement after it says what it may drop.
 var quotedDevUser = slices.Concat([]string{
 	"CREATE USER {user} IDENTIFIED BY '" + connectingRolePassword + "'",
-	"GRANT CREATE, INSERT, SELECT, ALTER UPDATE ON `{db}`.* TO {user}",
+	"GRANT CREATE, INSERT, SELECT, ALTER UPDATE ON {dbq}.* TO {user}",
 }, catalogReader)
 
 // dashedDevDatabase creates a database whose name ends with -q, which the
@@ -2362,12 +2555,26 @@ var quotedDevUser = slices.Concat([]string{
 // returns adminURL naming it.
 func dashedDevDatabase(c *qt.C, adminURL string) string {
 	c.Helper()
+	return suffixedDevDatabase(c, adminURL, "-q")
+}
+
+// clickHouseString is value as a ClickHouse string literal, in which a
+// backslash escapes a quote and itself.
+func clickHouseString(value string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(value) + "'"
+}
+
+// suffixedDevDatabase creates a database whose name is a scratch name followed
+// by suffix, drops it when the test ends, and returns adminURL naming it.
+func suffixedDevDatabase(c *qt.C, adminURL, suffix string) string {
+	c.Helper()
 	admin := connectDevDialect(c, adminURL)
-	name := devDialectScratchName() + "-q"
-	_, err := admin.ExecContext(c.Context(), "CREATE DATABASE `"+name+"`")
+	name := devDialectScratchName() + suffix
+	quoted := sqlident.Quote(platform.ClickHouse, name)
+	_, err := admin.ExecContext(c.Context(), "CREATE DATABASE "+quoted)
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() {
-		_, dropErr := admin.ExecContext(context.WithoutCancel(c.Context()), "DROP DATABASE IF EXISTS `"+name+"` SYNC")
+		_, dropErr := admin.ExecContext(context.WithoutCancel(c.Context()), "DROP DATABASE IF EXISTS "+quoted+" SYNC")
 		c.Check(dropErr, qt.IsNil)
 	})
 	return renameInPath(c, adminURL, name)
@@ -2392,13 +2599,15 @@ var dropRoleUser = []string{
 }
 
 // grantedDevUser runs statements on the server adminURL names, with {db}
-// standing for database, {dbstem} for database without its last character,
-// and {user}, {role} and {role2} for names derived from it, and drops the user
-// and the roles when the test ends. It returns the replacer of those names.
+// standing for database, {dbq} for database quoted, {dbstem} for database
+// without its last character, and {user}, {role} and {role2} for names derived
+// from it, and drops the user and the roles when the test ends. It returns the
+// replacer of those names.
 func grantedDevUser(c *qt.C, adminURL, database string, statements []string) *strings.Replacer {
 	c.Helper()
-	bare := strings.ReplaceAll(database, "-", "_")
-	names := strings.NewReplacer("{dbstem}", database[:len(database)-1], "{db}", database, "{user}", "ptah_"+bare,
+	bare := strings.NewReplacer("-", "_", `\`, "_", "`", "_").Replace(database)
+	names := strings.NewReplacer("{dbstem}", database[:len(database)-1], "{dbq}", sqlident.Quote(platform.ClickHouse, database),
+		"{db}", database, "{user}", "ptah_"+bare,
 		"{role2}", "ptah_role2_"+bare, "{role}", "ptah_role_"+bare)
 	admin := connectDevDialect(c, adminURL)
 	c.Cleanup(func() {
@@ -2623,8 +2832,10 @@ func TestMigrationsValidateNamesAColumnLimitAtTheGuardReadE2E(t *testing.T) {
 // and so does a statement of the replay. Each row sets a value of a limit
 // that passes the reads before the one it stops: the clean check reads 5
 // columns and an IN set of 5 rows, and so does its read of which table holds
-// each materialized view's rows, the cleanup listing 7 columns, the read of
-// the revision table 10 and the shadow catalog read of the tables 11. On 24.10
+// each materialized view's rows, the cleanup listing 7 columns, and the read
+// of the shadow database before the replay 11. That read comes before the
+// read of the revision table, which reads 10, and reads the tables as the
+// read after the replay does, so no column limit reaches either. On 24.10
 // a memory limit of 1 byte passes every read and stops the INSERT of the first
 // revision. readonly = 2 is refused before the replay
 // (TestCheckpointShadowRefusesAFixedDropSizeE2E).
@@ -2632,8 +2843,7 @@ func TestCheckpointNamesTheLimitThatStopsADevReadE2E(t *testing.T) {
 	const (
 		cleanCheck = `check that the dev database is clean: clean check: `
 		listing    = `empty the database before the replay: clickhouse: list objects to drop: `
-		revisions  = `replay migrations: `
-		shadowRead = `read shadow schema: clickhouse: read tables: `
+		beforeRead = `read the shadow database before the replay: clickhouse: read tables: `
 		revision   = `replay migrations: failed to record pending migration 1: clickhouse: SQL execution failed: `
 		inURL      = `; a limit in the URL's settings `
 		orProfile  = ` or in the settings profile of the connection's user stopped `
@@ -2687,22 +2897,16 @@ func TestCheckpointNamesTheLimitThatStopsADevReadE2E(t *testing.T) {
 			wantErr:    listing + `code: 161, .*` + inURL + `max_columns_to_read` + orProfile + `the read\n`,
 		},
 		{
-			name:       "26.11/a column limit at the read of the revision table",
-			engine:     dbtarget.ClickHouse,
-			connection: "?max_columns_to_read=9",
-			wantErr:    revisions + `code: 161, .*` + inURL + `max_columns_to_read` + orProfile + `the read\n`,
-		},
-		{
-			name:       "26.11/a column limit at the shadow catalog read",
+			name:       "26.11/a column limit at the read before the replay",
 			engine:     dbtarget.ClickHouse,
 			connection: "?max_columns_to_read=10",
-			wantErr:    shadowRead + `code: 161, .*` + inURL + `max_columns_to_read` + orProfile + `the read\n`,
+			wantErr:    beforeRead + `code: 161, .*` + inURL + `max_columns_to_read` + orProfile + `the read\n`,
 		},
 		{
-			name:       "24.10/a column limit at the shadow catalog read",
+			name:       "24.10/a column limit at the read before the replay",
 			engine:     dbtarget.ClickHouse2410,
 			connection: "?max_columns_to_read=10",
-			wantErr:    shadowRead + `code: 161, .*` + inURL + `max_columns_to_read` + orProfile + `the read\n`,
+			wantErr:    beforeRead + `code: 161, .*` + inURL + `max_columns_to_read` + orProfile + `the read\n`,
 		},
 		{
 			name:       "24.10/a memory limit at the write of a revision",

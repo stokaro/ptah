@@ -17,6 +17,8 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
+	"ptah.run/internal/readscope"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
 )
@@ -165,6 +167,106 @@ func TestCommonAccessRequiresExplicitCoverage(t *testing.T) {
 			c.Assert((reader{}).commonObjects(result, test.wire), qt.IsNil)
 			c.Assert(result.NotDescribed.Describes(coverage.ObjectOwner), qt.Equals, test.known)
 			c.Assert(result.NotDescribed.Describes(coverage.RoleMembership), qt.Equals, test.known)
+		})
+	}
+}
+
+// A read written as a snapshot refuses a common access kind the provider
+// reported as uninspected, with the provider's reason, or with the host's
+// where the provider gave none.
+func TestSnapshotRefusalNamesWhatTheProviderDidNotInspect_FailurePath(t *testing.T) {
+	complete := &protocol.ModelKnowledge{State: protocol.ModelKnowledge_COMPLETE}
+	tests := []struct {
+		name    string
+		wire    *protocol.ObservedCommonObjects
+		wantErr string
+	}{
+		{
+			name: "principals refused",
+			wire: &protocol.ObservedCommonObjects{Coverage: []*protocol.CommonObjectCoverage{
+				{Kind: protocol.CommonObjectSupport_ROLE, Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_UNINSPECTED,
+					Reason: "The server refused to report its users, groups and memberships"}},
+				{Kind: protocol.CommonObjectSupport_ROLE_MEMBERSHIP, Knowledge: complete},
+				{Kind: protocol.CommonObjectSupport_OBJECT_OWNER, Knowledge: complete},
+			}},
+			wantErr: `ydb: a snapshot of the database would leave out what the read could not establish: ` +
+				`the role objects \(The server refused to report its users, groups and memberships\)`,
+		},
+		{
+			name: "no reason given",
+			wire: &protocol.ObservedCommonObjects{Coverage: []*protocol.CommonObjectCoverage{
+				{Kind: protocol.CommonObjectSupport_GRANT, Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_UNINSPECTED}},
+				{Kind: protocol.CommonObjectSupport_ROLE_MEMBERSHIP, Knowledge: complete},
+				{Kind: protocol.CommonObjectSupport_OBJECT_OWNER, Knowledge: complete},
+			}},
+			wantErr: `ydb: a snapshot of the database would leave out what the read could not establish: ` +
+				`the grant objects \(the provider gave no reason\)`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			result := &catalog.Database{}
+			c.Assert((reader{}).commonObjects(result, test.wire), qt.IsNil)
+
+			err := snapshotRefusal("ydb", result, &protocol.Schema{CommonObjects: test.wire})
+
+			c.Assert(err, qt.ErrorIs, readscope.ErrSnapshotIncomplete)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+		})
+	}
+}
+
+// A read written as a snapshot refuses a subject the provider reported as
+// uninspected, such as a table whose changefeeds it could not read, with the
+// provider's reason, and passes a subject it reported as complete.
+func TestSnapshotRefusalNamesASubjectTheProviderDidNotInspect_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	model := schemaext.CodecIdentity{Owner: "example.org/fixture", Kind: platformHeaderKind,
+		Representation: schemaext.Observed, Version: 1, Definition: "sha256:fixture"}
+	table := func(name string) objectidentity.ID {
+		return objectidentity.ID{Kind: objectidentity.KindTable,
+			Schema: objectidentity.Part{Source: "app", Normalized: "app"}, Name: objectidentity.Part{Source: name, Normalized: name}}
+	}
+	known, err := schemaext.NewCoverage(schemaext.Observed, []schemaext.KindCoverage{{Model: model,
+		Knowledge: schemaext.GlobalKnowledge(schemaext.Knowledge{State: schemaext.Complete})}}, []schemaext.SubjectCoverage{
+		{Kind: platformHeaderKind, Subject: table("readable"), Knowledge: schemaext.Knowledge{State: schemaext.Complete}},
+		{Kind: platformHeaderKind, Subject: table("unreadable"),
+			Knowledge: schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the changefeeds could not be described"}},
+	})
+	c.Assert(err, qt.IsNil)
+
+	err = snapshotRefusal("ydb", &catalog.Database{FeatureCoverage: known}, &protocol.Schema{})
+
+	c.Assert(err, qt.ErrorIs, readscope.ErrSnapshotIncomplete)
+	c.Assert(err, qt.ErrorMatches, `ydb: a snapshot of the database would leave out what the read could not establish: `+
+		`the example.org/fixture/table-changefeeds of table app.unreadable \(the changefeeds could not be described\)`)
+}
+
+// A read whose access kinds are complete passes as a snapshot, and so does one
+// from an engine that sends no coverage row for owners and memberships, which
+// the read records as not described so that a comparison plans nothing for
+// them.
+func TestSnapshotRefusalKeepsACompleteRead_HappyPath(t *testing.T) {
+	complete := &protocol.ModelKnowledge{State: protocol.ModelKnowledge_COMPLETE}
+	tests := []struct {
+		name string
+		wire *protocol.ObservedCommonObjects
+	}{
+		{name: "complete access kinds", wire: &protocol.ObservedCommonObjects{Coverage: []*protocol.CommonObjectCoverage{
+			{Kind: protocol.CommonObjectSupport_ROLE, Knowledge: complete},
+			{Kind: protocol.CommonObjectSupport_ROLE_MEMBERSHIP, Knowledge: complete},
+			{Kind: protocol.CommonObjectSupport_OBJECT_OWNER, Knowledge: complete},
+		}}},
+		{name: "no access coverage rows", wire: &protocol.ObservedCommonObjects{}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			result := &catalog.Database{}
+			c.Assert((reader{}).commonObjects(result, test.wire), qt.IsNil)
+
+			c.Assert(snapshotRefusal("ydb", result, &protocol.Schema{CommonObjects: test.wire}), qt.IsNil)
 		})
 	}
 }

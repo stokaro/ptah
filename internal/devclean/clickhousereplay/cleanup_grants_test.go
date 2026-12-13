@@ -49,7 +49,7 @@ func newGrantsServer(c *qt.C, server printingServer, grants map[string][]string,
 // run creates in ptah_dev.
 const cleanupRefusal = "the dev connection's user cannot drop what the run creates in database `ptah_dev`, " +
 	"and the cleanup after the run drops every table, view and dictionary there; grant SHOW DATABASES, " +
-	"SHOW TABLES, DROP TABLE, DROP VIEW, DROP DICTIONARY on `ptah_dev`.\\* to that user, or to a role of that " +
+	"SHOW TABLES, DROP TABLE, DROP DICTIONARY on `ptah_dev`.\\* to that user, or to a role of that " +
 	"user that is a default role \\(SET DEFAULT ROLE\\)"
 
 // TestSessionGuardValidateSession_HappyPathCleanupGrants pins a session whose
@@ -62,7 +62,7 @@ func TestSessionGuardValidateSession_HappyPathCleanupGrants(t *testing.T) {
 	err := validateSession(c, server, replay.Scope{Database: "ptah_dev"})
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(checks, qt.DeepEquals, []string{"CHECK GRANT SHOW DATABASES, SHOW TABLES, DROP TABLE, DROP VIEW, DROP DICTIONARY ON `ptah_dev`.*"})
+	c.Assert(checks, qt.DeepEquals, []string{"CHECK GRANT SHOW DATABASES, SHOW TABLES, DROP TABLE, DROP DICTIONARY ON `ptah_dev`.*"})
 }
 
 // TestSessionGuardValidateSession_HappyPathCleanupGrantsWithoutCheckGrant pins

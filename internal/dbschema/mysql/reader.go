@@ -13,6 +13,7 @@ import (
 	mysqldriver "github.com/go-sql-driver/mysql"
 
 	"ptah.run/catalog"
+	"ptah.run/core/coverage"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/descriptor"
@@ -163,7 +164,38 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 // name means. A connection that selected none describes the whole server, every
 // user database or the ones [Reader.SetSchemas] named, and every object carries
 // the database it is in (stokaro/ptah#3789).
+//
+// A read marked [readscope.Snapshot] that could not read the roles, their
+// grants and their memberships refuses rather than describing the database
+// without them ([readscope.SnapshotIncomplete]).
 func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error) {
+	schema, err := r.readSchema(ctx)
+	if err != nil || !readscope.IsSnapshot(ctx) {
+		return schema, err
+	}
+	if err := snapshotRefusal(schema); err != nil {
+		return nil, err
+	}
+	return schema, nil
+}
+
+// snapshotRefusal refuses a read whose roles, grants and memberships the
+// server would not show the account. The account needs SELECT on the mysql
+// database, which the privilege views check before they list another
+// grantee ([Reader.readRolesInto]).
+func snapshotRefusal(schema *catalog.Database) error {
+	record, ok := schema.NotDescribed.Limit(coverage.Role)
+	if !ok || record.Reason != coverage.NotInspected {
+		return nil
+	}
+	return readscope.SnapshotIncomplete("mysql", []readscope.UnreadPart{{
+		Part: "the roles, their grants and their memberships", Reason: "the account may not read the mysql database",
+		Grant: "SELECT on mysql.*",
+	}})
+}
+
+// readSchema is [Reader.ReadSchemaContext] without the snapshot refusal.
+func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	var selected sql.NullString
 	if err := r.db.QueryRowContext(ctx, "SELECT DATABASE()").Scan(&selected); err != nil {
 		return nil, fmt.Errorf("failed to get database name: %w", err)

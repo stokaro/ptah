@@ -108,10 +108,62 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	if err != nil || !readscope.IsSnapshot(ctx) {
 		return schema, err
 	}
-	if err := snapshotRefusal(schema); err != nil {
+	unmodeled, err := r.unmodeledObjects(ctx, schema)
+	if err != nil {
+		return nil, err
+	}
+	if err := snapshotRefusal(schema, unmodeled); err != nil {
 		return nil, err
 	}
 	return schema, nil
+}
+
+// unmodeledObjects returns a part for each object the database holds that
+// schema, the read of it, does not describe: a dictionary, a table whose
+// engine the table read leaves out (readTableEnginesPredicate), such as Kafka
+// or Distributed, and a view-style object other than a view or a materialized
+// view, such as a window view. The storage table of a materialized view and
+// the table a refresh writes belong to the view, and Ptah's revision tables
+// are its bookkeeping, which the read leaves out too; none is a part. A read
+// that is not a snapshot answers for none of them, which is why only a
+// snapshot asks.
+func (r *Reader) unmodeledObjects(ctx context.Context, schema *catalog.Database) ([]unreadPart, error) {
+	dbName, err := r.resolveDatabaseName(ctx)
+	if err != nil {
+		return nil, err
+	}
+	described, err := r.viewStorageTables(ctx, dbName)
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse: read the storage of materialized views: %w", err)
+	}
+	for _, table := range schema.Tables {
+		described[table.Name] = true
+	}
+	for _, view := range schema.Views {
+		described[view.Name] = true
+	}
+	for _, view := range schema.MatViews {
+		described[view.Name] = true
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT name, engine FROM system.tables WHERE database = ? AND is_temporary = 0 ORDER BY name`, dbName)
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse: list the objects of the database: %w", err)
+	}
+	defer rows.Close()
+	var parts []unreadPart
+	for rows.Next() {
+		var name, engine string
+		if err := rows.Scan(&name, &engine); err != nil {
+			return nil, fmt.Errorf("clickhouse: list the objects of the database: %w", err)
+		}
+		if !described[name] && !revisiontable.IsNative(name) {
+			parts = append(parts, unmodeledPart(name, engine))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("clickhouse: list the objects of the database: %w", err)
+	}
+	return parts, nil
 }
 
 // readSchema is [Reader.ReadSchemaContext] without the snapshot refusal.
@@ -569,9 +621,10 @@ func (r *Reader) readViews(ctx context.Context, dbName string) ([]catalog.View, 
 // refreshable view whose clause this reader cannot read gets no observation
 // and a refresh limit naming it, so its schedule is reported unknown rather
 // than absent: a schedule read as absent would plan a replacement that drops
-// the view's rows. When the account may not read system.view_refreshes, every
-// view's schedule is reported uninspected for the same reason, and the rest of
-// the read goes on.
+// the view's rows. When the account may not read system.view_refreshes, or the
+// server has no such table, every view's schedule is reported uninspected for
+// the same reason, with a reason that says which, and the rest of the read
+// goes on.
 //
 // A view created with `TO <target table>` gets the target as the ClickHouse
 // owner's observation. A view the server stores any other way but the one
@@ -596,7 +649,11 @@ func (r *Reader) readMaterializedViews(ctx context.Context, dbName string) ([]ca
 		if !isAccessDenied(err) && !isUnknownTable(err) {
 			return nil, nil, fmt.Errorf("read system.view_refreshes: %w", err)
 		}
-		return views, append(limits, refreshLimits(views, schemaext.Knowledge{State: schemaext.Uninspected, Reason: refreshesRefusedReason})...), nil
+		reason := refreshesRefusedReason
+		if isUnknownTable(err) {
+			reason = refreshesMissingReason
+		}
+		return views, append(limits, refreshLimits(views, schemaext.Knowledge{State: schemaext.Uninspected, Reason: reason})...), nil
 	}
 	for i := range views {
 		if !refreshable[views[i].Name] {

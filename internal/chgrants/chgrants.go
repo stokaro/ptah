@@ -10,12 +10,21 @@ package chgrants
 import (
 	"slices"
 	"strings"
+
+	"ptah.run/core/platform"
+	"ptah.run/internal/sqlident"
 )
 
 // Cleanup lists, as CHECK GRANT spells them, the privileges that dropping
 // every table, view and dictionary of a database needs: seeing the database
-// and its tables, and dropping each kind of object.
-const Cleanup = "SHOW DATABASES, SHOW TABLES, DROP TABLE, DROP VIEW, DROP DICTIONARY"
+// and its tables, and dropping tables and dictionaries. Measured on 24.10 and
+// 26.11, DROP VIEW of a plain view, of a materialized view with its own
+// storage and of one with a TO target runs for a user that holds DROP TABLE
+// or DROP VIEW there, and fails with code 497 only without both. The cleanup
+// drops tables, which takes DROP TABLE, so DROP VIEW adds nothing, and asking
+// for it refuses a user whose DROP VIEW alone is revoked although the
+// cleanup would run.
+const Cleanup = "SHOW DATABASES, SHOW TABLES, DROP TABLE, DROP DICTIONARY"
 
 // CheckCleanup is the CHECK GRANT of [Cleanup] on every object of the
 // database that quotedDatabase names, already quoted as an identifier. The
@@ -30,7 +39,7 @@ func CheckCleanup(quotedDatabase string) string {
 // ([MissingDrops]). The server grants SHOW DATABASES and SHOW TABLES on a
 // database with any other privilege on it, so they need no statement of
 // their own.
-var Dropped = []string{"DROP TABLE", "DROP VIEW", "DROP DICTIONARY"}
+var Dropped = []string{"DROP TABLE", "DROP DICTIONARY"}
 
 // MissingDrops returns, in the order of [Dropped], the privileges that no
 // grantee holds on every object of database. Each element of grantees holds
@@ -203,16 +212,39 @@ func parseStatement(line string) (statement, bool) {
 	return parsed, true
 }
 
+// quoteState follows the backquoted names of a statement as the server
+// prints it. A backquote opens and closes a name, and inside one a backslash
+// escapes the character after it: measured on 24.10 and 26.11, the server
+// prints the name rn3\x as `rn3\\x` and a`b as `a\`b`, and never doubles a
+// backquote.
+type quoteState struct{ quoted, escaped bool }
+
+// literal reports whether r belongs to a backquoted name, its backquotes
+// included, and moves the state past r.
+func (s *quoteState) literal(r rune) bool {
+	switch {
+	case s.escaped:
+		s.escaped = false
+		return true
+	case s.quoted && r == '\\':
+		s.escaped = true
+		return true
+	case r == '`':
+		s.quoted = !s.quoted
+		return true
+	}
+	return s.quoted
+}
+
 // splitWords splits line at spaces outside backquotes and parentheses.
 func splitWords(line string) []string {
 	var words []string
 	var word strings.Builder
-	quoted, depth := false, 0
+	var quote quoteState
+	depth := 0
 	for _, r := range line {
 		switch {
-		case r == '`':
-			quoted = !quoted
-		case quoted:
+		case quote.literal(r):
 		case r == '(':
 			depth++
 		case r == ')':
@@ -233,22 +265,25 @@ func splitWords(line string) []string {
 }
 
 // splitList splits a privilege or role list at commas outside backquotes and
-// parentheses, drops a privilege's column list, and unquotes a quoted name.
+// parentheses, drops a privilege's column list, and reads a quoted name
+// ([readName]).
 func splitList(list string) []string {
 	var items []string
 	var item strings.Builder
-	quoted, depth := false, 0
+	var quote quoteState
+	depth := 0
 	flush := func() {
 		if name := strings.TrimSpace(item.String()); name != "" {
-			items = append(items, unquote(name))
+			items = append(items, readName(name))
 		}
 		item.Reset()
 	}
 	for _, r := range list {
 		switch {
-		case r == '`':
-			quoted = !quoted
-		case quoted:
+		case quote.literal(r):
+			if depth > 0 {
+				continue
+			}
 		case r == '(':
 			depth++
 			continue
@@ -275,12 +310,11 @@ func splitTarget(words []string) (database, table objectPart, ok bool) {
 		return objectPart{}, objectPart{}, false
 	}
 	target := words[0]
-	quoted := false
+	var quote quoteState
 	for i, r := range target {
 		switch {
-		case r == '`':
-			quoted = !quoted
-		case !quoted && r == '.':
+		case quote.literal(r):
+		case r == '.':
 			database, databaseOK := readPart(target[:i])
 			table, tableOK := readPart(target[i+1:])
 			return database, table, databaseOK && tableOK
@@ -320,31 +354,26 @@ func (p objectPart) every() bool {
 // such as a * inside a bare name or a name only partly backquoted.
 func readPart(part string) (objectPart, bool) {
 	name, pattern := strings.CutSuffix(part, "*")
-	switch {
-	case isQuoted(name):
-		return objectPart{name: unquote(name), pattern: pattern}, true
-	case !strings.ContainsAny(name, "`*"):
-		return objectPart{name: name, pattern: pattern}, true
+	if strings.HasPrefix(name, "`") {
+		read, ok := sqlident.ReadName(platform.ClickHouse, name)
+		return objectPart{name: read, pattern: pattern}, ok
 	}
-	return objectPart{}, false
+	if strings.ContainsAny(name, "`*") {
+		return objectPart{}, false
+	}
+	return objectPart{name: name, pattern: pattern}, true
 }
 
-// isQuoted reports whether name is one backquoted identifier, with each
-// backquote inside it doubled.
-func isQuoted(name string) bool {
-	if len(name) < 2 || name[0] != '`' || name[len(name)-1] != '`' {
-		return false
+// readName returns a backquoted name as the server reads it, with its
+// backslash escapes decoded ([sqlident.ReadName]), and any other name, or a
+// quoted one that does not read back, as it is.
+func readName(name string) string {
+	if strings.HasPrefix(name, "`") {
+		if read, ok := sqlident.ReadName(platform.ClickHouse, name); ok {
+			return read
+		}
 	}
-	return !strings.Contains(strings.ReplaceAll(name[1:len(name)-1], "``", ""), "`")
-}
-
-// unquote returns a backquoted name without its quotes and with a doubled
-// backquote single, and any other name as it is.
-func unquote(name string) string {
-	if len(name) < 2 || name[0] != '`' || name[len(name)-1] != '`' {
-		return name
-	}
-	return strings.ReplaceAll(name[1:len(name)-1], "``", "`")
+	return name
 }
 
 // covers reports whether the privilege name, as SHOW GRANTS prints it,

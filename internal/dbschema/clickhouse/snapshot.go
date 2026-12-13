@@ -12,15 +12,16 @@ import (
 )
 
 // The reasons a read gives for a part it could not inspect. A reason that
-// begins with "the account" is a refusal of the connection's user, which a
-// grant lifts; one that begins with "the server has no" is a catalog table
-// the server lacks, which no grant supplies. A server answers a refresh
-// catalog it hides from the account as an unknown table, so both answers give
-// the refusal's reason there.
+// begins with "the account" is a refusal of the connection's user (code 497),
+// which a grant lifts; one that begins with "the server has no" is a catalog
+// table the server lacks (code 60), which no grant supplies. Measured on 24.10
+// and 26.11, a user without SELECT on system.data_skipping_indices or
+// system.view_refreshes gets 497 from either, never 60.
 const (
 	indexesRefusedReason     = "the account may not read system.data_skipping_indices, so the skipping indexes are unknown"
 	indexesMissingReason     = "the server has no system.data_skipping_indices table"
 	refreshesRefusedReason   = "the account may not read system.view_refreshes, so which views refresh on a schedule is unknown"
+	refreshesMissingReason   = "the server has no system.view_refreshes table, so which views refresh on a schedule is unknown"
 	rowPoliciesRefusedReason = "the account may not read system.row_policies"
 	rowPoliciesLeftOutReason = "the run's selection leaves row policies out"
 	accessCatalogRefused     = "the account may not read the access catalog"
@@ -34,50 +35,65 @@ type unreadPart struct {
 	tables       []string
 }
 
+// described is the part as [readscope.SnapshotIncomplete] names it.
+func (p unreadPart) described() readscope.UnreadPart {
+	described := readscope.UnreadPart{Part: p.part, Reason: p.reason}
+	if len(p.tables) > 0 {
+		described.Grant = "SELECT on " + readscope.JoinNames(p.tables)
+	}
+	return described
+}
+
 // snapshotRefusal returns the error a read marked [readscope.Snapshot] gives
 // when it reports any part of the database as not inspected, naming each
 // part with its reason and the grant that lets the connection's user read
 // it, or nil when the read established every part.
 //
-// Two claims are not parts. The table settings default ("only returned
-// tables have inspected ClickHouse settings") is about tables the read did
-// not return, and every table of the database is returned with a complete
-// claim of its own. A run that leaves row policies out by its selection asked
-// for that, and its export says so in its header.
+// One claim is not a part. The table settings default ("only returned tables
+// have inspected ClickHouse settings") is about tables the read did not
+// return, and every table of the database is returned with a complete claim
+// of its own. A selection that leaves row policies out is a part like any
+// other: no caller marks such a read as a snapshot, and one that did would
+// write a file without the policies.
 //
 // Measured on 24.10 and 26.11, a user whose grants name only its database may
-// read system.tables, system.columns and system.row_policies, and gets code
-// 497 from system.data_skipping_indices, system.view_refreshes,
-// system.grants, system.roles and system.role_grants, and on 26.11 from
-// system.resources and system.workloads, which 24.10 does not have. Without
-// the refusal a checkpoint by such a user exits 0 and leaves out the skipping
-// indexes, the refresh schedules, the roles and their grants, and the
+// read system.tables and system.columns, and gets code 497 from
+// system.data_skipping_indices, system.view_refreshes, system.grants,
+// system.roles, system.role_grants and system.row_policies (which a grant of
+// ALL on the database opens), and on 26.11 from system.resources and
+// system.workloads, which 24.10 does not have. Without the refusal a
+// checkpoint by such a user exits 0 and leaves out the skipping indexes, the
+// refresh schedules, the row policies, the roles and their grants, and the
 // workload entities an account with those grants writes.
-func snapshotRefusal(schema *catalog.Database) error {
-	parts := snapshotGaps(schema)
-	if len(parts) == 0 {
-		return nil
+//
+// unmodeled holds the objects the database holds that the read does not
+// describe at all ([Reader.unmodeledObjects]), and a part each.
+func snapshotRefusal(schema *catalog.Database, unmodeled []unreadPart) error {
+	gaps := append(snapshotGaps(schema), unmodeled...)
+	parts := make([]readscope.UnreadPart, len(gaps))
+	for i, gap := range gaps {
+		parts[i] = gap.described()
 	}
-	described := make([]string, len(parts))
-	for i, part := range parts {
-		described[i] = part.part + " (" + part.reason
-		if len(part.tables) > 0 {
-			described[i] += "; grant SELECT on " + joinNames(part.tables) + " to the connection's user"
-		}
-		described[i] += ")"
-	}
-	return fmt.Errorf("clickhouse: %w: %s", readscope.ErrSnapshotIncomplete, joinNames(described))
+	return readscope.SnapshotIncomplete("clickhouse", parts)
 }
 
 // snapshotGaps returns the parts of schema its read reports as not inspected,
-// in a fixed order: the feature kinds, the views whose refresh schedule is
-// unknown, then the roles.
+// or as held in a form Ptah does not model, in a fixed order: the feature
+// kinds, the subjects, the views whose refresh schedule is unknown, then the
+// roles.
+//
+// A subject is a part when the read could not inspect it, and when the server
+// holds it in a form Ptah does not model, such as a materialized view that
+// stores its rows with ENGINE = ReplacingMergeTree ORDER BY x: written from
+// such a read, the file creates the view with ENGINE = MergeTree ORDER BY
+// tuple(), which is not what the replay built. A workload entity the server
+// held before the run is not a subject at all: the read leaves it out of the
+// snapshot ([readscope.Held]).
 func snapshotGaps(schema *catalog.Database) []unreadPart {
 	var parts []unreadPart
 	for _, record := range schema.FeatureCoverage.KindRecords() {
 		knowledge := record.Knowledge.Unscoped()
-		if knowledge.State != schemaext.Uninspected || record.Model.Kind == chschema.TableKind ||
-			knowledge.Reason == rowPoliciesLeftOutReason {
+		if knowledge.State != schemaext.Uninspected || record.Model.Kind == chschema.TableKind {
 			continue
 		}
 		parts = append(parts, kindPart(record.Model.Kind, knowledge.Reason))
@@ -85,19 +101,20 @@ func snapshotGaps(schema *catalog.Database) []unreadPart {
 	var views []string
 	refreshReason := ""
 	for _, record := range schema.FeatureCoverage.SubjectRecords() {
-		if record.Knowledge.State != schemaext.Uninspected {
+		state := record.Knowledge.State
+		if state != schemaext.Uninspected && state != schemaext.Unrepresentable {
 			continue
 		}
-		if record.Kind == chschema.RefreshKind {
+		if record.Kind == chschema.RefreshKind && state == schemaext.Uninspected {
 			views = append(views, record.Subject.Name.Source)
 			refreshReason = record.Knowledge.Reason
 			continue
 		}
-		parts = append(parts, unreadPart{part: fmt.Sprintf("the %s of %s", record.Kind, record.Subject), reason: record.Knowledge.Reason})
+		parts = append(parts, unreadPart{part: subjectPart(record), reason: record.Knowledge.Reason})
 	}
 	if len(views) > 0 {
 		parts = append(parts, unreadPart{
-			part:   "the refresh schedules of materialized views " + joinNames(views),
+			part:   "the refresh schedules of materialized views " + readscope.JoinNames(views),
 			reason: refreshReason, tables: grantable(refreshReason, "system.view_refreshes"),
 		})
 	}
@@ -108,6 +125,28 @@ func snapshotGaps(schema *catalog.Database) []unreadPart {
 		})
 	}
 	return parts
+}
+
+// subjectPart names the subject record describes.
+func subjectPart(record schemaext.SubjectCoverage) string {
+	switch record.Kind {
+	case chschema.ViewStorageKind:
+		return "the storage of materialized view " + record.Subject.Path()
+	case chschema.RefreshKind:
+		return "the refresh schedule of materialized view " + record.Subject.Path()
+	case chschema.WorkloadEntityKind:
+		return "the workload entity " + record.Subject.Path()
+	}
+	return fmt.Sprintf("the %s of %s", record.Kind, record.Subject)
+}
+
+// unmodeledPart is the part an object the read does not describe at all
+// leaves out: a dictionary, or an object of an engine the read leaves out.
+func unmodeledPart(name, engine string) unreadPart {
+	if engine == "Dictionary" {
+		return unreadPart{part: "the dictionary " + name, reason: "Ptah does not model dictionaries"}
+	}
+	return unreadPart{part: "the object " + name, reason: "Ptah does not model the " + engine + " engine"}
 }
 
 // kindPart is the part a kind-wide claim leaves unknown.
@@ -130,12 +169,4 @@ func grantable(reason string, tables ...string) []string {
 		return tables
 	}
 	return nil
-}
-
-// joinNames joins names as a list in prose: "a", "a and b", "a, b and c".
-func joinNames(names []string) string {
-	if len(names) < 2 {
-		return strings.Join(names, "")
-	}
-	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }

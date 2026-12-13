@@ -9,7 +9,11 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/coverage"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
+	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/dbschema/clickhouse"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/readscope"
@@ -66,6 +70,142 @@ func TestSnapshotReadRefusesWhatTheAccountMayNotRead_FailurePath(t *testing.T) {
 			c.Assert(schema, qt.IsNil)
 		})
 	}
+}
+
+// A snapshot read refuses the parts a read leaves unknown with no refusal of
+// the access catalog: the refresh schedules of a database holding a
+// materialized view, when the account may not read system.view_refreshes or
+// the server has no such table, and the row policies a selection leaves out,
+// which no caller sets beside the snapshot mark and which would leave the
+// policies out of the file.
+func TestSnapshotReadRefusesWhatTheReadLeftUnknown_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler dbtest.QueryHandler
+		without []readscope.Kind
+		wantErr string
+	}{
+		{
+			name:    "refresh schedules the account may not read",
+			handler: refreshCatalogQuery(&clickhousedriver.Exception{Code: 497, Message: "Not enough privileges"}),
+			wantErr: `clickhouse: a snapshot of the database would leave out what the read could not establish: ` +
+				`the refresh schedules of materialized views user_counts \(the account may not read system.view_refreshes, ` +
+				`so which views refresh on a schedule is unknown; grant SELECT on system.view_refreshes to the connection's user\)`,
+		},
+		{
+			name:    "refresh schedules of a server without the table",
+			handler: refreshCatalogQuery(&clickhousedriver.Exception{Code: 60, Message: "Unknown table"}),
+			wantErr: `clickhouse: a snapshot of the database would leave out what the read could not establish: ` +
+				`the refresh schedules of materialized views user_counts \(the server has no system.view_refreshes table, ` +
+				`so which views refresh on a schedule is unknown\)`,
+		},
+		{
+			name:    "row policies a selection leaves out",
+			handler: settingsReaderQuery("MergeTree ORDER BY id"),
+			without: []readscope.Kind{readscope.Owned(chschema.RowPolicyKind)},
+			wantErr: `clickhouse: a snapshot of the database would leave out what the read could not establish: ` +
+				`the row policies \(the run's selection leaves row policies out\)`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := dbtest.OpenOneConnection(t, test.handler)
+			ctx := readscope.Without(readscope.Snapshot(t.Context()), test.without...)
+
+			schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(ctx)
+
+			c.Assert(err, qt.ErrorIs, readscope.ErrSnapshotIncomplete)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(schema, qt.IsNil)
+		})
+	}
+}
+
+// replacingViewStorage answers the reader's queries for a database whose
+// materialized view user_counts stores its rows with ENGINE =
+// ReplacingMergeTree ORDER BY c, a storage Ptah does not model, and which
+// lists objects.
+func replacingViewStorage(objects ...[]driver.Value) dbtest.QueryHandler {
+	statement := "CREATE MATERIALIZED VIEW analytics.user_counts (`c` UInt64) " +
+		"ENGINE = ReplacingMergeTree ORDER BY c SETTINGS index_granularity = 8192 AS SELECT count() AS c FROM analytics.users"
+	return func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+		switch {
+		case strings.Contains(query, "SELECT name, engine FROM system.tables"):
+			return dbtest.QueryResult{Columns: []string{"name", "engine"}, Rows: objects}, nil
+		case strings.Contains(query, "engine LIKE '%MergeTree'"):
+			return clickHouseViewReaderQuery(query, args)
+		case strings.Contains(query, "engine = 'MaterializedView'"):
+			return dbtest.QueryResult{Columns: []string{"name", "as_select", "comment", "create_table_query"}, Rows: [][]driver.Value{
+				{"user_counts", "SELECT count() AS c FROM analytics.users", "", statement},
+			}}, nil
+		}
+		return clickHouseViewReaderQuery(query, args)
+	}
+}
+
+// unmodeledObjectsQuery answers the reader's queries for a database that
+// holds, beside a view and a MergeTree table the read describes, a dictionary
+// and a Kafka table, which it does not.
+func unmodeledObjectsQuery(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	if strings.Contains(query, "SELECT name, engine FROM system.tables") {
+		return dbtest.QueryResult{Columns: []string{"name", "engine"}, Rows: [][]driver.Value{
+			{"active_users", "View"}, {"d", "Dictionary"}, {"events", "MergeTree"}, {"k", "Kafka"},
+		}}, nil
+	}
+	return settingsReaderQuery("MergeTree ORDER BY id")(query, args)
+}
+
+// A snapshot read refuses an object the database holds in a form Ptah does
+// not model, and one it does not model at all, naming each: written from the
+// read, the file would create the view with Ptah's storage and leave the
+// dictionary out, which is not the database the replay built.
+func TestSnapshotReadRefusesWhatPtahDoesNotModel_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler dbtest.QueryHandler
+		wantErr string
+	}{
+		{
+			name:    "the storage of a materialized view",
+			handler: replacingViewStorage(),
+			wantErr: `clickhouse: a snapshot of the database would leave out what the read could not establish: ` +
+				`the storage of materialized view user_counts \(the view stores its rows with ENGINE = ReplacingMergeTree ORDER BY c ` +
+				`SETTINGS index_granularity = 8192, which Ptah does not model\)`,
+		},
+		{
+			name:    "a dictionary and an object of an engine the read leaves out",
+			handler: unmodeledObjectsQuery,
+			wantErr: `clickhouse: a snapshot of the database would leave out what the read could not establish: ` +
+				`the dictionary d \(Ptah does not model dictionaries\) and the object k \(Ptah does not model the Kafka engine\)`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := dbtest.OpenOneConnection(t, test.handler)
+
+			schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(readscope.Snapshot(t.Context()))
+
+			c.Assert(err, qt.ErrorIs, readscope.ErrSnapshotIncomplete)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(schema, qt.IsNil)
+		})
+	}
+}
+
+// A read that is not a snapshot keeps the view and records its storage as a
+// form Ptah does not model, which a comparison treats as undecided.
+func TestReadWithoutSnapshotKeepsAViewStorageItDoesNotModel_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.OpenOneConnection(t, replacingViewStorage())
+	view := objectidentity.NewBuilder(identifier.ForDialect("clickhouse")).SchemaScopedParts(objectidentity.KindMatView, "", "user_counts")
+
+	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(schema.MatViews, qt.HasLen, 1)
+	c.Assert(schema.FeatureCoverage.Lookup(chschema.ViewStorageKind, view).State, qt.Equals, schemaext.Unrepresentable)
 }
 
 // The same refusals without the snapshot mark leave the read whole and say

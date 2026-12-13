@@ -24,12 +24,14 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/core/coverage"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	lockbuiltin "ptah.run/internal/dblockext/builtin"
 	"ptah.run/internal/oraclecollation"
+	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/sqlrunner"
@@ -92,7 +94,36 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 // account, answers ORA-00942 or drops APP's table. A name of another account
 // keeps that account: a foreign key to its table, and a synonym for its
 // object.
+//
+// A read marked [readscope.Snapshot] that could not read the roles and their
+// grants refuses rather than describing the schema without them
+// ([readscope.SnapshotIncomplete]).
 func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error) {
+	schema, err := r.readSchema(ctx)
+	if err != nil || !readscope.IsSnapshot(ctx) {
+		return schema, err
+	}
+	if err := snapshotRefusal(schema); err != nil {
+		return nil, err
+	}
+	return schema, nil
+}
+
+// snapshotRefusal refuses a read whose roles and grants the data dictionary
+// would not show the account: DBA_ROLES needs a privileged account
+// ([Reader.readRolesInto]).
+func snapshotRefusal(schema *catalog.Database) error {
+	record, ok := schema.NotDescribed.Limit(coverage.Role)
+	if !ok || record.Reason != coverage.NotInspected {
+		return nil
+	}
+	return readscope.SnapshotIncomplete("oracle", []readscope.UnreadPart{{
+		Part: "the roles and their grants", Reason: "the account may not read DBA_ROLES", Grant: "SELECT on SYS.DBA_ROLES",
+	}})
+}
+
+// readSchema is [Reader.ReadSchemaContext] without the snapshot refusal.
+func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	schema := &catalog.Database{
 		Schemas: []catalog.Schema{{Name: r.schema}},
 		// Every name below is read from the data dictionary, which stores a

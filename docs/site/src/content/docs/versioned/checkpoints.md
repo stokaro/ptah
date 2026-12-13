@@ -57,11 +57,22 @@ ptah migrations checkpoint --migrations-dir ./migrations \
   --shadow-db "sqlite://$(mktemp -u).db" --dry-run
 ```
 
-On ClickHouse, a read of the shadow database that reports a part as unknown,
-because the server refused the connection's user a system table, is refused
-rather than written as a checkpoint that leaves the part out. The error names
-each part and the tables to grant `SELECT` on; see
+A checkpoint writes the read of the shadow database as the schema the history
+leaves, so a read that could not establish part of it is refused rather than
+written as a checkpoint that leaves the part out. The error names each part
+and the reason, and, where the server refused the read, the grant that lets
+the connection's user read it. On
+ClickHouse that is a system table the server refused the user, a materialized
+view stored with an engine Ptah does not model, or a dictionary; see
 [ClickHouse dev-database cleanup](../../databases/clickhouse/#dev-database-cleanup).
+On an engine a provider serves it is a part the provider reports as not
+inspected, such as the YDB roles and memberships of a server that refuses to
+list its principals.
+
+An object that belongs to the server rather than to the database, such as a
+ClickHouse workload entity, survives the reset of the shadow database. The
+checkpoint reads the shadow database once before the replay, leaves out of the
+file what that read found, and names it on stderr.
 
 On MySQL and MariaDB, a read of the shadow database names the object of each
 grant with the shadow database's name. The checkpoint writes the table, the

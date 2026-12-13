@@ -16,6 +16,7 @@ import (
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/dbschema/clickhouse"
 	"ptah.run/internal/dbschema/dbtest"
+	"ptah.run/internal/readscope"
 )
 
 // workloadCatalogs is what a server answers about its workload entities: how
@@ -211,4 +212,49 @@ func TestReaderReadSchema_LeavesWorkloadEntitiesUninspectedForARefusedRead(t *te
 		schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the account may not read system.resources"})
 	c.Assert(read.notDescribed.Objects, qt.DeepEquals,
 		[]coverage.Object{coverage.Refused(chschema.WorkloadEntityNotDescribed)})
+}
+
+// heldServer is a 26.11 server holding the workload all and the resource cpu,
+// whose CPU form Ptah does not model.
+var heldServer = workloadCatalogs{
+	listed:    2,
+	resources: [][]driver.Value{{"cpu", "CREATE RESOURCE cpu (MASTER THREAD, WORKER THREAD)"}},
+	workloads: [][]driver.Value{{"all", "CREATE WORKLOAD `all`"}},
+}
+
+// A snapshot told that the server held both entities before the run leaves
+// them out and names them, as a checkpoint does with the entities the server
+// held before its replay, rather than writing the server's entities as the
+// replay's or refusing the one Ptah does not model.
+func TestReaderReadSchema_LeavesOutWorkloadEntitiesTheServerHeld(t *testing.T) {
+	c := qt.New(t)
+	var sent []string
+	db := dbtest.Open(c, answerWorkloadCatalogs(heldServer, &sent))
+	held := []objectidentity.ID{chschema.WorkloadEntityRef("all"), chschema.WorkloadEntityRef("cpu")}
+	ctx, leftOut := readscope.Held(c.Context(), held)
+
+	schema, err := clickhouse.NewClickHouseReaderWithCapabilities(db.SQL, "analytics", "26.11.9.22", capability.ClickHouse2611()).
+		ReadSchemaContext(readscope.Snapshot(ctx))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(leftOut.LeftOut(), qt.DeepEquals, []objectidentity.ID{chschema.WorkloadEntityRef("cpu"), chschema.WorkloadEntityRef("all")})
+	c.Assert(schema.FeatureObjects.Select(func(ref objectidentity.ID) bool {
+		return ref.Kind == objectidentity.Kind(chschema.WorkloadEntityKind)
+	}).IsZero(), qt.IsTrue)
+}
+
+// The same snapshot without the record of what the server held refuses the
+// entity Ptah does not model, naming it: nothing says the server held it.
+func TestReaderReadSchema_SnapshotRefusesAWorkloadEntityItDoesNotModel(t *testing.T) {
+	c := qt.New(t)
+	var sent []string
+	db := dbtest.Open(c, answerWorkloadCatalogs(heldServer, &sent))
+
+	schema, err := clickhouse.NewClickHouseReaderWithCapabilities(db.SQL, "analytics", "26.11.9.22", capability.ClickHouse2611()).
+		ReadSchemaContext(readscope.Snapshot(c.Context()))
+
+	c.Assert(err, qt.ErrorIs, readscope.ErrSnapshotIncomplete)
+	c.Assert(err, qt.ErrorMatches, `clickhouse: a snapshot of the database would leave out what the read could not establish: `+
+		`the workload entity cpu \(.*\)`)
+	c.Assert(schema, qt.IsNil)
 }
