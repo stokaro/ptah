@@ -9,6 +9,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/platform"
 	"ptah.run/dbschema"
 	"ptah.run/internal/dbtarget"
 )
@@ -20,13 +21,15 @@ const aliasNamedDatabase = "s1"
 
 // cleanAliasServers are the servers each cleanup test runs on. MySQL finds the
 // views that read a database in information_schema.view_table_usage, and
-// MariaDB, which has no such table, in the text of each view.
+// MariaDB, which has no such table, in the text of each view. dialect is the
+// engine a refusal names, the server the connection reached.
 var cleanAliasServers = []struct {
-	name   string
-	engine dbtarget.Engine
+	name    string
+	engine  dbtarget.Engine
+	dialect string
 }{
-	{name: "MariaDB", engine: dbtarget.MariaDBDevServer},
-	{name: "MySQL", engine: dbtarget.MySQLDevServer},
+	{name: "MariaDB", engine: dbtarget.MariaDBDevServer, dialect: platform.MariaDB},
+	{name: "MySQL", engine: dbtarget.MySQLDevServer, dialect: platform.MySQL},
 }
 
 // aliasNamedShadow creates the database s1, holding the table t1, and a
@@ -74,7 +77,7 @@ func TestCleanEmptiesADatabaseNamedAsAViewAlias_HappyPath(t *testing.T) {
 
 // A cleanup still refuses a database that a view of another database reads,
 // and counts that view alone, not the one that uses the database's name as an
-// alias.
+// alias. The refusal names the server the connection reached.
 func TestCleanRefusesADatabaseAViewOfAnotherDatabaseReads_FailurePath(t *testing.T) {
 	for _, server := range cleanAliasServers {
 		t.Run(server.name, func(t *testing.T) {
@@ -89,7 +92,7 @@ func TestCleanRefusesADatabaseAViewOfAnotherDatabaseReads_FailurePath(t *testing
 
 			err = cleanDatabase(c, shadowURL)
 
-			c.Assert(err, qt.ErrorMatches, `(?s).*refusing to clean database "s1": 1 views from other databases reference it.*`)
+			c.Assert(err, qt.ErrorMatches, server.dialect+`: refusing to clean database "s1": 1 views from other databases reference it`)
 			c.Assert(mySQLTableCount(c, c.Context(), scratch.admin, aliasNamedDatabase, "t1"), qt.Equals, 1)
 		})
 	}
