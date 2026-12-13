@@ -13,6 +13,7 @@ package foreignkeyscope
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/catalog"
@@ -250,8 +251,44 @@ func HeldTarget(held catalog.Constraint, dialect string, semantics identifier.Se
 	if held.ForeignTable == nil {
 		return ""
 	}
-	if described, _ := platform.Lookup(dialect); !described.Schemas.UnscopedReadOmitsDefaultSchema {
-		return held.QualifiedForeignTableName()
-	}
-	return catalog.QualifyTableName(cmp.Or(held.ForeignSchema, semantics.DefaultSchema), *held.ForeignTable)
+	return catalog.QualifyTableName(heldTargetSchema(held, dialect, semantics), *held.ForeignTable)
 }
+
+// HeldTargets is database with the table each of its foreign keys
+// references named as [HeldTarget] names it: database itself where no key
+// changes, and otherwise a copy whose constraints are copied too, so the
+// caller's read is never written. A rollback built from the read adds back
+// what the database holds, and each of those statements then names the
+// table the key references with its schema.
+func HeldTargets(database *catalog.Database, dialect string, semantics identifier.Semantics) *catalog.Database {
+	if database == nil {
+		return nil
+	}
+	var constraints []catalog.Constraint
+	for i, held := range database.Constraints {
+		schema := heldTargetSchema(held, dialect, semantics)
+		if held.ForeignTable == nil || schema == held.ForeignSchema {
+			continue
+		}
+		if constraints == nil {
+			constraints = slices.Clone(database.Constraints)
+		}
+		constraints[i].ForeignSchema = schema
+	}
+	if constraints == nil {
+		return database
+	}
+	qualified := *database
+	qualified.Constraints = constraints
+	return &qualified
+}
+
+// heldTargetSchema is the schema of the table held references, as
+// [HeldTarget] names it.
+func heldTargetSchema(held catalog.Constraint, dialect string, semantics identifier.Semantics) string {
+	if described, _ := platform.Lookup(dialect); !described.Schemas.UnscopedReadOmitsDefaultSchema {
+		return held.ForeignSchema
+	}
+	return cmp.Or(held.ForeignSchema, semantics.DefaultSchema)
+}
+

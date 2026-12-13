@@ -319,3 +319,42 @@ func TestHeldTarget_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// TestHeldTargets_HappyPath qualifies the table each foreign key of a SQL
+// Server read references, in a copy: the read the caller holds keeps the
+// names it was read with. A read whose dialect leaves out another schema is
+// returned as it is.
+func TestHeldTargets_HappyPath(t *testing.T) {
+	read := func() *catalog.Database {
+		return &catalog.Database{Constraints: []catalog.Constraint{
+			{Name: "pk_t", Type: "PRIMARY KEY"},
+			{Name: "fk_u", Type: "FOREIGN KEY", ForeignTable: new("u")},
+			{Name: "fk_s1", Type: "FOREIGN KEY", ForeignTable: new("u"), ForeignSchema: "s1"},
+		}}
+	}
+	t.Run("SQL Server", func(t *testing.T) {
+		c := qt.New(t)
+		held := read()
+
+		qualified := foreignkeyscope.HeldTargets(held, "sqlserver", identifier.ForDialect("sqlserver"))
+
+		c.Assert(foreignTargets(qualified), qt.DeepEquals, []string{"", "dbo.u", "s1.u"})
+		c.Assert(foreignTargets(held), qt.DeepEquals, []string{"", "u", "s1.u"})
+	})
+	t.Run("PostgreSQL", func(t *testing.T) {
+		c := qt.New(t)
+		held := read()
+
+		c.Assert(foreignkeyscope.HeldTargets(held, "postgres", identifier.ForDialect("postgres")), qt.Equals, held)
+	})
+}
+
+// foreignTargets is the table each constraint of database references, "" for
+// one that references none.
+func foreignTargets(database *catalog.Database) []string {
+	targets := make([]string, 0, len(database.Constraints))
+	for _, constraint := range database.Constraints {
+		targets = append(targets, constraint.QualifiedForeignTableName())
+	}
+	return targets
+}

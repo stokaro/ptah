@@ -57,49 +57,74 @@ func referencingStatements(c *qt.C, dialect string, plan *generator.Bidirectiona
 }
 
 // TestRollbackAddsAKeyBackOnTheTableTheReadHolds_HappyPath drops both keys of
-// heldKeyTables and reads the rollback that adds them back. A SQL Server read
-// no schema list scopes writes dbo.u as u, and the server resolves a bare
-// name in the default schema of the session that runs the rollback before
-// dbo: for a user whose default schema holds a u, REFERENCES [u] adds the key
-// on that table. So the rollback names [dbo].[u]. A PostgreSQL read leaves
-// out the connection's schema, which need not be the default one, so the
-// rollback names u as read.
+// heldKeyTables, or the table t that holds them, and reads the rollback that
+// adds them back. A SQL Server read no schema list scopes writes dbo.u as u,
+// and the server resolves a bare name in the default schema of the session
+// that runs the rollback before dbo: for a user whose default schema holds a
+// u, REFERENCES [u] adds the key on that table. So the rollback names
+// [dbo].[u]. A PostgreSQL read leaves out the connection's schema, which need
+// not be the default one, so the rollback names u as read.
 func TestRollbackAddsAKeyBackOnTheTableTheReadHolds_HappyPath(t *testing.T) {
+	keysDropped := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "U", Name: "u"}, {StructName: "T", Name: "t"}},
+		Fields: []schemamodel.Field{
+			{StructName: "U", Name: "id", Type: "int", Primary: true},
+			{StructName: "T", Name: "id", Type: "int", Primary: true},
+			{StructName: "T", Name: "a", Type: "int", Nullable: true},
+		},
+	}
+	tableDropped := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "U", Name: "u"}},
+		Fields: []schemamodel.Field{{StructName: "U", Name: "id", Type: "int", Primary: true}},
+	}
 	tests := []struct {
 		name    string
 		dialect string
+		desired *schemamodel.Database
 		want    []string
 	}{
 		{
-			name:    "SQL Server",
+			name:    "SQL Server keys dropped",
 			dialect: platform.SQLServer,
+			desired: keysDropped,
 			want: []string{
 				"ALTER TABLE [t] ADD FOREIGN KEY ([a]) REFERENCES [dbo].[u] ([id]);",
 				"ALTER TABLE [t] ADD CONSTRAINT [fk_t_a] FOREIGN KEY ([a]) REFERENCES [dbo].[u] ([id]);",
 			},
 		},
 		{
-			name:    "PostgreSQL",
+			name:    "SQL Server table dropped",
+			dialect: platform.SQLServer,
+			desired: tableDropped,
+			want: []string{
+				"ALTER TABLE [t] ADD CONSTRAINT [fk_t_a] FOREIGN KEY ([a]) REFERENCES [dbo].[u] ([id]);",
+				"ALTER TABLE [t] ADD CONSTRAINT [FK__t__a__1234ABCD] FOREIGN KEY ([a]) REFERENCES [dbo].[u] ([id]);",
+			},
+		},
+		{
+			name:    "PostgreSQL keys dropped",
 			dialect: platform.Postgres,
+			desired: keysDropped,
 			want: []string{
 				`ALTER TABLE "t" ADD CONSTRAINT "FK__t__a__1234ABCD" FOREIGN KEY ("a") REFERENCES "u"("id");`,
 				`ALTER TABLE "t" ADD CONSTRAINT "fk_t_a" FOREIGN KEY ("a") REFERENCES "u"("id");`,
+			},
+		},
+		{
+			name:    "PostgreSQL table dropped",
+			dialect: platform.Postgres,
+			desired: tableDropped,
+			want: []string{
+				`ALTER TABLE "t" ADD CONSTRAINT "fk_t_a" FOREIGN KEY ("a") REFERENCES "u"("id");`,
+				`ALTER TABLE "t" ADD CONSTRAINT "FK__t__a__1234ABCD" FOREIGN KEY ("a") REFERENCES "u"("id");`,
 			},
 		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			desired := &schemamodel.Database{
-				Tables: []schemamodel.Table{{StructName: "U", Name: "u"}, {StructName: "T", Name: "t"}},
-				Fields: []schemamodel.Field{
-					{StructName: "U", Name: "id", Type: "int", Primary: true},
-					{StructName: "T", Name: "id", Type: "int", Primary: true},
-					{StructName: "T", Name: "a", Type: "int", Nullable: true},
-				},
-			}
 
-			plan := planBothWays(c, test.dialect, desired, heldKeyTables())
+			plan := planBothWays(c, test.dialect, test.desired, heldKeyTables())
 
 			c.Assert(referencingStatements(c, test.dialect, plan), qt.DeepEquals, test.want)
 		})
