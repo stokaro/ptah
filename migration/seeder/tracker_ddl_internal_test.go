@@ -13,7 +13,6 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/catalog"
 	"ptah.run/core/platform"
 )
 
@@ -169,20 +168,17 @@ func TestSavepointStatements_SpellsWhatEachEngineTakes(t *testing.T) {
 // name, and a plan then drops the ledger.
 func TestTrackerTableIn_QuotesTheLedger(t *testing.T) {
 	tests := []struct {
-		name string
-		info catalog.ServerInfo
-		want string
+		name, dialect, metadataSchema, want string
 	}{
-		{name: "Oracle", info: catalog.ServerInfo{Dialect: platform.Oracle}, want: `"schema_seeds"`},
-		{name: "PostgreSQL", info: catalog.ServerInfo{Dialect: platform.Postgres}, want: `"schema_seeds"`},
-		{name: "SQL Server in its metadata schema", info: catalog.ServerInfo{Dialect: platform.SQLServer, MetadataSchema: "dbo"},
-			want: "[dbo].[schema_seeds]"},
+		{name: "Oracle", dialect: platform.Oracle, want: `"schema_seeds"`},
+		{name: "PostgreSQL", dialect: platform.Postgres, want: `"schema_seeds"`},
+		{name: "SQL Server in its metadata schema", dialect: platform.SQLServer, metadataSchema: "dbo", want: "[dbo].[schema_seeds]"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := trackerTableIn(test.info)
+			got := trackerTableIn(test.dialect, test.metadataSchema)
 
 			c.Assert(got, qt.Equals, test.want)
 		})
@@ -195,7 +191,7 @@ func TestTrackerTableIn_QuotesTheLedger(t *testing.T) {
 func TestTrackerDDL_OracleCreatesTheQuotedLedger(t *testing.T) {
 	c := qt.New(t)
 
-	ddl := trackerDDL(platform.Oracle, trackerTableIn(catalog.ServerInfo{Dialect: platform.Oracle}))
+	ddl := trackerDDL(platform.Oracle, trackerTableIn(platform.Oracle, ""))
 
 	c.Assert(ddl, qt.Contains, `EXECUTE IMMEDIATE 'CREATE TABLE "schema_seeds" (`)
 }

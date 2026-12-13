@@ -35,7 +35,6 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"ptah.run/catalog"
 	"ptah.run/core/dataext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
@@ -471,12 +470,15 @@ func ensureTracker(ctx context.Context, conn *dbschema.DatabaseConnection) error
 // account that seeds, and an account with another default schema creates a
 // second one and applies every seed again.
 func trackerTable(conn *dbschema.DatabaseConnection) string {
-	return trackerTableIn(conn.Info())
+	info := conn.Info()
+	return trackerTableIn(info.Dialect, info.MetadataSchema)
 }
 
-// trackerTableIn is [trackerTable] for a connection that info describes.
-func trackerTableIn(info catalog.ServerInfo) string {
-	return revisiontable.SQLName(info.Dialect, info.MetadataSchema, trackerName)
+// trackerTableIn is [trackerTable] for a connection to a dialect server that
+// keeps Ptah's tables in metadataSchema, or in its default schema when that is
+// empty.
+func trackerTableIn(dialect, metadataSchema string) string {
+	return revisiontable.SQLName(dialect, metadataSchema, trackerName)
 }
 
 // refuseStrandedLedger refuses a run that would read an empty ledger in the
