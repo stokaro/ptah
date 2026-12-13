@@ -20,6 +20,10 @@ func postgresRoutineProvider() engine.Provider {
 		HCL:         []hclext.Extension{pgroutinesource.HCL()},
 		YAML:        []yamlext.Extension{pgroutinesource.YAML()}, SQL: []sqlext.Extension{pgroutinesource.SQL()},
 	}
+	for _, representation := range []schemaext.Representation{schemaext.Desired, schemaext.Observed} {
+		provider.Reporting = append(provider.Reporting, engine.Reporting{Representation: representation,
+			Definitions: pgroutine.PropertiesReportDefinitions(), Service: pgroutine.PropertiesService{}})
+	}
 	for _, target := range []string{platform.Postgres, platform.CockroachDB, platform.YugabyteDB} {
 		provider.Conversions = append(provider.Conversions, engine.Conversion{Target: target, Kinds: []schemaext.Kind{pgroutine.PropertiesKind}, Service: pgroutine.PropertiesService{}})
 		provider.FacetComparisons = append(provider.FacetComparisons, engine.FacetComparison{Target: target,
