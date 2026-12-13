@@ -102,6 +102,34 @@ missing:
 rename on the compatibility surface. The native surface models a rename as a
 rename, so it asks for no starting state and never prints the notice.
 
+`integrity/drop-untyped-constraint`, `integrity/drop-check` and
+`integrity/drop-primary-key` read the starting state to learn whether a
+constraint the file drops and adds back comes back as it was. These drops
+stay reported:
+
+- a drop that cascades, such as `DROP CONSTRAINT p_pkey CASCADE`, since it
+  also drops the foreign keys that reference the key;
+- a drop whose add-back leaves out a part the state holds, such as `MATCH
+  FULL`, `NULLS NOT DISTINCT` or `DEFERRABLE`, or writes one it does not;
+- a drop with a statement between it and its add-back that is not on the
+  list of statements that leave the add-back in place: `ALTER TABLE` without
+  `ONLY` that renames or moves no table, `CREATE INDEX`, `DROP INDEX`,
+  `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COMMENT ON` and the SQL Server
+  procedures that set a comment, and the SQL Server lookup batches Ptah
+  writes. Any other statement may change where the add-back's table name
+  resolves, as `SET search_path`, `CREATE SCHEMA` and `EXECUTE AS` do, or
+  whether the add-back runs at all, as `SET NOEXEC ON` does;
+- a drop whose add-back is written `ALTER TABLE ONLY`, which on a
+  partitioned or inherited table leaves the partitions and children without
+  the constraint;
+- a drop of a table written without a schema, where the run did not read
+  every schema the connection's search path tries before the one that holds
+  the table.
+`integrity/drop-foreign-key` asks for it only for a drop the file adds a
+foreign key back for under the same name. Any other foreign key drop is
+reported from the text alone, and the notice above does not name the rule for
+it.
+
 `locking/create-index` reads the starting state to learn whether the indexed table is a
 TimescaleDB hypertable. TimescaleDB refuses `CREATE INDEX CONCURRENTLY` on one,
 so with the state in hand the finding names the extension's per-chunk build

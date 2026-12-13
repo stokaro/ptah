@@ -39,11 +39,14 @@ func (replaySession) QueryRowContext(_ context.Context, query string, args ...an
 // reaches, then the ClickHouse guard's read of its database's engine, of
 // the server's default replica path, of its Keeper connections, of the
 // settings the session changes, its probe of the cleanup's drop settings, of
-// its settings and of its MergeTree settings. A query holding none of them is the
-// MySQL or MariaDB guard's.
+// its settings and of its MergeTree settings, its read of the server's version,
+// its check of the cleanup's grants, its probe of the setting the cleanup
+// reads view storage with and its probes of the system tables the read after
+// a run needs. A query holding none of them is the MySQL or MariaDB guard's.
 var replaySessionMarkers = []string{
 	"standard_conforming_strings", "DB_NAME()", "HAS_DBACCESS", "system.databases", "default_replica_path",
 	"zookeeper_connection", "WHERE changed", "getSetting('readonly')", "system.settings", "system.merge_tree_settings",
+	"version()", "CHECK GRANT", "show_table_uuid_in_table_create_query_if_not_nil", " WHERE 0",
 }
 
 // replaySessionAnswers are the rows of the session guards' queries, by the
@@ -56,7 +59,8 @@ var replaySessionMarkers = []string{
 // that every name of another database is refused; a ClickHouse guard learns
 // that the session changes no setting, filters no table, runs the cleanup's
 // drop settings and may write, and reads a few settings with their types,
-// and the MergeTree settings.
+// and the MergeTree settings, on a server of 26.11 where the session holds the
+// grants the cleanup needs.
 var replaySessionAnswers = map[int]dataext.Row{
 	-1: replaySessionRow{"utf8mb4", "replay@%", "[]"},
 	0: replaySessionRow{
@@ -64,15 +68,19 @@ var replaySessionAnswers = map[int]dataext.Row{
 		`{"existing": ["public"], "setting": "\"$user\", public", "user": "ptah", "schemas": ["public"]}`,
 		"[]", "ptah_dev",
 	},
-	1: replaySessionRow{"ptah_dev"},
-	2: reachedDatabaseRow{},
-	3: replaySessionRow{"Atomic"},
-	4: replaySessionRow{"/clickhouse/tables/{uuid}/{shard}"},
-	5: countRow{},
-	6: replaySessionRow{hex.EncodeToString([]byte("{}")) + "\n"},
-	7: writableRow{},
-	8: replaySessionRow{"max_threads\tMaxThreads\nmutations_sync\tUInt64\nformat_schema_source\tString"},
-	9: replaySessionRow{"index_granularity\nstorage_policy"},
+	1:  replaySessionRow{"ptah_dev"},
+	2:  reachedDatabaseRow{},
+	3:  replaySessionRow{"Atomic"},
+	4:  replaySessionRow{"/clickhouse/tables/{uuid}/{shard}"},
+	5:  countRow{},
+	6:  replaySessionRow{hex.EncodeToString([]byte("{}")) + "\n"},
+	7:  writableRow{},
+	8:  replaySessionRow{"max_threads\tMaxThreads\nmutations_sync\tUInt64\nformat_schema_source\tString"},
+	9:  replaySessionRow{"index_granularity\nstorage_policy"},
+	10: replaySessionRow{"26.11.1.1"},
+	11: countRow{},
+	12: countRow{},
+	13: countRow{},
 }
 
 type replaySessionRow []string

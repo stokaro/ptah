@@ -82,6 +82,13 @@ type Scope struct {
 	// value is a cleanup that drops none, and the guard then refuses a
 	// database role.
 	DatabaseRoles DatabaseRoleScope
+	// ResultUnread reports that the caller reads nothing back from the dev
+	// database after the run: it validates the history, or lints it without
+	// a rule that reads the replayed schema. A guard then skips a check that
+	// exists only so the read of what the run created is complete. The zero
+	// value is a run whose result is read, so a caller that does not say
+	// gets every check.
+	ResultUnread bool
 }
 
 // DatabaseRoleScope is what the cleanups of a run do with the database roles

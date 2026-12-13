@@ -15,6 +15,7 @@ import (
 	"ptah.run/internal/exprkey"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/tablelookup"
 )
 
 // Constraints compares constraint definitions between generated and database schemas.
@@ -218,6 +219,7 @@ func pairedConstraints(
 	// name, whichever form declares its counterpart; see
 	// [fieldLevelConstraints.has] for why none is excused by its column.
 	recordSynthesized(genConstraints, synthesizeFieldLevelForeignKeyConstraints(desired, database, semantics), dialect, semantics)
+	resolveReferencesInTheirTablesSchema(genConstraints, desired, dialect, semantics)
 
 	dbConstraints = collectDatabaseConstraints(
 		desired,
@@ -232,6 +234,68 @@ func pairedConstraints(
 	pairGeneratedNameUniques(genConstraints, dbConstraints, semantics)
 
 	return genConstraints, dbConstraints
+}
+
+// resolveReferencesInTheirTablesSchema resolves the reference of each declared
+// foreign key written without a schema against the declared tables, as the
+// target reads it and the plan resolves it ([tablelookup.ResolveReference]).
+// MySQL reads REFERENCES t of a table app.y as app.t. SQL Server and the
+// PostgreSQL family read it along the session's search path, and the plan
+// writes it as declared: a reference the default schema resolves stays as
+// written and keys there, and one a later schema of the path resolves, such
+// as dbo.u for a session whose default schema app holds no u, keys in that
+// schema, where the server put the key (stokaro/ptah#7459). So does one the
+// target reads as a table spelled otherwise, as SQL Server under a
+// case-insensitive collation reads u as a declared U: the catalog records the
+// key against U.
+func resolveReferencesInTheirTablesSchema(
+	constraints map[tableMemberKey]schemamodel.Constraint,
+	desired *schemamodel.Database,
+	dialect string,
+	semantics identifier.Semantics,
+) {
+	scope := tablelookup.SessionScopeOf(dialect, semantics)
+	for key, constraint := range constraints {
+		if constraint.ForeignTable == "" || scope.BareInSession && !resolvedPastTheDefaultSchema(desired.Tables, constraint.ForeignTable, scope) &&
+			!resolvedInAnotherSpelling(desired.Tables, constraint.ForeignTable, scope) {
+			continue
+		}
+		index := slices.IndexFunc(desired.Tables, func(table schemamodel.Table) bool {
+			return table.QualifiedName() == constraint.Table
+		})
+		if index < 0 {
+			continue
+		}
+		constraint.ForeignTable = tablelookup.ResolveReference(desired.Tables, desired.Tables[index], constraint.ForeignTable, scope)
+		constraints[key] = constraint
+	}
+}
+
+// resolvedPastTheDefaultSchema reports a reference written without a schema
+// that scope's search path resolves in another schema than the default one.
+func resolvedPastTheDefaultSchema(tables []schemamodel.Table, reference string, scope tablelookup.Scope) bool {
+	if strings.Contains(reference, ".") {
+		return false
+	}
+	resolved := tablelookup.ResolveReference(tables, schemamodel.Table{}, reference, scope)
+	schema, _, qualified := strings.Cut(resolved, ".")
+	return qualified && schema != scope.DefaultSchema
+}
+
+// resolvedInAnotherSpelling reports a reference written without a schema that
+// scope resolves to a declared table whose name is spelled otherwise, which
+// a target that compares names without regard to case does
+// ([tablelookup.Scope.CaseInsensitive]).
+func resolvedInAnotherSpelling(tables []schemamodel.Table, reference string, scope tablelookup.Scope) bool {
+	if strings.Contains(reference, ".") {
+		return false
+	}
+	resolved := tablelookup.ResolveReference(tables, schemamodel.Table{}, reference, scope)
+	_, name, qualified := strings.Cut(resolved, ".")
+	if !qualified {
+		name = resolved
+	}
+	return name != reference
 }
 
 // collectDatabaseConstraints keys the database's constraints by table and name,
@@ -313,6 +377,9 @@ func appendConstraintRemoval(
 		info.CheckExpression = *dbConstraint.CheckClause
 		info.Deferrable, info.Initially = dbConstraint.Deferrable, dbConstraint.Initially
 	}
+	if dbConstraint.GeneratedName && strings.EqualFold(dbConstraint.Type, "FOREIGN KEY") {
+		info.ForeignTable = dbConstraint.QualifiedForeignTableName()
+	}
 	if twins := generatedTwins(dbConstraint, held); len(twins) > 0 {
 		info.TwinState, info.Disabled, info.NotValid = true, dbConstraint.Disabled, dbConstraint.NotValid
 		info.Twins = len(twinsInState(dbConstraint, twins))
@@ -323,8 +390,8 @@ func appendConstraintRemoval(
 // generatedTwins returns the constraints of held, the constraints the
 // database holds, whose name the server chose on dbConstraint's table, of its
 // kind and with the definition a removal finds it by: the CHECK's condition
-// and deferral, or the foreign key's columns. A removal of one of such twins
-// finds it by its state as well.
+// and deferral, or the foreign key's columns and the table it references. A
+// removal of one of such twins finds it by its state as well.
 func generatedTwins(dbConstraint catalog.Constraint, held []catalog.Constraint) []catalog.Constraint {
 	if !dbConstraint.GeneratedName {
 		return nil
@@ -340,7 +407,8 @@ func generatedTwins(dbConstraint catalog.Constraint, held []catalog.Constraint) 
 			other.QualifiedTableName() != dbConstraint.QualifiedTableName() || !strings.EqualFold(other.Type, dbConstraint.Type):
 		case check && (strings.TrimSpace(getStringValue(other.CheckClause)) != strings.TrimSpace(getStringValue(dbConstraint.CheckClause)) ||
 			other.Deferrable != dbConstraint.Deferrable || !strings.EqualFold(other.Initially, dbConstraint.Initially)):
-		case !check && !slices.Equal(other.ColumnNamesOrDefault(), dbConstraint.ColumnNamesOrDefault()):
+		case !check && (!slices.Equal(other.ColumnNamesOrDefault(), dbConstraint.ColumnNamesOrDefault()) ||
+			other.QualifiedForeignTableName() != dbConstraint.QualifiedForeignTableName()):
 		default:
 			twins = append(twins, other)
 		}
@@ -511,6 +579,7 @@ func constraintValidation(dbConstraint catalog.Constraint) difftypes.ConstraintV
 		validation.Deferrable, validation.Initially = dbConstraint.Deferrable, dbConstraint.Initially
 	case strings.EqualFold(dbConstraint.Type, "FOREIGN KEY"):
 		validation.Columns = slices.Clone(dbConstraint.ColumnNamesOrDefault())
+		validation.ForeignTable = dbConstraint.QualifiedForeignTableName()
 	}
 	return validation
 }

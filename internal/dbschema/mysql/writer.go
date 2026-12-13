@@ -1727,19 +1727,49 @@ func mySQLExternalViewCount(ctx context.Context, conn *sql.Conn, schema string) 
 	return count, nil
 }
 
-func mariaDBExternalViewCount(ctx context.Context, conn *sql.Conn, schema string) (int, error) {
-	// MariaDB has no information_schema.view_table_usage relation. It
-	// normalizes table references in VIEW_DEFINITION to fully qualified,
-	// backtick-quoted names, so the exact database qualifier is a conservative
-	// dependency signal. Keeping the qualifier as a bound value avoids mixing
-	// metadata values into the query text.
-	var count int
-	if err := conn.QueryRowContext(ctx, `
+// mariaDBExternalViewsQuery counts the views of other databases whose
+// definition names an object of the bound database as `schema`.`object`: a
+// table, view or sequence, or a stored routine. Its binds are the database,
+// [mysqlname.Binds] times for each of three [mysqlname.SameDatabase]
+// predicates, then the quoted database and a dot, [mysqlname.Binds] times.
+//
+// MariaDB has no information_schema.view_table_usage relation. It writes
+// every table reference in VIEW_DEFINITION qualified and quoted, and a column
+// as `alias`.`column`, so the qualifier alone does not tell a database from
+// an alias: the sys view x$ps_digest_95th_percentile_by_avg_us holds `s1`.`cnt`
+// and `s2`.`avg_us`, and measured on MariaDB 12.3.3 a search for `s1`. refused
+// to clean a database named s1. The object name after the qualifier is what a
+// reference to the database names. An alias that matches the database's name
+// and a column that matches one of its objects is still counted, which
+// refuses a cleanup rather than breaking a view.
+func mariaDBExternalViewsQuery() string {
+	return `
 		SELECT COUNT(*)
-		FROM information_schema.views
-		WHERE NOT `+mysqlname.SameDatabase("table_schema", "?")+`
-		  AND `+mysqlname.ContainsName("view_definition", "?")+`
-	`, append(mysqlname.BindList(schema, 1), mysqlname.BindList(quoteIdent(schema)+".", 1)...)...).Scan(&count); err != nil {
+		FROM information_schema.views AS external_views
+		WHERE NOT ` + mysqlname.SameDatabase("external_views.table_schema", "?") + `
+		  AND EXISTS (
+			SELECT 1
+			FROM (
+				SELECT table_name AS object_name
+				FROM information_schema.tables
+				WHERE ` + mysqlname.SameDatabase("table_schema", "?") + `
+
+				UNION ALL
+
+				SELECT routine_name
+				FROM information_schema.routines
+				WHERE ` + mysqlname.SameDatabase("routine_schema", "?") + `
+			) AS realm_objects
+			WHERE ` + mysqlname.ContainsName("external_views.view_definition",
+		"CONCAT(?, '`', REPLACE(realm_objects.object_name, '`', '``'), '`')") + `
+		  )
+	`
+}
+
+func mariaDBExternalViewCount(ctx context.Context, conn *sql.Conn, schema string) (int, error) {
+	var count int
+	binds := append(mysqlname.BindList(schema, 3), mysqlname.BindList(quoteIdent(schema)+".", 1)...)
+	if err := conn.QueryRowContext(ctx, mariaDBExternalViewsQuery(), binds...).Scan(&count); err != nil {
 		return 0, fmt.Errorf("mariadb: inspect cross-database views: %w", err)
 	}
 	return count, nil

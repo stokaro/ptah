@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/featureplan"
@@ -242,6 +243,7 @@ func (p *Planner) addForeignKeyConstraintsForNewTables(result []ast.Node, diff *
 		result,
 		diff.TablesAdded.Qualified(diff.DeclaredUserTypes, p.targetDialect()).InDependencyOrder(),
 		diff.DeclaredTables,
+		tablelookup.ScopeOf(p.targetDialect(), diff.EffectiveIdentifierSemantics(p.targetDialect()).DefaultSchema),
 	)
 }
 
@@ -257,10 +259,11 @@ func (p *Planner) addForeignKeyConstraints(
 	result []ast.Node,
 	creations difftypes.TableChanges,
 	declaredTables []schemamodel.Table,
+	scope tablelookup.Scope,
 ) []ast.Node {
 	for _, creation := range creations {
-		result = p.addRegularForeignKeys(result, creation, declaredTables)
-		result = p.addSelfReferencingForeignKeys(result, creation, declaredTables)
+		result = p.addRegularForeignKeys(result, creation, declaredTables, scope)
+		result = p.addSelfReferencingForeignKeys(result, creation, declaredTables, scope)
 	}
 
 	return result
@@ -271,6 +274,7 @@ func (p *Planner) addRegularForeignKeys(
 	result []ast.Node,
 	creation difftypes.TableCreation,
 	declaredTables []schemamodel.Table,
+	scope tablelookup.Scope,
 ) []ast.Node {
 	table := creation.Table
 	for _, field := range creation.Fields {
@@ -283,10 +287,10 @@ func (p *Planner) addRegularForeignKeys(
 			continue
 		}
 		fkRef := astForeignKeyReference(parsed)
-		fkRef.Table = tablelookup.ResolveReference(declaredTables, table, fkRef.Table, identifier.ForDialect(p.targetDialect()).DefaultSchema)
-		if fkRef.Table == table.QualifiedName() {
+		if tablelookup.ResolveReference(declaredTables, table, fkRef.Table, scope) == table.QualifiedName() {
 			continue
 		}
+		fkRef.Table = tablelookup.WrittenReference(declaredTables, table, fkRef.Table, scope)
 		withFieldForeignKeyClauses(fkRef, field)
 		result = append(result, p.createForeignKeyAlterStatement(table.QualifiedName(), foreignKeyName(table.Name, field), []string{field.Name}, fkRef))
 	}
@@ -298,13 +302,14 @@ func (p *Planner) addSelfReferencingForeignKeys(
 	result []ast.Node,
 	creation difftypes.TableCreation,
 	declaredTables []schemamodel.Table,
+	scope tablelookup.Scope,
 ) []ast.Node {
 	table := creation.Table
 	for _, selfRefFK := range creation.SelfReferencingForeignKeys {
 		parsed := schemaprep.ParseForeignKeyReference(selfRefFK.Foreign)
 		if parsed != nil {
 			fkRef := astForeignKeyReference(parsed)
-			fkRef.Table = tablelookup.ResolveReference(declaredTables, table, fkRef.Table, identifier.ForDialect(p.targetDialect()).DefaultSchema)
+			fkRef.Table = tablelookup.WrittenReference(declaredTables, table, fkRef.Table, scope)
 			fkRef.OnDelete = selfRefFK.OnDelete
 			fkRef.OnUpdate = selfRefFK.OnUpdate
 			result = append(result, p.createForeignKeyAlterStatement(table.QualifiedName(), selfReferencingForeignKeyName(table.Name, selfRefFK), []string{selfRefFK.FieldName}, fkRef))
@@ -1642,19 +1647,30 @@ func (p *Planner) planColumnTypeForeignKeyChanges(diff *difftypes.SchemaDiff) co
 		semantics,
 	)
 
+	serverNamed := heldServerNamedForeignKeys(diff, drops, semantics)
 	for _, fk := range drops {
-		plan.drops = append(plan.drops, p.dropConstraintNode(difftypes.ConstraintRemovalInfo{
-			Name:      fk.name,
-			TableName: fk.table,
-			Type:      "FOREIGN KEY",
-		}))
+		drop := difftypes.ConstraintRemovalInfo{Name: fk.name, TableName: fk.table, Type: "FOREIGN KEY"}
+		if held, found := serverNamed.held[constraintscope.Identity(semantics, fk.table, fk.name)]; found {
+			drop = serverNamed.removal(fk.table, held)
+		}
+		plan.drops = append(plan.drops, p.dropConstraintNode(drop))
 		plan.dropped[constraintscope.Identity(semantics, fk.table, fk.name)] = struct{}{}
 	}
 	heldDisabled := p.heldDisabledConstraints(diff, semantics)
 	for _, fk := range readds {
-		readd := p.createForeignKeyAlterStatement(fk.table, fk.name, fk.columns, fk.ref)
+		held, serverNamed := serverNamed.held[constraintscope.Identity(semantics, fk.table, fk.name)]
+		name, disabled := fk.name, heldDisabled[constraintscope.Identity(semantics, fk.table, fk.name)]
+		if serverNamed {
+			// The server names the key again, as it named the key the
+			// database holds, and the next comparison pairs the two again.
+			// Added back under the name read, the key would hold a name in
+			// the server's pattern recorded as its author's, which no other
+			// database holds and no later lookup of server-named keys finds.
+			name, disabled = "", held.Disabled
+		}
+		readd := p.createForeignKeyAlterStatement(fk.table, name, fk.columns, fk.ref)
 		plan.readds = append(plan.readds, readd)
-		if !heldDisabled[constraintscope.Identity(semantics, fk.table, fk.name)] {
+		if !disabled {
 			continue
 		}
 		for _, operation := range readd.Operations {
@@ -1662,11 +1678,144 @@ func (p *Planner) planColumnTypeForeignKeyChanges(diff *difftypes.SchemaDiff) co
 				add.Disabled = true
 			}
 		}
-		plan.readds = append(plan.readds, &ast.AlterTableNode{Name: fk.table, Operations: []ast.AlterOperation{
-			&ast.DisableConstraintOperation{ConstraintName: fk.name},
-		}})
+		disable := &ast.DisableConstraintOperation{ConstraintName: fk.name}
+		if serverNamed {
+			disable = &ast.DisableConstraintOperation{
+				ConstraintName: held.Name, GeneratedName: true, Added: true,
+				Columns: slices.Clone(fk.columns), ForeignTable: fk.ref.Table,
+			}
+		}
+		plan.readds = append(plan.readds, &ast.AlterTableNode{Name: fk.table, Operations: []ast.AlterOperation{disable}})
 	}
 	return plan
+}
+
+// serverNamedForeignKeys holds what [heldServerNamedForeignKeys] answers:
+// the foreign key the database holds, whose name the server chose, for each
+// foreign key a plan drops around a column change, and every foreign key the
+// tables of those keys hold.
+type serverNamedForeignKeys struct {
+	// held is the server-named key the database holds for a dropped key,
+	// keyed as the plan keys the dropped key.
+	held map[constraintHostKey]catalog.Constraint
+	// tables is every foreign key the database holds on a table of a dropped
+	// key, keyed by the table's identity.
+	tables map[string][]catalog.Constraint
+	// semantics compares the names of tables and columns.
+	semantics identifier.Semantics
+}
+
+// heldServerNamedForeignKeys answers, for each foreign key of fks, the key
+// the database holds for it on a table the diff modifies when the server
+// chose that key's name. A key under fk's name is the one, and when the key
+// under that name is one its author named, fk has no server-named key: the
+// comparison paired the declaration with it by name. Only a key no name
+// claims is found by fk's columns and the table it references, which is the
+// pairing the comparison makes for a declaration that leaves the key unnamed
+// ([catalog.Constraint.GeneratedName]), and a key another fk claims by name
+// or by its columns is not found twice. A plan that moves the key out of the
+// way of a column change finds it by its columns and that table when it drops
+// it, since another database holding the same key named it otherwise, and
+// adds it back unnamed.
+func heldServerNamedForeignKeys(diff *difftypes.SchemaDiff, fks []affectedForeignKey, semantics identifier.Semantics) serverNamedForeignKeys {
+	found := serverNamedForeignKeys{
+		held:      make(map[constraintHostKey]catalog.Constraint),
+		tables:    make(map[string][]catalog.Constraint),
+		semantics: semantics,
+	}
+	for _, tableDiff := range diff.TablesModified {
+		table := semantics.QualifiedTableIdentityKey(tableDiff.TableName)
+		for _, held := range tableDiff.Current.Constraints {
+			if strings.EqualFold(held.Type, "FOREIGN KEY") {
+				found.tables[table] = append(found.tables[table], held)
+			}
+		}
+	}
+	type member struct{ table, name string }
+	claimed := make(map[member]bool)
+	decided := make(map[constraintHostKey]bool)
+	for _, fk := range fks {
+		table := semantics.QualifiedTableIdentityKey(fk.table)
+		for _, held := range found.tables[table] {
+			if semantics.ColumnIdentityKey(held.Name) != semantics.ColumnIdentityKey(fk.name) {
+				continue
+			}
+			key := constraintscope.Identity(semantics, fk.table, fk.name)
+			claimed[member{table, held.Name}], decided[key] = true, true
+			if held.GeneratedName {
+				found.held[key] = held
+			}
+			break
+		}
+	}
+	for _, fk := range fks {
+		key := constraintscope.Identity(semantics, fk.table, fk.name)
+		if decided[key] || fk.ref == nil {
+			continue
+		}
+		table := semantics.QualifiedTableIdentityKey(fk.table)
+		columns := identityKeys(fk.columns, semantics)
+		referenced := semantics.QualifiedTableIdentityKey(fk.ref.Table)
+		for _, held := range found.tables[table] {
+			if !held.GeneratedName || claimed[member{table, held.Name}] ||
+				semantics.QualifiedTableIdentityKey(held.QualifiedForeignTableName()) != referenced ||
+				!slices.Equal(identityKeys(held.ColumnNamesOrDefault(), semantics), columns) {
+				continue
+			}
+			claimed[member{table, held.Name}] = true
+			found.held[key] = held
+			break
+		}
+	}
+	return found
+}
+
+// removal is the removal of held, a server-named foreign key of table the
+// plan drops, as the lookup that finds it by its columns and the table it
+// references. Where the table holds other server-named keys on the same
+// columns to the same table, the lookup finds them too, so the removal finds
+// held in the state it is in, counts the twins in that state, and counts how
+// many of them the plan keeps: the ones it drops no key for. The path that
+// removes a key with no column change counts its twins the same way.
+func (s serverNamedForeignKeys) removal(table string, held catalog.Constraint) difftypes.ConstraintRemovalInfo {
+	removal := difftypes.ConstraintRemovalInfo{
+		Name: held.Name, TableName: table, Type: "FOREIGN KEY", GeneratedName: true,
+		Columns: held.ColumnNamesOrDefault(), ForeignTable: held.QualifiedForeignTableName(),
+	}
+	dropped := make(map[string]bool, len(s.held))
+	for _, other := range s.held {
+		dropped[other.QualifiedTableName()+"\x00"+other.Name] = true
+	}
+	twins, inState, kept := 0, 0, 0
+	for _, other := range s.tables[s.semantics.QualifiedTableIdentityKey(table)] {
+		if !other.GeneratedName || other.Name == held.Name ||
+			other.QualifiedForeignTableName() != held.QualifiedForeignTableName() ||
+			!slices.Equal(other.ColumnNamesOrDefault(), held.ColumnNamesOrDefault()) {
+			continue
+		}
+		twins++
+		if other.Disabled != held.Disabled || other.NotValid != held.NotValid {
+			continue
+		}
+		inState++
+		if !dropped[other.QualifiedTableName()+"\x00"+other.Name] {
+			kept++
+		}
+	}
+	if twins > 0 {
+		removal.TwinState, removal.Disabled, removal.NotValid = true, held.Disabled, held.NotValid
+		removal.Twins, removal.TwinsKept = inState, kept
+	}
+	return removal
+}
+
+// identityKeys answers the identity key of each column of names.
+func identityKeys(names []string, semantics identifier.Semantics) []string {
+	keys := make([]string, 0, len(names))
+	for _, name := range names {
+		keys = append(keys, semantics.ColumnIdentityKey(name))
+	}
+	return keys
 }
 
 // heldDisabledConstraints answers the CHECKs and foreign keys a table the diff
@@ -3913,6 +4062,7 @@ func (p *Planner) dropConstraintNode(info difftypes.ConstraintRemovalInfo) ast.N
 		// same constraint, so the renderer is handed what finds it there.
 		GeneratedName:   info.GeneratedName,
 		Columns:         slices.Clone(info.Columns),
+		ForeignTable:    info.ForeignTable,
 		CheckExpression: info.CheckExpression,
 		Deferrable:      info.Deferrable,
 		Initially:       info.Initially,

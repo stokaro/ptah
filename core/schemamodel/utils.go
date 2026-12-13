@@ -353,6 +353,13 @@ func Finalize(r *Database) {
 // and keeps the name, unless a table matches it by its qualified name or by
 // the struct that declares both the table and the index.
 //
+// The table a foreign key references keeps the schema it is written with,
+// and one written without a schema stays so. Which table such a reference
+// names is the target's to say: SQL Server and the PostgreSQL family read it
+// in the session's default schema, MySQL in the referencing table's database,
+// so the model cannot resolve it before a target is chosen
+// (stokaro/ptah#7459).
+//
 // It is exported because the split put the parser in another package and the
 // parser runs it as the last step of building a database: a description whose
 // scoped names were never resolved compares by spelling, which is the drift
@@ -368,9 +375,7 @@ func NormalizeTableScopedNames(r *Database) {
 			continue
 		}
 		constraint.Table = table.QualifiedName()
-		if constraint.ForeignTable != "" {
-			constraint.ForeignTable = resolveReferenceTableName(r.Tables, *table, constraint.ForeignTable)
-		}
+		constraint.ForeignTable = canonicalReference(constraint.ForeignTable)
 	}
 	normalizeIndexTableNames(r)
 	for i := range r.RLSPolicies {
@@ -894,6 +899,16 @@ func containsSelfReferencingForeignKey(foreignKeys []SelfReferencingFK, candidat
 		}
 	}
 	return false
+}
+
+// canonicalReference spells a qualified reference as [QualifyTableName]
+// does, and returns any other as it is.
+func canonicalReference(reference string) string {
+	ref, ok := tableref.Parse(reference)
+	if !ok || !ref.Qualified {
+		return reference
+	}
+	return QualifyTableName(ref.Schema, ref.Name)
 }
 
 func resolveReferenceTableName(tables []Table, current Table, refTable string) string {

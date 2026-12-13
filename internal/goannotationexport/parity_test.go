@@ -155,13 +155,11 @@ func TestExport_HappyPath_PreservesGoAnnotationSemantics(t *testing.T) {
 	// The annotation writes ref="app.accounts(id)" and the export writes
 	// `ref_columns = [table.accounts.column.id]`, because an HCL reference names
 	// a block by its label and the pinned Atlas community binary refuses
-	// `table.app.accounts` outright. The target is unchanged: `accounts` is
-	// declared once in this document, in `app`, which is also the schema of the
-	// table holding the field, so every reader -- including the DDL path, via
-	// tablelookup.ResolveReference -- gets back to app.accounts. A cross-schema
-	// target does keep its schema here; see the round-trip coverage in
+	// `table.app.accounts` outright. The reader writes the schema of the block
+	// back, since PostgreSQL reads a bare `accounts` in the session's default
+	// schema rather than in `app`; see the round-trip coverage in
 	// internal/atlashcl.
-	c.Assert(fields["app.users.manager_id"].Foreign, qt.Equals, "accounts(id)")
+	c.Assert(fields["app.users.manager_id"].Foreign, qt.Equals, "app.accounts(id)")
 	c.Assert(fields["app.users.manager_id"].OnDelete, qt.Equals, "SET NULL")
 	c.Assert(fields["app.users.manager_id"].Overrides["mysql"]["type"], qt.Equals, "BIGINT UNSIGNED")
 	indexes := indexesByName(after.Indexes)

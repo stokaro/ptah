@@ -1,21 +1,28 @@
 package atlashcl
 
 import (
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/tableref"
 )
 
-// pendingForeignRef is one single-column foreign key whose target table still
-// has to be read against the whole document.
+// pendingForeignRef is one foreign key whose target table still has to be
+// read against the whole document.
 //
 // It cannot be resolved where it is parsed: a `foreign_key` block may name a
 // table block that appears further down the file, so the reference is recorded
 // during the walk and read once the walk is over.
 type pendingForeignRef struct {
-	// field indexes db.Fields. The field is already appended by the time the
-	// reference is recorded, and nothing removes fields during the walk.
+	// field indexes db.Fields for a single-column key the parser records on
+	// its column, and is -1 otherwise. The field is already appended by the
+	// time the reference is recorded, and nothing removes fields during the
+	// walk.
 	field int
+	// constraint indexes db.Constraints for a key the parser records as a
+	// constraint of the table, and is -1 otherwise. Nothing removes
+	// constraints during the walk either.
+	constraint int
 	// owner is the table declaring the foreign key. Its schema is both the
 	// tie-breaker for a name several schemas carry and the schema this
 	// reference does not have to spell out -- see [resolveDocumentTableName].
@@ -29,18 +36,19 @@ type pendingForeignRef struct {
 //
 // A reference in HCL names a block by its labels, so a table in another schema
 // is named `table.users`, not `table.other.users` -- see the measurement on
-// objectRef in internal/atlashclrender. schemamodel.Finalize already reads the
-// schema back off the referenced block for constraints, indexes, policies,
-// grants and triggers. Two positions it does not cover are handled here:
+// objectRef in internal/atlashclrender. schemamodel.Finalize reads the schema
+// back off the referenced block for indexes, policies, grants and triggers.
+// The positions it does not cover are handled here:
 //
-//   - A SINGLE-column foreign key, which the HCL parser records on the field as
-//     `Foreign = "<table>(<column>)"` rather than as a Constraint. Measured on
-//     the pinned Atlas community binary v1.3.0's OWN inspect output for a
-//     cross-schema foreign key -- `ref_columns = [table.users.column.id]` with
-//     `users` declared in schema `other` -- Ptah read it back as `users(id)`,
-//     losing the schema, while the multi-column form of the same key read back
-//     as `other.users`. Ptah could not correctly read that binary's output for
-//     the shape it emits most.
+//   - A foreign key, recorded on its column as `Foreign = "<table>(<column>)"`
+//     or as a Constraint. Finalize keeps a reference without a schema as
+//     written, since the target engine reads one as it reads it in SQL (see
+//     [tablelookup.ResolveReference]), so the schema of the block the key
+//     names is written into it wherever that reading could reach another
+//     table; see [parser.documentTableName]. The pinned Atlas community binary
+//     v1.3.0 writes this shape for a cross-schema key in its own inspect
+//     output: `ref_columns = [table.users.column.id]` with `users` declared in
+//     schema `other`.
 //   - A `data` block's table, whose schema schemamodel.Finalize never touches and
 //     whose block has no owning table to supply one.
 //   - A `permission` target or a `trigger`'s `on` naming a VIEW, a MATERIALIZED
@@ -57,8 +65,12 @@ type pendingForeignRef struct {
 // would silently point the reference at the wrong table.
 func (p *parser) resolveDocumentTableRefs() {
 	for _, pending := range p.pendingForeignRefs {
-		resolved := resolveDocumentTableName(p.db.Tables, pending.owner, pending.table)
-		p.db.Fields[pending.field].Foreign = resolved + "(" + pending.column + ")"
+		resolved := p.documentTableName(pending.owner, pending.table)
+		if pending.field >= 0 {
+			p.db.Fields[pending.field].Foreign = resolved + "(" + pending.column + ")"
+			continue
+		}
+		p.db.Constraints[pending.constraint].ForeignTable = resolved
 	}
 	for i := range p.db.ManagedData {
 		data := &p.db.ManagedData[i]
@@ -67,7 +79,7 @@ func (p *parser) resolveDocumentTableRefs() {
 		}
 		// A data block has no owning table, so no schema is implicit in it and
 		// the referenced block's is the only one there is.
-		resolved := resolveDocumentTableName(p.db.Tables, schemamodel.Table{}, data.Table)
+		resolved := resolveDocumentTableName(p.db.Tables, schemamodel.Table{}, data.Table, "")
 		ref, ok := tableref.Parse(resolved)
 		if !ok || !ref.Qualified {
 			continue
@@ -154,31 +166,48 @@ func relationBlockSchema(db *schemamodel.Database, label string) string {
 	return found[0]
 }
 
+// documentTableName is the foreign key reference to the table block an
+// unqualified name in the document names; see [resolveDocumentTableName].
+//
+// A target in the owner's schema keeps the bare name only where the
+// document's dialect is known to read a bare reference in the referencing
+// table's own schema, as MySQL and SQLite do. PostgreSQL and SQL Server read
+// one in the session's default schema ([platform.Lookup] answers which), so
+// `table.accounts` from a table of `app` written bare would name the
+// `accounts` of `public` or `dbo`. A document read for no dialect qualifies
+// too, since the engine that reads the name is not known yet.
+func (p *parser) documentTableName(owner schemamodel.Table, name string) string {
+	var bareSchema string
+	if described, known := platform.Lookup(p.dialect); known && !described.Schemas.BareReferenceInSessionSchema {
+		bareSchema = owner.Schema
+	}
+	return resolveDocumentTableName(p.db.Tables, owner, name, bareSchema)
+}
+
 // resolveDocumentTableName reads the schema of an unqualified table reference
-// off the table block the document declares, and writes it into the name only
+// off the table block the document declares, and writes it into the name
 // when the reference cannot be read without it.
 //
-// The owner's schema is the one the reader already has in hand, so a target in
-// it keeps the bare name it was written with. Qualifying that case instead
-// would be a change with nothing behind it -- every consumer of Field.Foreign
-// resolves a bare name through [tablelookup.ResolveReference] against the same
-// tables and reaches the same table -- and it is not free: measured by
-// qualifying unconditionally first, it renders `REFERENCES "main"."users"
-// ("id")` on SQLite, which that engine refuses with `near ".": syntax error`,
-// and TestInspectSource_FileExportThenDevInspectionRoundTrip went red on
-// exactly that statement.
+// bareSchema is the schema the target engine reads a bare reference in, where
+// that is known to be the owner's, and empty otherwise. A target in it keeps
+// the bare name it was written with. Qualifying that case there would be a
+// change with nothing behind it, and it is not free: measured by qualifying
+// unconditionally, it renders `REFERENCES "main"."users" ("id")` on SQLite,
+// which that engine refuses with `near ".": syntax error`, and
+// TestInspectSource_FileExportThenDevInspectionRoundTrip goes red on exactly
+// that statement.
 //
 // A reference that already carries a schema keeps it. The author wrote it, and
 // this is a restore of what a spelling drops, not a normalizer.
-func resolveDocumentTableName(tables []schemamodel.Table, owner schemamodel.Table, name string) string {
+func resolveDocumentTableName(tables []schemamodel.Table, owner schemamodel.Table, name, bareSchema string) string {
 	ref, ok := tableref.Parse(name)
 	if !ok || ref.Qualified {
 		return name
 	}
 	// Every table of a document sits in a schema block, so no table is
 	// declared without a schema for a default schema to place.
-	resolved, ok := tableref.Parse(tablelookup.ResolveReference(tables, owner, name, ""))
-	if !ok || !resolved.Qualified || resolved.Schema == owner.Schema {
+	resolved, ok := tableref.Parse(tablelookup.ResolveReference(tables, owner, name, tablelookup.Scope{}))
+	if !ok || !resolved.Qualified || resolved.Schema == bareSchema {
 		return name
 	}
 	return tableref.Canonical(resolved.Schema, resolved.Name)

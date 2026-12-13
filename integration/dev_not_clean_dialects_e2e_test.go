@@ -350,3 +350,38 @@ func TestCompatMigrateValidateRefusesADevDatabaseHoldingATableE2E(t *testing.T) 
 		})
 	}
 }
+
+// TestDevDatabaseClaimRefusesATableNamedLikeAViewStorageLive claims a
+// ClickHouse dev database holding only a user's table named like the storage
+// of a materialized view, ".inner.keep_me", with a row in it. A leading dot is
+// legal in a quoted name, and no view owns the table, so the reset would drop
+// it with its row: the claim refuses the database and names the table, and the
+// row is still there. Without the listing of what the reset drops by what the
+// server reports, the name alone hides the table and the claim takes the
+// database.
+func TestDevDatabaseClaimRefusesATableNamedLikeAViewStorageLive(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			devURL := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s", renameInPath)
+			dev := devDialectDatabase{conn: connectDevDialect(c, devURL), keepRows: "SELECT toInt64(count()) FROM `.inner.keep_me`"}
+			dev.exec(c, []string{
+				"CREATE TABLE `.inner.keep_me` (id Int32) ENGINE = MergeTree ORDER BY id",
+				"INSERT INTO `.inner.keep_me` VALUES (1)",
+			})
+
+			_, err := devclean.Claim(c.Context(), dev.conn)
+
+			c.Assert(err, qt.ErrorMatches, `connected database is not clean: found table "\.inner\.keep_me" in schema "ptah_dc_\d+"`+
+				`; Ptah resets a dev database before and after it uses one, so point --dev-url at an empty database`)
+			c.Assert(dev.keptRows(c), qt.Equals, 1)
+		})
+	}
+}

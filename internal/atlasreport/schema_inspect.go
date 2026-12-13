@@ -23,6 +23,7 @@ import (
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/internal/atlashclrender"
 	"ptah.run/internal/backslashmode"
+	"ptah.run/internal/chstated"
 	"ptah.run/internal/dbmlrender"
 	"ptah.run/internal/facetsplit"
 	"ptah.run/internal/rundiag"
@@ -427,6 +428,9 @@ func (r *SchemaInspectReport) defaultSchemaName() string {
 }
 
 func (r *SchemaInspectReport) MarshalHCL() (string, error) {
+	if err := r.requireStated("an HCL schema"); err != nil {
+		return "", err
+	}
 	rendered, err := r.renderHCL()
 	if err != nil {
 		return "", fmt.Errorf("render HCL schema: %w", err)
@@ -565,6 +569,9 @@ func (r *SchemaInspectReport) MarshalSQL(indent ...string) (string, error) {
 	if len(indent) > 1 {
 		return "", fmt.Errorf("unexpected number of arguments: %d", len(indent))
 	}
+	if err := r.requireStated("a SQL document"); err != nil {
+		return "", err
+	}
 	if r.creationPlan != nil {
 		changes, explaining, err := r.creationPlan(r.ctx)
 		if err != nil {
@@ -602,6 +609,14 @@ func (r *SchemaInspectReport) MarshalSQL(indent ...string) (string, error) {
 		return header + sql, nil
 	}
 	return header + indentSQL(r.info.Dialect, sql, indent[0]), nil
+}
+
+// requireStated refuses a document of format, which states every skipping
+// index and every refresh schedule, when the read could not establish either
+// ([chstated]): the document would write the part as absent, and a plan from
+// it would remove the part from the database.
+func (r *SchemaInspectReport) requireStated(format string) error {
+	return chstated.Require(r.db.FeatureCoverage, format, chstated.Schedules, chstated.Indexes)
 }
 
 // sqlCoverageHeader is the document's record of what it does not describe, as
@@ -677,6 +692,11 @@ func atlasSchemaInspectSQL(report *SchemaInspectReport, indent ...string) (strin
 // of the artifact. Without the warnings the export reads as a complete
 // description of the database when it is not (stokaro/ptah#3917).
 func (r *SchemaInspectReport) marshalDBML() (string, error) {
+	// DBML leaves materialized views out, and says so, so only the indexes
+	// it writes need the read to have established them.
+	if err := chstated.Require(r.db.FeatureCoverage, "a DBML document", chstated.Indexes); err != nil {
+		return "", err
+	}
 	rendered, err := dbmlrender.Render(r.ctx, r.sqlSource(), dbmlrender.Options{Target: r.info.Dialect}, r.runtime)
 	if err != nil {
 		return "", fmt.Errorf("render DBML: %w", err)

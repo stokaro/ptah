@@ -20,7 +20,6 @@ import (
 
 	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
-	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -28,6 +27,7 @@ import (
 	"ptah.run/internal/hcldiag"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/pgindexstorage"
+	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/temporalkeys"
 )
@@ -418,9 +418,8 @@ type parser struct {
 	// blocks, collected before the walk so a dropped body can name one that is
 	// declared further down -- see droppedSchemaRoot.
 	declaredSchemas []string
-	// pendingForeignRefs holds the single-column foreign key targets that can
-	// only be read once every table block is known; see
-	// [parser.resolveDocumentTableRefs].
+	// pendingForeignRefs holds the foreign key targets that can only be read
+	// once every table block is known; see [parser.resolveDocumentTableRefs].
 	pendingForeignRefs []pendingForeignRef
 	// tableSettings holds the blocks that declare a setting of a table they
 	// name, attached once every table block is known; see
@@ -1614,26 +1613,15 @@ func (p *parser) parsePrimaryKey(block *hclsyntax.Block) (primaryKeySpec, error)
 }
 
 // refusePrimaryKeyLabel refuses a primary_key label on a dialect whose
-// server keeps no name the label could give the key, so the name would be
-// dropped where the key is created, without a word: one that gives every
-// primary key a name of its own ([descriptor.Comparison.PrimaryKeyName]), as
-// MySQL and MariaDB call each one PRIMARY whatever the statement wrote, and
-// one whose primary key has no name at all
-// ([descriptor.Comparison.PrimaryKeyUnnamed]), as ClickHouse's is a clause of
-// the table. A label spelling the server's own name asks for nothing it loses.
+// server cannot give the key that name, so the name would be dropped where
+// the key is created, without a word ([schemaprep.PrimaryKeyNameRefusal]).
+// The refusal is the parser's, with the block's position; every other schema
+// format is refused by the same rule after it is read.
 func (p *parser) refusePrimaryKeyLabel(block *hclsyntax.Block, label string) error {
-	described, ok := platform.Lookup(p.dialect)
-	switch {
-	case !ok:
-		return nil
-	case described.Comparison.PrimaryKeyUnnamed:
-		return p.blockError(block, "primary_key label %q: %s keeps no name for a primary key, which is a clause of "+
-			"the table, so the key cannot carry the name; remove the label", label, p.dialect)
-	case described.Comparison.PrimaryKeyName == "" || strings.EqualFold(label, described.Comparison.PrimaryKeyName):
-		return nil
+	if reason := schemaprep.PrimaryKeyNameRefusal(p.dialect, label); reason != "" {
+		return p.blockError(block, "primary_key label %q: %s, so the key cannot carry the name; remove the label", label, reason)
 	}
-	return p.blockError(block, "primary_key label %q: %s names every primary key %s, so the key cannot carry the name; remove the label",
-		label, p.dialect, described.Comparison.PrimaryKeyName)
+	return nil
 }
 
 func (p *parser) parsePrimaryKeyBody(block *hclsyntax.Block) (primaryKeySpec, error) {
@@ -1888,6 +1876,12 @@ func (p *parser) applyForeignKey(table schemamodel.Table, fieldsStart int, block
 	// A column's reference has no room for the disabled state, so a disabled
 	// key stays a constraint of the table, as a read describes it.
 	if len(spec.columns) > 1 || spec.disabled {
+		p.pendingForeignRefs = append(p.pendingForeignRefs, pendingForeignRef{
+			field:      -1,
+			constraint: len(p.db.Constraints),
+			owner:      table,
+			table:      spec.foreignTable,
+		})
 		p.db.Constraints = append(p.db.Constraints, schemamodel.Constraint{
 			StructName:     table.StructName,
 			Name:           spec.name,
@@ -1919,10 +1913,11 @@ func (p *parser) applyForeignKey(table schemamodel.Table, fieldsStart int, block
 		field.Deferrable = spec.deferrable
 		field.Initially = spec.initially
 		p.pendingForeignRefs = append(p.pendingForeignRefs, pendingForeignRef{
-			field:  i,
-			owner:  table,
-			table:  spec.foreignTable,
-			column: spec.foreignColumns[0],
+			field:      i,
+			constraint: -1,
+			owner:      table,
+			table:      spec.foreignTable,
+			column:     spec.foreignColumns[0],
 		})
 		return nil
 	}

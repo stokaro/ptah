@@ -837,7 +837,7 @@ func readValidatedInspectDevSchema(
 		return nil, InspectOptions{}, fmt.Errorf("read dev database schema: %w", err)
 	}
 	if opts.withoutRevision {
-		schema = atlassource.WithoutRevisionTable(schema)
+		schema = atlassource.WithoutRevisionTable(schema, devConn.Info())
 	}
 	schema, err = prepareInspectSchema(ctx, schema, devConn.Info(), opts.inspect.PrepareSchema)
 	if err != nil {

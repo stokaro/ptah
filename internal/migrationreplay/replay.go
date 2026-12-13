@@ -262,6 +262,17 @@ func snapshotHooks(consume Consumer, options []SnapshotOption) replayHooks {
 	return hooks
 }
 
+// sessionOptions says what the run does with the dev database after the
+// migrations: a run with no observer reads nothing back, which is
+// [devclean.ResultUnread]; ObserveServer reads the server's version, not
+// the schema, so it does not count.
+func (h replayHooks) sessionOptions() []devclean.SessionOption {
+	if h.observeVersion == nil && h.consume == nil {
+		return []devclean.SessionOption{devclean.ResultUnread}
+	}
+	return nil
+}
+
 // replayHooks are the optional callbacks a replay runs alongside the
 // migrations, and how it loads them. The zero value replays and observes
 // nothing.
@@ -319,7 +330,7 @@ func replayOnLockedConnection(
 		// files that open and close their own transaction. Replay runs those
 		// outside a transaction of its own and rolls a failed one back on this
 		// pinned session, which it then cleans.
-		guard, err := devclean.NewDevReplayGuardFor(ctx, replayConn)
+		guard, err := devclean.NewDevReplayGuardFor(ctx, replayConn, hooks.sessionOptions()...)
 		if err != nil {
 			return err
 		}

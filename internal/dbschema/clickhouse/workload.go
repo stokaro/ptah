@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chworkload"
+	"ptah.run/internal/readscope"
 )
 
 // readWorkloadEntityState adds the server's workload entities to schema: the
@@ -76,6 +77,12 @@ func (r *Reader) readWorkloadEntityState(ctx context.Context, schema *catalog.Da
 		}
 		for _, row := range read {
 			ref := chschema.WorkloadEntityRef(row.name)
+			// An entity the server held before the run is the server's, not
+			// the run's: the snapshot of what the run built leaves it out,
+			// and the caller names it (readscope.Held).
+			if readscope.LeaveOut(ctx, ref) {
+				continue
+			}
 			statement, err := chworkload.Parse(row.createQuery)
 			if err != nil || statement.Name != row.name {
 				reason := fmt.Sprintf("the server defines it as %q, a form Ptah does not model", row.createQuery)

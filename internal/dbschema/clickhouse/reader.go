@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"ptah.run/catalog"
@@ -36,7 +37,7 @@ import (
 // that any unanticipated view-style engine still gets filtered out even if it
 // somehow matches a MergeTree pattern. The allowlist alone is not enough for
 // materialized views, whose own storage table is a real MergeTree table; see
-// materializedViewInnerTablesSubquery.
+// Reader.viewStorageTables.
 
 // Reader reads schema information from a ClickHouse server.
 //
@@ -99,17 +100,88 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 // it carries [capability.RowLevelSecurity] and the run's selection does not
 // leave every row policy out ([readscope.Owned]). Functions and other shapes with no
 // direct equivalent in Ptah's ClickHouse model remain empty.
+//
+// A read whose context carries [readscope.Snapshot] refuses rather than report
+// a part of the database as not inspected; see [snapshotRefusal].
 func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error) {
+	schema, err := r.readSchema(ctx)
+	if err != nil || !readscope.IsSnapshot(ctx) {
+		return schema, err
+	}
+	unmodeled, err := r.unmodeledObjects(ctx, schema)
+	if err != nil {
+		return nil, err
+	}
+	if err := snapshotRefusal(schema, unmodeled); err != nil {
+		return nil, err
+	}
+	return schema, nil
+}
+
+// unmodeledObjects returns a part for each object the database holds that
+// schema, the read of it, does not describe: a dictionary, a table whose
+// engine the table read leaves out (readTableEnginesPredicate), such as Kafka
+// or Distributed, and a view-style object other than a view or a materialized
+// view, such as a window view. The storage table of a materialized view and
+// the table a refresh writes belong to the view, and Ptah's revision tables
+// are its bookkeeping, which the read leaves out too; none is a part. A read
+// that is not a snapshot answers for none of them, which is why only a
+// snapshot asks.
+func (r *Reader) unmodeledObjects(ctx context.Context, schema *catalog.Database) ([]unreadPart, error) {
+	dbName, err := r.resolveDatabaseName(ctx)
+	if err != nil {
+		return nil, err
+	}
+	described, err := r.viewStorageTables(ctx, dbName)
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse: read the storage of materialized views: %w", err)
+	}
+	for _, table := range schema.Tables {
+		described[table.Name] = true
+	}
+	for _, view := range schema.Views {
+		described[view.Name] = true
+	}
+	for _, view := range schema.MatViews {
+		described[view.Name] = true
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT name, engine FROM system.tables WHERE database = ? AND is_temporary = 0 ORDER BY name`, dbName)
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse: list the objects of the database: %w", err)
+	}
+	defer rows.Close()
+	var parts []unreadPart
+	for rows.Next() {
+		var name, engine string
+		if err := rows.Scan(&name, &engine); err != nil {
+			return nil, fmt.Errorf("clickhouse: list the objects of the database: %w", err)
+		}
+		if !described[name] && !revisiontable.IsNative(name) {
+			parts = append(parts, unmodeledPart(name, engine))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("clickhouse: list the objects of the database: %w", err)
+	}
+	return parts, nil
+}
+
+// readSchema is [Reader.ReadSchemaContext] without the snapshot refusal.
+func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	dbName, err := r.resolveDatabaseName(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	tables, constraints, err := r.readTables(ctx, dbName)
+	storage, err := r.viewStorageTables(ctx, dbName)
+	if err != nil {
+		return nil, err
+	}
+	tables, constraints, err := r.readTables(ctx, dbName, storage)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read tables: %w", err)
 	}
-	indexes, indexKnowledge, err := r.readSkippingIndexes(ctx, dbName)
+	indexes, indexKnowledge, err := r.readSkippingIndexes(ctx, dbName, storage)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read indexes: %w", err)
 	}
@@ -124,13 +196,16 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	// Ptah's own revision tables are bookkeeping, not schema. Reported, they
 	// read as tables no declaration has, and `migrations generate` planned a
 	// DROP for both once a migration had been applied (stokaro/ptah#4029).
-	schema := revisiontable.Without(&catalog.Database{
+	// ClickHouse names are case-sensitive, so the names compare exactly:
+	// Schema_Migrations is a table of the user's, and [Reader.unmodeledObjects]
+	// subtracts the same exact names.
+	schema := revisiontable.WithoutTables(&catalog.Database{
 		Tables:      tables,
 		Constraints: constraints,
 		Indexes:     indexes,
 		Views:       views,
 		MatViews:    matViews,
-	}, revisiontable.NativeNames())
+	}, revisiontable.IsNative)
 	schema.FeatureCoverage, err = observedCoverage(schema.Tables, indexKnowledge, viewLimits)
 	if err != nil {
 		return nil, err
@@ -212,7 +287,7 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 // declares no policy and claims every one.
 func leaveRowPoliciesOut(schema *catalog.Database) error {
 	known, err := chschema.RowPolicyCoverage(schemaext.Observed,
-		schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the run's selection leaves row policies out"}, nil)
+		schemaext.Knowledge{State: schemaext.Uninspected, Reason: rowPoliciesLeftOutReason}, nil)
 	if err != nil {
 		return err
 	}
@@ -267,89 +342,80 @@ func (r *Reader) readRowPolicyState(ctx context.Context, dbName string, schema *
 	return err
 }
 
-// materializedViewInnerTablesSubquery names the tables ClickHouse creates for
-// the materialized views in one database: each view's storage, and the
-// temporary table a refresh writes.
+// viewStorageTables names the tables of dbName the server keeps for its
+// materialized views: the storage of each view that owns one, and the table a
+// refresh of each view writes. The table read and the index read leave them
+// out.
 //
 // A materialized view declared with a storage clause rather than a TO target
 // owns a real MergeTree table, and that table is in the same database with the
 // same engine as a table the user declared. Measured on server 26.7.3.19,
 // creating two materialized views left system.tables reporting
 // ".inner_id.<uuid>" MergeTree rows next to "users", so the table read has to
-// subtract them by name or every materialized view arrives as a table nobody
-// declared -- and, once planning followed, as a DROP TABLE for the storage of a
-// view the desired schema still asks for.
+// subtract them or every materialized view arrives as a table nobody declared
+// -- and, once planning followed, as a DROP TABLE for the storage of a view
+// the desired schema still asks for.
 //
-// Which spelling the storage has is decided per view, by the view's own row,
-// not by emitting both. A database engine of Atomic gives every table a UUID and
-// names the storage ".inner_id.<the view's uuid>"; an Ordinary database leaves
-// the UUID at all zeros and names it ".inner.<view name>". Measured on both ends
-// of the range this preset covers, 26.7.3.19 and 24.10.4.191:
+// Which table that is, is decided per view the way the cleanup decides it
+// ([viewStorageOwners]): from the view's stored statement, which carries a TO
+// target for a view that owns no storage and the UUID of its storage for one
+// that does. A name is not enough. A leading dot is legal in a quoted
+// ClickHouse name, and measured on 24.10 and 26.11 both accept
 //
-//	database engine   system.tables rows for a view named "mv"
-//	Atomic            mv (uuid a5bb…)  .inner_id.a5bb…  (uuid of its own)
-//	Ordinary          mv (uuid 0000…)  .inner.mv        (uuid 0000…)
+//	CREATE TABLE `.inner_id.<uuid>` (x UInt64) ENGINE = MergeTree ORDER BY x
+//	CREATE MATERIALIZED VIEW mvc UUID '<uuid>' TO `.inner_id.<uuid>` AS SELECT x FROM src
 //
-// Subtracting both spellings unconditionally deletes a real table from the read.
-// A leading dot is legal in a quoted ClickHouse name, and on the same servers
-//
-//	CREATE TABLE `.inner.mv` (x UInt64) ENGINE = MergeTree ORDER BY x
-//
-// succeeds in an Atomic database alongside the view "mv" whose storage is
-// ".inner_id.<uuid>". The union arm invented ".inner.mv" and filtered that
-// user table out of both the table read and the index read.
-//
-// The set stays derived from the materialized views themselves rather than from
-// a leading-dot name pattern, so a declared table is never dropped from the read
-// merely for how it is spelled.
-//
-// One case this still cannot separate, and it is a derivation rather than an
-// answer: in an ORDINARY database a materialized view "mv" created with
-// TO <target> owns no storage, and ".inner.mv" is nevertheless exactly what a
-// storage-owning view of that name would be called. Measured on 26.7.3.19, both
-// statements are accepted and the target may even be that table:
-//
-//	CREATE TABLE wf9d_ord2.`.inner.mv` (c UInt64) ENGINE = MergeTree ORDER BY tuple()
-//	CREATE MATERIALIZED VIEW wf9d_ord2.mv TO wf9d_ord2.`.inner.mv` AS SELECT …
-//
-// so a real table spelled that way is subtracted from the table and index reads.
-// system.tables on 26.7.3.19 answers this exactly, with target_database and
-// target_table, and the read cannot use them: 24.10.4.191's system.tables has 34
-// columns and neither of those two, and naming a column a supported server does
-// not have turns a working read into an error. An Atomic database is unaffected
-// -- the derived name carries the view's own UUID.
+// so the table a view writes TO can carry the name the server would give the
+// view's storage, and it is the user's table. A table can also take the name
+// of a storage that was renamed away, and the storage keeps its UUID under its
+// new name. Subtracted by name, each is missing from the read, a plan creates
+// a table that exists, and a plan never removes one the declaration dropped.
 //
 // A refreshable view adds one more table while a refresh runs. The refresh
 // writes into ".tmp.inner_id.<the view's uuid>" and then exchanges it with the
 // view's target. The view's storage and a TO target both get this table.
 // Measured on 26.9.21.9 and 24.10.4.191, the table is a MergeTree table with
-// its own UUID, and it exists only for the duration of the refresh. A read that
-// meets it reports a table nobody declared, and a read that catches it while it
-// is being created refuses its empty engine. So the set holds that name too,
-// derived from the view's UUID like the storage name. An Ordinary database
-// needs no such name: both servers refuse a refreshable view there unless it
-// is APPEND, and an APPEND refresh inserts into the target directly.
+// its own UUID. A refresh that succeeds removes it; measured on 24.10 under a
+// server drop limit, a refresh that fails leaves it holding rows until the
+// view is dropped, and the cleanup drops it with the view
+// ([viewStorageOwners]). A read that meets it reports a table nobody
+// declared, and a read that catches it while it is being created refuses its
+// empty engine. So the set holds that name too, derived from the view's UUID. A database that gives the view no UUID needs
+// no such name: both servers refuse a refreshable view in an Ordinary database
+// unless it is APPEND, and an APPEND refresh inserts into the target directly.
 //
-// The cleanup (DropAllTables and the cleanup catalog) does not use this
-// expression. It reads each view's create_table_query, which both lines store
-// with the TO clause of a view created TO a table and without one for a view
-// that owns storage, and the engine of its database, so it names the storage of
-// exactly the views that own one.
-const materializedViewInnerTablesSubquery = `
-		SELECT arrayJoin(` + innerTableNamesExpression + `)
-		FROM system.tables
-		WHERE database = ? AND engine = 'MaterializedView'
-`
+// A session that may not set [storageUUIDSettings] reads without it, and the
+// storage of each view is then the table under the name the server gave it.
+// The read drops nothing, so a read-only user can still describe a database,
+// and it warns, naming each view whose storage it knows only by that name
+// ([viewStorageRead.nameOnlyViews]); the cleanup refuses there instead
+// ([viewStorageRead.cleanupOwners]).
+func (r *Reader) viewStorageTables(ctx context.Context, dbName string) (map[string]bool, error) {
+	read, err := readViewStorageObjects(ctx, r.db, dbName)
+	if err != nil {
+		return nil, err
+	}
+	if views := read.nameOnlyViews(); len(views) > 0 {
+		slog.Warn("clickhouse: the session refused show_table_uuid_in_table_create_query_if_not_nil, so the read takes "+
+			"the storage of these materialized views by the name the server gave it; a table under that name may be "+
+			"another table, and a storage renamed away is read as a table",
+			"database", dbName, "views", views, "error", read.refused)
+	}
+	tables := make(map[string]bool)
+	for table := range viewStorageOwners(read.objects) {
+		tables[table] = true
+	}
+	for _, object := range read.objects {
+		if object.engine == "MaterializedView" && object.uuid != zeroUUID {
+			tables[refreshTablePrefix+object.uuid] = true
+		}
+	}
+	return tables, nil
+}
 
-// innerTableNamesExpression names the tables ClickHouse keeps for the
-// materialized-view row it is evaluated over, choosing the spelling the row's
-// own database engine uses: the view's storage, and in an Atomic database the
-// temporary table a refresh writes.
-const innerTableNamesExpression = `if(
-		         uuid = toUUID('00000000-0000-0000-0000-000000000000'),
-		         [concat('.inner.', name)],
-		         [concat('.inner_id.', toString(uuid)), concat('.tmp.inner_id.', toString(uuid))]
-		       )`
+// refreshTablePrefix and the UUID of a refreshable materialized view name the
+// table a refresh writes before it exchanges it with the view's target.
+const refreshTablePrefix = ".tmp.inner_id."
 
 func (r *Reader) resolveDatabaseName(ctx context.Context) (string, error) {
 	if r.schema != "" {
@@ -362,14 +428,15 @@ func (r *Reader) resolveDatabaseName(ctx context.Context) (string, error) {
 	return name, nil
 }
 
-// readTables reads the tables of dbName, and the CHECK constraints their
-// CREATE TABLE statements list.
-func (r *Reader) readTables(ctx context.Context, dbName string) ([]catalog.Table, []catalog.Constraint, error) {
+// readTables reads the tables of dbName but those in storage
+// ([Reader.viewStorageTables]), and the CHECK constraints their CREATE TABLE
+// statements list.
+func (r *Reader) readTables(ctx context.Context, dbName string, storage map[string]bool) ([]catalog.Table, []catalog.Constraint, error) {
 	columnsByTable, err := r.readColumnsByTable(ctx, dbName)
 	if err != nil {
 		return nil, nil, fmt.Errorf("clickhouse: read columns: %w", err)
 	}
-	listed, err := r.listTables(ctx, dbName)
+	listed, err := r.listTables(ctx, dbName, storage)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -426,8 +493,8 @@ const readTableEnginesPredicate = `
 `
 
 // listTables reads the tables of dbName whose engine stores rows, leaving out
-// the storage of materialized views.
-func (r *Reader) listTables(ctx context.Context, dbName string) ([]tableRow, error) {
+// the tables in storage.
+func (r *Reader) listTables(ctx context.Context, dbName string, storage map[string]bool) ([]tableRow, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT name, comment, sorting_key, primary_key,
 		       engine_full, partition_key, sampling_key, create_table_query
@@ -436,9 +503,8 @@ func (r *Reader) listTables(ctx context.Context, dbName string) ([]tableRow, err
 		  AND is_temporary = 0
 		  AND (`+readTableEnginesPredicate+`)
 		  AND engine NOT LIKE '%View'
-		  AND name NOT IN (`+materializedViewInnerTablesSubquery+`)
 		ORDER BY name
-	`, dbName, dbName)
+	`, dbName)
 	if err != nil {
 		return nil, err
 	}
@@ -452,6 +518,9 @@ func (r *Reader) listTables(ctx context.Context, dbName string) ([]tableRow, err
 			&row.engineFull, &row.partitionKey, &row.samplingKey, &row.createQuery,
 		); err != nil {
 			return nil, err
+		}
+		if storage[row.name] {
+			continue
 		}
 		listed = append(listed, row)
 	}
@@ -555,9 +624,10 @@ func (r *Reader) readViews(ctx context.Context, dbName string) ([]catalog.View, 
 // refreshable view whose clause this reader cannot read gets no observation
 // and a refresh limit naming it, so its schedule is reported unknown rather
 // than absent: a schedule read as absent would plan a replacement that drops
-// the view's rows. When the account may not read system.view_refreshes, every
-// view's schedule is reported uninspected for the same reason, and the rest of
-// the read goes on.
+// the view's rows. When the account may not read system.view_refreshes, or the
+// server has no such table, every view's schedule is reported uninspected for
+// the same reason, with a reason that says which, and the rest of the read
+// goes on.
 //
 // A view created with `TO <target table>` gets the target as the ClickHouse
 // owner's observation. A view the server stores any other way but the one
@@ -582,8 +652,11 @@ func (r *Reader) readMaterializedViews(ctx context.Context, dbName string) ([]ca
 		if !isAccessDenied(err) && !isUnknownTable(err) {
 			return nil, nil, fmt.Errorf("read system.view_refreshes: %w", err)
 		}
-		return views, append(limits, refreshLimits(views, schemaext.Knowledge{State: schemaext.Uninspected,
-			Reason: "the account may not read system.view_refreshes, so which views refresh on a schedule is unknown"})...), nil
+		reason := refreshesRefusedReason
+		if isUnknownTable(err) {
+			reason = refreshesMissingReason
+		}
+		return views, append(limits, refreshLimits(views, schemaext.Knowledge{State: schemaext.Uninspected, Reason: reason})...), nil
 	}
 	for i := range views {
 		if !refreshable[views[i].Name] {
@@ -595,6 +668,7 @@ func (r *Reader) readMaterializedViews(ctx context.Context, dbName string) ([]ca
 				Reason: "the refresh clause of the stored CREATE statement could not be read"})...)
 			continue
 		}
+		schedule.DependsOn = localDependencies(schedule.DependsOn, dbName)
 		refresh, err := observedRefresh(*schedule)
 		if err != nil {
 			return nil, nil, fmt.Errorf("refresh schedule of %s: %w", views[i].Name, err)
@@ -604,6 +678,44 @@ func (r *Reader) readMaterializedViews(ctx context.Context, dbName string) ([]ca
 		}
 	}
 	return views, limits, nil
+}
+
+// localDependencies returns the views a refresh schedule depends on, each
+// one in database written without the database, as the view's body is. The
+// server stores every dependency qualified, `DEPENDS ON db.mv_a`, so without
+// it a checkpoint names the shadow database it read, and an apply of the
+// checkpoint into another database refreshes after a view of the shadow's.
+// A dependency in another database keeps its qualifier.
+func localDependencies(dependencies []string, database string) []string {
+	local := make([]string, 0, len(dependencies))
+	for _, dependency := range dependencies {
+		qualifier, name, found := cutQualifier(dependency)
+		if decoded, ok := chcolumn.UnquoteIdentifier(qualifier); found && ok && decoded == database {
+			dependency = name
+		}
+		local = append(local, dependency)
+	}
+	return local
+}
+
+// cutQualifier splits a written name at its first dot outside backquotes and
+// double quotes. Inside a quoted part a backslash escapes the next character,
+// as the server writes `a\`b`.
+func cutQualifier(written string) (qualifier, name string, found bool) {
+	var quote byte
+	for i := 0; i < len(written); i++ {
+		switch c := written[i]; {
+		case quote != 0 && c == '\\':
+			i++
+		case quote != 0 && c == quote:
+			quote = 0
+		case quote == 0 && (c == '`' || c == '"'):
+			quote = c
+		case quote == 0 && c == '.':
+			return written[:i], written[i+1:], true
+		}
+	}
+	return "", written, false
 }
 
 // readMaterializedViewRows lists the materialized views of dbName with the
@@ -731,39 +843,19 @@ func (r *Reader) readColumnsByTable(ctx context.Context, dbName string) (map[str
 	return columnsByTable, nil
 }
 
-// skippingIndexTablePresent reports whether system.data_skipping_indices is
-// available on the connected server.
-func (r *Reader) skippingIndexTablePresent(ctx context.Context) (bool, error) {
-	var n uint64
-	err := r.db.QueryRowContext(ctx, `
-		SELECT count()
-		FROM system.tables
-		WHERE database = 'system' AND name = 'data_skipping_indices'
-	`).Scan(&n)
-	if err != nil {
-		return false, err
-	}
-	return n > 0, nil
-}
-
 // readSkippingIndexes reports every data-skipping index of the database and
 // what the read established about their settings. The type and granularity are
 // the ClickHouse owner's observation, attached as a facet.
 // system.data_skipping_indices lists every skipping index with its settings,
-// so a server that has it establishes them for the whole database, including
-// the absence of any index it does not list. Without it nothing is known.
-func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string) ([]catalog.Index, schemaext.Knowledge, error) {
-	// system.data_skipping_indices was added in 21.x; on very old servers it
-	// is absent. Feature-detect by probing system.tables before querying so
-	// real failures aren't swallowed by an error-substring sniff.
-	present, err := r.skippingIndexTablePresent(ctx)
-	if err != nil {
-		return nil, schemaext.Knowledge{}, fmt.Errorf("clickhouse: detect system.data_skipping_indices: %w", err)
-	}
-	if !present {
-		return nil, schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the server has no system.data_skipping_indices table"}, nil
-	}
-
+// so a read of it establishes them for the whole database, including the
+// absence of any index it does not list. Without it nothing is known: a
+// server without the table, or an account the server refuses the read for,
+// leaves the indexes uninspected, with the reason. A probe of system.tables
+// cannot tell the two apart from a table that exists: measured on 24.10 and
+// 26.11, system.tables lists a system table only to an account holding a
+// privilege on it, so an account whose grants name only its own database
+// sees no system.data_skipping_indices there.
+func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string, storage map[string]bool) ([]catalog.Index, schemaext.Knowledge, error) {
 	// system.data_skipping_indices exposes `granularity` as UInt64, and the
 	// owner's model keeps the whole range.
 	// type_full preserves parameters such as the set size or Bloom-filter
@@ -772,7 +864,7 @@ func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string) ([]cata
 	// rather than degrading: every release line Ptah tests, 24.10 through 26.9,
 	// has it, and a read without it would have to report each index's settings
 	// as unknown.
-	// The same inner-table subtraction the table read applies: an index on a
+	// The same storage subtraction the table read applies: an index on a
 	// materialized view's storage belongs to a table this reader does not
 	// report, and an index whose TableName names nothing in the schema is a
 	// change the comparator cannot resolve.
@@ -780,10 +872,14 @@ func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string) ([]cata
 		SELECT table, name, expr, type_full, granularity
 		FROM system.data_skipping_indices
 		WHERE database = ?
-		  AND table NOT IN (`+materializedViewInnerTablesSubquery+`)
 		ORDER BY table, name
-	`, dbName, dbName)
-	if err != nil {
+	`, dbName)
+	switch {
+	case isAccessDenied(err):
+		return nil, schemaext.Knowledge{State: schemaext.Uninspected, Reason: indexesRefusedReason}, nil
+	case isUnknownTable(err):
+		return nil, schemaext.Knowledge{State: schemaext.Uninspected, Reason: indexesMissingReason}, nil
+	case err != nil:
 		return nil, schemaext.Knowledge{}, fmt.Errorf("read system.data_skipping_indices with its type_full column, "+
 			"which every release line Ptah tests (24.10 through 26.9) has; a server without it is not supported: %w", err)
 	}
@@ -797,6 +893,9 @@ func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string) ([]cata
 		)
 		if err := rows.Scan(&table, &name, &expr, &idxType, &granularity); err != nil {
 			return nil, schemaext.Knowledge{}, err
+		}
+		if storage[table] {
+			continue
 		}
 		settings, err := observedIndexSettings(idxType, granularity)
 		if err != nil {

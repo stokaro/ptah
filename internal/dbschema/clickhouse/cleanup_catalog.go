@@ -3,6 +3,8 @@ package clickhouse
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	"ptah.run/internal/dbreset"
 )
@@ -102,6 +104,31 @@ func (clickHouseCleanupCatalog) ViewDepths(ctx context.Context, q dbreset.Querie
 		depths = append(depths, dbreset.ViewDepth{Kind: object.kind, Name: object.name, Depth: len(ordered) - index})
 	}
 	return depths, nil
+}
+
+// CleanupCollateral lists, through q, the tables of database that the server
+// drops with a materialized view named in views when a cleanup drops the
+// view, each with the view: on 24.10, a table under the former name of a
+// storage moved to another database ([formerStorageTables]). A cleanup that
+// keeps such a table is refused before it drops anything. An empty database
+// is the connection's current one.
+//
+// The refusal holds on every line, 26.11 included, where DROP VIEW leaves the
+// table: the cleanup does not read which line it runs on, and only a storage
+// moved out of its database by hand meets it.
+func (w *Writer) CleanupCollateral(ctx context.Context, q dbreset.Querier, database string, views []string) ([]dbreset.Dependent, error) {
+	read, err := readViewStorageObjects(ctx, q, database)
+	if err != nil {
+		return nil, err
+	}
+	var collateral []dbreset.Dependent
+	for table, view := range formerStorageTables(read.objects) {
+		if slices.Contains(views, view) {
+			collateral = append(collateral, dbreset.Dependent{Source: view, Name: table, Kind: "table"})
+		}
+	}
+	slices.SortFunc(collateral, func(a, b dbreset.Dependent) int { return strings.Compare(a.Name, b.Name) })
+	return collateral, nil
 }
 
 // LockRelations takes no lock: ClickHouse runs no cleanup in a transaction.

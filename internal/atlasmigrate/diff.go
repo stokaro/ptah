@@ -57,10 +57,7 @@ import (
 	"ptah.run/migration/schemadiff"
 )
 
-const (
-	revisionTableName = "atlas_schema_revisions"
-	lockFileName      = ".ptah-migrate-diff.lock"
-)
+const lockFileName = ".ptah-migrate-diff.lock"
 
 type DiffOptions struct {
 	// Runtime selects conversion, comparison, planning, and rendering for the diff.
@@ -1036,7 +1033,7 @@ func readReplayedSchema(ctx context.Context,
 	if err != nil {
 		return nil, fmt.Errorf("read dev database schema: %w", err)
 	}
-	return withoutRevisionTable(current), nil
+	return atlassource.WithoutRevisionTable(current, conn.Info()), nil
 }
 
 func renderMigrationDiffSQL(dialect string, statements []Statement, format FileFormat) (string, error) {
@@ -1117,31 +1114,4 @@ func verifyMigrationDirUnchanged(w *migrationWriterDir, expected fsnapshot.Snaps
 		return errors.New("migration directory changed during migrate diff planning")
 	}
 	return nil
-}
-
-func withoutRevisionTable(schema *catalog.Database) *catalog.Database {
-	if schema == nil {
-		return &catalog.Database{}
-	}
-	out := *schema
-	out.Tables = filterByTable(out.Tables, func(table catalog.Table) bool {
-		return !strings.EqualFold(table.Name, revisionTableName)
-	})
-	out.Indexes = filterByTable(out.Indexes, func(index catalog.Index) bool {
-		return !strings.EqualFold(index.TableName, revisionTableName)
-	})
-	out.Constraints = filterByTable(out.Constraints, func(constraint catalog.Constraint) bool {
-		return !strings.EqualFold(constraint.TableName, revisionTableName)
-	})
-	return &out
-}
-
-func filterByTable[T any](values []T, keep func(T) bool) []T {
-	out := make([]T, 0, len(values))
-	for _, value := range values {
-		if keep(value) {
-			out = append(out, value)
-		}
-	}
-	return out
 }

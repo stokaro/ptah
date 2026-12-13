@@ -1108,6 +1108,16 @@ block that creates the table only when it is absent, because the 21 line has no
 that table are nullable. The spelling is measured on the 23 line; on the 21 line
 it rests on the capability preset.
 
+Ptah writes the names of its own tables quoted, so Oracle stores them in lower
+case: the revision table `schema_migrations`, its log and its record of
+repeatable migrations, `ptah_migration_tags`, `ptah_schema_apply_log` and the
+seed ledger `schema_seeds`. A read leaves them out by those names. A table
+`SCHEMA_MIGRATIONS` or `SCHEMA_SEEDS`, which an unquoted name creates, belongs
+to the account: a read describes it, and `migrations generate` plans nothing
+for it when the schema declares it. The migration lock's table is the
+exception: it is created unquoted and stored as `PTAH_LOCKS`, the name a read
+leaves out.
+
 Each statement of a migration commits as it runs, under `--tx-mode file` as
 under `none`. Oracle commits before every schema statement, and Ptah opens no
 transaction around the body, so when a statement fails, the statements before

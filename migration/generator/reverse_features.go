@@ -63,11 +63,9 @@ func reverseFeatureChanges(ctx context.Context, forward, reverse *difftypes.Sche
 			return nil, err
 		}
 		reverse.TablesModified[i].Current = current
-		// The rollback adds a CHECK the forward plan named back as the
-		// declaration before the change has it.
-		reverse.TablesModified[i].ServerNamedChecks = sqlservercolumnchange.RestoredCheckNames(
-			dialect, forward, table, reverse.TablesModified[i].Desired, semantics,
-		)
+		// The rollback adds a CHECK the forward plan named back unnamed, as
+		// the database before the change held it.
+		reverse.TablesModified[i].ServerNamedChecks = sqlservercolumnchange.RestoredCheckNames(dialect, forward, table, semantics)
 		projected[semantics.QualifiedTableIdentityKey(table.TableName)] = current
 		offset += count
 	}

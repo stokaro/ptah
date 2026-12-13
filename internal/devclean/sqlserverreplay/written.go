@@ -44,7 +44,9 @@ const defaultTableReach = 2
 // validateWrittenStatement answers a statement the SQL Server
 // renderer writes where T-SQL has no DDL for the change: an sp_rename call,
 // the batches that drop or replace a column's default, whose name the server
-// gave it, and the batch that drops a primary key or CHECK the server named. Each is an EXEC, which [guard.validateReplayStatement]
+// gave it, the batch that drops a primary key or CHECK the server named, and
+// the batch that enables or disables a CHECK or a foreign key the server
+// named. Each is an EXEC, which [guard.validateReplayStatement]
 // refuses because it can run anything. These do only what their shape says,
 // and internal/sqlserverexec, which writes the shape, reads it back, so a
 // statement in any other shape is not one of them: written is false, and the
@@ -63,6 +65,15 @@ func (g guard) validateWrittenStatement(stmt string, scope replay.Scope) (writte
 	}
 	if drop, ok := sqlserverexec.ReadGeneratedDrop(stmt); ok {
 		return true, validateSQLServerDefaultTable(drop.Table)
+	}
+	if state, ok := sqlserverexec.ReadGeneratedState(stmt); ok {
+		if err := validateSQLServerDefaultTable(state.Table); err != nil {
+			return true, err
+		}
+		if len(state.Referenced) > 0 {
+			return true, validateSQLServerDefaultTable(state.Referenced)
+		}
+		return true, nil
 	}
 	if replace, ok := sqlserverexec.ReadDefaultReplace(stmt); ok {
 		return true, g.validateDefaultReplace(replace, scope)
@@ -89,7 +100,8 @@ func validateSQLServerRename(rename sqlserverexec.Rename) error {
 }
 
 // validateSQLServerDefaultTable refuses a default batch, or the batch that
-// drops a constraint the server named, on a table outside the dev database.
+// drops or disables a constraint the server named, on a table outside the dev
+// database.
 func validateSQLServerDefaultTable(table []string) error {
 	if temporaryName(table) {
 		return replay.Refuse(platform.SQLServer, "temporary object")

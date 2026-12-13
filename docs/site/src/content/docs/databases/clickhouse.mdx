@@ -305,6 +305,103 @@ complete catalog dependency metadata, cleanup also requires that other user
 databases contain no view-like or dictionary objects and no `Buffer`,
 `Distributed`, or `Merge` tables.
 
+Before a replay creates anything, Ptah runs `CHECK GRANT SHOW DATABASES, SHOW
+TABLES, DROP TABLE, DROP DICTIONARY` on the dev database and refuses the
+session when the dev connection's user lacks one of them: without them, the
+cleanup after the run cannot drop what the run created. `DROP VIEW` is not in
+the list: on 24.10 and 26.11 the server drops a plain or materialized view for
+a user that holds `DROP TABLE` or `DROP VIEW` on the database, and refuses it
+only without both. ClickHouse 24.10 has no
+`CHECK GRANT`, and a user there cannot read `system.grants` or
+`system.role_grants` (code 497), so on 24.10 the check reads the statements
+`SHOW GRANTS` prints for the user and for each role `enabledRoles()` names. It
+reads them as the server applies them:
+
+- A privilege counts when the user holds it or a role enabled in the session
+  does, each with its own grants and revokes: a `REVOKE` of the user takes
+  nothing from a role.
+- A `*` is a pattern only outside backquotes, as the server prints it:
+  `` `dev-*`.* `` names the database `dev-*`, and `` `dev-`*.* `` every
+  database whose name begins with `dev-`.
+- Inside backquotes a backslash escapes the next character, as the server
+  prints it: the database `dev\x` appears as `` `dev\\x` ``, and `` a`b `` as
+  `` `a\`b` ``.
+- A grant the check cannot read gives nothing. A `REVOKE` it cannot read takes
+  away each privilege it names, or every DROP privilege where it cannot read
+  the names.
+- Two grantees that each hold a privilege on part of the dev database are not
+  combined, so 24.10 refuses such a user although the server would let it
+  drop; 26.11's `CHECK GRANT` accepts it.
+
+`SHOW GRANTS FINAL` is not used, because on 24.10 and 26.11 it merges the
+grants of a role the user holds but has not enabled.
+
+A granted role that is not a default role is not enabled in the session, and
+on both lines the refusal names it. `SET DEFAULT ROLE` replaces the user's
+default roles, so the statement the refusal gives lists the default roles the
+user has first:
+
+```text
+error: checkpoint generation failed: the dev connection's user cannot drop what the run creates in database `dev`, and the cleanup after the run drops every table, view and dictionary there; grant SHOW DATABASES, SHOW TABLES, DROP TABLE, DROP DICTIONARY on `dev`.* to that user, or to a role of that user that is a default role (SET DEFAULT ROLE); the user holds `dropper`, which is not enabled: SET DEFAULT ROLE `creator`, `dropper` TO `app` enables it in every session and keeps the default roles the user has
+```
+
+A replay whose result Ptah reads back, such as a checkpoint or `migrations
+generate --replay`, takes the skipping indexes of what it created from
+`system.data_skipping_indices` and the refresh schedules from
+`system.view_refreshes`. Under the server's default access control
+(`select_from_system_db_requires_grant`), a user whose grants name only its
+dev database may not read either table (code 497, measured on 24.10 and
+26.11), and the read reports what it could not read as unknown. Before such a
+run creates anything, Ptah runs `SELECT count() FROM <table> WHERE 0` on each
+table and refuses a session the server refuses either read on, naming the
+tables to grant `SELECT` on. `migrations validate --dev-url`, `migrations lint
+--dev-url` and `ptah-compat migrate validate --dev-url` read nothing back, so
+they skip the check.
+
+A checkpoint writes that read as the schema the history leaves, so it refuses a
+read that reports any part of the database as unknown, and writes nothing. The
+cleanup after the run still runs. The read takes row policies from
+`system.row_policies`, roles and grants from `system.grants`, `system.roles`
+and `system.role_grants`, and, on a server with workload entities, the entities
+from `system.resources` and `system.workloads`. On 24.10 and 26.11 a user whose
+grants name only its dev database gets code 497 from each of them, except
+`system.row_policies` for a user granted `ALL` on the database. 24.10 has no
+workload entity tables and accepts a grant on them. The refusal names each
+unknown part, the reason, and the tables to grant `SELECT` on:
+
+```text
+error: checkpoint generation failed: read shadow schema: clickhouse: a snapshot of the database would leave out what the read could not establish: the roles, their grants and their memberships (the account may not read the access catalog; grant SELECT on system.grants, system.roles and system.role_grants to the connection's user)
+```
+
+Other commands that read a dev database report those parts as unknown, and a
+comparison leaves them undecided.
+
+The same rule covers what the read holds but Ptah does not model. A
+materialized view that stores its rows with an engine of its own, such as
+`ENGINE = ReplacingMergeTree ORDER BY x`, would be written with Ptah's
+`ENGINE = MergeTree ORDER BY tuple()`, and a dictionary, or a table whose
+engine the read leaves out, such as `Kafka`, would be left out of the file.
+The checkpoint refuses and names each one:
+
+```text
+error: checkpoint generation failed: read shadow schema: clickhouse: a snapshot of the database would leave out what the read could not establish: the storage of materialized view mv (the view stores its rows with ENGINE = ReplacingMergeTree ORDER BY x SETTINGS index_granularity = 8192, which Ptah does not model) and the dictionary d (Ptah does not model dictionaries)
+```
+
+Workload entities belong to the server, so the shadow reset leaves them in
+place, and the replay guard refuses `CREATE WORKLOAD` and `CREATE RESOURCE`
+even with trusted replay SQL. A checkpoint writes only what the replay
+created: it reads the shadow database once before the replay, leaves the
+entities that read found out of the file, and names them on stderr:
+
+```text
+note: the checkpoint leaves out 2 objects the server held before the replay: ptah.run/clickhouse/workload-entity io, ptah.run/clickhouse/workload-entity root
+```
+
+The read also takes `system.merge_tree_settings` for a nullable sorting key and
+`system.server_settings` for a `Replicated` engine without arguments; a
+refused read of those fails the run with the server's message, and the
+cleanup after it still runs.
+
 The narrower reset used by shadow verification, by the `schema apply` dev
 rehearsal, by checkpoints, by `schema clean` and by `db drop-all` removes every
 table, view and dictionary of the database, whatever its engine: a `Merge`,
@@ -317,7 +414,7 @@ reads, and a table that calls a dictionary with `dictGet` in a `DEFAULT` before
 that dictionary.
 
 `db drop-all --dry-run` lists the drops in that order, the storage tables
-included. A scoped `schema clean` runs its plan in the same order, and its
+included, each name qualified with the database. A scoped `schema clean` runs its plan in the same order, and its
 selectors keep or drop a view's storage table with the view. The dev-database
 replay cleanup above drops in the same order. Unlike that cleanup, the reset
 does not check other databases first, and it does not verify the database is
@@ -890,15 +987,60 @@ stays.
 
 On 24.10, `DROP VIEW` of a materialized view drops its storage table under the
 server's value whatever the statement's `SETTINGS` say, and so do both lines in
-an `Ordinary` database, so every cleanup drops that table first, with the
-clause: the reset, a scoped `schema clean` and the dev cleanup after a replay.
-A view owns storage when the server stores it with an engine rather than a `TO`
-target, as it stores a view created with `TO INNER UUID`. The storage is
-named `.inner_id.<the view's UUID>` in an `Atomic` database and
-`.inner.<the view's name>` in an `Ordinary` one. A view created with
-`TO <table>` owns no storage, whatever the table is called, so a table the
-user named like a storage table is dropped as a table, and a scoped clean that
-selects only the view keeps it.
+an `Ordinary` or a `Memory` database, so every cleanup drops that table first,
+with the clause: the reset, a scoped `schema clean` and the dev cleanup after a
+replay. A view owns storage when the server stores it with an engine rather
+than a `TO` target, as it stores a view created with `TO INNER UUID`.
+
+Ptah finds the storage by what the server reports, not by its name:
+
+- In a database that gives each object a UUID, such as `Atomic`, the server
+  keeps the view's statement with `TO INNER UUID '<uuid>'`, and the storage is
+  the table of that UUID under whatever name it has. After `RENAME TABLE` the
+  storage keeps its UUID, and a table the user then creates under its old name,
+  `.inner_id.<the view's UUID>`, is the user's table.
+- A refreshable view is kept without that clause, and its storage is the table
+  named `.inner_id.<the view's UUID>`. A refresh writes into
+  `.tmp.inner_id.<the view's UUID>` and then swaps it in. On 24.10 a refresh
+  that fails leaves that table holding rows, and under the server's drop limit
+  `DROP VIEW` then fails with code 359 on it, whatever the statement's
+  `SETTINGS` say. On both lines `DROP VIEW` also drops a table of that name. So
+  every cleanup drops it before the view, with the clause, and
+  `db drop-all --dry-run` lists it after the storage. 26.11 leaves no such
+  table.
+- An `Ordinary` or a `Memory` database gives every object the UUID of zeros,
+  and there the storage is `.inner.<the view's name>`.
+- A view created with `TO <table>` owns no storage, whatever the table is
+  called.
+
+A table that is not a view's storage is read by `db read` and the schema diff,
+is dropped as a table by the reset, and is kept by a scoped clean that selects
+only the view.
+
+One case differs: `RENAME TABLE` can move the storage to another database, and
+a user's table can then take the storage's former name. On 24.10, `DROP VIEW`
+then drops that table under the server's drop limit and keeps the moved
+storage; 26.11 drops only the view. So the cleanup drops that table before the
+views, with the clause, and a scoped clean that drops the view and keeps the
+table is refused before it drops anything, on both lines, and so is its
+`--dry-run`. Add the table to the selection, or leave the view out of it.
+
+Ptah asks for the UUID with the query setting
+`show_table_uuid_in_table_create_query_if_not_nil = 1`. A session that may not
+change settings (`readonly = 1`, or a constraint of the settings profile that
+forbids the value 1, such as `READONLY` or `MAX 0`)
+refuses it, with code 164 or 452, and the error says which of the two forbids
+the setting. A read on such a session takes the storage by the name the server
+gives it and logs a warning that names each view it read that way. A cleanup
+refuses instead, before it drops anything, when a view in the database has a
+UUID, because a table under that name may be the user's.
+
+Before the history runs, the replay also runs `SELECT toUInt64(1) SETTINGS
+show_table_uuid_in_table_create_query_if_not_nil = 1` on the dev session, and
+refuses a session the server refuses it on: without the setting, the cleanup
+after the replay would refuse to drop a view that owns storage and leave the
+replay's objects behind. Any other failure of the probe stops the run with
+that error.
 
 Before the history runs, the replay runs the cleanup's clause on the dev
 session itself, as `SELECT toUInt64(getSetting('readonly')) SETTINGS
@@ -906,10 +1048,10 @@ max_table_size_to_drop = 0, max_partition_size_to_drop = 0`, so the check and
 the cleanup cannot disagree. A session the server refuses the clause on is
 refused with the server's code and message: a `READONLY` constraint of the
 user's settings profile, or a `MIN` constraint above 0, fails it with code 452
-on both lines, and `readonly = 1` fails it with code 164. A session at
+on both lines. A read-only session is refused because the replay can create
+nothing on it: `readonly = 1` fails the clause with code 164, and a session at
 `readonly = 2` runs the clause but cannot create the revision table, which the
-server refuses with code 164, so it is refused at the same point with that
-reason.
+server refuses with code 164.
 
 Every allowed limit was run on both lines over that history, set in the URL at
 its smallest value and at larger ones, and leaves nothing behind. A value low
@@ -1063,8 +1205,8 @@ Some settings change the read itself, and the replay names them where it can:
   the dev connection: the replay's read of the session's settings, as
   `max_memory_usage=1` does on 26.11 (code 241) and `max_result_bytes=1` on
   24.10 (code 396); the clean check, as `max_rows_in_set=4` does (code 191);
-  the cleanup listing; or the shadow catalog read, as `max_columns_to_read=10`
-  does (code 161). It can stop the write of a revision too, as
+  the cleanup listing; or the checkpoint's read of the shadow database before
+  the replay, as `max_columns_to_read=10` does (code 161). It can stop the write of a revision too, as
   `max_memory_usage=1` does on 24.10. Every
   read and statement of the connection runs through the connector, so each of
   these errors names the URL's limits and the profile the same way, and says
@@ -1120,8 +1262,11 @@ therefore compares as identical.
 
 A primary key has no name on ClickHouse: the server refuses
 `CONSTRAINT pk PRIMARY KEY (id)` with a syntax error, code 62. So an HCL
-`primary_key` block with a label, such as `primary_key "items_pk"`, is
-refused before anything is planned, rather than read as an unnamed key.
+`primary_key` block with a label, such as `primary_key "items_pk"`, and a
+primary key name in a SQL or DBML schema file, in the output of
+`--schema-cmd` or in an `external_schema` program's output, are refused before
+anything is rendered or planned, rather than read as an unnamed key. A render
+with no `--dialect` refuses the name for its ClickHouse target.
 
 Membership in the key does not make a column `NOT NULL`. ClickHouse refuses a
 key element whose value can be NULL: a `Nullable` column on its own, such as
@@ -1994,9 +2139,19 @@ stored `CAST(a, 'Int32')` are one key.
 Database inspection reads the type with its parameters, from the `type_full`
 column, and the granularity from `system.data_skipping_indices`. A server whose
 catalog has no `type_full` column is refused with a message that names the
-column; every release line Ptah tests has it. HCL and Go output write the
-settings as ClickHouse platform properties. A ClickHouse `ADD INDEX` or
-`DROP INDEX` operation sent to another target is refused. See the
+column; every release line Ptah tests has it. An account the server refuses
+`system.data_skipping_indices` to reads the database all the same, with the
+skipping indexes unknown and a reason saying the account may not read the
+table. A SQL, HCL, DBML or Go export of that read is refused, naming the table
+to grant `SELECT` on: each of those documents states every index of a table,
+so it would declare the table without its indexes, and a plan from it would
+drop them.
+
+`ptah introspect` refuses before it writes a file, and an export that also
+misses the refresh schedules names both parts. HCL and Go output write the
+type and the granularity of a skipping index as ClickHouse platform properties.
+A ClickHouse `ADD INDEX` or `DROP INDEX` operation sent to another target is
+refused. See the
 [ClickHouse skipping-index reference](https://clickhouse.com/docs/reference/statements/alter/skipping-index).
 
 A secondary index declaring a PostgreSQL or MySQL access method is refused the
@@ -2414,7 +2569,10 @@ before adopting them:
   at most once and in that order, as the server takes them. `OFFSET` belongs to
   `EVERY` alone, and an interval mixing calendar units with clock ones is
   refused where it is declared, both matching the server. 24.10 also refuses
-  `DEPENDS ON` with `AFTER`. A refresh `SETTINGS` list is not modeled: a
+  `DEPENDS ON` with `AFTER`. The server stores each `DEPENDS ON` view with
+  its database; a read writes a view of the database it reads without the
+  database, as it writes every other reference, so a checkpoint applies to a
+  database of any name. A refresh `SETTINGS` list is not modeled: a
   declaration cannot state one, and a view the server stores with one has a
   schedule Ptah could not read. In a view with `TO <table>`, the schedule
   ends before `TO`, which names where the view writes its rows.
@@ -2434,9 +2592,9 @@ before adopting them:
   A schedule Ptah could not read is never read as no schedule. A source that declares one, or that declares the view plain, leaves the view
   undecided; a change to the view's query from any source is refused, because
   the replacement would recreate the view without the schedule; `ptah db read`
-  and other renders of the database write the view with a comment saying its
-  schedule was not captured; and exporting the database to Go annotations or HCL is
-  refused, because the export would declare the view plain. An account that
+  writes the view with a comment saying its schedule was not captured; and
+  exporting the database to SQL, HCL or Go annotations is refused, because the
+  export would declare the view plain. An account that
   may not read `system.view_refreshes` reads the database all the same, with
   every view's schedule uninspected: a source that declares a schedule is then
   undecided, and one that declares plain views plans nothing for them.
@@ -2718,7 +2876,8 @@ Three more boundaries shape what a run does:
   did not look. Comparison then withholds every declared role instead of
   planning a `CREATE ROLE` it could not verify, and nothing destructive can
   follow, because removal is decided from live rows and there are none.
-  `ptah-compat schema inspect` says so on stderr.
+  `ptah-compat schema inspect` says so on stderr. A checkpoint refuses such a
+  read; see [Dev-database cleanup](#dev-database-cleanup).
 
 Two operational notes. ClickHouse RBAC statements carry no `ON CLUSTER` clause,
 so on a cluster they affect the connected replica only; Ptah does not model
@@ -2874,7 +3033,8 @@ describes everything else and records the row policies as not inspected. A SQL
 or HCL export of that read declares no policy, and its header carries
 `ptah:not-described policy`. A plan from that document keeps the policies the
 server holds, even when the account that applies it can see them. A Go export
-of such a read is refused, because a Go schema cannot carry that record.
+of such a read is refused, because a Go schema cannot carry that record. A
+checkpoint refuses such a read; see [Dev-database cleanup](#dev-database-cleanup).
 
 A run that manages only tables can leave the row policies out on purpose. An
 exclusion that names every row policy keeps the read away from
@@ -3178,7 +3338,8 @@ The read queries `system.resources` and `system.workloads`.
 `system.tables` lists them only to an account granted them, so an account that
 does not see both, or is refused them, leaves the entities not inspected, and
 nothing is planned for them. A schema that `ptah schema inspect` writes from
-such a read starts with `ptah:not-described workload_entity`. A selector `*[type=workload_entity]` leaves every entity out of a run
+such a read starts with `ptah:not-described workload_entity`, and a checkpoint
+refuses such a read. A selector `*[type=workload_entity]` leaves every entity out of a run
 and keeps the read away from both tables.
 
 Ptah manages the entities of the server it connects to. Definitions in the

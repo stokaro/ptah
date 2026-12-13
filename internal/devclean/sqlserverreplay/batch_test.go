@@ -407,3 +407,44 @@ func TestGuard_AcceptsTheBatchesTheRendererWrites(t *testing.T) {
 		})
 	}
 }
+
+// TestGuard_RefusesASetThatStopsTheSessionRunning_FailurePath pins that a SET
+// turning on NOEXEC, PARSEONLY or FMTONLY is refused whatever the run trusts:
+// the session then runs nothing after it, the replay's cleanup included, and
+// the cleanup reads an empty catalog.
+func TestGuard_RefusesASetThatStopsTheSessionRunning_FailurePath(t *testing.T) {
+	tests := []struct {
+		name      string
+		statement string
+		operation string
+	}{
+		{name: "NOEXEC", statement: "SET NOEXEC ON", operation: "SET NOEXEC ON"},
+		{name: "PARSEONLY", statement: "SET PARSEONLY ON", operation: "SET PARSEONLY ON"},
+		{name: "FMTONLY", statement: "SET FMTONLY ON", operation: "SET FMTONLY ON"},
+		{name: "NOEXEC in a list", statement: "SET ANSI_NULLS, NOEXEC ON", operation: "SET NOEXEC ON"},
+		{name: "NOEXEC after a statement", statement: "ALTER TABLE dbo.t DROP CONSTRAINT ck SET NOEXEC ON", operation: "SET NOEXEC ON"},
+	}
+	for _, test := range tests {
+		for _, scope := range []replay.Scope{{}, {TrustedSQL: true}} {
+			t.Run(fmt.Sprintf("%s trusted=%t", test.name, scope.TrustedSQL), func(t *testing.T) {
+				c := qt.New(t)
+
+				c.Assert(validate(test.statement, scope), qt.ErrorMatches, refusal(test.operation))
+			})
+		}
+	}
+}
+
+// TestGuard_AcceptsASetThatKeepsTheSessionRunning_HappyPath is the control
+// for the refusal above: the same options turned off, and other options, are
+// replayed.
+func TestGuard_AcceptsASetThatKeepsTheSessionRunning_HappyPath(t *testing.T) {
+	statements := []string{"SET NOEXEC OFF", "SET PARSEONLY OFF", "SET ANSI_NULLS ON", "SET XACT_ABORT ON", "SET NOCOUNT, ANSI_WARNINGS ON"}
+	for _, statement := range statements {
+		t.Run(statement, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(validate(statement, replay.Scope{}), qt.IsNil)
+		})
+	}
+}

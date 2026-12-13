@@ -49,7 +49,7 @@ status 0:
 
 ```text
 Dialect: postgres
-Revision table: "schema_migrations"
+Revision table: "public"."schema_migrations"
 Current version: 1
 Pending migrations: 1
   - 2
@@ -63,7 +63,7 @@ the statements that would bring it back to its history, and exits with status
 
 ```text
 Dialect: postgres
-Revision table: "schema_migrations"
+Revision table: "public"."schema_migrations"
 Current version: 1
 Pending migrations: 1
   - 2
@@ -123,7 +123,7 @@ that changed:
   "contract_version": 1,
   "command": "migrations drift",
   "dialect": "postgres",
-  "revision_table": "\"schema_migrations\"",
+  "revision_table": "\"public\".\"schema_migrations\"",
   "current_version": "1",
   "pending": ["2"],
   "check": {
@@ -310,7 +310,7 @@ The run of the text example above prints:
         "contract_version": 1,
         "command": "migrations drift",
         "dialect": "postgres",
-        "revision_table": "\"schema_migrations\"",
+        "revision_table": "\"public\".\"schema_migrations\"",
         "current_version": "3",
         "check": { "outcome": "clean", "replayed": [1, 2, 3], "replayed_keys": ["1", "2", "3"] }
       }
@@ -374,7 +374,7 @@ format keeps it, and when the table records applied migrations the warning
 names it and the `--revision-format` value that reads it:
 
 ```text
-Warning: the revision table "schema_migrations" records no applied migration, or does not exist, but the atlas-format revision table "atlas_schema_revisions"."atlas_schema_revisions" records 1 applied migration: run the report again with --revision-format atlas; the statements below would drop every object the report compares.
+Warning: the revision table "public"."schema_migrations" records no applied migration, or does not exist, but the atlas-format revision table "atlas_schema_revisions"."atlas_schema_revisions" records 1 applied migration: run the report again with --revision-format atlas; the statements below would drop every object the report compares.
 ```
 
 Otherwise the warning names the flags to check: `--migrations-table` and

@@ -409,9 +409,10 @@ func (r *Renderer) writeDropConstraint(table string, op *ast.DropConstraintOpera
 
 // generatedDrop is the lookup that drops the constraint op names, when the
 // server chose that name and op says enough to find the constraint without
-// it: a primary key, which a table holds one of, or a CHECK by its definition
-// as the database holds it. Another database holding the same table gave the
-// constraint another name, so a drop by the name read here fails there with
+// it: a primary key, which a table holds one of, a CHECK by its definition
+// as the database holds it, or a foreign key by its columns and the table it
+// references. Another database holding the same table gave the constraint
+// another name, so a drop by the name read here fails there with
 // error 3728 (stokaro/ptah#7378). The name read here still finds the
 // constraint where it was added back under that name, as a down migration
 // adds it, and the twins op counts bound how many the lookup may find. ok is
@@ -424,14 +425,17 @@ func generatedDrop(table string, op *ast.DropConstraintOperation) (sqlserverexec
 	switch {
 	case op.PrimaryKey:
 		drop.PrimaryKey = true
+		return drop, true
 	case op.CheckExpression != "":
 		drop.Definition = op.CheckExpression
-		if op.TwinState {
-			drop.State = &sqlserverexec.ConstraintState{Disabled: op.Disabled, Untrusted: op.NotValid}
-			drop.Twins, drop.TwinsKept = op.Twins, op.TwinsKept
-		}
+	case op.ForeignKey && len(op.Columns) > 0 && op.ForeignTable != "":
+		drop.Columns, drop.Referenced = slices.Clone(op.Columns), nameParts(op.ForeignTable)
 	default:
 		return sqlserverexec.GeneratedDrop{}, false
+	}
+	if op.TwinState {
+		drop.State = &sqlserverexec.ConstraintState{Disabled: op.Disabled, Untrusted: op.NotValid}
+		drop.Twins, drop.TwinsKept = op.Twins, op.TwinsKept
 	}
 	return drop, true
 }
@@ -469,18 +473,50 @@ func (r *Renderer) writeAddConstraint(table string, op *ast.AddConstraintOperati
 // NOCHECK CONSTRAINT keeps the constraint and stops checking rows against it:
 // is_disabled and is_not_trusted both read 1 after it, measured on SQL Server
 // 2025.
+//
+// A constraint the server named holds another name in every other database,
+// so either change finds it by its definition through
+// [sqlserverexec.GeneratedState]: a CHECK by its condition, a foreign key by
+// its columns and the table it references. The name read would fail there
+// with error 4917.
 func (r *Renderer) renderConstraintState(table string, operation ast.AlterOperation) {
 	switch op := operation.(type) {
 	case *ast.ValidateConstraintOperation:
+		if state, ok := generatedState(table, op.GeneratedName, op.CheckExpression, op.Columns, op.ForeignTable); ok {
+			state.Enable = true
+			r.w.WriteLine(state.Statement())
+			return
+		}
 		r.w.WriteLinef("ALTER TABLE %s WITH CHECK CHECK CONSTRAINT %s;",
 			escapeQualifiedIdentifier(table),
 			escapeIdentifier(op.ConstraintName),
 		)
 	case *ast.DisableConstraintOperation:
+		if state, ok := generatedState(table, op.GeneratedName, op.CheckExpression, op.Columns, op.ForeignTable); ok {
+			state.Added = op.Added
+			r.w.WriteLine(state.Statement())
+			return
+		}
 		r.w.WriteLinef("ALTER TABLE %s NOCHECK CONSTRAINT %s;",
 			escapeQualifiedIdentifier(table),
 			escapeIdentifier(op.ConstraintName),
 		)
+	}
+}
+
+// generatedState is the lookup that finds a constraint of table the server
+// named by its definition, and whether the operation carries one: a CHECK's
+// condition, or a foreign key's columns and the table it references.
+func generatedState(table string, generated bool, check string, columns []string, foreignTable string) (sqlserverexec.GeneratedState, bool) {
+	switch {
+	case !generated:
+		return sqlserverexec.GeneratedState{}, false
+	case len(columns) > 0 && foreignTable != "":
+		return sqlserverexec.GeneratedState{Table: nameParts(table), Columns: columns, Referenced: nameParts(foreignTable)}, true
+	case check != "":
+		return sqlserverexec.GeneratedState{Table: nameParts(table), Definition: check}, true
+	default:
+		return sqlserverexec.GeneratedState{}, false
 	}
 }
 

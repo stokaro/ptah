@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
@@ -83,6 +84,57 @@ func TestInnerTableSubtractionKeepsADeclaredDotNameLive(t *testing.T) {
 	).Scan(&remaining)
 	c.Assert(err, qt.IsNil)
 	c.Assert(remaining, qt.Equals, uint64(0))
+}
+
+// TestReadKeepsATableNamedLikeAViewStorageLive pins which of the tables named
+// like a materialized view's storage the read reports, on both lines: a table
+// a view writes TO is the user's table whatever it is called, and so is a
+// table that took the name of a storage renamed away, while the renamed
+// storage is the view's and is left out. Measured on 24.10 and 26.11, the
+// server accepts each shape, and RENAME TABLE keeps the storage's UUID, which
+// the view's statement names. Subtracted by name, the user's table is missing
+// from the table and the index read, and a plan creates a table that exists.
+func TestReadKeepsATableNamedLikeAViewStorageLive(t *testing.T) {
+	tests := []struct {
+		name   string
+		server dbtarget.Engine
+	}{
+		{name: "26.11", server: dbtarget.ClickHouse},
+		{name: "24.10", server: dbtarget.ClickHouse2410},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db, database := openLiveClickHouseRealmDatabase(t, test.server)
+			var target, stored string
+			c.Assert(db.QueryRowContext(t.Context(), "SELECT toString(generateUUIDv4(1)), toString(generateUUIDv4(2))").
+				Scan(&target, &stored), qt.IsNil)
+			qualified := func(name string) string { return sqlident.Qualified(platform.ClickHouse, database, name) }
+			executeClickHouseViewPlan(t, db, []string{
+				"CREATE TABLE " + qualified("src") + " (x UInt64) ENGINE = MergeTree ORDER BY x",
+				"CREATE TABLE " + qualified(".inner_id."+target) +
+					" (x UInt64, INDEX x_minmax x TYPE minmax GRANULARITY 1) ENGINE = MergeTree ORDER BY x",
+				"CREATE MATERIALIZED VIEW " + qualified("mvc") + " UUID '" + target + "' TO " + qualified(".inner_id."+target) +
+					" AS SELECT x FROM " + qualified("src"),
+				"CREATE MATERIALIZED VIEW " + qualified("mvs") + " UUID '" + stored + "' ENGINE = MergeTree ORDER BY x" +
+					" AS SELECT x FROM " + qualified("src"),
+				"RENAME TABLE " + qualified(".inner_id."+stored) + " TO " + qualified("renamed"),
+				"CREATE TABLE " + qualified(".inner_id."+stored) +
+					" (x UInt64, INDEX x_minmax x TYPE minmax GRANULARITY 1) ENGINE = MergeTree ORDER BY x",
+			})
+
+			readback, err := clickhousedb.NewClickHouseReader(db, database).ReadSchemaContext(t.Context())
+
+			c.Assert(err, qt.IsNil)
+			kept := slices.Sorted(slices.Values([]string{".inner_id." + target, ".inner_id." + stored}))
+			c.Assert(clickHouseTableNames(readback), qt.DeepEquals, append(slices.Clone(kept), "src"))
+			indexed := make([]string, 0, len(readback.Indexes))
+			for _, index := range readback.Indexes {
+				indexed = append(indexed, index.TableName)
+			}
+			c.Assert(indexed, qt.DeepEquals, kept)
+		})
+	}
 }
 
 // TestReadDuringARefreshLeavesItsTemporaryTableOutLive pins that a read taken

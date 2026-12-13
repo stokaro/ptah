@@ -58,6 +58,7 @@ import (
 	"ptah.run/internal/servertarget"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/sqlschema"
+	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
 	"ptah.run/internal/urlname"
@@ -943,24 +944,10 @@ func diffResolvedStates(
 	// A feature object --from holds that --to does not manage gets no
 	// statement either, and is named for the same reason.
 	ReportUnmanagedFeatures(opts.Diagnostics, compared.UnmanagedFeatures)
-	// Apply the planned-change half of target validation to offline comparisons
-	// as well. A table both sides name and describe
-	// differently is rebuilt by the SQLite planner, which destroys a module's
-	// storage as surely as a drop (stokaro/ptah#1028).
-	if err := sqlitevirtual.ValidatePlannedChanges(
-		dialect, fromSide.database, compared, virtualPolicy,
-	); err != nil {
+	diff, err := reviewedDiff(opts, dialect, compared, fromSide.database, virtualPolicy, capabilities, fromState, toState)
+	if err != nil {
 		return comparedDiff{}, err
 	}
-
-	if err := opts.Policy.ReviewOtherDialects(opts.Diagnostics, compared, dialect, capabilities); err != nil {
-		return comparedDiff{}, err
-	}
-	diff, omitted := ApplyDiffPolicy(compared, opts.Policy, dialect)
-	if !diff.HasChanges() {
-		ReportOmitted(opts.Diagnostics, omitted)
-	}
-	noteOneSchemaReads(opts, dialect, fromState, toState)
 	return comparedDiff{
 		compared: compared,
 		diff:     diff,
@@ -1052,10 +1039,51 @@ func diffComparisonLimits(fromState, toState atlassource.State, from, to *catalo
 
 // oneSchemaRead is a database side of a diff read at one schema of a database
 // that may hold others: side is its flag, schema the schema it was read at,
+
+// reviewedDiff checks compared, the comparison of the desired state with
+// current, before it is planned, and returns it with opts.Policy applied.
+//
+// The planned-change half of target validation applies to offline
+// comparisons as well: a table both sides name and describe differently is
+// rebuilt by the SQLite planner, which destroys a module's storage as surely
+// as a drop (stokaro/ptah#1028). A database side read at one schema is noted,
+// and refused where a key leaves that schema
+// ([refuseReferencesBeyondOneSchemaReads]).
+func reviewedDiff(
+	opts DiffOptions,
+	dialect string,
+	compared *difftypes.SchemaDiff,
+	current *catalog.Database,
+	virtualPolicy sqlitevirtual.Policy,
+	capabilities capability.Capabilities,
+	fromState, toState atlassource.State,
+) (*difftypes.SchemaDiff, error) {
+	if err := sqlitevirtual.ValidatePlannedChanges(dialect, current, compared, virtualPolicy); err != nil {
+		return nil, err
+	}
+	if err := opts.Policy.ReviewOtherDialects(opts.Diagnostics, compared, dialect, capabilities); err != nil {
+		return nil, err
+	}
+	diff, omitted := ApplyDiffPolicy(compared, opts.Policy, dialect)
+	if !diff.HasChanges() {
+		ReportOmitted(opts.Diagnostics, omitted)
+	}
+	noteOneSchemaReads(opts, dialect, fromState, toState)
+	if err := refuseReferencesBeyondOneSchemaReads(oneSchemaReads(dialect, opts.Schemas, fromState, toState)); err != nil {
+		return nil, err
+	}
+	return diff, nil
+}
+
 // and beyond the schemas the other side, other, names that it was not read at.
 type oneSchemaRead struct {
 	side, other, schema string
 	beyond              []string
+	// declared is the other side's desired state, and references is how the
+	// database side's server reads a reference written without a schema
+	// ([refuseReferencesBeyondOneSchemaReads]).
+	declared   *schemamodel.Database
+	references tablelookup.Scope
 }
 
 // oneSchemaReads names each database side of a diff read at one schema of a
@@ -1092,7 +1120,13 @@ func oneSchemaReads(dialect string, requested []string, fromState, toState atlas
 		if state.DB != nil && state.DB.SchemasOutOfScope != nil && len(state.DB.SchemasOutOfScope) == 0 {
 			continue
 		}
-		read := oneSchemaRead{side: side.name, other: side.otherName, schema: state.DefaultSchema}
+		read := oneSchemaRead{
+			side: side.name, other: side.otherName, schema: state.DefaultSchema,
+			declared: side.other.Schema, references: tablelookup.ScopeOf(dialect, state.DefaultSchema),
+		}
+		if state.IdentifierSemantics != nil {
+			read.references = tablelookup.SessionScopeOf(dialect, *state.IdentifierSemantics)
+		}
 		// A declaration DeclaredSchemaNames cannot read names no schema here;
 		// the comparison that follows refuses it.
 		declared, _ := schemascope.DeclaredSchemaNames(side.other.Schema)

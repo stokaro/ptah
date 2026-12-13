@@ -60,8 +60,11 @@ var (
 		nickname: "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema() " +
 			"AND table_name = 'drift_users' AND column_name = 'nickname'",
 		databases: "SELECT COUNT(*) FROM pg_database WHERE datname = '%s'",
-		// Atlas keeps its revision table in a schema of its own.
-		ptahTable: `"schema_migrations"`, atlasTable: `"atlas_schema_revisions"."atlas_schema_revisions"`,
+		// Atlas keeps its revision table in a schema of its own. Ptah names
+		// the schema its history was found in, public here, since a schema a
+		// migration creates earlier on the search path would otherwise take
+		// the bare name.
+		ptahTable: `"public"."schema_migrations"`, atlasTable: `"atlas_schema_revisions"."atlas_schema_revisions"`,
 	}
 	mysqlDrift = driftEngine{
 		name: "mysql", admin: dbtarget.MySQLAdmin,

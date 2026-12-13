@@ -740,6 +740,8 @@ func lintDirectory(
 	lintOptions.BaselineHypertables = baseline.hypertables
 	lintOptions.BaselineObjects = baseline.objects
 	lintOptions.BaselineConstraints = baseline.constraints
+	lintOptions.BaselineDefaultSchema = baseline.defaultSchema
+	lintOptions.BaselineSearchPath = baseline.searchPath
 	lintOptions.BaselineRead = baseline.read
 	// The second pass re-reads the same files with the baseline facts in hand;
 	// it does not replay, so the schema pair the replay captured is still the
@@ -998,6 +1000,11 @@ type baselineCollector struct {
 	objects []lintext.BaselineObject
 	// constraints are the named table constraints of the same read.
 	constraints []lintext.BaselineConstraint
+	// defaultSchema is the schema whose tables the reads write without a
+	// schema, and searchPath the schemas the dev server resolves a table
+	// written without one in ([lintext.Baseline.SearchPath]).
+	defaultSchema string
+	searchPath    []string
 	// read lists every version whose state was read, a version whose state
 	// held nothing among them, with the kinds of object each read lists in
 	// full: the first version of a directory starts from the empty dev
@@ -1043,6 +1050,8 @@ func (c *baselineCollector) observe(
 	c.hypertables = append(c.hypertables, state.hypertables...)
 	c.objects = append(c.objects, state.objects...)
 	c.constraints = append(c.constraints, state.constraints...)
+	c.defaultSchema = conn.Info().Schema
+	c.searchPath = slices.Clone(conn.Info().IdentifierSemantics.SearchPath)
 	c.read = append(c.read, state.read)
 	return nil
 }

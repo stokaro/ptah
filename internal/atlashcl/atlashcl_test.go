@@ -819,7 +819,7 @@ table "posts" {
 	posts := tableByName(db.Tables, "posts")
 	c.Assert(posts.PrimaryKey, qt.DeepEquals, []string{"tenant_id", "id"})
 	ownerID := fieldByName(db.Fields, "posts", "owner_id")
-	c.Assert(ownerID.Foreign, qt.Equals, "users(id)")
+	c.Assert(ownerID.Foreign, qt.Equals, "main.users(id)")
 	c.Assert(ownerID.ForeignKeyName, qt.Equals, "owner_id")
 	c.Assert(db.Dependencies["main.posts"], qt.DeepEquals, []string{"main.users"})
 }

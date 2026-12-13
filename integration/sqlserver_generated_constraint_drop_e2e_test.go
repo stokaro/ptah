@@ -146,12 +146,13 @@ var sqlServerDisabledTwinSetup = []string{
 
 // TestMigrationsUpAgainAfterDownDropsSQLServerServerNamedConstraints_HappyPath
 // applies a migration that drops a constraint the server named, rolls it back,
-// and applies it again. The rollback adds the primary key, and a disabled
-// CHECK beside an enabled twin, back under the name the server gave it, so the
-// server records the name as the author's, is_system_named 0. The lookup also
-// finds a constraint under the name it recorded, so the second apply drops it.
-// Found only among names the server chose, it fails with error 50000
-// (stokaro/ptah#7378).
+// and applies it again. The rollback adds the primary key back under the name
+// the server gave it, so the server records the name as the author's,
+// is_system_named 0, and adds a disabled CHECK beside an enabled twin back
+// without a name, so the server names it again (stokaro/ptah#7461). The lookup
+// also finds a constraint under the name it recorded, so the second apply
+// drops the key. Found only among names the server chose, it fails with error
+// 50000 (stokaro/ptah#7378).
 func TestMigrationsUpAgainAfterDownDropsSQLServerServerNamedConstraints_HappyPath(t *testing.T) {
 	tests := []struct {
 		name   string

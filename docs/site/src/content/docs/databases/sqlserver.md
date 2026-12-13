@@ -48,6 +48,27 @@ read as `dbo`'s:
 ptah db read --db-url "sqlserver://sa:$SA_PASSWORD@localhost:1433?database=app&schema=audit&encrypt=disable"
 ```
 
+A foreign key reference written without a schema is read by the same rule.
+SQL Server finds `REFERENCES u` in the default schema of the connection's user
+and then in `dbo`, whichever schema holds the referencing table. From `s1.t2`
+it reaches `dbo.u` beside a table `s1.u`, and for a user whose default schema
+`app` holds no `u` it reaches `dbo.u` too. Ptah writes the reference as the
+file writes it and compares the key with the table of the first of those
+schemas that declares one. Write `s1.u` to reference the table of `s1`.
+Names compare under the catalog collation, as the server compares them: under
+the default, case-insensitive collation `REFERENCES u` reaches a declared
+`dbo.U`, and under a case-sensitive or binary one it does not. Where no schema
+of that order declares the table, the refusal names the schemas in the order
+the server tries them, such as `app, dbo` for a user whose default schema is
+`app`.
+
+A reference written with a schema keeps it:
+`REFERENCES dbo.u` stays `[dbo].[u]` for a table declared as `u`, since a user
+whose default schema is `app` creates that table as `app.u`. Without a
+connection, a reference written without a schema is looked up in `dbo`, and
+`ptah schema render` refuses one that reaches no declared table, naming the
+qualified reference that reaches a table of that name in another schema.
+
 The parameter does not change where the server creates a name written
 without a schema: that stays the default schema of the connection's user. A
 URL whose `schema` parameter names another schema reads that schema, so Ptah
@@ -55,6 +76,13 @@ refuses a desired schema that writes a table, a view, a routine or a sequence
 without a schema through it, naming each name and both schemas. Qualify the
 names, or leave the parameter out for a user whose default schema is the one
 to read.
+
+`ptah schema diff` through such a URL reads that schema alone and compares a
+table the desired schema declares in another schema as absent. Where the
+desired schema declares, in the schema read, a foreign key to a table it
+declares in another schema, the diff is refused, since the plan would create a
+table the key already references, and the refusal names the schemas to pass to
+`--schemas`.
 
 A dev database works in a schema by the same rule, and a rehearsal needs the
 dev database to read the target's schema and to create an unqualified name
@@ -1010,17 +1038,25 @@ or similar. A declared unnamed `CHECK` whose condition the server stores the sam
 is that constraint, and the plan neither drops nor adds it. A held condition the schema
 does not declare is dropped, and the declared one is added under the name Ptah writes.
 
+A foreign key written without a name, as `u_id int REFERENCES u (id)` on `t`, is
+held the same way, as `FK__t__u_id__4CA06362` or similar. A schema that leaves the
+foreign key unnamed is that key where the columns and the referenced table and
+columns agree, and the plan neither drops nor adds it. A key with another delete or
+update rule is replaced, as any changed key is.
+
 Another database that holds the same table gave its `CHECK` another name, so a
-migration does not drop a `CHECK` or a primary key the server named by the name it
-read. It looks the name up when it runs: the `CHECK` of the table whose definition
-`sys.check_constraints` holds as the one read, such as `([n]>(0))`, compared exactly
-whatever the database's collation, or the table's primary key. The file then runs
-on a staging or production copy as on the database it was generated against.
+migration does not drop a `CHECK`, a primary key or a foreign key the server named
+by the name it read. It looks the name up when it runs: the `CHECK` of the table
+whose definition `sys.check_constraints` holds as the one read, such as
+`([n]>(0))`, compared exactly whatever the database's collation, the table's
+primary key, or the foreign key of the table on exactly the columns read, in key
+order, that references the table read. The file then runs on a staging or production copy
+as on the database it was generated against.
 
 The lookup reads the constraints marked `is_system_named` and the one that holds
-the name read. A generated rollback, and a script written from the database, add
-such a constraint back under that name, and the server then marks the name as its
-author's, so the migration still finds it when it runs again. Where a table holds
+the name read. A script written from the database adds such a constraint back
+under that name, and the server then marks the name as its author's, so the
+migration still finds it when it runs again. Where a table holds
 two such `CHECK`s of one definition, the one in the state read is dropped. `CHECK`s
 of one definition in one state cannot be told apart, so the statement drops any one
 of them, the one under the name read where the table holds it.
@@ -1129,8 +1165,26 @@ row the table took in between. A constraint the migration created disabled,
 alone or with its table, is dropped by the rollback without being checked. A
 constraint the database held disabled and the migration dropped or replaced
 is added back the same way a plan creates one, without checking the rows,
-and disabled. One whose name the server chose is added back under that name,
-since the statement that disables it names it.
+and disabled.
+
+A `CHECK` whose name the server chose is added back without a
+name, so the server of the database the rollback runs on names it, and the
+statement that disables it looks the name up: the `CHECK` of the table the
+server named, with the definition read, enabled and not trusted, which is the
+state the add leaves it in. Added back under the name read, it would hold a
+name that server never gave it, marked as its author's. A foreign key the
+server named, which `sys.foreign_keys` marks `is_system_named`, is added back
+without a name the same way, and the statement that disables it looks up the
+foreign key on the columns read that references the table read.
+
+Every other statement that enables or disables a `CHECK` or a foreign key the
+server named looks the name up the same way, since the name read fails with
+error 4917 on a database whose server named the constraint otherwise. An
+enable takes a `CHECK` of the definition read, or a foreign key on the columns
+and to the table read, that is disabled or not trusted, and a disable takes
+one that is enabled. Where two such constraints are in different states, the
+statement cannot tell which one the plan means, so it raises error 50000 and
+changes neither.
 
 A constraint that is enabled and not trusted has no spelling: a schema file
 that writes `WITH NOCHECK ADD` is refused with `unsupported ALTER operation`.
@@ -1255,17 +1309,85 @@ the state the database holds it in. A disabled one is added back with
 [Checks and foreign keys the server does not check](#checks-and-foreign-keys-the-server-does-not-check)).
 A generated rollback does the same.
 
+A foreign key on the column, or one that references it, blocks a change of
+type or collation the same way, so the plan drops it before the `ALTER COLUMN`
+and adds it back after. A foreign key the server named is dropped by a lookup
+of its columns, since the name read fails with error 3728 on a database whose
+server named it otherwise, and comes back without a name, so the server names
+it again and the next plan pairs it with the schema's foreign key. A
+`CHECK` the server named comes back under a name instead, described below: a
+foreign key comes back on the same columns and reference, which is all the
+lookups need, and leaving it unnamed keeps it marked as the server's. A
+disabled one comes back with `WITH NOCHECK ADD` and is disabled again by its
+columns and the table it references.
+
 In a migration file the drop is a
 `DROP CONSTRAINT` that a later statement of the same file adds back under its
 name. The name alone does not say the constraint came back, since a foreign
 key added back as `CHECK (1 = 1)` keeps its name. So `migrations lint
 --dev-url` reads the state each version starts from and leaves out a drop whose
-add-back is of the same kind with the same definition: a `CHECK` with the
-condition the server holds, or a unique constraint on the same columns. A
-primary key dropped by name and a foreign key are still reported, as is every
-drop of a run that reads no state. `migrations up` reads none, so a file that changes a column under a
-`CHECK` asks for `--allow-destructive`. A `CHECK` the server named comes back
-under another name, as the next paragraph says, so its drop is reported too.
+add-back is of the same kind with the same definition:
+
+- a `CHECK` with the condition the server holds, spaces inside a bracketed
+  name kept, so `[my col]` and `[mycol]` are two columns;
+- a primary key or a unique constraint on the same columns, with nothing
+  after the column list: `WITH (IGNORE_DUP_KEY = ON)` drops a duplicate row
+  where the constraint refused it, so such an add-back restores nothing;
+- a foreign key on the same columns that references the same table and
+  columns, with the same `ON DELETE` and `ON UPDATE` actions, `NO ACTION`
+  written or not.
+
+An add-back after a statement that renames the table, moves it to another
+schema with `ALTER SCHEMA ... TRANSFER`, or drops or creates a table of its
+name lands on whatever the name then means, so it restores nothing.
+
+`migrations up` judges the same way: where it would refuse a pending
+migration, it reads the target, which is the state the first pending version
+starts from, and applies a file whose every drop comes back. A later pending
+version starts from a state the target does not show, so its drops ask for
+`--allow-destructive`.
+
+A `CHECK` or a foreign key added back `WITH NOCHECK` checks none of the rows
+the table holds, so it restores only one the state holds untrusted or
+disabled. Over a trusted one the drop is reported: a row the file inserts
+between the drop and the add-back stays, and the constraint stays untrusted.
+A foreign key added back `NOT FOR REPLICATION` is reported too.
+
+In T-SQL the kind after `DROP` is `CONSTRAINT` unless `COLUMN` is written, and
+each name of a `DROP` list drops what the item before it drops. So `DROP ck`
+drops the constraint `ck`, and `DROP COLUMN a, CONSTRAINT ck` drops the column
+`a` and the constraint `ck`; lint reports each as that kind of drop. Only
+another `DROP` ends the list: SQL Server accepts a word such as `owner`,
+`lock` or `period` as a constraint name without brackets, so `DROP CONSTRAINT
+ck_a, owner` drops two constraints. Every
+constraint of such a list counts as dropped, and every constraint of an
+`ADD CONSTRAINT a ..., CONSTRAINT b ...` list as added.
+
+Every drop by name of a run that reads no state stays reported. A table is the
+same table whether a statement writes it with its schema or without one: `t`
+is the table of the first schema that holds one among the user's default
+schema and `dbo`, so for a user whose default schema is `dbo`, `[dbo].[t]`,
+`dbo.t` and `t` name one table, in the file and in the state alike. A URL's
+`schema` parameter does not move where the server finds `t`, so a run that
+reads only that schema cannot say which `t` a statement names, and its drop
+stays reported.
+
+A `CHECK` the server named is dropped by a statement that finds it by its
+definition when it runs, as the next paragraph says, and comes back under
+another name or none. Its drop is left out where a later statement adds a
+`CHECK` of that definition to the table, under any name the file does not
+drop. One add-back restores one drop, so of two such `CHECK`s dropped and one
+added back, one drop is reported. The definition is in the statement, so a run
+that reads no state judges it too; an add-back `WITH NOCHECK` restores it only
+where the statement shows the `CHECK` was not trusted, or where every `CHECK`
+of that definition the server named is untrusted in the state. A `CHECK` of
+the same definition that a user named does not count.
+
+A primary key the server named comes back on the columns the state holds for
+it. A foreign key the server named is found by its columns and the table it
+references, and comes back on
+them with the table, the columns and the actions the state holds for it, so a
+run that reads no state keeps its drop reported.
 
 A `CHECK` the server named, such as `CK__t__n__4AB81AF0`, comes back under the
 name of the unnamed declaration the comparison pairs it with: `t_n_check` for
@@ -1279,7 +1401,9 @@ differ only in the case or the spaces of a literal keep their own names.
 Two such `CHECK`s on the column take two names, and a `CHECK` over more than
 one column comes back too. The next plan pairs each with its declaration and
 plans nothing, and the rollback drops the names and adds each `CHECK` back
-unnamed, so the server names it again. The up of a generated migration finds a
+unnamed, so the server names it again. One the database held disabled is
+disabled again by its definition (see
+[Checks and foreign keys the server does not check](#checks-and-foreign-keys-the-server-does-not-check)). The up of a generated migration finds a
 `CHECK` the server named by its definition, as a drop of one does (see
 [Unique constraints and checks nobody named](#unique-constraints-and-checks-nobody-named)).
 
@@ -1327,12 +1451,12 @@ plan that enables or disables it names `t_n_check`. A schema file can disable
 a `CHECK` only by name, so a declaration that keeps it disabled names it
 `t_n_check`, and the plan adds it under that name rather than renaming the one
 the column change dropped. The rollback drops `t_n_check` and adds the `CHECK`
-back disabled under the name the server gave it, `CK__t__n__4AB81AF0`, since
-the statement that disables it has to name it. The server then reports that
-name as chosen by a user, so a later plan pairs it with a file that names
-`CK__t__n__4AB81AF0`, and replaces it for a file that names `t_n_check` or
-leaves the `CHECK` unnamed, since Ptah gives an unnamed declaration that name.
-A second up of the same migration succeeds, because the name it drops exists.
+back without a name, so the server names it again, and disables it through a
+lookup of the server-named `CHECK` of that definition, as
+[a rollback restores one](#checks-and-foreign-keys-the-server-does-not-check).
+The database then holds the `CHECK` as it did before the migration: named by
+the server, disabled and not trusted. A second up of the same migration
+succeeds, because its drop finds the `CHECK` by its definition.
 
 An index, a primary key, a unique constraint or a computed column over the
 column blocks a change of its type or collation too, and the plan does not

@@ -42,6 +42,12 @@ type Lint struct {
 	// column-drop finding rather than a table-drop finding, which needs a dev
 	// baseline, and the summary counts the replacement as one schema change.
 	AtlasRebuildColumnDiff bool `json:"atlas_rebuild_column_diff,omitempty"`
+	// DropListKinds reports that an ALTER TABLE DROP drops a constraint
+	// unless COLUMN is written, and that each name of a DROP list drops what
+	// the item before it drops: `DROP x` drops the constraint x, and `DROP
+	// COLUMN a, b, CONSTRAINT c, d` drops the columns a and b and the
+	// constraints c and d. False where `DROP x` drops the column x.
+	DropListKinds bool `json:"drop_list_kinds,omitempty"`
 	// AtlasDeclaredTypes reports that Atlas-compatible lint prints a column
 	// type as the migration declared it, lower-cased and without its length
 	// or precision, as the community binary does for an engine that keeps

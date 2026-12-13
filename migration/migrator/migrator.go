@@ -265,8 +265,13 @@ type Migrator struct {
 	// once a revision format replaces the name with its own default. Neither
 	// the placement nor a session scoped to one connection fills them in, so a
 	// recovery command names exactly the schema and the table the caller named.
-	namedSchema          string
-	namedTable           string
+	namedSchema string
+	namedTable  string
+	// locatedSchema is the schema the engine's catalog says the migrator's
+	// tables live in where nothing configures one, and historyLocated reports
+	// that it was asked; see [Migrator.locateHistory].
+	locatedSchema        string
+	historyLocated       bool
 	migrationsEngine     string
 	revisionTableFormat  RevisionTableFormat
 	execOrder            ExecOrder
@@ -1168,6 +1173,7 @@ func (m *Migrator) WithMigrationsTable(schema, table string) *Migrator {
 	tmp.migrationsTable = strings.TrimSpace(table)
 	tmp.namedSchema = tmp.migrationsSchema
 	tmp.namedTable = tmp.migrationsTable
+	tmp.locatedSchema, tmp.historyLocated = "", false
 	if tmp.migrationsTable == "" {
 		tmp.migrationsTable = tmp.defaultMigrationsTable()
 	}
@@ -1299,7 +1305,30 @@ func (m *Migrator) connectionMetadataSchema() string {
 		return ""
 	}
 	info := m.conn.Info()
-	return cmp.Or(info.MetadataSchema, info.Schema)
+	return cmp.Or(m.locatedSchema, info.MetadataSchema, info.Schema)
+}
+
+// locateHistory asks the engine which schema the migrator's tables live in
+// ([migratorext.Services.HistorySchema]) where nothing configures one, once
+// per migrator. Every later read and write names that schema. Read along the
+// session's search path, the tables move whenever a migration creates a
+// schema the path names before theirs, and the next run reads an empty
+// history and applies every migration again.
+func (m *Migrator) locateHistory(ctx context.Context) error {
+	if m.historyLocated || m.conn == nil || m.migrationsSchema != "" {
+		return nil
+	}
+	locator := m.services().HistorySchema
+	if locator == nil {
+		m.historyLocated = true
+		return nil
+	}
+	schema, err := locator.Locate(ctx, m.conn, m.migrationsTableName())
+	if err != nil {
+		return err
+	}
+	m.locatedSchema, m.historyLocated = schema, true
+	return nil
 }
 
 func sqlStringLiteral(value string) string {
@@ -1400,6 +1429,9 @@ func (m *Migrator) Initialize(ctx context.Context) error {
 	}
 	if store != nil {
 		return m.initializeProviderHistory(ctx, store)
+	}
+	if err := m.locateHistory(ctx); err != nil {
+		return err
 	}
 
 	// Before any statement, including the dry run's inspection: a named engine
@@ -1667,6 +1699,9 @@ func (m *Migrator) ensureMigrationsVersionColumn(ctx context.Context) error {
 }
 
 func (m *Migrator) metadataTableSchemaName() string {
+	if m.migrationsSchema == "" && m.locatedSchema != "" {
+		return m.locatedSchema
+	}
 	return metadataTableSchemaName(m.connectionDialect(), m.connectionMetadataSchema(), m.migrationsSchema)
 }
 

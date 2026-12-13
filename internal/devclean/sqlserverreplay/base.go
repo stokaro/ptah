@@ -1,6 +1,7 @@
 package sqlserverreplay
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -10,24 +11,39 @@ import (
 	"ptah.run/internal/sqlserverexec"
 )
 
+// refusedWhateverTheTrust refuses the statements the replay refuses before it
+// asks whether the replayed SQL is trusted: USE, a remote EXECUTE of SQL that
+// is not trusted, server-level DDL, a temporary object, and a SET that stops
+// the session running what follows ([sqlServerRunStopper]). first is the
+// statement's first word, normalized.
+func refusedWhateverTheTrust(tokens []lexer.Token, first string, scope replay.Scope) error {
+	switch {
+	case first == "USE":
+		return replay.Refuse(platform.SQLServer, first)
+	case (first == "EXEC" || first == "EXECUTE") && sqlServerRemoteExecute(tokens) && !scope.TrustedSQL:
+		return replay.Refuse(platform.SQLServer, "remote EXECUTE")
+	case isGlobalSQLServerDDL(tokens) && (!scope.TrustedSQL || !sqlServerUnconfinedServerObject(tokens)):
+		return replay.Refuse(platform.SQLServer, replay.DescribeStatementObject(tokens))
+	case replay.UsesTemporaryObject(tokens) || containsTemporaryTarget(tokens):
+		return replay.Refuse(platform.SQLServer, "temporary object")
+	}
+	if option, ok := sqlServerRunStopper(tokens); ok {
+		return &replay.Refusal{
+			Dialect:   platform.SQLServer,
+			Operation: "SET " + option + " ON",
+			Reason:    "the session then compiles what follows without running it, the replay's cleanup included, on every run",
+		}
+	}
+	return nil
+}
+
 func (g guard) validateReplayStatementBase(tokens []lexer.Token, scope replay.Scope) error {
 	if len(tokens) == 0 {
 		return nil
 	}
 	first := replay.NormalizedIdentifier(tokens[0])
-	if first == "USE" {
-		return replay.Refuse(platform.SQLServer, first)
-	}
-	if first == "EXEC" || first == "EXECUTE" {
-		if sqlServerRemoteExecute(tokens) && !scope.TrustedSQL {
-			return replay.Refuse(platform.SQLServer, "remote EXECUTE")
-		}
-	}
-	if isGlobalSQLServerDDL(tokens) && (!scope.TrustedSQL || !sqlServerUnconfinedServerObject(tokens)) {
-		return replay.Refuse(platform.SQLServer, replay.DescribeStatementObject(tokens))
-	}
-	if replay.UsesTemporaryObject(tokens) || containsTemporaryTarget(tokens) {
-		return replay.Refuse(platform.SQLServer, "temporary object")
+	if err := refusedWhateverTheTrust(tokens, first, scope); err != nil {
+		return err
 	}
 	if scope.TrustedSQL {
 		return nil
@@ -350,4 +366,31 @@ func containsTemporaryTarget(tokens []lexer.Token) bool {
 		}
 	}
 	return false
+}
+
+// sqlServerRunStopper returns the option a SET statement turns on that makes
+// the session stop running the statements after it: NOEXEC and PARSEONLY,
+// which compile a statement and run none, and FMTONLY, which returns the shape
+// of a result and runs nothing else. One SET may name several options before
+// its ON. The replay runs a migration and then its cleanup on one session, so
+// the option would leave the replay unrun and the cleanup reading nothing,
+// whatever the run trusts.
+func sqlServerRunStopper(tokens []lexer.Token) (string, bool) {
+	if len(tokens) < 3 || replay.NormalizedIdentifier(tokens[0]) != "SET" {
+		return "", false
+	}
+	var stopper string
+	for _, token := range tokens[1:] {
+		switch word := replay.NormalizedIdentifier(token); word {
+		case "NOEXEC", "PARSEONLY", "FMTONLY":
+			stopper = cmp.Or(stopper, word)
+		case "ON":
+			return stopper, stopper != ""
+		case "":
+			if token.Value != "," {
+				return "", false
+			}
+		}
+	}
+	return "", false
 }

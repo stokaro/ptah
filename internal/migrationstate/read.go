@@ -108,7 +108,7 @@ func Read(ctx context.Context, conn *dbschema.DatabaseConnection, desired *schem
 		return States{}, fmt.Errorf("error reading database schema: %w", err)
 	}
 	current = devclean.WithoutKept(current, request.Environment, devclean.DeclaredEnvironment(desired))
-	current = revisiontable.Without(current, request.RevisionTables)
+	current = revisiontable.WithoutOn(current, request.RevisionTables, info)
 	target := schemascope.Target{Info: info, Names: conn}
 	// A selector meets one spelling of a name the target reads as one on both
 	// sides, the spelling the read found; see [schemascope.Pairing].

@@ -1,6 +1,7 @@
 package generator_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -160,17 +161,33 @@ func constraintStatements(nodes []ast.Node) []string {
 		for _, operation := range alter.Operations {
 			switch op := operation.(type) {
 			case *ast.AddConstraintOperation:
-				statements = append(statements, "add "+op.Constraint.Name+map[bool]string{true: " unchecked"}[op.Disabled])
+				statements = append(statements,
+					"add "+op.Constraint.Name+map[bool]string{true: "(unnamed)"}[op.Constraint.Name == ""]+
+						map[bool]string{true: " unchecked"}[op.Disabled])
 			case *ast.DropConstraintOperation:
 				statements = append(statements, "drop "+op.ConstraintName)
 			case *ast.ValidateConstraintOperation:
 				statements = append(statements, "validate "+op.ConstraintName)
 			case *ast.DisableConstraintOperation:
-				statements = append(statements, "disable "+op.ConstraintName)
+				statements = append(statements, disableStatement(op))
 			}
 		}
 	}
 	return statements
+}
+
+// disableStatement names the constraint op disables: by its name, or, for
+// one the server named, by the definition the lookup finds it by, among the
+// ones the plan added back unnamed or among every one the server named.
+func disableStatement(op *ast.DisableConstraintOperation) string {
+	if !op.GeneratedName {
+		return "disable " + op.ConstraintName
+	}
+	definition := "CHECK " + op.CheckExpression
+	if len(op.Columns) > 0 {
+		definition = "FOREIGN KEY (" + strings.Join(op.Columns, ", ") + ") REFERENCES " + op.ForeignTable
+	}
+	return "disable " + map[bool]string{true: "unnamed", false: "server-named"}[op.Added] + " " + definition
 }
 
 // TestReverseOfARemovedDisabledConstraint adds back disabled, in the
@@ -178,9 +195,11 @@ func constraintStatements(nodes []ast.Node) []string {
 // replaces: unchecked, then disabled. Measured on SQL Server 2025, added
 // checked it fails with error 547 on any row the CHECK refuses, and without
 // such a row it comes back enabled where the change found it disabled. One
-// the server named goes back under the name it held, which the disable
-// names. A CHECK held enabled comes back checked, and Oracle, which plans no
-// disable, adds it back checked (stokaro/ptah#7370).
+// the server named goes back unnamed, as the database held it, and the
+// disable finds it by its condition: under the name read here it would hold
+// a name the server gave in no other database (stokaro/ptah#7461). A CHECK
+// held enabled comes back checked, and Oracle, which plans no disable, adds
+// it back checked (stokaro/ptah#7370).
 func TestReverseOfARemovedDisabledConstraint(t *testing.T) {
 	disabled := catalog.Constraint{CheckClause: new("n > 1"), Disabled: true, NotValid: true}
 	serverNamed := catalog.Constraint{CheckClause: new("n > 1"), Disabled: true, NotValid: true, GeneratedName: true}
@@ -204,8 +223,10 @@ func TestReverseOfARemovedDisabledConstraint(t *testing.T) {
 		},
 		{
 			name: "dropped, named by the server", dialect: platform.SQLServer, desired: uncheckedTable(), held: serverNamed,
-			disabled:   []difftypes.ConstraintValidation{{TableName: "t", Name: "t_n_positive"}},
-			statements: []string{"add t_n_positive unchecked", "disable t_n_positive"},
+			disabled: []difftypes.ConstraintValidation{{
+				TableName: "t", Name: "t_n_positive", Type: "CHECK", GeneratedName: true, CheckExpression: "n > 1",
+			}},
+			statements: []string{"add (unnamed) unchecked", "disable unnamed CHECK n > 1"},
 		},
 		{
 			name: "control: dropped, held enabled", dialect: platform.SQLServer, desired: uncheckedTable(),
@@ -262,6 +283,144 @@ func TestDisabledConstraintAddedToAHeldTable(t *testing.T) {
 			plan := planBothWays(c, platform.SQLServer, test.desired, heldTable(test.held...))
 
 			c.Assert(constraintStatements(plan.Forward.Nodes), qt.DeepEquals, test.statements)
+		})
+	}
+}
+
+// serverKeyedTables is `u (id)` and `t (id, u_id)` as a catalog reads them, t
+// holding the foreign key key on u_id.
+func serverKeyedTables(key catalog.Constraint) *catalog.Database {
+	key.Name, key.TableName, key.Type, key.ColumnName = "FK__t__u_id__4AB81AF0", "t", "FOREIGN KEY", "u_id"
+	key.ColumnNames, key.ForeignTable, key.ForeignColumn = []string{"u_id"}, new("u"), new("id")
+	return &catalog.Database{
+		Tables: []catalog.Table{
+			{Name: "u", Columns: []catalog.Column{{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true}}},
+			{Name: "t", Columns: []catalog.Column{
+				{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true},
+				{Name: "u_id", DataType: "int", IsNullable: "YES"},
+			}},
+		},
+		Constraints: []catalog.Constraint{key},
+	}
+}
+
+// unkeyedTablesOfU declares `u (id)` and `t (id, u_id)` with no foreign key.
+func unkeyedTablesOfU() *schemamodel.Database {
+	return &schemamodel.Database{
+		Tables: []schemamodel.Table{
+			{StructName: "U", Name: "u", PrimaryKey: []string{"id"}},
+			{StructName: "T", Name: "t", PrimaryKey: []string{"id"}},
+		},
+		Fields: []schemamodel.Field{
+			{StructName: "U", Name: "id", Type: "int", Primary: true},
+			{StructName: "T", Name: "id", Type: "int", Primary: true},
+			{StructName: "T", Name: "u_id", Type: "int", Nullable: true},
+		},
+	}
+}
+
+// TestReverseOfARemovedDisabledForeignKey adds back unnamed, in the
+// rollback, a foreign key the server named and held disabled that the
+// change drops, and disables it by its columns and the table it references
+// among the keys the add leaves enabled and not trusted. Added back under the
+// name read here, it holds a name the server gave in no other database,
+// recorded as its author's (stokaro/ptah#7482). A key a user named goes back
+// under its name and is disabled by it.
+func TestReverseOfARemovedDisabledForeignKey(t *testing.T) {
+	tests := []struct {
+		name       string
+		held       catalog.Constraint
+		statements []string
+	}{
+		{
+			name:       "named by the server",
+			held:       catalog.Constraint{Disabled: true, NotValid: true, GeneratedName: true},
+			statements: []string{"add (unnamed) unchecked", "disable unnamed FOREIGN KEY (u_id) REFERENCES u"},
+		},
+		{
+			name:       "named by a user",
+			held:       catalog.Constraint{Disabled: true, NotValid: true},
+			statements: []string{"add FK__t__u_id__4AB81AF0 unchecked", "disable FK__t__u_id__4AB81AF0"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			plan := planBothWays(c, platform.SQLServer, unkeyedTablesOfU(), serverKeyedTables(test.held))
+
+			c.Assert(constraintStatements(plan.Reverse.Nodes), qt.DeepEquals, test.statements)
+		})
+	}
+}
+
+// validatedStatements names, in plan order, the constraint each enable of
+// nodes finds: by its name, or for one the server named by its definition.
+func validatedStatements(nodes []ast.Node) []string {
+	var statements []string
+	for _, node := range nodes {
+		alter, ok := node.(*ast.AlterTableNode)
+		if !ok {
+			continue
+		}
+		for _, operation := range alter.Operations {
+			if op, ok := operation.(*ast.ValidateConstraintOperation); ok {
+				statements = append(statements, "validate "+map[bool]string{true: "server-named", false: op.ConstraintName}[op.GeneratedName]+
+					" "+op.CheckExpression+strings.Join(op.Columns, ", ")+" "+op.ForeignTable)
+			}
+		}
+	}
+	return statements
+}
+
+// TestEnableOfAServerNamedConstraint enables a CHECK or a foreign key the
+// server named and the database holds disabled, which an unnamed declaration
+// pairs with, by its definition: a CHECK by its condition, a foreign key by
+// its columns and the table it references. The rollback disables the CHECK
+// the same way, among every one the server named rather than among the ones
+// a statement before adds. By the name read here, both fail with error 4917
+// on a database whose server named the constraint otherwise
+// (stokaro/ptah#7482).
+func TestEnableOfAServerNamedConstraint(t *testing.T) {
+	check := catalog.Constraint{
+		Name: "CK__t__n__4AB81AF0", TableName: "t", Type: "CHECK", CheckClause: new("n > 0"),
+		Disabled: true, NotValid: true, GeneratedName: true,
+	}
+	key := catalog.Constraint{Disabled: true, NotValid: true, GeneratedName: true}
+	declaredCheck := checkedTable("n > 0", false)
+	declaredCheck.Constraints[0].Name = ""
+	declaredKey := unkeyedTablesOfU()
+	declaredKey.Constraints = []schemamodel.Constraint{{
+		StructName: "T", Type: "FOREIGN KEY", Table: "t", Columns: []string{"u_id"}, ForeignTable: "u", ForeignColumns: []string{"id"},
+	}}
+	held := heldTable()
+	held.Constraints = []catalog.Constraint{check}
+	tests := []struct {
+		name      string
+		desired   *schemamodel.Database
+		held      *catalog.Database
+		validated []string
+		disabled  []string
+	}{
+		{
+			name: "a CHECK", desired: declaredCheck, held: held,
+			validated: []string{"validate server-named n > 0 "},
+			disabled:  []string{"disable server-named CHECK n > 0"},
+		},
+		{
+			name: "a foreign key", desired: declaredKey, held: serverKeyedTables(key),
+			validated: []string{"validate server-named u_id u"},
+			disabled:  []string{"disable server-named FOREIGN KEY (u_id) REFERENCES u"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			plan := planBothWays(c, platform.SQLServer, test.desired, test.held)
+
+			c.Assert(validatedStatements(plan.Forward.Nodes), qt.DeepEquals, test.validated)
+			c.Assert(constraintStatements(plan.Reverse.Nodes), qt.DeepEquals, test.disabled)
 		})
 	}
 }

@@ -368,6 +368,11 @@ type ValidateConstraintOperation struct {
 	CheckExpression string
 	Deferrable      bool
 	Initially       string
+	// ForeignTable is the table a foreign key references, qualified as the
+	// database holds it, for a renderer that finds a foreign key by its
+	// columns and the table it references. A renderer reads it only with
+	// GeneratedName.
+	ForeignTable string
 }
 
 // Accept hands the visitor this operation.
@@ -386,6 +391,26 @@ func (op *ValidateConstraintOperation) alterOperation() {}
 type DisableConstraintOperation struct {
 	// ConstraintName is the name of the constraint to disable.
 	ConstraintName string
+	// GeneratedName reports that the server chose ConstraintName, so another
+	// database holding the constraint gave it another name. A renderer finds
+	// the constraint by its definition: a CHECK by CheckExpression, a foreign
+	// key by Columns and ForeignTable.
+	GeneratedName bool
+	// Added reports, with GeneratedName, that the plan adds the constraint
+	// just before, without a name and without checking the rows the table
+	// holds ([AddConstraintOperation.Disabled]), so the server names it where
+	// the plan runs. A renderer then looks only among the constraints in the
+	// state that ADD leaves, enabled and not trusted; two such constraints of
+	// one definition cannot be told apart, and disabling either is the same
+	// change.
+	Added bool
+	// CheckExpression is a CHECK's condition, and Columns and ForeignTable a
+	// foreign key's columns in constraint order and the table it references,
+	// as the database holds them. A renderer reads them only with
+	// GeneratedName.
+	CheckExpression string
+	Columns         []string
+	ForeignTable    string
 }
 
 // Accept hands the visitor this operation.
@@ -462,6 +487,12 @@ type DropConstraintOperation struct {
 	// Columns are the constraint's columns in constraint order, where they are
 	// known. A renderer reads them only with GeneratedName.
 	Columns []string
+	// ForeignTable is the table a foreign key references, qualified as the
+	// database holds it, for a renderer that finds a foreign key by its
+	// columns and the table it references: a table may hold a key on the same
+	// columns for each of two tables. A renderer reads it only with
+	// GeneratedName.
+	ForeignTable string
 	// CheckExpression is a CHECK constraint's condition as the database holds
 	// it, and empty for every other kind. A renderer reads it only with
 	// GeneratedName.

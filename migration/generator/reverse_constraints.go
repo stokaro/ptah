@@ -168,9 +168,12 @@ func reverseConstraintAdditions(
 // enforces, the rollback fails with error 547 on any row the constraint
 // refuses, measured on SQL Server 2025 (stokaro/ptah#7370).
 //
-// The statement that disables a constraint names it, so one the server named
-// goes back under the name it held: left to the server, it gets another name,
-// and the disable finds nothing.
+// A CHECK or a foreign key the server named goes back unnamed, as the
+// database held it, and the disable finds it by its definition, a CHECK by
+// its condition and a foreign key by its columns and the table it references:
+// the name the server gave it in the database the migration was made from is
+// one no other database gave it, and added back under that name the server
+// records it as chosen by a user (stokaro/ptah#7461, stokaro/ptah#7482).
 func restoredDisables(
 	additions difftypes.ConstraintAdditions,
 	dbSchema *catalog.Database,
@@ -190,21 +193,29 @@ func restoredDisables(
 		if !held[tableMemberKey{table: add.TableName, member: add.Name}] {
 			continue
 		}
-		additions[i].GeneratedName = false
-		// The constraint goes back under the name it held, so the disable
-		// finds it by that name and carries no definition to find it by.
 		// HeldDisabled describes a validation, not a disable.
-		disables = append(disables, difftypes.ConstraintValidation{
+		disable := difftypes.ConstraintValidation{
 			TableName:       add.TableName,
 			Name:            add.Name,
 			Type:            "",
 			GeneratedName:   false,
 			Columns:         nil,
+			ForeignTable:    "",
 			CheckExpression: "",
 			Deferrable:      false,
 			Initially:       "",
 			HeldDisabled:    false,
-		})
+		}
+		switch {
+		case add.GeneratedName && strings.EqualFold(add.Type, "CHECK") && strings.TrimSpace(add.CheckExpression) != "":
+			disable.Type, disable.GeneratedName, disable.CheckExpression = "CHECK", true, add.CheckExpression
+		case add.GeneratedName && strings.EqualFold(add.Type, "FOREIGN KEY") && len(add.Columns) > 0 && add.ForeignTable != "":
+			disable.Type, disable.GeneratedName = "FOREIGN KEY", true
+			disable.Columns, disable.ForeignTable = slices.Clone(add.Columns), add.ForeignTable
+		default:
+			additions[i].GeneratedName = false
+		}
+		disables = append(disables, disable)
 	}
 	return disables
 }
@@ -234,6 +245,9 @@ func generatedNameRemoval(
 		removal.CheckExpression = add.CheckExpression
 		removal.Deferrable, removal.Initially = add.Deferrable, add.Initially
 	}
+	if strings.EqualFold(add.Type, "FOREIGN KEY") {
+		removal.ForeignTable = add.ForeignTable
+	}
 	if slices.ContainsFunc(restored, func(other difftypes.ConstraintRemovalInfo) bool {
 		return sameGeneratedDefinition(removal, other)
 	}) {
@@ -244,8 +258,13 @@ func generatedNameRemoval(
 
 // sameGeneratedDefinition reports whether other is a server-named constraint
 // of removal's table and kind that removal's definition also finds: the
-// CHECK's condition and deferral, or the key's columns, which are what a
-// removal of a server-named constraint finds it by.
+// CHECK's condition and deferral, or the key's columns, which with the table
+// a foreign key references are what a removal of a server-named constraint
+// finds it by. A foreign key is compared by its columns alone, since the
+// addition spells the referenced table as the declaration does and the
+// removal as the database does; a key on the same columns to another table
+// then only adds the state to the lookup, which finds the key added enabled
+// either way.
 func sameGeneratedDefinition(removal, other difftypes.ConstraintRemovalInfo) bool {
 	switch {
 	case !other.GeneratedName || !strings.EqualFold(other.TableName, removal.TableName) ||

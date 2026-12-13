@@ -1374,7 +1374,7 @@ func appendFieldForeignKeyConstraintStatements(
 			if fkRef == nil {
 				continue
 			}
-			fkRef.Table = tablelookup.ResolveReference(tables, table, fkRef.Table, identifier.ForDialect(targetPlatform).DefaultSchema)
+			fkRef.Table = tablelookup.WrittenReference(tables, table, fkRef.Table, tablelookup.ScopeOf(targetPlatform, ""))
 			fkRef.OnDelete = field.OnDelete
 			fkRef.OnUpdate = field.OnUpdate
 			fkRef.Deferrable = field.Deferrable
@@ -1409,7 +1409,7 @@ func appendTableForeignKeyConstraintStatements(
 				continue
 			}
 			constraint = schemaprep.WithDefaultConstraintForeignKeyName(table.Name, constraint, targetPlatform)
-			constraint.ForeignTable = tablelookup.ResolveReference(tables, table, constraint.ForeignTable, identifier.ForDialect(targetPlatform).DefaultSchema)
+			constraint.ForeignTable = tablelookup.WrittenReference(tables, table, constraint.ForeignTable, tablelookup.ScopeOf(targetPlatform, ""))
 			node := FromConstraint(constraint)
 			if node == nil {
 				continue
@@ -1822,6 +1822,13 @@ func walkCommonDatabase(
 	// The server would refuse the second CHECK of a name partway through the
 	// render's statements; refused here, no statement is written.
 	if err := schemaprep.ValidateCheckNames(&database, targetPlatform); err != nil {
+		return err
+	}
+	// A primary key name the target's grammar has no place for would be
+	// dropped from the CREATE TABLE without a word, so the render refuses it
+	// for that target, whatever format declared it and whether or not the
+	// load named a dialect.
+	if err := schemaprep.ValidatePrimaryKeyNames(&database, targetPlatform); err != nil {
 		return err
 	}
 	// The same holds for a second key over one column list.

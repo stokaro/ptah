@@ -26,14 +26,16 @@ const policyScopeHeader = "ptah:not-described policy reason=outside-scope proven
 // and returns its name and the URL that connects as it. It sees the policies
 // an account refused system.row_policies does not, and the server's query log
 // names it alone, so a count of its queries is not disturbed by another test
-// on the same server.
+// on the same server. It may read system.data_skipping_indices, as
+// [unreadPoliciesUser] may.
 func policyReaderUser(c *qt.C, url string, conn *dbschema.DatabaseConnection) (user, userURL string) {
 	c.Helper()
 	database := conn.Info().Schema
 	name := "ptah_policies_" + database
 	rebuildExec(c, conn,
 		"CREATE USER "+name+" IDENTIFIED BY 'policies'",
-		"GRANT SELECT, SHOW TABLES, SHOW COLUMNS, SHOW ROW POLICIES ON "+database+".* TO "+name)
+		"GRANT SELECT, SHOW TABLES, SHOW COLUMNS, SHOW ROW POLICIES ON "+database+".* TO "+name,
+		"GRANT SELECT ON system.data_skipping_indices TO "+name)
 	c.Cleanup(func() {
 		_, err := conn.ExecContext(context.WithoutCancel(c.Context()), "DROP USER IF EXISTS "+name)
 		c.Check(err, qt.IsNil)

@@ -93,6 +93,14 @@ A URL that pins no `search_path` can still resolve to a schema other than
 resolves to `app` in a database that holds a schema `app`, and to `public` in
 one that does not. The rules below apply to such a connection.
 
+The migration history stays in the schema that holds it. A migration that
+creates the schema named after the connecting role moves the current schema
+there for every later session, so `ptah migrations up` names the schema of its
+history tables in every statement: where `"$user"` gives the current schema and
+that schema holds no history, the history stays in the first schema of the path
+that holds one. A schema the URL's `search_path` names explicitly, such as
+`tenant1` in `search_path=tenant1,public`, keeps a history of its own.
+
 A desired name written without a schema is placed in one schema before the
 comparison, and every statement the plan writes names its schema:
 `CREATE TABLE notes` is planned as `CREATE TABLE "public"."notes"`. A drop or an
@@ -126,6 +134,18 @@ column names with `SEQUENCE NAME`, or that PostgreSQL numbered because the name
 was taken, keeps its name. A reference to anything else keeps its name and
 resolves where the session finds it: a trigger that runs the built-in
 `suppress_redundant_updates_trigger()` runs the one in `pg_catalog`.
+
+A foreign key reference to a table follows the same rule. `REFERENCES users`
+from a table of `app` reaches the table the session finds along its search
+path, `public.users` under the default one, even beside a table `app.users`.
+The plan writes the reference as declared, and the comparison reads it in the
+first schema of the connection's search path that declares the table, so a
+second plan finds nothing to change: under `search_path=app,public` with no
+`app.users`, that is `public.users`. Write
+`app.users` to reference the table of `app`. Without a connection, as in
+`ptah schema render`, a reference that reaches no declared table in `public`
+is refused, and the refusal names the qualified reference that reaches a
+table of that name in another schema.
 
 - With a `--dev-url` that pins no `search_path`, the name is placed where the
   dev database resolves it, as the community binary reads the desired schema on

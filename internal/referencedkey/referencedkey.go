@@ -16,7 +16,6 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
-	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -433,7 +432,7 @@ func Problems(database schemamodel.Database, dialect string, caps capability.Cap
 			continue
 		}
 		reference := schemaprep.ParseForeignKeyReference(field.Foreign)
-		target := referencedTable(database.Tables, *owner, reference.Table, identifier.ForDialect(dialect).DefaultSchema)
+		target := referencedTable(database.Tables, *owner, reference.Table, tablelookup.ScopeOf(dialect, ""))
 		if target == nil {
 			continue
 		}
@@ -449,7 +448,7 @@ func Problems(database schemamodel.Database, dialect string, caps capability.Cap
 		if owner == nil {
 			continue
 		}
-		target := referencedTable(database.Tables, *owner, constraint.ForeignTable, identifier.ForDialect(dialect).DefaultSchema)
+		target := referencedTable(database.Tables, *owner, constraint.ForeignTable, tablelookup.ScopeOf(dialect, ""))
 		if target == nil {
 			continue
 		}
@@ -478,11 +477,10 @@ func constraintOwnerTable(tables []schemamodel.Table, constraint schemamodel.Con
 	return nil
 }
 
-// referencedTable finds the declared table reference names from owner, with
-// defaultSchema the schema the dialect places a table declared without one in
-// ([tablelookup.ResolveReference]).
-func referencedTable(tables []schemamodel.Table, owner schemamodel.Table, reference, defaultSchema string) *schemamodel.Table {
-	resolved := tablelookup.ResolveReference(tables, owner, reference, defaultSchema)
+// referencedTable finds the declared table reference names from owner, as
+// the target reads it under scope ([tablelookup.ResolveReference]).
+func referencedTable(tables []schemamodel.Table, owner schemamodel.Table, reference string, scope tablelookup.Scope) *schemamodel.Table {
+	resolved := tablelookup.ResolveReference(tables, owner, reference, scope)
 	for i := range tables {
 		if tables[i].QualifiedName() == resolved {
 			return &tables[i]

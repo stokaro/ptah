@@ -469,6 +469,7 @@ func (p *Planner) addForeignKeyConstraintsForNewTables(result []ast.Node, diff *
 		result,
 		diff.TablesAdded.Qualified(diff.DeclaredUserTypes, DialectName).InDependencyOrder(),
 		diff.DeclaredTables,
+		p.referenceScope(diff.EffectiveIdentifierSemantics(p.targetDialect())),
 	)
 }
 
@@ -636,10 +637,11 @@ func (p *Planner) addForeignKeyConstraints(
 	result []ast.Node,
 	creations difftypes.TableChanges,
 	declaredTables []schemamodel.Table,
+	scope tablelookup.Scope,
 ) []ast.Node {
 	for _, creation := range creations {
-		result = p.addRegularForeignKeys(result, creation, declaredTables)
-		result = p.addSelfReferencingForeignKeys(result, creation, declaredTables)
+		result = p.addRegularForeignKeys(result, creation, declaredTables, scope)
+		result = p.addSelfReferencingForeignKeys(result, creation, declaredTables, scope)
 	}
 
 	return result
@@ -650,6 +652,7 @@ func (p *Planner) addRegularForeignKeys(
 	result []ast.Node,
 	creation difftypes.TableCreation,
 	declaredTables []schemamodel.Table,
+	scope tablelookup.Scope,
 ) []ast.Node {
 	table := creation.Table
 	for _, field := range creation.Fields {
@@ -662,26 +665,32 @@ func (p *Planner) addRegularForeignKeys(
 			continue
 		}
 		fkRef := astForeignKeyReference(parsed)
-		p.qualifyForeignKeyRef(declaredTables, table, fkRef)
-		if foreignKeyTargetsTable(fkRef, table) {
+		if tablelookup.ResolveReference(declaredTables, table, fkRef.Table, scope) == table.QualifiedName() {
 			continue
 		}
+		qualifyForeignKeyRef(declaredTables, table, fkRef, scope)
 		withFieldForeignKeyClauses(fkRef, field)
 		result = append(result, p.createForeignKeyAlterStatement(table.QualifiedName(), foreignKeyName(table.Name, field), []string{field.Name}, fkRef))
 	}
 	return result
 }
 
-func foreignKeyTargetsTable(fkRef *ast.ForeignKeyRef, table schemamodel.Table) bool {
-	return fkRef.Table == table.QualifiedName()
+// referenceScope is how the target reads a foreign key reference, with the
+// default schema the comparison's connection reported, or the dialect's
+// where none did.
+func (p *Planner) referenceScope(semantics identifier.Semantics) tablelookup.Scope {
+	return tablelookup.ScopeOf(p.targetDialect(), semantics.DefaultSchema)
 }
 
-func (p *Planner) qualifyForeignKeyRef(
+// qualifyForeignKeyRef sets the reference fkRef writes, as
+// [tablelookup.WrittenReference] gives it.
+func qualifyForeignKeyRef(
 	declaredTables []schemamodel.Table,
 	current schemamodel.Table,
 	fkRef *ast.ForeignKeyRef,
+	scope tablelookup.Scope,
 ) {
-	fkRef.Table = tablelookup.ResolveReference(declaredTables, current, fkRef.Table, identifier.ForDialect(p.targetDialect()).DefaultSchema)
+	fkRef.Table = tablelookup.WrittenReference(declaredTables, current, fkRef.Table, scope)
 }
 
 // withFieldForeignKeyClauses gives fkRef what the field declares about its
@@ -710,13 +719,14 @@ func (p *Planner) addSelfReferencingForeignKeys(
 	result []ast.Node,
 	creation difftypes.TableCreation,
 	declaredTables []schemamodel.Table,
+	scope tablelookup.Scope,
 ) []ast.Node {
 	table := creation.Table
 	for _, selfRefFK := range creation.SelfReferencingForeignKeys {
 		parsed := schemaprep.ParseForeignKeyReference(selfRefFK.Foreign)
 		if parsed != nil {
 			fkRef := astForeignKeyReference(parsed)
-			p.qualifyForeignKeyRef(declaredTables, table, fkRef)
+			qualifyForeignKeyRef(declaredTables, table, fkRef, scope)
 			fkRef.OnDelete = selfRefFK.OnDelete
 			fkRef.OnUpdate = selfRefFK.OnUpdate
 			result = append(result, p.createForeignKeyAlterStatement(table.QualifiedName(), selfReferencingForeignKeyName(table.Name, selfRefFK), []string{selfRefFK.FieldName}, fkRef))
@@ -863,7 +873,7 @@ func (p *Planner) addForeignKeyConstraintsForNewColumns(
 			if parsed != nil {
 				fkRef := astForeignKeyReference(parsed)
 				if targetTable != nil {
-					p.qualifyForeignKeyRef(declared, *targetTable, fkRef)
+					qualifyForeignKeyRef(declared, *targetTable, fkRef, p.referenceScope(semantics))
 				}
 				fkName := foreignKeyName(targetTableName, *targetField)
 				fkRef.Name = fkName

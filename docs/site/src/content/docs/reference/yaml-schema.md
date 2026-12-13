@@ -339,7 +339,7 @@ name as one quoted identifier, `'"app.orders"'`.
 | `stored` | Convenience boolean for `generated_kind: STORED`. Ignored unless `generated` is set. |
 | `default` | Literal default value. |
 | `default_expr` | Default SQL expression, such as `NOW()`. |
-| `foreign` | Foreign key reference in `table(column)` form. |
+| `foreign` | Foreign key reference in `table(column)` form. A table written without a schema is read as the engine reads one in SQL: PostgreSQL, CockroachDB, YugabyteDB and SQL Server read it in the session's default schema, so a key to a table of another schema names it, `app.users`. |
 | `foreign_key_name` | Explicit foreign key constraint name. |
 | `on_delete` / `on_update` | Foreign key actions. |
 | `enum` | Inline enum values. |
@@ -417,7 +417,7 @@ A constraint sits under `tables.<table>.constraints`, or under the top-level
 | `columns` | Local columns. Required for a key. |
 | `check` | The condition of a `CHECK`. |
 | `using` | Access method of a MySQL-family `PRIMARY KEY`. |
-| `foreign_table` | Referenced table of a foreign key. |
+| `foreign_table` | Referenced table of a foreign key. A table written without a schema is read as the engine reads one in SQL: PostgreSQL, CockroachDB, YugabyteDB and SQL Server read it in the session's default schema, so a key to a table of another schema names it, `app.users`. |
 | `foreign_column` | One referenced column, for a foreign key of one column; with more `columns` it is refused. |
 | `foreign_columns` | Referenced columns of a composite foreign key, one for each of `columns`. Use it instead of `foreign_column`; the two together are refused. |
 | `on_delete` / `on_update` | Foreign key actions. |

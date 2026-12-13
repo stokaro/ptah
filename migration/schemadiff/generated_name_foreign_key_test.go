@@ -161,8 +161,8 @@ func TestCompare_GeneratedNameForeignKey_HappyPath(t *testing.T) {
 // TestCompare_GeneratedNameForeignKey_Disabled compares an unnamed declared
 // foreign key with the key Oracle named SYS_C009299 for it and keeps
 // disabled. The plan enables it, and the validation carries the key's
-// columns, so the statement finds the key in an account where the server
-// named it otherwise.
+// columns and the table it references, so the statement finds the key in an
+// account where the server named it otherwise.
 func TestCompare_GeneratedNameForeignKey_Disabled(t *testing.T) {
 	c := qt.New(t)
 	held := serverNamed()
@@ -176,7 +176,7 @@ func TestCompare_GeneratedNameForeignKey_Disabled(t *testing.T) {
 	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
 	c.Assert(diff.ConstraintsValidated, qt.DeepEquals, []difftypes.ConstraintValidation{{
 		TableName: "APP.KIDS", Name: "SYS_C009299", Type: "FOREIGN KEY", GeneratedName: true, Columns: []string{"X", "Y"},
-		HeldDisabled: true,
+		ForeignTable: "APP.PARENTS", HeldDisabled: true,
 	}})
 }
 

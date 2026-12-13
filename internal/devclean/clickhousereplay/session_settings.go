@@ -6,12 +6,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 
 	"ptah.run/core/platform"
+	"ptah.run/internal/chviewstorage"
 	"ptah.run/internal/clickhousereadfailure"
 	"ptah.run/internal/devclean/replay"
 )
@@ -201,25 +201,36 @@ func dropSizesProbe() string {
 	return "SELECT toUInt64(getSetting('readonly')) " + dropSettings()
 }
 
-// refusedDropSettingsCodes are the codes the server refuses the cleanup's
-// SETTINGS clause with on a session ([dropSizesProbe]):
-// SETTING_CONSTRAINT_VIOLATION and READONLY.
-var refusedDropSettingsCodes = []int32{452, 164}
+// settingConstraintViolation and readonlyRefusal are the codes the server
+// refuses the cleanup's SETTINGS clause with on a session ([dropSizesProbe]):
+// SETTING_CONSTRAINT_VIOLATION under a constraint of the settings profile, and
+// READONLY at readonly = 1.
+const (
+	settingConstraintViolation int32 = 452
+	readonlyRefusal            int32 = 164
+)
 
 // refuseFixedDropSizes refuses a session on which Ptah's cleanup cannot run
 // its drops, before any statement of the replay runs. The cleanup lifts the
 // limits on a dropped table's size on each DROP with the descriptor's drop
-// settings, whatever the server's configuration holds; where the server
-// refuses that clause on the session, a table larger than the limit stays
-// behind after the replay. It refuses a read-only session too: the replay
-// creates its revision table and the history's objects, which the server
-// refuses at readonly = 2 with code 164 though the clause runs there.
+// settings, whatever the server's configuration holds; where a constraint of
+// the settings profile refuses that clause on the session, a table larger
+// than the limit stays behind after the replay. It refuses a read-only
+// session too, which can create nothing: the replay creates its revision
+// table and the history's objects. readonly = 1 refuses the clause itself
+// with code 164, and readonly = 2 runs it and refuses every CREATE with that
+// code.
 func refuseFixedDropSizes(ctx context.Context, session replay.Session) error {
 	var readonly uint64
 	err := session.QueryRowContext(ctx, dropSizesProbe()).Scan(&readonly)
 	var exception *clickhousedriver.Exception
 	switch {
-	case errors.As(err, &exception) && slices.Contains(refusedDropSettingsCodes, exception.Code):
+	case errors.As(err, &exception) && exception.Code == readonlyRefusal:
+		return &replay.SessionRefusal{Reason: fmt.Sprintf("the dev session is read-only (code %d: %s), and the "+
+			"replay creates its revision table and the history's objects, which the server refuses in read-only "+
+			"mode; leave readonly out of the dev URL and of the settings profile of the connection's user",
+			exception.Code, exception.Message)}
+	case errors.As(err, &exception) && exception.Code == settingConstraintViolation:
 		return &replay.SessionRefusal{Reason: fmt.Sprintf("the server refuses %s, which Ptah's cleanup ends each "+
 			"DROP with, on the dev session (code %d: %s), so a table larger than the limit would stay behind after "+
 			"the replay; give the dev connection a user whose settings profile lets both settings change to 0, "+
@@ -233,6 +244,52 @@ func refuseFixedDropSizes(ctx context.Context, session replay.Session) error {
 			"replay creates its revision table and the history's objects, which the server refuses in read-only "+
 			"mode with code 164; leave readonly out of the dev URL and of the settings profile of the connection's "+
 			"user", readonly)}
+	}
+	return nil
+}
+
+// storageUUIDProbe is the statement that asks the dev session whether Ptah's
+// cleanup can tell which table holds each materialized view's rows: a read
+// under the clause the cleanup reads view storage with
+// ([chviewstorage.Settings]), so the precondition and the cleanup share one
+// predicate, the server's. Measured on 26.11 and 24.10, a constraint of the
+// settings profile that forbids the value 1 refuses the clause with code 452,
+// a CONST or READONLY one at 0 and a MAX 0 alike, and readonly = 1 refuses it
+// with code 164.
+func storageUUIDProbe() string {
+	return "SELECT toUInt64(1) " + chviewstorage.Settings
+}
+
+// refuseFixedStorageUUIDSetting refuses a session on which Ptah's cleanup
+// cannot ask the server which table holds a materialized view's rows, before
+// any statement of the replay runs. Without the setting the cleanup knows a
+// view's storage only by the name the server gave it, which a user's table can
+// hold, so it refuses to drop a database where a view owns storage, and the
+// replay's objects stay behind. [refuseFixedDropSizes] refuses a read-only
+// session first, so its own message for code 164 is the one an operator
+// sees at readonly = 1; this one answers the same code where that check did
+// not run first.
+func refuseFixedStorageUUIDSetting(ctx context.Context, session replay.Session) error {
+	var one uint64
+	err := session.QueryRowContext(ctx, storageUUIDProbe()).Scan(&one)
+	var exception *clickhousedriver.Exception
+	switch {
+	case errors.As(err, &exception) && exception.Code == readonlyRefusal:
+		return &replay.SessionRefusal{Reason: fmt.Sprintf("the dev session may not change %s in read-only mode "+
+			"(code %d: %s), and Ptah's cleanup sets it to read which table holds each materialized view's rows; "+
+			"without it the cleanup after the replay refuses to drop a view that owns storage and leaves the "+
+			"replay's objects behind; leave readonly out of the dev URL and of the settings profile of the "+
+			"connection's user", chviewstorage.UUIDSetting, exception.Code, exception.Message)}
+	case errors.As(err, &exception) && exception.Code == settingConstraintViolation:
+		return &replay.SessionRefusal{Reason: fmt.Sprintf("the server refuses %s on the dev session (code %d: %s), "+
+			"and Ptah's cleanup reads with that clause which table holds each materialized view's rows; without "+
+			"it the cleanup after the replay refuses to drop a view that owns storage and leaves the replay's "+
+			"objects behind; give the dev connection a user whose settings profile lets %s change, with no "+
+			"constraint that forbids the value 1", chviewstorage.Settings, exception.Code, exception.Message,
+			chviewstorage.UUIDSetting)}
+	case err != nil:
+		return fmt.Errorf("read whether the dev session can set %s: %w", chviewstorage.UUIDSetting,
+			clickhousereadfailure.Annotate(err, clickhousereadfailure.UnknownURL()))
 	}
 	return nil
 }

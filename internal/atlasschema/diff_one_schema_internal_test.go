@@ -13,6 +13,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/atlassource"
 )
@@ -88,6 +89,78 @@ func TestReportOneSchemaReads_HappyPath(t *testing.T) {
 			reportOneSchemaReads(&diagnostics, oneSchemaReads(test.dialect, test.requested, test.from, test.to))
 
 			c.Assert(diagnostics.String(), qt.Equals, test.want)
+		})
+	}
+}
+
+// referencingFile is a file side declaring dbo.U and s1.t, whose key
+// references reference.
+func referencingFile(reference string) atlassource.State {
+	return atlassource.State{Kind: atlassource.KindLocalFile, Schema: &schemamodel.Database{
+		Tables: []schemamodel.Table{{Name: "U", Schema: "dbo"}, {Name: "t", Schema: "s1"}},
+		Constraints: []schemamodel.Constraint{{
+			Name: "fk_t_u", Type: "FOREIGN KEY", Table: "s1.t", Columns: []string{"u_id"},
+			ForeignTable: reference, ForeignColumns: []string{"id"},
+		}},
+	}}
+}
+
+// sessionDatabase is a SQL Server database side read at s1 through a session
+// whose default schema is s1, which reads a name without a schema in s1 and
+// then in dbo.
+func sessionDatabase() atlassource.State {
+	state := oneSchemaDatabase("s1")
+	semantics := identifier.ForSQLServerCatalog("SQL_Latin1_General_CP1_CI_AS")
+	semantics.DefaultSchema, semantics.SearchPath = "s1", []string{"s1", "dbo"}
+	state.IdentifierSemantics = &semantics
+	return state
+}
+
+// TestRefuseReferencesBeyondOneSchemaReads_FailurePath refuses a diff read at
+// schema s1 against a file whose key from s1.t references a table it declares
+// in dbo: written with the schema, and written without one, which the
+// session reads in s1 and then in dbo and the catalog collation reads as U.
+func TestRefuseReferencesBeyondOneSchemaReads_FailurePath(t *testing.T) {
+	tests := []struct {
+		name      string
+		reference string
+	}{
+		{name: "a qualified reference", reference: "dbo.U"},
+		{name: "a reference the session path and collation resolve", reference: "u"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := refuseReferencesBeyondOneSchemaReads(oneSchemaReads(platform.SQLServer, nil, sessionDatabase(), referencingFile(test.reference)))
+
+			c.Assert(err, qt.ErrorMatches, `--to declares s1.t with a foreign key to dbo.U, in schema "dbo", and the --from database `+
+				`was read at schema "s1" alone, so the plan would create dbo.U: pass --schemas s1,dbo to compare both`)
+		})
+	}
+}
+
+// TestRefuseReferencesBeyondOneSchemaReads_HappyPath is the control: schemas
+// the run names, a key into the schema the read covers, and a file that
+// declares no table beyond it pass.
+func TestRefuseReferencesBeyondOneSchemaReads_HappyPath(t *testing.T) {
+	inScope := referencingFile("s1.v")
+	inScope.Schema.Tables = []schemamodel.Table{{Name: "v", Schema: "s1"}, {Name: "t", Schema: "s1"}}
+	tests := []struct {
+		name      string
+		requested []string
+		to        atlassource.State
+	}{
+		{name: "schemas the run names", requested: []string{"s1", "dbo"}, to: referencingFile("u")},
+		{name: "a key into the schema read", to: inScope},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := refuseReferencesBeyondOneSchemaReads(oneSchemaReads(platform.SQLServer, test.requested, sessionDatabase(), test.to))
+
+			c.Assert(err, qt.IsNil)
 		})
 	}
 }

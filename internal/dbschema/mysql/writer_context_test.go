@@ -257,8 +257,10 @@ func TestWriterDropAllTables_RejectsMariaDBCrossDatabaseViews(t *testing.T) {
 	c.Assert(recorder.statements(), qt.HasLen, 0)
 	viewQuery, viewArgs := recorder.viewCatalog()
 	c.Assert(viewQuery, qt.Contains, "information_schema.views")
-	c.Assert(viewQuery, qt.Contains, mysqlname.ContainsName("view_definition", "?"))
-	c.Assert(viewArgs, qt.DeepEquals, boundValues("test", "test", "test", "`test`.", "`test`.", "`test`."))
+	c.Assert(viewQuery, qt.Contains, mysqlname.SameDatabase("table_schema", "?"))
+	c.Assert(viewQuery, qt.Contains, mysqlname.SameDatabase("routine_schema", "?"))
+	c.Assert(viewArgs, qt.DeepEquals, boundValues("test", "test", "test", "test", "test", "test", "test", "test", "test",
+		"`test`.", "`test`.", "`test`."))
 }
 
 func TestWriterDropAllTables_RejectsExternalStoredProgramsBeforeMutation(t *testing.T) {

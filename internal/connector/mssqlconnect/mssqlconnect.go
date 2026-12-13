@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
+	"slices"
 
 	_ "github.com/microsoft/go-mssqldb" // registers the sqlserver driver
 
@@ -119,6 +120,12 @@ SELECT
 	info.MetadataSchema = cmp.Or(named, "dbo")
 	info.IdentifierSemantics = identifier.ForSQLServerCatalog(catalogCollation)
 	info.IdentifierSemantics.DefaultSchema = info.Schema
+	// The server resolves a table written without a schema in the user's
+	// default schema and then in dbo, whatever schema the URL names: measured
+	// on SQL Server 2025, a login whose default schema is app reads
+	// REFERENCES u as app.u where app holds a u, and as dbo.u where it does
+	// not.
+	info.IdentifierSemantics.SearchPath = slices.Compact([]string{unqualified, "dbo"})
 	return info, nil
 }
 

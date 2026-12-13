@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/engine/builtin/internal/dialects/mssql"
+	"ptah.run/internal/sqlserverexec"
 )
 
 // TestMSSQL_ValidateConstraint_HappyPath renders the validation the comparison
@@ -76,6 +77,78 @@ func TestMSSQL_DisableConstraint_HappyPath(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(sql, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestMSSQL_DisableGeneratedCheck_HappyPath renders the disable of a CHECK the
+// plan added back unnamed, which the server names where the plan runs, as the
+// lookup that finds it by its condition. Disabled by the name read from the
+// database the plan was made from, it fails wherever the server named it
+// otherwise, and added back under that name it holds a name no server gave it
+// (stokaro/ptah#7461).
+func TestMSSQL_DisableGeneratedCheck_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	alter := &ast.AlterTableNode{Name: "dbo.t", Operations: []ast.AlterOperation{&ast.DisableConstraintOperation{
+		ConstraintName: "CK__t__n__4AB81AF0", GeneratedName: true, Added: true, CheckExpression: "([n]>(0))",
+	}}}
+
+	sql, err := mssql.New().Render(alter)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.Equals, sqlserverexec.GeneratedState{Table: []string{"dbo", "t"}, Definition: "([n]>(0))", Added: true}.Statement()+"\n")
+}
+
+// TestMSSQL_ChangeGeneratedConstraintState_HappyPath renders the enable and
+// the disable of a CHECK or a foreign key the server named as the lookup
+// that finds it by its definition: a CHECK by its condition, a foreign key by
+// its columns and the table it references. By the name read from the
+// database the plan was made from, the statement fails with error 4917
+// wherever the server named the constraint otherwise (stokaro/ptah#7482).
+func TestMSSQL_ChangeGeneratedConstraintState_HappyPath(t *testing.T) {
+	tests := []struct {
+		name      string
+		operation ast.AlterOperation
+		want      sqlserverexec.GeneratedState
+	}{
+		{
+			name: "a CHECK enabled",
+			operation: &ast.ValidateConstraintOperation{
+				ConstraintName: "CK__t__n__4AB81AF0", GeneratedName: true, CheckExpression: "([n]>(0))",
+			},
+			want: sqlserverexec.GeneratedState{Table: []string{"dbo", "t"}, Definition: "([n]>(0))", Enable: true},
+		},
+		{
+			name: "a foreign key enabled",
+			operation: &ast.ValidateConstraintOperation{
+				ConstraintName: "FK__t__u_id__4AB81AF0", GeneratedName: true, ForeignKey: true, Columns: []string{"u_id"}, ForeignTable: "u",
+			},
+			want: sqlserverexec.GeneratedState{Table: []string{"dbo", "t"}, Columns: []string{"u_id"}, Referenced: []string{"u"}, Enable: true},
+		},
+		{
+			name: "a CHECK the database holds, disabled",
+			operation: &ast.DisableConstraintOperation{
+				ConstraintName: "CK__t__n__4AB81AF0", GeneratedName: true, CheckExpression: "([n]>(0))",
+			},
+			want: sqlserverexec.GeneratedState{Table: []string{"dbo", "t"}, Definition: "([n]>(0))"},
+		},
+		{
+			name: "a foreign key added back unnamed, disabled",
+			operation: &ast.DisableConstraintOperation{
+				ConstraintName: "FK__t__u_id__4AB81AF0", GeneratedName: true, Added: true, Columns: []string{"u_id"}, ForeignTable: "app.u",
+			},
+			want: sqlserverexec.GeneratedState{Table: []string{"dbo", "t"}, Columns: []string{"u_id"}, Referenced: []string{"app", "u"}, Added: true},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			alter := &ast.AlterTableNode{Name: "dbo.t", Operations: []ast.AlterOperation{test.operation}}
+
+			sql, err := mssql.New().Render(alter)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Equals, test.want.Statement()+"\n")
 		})
 	}
 }

@@ -173,6 +173,16 @@ type ResidueScope struct {
 	ServerVersion string
 }
 
+// HistorySchema says which schema the migrator's tables live in where
+// nothing configures one and the engine resolves a name without a schema
+// along a path that a migration can change.
+type HistorySchema interface {
+	// Locate returns the schema of q's session that holds the table named
+	// table, or the schema an unqualified CREATE TABLE of it targets where
+	// none holds it. An empty schema leaves the table unqualified.
+	Locate(ctx context.Context, q Queryer, table string) (string, error)
+}
+
 // Services is what one engine gives the migrator. A nil service, or a false
 // flag, takes the generic behavior the field names.
 type Services struct {
@@ -185,6 +195,10 @@ type Services struct {
 	// VersionColumn widens an older revision table's version column. Nil
 	// leaves it as it is.
 	VersionColumn VersionColumn
+	// HistorySchema pins the migrator's tables to a schema where nothing
+	// configures one. Nil leaves them unqualified, where the session puts a
+	// name without a schema.
+	HistorySchema HistorySchema
 	// Owners answers who owns a migrator table. Nil means the engine has no
 	// such question: nothing a squatter attaches to a table runs as the
 	// migrating account.
