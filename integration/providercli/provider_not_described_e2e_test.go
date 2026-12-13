@@ -12,6 +12,9 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
+	"ptah.run/dbschema"
+	"ptah.run/internal/providerhost"
+	"ptah.run/internal/readscope"
 	"ptah.run/internal/testutils"
 )
 
@@ -128,4 +131,31 @@ func TestProviderNotDescribedCommonKind_FailurePath(t *testing.T) {
 	c.Assert(code, qt.Not(qt.Equals), 0, qt.Commentf("%s", stdout))
 	c.Assert(stderr, qt.Matches, `(?s).*invalid provider registration: coverage kind "view" is a common kind and cannot be an owner's.*`)
 	c.Assert(stdout, qt.Not(qt.Contains), `table "items"`)
+}
+
+// A read written as a snapshot, as a checkpoint writes the schema its replay
+// built, refuses a kind the provider records as one it cannot read: the file
+// would leave out every object of the kind the database holds. The same read
+// without the mark records the kind, as
+// [TestProviderNotDescribedKindReachesTheDocument_HappyPath] shows.
+func TestProviderNotDescribedKindSnapshotRead_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	spec := fixtureReleaseSpec(c, "constraints", testutils.FixtureRelease{})
+	spec.Environment = append(spec.Environment, "FIXTURE_CONSTRAINT_MODE=text", "FIXTURE_NOT_DESCRIBED=fixture_stream")
+	f := newProviderCLI(c, spec)
+	host, err := providerhost.Start(c.Context(), spec)
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(host.Close)
+	ctx, err := dbschema.WithNativeConnections(c.Context(), host.Connections())
+	c.Assert(err, qt.IsNil)
+	connection, err := dbschema.ConnectToDatabase(ctx, f.address)
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { c.Check(connection.Close(), qt.IsNil) })
+
+	observed, err := dbschema.ReadSchemaWithSchemasContext(readscope.Snapshot(ctx), connection, nil)
+
+	c.Assert(err, qt.ErrorIs, readscope.ErrSnapshotIncomplete)
+	c.Assert(err, qt.ErrorMatches, `(?s).*a snapshot of the database would leave out what the read could not establish: `+
+		`the fixture_stream objects \(the provider cannot read it\).*`)
+	c.Assert(observed, qt.IsNil)
 }

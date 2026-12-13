@@ -27,8 +27,12 @@ import (
 //     does not model;
 //   - a table the provider found and does not describe
 //     ([catalog.Database.UnreadTables]);
-//   - a not-described record the provider sent with the reason not-inspected,
-//     unless it names a common kind already named above.
+//   - a not-described record the provider sent, unless its reason is
+//     outside-scope, which the selection the read was given decides, or it
+//     names a common kind already named above. A record says the provider
+//     left the object out of the read, as not inspected, as one it cannot
+//     read (unsupported) or as one whose reference it could not resolve, and
+//     each of those would leave the object out of the file.
 //
 // A common kind with no coverage row is not a part: an engine without object
 // owners or role memberships sends none, and the read records such a kind as
@@ -60,16 +64,35 @@ func snapshotRefusal(engine string, result *catalog.Database, snapshot *protocol
 	}
 	for _, record := range snapshot.GetNotDescribed() {
 		kind := coverage.Kind(record.GetKind())
-		if coverage.Reason(record.GetReason()) != coverage.NotInspected || (record.GetName() == "" && named[kind]) {
+		reason := coverage.Reason(record.GetReason())
+		if reason == coverage.OutsideScope || (record.GetName() == "" && named[kind]) {
 			continue
 		}
 		part := "the " + string(kind) + " objects"
 		if record.GetName() != "" {
 			part = "the " + string(kind) + " " + record.GetName()
 		}
-		parts = append(parts, readscope.UnreadPart{Part: part, Reason: "the provider did not inspect it"})
+		parts = append(parts, readscope.UnreadPart{Part: part, Reason: notDescribedReason(reason)})
 	}
 	return readscope.SnapshotIncomplete(engine, parts)
+}
+
+// notDescribedReason gives the words a snapshot refusal says for a
+// not-described record with reason. The SDK lets a read give not-inspected,
+// unsupported and unresolved besides outside-scope; any other reason is
+// refused in the same general words, so a record the host does not know
+// still stops a snapshot.
+func notDescribedReason(reason coverage.Reason) string {
+	switch reason {
+	case coverage.NotInspected:
+		return "the provider did not inspect it"
+	case coverage.Unsupported:
+		return "the provider cannot read it"
+	case coverage.Unresolved:
+		return "the provider could not resolve what it depends on"
+	default:
+		return "the provider did not describe it"
+	}
 }
 
 // unestablished reports whether state leaves a common kind out of a read.
