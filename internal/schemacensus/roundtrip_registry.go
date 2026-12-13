@@ -112,6 +112,9 @@ const (
 		"sequence created with PER SESSION CACHE 10 is in sync"
 	exemptServerNamedCheck = "it says the server chose the CHECK's name, so a render writes the CHECK unnamed; " +
 		"an unnamed CHECK pairs with one the server named by its condition, whichever name either side carries"
+	exemptResolvedSchema = "it says a statement reads the schema of a table, and of a policy, the declaration wrote " +
+		"without one when it runs; a catalog records where the objects are, not how a declaration spelled their " +
+		"names, so the declaration converted back from a read names the schema and a change of the flag plans nothing"
 	exemptServerNamedKey = "it says the server chose the primary key's name, so a render writes the key unnamed; " +
 		"a key the declaration leaves unnamed takes the live key's name, whichever name either side carries"
 	exemptNotValidPermits = "NOT VALID permits an unvalidated constraint and does not demand one: a validated " +
@@ -444,6 +447,8 @@ var roundTripExemptions = []Unreached{
 	{Field: "coverage.Object.Reason", Dialects: nil, Directions: nil, Reason: exemptNotDescribed},
 	{Field: "coverage.Set.Objects", Dialects: nil, Directions: nil, Reason: exemptNotDescribed},
 	{Field: "mssqlschema.Predicate.Type", Dialects: []string{"sqlserver"}, Directions: nil, Reason: exemptCoupledPredicateType},
+	{Field: "mssqlschema.DesiredSecurityPolicy.ResolveSchema", Dialects: []string{"sqlserver"}, Directions: nil, Reason: exemptResolvedSchema},
+	{Field: "mssqlschema.DesiredSecurityPolicy.ResolveTableSchema", Dialects: []string{"sqlserver"}, Directions: nil, Reason: exemptResolvedSchema},
 	{Field: "pgextension.DesiredExtension.IfNotExists", Dialects: []string{"postgres", "yugabytedb"}, Directions: nil, Reason: exemptIfNotExists},
 	{Field: "schemamodel.Constraint.NotValid", Dialects: []string{"cockroachdb", "postgres", "yugabytedb"}, Directions: nil, Reason: exemptNotValidPermits},
 	{Field: "schemamodel.Constraint.ServerNamed", Dialects: []string{"sqlserver"}, Directions: nil, Reason: exemptServerNamedCheck},

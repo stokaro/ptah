@@ -11,7 +11,9 @@ import (
 // securityPolicyFixture declares a SQL Server security policy with every value
 // away from its default, so removing any of them changes what is rendered: a
 // disabled policy without schema binding, left out of replication, with a
-// filter and a block predicate for one operation.
+// filter and a block predicate for one operation, on a table the declaration
+// wrote without a schema, so the statement reads the schema of the table and
+// the policy when it runs.
 func securityPolicyFixture() schemamodel.Database {
 	db := oneTable("T", schemamodel.Table{Name: "t"})
 	tenant, table := mssqlschema.ObjectName{Schema: "rls", Name: "fn_tenant"}, mssqlschema.ObjectName{Schema: "dbo", Name: "t"}
@@ -22,6 +24,7 @@ func securityPolicyFixture() schemamodel.Database {
 				{Type: mssqlschema.Block, Function: tenant, Arguments: []string{"id"}, Table: table, Operation: mssqlschema.AfterInsert},
 			},
 			Enabled: new(false), SchemaBinding: new(false), NotForReplication: true, StructName: "SP",
+			ResolveTableSchema: true, ResolveSchema: true,
 		}))))
 	db.FeatureCoverage = must.Must(mssqlschema.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
 	return db

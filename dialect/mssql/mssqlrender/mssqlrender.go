@@ -155,13 +155,28 @@ func (n names) statement(build func(t *text)) string {
 	return sqlserverexec.ResolvedSchemaStatement{Table: n.table, Parts: t.parts}.Statement()
 }
 
-func (n names) writePolicy(t *text) { n.writeName(t, n.policy, n.resolvePolicy) }
-
-func (n names) writeName(t *text, name mssqlschema.ObjectName, resolved bool) {
-	if !resolved {
-		t.write(name.String())
+// writePolicy writes the policy's name, in the schema the batch reads where
+// the declaration wrote none.
+func (n names) writePolicy(t *text) {
+	if n.resolvePolicy {
+		t.writeResolved(n.policy)
 		return
 	}
+	t.write(n.policy.String())
+}
+
+// writeTable writes the name of a predicate's table, in the schema the batch
+// reads where the declaration wrote none.
+func (n names) writeTable(t *text, table mssqlschema.ObjectName) {
+	if n.resolved[table] {
+		t.writeResolved(table)
+		return
+	}
+	t.write(table.String())
+}
+
+// writeResolved writes name in the schema the batch reads.
+func (t *text) writeResolved(name mssqlschema.ObjectName) {
 	t.place()
 	t.write("." + sqlserverexec.QuoteName(name.Name))
 }
@@ -227,7 +242,7 @@ func (n names) clause(t *text, clause predicateClause) {
 		t.write(predicate.Invocation() + " ")
 	}
 	t.write("ON ")
-	n.writeName(t, predicate.Table, n.resolved[predicate.Table])
+	n.writeTable(t, predicate.Table)
 	if predicate.Operation != "" {
 		t.write(" " + string(predicate.Operation))
 	}

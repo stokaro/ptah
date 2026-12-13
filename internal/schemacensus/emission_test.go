@@ -132,6 +132,13 @@ func TestMeasureEmissions_TheGuardsBlindSpotsAreWrittenDown(t *testing.T) {
 		// listed below, and the call between them is the comment's own
 		// shape. The batch creates no object.
 		"'",
+		// The tail of SQL Server's security policy on a table written without
+		// a schema, the same batch with the statement it builds: the CONCAT
+		// that ends the statement's literal, the declaration of the variable it
+		// builds the statement in, and the EXEC that runs it. The policy it
+		// creates is invisible to the duplicate check; the collector keys
+		// policies by name, so a document declares each once.
+		"'')",
 		// A rule about objects nobody has created yet. It creates none itself,
 		// so the guard has no name to count.
 		"ALTER DEFAULT PRIVILEGES",
@@ -165,14 +172,17 @@ func TestMeasureEmissions_TheGuardsBlindSpotsAreWrittenDown(t *testing.T) {
 		"COMMENT ON TRIGGER",
 		"COMMENT ON TYPE",
 		"COMMENT ON VIEW",
+		"DECLARE @PTAH_STATEMENT NVARCHAR(MAX)",
 		// A privilege denied, which creates no object.
 		"DENY SELECT ON",
 		// The third tail of a split function body.
 		"END",
 		// SQL Server's spelling of a comment.
 		"EXEC SP_ADDEXTENDEDPROPERTY @NAME",
+		"EXEC SP_EXECUTESQL @PTAH_STATEMENT",
 		// The head of the batch that sets a comment on a table written without
-		// a schema, which declares the schema it reads when it runs.
+		// a schema, or creates a security policy on one, which declares the
+		// schema it reads when it runs.
 		"EXEC SP_EXECUTESQL N'DECLARE",
 		// A role granted to a role, which creates no object.
 		"GRANT \"READERS\" TO",
