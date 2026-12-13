@@ -69,6 +69,18 @@ func TestReader_ParsesAgainAfterConcurrentDDL_FailurePath(t *testing.T) {
 	c.Assert(sent.Load(), qt.Equals, int32(5))
 }
 
+// cancelingOnError answers as answer does, and calls cancel when the answer
+// is an error, as a context that ends while the server answers does.
+func cancelingOnError(answer dbtest.QueryHandler, cancel context.CancelFunc) dbtest.QueryHandler {
+	return func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+		result, err := answer(query, args)
+		if err != nil {
+			cancel()
+		}
+		return result, err
+	}
+}
+
 // TestReader_ParsesAgainAfterConcurrentDDL_Canceled reads an account whose
 // constraint query the server answers with ORA-12847 once, the context ending
 // as the answer arrives. The reader stops waiting for the next attempt and
@@ -80,14 +92,7 @@ func TestReader_ParsesAgainAfterConcurrentDDL_Canceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(c.Context())
 	c.Cleanup(cancel)
 	var sent atomic.Int32
-	answer := concurrentDDLCatalog(100, &sent)
-	db := dbtest.Open(c, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
-		result, err := answer(query, args)
-		if err != nil {
-			cancel()
-		}
-		return result, err
-	})
+	db := dbtest.Open(c, cancelingOnError(concurrentDDLCatalog(100, &sent), cancel))
 
 	read, err := oracle.NewOracleReader(db.SQL, "APP").ReadSchemaContext(ctx)
 
