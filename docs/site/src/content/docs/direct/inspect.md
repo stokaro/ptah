@@ -203,7 +203,9 @@ Because this command leaves no block type out, its output claims to describe
 everything the HCL format can express, and its `ptah:not-described` header
 carries only what the read itself did not describe, such as a role catalog the
 server refused, so the plan that follows does not read that
-silence as complete. The SQL format carries the same header, written with
+silence as complete. A schema file evaluated on the `--dev-url` database adds
+what its own header says it does not describe, so a checkpoint inspected this
+way keeps its account of itself. The SQL format carries the same header, written with
 `--`, and the SQL schema reader reads it back. Delete a block from it and the plan that follows removes
 the object, which is what you asked for. The compatibility surface, which does leave blocks
 out, says so in the document; see

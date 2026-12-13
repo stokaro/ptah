@@ -290,7 +290,11 @@ const checkpointHeader = "-- ptah:not-described fixture_stream reason=unsupporte
 
 // A later reader of the checkpoint reads its header as the file's account of
 // itself: a provider whose engine declares fixture_stream takes the file,
-// though none of its reads records the kind.
+// though none of its reads records the kind, and the document made from the
+// dev replay carries the header's record. No read records the kind, so the
+// same file without the header renders no such line. Without the record the
+// document would say the replay read every kind, and a plan of it against a
+// database would take the absence of a fixture_stream object for a removal.
 func TestProviderCheckpointHeaderReadsBack_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	diagnostics, code, written := checkpointOfNotDescribed(c, "unsupported")
@@ -299,9 +303,15 @@ func TestProviderCheckpointHeaderReadsBack_HappyPath(t *testing.T) {
 
 	described, diagnostics, code, _ := describeCheckpoint(c, written, "FIXTURE_NOT_DESCRIBED=fixture_stream",
 		"FIXTURE_NOT_DESCRIBED_READS=none")
+	headless, headlessDiagnostics, headlessCode, _ := describeCheckpoint(c, strings.Replace(written, checkpointHeader, "", 1),
+		"FIXTURE_NOT_DESCRIBED=fixture_stream", "FIXTURE_NOT_DESCRIBED_READS=none")
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
 	c.Assert(described, qt.Contains, `table "records"`)
+	c.Assert(described, qt.Contains, notDescribedLine+"\n")
+	c.Assert(headlessCode, qt.Equals, 0, qt.Commentf("%s", headlessDiagnostics))
+	c.Assert(headless, qt.Contains, `table "records"`)
+	c.Assert(headless, qt.Not(qt.Contains), "fixture_stream")
 }
 
 // A reader that does not know the kind the header names refuses the
