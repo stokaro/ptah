@@ -35,14 +35,14 @@ func (m *Migrator) withRunSession(ctx context.Context, use func(*Migrator) error
 	if m.runSession != nil || m.conn == nil || m.conn.Writer().IsDryRun() || services.PoolSessions {
 		return use(m)
 	}
-	// The lock is the session's that took it, so a migrator on another
-	// connection, such as a shadow replay run while the target's lock is held,
-	// keeps to its own connection.
 	// Before the copy pins its tables to the connection's schema, which a
 	// migration of an earlier run may have moved away from them.
 	if err := m.locateHistory(ctx); err != nil {
 		return err
 	}
+	// The lock is the session's that took it, so a migrator on another
+	// connection, such as a shadow replay run while the target's lock is held,
+	// keeps to its own connection.
 	if locked := migrationLockSession(ctx); locked != nil && locked == m.conn {
 		return use(m.inRunSession(locked))
 	}
