@@ -952,9 +952,10 @@ hash of the whole name in front of the suffix.
 The key of a table the plan creates takes `<table>_pkey1` where the schema holds a
 synonym or a security policy named `<table>_pkey` that the plan keeps, described below. So does a key the plan adds to a
 table the database holds without one, and the key `schema render` writes beside a
-declared synonym of that name. The rollback drops such a key, and a foreign key named
-past a synonym, under the name the up gave it. A key the database holds keeps its
-name.
+declared synonym of that name. Where the number does not fit within 128 characters,
+the table's name is cut short and hashed as above, with the number after the suffix.
+The rollback drops such a key, and a foreign key named past a synonym, under the name
+the up gave it. A key the database holds keeps its name.
 
 `ptah schema inspect`, in HCL, SQL and DBML alike, `ptah db read` and `ptah-compat
 schema inspect` write the name a primary key carries, so a database built from the

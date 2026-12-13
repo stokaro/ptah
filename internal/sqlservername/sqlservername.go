@@ -13,6 +13,7 @@ package sqlservername
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strconv"
 	"unicode/utf16"
 )
 
@@ -37,11 +38,29 @@ const primaryKeySuffix = "_pkey"
 // with a hash of the whole name, which keeps two long names that start alike
 // apart. The result is never longer than SQL Server takes.
 func PrimaryKey(table string) string {
-	if identifierLength(table)+len(primaryKeySuffix) <= maxIdentifierLength {
-		return table + primaryKeySuffix
+	return withSuffix(table, primaryKeySuffix)
+}
+
+// NumberedPrimaryKey is the name a primary key nobody named takes on the
+// table named table when another object of the schema holds [PrimaryKey]:
+// that name followed by number, as PrimaryKey cuts it, so the number stays
+// inside the length SQL Server takes. A table whose name leaves no room for
+// the suffix and the number is cut short and hashed the same way. Appended to
+// a name that already fills the limit, the number would give a 129-character
+// name, which the server refuses with Msg 103.
+func NumberedPrimaryKey(table string, number int) string {
+	return withSuffix(table, primaryKeySuffix+strconv.Itoa(number))
+}
+
+// withSuffix is table followed by suffix, or, where the two do not fit in a
+// name SQL Server takes, table cut short and followed by a hash of the whole
+// name and suffix.
+func withSuffix(table, suffix string) string {
+	if identifierLength(table)+len(suffix) <= maxIdentifierLength {
+		return table + suffix
 	}
 	sum := sha256.Sum256([]byte(table))
-	tail := "_" + hex.EncodeToString(sum[:4]) + primaryKeySuffix
+	tail := "_" + hex.EncodeToString(sum[:4]) + suffix
 	return cutIdentifier(table, maxIdentifierLength-len(tail)) + tail
 }
 

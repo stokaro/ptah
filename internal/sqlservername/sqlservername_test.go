@@ -47,3 +47,33 @@ func TestPrimaryKey_LongNamesThatStartAlike(t *testing.T) {
 
 	c.Assert(sqlservername.PrimaryKey(stem+"a"), qt.Not(qt.Equals), sqlservername.PrimaryKey(stem+"b"))
 }
+
+// TestNumberedPrimaryKey numbers the derived name inside the length SQL Server
+// takes. A table of 124 characters fills the limit with _pkey, and one of 128
+// fills it with the hashed name, so the number appended to either gives 129
+// characters, which the server refuses with Msg 103 (stokaro/ptah#7464). The
+// stem is cut instead, and the hash keeps the name apart from the table's
+// other numbers.
+func TestNumberedPrimaryKey(t *testing.T) {
+	long := strings.Repeat("t", 128)
+	tests := []struct {
+		name   string
+		table  string
+		number int
+		want   string
+	}{
+		{name: "a short name", table: "nt", number: 1, want: "nt_pkey1"},
+		{name: "the longest name the suffix and the number fit", table: strings.Repeat("t", 122), number: 1, want: strings.Repeat("t", 122) + "_pkey1"},
+		{name: "a name the suffix fits and the number does not", table: strings.Repeat("t", 123), number: 1, want: strings.Repeat("t", 113) + "_fa8e9404_pkey1"},
+		{name: "a hashed name", table: long, number: 1, want: long[:113] + "_" + sqlservername.PrimaryKey(long)[115:123] + "_pkey1"},
+		{name: "a hashed name with two digits", table: long, number: 12, want: long[:112] + "_" + sqlservername.PrimaryKey(long)[115:123] + "_pkey12"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got := sqlservername.NumberedPrimaryKey(test.table, test.number)
+			c.Assert(got, qt.Equals, test.want)
+			c.Assert(len(utf16.Encode([]rune(got))) <= 128, qt.IsTrue)
+		})
+	}
+}

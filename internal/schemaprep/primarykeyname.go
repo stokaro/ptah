@@ -2,7 +2,6 @@ package schemaprep
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 
 	"ptah.run/core/platform/descriptor"
@@ -27,11 +26,23 @@ func DerivedPrimaryKeyName(table, dialect string) (string, bool) {
 	return sqlservername.PrimaryKey(leaf), true
 }
 
+// numberedPrimaryKeyName is the derived name of the primary key of the table
+// named table followed by number, cut to the length the server takes
+// ([sqlservername.NumberedPrimaryKey]).
+func numberedPrimaryKeyName(table string, number int) string {
+	leaf := table
+	if ref, ok := tableref.Parse(table); ok {
+		leaf = ref.Name
+	}
+	return sqlservername.NumberedPrimaryKey(leaf, number)
+}
+
 // NameCreatedPrimaryKey answers table with the name its unnamed primary key,
 // which a plan creates, takes past the names the feature objects of database
 // and the ones held answers hold in the object namespace of its schema
 // ([FeatureNamesBesideChecks], [HeldNamesBesideChecks]): the name Ptah derives ([DerivedPrimaryKeyName])
-// with the first number from 1 that none of them holds. A key declared on its
+// with the first number from 1 that none of them holds, cut to the length the
+// server takes ([sqlservername.NumberedPrimaryKey]). A key declared on its
 // columns is listed on the table too, since a named key is written as a
 // constraint of the table. Measured on SQL Server 2025, CREATE TABLE nt with
 // an unnamed primary key fails with error 2714 beside a synonym nt_pkey. The
@@ -59,7 +70,7 @@ func NameCreatedPrimaryKey(database *schemamodel.Database, table schemamodel.Tab
 		return table, false
 	}
 	for number := 1; ; number++ {
-		if name := derived + strconv.Itoa(number); !taken.has(name) {
+		if name := numberedPrimaryKeyName(table.Name, number); !taken.has(name) {
 			table.PrimaryKeyName = name
 			break
 		}

@@ -13,6 +13,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/clirun"
+	"ptah.run/internal/sqlservername"
 )
 
 // TestMigrationsChangeASQLServerColumnUnderServerNamedChecks_HappyPath reads a
@@ -1301,6 +1302,35 @@ func TestSchemaRenderNamesASQLServerKeyPastASynonym_HappyPath(t *testing.T) {
 
 	c.Assert(sqlServerConstraintRows(c, database), qt.DeepEquals, []string{"nt.nt_pkey1 PK (id)", "u.u_pkey PK (id)"})
 	c.Assert(sqlServerNameHolderRows(c, database), qt.DeepEquals, []string{"SYNONYM dbo.nt_pkey"})
+	sqlServerSyncedWith(c, database, desired)
+}
+
+// TestSchemaRenderNamesALongSQLServerKeyPastASynonym_HappyPath renders, and
+// then plans, a table whose 128-character name fills the limit with the
+// hashed key name, beside a synonym that holds that name. The key takes the
+// numbered name cut to 128 characters, which the server accepts. With the
+// number appended, the render wrote a 129-character name, which the server
+// refuses with error 103 (stokaro/ptah#7464).
+func TestSchemaRenderNamesALongSQLServerKeyPastASynonym_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	table := strings.Repeat("k", 128)
+	desired := sqlServerSources(c, "CREATE TABLE u (id int PRIMARY KEY);\n"+
+		"CREATE SYNONYM ["+sqlservername.PrimaryKey(table)+"] FOR dbo.u;\n"+
+		"CREATE TABLE ["+table+"] (id int NOT NULL PRIMARY KEY, n int);\n", "")
+	rendered := clirun.Run(c, clirun.Ptah, clirun.Options{}, append([]string{"schema", "render", "--dialect", "sqlserver"}, desired...)...)
+	c.Assert(rendered.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", rendered.Stderr))
+	database := sqlServerTableOf(c)
+	conn := connectDevDialect(c, database)
+	for _, batch := range sqlServerBatches(rendered.Stdout) {
+		_, err := conn.ExecContext(c.Context(), batch)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", batch))
+	}
+	planned := sqlServerTableOf(c)
+	sqlServerMigrationsUp(c, planned, sqlServerGeneratedMigration(c, planned, desired))
+
+	want := []string{table + "." + sqlservername.NumberedPrimaryKey(table, 1) + " PK (id)", "u.u_pkey PK (id)"}
+	c.Assert(sqlServerConstraintRows(c, database), qt.DeepEquals, want)
+	c.Assert(sqlServerConstraintRows(c, planned), qt.DeepEquals, want)
 	sqlServerSyncedWith(c, database, desired)
 }
 
