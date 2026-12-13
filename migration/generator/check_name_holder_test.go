@@ -486,8 +486,9 @@ func TestSQLServerSynonymReadByAViewTakingTheNameOfATable_FailurePath(t *testing
 	})
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
-	c.Assert(err, qt.ErrorMatches, `(?s).*the plan creates synonym dbo\.s, which a statement of the plan reads, and frees its name only after that statement runs, `+
-		`so no order creates synonym dbo\.s before its reader; make the change in two migrations, the first removing what holds the name and the second creating synonym dbo\.s`)
+	c.Assert(err, qt.ErrorMatches, `error planning forward migration: invalid schema diff: the plan creates synonym dbo\.s, which view dbo\.v reads, `+
+		`but frees its name only after view dbo\.v is in place, so no order creates synonym dbo\.s before its reader; `+
+		`make the change in two steps, two migrations or two applies, the first removing what holds the name and the second creating synonym dbo\.s`)
 	c.Assert(plan, qt.IsNil)
 }
 
@@ -527,4 +528,38 @@ func TestSQLServerCheckOfADroppedTableGoesWithItsTable_HappyPath(t *testing.T) {
 
 	c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop table x", "create synonym .s"})
 	c.Assert(holderAndViewStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop synonym .s", "create table x", "add s"})
+}
+
+// TestSQLServerRollbackOfASynonymReplacedByATable_FailurePath replaces a
+// synonym s that a view v reads with a table s and drops the view. The
+// forward plan applies; its rollback has to create the synonym again ahead
+// of the view, while the table holds the name until the removals, after the
+// views. The refusal says the rollback cannot be planned and words the change
+// as the user wrote it, a removal of the synonym, with a remedy whose steps
+// each have a rollback: worded for a forward plan, it named the creation of
+// the synonym the change drops and asked for migrations that `schema apply`
+// does not write, behind a feature step identifier (stokaro/ptah#7463).
+func TestSQLServerRollbackOfASynonymReplacedByATable_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	current := keyedTables("u")
+	current.FeatureObjects = must.Must(schemaext.NewObjects(synonym.ObservedObject(synonym.ObservedSynonym{
+		Synonym: synonym.Synonym{Schema: "dbo", Name: "s", Target: "dbo.u"},
+	})))
+	current.Views = []catalog.View{{Name: "v", Schema: "dbo", Body: "SELECT id FROM dbo.s"}}
+	desired := synonymsOf(keyedDeclaration("u", "s"))
+	runtime := must.Must(builtin.New())
+	caps := capability.ForDialect(platform.SQLServer)
+	diff := must.Must(schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
+		catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime))
+
+	plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
+		Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: platform.SQLServer, Capabilities: caps,
+	})
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+	c.Assert(err, qt.ErrorMatches, `error planning reverse migration: invalid schema diff: the change removes synonym dbo\.s, and its rollback cannot be planned: `+
+		`the rollback creates synonym dbo\.s again, which view dbo\.v reads, but frees its name only after view dbo\.v is in place, `+
+		`so no order creates synonym dbo\.s before its reader; make the change in two steps, two migrations or two applies, `+
+		`the first changing or removing view dbo\.v and the second removing synonym dbo\.s`)
+	c.Assert(plan, qt.IsNil)
 }

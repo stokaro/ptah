@@ -194,7 +194,10 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 	if windows.Reclaim != nil {
 		reclaim := *windows.Reclaim
 		freed := constraintNamesFreed(builder, diff, target, p.checksDroppedAhead(diff))
-		objectNamesOf(freed, nodes, droppedObjectNames)
+		// A drop ahead of the creation window, such as a view a handover
+		// drops ([viewHandovers]), runs before every feature create, so
+		// nothing has to wait for it.
+		objectNamesOf(freed, nodes[windows.Creation:], droppedObjectNames)
 		reclaim.Frees = holdersNamed(diff.Features.DesiredObjects, freed)
 		windows.Reclaim = &reclaim
 	}
@@ -504,7 +507,8 @@ func createdObjectNames(node ast.Node) []string {
 
 // droppedObjectNames answers the names of the tables, views, routines or
 // sequences node drops. Every common drop of such an object runs before the
-// reclaim window.
+// reclaim window, and the ones ahead of the creation window before every
+// feature create.
 func droppedObjectNames(node ast.Node) []string {
 	switch node := node.(type) {
 	case *ast.DropTableNode:

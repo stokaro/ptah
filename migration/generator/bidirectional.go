@@ -2,6 +2,7 @@ package generator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"ptah.run/catalog"
@@ -17,6 +18,7 @@ import (
 	"ptah.run/internal/backslashmode"
 	"ptah.run/internal/concurrentindex"
 	"ptah.run/internal/convert/dbschematogo"
+	"ptah.run/internal/planner/featurehost"
 	"ptah.run/internal/planshape"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlitevirtual"
@@ -348,6 +350,13 @@ func planBidirectionalSchemaDiffWithRefs(
 		ctx, opts.Runtime,
 		reverseDiff, dialect, reverseOpts,
 	)
+	// A rollback that cannot create an object ahead of its reader is the
+	// rollback of a change that removes the object, and the refusal says so:
+	// worded for a forward plan, it named the creation of what the user's
+	// change drops.
+	if refusal := (*featurehost.NameOrderError)(nil); errors.As(err, &refusal) {
+		err = refusal.Rollback()
+	}
 	if err != nil {
 		return nil, fmt.Errorf("error planning reverse migration: %w", err)
 	}

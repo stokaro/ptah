@@ -6,8 +6,12 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
+	"ptah.run/internal/deporder"
 	"ptah.run/internal/objectlookup"
+	"ptah.run/internal/tableref"
 )
 
 // viewHandovers are the views and materialized views a plan drops for good
@@ -44,8 +48,9 @@ func (p *Planner) planViewHandovers(diff *difftypes.SchemaDiff) viewHandovers {
 	}
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
 	tablesAdded := diff.TablesAdded.Names()
+	readHolders := p.holdersReadByCreations(diff, semantics)
 	for _, view := range diff.ViewsRemoved {
-		if objectlookup.Contains(tablesAdded, view.Name, semantics) {
+		if objectlookup.Contains(tablesAdded, view.Name, semantics) || takenByReadHolder(view.Name, readHolders, semantics) {
 			handovers.views = append(handovers.views, view.Name)
 			handovers.drops = append(handovers.drops, ast.NewDropView(view.Name).SetIfExists())
 		}
@@ -57,6 +62,67 @@ func (p *Planner) planViewHandovers(diff *difftypes.SchemaDiff) viewHandovers {
 		}
 	}
 	return handovers
+}
+
+// holdersReadByCreations answers the feature objects of the desired schema
+// that hold a name in the object namespace of their schema
+// ([schemaext.SchemaNameHolder]) and that a view or a routine the plan
+// creates or replaces reads ([holderReads]), on a target that keeps them in
+// one namespace with views. Such a holder has to exist before its reader, so
+// a view the plan drops whose name the holder takes goes ahead of the views,
+// with the handovers: dropped with the other views, after the views the plan
+// creates, it holds the name until after the reader, and the plan is refused
+// although the order drop, create the holder, create the reader exists
+// (stokaro/ptah#7472). A holder nothing created reads waits for the drop in
+// the reclaim window, and its view keeps its place.
+func (p *Planner) holdersReadByCreations(diff *difftypes.SchemaDiff, semantics identifier.Semantics) []objectidentity.ID {
+	if !p.sharesConstraintNamespace() {
+		return nil
+	}
+	holders := schemaext.SchemaNames(diff.Features.DesiredObjects)
+	if len(holders) == 0 {
+		return nil
+	}
+	var bodies []string
+	for _, view := range diff.ViewsAdded {
+		bodies = append(bodies, view.Body)
+	}
+	for _, view := range diff.ViewsModified {
+		bodies = append(bodies, view.Desired.Body)
+	}
+	for _, function := range diff.FunctionsAdded {
+		bodies = append(bodies, function.Body)
+	}
+	for _, function := range diff.FunctionsModified {
+		bodies = append(bodies, function.Desired.Body)
+	}
+	var read []objectidentity.ID
+	for _, holder := range holders {
+		if slices.ContainsFunc(bodies, func(body string) bool {
+			return deporder.ReferencesRelation(body, tableref.Canonical(holder.Schema.Source, holder.Name.Source), semantics)
+		}) {
+			read = append(read, holder)
+		}
+	}
+	return read
+}
+
+// takenByReadHolder reports whether one of holders may take the name of the
+// view named view in its schema, as the identifier semantics compare names.
+func takenByReadHolder(view string, holders []objectidentity.ID, semantics identifier.Semantics) bool {
+	if len(holders) == 0 {
+		return false
+	}
+	names := newSchemaNames(objectidentity.NewBuilder(semantics))
+	leaf := view
+	if ref, ok := tableref.Parse(view); ok {
+		leaf = ref.Name
+	}
+	names.add(view, leaf)
+	return slices.ContainsFunc(holders, func(holder objectidentity.ID) bool {
+		may, _ := names.holds(holder)
+		return may
+	})
 }
 
 // handsOverView reports whether a handover drops the view named name.

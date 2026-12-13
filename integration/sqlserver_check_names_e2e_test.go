@@ -1359,9 +1359,14 @@ func sqlServerNamespaceRows(c *qt.C, url string) string {
 // takes (zck), and a synonym t_n_check that a view reads whose name a CHECK
 // takes (zckr), need the CHECK dropped ahead of the views: the view resolves
 // the synonym when it is created, and the synonym exists only once the CHECK
-// is gone. Under Latin1_General_CS_AS a table S and a synonym s are two names,
-// so a synonym s that a new view reads goes ahead of the view while the plan
-// drops S (cs1); read as one name, the plan is refused.
+// is gone, and so does a CHECK over a column the plan widens, which goes once
+// (zckt). A view S that a synonym s a new view reads replaces is dropped ahead
+// of the views under a case-insensitive collation (zvs): dropped with the
+// other views, it held the name until after the view that reads the
+// synonym, and the plan was refused although that order exists
+// (stokaro/ptah#7472). Under Latin1_General_CS_AS a table S and a synonym s
+// are two names, so a synonym s that a new view reads goes ahead of the view
+// while the plan drops S (cs1); read as one name, the plan is refused.
 func TestMigrationsGiveASQLServerNameToAnotherKindOfObject_HappyPath(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -1422,6 +1427,21 @@ func TestMigrationsGiveASQLServerNameToAnotherKindOfObject_HappyPath(t *testing.
 			down:      "S U,u U",
 		},
 		{
+			name:    "zvs: a view S dropped for a synonym s a new view reads, case-insensitive",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE VIEW S AS SELECT id FROM dbo.u"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE SYNONYM s FOR dbo.u;\nCREATE VIEW v AS SELECT id FROM dbo.s;\n",
+			up:      "s SN,u U,v V",
+			down:    "S V,u U",
+		},
+		{
+			name: "zckt: a CHECK s over a widened column whose name a synonym a new view reads takes",
+			held: []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE t (id int PRIMARY KEY, n int CONSTRAINT s CHECK (n > 0))"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE TABLE t (id int PRIMARY KEY, n bigint);\n" +
+				"CREATE SYNONYM s FOR dbo.u;\nCREATE VIEW v AS SELECT id FROM dbo.s;\n",
+			up:   "s SN,t U,u U,v V",
+			down: "s C,t U,u U",
+		},
+		{
 			name:    "zts: a table s replaced with a synonym s",
 			held:    []string{"CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE s (id int PRIMARY KEY)"},
 			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE SYNONYM s FOR dbo.u;\n",
@@ -1479,8 +1499,8 @@ func TestMigrationsGiveASQLServerNameToAnotherKindOfObject_HappyPath(t *testing.
 // its name: a table s (r24), or a table t whose DEFAULT is named DF_X, beside
 // a synonym df_x under a case-insensitive collation. The view has to follow
 // the synonym, and the synonym the drop of the table, which runs after the
-// views, so no order exists. The generate refuses, says to make the change in
-// two migrations, and writes nothing. Unless the server is asked about the
+// views, so no order exists. The generate refuses, names the view, says to
+// make the change in two steps, and writes nothing. Unless the server is asked about the
 // name of the DEFAULT, DF_X and df_x are not known to be one name, and the up
 // fails with error 2714.
 func TestMigrationsRefuseASQLServerSynonymAViewReadsWhileItsNameIsHeld_FailurePath(t *testing.T) {
@@ -1516,8 +1536,10 @@ func TestMigrationsRefuseASQLServerSynonymAViewReadsWhileItsNameIsHeld_FailurePa
 				sqlServerSources(c, test.desired, "")...)...)
 
 			c.Assert(generated.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s", generated.Stdout))
-			c.Assert(generated.Stderr, qt.Contains, "the plan creates synonym "+test.synonym+", which a statement of the plan reads, and frees its name only after that statement runs, "+
-				"so no order creates synonym "+test.synonym+" before its reader; make the change in two migrations, the first removing what holds the name and the second creating synonym "+test.synonym)
+			c.Assert(generated.Stderr, qt.Contains, "the plan creates synonym "+test.synonym+", which view dbo.v reads, but frees its name only after view dbo.v is in place, "+
+				"so no order creates synonym "+test.synonym+" before its reader; make the change in two steps, two migrations or two applies, "+
+				"the first removing what holds the name and the second creating synonym "+test.synonym)
+			c.Assert(generated.Stderr, qt.Not(qt.Contains), "feature step")
 			c.Assert(sqlServerNamespaceRows(c, database), qt.Equals, test.rows)
 			_, err := os.Stat(migrations)
 			c.Assert(err, qt.ErrorIs, os.ErrNotExist)

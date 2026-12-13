@@ -2,6 +2,7 @@ package featurehost
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -164,7 +165,7 @@ type Graph struct {
 	lifecycle     bool
 	takes         func(objectidentity.ID) bool
 	frees         func(objectidentity.ID) (may, sure bool)
-	read          map[objectidentity.Key]bool
+	read          map[objectidentity.Key]objectidentity.ID
 	sequenceLast  plangraph.StepID
 }
 
@@ -249,13 +250,22 @@ func NewGraph(owner string, nodes []ast.Node, metadata []featureplan.CommonStep,
 	return graph, nil
 }
 
-// commonReads is the set of subjects a common statement of metadata reads.
-func commonReads(metadata []featureplan.CommonStep) map[objectidentity.Key]bool {
-	read := make(map[objectidentity.Key]bool)
+// commonReads answers each subject a common statement of metadata reads,
+// with the object the first such statement creates or changes, the zero
+// identity where it names none. A refusal names that object as the reader.
+func commonReads(metadata []featureplan.CommonStep) map[objectidentity.Key]objectidentity.ID {
+	read := make(map[objectidentity.Key]objectidentity.ID)
 	for _, description := range metadata {
+		var reader objectidentity.ID
 		for _, effect := range description.Effects {
-			if effect.Action == plangraph.Read {
-				read[effect.Subject.Key()] = true
+			if effect.Action == plangraph.Create || effect.Action == plangraph.Alter {
+				reader = effect.Subject
+				break
+			}
+		}
+		for _, effect := range description.Effects {
+			if _, seen := read[effect.Subject.Key()]; effect.Action == plangraph.Read && !seen {
+				read[effect.Subject.Key()] = reader
 			}
 		}
 	}
@@ -406,6 +416,9 @@ func (g *Graph) ScheduleSteps(ctx context.Context, features Result) ([]plangraph
 				continue
 			}
 			window, err := g.stepWindow(features.Phases[step.ID], step.Effects, recreated)
+			if refusal := (*NameOrderError)(nil); errors.As(err, &refusal) {
+				return nil, err
+			}
 			if err != nil {
 				return nil, fmt.Errorf("feature step %s/%s: %w", step.ID.Owner, step.ID.Name, err)
 			}
@@ -471,9 +484,7 @@ func (g *Graph) stepWindow(phase featureplan.Phase, effects []plangraph.Effect, 
 	if read {
 		window = g.readAheadSpan()
 		if subject, held := g.readAndReclaimed(effects); held {
-			return window, fmt.Errorf("%[1]w: the plan creates %[2]s, which a statement of the plan reads, and frees its name only after that statement runs, "+
-				"so no order creates %[2]s before its reader; make the change in two migrations, the first removing what holds the name and the second creating %[2]s",
-				ptaherr.ErrInvalidSchemaDiff, subjectPhrase(subject))
+			return window, &NameOrderError{Created: subject, Reader: g.read[subject.Key()]}
 		}
 	}
 	if g.moves(phase, effects, plangraph.Drop, g.takes) {
@@ -498,10 +509,15 @@ func (g *Graph) mayFree(subject objectidentity.ID) bool {
 // readAndReclaimed answers the object a step with effects creates that a
 // common statement reads and whose name a common removal surely frees. The
 // read orders the create ahead of the views, and the reclaim window after the
-// removals that free the name, which run later, so no order satisfies both. A
-// name a removal only may free keeps the create ahead of its reader: measured
-// on SQL Server 2025, a table S and a synonym s are two names under
-// Latin1_General_CS_AS, and refusing there would refuse a plan that applies.
+// removals that free the name, which run later, so no order satisfies both.
+//
+// A name a removal only may free keeps the create ahead of its reader. The
+// branch is defensive: a comparison over a connection asks the server about
+// every name it compares, so [ReclaimWindow.Frees] answers sure or not at all
+// there, and only a host that knows no collation answers may alone. Where the
+// server keeps the names apart, as Latin1_General_CS_AS does a table S and a
+// synonym s (measured on SQL Server 2025), Frees answers neither, and the
+// create stays ahead of its reader for that reason.
 func (g *Graph) readAndReclaimed(effects []plangraph.Effect) (objectidentity.ID, bool) {
 	if g.frees == nil {
 		return objectidentity.ID{}, false
@@ -517,6 +533,69 @@ func (g *Graph) readAndReclaimed(effects []plangraph.Effect) (objectidentity.ID,
 	return objectidentity.ID{}, false
 }
 
+// NameOrderError refuses a plan that creates an object a statement of the
+// plan reads, under a name a removal of the plan frees only after that
+// statement runs ([ReclaimWindow]). The read orders the create ahead of the
+// reader and the name orders it after the removal, so no order satisfies
+// both. It wraps [ptaherr.ErrInvalidSchemaDiff].
+//
+// The message speaks of the plan, as a forward plan meets it; a host that
+// plans a rollback says so in its own words ([NameOrderError.Rollback]). It
+// names no step: a step identifier says nothing a user can act on.
+type NameOrderError struct {
+	// Created is the object the plan creates.
+	Created objectidentity.ID
+	// Reader is the object the statement that reads Created creates or
+	// changes, the zero identity where the statement names none.
+	Reader objectidentity.ID
+}
+
+// Error names the object, its reader and the remedy. The remedy speaks of
+// two steps, each a migration or an apply, since `schema apply` writes no
+// migration.
+func (e *NameOrderError) Error() string {
+	return fmt.Sprintf("%v: the plan creates %s, which %s reads, but frees its name only %s, "+
+		"so no order creates %s before its reader; make the change in two steps, two migrations or two applies, "+
+		"the first removing what holds the name and the second creating %s",
+		ptaherr.ErrInvalidSchemaDiff, subjectPhrase(e.Created), e.readerPhrase(), e.afterReader(), subjectPhrase(e.Created), subjectPhrase(e.Created))
+}
+
+// Rollback is the refusal as a host that plans the rollback of a change
+// words it: the change removes Created, and its rollback has to create it
+// again before the reader, while the object the change gives its name holds
+// it until later. Splitting the change lets the rollback of each step run:
+// the first takes the reader away, so its rollback creates the reader beside
+// Created, and the second removes Created, whose rollback then has no reader
+// to precede.
+func (e *NameOrderError) Rollback() error {
+	return fmt.Errorf("%w: the change removes %s, and its rollback cannot be planned: the rollback creates %s again, which %s reads, "+
+		"but frees its name only %s, so no order creates %s before its reader; "+
+		"make the change in two steps, two migrations or two applies, the first changing or removing %s and the second removing %s",
+		ptaherr.ErrInvalidSchemaDiff, subjectPhrase(e.Created), subjectPhrase(e.Created), e.readerPhrase(), e.afterReader(),
+		subjectPhrase(e.Created), e.readerPhrase(), subjectPhrase(e.Created))
+}
+
+// Unwrap returns [ptaherr.ErrInvalidSchemaDiff].
+func (e *NameOrderError) Unwrap() error { return ptaherr.ErrInvalidSchemaDiff }
+
+// readerPhrase names the reader, or a statement of the plan where none is
+// known.
+func (e *NameOrderError) readerPhrase() string {
+	if e.Reader.Name.Empty() {
+		return "a statement of the plan"
+	}
+	return subjectPhrase(e.Reader)
+}
+
+// afterReader says when the plan frees the name: after the reader is in
+// place.
+func (e *NameOrderError) afterReader() string {
+	if e.Reader.Name.Empty() {
+		return "after that statement runs"
+	}
+	return "after " + subjectPhrase(e.Reader) + " is in place"
+}
+
 // subjectPhrase names subject as a refusal does: the last segment of its kind
 // and its schema-qualified name.
 func subjectPhrase(subject objectidentity.ID) string {
@@ -529,7 +608,8 @@ func subjectPhrase(subject objectidentity.ID) string {
 
 // readByCommon reports whether a common statement reads subject.
 func (g *Graph) readByCommon(subject objectidentity.ID) bool {
-	return g.read[subject.Key()]
+	_, read := g.read[subject.Key()]
+	return read
 }
 
 // readAheadSpan is the span of a dependent step that creates an object a

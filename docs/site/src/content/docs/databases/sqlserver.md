@@ -711,13 +711,22 @@ case-insensitive collation, where the server would refuse the create with error
 A plan that replaces a table, a view, a routine or a sequence with a synonym or
 a security policy of its name, or replaces one of those with a table, a view, a
 routine or a sequence, drops the old object before it creates the new one, in
-the up and in the down. Where a view the plan creates reads such a synonym and
-the server reads the two names as one, no order exists: the view has to follow
-the synonym, and the synonym the drop of the table, which runs after the views.
-The plan is refused and asks for two migrations, the first removing what holds
-the name and the second creating the synonym. Under a case-sensitive collation
-a table `S` and a synonym `s` are two names, and the plan creates the synonym
-ahead of the view.
+the up and in the down. Where a view or a routine the plan creates reads such a
+synonym, the synonym has to exist before its reader. A view the synonym
+replaces is dropped ahead of the views the plan creates, so the order is: drop
+the old view, create the synonym, create the reader. A table the synonym
+replaces is dropped after the views, so no order exists. The plan is refused,
+names the reader, and asks for two steps, two migrations or two applies, the
+first removing what holds the name and the second creating the synonym. Under a
+case-sensitive collation a table `S` and a synonym `s` are two names, and the
+plan creates the synonym ahead of the view.
+
+A rollback can meet the same contradiction. A change that replaces a synonym a
+view reads with a table, and drops the view, applies; its rollback would have
+to create the synonym again ahead of the view, while the table holds the name
+until after the views. `migrations generate` refuses before it writes anything:
+the message says the rollback cannot be planned and asks for two steps, the
+first changing or removing the view and the second removing the synonym.
 
 `schema diff` of two schema files, in both binaries, asks the dev database how
 it compares the names the two files hold, and pairs them the way it answers.

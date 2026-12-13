@@ -675,6 +675,22 @@ func TestCompareWithDatabase_SQLServerCreatesBesideAKeptConstraintOrTrigger_Happ
 			held: heldDefaultOfTheCheckName(),
 		},
 		{
+			// A DEFAULT the declaration keeps under its name is compared
+			// with what the plan creates, and a table of another name is
+			// created beside it (stokaro/ptah#7472).
+			name:       "a table of another name beside a DEFAULT the declaration keeps",
+			connection: caseInsensitiveDatabase,
+			desired: func() *schemamodel.Database {
+				desired := checkBesideDefault()
+				desired.Fields[3].Check = ""
+				desired.Tables = append(desired.Tables, schemamodel.Table{StructName: "W", Name: "w", PrimaryKey: []string{"id"}})
+				desired.Fields = append(desired.Fields, schemamodel.Field{StructName: "W", Name: "id", Type: "INT", Primary: true})
+				return desired
+			}(),
+			held: heldDefaultOfTheCheckName(),
+			want: []string{"table added w"},
+		},
+		{
 			name:       "the constraint of a table the plan drops",
 			connection: caseInsensitiveDatabase,
 			desired:    &schemamodel.Database{Views: []schemamodel.View{{Name: "REPORT", Body: "SELECT 1 AS a"}}},
