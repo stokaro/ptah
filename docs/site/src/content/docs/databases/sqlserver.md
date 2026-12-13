@@ -1119,9 +1119,17 @@ name, so the server of the database the rollback runs on names it, and the
 statement that disables it looks the name up: the `CHECK` of the table the
 server named, with the definition read, enabled and not trusted, which is the
 state the add leaves it in. Added back under the name read, it would hold a
-name that server never gave it, marked as its author's. A foreign key the
-server named is added back under the name read, since the statement that
-disables it names it.
+name that server never gave it, marked as its author's. Ptah does not read
+whether the server named a foreign key, so a foreign key is added back under
+the name read, and the statement that disables it names it.
+
+Every other statement that enables or disables a `CHECK` the server named
+looks the name up the same way, since the name read fails with error 4917 on
+a database whose server named the constraint otherwise. An enable takes a
+`CHECK` of the definition read that is disabled or not trusted, and a disable
+takes one that is enabled. Where two such `CHECK`s are in different states,
+the statement cannot tell which one the plan means, so it raises error 50000
+and changes neither.
 
 A constraint that is enabled and not trusted has no spelling: a schema file
 that writes `WITH NOCHECK ADD` is refused with `unsupported ALTER operation`.
