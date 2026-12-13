@@ -99,7 +99,8 @@ type Check struct {
 // quote inside doubled, keep is quoted where it is set, and on_fail, phase and
 // kind are written only where they differ from what a directive that omits
 // them selects. A Name, Assert or Keep that holds a line break cannot be
-// written as one line, and is refused.
+// written as one line, and is refused, as is a Keep on a check of any kind
+// but [CheckKindRoundedValues], which [ParseChecks] would refuse to read.
 func (c Check) Directive() (string, error) {
 	if strings.ContainsAny(c.Name+c.Assert+c.Keep, "\r\n") {
 		return "", errors.New("a +ptah check directive is one line, and its name, assert or keep holds a line break")
