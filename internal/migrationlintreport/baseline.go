@@ -521,9 +521,10 @@ func unreadViewDependents(views []catalog.UnreadView, version int64) []lintext.B
 // the same database to that table, keyed by [qualifiedKey]. A view body that
 // reads through a synonym names the synonym, and a column drop names the
 // table, so without the mapping a view reading n through s = t never reads as
-// a reader of t.n, and its drop passes with no finding. A synonym for an
-// object of another server or database, or for anything but a table, is left
-// out: a drop here does not remove what it reads.
+// a reader of t.n, and its drop passes with no finding. A target that names
+// this database by its own name ([sameDatabaseName]) is in this database. A
+// synonym for an object of another server or database, or for anything but a
+// table, is left out: a drop here does not remove what it reads.
 func synonymBases(schema *catalog.Database, defaultSchema string) (map[string]catalog.Table, error) {
 	objects, err := schema.FeatureObjects.All()
 	if err != nil {
@@ -540,7 +541,7 @@ func synonymBases(schema *catalog.Database, defaultSchema string) (map[string]ca
 			continue
 		}
 		target := synonym.TargetParts(observed.Target)
-		if target[0] != "" || target[1] != "" {
+		if target[0] != "" || (target[1] != "" && !sameDatabaseName(target[1], schema.ConnectedDatabase)) {
 			continue
 		}
 		base, ok := tables[qualifiedKey(defaultSchema, catalog.QualifyTableName(target[2], target[3]))]
@@ -550,6 +551,16 @@ func synonymBases(schema *catalog.Database, defaultSchema string) (map[string]ca
 		bases[qualifiedKey(defaultSchema, catalog.QualifyTableName(observed.Schema, observed.Name))] = base
 	}
 	return bases, nil
+}
+
+// sameDatabaseName reports whether a synonym target's database part names the
+// database the read is of ([catalog.Database.ConnectedDatabase]): compared
+// without regard to case and with trailing spaces ignored, as SQL Server
+// compares names under its default collation. Under a case-sensitive server
+// collation a part that differs only in case reads as this database too, and
+// the drop is then reported against this database's table: the error side.
+func sameDatabaseName(part, connected string) bool {
+	return connected != "" && strings.EqualFold(strings.TrimRight(part, " "), strings.TrimRight(connected, " "))
 }
 
 // qualifiedKey is a relation name as schema.name in lower case, with

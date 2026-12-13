@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -589,9 +590,14 @@ func TestMigrationsLintSQLServerDropBesideABrokenEncryptedView_FailurePath(t *te
 }
 
 // lintSQLServerHistory lints a history of two versions, init and change, with
-// a dev database, in the environment env (nil inherits the test's).
+// a dev database, in the environment env (nil inherits the test's). Each
+// {database} in init is the dev database's name.
 func lintSQLServerHistory(c *qt.C, env []string, init, change string) clirun.Result {
 	c.Helper()
+	dev := sqlServerTableOf(c)
+	parsed, err := url.Parse(dev)
+	c.Assert(err, qt.IsNil)
+	init = strings.ReplaceAll(init, "{database}", parsed.Query().Get("database"))
 	dir := c.TempDir()
 	for name, body := range map[string]string{
 		"0000000001_init.up.sql":     init,
@@ -601,13 +607,14 @@ func lintSQLServerHistory(c *qt.C, env []string, init, change string) clirun.Res
 	} {
 		c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)
 	}
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Env: env}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Env: env}, "migrations", "lint", "--dir", dir, "--dev-url", dev)
 }
 
 // TestMigrationsLintSQLServerDropOfAColumnReadThroughAnotherObject_FailurePath
 // drops dbo.t.n beside a view that reads it through a synonym or through
 // another view. A readable view's body names the synonym, which lint follows
-// to its table, so the drop is the error that the view reads n. For an
+// to its table, also where the target names this database by its own name, so
+// the drop is the error that the view reads n. For an
 // encrypted view the server's records name the synonym with no columns, or
 // the inner view's columns rather than its table's, so what the view reads is
 // not known and the drop is the error that the rule cannot judge it. Reading
@@ -624,6 +631,8 @@ func TestMigrationsLintSQLServerDropOfAColumnReadThroughAnotherObject_FailurePat
 	}{
 		{name: "a readable view through a synonym", want: "dropping n breaks view ve", env: trusted,
 			objects: "CREATE SYNONYM dbo.s FOR dbo.t;\nGO\nCREATE VIEW dbo.ve AS SELECT id, n FROM dbo.s;\nGO\n"},
+		{name: "a readable view through a synonym naming this database", want: "dropping n breaks view ve", env: trusted,
+			objects: "CREATE SYNONYM dbo.s FOR [{database}].dbo.t;\nGO\nCREATE VIEW dbo.ve AS SELECT id, n FROM dbo.s;\nGO\n"},
 		{name: "an encrypted view through a synonym", want: unknown, env: trusted,
 			objects: "CREATE SYNONYM dbo.s FOR dbo.t;\nGO\nCREATE VIEW dbo.ve WITH ENCRYPTION AS SELECT id, n FROM dbo.s;\nGO\n"},
 		{name: "an encrypted view through a view", want: unknown,

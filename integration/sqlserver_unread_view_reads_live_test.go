@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"net/url"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -17,7 +18,8 @@ import (
 // whole of what the view reads. It answers the other login no records and no
 // error, and the read records that what the view reads is not known: a view
 // selects something, so no records is not a view that reads nothing. Taken as
-// an answer, the empty records let a drop of t.n pass with no finding.
+// an answer, the empty records let a drop of t.n pass with no finding. Either
+// read names the database it is of.
 func TestSQLServerReadOfWhatAnEncryptedViewReads_HappyPath(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -38,6 +40,9 @@ func TestSQLServerReadOfWhatAnEncryptedViewReads_HappyPath(t *testing.T) {
 			read, err := connectDevDialect(c, reader).Reader().ReadSchemaContext(c.Context())
 
 			c.Assert(err, qt.IsNil)
+			parsed, err := url.Parse(database)
+			c.Assert(err, qt.IsNil)
+			c.Assert(read.ConnectedDatabase, qt.Equals, parsed.Query().Get("database"))
 			c.Assert(read.UnreadViews, qt.DeepEquals, []catalog.UnreadView{{
 				Schema: "dbo", Name: "ve", Reason: "it is created WITH ENCRYPTION, and the server answers no definition of it",
 				Reads: test.reads, ReadsKnown: test.known,

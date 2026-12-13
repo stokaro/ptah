@@ -460,6 +460,17 @@ type Database struct {
 	// CurrentAccount, it is never serialized: the same database read by another
 	// role describes the same schema.
 	ConnectedRole string `json:"-"`
+	// ConnectedDatabase is the database the reading connection is in, as the
+	// server names it, on an engine whose objects carry a schema: SQL Server's
+	// DB_NAME(). A three-part name whose database part names it, such as a
+	// synonym's target, names an object of this database. It is not
+	// [Database.CurrentDatabase]: the read's objects still carry their schema,
+	// and the handling of grants that field selects does not apply.
+	//
+	// Empty from a reader that does not record it, and from a description that
+	// did not come from a live read. Like CurrentAccount, it is never
+	// serialized.
+	ConnectedDatabase string `json:"-"`
 	// ConnectedRoleSuperuser reports whether the PostgreSQL connection acts as
 	// the owner when it revokes an object's privileges.
 	ConnectedRoleSuperuser bool `json:"-"`

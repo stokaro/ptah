@@ -84,6 +84,20 @@ func (r *Reader) outputSchema(schemaName string) string {
 	return ""
 }
 
+// recordConnectedDatabase records the database the connection is in
+// ([catalog.Database.ConnectedDatabase]), so a three-part name naming it is
+// read as a name in this database. A server that answers no row leaves it
+// empty.
+func (r *Reader) recordConnectedDatabase(ctx context.Context, schema *catalog.Database) error {
+	var name sql.NullString
+	err := r.db.QueryRowContext(ctx, "SELECT DB_NAME()").Scan(&name)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("sqlserver: read the connected database: %w", err)
+	}
+	schema.ConnectedDatabase = name.String
+	return nil
+}
+
 // ReadSchema is [Reader.ReadSchemaContext] under context.Background(), the
 // context-free half of the pair [catalog.SchemaReader] declares. Prefer the
 // Context form: only it can be told to stop.
@@ -95,6 +109,9 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	schema := &catalog.Database{}
 
 	if err := r.recordSchemas(ctx, schema); err != nil {
+		return nil, err
+	}
+	if err := r.recordConnectedDatabase(ctx, schema); err != nil {
 		return nil, err
 	}
 
