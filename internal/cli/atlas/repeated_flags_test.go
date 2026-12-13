@@ -84,6 +84,35 @@ func TestCompatSchemaValidate_ReadsSQLServerTypes_HappyPath(t *testing.T) {
 	c.Assert(run, qt.Equals, compatRun{})
 }
 
+// TestCompatSchemaValidate_ReadsAFileURL_HappyPath names the schema file as a
+// file:// URL, as --to takes one: the run reads the file the URL names and
+// validates it. Forwarded as given, the URL is read as a relative path, and
+// the run refuses because file:/schema.sql does not exist.
+func TestCompatSchemaValidate_ReadsAFileURL_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	schema := writeSchemaFile(c, c.TempDir(), "schema.sql", "CREATE TABLE t (id int NOT NULL PRIMARY KEY, flag bit NULL);\n")
+
+	run := runTree(atlas.NewCompatCommand("atlas"), "schema", "validate", "--schema-file", "file://"+filepath.ToSlash(schema),
+		"--dialect", "sqlserver")
+
+	c.Assert(run, qt.Equals, compatRun{})
+}
+
+// TestCompatSchemaValidate_ReadsAFileURL_FailurePath is the control that the
+// file a URL names is the file read: one declaring a portable boolean for SQL
+// Server is refused for the type it declares, not for a path that does not
+// exist.
+func TestCompatSchemaValidate_ReadsAFileURL_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	schema := writeSchemaFile(c, c.TempDir(), "schema.sql", "CREATE TABLE t (id int NOT NULL PRIMARY KEY, flag boolean NULL);\n")
+
+	run := runTree(atlas.NewCompatCommand("atlas"), "schema", "validate", "--schema-file", "file://"+filepath.ToSlash(schema),
+		"--dialect", "sqlserver")
+
+	c.Assert(run.code, qt.Equals, 1)
+	c.Assert(run.stdout, qt.Contains, `column "flag" declares type "boolean", which SQL Server does not have`)
+}
+
 // TestCompatRepeatedFlags_HelpNamesHowValuesAreForwarded reads the flag type
 // each repeatable flag prints, which follows the native flag it forwards to: a
 // value per occurrence (stringArray) where the native flag repeats, and a

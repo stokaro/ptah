@@ -2281,17 +2281,17 @@ func atlasEnvAwareSourceFlags(
 
 // atlasSchemaValidateSourceValueWithEnv maps one --schema-file value of
 // `schema validate`, expanding an `env://` reference through the selected
-// environment into the schema file it names. Any other value is forwarded as
-// given. An environment naming several sources, or a source that is no local
-// schema file, is refused: each value forwards to one native --schema-file,
-// which reads a file.
+// environment into the schema file it names. Any other value is mapped as
+// [atlasSchemaFileValue] maps it. An environment naming several sources, or a
+// source that is no local schema file, is refused: each value forwards to one
+// native --schema-file, which reads a file.
 func atlasSchemaValidateSourceValueWithEnv(
 	projectEnv atlassource.ProjectEnv,
 ) func(string) (string, error) {
 	return func(value string) (string, error) {
 		trimmed := strings.TrimSpace(value)
 		if !strings.HasPrefix(strings.ToLower(trimmed), "env://") {
-			return value, nil
+			return atlasSchemaFileValue(value)
 		}
 		set, err := atlassource.ClassifySet("--schema-file", []string{trimmed}, projectEnv, nil)
 		if err != nil {
@@ -2303,6 +2303,18 @@ func atlasSchemaValidateSourceValueWithEnv(
 		}
 		return atlasargs.LocalDirValue(set.Sources[0].Raw)
 	}
+}
+
+// atlasSchemaFileValue maps one --schema-file value of `schema validate` to
+// the path the native --schema-file reads: a file:// URL to its local path, as
+// --to and --dir read one, and a bare path as given. Without it the native
+// command reads the URL as a relative path and reports that `file:/x.sql`
+// does not exist.
+func atlasSchemaFileValue(value string) (string, error) {
+	if !strings.HasPrefix(strings.TrimSpace(value), "file://") {
+		return value, nil
+	}
+	return atlasargs.LocalDirValue(value)
 }
 
 // atlasSchemaTestSourceValueWithEnv maps one desired-state source URL for
@@ -2357,6 +2369,14 @@ func atlasSchemaValidateNativeCommand() *cobra.Command {
 // strict mode. There is no flag oracle for it on the community surface, so the
 // flag set is the native one, named here rather than guessed at
 // (stokaro/ptah#1711).
+// atlasSchemaFileFlag is the --schema-file flag of `schema validate`, whose
+// values are mapped by [atlasSchemaFileValue].
+func atlasSchemaFileFlag() atlasargs.Flag {
+	flag := atlasargs.NativeStringArray("schema-file", "", "YAML, HCL, or SQL desired-schema file (repeatable)", "schema-file")
+	flag.MapValue = atlasSchemaFileValue
+	return flag
+}
+
 func atlasSchemaValidateVerb() atlasVerb {
 	return atlasVerb{
 		use:        "validate",
@@ -2367,7 +2387,7 @@ func atlasSchemaValidateVerb() atlasVerb {
 		flags: []atlasargs.Flag{
 			atlasargs.NativeStringArray("dialect", "", "Target dialect to validate against (repeatable)", "dialect"),
 			atlasargs.NativeStringArray("root-dir", "", "Root directory to scan for Go entities (repeatable)", "root-dir"),
-			atlasargs.NativeStringArray("schema-file", "", "YAML, HCL, or SQL desired-schema file (repeatable)", "schema-file"),
+			atlasSchemaFileFlag(),
 			atlasargs.NativeString("server-version", "", "Server version whose capability preset one target is validated against", "server-version"),
 		},
 	}
