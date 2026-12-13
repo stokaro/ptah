@@ -156,19 +156,7 @@ func TestReadViews_CarriesTheBodyRatherThanTheStatement(t *testing.T) {
 // an empty view.
 func TestReadViews_RecordsAViewItHoldsNoDefinitionOf(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
-		if !strings.Contains(query, "FROM sys.views") {
-			return dbtest.QueryResult{}, nil
-		}
-		return dbtest.QueryResult{
-			Columns: []string{"schema_name", "view_name", "definition", "is_encrypted"},
-			Rows: [][]driver.Value{
-				{"shop", "hidden", nil, int64(0)},
-				{"shop", "locked", nil, int64(1)},
-				{"shop", "paid_orders", "CREATE VIEW shop.paid_orders AS SELECT id FROM shop.orders;", int64(0)},
-			},
-		}, nil
-	})
+	db := dbtest.Open(t, answeringUnreadableViews)
 	reader := NewSQLServerReader(db.SQL, "shop")
 
 	views, unread, err := reader.readViews(t.Context())
@@ -180,6 +168,23 @@ func TestReadViews_RecordsAViewItHoldsNoDefinitionOf(t *testing.T) {
 		{Schema: "shop", Name: "hidden", Reason: "the connection lacks VIEW DEFINITION on it, so the server answers no definition of it"},
 		{Schema: "shop", Name: "locked", Reason: "it is created WITH ENCRYPTION, and the server answers no definition of it"},
 	})
+}
+
+// answeringUnreadableViews is a server holding a view the connection lacks
+// VIEW DEFINITION on, an encrypted view and a view it answers the definition
+// of.
+func answeringUnreadableViews(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
+	if !strings.Contains(query, "FROM sys.views") {
+		return dbtest.QueryResult{}, nil
+	}
+	return dbtest.QueryResult{
+		Columns: []string{"schema_name", "view_name", "definition", "is_encrypted"},
+		Rows: [][]driver.Value{
+			{"shop", "hidden", nil, int64(0)},
+			{"shop", "locked", nil, int64(1)},
+			{"shop", "paid_orders", "CREATE VIEW shop.paid_orders AS SELECT id FROM shop.orders;", int64(0)},
+		},
+	}, nil
 }
 
 // answeringOneView is a server holding one view, whose OBJECT_DEFINITION is the

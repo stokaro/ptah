@@ -267,7 +267,7 @@ func TestSchemaValidateResolvesAnEnvReferenceSource_FailurePath(t *testing.T) {
 			out, err := atlastest.RunCompatCommand(t, "schema", "validate", "--dialect", "sqlite", "--schema-file", "env://src",
 				"--config", "file://"+configPath, "--env", test.env)
 
-			c.Assert(err, qt.Not(qt.IsNil))
+			c.Assert(err, qt.IsNotNil)
 			c.Assert(out+err.Error(), qt.Matches, test.want)
 		})
 	}

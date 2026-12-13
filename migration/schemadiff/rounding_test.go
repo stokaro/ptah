@@ -316,5 +316,5 @@ func TestCompareColumn_SQLServerPortableTimestampReadsValues(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.TablesModified, qt.HasLen, 1)
 	c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
-	c.Assert(diff.TablesModified[0].ColumnsModified[0].Rounding, qt.Not(qt.IsNil))
+	c.Assert(diff.TablesModified[0].ColumnsModified[0].Rounding, qt.IsNotNil)
 }
