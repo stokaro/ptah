@@ -24,6 +24,21 @@ func TestLocalDir_HappyPath(t *testing.T) {
 	c.Assert(resolved, qt.Equals, want)
 }
 
+// TestLocalDir_FileSchemeInAnyCase resolves a directory whose file scheme is
+// written in upper case to the directory it names, as a URL scheme is read
+// without regard to case.
+func TestLocalDir_FileSchemeInAnyCase(t *testing.T) {
+	c := qt.New(t)
+	baseDir := t.TempDir()
+	want, err := pathguard.ResolveWithinRoot(filepath.Join(baseDir, "migrations"), baseDir)
+	c.Assert(err, qt.IsNil)
+
+	resolved, err := atlasprojectpath.LocalDir("FILE://migrations", baseDir)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(resolved, qt.Equals, want)
+}
+
 func TestLocalDirWithQuery_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	baseDir := t.TempDir()
