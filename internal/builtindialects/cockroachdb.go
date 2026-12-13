@@ -94,6 +94,9 @@ func cockroachDB() descriptor.Dialect {
 
 		Schemas: descriptor.Schemas{
 			Selection: descriptor.SchemaSelectionSearchPath, Implicit: true,
+			// CockroachDB reads a name through the search path as PostgreSQL does;
+			// not measured on its own server.
+			BareReferenceInSessionSchema: true,
 			// Measured on CockroachDB v26.4.2: the table keeps its row.
 			MoveTable: "ALTER TABLE {table} SET SCHEMA {schema}",
 		},

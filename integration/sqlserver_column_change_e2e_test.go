@@ -195,9 +195,11 @@ func TestMigrationsDownRestoresASQLServerColumnUnderAServerNamedCheck_HappyPath(
 // old name the column change has dropped; over a row the CHECK refuses, it
 // stays disabled. One the declaration leaves unnamed and enabled comes back as
 // t_n_check too, and the up enables it under that name. The down drops
-// t_n_check and adds the CHECK back disabled under the name the server gave
-// it, which the down's disable names: added back unnamed, no statement could
-// name it to disable it.
+// t_n_check and adds the CHECK back without a name, so the server names it
+// again, and disables it through a lookup of the server-named CHECK of that
+// definition the add leaves enabled and not trusted. Added back under the
+// name read, it holds a name the server did not give it, marked as chosen by
+// a user (stokaro/ptah#7461).
 func TestMigrationsDownRestoresASQLServerColumnUnderADisabledServerNamedCheck_HappyPath(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -225,7 +227,6 @@ func TestMigrationsDownRestoresASQLServerColumnUnderADisabledServerNamedCheck_Ha
 				"CREATE TABLE dbo.t (id int PRIMARY KEY, n int NULL CHECK (n > 0))",
 				"DECLARE @c sysname = (SELECT name FROM sys.check_constraints); EXEC('ALTER TABLE dbo.t NOCHECK CONSTRAINT ' + @c)",
 			}, test.rows...)...)
-			held := sqlServerConstraintStates(c, database)
 			document := sqlServerSchemaFile(c, test.document)
 			dir := c.TempDir()
 			generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "generate", "--db-url", database,
@@ -245,8 +246,7 @@ func TestMigrationsDownRestoresASQLServerColumnUnderADisabledServerNamedCheck_Ha
 
 			c.Assert(down.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", down.Stdout, down.Stderr))
 			c.Assert(sqlServerColumnType(c, database), qt.Equals, "int")
-			c.Assert(sqlServerConstraintStates(c, database), qt.DeepEquals, held)
-			c.Assert(sqlServerCheckRows(c, database), qt.DeepEquals, []string{"0 1 1 ([n]>(0))"})
+			c.Assert(sqlServerCheckRows(c, database), qt.DeepEquals, []string{"1 1 1 ([n]>(0))"})
 		})
 	}
 }

@@ -9,8 +9,9 @@ import (
 )
 
 // GeneratedDrop is a constraint whose name the server chose, found by what
-// identifies it rather than by that name: the primary key of Table, or the
-// CHECK of Table whose definition is Definition.
+// identifies it rather than by that name: the primary key of Table, the CHECK
+// of Table whose definition is Definition, or the foreign key of Table on
+// Columns that references Referenced.
 //
 // SQL Server names an unnamed constraint after its table and a hash, as
 // CK__t__n__4AB81AF0, and the hash differs in every database the same table
@@ -36,9 +37,19 @@ type GeneratedDrop struct {
 	// compared under a binary collation: under the database's, which may
 	// ignore case, ([s]='a') would match a CHECK ([s]='A') beside it.
 	Definition string
-	// State selects, among CHECKs of one definition, the one in the state
-	// it names. A table may hold two server-named CHECKs of one definition,
-	// one enabled and one disabled.
+	// Columns are a foreign key's columns in constraint order, without
+	// quotes, and select a foreign key rather than a CHECK. Referenced is the
+	// parts of the name of the table it references, without quotes. The
+	// lookup takes a foreign key of Table on exactly these columns that
+	// references that table: a table may hold one key on the same columns
+	// for each of two tables, as s1.u and dbo.u, and the twins a plan counts
+	// for it ([GeneratedDrop.Twins]) are the server-named foreign keys on the
+	// same columns to the same table.
+	Columns    []string
+	Referenced []string
+	// State selects, among CHECKs of one definition or foreign keys on one
+	// column list, the one in the state it names. A table may hold two
+	// server-named CHECKs of one definition, one enabled and one disabled.
 	State *ConstraintState
 	// Twins is how many other constraints the lookup found in the database
 	// the migration was made from, and TwinsKept how many of those the
@@ -51,7 +62,8 @@ type GeneratedDrop struct {
 	Twins, TwinsKept int
 }
 
-// ConstraintState is a CHECK's is_disabled and is_not_trusted.
+// ConstraintState is a CHECK's or a foreign key's is_disabled and
+// is_not_trusted.
 type ConstraintState struct {
 	Disabled  bool
 	Untrusted bool
@@ -87,7 +99,16 @@ func (d GeneratedDrop) batch() string {
 		prefer = " IF @own > 0 SET @name = @recorded;"
 	}
 	catalog, predicate, noun := "sys.key_constraints", "c.type = 'PK'", "primary key"
-	if !d.PrimaryKey {
+	switch {
+	case d.foreignKey():
+		declared += "@columns nvarchar(max) = " + UnicodeLiteral(quotedList(d.Columns)) +
+			", @referenced nvarchar(max) = " + UnicodeLiteral(QuoteQualifiedName(d.Referenced)) + ", "
+		catalog, noun = "sys.foreign_keys", "foreign key"
+		predicate = "c.referenced_object_id = OBJECT_ID(@referenced)" +
+			" AND (SELECT STRING_AGG(QUOTENAME(COL_NAME(k.parent_object_id, k.parent_column_id)), N',')" +
+			" WITHIN GROUP (ORDER BY k.constraint_column_id) FROM sys.foreign_key_columns AS k" +
+			" WHERE k.constraint_object_id = c.object_id) = @columns"
+	case !d.PrimaryKey:
 		declared += "@definition nvarchar(max) = " + UnicodeLiteral(d.Definition) + ", "
 		catalog, predicate, noun = "sys.check_constraints", "c.definition COLLATE Latin1_General_BIN2 = @definition", "CHECK constraint"
 	}
@@ -105,7 +126,12 @@ func (d GeneratedDrop) batch() string {
 		described += fmt.Sprintf(" with is_disabled %d and is_not_trusted %d", disabled, untrusted)
 	}
 	message := UnicodeLiteral(described+", and finds ") + ", @found, " + UnicodeLiteral("; it drops none")
-	if !d.PrimaryKey {
+	switch {
+	case d.foreignKey():
+		message = UnicodeLiteral(described+", and finds ") + ", @found, " +
+			UnicodeLiteral("; it drops none. It looks for a foreign key that references ") + ", @referenced, " +
+			UnicodeLiteral(" on the columns ") + ", @columns"
+	case !d.PrimaryKey:
 		message = UnicodeLiteral(described+", and finds ") + ", @found, " +
 			UnicodeLiteral("; it drops none. The definition it looks for is ") + ", @definition"
 	}
@@ -118,6 +144,11 @@ func (d GeneratedDrop) batch() string {
 		" THROW 50000, @message, 1; END;" + prefer +
 		" DECLARE @drop nvarchar(max) = " + UnicodeLiteral("ALTER TABLE "+qualified+" DROP CONSTRAINT ") + " + QUOTENAME(@name);" +
 		" EXEC (@drop);"
+}
+
+// foreignKey reports that d finds a foreign key.
+func (d GeneratedDrop) foreignKey() bool {
+	return !d.PrimaryKey && len(d.Columns) > 0
 }
 
 // expected is the count of constraints the lookup of d is to find: one, or
@@ -157,17 +188,25 @@ func ReadGeneratedDrop(stmt string) (GeneratedDrop, bool) {
 	if !ok {
 		return GeneratedDrop{}, false
 	}
-	drop := GeneratedDrop{Table: parts, PrimaryKey: !strings.Contains(batch, " FROM sys.check_constraints AS c ")}
+	foreignKey := strings.Contains(batch, " FROM sys.foreign_keys AS c ")
+	drop := GeneratedDrop{Table: parts, PrimaryKey: !foreignKey && !strings.Contains(batch, " FROM sys.check_constraints AS c ")}
 	drop.Name, _ = declaredLiteral(inner, "recorded")
 	kept, most, ok := expectedCounts(inner)
 	if !ok {
 		return GeneratedDrop{}, false
 	}
 	drop.TwinsKept, drop.Twins = kept, most-1
-	if !drop.PrimaryKey {
-		drop.Definition, ok = declaredLiteral(inner, "definition")
-		if !ok {
+	if foreignKey {
+		if drop.Columns, drop.Referenced, ok = readForeignKeyLookup(inner); !ok {
 			return GeneratedDrop{}, false
+		}
+	}
+	if !drop.PrimaryKey {
+		if !foreignKey {
+			drop.Definition, ok = declaredLiteral(inner, "definition")
+			if !ok {
+				return GeneratedDrop{}, false
+			}
 		}
 		disabled, hasDisabled := bitAfter(inner, "is_disabled")
 		untrusted, hasUntrusted := bitAfter(inner, "is_not_trusted")
@@ -179,6 +218,21 @@ func ReadGeneratedDrop(stmt string) (GeneratedDrop, bool) {
 		return GeneratedDrop{}, false
 	}
 	return drop, true
+}
+
+// readForeignKeyLookup reads what the foreign key form of the batch whose
+// tokens are inner looks a key up by: the columns @columns lists and the
+// table @referenced names.
+func readForeignKeyLookup(inner []lexer.Token) (columns, referenced []string, ok bool) {
+	listed, found := declaredLiteral(inner, "columns")
+	if columns, ok = parseQuotedList(listed); !found || !ok {
+		return nil, nil, false
+	}
+	named, found := declaredLiteral(inner, "referenced")
+	if referenced, ok = parseQualifiedName(named); !found || !ok {
+		return nil, nil, false
+	}
+	return columns, referenced, true
 }
 
 // declaredLiteral reads the N'...' literal the first DECLARE of @variable in

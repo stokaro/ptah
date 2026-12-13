@@ -50,8 +50,9 @@ func TestGetOrderedCreateStatements_SQLiteKeepsMutualForeignKeysInline(t *testin
 	c.Assert(sql, qt.Not(qt.Contains), "ALTER TABLE")
 }
 
-func TestGetOrderedCreateStatements_QualifiesSameSchemaForeignKeys(t *testing.T) {
-	c := qt.New(t)
+// sameSchemaReferenceDatabase declares app.users and app.orders, whose
+// user_id references users without a schema.
+func sameSchemaReferenceDatabase() *schemamodel.Database {
 	database := &schemamodel.Database{
 		Schemas: []schemamodel.Schema{{Name: "app"}},
 		Tables: []schemamodel.Table{
@@ -65,13 +66,36 @@ func TestGetOrderedCreateStatements_QualifiesSameSchemaForeignKeys(t *testing.T)
 		},
 	}
 	schemamodel.Finalize(database)
+	return database
+}
 
-	statements, err := builtin.GetOrderedCreateStatements(database, "postgres")
+// TestGetOrderedCreateStatements_QualifiesSameSchemaForeignKeys renders a
+// reference without a schema from a table of app as app.users on MySQL, which
+// reads such a reference in the referencing table's database.
+func TestGetOrderedCreateStatements_QualifiesSameSchemaForeignKeys(t *testing.T) {
+	c := qt.New(t)
+
+	statements, err := builtin.GetOrderedCreateStatements(sameSchemaReferenceDatabase(), "mysql")
 
 	c.Assert(err, qt.IsNil)
-	sql := strings.Join(statements, "\n")
-	c.Assert(sql, qt.Contains, `ALTER TABLE "app"."orders"`)
-	c.Assert(sql, qt.Contains, `REFERENCES "app"."users"("id")`)
+	c.Assert(strings.Join(statements, "\n"), qt.Contains, "REFERENCES `app`.`users`")
+}
+
+// TestGetOrderedCreateStatements_SessionSchemaReference_FailurePath refuses the
+// same document on PostgreSQL, which reads users in the session's default
+// schema, where the document declares no such table. The refusal names the
+// qualified reference that reaches app.users. Rendered as app.users, the key
+// differs from the one the next comparison reads in public, and that plan
+// moves the key (stokaro/ptah#7459).
+func TestGetOrderedCreateStatements_SessionSchemaReference_FailurePath(t *testing.T) {
+	c := qt.New(t)
+
+	statements, err := builtin.GetOrderedCreateStatements(sameSchemaReferenceDatabase(), "postgres")
+
+	c.Assert(err, qt.ErrorMatches, `invalid foreign key: field "user_id" references unknown table "users"; `+
+		`the target reads a reference without a schema in the session's default schema public, `+
+		`and the schema declares users in app: write app.users to name it`)
+	c.Assert(statements, qt.IsNil)
 }
 
 func TestGetOrderedCreateStatements_ValidatesMaterializedEmbeddedForeignKey(t *testing.T) {

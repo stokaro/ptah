@@ -21,7 +21,6 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/dialectlexer"
@@ -148,11 +147,8 @@ const maxNameLength = 128
 //     named declaration, or the name is not free ([free]), there is none,
 //     and [RefusalOf] says why.
 //   - A CHECK the forward plan added back under a name of its own comes back,
-//     on the rollback, as the declaration of the CHECK the server named has
-//     it, which [RestoredCheckNames] records the same way: unnamed, so the
-//     server names it again as the database held it, or, for one the
-//     database held disabled, under the name the server gave it, since the
-//     statement that disables it names it.
+//     on the rollback, unnamed, so the server names it again as the database
+//     held it, which [RestoredCheckNames] records the same way.
 //   - Any other CHECK comes back under its own name.
 //
 // diff is the change table belongs to: a constraint of another table can hold
@@ -198,29 +194,26 @@ func ProjectReleasedChecks(
 // RestoredCheckNames answers the pairing a rollback of the forward change of
 // table reads ([difftypes.TableDiff.ServerNamedChecks]): for each CHECK the
 // server named that a SQL Server column change of table adds back under a
-// name of its own, keyed by that name, the name prior, the declaration of the
-// table before the change, gives the CHECK; diff is the forward change table
-// belongs to. A description of a database read
-// leaves such a CHECK unnamed, and names one the server holds disabled. It
-// answers nil on any other dialect and where the change moves no such CHECK.
+// name of its own, keyed by that name, an empty name, so the rollback adds it
+// back unnamed and the server names it again, as the database held it. One
+// the database held disabled is disabled by its condition after it comes
+// back ([ast.DisableConstraintOperation.GeneratedName]): the name the server
+// gave it in the database the migration was made from is one no other
+// database gave it (stokaro/ptah#7461). diff is the forward change table
+// belongs to. It answers nil on any other dialect and where the change moves
+// no such CHECK.
 func RestoredCheckNames(
 	dialect string,
 	diff *difftypes.SchemaDiff,
 	table difftypes.TableDiff,
-	prior schemacapture.TableDeclaration,
 	semantics identifier.Semantics,
 ) map[string]string {
 	var restored map[string]string
-	for held, name := range releasedCheckNames(dialect, diff, table, semantics) {
+	for _, name := range releasedCheckNames(dialect, diff, table, semantics) {
 		if restored == nil {
 			restored = make(map[string]string)
 		}
 		restored[name] = ""
-		if slices.ContainsFunc(prior.Constraints, func(declared schemamodel.Constraint) bool {
-			return declared.ServerNamed && strings.EqualFold(declared.Type, "CHECK") && declared.Name == held
-		}) {
-			restored[name] = held
-		}
 	}
 	return restored
 }

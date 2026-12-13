@@ -280,17 +280,16 @@ func TestRenderTablesIndexesConstraintsAndDiagnostics(t *testing.T) {
 	c.Assert(parsed.Constraints, qt.HasLen, 2)
 	c.Assert(parsed.Functions, qt.HasLen, 1)
 	c.Assert(constraintByName(parsed.Constraints, "users_email_key").IncludeColumns, qt.DeepEquals, []string{"created_at"})
-	// `accounts`, not `auth.accounts`: the reference names the `accounts` block,
-	// which the same document declares in `auth`, so the schema is written once
-	// on that block instead of on every reference to it. The declaring table is
-	// in `auth` too, which is what makes the short name unambiguous to every
-	// reader of this IR -- tablelookup.ResolveReference, the one the DDL path
-	// calls, resolves it to `auth.accounts` from these same tables. Only a
-	// reference the document cannot resolve keeps its schema; see
+	// The document writes the reference as `table.accounts`, and the schema
+	// once on the `accounts` block, which it declares in `auth`. The reader
+	// writes that schema back, since a document read for no dialect may reach
+	// PostgreSQL, which reads a bare `accounts` in the session's default schema
+	// rather than in `auth`. A reference the document cannot resolve keeps its
+	// schema in the document; see
 	// TestRenderKeepsQualifiedReferenceWhenTargetTableIsAbsent.
-	c.Assert(fieldByName(parsed.Fields, "account_id").Foreign, qt.Equals, "accounts(id)")
+	c.Assert(fieldByName(parsed.Fields, "account_id").Foreign, qt.Equals, "auth.accounts(id)")
 	c.Assert(fieldByName(parsed.Fields, "account_id").ForeignKeyName, qt.Equals, "users_account_fk")
-	c.Assert(fieldByName(parsed.Fields, "team_id").Foreign, qt.Equals, "teams(id)")
+	c.Assert(fieldByName(parsed.Fields, "team_id").Foreign, qt.Equals, "auth.teams(id)")
 	c.Assert(fieldByName(parsed.Fields, "team_id").OnUpdate, qt.Equals, "CASCADE")
 }
 
@@ -387,12 +386,11 @@ func TestRender_ExplicitTableReferencePreservesStructuralIdentity(t *testing.T) 
 	c.Assert(parsed.Indexes[1].TableName, qt.Equals, "tenant.data")
 	// The two identities stay apart, which is what this test is for. The literal
 	// name keeps its quotes and its dot -- it is one name, not a qualification,
-	// and nothing shortens it. The qualified one loses the schema from the
-	// REFERENCE, because the `data` block the document declares carries it and
-	// the declaring table is in `tenant` as well; what it must not do is come
-	// back looking like the literal one.
+	// and nothing shortens it. The qualified one comes back with the schema of
+	// the `data` block the document declares, as `tenant.data`; what it must not
+	// do is come back looking like the literal one.
 	c.Assert(fieldByName(parsed.Fields, "literal_id").Foreign, qt.Equals, `"tenant.data"(literal_id)`)
-	c.Assert(fieldByName(parsed.Fields, "qualified_id").Foreign, qt.Equals, "data(qualified_id)")
+	c.Assert(fieldByName(parsed.Fields, "qualified_id").Foreign, qt.Equals, "tenant.data(qualified_id)")
 	c.Assert(parsed.Triggers, qt.HasLen, 2)
 	c.Assert(parsed.Triggers[0].Table, qt.Equals, `"tenant.data"`)
 	c.Assert(parsed.Triggers[1].Table, qt.Equals, "tenant.data")

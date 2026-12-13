@@ -266,3 +266,64 @@ func TestRunMigrationTest_AnUndroppedDatabaseIsNamedWhenALaterCaseFails(t *testi
 		})
 	}
 }
+
+// autovacuumConnected waits, up to three minutes, until an autovacuum worker
+// is connected to the case's database. The launcher visits a database once
+// per autovacuum_naptime, a minute by default. A role that is not a superuser
+// sees no backend type or user for the worker, measured on PostgreSQL 16:
+// the worker is the session of the database that belongs to no user.
+const autovacuumConnected = `DO $$
+DECLARE started timestamptz := clock_timestamp();
+BEGIN
+	LOOP
+		PERFORM pg_stat_clear_snapshot();
+		EXIT WHEN EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND usename IS NULL);
+		IF clock_timestamp() > started + interval '180 seconds' THEN
+			RAISE EXCEPTION 'waited 180 seconds for an autovacuum worker';
+		END IF;
+		PERFORM pg_sleep(0.05);
+	END LOOP;
+END $$`
+
+// TestRunMigrationTest_ACaseDatabaseIsDroppedWithAnAutovacuumWorkerConnected
+// keeps an autovacuum worker connected to the case's database when the run,
+// as a role that is not a superuser, drops it: the worker analyzes t, whose
+// index expression sleeps a second a row where it runs as another user than
+// the session's, which ANALYZE does as the table's owner in an autovacuum
+// worker, and the case's own statements do not. DROP
+// DATABASE WITH (FORCE) refuses with SQLSTATE 42501, since the role may not
+// end the worker, and the database would stay on the server. A plain DROP
+// DATABASE ends the worker itself, so the drop takes that path on the
+// refusal and the database goes.
+func TestRunMigrationTest_ACaseDatabaseIsDroppedWithAnAutovacuumWorkerConnected(t *testing.T) {
+	c := qt.New(t)
+	serverURL := dbtarget.URL(c, dbtarget.PostgreSQL16)
+	role, roleURL := createRole(c, serverURL, "CREATEDB")
+
+	report, err := dbtest.RunMigrationTest(context.Background(), dbtest.Options{
+		Runtime: must.Must(builtin.New()),
+		DBURL:   roleURL,
+		Profile: &dbtest.ProfileOptions{},
+		Cases: []dbtest.Case{{Name: "analyzed", Steps: []dbtest.Step{
+			{Name: "function", Exec: `CREATE FUNCTION slow_in_autovacuum(n integer) RETURNS integer LANGUAGE plpgsql IMMUTABLE AS $f$
+BEGIN
+	IF session_user <> current_user THEN
+		PERFORM pg_sleep(1);
+	END IF;
+	RETURN n;
+END $f$`},
+			{Name: "create", Exec: "CREATE TABLE t (id integer) WITH (autovacuum_analyze_threshold = 0, autovacuum_analyze_scale_factor = 0)"},
+			{Name: "index", Exec: "CREATE INDEX t_slow ON t (slow_in_autovacuum(id))"},
+			{Name: "fill", Exec: "INSERT INTO t SELECT g FROM generate_series(1, 300) AS g"},
+			// A session sends what it counted when it goes idle, at most once
+			// a second, and the launcher sees no changed row before that.
+			{Name: "let the counts reach the server", Exec: "SELECT pg_sleep(1.5)"},
+			{Name: "wait for the worker", Profile: true, Exec: autovacuumConnected},
+		}}},
+	})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("report: %s", report.Text()))
+	c.Assert(report.Cases[0].Warnings, qt.HasLen, 0)
+	c.Assert(scratchDatabasesOf(c, serverURL, role), qt.HasLen, 0)
+}

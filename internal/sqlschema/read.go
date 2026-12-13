@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/ast"
 	schemacoverage "ptah.run/core/coverage"
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -17,6 +18,7 @@ import (
 	"ptah.run/internal/featureselect"
 	"ptah.run/internal/parser"
 	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/tableref"
 )
 
 // Read loads a SQL desired schema into the canonical model.
@@ -146,6 +148,7 @@ func ReadWith(
 		return schemamodel.Database{}, nil, err
 	}
 	schemamodel.Finalize(&database)
+	qualifyReferencesInTheirTablesSchema(&database, dialect)
 	// Every verb that reads a declared schema, whether or not it renders or
 	// compares it, refuses two CHECKs of one name in one table. Two tables are
 	// left to the callers that know the server's dialect, since a mysql URL
@@ -157,6 +160,29 @@ func ReadWith(
 		return schemamodel.Database{}, nil, err
 	}
 	return database, statements, nil
+}
+
+// qualifyReferencesInTheirTablesSchema writes the schema of the referencing
+// table into each table constraint's foreign key reference written without
+// one, on a target that reads such a reference there rather than in the
+// session's default schema ([descriptor.Schemas.BareReferenceInSessionSchema]).
+// MySQL reads REFERENCES t of a table app.y as app.t whichever database USE
+// selected, so the document reads as the one that writes every reference with
+// its database. On SQL Server and the PostgreSQL family the reference stays as
+// written, for the target to read in the session's default schema.
+func qualifyReferencesInTheirTablesSchema(database *schemamodel.Database, dialect string) {
+	if described, _ := platform.Lookup(dialect); described.Schemas.BareReferenceInSessionSchema {
+		return
+	}
+	for i := range database.Constraints {
+		constraint := &database.Constraints[i]
+		owner, ownerOK := tableref.Parse(constraint.Table)
+		reference, referenceOK := tableref.Parse(constraint.ForeignTable)
+		if !ownerOK || !referenceOK || !owner.Qualified || reference.Qualified {
+			continue
+		}
+		constraint.ForeignTable = schemamodel.QualifyTableName(owner.Schema, reference.Name)
+	}
 }
 
 // takeNotValidAllowances hands the document's directives to the collector ctx

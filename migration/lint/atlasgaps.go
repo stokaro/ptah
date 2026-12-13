@@ -205,7 +205,7 @@ func atlasGapDroppedColumnRule() Rule {
 				// reports is reported here: MySQL's `DROP col` without the
 				// keyword, the IF EXISTS and ONLY forms, and a comma list,
 				// which stays one finding carrying every retired name.
-				subjects := withoutNewColumns(droppedColumnSubjects(stmt.Words, stmt.sourceWords), own[i])
+				subjects := withoutNewColumns(droppedColumnSubjects(file.dialect, stmt.Words, stmt.sourceWords), own[i])
 				if len(subjects) == 0 {
 					continue
 				}

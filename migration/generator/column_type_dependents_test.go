@@ -2,6 +2,7 @@ package generator_test
 
 import (
 	"cmp"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -71,7 +72,7 @@ func columnChangeStatements(nodes []ast.Node) []string {
 					ast.AlterColumnDropDefault: "drop default ", ast.AlterColumnSetDefault: "set default ",
 				}[op.Action]+op.ColumnName)
 			case *ast.DisableConstraintOperation:
-				statements = append(statements, "disable "+op.ConstraintName)
+				statements = append(statements, disableStatement(op))
 			case *ast.ValidateConstraintOperation:
 				statements = append(statements, "validate "+op.ConstraintName)
 			}
@@ -170,8 +171,8 @@ func serverNamedCheck(clause string, disabled bool) *catalog.Database {
 // the forward plan wrote; the rollback adds it back unnamed, as the database
 // held it. One the database holds disabled comes back disabled as t_n_check,
 // and the validation the enabled declaration asks for names t_n_check; its
-// rollback adds it back under the name the server gave it, the one the
-// rollback's disable names. One the declaration names t_n_check and disables
+// rollback adds it back unnamed and disables it by its condition, since the
+// server names it again where the rollback runs (stokaro/ptah#7461). One the declaration names t_n_check and disables
 // is added under that name rather than renamed, since the column change
 // dropped the name a rename would start from.
 func TestColumnTypeChangeUnderAServerNamedCheck_HappyPath(t *testing.T) {
@@ -191,13 +192,13 @@ func TestColumnTypeChangeUnderAServerNamedCheck_HappyPath(t *testing.T) {
 		{
 			name: "disabled", disabled: true, column: "n > 1",
 			forward:  []string{"drop CK__t__n__4AB81AF0", "alter n", "add t_n_check unchecked", "disable t_n_check", "validate t_n_check"},
-			rollback: []string{"drop t_n_check", "alter n", "add CK__t__n__4AB81AF0 unchecked", "disable CK__t__n__4AB81AF0"},
+			rollback: []string{"drop t_n_check", "alter n", "add (unnamed) unchecked", "disable unnamed CHECK n > 1"},
 		},
 		{
 			name: "disabled and declared disabled as t_n_check", disabled: true,
 			declared: []schemamodel.Constraint{{Name: "t_n_check", CheckExpression: "n > 1", Disabled: true}},
 			forward:  []string{"drop CK__t__n__4AB81AF0", "alter n", "add t_n_check unchecked", "disable t_n_check"},
-			rollback: []string{"drop t_n_check", "alter n", "add CK__t__n__4AB81AF0 unchecked", "disable CK__t__n__4AB81AF0"},
+			rollback: []string{"drop t_n_check", "alter n", "add (unnamed) unchecked", "disable unnamed CHECK n > 1"},
 		},
 	}
 	for _, test := range tests {
@@ -1115,6 +1116,286 @@ func TestColumnNullabilityChangeUnderAKey_FailurePath(t *testing.T) {
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, test.want)
 			c.Assert(plan, qt.IsNil)
+		})
+	}
+}
+
+// widenedKeyTables holds `u (code nvarchar(10))`, keyed on code, and `t (id,
+// code nvarchar(10))` with a foreign key the server named from t.code to
+// u.code, in the state given, read as the SQL Server reader reads them; and
+// declares both columns nvarchar(20), with the foreign key unnamed.
+func widenedKeyTables(disabled bool) (*schemamodel.Database, *catalog.Database) {
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{
+			{StructName: "U", Name: "u", PrimaryKey: []string{"code"}},
+			{StructName: "T", Name: "t", PrimaryKey: []string{"id"}},
+		},
+		Fields: []schemamodel.Field{
+			{StructName: "U", Name: "code", Type: "nvarchar(20)", Primary: true},
+			{StructName: "T", Name: "id", Type: "int", Primary: true},
+			{StructName: "T", Name: "code", Type: "nvarchar(20)", Nullable: true, Foreign: "u(code)"},
+		},
+	}
+	current := &catalog.Database{
+		Tables: []catalog.Table{
+			{Name: "u", Columns: []catalog.Column{
+				{Name: "code", DataType: "NVARCHAR", ColumnType: "NVARCHAR(10)", IsNullable: "NO", IsPrimaryKey: true, TypeIsDeclaredText: true},
+			}},
+			{Name: "t", Columns: []catalog.Column{
+				{Name: "id", DataType: "INT", ColumnType: "INT", IsNullable: "NO", IsPrimaryKey: true, TypeIsDeclaredText: true},
+				{Name: "code", DataType: "NVARCHAR", ColumnType: "NVARCHAR(10)", IsNullable: "YES", TypeIsDeclaredText: true},
+			}},
+		},
+		Constraints: []catalog.Constraint{{
+			Name: "FK__t__code__4AB81AF0", TableName: "t", Type: "FOREIGN KEY", ColumnName: "code", ColumnNames: []string{"code"},
+			ForeignTable: new("u"), ForeignColumn: new("code"), ForeignColumns: []string{"code"},
+			GeneratedName: true, Disabled: disabled, NotValid: disabled,
+		}},
+	}
+	return desired, current
+}
+
+// foreignKeyLookups names each foreign key drop of nodes that finds the key
+// by its columns and the table it references, as the server named it, with
+// those columns and that table, and the twins it counts and keeps where it
+// counts any.
+func foreignKeyLookups(nodes []ast.Node) []string {
+	var lookups []string
+	for _, node := range nodes {
+		alter, ok := node.(*ast.AlterTableNode)
+		if !ok {
+			continue
+		}
+		for _, operation := range alter.Operations {
+			op, ok := operation.(*ast.DropConstraintOperation)
+			if !ok || !op.ForeignKey || !op.GeneratedName {
+				continue
+			}
+			lookup := op.ConstraintName + " (" + strings.Join(op.Columns, ", ") + ") REFERENCES " + op.ForeignTable
+			if op.TwinState {
+				lookup += fmt.Sprintf(", twins %d, kept %d", op.Twins, op.TwinsKept)
+			}
+			lookups = append(lookups, lookup)
+		}
+	}
+	return lookups
+}
+
+// TestColumnTypeChangeUnderAServerNamedForeignKey_HappyPath widens t.code and
+// the key column it references, u.code, under a foreign key the server named.
+// SQL Server refuses the ALTER COLUMN of either while the key stands, with
+// error 5074, so the plan drops the key ahead of the change and adds it back
+// after, and the rollback does the same. Each drop finds the key by its
+// columns, since another database holding it named it otherwise and a drop by
+// the name read here fails there with error 3728, and each add-back leaves it
+// unnamed, so the server names it again and the next comparison pairs it with
+// the declaration. A key held disabled comes back unchecked and is disabled
+// by its definition (stokaro/ptah#7482).
+func TestColumnTypeChangeUnderAServerNamedForeignKey_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		disabled bool
+		forward  []string
+		rollback []string
+	}{
+		{
+			name:     "enabled",
+			forward:  []string{"drop FK__t__code__4AB81AF0", "alter code", "alter code", "add (unnamed)"},
+			rollback: []string{"drop FK__t__code__4AB81AF0", "alter code", "alter code", "add (unnamed)"},
+		},
+		{
+			name: "disabled", disabled: true,
+			forward: []string{
+				"drop FK__t__code__4AB81AF0", "alter code", "alter code", "add (unnamed) unchecked",
+				"disable unnamed FOREIGN KEY (code) REFERENCES u", "validate FK__t__code__4AB81AF0",
+			},
+			rollback: []string{
+				"drop FK__t__code__4AB81AF0", "alter code", "alter code", "add (unnamed) unchecked",
+				"disable unnamed FOREIGN KEY (code) REFERENCES u",
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired, current := widenedKeyTables(test.disabled)
+
+			plan := planBothWays(c, platform.SQLServer, desired, current)
+
+			c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.DeepEquals, test.forward)
+			c.Assert(foreignKeyLookups(plan.Forward.Nodes), qt.DeepEquals, []string{"FK__t__code__4AB81AF0 (code) REFERENCES u"})
+			c.Assert(columnChangeStatements(plan.Reverse.Nodes), qt.DeepEquals, test.rollback)
+			c.Assert(foreignKeyLookups(plan.Reverse.Nodes), qt.DeepEquals, []string{"FK__t__code__4AB81AF0 (code) REFERENCES u"})
+		})
+	}
+}
+
+// heldForeignKey is a foreign key from t.code to code of referenced, read
+// as the SQL Server reader reads it: referenced is u for dbo.u, whose schema
+// the reader leaves out.
+func heldForeignKey(name, referenced string, serverNamed bool) catalog.Constraint {
+	key := catalog.Constraint{
+		Name: name, TableName: "t", Type: "FOREIGN KEY", ColumnName: "code", ColumnNames: []string{"code"},
+		ForeignTable: new(referenced), ForeignColumn: new("code"), ForeignColumns: []string{"code"}, GeneratedName: serverNamed,
+	}
+	if schema, table, qualified := strings.Cut(referenced, "."); qualified {
+		key.ForeignSchema, key.ForeignTable = schema, new(table)
+	}
+	return key
+}
+
+// TestColumnTypeChangeUnderServerNamedForeignKeyTwins_HappyPath widens t.code
+// and u.code where the database holds two foreign keys the server named
+// from t.code to u.code, and the declaration one, unnamed. The declaration
+// pairs with one key and the other is removed, and the plan drops both ahead
+// of the change. The lookup of each finds both keys, which cannot be told
+// apart, so each drop counts the other as a twin the plan does not keep: the
+// first drop finds two and the second one. Counted alone, each expects one
+// and the first finds two and drops none.
+func TestColumnTypeChangeUnderServerNamedForeignKeyTwins_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	desired, current := widenedKeyTables(false)
+	current.Constraints = []catalog.Constraint{
+		heldForeignKey("FK__t__code__4AB81AF0", "u", true), heldForeignKey("FK__t__code__5BC9C9F1", "u", true),
+	}
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.DeepEquals, []string{
+		"drop FK__t__code__5BC9C9F1", "drop FK__t__code__4AB81AF0", "alter code", "alter code", "add (unnamed)",
+	})
+	c.Assert(foreignKeyLookups(plan.Forward.Nodes), qt.DeepEquals, []string{
+		"FK__t__code__5BC9C9F1 (code) REFERENCES u, twins 1, kept 0", "FK__t__code__4AB81AF0 (code) REFERENCES u, twins 1, kept 0",
+	})
+}
+
+// TestColumnTypeChangeUnderServerNamedForeignKeysToTwoTables_HappyPath
+// widens t.code where the database holds a foreign key the server named from
+// t.code to dbo.u and another to s1.u, and the declaration both, unnamed.
+// Each drop finds its key by the table it references as well as by its
+// columns, and counts no twin: the key to the other table is not one. Found
+// by the columns alone, both lookups take the key to s1.u, the second finds
+// two, and the migration stops halfway. The key to dbo.u is disabled, and the
+// declaration of the key to u takes its state, never that of the key to s1.u
+// the database lists first.
+func TestColumnTypeChangeUnderServerNamedForeignKeysToTwoTables_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	desired, current := widenedKeyTables(false)
+	desired.Tables = append(desired.Tables, schemamodel.Table{StructName: "S1U", Name: "u", Schema: "s1", PrimaryKey: []string{"code"}})
+	desired.Fields = append(desired.Fields, schemamodel.Field{StructName: "S1U", Name: "code", Type: "nvarchar(20)", Primary: true})
+	desired.Constraints = append(desired.Constraints, schemamodel.Constraint{
+		StructName: "T", Table: "t", Name: "fk_t_code_s1", NameDerived: true, Type: "FOREIGN KEY",
+		Columns: []string{"code"}, ForeignTable: "s1.u", ForeignColumns: []string{"code"},
+	})
+	current.Tables = append(current.Tables, catalog.Table{Name: "u", Schema: "s1", Columns: []catalog.Column{
+		{Name: "code", DataType: "NVARCHAR", ColumnType: "NVARCHAR(10)", IsNullable: "NO", IsPrimaryKey: true, TypeIsDeclaredText: true},
+	}})
+	toU := heldForeignKey("FK__t__code__4AB81AF0", "u", true)
+	toU.Disabled, toU.NotValid = true, true
+	current.Constraints = []catalog.Constraint{heldForeignKey("FK__t__code__5BC9C9F1", "s1.u", true), toU}
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(foreignKeyLookups(plan.Forward.Nodes), qt.DeepEquals, []string{
+		"FK__t__code__4AB81AF0 (code) REFERENCES u", "FK__t__code__5BC9C9F1 (code) REFERENCES s1.u",
+	})
+	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.Contains, "disable unnamed FOREIGN KEY (code) REFERENCES u")
+	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.Not(qt.Contains), "disable unnamed FOREIGN KEY (code) REFERENCES s1.u")
+}
+
+// TestColumnTypeChangeUnderAUserNamedKeyBesideAServerNamedTwin_HappyPath
+// widens t.code and u.code where the database holds fk_t_code, the name the
+// declaration derives for its unnamed foreign key, named by its author, and
+// beside it a foreign key the server named on the same columns. The
+// declaration pairs with fk_t_code by name and the server-named key is
+// removed, so the plan drops fk_t_code by its name and the other by its
+// lookup, and adds fk_t_code back under its name. Found by its columns, the
+// declaration's key resolves to the server-named one, both drops take it, and
+// fk_t_code is never dropped.
+func TestColumnTypeChangeUnderAUserNamedKeyBesideAServerNamedTwin_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	desired, current := widenedKeyTables(false)
+	current.Constraints = []catalog.Constraint{
+		heldForeignKey("fk_t_code", "u", false), heldForeignKey("FK__t__code__4AB81AF0", "u", true),
+	}
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.DeepEquals, []string{
+		"drop FK__t__code__4AB81AF0", "drop fk_t_code", "alter code", "alter code", "add fk_t_code",
+	})
+	c.Assert(foreignKeyLookups(plan.Forward.Nodes), qt.DeepEquals, []string{"FK__t__code__4AB81AF0 (code) REFERENCES u"})
+}
+
+// TestColumnTypeChangeUnderAKeyDeclaredByTheServersName_HappyPath widens
+// t.code where the database holds two foreign keys the server named on it to
+// u, and the declaration names one of them, FK__t__code__4AB81AF0, and leaves
+// another unnamed. The named declaration takes its key by name; the unnamed one
+// takes the other key, never the one already taken, so each key is dropped
+// once. Taking the first key again, the plan drops it twice and the second
+// lookup finds none.
+func TestColumnTypeChangeUnderAKeyDeclaredByTheServersName_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	desired, current := widenedKeyTables(false)
+	desired.Constraints = []schemamodel.Constraint{{
+		Name: "FK__t__code__4AB81AF0", Type: "FOREIGN KEY", Table: "t", Columns: []string{"code"},
+		ForeignTable: "u", ForeignColumns: []string{"code"},
+	}}
+	current.Constraints = []catalog.Constraint{
+		heldForeignKey("FK__t__code__4AB81AF0", "u", true), heldForeignKey("FK__t__code__5BC9C9F1", "u", true),
+	}
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(foreignKeyLookups(plan.Forward.Nodes), qt.DeepEquals, []string{
+		"FK__t__code__4AB81AF0 (code) REFERENCES u, twins 1, kept 0", "FK__t__code__5BC9C9F1 (code) REFERENCES u, twins 1, kept 0",
+	})
+}
+
+// TestRemovalOfServerNamedForeignKeysOnOneColumn_HappyPath removes, with no
+// column change, the foreign keys the server named from t.code. Two keys to
+// one table are twins the lookup cannot tell apart, so each removal counts
+// the other and keeps none. A key to s1.u beside a key to dbo.u is not a twin:
+// the lookup finds each by the table it references, so neither counts the
+// other, and counted as twins each would expect a key the lookup never finds.
+func TestRemovalOfServerNamedForeignKeysOnOneColumn_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		held []catalog.Constraint
+		want []string
+	}{
+		{
+			name: "twins to one table",
+			held: []catalog.Constraint{heldForeignKey("FK__t__code__4AB81AF0", "u", true), heldForeignKey("FK__t__code__5BC9C9F1", "u", true)},
+			want: []string{
+				"FK__t__code__4AB81AF0 (code) REFERENCES u, twins 1, kept 0", "FK__t__code__5BC9C9F1 (code) REFERENCES u, twins 1, kept 0",
+			},
+		},
+		{
+			name: "keys to two tables",
+			held: []catalog.Constraint{heldForeignKey("FK__t__code__4AB81AF0", "u", true), heldForeignKey("FK__t__code__5BC9C9F1", "s1.u", true)},
+			want: []string{"FK__t__code__4AB81AF0 (code) REFERENCES u", "FK__t__code__5BC9C9F1 (code) REFERENCES s1.u"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired, current := widenedKeyTables(false)
+			desired.Fields = []schemamodel.Field{
+				{StructName: "U", Name: "code", Type: "nvarchar(10)", Primary: true},
+				{StructName: "T", Name: "id", Type: "int", Primary: true},
+				{StructName: "T", Name: "code", Type: "nvarchar(10)", Nullable: true},
+				{StructName: "S1U", Name: "code", Type: "nvarchar(10)", Primary: true},
+			}
+			desired.Tables = append(desired.Tables, schemamodel.Table{StructName: "S1U", Name: "u", Schema: "s1", PrimaryKey: []string{"code"}})
+			current.Tables = append(current.Tables, catalog.Table{Name: "u", Schema: "s1", Columns: []catalog.Column{
+				{Name: "code", DataType: "NVARCHAR", ColumnType: "NVARCHAR(10)", IsNullable: "NO", IsPrimaryKey: true, TypeIsDeclaredText: true},
+			}})
+			current.Constraints = test.held
+
+			plan := planBothWays(c, platform.SQLServer, desired, current)
+
+			c.Assert(foreignKeyLookups(plan.Forward.Nodes), qt.DeepEquals, test.want)
 		})
 	}
 }

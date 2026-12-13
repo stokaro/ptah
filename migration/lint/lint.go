@@ -413,6 +413,23 @@ type Options struct {
 	// describes reads Baseline instead.
 	GeneratedAtStart []lintext.BaselineColumn
 
+	// ConstraintsAtStart carries the named constraints a live database
+	// reports for the version about to run, for a run that reads no starting
+	// state: the apply gate of `ptah migrations up` passes the target's under
+	// the first pending version. Only the constraint drop rules read it, to
+	// tell a constraint a migration drops and adds back as it was from one it
+	// changes or loses ([lintext.BaselineConstraint]). A version Baseline
+	// describes reads BaselineConstraints instead.
+	ConstraintsAtStart []lintext.BaselineConstraint
+
+	// DefaultSchemaAtStart is the schema whose tables the read of
+	// ConstraintsAtStart wrote without a schema
+	// ([lintext.Baseline.DefaultSchema]), and SearchPathAtStart the schemas
+	// the target resolves a table written without one in
+	// ([lintext.Baseline.SearchPath]).
+	DefaultSchemaAtStart string
+	SearchPathAtStart    []string
+
 	// BaselineDependents carries what reads each column in the state a version
 	// starts from, for the rule that reports a drop by naming what breaks.
 	//
@@ -447,6 +464,13 @@ type Options struct {
 	// Baseline. They type a DROP CONSTRAINT that names a constraint and not
 	// its kind. See [lintext.BaselineConstraint].
 	BaselineConstraints []lintext.BaselineConstraint
+
+	// BaselineDefaultSchema is the schema whose tables the dev read of the
+	// baseline wrote without a schema ([lintext.Baseline.DefaultSchema]), and
+	// BaselineSearchPath the schemas the dev server resolves a table written
+	// without one in ([lintext.Baseline.SearchPath]).
+	BaselineDefaultSchema string
+	BaselineSearchPath    []string
 
 	// BaselineRead lists the versions whose starting state the caller read,
 	// normally every version [Analysis.BaselineVersions] asked for, with the

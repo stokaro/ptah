@@ -5,9 +5,12 @@ package tablelookup
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/tableref"
@@ -44,25 +47,120 @@ func Declared(tables []schemamodel.Table, reference string) (int, error) {
 		ptaherr.ErrInvalidAttributeValue, reference, strings.Join(schemas, " and "))
 }
 
+// Scope is how a target reads the table a foreign key references.
+type Scope struct {
+	// DefaultSchema is the schema the target creates a table declared
+	// without one in, and empty for a dialect with none.
+	DefaultSchema string
+	// BareInSession reports that the target reads a reference written
+	// without a schema along the session's search path, whichever schema
+	// holds the referencing table
+	// ([descriptor.Schemas.BareReferenceInSessionSchema]).
+	BareInSession bool
+	// SearchPath is the schemas the session resolves a name without a schema
+	// in, in the order it tries them ([identifier.Semantics.SearchPath]).
+	// Empty takes DefaultSchema alone.
+	SearchPath []string
+	// CaseInsensitive reports that the target compares the names of schemas
+	// and tables without regard to case when it resolves a reference, as SQL
+	// Server does under a case-insensitive catalog collation
+	// ([caseInsensitiveCatalog]).
+	CaseInsensitive bool
+}
+
+// ScopeOf is the scope of dialect. defaultSchema is the default schema the
+// session reported, where the caller read it from a connection; empty takes
+// the dialect's fixed one, which is the session's unless the connection
+// names another.
+func ScopeOf(dialect, defaultSchema string) Scope {
+	described, _ := platform.Lookup(dialect)
+	offline := identifier.ForDialect(dialect)
+	return Scope{
+		DefaultSchema:   cmp.Or(defaultSchema, offline.DefaultSchema),
+		BareInSession:   described.Schemas.BareReferenceInSessionSchema,
+		CaseInsensitive: caseInsensitiveCatalog(offline),
+	}
+}
+
+// SessionScopeOf is [ScopeOf] for the session semantics a connection
+// reported, its search path and catalog collation included.
+func SessionScopeOf(dialect string, semantics identifier.Semantics) Scope {
+	scope := ScopeOf(dialect, semantics.DefaultSchema)
+	scope.SearchPath = slices.Clone(semantics.SearchPath)
+	if semantics.TableNames != "" {
+		scope.CaseInsensitive = caseInsensitiveCatalog(semantics)
+	}
+	return scope
+}
+
+// caseInsensitiveCatalog reports a target whose catalog compares names by a
+// collation that ignores case: one that compares names under its catalog's
+// collation, as SQL Server does, where the collation is not case-sensitive
+// (_CS) or binary (_BIN, _BIN2). Where no collation was read, as offline, it
+// takes the one SQL Server installs by default, SQL_Latin1_General_CP1_CI_AS,
+// which ignores case.
+func caseInsensitiveCatalog(semantics identifier.Semantics) bool {
+	if semantics.TableNames != identifier.ComparisonCatalogUnknown && semantics.TableNames != identifier.ComparisonCatalogResolved {
+		return false
+	}
+	collation := strings.ToUpper(semantics.CatalogCollation)
+	return !strings.Contains(collation, "_CS") && !strings.Contains(collation, "_BIN")
+}
+
+// sameName reports whether the target reads a and b, names of schemas or
+// tables, as one name.
+func (s Scope) sameName(a, b string) bool {
+	if s.CaseInsensitive {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// path is the schemas s resolves a name without a schema in, in order: the
+// search path, or the default schema alone where none was reported.
+func (s Scope) path() []string {
+	if len(s.SearchPath) == 0 {
+		return []string{s.DefaultSchema}
+	}
+	return s.SearchPath
+}
+
 // ResolveReference returns the canonical identity of a referenced table when
-// the reference can be resolved without guessing.
+// the reference can be resolved without guessing: the qualified name of the
+// declared table the target reads it as, or else the reference as written.
+// It decides which declared table a key depends on, never the text a plan
+// writes ([WrittenReference]).
 //
-// defaultSchema is the schema the dialect places a table declared without one
-// in, and empty for a dialect with none. A table declared without a schema
-// and a reference that names defaultSchema are one table: SQL Server creates
-// u in dbo, so REFERENCES dbo.u finds it. A table declared in defaultSchema
-// under that name is preferred, and a reference written without a schema from
-// a table declared without one looks in defaultSchema first too.
-func ResolveReference(tables []schemamodel.Table, current schemamodel.Table, reference, defaultSchema string) string {
+// A table declared without a schema and a reference that names
+// scope.DefaultSchema are one table: SQL Server creates u in dbo, so
+// REFERENCES dbo.u finds it. A table declared in the default schema under
+// that name is preferred.
+//
+// A reference written without a schema is read as the target reads it.
+// Where scope.BareInSession holds, that is the first schema of the search
+// path that declares the table, a table declared without a schema being of
+// the default schema, and no other: SQL Server reads REFERENCES u from a
+// table of s1 as dbo.u beside a table s1.u, and a session whose default
+// schema is app and holds no u reads it as dbo.u too. Elsewhere the
+// referencing table's own schema is looked in first, and then any single
+// table of that name.
+func ResolveReference(tables []schemamodel.Table, current schemamodel.Table, reference string, scope Scope) string {
 	ref, ok := tableref.Parse(reference)
 	if !ok {
 		return reference
 	}
+	defaultSchema := scope.DefaultSchema
 	if ref.Qualified {
-		if resolved, found := declaredInDefaultSchema(tables, ref, defaultSchema); found {
+		if resolved, found := declaredInDefaultSchema(tables, ref, scope); found {
 			return resolved
 		}
 		return schemamodel.QualifyTableName(ref.Schema, ref.Name)
+	}
+	if scope.BareInSession {
+		if resolved, found := alongSearchPath(tables, ref.Name, scope); found {
+			return resolved
+		}
+		return reference
 	}
 
 	for _, table := range tables {
@@ -87,24 +185,90 @@ func ResolveReference(tables []schemamodel.Table, current schemamodel.Table, ref
 	return reference
 }
 
-// declaredInDefaultSchema finds the table a reference qualified with
-// defaultSchema names: the one declared in that schema, or else the one
+// WrittenReference is the reference a plan writes for the table reference
+// names from current. Where scope.BareInSession holds, it is the reference
+// as declared: written without a schema, the target reads it in the
+// session's default schema, as it reads the declaration, and written with
+// one, it names that schema whatever the session's default is. REFERENCES
+// dbo.u stays dbo.u for a table u declared without a schema, since a session
+// whose default schema is not dbo creates u elsewhere. Elsewhere it is the
+// declared table [ResolveReference] finds.
+func WrittenReference(tables []schemamodel.Table, current schemamodel.Table, reference string, scope Scope) string {
+	ref, ok := tableref.Parse(reference)
+	if !ok || !scope.BareInSession {
+		return ResolveReference(tables, current, reference, scope)
+	}
+	return schemamodel.QualifyTableName(ref.Schema, ref.Name)
+}
+
+// SessionSchemaHint is the clause a refusal of reference as naming no
+// declared table adds where scope reads a reference without a schema in the
+// session's default schema and the document declares a table of that name in
+// another schema: it names the qualified reference that reaches that table.
+// It is empty otherwise.
+//
+// The clause names the schemas the session resolves the reference in, in
+// order: the default schema alone, or the search path a connection reported,
+// such as app, dbo for a SQL Server user whose default schema is app.
+func SessionSchemaHint(tables []schemamodel.Table, reference string, scope Scope) string {
+	ref, ok := tableref.Parse(reference)
+	if !ok || ref.Qualified || !scope.BareInSession {
+		return ""
+	}
+	path := scope.path()
+	for _, table := range tables {
+		if !scope.sameName(table.Name, ref.Name) || table.Schema == "" ||
+			slices.ContainsFunc(path, func(schema string) bool { return scope.sameName(schema, table.Schema) }) {
+			continue
+		}
+		where := fmt.Sprintf("in the session's default schema %s", cmp.Or(scope.DefaultSchema, "of the connection"))
+		if len(path) > 1 {
+			where = "in the schemas of the session's search path, " + strings.Join(path, ", ") + ", in that order"
+		}
+		return fmt.Sprintf("; the target reads a reference without a schema %s, "+
+			"and the schema declares %s in %s: write %s to name it", where, ref.Name, table.Schema, table.QualifiedName())
+	}
+	return ""
+}
+
+// alongSearchPath finds the declared table named name in the first schema of
+// scope's search path that declares one, a table declared without a schema
+// being of the default schema. Names compare as the target compares them
+// ([Scope.CaseInsensitive]).
+func alongSearchPath(tables []schemamodel.Table, name string, scope Scope) (string, bool) {
+	for _, schema := range scope.path() {
+		if resolved, found := declaredInDefaultSchema(tables, tableref.Ref{Schema: schema, Name: name, Qualified: true}, scope); found {
+			return resolved, true
+		}
+		for _, table := range tables {
+			if schema != "" && scope.sameName(table.Schema, schema) && scope.sameName(table.Name, name) {
+				return table.QualifiedName(), true
+			}
+		}
+	}
+	return "", false
+}
+
+// declaredInDefaultSchema finds the table a reference qualified with scope's
+// default schema names: the one declared in that schema, or else the one
 // declared without a schema, which the dialect places there. found is false
-// for a reference to another schema and when neither is declared.
-func declaredInDefaultSchema(tables []schemamodel.Table, ref tableref.Ref, defaultSchema string) (string, bool) {
-	if defaultSchema == "" || ref.Schema != defaultSchema {
+// for a reference to another schema and when neither is declared. Names
+// compare as the target compares them ([Scope.CaseInsensitive]).
+func declaredInDefaultSchema(tables []schemamodel.Table, ref tableref.Ref, scope Scope) (string, bool) {
+	defaultSchema := scope.DefaultSchema
+	if defaultSchema == "" || !scope.sameName(ref.Schema, defaultSchema) {
 		return "", false
 	}
 	unqualified := ""
 	for _, table := range tables {
-		if table.Name != ref.Name {
+		if !scope.sameName(table.Name, ref.Name) {
 			continue
 		}
-		switch table.Schema {
-		case defaultSchema:
-			return table.QualifiedName(), true
-		case "":
+		switch {
+		case table.Schema == "":
 			unqualified = table.QualifiedName()
+		case scope.sameName(table.Schema, defaultSchema):
+			return table.QualifiedName(), true
 		}
 	}
 	return unqualified, unqualified != ""

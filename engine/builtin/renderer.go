@@ -1524,7 +1524,14 @@ func ValidateSchemaWithCapabilities(
 	return result.Err(renderTarget(dialect))
 }
 
-func validateSchemaWithCapabilities(ctx context.Context, runtime featureplan.DeclarationRuntime, r *schemamodel.Database, dialect string, caps capability.Capabilities) error {
+func validateSchemaWithCapabilities(
+	ctx context.Context,
+	runtime featureplan.DeclarationRuntime,
+	r *schemamodel.Database,
+	dialect string,
+	caps capability.Capabilities,
+	identifiers identifier.Semantics,
+) error {
 	if _, err := NewRendererWithCapabilities(dialect, caps); err != nil {
 		return err
 	}
@@ -1535,7 +1542,7 @@ func validateSchemaWithCapabilities(ctx context.Context, runtime featureplan.Dec
 			Message: "cannot validate a nil database schema",
 		}
 	}
-	prepared, err := prepareDatabaseForRendering(r, dialect, caps)
+	prepared, err := prepareDatabaseForRendering(r, dialect, caps, referenceScope(dialect, identifiers))
 	if err != nil {
 		return err
 	}
@@ -1660,7 +1667,7 @@ func orderedCreateStatements(
 	if err != nil {
 		return nil, err
 	}
-	database, err := prepareDatabaseForRendering(r, dialect, caps)
+	database, err := prepareDatabaseForRendering(r, dialect, caps, referenceScope(dialect, request.Identifiers))
 	if err != nil {
 		return nil, err
 	}
@@ -1692,6 +1699,7 @@ func prepareDatabaseForRendering(
 	database *schemamodel.Database,
 	dialect string,
 	caps capability.Capabilities,
+	references tablelookup.Scope,
 ) (schemamodel.Database, error) {
 	// The declared scope is resolved before anything else looks at the schema.
 	// An object this target was not declared for is not part of the desired
@@ -1765,7 +1773,7 @@ func prepareDatabaseForRendering(
 	if hasForeignKeys && !caps.Has(capability.ForeignKeys) {
 		return schemamodel.Database{}, foreignKeysUnsupportedError(dialect)
 	}
-	if err := validateSchemaForeignKeys(prepared, dialect, caps); err != nil {
+	if err := validateSchemaForeignKeys(prepared, dialect, caps, references); err != nil {
 		return schemamodel.Database{}, err
 	}
 	if hasForeignKeys {
@@ -3006,7 +3014,7 @@ func mysqlForeignKeyTableParticipants(database schemamodel.Database, defaultSche
 			database.Tables,
 			*owner,
 			schemaprep.ParseForeignKeyReference(field.Foreign).Table,
-			defaultSchema,
+			tablelookup.Scope{DefaultSchema: defaultSchema},
 		))
 	}
 	for _, constraint := range database.Constraints {
@@ -3015,7 +3023,7 @@ func mysqlForeignKeyTableParticipants(database schemamodel.Database, defaultSche
 		}
 		owner := constraintOwnerTable(database.Tables, constraint)
 		add(owner)
-		add(referencedTable(database.Tables, *owner, constraint.ForeignTable, defaultSchema))
+		add(referencedTable(database.Tables, *owner, constraint.ForeignTable, tablelookup.Scope{DefaultSchema: defaultSchema}))
 	}
 	return participants
 }
@@ -3126,11 +3134,13 @@ func validateSchemaForeignKeys(
 	database schemamodel.Database,
 	dialect string,
 	caps capability.Capabilities,
+	references tablelookup.Scope,
 ) error {
 	validation := foreignKeyValidation{
 		database:      database,
 		dialect:       dialect,
 		caps:          caps,
+		references:    references,
 		fields:        schemamodel.WithParentColumns(database.Tables, schemamodel.ProcessEmbeddedFields(database.EmbeddedFields, database.Fields)),
 		explicitNames: make(map[string]map[string]struct{}),
 	}
@@ -3152,9 +3162,13 @@ func validateSchemaForeignKeys(
 // share: the schema, its target, and the key names the keys already checked
 // have taken. The field half runs first, so its keys claim their names first.
 type foreignKeyValidation struct {
-	database      schemamodel.Database
-	dialect       string
-	caps          capability.Capabilities
+	database schemamodel.Database
+	dialect  string
+	caps     capability.Capabilities
+	// references is how the target reads the table a key references: the
+	// session's search path and catalog collation where a connection
+	// reported them ([referenceScope]).
+	references    tablelookup.Scope
 	fields        []schemamodel.Field
 	explicitNames map[string]map[string]struct{}
 }
@@ -3180,15 +3194,16 @@ func (v foreignKeyValidation) fieldKeys() ([]foreignKeyBinding, error) {
 			return nil, invalidSchemaForeignKeyError(v.dialect, err.Error())
 		}
 		reference := schemaprep.ParseForeignKeyReference(field.Foreign)
-		target := referencedTable(v.database.Tables, *owner, reference.Table, identifier.ForDialect(v.dialect).DefaultSchema)
-		if target == nil && referencesUndescribedSchema(v.database, v.dialect, reference.Table) {
+		target := referencedTable(v.database.Tables, *owner, reference.Table, v.references)
+		if target == nil && referencesUndescribedSchema(v.database, v.dialect, reference.Table, v.references) {
 			continue
 		}
 		if target == nil {
 			return nil, invalidSchemaForeignKeyError(
 				v.dialect,
 				fmt.Sprintf("field %q references unknown table %q", field.Name, reference.Table)+
-					sqlident.NamesakeHint(v.dialect, "table", reference.Table, tableNames(v.database.Tables)),
+					sqlident.NamesakeHint(v.dialect, "table", reference.Table, tableNames(v.database.Tables))+
+					tablelookup.SessionSchemaHint(v.database.Tables, reference.Table, v.references),
 			)
 		}
 		referencedColumns := reference.ReferencedColumns()
@@ -3245,15 +3260,16 @@ func (v foreignKeyValidation) constraintKeys() ([]foreignKeyBinding, error) {
 			return nil, invalidSchemaForeignKeyError(v.dialect, err.Error())
 		}
 		columns := constraint.ForeignColumnsOrDefault()
-		target := referencedTable(v.database.Tables, *owner, constraint.ForeignTable, identifier.ForDialect(v.dialect).DefaultSchema)
-		if target == nil && referencesUndescribedSchema(v.database, v.dialect, constraint.ForeignTable) {
+		target := referencedTable(v.database.Tables, *owner, constraint.ForeignTable, v.references)
+		if target == nil && referencesUndescribedSchema(v.database, v.dialect, constraint.ForeignTable, v.references) {
 			continue
 		}
 		if target == nil {
 			return nil, invalidSchemaForeignKeyError(
 				v.dialect,
 				fmt.Sprintf("constraint %q references unknown table %q", constraint.Name, constraint.ForeignTable)+
-					sqlident.NamesakeHint(v.dialect, "table", constraint.ForeignTable, tableNames(v.database.Tables)),
+					sqlident.NamesakeHint(v.dialect, "table", constraint.ForeignTable, tableNames(v.database.Tables))+
+					tablelookup.SessionSchemaHint(v.database.Tables, constraint.ForeignTable, v.references),
 			)
 		}
 		if err := validateSchemaForeignKeyColumns(
@@ -3289,9 +3305,10 @@ func (v foreignKeyValidation) constraintKeys() ([]foreignKeyBinding, error) {
 // Refusing it as an unknown table would leave `db read`, `schema inspect
 // --format sql` and `schema compare` unable to describe a schema holding such a
 // key at all. [foreignkeyscope.Outside] decides which keys those are, and the
-// comparison asks it too.
-func referencesUndescribedSchema(database schemamodel.Database, dialect, reference string) bool {
-	_, outside := foreignkeyscope.Outside(database, dialect, reference)
+// comparison asks it too. A table declared without a schema is in the default
+// schema of scope, the session's where a connection reported one.
+func referencesUndescribedSchema(database schemamodel.Database, dialect, reference string, scope tablelookup.Scope) bool {
+	_, outside := foreignkeyscope.Outside(database, dialect, reference, scope.DefaultSchema)
 	return outside
 }
 
@@ -3858,17 +3875,29 @@ func constraintOwnerTable(tables []schemamodel.Table, constraint schemamodel.Con
 	return nil
 }
 
-// referencedTable finds the declared table reference names from owner, with
-// defaultSchema the schema the dialect places a table declared without one in
-// ([tablelookup.ResolveReference]).
-func referencedTable(tables []schemamodel.Table, owner schemamodel.Table, reference, defaultSchema string) *schemamodel.Table {
-	resolved := tablelookup.ResolveReference(tables, owner, reference, defaultSchema)
+// referencedTable finds the declared table reference names from owner, as
+// the target reads it under scope ([tablelookup.ResolveReference]).
+func referencedTable(tables []schemamodel.Table, owner schemamodel.Table, reference string, scope tablelookup.Scope) *schemamodel.Table {
+	resolved := tablelookup.ResolveReference(tables, owner, reference, scope)
 	for i := range tables {
 		if tables[i].QualifiedName() == resolved {
 			return &tables[i]
 		}
 	}
 	return nil
+}
+
+// referenceScope is how dialect reads the table a foreign key references:
+// along the search path, and under the catalog collation, that identifiers
+// states where a connection reported them, and as the dialect reads it
+// offline where identifiers states no default schema and no path. A SQL
+// Server user whose default schema is app reads REFERENCES u as app.u where
+// app holds u, which the offline default schema dbo would refuse.
+func referenceScope(dialect string, identifiers identifier.Semantics) tablelookup.Scope {
+	if identifiers.DefaultSchema == "" && len(identifiers.SearchPath) == 0 {
+		return tablelookup.ScopeOf(dialect, "")
+	}
+	return tablelookup.SessionScopeOf(dialect, identifiers)
 }
 
 func invalidSchemaForeignKeyError(dialect, message string) error {

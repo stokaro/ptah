@@ -51,10 +51,20 @@ func unqualifiedTableSchema(dialect string) (string, bool) {
 // it names: `crm.missing` beside a described `crm` is a table that is not
 // there. Schemas compare as dialect compares them ([SchemaKey]), so on Oracle
 // `CRM.accounts` is a key into a described crm.
-func Outside(database schemamodel.Database, dialect, reference string) (schema string, outside bool) {
+//
+// defaultSchema is the schema the session creates a table declared without
+// one in, where the caller read it from a connection, and empty takes the
+// dialect's. A PostgreSQL session whose search_path is s2 creates such a
+// table in s2, so beside it a key into `public.u` names a schema the
+// description holds nothing of. A dialect whose description names no schema,
+// as MySQL's names no database, keeps none.
+func Outside(database schemamodel.Database, dialect, reference, defaultSchema string) (schema string, outside bool) {
 	unqualified, accepted := unqualifiedTableSchema(dialect)
 	if !accepted {
 		return "", false
+	}
+	if unqualified != "" && defaultSchema != "" {
+		unqualified = defaultSchema
 	}
 	ref, ok := tableref.Parse(reference)
 	if !ok || !ref.Qualified {

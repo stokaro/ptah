@@ -47,7 +47,7 @@ func TestPostgreSQLSchemaRenderCircularForeignKeysApplyIntegration(t *testing.T)
 type Left struct {
 	//ptah:schema:field name="id" type="BIGINT" primary="true"
 	ID int64
-	//ptah:schema:field name="right_id" type="BIGINT" foreign="right_nodes(id)" foreign_key_name="fk_cycle_left_right"
+	//ptah:schema:field name="right_id" type="BIGINT" foreign="ptah_cycle_137.right_nodes(id)" foreign_key_name="fk_cycle_left_right"
 	RightID int64
 }
 
@@ -55,7 +55,7 @@ type Left struct {
 type Right struct {
 	//ptah:schema:field name="id" type="BIGINT" primary="true"
 	ID int64
-	//ptah:schema:field name="left_id" type="BIGINT" foreign="left_nodes(id)" foreign_key_name="fk_cycle_right_left"
+	//ptah:schema:field name="left_id" type="BIGINT" foreign="ptah_cycle_137.left_nodes(id)" foreign_key_name="fk_cycle_right_left"
 	LeftID int64
 }
 `), 0o600), qt.IsNil)

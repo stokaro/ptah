@@ -22,6 +22,20 @@ type Baseline struct {
 	// Constraints are the named constraints of the same states' tables, from
 	// the same read.
 	Constraints []BaselineConstraint `json:"constraints,omitempty"`
+	// DefaultSchema is the schema the read covered whose objects the rows
+	// write without a schema ([BaselineObject.Schema]). A rule then takes a
+	// reference qualified by it, such as `dbo.t` on SQL Server, as the table
+	// a row names `t`. Empty where the host does not know it, which leaves a
+	// qualified reference to a row written without a schema unmatched.
+	DefaultSchema string `json:"default_schema,omitempty"`
+	// SearchPath is the schemas the server that held the states resolves a
+	// table written without a schema in, in the order it tries them: on SQL
+	// Server the user's default schema and then dbo, whatever schema a URL
+	// selects, and on PostgreSQL the session's search path. A rule takes such
+	// a reference as the table of the first schema that holds one, and as no
+	// table where a schema before it was not read. Empty takes DefaultSchema
+	// alone.
+	SearchPath []string `json:"search_path,omitempty"`
 	// Reads lists every version whose state the host read, a version whose
 	// state held nothing among them. A listed version with no row starts
 	// from an empty schema; a version with rows was read whether or not it
@@ -150,6 +164,45 @@ type BaselineConstraint struct {
 	// Check is a CHECK's condition as the server holds it, and empty for
 	// every other kind.
 	Check string `json:"check,omitempty"`
+	// NotValid reports a CHECK or a foreign key the server holds without
+	// having checked every row against it: one added WITH NOCHECK or
+	// disabled on SQL Server, NOT VALID on PostgreSQL, NOT VALIDATED or
+	// disabled on Oracle. An add-back that checks no row, such as SQL
+	// Server's WITH NOCHECK ADD, restores only such a constraint.
+	NotValid bool `json:"not_valid,omitempty"`
+	// ForeignSchema and ForeignTable are the table a foreign key references,
+	// as the server spells them, and ForeignColumns its referenced columns in
+	// key order. ForeignSchema follows the rule [BaselineObject.Schema]
+	// states. Empty for every other kind.
+	ForeignSchema  string   `json:"foreign_schema,omitempty"`
+	ForeignTable   string   `json:"foreign_table,omitempty"`
+	ForeignColumns []string `json:"foreign_columns,omitempty"`
+	// OnDelete and OnUpdate are a foreign key's referential actions, such as
+	// CASCADE or SET NULL. Empty, or NO ACTION in any case and with an
+	// underscore for the space, is a key without the clause.
+	OnDelete string `json:"on_delete,omitempty"`
+	OnUpdate string `json:"on_update,omitempty"`
+	// GeneratedName reports a constraint whose name the server chose,
+	// because its declaration gave none, such as SQL Server's
+	// CK__items__n__4CA06362.
+	GeneratedName bool `json:"generated_name,omitempty"`
+	// Match is a foreign key's MATCH type, FULL or PARTIAL, and empty for
+	// MATCH SIMPLE.
+	Match string `json:"match,omitempty"`
+	// NullsNotDistinct reports a unique constraint declared NULLS NOT
+	// DISTINCT, which takes two rows whose key is NULL as duplicates.
+	NullsNotDistinct bool `json:"nulls_not_distinct,omitempty"`
+	// WithoutOverlaps reports a primary key or a unique constraint whose
+	// last column is kept from overlapping, and Period a temporal foreign
+	// key.
+	WithoutOverlaps bool `json:"without_overlaps,omitempty"`
+	Period          bool `json:"period,omitempty"`
+	// Include are the columns a covering key carries beside its key columns.
+	Include []string `json:"include,omitempty"`
+	// Deferrable reports a constraint whose check a transaction may defer,
+	// and NotEnforced one the server keeps and does not check.
+	Deferrable  bool `json:"deferrable,omitempty"`
+	NotEnforced bool `json:"not_enforced,omitempty"`
 }
 
 // BaselineSubject names the statements of one file that one rule would judge

@@ -180,22 +180,22 @@ func (p *Planner) refuseColumnChangeDependents(diff *difftypes.SchemaDiff) error
 
 // heldCheckAddition adds back on table the CHECK held, under name, in the
 // state the database holds it in, and answers the name it is added under. An
-// empty name adds it unnamed, so the server names it, unless it is disabled:
-// the statement that disables it names it, so it goes back under the name it
-// held.
+// empty name adds it unnamed, so the server names it. One held disabled is
+// added without checking the rows the table holds and disabled after it: by
+// name, or for an unnamed one by its condition, since the server names it
+// where the plan runs ([ast.DisableConstraintOperation.GeneratedName]).
 func heldCheckAddition(table string, held catalog.Constraint, name string, disables bool) ([]ast.Node, string) {
 	disabled := disables && held.Disabled
-	if disabled && name == "" {
-		name = held.Name
-	}
 	nodes := []ast.Node{&ast.AlterTableNode{Name: table, Operations: []ast.AlterOperation{&ast.AddConstraintOperation{
 		Constraint: &ast.ConstraintNode{Type: ast.CheckConstraint, Name: name, Expression: *held.CheckClause},
 		Disabled:   disabled,
 	}}}}
 	if disabled {
-		nodes = append(nodes, &ast.AlterTableNode{Name: table, Operations: []ast.AlterOperation{
-			&ast.DisableConstraintOperation{ConstraintName: name},
-		}})
+		disable := &ast.DisableConstraintOperation{ConstraintName: name}
+		if name == "" {
+			disable.ConstraintName, disable.GeneratedName, disable.CheckExpression = held.Name, true, *held.CheckClause
+		}
+		nodes = append(nodes, &ast.AlterTableNode{Name: table, Operations: []ast.AlterOperation{disable}})
 	}
 	return nodes, name
 }

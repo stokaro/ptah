@@ -572,7 +572,9 @@ type User struct {
 	c.Assert(database.Constraints, qt.HasLen, 2)
 	c.Assert(database.Constraints[0].Table, qt.Equals, "auth.users")
 	c.Assert(database.Constraints[1].Table, qt.Equals, "auth.users")
-	c.Assert(database.Constraints[1].ForeignTable, qt.Equals, "auth.accounts")
+	// The reference keeps the spelling it is written with: which table a
+	// reference without a schema names is the target's to say.
+	c.Assert(database.Constraints[1].ForeignTable, qt.Equals, "accounts")
 	c.Assert(database.Indexes, qt.HasLen, 1)
 	c.Assert(database.Indexes[0].TableName, qt.Equals, "auth.users")
 	c.Assert(ownerSwitches(c, &database), qt.DeepEquals, map[string]pgpolicy.DesiredTableState{

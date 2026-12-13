@@ -26,6 +26,10 @@ const Dialect = platform.Postgres
 // accepts WITH (FORCE).
 const forceDropVersion = 130000
 
+// insufficientPrivilege is the SQLSTATE WITH (FORCE) refuses with when a
+// session connected to the database is one the role may not end.
+const insufficientPrivilege = "42501"
+
 // ErrNameNotGenerated reports a database name Drop refuses: one holding
 // anything other than lowercase ASCII letters, digits and underscores.
 var ErrNameNotGenerated = errors.New("not a generated scratch database name")
@@ -46,6 +50,13 @@ var generatedName = regexp.MustCompile(`^[a-z0-9_]+$`)
 // and a session that connects between the two statements still makes the drop
 // fail. Either way the role needs the right to end the other sessions:
 // superuser, membership in their role, or pg_signal_backend.
+//
+// WITH (FORCE) refuses with SQLSTATE 42501 when any session connected to the
+// database is one the role may not end, and an autovacuum worker is such a
+// session for a role that is not a superuser: measured on PostgreSQL 16 and
+// 13, with autovacuum_naptime at 1s, 3 and 1 drops in 60. A plain DROP
+// DATABASE ends an autovacuum worker itself, so on that refusal Drop takes
+// the path of an older server.
 func Drop(ctx context.Context, conn *dbschema.DatabaseConnection, name string) error {
 	if !generatedName.MatchString(name) {
 		return fmt.Errorf("drop database %q: %w", name, ErrNameNotGenerated)
@@ -56,10 +67,14 @@ func Drop(ctx context.Context, conn *dbschema.DatabaseConnection, name string) e
 	}
 	quoted := `"` + name + `"`
 	if version >= forceDropVersion {
-		if _, err := conn.ExecContext(ctx, "DROP DATABASE "+quoted+" WITH (FORCE)"); err != nil {
+		_, err := conn.ExecContext(ctx, "DROP DATABASE "+quoted+" WITH (FORCE)")
+		var state interface{ SQLState() string }
+		switch {
+		case err == nil:
+			return nil
+		case !errors.As(err, &state) || state.SQLState() != insufficientPrivilege:
 			return fmt.Errorf("drop database %s: %w", name, err)
 		}
-		return nil
 	}
 	// The sessions are ended one at a time, and one the role may not end is
 	// skipped: an autovacuum worker, which DROP DATABASE ends itself, or a
