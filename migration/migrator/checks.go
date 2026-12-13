@@ -80,10 +80,11 @@ func (k CheckKind) guardsValueLoss() bool {
 // whether the predicate is evaluated before or after the migration body, and
 // is [CheckPhaseBefore] when the directive names none; Kind is the class a
 // run may waive the check with, and empty for an ordinary check; Keep names
-// the type that holds every value, for a check of kind
-// [CheckKindRoundedValues] whose change takes something from a value no other
-// value can stand in for, and a failed check names it as the remedy. Keep is
-// empty for any other check.
+// the type that holds every value, or the types, such as "nchar(25) or
+// nvarchar(25)", for a check of kind [CheckKindRoundedValues] whose change
+// takes something from a value no other value can stand in for, and a failed
+// check asks to declare it. A directive that gives keep to a check of any
+// other kind is refused, since nothing would read it.
 type Check struct {
 	Name   string
 	Assert string
@@ -102,6 +103,9 @@ type Check struct {
 func (c Check) Directive() (string, error) {
 	if strings.ContainsAny(c.Name+c.Assert+c.Keep, "\r\n") {
 		return "", errors.New("a +ptah check directive is one line, and its name, assert or keep holds a line break")
+	}
+	if err := c.keepRefusal(); err != nil {
+		return "", err
 	}
 	var line strings.Builder
 	line.WriteString("-- +ptah check")
@@ -220,6 +224,9 @@ func parseCheckArgs(args, dialect string) (Check, error) {
 		return Check{}, fmt.Errorf("+ptah check kind=%s reads the rows before the body and takes no phase=%s",
 			check.Kind, CheckPhaseAfter)
 	}
+	if err := check.keepRefusal(); err != nil {
+		return Check{}, err
+	}
 	if statements := sqlutil.SplitStatementsForDialect(dialect, check.Assert); len(statements) > 1 {
 		return Check{}, fmt.Errorf("+ptah check assert must be a single statement, got %d", len(statements))
 	}
@@ -255,6 +262,23 @@ func (c *Check) set(key, value string) error {
 	return nil
 }
 
+// keepRefusal refuses a Keep on a check of any kind but
+// [CheckKindRoundedValues], naming the kind, for the directive that is read
+// and the one that is written alike. Only a failed rounded-values check asks
+// to declare a type; elsewhere keep would be read by nothing, and the author
+// would believe it was.
+func (c Check) keepRefusal() error {
+	if c.Keep == "" || c.Kind == CheckKindRoundedValues {
+		return nil
+	}
+	kind := "an ordinary check"
+	if c.Kind != "" {
+		kind = "kind=" + string(c.Kind)
+	}
+	return fmt.Errorf("+ptah check keep names the type a failed check of kind=%s asks to declare, and %s takes none",
+		CheckKindRoundedValues, kind)
+}
+
 // CheckFailedError reports a pre-migration assertion check that was not
 // satisfied, or whose assertion query could not run. It names the migration
 // version and the check so the operator can see exactly which precondition
@@ -275,8 +299,8 @@ type CheckFailedError struct {
 	// what a row holds and how the run asks to waive it.
 	Kind CheckKind
 	// Keep is the check's [Check.Keep]: the type a failed check of kind
-	// [CheckKindRoundedValues] names as the remedy, and empty where the
-	// directive names none.
+	// [CheckKindRoundedValues] asks to declare, and empty where the directive
+	// names none.
 	Keep string
 	// versionLabel names Version as its file name spells it, for an Atlas
 	// file whose version is not a number; empty otherwise.
@@ -315,7 +339,7 @@ func (e *CheckFailedError) Error() string {
 	if e.Kind == CheckKindRoundedValues {
 		how := "store values the new type keeps"
 		if e.Keep != "" {
-			how = e.Keep + ", or explicitly convert the values in a reviewed migration"
+			how = "declare " + e.Keep + " to keep every value, or explicitly convert the values in a reviewed migration"
 		}
 		if e.request != "" {
 			how += ", or ask for the change with " + e.request

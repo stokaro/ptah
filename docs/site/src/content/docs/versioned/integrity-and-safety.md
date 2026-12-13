@@ -720,7 +720,7 @@ than a silent narrowing:
 | `on_fail` | `abort` only — there is no `warn`, `skip` or `continue` |
 | `phase` | `before` (the default) or `after` the migration body |
 | `kind` | `rounded-values`, `time-zone-loss`, or no `kind` for an ordinary check |
-| `keep` | for `kind=rounded-values`, the type a failed check names as the remedy |
+| `keep` | for `kind=rounded-values`, the type or types a failed check asks to declare, such as `nchar(25) or nvarchar(25)`; refused on any other check |
 
 An assertion of any other shape fails closed before the migration runs, and so
 does a write-shaped one. On SQL Server, `NEXT VALUE FOR` is refused statically
