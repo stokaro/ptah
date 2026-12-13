@@ -358,10 +358,7 @@ func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedD
 			continue
 		}
 		held, found := generatedHeld(scope, lookup, twin)
-		barrier := i + 1
-		for barrier < len(file.Statements) && !replacesTable(&file.Statements[barrier], table) {
-			barrier++
-		}
+		barrier := tableBarrier(file, i, table)
 		restored := -1
 		for k, later := range adds {
 			if !used[k] && later.at > i && later.at < barrier && found && restores(later.add, held, scope) {
@@ -374,6 +371,17 @@ func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedD
 		}
 	}
 	return false
+}
+
+// tableBarrier is the position of the first statement of file after index
+// that may put another table under the name table ([replacesTable]), or the
+// number of statements where none does.
+func tableBarrier(file *File, index int, table string) int {
+	barrier := index + 1
+	for barrier < len(file.Statements) && !replacesTable(&file.Statements[barrier], table) {
+		barrier++
+	}
+	return barrier
 }
 
 // generatedTableRef is the table a [sqlserverexec.GeneratedDrop] names, in
@@ -457,14 +465,21 @@ func restores(add constraintRef, held lintext.BaselineConstraint, scope addBackS
 		return len(held.Columns) > 0 && slices.Equal(add.columns, normalizedIdents(held.Columns)) &&
 			!add.opaque && add.nullsNotDistinct == held.NullsNotDistinct
 	case held.Kind == lintext.BaselineForeignKey:
-		return len(held.Columns) > 0 && slices.Equal(add.columns, normalizedIdents(held.Columns)) &&
-			!add.foreign.opaque && held.ForeignTable != "" && add.foreign.table == scope.heldReferencedKey(held) &&
-			slices.Equal(add.foreign.columns, normalizedIdents(held.ForeignColumns)) &&
-			add.foreign.onDelete == referentialAction(held.OnDelete) && add.foreign.onUpdate == referentialAction(held.OnUpdate) &&
-			add.foreign.match == matchType(held.Match)
+		return restoresForeignKey(add, held, scope)
 	default:
 		return false
 	}
+}
+
+// restoresForeignKey reports whether add, a foreign key, restores held: on
+// the same columns, referencing the same table and columns, with the same
+// actions and MATCH type, and nothing after them it does not compare.
+func restoresForeignKey(add constraintRef, held lintext.BaselineConstraint, scope addBackScope) bool {
+	return len(held.Columns) > 0 && slices.Equal(add.columns, normalizedIdents(held.Columns)) &&
+		!add.foreign.opaque && held.ForeignTable != "" && add.foreign.table == scope.heldReferencedKey(held) &&
+		slices.Equal(add.foreign.columns, normalizedIdents(held.ForeignColumns)) &&
+		add.foreign.onDelete == referentialAction(held.OnDelete) && add.foreign.onUpdate == referentialAction(held.OnUpdate) &&
+		add.foreign.match == matchType(held.Match)
 }
 
 // uncomparedPart reports a held constraint with a part [restores] does not
