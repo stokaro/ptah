@@ -58,6 +58,22 @@ type addBackScope struct {
 	// MySQL does, rather than in the session's default schema
 	// ([descriptor.Schemas.BareReferenceInSessionSchema]).
 	ownerSchema bool
+	// restrictIsNoAction reports a dialect on which a RESTRICT action means
+	// what NO ACTION means ([descriptor.Comparison.RestrictIsNoAction]).
+	// MariaDB reports a key declared without an action as RESTRICT, so an
+	// add-back that writes none restores it there.
+	restrictIsNoAction bool
+}
+
+// action is a foreign key action in the spelling [referentialAction] gives
+// it, with RESTRICT read as NO ACTION where the dialect treats the two as
+// one.
+func (s addBackScope) action(spelled string) string {
+	normalized := referentialAction(spelled)
+	if normalized == "RESTRICT" && s.restrictIsNoAction {
+		return ""
+	}
+	return normalized
 }
 
 // addBackScopeOf is the scope a drop of table in file is judged in, the name
@@ -71,7 +87,10 @@ type addBackScope struct {
 // the scope holds an empty state and the name is not found.
 func addBackScopeOf(file *File, table string) (addBackScope, string, bool) {
 	described, known := platform.Lookup(file.dialect)
-	scope := addBackScope{ownerSchema: known && !described.Schemas.BareReferenceInSessionSchema}
+	scope := addBackScope{
+		ownerSchema:        known && !described.Schemas.BareReferenceInSessionSchema,
+		restrictIsNoAction: known && described.Comparison.RestrictIsNoAction,
+	}
 	switch {
 	case !file.baseline.Unread():
 		scope.state = file.baseline
@@ -665,7 +684,7 @@ func generatedForeignKeyHeld(scope addBackScope, lookup string, drop sqlserverex
 func sameKeyTarget(scope addBackScope, a, b lintext.BaselineConstraint) bool {
 	return scope.heldReferencedKey(a) == scope.heldReferencedKey(b) &&
 		slices.Equal(normalizedIdents(a.ForeignColumns), normalizedIdents(b.ForeignColumns)) &&
-		referentialAction(a.OnDelete) == referentialAction(b.OnDelete) && referentialAction(a.OnUpdate) == referentialAction(b.OnUpdate) &&
+		scope.action(a.OnDelete) == scope.action(b.OnDelete) && scope.action(a.OnUpdate) == scope.action(b.OnUpdate) &&
 		matchType(a.Match) == matchType(b.Match)
 }
 
@@ -719,7 +738,8 @@ func restoresForeignKey(add constraintRef, held lintext.BaselineConstraint, scop
 	return len(held.Columns) > 0 && slices.Equal(add.columns, normalizedIdents(held.Columns)) &&
 		!add.foreign.opaque && held.ForeignTable != "" && add.foreign.table == scope.heldReferencedKey(held) &&
 		slices.Equal(add.foreign.columns, normalizedIdents(held.ForeignColumns)) &&
-		add.foreign.onDelete == referentialAction(held.OnDelete) && add.foreign.onUpdate == referentialAction(held.OnUpdate) &&
+		scope.action(add.foreign.onDelete) == scope.action(held.OnDelete) &&
+		scope.action(add.foreign.onUpdate) == scope.action(held.OnUpdate) &&
 		add.foreign.match == matchType(held.Match)
 }
 
@@ -771,8 +791,10 @@ func sameCondition(a, b string) bool {
 }
 
 // bareCondition is condition without the spaces outside quoted spans
-// ([quotedSpans]) and without parentheses around the whole.
+// ([quotedSpans]), without parentheses around the whole, and with each name
+// in backticks that needs none written bare ([unquotedBacktickNames]).
 func bareCondition(condition string) string {
+	condition = unquotedBacktickNames(condition)
 	var b strings.Builder
 	inside := quotedSpans(condition)
 	for i, r := range condition {
@@ -785,6 +807,66 @@ func bareCondition(condition string) string {
 		text = text[1 : len(text)-1]
 	}
 	return text
+}
+
+// unquotedBacktickNames is condition with the backticks taken off each name
+// that reads the same without them: letters, digits, `_` and `$`, not
+// beginning with a digit. MySQL and MariaDB write every column of a CHECK
+// they report in backticks: for CHECK (p_id > 0), measured on MySQL 8.4 and
+// MariaDB 11.4, they report the column as `p_id`, and a column name is the
+// same name in either spelling. A name that needs its backticks keeps them,
+// and a string literal, a name in double quotes and one in brackets are
+// copied as written.
+func unquotedBacktickNames(condition string) string {
+	var b strings.Builder
+	for i := 0; i < len(condition); {
+		closing, quoted := spanClosers[condition[i]]
+		if !quoted {
+			b.WriteByte(condition[i])
+			i++
+			continue
+		}
+		end, closed := spanEnd(condition, i, closing)
+		if closed && condition[i] == '`' && bareName(condition[i+1:end-1]) {
+			b.WriteString(condition[i+1 : end-1])
+		} else {
+			b.WriteString(condition[i:end])
+		}
+		i = end
+	}
+	return b.String()
+}
+
+// spanClosers maps each character that opens a quoted span to the one that
+// closes it, as [quotedSpans] reads them.
+var spanClosers = map[byte]byte{'\'': '\'', '"': '"', '`': '`', '[': ']'}
+
+// spanEnd is the index just after the character that closes the span text
+// opens at start, a closer doubled inside it staying inside, and whether
+// one closes it: where none does, the span runs to the end of text.
+func spanEnd(text string, start int, closing byte) (int, bool) {
+	for i := start + 1; i < len(text); i++ {
+		switch {
+		case text[i] != closing:
+		case i+1 < len(text) && text[i+1] == closing:
+			i++
+		default:
+			return i + 1, true
+		}
+	}
+	return len(text), false
+}
+
+// bareName reports a name that reads the same without its backticks.
+func bareName(name string) bool {
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		letter := c == '_' || c == '$' || (c|0x20 >= 'a' && c|0x20 <= 'z')
+		if !letter && (i == 0 || c < '0' || c > '9') {
+			return false
+		}
+	}
+	return name != ""
 }
 
 // quotedSpans marks each byte of text that stands inside a quoted span, the

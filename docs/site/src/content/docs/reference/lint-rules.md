@@ -104,8 +104,11 @@ rename, so it asks for no starting state and never prints the notice.
 
 `integrity/drop-untyped-constraint`, `integrity/drop-check` and
 `integrity/drop-primary-key` read the starting state to learn whether a
-constraint the file drops and adds back comes back as it was. These drops
-stay reported:
+constraint the file drops and adds back comes back as it was. The state is
+read in the server's spelling. MariaDB reports a foreign key declared without
+an action as `RESTRICT`, which means `NO ACTION` on MySQL and MariaDB, and
+both engines report each column of a CHECK in backticks. An add-back written
+as the constraint was declared restores it. These drops stay reported:
 
 - a drop that cascades, such as `DROP CONSTRAINT p_pkey CASCADE`, since it
   also drops the foreign keys that reference the key;

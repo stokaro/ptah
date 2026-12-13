@@ -203,26 +203,47 @@ func TestMigrationsRefuseAPostgresAddBackOutsideATransaction_FailurePath(t *test
 	c.Assert(postgresSchemaCensus(c, database), qt.DeepEquals, before)
 }
 
-// TestMigrationsApplyAMySQLAddBackWithoutACheck_HappyPath applies a file
-// that drops a foreign key with DROP CONSTRAINT, which the gate blocks on,
-// changes its table and adds the key back. No statement the gate allows in
-// between can run a stored function on MySQL, so the exemption holds without
-// a transaction that rolls DDL back, and the file applies with the key on its
-// table.
-func TestMigrationsApplyAMySQLAddBackWithoutACheck_HappyPath(t *testing.T) {
-	c := qt.New(t)
-	_, database := newMySQLFamilyScratch(c, dbtarget.MySQLAdmin).database(c, "addback")
-	dir := addBackDirectory(c, database, "",
-		"CREATE TABLE p (id int PRIMARY KEY);\nCREATE TABLE ch (id int PRIMARY KEY, p_id int, CONSTRAINT fk_ch FOREIGN KEY (p_id) REFERENCES p (id));\n",
-		"ALTER TABLE ch DROP CONSTRAINT fk_ch;\nALTER TABLE ch ADD COLUMN note int;\n"+
-			"ALTER TABLE ch ADD CONSTRAINT fk_ch FOREIGN KEY (p_id) REFERENCES p (id);\n")
+// TestMigrationsApplyAMySQLFamilyAddBackWithoutACheck_HappyPath applies, on
+// MySQL and MariaDB, a file that drops a constraint with DROP CONSTRAINT,
+// which the gate blocks on, changes its table and adds the constraint back as
+// it was declared. No statement the gate allows in between can run a stored
+// function on either engine, so the exemption holds without a transaction
+// that rolls DDL back, and the file applies with the constraint on its table.
+// MariaDB reports the key's actions as RESTRICT and both engines report the
+// CHECK's column in backticks, so each row also pins that the gate reads
+// those spellings as the declaration.
+func TestMigrationsApplyAMySQLFamilyAddBackWithoutACheck_HappyPath(t *testing.T) {
+	tests := []struct {
+		name       string
+		engine     dbtarget.Engine
+		constraint string
+		declared   string
+	}{
+		{name: "a MySQL foreign key", engine: dbtarget.MySQLAdmin, constraint: "fk_ch", declared: "FOREIGN KEY (p_id) REFERENCES p (id)"},
+		{name: "a MySQL CHECK", engine: dbtarget.MySQLAdmin, constraint: "ck_ch", declared: "CHECK (p_id > 0)"},
+		{name: "a MariaDB foreign key", engine: dbtarget.MariaDBAdmin, constraint: "fk_ch", declared: "FOREIGN KEY (p_id) REFERENCES p (id)"},
+		{name: "a MariaDB CHECK", engine: dbtarget.MariaDBAdmin, constraint: "ck_ch", declared: "CHECK (p_id > 0)"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, database := newMySQLFamilyScratch(c, test.engine).database(c, "addback")
+			added := "CONSTRAINT " + test.constraint + " " + test.declared
+			dir := addBackDirectory(c, database, "",
+				"CREATE TABLE p (id int PRIMARY KEY);\nCREATE TABLE ch (id int PRIMARY KEY, p_id int, "+added+");\n",
+				"ALTER TABLE ch DROP CONSTRAINT "+test.constraint+";\nALTER TABLE ch ADD COLUMN note int;\n"+
+					"ALTER TABLE ch ADD "+added+";\n")
 
-	up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir)
+			up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir)
 
-	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
-	var held int
-	c.Assert(connectDevDialect(c, database).QueryRowContext(c.Context(),
-		"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'ch' AND CONSTRAINT_NAME = 'fk_ch'",
-	).Scan(&held), qt.IsNil)
-	c.Assert(held, qt.Equals, 1)
+			c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+			var held int
+			c.Assert(connectDevDialect(c, database).QueryRowContext(c.Context(),
+				"SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS "+
+					"WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'ch' AND CONSTRAINT_NAME = ?",
+				test.constraint,
+			).Scan(&held), qt.IsNil)
+			c.Assert(held, qt.Equals, 1)
+		})
+	}
 }
