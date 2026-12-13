@@ -193,7 +193,7 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 	if err != nil {
 		return AppliedResult{}, appliedError("schema-match", "conversion_error", "convert shadow schema", err)
 	}
-	targetSchema = revisiontable.Without(targetSchema, opts.MetadataTables)
+	targetSchema = revisiontable.WithoutOn(targetSchema, opts.MetadataTables, opts.TargetConn.Info())
 	if opts.Scope != nil {
 		targetSchema, replayed, err = opts.Scope(ctx, targetSchema, replayed)
 		if err != nil {

@@ -762,7 +762,7 @@ func (s Set) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, op
 	if err != nil {
 		return State{}, fmt.Errorf("read dev database schema: %w", err)
 	}
-	schema = WithoutRevisionTable(schema)
+	schema = WithoutRevisionTable(schema, conn.Info())
 	if opts.ValidateInspectedDatabase != nil {
 		if err := opts.ValidateInspectedDatabase(conn, names); err != nil {
 			return State{}, err
@@ -872,7 +872,10 @@ func verifyMigrationFS(fsys fs.FS) error {
 
 // WithoutRevisionTable returns a copy of schema with the Atlas revision table
 // and its indexes, constraints, and feature state removed, so replayed
-// dev-database state only exposes the migrations' own objects.
-func WithoutRevisionTable(schema *catalog.Database) *catalog.Database {
-	return revisiontable.Without(schema, []string{revisiontable.Atlas})
+// dev-database state only exposes the migrations' own objects. info is the
+// server schema was read from, whose table name rules decide whether a table
+// that differs from the revision table only in case is the revision table
+// ([revisiontable.WithoutOn]).
+func WithoutRevisionTable(schema *catalog.Database, info catalog.ServerInfo) *catalog.Database {
+	return revisiontable.WithoutOn(schema, []string{revisiontable.Atlas}, info)
 }

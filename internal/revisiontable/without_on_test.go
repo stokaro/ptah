@@ -1,0 +1,91 @@
+package revisiontable_test
+
+import (
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/catalog"
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
+	"ptah.run/internal/revisiontable"
+)
+
+// tableNames lists the names of schema's tables.
+func tableNames(schema *catalog.Database) []string {
+	names := make([]string, 0, len(schema.Tables))
+	for _, table := range schema.Tables {
+		names = append(names, table.Name)
+	}
+	return names
+}
+
+// WithoutOn removes the revision table under the server's table name rules:
+// where the server keeps table names apart by case, a table that differs from
+// the revision table only in case is a user's table and stays. Where the
+// server compares table names without regard to case, either spelling goes.
+func TestWithoutOn(t *testing.T) {
+	tests := []struct {
+		name   string
+		info   catalog.ServerInfo
+		tables []string
+		names  []string
+		want   []string
+	}{
+		{
+			name:   "ClickHouse keeps names apart by case",
+			info:   catalog.ServerInfo{Dialect: platform.ClickHouse, IdentifierSemantics: identifier.ForDialect(platform.ClickHouse)},
+			tables: []string{"schema_migrations", "Schema_Migrations", "users"},
+			names:  []string{"schema_migrations"},
+			want:   []string{"Schema_Migrations", "users"},
+		},
+		{
+			name:   "MySQL with lower_case_table_names 0",
+			info:   catalog.ServerInfo{Dialect: platform.MySQL, IdentifierSemantics: identifier.ForDialect(platform.MySQL), NameFolding: catalog.NameFoldingExact},
+			tables: []string{"schema_migrations", "Schema_Migrations"},
+			names:  []string{"schema_migrations"},
+			want:   []string{"Schema_Migrations"},
+		},
+		{
+			name:   "MySQL with lower_case_table_names 1",
+			info:   catalog.ServerInfo{Dialect: platform.MySQL, IdentifierSemantics: identifier.ForDialect(platform.MySQL), NameFolding: catalog.NameFoldingFolds},
+			tables: []string{"Schema_Migrations", "users"},
+			names:  []string{"schema_migrations"},
+			want:   []string{"users"},
+		},
+		{
+			name:   "PostgreSQL stores the quoted revision table as configured",
+			info:   catalog.ServerInfo{Dialect: platform.Postgres, IdentifierSemantics: identifier.ForDialect(platform.Postgres)},
+			tables: []string{"My_Revisions", "my_revisions"},
+			names:  []string{"My_Revisions"},
+			want:   []string{"my_revisions"},
+		},
+		{
+			name:   "Oracle compares table names without regard to case",
+			info:   catalog.ServerInfo{Dialect: platform.Oracle, IdentifierSemantics: identifier.ForDialect(platform.Oracle)},
+			tables: []string{"SCHEMA_MIGRATIONS", "users"},
+			names:  []string{"schema_migrations"},
+			want:   []string{"users"},
+		},
+		{
+			name:   "SQLite compares without regard to case",
+			info:   catalog.ServerInfo{Dialect: platform.SQLite, IdentifierSemantics: identifier.ForDialect(platform.SQLite)},
+			tables: []string{"Schema_Migrations", "users"},
+			names:  []string{"schema_migrations"},
+			want:   []string{"users"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			schema := &catalog.Database{}
+			for _, name := range test.tables {
+				schema.Tables = append(schema.Tables, catalog.Table{Name: name})
+			}
+
+			got := revisiontable.WithoutOn(schema, test.names, test.info)
+
+			c.Assert(tableNames(got), qt.DeepEquals, test.want)
+		})
+	}
+}
