@@ -17,6 +17,7 @@ import (
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/dialect/timescaledb/tsschema"
 	"ptah.run/feature/pgtype"
+	"ptah.run/feature/synonym"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/lintbaseline"
 	"ptah.run/internal/schemalineage"
@@ -455,12 +456,24 @@ func baselineDependentsOf(ctx context.Context, schema *catalog.Database, version
 		return nil, err
 	}
 	tableSchemas := tableSchemasByName(schema)
+	described, _ := platform.Lookup(dialect)
+	bases, err := synonymBases(schema, described.DefaultSchema)
+	if err != nil {
+		return nil, err
+	}
+	readTable := func(name string) (tableSchema, table string) {
+		if base, ok := bases[qualifiedKey(described.DefaultSchema, name)]; ok {
+			return base.Schema, base.Name
+		}
+		return tableSchemas[name], name
+	}
 
 	dependents := unreadViewDependents(schema.UnreadViews, version)
 	for _, edge := range schemalineage.Derive(desired).Edges {
+		tableSchema, table := readTable(edge.FromTable)
 		dependents = append(dependents, lintext.BaselineDependent{
-			Version: version, Schema: tableSchemas[edge.FromTable],
-			Table: edge.FromTable, Column: edge.FromColumn,
+			Version: version, Schema: tableSchema,
+			Table: table, Column: edge.FromColumn,
 			Dependent: edge.ToView, Kind: viewKinds[edge.Materialized],
 		})
 	}
@@ -469,9 +482,10 @@ func baselineDependentsOf(ctx context.Context, schema *catalog.Database, version
 		return nil, err
 	}
 	for _, read := range routines.Reads {
+		tableSchema, table := readTable(read.Table)
 		dependents = append(dependents, lintext.BaselineDependent{
-			Version: version, Schema: tableSchemas[read.Table],
-			Table: read.Table, Column: read.Column,
+			Version: version, Schema: tableSchema,
+			Table: table, Column: read.Column,
 			Dependent: read.ByRoutine, Kind: routineKind(read.Kind),
 		})
 	}
@@ -488,7 +502,7 @@ func unreadViewDependents(views []catalog.UnreadView, version int64) []lintext.B
 	for _, view := range views {
 		if !view.ReadsKnown {
 			dependents = append(dependents, lintext.BaselineDependent{
-				Version: version, Dependent: view.QualifiedName(), Kind: viewKinds[false],
+				Version: version, Dependent: view.ReadName(), Kind: viewKinds[false],
 				Undecided: view.Reason + ", and what it reads could not be read either",
 			})
 			continue
@@ -496,11 +510,56 @@ func unreadViewDependents(views []catalog.UnreadView, version int64) []lintext.B
 		for _, read := range view.Reads {
 			dependents = append(dependents, lintext.BaselineDependent{
 				Version: version, Schema: read.Schema, Table: read.Table, Column: read.Column,
-				Dependent: view.QualifiedName(), Kind: viewKinds[false],
+				Dependent: view.ReadName(), Kind: viewKinds[false],
 			})
 		}
 	}
 	return dependents
+}
+
+// synonymBases maps each synonym the read holds that stands for a table of
+// the same database to that table, keyed by [qualifiedKey]. A view body that
+// reads through a synonym names the synonym, and a column drop names the
+// table, so without the mapping a view reading n through s = t never reads as
+// a reader of t.n, and its drop passes with no finding. A synonym for an
+// object of another server or database, or for anything but a table, is left
+// out: a drop here does not remove what it reads.
+func synonymBases(schema *catalog.Database, defaultSchema string) (map[string]catalog.Table, error) {
+	objects, err := schema.FeatureObjects.All()
+	if err != nil {
+		return nil, err
+	}
+	tables := make(map[string]catalog.Table, len(schema.Tables))
+	for _, table := range schema.Tables {
+		tables[qualifiedKey(defaultSchema, catalog.QualifyTableName(table.Schema, table.Name))] = table
+	}
+	bases := make(map[string]catalog.Table)
+	for _, object := range objects {
+		observed, ok := object.Value.(*synonym.ObservedSynonym)
+		if !ok {
+			continue
+		}
+		target := synonym.TargetParts(observed.Target)
+		if target[0] != "" || target[1] != "" {
+			continue
+		}
+		base, ok := tables[qualifiedKey(defaultSchema, catalog.QualifyTableName(target[2], target[3]))]
+		if !ok {
+			continue
+		}
+		bases[qualifiedKey(defaultSchema, catalog.QualifyTableName(observed.Schema, observed.Name))] = base
+	}
+	return bases, nil
+}
+
+// qualifiedKey is a relation name as schema.name in lower case, with
+// defaultSchema standing for an absent schema, so the read's spelling and a
+// view body's spelling of one relation meet.
+func qualifiedKey(defaultSchema, name string) string {
+	if !strings.Contains(name, ".") && defaultSchema != "" {
+		name = defaultSchema + "." + name
+	}
+	return strings.ToLower(name)
 }
 
 // tableSchemasByName maps each table to the schema the server spells it in, so

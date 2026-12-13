@@ -259,7 +259,7 @@ func withUnreadViews(result schemalineage.Result, unread []catalog.UnreadView) s
 	undecided := slices.Clone(result.Undecided)
 	for _, view := range unread {
 		undecided = append(undecided, schemalineage.Undecided{
-			View: view.QualifiedName(), Reason: view.Reason,
+			View: view.ReadName(), Reason: view.Reason,
 		})
 	}
 	slices.SortStableFunc(undecided, func(a, b schemalineage.Undecided) int { return strings.Compare(a.View, b.View) })

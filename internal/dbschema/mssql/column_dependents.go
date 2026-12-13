@@ -2,6 +2,7 @@ package mssql
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -136,57 +137,82 @@ func (r *Reader) readColumnDependents(ctx context.Context) ([]catalog.ColumnDepe
 // table columns it reads ([catalog.UnreadView.Reads]), from
 // sys.dm_sql_referenced_entities. Measured on SQL Server 2025, the function
 // answers the columns of a view created WITH ENCRYPTION, whose definition no
-// grant makes readable. A view the connection lacks VIEW DEFINITION on is left
-// with ReadsKnown false: the function answers no rows for it, which would read
-// as a view that reads nothing. A call the server refuses, as it refuses one on
-// a view whose column is gone from its table (Msg 207), leaves that view with
-// ReadsKnown false too, and the read goes on.
+// grant makes readable.
+//
+// ReadsKnown is set only where every object the answer names is a table of
+// this database, since only a table's columns are what a drop removes. Each of
+// these answers leaves it false, and the read goes on:
+//
+//   - no row at all. A view selects something, so an empty answer is not a
+//     view that reads nothing; it is what a connection that lacks VIEW
+//     DEFINITION on the view is answered, with no error. HAS_PERMS_BY_NAME
+//     cannot tell that case apart in advance: it answered 0 for a db_ddladmin
+//     member that the function answered in full.
+//   - an object that is not a table: a synonym, answered with no columns, or
+//     another view, answered with its own columns rather than its table's.
+//   - a call the server refuses, as it refuses one on a view whose column is
+//     gone from its table (Msg 207).
+//
+// A view the connection lacks VIEW DEFINITION on and that is not encrypted is
+// not asked: the function answers it no rows either.
 func (r *Reader) readUnreadViewReads(ctx context.Context, unread []catalog.UnreadView) error {
-	const query = `
-		SELECT rs.name, t.name, c.name
-		FROM sys.dm_sql_referenced_entities(@p1, N'OBJECT') AS d
-		JOIN sys.tables AS t ON t.object_id = d.referenced_id
-		JOIN sys.schemas AS rs ON rs.schema_id = t.schema_id
-		JOIN sys.columns AS c ON c.object_id = t.object_id AND c.column_id = d.referenced_minor_id
-		WHERE d.referenced_minor_id > 0
-		ORDER BY rs.name, t.name, c.column_id`
 	for i := range unread {
 		if unread[i].Reason != encryptedViewReason {
 			continue
 		}
-		reads, err := r.queryUnreadViewReads(ctx, query, quoteName(unread[i].Schema)+"."+quoteName(unread[i].Name))
+		reads, known, err := r.queryUnreadViewReads(ctx, quoteName(unread[i].Schema)+"."+quoteName(unread[i].Name))
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			continue
 		}
-		unread[i].Reads, unread[i].ReadsKnown = reads, true
+		unread[i].Reads, unread[i].ReadsKnown = reads, known
 	}
 	return nil
 }
 
-// queryUnreadViewReads runs query for the view named, and answers the columns
-// it reads.
-func (r *Reader) queryUnreadViewReads(ctx context.Context, query, view string) ([]catalog.UnreadViewRead, error) {
+// queryUnreadViewReads answers the table columns the view named reads, and
+// whether that answer is the whole of what it reads, as
+// [Reader.readUnreadViewReads] decides it.
+func (r *Reader) queryUnreadViewReads(ctx context.Context, view string) ([]catalog.UnreadViewRead, bool, error) {
+	const query = `
+		SELECT d.referenced_minor_id, rs.name, t.name, c.name
+		FROM sys.dm_sql_referenced_entities(@p1, N'OBJECT') AS d
+		LEFT JOIN sys.tables AS t ON t.object_id = d.referenced_id
+		LEFT JOIN sys.schemas AS rs ON rs.schema_id = t.schema_id
+		LEFT JOIN sys.columns AS c ON c.object_id = t.object_id AND c.column_id = d.referenced_minor_id
+		ORDER BY rs.name, t.name, c.column_id`
 	rows, err := r.db.QueryContext(ctx, query, view)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 	var reads []catalog.UnreadViewRead
+	answered, onlyTables := false, true
 	for rows.Next() {
-		var read catalog.UnreadViewRead
-		if err := rows.Scan(&read.Schema, &read.Table, &read.Column); err != nil {
-			return nil, err
+		var minor int
+		var schemaName, table, column sql.NullString
+		if err := rows.Scan(&minor, &schemaName, &table, &column); err != nil {
+			return nil, false, err
 		}
-		read.Schema = r.outputSchema(read.Schema)
-		reads = append(reads, read)
+		answered = true
+		switch {
+		case !table.Valid || (minor > 0 && !column.Valid):
+			onlyTables = false
+		case minor > 0:
+			reads = append(reads, catalog.UnreadViewRead{
+				Schema: r.outputSchema(schemaName.String), Table: table.String, Column: column.String,
+			})
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return reads, nil
+	if !answered || !onlyTables {
+		return nil, false, nil
+	}
+	return reads, true, nil
 }
 
 // quoteName brackets one SQL Server name, as QUOTENAME does.

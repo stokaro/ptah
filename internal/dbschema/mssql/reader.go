@@ -882,7 +882,9 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.Unrea
 			// The schema as the server names it, never elided: the record is
 			// printed in notes and refusals, where a bare name reads as a view
 			// of no schema.
-			unread = append(unread, catalog.UnreadView{Schema: view.Schema, Name: view.Name, Reason: reason})
+			unread = append(unread, catalog.UnreadView{
+				Schema: view.Schema, ReadSchema: r.outputSchema(view.Schema), Name: view.Name, Reason: reason,
+			})
 			continue
 		}
 		view.Body = definition.String

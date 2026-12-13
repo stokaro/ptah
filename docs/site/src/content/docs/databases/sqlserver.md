@@ -902,10 +902,14 @@ not stop it.
 `ptah migrations lint` takes no selection. It reads what such a view reads from
 the server's dependency records instead of its body: SQL Server answers them for
 an encrypted view. A drop of a column the view reads is then the
-`dependency/drop-column-in-use` error, as for a readable view. Where the
-records cannot be read either, for a view without `VIEW DEFINITION` or one that
-reads a column gone from its table, the drop of any column is the same error,
-saying the rule cannot judge that view.
+`dependency/drop-column-in-use` error, as for a readable view. The records count
+only where every object they name is a table. Where they cannot say what the
+view reads, the drop of any column is the same error, saying the rule cannot
+judge that view. That covers a view without `VIEW DEFINITION`, which the server
+answers with no records, a view that reads through a synonym or another view,
+and a view that reads a column gone from its table. A readable view that reads
+through a synonym for a table of the same database counts as a reader of that
+table.
 
 `DENY VIEW DEFINITION` on a view hides it from a connection that is not a member
 of `db_owner`: measured on SQL Server 2025, `sys.objects`, `sys.views` and
