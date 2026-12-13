@@ -92,6 +92,9 @@ func (s *scopeSelection) projectDatabaseTopLevel(
 	out.Views = keep(db.Views, func(view catalog.View) bool {
 		return s.selected(typeList("view"), view.Schema, view.Name)
 	})
+	out.UnreadViews = keep(db.UnreadViews, func(view catalog.UnreadView) bool {
+		return s.selected(typeList("view"), view.Schema, view.Name)
+	})
 	out.MatViews = keep(db.MatViews, func(view catalog.MaterializedView) bool {
 		return s.selected(typeList("materialized_view"), view.Schema, view.Name)
 	})

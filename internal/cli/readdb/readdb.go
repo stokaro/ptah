@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/unmodelednote"
 	"ptah.run/internal/unreadroles"
 	"ptah.run/internal/unreadtables"
+	"ptah.run/internal/unreadviews"
 )
 
 const (
@@ -117,6 +118,8 @@ func readDBCommand(cmd *cobra.Command, opts *options) error {
 	// A table the read found and left out is in no statement printed below,
 	// so without the note the output reads as a database without it.
 	unreadtables.Report(stderr, schema)
+	// So is a view the read holds no definition of.
+	unreadviews.Report(stderr, schema)
 
 	// A role holding a principal whose privileges the read did not read in
 	// full holds privileges no statement printed below states.

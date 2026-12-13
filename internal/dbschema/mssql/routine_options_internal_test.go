@@ -60,8 +60,11 @@ func TestRoutineOptionsRow_Facets_FailurePath(t *testing.T) {
 		row     routineOptionsRow
 		wantErr string
 	}{
-		{name: "encryption", row: routineOptionsRow{encrypted: 1, executeAs: "CALLER"},
+		{name: "encryption", row: routineOptionsRow{encrypted: 1, hidden: 1, executeAs: "CALLER"},
 			wantErr: `unsupported feature: sqlserver function dbo.f is created WITH ENCRYPTION, and sys.sql_modules holds no definition of it; Ptah can neither compare nor replace it`},
+		{name: "a definition the connection may not read", row: routineOptionsRow{hidden: 1, executeAs: "CALLER"},
+			wantErr: `unsupported feature: sqlserver function dbo.f: the connection lacks VIEW DEFINITION on it, so the server answers ` +
+				`no definition of it; grant VIEW DEFINITION on it to read the schema`},
 		{name: "native compilation", row: routineOptionsRow{nativelyCompiled: true, executeAs: "-2", schemaBound: true},
 			wantErr: `unsupported feature: sqlserver function dbo.f is created WITH NATIVE_COMPILATION, which Ptah cannot write; Ptah can neither compare nor replace it`},
 		{name: "explicit inline off without eligibility", row: routineOptionsRow{inlineOption: "INLINE = OFF", executeAs: "CALLER"},

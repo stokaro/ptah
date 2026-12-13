@@ -37,6 +37,7 @@ import (
 	"ptah.run/internal/unmodelednote"
 	"ptah.run/internal/unreadroles"
 	"ptah.run/internal/unreadtables"
+	"ptah.run/internal/unreadviews"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/schemadiff"
 )
@@ -305,6 +306,9 @@ func renderInspectSchema(
 	// said the description reports the module's tables as ordinary ones. See
 	// stokaro/ptah#1028.
 	sqlitevirtual.ReportUnclassified(opts.Diagnostics, schema)
+	// A view the read holds no definition of is in no rendered document; from
+	// the scoped schema, so a view a selector left out is not named.
+	unreadviews.Report(opts.Diagnostics, schema)
 	// From the SCOPED schema for the same reason, and it is the same failure:
 	// `--exclude conditions` removes the hypertable from the document, and a
 	// note emitted before the projection would still name it as a table the

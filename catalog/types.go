@@ -311,6 +311,18 @@ type Database struct {
 	// make the database lose a table.
 	UnreadTables []UnreadTable `json:"-"`
 
+	// UnreadViews lists the views this read found and holds no definition of,
+	// each with the reader's reason ([UnreadView]). A view named here is one
+	// the database holds and [Database.Views] leaves out, so a document made
+	// from this read names nothing about it, and a comparison refuses a read
+	// that still holds one after the run's selection.
+	//
+	// It is a fact about the read and the connection, not part of the
+	// description, so it is never serialized. Unlike [Database.UnreadTables],
+	// a selection that leaves a view out leaves its record out too: the run
+	// is then not about that view.
+	UnreadViews []UnreadView `json:"-"`
+
 	// UnmodeledObjects lists the objects this read found of a kind Ptah does not
 	// model, and the kinds it could not list, for a report to name. Nothing
 	// compares them, so a difference never comes from one and no plan touches

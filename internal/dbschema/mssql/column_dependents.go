@@ -8,14 +8,15 @@ import (
 	"ptah.run/internal/revisiontable"
 )
 
-// recordViews reads the views into schema, and the column dependents
+// recordViews reads the views into schema, those it holds no definition of
+// among its unread views, and the column dependents
 // ([Reader.readColumnDependents]), schema-bound views among them.
 func (r *Reader) recordViews(ctx context.Context, schema *catalog.Database) error {
-	views, err := r.readViews(ctx)
+	views, unread, err := r.readViews(ctx)
 	if err != nil {
 		return fmt.Errorf("sqlserver: read views: %w", err)
 	}
-	schema.Views = views
+	schema.Views, schema.UnreadViews = views, unread
 	dependents, err := r.readColumnDependents(ctx)
 	if err != nil {
 		return fmt.Errorf("sqlserver: read column dependents: %w", err)

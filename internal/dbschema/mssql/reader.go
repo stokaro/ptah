@@ -831,15 +831,18 @@ func (r *Reader) readChecks(ctx context.Context) ([]catalog.Constraint, error) {
 	return constraints, nil
 }
 
-// readViews reads the views the connected database declares.
+// readViews reads the views the connected database declares, and those it
+// holds no definition of.
 //
 // OBJECT_DEFINITION answers NULL for a view created WITH ENCRYPTION, and for a
 // view the connection may select from but lacks VIEW DEFINITION on; measured on
-// SQL Server 2025, OBJECTPROPERTY tells the two apart. Either view is refused
-// by name, as the function reader refuses an encrypted function: read without
-// its definition, the view would compare as an empty one, and a plan would drop
-// it or replace it with a definition nobody can recover.
-func (r *Reader) readViews(ctx context.Context) ([]catalog.View, error) {
+// SQL Server 2025, OBJECTPROPERTY tells the two apart. Either view is recorded
+// by name and reason among the unread views ([catalog.UnreadView]) rather than
+// among the views: read without its definition, the view would compare as an
+// empty one, and a plan would drop it or replace it with a definition nobody
+// can recover. A comparison refuses a read that still holds one after the run's
+// selection; a read that only reports, or a cleanup, goes on.
+func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.UnreadView, error) {
 	query := `
 		SELECT s.name, v.name, OBJECT_DEFINITION(v.object_id), ISNULL(OBJECTPROPERTY(v.object_id, 'IsEncrypted'), 0)
 		FROM sys.views AS v
@@ -849,23 +852,26 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, error) {
 		ORDER BY s.name, v.name`
 	rows, err := r.db.QueryContext(ctx, r.queryWithSchemaPredicate(query), r.schemaArgs()...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
 	var views []catalog.View
+	var unread []catalog.UnreadView
 	for rows.Next() {
 		var view catalog.View
 		var definition sql.NullString
 		var encrypted int
 		if err := rows.Scan(&view.Schema, &view.Name, &definition, &encrypted); err != nil {
-			return nil, err
-		}
-		if !definition.Valid && encrypted == 1 {
-			return nil, encryptedViewError(view.Schema, view.Name)
+			return nil, nil, err
 		}
 		if !definition.Valid {
-			return nil, hiddenViewError(view.Schema, view.Name)
+			reason := hiddenViewReason
+			if encrypted == 1 {
+				reason = encryptedViewReason
+			}
+			unread = append(unread, catalog.UnreadView{Schema: r.outputSchema(view.Schema), Name: view.Name, Reason: reason})
+			continue
 		}
 		view.Body = definition.String
 		// OBJECT_DEFINITION hands back the whole CREATE statement. The body is
@@ -879,24 +885,18 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, error) {
 		views = append(views, view)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return views, nil
+	return views, unread, nil
 }
 
-// encryptedViewError is the refusal of a view created WITH ENCRYPTION, whose
-// definition the server answers to no connection.
-func encryptedViewError(schema, name string) error {
-	return fmt.Errorf("%w: sqlserver view %s.%s is created WITH ENCRYPTION, and the server answers no definition of it; "+
-		"Ptah can neither compare nor replace it", ptaherr.ErrUnsupportedFeature, schema, name)
-}
-
-// hiddenViewError is the refusal of a view whose definition the connection
-// may not read, because it lacks VIEW DEFINITION on it.
-func hiddenViewError(schema, name string) error {
-	return fmt.Errorf("sqlserver view %s.%s: the connection cannot read its definition; grant VIEW DEFINITION on it to read the schema",
-		schema, name)
-}
+// The reasons the read holds no definition of a view: it is created WITH
+// ENCRYPTION, which no connection reads, or the connection lacks VIEW
+// DEFINITION on it.
+const (
+	encryptedViewReason = "it is created WITH ENCRYPTION, and the server answers no definition of it"
+	hiddenViewReason    = "the connection lacks VIEW DEFINITION on it, so the server answers no definition of it"
+)
 
 // readSequences reads the standalone sequences the connected database declares.
 //

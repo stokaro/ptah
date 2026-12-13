@@ -249,6 +249,7 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 	}
 	filtered.Functions = s.filterFunctions(filtered.Functions)
 	filtered.Views = s.filterViews(filtered.Views)
+	filtered.UnreadViews = s.filterUnreadViews(filtered.UnreadViews)
 	filtered.MatViews = s.filterMatViews(filtered.MatViews)
 	filtered.Triggers = s.filterTriggers(filtered.Triggers)
 	filtered.RLSPolicies = s.filterRLSPolicies(filtered.RLSPolicies)
@@ -1630,6 +1631,16 @@ func (s *exclusionState) filterViews(views []catalog.View) []catalog.View {
 	return result
 }
 
+// filterUnreadViews leaves out a view the read holds no definition of where a
+// selector leaves out a view of that name, as [exclusionState.filterViews]
+// leaves out one it read: the run is then not about the view, and the
+// comparison's refusal of an unread view no longer reaches it.
+func (s *exclusionState) filterUnreadViews(views []catalog.UnreadView) []catalog.UnreadView {
+	return keep(views, func(view catalog.UnreadView) bool {
+		return !s.matches("view", s.nameCandidates(view.Schema, view.Name)...) && !s.schemaExcluded(view.Schema)
+	})
+}
+
 func (s *exclusionState) filterMatViews(views []catalog.MaterializedView) []catalog.MaterializedView {
 	result := make([]catalog.MaterializedView, 0, len(views))
 	for _, view := range views {
@@ -2642,6 +2653,9 @@ func cloneDatabase(schema *catalog.Database) *catalog.Database {
 		// filter cannot change that: dropping the record would let a declared
 		// table at it plan a CREATE TABLE the database rejects.
 		UnreadTables: slices.Clone(schema.UnreadTables),
+		// The filters narrow these to the run's selection, as they narrow the
+		// views; see [exclusionState.filterUnreadViews].
+		UnreadViews: slices.Clone(schema.UnreadViews),
 		// The filters narrow these to the run's selection; see
 		// [exclusionState.filterUnmodeledObjects].
 		UnmodeledObjects: slices.Clone(schema.UnmodeledObjects),

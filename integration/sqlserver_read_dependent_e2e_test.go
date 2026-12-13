@@ -190,7 +190,7 @@ var sqlServerStaleViews = []string{
 func TestDBReadSQLServerBesideAStaleView_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	database := sqlServerTableOf(c, sqlServerStaleViews...)
-	reader := sqlServerDefinitionReader(c, database)
+	reader := sqlServerLogin(c, database, "", "GRANT VIEW DEFINITION TO [%[1]s]")
 
 	asOwner := runPtahIn(c, "db", "read", "--db-url", database, "--schemas", "dbo,rpt")
 	asReader := runPtahIn(c, "db", "read", "--db-url", reader, "--schemas", "dbo")
@@ -208,7 +208,7 @@ func TestDBReadSQLServerBesideAStaleView_HappyPath(t *testing.T) {
 func TestSchemaApplySQLServerBesideAStaleView_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	database := sqlServerTableOf(c, sqlServerStaleViews...)
-	reader := sqlServerDefinitionReader(c, database)
+	reader := sqlServerLogin(c, database, "", "GRANT VIEW DEFINITION TO [%[1]s]")
 	document := sqlServerSchemaFile(c, "CREATE TABLE dbo.t (id int PRIMARY KEY, n nvarchar(20) NULL);\n"+
 		"CREATE VIEW dbo.v WITH SCHEMABINDING AS SELECT id, n FROM dbo.t;\n")
 
@@ -223,24 +223,29 @@ func TestSchemaApplySQLServerBesideAStaleView_FailurePath(t *testing.T) {
 	c.Assert(sqlServerNVarcharLength(c, database), qt.Equals, 20)
 }
 
-// sqlServerReaderPassword is the password of the login
-// [sqlServerDefinitionReader] creates.
+// sqlServerLoginPassword is the password of the login [sqlServerLogin]
+// creates.
 //
 // #nosec G101 -- the password of a login the test creates and drops on a test server.
-const sqlServerReaderPassword = "Rd_viewdef_pw_1!"
+const sqlServerLoginPassword = "Rd_viewdef_pw_1!"
 
-// sqlServerDefinitionReader creates a login whose user in the database at
-// database holds VIEW DEFINITION and nothing else, and answers the URL of the
+// sqlServerLogin creates a login, with language as its default language
+// unless it is empty, and a user for it in the database at database, runs each
+// grant with the login's name in place of %[1]s, and answers the URL of the
 // database as that login. The login is dropped when the test ends.
-func sqlServerDefinitionReader(c *qt.C, database string) string {
+func sqlServerLogin(c *qt.C, database, language string, grants ...string) string {
 	c.Helper()
-	login := fmt.Sprintf("rd7436_%d", time.Now().UnixNano()%1_000_000_000)
+	login := fmt.Sprintf("ptah_login_%d", time.Now().UnixNano()%1_000_000_000)
+	create := "CREATE LOGIN [" + login + "] WITH PASSWORD = '" + sqlServerLoginPassword + "', CHECK_POLICY = OFF"
+	if language != "" {
+		create += ", DEFAULT_LANGUAGE = " + language
+	}
 	conn := connectDevDialect(c, database)
-	for _, statement := range []string{
-		"CREATE LOGIN [" + login + "] WITH PASSWORD = '" + sqlServerReaderPassword + "', CHECK_POLICY = OFF",
-		"CREATE USER [" + login + "] FOR LOGIN [" + login + "]",
-		"GRANT VIEW DEFINITION TO [" + login + "]",
-	} {
+	statements := []string{create, "CREATE USER [" + login + "] FOR LOGIN [" + login + "]"}
+	for _, grant := range grants {
+		statements = append(statements, fmt.Sprintf(grant, login))
+	}
+	for _, statement := range statements {
 		_, err := conn.ExecContext(c.Context(), statement)
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
 	}
@@ -250,69 +255,43 @@ func sqlServerDefinitionReader(c *qt.C, database string) string {
 	})
 	parsed, err := url.Parse(database)
 	c.Assert(err, qt.IsNil)
-	parsed.User = url.UserPassword(login, sqlServerReaderPassword)
+	parsed.User = url.UserPassword(login, sqlServerLoginPassword)
 	return parsed.String()
 }
 
-// TestDBReadSQLServerRefusesAnUnreadableView_FailurePath reads a database
-// holding a view whose definition the server does not answer: one created
-// WITH ENCRYPTION, and one the connection may select from but lacks VIEW
-// DEFINITION on. The read refuses each and names it. Scanned as a string, the
-// NULL definition failed every read of the database with a scan error, and
-// read as an empty view it would be dropped or replaced by a plan
-// (stokaro/ptah#7505).
-func TestDBReadSQLServerRefusesAnUnreadableView_FailurePath(t *testing.T) {
-	c := qt.New(t)
-	database := sqlServerTableOf(c,
-		"CREATE TABLE dbo.t (id int PRIMARY KEY, n nvarchar(10) NULL)",
-		"CREATE VIEW dbo.ve WITH ENCRYPTION AS SELECT id, n FROM dbo.t",
-	)
-
-	read := runPtahIn(c, "db", "read", "--db-url", database)
-
-	c.Assert(read.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", read.Stdout, read.Stderr))
-	c.Assert(read.Stderr, qt.Contains, "sqlserver view dbo.ve is created WITH ENCRYPTION, and the server answers no definition of it")
-}
-
-// TestDBReadSQLServerRefusesAViewItCannotRead_FailurePath reads a database as
-// a principal that may select from a view and holds no VIEW DEFINITION on it.
-// The server answers no definition, and the read names the permission it needs
-// rather than reporting the view as encrypted (stokaro/ptah#7505).
-func TestDBReadSQLServerRefusesAViewItCannotRead_FailurePath(t *testing.T) {
-	c := qt.New(t)
-	database := sqlServerTableOf(c,
-		"CREATE TABLE dbo.t (id int PRIMARY KEY, n nvarchar(10) NULL)",
-		"CREATE VIEW dbo.vp AS SELECT id, n FROM dbo.t",
-	)
-	reader := sqlServerSelectingLogin(c, database, "dbo.vp")
-
-	read := runPtahIn(c, "db", "read", "--db-url", reader)
-
-	c.Assert(read.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", read.Stdout, read.Stderr))
-	c.Assert(read.Stderr, qt.Contains, "sqlserver view dbo.vp: the connection cannot read its definition; grant VIEW DEFINITION on it")
-}
-
-// sqlServerSelectingLogin creates a login whose user in the database at
-// database holds SELECT on object and nothing else, and answers the URL of the
-// database as that login. The login is dropped when the test ends.
-func sqlServerSelectingLogin(c *qt.C, database, object string) string {
-	c.Helper()
-	login := fmt.Sprintf("sel7505_%d", time.Now().UnixNano()%1_000_000_000)
-	conn := connectDevDialect(c, database)
-	for _, statement := range []string{
-		"CREATE LOGIN [" + login + "] WITH PASSWORD = '" + sqlServerReaderPassword + "', CHECK_POLICY = OFF",
-		"CREATE USER [" + login + "] FOR LOGIN [" + login + "]",
-		"GRANT SELECT ON " + object + " TO [" + login + "]",
-	} {
-		_, err := conn.ExecContext(c.Context(), statement)
-		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+// TestDBReadSQLServerNotesAnUnreadableView_HappyPath reads a database holding
+// a view whose definition the server does not answer: one created WITH
+// ENCRYPTION, and one the connection may select from but lacks VIEW
+// DEFINITION on. The read goes on, names each view and why in a note, and
+// prints no statement for it, which would describe an empty view. Refused in
+// the reader, the view failed every verb that reads the database, a drop and a
+// read that only reports included.
+func TestDBReadSQLServerNotesAnUnreadableView_HappyPath(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup string
+		login []string
+		want  string
+	}{
+		{name: "encrypted", setup: "CREATE VIEW dbo.ve WITH ENCRYPTION AS SELECT id, n FROM dbo.t",
+			login: []string{"ALTER ROLE db_owner ADD MEMBER [%[1]s]"},
+			want: "note: 1 view this read holds no definition of, which no statement below creates: " +
+				"ve: it is created WITH ENCRYPTION, and the server answers no definition of it"},
+		{name: "without VIEW DEFINITION", setup: "CREATE VIEW dbo.ve AS SELECT id, n FROM dbo.t",
+			login: []string{"GRANT SELECT ON dbo.ve TO [%[1]s]", "GRANT SELECT ON dbo.t TO [%[1]s]"},
+			want:  "ve: the connection lacks VIEW DEFINITION on it, so the server answers no definition of it"},
 	}
-	c.Cleanup(func() {
-		_, err := conn.ExecContext(context.Background(), "DROP LOGIN ["+login+"]")
-		c.Check(err, qt.IsNil)
-	})
-	parsed, err := url.Parse(database)
-	c.Assert(err, qt.IsNil)
-	parsed.User = url.UserPassword(login, sqlServerReaderPassword)
-	return parsed.String()
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int PRIMARY KEY, n nvarchar(10) NULL)", test.setup)
+			reader := sqlServerLogin(c, database, "", test.login...)
+
+			read := runPtahIn(c, "db", "read", "--db-url", reader)
+
+			c.Assert(read.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", read.Stdout, read.Stderr))
+			c.Assert(read.Stderr, qt.Contains, test.want)
+			c.Assert(read.Stdout, qt.Not(qt.Contains), "VIEW")
+		})
+	}
 }

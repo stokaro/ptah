@@ -103,6 +103,14 @@ func clonedCollectionRows() []clonedCollectionRow {
 			},
 		},
 		{
+			// Filtered as a view is: a view the read holds no definition of
+			// leaves the comparison's refusal where a selector leaves it out.
+			field: "UnreadViews", present: "v_locked", absent: "nosuch_unread_view",
+			seed: func(s *catalog.Database) {
+				s.UnreadViews = append(s.UnreadViews, catalog.UnreadView{Name: "v_locked", Reason: "it is created WITH ENCRYPTION"})
+			},
+		},
+		{
 			field: "MatViews", present: "mv_users", absent: "nosuch_matview",
 			seed: func(s *catalog.Database) {
 				s.MatViews = append(s.MatViews, catalog.MaterializedView{Name: "mv_users"})

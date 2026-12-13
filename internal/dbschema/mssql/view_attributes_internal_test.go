@@ -135,9 +135,10 @@ func TestReadViews_CarriesTheAttributes(t *testing.T) {
 	db := dbtest.Open(t, answeringABoundView)
 	reader := NewSQLServerReader(db.SQL, "shop")
 
-	views, err := reader.readViews(t.Context())
+	views, unread, err := reader.readViews(t.Context())
 
 	c.Assert(err, qt.IsNil)
+	c.Assert(unread, qt.HasLen, 0)
 	c.Assert(views, qt.HasLen, 2)
 	c.Assert(views[0].Name, qt.Equals, "bound_orders")
 	c.Assert(views[0].Attributes, qt.DeepEquals, []string{"SCHEMABINDING"})
