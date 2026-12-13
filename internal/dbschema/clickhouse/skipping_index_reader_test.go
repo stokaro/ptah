@@ -105,8 +105,6 @@ func TestSkippingIndexReaderAttachesOwnedSettings(t *testing.T) {
 	c.Assert(desired.Indexes[0].Type, qt.Equals, "")
 }
 
-// TestSkippingIndexReaderWithoutTheCatalogTableClaimsNothing keeps an old
-// server's missing catalog table from reading as "no index has settings".
 // TestSkippingIndexReaderWithoutTheCatalogTableClaimsNothing pins a read of
 // system.data_skipping_indices that the server answers with an error the read
 // can name: the table is missing, or the account may not read it, which a
@@ -132,12 +130,7 @@ func TestSkippingIndexReaderWithoutTheCatalogTableClaimsNothing(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			db := dbtest.OpenOneConnection(t, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
-				if strings.Contains(query, "FROM system.data_skipping_indices") {
-					return dbtest.QueryResult{}, test.err
-				}
-				return settingsReaderQuery("MergeTree ORDER BY id")(query, args)
-			})
+			db := dbtest.OpenOneConnection(t, skippingIndexCatalogFails(test.err))
 
 			schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 
@@ -147,6 +140,17 @@ func TestSkippingIndexReaderWithoutTheCatalogTableClaimsNothing(t *testing.T) {
 			c.Assert(schema.FeatureCoverage.Lookup(chschema.IndexKind, subject), qt.DeepEquals,
 				schemaext.Knowledge{State: schemaext.Uninspected, Reason: test.wantReason})
 		})
+	}
+}
+
+// skippingIndexCatalogFails answers the reader's queries for a MergeTree
+// table, and a read of system.data_skipping_indices with err.
+func skippingIndexCatalogFails(err error) func(string, []driver.NamedValue) (dbtest.QueryResult, error) {
+	return func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+		if strings.Contains(query, "FROM system.data_skipping_indices") {
+			return dbtest.QueryResult{}, err
+		}
+		return settingsReaderQuery("MergeTree ORDER BY id")(query, args)
 	}
 }
 

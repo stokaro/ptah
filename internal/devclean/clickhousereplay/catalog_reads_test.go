@@ -88,5 +88,5 @@ func TestSessionGuardValidateSession_FailurePathCatalogReadsUnread(t *testing.T)
 	err := validateSession(c, server, replay.Scope{Database: "ptah_dev"})
 
 	c.Assert(err, qt.ErrorMatches, "read whether the dev session may read system.view_refreshes: connection reset")
-	c.Assert(errors.Is(err, replay.ErrRefused), qt.IsFalse)
+	c.Assert(err, qt.Not(qt.ErrorIs), replay.ErrRefused)
 }
