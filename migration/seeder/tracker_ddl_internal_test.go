@@ -3,14 +3,17 @@ package seeder
 // White-box testing required: the statement that creates the tracker table
 // leaves nothing behind but the table, so without a live server of each engine
 // the only place to read which spelling SQL Server and Oracle are sent is
-// trackerDDL. integration/seed_tracker_e2e_test.go runs both spellings through
-// the shipped binary against live servers.
+// trackerDDL, and the name it is sent with is trackerTableIn: an offline
+// engine that folds no name stores a bare name and a quoted one alike.
+// integration/seed_tracker_e2e_test.go runs both spellings through the shipped
+// binary against live servers.
 
 import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/catalog"
 	"ptah.run/core/platform"
 )
 
@@ -158,4 +161,41 @@ func TestSavepointStatements_SpellsWhatEachEngineTakes(t *testing.T) {
 			c.Assert(got.release, qt.Equals, tt.release)
 		})
 	}
+}
+
+// TestTrackerTableIn_QuotesTheLedger pins the name every tracker statement
+// writes: quoted, so the server stores schema_seeds as written. Oracle stores
+// a bare schema_seeds as SCHEMA_SEEDS, which the reader does not leave out by
+// name, and a plan then drops the ledger.
+func TestTrackerTableIn_QuotesTheLedger(t *testing.T) {
+	tests := []struct {
+		name string
+		info catalog.ServerInfo
+		want string
+	}{
+		{name: "Oracle", info: catalog.ServerInfo{Dialect: platform.Oracle}, want: `"schema_seeds"`},
+		{name: "PostgreSQL", info: catalog.ServerInfo{Dialect: platform.Postgres}, want: `"schema_seeds"`},
+		{name: "SQL Server in its metadata schema", info: catalog.ServerInfo{Dialect: platform.SQLServer, MetadataSchema: "dbo"},
+			want: "[dbo].[schema_seeds]"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := trackerTableIn(test.info)
+
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestTrackerDDL_OracleCreatesTheQuotedLedger is the statement Oracle receives
+// for the name trackerTableIn gives: the quoted name inside the block's
+// literal, where a double quote needs no escape.
+func TestTrackerDDL_OracleCreatesTheQuotedLedger(t *testing.T) {
+	c := qt.New(t)
+
+	ddl := trackerDDL(platform.Oracle, trackerTableIn(catalog.ServerInfo{Dialect: platform.Oracle}))
+
+	c.Assert(ddl, qt.Contains, `EXECUTE IMMEDIATE 'CREATE TABLE "schema_seeds" (`)
 }
