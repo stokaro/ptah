@@ -53,7 +53,6 @@ import (
 	"ptah.run/internal/schemaselection"
 	"ptah.run/internal/sourcereaders"
 	"ptah.run/internal/sqlschema"
-	"ptah.run/internal/unreadviews"
 	"ptah.run/internal/urlname"
 	"ptah.run/internal/valuecontext"
 	"ptah.run/migration/migrationfile"
@@ -170,11 +169,6 @@ type ResolveOptions struct {
 	// view, so a caller that passes no selection refuses too much rather than
 	// losing a view.
 	Include, Exclude []string
-	// ReportsUnreadViews is set by a caller that only reads and reports and
-	// writes nothing derived from the state: the views a read holds no
-	// definition of are passed over rather than refused, and kept in
-	// [State.DB] for the caller's note (see [unreadviews.Reported]).
-	ReportsUnreadViews bool
 	// IgnoreUnknownHCLNames accepts and drops schema-HCL names Ptah does not
 	// model instead of refusing the file. Off by default: it belongs to the
 	// Atlas-compatible command tree, which reads files written for another
@@ -823,15 +817,13 @@ func (s Set) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, op
 
 // convertibleRead is the read a database-backed source turns into its desired
 // schema: read itself, with only the views it holds no definition of that the
-// run's selection keeps, or with none for a caller that only reports. The
-// conversion refuses every such view left; [State.DB] keeps them all, for the
-// caller's selection and note.
+// run's selection keeps. The conversion refuses every such view left;
+// [State.DB] keeps them all, for the caller's selection. No source opts out of
+// the refusal: a desired schema is something made from the read, and a read
+// that only reports does not resolve a source.
 func (opts ResolveOptions) convertibleRead(read *catalog.Database, info catalog.ServerInfo) (*catalog.Database, error) {
 	if read == nil || len(read.UnreadViews) == 0 {
 		return read, nil
-	}
-	if opts.ReportsUnreadViews {
-		return unreadviews.Reported(nil, read), nil
 	}
 	if len(opts.Include) == 0 && len(opts.Exclude) == 0 {
 		return read, nil
