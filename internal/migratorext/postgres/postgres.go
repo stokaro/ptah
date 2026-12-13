@@ -21,8 +21,9 @@ import (
 
 // Postgres returns PostgreSQL's services: the family's, the guard against an
 // index a failed concurrent build left unusable, the reading of a body's own
-// transactions, whose words are PostgreSQL's, and what puts back the sequence
-// values and session state a rollback leaves.
+// transactions, whose words are PostgreSQL's, what puts back the sequence
+// values and session state a rollback leaves, and the schema the migrator's
+// tables stay in when a migration creates the schema "$user" names.
 //
 // The last is PostgreSQL's alone. CockroachDB never runs a refused body a
 // second time, and on YugabyteDB the catalog it reads is not measured.
@@ -32,6 +33,7 @@ func Postgres() migratorext.Services {
 	services.Indexes = indexGuard{}
 	services.OwnTransactions = filetx.ReadUnwrapped
 	services.RollbackResidue = rollbackResidue{}
+	services.HistorySchema = historySchema{}
 	return services
 }
 
