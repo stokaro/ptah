@@ -253,6 +253,48 @@ func TestSQLServerExcludedEncryptedViewOnTheSideToReach_HappyPath(t *testing.T) 
 	}
 }
 
+// TestCompatSchemaApplySQLServerExcludedEncryptedViewOnTheCurrentSide_HappyPath
+// widens dbo.t.n in a database that holds the encrypted ve, with ve left out
+// of the run by name and by kind. The run is not about the view, so the column
+// is widened to 40 bytes and ve stays. The policy check of the current side
+// converts the read before the selection, so it must leave the view to the
+// comparison: holding it, the check refuses and the exclusion is never
+// honored. Strict mode refuses a SQL Server URL before it reads, so only the
+// default policy reaches this.
+func TestCompatSchemaApplySQLServerExcludedEncryptedViewOnTheCurrentSide_HappyPath(t *testing.T) {
+	for _, exclude := range []string{"dbo.ve", "*[type=view]"} {
+		t.Run(exclude, func(t *testing.T) {
+			c := qt.New(t)
+			current := sqlServerTableOf(c, sqlServerEncryptedViewSetup...)
+			desired := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n nvarchar(20) NULL)")
+
+			run := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "apply", "--url", current, "--to", desired,
+				"--dev-url", sqlServerTableOf(c), "--exclude", exclude, "--auto-approve")
+
+			c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+			c.Assert(sqlServerNVarcharLength(c, current), qt.Equals, 40)
+			c.Assert(sqlServerViewCount(c, current, "ve"), qt.Equals, "1")
+		})
+	}
+}
+
+// TestCompatSchemaApplySQLServerEncryptedViewOnTheCurrentSide_FailurePath is
+// the same change with ve in the run. The comparison cannot tell whether the
+// view matches the desired schema, so the run is refused before any
+// statement, names the view, and n keeps its 20 bytes.
+func TestCompatSchemaApplySQLServerEncryptedViewOnTheCurrentSide_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	current := sqlServerTableOf(c, sqlServerEncryptedViewSetup...)
+	desired := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n nvarchar(20) NULL)")
+
+	run := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "apply", "--url", current, "--to", desired,
+		"--dev-url", sqlServerTableOf(c), "--auto-approve")
+
+	c.Assert(run.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+	c.Assert(run.Stderr, qt.Contains, "the read holds no definition of view dbo.ve: it is created WITH ENCRYPTION")
+	c.Assert(sqlServerNVarcharLength(c, current), qt.Equals, 20)
+}
+
 // TestSQLServerCheckpointOfAnEncryptedView_FailurePath writes a checkpoint of
 // a history that creates an encrypted view, with each binary. The replayed
 // read holds no definition of the view, and a checkpoint made from it would
