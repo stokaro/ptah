@@ -151,6 +151,34 @@ func (s Set) ReadsHeader(target string, kind coverage.Kind) bool {
 	})
 }
 
+// Limits returns the header entries the owners of target write for known,
+// a document's coverage, in the order of the set's extensions; see
+// [Extension.Limits]. A document that names no target has no owner header.
+// An entry of a kind its owner does not read back is refused, since the
+// document's reader would take it for a common record or refuse it.
+func (s Set) Limits(target string, known schemaext.Coverage) ([]coverage.Object, error) {
+	if target == "" {
+		return nil, nil
+	}
+	var limits []coverage.Object
+	for _, extension := range s.extensions {
+		if extension.Limits == nil || !slices.Contains(extension.Targets, target) {
+			continue
+		}
+		written, err := extension.Limits(known)
+		if err != nil {
+			return nil, fmt.Errorf("header of %s: %w", extension.Owner, err)
+		}
+		for _, entry := range written {
+			if !containsKind(extension.Header, entry.Kind) {
+				return nil, fmt.Errorf("%w: %s writes a %q header entry it does not read", schemaext.ErrInvalidValue, extension.Owner, entry.Kind)
+			}
+		}
+		limits = append(limits, written...)
+	}
+	return limits, nil
+}
+
 // containsKind compares kinds as a header spells them, ignoring case and
 // surrounding space. It lowers both rather than fold them: [strings.EqualFold]
 // also matches U+017F to "s", which would read a kind no owner records as one

@@ -493,6 +493,9 @@ func inspectOnDev(
 				// made no claim about it, and the read alone would render
 				// that silence as a claim.
 				schema.NotDescribed = schema.NotDescribed.Merge(desired.NotDescribed)
+				if schema.FeatureCoverage, err = withSourceRangeLimits(schema.FeatureCoverage, desired.FeatureCoverage); err != nil {
+					return err
+				}
 				declared, err := goschematodb.ToDBSchema(ctx, desired, materializedConn.Info().Dialect, opts.Runtime)
 				if err != nil {
 					return err

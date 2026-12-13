@@ -36,7 +36,8 @@ func constraintTableDatabase(c *qt.C, schema, table, kind string) *schemamodel.D
 
 // A render refuses a constraint whose table names no table the schema
 // declares: another name, the same name in another letter case, or the name
-// in another schema. The render writes the constraint inside its table's
+// in another schema, including a schema other than the default beside a bare
+// table, and any schema on a dialect that has no default one. The render writes the constraint inside its table's
 // CREATE TABLE, so without the refusal it is in no statement and the render
 // says nothing.
 func TestGetOrderedCreateStatements_ConstraintTable_FailurePath(t *testing.T) {
@@ -51,6 +52,10 @@ func TestGetOrderedCreateStatements_ConstraintTable_FailurePath(t *testing.T) {
 			wantErr: `.*constraint "items_c" names table "ITEMS", which the schema does not declare; .*`},
 		{name: "another schema on PostgreSQL", dialect: platform.Postgres, schema: "app", table: "other.items", kind: "PRIMARY KEY",
 			wantErr: `.*constraint "items_c" names table "other.items", which the schema does not declare; .*`},
+		{name: "another schema beside a bare table on PostgreSQL", dialect: platform.Postgres, table: "other.items", kind: "PRIMARY KEY",
+			wantErr: `.*constraint "items_c" names table "other.items", which the schema does not declare; .*`},
+		{name: "a schema on a dialect without a default schema", dialect: platform.MySQL, table: "public.items", kind: "UNIQUE",
+			wantErr: `.*constraint "items_c" names table "public.items", which the schema does not declare; .*`},
 		{name: "a unique key", dialect: platform.Postgres, table: "nosuch", kind: "UNIQUE",
 			wantErr: `.*constraint "items_c" names table "nosuch", which the schema does not declare; .*`},
 		{name: "a check", dialect: platform.MySQL, table: "nosuch", kind: "CHECK",
@@ -71,8 +76,10 @@ func TestGetOrderedCreateStatements_ConstraintTable_FailurePath(t *testing.T) {
 }
 
 // The control: a constraint naming its table as the schema declares it, bare
-// or in its schema, is written in the table's CREATE TABLE. MySQL takes no
-// name for a primary key, so its row is a unique key.
+// or in its schema, is written in the table's CREATE TABLE. So is one naming
+// a bare table in the dialect's default schema, where the target puts the
+// table and where an apply of the same file finds it. MySQL takes no name for
+// a primary key, so its row is a unique key.
 func TestGetOrderedCreateStatements_ConstraintTable_HappyPath(t *testing.T) {
 	tests := []struct {
 		name, dialect, schema, table, kind, want string
@@ -83,6 +90,10 @@ func TestGetOrderedCreateStatements_ConstraintTable_HappyPath(t *testing.T) {
 			want: "CONSTRAINT `items_c` UNIQUE (`id`)"},
 		{name: "the table in its schema", dialect: platform.Postgres, schema: "app", table: "app.items", kind: "PRIMARY KEY",
 			want: `CONSTRAINT "items_c" PRIMARY KEY ("id")`},
+		{name: "the default schema beside a bare table on PostgreSQL", dialect: platform.Postgres, table: "public.items", kind: "PRIMARY KEY",
+			want: `CONSTRAINT "items_c" PRIMARY KEY ("id")`},
+		{name: "the default schema beside a bare table on SQL Server", dialect: platform.SQLServer, table: "dbo.items", kind: "UNIQUE",
+			want: `CONSTRAINT [items_c] UNIQUE ([id])`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

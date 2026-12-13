@@ -33,7 +33,25 @@ func SQL(targets []string) sqlext.Extension {
 		Coverage: func(request sqlext.CoverageRequest) (schemaext.Coverage, error) {
 			return sourceCoverage(request.Limits)
 		},
+		Limits: sqlRangeLimits,
 	}
+}
+
+// sqlRangeLimits is the `range` header a SQL document carries for the range
+// types its coverage does not describe, as an HCL document carries it. The
+// reader takes a document without one as describing every range type, so
+// leaving it out turns a source's silence into a claim, and a plan from the
+// document drops every range type the target holds.
+func sqlRangeLimits(known schemaext.Coverage) ([]coverage.Object, error) {
+	limits, err := rangeLimits(known.SelectKinds([]schemaext.Kind{pgtype.RangeKind}))
+	if err != nil {
+		return nil, err
+	}
+	objects := make([]coverage.Object, 0, len(limits))
+	for _, limit := range limits {
+		objects = append(objects, coverage.Object{Kind: coverage.Range, Name: limit.Name})
+	}
+	return objects, nil
 }
 
 type rangeSQL struct{}

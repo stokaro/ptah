@@ -412,7 +412,7 @@ A constraint sits under `tables.<table>.constraints`, or under the top-level
 | Key | Meaning |
 | --- | --- |
 | `name` | Constraint name. Defaults to the map key. |
-| `table` | Target table. Required for a top-level constraint. |
+| `table` | Target table. Required for a top-level constraint. A table declared without a schema is also named by its spelling in the default schema, such as `public.items` on PostgreSQL or `dbo.items` on SQL Server. |
 | `type` | `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY` or `CHECK`. Required. |
 | `columns` | Local columns. Required for a key. |
 | `check` | The condition of a `CHECK`. |

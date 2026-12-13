@@ -9,11 +9,14 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/atlasreport"
+	"ptah.run/internal/builtintest"
+	"ptah.run/internal/sqlschema"
 )
 
 // typeLimitLine matches a not-described line of a PostgreSQL user type kind.
@@ -70,4 +73,58 @@ func TestSchemaInspect_APostgreSQLReadKeepsItsTypeLimits(t *testing.T) {
 	c.Assert(typeLimitLine.FindAllString(output.Text, -1), qt.DeepEquals, []string{
 		"// ptah:not-described composite", "// ptah:not-described domain", "// ptah:not-described range",
 	}, qt.Commentf("output:\n%s", output.Text))
+}
+
+// rangeInspectReport is a PostgreSQL report holding the table items, whose
+// coverage of range types has knowledge.
+func rangeInspectReport(c *qt.C, knowledge schemaext.Knowledge) *atlasreport.SchemaInspectReport {
+	c.Helper()
+	ranges := must.Must(pgtype.Coverage(pgtype.RangeKind, schemaext.Desired, knowledge, nil))
+	return newInspectReport(c,
+		&schemamodel.Database{
+			Tables:          []schemamodel.Table{{StructName: "items", Name: "items"}},
+			Fields:          []schemamodel.Field{{StructName: "items", Name: "id", Type: "INTEGER", Primary: true}},
+			FeatureCoverage: ranges,
+		},
+		&catalog.Database{Schemas: []catalog.Schema{{Name: "public"}}},
+		catalog.ServerInfo{Dialect: platform.Postgres, Schema: "public"},
+		nil,
+		atlasreport.SchemaInspectReportOptions{},
+	)
+}
+
+// The SQL document of a read that does not describe range types carries the
+// type owner's range line, as the HCL document does, and the SQL schema reader
+// reads it back as a limit on its claim. Without the line the read-back claims
+// every range type, and a plan from it drops each one the target holds.
+func TestSchemaInspectSQLCarriesTheRangeLimit_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	report := rangeInspectReport(c, schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the source has no range type syntax"})
+
+	sql, err := report.MarshalSQL()
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.Matches, `(?s)-- ptah:not-described range\n\nCREATE TABLE "items" .*`)
+	read, _, err := sqlschema.ReadWith(c.Context(), []byte(sql), platform.Postgres, nil,
+		sqlschema.Options{Owners: builtintest.Runtime().SQL()})
+	c.Assert(err, qt.IsNil)
+	whole := objectidentity.ID{Kind: objectidentity.Kind(pgtype.RangeKind)}
+	c.Assert(read.FeatureCoverage.Lookup(pgtype.RangeKind, whole).State, qt.Equals, schemaext.Uninspected)
+}
+
+// The control: a read that describes every range type writes no range line,
+// and its read-back claims them all.
+func TestSchemaInspectSQLWritesNoRangeLimitForACompleteRead_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	report := rangeInspectReport(c, schemaext.Knowledge{State: schemaext.Complete})
+
+	sql, err := report.MarshalSQL()
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.Matches, `CREATE TABLE "items" (?s).*`)
+	read, _, err := sqlschema.ReadWith(c.Context(), []byte(sql), platform.Postgres, nil,
+		sqlschema.Options{Owners: builtintest.Runtime().SQL()})
+	c.Assert(err, qt.IsNil)
+	whole := objectidentity.ID{Kind: objectidentity.Kind(pgtype.RangeKind)}
+	c.Assert(read.FeatureCoverage.Lookup(pgtype.RangeKind, whole).State, qt.Equals, schemaext.Complete)
 }

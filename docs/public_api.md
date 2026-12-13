@@ -3959,6 +3959,16 @@ default from these declarations, such as leaving the switches of a table with
 policies unspecified. A grammar that reads a whole load receives the final
 objects of that load for each file's claim, with each file's own header limits.
 
+`Extension.Limits` writes those header entries. A writer of SQL documents,
+such as `schema inspect --format sql`, hands it the document's coverage of the
+owner's models, and `Set.Limits` returns what the owners of a target write for
+it, refusing an entry whose kind is not one of the owner's `Header`, which the
+reader would not hand back. An owner without it writes no entry, and a document
+written without the entries makes the claim its statements show: the
+PostgreSQL type owner writes a `range` entry for the range types a coverage
+does not describe, without which the read-back claims every range type and a
+plan from it drops the ones the target holds.
+
 An owner whose target is not written in the shared grammar registers a
 `Grammar` instead of patterns, and one target takes one grammar. The reader
 hands it every document of one load in one call, in the order the load runs
