@@ -8,6 +8,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/clirun"
+	"ptah.run/internal/dbtarget"
 )
 
 // postgresSchemaCensus lists every constraint and every column of the user
@@ -200,4 +201,28 @@ func TestMigrationsRefuseAPostgresAddBackOutsideATransaction_FailurePath(t *test
 	c.Assert(up.Stdout+up.Stderr, qt.Contains,
 		"migration 2 drops constraint ck on public.t and adds it back; a statement between them may run code that moves the add-back to another table")
 	c.Assert(postgresSchemaCensus(c, database), qt.DeepEquals, before)
+}
+
+// TestMigrationsApplyAMySQLAddBackWithoutACheck_HappyPath applies a file
+// that drops a foreign key with DROP CONSTRAINT, which the gate blocks on,
+// changes its table and adds the key back. No statement the gate allows in
+// between can run a stored function on MySQL, so the exemption holds without
+// a transaction that rolls DDL back, and the file applies with the key on its
+// table.
+func TestMigrationsApplyAMySQLAddBackWithoutACheck_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	database := mysqlFamilyEmptyDatabase(c, dbtarget.MySQL)
+	dir := addBackDirectory(c, database, "",
+		"CREATE TABLE p (id int PRIMARY KEY);\nCREATE TABLE ch (id int PRIMARY KEY, p_id int, CONSTRAINT fk_ch FOREIGN KEY (p_id) REFERENCES p (id));\n",
+		"ALTER TABLE ch DROP CONSTRAINT fk_ch;\nALTER TABLE ch ADD COLUMN note int;\n"+
+			"ALTER TABLE ch ADD CONSTRAINT fk_ch FOREIGN KEY (p_id) REFERENCES p (id);\n")
+
+	up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir)
+
+	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+	var held int
+	c.Assert(connectDevDialect(c, database).QueryRowContext(c.Context(),
+		"SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'ch' AND CONSTRAINT_NAME = 'fk_ch'",
+	).Scan(&held), qt.IsNil)
+	c.Assert(held, qt.Equals, 1)
 }
