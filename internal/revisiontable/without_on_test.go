@@ -61,9 +61,16 @@ func TestWithoutOn(t *testing.T) {
 			want:   []string{"my_revisions"},
 		},
 		{
-			name:   "Oracle compares table names without regard to case",
+			name:   "Oracle stores the quoted revision table in lower case",
 			info:   catalog.ServerInfo{Dialect: platform.Oracle, IdentifierSemantics: identifier.ForDialect(platform.Oracle)},
-			tables: []string{"SCHEMA_MIGRATIONS", "users"},
+			tables: []string{"schema_migrations", "SCHEMA_MIGRATIONS"},
+			names:  []string{"schema_migrations"},
+			want:   []string{"SCHEMA_MIGRATIONS"},
+		},
+		{
+			name:   "SQL Server compares table names without regard to case",
+			info:   catalog.ServerInfo{Dialect: platform.SQLServer, IdentifierSemantics: identifier.ForDialect(platform.SQLServer)},
+			tables: []string{"Schema_Migrations", "users"},
 			names:  []string{"schema_migrations"},
 			want:   []string{"users"},
 		},

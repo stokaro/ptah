@@ -210,15 +210,19 @@ func Without(schema *catalog.Database, names []string) *catalog.Database {
 
 // WithoutOn is [Without] under the table name rules of the server info
 // describes, for a caller that holds a connection. Where the server keeps
-// table names apart by case -- its identifier semantics compare table names
-// exactly and no lower_case_table_names setting folds them -- a table is
-// removed only when its name is one of names exactly: the migrator writes a
-// revision table's name quoted, so the server stores it as configured. So on
-// ClickHouse, PostgreSQL or MySQL with lower_case_table_names 0, a user's
-// table Schema_Migrations stays beside the revision table schema_migrations.
-// Elsewhere names compare without regard to case, as [Without] compares them.
+// table names apart by case, a table is removed only when its name is one of
+// names exactly: the migrator writes a revision table's name quoted, so the
+// server stores it as configured. A server keeps table names apart by case
+// when its identifier semantics compare table names exactly or state the fold
+// of an unquoted name, and no lower_case_table_names setting folds them. So
+// on ClickHouse, PostgreSQL, Oracle or MySQL with lower_case_table_names 0, a
+// user's table Schema_Migrations stays beside the revision table
+// schema_migrations. Elsewhere names compare without regard to case, as
+// [Without] compares them.
 func WithoutOn(schema *catalog.Database, names []string, info catalog.ServerInfo) *catalog.Database {
-	if info.IdentifierSemantics.TableNames != identifier.ComparisonExact || info.NameFolding == catalog.NameFoldingFolds {
+	semantics := info.IdentifierSemantics
+	apart := semantics.TableNames == identifier.ComparisonExact || semantics.UnquotedFold != ""
+	if !apart || info.NameFolding == catalog.NameFoldingFolds {
 		return Without(schema, names)
 	}
 	return WithoutTables(schema, func(table string) bool { return slices.Contains(names, table) })

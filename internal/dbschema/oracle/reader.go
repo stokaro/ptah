@@ -156,8 +156,11 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	// (stokaro/ptah#4029). So is the table Oracle's migration lock keeps its
 	// rows in: reported, `schema apply` plans to drop the table its own lock
 	// holds a row of. The lock service names it, because only a lock that
-	// keeps a table makes one Ptah's.
-	schema = revisiontable.Without(schema, revisiontable.NativeNames())
+	// keeps a table makes one Ptah's. The names compare exactly: the migrator
+	// writes them quoted, so Oracle stores them in lower case as written, and
+	// SCHEMA_MIGRATIONS, which an unquoted schema_migrations creates, is a
+	// table of the user's.
+	schema = revisiontable.WithoutTables(schema, revisiontable.IsNative)
 	schema = revisiontable.WithoutTables(schema, isLockTable)
 	schema = withoutGlobalTemporaryTables(schema, r.schema, temporary)
 	if err := r.readPhysicalAttributes(ctx, schema); err != nil {
