@@ -254,6 +254,20 @@ func TestSnapshotReadKeepsACompleteRead_HappyPath(t *testing.T) {
 // writes the table .tmp.inner_id.<view UUID>. system.tables lists both
 // beside the view, and the table read returns neither.
 func innerStorageTables(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	return viewOwnedTables(query, args, true)
+}
+
+// refreshAfterTheStorageRead is [innerStorageTables] for a refresh that
+// creates its table between the two listings: the view storage read does not
+// list .tmp.inner_id.<view UUID>, and the listing of every object after it
+// does.
+func refreshAfterTheStorageRead(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	return viewOwnedTables(query, args, false)
+}
+
+// viewOwnedTables answers for [innerStorageTables]; storageListsRefresh says
+// whether the view storage read lists the refresh table.
+func viewOwnedTables(query string, args []driver.NamedValue, storageListsRefresh bool) (dbtest.QueryResult, error) {
 	const view, storage = "6c1d4d56-0f5c-4b8e-9a51-2f0e3c1b7a10", "9f2e8a7b-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
 	statement := "CREATE MATERIALIZED VIEW analytics.user_counts UUID '" + view + "' TO INNER UUID '" + storage +
 		"' (`c` UInt64) ENGINE = MergeTree ORDER BY tuple() SETTINGS index_granularity = 8192 AS SELECT count() AS c FROM analytics.users"
@@ -264,7 +278,11 @@ func innerStorageTables(query string, args []driver.NamedValue) (dbtest.QueryRes
 	}
 	switch {
 	case strings.Contains(query, "toString(uuid)"):
-		return dbtest.QueryResult{Columns: []string{"name", "uuid", "engine", "create_table_query"}, Rows: objects}, nil
+		storage := objects
+		if !storageListsRefresh {
+			storage = [][]driver.Value{objects[0], objects[2]}
+		}
+		return dbtest.QueryResult{Columns: []string{"name", "uuid", "engine", "create_table_query"}, Rows: storage}, nil
 	case strings.Contains(query, "SELECT name, engine FROM system.tables"):
 		listed := make([][]driver.Value, 0, len(objects))
 		for _, object := range objects {
@@ -281,13 +299,27 @@ func innerStorageTables(query string, args []driver.NamedValue) (dbtest.QueryRes
 
 // A snapshot read subtracts the storage of a materialized view and the table
 // its refresh writes from the objects it lists: both belong to the view, which
-// the read describes, so neither is an object Ptah does not model.
+// the read describes, so neither is an object Ptah does not model. The
+// refresh table is subtracted by the name the view's UUID gives it, so a
+// refresh that creates the table after the view storage read and before the
+// listing is subtracted too.
 func TestSnapshotReadKeepsTheTablesAViewOwns_HappyPath(t *testing.T) {
-	c := qt.New(t)
-	db := dbtest.OpenOneConnection(t, innerStorageTables)
+	tests := []struct {
+		name    string
+		answers func(string, []driver.NamedValue) (dbtest.QueryResult, error)
+	}{
+		{name: "both listings hold the refresh table", answers: innerStorageTables},
+		{name: "only the later listing holds it", answers: refreshAfterTheStorageRead},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := dbtest.OpenOneConnection(t, test.answers)
 
-	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(readscope.Snapshot(t.Context()))
+			schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(readscope.Snapshot(t.Context()))
 
-	c.Assert(err, qt.IsNil)
-	c.Assert(schema.MatViews, qt.HasLen, 1)
+			c.Assert(err, qt.IsNil)
+			c.Assert(schema.MatViews, qt.HasLen, 1)
+		})
+	}
 }
