@@ -72,9 +72,9 @@ func TestAnOwnerFormatLimitIsRecordedByTheFormat(t *testing.T) {
 	want := map[string][]coverage.Object{
 		"HCL": unsupportedRecords("feed", "pulse"),
 		"DBML": unsupportedRecords(coverage.Composite, coverage.Domain, coverage.Extension, "feed",
-			coverage.Policy, coverage.Range, coverage.Role, coverage.Sequence),
-		"YAML":          unsupportedRecords(coverage.Composite, coverage.Domain, coverage.Range, coverage.Sequence, "tide"),
-		"YML":           unsupportedRecords(coverage.Composite, coverage.Domain, coverage.Range, coverage.Sequence, "tide"),
+			coverage.Policy, coverage.Role, coverage.Sequence),
+		"YAML":          unsupportedRecords(coverage.Composite, coverage.Domain, coverage.Sequence, "tide"),
+		"YML":           unsupportedRecords(coverage.Composite, coverage.Domain, coverage.Sequence, "tide"),
 		"SQL":           unsupportedRecords("tide"),
 		"SQL directory": unsupportedRecords("tide"),
 	}
@@ -98,9 +98,9 @@ func TestAnOwnerKindIsNotRecordedBeforeItsOwnerStatesALimit(t *testing.T) {
 	want := map[string][]coverage.Object{
 		"HCL": nil,
 		"DBML": unsupportedRecords(coverage.Composite, coverage.Domain, coverage.Extension,
-			coverage.Policy, coverage.Range, coverage.Role, coverage.Sequence),
-		"YAML":          unsupportedRecords(coverage.Composite, coverage.Domain, coverage.Range, coverage.Sequence),
-		"YML":           unsupportedRecords(coverage.Composite, coverage.Domain, coverage.Range, coverage.Sequence),
+			coverage.Policy, coverage.Role, coverage.Sequence),
+		"YAML":          unsupportedRecords(coverage.Composite, coverage.Domain, coverage.Sequence),
+		"YML":           unsupportedRecords(coverage.Composite, coverage.Domain, coverage.Sequence),
 		"SQL":           nil,
 		"SQL directory": nil,
 	}

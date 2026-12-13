@@ -81,7 +81,11 @@ const (
 	Extension Kind = "extension"
 	// Policy is a PostgreSQL row-level security policy (CREATE POLICY).
 	Policy Kind = "policy"
-	// Range is a PostgreSQL range type (CREATE TYPE ... AS RANGE).
+	// Range is a PostgreSQL range type (CREATE TYPE ... AS RANGE). It is not
+	// a common kind: the list a [Vocabulary] starts from leaves it out, and the
+	// PostgreSQL type owner reads a `range` header line into its own coverage
+	// instead. A [Set] therefore holds no record of it, and a document writer
+	// refuses one.
 	Range Kind = "range"
 	// Role is a database role (CREATE ROLE). Roles are cluster-scoped on
 	// PostgreSQL, so a reader scoped to one database describes a subset of them
