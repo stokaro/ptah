@@ -391,12 +391,8 @@ func RenamedNameHolders(dialect string, diff *difftypes.SchemaDiff, semantics id
 // the name the server gave, each in the schema of its table.
 func takenNames(dialect string, diff *difftypes.SchemaDiff, semantics identifier.Semantics) []difftypes.ConstraintIdentity {
 	var taken []difftypes.ConstraintIdentity
-	for _, table := range diff.TablesModified {
-		for held, name := range releasedCheckNames(dialect, diff, table, semantics) {
-			if name != held {
-				taken = append(taken, constraintscope.Identity(semantics, table.TableName, name))
-			}
-		}
+	for _, name := range TakenNames(dialect, diff, semantics) {
+		taken = append(taken, name.identity)
 	}
 	return taken
 }

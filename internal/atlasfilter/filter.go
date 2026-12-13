@@ -268,6 +268,7 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 	s.noteReservedNames(filtered.ReservedNames)
 	s.noteUnreadTables(filtered.UnreadTables)
 	s.noteTablesOutOfScope(filtered.TablesOutOfScope)
+	s.noteNamesOutOfScope(filtered.NamesOutOfScope)
 	filtered.UnmodeledObjects = s.filterUnmodeledObjects(filtered.UnmodeledObjects)
 	s.noteRemovalBlockers(filtered.RemovalBlockers)
 	s.noteColumnDependents(filtered.ColumnDependents)
@@ -280,6 +281,7 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 	if err := keepHoldersInContext(schema, filtered, target.dialect); err != nil {
 		return nil, err
 	}
+	filtered.NamesOutOfScope = namesOutOfScope(schema, filtered, target.dialect)
 	return filtered, nil
 }
 
@@ -2690,6 +2692,8 @@ func cloneDatabase(schema *catalog.Database) *catalog.Database {
 		// scope; see [outOfScopeParts]. So does a table it took out whole.
 		OutOfScope:       schema.OutOfScope,
 		TablesOutOfScope: slices.Clone(schema.TablesOutOfScope),
+		// So does every name a selection took out; see [namesOutOfScope].
+		NamesOutOfScope: slices.Clone(schema.NamesOutOfScope),
 		// The grants a filter drops from WideGrants are an excluded role's,
 		// and the ones the read was refused stay unread.
 		WideGrantsPartial:       schema.WideGrantsPartial,

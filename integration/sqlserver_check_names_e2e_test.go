@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"cmp"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -646,6 +647,64 @@ func TestMigrationsNumberASQLServerCheckPastASynonymTheSelectionHides_HappyPath(
 	}
 }
 
+// TestMigrationsNumberASQLServerCheckPastAnObjectTheSelectionHides_HappyPath
+// changes t.n beside an object of another kind that holds t_n_check and that
+// the run's selection hides, through a whole cycle: the CHECK of a table
+// --exclude u hides (zxu; stokaro/ptah#7391), a view or a function --exclude
+// t_n_check hides (zxv, zxf), and a view --include t leaves out (zxi;
+// stokaro/ptah#7415). The plan changes nothing the selection hides, so the
+// object stays and the CHECK takes t_n_check1. Under t_n_check the up fails
+// with error 2714 and the migration is left dirty.
+func TestMigrationsNumberASQLServerCheckPastAnObjectTheSelectionHides_HappyPath(t *testing.T) {
+	keyed := "CREATE TABLE u (id int PRIMARY KEY)"
+	checked := "CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))"
+	row := "INSERT INTO t VALUES (1, 5)"
+	view := "CREATE VIEW t_n_check AS SELECT id FROM dbo.u"
+	tests := []struct {
+		name      string
+		held      []string
+		selection []string
+		up        []string
+		down      []string
+	}{
+		{
+			name:      "zxu: the CHECK of a table --exclude names",
+			held:      []string{"CREATE TABLE u (id int PRIMARY KEY, m int, CONSTRAINT t_n_check CHECK (m > 0))", checked, row},
+			selection: []string{"--exclude", "u"},
+			up:        []string{"t t_n_check1 ([n]>(0))", "u t_n_check ([m]>(0))"},
+			down:      []string{"0 0 0 ([m]>(0))", "1 0 0 ([n]>(0))"},
+		},
+		{
+			name: "zxv: a view --exclude names", held: []string{keyed, view, checked, row}, selection: []string{"--exclude", "t_n_check"},
+			up: []string{"t t_n_check1 ([n]>(0))"}, down: []string{"1 0 0 ([n]>(0))"},
+		},
+		{
+			name:      "zxf: a function --exclude names",
+			held:      []string{keyed, "CREATE FUNCTION dbo.t_n_check() RETURNS int AS BEGIN RETURN 1 END", checked, row},
+			selection: []string{"--exclude", "t_n_check"},
+			up:        []string{"t t_n_check1 ([n]>(0))"}, down: []string{"1 0 0 ([n]>(0))"},
+		},
+		{
+			name: "zxi: a view --include leaves out", held: []string{keyed, view, checked, row}, selection: []string{"--include", "t"},
+			up: []string{"t t_n_check1 ([n]>(0))"}, down: []string{"1 0 0 ([n]>(0))"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			declared := "CREATE TABLE u (id int PRIMARY KEY);\nCREATE TABLE t (id int PRIMARY KEY, n %s CHECK (n > 0));\n"
+			desired := slices.Concat(sqlServerSources(c, fmt.Sprintf(declared, "bigint"), ""), test.selection)
+			restored := slices.Concat(sqlServerSources(c, fmt.Sprintf(declared, "int"), ""), test.selection)
+
+			cycle := sqlServerMigrationCycle(c, test.held, desired, restored)
+
+			c.Assert(cycle.up, qt.DeepEquals, test.up)
+			c.Assert(cycle.down, qt.DeepEquals, test.down)
+			c.Assert(cycle.again, qt.DeepEquals, test.up)
+		})
+	}
+}
+
 // TestMigrationsNameASQLServerCheckPastAForeignKeyName_HappyPath adds t, whose
 // column n_check references u, and fk_t with a CHECK nobody named on n, and
 // runs the migration through a whole cycle (zfkc). The foreign key derives
@@ -1188,6 +1247,99 @@ func TestSchemaApplyRefusesASQLServerCheckNameHeldPastTheColumnChange_FailurePat
 			c.Assert(sqlServerColumnType(c, database), qt.Equals, "int")
 		})
 	}
+}
+
+// TestMigrationsReleaseASQLServerViewAheadOfTheCheckTakingItsName_HappyPath
+// widens t.n under a CHECK nobody named, which comes back as t_n_check, while
+// the file drops the view t_n_check, and runs the migration through a whole
+// cycle (zdv). The up drops the view ahead of the column change and the CHECK
+// takes the plain name; the down drops the CHECK with its column change and
+// creates the view after it; a plan after each step finds nothing to do.
+// Dropped with the other views, after the column change, the view still holds
+// the name when the CHECK comes back, and the up fails with error 2714
+// (stokaro/ptah#7415).
+func TestMigrationsReleaseASQLServerViewAheadOfTheCheckTakingItsName_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	held := []string{
+		"CREATE TABLE u (id int PRIMARY KEY)",
+		"CREATE VIEW t_n_check AS SELECT id FROM dbo.u",
+		"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))",
+		"INSERT INTO t VALUES (1, 5)",
+	}
+	desired := sqlServerSources(c, "CREATE TABLE u (id int PRIMARY KEY);\n"+
+		"CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n", "")
+	restored := sqlServerSources(c, "CREATE TABLE u (id int PRIMARY KEY);\n"+
+		"CREATE VIEW t_n_check AS SELECT id FROM dbo.u;\n"+
+		"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n", "")
+
+	cycle := sqlServerMigrationCycle(c, held, desired, restored)
+
+	c.Assert(cycle.up, qt.DeepEquals, []string{"t t_n_check ([n]>(0))"})
+	c.Assert(cycle.down, qt.DeepEquals, []string{"1 0 0 ([n]>(0))"})
+	c.Assert(cycle.again, qt.DeepEquals, []string{"t t_n_check ([n]>(0))"})
+}
+
+// TestMigrationsRefuseASQLServerCheckNameAnObjectTheFileDropsHolds_FailurePath
+// widens t.n under a CHECK nobody named, which comes back as t_n_check, while
+// the file drops a table (zdt) or a function (zdf) of that name. The plan
+// drops those after the column change and is not reordered to drop first, so
+// it is refused before anything runs, naming the derived name and the holder,
+// and the database keeps the int column and both objects. Planned, the up
+// fails with error 2714, and the down creates the table before it drops the
+// CHECK (stokaro/ptah#7415). The control names the CHECK t_n_positive in the
+// file, so it comes back under that name and the up drops the table after the
+// column change (zdn).
+func TestMigrationsRefuseASQLServerCheckNameAnObjectTheFileDropsHolds_FailurePath(t *testing.T) {
+	tests := []struct {
+		name      string
+		holder    string
+		want      string
+		namespace string
+	}{
+		{
+			name: "zdt: a table", holder: "CREATE TABLE t_n_check (id int PRIMARY KEY)", want: `table "dbo.t_n_check" holds that name`,
+			namespace: "t U,t_n_check U,u U",
+		},
+		{
+			name: "zdf: a function", holder: "CREATE FUNCTION dbo.t_n_check() RETURNS int AS BEGIN RETURN 1 END",
+			want: `function "dbo.t_n_check" holds that name`, namespace: "t U,t_n_check FN,u U",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c,
+				"CREATE TABLE u (id int PRIMARY KEY)", test.holder,
+				"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))", "INSERT INTO t VALUES (1, 5)")
+			desired := sqlServerSources(c, "CREATE TABLE u (id int PRIMARY KEY);\n"+
+				"CREATE TABLE t (id int PRIMARY KEY, n bigint CHECK (n > 0));\n", "")
+
+			generated := clirun.Run(c, clirun.Ptah, clirun.Options{},
+				append([]string{"migrations", "generate", "--db-url", database, "--migrations-dir", filepath.Join(c.TempDir(), "m")}, desired...)...)
+
+			c.Assert(generated.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(generated.Stderr, qt.Contains, `the CHECK on table "t" comes back after the change of its column under "t_n_check", `+
+				`the name Ptah derives for it, because the declaration names none, and `+test.want)
+			c.Assert(generated.Stderr, qt.Contains, "declare a name for the CHECK, or make the change in two migrations")
+			c.Assert(sqlServerColumnType(c, database), qt.Equals, "int")
+			c.Assert(sqlServerCheckRows(c, database), qt.DeepEquals, []string{"1 0 0 ([n]>(0))"})
+			c.Assert(sqlServerNamespaceRows(c, database), qt.Matches, `CK__t__n__[0-9A-F]+ C,`+test.namespace)
+		})
+	}
+	t.Run("zdn: control: a CHECK the file names", func(t *testing.T) {
+		c := qt.New(t)
+		database := sqlServerTableOf(c,
+			"CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE t_n_check (id int PRIMARY KEY)",
+			"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))", "INSERT INTO t VALUES (1, 5)")
+		desired := sqlServerSources(c, "CREATE TABLE u (id int PRIMARY KEY);\n"+
+			"CREATE TABLE t (id int PRIMARY KEY, n bigint CONSTRAINT t_n_positive CHECK (n > 0));\n", "")
+
+		sqlServerMigrationsUp(c, database, sqlServerGeneratedMigration(c, database, desired))
+
+		c.Assert(sqlServerNamedCheckRows(c, database), qt.DeepEquals, []string{"t t_n_positive ([n]>(0))"})
+		c.Assert(sqlServerColumnType(c, database), qt.Equals, "bigint")
+		sqlServerSyncedWith(c, database, desired)
+	})
 }
 
 // The remedies a refusal of a CHECK name held past a column change gives: a

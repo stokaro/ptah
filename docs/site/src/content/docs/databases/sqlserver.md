@@ -1035,16 +1035,32 @@ sequences, routines, triggers, synonyms and security policies of the schema. So 
 - a function, a procedure or a trigger;
 - a synonym or a security policy, declared or held by the database.
 
+Any object `--exclude` or `--include` hides from the comparison counts, because the
+plan changes none of them: a table, a view, a sequence, a routine, a trigger, a synonym
+or a security policy, and each constraint and named default of a table the selection
+hides. With `--exclude u`, where `u` holds the `CHECK` `t_n_check`, the `CHECK` on
+`t.n` takes `t_n_check1`.
+
 A synonym or a security policy the database holds counts where the plan keeps it
-without a declaration: a security policy a SQL schema file cannot describe, one whose
-predicate the read cannot read, and an object `--exclude` or `--include` hides from the
-comparison. One the plan drops, because the source describes every object of its kind
+without a declaration: a security policy a SQL schema file cannot describe, and one whose
+predicate the read cannot read. One the plan drops, because the source describes every object of its kind
 and leaves it out, does not count: the plan drops it ahead of the statement that adds
 the `CHECK`, a column change or the `CREATE TABLE` of a new table, so the `CHECK`
 takes `t_n_check`. The rollback creates it again after it drops the `CHECK`, alone or
 with its table. The same holds for a default constraint named as the synonym, and for
 the derived name of a key the server named: a synonym `nt_pkey` beside the drop of
 `nt`, whose key the server named, does not wait for the drop.
+
+A view the plan drops does not count either. Where a column change adds a `CHECK` the
+server named back under `t_n_check`, the plan drops the view `t_n_check` ahead of the
+column change, and the rollback drops the `CHECK` with its column change, before it
+creates the view again. A table, a sequence, a routine or a trigger the plan drops
+holds the name until after the column change, and the plan is not reordered to drop
+first, for the reason [Identifier collation](#identifier-collation) gives. So that plan is
+refused before anything runs, and the refusal names the `CHECK`, the name and the
+holder. Declare a name for the `CHECK`, such as `n bigint CONSTRAINT t_n_positive
+CHECK (n > 0)`, or make the change in two migrations: the first drops the holder, and
+the second changes the column.
 
 The other way round, a `CHECK` or a foreign key the plan drops whose name a synonym
 or a security policy the plan creates takes is dropped ahead of the views, since
@@ -1481,9 +1497,9 @@ or give the holder another name in a change of its own first. Giving the
 `CHECK` the name that the holder has does not help.
 
 A name longer than the 128 characters SQL Server allows is refused too, and so
-is a `CHECK` that no declaration pairs with. A table excluded with
-`--exclude` is not read, so a constraint of that table that holds the name is
-not seen, and the apply fails with error 2714 (stokaro/ptah#7391).
+is a `CHECK` that no declaration pairs with. A constraint of a table excluded
+with `--exclude` holds its name past the plan, so the `CHECK` passes over it,
+as `t_n_check1`.
 
 One the database holds disabled comes back disabled as `t_n_check` too, and a
 plan that enables or disables it names `t_n_check`. A schema file can disable

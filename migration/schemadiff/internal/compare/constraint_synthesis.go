@@ -431,9 +431,7 @@ func addedPrimaryKeyPastHolders(
 	if !strings.EqualFold(strings.TrimSpace(constraint.Type), "PRIMARY KEY") || database == nil {
 		return constraint
 	}
-	held := schemaprep.HeldFeatureObjects{
-		Objects: database.FeatureObjects, Context: database.PlanningContextObjects, Declared: desired.FeatureCoverage, Dialect: dialect,
-	}
+	held := schemaprep.HeldIn(database, desired.FeatureCoverage, dialect)
 	identity := newQualifiedTableIdentity(constraint.Table, semantics)
 	for _, table := range desired.Tables {
 		if newQualifiedTableIdentity(table.QualifiedName(), semantics) != identity {

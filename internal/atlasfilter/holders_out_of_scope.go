@@ -2,6 +2,8 @@ package atlasfilter
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/objectidentity"
@@ -48,6 +50,97 @@ func keepHoldersInContext(read, filtered *catalog.Database, dialect string) erro
 	}
 	filtered.PlanningContextObjects = context
 	return nil
+}
+
+// namesOutOfScope names each object of read that holds a name in the object
+// namespace of its schema and that filtered leaves out, after the names read
+// recorded already, on a dialect that keeps the constraints of a schema in
+// that namespace: a table, a view, a routine, a sequence, a trigger, and each
+// constraint and named DEFAULT of a table filtered leaves out
+// ([catalog.Database.NamesOutOfScope]). The plan changes nothing a selection
+// hides, so a constraint name Ptah derives has to pass over each: measured on
+// SQL Server 2025, ADD CONSTRAINT t_n_check fails with error 2714 beside the
+// CHECK t_n_check of a table --exclude u hides, and beside a view, a table or
+// a function t_n_check --exclude t_n_check hides. The names are sorted
+// without case and without repeats, and on any other dialect read's are kept
+// as they are.
+func namesOutOfScope(read, filtered *catalog.Database, dialect string) []catalog.ObjectName {
+	if read == nil || filtered == nil || read == filtered || !sharesConstraintNamespace(dialect) {
+		return slices.Clone(read.NamesOutOfScope)
+	}
+	names := slices.Clone(read.NamesOutOfScope)
+	add := func(name catalog.ObjectName) {
+		if strings.TrimSpace(name.Name) != "" {
+			names = append(names, name)
+		}
+	}
+	for _, table := range read.Tables {
+		if slices.ContainsFunc(filtered.Tables, func(held catalog.Table) bool { return held.Schema == table.Schema && held.Name == table.Name }) {
+			continue
+		}
+		add(catalog.ObjectName{Schema: table.Schema, Name: table.Name, Kind: "table"})
+		for _, column := range table.Columns {
+			add(catalog.ObjectName{Schema: table.Schema, Table: table.Name, Name: column.DefaultConstraintName, Kind: "default"})
+		}
+	}
+	for _, constraint := range read.Constraints {
+		if !slices.ContainsFunc(filtered.Constraints, func(held catalog.Constraint) bool {
+			return held.Schema == constraint.Schema && held.TableName == constraint.TableName && held.Name == constraint.Name
+		}) {
+			add(catalog.ObjectName{Schema: constraint.Schema, Table: constraint.TableName, Name: constraint.Name, Kind: "constraint"})
+		}
+	}
+	for _, view := range read.Views {
+		if !slices.ContainsFunc(filtered.Views, func(held catalog.View) bool { return held.Schema == view.Schema && held.Name == view.Name }) {
+			add(catalog.ObjectName{Schema: view.Schema, Name: view.Name, Kind: "view"})
+		}
+	}
+	for _, function := range read.Functions {
+		if !slices.ContainsFunc(filtered.Functions, func(held catalog.Function) bool {
+			return held.Schema == function.Schema && held.Name == function.Name
+		}) {
+			add(catalog.ObjectName{Schema: function.Schema, Name: function.Name, Kind: "function"})
+		}
+	}
+	for _, sequence := range read.Sequences {
+		if !slices.ContainsFunc(filtered.Sequences, func(held catalog.Sequence) bool {
+			return held.Schema == sequence.Schema && held.Name == sequence.Name
+		}) {
+			add(catalog.ObjectName{Schema: sequence.Schema, Name: sequence.Name, Kind: "sequence"})
+		}
+	}
+	for _, trigger := range read.Triggers {
+		if !slices.ContainsFunc(filtered.Triggers, func(held catalog.Trigger) bool {
+			return held.Schema == trigger.Schema && held.Table == trigger.Table && held.Name == trigger.Name
+		}) {
+			add(catalog.ObjectName{Schema: trigger.Schema, Table: trigger.Table, Name: trigger.Name, Kind: "trigger"})
+		}
+	}
+	slices.SortFunc(names, func(a, b catalog.ObjectName) int {
+		return strings.Compare(objectNameKey(a), objectNameKey(b))
+	})
+	return slices.Compact(names)
+}
+
+// objectNameKey orders names out of scope by schema, name, kind and table,
+// without case.
+func objectNameKey(name catalog.ObjectName) string {
+	return strings.ToLower(strings.Join([]string{name.Schema, name.Name, name.Kind, name.Table}, "\x00"))
+}
+
+// noteNamesOutOfScope asks the selectors about the objects an earlier filter
+// took out of the description, which the database still holds, as
+// noteTablesOutOfScope asks them about its tables. A constraint and a DEFAULT
+// of a table out of scope are answered by that table.
+func (s *exclusionState) noteNamesOutOfScope(names []catalog.ObjectName) {
+	for _, name := range names {
+		switch name.Kind {
+		case "table", "view", "function", "sequence":
+			s.matches(name.Kind, s.nameCandidates(name.Schema, name.Name)...)
+		case "trigger":
+			s.matches(name.Kind, s.childNameCandidates(name.Schema, name.Table, name.Name)...)
+		}
+	}
 }
 
 // sharesConstraintNamespace reports whether dialect keeps the constraints of

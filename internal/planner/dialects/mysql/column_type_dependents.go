@@ -185,7 +185,78 @@ func (p *Planner) refuseColumnChangeDependents(diff *difftypes.SchemaDiff) error
 			return err
 		}
 	}
+	return refuseReleasedCheckNamesHeldByDrops(diff, semantics)
+}
+
+// refuseReleasedCheckNamesHeldByDrops refuses a plan whose column change adds
+// a CHECK the server named back under a name that a table, a routine, a
+// sequence or a DML trigger the plan drops holds ([sqlservercolumnchange.TakenName]).
+// The CHECK comes back after the column changes, and the plan drops those
+// objects later, so the ADD fails with error 2714: measured on SQL Server
+// 2025 beside a table and a function t_n_check that the plan drops, and the
+// rollback creates the table before it drops the CHECK (stokaro/ptah#7415).
+// The plan is not reordered to drop first, for the reason
+// [ptah.run/migration/planner] gives for a create and a drop of two kinds
+// under one name: the drop takes every privilege on the object, and its
+// rollback creates the object while the CHECK holds the name. A view is
+// dropped ahead instead ([takenByReleasedCheck]). The remedy names the CHECK
+// or splits the change.
+func refuseReleasedCheckNamesHeldByDrops(diff *difftypes.SchemaDiff, semantics identifier.Semantics) error {
+	for _, name := range sqlservercolumnchange.TakenNames(platform.SQLServer, diff, semantics) {
+		kind, holder, held := droppedHolderOf(diff, name, semantics)
+		if !held {
+			continue
+		}
+		origin, remedy := "the name the declaration gives it", "give the CHECK another name"
+		if name.Derived {
+			origin, remedy = "the name Ptah derives for it, because the declaration names none", "declare a name for the CHECK"
+		}
+		return fmt.Errorf(
+			"%w: the CHECK on table %q comes back after the change of its column under %q, %s, and %s %q holds "+
+				"that name until the plan drops it after the column changes; SQL Server keeps both kinds in one "+
+				"namespace in a schema and refuses the CHECK with error 2714, and the plan is not reordered to drop "+
+				"first; %s, or make the change in two migrations, the first dropping %s %q and the second "+
+				"changing the column",
+			ptaherr.ErrInvalidSchemaDiff, name.Table, name.Name, origin, kind, holder, remedy, kind, holder,
+		)
+	}
 	return nil
+}
+
+// droppedHolderOf answers the kind and the name of a table, a routine, a
+// sequence or a DML trigger diff drops that holds the name of taken, and
+// false where none does. A trigger is named in the schema of its table.
+func droppedHolderOf(diff *difftypes.SchemaDiff, taken sqlservercolumnchange.TakenName, semantics identifier.Semantics) (string, string, bool) {
+	for _, name := range diff.TablesRemoved.Names() {
+		if taken.HeldBy("", name, semantics) {
+			return "table", name, true
+		}
+	}
+	for _, routine := range slices.Concat(diff.FunctionsRemoved, diff.ProceduresRemoved) {
+		if taken.HeldBy("", routine.Name, semantics) {
+			return routineKind(routine), routine.Name, true
+		}
+	}
+	for _, name := range diff.SequencesRemoved.Names() {
+		if taken.HeldBy("", name, semantics) {
+			return "sequence", name, true
+		}
+	}
+	for _, trigger := range diff.TriggersRemoved {
+		ref, _ := tableref.Parse(trigger.TableName)
+		if taken.HeldBy(ref.Schema, trigger.TriggerName, semantics) {
+			return "trigger", trigger.TriggerName, true
+		}
+	}
+	return "", "", false
+}
+
+// routineKind is the noun of routine in a refusal: procedure or function.
+func routineKind(routine difftypes.RoutineChange) string {
+	if routine.IsProcedure() {
+		return "procedure"
+	}
+	return "function"
 }
 
 // heldCheckAddition adds back on table the CHECK held, under name, in the

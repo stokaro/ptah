@@ -385,6 +385,19 @@ type Database struct {
 	// keeps the names an earlier filter recorded; they are never serialized.
 	TablesOutOfScope []string `json:"-"`
 
+	// NamesOutOfScope names each object a selection took out of this
+	// description that holds a name in the object namespace of its schema, on
+	// a target that keeps constraints in that namespace: a table, a view, a
+	// routine, a sequence, a trigger, and each constraint and named DEFAULT of
+	// a table the selection took out. A comparison never plans a change to
+	// one, so it stays beside the constraints the plan names, and a
+	// constraint name Ptah derives passes over its name: measured on SQL
+	// Server 2025, ADD CONSTRAINT t_n_check fails with error 2714 beside the
+	// CHECK t_n_check of a table --exclude hides, or beside a view, a table or
+	// a function of that name. Filtering keeps the names an earlier filter
+	// recorded. It is a fact about the read, never serialized.
+	NamesOutOfScope []ObjectName `json:"-"`
+
 	// OutOfScope holds what an exclude selector took out of this description
 	// that the database keeps beside the tables the description holds: the
 	// columns, indexes and constraints of those tables, and every trigger and
@@ -491,6 +504,18 @@ type Database struct {
 	// the server reported, and a guess there could hide a difference. It is a
 	// fact about where the description came from, so it is never serialized.
 	Predicted bool `json:"-"`
+}
+
+// ObjectName is a name in the object namespace of a schema, as
+// [Database.NamesOutOfScope] lists it: the schema as the read spells it, the
+// object's name, and its kind, one of table, view, function, sequence,
+// trigger, constraint and default. A trigger, a constraint and a DEFAULT name
+// their table too.
+type ObjectName struct {
+	Schema string `json:"schema,omitempty"`
+	Table  string `json:"table,omitempty"`
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
 }
 
 // TableParts are parts of tables, each naming the table it belongs to, and

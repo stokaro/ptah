@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/objectlookup"
+	"ptah.run/internal/sqlservercolumnchange"
 	"ptah.run/internal/tableref"
 )
 
@@ -49,8 +50,10 @@ func (p *Planner) planViewHandovers(diff *difftypes.SchemaDiff) viewHandovers {
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
 	tablesAdded := diff.TablesAdded.Names()
 	readHolders := p.holdersReadByCreations(diff, semantics)
+	checkNames := sqlservercolumnchange.TakenNames(p.targetDialect(), diff, semantics)
 	for _, view := range diff.ViewsRemoved {
-		if objectlookup.Contains(tablesAdded, view.Name, semantics) || takenByReadHolder(view.Name, readHolders, semantics) {
+		if objectlookup.Contains(tablesAdded, view.Name, semantics) || takenByReadHolder(view.Name, readHolders, semantics) ||
+			takenByReleasedCheck(view.Name, checkNames, semantics) {
 			handovers.views = append(handovers.views, view.Name)
 			handovers.drops = append(handovers.drops, ast.NewDropView(view.Name).SetIfExists())
 		}
@@ -122,6 +125,19 @@ func takenByReadHolder(view string, holders []objectidentity.ID, semantics ident
 	return slices.ContainsFunc(holders, func(holder objectidentity.ID) bool {
 		may, _ := names.holds(holder)
 		return may
+	})
+}
+
+// takenByReleasedCheck reports whether a CHECK the server named that a SQL
+// Server column change adds back under a name of its own takes the name of
+// the view named view ([sqlservercolumnchange.TakenName]). The CHECK comes
+// back after the column changes, ahead of the removal phase, so such a view
+// goes with the handovers: dropped with the other views, it still holds the
+// name, and the ADD fails with error 2714 (stokaro/ptah#7415). The rollback
+// drops the CHECK with the column changes, ahead of the views it creates.
+func takenByReleasedCheck(view string, names []sqlservercolumnchange.TakenName, semantics identifier.Semantics) bool {
+	return slices.ContainsFunc(names, func(name sqlservercolumnchange.TakenName) bool {
+		return name.HeldBy("", view, semantics)
 	})
 }
 
