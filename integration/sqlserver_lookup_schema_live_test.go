@@ -10,6 +10,7 @@ import (
 
 	"ptah.run/config"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -87,4 +88,90 @@ func TestPlannerFindsASQLServerServerNamedKeyIntoDboAsAnotherUserLive_HappyPath(
 			c.Assert(statements, qt.Not(qt.HasLen), 0)
 		})
 	}
+}
+
+// TestPlannerAddsBackASQLServerKeyIntoDboAsAnotherUserLive_FailurePath reads
+// a database through a reader no schema list scopes, as an embedder does, so
+// the read writes dbo.u as u, and plans the widening of u.code and t.code.
+// The key of t.code into u comes off for the change and goes back on
+// afterward, under the name the server chooses or the name its author gave
+// it. The plan runs as a login whose default schema app holds a table u.
+//
+// Every statement of such a plan names its own table without a schema, so
+// for that login ALTER TABLE [u] widens app.u and leaves dbo.u as it was.
+// Written as REFERENCES [u], the key then comes back on app.u, which now
+// matches, and the run ends without an error with the key moved to another
+// table. The key the database holds references dbo.u, so the re-add names
+// it so: SQL Server refuses it, since dbo.u.code is still nvarchar(10), and
+// no key of dbo.t lands on app.u.
+func TestPlannerAddsBackASQLServerKeyIntoDboAsAnotherUserLive_FailurePath(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup string
+		key   string
+	}{
+		{name: "a key the server named", setup: "ALTER TABLE dbo.t ADD FOREIGN KEY (code) REFERENCES dbo.u (code)"},
+		{
+			name:  "a key its author named",
+			setup: "ALTER TABLE dbo.t ADD CONSTRAINT fk_t_code FOREIGN KEY (code) REFERENCES dbo.u (code)",
+			key:   "fk_t_code",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			admin := sqlServerTableOf(c,
+				"CREATE TABLE dbo.u (code nvarchar(10) CONSTRAINT pk_u PRIMARY KEY)",
+				"CREATE TABLE dbo.t (id int CONSTRAINT pk_t PRIMARY KEY, code nvarchar(10))",
+				test.setup,
+			)
+			login := sqlServerAppLogin(c, admin)
+			server := connectDevDialect(c, admin)
+			_, err := server.ExecContext(c.Context(), "CREATE TABLE app.u (code nvarchar(10) CONSTRAINT pk_app_u PRIMARY KEY)")
+			c.Assert(err, qt.IsNil)
+			read, err := server.Reader().ReadSchemaContext(c.Context())
+			c.Assert(err, qt.IsNil)
+			desired := &schemamodel.Database{
+				Tables: []schemamodel.Table{{StructName: "u", Name: "u"}, {StructName: "t", Name: "t"}},
+				Fields: []schemamodel.Field{
+					{StructName: "u", Name: "code", Type: "nvarchar(20)", Primary: true},
+					{StructName: "t", Name: "id", Type: "int", Primary: true},
+					{StructName: "t", Name: "code", Type: "nvarchar(20)", Nullable: true},
+				},
+				Constraints: []schemamodel.Constraint{{
+					StructName: "t", Name: test.key, Type: "FOREIGN KEY", Table: "t", Columns: []string{"code"},
+					ForeignTable: "u", ForeignColumns: []string{"code"},
+				}},
+			}
+			diff, err := schemadiff.CompareWithDatabase(
+				c.Context(), server, desired, read, config.DefaultCompareOptions(), must.Must(builtin.New()))
+			c.Assert(err, qt.IsNil)
+			statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), must.Must(builtin.New()), diff, server.Info().Dialect)
+			c.Assert(err, qt.IsNil)
+
+			failed, err := runUntilRefused(c, connectDevDialect(c, login), statements)
+
+			c.Assert(err, qt.ErrorMatches, `(?s).*Column 'dbo\.u\.code' is not the same length or scale.*`)
+			c.Assert(failed, qt.Matches, `(?s)ALTER TABLE \[t\] (WITH NOCHECK )?ADD .*REFERENCES \[dbo\]\.\[u\] \(\[code\]\)`)
+			var moved int
+			c.Assert(server.QueryRowContext(c.Context(),
+				"SELECT COUNT(*) FROM sys.foreign_keys "+
+					"WHERE parent_object_id = OBJECT_ID(N'dbo.t') AND referenced_object_id = OBJECT_ID(N'app.u')",
+			).Scan(&moved), qt.IsNil)
+			c.Assert(moved, qt.Equals, 0)
+		})
+	}
+}
+
+// runUntilRefused runs statements on conn in order and stops at the first
+// one the server refuses, returning it with the error. It returns "" and nil
+// when every statement runs.
+func runUntilRefused(c *qt.C, conn *dbschema.DatabaseConnection, statements []string) (string, error) {
+	c.Helper()
+	for _, statement := range statements {
+		if _, err := conn.ExecContext(c.Context(), statement); err != nil {
+			return statement, err
+		}
+	}
+	return "", nil
 }

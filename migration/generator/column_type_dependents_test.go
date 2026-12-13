@@ -1190,7 +1190,10 @@ func foreignKeyLookups(nodes []ast.Node) []string {
 // the name read here fails there with error 3728, and each add-back leaves it
 // unnamed, so the server names it again and the next comparison pairs it with
 // the declaration. A key held disabled comes back unchecked and is disabled
-// by its definition (stokaro/ptah#7482).
+// by its definition (stokaro/ptah#7482). The add-back names the table the
+// held key references as dbo.u, where the read and the declaration leave dbo
+// out: a bare u resolves in the default schema of the session that runs the
+// plan before dbo.
 func TestColumnTypeChangeUnderAServerNamedForeignKey_HappyPath(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -1207,11 +1210,11 @@ func TestColumnTypeChangeUnderAServerNamedForeignKey_HappyPath(t *testing.T) {
 			name: "disabled", disabled: true,
 			forward: []string{
 				"drop FK__t__code__4AB81AF0", "alter code", "alter code", "add (unnamed) unchecked",
-				"disable unnamed FOREIGN KEY (code) REFERENCES u", "validate FK__t__code__4AB81AF0",
+				"disable unnamed FOREIGN KEY (code) REFERENCES dbo.u", "validate FK__t__code__4AB81AF0",
 			},
 			rollback: []string{
 				"drop FK__t__code__4AB81AF0", "alter code", "alter code", "add (unnamed) unchecked",
-				"disable unnamed FOREIGN KEY (code) REFERENCES u",
+				"disable unnamed FOREIGN KEY (code) REFERENCES dbo.u",
 			},
 		},
 	}
@@ -1299,7 +1302,7 @@ func TestColumnTypeChangeUnderServerNamedForeignKeysToTwoTables_HappyPath(t *tes
 	c.Assert(foreignKeyLookups(plan.Forward.Nodes), qt.DeepEquals, []string{
 		"FK__t__code__4AB81AF0 (code) REFERENCES dbo.u", "FK__t__code__5BC9C9F1 (code) REFERENCES s1.u",
 	})
-	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.Contains, "disable unnamed FOREIGN KEY (code) REFERENCES u")
+	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.Contains, "disable unnamed FOREIGN KEY (code) REFERENCES dbo.u")
 	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.Not(qt.Contains), "disable unnamed FOREIGN KEY (code) REFERENCES s1.u")
 }
 

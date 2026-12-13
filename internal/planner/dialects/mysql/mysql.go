@@ -1659,6 +1659,7 @@ func (p *Planner) planColumnTypeForeignKeyChanges(diff *difftypes.SchemaDiff) co
 	}
 	heldDisabled := p.heldDisabledConstraints(diff, semantics)
 	for _, fk := range readds {
+		ref := serverNamed.restoredReference(fk)
 		held, serverNamed := serverNamed.held[constraintscope.Identity(semantics, fk.table, fk.name)]
 		name, disabled := fk.name, heldDisabled[constraintscope.Identity(semantics, fk.table, fk.name)]
 		if serverNamed {
@@ -1669,7 +1670,7 @@ func (p *Planner) planColumnTypeForeignKeyChanges(diff *difftypes.SchemaDiff) co
 			// database holds and no later lookup of server-named keys finds.
 			name, disabled = "", held.Disabled
 		}
-		readd := p.createForeignKeyAlterStatement(fk.table, name, fk.columns, fk.ref)
+		readd := p.createForeignKeyAlterStatement(fk.table, name, fk.columns, ref)
 		plan.readds = append(plan.readds, readd)
 		if !disabled {
 			continue
@@ -1683,7 +1684,7 @@ func (p *Planner) planColumnTypeForeignKeyChanges(diff *difftypes.SchemaDiff) co
 		if serverNamed {
 			disable = &ast.DisableConstraintOperation{
 				ConstraintName: held.Name, GeneratedName: true, Added: true,
-				Columns: slices.Clone(fk.columns), ForeignTable: fk.ref.Table,
+				Columns: slices.Clone(fk.columns), ForeignTable: ref.Table,
 			}
 		}
 		plan.readds = append(plan.readds, &ast.AlterTableNode{Name: fk.table, Operations: []ast.AlterOperation{disable}})
@@ -1769,6 +1770,46 @@ func heldServerNamedForeignKeys(diff *difftypes.SchemaDiff, fks []affectedForeig
 		}
 	}
 	return found
+}
+
+// restoredReference is the reference of fk, a key the plan drops around a
+// column change and adds back unchanged, as the key the database holds for it
+// names its table: the server-named key found for fk, or else the key under
+// fk's name. The declaration names the same table, since the comparison
+// found nothing to change, but it may leave the schema out. Where the dialect
+// has a default schema, a bare name in the ADD resolves in the default schema
+// of the session that runs it before that one, so for a user whose default
+// schema holds a table of the same name the key would come back pointing at
+// that table. The held key's table, qualified ([foreignkeyscope.HeldTarget]),
+// restores the key the database holds. fk.ref is returned as is where no key
+// is held for fk, the dialect has no default schema, or the held key names
+// another table than the declaration.
+func (s serverNamedForeignKeys) restoredReference(fk affectedForeignKey) *ast.ForeignKeyRef {
+	if fk.ref == nil || s.semantics.DefaultSchema == "" {
+		return fk.ref
+	}
+	held, found := s.held[constraintscope.Identity(s.semantics, fk.table, fk.name)]
+	if !found {
+		held, found = s.named(fk)
+	}
+	target := foreignkeyscope.HeldTarget(held, s.semantics)
+	if !found || target == "" ||
+		s.semantics.QualifiedTableIdentityKey(target) != s.semantics.QualifiedTableIdentityKey(fk.ref.Table) {
+		return fk.ref
+	}
+	ref := *fk.ref
+	ref.Table = target
+	return &ref
+}
+
+// named is the foreign key the table of fk holds under fk's name.
+func (s serverNamedForeignKeys) named(fk affectedForeignKey) (catalog.Constraint, bool) {
+	for _, held := range s.tables[s.semantics.QualifiedTableIdentityKey(fk.table)] {
+		if s.semantics.ColumnIdentityKey(held.Name) == s.semantics.ColumnIdentityKey(fk.name) {
+			return held, true
+		}
+	}
+	return catalog.Constraint{}, false
 }
 
 // removal is the removal of held, a server-named foreign key of table the
