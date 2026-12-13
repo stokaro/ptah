@@ -11,23 +11,20 @@ import (
 	"ptah.run/internal/sqlserverexec"
 )
 
-func (g guard) validateReplayStatementBase(tokens []lexer.Token, scope replay.Scope) error {
-	if len(tokens) == 0 {
-		return nil
-	}
-	first := replay.NormalizedIdentifier(tokens[0])
-	if first == "USE" {
+// refusedWhateverTheTrust refuses the statements the replay refuses before it
+// asks whether the replayed SQL is trusted: USE, a remote EXECUTE of SQL that
+// is not trusted, server-level DDL, a temporary object, and a SET that stops
+// the session running what follows ([sqlServerRunStopper]). first is the
+// statement's first word, normalized.
+func refusedWhateverTheTrust(tokens []lexer.Token, first string, scope replay.Scope) error {
+	switch {
+	case first == "USE":
 		return replay.Refuse(platform.SQLServer, first)
-	}
-	if first == "EXEC" || first == "EXECUTE" {
-		if sqlServerRemoteExecute(tokens) && !scope.TrustedSQL {
-			return replay.Refuse(platform.SQLServer, "remote EXECUTE")
-		}
-	}
-	if isGlobalSQLServerDDL(tokens) && (!scope.TrustedSQL || !sqlServerUnconfinedServerObject(tokens)) {
+	case (first == "EXEC" || first == "EXECUTE") && sqlServerRemoteExecute(tokens) && !scope.TrustedSQL:
+		return replay.Refuse(platform.SQLServer, "remote EXECUTE")
+	case isGlobalSQLServerDDL(tokens) && (!scope.TrustedSQL || !sqlServerUnconfinedServerObject(tokens)):
 		return replay.Refuse(platform.SQLServer, replay.DescribeStatementObject(tokens))
-	}
-	if replay.UsesTemporaryObject(tokens) || containsTemporaryTarget(tokens) {
+	case replay.UsesTemporaryObject(tokens) || containsTemporaryTarget(tokens):
 		return replay.Refuse(platform.SQLServer, "temporary object")
 	}
 	if option, ok := sqlServerRunStopper(tokens); ok {
@@ -36,6 +33,17 @@ func (g guard) validateReplayStatementBase(tokens []lexer.Token, scope replay.Sc
 			Operation: "SET " + option + " ON",
 			Reason:    "the session then compiles what follows without running it, the replay's cleanup included, on every run",
 		}
+	}
+	return nil
+}
+
+func (g guard) validateReplayStatementBase(tokens []lexer.Token, scope replay.Scope) error {
+	if len(tokens) == 0 {
+		return nil
+	}
+	first := replay.NormalizedIdentifier(tokens[0])
+	if err := refusedWhateverTheTrust(tokens, first, scope); err != nil {
+		return err
 	}
 	if scope.TrustedSQL {
 		return nil

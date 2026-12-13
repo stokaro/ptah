@@ -197,12 +197,7 @@ func ReadGeneratedDrop(stmt string) (GeneratedDrop, bool) {
 	}
 	drop.TwinsKept, drop.Twins = kept, most-1
 	if foreignKey {
-		columns, found := declaredLiteral(inner, "columns")
-		if drop.Columns, ok = parseQuotedList(columns); !found || !ok {
-			return GeneratedDrop{}, false
-		}
-		referenced, found := declaredLiteral(inner, "referenced")
-		if drop.Referenced, ok = parseQualifiedName(referenced); !found || !ok {
+		if drop.Columns, drop.Referenced, ok = readForeignKeyLookup(inner); !ok {
 			return GeneratedDrop{}, false
 		}
 	}
@@ -223,6 +218,21 @@ func ReadGeneratedDrop(stmt string) (GeneratedDrop, bool) {
 		return GeneratedDrop{}, false
 	}
 	return drop, true
+}
+
+// readForeignKeyLookup reads what the foreign key form of the batch whose
+// tokens are inner looks a key up by: the columns @columns lists and the
+// table @referenced names.
+func readForeignKeyLookup(inner []lexer.Token) (columns, referenced []string, ok bool) {
+	listed, found := declaredLiteral(inner, "columns")
+	if columns, ok = parseQuotedList(listed); !found || !ok {
+		return nil, nil, false
+	}
+	named, found := declaredLiteral(inner, "referenced")
+	if referenced, ok = parseQualifiedName(named); !found || !ok {
+		return nil, nil, false
+	}
+	return columns, referenced, true
 }
 
 // declaredLiteral reads the N'...' literal the first DECLARE of @variable in

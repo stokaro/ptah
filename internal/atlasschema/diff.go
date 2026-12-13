@@ -933,25 +933,8 @@ func diffResolvedStates(
 	// A feature object --from holds that --to does not manage gets no
 	// statement either, and is named for the same reason.
 	ReportUnmanagedFeatures(opts.Diagnostics, compared.UnmanagedFeatures)
-	// Apply the planned-change half of target validation to offline comparisons
-	// as well. A table both sides name and describe
-	// differently is rebuilt by the SQLite planner, which destroys a module's
-	// storage as surely as a drop (stokaro/ptah#1028).
-	if err := sqlitevirtual.ValidatePlannedChanges(
-		dialect, fromSide.database, compared, virtualPolicy,
-	); err != nil {
-		return comparedDiff{}, err
-	}
-
-	if err := opts.Policy.ReviewOtherDialects(opts.Diagnostics, compared, dialect, capabilities); err != nil {
-		return comparedDiff{}, err
-	}
-	diff, omitted := ApplyDiffPolicy(compared, opts.Policy, dialect)
-	if !diff.HasChanges() {
-		ReportOmitted(opts.Diagnostics, omitted)
-	}
-	noteOneSchemaReads(opts, dialect, fromState, toState)
-	if err := refuseReferencesBeyondOneSchemaReads(oneSchemaReads(dialect, opts.Schemas, fromState, toState)); err != nil {
+	diff, err := reviewedDiff(opts, dialect, compared, fromSide.database, virtualPolicy, capabilities, fromState, toState)
+	if err != nil {
 		return comparedDiff{}, err
 	}
 	return comparedDiff{
@@ -1045,6 +1028,42 @@ func diffComparisonLimits(fromState, toState atlassource.State, from, to *catalo
 
 // oneSchemaRead is a database side of a diff read at one schema of a database
 // that may hold others: side is its flag, schema the schema it was read at,
+
+// reviewedDiff checks compared, the comparison of the desired state with
+// current, before it is planned, and returns it with opts.Policy applied.
+//
+// The planned-change half of target validation applies to offline
+// comparisons as well: a table both sides name and describe differently is
+// rebuilt by the SQLite planner, which destroys a module's storage as surely
+// as a drop (stokaro/ptah#1028). A database side read at one schema is noted,
+// and refused where a key leaves that schema
+// ([refuseReferencesBeyondOneSchemaReads]).
+func reviewedDiff(
+	opts DiffOptions,
+	dialect string,
+	compared *difftypes.SchemaDiff,
+	current *catalog.Database,
+	virtualPolicy sqlitevirtual.Policy,
+	capabilities capability.Capabilities,
+	fromState, toState atlassource.State,
+) (*difftypes.SchemaDiff, error) {
+	if err := sqlitevirtual.ValidatePlannedChanges(dialect, current, compared, virtualPolicy); err != nil {
+		return nil, err
+	}
+	if err := opts.Policy.ReviewOtherDialects(opts.Diagnostics, compared, dialect, capabilities); err != nil {
+		return nil, err
+	}
+	diff, omitted := ApplyDiffPolicy(compared, opts.Policy, dialect)
+	if !diff.HasChanges() {
+		ReportOmitted(opts.Diagnostics, omitted)
+	}
+	noteOneSchemaReads(opts, dialect, fromState, toState)
+	if err := refuseReferencesBeyondOneSchemaReads(oneSchemaReads(dialect, opts.Schemas, fromState, toState)); err != nil {
+		return nil, err
+	}
+	return diff, nil
+}
+
 // and beyond the schemas the other side, other, names that it was not read at.
 type oneSchemaRead struct {
 	side, other, schema string
