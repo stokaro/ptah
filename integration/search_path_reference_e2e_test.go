@@ -187,3 +187,50 @@ func TestSchemaApplyRefusesASQLServerKeyOffTheSearchPath_FailurePath(t *testing.
 	c.Assert(applied.Stderr, qt.Contains, `constraint "fk_a" references unknown table "u"; the target reads a reference without a schema `+
 		"in the schemas of the session's search path, app, dbo, in that order, and the schema declares u in s1: write s1.u to name it")
 }
+
+// TestMigrationsGenerateReadsASQLServerKeyAlongTheSession_HappyPath generates,
+// as a login whose default schema is app, a migration from a SQL file that
+// declares dbo.u and, from app.t, references u without a schema, and runs it
+// up as that login. SQL Server reads the reference in app and then in dbo,
+// and app holds no u, so the key references dbo.u. Read in the default
+// schema app alone, the key is refused as one to a table nothing declares.
+func TestMigrationsGenerateReadsASQLServerKeyAlongTheSession_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	admin := sqlServerTableOf(c)
+	database := sqlServerAppLogin(c, admin)
+	document := sqlServerSchemaFile(c, "CREATE TABLE dbo.u (id int NOT NULL PRIMARY KEY);\n"+
+		"CREATE TABLE app.t (id int NOT NULL PRIMARY KEY, a int NULL, CONSTRAINT fk_a FOREIGN KEY (a) REFERENCES u (id));\n")
+	dir := c.TempDir()
+
+	generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "generate", "--db-url", database,
+		"--schema-file", document, "--migrations-dir", dir)
+	up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir)
+
+	c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated.Stdout, generated.Stderr))
+	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+	var keys string
+	c.Assert(connectDevDialect(c, admin).QueryRowContext(c.Context(),
+		"SELECT STRING_AGG(name + ' -> ' + OBJECT_SCHEMA_NAME(referenced_object_id) + '.' + OBJECT_NAME(referenced_object_id), ',') "+
+			"FROM sys.foreign_keys",
+	).Scan(&keys), qt.IsNil)
+	c.Assert(keys, qt.Equals, "fk_a -> dbo.u")
+}
+
+// TestMigrationsGenerateRefusesASQLServerKeyOffTheSessionPath_FailurePath
+// generates, as a login whose default schema is app, a migration from a SQL
+// file whose key references u without a schema where only s1 declares u. The
+// refusal names the schemas the server tries, app and then dbo, rather than
+// the offline default schema dbo.
+func TestMigrationsGenerateRefusesASQLServerKeyOffTheSessionPath_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerAppLogin(c, sqlServerTableOf(c))
+	document := sqlServerSchemaFile(c, "CREATE TABLE s1.u (id int NOT NULL PRIMARY KEY);\n"+
+		"CREATE TABLE app.t (id int NOT NULL PRIMARY KEY, a int NULL, CONSTRAINT fk_a FOREIGN KEY (a) REFERENCES u (id));\n")
+
+	generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "generate", "--db-url", database,
+		"--schema-file", document, "--migrations-dir", c.TempDir())
+
+	c.Assert(generated.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", generated.Stdout))
+	c.Assert(generated.Stderr, qt.Contains, `constraint "fk_a" references unknown table "u"; the target reads a reference without a schema `+
+		"in the schemas of the session's search path, app, dbo, in that order, and the schema declares u in s1: write s1.u to name it")
+}
