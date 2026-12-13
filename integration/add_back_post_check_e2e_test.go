@@ -211,7 +211,7 @@ func TestMigrationsRefuseAPostgresAddBackOutsideATransaction_FailurePath(t *test
 // table.
 func TestMigrationsApplyAMySQLAddBackWithoutACheck_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	database := mysqlFamilyEmptyDatabase(c, dbtarget.MySQL)
+	_, database := newMySQLFamilyScratch(c, dbtarget.MySQLAdmin).database(c, "addback")
 	dir := addBackDirectory(c, database, "",
 		"CREATE TABLE p (id int PRIMARY KEY);\nCREATE TABLE ch (id int PRIMARY KEY, p_id int, CONSTRAINT fk_ch FOREIGN KEY (p_id) REFERENCES p (id));\n",
 		"ALTER TABLE ch DROP CONSTRAINT fk_ch;\nALTER TABLE ch ADD COLUMN note int;\n"+
