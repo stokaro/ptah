@@ -236,7 +236,7 @@ func Characteristic(volatility string) (string, error) {
 	default:
 		return "", fmt.Errorf(
 			"unknown function volatility %q: this target encodes %s, %s and %s onto "+
-				"the MySQL routine characteristics its catalog can report back, and has "+
+				"the routine characteristics its catalog can report back, and has "+
 				"no cell for another value; declare one of them",
 			volatility, Immutable, Stable, Volatile)
 	}

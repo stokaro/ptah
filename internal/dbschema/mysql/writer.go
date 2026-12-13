@@ -99,7 +99,9 @@ type transactionWriter struct {
 	mu               sync.Mutex
 	tx               *sql.Tx
 	schema           string
-	dryRun           bool
+	// dialect is the engine the connection reached, as [Writer] keeps it.
+	dialect string
+	dryRun  bool
 }
 
 // NewMySQLWriter creates a new MySQL-family schema writer.
@@ -176,7 +178,7 @@ func (w *Writer) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) er
 
 	_, err := w.db.ExecContext(ctx, sqlExpr, args...)
 	if err != nil {
-		if refusal := describeRoutinePrivilegeRefusal(err, sqlExpr); refusal != nil {
+		if refusal := describeRoutinePrivilegeRefusal(w.dialect, err, sqlExpr); refusal != nil {
 			return refusal
 		}
 		return fmt.Errorf("SQL execution failed: %w\nSQL: %s", err, sqlExpr)
@@ -189,7 +191,7 @@ func (w *Writer) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) er
 func (w *Writer) BeginTransaction(ctx context.Context) (catalog.SchemaTransaction, error) {
 	if w.dryRun {
 		slog.Info("[DRY RUN] Would begin transaction")
-		return &transactionWriter{schema: w.schema, dryRun: true}, nil
+		return &transactionWriter{schema: w.schema, dialect: w.dialect, dryRun: true}, nil
 	}
 	if w.db == nil {
 		return nil, fmt.Errorf("no database connection")
@@ -199,7 +201,7 @@ func (w *Writer) BeginTransaction(ctx context.Context) (catalog.SchemaTransactio
 	if err != nil {
 		return nil, err
 	}
-	return &transactionWriter{beginContext: ctx, tx: tx, schema: w.schema}, nil
+	return &transactionWriter{beginContext: ctx, tx: tx, schema: w.schema, dialect: w.dialect}, nil
 }
 
 // ExecuteSQL executes SQL against the transaction.
@@ -215,7 +217,7 @@ func (w *transactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args
 	}
 	_, err := w.tx.ExecContext(ctx, sqlExpr, args...)
 	if err != nil {
-		if refusal := describeRoutinePrivilegeRefusal(err, sqlExpr); refusal != nil {
+		if refusal := describeRoutinePrivilegeRefusal(w.dialect, err, sqlExpr); refusal != nil {
 			return refusal
 		}
 		return fmt.Errorf("SQL execution failed: %w\nSQL: %s", err, sqlExpr)

@@ -544,3 +544,41 @@ func TestPlanner_UniqueDropGuard_FollowsIndexCapability(t *testing.T) {
 	c.Assert(sql, qt.Not(qt.Contains), "DROP FOREIGN KEY IF EXISTS",
 		qt.Commentf("FK guard must follow the constraint-drop capability; got:\n%s", sql))
 }
+
+// TestPlanner_CapabilityGating_CheckSkipNamesTheEngine pins the release line
+// the skip warning names: MariaDB before 10.2 parses a CHECK and does not
+// enforce it, as MySQL before 8.0.16 does, and the warning names the line of
+// the engine the plan is for.
+func TestPlanner_CapabilityGating_CheckSkipNamesTheEngine(t *testing.T) {
+	tests := []struct {
+		dialect string
+		caps    capability.Capabilities
+		want    string
+	}{
+		{dialect: "mysql", caps: capability.MySQLLegacy(),
+			want: "WARNING: CHECK constraint positive_price skipped - the target parses but does not enforce CHECK constraints (MySQL < 8.0.16)"},
+		{dialect: "mariadb", caps: capability.MariaDBLegacy(),
+			want: "WARNING: CHECK constraint positive_price skipped - the target parses but does not enforce CHECK constraints (MariaDB < 10.2)"},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			desired := &schemamodel.Database{
+				Constraints: []schemamodel.Constraint{
+					{StructName: "Product", Name: "positive_price", Type: "CHECK", Table: "products", CheckExpression: "price > 0"},
+				},
+			}
+			diff := &difftypes.SchemaDiff{ConstraintsAdded: difftypes.ConstraintAdditionsFor(desired, "positive_price")}
+
+			nodes, err := mysql.NewForDialect(test.dialect, test.caps).GenerateMigrationAST(
+				context.Background(), must.Must(builtin.New()),
+				withDeclaredObjects(diff, desired),
+			)
+			c.Assert(err, qt.IsNil)
+			sql, err := builtin.RenderSQL(test.dialect, nodes...)
+			c.Assert(err, qt.IsNil)
+
+			c.Assert(sql, qt.Contains, test.want)
+		})
+	}
+}
