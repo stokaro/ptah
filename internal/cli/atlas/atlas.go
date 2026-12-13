@@ -2311,10 +2311,10 @@ func atlasSchemaValidateSourceValueWithEnv(
 // command reads the URL as a relative path and reports that `file:/x.sql`
 // does not exist.
 func atlasSchemaFileValue(value string) (string, error) {
-	if !strings.HasPrefix(strings.TrimSpace(value), "file://") {
-		return value, nil
+	if trimmed := strings.TrimSpace(value); atlasargs.IsFileURL(trimmed) {
+		return atlasargs.LocalDirValue(trimmed)
 	}
-	return atlasargs.LocalDirValue(value)
+	return value, nil
 }
 
 // atlasSchemaTestSourceValueWithEnv maps one desired-state source URL for
@@ -2361,14 +2361,6 @@ func atlasSchemaValidateNativeCommand() *cobra.Command {
 	return schema.NewSchemaValidateCommandWith(schema.ValidateCommandConfig{SQLTypeNames: sqlschema.EngineTypeNames})
 }
 
-// atlasSchemaValidateVerb mirrors the native `schema validate` onto the
-// Atlas-compatible surface.
-//
-// The pinned community binary has no such verb, so it is registered
-// beside the other verbs that binary does not carry and is community-gated in
-// strict mode. There is no flag oracle for it on the community surface, so the
-// flag set is the native one, named here rather than guessed at
-// (stokaro/ptah#1711).
 // atlasSchemaFileFlag is the --schema-file flag of `schema validate`, whose
 // values are mapped by [atlasSchemaFileValue].
 func atlasSchemaFileFlag() atlasargs.Flag {
@@ -2377,6 +2369,14 @@ func atlasSchemaFileFlag() atlasargs.Flag {
 	return flag
 }
 
+// atlasSchemaValidateVerb mirrors the native `schema validate` onto the
+// Atlas-compatible surface.
+//
+// The pinned community binary has no such verb, so it is registered
+// beside the other verbs that binary does not carry and is community-gated in
+// strict mode. There is no flag oracle for it on the community surface, so the
+// flag set is the native one, named here rather than guessed at
+// (stokaro/ptah#1711).
 func atlasSchemaValidateVerb() atlasVerb {
 	return atlasVerb{
 		use:        "validate",
