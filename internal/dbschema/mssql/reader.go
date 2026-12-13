@@ -84,6 +84,16 @@ func (r *Reader) outputSchema(schemaName string) string {
 	return ""
 }
 
+// recordWhere records where the read is: the schemas it covers
+// ([Reader.recordSchemas]) and the database the connection is in
+// ([Reader.recordConnectedDatabase]).
+func (r *Reader) recordWhere(ctx context.Context, schema *catalog.Database) error {
+	if err := r.recordSchemas(ctx, schema); err != nil {
+		return err
+	}
+	return r.recordConnectedDatabase(ctx, schema)
+}
+
 // recordConnectedDatabase records the database the connection is in
 // ([catalog.Database.ConnectedDatabase]), so a three-part name naming it is
 // read as a name in this database. A server that answers no row leaves it
@@ -108,10 +118,7 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error) {
 	schema := &catalog.Database{}
 
-	if err := r.recordSchemas(ctx, schema); err != nil {
-		return nil, err
-	}
-	if err := r.recordConnectedDatabase(ctx, schema); err != nil {
+	if err := r.recordWhere(ctx, schema); err != nil {
 		return nil, err
 	}
 
