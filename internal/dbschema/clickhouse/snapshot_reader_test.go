@@ -247,3 +247,47 @@ func TestSnapshotReadKeepsACompleteRead_HappyPath(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(schema.Tables, qt.HasLen, 1)
 }
+
+// innerStorageTables answers the reader's queries for a database whose
+// materialized view user_counts keeps its rows, with the storage Ptah writes,
+// in the table the server names .inner_id.<storage UUID>, and whose refresh
+// writes the table .tmp.inner_id.<view UUID>. system.tables lists both
+// beside the view, and the table read returns neither.
+func innerStorageTables(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	const view, storage = "6c1d4d56-0f5c-4b8e-9a51-2f0e3c1b7a10", "9f2e8a7b-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
+	statement := "CREATE MATERIALIZED VIEW analytics.user_counts UUID '" + view + "' TO INNER UUID '" + storage +
+		"' (`c` UInt64) ENGINE = MergeTree ORDER BY tuple() SETTINGS index_granularity = 8192 AS SELECT count() AS c FROM analytics.users"
+	objects := [][]driver.Value{
+		{".inner_id." + storage, storage, "MergeTree", "CREATE TABLE analytics.`.inner_id." + storage + "` (`c` UInt64) ENGINE = MergeTree ORDER BY tuple()"},
+		{".tmp.inner_id." + view, "00000000-0000-0000-0000-000000000000", "MergeTree", "CREATE TABLE analytics.`.tmp.inner_id." + view + "` (`c` UInt64) ENGINE = MergeTree ORDER BY tuple()"},
+		{"user_counts", view, "MaterializedView", statement},
+	}
+	switch {
+	case strings.Contains(query, "toString(uuid)"):
+		return dbtest.QueryResult{Columns: []string{"name", "uuid", "engine", "create_table_query"}, Rows: objects}, nil
+	case strings.Contains(query, "SELECT name, engine FROM system.tables"):
+		listed := make([][]driver.Value, 0, len(objects))
+		for _, object := range objects {
+			listed = append(listed, []driver.Value{object[0], object[2]})
+		}
+		return dbtest.QueryResult{Columns: []string{"name", "engine"}, Rows: listed}, nil
+	case strings.Contains(query, "engine = 'MaterializedView'"):
+		return dbtest.QueryResult{Columns: []string{"name", "as_select", "comment", "create_table_query"}, Rows: [][]driver.Value{
+			{"user_counts", "SELECT count() AS c FROM analytics.users", "", statement},
+		}}, nil
+	}
+	return clickHouseViewReaderQuery(query, args)
+}
+
+// A snapshot read subtracts the storage of a materialized view and the table
+// its refresh writes from the objects it lists: both belong to the view, which
+// the read describes, so neither is an object Ptah does not model.
+func TestSnapshotReadKeepsTheTablesAViewOwns_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.OpenOneConnection(t, innerStorageTables)
+
+	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(readscope.Snapshot(t.Context()))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(schema.MatViews, qt.HasLen, 1)
+}

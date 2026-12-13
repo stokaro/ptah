@@ -2145,7 +2145,10 @@ skipping indexes unknown and a reason saying the account may not read the
 table. A SQL, HCL, DBML or Go export of that read is refused, naming the table
 to grant `SELECT` on: each of those documents states every index of a table,
 so it would declare the table without its indexes, and a plan from it would
-drop them. HCL and Go output write the
+drop them.
+
+`ptah introspect` refuses before it writes a file, and an export that also
+misses the refresh schedules names both parts. HCL and Go output write the
 settings as ClickHouse platform properties. A ClickHouse `ADD INDEX` or
 `DROP INDEX` operation sent to another target is refused. See the
 [ClickHouse skipping-index reference](https://clickhouse.com/docs/reference/statements/alter/skipping-index).
@@ -2565,7 +2568,10 @@ before adopting them:
   at most once and in that order, as the server takes them. `OFFSET` belongs to
   `EVERY` alone, and an interval mixing calendar units with clock ones is
   refused where it is declared, both matching the server. 24.10 also refuses
-  `DEPENDS ON` with `AFTER`. A refresh `SETTINGS` list is not modeled: a
+  `DEPENDS ON` with `AFTER`. The server stores each `DEPENDS ON` view with
+  its database; a read writes a view of the database it reads without the
+  database, as it writes every other reference, so a checkpoint applies to a
+  database of any name. A refresh `SETTINGS` list is not modeled: a
   declaration cannot state one, and a view the server stores with one has a
   schedule Ptah could not read. In a view with `TO <table>`, the schedule
   ends before `TO`, which names where the view writes its rows.

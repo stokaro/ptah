@@ -1,11 +1,12 @@
-// Package preexisting writes the note a checkpoint prints about the objects
-// it leaves out because the server held them before its replay. A checkpoint
-// resets its shadow database and replays a migration history there, and an
-// object that belongs to the server rather than to the database, such as a
-// ClickHouse workload entity, survives the reset. The checkpoint writes only
-// what the replay created, so its read leaves such an object out
-// ([ptah.run/internal/readscope.Held]); without the note the file reads
-// as if the server held nothing.
+// Package preexisting decides which objects a checkpoint leaves out because
+// the server held them before its replay, and writes the note that names
+// them. A checkpoint resets its shadow database and replays a migration
+// history there, and an object that belongs to the server rather than to the
+// database, such as a ClickHouse workload entity or a role, survives the
+// reset. The checkpoint writes only what the replay created, so its read
+// leaves a workload entity out ([ptah.run/internal/readscope.Held]), and
+// [LeaveOutRoles] takes the roles out of the read; without the note the file
+// reads as if the server held nothing.
 package preexisting
 
 import (

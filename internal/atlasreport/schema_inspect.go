@@ -616,10 +616,7 @@ func (r *SchemaInspectReport) MarshalSQL(indent ...string) (string, error) {
 // ([chstated]): the document would write the part as absent, and a plan from
 // it would remove the part from the database.
 func (r *SchemaInspectReport) requireStated(format string) error {
-	if err := chstated.RequireSchedules(r.db.FeatureCoverage, format); err != nil {
-		return err
-	}
-	return chstated.RequireIndexes(r.db.FeatureCoverage, format)
+	return chstated.Require(r.db.FeatureCoverage, format, chstated.Schedules, chstated.Indexes)
 }
 
 // sqlCoverageHeader is the document's record of what it does not describe, as
@@ -697,7 +694,7 @@ func atlasSchemaInspectSQL(report *SchemaInspectReport, indent ...string) (strin
 func (r *SchemaInspectReport) marshalDBML() (string, error) {
 	// DBML leaves materialized views out, and says so, so only the indexes
 	// it writes need the read to have established them.
-	if err := chstated.RequireIndexes(r.db.FeatureCoverage, "a DBML document"); err != nil {
+	if err := chstated.Require(r.db.FeatureCoverage, "a DBML document", chstated.Indexes); err != nil {
 		return "", err
 	}
 	rendered, err := dbmlrender.Render(r.ctx, r.sqlSource(), dbmlrender.Options{Target: r.info.Dialect}, r.runtime)

@@ -63,3 +63,48 @@ func TestMigrationsCheckpointReplaysARoleGrantIntoAnotherDatabaseE2E(t *testing.
 		})
 	}
 }
+
+// TestMigrationsCheckpointLeavesOutTheRolesTheServerHeldE2E checkpoints, as
+// the administrator, a history that creates a table and grants SELECT on it
+// to a role it creates with IF NOT EXISTS, on a server that already holds
+// that role and another one. A role belongs to the server, so the reset of the
+// shadow database leaves both, and the read after the replay returns them.
+// The checkpoint writes what the replay created: it leaves the other role out
+// and names it in a note, and it keeps the history's role, which the history's
+// grant names, as it would on a server an earlier run left the role on.
+// Without the rule the file creates the other role wherever it is applied.
+func TestMigrationsCheckpointLeavesOutTheRolesTheServerHeldE2E(t *testing.T) {
+	for _, engine := range mysqlDevServerEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.dev)
+			_, shadow := scratch.database(c, "ckp_held")
+			// A MySQL role name holds at most 32 characters.
+			suffix := time.Now().UnixNano() % 1_000_000_000
+			held, reused := fmt.Sprintf("ptah_ckh_%d", suffix), fmt.Sprintf("ptah_cku_%d", suffix)
+			for _, role := range []string{held, reused} {
+				_, err := scratch.admin.ExecContext(c.Context(), "CREATE ROLE "+role)
+				c.Assert(err, qt.IsNil)
+				c.Cleanup(func() {
+					_, err := scratch.admin.ExecContext(context.Background(), "DROP ROLE IF EXISTS "+role)
+					c.Check(err, qt.IsNil)
+				})
+			}
+			dir := c.TempDir()
+			c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_base.up.sql"), []byte("CREATE TABLE t1 (id int PRIMARY KEY);\n"+
+				"CREATE ROLE IF NOT EXISTS "+reused+";\nGRANT SELECT ON t1 TO "+reused+";\n"), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_base.down.sql"), []byte("DROP TABLE t1;\n"), 0o600), qt.IsNil)
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+			got := clirun.Run(c, clirun.Ptah, options, "migrations", "checkpoint", "--migrations-dir", dir,
+				"--shadow-db", shadow, "--trust-replay-sql", "--dry-run")
+
+			c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
+			c.Assert(got.Stdout, qt.Not(qt.Contains), held)
+			c.Assert(got.Stdout, qt.Contains, "GRANT SELECT ON `t1` TO `"+reused+"`;")
+			c.Assert(got.Stderr, qt.Matches, `(?s).*note: the checkpoint leaves out \d+ objects? the server held before the replay: [^\n]*`+
+				regexp.QuoteMeta("role "+held)+`.*`)
+			c.Assert(got.Stderr, qt.Not(qt.Contains), "role "+reused)
+		})
+	}
+}

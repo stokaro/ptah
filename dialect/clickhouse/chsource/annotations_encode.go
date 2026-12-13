@@ -43,10 +43,7 @@ func (annotationEncoder) EncodeAnnotations(ctx context.Context, request annotati
 		}
 		result.Attributes = append(result.Attributes, attributes)
 	}
-	if err := chstated.RequireSchedules(request.Coverage, "a Go annotation"); err != nil {
-		return annotation.EncodeResult{}, err
-	}
-	if err := chstated.RequireIndexes(request.Coverage, "a Go annotation"); err != nil {
+	if err := chstated.Require(request.Coverage, "a Go annotation", chstated.Schedules); err != nil {
 		return annotation.EncodeResult{}, err
 	}
 	if err := chpolicysource.RequireDescribed(request.Coverage); err != nil {

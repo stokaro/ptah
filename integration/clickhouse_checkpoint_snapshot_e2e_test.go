@@ -3,6 +3,10 @@
 package integration_test
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"testing"
 	"time"
@@ -34,8 +38,12 @@ func TestCheckpointLeavesOutTheWorkloadEntitiesTheServerHeldE2E(t *testing.T) {
 	c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
 	c.Assert(got.Stdout, qt.Contains, "CREATE TABLE `t`")
 	c.Assert(got.Stdout, qt.Not(qt.Contains), p)
-	c.Assert(got.Stderr, qt.Contains, "note: the checkpoint leaves out 2 objects the server held before the replay: "+
-		"ptah.run/clickhouse/workload-entity "+p+"io, ptah.run/clickhouse/workload-entity "+p+"root\n")
+	// The server may hold entities of other tests too, so the note is pinned
+	// by the two names it must carry, not by its count.
+	c.Assert(got.Stderr, qt.Matches, `(?s).*note: the checkpoint leaves out \d+ objects the server held before the replay: [^\n]*`+
+		regexp.QuoteMeta("ptah.run/clickhouse/workload-entity "+p+"io")+`.*`)
+	c.Assert(got.Stderr, qt.Matches, `(?s).*note: the checkpoint leaves out \d+ objects the server held before the replay: [^\n]*`+
+		regexp.QuoteMeta("ptah.run/clickhouse/workload-entity "+p+"root")+`.*`)
 }
 
 // TestCheckpointRefusesWhatPtahDoesNotModelE2E checkpoints a history that
@@ -98,6 +106,108 @@ func TestCheckpointRefusesWhatPtahDoesNotModelE2E(t *testing.T) {
 			c.Assert(got.ExitCode, qt.Equals, 2, historyComment(got))
 			c.Assert(got.Stderr, qt.Matches, test.wantErr)
 			c.Assert(got.Stdout, qt.Not(qt.Contains), "CREATE MATERIALIZED VIEW")
+		})
+	}
+}
+
+// TestCheckpointWritesATableThatDiffersFromARevisionTableInCaseE2E checkpoints
+// a history whose table is Schema_Migrations. ClickHouse names are
+// case-sensitive, so it is a table of the history's and not Ptah's revision
+// table, schema_migrations: the read keeps it, and the checkpoint writes it.
+// With the revision names compared without regard to case, the read leaves the
+// table out, and the snapshot then finds it among the objects of the database
+// and refuses it as an engine Ptah does not model.
+func TestCheckpointWritesATableThatDiffersFromARevisionTableInCaseE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{{"CREATE TABLE Schema_Migrations (id UInt64) ENGINE = MergeTree ORDER BY id"}})
+
+			got := runPtahIn(c, "migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", shadow, "--dry-run")
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(got.Stdout, qt.Contains, "CREATE TABLE `Schema_Migrations`")
+		})
+	}
+}
+
+// TestCheckpointWritesARefreshDependencyWithoutTheShadowDatabaseE2E checkpoints
+// a history whose refreshable view mv_b refreshes after mv_a, then applies the
+// checkpoint into another database. The server stores the dependency
+// qualified, DEPENDS ON <shadow>.mv_a; written so, the checkpoint names the
+// shadow database, and the applied mv_b refreshes after the shadow's view.
+// Written without the qualifier, as the views' bodies are, mv_b depends on the
+// mv_a of the database the checkpoint is applied to. Refreshable views need
+// no setting on 26.11, so the test runs there.
+func TestCheckpointWritesARefreshDependencyWithoutTheShadowDatabaseE2E(t *testing.T) {
+	c := qt.New(t)
+	adminURL := dbtarget.URL(c, dbtarget.ClickHouse)
+	shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	target := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	dir := writeStepDirectory(c, [][]string{{
+		"CREATE TABLE src (x UInt64) ENGINE = MergeTree ORDER BY x",
+		"CREATE MATERIALIZED VIEW mv_a REFRESH EVERY 1 HOUR ENGINE = MergeTree ORDER BY tuple() AS SELECT count() AS c FROM src",
+		"CREATE MATERIALIZED VIEW mv_b REFRESH EVERY 1 HOUR DEPENDS ON mv_a ENGINE = MergeTree ORDER BY tuple() AS SELECT count() AS c FROM src",
+	}})
+
+	checkpoint := runPtahIn(c, "migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", shadow)
+	up, err := os.ReadFile(filepath.Join(dir, "0000000002_checkpoint.checkpoint.up.sql"))
+	c.Assert(err, qt.IsNil, historyComment(checkpoint))
+	applied := runPtahIn(c, "migrations", "up", "--migrations-dir", dir, "--db-url", target)
+	var stored string
+	c.Assert(connectDevDialect(c, target).QueryRowContext(c.Context(),
+		"SELECT create_table_query FROM system.tables WHERE database = currentDatabase() AND name = 'mv_b'").Scan(&stored), qt.IsNil)
+
+	c.Assert(checkpoint.ExitCode, qt.Equals, 0, historyComment(checkpoint))
+	c.Assert(string(up), qt.Contains, "DEPENDS ON mv_a")
+	c.Assert(string(up), qt.Not(qt.Contains), databaseNameOf(c, shadow))
+	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+	c.Assert(stored, qt.Contains, "DEPENDS ON "+databaseNameOf(c, target)+".mv_a")
+}
+
+// TestCheckpointWritesNoRoleTheServerHeldE2E checkpoints, as the
+// administrator, a history of one table on a server that holds a role. A
+// ClickHouse role belongs to the server, and the reset of the shadow database
+// leaves it. The read a checkpoint takes describes roles only where the
+// server's preset claims role management, which the default preset does not,
+// so the role reaches neither the file nor the note: measured on 26.11 and
+// 24.10. The test pins that, since a read that described the role would write
+// it into every database the file is applied to.
+func TestCheckpointWritesNoRoleTheServerHeldE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.11", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			conn := connectDevDialect(c, shadow)
+			role := "pk" + strconv.FormatInt(time.Now().UnixNano(), 36) + "_held"
+			rebuildExec(c, conn, "CREATE ROLE "+role)
+			c.Cleanup(func() {
+				_, err := conn.ExecContext(context.WithoutCancel(c.Context()), "DROP ROLE IF EXISTS "+role)
+				c.Check(err, qt.IsNil)
+			})
+			dir := writeStepDirectory(c, [][]string{{"CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"}})
+
+			got := runPtahIn(c, "migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", shadow, "--dry-run")
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(got.Stdout, qt.Contains, "CREATE TABLE `t`")
+			c.Assert(got.Stdout, qt.Not(qt.Contains), role)
+			c.Assert(got.Stderr, qt.Not(qt.Contains), role)
 		})
 	}
 }

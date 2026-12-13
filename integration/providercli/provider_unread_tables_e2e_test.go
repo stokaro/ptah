@@ -4,6 +4,7 @@ package providercli_test
 
 import (
 	"os"
+	"regexp"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -12,6 +13,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/internal/providerhost"
+	"ptah.run/internal/readscope"
 	"ptah.run/internal/testutils"
 	"ptah.run/migration/schemadiff"
 )
@@ -159,4 +161,24 @@ func TestProviderUnreadTablesUnlisted(t *testing.T) {
 	c.Assert(planned, qt.Not(qt.Contains), `"outcome": "no-changes"`)
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 	c.Assert(stderr, qt.Not(qt.Contains), "does not describe")
+}
+
+// A read written as a snapshot, as a checkpoint writes the schema its replay
+// built, refuses the table the provider found and leaves out, naming it with
+// the provider's reason: written from the read, the file would leave the
+// table out of the schema. The same read without the mark keeps the table out
+// of the description and names it, as
+// [TestProviderUnreadTablesRead_HappyPath] shows.
+func TestProviderUnreadTablesSnapshotRead_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	host, _ := yamlProviderCommand(c, "unread-tables")
+	connection := observedConnection(c, host, "records")
+	c.Assert(connection.Writer().ExecuteSQL(c.Context(), `CREATE TABLE "orphan_replica" ("Id" INTEGER NOT NULL PRIMARY KEY);`), qt.IsNil)
+
+	observed, err := dbschema.ReadSchemaWithSchemasContext(readscope.Snapshot(c.Context()), connection, nil)
+
+	c.Assert(err, qt.ErrorIs, readscope.ErrSnapshotIncomplete)
+	c.Assert(err, qt.ErrorMatches, `(?s).*a snapshot of the database would leave out what the read could not establish: `+
+		`the table [^ ]*orphan_replica \(`+regexp.QuoteMeta(unreadReason)+`\).*`)
+	c.Assert(observed, qt.IsNil)
 }

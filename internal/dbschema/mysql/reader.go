@@ -169,11 +169,11 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 // grants and their memberships refuses rather than describing the database
 // without them ([readscope.SnapshotIncomplete]).
 func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error) {
-	schema, err := r.readSchema(ctx)
+	schema, account, err := r.readSchema(ctx)
 	if err != nil || !readscope.IsSnapshot(ctx) {
 		return schema, err
 	}
-	if err := snapshotRefusal(schema); err != nil {
+	if err := snapshotRefusal(account.dialect(), schema); err != nil {
 		return nil, err
 	}
 	return schema, nil
@@ -182,28 +182,38 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 // snapshotRefusal refuses a read whose roles, grants and memberships the
 // server would not show the account. The account needs SELECT on the mysql
 // database, which the privilege views check before they list another
-// grantee ([Reader.readRolesInto]).
-func snapshotRefusal(schema *catalog.Database) error {
+// grantee ([Reader.readRolesInto]). engine is the server the connection
+// reached, mysql or mariadb, which the error names.
+func snapshotRefusal(engine string, schema *catalog.Database) error {
 	record, ok := schema.NotDescribed.Limit(coverage.Role)
 	if !ok || record.Reason != coverage.NotInspected {
 		return nil
 	}
-	return readscope.SnapshotIncomplete("mysql", []readscope.UnreadPart{{
+	return readscope.SnapshotIncomplete(engine, []readscope.UnreadPart{{
 		Part: "the roles, their grants and their memberships", Reason: "the account may not read the mysql database",
 		Grant: "SELECT on mysql.*",
 	}})
 }
 
-// readSchema is [Reader.ReadSchemaContext] without the snapshot refusal.
-func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
+// readSchema is [Reader.ReadSchemaContext] without the snapshot refusal. It
+// returns the account the session runs as beside the schema, since the
+// refusal names the server that account is on.
+func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, sessionAccount, error) {
 	var selected sql.NullString
 	if err := r.db.QueryRowContext(ctx, "SELECT DATABASE()").Scan(&selected); err != nil {
-		return nil, fmt.Errorf("failed to get database name: %w", err)
+		return nil, sessionAccount{}, fmt.Errorf("failed to get database name: %w", err)
 	}
 	account, err := r.readSessionAccount(ctx)
 	if err != nil {
-		return nil, err
+		return nil, sessionAccount{}, err
 	}
+	schema, err := r.readSchemaAs(ctx, account, selected)
+	return schema, account, err
+}
+
+// readSchemaAs is [Reader.readSchema] for the session's account and the
+// database it selected, if any.
+func (r *Reader) readSchemaAs(ctx context.Context, account sessionAccount, selected sql.NullString) (*catalog.Database, error) {
 	defaults, aliases, err := r.ReadCharsetFacts(ctx)
 	if err != nil {
 		return nil, err

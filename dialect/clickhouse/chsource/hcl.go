@@ -78,10 +78,7 @@ func (hclSource) DecodeHCL(ctx context.Context, request hclext.Request) (hclext.
 // EncodeHCL writes policies, schedules and column storage clauses through
 // the shared HCL writer.
 func (hclSource) EncodeHCL(ctx context.Context, request hclext.EncodeRequest) (hclext.EncodeResult, error) {
-	if err := chstated.RequireSchedules(request.Coverage, "an HCL schema"); err != nil {
-		return hclext.EncodeResult{}, err
-	}
-	if err := chstated.RequireIndexes(request.Coverage, "an HCL schema"); err != nil {
+	if err := chstated.Require(request.Coverage, "an HCL schema", chstated.Schedules); err != nil {
 		return hclext.EncodeResult{}, err
 	}
 	if err := chpolicysource.RequireRecorded(request.Coverage, request.NotDescribed); err != nil {

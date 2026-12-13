@@ -66,10 +66,17 @@ func TestReader_RecordsHiddenRoleGrants(t *testing.T) {
 
 // A read written as a snapshot, as a checkpoint writes the schema a replayed
 // history left, refuses an account the privilege views hide the roles from,
-// naming the part and the grant that shows it, rather than writing a file
-// without the roles. A read that shows the roles passes.
+// naming the server, the part and the grant that shows it, rather than
+// writing a file without the roles. A read that shows the roles passes.
 func TestReader_SnapshotRefusesHiddenRoleGrants(t *testing.T) {
-	for _, version := range []string{dbtest.MySQLVersion, dbtest.MariaDBVersion} {
+	tests := []struct {
+		version, engine string
+	}{
+		{version: dbtest.MySQLVersion, engine: "mysql"},
+		{version: dbtest.MariaDBVersion, engine: "mariadb"},
+	}
+	for _, test := range tests {
+		version := test.version
 		t.Run(version, func(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(t, dbtest.MySQLSession(version, []string{
@@ -81,7 +88,7 @@ func TestReader_SnapshotRefusesHiddenRoleGrants(t *testing.T) {
 			got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(readscope.Snapshot(t.Context()))
 
 			c.Assert(err, qt.ErrorIs, readscope.ErrSnapshotIncomplete)
-			c.Assert(err, qt.ErrorMatches, `mysql: a snapshot of the database would leave out what the read could not establish: `+
+			c.Assert(err, qt.ErrorMatches, test.engine+`: a snapshot of the database would leave out what the read could not establish: `+
 				`the roles, their grants and their memberships \(the account may not read the mysql database; `+
 				`grant SELECT on mysql.\* to the connection's user\)`)
 			c.Assert(got, qt.IsNil)

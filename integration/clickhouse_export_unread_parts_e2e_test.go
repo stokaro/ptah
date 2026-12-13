@@ -3,7 +3,11 @@
 package integration_test
 
 import (
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -118,5 +122,113 @@ func TestSchemaInspectRefusesASQLDocumentWithoutTheRefreshSchedulesE2E(t *testin
 	c.Assert(got.Stderr, qt.Contains, "its refresh schedule was not captured (the account may not read system.view_refreshes")
 	c.Assert(got.Stderr, qt.Contains, "and a SQL document states every schedule, so the view would be written as a plain one; "+
 		"grant SELECT on system.view_refreshes to the connection's user")
+	c.Assert(got.Stdout, qt.Equals, "")
+}
+
+// introspectUser may read the introspected database and its row policies,
+// and no other system table a grant on the database does not cover.
+var introspectUser = []string{
+	"CREATE USER {user} IDENTIFIED BY '" + connectingRolePassword + "'",
+	"GRANT SELECT, SHOW ON {db}.* TO {user}",
+	"GRANT SELECT ON system.row_policies TO {user}",
+}
+
+// The Go files introspect writes declare every skipping index of a table, so
+// introspect by an account the server refuses system.data_skipping_indices is
+// refused on both lines, naming the table to grant SELECT on, and writes no
+// file. The encoders see only the kinds they declare, which leave the indexes
+// out, so without the check on the whole read introspect exits 0 and writes
+// the table without its INDEX.
+func TestIntrospectRefusesGoFilesWithoutTheSkippingIndexesE2E(t *testing.T) {
+	for _, server := range []struct {
+		name   string
+		engine dbtarget.Engine
+	}{{name: "26.11", engine: dbtarget.ClickHouse}, {name: "24.10", engine: dbtarget.ClickHouse2410}} {
+		engine := server.engine
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, engine)
+			database := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			_, err := connectDevDialect(c, database).ExecContext(c.Context(), indexedTable)
+			c.Assert(err, qt.IsNil)
+			names := grantedDevUser(c, adminURL, databaseNameOf(c, database), introspectUser)
+			out := filepath.Join(c.TempDir(), "models")
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"introspect", "--db-url", connectedAs(c, database, names.Replace("{user}")), "--out", out, "--single-file")
+
+			c.Assert(got.ExitCode, qt.Equals, 2, historyComment(got))
+			c.Assert(got.Stderr, qt.Contains, "ClickHouse skipping indexes were not captured (the account may not read system.data_skipping_indices")
+			c.Assert(got.Stderr, qt.Contains, "a Go annotation states every skipping index")
+			_, err = os.Stat(out)
+			c.Assert(err, qt.ErrorIs, fs.ErrNotExist)
+		})
+	}
+}
+
+// The control: the same account granted SELECT on
+// system.data_skipping_indices gets the Go file with the index.
+func TestIntrospectWritesTheSkippingIndexOfAnAccountThatReadsItE2E(t *testing.T) {
+	for _, server := range []struct {
+		name   string
+		engine dbtarget.Engine
+	}{{name: "26.11", engine: dbtarget.ClickHouse}, {name: "24.10", engine: dbtarget.ClickHouse2410}} {
+		engine := server.engine
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, engine)
+			database := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			_, err := connectDevDialect(c, database).ExecContext(c.Context(), indexedTable)
+			c.Assert(err, qt.IsNil)
+			names := grantedDevUser(c, adminURL, databaseNameOf(c, database),
+				slices.Concat(introspectUser, []string{"GRANT SELECT ON system.data_skipping_indices TO {user}"}))
+			out := filepath.Join(c.TempDir(), "models")
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+				"introspect", "--db-url", connectedAs(c, database, names.Replace("{user}")), "--out", out, "--single-file")
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(filesIn(c, out), qt.Contains, "s_bf")
+		})
+	}
+}
+
+// filesIn is the content of every file in dir, in name order.
+func filesIn(c *qt.C, dir string) string {
+	c.Helper()
+	entries, err := os.ReadDir(dir)
+	c.Assert(err, qt.IsNil)
+	var content strings.Builder
+	for _, entry := range entries {
+		body, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		c.Assert(err, qt.IsNil)
+		content.Write(body)
+	}
+	return content.String()
+}
+
+// A document that states both parts names every part the read could not
+// establish in one refusal, so the account's owner grants both tables after
+// one run rather than one per run.
+func TestSchemaInspectNamesEveryPartItCouldNotEstablishE2E(t *testing.T) {
+	c := qt.New(t)
+	adminURL := dbtarget.URL(c, dbtarget.ClickHouse)
+	database := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	for _, statement := range []string{
+		indexedTable,
+		"CREATE MATERIALIZED VIEW mv REFRESH EVERY 1 HOUR ENGINE = MergeTree ORDER BY x AS SELECT x FROM t",
+	} {
+		_, err := connectDevDialect(c, database).ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	}
+	names := grantedDevUser(c, adminURL, databaseNameOf(c, database), inspectedUser)
+
+	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
+		"schema", "inspect", "--db-url", connectedAs(c, database, names.Replace("{user}")), "--format", "sql")
+
+	c.Assert(got.ExitCode, qt.Equals, 2, historyComment(got))
+	c.Assert(got.Stderr, qt.Contains, "its refresh schedule was not captured (the account may not read system.view_refreshes")
+	c.Assert(got.Stderr, qt.Contains, "; and ClickHouse skipping indexes were not captured (the account may not read "+
+		"system.data_skipping_indices")
 	c.Assert(got.Stdout, qt.Equals, "")
 }

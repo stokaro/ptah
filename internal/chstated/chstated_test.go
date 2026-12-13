@@ -1,6 +1,7 @@
 package chstated_test
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -33,6 +34,26 @@ func indexCoverage(c *qt.C, knowledge schemaext.Knowledge) schemaext.Coverage {
 	return must.Must(schemaext.NewCoverage(schemaext.Observed, kinds, nil))
 }
 
+// kindsCoverage records knowledge of each ClickHouse kind of a read, as one
+// read records its skipping indexes and its refresh schedules.
+func kindsCoverage(c *qt.C, known map[schemaext.Kind]schemaext.Knowledge) schemaext.Coverage {
+	c.Helper()
+	var owned []schemaext.OwnedCodec
+	for _, codec := range slices.Concat(chschema.IndexCodecs(), chschema.RefreshCodecs()) {
+		owned = append(owned, schemaext.OwnedCodec{Owner: chschema.Owner, Codec: codec})
+	}
+	registry := must.Must(schemaext.NewRegistry(owned...))
+	var kinds []schemaext.KindCoverage
+	for _, model := range registry.Definitions() {
+		knowledge, ok := known[model.Kind]
+		if ok && model.Representation == schemaext.Observed {
+			kinds = append(kinds, schemaext.KindCoverage{Model: model, Knowledge: schemaext.GlobalKnowledge(knowledge)})
+		}
+	}
+	c.Assert(kinds, qt.HasLen, len(known))
+	return must.Must(schemaext.NewCoverage(schemaext.Observed, kinds, nil))
+}
+
 // oneView records an unknown refresh schedule of the view analytics.mv.
 func oneView(knowledge schemaext.Knowledge) []schemaext.SubjectCoverage {
 	builder := objectidentity.NewBuilder(identifier.ForDialect(platform.ClickHouse))
@@ -47,11 +68,11 @@ func oneView(knowledge schemaext.Knowledge) []schemaext.SubjectCoverage {
 func TestRequireIndexes_HappyPath(t *testing.T) {
 	t.Run("established", func(t *testing.T) {
 		c := qt.New(t)
-		c.Assert(chstated.RequireIndexes(indexCoverage(c, schemaext.Knowledge{State: schemaext.Complete}), "a SQL document"), qt.IsNil)
+		c.Assert(chstated.Require(indexCoverage(c, schemaext.Knowledge{State: schemaext.Complete}), "a SQL document", chstated.Indexes), qt.IsNil)
 	})
 	t.Run("no record", func(t *testing.T) {
 		c := qt.New(t)
-		c.Assert(chstated.RequireIndexes(schemaext.Coverage{}, "a SQL document"), qt.IsNil)
+		c.Assert(chstated.Require(schemaext.Coverage{}, "a SQL document", chstated.Indexes, chstated.Schedules), qt.IsNil)
 	})
 }
 
@@ -90,7 +111,7 @@ func TestRequireIndexes_FailurePath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			err := chstated.RequireIndexes(indexCoverage(c, test.knowledge), "a DBML document")
+			err := chstated.Require(indexCoverage(c, test.knowledge), "a DBML document", chstated.Indexes)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 		})
@@ -103,7 +124,7 @@ func TestRequireSchedules_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	complete := schemaext.Knowledge{State: schemaext.Complete}
 	known := must.Must(chschema.RefreshCoverage(schemaext.Observed, complete, oneView(complete)))
-	c.Assert(chstated.RequireSchedules(known, "a SQL document"), qt.IsNil)
+	c.Assert(chstated.Require(known, "a SQL document", chstated.Schedules), qt.IsNil)
 }
 
 // TestRequireSchedules_FailurePath refuses a read that could not establish
@@ -143,9 +164,36 @@ func TestRequireSchedules_FailurePath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			err := chstated.RequireSchedules(test.known, "a SQL document")
+			err := chstated.Require(test.known, "a SQL document", chstated.Schedules)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 		})
 	}
+}
+
+// TestRequire_NamesEveryMissingPart refuses a read that could establish
+// neither the skipping indexes nor the refresh schedules, naming both in the
+// order the caller lists them, so the account's owner grants both tables
+// after one run. A part the caller does not ask for is not named.
+func TestRequire_NamesEveryMissingPart(t *testing.T) {
+	c := qt.New(t)
+	known := kindsCoverage(c, map[schemaext.Kind]schemaext.Knowledge{
+		chschema.IndexKind: {State: schemaext.Uninspected,
+			Reason: "the account may not read system.data_skipping_indices, so the skipping indexes are unknown"},
+		chschema.RefreshKind: {State: schemaext.Uninspected,
+			Reason: "the account may not read system.view_refreshes, so which views refresh on a schedule is unknown"},
+	})
+
+	both := chstated.Require(known, "a SQL document", chstated.Schedules, chstated.Indexes)
+	indexesOnly := chstated.Require(known, "a DBML document", chstated.Indexes)
+
+	c.Assert(both, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(both, qt.ErrorMatches, "unsupported feature: ClickHouse refresh schedules were not captured \\(the account may not "+
+		"read system.view_refreshes, so which views refresh on a schedule is unknown\\), and a SQL document states every "+
+		"schedule; grant SELECT on system.view_refreshes to the connection's user; and ClickHouse skipping indexes were not "+
+		"captured \\(the account may not read system.data_skipping_indices, so the skipping indexes are unknown\\), and a SQL "+
+		"document states every skipping index, so each table would be written without its indexes; grant SELECT on "+
+		"system.data_skipping_indices to the connection's user")
+	c.Assert(indexesOnly, qt.ErrorMatches, "unsupported feature: ClickHouse skipping indexes were not captured .*")
+	c.Assert(indexesOnly, qt.Not(qt.ErrorMatches), ".*refresh schedules.*")
 }

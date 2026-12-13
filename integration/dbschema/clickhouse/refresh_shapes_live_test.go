@@ -32,7 +32,9 @@ type refreshShape struct {
 }
 
 // TestRefreshStoredShapesReadLive creates a view of every shape the server's
-// grammar allows around a schedule and reads each one back. A dependency list
+// grammar allows around a schedule and reads each one back. The server stores
+// each dependency qualified with its database, and the read writes one in the
+// database it reads without it, as it writes the view's body. A dependency list
 // stops where the next clause begins, so a target table, refresh SETTINGS or
 // APPEND never end up inside a dependency name; a clause with SETTINGS, which
 // Ptah does not model, is a schedule it could not read, never a plain view
@@ -40,22 +42,20 @@ type refreshShape struct {
 func TestRefreshStoredShapesReadLive(t *testing.T) {
 	c := qt.New(t)
 	conn := openLiveClickHouseRBACTarget(c)
-	database := conn.Info().Schema
 	source, base, other := uniqueClickHouseRBACName("shape_src"), uniqueClickHouseRBACName("shape_base"), uniqueClickHouseRBACName("shape_other")
 	createRefreshShape(c, conn, "CREATE TABLE "+source+" (id UInt64) ENGINE = MergeTree ORDER BY id", "DROP TABLE IF EXISTS "+source+" SYNC")
 	createRefreshShape(c, conn, "CREATE MATERIALIZED VIEW "+base+" REFRESH EVERY 1 HOUR ENGINE = MergeTree ORDER BY tuple() AS SELECT count() AS c FROM "+source,
 		"DROP VIEW IF EXISTS "+base+" SYNC")
 	createRefreshShape(c, conn, "CREATE MATERIALIZED VIEW "+other+" REFRESH EVERY 1 HOUR ENGINE = MergeTree ORDER BY tuple() AS SELECT count() AS c FROM "+source,
 		"DROP VIEW IF EXISTS "+other+" SYNC")
-	qualifiedBase, qualifiedOther := database+"."+base, database+"."+other
 	shapes := []refreshShape{
 		{name: "to", clause: "EVERY 1 HOUR TO {target}", want: "EVERY 1 HOUR"},
 		{name: "append_to", clause: "EVERY 1 HOUR APPEND TO {target}", want: "EVERY 1 HOUR APPEND"},
-		{name: "depends_to", clause: "EVERY 1 HOUR DEPENDS ON " + base + " TO {target}", want: "EVERY 1 HOUR DEPENDS ON " + qualifiedBase},
+		{name: "depends_to", clause: "EVERY 1 HOUR DEPENDS ON " + base + " TO {target}", want: "EVERY 1 HOUR DEPENDS ON " + base},
 		{name: "depends_two_append", clause: "EVERY 1 HOUR DEPENDS ON " + base + ", " + other + " APPEND {storage}",
-			want: "EVERY 1 HOUR DEPENDS ON " + qualifiedBase + ", " + qualifiedOther + " APPEND"},
+			want: "EVERY 1 HOUR DEPENDS ON " + base + ", " + other + " APPEND"},
 		{name: "every_clause", clause: "EVERY 1 DAY OFFSET 2 HOUR RANDOMIZE FOR 30 MINUTE DEPENDS ON " + base + " APPEND {storage}",
-			want: "EVERY 1 DAY OFFSET 2 HOUR RANDOMIZE FOR 30 MINUTE DEPENDS ON " + qualifiedBase + " APPEND"},
+			want: "EVERY 1 DAY OFFSET 2 HOUR RANDOMIZE FOR 30 MINUTE DEPENDS ON " + base + " APPEND"},
 		{name: "settings", clause: "EVERY 1 HOUR SETTINGS refresh_retries = 3 {storage}"},
 		{name: "depends_settings_append", clause: "EVERY 1 HOUR DEPENDS ON " + base + " SETTINGS refresh_retries = 3, refresh_retry_initial_backoff_ms = 200 APPEND {storage}"},
 		{name: "depends_settings_append_to", clause: "EVERY 1 HOUR DEPENDS ON " + base + " SETTINGS refresh_retries = 3 APPEND TO {target}"},

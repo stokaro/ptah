@@ -2310,6 +2310,34 @@ func TestDevReplayThatReadsNothingBackAcceptsAUserThatCannotReadTheCatalogE2E(t 
 	}
 }
 
+// A replay whose result is read back keeps the probe. Compat `migrate diff
+// --dev-url` replays the directory on the dev database and reads the result to
+// diff it against the desired schema, so for the user of
+// [TestDevReplayThatReadsNothingBackAcceptsAUserThatCannotReadTheCatalogE2E] it
+// is refused before the history runs, naming both system tables, and the
+// database stays empty. Without the probe the read leaves the skipping index
+// out, the diff plans `ALTER TABLE t ADD INDEX s_bf` again for an index the
+// directory already creates, and the command exits 0.
+func TestDevReplayThatReadsTheResultBackRefusesAUserThatCannotReadTheCatalogE2E(t *testing.T) {
+	c := qt.New(t)
+	adminURL := dbtarget.URL(c, dbtarget.ClickHouse)
+	shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	names := grantedDevUser(c, adminURL, databaseNameOf(c, shadow), slices.Concat(dropUser, catalogLister))
+	dir := writeHashedAtlasHistory(c, indexedTable+";\n")
+	desired := filepath.Join(c.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(desired, []byte(indexedTable+";\n"), 0o600), qt.IsNil)
+
+	got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir()}, "migrate", "diff",
+		"--dir", "file://"+filepath.ToSlash(dir), "--to", "file://"+filepath.ToSlash(desired),
+		"--dev-url", connectedAs(c, shadow, names.Replace("{user}")))
+
+	c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+	c.Assert(got.Stderr, qt.Contains, "the dev connection's user may not read system.data_skipping_indices and system.view_refreshes (code 497)")
+	c.Assert(catalogReadBack(c, adminURL, []string{
+		"SELECT name FROM system.tables WHERE database = '" + databaseNameOf(c, shadow) + "'",
+	}), qt.DeepEquals, [][]string{{}})
+}
+
 // The same user's checkpoint reads the replayed schema back, so it is refused
 // before the history runs, on 26.11 and 24.10, and the database stays empty.
 func TestCheckpointShadowRefusesAListingUserThatCannotReadTheCatalogE2E(t *testing.T) {

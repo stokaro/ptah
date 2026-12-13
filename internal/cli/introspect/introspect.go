@@ -14,6 +14,7 @@ import (
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/dialect/sqlite/sqlitetable"
 	"ptah.run/internal/chpolicyexport"
+	"ptah.run/internal/chstated"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
@@ -111,6 +112,13 @@ func run(cmd *cobra.Command, opts options) error {
 	dbSchema, err := dbschema.ReadSchemaWithSchemasContext(cmd.Context(), conn, schemas)
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("read database schema: %w", err))
+	}
+	// The Go files declare every skipping index and refresh schedule, so a
+	// read that could not establish them is refused before a file is written
+	// ([chstated]). The encoders see only the kinds they declare, which leave
+	// the indexes out.
+	if err := chstated.Require(dbSchema.FeatureCoverage, "a Go annotation", chstated.Schedules, chstated.Indexes); err != nil {
+		return cmdutil.Fail(cmd, err)
 	}
 	// A ClickHouse row policy whose table is gone, or that the read could not
 	// describe, has no directive to declare it; each warning says so.

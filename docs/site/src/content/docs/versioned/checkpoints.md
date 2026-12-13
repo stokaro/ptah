@@ -66,13 +66,19 @@ ClickHouse that is a system table the server refused the user, a materialized
 view stored with an engine Ptah does not model, or a dictionary; see
 [ClickHouse dev-database cleanup](../../databases/clickhouse/#dev-database-cleanup).
 On an engine a provider serves it is a part the provider reports as not
-inspected, such as the YDB roles and memberships of a server that refuses to
-list its principals.
+inspected or as one it cannot represent, such as the YDB roles and memberships
+of a server that refuses to list its principals, and a table the provider found
+and does not describe.
 
 An object that belongs to the server rather than to the database, such as a
-ClickHouse workload entity, survives the reset of the shadow database. The
-checkpoint reads the shadow database once before the replay, leaves out of the
-file what that read found, and names it on stderr.
+ClickHouse workload entity or a role, survives the reset of the shadow
+database. The checkpoint reads the shadow database once before the replay,
+leaves out of the file what that read found, and names it on stderr. A role
+the server held stays in the file when a grant, a membership, an owner or a
+row-level security policy the replay created names it, as a history that runs
+`CREATE ROLE IF NOT EXISTS` and grants to the role does on a server an earlier
+run left the role on. The grants and memberships the server held for a role
+the checkpoint leaves out are left out with it.
 
 On MySQL and MariaDB, a read of the shadow database names the object of each
 grant with the shadow database's name. The checkpoint writes the table, the

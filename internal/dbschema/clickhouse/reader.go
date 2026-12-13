@@ -196,13 +196,16 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	// Ptah's own revision tables are bookkeeping, not schema. Reported, they
 	// read as tables no declaration has, and `migrations generate` planned a
 	// DROP for both once a migration had been applied (stokaro/ptah#4029).
-	schema := revisiontable.Without(&catalog.Database{
+	// ClickHouse names are case-sensitive, so the names compare exactly:
+	// Schema_Migrations is a table of the user's, and [Reader.unmodeledObjects]
+	// subtracts the same exact names.
+	schema := revisiontable.WithoutTables(&catalog.Database{
 		Tables:      tables,
 		Constraints: constraints,
 		Indexes:     indexes,
 		Views:       views,
 		MatViews:    matViews,
-	}, revisiontable.NativeNames())
+	}, revisiontable.IsNative)
 	schema.FeatureCoverage, err = observedCoverage(schema.Tables, indexKnowledge, viewLimits)
 	if err != nil {
 		return nil, err
@@ -665,6 +668,7 @@ func (r *Reader) readMaterializedViews(ctx context.Context, dbName string) ([]ca
 				Reason: "the refresh clause of the stored CREATE statement could not be read"})...)
 			continue
 		}
+		schedule.DependsOn = localDependencies(schedule.DependsOn, dbName)
 		refresh, err := observedRefresh(*schedule)
 		if err != nil {
 			return nil, nil, fmt.Errorf("refresh schedule of %s: %w", views[i].Name, err)
@@ -674,6 +678,44 @@ func (r *Reader) readMaterializedViews(ctx context.Context, dbName string) ([]ca
 		}
 	}
 	return views, limits, nil
+}
+
+// localDependencies returns the views a refresh schedule depends on, each
+// one in database written without the database, as the view's body is. The
+// server stores every dependency qualified, `DEPENDS ON db.mv_a`, so without
+// it a checkpoint names the shadow database it read, and an apply of the
+// checkpoint into another database refreshes after a view of the shadow's.
+// A dependency in another database keeps its qualifier.
+func localDependencies(dependencies []string, database string) []string {
+	local := make([]string, 0, len(dependencies))
+	for _, dependency := range dependencies {
+		qualifier, name, found := cutQualifier(dependency)
+		if decoded, ok := chcolumn.UnquoteIdentifier(qualifier); found && ok && decoded == database {
+			dependency = name
+		}
+		local = append(local, dependency)
+	}
+	return local
+}
+
+// cutQualifier splits a written name at its first dot outside backquotes and
+// double quotes. Inside a quoted part a backslash escapes the next character,
+// as the server writes `a\`b`.
+func cutQualifier(written string) (qualifier, name string, found bool) {
+	var quote byte
+	for i := 0; i < len(written); i++ {
+		switch c := written[i]; {
+		case quote != 0 && c == '\\':
+			i++
+		case quote != 0 && c == quote:
+			quote = 0
+		case quote == 0 && (c == '`' || c == '"'):
+			quote = c
+		case quote == 0 && c == '.':
+			return written[:i], written[i+1:], true
+		}
+	}
+	return "", written, false
 }
 
 // readMaterializedViewRows lists the materialized views of dbName with the

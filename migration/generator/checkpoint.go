@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"slices"
 	"strings"
 	"time"
 
@@ -517,8 +518,9 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 	}
 
 	// The reset empties the database, not the server: an object that belongs
-	// to the server, such as a ClickHouse workload entity, is still there,
-	// and the read after the replay returns it beside what the replay built.
+	// to the server, such as a ClickHouse workload entity or a role, is still
+	// there, and the read after the replay returns it beside what the replay
+	// built.
 	held, err := dbschema.ReadSchemaWithSchemasContext(readscope.Authored(ctx), shadowConn, opts.Schemas)
 	if err != nil {
 		return "", "", fmt.Errorf("checkpoint generation failed: read the shadow database before the replay: %w", err)
@@ -550,8 +552,9 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 	if err != nil {
 		return "", "", fmt.Errorf("checkpoint generation failed: read shadow schema: %w", err)
 	}
+	heldRoles := preexisting.LeaveOutRoles(shadowConn.Info().Dialect, held, shadowSchema)
 	logingrants.Report(opts.Diagnostics, shadowSchema)
-	preexisting.Report(opts.Diagnostics, leftOut.LeftOut())
+	preexisting.Report(opts.Diagnostics, slices.Concat(leftOut.LeftOut(), heldRoles))
 	// The grants name the shadow database, which is never the database the
 	// checkpoint is replayed into; without the rewrite a replay elsewhere
 	// grants on objects that do not exist there.
