@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 )
 
@@ -19,12 +20,12 @@ var ErrPrimaryKeyNameLost = errors.New("the engine cannot give the primary key t
 // ([descriptor.Comparison.PrimaryKeyUnnamed]), as ClickHouse's key is a clause
 // of the table, and where it gives every primary key a name of its own
 // ([descriptor.Comparison.PrimaryKeyName]), as MySQL and MariaDB call each one
-// PRIMARY whatever the statement wrote. A name spelling the server's own asks
-// for nothing it loses.
+// PRIMARY whatever the statement wrote. A name the server compares equal to
+// its own, as it compares two index names, asks for nothing it loses: on
+// MySQL and MariaDB that is PRIMARY in any ASCII letter case.
 //
-// The HCL reader refuses a primary_key label by it. A schema file in another
-// format is refused by the narrower [ValidatePrimaryKeyNames], and both read
-// the first case through [unnamedPrimaryKeyReason].
+// The HCL reader refuses a primary_key label by it, and
+// [ValidatePrimaryKeyNames] a name in any other format.
 func PrimaryKeyNameRefusal(dialect, name string) string {
 	described, ok := platform.Lookup(dialect)
 	switch {
@@ -32,35 +33,46 @@ func PrimaryKeyNameRefusal(dialect, name string) string {
 		return ""
 	case described.Comparison.PrimaryKeyUnnamed:
 		return unnamedPrimaryKeyReason(dialect)
-	case described.Comparison.PrimaryKeyName == "" || strings.EqualFold(name, described.Comparison.PrimaryKeyName):
+	case described.Comparison.PrimaryKeyName == "":
+		return ""
+	}
+	semantics := identifier.ForDialect(dialect)
+	if semantics.IndexIdentityKey(name) == semantics.IndexIdentityKey(described.Comparison.PrimaryKeyName) {
 		return ""
 	}
 	return fmt.Sprintf("%s names every primary key %s", dialect, described.Comparison.PrimaryKeyName)
 }
 
 // ValidatePrimaryKeyNames refuses the first table of database, in declaration
-// order, whose primary key carries a name where dialect's grammar has no named
-// primary key ([descriptor.Comparison.PrimaryKeyUnnamed]), as on ClickHouse.
-// The error wraps [ErrPrimaryKeyNameLost].
+// order, whose primary key carries a name dialect cannot give it
+// ([PrimaryKeyNameRefusal]): any name where the grammar has no named primary
+// key, as on ClickHouse, and any name but the server's own where the server
+// names every key itself, as MySQL and MariaDB name it PRIMARY. A key is named
+// on its table ([schemamodel.Table.PrimaryKeyName]), as a SQL or DBML file
+// names it, or by a PRIMARY KEY constraint of the table, as a YAML file or a
+// Go annotation names it. The error wraps [ErrPrimaryKeyNameLost].
 //
 // A schema file load that names its dialect, the render for each target and
 // the comparison against each server call it, so a name is refused whichever
-// way the desired state arrives.
-//
-// It follows the engine's grammar, as a SQL file is read in it. MySQL and
-// MariaDB accept CONSTRAINT items_pk PRIMARY KEY (id) and name the key
-// PRIMARY, so a SQL or DBML file naming the key there loads, as the statement
-// runs on the server. The HCL reader refuses that name too
-// ([PrimaryKeyNameRefusal]).
+// way the desired state arrives. MySQL and MariaDB accept CONSTRAINT items_pk
+// PRIMARY KEY (id) and keep the key as PRIMARY, so a file that named it would
+// load, plan and apply, and the name would be gone from the database.
 func ValidatePrimaryKeyNames(database *schemamodel.Database, dialect string) error {
-	described, ok := platform.Lookup(dialect)
-	if database == nil || !ok || !described.Comparison.PrimaryKeyUnnamed {
+	if database == nil {
 		return nil
 	}
 	for _, table := range database.Tables {
-		if table.PrimaryKeyName != "" {
-			return fmt.Errorf("%w: table %q declares primary key %q, and %s, so the key cannot carry the name; remove the name",
-				ErrPrimaryKeyNameLost, table.QualifiedName(), table.PrimaryKeyName, unnamedPrimaryKeyReason(dialect))
+		names := []string{table.PrimaryKeyName}
+		for _, constraint := range database.Constraints {
+			if strings.EqualFold(strings.TrimSpace(constraint.Type), "PRIMARY KEY") && ConstraintBelongsToTable(constraint, table) {
+				names = append(names, constraint.Name)
+			}
+		}
+		for _, name := range names {
+			if reason := PrimaryKeyNameRefusal(dialect, name); reason != "" {
+				return fmt.Errorf("%w: table %q declares primary key %q, and %s, so the key cannot carry the name; remove the name",
+					ErrPrimaryKeyNameLost, table.QualifiedName(), name, reason)
+			}
 		}
 	}
 	return nil

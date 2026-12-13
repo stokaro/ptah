@@ -98,9 +98,9 @@ func TestRenderEmptyConstraintKeyParts_ModelFailurePath(t *testing.T) {
 			wantErr:    `UNIQUE constraint declares no key parts; it needs at least one column`,
 		},
 		{
-			name:       "named primary key",
-			constraint: schemamodel.Constraint{StructName: "T", Name: "pk", Type: "PRIMARY KEY", Table: "t"},
-			wantErr:    `PRIMARY KEY constraint "pk" declares no key parts; it needs at least one column`,
+			name:       "unnamed primary key",
+			constraint: schemamodel.Constraint{StructName: "T", Type: "PRIMARY KEY", Table: "t"},
+			wantErr:    `PRIMARY KEY constraint declares no key parts; it needs at least one column`,
 		},
 		{
 			name:       "named check with no expression",

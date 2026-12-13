@@ -2661,11 +2661,10 @@ clickhouse keeps no name for a primary key, which is a clause of the table, so
 the key cannot carry the name; remove the label`. A block takes one label at
 most.
 
-A SQL or DBML schema file follows the engine's grammar instead. A primary key
-name there is refused on ClickHouse, whose grammar has no named primary key.
-MySQL and MariaDB accept `CONSTRAINT items_pk PRIMARY KEY (id)` and name the
-key `PRIMARY`, so a SQL or DBML file that names the key loads there, as the
-statement runs on the server.
+A SQL, DBML or YAML schema file and a Go annotation follow the same rule. MySQL
+and MariaDB accept `CONSTRAINT items_pk PRIMARY KEY (id)` and name the key
+`PRIMARY`, so a name other than `PRIMARY` is refused there as the HCL label is,
+with `remove the name` in place of `remove the label`.
 
 Measured on 2026-12-10 with a file declaring `items (id int NOT NULL)` and
 `primary_key "items_pk" { columns = [column.id] }`, against PostgreSQL 18
@@ -2677,6 +2676,14 @@ holding `items (id int PRIMARY KEY)`, whose key the server named
 | `schema diff` on PostgreSQL | `Schemas are synced, no changes to be made.` | `ALTER TABLE "public"."items" RENAME CONSTRAINT "items_pkey" TO "items_pk";` |
 | `schema diff` on PostgreSQL, empty database | creates the table with an unnamed `PRIMARY KEY ("id")` | creates the table with `CONSTRAINT "items_pk" PRIMARY KEY ("id")` |
 | `schema diff` on MariaDB | `Schemas are synced, no changes to be made.` | exit `1`, the refusal above |
+
+Measured on 2026-12-13 with the same file applied to an empty database on
+MySQL 8.4.13 and on MariaDB 12.3.3:
+
+| Command | Pinned community binary v1.4.0 | `ptah-compat` |
+| --- | --- | --- |
+| `schema apply` | creates the table with ``PRIMARY KEY (`id`)``, exit `0`; the server names the key `PRIMARY` | exit `1`, the refusal above |
+| `schema diff` after that apply | `Schemas are synced, no changes to be made.` | not reached |
 
 The binary drops a name the author wrote, so a later statement that names the
 key, such as `ALTER TABLE items DROP CONSTRAINT items_pk`, fails against a
