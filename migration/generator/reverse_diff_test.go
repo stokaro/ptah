@@ -654,7 +654,7 @@ func TestForeignKeyAdditionFromDBConstraint_DeduplicatesRepeatedIntrospectionCol
 		ForeignColumns: []string{"id", "id", "id"},
 	}
 
-	info := foreignKeyAdditionFromDBConstraint("fk_entity_tenant", "ptah_area", dbConstraint, "postgres", identifier.ForDialect("postgres"))
+	info := foreignKeyAdditionFromDBConstraint("fk_entity_tenant", "ptah_area", dbConstraint, identifier.ForDialect("postgres"))
 
 	c.Assert(info.Columns, qt.DeepEquals, []string{"tenant_id"})
 	c.Assert(info.ForeignColumns, qt.DeepEquals, []string{"id"})

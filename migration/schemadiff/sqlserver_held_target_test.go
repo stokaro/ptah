@@ -63,13 +63,14 @@ func sqlServerHolding(disabled bool) *catalog.Database {
 	}
 }
 
-// TestCompare_SQLServerServerNamedKeyNamesItsTargetWithASchema compares a read
-// of dbo that wrote the table a server-named key references without dbo. The
-// removal and the enabling find the key by its columns and that table, in a
-// lookup the server resolves when it runs, so they carry dbo.u: a bare u is
-// app.u for a user whose default schema app holds a table u, and the lookup
-// then finds no key.
-func TestCompare_SQLServerServerNamedKeyNamesItsTargetWithASchema(t *testing.T) {
+// TestCompare_SQLServerServerNamedKeyNamesItsTargetAsTheReadDoes compares a
+// read of dbo that wrote t and the table a server-named key of t references
+// without a schema. The removal and the enabling find the key by its columns
+// and that table, in a lookup the server resolves when it runs, so they name
+// u as the read does, as every other statement of the plan names t: for a
+// login whose default schema app holds both tables, [t] and [u] both resolve
+// in app. A literal dbo.u would look for a key of app.t into dbo.u.
+func TestCompare_SQLServerServerNamedKeyNamesItsTargetAsTheReadDoes(t *testing.T) {
 	info := catalog.ServerInfo{Dialect: "sqlserver", Schema: "dbo"}
 
 	t.Run("removed", func(t *testing.T) {
@@ -78,7 +79,7 @@ func TestCompare_SQLServerServerNamedKeyNamesItsTargetWithASchema(t *testing.T) 
 			info, nil, must.Must(builtin.New()))
 		c.Assert(err, qt.IsNil)
 		c.Assert(diff.ConstraintsRemoved, qt.HasLen, 1)
-		c.Assert(diff.ConstraintsRemoved[0].ForeignTable, qt.Equals, "dbo.u")
+		c.Assert(diff.ConstraintsRemoved[0].ForeignTable, qt.Equals, "u")
 		c.Assert(diff.ConstraintsRemoved[0].TableName, qt.Equals, "t")
 	})
 
@@ -89,7 +90,7 @@ func TestCompare_SQLServerServerNamedKeyNamesItsTargetWithASchema(t *testing.T) 
 		c.Assert(err, qt.IsNil)
 		c.Assert(diff.ConstraintsValidated, qt.DeepEquals, []difftypes.ConstraintValidation{{
 			TableName: "t", Name: "FK__t__u_id__2", Type: "FOREIGN KEY", GeneratedName: true, Columns: []string{"u_id"},
-			ForeignTable: "dbo.u", HeldDisabled: true,
+			ForeignTable: "u", HeldDisabled: true,
 		}})
 	})
 }

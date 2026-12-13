@@ -17,7 +17,6 @@ import (
 	"ptah.run/internal/backslashmode"
 	"ptah.run/internal/concurrentindex"
 	"ptah.run/internal/convert/dbschematogo"
-	"ptah.run/internal/foreignkeyscope"
 	"ptah.run/internal/planshape"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlitevirtual"
@@ -235,11 +234,7 @@ func planBidirectionalSchemaDiffWithRefs(
 	if err := validateSelectedForwardConcurrentCapabilities(dialect, caps, forwardCreateRefs, forwardDropRefs); err != nil {
 		return nil, err
 	}
-	// The rollback adds back what the database holds, so each key names the
-	// table it references with the schema the read may have left out
-	// ([foreignkeyscope.HeldTargets]).
-	held := foreignkeyscope.HeldTargets(opts.CurrentSchema, dialect)
-	prior, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, held, dialect, opts.Runtime)
+	prior, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, opts.CurrentSchema, dialect, opts.Runtime)
 	if err != nil {
 		return nil, fmt.Errorf("capture rollback target: %w", err)
 	}

@@ -5,7 +5,6 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/catalog"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/foreignkeyscope"
@@ -257,104 +256,4 @@ func TestIntoTableOf_NamesNoTableOutOfScope(t *testing.T) {
 			c.Assert(foreignkeyscope.IntoTableOf(test.dialect, test.reference, test.current, test.tables), qt.IsFalse)
 		})
 	}
-}
-
-// TestHeldTarget_HappyPath names the table a key the database holds
-// references. A SQL Server read that covers no particular schema writes dbo.u
-// as u, and a lookup or an add-back that resolves a bare u in the session's
-// default schema finds app.u for a user whose default schema is app, so the
-// target is qualified with dbo. A target the read qualified keeps its schema.
-// A dialect with no default schema, one whose read leaves out the
-// connection's schema rather than the default one (PostgreSQL), and one that
-// takes no schema in a reference (SQLite) keep the bare name. A constraint
-// that is not a foreign key has no target.
-func TestHeldTarget_HappyPath(t *testing.T) {
-	tests := []struct {
-		name    string
-		held    catalog.Constraint
-		dialect string
-		want    string
-	}{
-		{
-			name:    "a bare target on SQL Server",
-			held:    catalog.Constraint{Type: "FOREIGN KEY", ForeignTable: new("u")},
-			dialect: "sqlserver",
-			want:    "dbo.u",
-		},
-		{
-			name:    "a target the read qualified",
-			held:    catalog.Constraint{Type: "FOREIGN KEY", ForeignTable: new("u"), ForeignSchema: "s1"},
-			dialect: "sqlserver",
-			want:    "s1.u",
-		},
-		{
-			name:    "a dialect with no default schema",
-			held:    catalog.Constraint{Type: "FOREIGN KEY", ForeignTable: new("u")},
-			dialect: "mysql",
-			want:    "u",
-		},
-		{
-			name:    "a dialect whose read leaves out the connection's schema",
-			held:    catalog.Constraint{Type: "FOREIGN KEY", ForeignTable: new("u")},
-			dialect: "postgres",
-			want:    "u",
-		},
-		{
-			name:    "a dialect that cannot qualify a reference",
-			held:    catalog.Constraint{Type: "FOREIGN KEY", ForeignTable: new("u")},
-			dialect: "sqlite",
-			want:    "u",
-		},
-		{
-			name:    "a constraint that is not a foreign key",
-			held:    catalog.Constraint{Type: "CHECK"},
-			dialect: "sqlserver",
-			want:    "",
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			c.Assert(foreignkeyscope.HeldTarget(test.held, test.dialect), qt.Equals, test.want)
-		})
-	}
-}
-
-// TestHeldTargets_HappyPath qualifies the table each foreign key of a SQL
-// Server read references, in a copy: the read the caller holds keeps the
-// names it was read with. A read whose dialect leaves out another schema is
-// returned as it is.
-func TestHeldTargets_HappyPath(t *testing.T) {
-	read := func() *catalog.Database {
-		return &catalog.Database{Constraints: []catalog.Constraint{
-			{Name: "pk_t", Type: "PRIMARY KEY"},
-			{Name: "fk_u", Type: "FOREIGN KEY", ForeignTable: new("u")},
-			{Name: "fk_s1", Type: "FOREIGN KEY", ForeignTable: new("u"), ForeignSchema: "s1"},
-		}}
-	}
-	t.Run("SQL Server", func(t *testing.T) {
-		c := qt.New(t)
-		held := read()
-
-		qualified := foreignkeyscope.HeldTargets(held, "sqlserver")
-
-		c.Assert(foreignTargets(qualified), qt.DeepEquals, []string{"", "dbo.u", "s1.u"})
-		c.Assert(foreignTargets(held), qt.DeepEquals, []string{"", "u", "s1.u"})
-	})
-	t.Run("PostgreSQL", func(t *testing.T) {
-		c := qt.New(t)
-		held := read()
-
-		c.Assert(foreignkeyscope.HeldTargets(held, "postgres"), qt.Equals, held)
-	})
-}
-
-// foreignTargets is the table each constraint of database references, "" for
-// one that references none.
-func foreignTargets(database *catalog.Database) []string {
-	targets := make([]string, 0, len(database.Constraints))
-	for _, constraint := range database.Constraints {
-		targets = append(targets, constraint.QualifiedForeignTableName())
-	}
-	return targets
 }

@@ -1190,10 +1190,7 @@ func foreignKeyLookups(nodes []ast.Node) []string {
 // the name read here fails there with error 3728, and each add-back leaves it
 // unnamed, so the server names it again and the next comparison pairs it with
 // the declaration. A key held disabled comes back unchecked and is disabled
-// by its definition (stokaro/ptah#7482). The add-back names the table the
-// held key references as dbo.u, where the read and the declaration leave dbo
-// out: a bare u resolves in the default schema of the session that runs the
-// plan before dbo.
+// by its definition (stokaro/ptah#7482).
 func TestColumnTypeChangeUnderAServerNamedForeignKey_HappyPath(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -1210,11 +1207,11 @@ func TestColumnTypeChangeUnderAServerNamedForeignKey_HappyPath(t *testing.T) {
 			name: "disabled", disabled: true,
 			forward: []string{
 				"drop FK__t__code__4AB81AF0", "alter code", "alter code", "add (unnamed) unchecked",
-				"disable unnamed FOREIGN KEY (code) REFERENCES dbo.u", "validate FK__t__code__4AB81AF0",
+				"disable unnamed FOREIGN KEY (code) REFERENCES u", "validate FK__t__code__4AB81AF0",
 			},
 			rollback: []string{
 				"drop FK__t__code__4AB81AF0", "alter code", "alter code", "add (unnamed) unchecked",
-				"disable unnamed FOREIGN KEY (code) REFERENCES dbo.u",
+				"disable unnamed FOREIGN KEY (code) REFERENCES u",
 			},
 		},
 	}
@@ -1226,9 +1223,9 @@ func TestColumnTypeChangeUnderAServerNamedForeignKey_HappyPath(t *testing.T) {
 			plan := planBothWays(c, platform.SQLServer, desired, current)
 
 			c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.DeepEquals, test.forward)
-			c.Assert(foreignKeyLookups(plan.Forward.Nodes), qt.DeepEquals, []string{"FK__t__code__4AB81AF0 (code) REFERENCES dbo.u"})
+			c.Assert(foreignKeyLookups(plan.Forward.Nodes), qt.DeepEquals, []string{"FK__t__code__4AB81AF0 (code) REFERENCES u"})
 			c.Assert(columnChangeStatements(plan.Reverse.Nodes), qt.DeepEquals, test.rollback)
-			c.Assert(foreignKeyLookups(plan.Reverse.Nodes), qt.DeepEquals, []string{"FK__t__code__4AB81AF0 (code) REFERENCES dbo.u"})
+			c.Assert(foreignKeyLookups(plan.Reverse.Nodes), qt.DeepEquals, []string{"FK__t__code__4AB81AF0 (code) REFERENCES u"})
 		})
 	}
 }
@@ -1268,7 +1265,7 @@ func TestColumnTypeChangeUnderServerNamedForeignKeyTwins_HappyPath(t *testing.T)
 		"drop FK__t__code__5BC9C9F1", "drop FK__t__code__4AB81AF0", "alter code", "alter code", "add (unnamed)",
 	})
 	c.Assert(foreignKeyLookups(plan.Forward.Nodes), qt.DeepEquals, []string{
-		"FK__t__code__5BC9C9F1 (code) REFERENCES dbo.u, twins 1, kept 0", "FK__t__code__4AB81AF0 (code) REFERENCES dbo.u, twins 1, kept 0",
+		"FK__t__code__5BC9C9F1 (code) REFERENCES u, twins 1, kept 0", "FK__t__code__4AB81AF0 (code) REFERENCES u, twins 1, kept 0",
 	})
 }
 
@@ -1300,9 +1297,9 @@ func TestColumnTypeChangeUnderServerNamedForeignKeysToTwoTables_HappyPath(t *tes
 	plan := planBothWays(c, platform.SQLServer, desired, current)
 
 	c.Assert(foreignKeyLookups(plan.Forward.Nodes), qt.DeepEquals, []string{
-		"FK__t__code__4AB81AF0 (code) REFERENCES dbo.u", "FK__t__code__5BC9C9F1 (code) REFERENCES s1.u",
+		"FK__t__code__4AB81AF0 (code) REFERENCES u", "FK__t__code__5BC9C9F1 (code) REFERENCES s1.u",
 	})
-	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.Contains, "disable unnamed FOREIGN KEY (code) REFERENCES dbo.u")
+	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.Contains, "disable unnamed FOREIGN KEY (code) REFERENCES u")
 	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.Not(qt.Contains), "disable unnamed FOREIGN KEY (code) REFERENCES s1.u")
 }
 
@@ -1327,7 +1324,7 @@ func TestColumnTypeChangeUnderAUserNamedKeyBesideAServerNamedTwin_HappyPath(t *t
 	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.DeepEquals, []string{
 		"drop FK__t__code__4AB81AF0", "drop fk_t_code", "alter code", "alter code", "add fk_t_code",
 	})
-	c.Assert(foreignKeyLookups(plan.Forward.Nodes), qt.DeepEquals, []string{"FK__t__code__4AB81AF0 (code) REFERENCES dbo.u"})
+	c.Assert(foreignKeyLookups(plan.Forward.Nodes), qt.DeepEquals, []string{"FK__t__code__4AB81AF0 (code) REFERENCES u"})
 }
 
 // TestColumnTypeChangeUnderAKeyDeclaredByTheServersName_HappyPath widens
@@ -1351,7 +1348,7 @@ func TestColumnTypeChangeUnderAKeyDeclaredByTheServersName_HappyPath(t *testing.
 	plan := planBothWays(c, platform.SQLServer, desired, current)
 
 	c.Assert(foreignKeyLookups(plan.Forward.Nodes), qt.DeepEquals, []string{
-		"FK__t__code__4AB81AF0 (code) REFERENCES dbo.u, twins 1, kept 0", "FK__t__code__5BC9C9F1 (code) REFERENCES dbo.u, twins 1, kept 0",
+		"FK__t__code__4AB81AF0 (code) REFERENCES u, twins 1, kept 0", "FK__t__code__5BC9C9F1 (code) REFERENCES u, twins 1, kept 0",
 	})
 }
 
@@ -1371,13 +1368,13 @@ func TestRemovalOfServerNamedForeignKeysOnOneColumn_HappyPath(t *testing.T) {
 			name: "twins to one table",
 			held: []catalog.Constraint{heldForeignKey("FK__t__code__4AB81AF0", "u", true), heldForeignKey("FK__t__code__5BC9C9F1", "u", true)},
 			want: []string{
-				"FK__t__code__4AB81AF0 (code) REFERENCES dbo.u, twins 1, kept 0", "FK__t__code__5BC9C9F1 (code) REFERENCES dbo.u, twins 1, kept 0",
+				"FK__t__code__4AB81AF0 (code) REFERENCES u, twins 1, kept 0", "FK__t__code__5BC9C9F1 (code) REFERENCES u, twins 1, kept 0",
 			},
 		},
 		{
 			name: "keys to two tables",
 			held: []catalog.Constraint{heldForeignKey("FK__t__code__4AB81AF0", "u", true), heldForeignKey("FK__t__code__5BC9C9F1", "s1.u", true)},
-			want: []string{"FK__t__code__4AB81AF0 (code) REFERENCES dbo.u", "FK__t__code__5BC9C9F1 (code) REFERENCES s1.u"},
+			want: []string{"FK__t__code__4AB81AF0 (code) REFERENCES u", "FK__t__code__5BC9C9F1 (code) REFERENCES s1.u"},
 		},
 	}
 	for _, test := range tests {

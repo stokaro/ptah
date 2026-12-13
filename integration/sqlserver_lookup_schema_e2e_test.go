@@ -14,13 +14,13 @@ import (
 // generates a migration that drops, or enables, a key of s1.t into dbo.u that
 // the server named, and runs it up as a login whose default schema app holds
 // a table u too. The migration finds the key by its columns and the table it
-// references, in a lookup the server resolves when it runs, so the lookup
-// has to name [dbo].[u]: for that login [u] resolves app.u, counts no key,
-// and refuses with "expects 1 foreign key ... finds 0". The command reads
-// the schemas it compares and keeps dbo; a read no schema list scopes writes
-// dbo.u as u, and TestPlannerFindsASQLServerServerNamedKeyIntoDboAsAnother-
-// UserLive_HappyPath runs that plan. The drop is destructive, so the run
-// allows it.
+// references, in a lookup the server resolves when it runs. The command reads
+// the schemas it compares and keeps dbo, so the lookup names [dbo].[u] as the
+// read does; written as [u], it would resolve app.u for that login, count no
+// key, and refuse with "expects 1 foreign key ... finds 0". A read no schema
+// list scopes writes dbo.u as u, and
+// TestPlannerChangesTheSQLServerSchemaTheLoginResolvesLive_HappyPath runs that
+// plan. The drop is destructive, so the run allows it.
 func TestMigrationsUpFindsASQLServerServerNamedKeyIntoDboAsAnotherUser_HappyPath(t *testing.T) {
 	const declared = "CREATE SCHEMA s1;\nGO\nCREATE SCHEMA app;\nGO\n" +
 		"CREATE TABLE dbo.u (id int NOT NULL PRIMARY KEY);\n" +

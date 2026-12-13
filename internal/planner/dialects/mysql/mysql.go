@@ -25,7 +25,6 @@ import (
 	"ptah.run/internal/definer"
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/descriptortable"
-	"ptah.run/internal/foreignkeyscope"
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/objectlookup"
@@ -1648,7 +1647,7 @@ func (p *Planner) planColumnTypeForeignKeyChanges(diff *difftypes.SchemaDiff) co
 		semantics,
 	)
 
-	serverNamed := heldServerNamedForeignKeys(diff, drops, p.targetDialect(), semantics)
+	serverNamed := heldServerNamedForeignKeys(diff, drops, semantics)
 	for _, fk := range drops {
 		drop := difftypes.ConstraintRemovalInfo{Name: fk.name, TableName: fk.table, Type: "FOREIGN KEY"}
 		if held, found := serverNamed.held[constraintscope.Identity(semantics, fk.table, fk.name)]; found {
@@ -1659,7 +1658,6 @@ func (p *Planner) planColumnTypeForeignKeyChanges(diff *difftypes.SchemaDiff) co
 	}
 	heldDisabled := p.heldDisabledConstraints(diff, semantics)
 	for _, fk := range readds {
-		ref := serverNamed.restoredReference(fk)
 		held, serverNamed := serverNamed.held[constraintscope.Identity(semantics, fk.table, fk.name)]
 		name, disabled := fk.name, heldDisabled[constraintscope.Identity(semantics, fk.table, fk.name)]
 		if serverNamed {
@@ -1670,7 +1668,7 @@ func (p *Planner) planColumnTypeForeignKeyChanges(diff *difftypes.SchemaDiff) co
 			// database holds and no later lookup of server-named keys finds.
 			name, disabled = "", held.Disabled
 		}
-		readd := p.createForeignKeyAlterStatement(fk.table, name, fk.columns, ref)
+		readd := p.createForeignKeyAlterStatement(fk.table, name, fk.columns, fk.ref)
 		plan.readds = append(plan.readds, readd)
 		if !disabled {
 			continue
@@ -1684,7 +1682,7 @@ func (p *Planner) planColumnTypeForeignKeyChanges(diff *difftypes.SchemaDiff) co
 		if serverNamed {
 			disable = &ast.DisableConstraintOperation{
 				ConstraintName: held.Name, GeneratedName: true, Added: true,
-				Columns: slices.Clone(fk.columns), ForeignTable: ref.Table,
+				Columns: slices.Clone(fk.columns), ForeignTable: fk.ref.Table,
 			}
 		}
 		plan.readds = append(plan.readds, &ast.AlterTableNode{Name: fk.table, Operations: []ast.AlterOperation{disable}})
@@ -1705,8 +1703,6 @@ type serverNamedForeignKeys struct {
 	tables map[string][]catalog.Constraint
 	// semantics compares the names of tables and columns.
 	semantics identifier.Semantics
-	// dialect is the dialect the plan targets.
-	dialect string
 }
 
 // heldServerNamedForeignKeys answers, for each foreign key of fks, the key
@@ -1721,14 +1717,11 @@ type serverNamedForeignKeys struct {
 // way of a column change finds it by its columns and that table when it drops
 // it, since another database holding the same key named it otherwise, and
 // adds it back unnamed.
-func heldServerNamedForeignKeys(
-	diff *difftypes.SchemaDiff, fks []affectedForeignKey, dialect string, semantics identifier.Semantics,
-) serverNamedForeignKeys {
+func heldServerNamedForeignKeys(diff *difftypes.SchemaDiff, fks []affectedForeignKey, semantics identifier.Semantics) serverNamedForeignKeys {
 	found := serverNamedForeignKeys{
 		held:      make(map[constraintHostKey]catalog.Constraint),
 		tables:    make(map[string][]catalog.Constraint),
 		semantics: semantics,
-		dialect:   dialect,
 	}
 	for _, tableDiff := range diff.TablesModified {
 		table := semantics.QualifiedTableIdentityKey(tableDiff.TableName)
@@ -1777,46 +1770,6 @@ func heldServerNamedForeignKeys(
 	return found
 }
 
-// restoredReference is the reference of fk, a key the plan drops around a
-// column change and adds back unchanged, as the key the database holds for it
-// names its table: the server-named key found for fk, or else the key under
-// fk's name. The declaration names the same table, since the comparison
-// found nothing to change, but it may leave the schema out. Where the dialect
-// has a default schema, a bare name in the ADD resolves in the default schema
-// of the session that runs it before that one, so for a user whose default
-// schema holds a table of the same name the key would come back pointing at
-// that table. The held key's table, qualified ([foreignkeyscope.HeldTarget]),
-// restores the key the database holds. fk.ref is returned as is where no key
-// is held for fk, the dialect has no default schema, or the held key names
-// another table than the declaration.
-func (s serverNamedForeignKeys) restoredReference(fk affectedForeignKey) *ast.ForeignKeyRef {
-	if fk.ref == nil {
-		return fk.ref
-	}
-	held, found := s.held[constraintscope.Identity(s.semantics, fk.table, fk.name)]
-	if !found {
-		held, found = s.named(fk)
-	}
-	target := foreignkeyscope.HeldTarget(held, s.dialect)
-	if !found || target == "" ||
-		s.semantics.QualifiedTableIdentityKey(held.QualifiedForeignTableName()) != s.semantics.QualifiedTableIdentityKey(fk.ref.Table) {
-		return fk.ref
-	}
-	ref := *fk.ref
-	ref.Table = target
-	return &ref
-}
-
-// named is the foreign key the table of fk holds under fk's name.
-func (s serverNamedForeignKeys) named(fk affectedForeignKey) (catalog.Constraint, bool) {
-	for _, held := range s.tables[s.semantics.QualifiedTableIdentityKey(fk.table)] {
-		if s.semantics.ColumnIdentityKey(held.Name) == s.semantics.ColumnIdentityKey(fk.name) {
-			return held, true
-		}
-	}
-	return catalog.Constraint{}, false
-}
-
 // removal is the removal of held, a server-named foreign key of table the
 // plan drops, as the lookup that finds it by its columns and the table it
 // references. Where the table holds other server-named keys on the same
@@ -1824,12 +1777,10 @@ func (s serverNamedForeignKeys) named(fk affectedForeignKey) (catalog.Constraint
 // held in the state it is in, counts the twins in that state, and counts how
 // many of them the plan keeps: the ones it drops no key for. The path that
 // removes a key with no column change counts its twins the same way.
-// The table the key references is qualified, as the lookup needs
-// ([foreignkeyscope.HeldTarget]).
 func (s serverNamedForeignKeys) removal(table string, held catalog.Constraint) difftypes.ConstraintRemovalInfo {
 	removal := difftypes.ConstraintRemovalInfo{
 		Name: held.Name, TableName: table, Type: "FOREIGN KEY", GeneratedName: true,
-		Columns: held.ColumnNamesOrDefault(), ForeignTable: foreignkeyscope.HeldTarget(held, s.dialect),
+		Columns: held.ColumnNamesOrDefault(), ForeignTable: held.QualifiedForeignTableName(),
 	}
 	dropped := make(map[string]bool, len(s.held))
 	for _, other := range s.held {
