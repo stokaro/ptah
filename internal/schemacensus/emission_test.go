@@ -126,6 +126,12 @@ func TestMeasureEmissions_TheGuardsBlindSpotsAreWrittenDown(t *testing.T) {
 		// them is the first fragment and is classified.
 		"$$ LANGUAGE PLPGSQL",
 		"$$ LANGUAGE SQL",
+		// The tail of SQL Server's comment on a table written without a
+		// schema: an sp_executesql batch whose literal carries the
+		// declaration and the call, each ending in a semicolon. The head is
+		// listed below, and the call between them is the comment's own
+		// shape. The batch creates no object.
+		"'",
 		// A rule about objects nobody has created yet. It creates none itself,
 		// so the guard has no name to count.
 		"ALTER DEFAULT PRIVILEGES",
@@ -165,6 +171,9 @@ func TestMeasureEmissions_TheGuardsBlindSpotsAreWrittenDown(t *testing.T) {
 		"END",
 		// SQL Server's spelling of a comment.
 		"EXEC SP_ADDEXTENDEDPROPERTY @NAME",
+		// The head of the batch that sets a comment on a table written without
+		// a schema, which declares the schema it reads when it runs.
+		"EXEC SP_EXECUTESQL N'DECLARE",
 		// A role granted to a role, which creates no object.
 		"GRANT \"READERS\" TO",
 		"GRANT EXECUTE ON",
