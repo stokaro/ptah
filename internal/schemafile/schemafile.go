@@ -31,6 +31,7 @@ import (
 	urlservices "ptah.run/internal/dburlext/builtin"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/featureselect"
+	"ptah.run/internal/fileurl"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/schemamerge"
@@ -1013,11 +1014,11 @@ func LocalFilePath(rawURL string) (string, error) {
 		}
 		return "", fmt.Errorf("schema file URL query parameters are not supported yet")
 	}
-	if strings.Contains(base, "://") && !strings.HasPrefix(base, "file://") {
+	if strings.Contains(base, "://") && !fileurl.Is(base) {
 		return "", fmt.Errorf("only local file:// schema files are supported")
 	}
 
-	path := strings.TrimPrefix(base, "file://")
+	path := fileurl.Trim(base)
 	if path == "" {
 		path = "."
 	}

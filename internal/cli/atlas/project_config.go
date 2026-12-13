@@ -29,6 +29,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/migrationsource"
 	"ptah.run/internal/execpolicy"
+	"ptah.run/internal/fileurl"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/remotemigrationdir"
 	"ptah.run/internal/schemafile"
@@ -564,7 +565,7 @@ func atlasConfigPathValue(value string) (string, error) {
 	if value == "" {
 		return "", fmt.Errorf("--config must not be empty")
 	}
-	if path, found := strings.CutPrefix(value, "file://"); found {
+	if path, found := fileurl.Cut(value); found {
 		if strings.TrimSpace(path) == "" {
 			return "", fmt.Errorf("--config must not be empty")
 		}

@@ -29,6 +29,7 @@ import (
 	"ptah.run/internal/atlasprojectpath"
 	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/fileurl"
 	"ptah.run/internal/hcldiag"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/secretmask"
@@ -3765,7 +3766,7 @@ type refusedFS struct {
 func (f refusedFS) Open(string) (fs.File, error) { return nil, f.err }
 
 func normalizeAtlasMigrationDir(value string) string {
-	if path, found := strings.CutPrefix(value, "file://"); found && path != "" {
+	if path, found := fileurl.Cut(value); found && path != "" {
 		// Preserve URL spelling when later resolution needs query or escape semantics.
 		if strings.ContainsAny(path, "?%") {
 			return value
@@ -4053,7 +4054,7 @@ func atlasLocalFSPath(value string) (string, error) {
 	if err := validateAtlasLocalPathValue(value); err != nil {
 		return "", err
 	}
-	rawPath := strings.TrimPrefix(value, "file://")
+	rawPath := fileurl.Trim(value)
 	localPath := filepath.Clean(filepath.FromSlash(rawPath))
 	if localPath == ".." || strings.HasPrefix(localPath, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("path escapes atlas.hcl directory: %s: %s", value, atlasFileSandboxHint)
@@ -4074,9 +4075,9 @@ func validateAtlasLocalPathValue(value string) error {
 // which is exactly what a hint can redirect.
 func atlasLocalPathRule(value, hint string) error {
 	switch {
-	case leavesTheProjectDirectory(strings.TrimPrefix(value, "file://")):
+	case leavesTheProjectDirectory(fileurl.Trim(value)):
 		return fmt.Errorf("absolute paths are not supported: %s: %s", value, hint)
-	case strings.Contains(value, "://") && !strings.HasPrefix(value, "file://"):
+	case strings.Contains(value, "://") && !fileurl.Is(value):
 		return fmt.Errorf("unsupported URL scheme: %s", value)
 	default:
 		return nil
@@ -4102,7 +4103,7 @@ func (p atlasParser) atlasLocalFileURL(value string, attr *hclsyntax.Attribute) 
 	if err := atlasLocalPathRule(value, atlasDataSourcePathHint); err != nil {
 		return "", p.invalidValue(attr.Name, attr, err)
 	}
-	return "file://" + filepath.ToSlash(strings.TrimPrefix(value, "file://")), nil
+	return "file://" + filepath.ToSlash(fileurl.Trim(value)), nil
 }
 
 func ctyStringList(values []string) cty.Value {

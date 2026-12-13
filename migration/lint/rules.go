@@ -651,6 +651,21 @@ func droppedColumnReaderFindings(file *File, stmt *Statement, index int) []Findi
 	for _, subject := range droppedColumnSubjects(file.dialect, stmt.Words, stmt.sourceWords) {
 		readers := readersAtColumnDrop(file, index, subject.Name,
 			file.dependents.readers(lintkit.NormalizeIdent(subject.Parent), lintkit.NormalizeIdent(subject.Name)))
+		// A dependent whose reads are unknown may read this column or not.
+		// The finding says so on the same channel, never by silence, and
+		// fails closed at the rule's severity until the operator settles it.
+		for _, dependent := range readersAtColumnDrop(file, index, subject.Name, file.dependents.undecided) {
+			findings = append(findings, Finding{
+				Rule:     "dependency/drop-column-in-use",
+				Title:    "column dropped while something reads it",
+				Severity: SeverityError,
+				File:     file.Path,
+				Line:     stmt.Line,
+				Message: fmt.Sprintf("cannot judge whether dropping %s breaks %s %s: %s",
+					subject.Name, dependent.Kind, dependent.Dependent, dependent.Undecided),
+				Context: statementFindingContext(index, subject),
+			})
+		}
 		if len(readers) == 0 {
 			continue
 		}

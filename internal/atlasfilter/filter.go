@@ -2655,6 +2655,7 @@ func cloneDatabase(schema *catalog.Database) *catalog.Database {
 		CharsetDefaultCollations: maps.Clone(schema.CharsetDefaultCollations),
 		CharsetAliases:           maps.Clone(schema.CharsetAliases),
 		ConnectedRole:            schema.ConnectedRole,
+		ConnectedDatabase:        schema.ConnectedDatabase,
 		ConnectedRoleSuperuser:   schema.ConnectedRoleSuperuser,
 		// The names a filter keeps are spelled as the read spelled them, so
 		// whether that is the stored spelling does not change either.

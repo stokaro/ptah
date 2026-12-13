@@ -47,6 +47,18 @@ func TestParseLocalDir_HappyPath(t *testing.T) {
 			wantQuery: url.Values{},
 		},
 		{
+			name:      "file URL in upper case",
+			input:     "FILE://migrations",
+			wantPath:  "migrations",
+			wantQuery: url.Values{},
+		},
+		{
+			name:      "file URL in mixed case",
+			input:     "File://migrations?format=atlas",
+			wantPath:  "migrations",
+			wantQuery: url.Values{"format": []string{"atlas"}},
+		},
+		{
 			name:      "empty file URL",
 			input:     "file://",
 			wantPath:  "",

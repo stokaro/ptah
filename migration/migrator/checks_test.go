@@ -187,6 +187,29 @@ func TestParseChecks_FailurePath(t *testing.T) {
 			wantErr: `unknown \+ptah check key "bogus" \(want name, assert, on_fail, phase, kind, keep\)`,
 		},
 		{
+			name: "keep on an ordinary check",
+			sql:  `-- +ptah check name="x" keep="nvarchar(25)" assert="SELECT 1"` + "\nSELECT 1;\n",
+			wantErr: `\+ptah check keep names the type a failed check of kind=rounded-values asks to declare, ` +
+				`and an ordinary check takes none`,
+		},
+		{
+			name: "an empty keep on an ordinary check",
+			sql:  `-- +ptah check name="x" keep="" assert="SELECT 1"` + "\nSELECT 1;\n",
+			wantErr: `\+ptah check keep names the type a failed check of kind=rounded-values asks to declare, ` +
+				`and an ordinary check takes none`,
+		},
+		{
+			name:    "an empty keep on a rounded-values check",
+			sql:     `-- +ptah check kind=rounded-values name="x" keep="" assert="SELECT 1"` + "\nSELECT 1;\n",
+			wantErr: `\+ptah check keep="" names no type; name the type that holds every value, or leave the key out`,
+		},
+		{
+			name: "keep on a time-zone-loss check, named before its kind",
+			sql:  `-- +ptah check keep="datetimeoffset" kind=time-zone-loss name="x" assert="SELECT 1"` + "\nSELECT 1;\n",
+			wantErr: `\+ptah check keep names the type a failed check of kind=rounded-values asks to declare, ` +
+				`and kind=time-zone-loss takes none`,
+		},
+		{
 			name:    "unknown kind",
 			sql:     `-- +ptah check kind=rounded name="x" assert="SELECT 1"` + "\nSELECT 1;\n",
 			wantErr: `unsupported \+ptah check kind="rounded" \(want rounded-values or time-zone-loss\)`,
@@ -272,10 +295,10 @@ func TestCheckDirective_RoundTrip(t *testing.T) {
 		{
 			name: "a rounded-values check naming a type to keep",
 			check: migrator.Check{
-				Kind: migrator.CheckKindRoundedValues, Name: "dbo.t.n", Keep: `declare "nchar(25)"`,
+				Kind: migrator.CheckKindRoundedValues, Name: "dbo.t.n", Keep: `nchar(25) or "nvarchar"(25)`,
 				Assert: "SELECT 1",
 			},
-			line:  `-- +ptah check kind=rounded-values name="dbo.t.n" keep="declare ""nchar(25)""" assert="SELECT 1"`,
+			line:  `-- +ptah check kind=rounded-values name="dbo.t.n" keep="nchar(25) or ""nvarchar""(25)" assert="SELECT 1"`,
 			phase: migrator.CheckPhaseBefore,
 		},
 		{
@@ -301,6 +324,31 @@ func TestCheckDirective_RoundTrip(t *testing.T) {
 			c.Assert(parsed[0].Assert, qt.Equals, test.check.Assert)
 			c.Assert(parsed[0].Phase, qt.Equals, test.phase)
 			c.Assert(parsed[0].Keep, qt.Equals, test.check.Keep)
+		})
+	}
+}
+
+// TestCheckDirective_RefusesAKeepNothingReads refuses to write keep on a check
+// whose failure names no type, as reading the line back refuses it.
+func TestCheckDirective_RefusesAKeepNothingReads(t *testing.T) {
+	tests := []struct {
+		name  string
+		check migrator.Check
+		kind  string
+	}{
+		{"an ordinary check", migrator.Check{Name: "x", Assert: "SELECT 1", Keep: "nvarchar(25)"}, "an ordinary check"},
+		{"a time-zone-loss check", migrator.Check{Kind: migrator.CheckKindTimeZoneLoss, Name: "x", Assert: "SELECT 1",
+			Keep: "datetimeoffset"}, "kind=time-zone-loss"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			line, err := test.check.Directive()
+
+			c.Assert(err, qt.ErrorMatches, `\+ptah check keep names the type a failed check of kind=rounded-values asks to declare, `+
+				`and `+test.kind+` takes none`)
+			c.Assert(line, qt.Equals, "")
 		})
 	}
 }

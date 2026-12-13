@@ -2,7 +2,9 @@ package mssql
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/internal/revisiontable"
@@ -15,6 +17,9 @@ func (r *Reader) recordViews(ctx context.Context, schema *catalog.Database) erro
 	views, unread, err := r.readViews(ctx)
 	if err != nil {
 		return fmt.Errorf("sqlserver: read views: %w", err)
+	}
+	if err := r.readUnreadViewReads(ctx, unread); err != nil {
+		return fmt.Errorf("sqlserver: read the columns of views with no definition: %w", err)
 	}
 	schema.Views, schema.UnreadViews = views, unread
 	dependents, err := r.readColumnDependents(ctx)
@@ -126,4 +131,93 @@ func (r *Reader) readColumnDependents(ctx context.Context) ([]catalog.ColumnDepe
 		return nil, err
 	}
 	return dependents, nil
+}
+
+// readUnreadViewReads records, for each encrypted view among unread, the
+// table columns it reads ([catalog.UnreadView.Reads]), from
+// sys.dm_sql_referenced_entities. Measured on SQL Server 2025, the function
+// answers the columns of a view created WITH ENCRYPTION, whose definition no
+// grant makes readable.
+//
+// ReadsKnown is set only where every object the answer names is a table of
+// this database, since only a table's columns are what a drop removes. Each of
+// these answers leaves it false, and the read goes on:
+//
+//   - no row at all. An empty answer cannot tell a view that reads no table,
+//     such as one that selects only constants, from one whose records the
+//     connection cannot see: a connection that lacks VIEW DEFINITION on the
+//     view is answered no row and no error. So it is unknown, and a view that
+//     truly reads no table is reported as one the rule cannot judge.
+//     HAS_PERMS_BY_NAME cannot tell the two apart in advance: it answered 0
+//     for a db_ddladmin member that the function answered in full.
+//   - an object that is not a table: a synonym, answered with no columns, or
+//     another view, answered with its own columns rather than its table's.
+//   - a call the server refuses, as it refuses one on a view whose column is
+//     gone from its table (Msg 207).
+//
+// A view the connection lacks VIEW DEFINITION on and that is not encrypted is
+// not asked: the function answers it no rows either.
+func (r *Reader) readUnreadViewReads(ctx context.Context, unread []catalog.UnreadView) error {
+	for i := range unread {
+		if unread[i].Reason != encryptedViewReason {
+			continue
+		}
+		reads, known, err := r.queryUnreadViewReads(ctx, quoteName(unread[i].Schema)+"."+quoteName(unread[i].Name))
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			continue
+		}
+		unread[i].Reads, unread[i].ReadsKnown = reads, known
+	}
+	return nil
+}
+
+// queryUnreadViewReads answers the table columns the view named reads, and
+// whether that answer is the whole of what it reads, as
+// [Reader.readUnreadViewReads] decides it.
+func (r *Reader) queryUnreadViewReads(ctx context.Context, view string) ([]catalog.UnreadViewRead, bool, error) {
+	const query = `
+		SELECT d.referenced_minor_id, rs.name, t.name, c.name
+		FROM sys.dm_sql_referenced_entities(@p1, N'OBJECT') AS d
+		LEFT JOIN sys.tables AS t ON t.object_id = d.referenced_id
+		LEFT JOIN sys.schemas AS rs ON rs.schema_id = t.schema_id
+		LEFT JOIN sys.columns AS c ON c.object_id = t.object_id AND c.column_id = d.referenced_minor_id
+		ORDER BY rs.name, t.name, c.column_id`
+	rows, err := r.db.QueryContext(ctx, query, view)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	var reads []catalog.UnreadViewRead
+	answered, onlyTables := false, true
+	for rows.Next() {
+		var minor int
+		var schemaName, table, column sql.NullString
+		if err := rows.Scan(&minor, &schemaName, &table, &column); err != nil {
+			return nil, false, err
+		}
+		answered = true
+		switch {
+		case !table.Valid || (minor > 0 && !column.Valid):
+			onlyTables = false
+		case minor > 0:
+			reads = append(reads, catalog.UnreadViewRead{
+				Schema: r.outputSchema(schemaName.String), Table: table.String, Column: column.String,
+			})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	if !answered || !onlyTables {
+		return nil, false, nil
+	}
+	return reads, true, nil
+}
+
+// quoteName brackets one SQL Server name, as QUOTENAME does.
+func quoteName(name string) string {
+	return "[" + strings.ReplaceAll(name, "]", "]]") + "]"
 }

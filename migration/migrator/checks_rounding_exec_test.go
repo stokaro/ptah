@@ -92,7 +92,7 @@ func TestMigrateUp_RoundedValuesCheckRefuses(t *testing.T) {
 // stands in for when the change takes something from every one.
 func TestMigrateUp_RoundedValuesCheckNamesTheTypeToKeep(t *testing.T) {
 	c := qt.New(t)
-	check := `-- +ptah check kind=rounded-values name="users.id" keep="declare nchar(25) or nvarchar(25)" ` +
+	check := `-- +ptah check kind=rounded-values name="users.id" keep="nchar(25) or nvarchar(25)" ` +
 		`assert="SELECT count(*) = 0 FROM users"` + "\n"
 	conn, m := roundingFixture{usersRows: 1, up: check + "DROP TABLE users;\n"}.open(c)
 
@@ -100,9 +100,9 @@ func TestMigrateUp_RoundedValuesCheckNamesTheTypeToKeep(t *testing.T) {
 
 	var checkErr *migrator.CheckFailedError
 	c.Assert(err, qt.ErrorAs, &checkErr)
-	c.Assert(checkErr.Keep, qt.Equals, "declare nchar(25) or nvarchar(25)")
+	c.Assert(checkErr.Keep, qt.Equals, "nchar(25) or nvarchar(25)")
 	c.Assert(checkErr, qt.ErrorMatches, `pre-migration check users\.id for migration 1 was not satisfied: .*without an error; `+
-		`declare nchar\(25\) or nvarchar\(25\), or explicitly convert the values in a reviewed migration, `+
+		`declare nchar\(25\) or nvarchar\(25\) to keep every value, or explicitly convert the values in a reviewed migration, `+
 		`or ask for the change with --allow-value-rounding \(assert: SELECT count\(\*\) = 0 FROM users\)`)
 	c.Assert(tableExists(c, conn, "users"), qt.IsTrue)
 }

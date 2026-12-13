@@ -11,6 +11,7 @@ import (
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/schemastats"
+	"ptah.run/internal/unreadviews"
 )
 
 const (
@@ -101,6 +102,11 @@ func runSchemaStats(cmd *cobra.Command, opts schemaStatsOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("read schema: %w", err))
 	}
+	// The counts only report and write nothing derived from the database, so a
+	// view the read holds no definition of is noted rather than refused: the
+	// server answers its definition to no grant when it is encrypted, and the
+	// verb takes no selection to leave it out with.
+	live = unreadviews.ReportedWith(cmd.ErrOrStderr(), live, "which the counts below leave out")
 	schema, err := dbschematogo.ConvertDBSchemaToGoSchema(cmd.Context(), live, conn.Info().Dialect, runtime)
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("convert schema: %w", err))

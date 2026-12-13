@@ -323,7 +323,9 @@ type Database struct {
 	// schema, which a comparison, a checkpoint and a generated model all go
 	// through, and the current side of a comparison. Only a consumer that
 	// reads and reports, and writes nothing derived from the database, goes on,
-	// with a note naming each view.
+	// with a note naming each view. The migration linter goes on too: it takes
+	// such a view's readers from the server's dependency records
+	// ([UnreadView.Reads]), and a rule that cannot judge the view says so.
 	//
 	// It is a fact about the read and the connection, not part of the
 	// description, so it is never serialized. Unlike [Database.UnreadTables],
@@ -458,6 +460,17 @@ type Database struct {
 	// CurrentAccount, it is never serialized: the same database read by another
 	// role describes the same schema.
 	ConnectedRole string `json:"-"`
+	// ConnectedDatabase is the database the reading connection is in, as the
+	// server names it, on an engine whose objects carry a schema: SQL Server's
+	// DB_NAME(). A three-part name whose database part names it, such as a
+	// synonym's target, names an object of this database. It is not
+	// [Database.CurrentDatabase]: the read's objects still carry their schema,
+	// and the handling of grants that field selects does not apply.
+	//
+	// Empty from a reader that does not record it, and from a description that
+	// did not come from a live read. Like CurrentAccount, it is never
+	// serialized.
+	ConnectedDatabase string `json:"-"`
 	// ConnectedRoleSuperuser reports whether the PostgreSQL connection acts as
 	// the owner when it revokes an object's privileges.
 	ConnectedRoleSuperuser bool `json:"-"`

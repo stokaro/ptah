@@ -655,7 +655,7 @@ func TestHoldsRowversion(t *testing.T) {
 		typ  string
 		want bool
 	}{
-		{"bigint", true}, {"binary(8)", true}, {"varbinary(8)", true}, {"VARBINARY(MAX)", true}, {"varbinary(16)", true},
+		{"bigint", true}, {"binary(8)", true}, {"varbinary(8)", true}, {"VARBINARY(MAX)", true}, {"varbinary(16)", true}, {"image", true},
 		{"int", false}, {"binary(4)", false}, {"binary(10)", false}, {"varbinary(4)", false}, {"datetime2(6)", false},
 		{"varchar(20)", false}, {"binary", false},
 	}

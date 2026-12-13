@@ -884,6 +884,11 @@ one created `WITH ENCRYPTION` or one the connection may select from but lacks
 `VIEW DEFINITION` on, is read without a body. `ptah db read` and
 `ptah-compat schema inspect` only report what they read, so they go on, write no
 statement for the view, and name it, with its schema, and the reason on stderr.
+`ptah schema stats`, `ptah schema security` and `ptah schema lineage` report too
+and go on the same way. Their note says the counts leave the view out, the
+findings do not analyze its body, though its grants are still checked, or the
+lineage traces none of its columns. The lineage also lists the view among the
+views not fully resolved, so a column only that view reads does not look unused.
 
 Every other command refuses the read while such a view is part of it, on either
 side of a comparison: a plan, a diff or an apply cannot tell whether the view
@@ -893,6 +898,22 @@ leave the view out. The refusal names every such view, and an exclusion such as
 on. For a view the connection lacks `VIEW DEFINITION` on, the refusal says to
 grant it. `ptah db drop-all` drops tables and leaves views, so such a view does
 not stop it.
+
+`ptah migrations lint` takes no selection. It reads what such a view reads from
+the server's dependency records instead of its body: SQL Server answers them for
+an encrypted view. A drop of a column the view reads is then the
+`dependency/drop-column-in-use` error, as for a readable view. The records count
+only where every object they name is a table. Where they cannot say what the
+view reads, the drop of any column is the same error, saying the rule cannot
+judge that view. That covers an empty answer, a view that reads through a
+synonym or another view, and a view that reads a column gone from its table.
+A readable view that reads through a synonym for a table of the same database,
+named with or without that database's name, counts as a reader of that table.
+
+An empty answer cannot tell a view that reads no table, such as one that
+selects only constants, from a view whose records the connection cannot see,
+as for a connection without `VIEW DEFINITION`. To clear the finding, drop or
+rebuild that view earlier in the migration, or make its definition readable.
 
 `DENY VIEW DEFINITION` on a view hides it from a connection that is not a member
 of `db_owner`: measured on SQL Server 2025, `sys.objects`, `sys.views` and
@@ -1608,12 +1629,15 @@ migration written by hand:
 - a change of a column to a `rowversion` (`Msg 4927`): drop the column and add a
   `rowversion` column in its place, which the server fills with new values;
 - a change of the type of a `rowversion` column (`Msg 4928`): for `bigint`,
-  `binary(8)` and a `varbinary` of 8 bytes or more, which keep the 8 bytes of each
-  value, add a column of the new type, copy the values, drop the `rowversion`
-  column and rename the new one. Any other type keeps no rowversion whole: a copy
-  into `datetime2` fails with `Msg 206`, and one into `int` or `binary(4)` keeps 4
-  of the 8 bytes with no error, so the refusal prints no copy and names `bigint`
-  and `binary(8)`;
+  `binary(8)`, a `varbinary` of 8 bytes or more and `image`, which keep the 8
+  bytes of each value, add a column of the new type, copy the values, drop the
+  `rowversion` column and rename the new one. Any other type keeps no rowversion
+  whole: a copy into `datetime2` fails with `Msg 206`, and one into `int` or
+  `binary(4)` keeps 4 of the 8 bytes with no error, so the refusal prints no copy,
+  names `bigint` and `binary(8)`, and replaces the column. A replacement declared
+  `NULL` holds `NULL` in every row. One declared `NOT NULL` is added with its
+  default, which the server gives every row; with no default, nothing fills the
+  rows, so the refusal prints no statement and asks for a default or `NULL`;
 - a change of the nullability of a `rowversion` column (`Msg 4927`): drop the
   column and add it again;
 - a change between `text`, `ntext` and `image` (`Msg 4927`): declare

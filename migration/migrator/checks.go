@@ -80,10 +80,11 @@ func (k CheckKind) guardsValueLoss() bool {
 // whether the predicate is evaluated before or after the migration body, and
 // is [CheckPhaseBefore] when the directive names none; Kind is the class a
 // run may waive the check with, and empty for an ordinary check; Keep names
-// the type that holds every value, for a check of kind
-// [CheckKindRoundedValues] whose change takes something from a value no other
-// value can stand in for, and a failed check names it as the remedy. Keep is
-// empty for any other check.
+// the type that holds every value, or the types, such as "nchar(25) or
+// nvarchar(25)", for a check of kind [CheckKindRoundedValues] whose change
+// takes something from a value no other value can stand in for, and a failed
+// check asks to declare it. A directive that gives keep to a check of any
+// other kind is refused, since nothing would read it.
 type Check struct {
 	Name   string
 	Assert string
@@ -98,10 +99,17 @@ type Check struct {
 // quote inside doubled, keep is quoted where it is set, and on_fail, phase and
 // kind are written only where they differ from what a directive that omits
 // them selects. A Name, Assert or Keep that holds a line break cannot be
-// written as one line, and is refused.
+// written as one line, and is refused, as is a Keep on a check of any kind
+// but [CheckKindRoundedValues], which [ParseChecks] would refuse to read.
 func (c Check) Directive() (string, error) {
 	if strings.ContainsAny(c.Name+c.Assert+c.Keep, "\r\n") {
 		return "", errors.New("a +ptah check directive is one line, and its name, assert or keep holds a line break")
+	}
+	// An empty Keep is written as no key, so only a set one is refused.
+	if c.Keep != "" {
+		if err := keepRefusal(c.Kind); err != nil {
+			return "", err
+		}
 	}
 	var line strings.Builder
 	line.WriteString("-- +ptah check")
@@ -220,6 +228,16 @@ func parseCheckArgs(args, dialect string) (Check, error) {
 		return Check{}, fmt.Errorf("+ptah check kind=%s reads the rows before the body and takes no phase=%s",
 			check.Kind, CheckPhaseAfter)
 	}
+	// The key itself is refused where it means nothing, whatever its value:
+	// keep="" on an ordinary check is as much a mistake as keep="text".
+	if seen["keep"] {
+		if err := keepRefusal(check.Kind); err != nil {
+			return Check{}, err
+		}
+		if check.Keep == "" {
+			return Check{}, fmt.Errorf(`+ptah check keep="" names no type; name the type that holds every value, or leave the key out`)
+		}
+	}
 	if statements := sqlutil.SplitStatementsForDialect(dialect, check.Assert); len(statements) > 1 {
 		return Check{}, fmt.Errorf("+ptah check assert must be a single statement, got %d", len(statements))
 	}
@@ -255,6 +273,23 @@ func (c *Check) set(key, value string) error {
 	return nil
 }
 
+// keepRefusal refuses keep on a check of kind, naming the kind, unless kind
+// is [CheckKindRoundedValues], for the directive that is read and the one
+// that is written alike. Only a failed rounded-values check asks to declare a
+// type; elsewhere keep would be read by nothing, and the author would believe
+// it was.
+func keepRefusal(kind CheckKind) error {
+	if kind == CheckKindRoundedValues {
+		return nil
+	}
+	named := "an ordinary check"
+	if kind != "" {
+		named = "kind=" + string(kind)
+	}
+	return fmt.Errorf("+ptah check keep names the type a failed check of kind=%s asks to declare, and %s takes none",
+		CheckKindRoundedValues, named)
+}
+
 // CheckFailedError reports a pre-migration assertion check that was not
 // satisfied, or whose assertion query could not run. It names the migration
 // version and the check so the operator can see exactly which precondition
@@ -275,8 +310,8 @@ type CheckFailedError struct {
 	// what a row holds and how the run asks to waive it.
 	Kind CheckKind
 	// Keep is the check's [Check.Keep]: the type a failed check of kind
-	// [CheckKindRoundedValues] names as the remedy, and empty where the
-	// directive names none.
+	// [CheckKindRoundedValues] asks to declare, and empty where the directive
+	// names none.
 	Keep string
 	// versionLabel names Version as its file name spells it, for an Atlas
 	// file whose version is not a number; empty otherwise.
@@ -315,7 +350,7 @@ func (e *CheckFailedError) Error() string {
 	if e.Kind == CheckKindRoundedValues {
 		how := "store values the new type keeps"
 		if e.Keep != "" {
-			how = e.Keep + ", or explicitly convert the values in a reviewed migration"
+			how = "declare " + e.Keep + " to keep every value, or explicitly convert the values in a reviewed migration"
 		}
 		if e.request != "" {
 			how += ", or ask for the change with " + e.request

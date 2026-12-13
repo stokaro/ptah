@@ -24,6 +24,7 @@ import (
 	"ptah.run/internal/atlasruntimevar"
 	"ptah.run/internal/cloudtoken"
 	"ptah.run/internal/execpolicy"
+	"ptah.run/internal/fileurl"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/internal/processcapture"
@@ -444,10 +445,10 @@ func memDirectoryURL(prefix, name string) string {
 }
 
 func (p atlasParser) templateDirectoryPath(rawPath string) (fsPath, memPath string, err error) {
-	if strings.Contains(rawPath, "://") && !strings.HasPrefix(rawPath, "file://") {
+	if strings.Contains(rawPath, "://") && !fileurl.Is(rawPath) {
 		return "", "", fmt.Errorf("unsupported URL scheme: %s", rawPath)
 	}
-	pathValue := strings.TrimPrefix(rawPath, "file://")
+	pathValue := fileurl.Trim(rawPath)
 	absBase, err := filepath.Abs(p.baseDir)
 	if err != nil {
 		return "", "", err

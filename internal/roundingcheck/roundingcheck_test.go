@@ -109,11 +109,11 @@ func TestChecked_NamesTheTypeToKeep(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(block, qt.Contains, `-- +ptah check kind=rounded-values name="dbo.t.n" `+
-		`keep="declare nchar(25) or nvarchar(25), which hold the text of any value in any language" assert=`)
+		`keep="nchar(25) or nvarchar(25)" assert=`)
 	checks, err := migrator.ParseChecks(block+"ALTER TABLE t ALTER COLUMN n varchar(25);\n", "sqlserver")
 	c.Assert(err, qt.IsNil)
 	c.Assert(checks, qt.HasLen, 1)
-	c.Assert(checks[0].Keep, qt.Equals, "declare nchar(25) or nvarchar(25), which hold the text of any value in any language")
+	c.Assert(checks[0].Keep, qt.Equals, "nchar(25) or nvarchar(25)")
 }
 
 // TestAllowed_NamesWhatTheChangeTakes writes the note of a change made without a
