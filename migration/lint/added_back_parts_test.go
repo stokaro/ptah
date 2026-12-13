@@ -384,7 +384,7 @@ func TestAnalyzeFS_AddedBackAfterAnotherStatement_FailurePath(t *testing.T) {
 		{name: "an INHERIT", options: postgres, sql: postgresKeyDrop + "ALTER TABLE c INHERIT t;" + postgresKeyAdd},
 		// A BEFORE INSERT trigger, a rule DO ALSO SELECT set_config(...), or
 		// a column DEFAULT f().
-		{name: "an INSERT", options: postgres, sql: postgresKeyDrop + "INSERT INTO t (id) VALUES (1);" + postgresKeyAdd},
+		{name: "an INSERT", options: postgres, sql: postgresKeyDrop + "INSERT INTO t VALUES (2, 2);" + postgresKeyAdd},
 		{name: "an UPDATE", options: postgres, sql: postgresKeyDrop + "UPDATE t SET n = 1;" + postgresKeyAdd},
 		{name: "a DELETE", options: postgres, sql: postgresKeyDrop + "DELETE FROM t WHERE n IS NULL;" + postgresKeyAdd},
 		{name: "a MERGE", options: postgres, sql: postgresKeyDrop + "MERGE INTO t USING u ON t.id = u.id WHEN MATCHED THEN DELETE;" + postgresKeyAdd},
