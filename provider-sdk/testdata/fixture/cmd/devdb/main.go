@@ -12,7 +12,9 @@
 // names a kind, the engine declares it and every read records it as not
 // described, with the reason FIXTURE_NOT_DESCRIBED_REASON names, or
 // unsupported, and the provenance FIXTURE_NOT_DESCRIBED_PROVENANCE names, or
-// derived-from-target.
+// derived-from-target. FIXTURE_NOT_DESCRIBED_READS=none declares the kind and
+// records it on no read, so what a document says about the kind comes from the
+// document alone.
 package main
 
 import (
@@ -61,10 +63,13 @@ func main() {
 		description = devdb.UntrustingDescription()
 	}
 	if kind := os.Getenv("FIXTURE_NOT_DESCRIBED"); kind != "" {
-		owner.NotDescribed = []*protocol.SchemaCoverageLimit{{Kind: kind,
+		records := []*protocol.SchemaCoverageLimit{{Kind: kind,
 			Reason:     cmp.Or(os.Getenv("FIXTURE_NOT_DESCRIBED_REASON"), "unsupported"),
 			Provenance: cmp.Or(os.Getenv("FIXTURE_NOT_DESCRIBED_PROVENANCE"), "derived-from-target")}}
-		devdb.DeclareNotDescribed(description, owner.NotDescribed)
+		devdb.DeclareNotDescribed(description, records)
+		if os.Getenv("FIXTURE_NOT_DESCRIBED_READS") != "none" {
+			owner.NotDescribed = records
+		}
 	}
 	if os.Getenv("FIXTURE_RELEASE_LINES") == "linked" {
 		description.Features = append(description.Features, provider.LinkedReleaseLinesFeature)

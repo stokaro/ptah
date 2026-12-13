@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -259,4 +260,67 @@ func TestProviderCheckpointReportsAKindTheProviderCannotRead_FailurePath(t *test
 	c.Assert(code, qt.Not(qt.Equals), 0)
 	c.Assert(diagnostics, qt.Contains, "the fixture_stream objects (the provider did not inspect it)")
 	c.Assert(written, qt.Equals, "")
+}
+
+// describeCheckpoint describes the SQL file text as a schema, replayed on a
+// dev database of the provider started with environment, and returns the
+// description, the diagnostics, the exit code and the path the file was
+// written to.
+func describeCheckpoint(c *qt.C, text string, environment ...string) (described, diagnostics string, code int, path string) {
+	c.Helper()
+	path = filepath.Join(c.TempDir(), "checkpoint.sql")
+	c.Assert(os.WriteFile(path, []byte(text), 0o600), qt.IsNil)
+	dir := c.TempDir()
+	spec := devdbSpec(c, dir)
+	spec.Environment = append(spec.Environment, environment...)
+	f := devCLI{providerCLI: newProviderCLI(c, spec), dir: dir}
+
+	described, diagnostics, code = executeProviderCLI(c.Context(), []string{
+		"schema", "inspect", "--provider-config", f.manifestPath, "--schema-file", path, "--dev-url", "docker://fixture/1",
+		"--format", "hcl",
+	})
+
+	f.assertStopped(c)
+	return described, diagnostics, code, path
+}
+
+// checkpointHeader is the line a checkpoint carries for the kind the
+// fixture's provider cannot read.
+const checkpointHeader = "-- ptah:not-described fixture_stream reason=unsupported provenance=derived-from-target\n"
+
+// A later reader of the checkpoint reads its header as the file's account of
+// itself: a provider whose engine declares fixture_stream takes the file,
+// though none of its reads records the kind.
+func TestProviderCheckpointHeaderReadsBack_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	diagnostics, code, written := checkpointOfNotDescribed(c, "unsupported")
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+	c.Assert(written, qt.Contains, checkpointHeader)
+
+	described, diagnostics, code, _ := describeCheckpoint(c, written, "FIXTURE_NOT_DESCRIBED=fixture_stream",
+		"FIXTURE_NOT_DESCRIBED_READS=none")
+
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+	c.Assert(described, qt.Contains, `table "records"`)
+}
+
+// A reader that does not know the kind the header names refuses the
+// checkpoint by its path rather than read it as a file that describes every
+// kind, and the same file without the header is taken. Without the header read
+// the refusal is gone, and a reader takes the absence of a fixture_stream
+// object from the file for a removal.
+func TestProviderCheckpointHeaderReadsBack_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	diagnostics, code, written := checkpointOfNotDescribed(c, "unsupported")
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+	c.Assert(written, qt.Contains, checkpointHeader)
+
+	refused, refusal, refusedCode, path := describeCheckpoint(c, written)
+	headless, diagnostics, headlessCode, _ := describeCheckpoint(c, strings.Replace(written, checkpointHeader, "", 1))
+
+	c.Assert(refusedCode, qt.Not(qt.Equals), 0, qt.Commentf("%s", refused))
+	c.Assert(refusal, qt.Contains, "read SQL schema file "+path+`: unknown coverage kind "fixture_stream"`)
+	c.Assert(refused, qt.Equals, "")
+	c.Assert(headlessCode, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+	c.Assert(headless, qt.Contains, `table "records"`)
 }
