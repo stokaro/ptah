@@ -1550,14 +1550,20 @@ func lockedDestructiveLintHook(
 ) migrator.PreMigrationHook {
 	return func(ctx context.Context, plan migrator.MigrationPlan) error {
 		pending := pendingWork(plan)
-		findings, err := migrationlintgate.AnalyzeWithPolicy(ctx, runtime, fsys, pending, policy, pathPrefix)
+		result, err := migrationlintgate.AnalyzePending(ctx, runtime, fsys, pending, policy, pathPrefix)
 		if err != nil {
 			return fmt.Errorf("error checking pending migration safety: %w", err)
 		}
-		if len(findings) > 0 && start != nil && len(pending.Versions) > 0 {
+		findings := result.Findings
+		if len(findings) > 0 && start != nil && len(pending.Versions) > 0 && slices.Contains(result.AddBackVersions, pending.Versions[0]) {
 			state, err := start(ctx, pending.Versions[0])
 			if err != nil {
-				return fmt.Errorf("error reading the state of the target: %w", err)
+				return fmt.Errorf(
+					"%s; rerun with --allow-destructive after review:\n%s\nerror reading the state of the target, which may show a drop as added back: %w",
+					gateRefusal(findings),
+					formatDestructiveFindings(findings),
+					err,
+				)
 			}
 			pending.GeneratedAtStart, pending.ConstraintsAtStart = state.generated, state.constraints
 			pending.DefaultSchemaAtStart, pending.SearchPathAtStart = state.defaultSchema, state.searchPath

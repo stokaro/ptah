@@ -269,6 +269,31 @@ func AnalyzeWithPolicy(
 	policy Policy,
 	pathPrefix string,
 ) ([]lint.Finding, error) {
+	result, err := AnalyzePending(ctx, runtime, fsys, pending, policy, pathPrefix)
+	return result.Findings, err
+}
+
+// Result is what the gate found in the pending work.
+type Result struct {
+	// Findings are the blocking data-safety findings.
+	Findings []lint.Finding
+	// AddBackVersions are the pending versions with a drop only the state the
+	// version starts from can clear ([lint.Analysis.AddBackVersions]). A
+	// caller reads the target's state for the first pending version only when
+	// it is among them, since the state clears nothing else.
+	AddBackVersions []int64
+}
+
+// AnalyzePending is [AnalyzeWithPolicy] with the versions whose drops a
+// starting state could clear.
+func AnalyzePending(
+	ctx context.Context,
+	runtime lint.Runtime,
+	fsys fs.FS,
+	pending Pending,
+	policy Policy,
+	pathPrefix string,
+) (Result, error) {
 	options := policy.options(pathPrefix)
 	options.GeneratedAtStart = pending.GeneratedAtStart
 	options.ConstraintsAtStart = pending.ConstraintsAtStart
@@ -279,17 +304,18 @@ func AnalyzeWithPolicy(
 		Repeatables: pending.Repeatables,
 		Restricted:  true,
 	}
-	findings, err := lint.LintFS(ctx, runtime, fsys, options)
+	analysis, err := lint.AnalyzeFS(ctx, runtime, fsys, options)
 	if err != nil {
-		return nil, err
+		return Result{}, err
 	}
+	findings := analysis.Findings()
 	blocking := make([]lint.Finding, 0, len(findings))
 	for _, finding := range findings {
 		if policy.gatesOn(finding.Rule) && risk.IsBlocking(finding.Severity) {
 			blocking = append(blocking, finding)
 		}
 	}
-	return blocking, nil
+	return Result{Findings: blocking, AddBackVersions: analysis.AddBackVersions()}, nil
 }
 
 // gatesOn reports whether a rule is one the policy blocks on, by name or by

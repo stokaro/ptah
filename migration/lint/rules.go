@@ -1101,12 +1101,9 @@ func foreignKeyAddedBackByName(file *File, index int) bool {
 	for _, drop := range droppedConstraints(file.dialect, stmt) {
 		names = append(names, drop.name)
 	}
-	for _, later := range laterAdds(file, index, addBackScope{}, table) {
-		if later.add.kind == lintext.BaselineForeignKey && later.add.name != "" && slices.Contains(names, later.add.name) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(addsToTheTableLater(file, index, table), func(add constraintRef) bool {
+		return add.kind == lintext.BaselineForeignKey && add.name != "" && slices.Contains(names, add.name)
+	})
 }
 
 func checkConstraintDroppedRule() Rule {

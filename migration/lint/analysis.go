@@ -389,6 +389,7 @@ type Analysis struct {
 	baselineVersions []int64
 	extensions       []ExtensionRequest
 	extensionAt      []int64
+	addBackAt        []int64
 	unmetInputs      []UnmetInput
 	unjudged         []UnjudgedStatement
 	target           Target
@@ -456,6 +457,18 @@ func (a Analysis) ExtensionRequests() []ExtensionRequest {
 // when no file needs [Options.Extensions].
 func (a Analysis) ExtensionVersions() []int64 {
 	return slices.Clone(a.extensionAt)
+}
+
+// AddBackVersions returns the versions of the selected up files that drop a
+// constraint or a column a later statement of the file adds back, sorted:
+// the drops only the state the version starts from can clear
+// ([Options.ConstraintsAtStart], [Options.GeneratedAtStart]). A caller that
+// would read that state from a live database reads it only for these
+// versions; any other drop stays reported whatever the state holds. A table
+// is matched by its last name component here, so a version may be listed
+// whose add-back the state then rejects.
+func (a Analysis) AddBackVersions() []int64 {
+	return slices.Clone(a.addBackAt)
 }
 
 // UnmetInputs returns every rule that asked for an analyzer input this run did
@@ -735,6 +748,7 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 		baselineVersions: baselineVersions(files, opts, rules),
 		extensions:       requests,
 		extensionAt:      requestVersions,
+		addBackAt:        addBackVersions(files),
 		unmetInputs:      unmetInputs(files, opts, rules),
 		unjudged:         unjudgedStatements(files, split),
 		target:           target,

@@ -171,6 +171,61 @@ func constraintsAddedBack(file *File, index int) bool {
 	return true
 }
 
+// addBackVersions returns the versions of the selected up files that hold a
+// drop only a starting state can clear, sorted ([Analysis.AddBackVersions]).
+func addBackVersions(files []File) []int64 {
+	var versions []int64
+	for i := range files {
+		file := &files[i]
+		if file.Selected && file.IsUp && file.Version != 0 && len(addBackDropStatements(file)) > 0 {
+			versions = append(versions, file.Version)
+		}
+	}
+	slices.Sort(versions)
+	return slices.Compact(versions)
+}
+
+// addBackDropStatements returns the statements of file that drop a
+// constraint a later statement adds a constraint back to the same table for,
+// or a column the file adds back as generated ([regeneratedDropStatements]).
+// It reads no state, so it compares tables by their last name component and
+// lists every drop [constraintsAddedBack] or [regeneratedColumns] could clear
+// with one.
+func addBackDropStatements(file *File) []int {
+	drops := regeneratedDropStatements(file)
+	for i := range file.Statements {
+		stmt := &file.Statements[i]
+		table := lintkit.AlterTableReference(stmt.Words, stmt.sourceWords).Normalized
+		if generated, ok := sqlserverexec.ReadGeneratedDrop(stmt.SQL); ok {
+			table = generatedTableRef(generated.Table)
+		} else if !lintkit.IsAlterTable(stmt.Words) || len(droppedConstraints(file.dialect, stmt)) == 0 || cascades(stmt.Words) {
+			continue
+		}
+		if table != "" && len(addsToTheTableLater(file, i, table)) > 0 {
+			drops = append(drops, i)
+		}
+	}
+	slices.Sort(drops)
+	return slices.Compact(drops)
+}
+
+// addsToTheTableLater lists the constraints the statements of file after
+// index add to a table whose last name component is table's, up to a
+// statement that may put another table under the name. It reads no state,
+// so it decides whether a state is worth reading: `t` and `dbo.t` may be one
+// table, and [laterAdds] keys them once the state says so.
+func addsToTheTableLater(file *File, index int, table string) []constraintRef {
+	var adds []constraintRef
+	for i := index + 1; i < len(file.Statements) && !replacesTable(&file.Statements[i], table); i++ {
+		later := &file.Statements[i]
+		if lintkit.IsAlterTable(later.Words) &&
+			lastComponent(lintkit.AlterTableReference(later.Words, later.sourceWords).Normalized) == lastComponent(table) {
+			adds = append(adds, addedConstraints(later)...)
+		}
+	}
+	return adds
+}
+
 // cascades reports whether a statement that drops a constraint cascades. A
 // cascade also drops what depends on the constraint, such as the foreign keys
 // of other tables that reference a primary key, and no add-back of the

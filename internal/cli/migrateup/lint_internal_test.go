@@ -335,7 +335,9 @@ var storedThenRegeneratedFS = fstest.MapFS{
 
 // The target's columns are the state of the first pending version only: an
 // earlier pending version may change a column, as version 1 here makes total
-// stored, so version 2 is judged without them and refused.
+// stored, so version 2 is judged without them and refused. Version 1 drops
+// nothing a later statement adds back, so the state could clear nothing and
+// the target is not read.
 func TestLockedDestructiveLintHookReadsTheTargetsGeneratedColumnsForTheFirstVersion_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	policy, err := migrationlintgate.LoadPolicy(builtintest.Runtime(), storedThenRegeneratedFS, "postgres")
@@ -346,13 +348,14 @@ func TestLockedDestructiveLintHookReadsTheTargetsGeneratedColumnsForTheFirstVers
 	err = hook(context.Background(), migrator.MigrationPlan{Versions: []int64{1, 2}})
 
 	c.Assert(err, qt.ErrorMatches, "(?s)pending migrations contain destructive statements.*0000000002_total.up.sql:1 destructive/drop-column.*")
-	c.Assert(target.asked, qt.DeepEquals, []int64{1})
+	c.Assert(target.asked, qt.HasLen, 0)
 }
 
 // errTargetRead is the failure a target read reports.
 var errTargetRead = errors.New("connection reset")
 
-// A failed read of the target refuses the plan, naming the read, rather than
+// A failed read of the target refuses the plan with the findings and the
+// advice the refusal without a read gives, and names the read, rather than
 // judging without it or letting the plan through.
 func TestLockedDestructiveLintHookRefusesWhenTheTargetReadFails_FailurePath(t *testing.T) {
 	c := qt.New(t)
@@ -364,7 +367,9 @@ func TestLockedDestructiveLintHookRefusesWhenTheTargetReadFails_FailurePath(t *t
 	err = hook(context.Background(), migrator.MigrationPlan{Versions: []int64{2}})
 
 	c.Assert(err, qt.ErrorIs, errTargetRead)
-	c.Assert(err, qt.ErrorMatches, "error reading the state of the target: connection reset")
+	c.Assert(err, qt.ErrorMatches, "(?s)pending migrations contain destructive statements; rerun with --allow-destructive after review:\n"+
+		"- 0000000002_total.up.sql:1 destructive/drop-column .*\n"+
+		"error reading the state of the target, which may show a drop as added back: connection reset")
 }
 
 // Without a read of the target the drop of a column added back as generated
@@ -446,9 +451,10 @@ func TestLockedDestructiveLintHookReadsTheTargetsConstraints_HappyPath(t *testin
 }
 
 // A trusted CHECK added back WITH NOCHECK keeps the row the migration inserts
-// in between, and a version after the first pending one starts from a state
-// the target does not show, so both are refused after the read. Without a
-// read the add-back is refused too.
+// in between, so it is refused after the read. A version after the first
+// pending one starts from a state the target does not show, so it is refused,
+// and where the first pending version drops nothing it adds back the target
+// is not read. Without a read the add-back is refused too.
 func TestLockedDestructiveLintHookReadsTheTargetsConstraints_FailurePath(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -466,7 +472,12 @@ func TestLockedDestructiveLintHookReadsTheTargetsConstraints_FailurePath(t *test
 			name:     "a second pending version",
 			versions: []int64{1, 2},
 			want:     "(?s)pending migrations contain destructive statements.*0000000002_n.up.sql:1 integrity/drop-untyped-constraint.*",
-			asked:    []int64{1},
+		},
+		{
+			name:     "a second pending version after one that adds back",
+			versions: []int64{2, 3},
+			want:     "(?s)pending migrations contain destructive statements.*0000000003_unchecked.up.sql:1 integrity/drop-untyped-constraint.*",
+			asked:    []int64{2},
 		},
 	}
 	for _, test := range tests {
