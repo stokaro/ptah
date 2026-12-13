@@ -1648,7 +1648,7 @@ func (p *Planner) planColumnTypeForeignKeyChanges(diff *difftypes.SchemaDiff) co
 		semantics,
 	)
 
-	serverNamed := heldServerNamedForeignKeys(diff, drops, semantics)
+	serverNamed := heldServerNamedForeignKeys(diff, drops, p.targetDialect(), semantics)
 	for _, fk := range drops {
 		drop := difftypes.ConstraintRemovalInfo{Name: fk.name, TableName: fk.table, Type: "FOREIGN KEY"}
 		if held, found := serverNamed.held[constraintscope.Identity(semantics, fk.table, fk.name)]; found {
@@ -1705,6 +1705,8 @@ type serverNamedForeignKeys struct {
 	tables map[string][]catalog.Constraint
 	// semantics compares the names of tables and columns.
 	semantics identifier.Semantics
+	// dialect is the dialect the plan targets.
+	dialect string
 }
 
 // heldServerNamedForeignKeys answers, for each foreign key of fks, the key
@@ -1719,11 +1721,14 @@ type serverNamedForeignKeys struct {
 // way of a column change finds it by its columns and that table when it drops
 // it, since another database holding the same key named it otherwise, and
 // adds it back unnamed.
-func heldServerNamedForeignKeys(diff *difftypes.SchemaDiff, fks []affectedForeignKey, semantics identifier.Semantics) serverNamedForeignKeys {
+func heldServerNamedForeignKeys(
+	diff *difftypes.SchemaDiff, fks []affectedForeignKey, dialect string, semantics identifier.Semantics,
+) serverNamedForeignKeys {
 	found := serverNamedForeignKeys{
 		held:      make(map[constraintHostKey]catalog.Constraint),
 		tables:    make(map[string][]catalog.Constraint),
 		semantics: semantics,
+		dialect:   dialect,
 	}
 	for _, tableDiff := range diff.TablesModified {
 		table := semantics.QualifiedTableIdentityKey(tableDiff.TableName)
@@ -1785,14 +1790,14 @@ func heldServerNamedForeignKeys(diff *difftypes.SchemaDiff, fks []affectedForeig
 // is held for fk, the dialect has no default schema, or the held key names
 // another table than the declaration.
 func (s serverNamedForeignKeys) restoredReference(fk affectedForeignKey) *ast.ForeignKeyRef {
-	if fk.ref == nil || s.semantics.DefaultSchema == "" {
+	if fk.ref == nil {
 		return fk.ref
 	}
 	held, found := s.held[constraintscope.Identity(s.semantics, fk.table, fk.name)]
 	if !found {
 		held, found = s.named(fk)
 	}
-	target := foreignkeyscope.HeldTarget(held, s.semantics)
+	target := foreignkeyscope.HeldTarget(held, s.dialect, s.semantics)
 	if !found || target == "" ||
 		s.semantics.QualifiedTableIdentityKey(target) != s.semantics.QualifiedTableIdentityKey(fk.ref.Table) {
 		return fk.ref
@@ -1824,7 +1829,7 @@ func (s serverNamedForeignKeys) named(fk affectedForeignKey) (catalog.Constraint
 func (s serverNamedForeignKeys) removal(table string, held catalog.Constraint) difftypes.ConstraintRemovalInfo {
 	removal := difftypes.ConstraintRemovalInfo{
 		Name: held.Name, TableName: table, Type: "FOREIGN KEY", GeneratedName: true,
-		Columns: held.ColumnNamesOrDefault(), ForeignTable: foreignkeyscope.HeldTarget(held, s.semantics),
+		Columns: held.ColumnNamesOrDefault(), ForeignTable: foreignkeyscope.HeldTarget(held, s.dialect, s.semantics),
 	}
 	dropped := make(map[string]bool, len(s.held))
 	for _, other := range s.held {

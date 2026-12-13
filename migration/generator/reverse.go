@@ -290,7 +290,7 @@ func reverseSchemaDiffWithPrior(
 		// and the rollback aborts half-applied.
 		ConstraintsRemoved:           reverseConstraintRemovals(diff, schema, semantics),
 		ForeignKeysRemovedWithTables: reverseForeignKeyRemovals(diff, schema, dialect),
-		ConstraintsAdded:             reverseConstraintAdditions(diff, dbSchema, semantics),
+		ConstraintsAdded:             reverseConstraintAdditions(diff, dbSchema, dialect, semantics),
 		// A comment transition carries both of its states, as an object's
 		// does, so the reversal swaps them.
 		ConstraintCommentsChanged: reverseConstraintComments(diff.ConstraintCommentsChanged),

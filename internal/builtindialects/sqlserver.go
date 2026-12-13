@@ -107,6 +107,11 @@ func sqlServer() descriptor.Dialect {
 			// a user whose default schema app holds no u it references dbo.u
 			// too.
 			BareReferenceInSessionSchema: true,
+			// The reader leaves dbo out of a read no schema list scopes, and
+			// only dbo. Measured on SQL Server 2022: for a user whose default
+			// schema app holds a table u, OBJECT_ID(N'[u]') is app.u and
+			// REFERENCES [u] adds a key on app.u.
+			UnscopedReadOmitsDefaultSchema: true,
 		},
 
 		// SQL Server refuses to convert a varchar literal to varbinary, so a

@@ -30,6 +30,16 @@ type Schemas struct {
 	// measured: a plan resolves the reference against the declared tables,
 	// the referencing table's schema first.
 	BareReferenceInSessionSchema bool `json:"bare_reference_in_session_schema,omitempty"`
+	// UnscopedReadOmitsDefaultSchema reports that a read no schema list
+	// scopes writes a table of DefaultSchema without its schema, and every
+	// other table with one, so a table such a read names without a schema is
+	// in DefaultSchema. A statement that restores what the database holds,
+	// or looks it up, then names DefaultSchema again for a table other than
+	// its own, since the server resolves a bare name in the session's
+	// default schema first. False where the read leaves out the schema the
+	// connection works in, which need not be DefaultSchema, and where that
+	// has not been measured.
+	UnscopedReadOmitsDefaultSchema bool `json:"unscoped_read_omits_default_schema,omitempty"`
 	// ConnectedDatabaseOnly reports that a schema is a database of the server
 	// and a run reaches the one the connection selected, with no URL that
 	// reaches a wider scope. A document that puts anything in another database

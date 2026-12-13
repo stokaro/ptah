@@ -190,7 +190,7 @@ func TestReverseConstraintAdditions_RestoresPerHostBody(t *testing.T) {
 			difftypes.ConstraintRemovalInfo{Name: "fk_entity_tenant", TableName: h, Type: "FOREIGN KEY"})
 	}
 
-	additions := reverseConstraintAdditions(upDiff, dbSchema, identifier.ForDialect("postgres"))
+	additions := reverseConstraintAdditions(upDiff, dbSchema, "postgres", identifier.ForDialect("postgres"))
 	c.Assert(additions, qt.HasLen, len(hosts))
 
 	byTable := make(map[string]difftypes.ConstraintAdditionInfo)
@@ -229,7 +229,7 @@ func TestReverseConstraintAdditions_RestoresPrimaryKeyColumns(t *testing.T) {
 		}},
 	}
 
-	additions := reverseConstraintAdditions(upDiff, dbSchema, identifier.ForDialect("postgres"))
+	additions := reverseConstraintAdditions(upDiff, dbSchema, "postgres", identifier.ForDialect("postgres"))
 	c.Assert(additions, qt.DeepEquals, difftypes.ConstraintAdditions{{
 		Name:      "PRIMARY",
 		TableName: "memberships",
@@ -263,7 +263,7 @@ func TestReverseConstraintAdditions_RestoresCompositeForeignKeyBody(t *testing.T
 		},
 	}
 
-	additions := reverseConstraintAdditions(upDiff, dbSchema, identifier.ForDialect("postgres"))
+	additions := reverseConstraintAdditions(upDiff, dbSchema, "postgres", identifier.ForDialect("postgres"))
 
 	c.Assert(additions, qt.DeepEquals, difftypes.ConstraintAdditions{
 		{
@@ -298,7 +298,7 @@ func TestReverseConstraintAdditions_RestoresCheckConstraintBody(t *testing.T) {
 		},
 	}
 
-	additions := reverseConstraintAdditions(upDiff, dbSchema, identifier.ForDialect("postgres"))
+	additions := reverseConstraintAdditions(upDiff, dbSchema, "postgres", identifier.ForDialect("postgres"))
 
 	c.Assert(additions, qt.DeepEquals, difftypes.ConstraintAdditions{{
 		Name:            "products_quantity_check",
@@ -328,7 +328,7 @@ func TestReverseConstraintAdditions_RestoresUniqueConstraintBody(t *testing.T) {
 		},
 	}
 
-	additions := reverseConstraintAdditions(upDiff, dbSchema, identifier.ForDialect("postgres"))
+	additions := reverseConstraintAdditions(upDiff, dbSchema, "postgres", identifier.ForDialect("postgres"))
 
 	c.Assert(additions, qt.HasLen, 1)
 	c.Assert(additions[0].Name, qt.Equals, "accounts_identity_unique")
@@ -350,7 +350,7 @@ func TestReverseConstraintAdditions_NilDBSchema(t *testing.T) {
 			{Name: "fk_x", TableName: "t", Type: "FOREIGN KEY"},
 		},
 	}
-	c.Assert(reverseConstraintAdditions(upDiff, nil, identifier.ForDialect("postgres")), qt.IsNil)
+	c.Assert(reverseConstraintAdditions(upDiff, nil, "postgres", identifier.ForDialect("postgres")), qt.IsNil)
 }
 
 func countConstraint(names []string, want string) int {

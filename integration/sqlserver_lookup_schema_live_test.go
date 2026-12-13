@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/migration/generator"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -174,4 +175,63 @@ func runUntilRefused(c *qt.C, conn *dbschema.DatabaseConnection, statements []st
 		}
 	}
 	return "", nil
+}
+
+// TestRollbackAddsASQLServerKeyBackOnDboAsAnotherUserLive_HappyPath reads a
+// database through a reader no schema list scopes, as an embedder does, so
+// the read writes dbo.u as u. It plans the removal of two keys of t into u,
+// one its author named and one the server named, in both directions, and
+// runs the change and then its rollback as a login whose default schema app
+// holds a table u with the same columns. The rollback adds the keys back
+// from the read; written as REFERENCES [u], each would land on app.u without
+// an error, since a bare name resolves in the session's default schema
+// before dbo. Both are read back on dbo.u.
+func TestRollbackAddsASQLServerKeyBackOnDboAsAnotherUserLive_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	admin := sqlServerTableOf(c,
+		"CREATE TABLE dbo.u (id int CONSTRAINT pk_u PRIMARY KEY)",
+		"CREATE TABLE dbo.t (id int CONSTRAINT pk_t PRIMARY KEY, a int NULL)",
+		"ALTER TABLE dbo.t ADD CONSTRAINT fk_t_a FOREIGN KEY (a) REFERENCES dbo.u (id)",
+		"ALTER TABLE dbo.t ADD FOREIGN KEY (a) REFERENCES dbo.u (id)",
+	)
+	login := sqlServerAppLogin(c, admin)
+	server := connectDevDialect(c, admin)
+	_, err := server.ExecContext(c.Context(), "CREATE TABLE app.u (id int CONSTRAINT pk_app_u PRIMARY KEY)")
+	c.Assert(err, qt.IsNil)
+	read, err := server.Reader().ReadSchemaContext(c.Context())
+	c.Assert(err, qt.IsNil)
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "u", Name: "u"}, {StructName: "t", Name: "t"}},
+		Fields: []schemamodel.Field{
+			{StructName: "u", Name: "id", Type: "int", Primary: true},
+			{StructName: "t", Name: "id", Type: "int", Primary: true},
+			{StructName: "t", Name: "a", Type: "int", Nullable: true},
+		},
+	}
+	runtime := must.Must(builtin.New())
+	diff, err := schemadiff.CompareWithDatabase(c.Context(), server, desired, read, config.DefaultCompareOptions(), runtime)
+	c.Assert(err, qt.IsNil)
+	plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
+		Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: read,
+		Dialect: server.Info().Dialect, Capabilities: server.Info().Capabilities,
+	})
+	c.Assert(err, qt.IsNil)
+	forward, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), runtime, plan.Forward.Diff, server.Info().Dialect)
+	c.Assert(err, qt.IsNil)
+	rollback, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), runtime, plan.Reverse.Diff, server.Info().Dialect)
+	c.Assert(err, qt.IsNil)
+
+	app := connectDevDialect(c, login)
+	for _, statement := range append(forward, rollback...) {
+		_, err := app.ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	}
+
+	var referenced string
+	c.Assert(server.QueryRowContext(c.Context(),
+		"SELECT STRING_AGG(CONCAT(OBJECT_SCHEMA_NAME(referenced_object_id), '.', OBJECT_NAME(referenced_object_id)), ',') "+
+			"FROM sys.foreign_keys WHERE parent_object_id = OBJECT_ID(N'dbo.t')",
+	).Scan(&referenced), qt.IsNil)
+	c.Assert(referenced, qt.Equals, "dbo.u,dbo.u")
+	c.Assert(rollback, qt.HasLen, 2)
 }

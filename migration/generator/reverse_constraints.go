@@ -5,6 +5,7 @@ package generator
 
 import (
 	"cmp"
+	"ptah.run/internal/foreignkeyscope"
 	"slices"
 	"strings"
 
@@ -122,6 +123,7 @@ func introspectedUniqueConstraintsByHost(
 func reverseConstraintAdditions(
 	diff *difftypes.SchemaDiff,
 	dbSchema *catalog.Database,
+	dialect string,
 	semantics identifier.Semantics,
 ) difftypes.ConstraintAdditions {
 	if dbSchema == nil || len(diff.ConstraintsRemoved) == 0 {
@@ -153,7 +155,7 @@ func reverseConstraintAdditions(
 			// name-only fallback.
 			continue
 		}
-		if addition, valid := priorConstraintAddition(removed, dbConstraint, semantics); valid {
+		if addition, valid := priorConstraintAddition(removed, dbConstraint, dialect, semantics); valid {
 			infos = append(infos, addition)
 		}
 	}
@@ -280,9 +282,11 @@ func sameGeneratedDefinition(removal, other difftypes.ConstraintRemovalInfo) boo
 
 // priorConstraintAddition restores the full definition read before removal.
 // Validation status belongs to that definition too.
-func priorConstraintAddition(removed difftypes.ConstraintRemovalInfo, current catalog.Constraint, semantics identifier.Semantics) (difftypes.ConstraintAdditionInfo, bool) {
+func priorConstraintAddition(
+	removed difftypes.ConstraintRemovalInfo, current catalog.Constraint, dialect string, semantics identifier.Semantics,
+) (difftypes.ConstraintAdditionInfo, bool) {
 	if removed.Type == "FOREIGN KEY" {
-		return foreignKeyAdditionFromDBConstraint(removed.Name, removed.TableName, current, semantics), true
+		return foreignKeyAdditionFromDBConstraint(removed.Name, removed.TableName, current, dialect, semantics), true
 	}
 	columns := current.ColumnNamesOrDefault()
 	switch removed.Type {
@@ -319,6 +323,7 @@ func priorConstraintAddition(removed difftypes.ConstraintRemovalInfo, current ca
 func foreignKeyAdditionFromDBConstraint(
 	name, table string,
 	dbFK catalog.Constraint,
+	dialect string,
 	semantics identifier.Semantics,
 ) difftypes.ConstraintAdditionInfo {
 	info := difftypes.ConstraintAdditionInfo{
@@ -355,7 +360,7 @@ func foreignKeyAdditionFromDBConstraint(
 	// search_path, so without the schema a key into another schema is added
 	// back against a table the server cannot find, or against another table
 	// of the same name (stokaro/ptah#3688).
-	info.ForeignTable = dbFK.QualifiedForeignTableName()
+	info.ForeignTable = foreignkeyscope.HeldTarget(dbFK, dialect, semantics)
 	if foreignColumns := dbFK.ForeignColumnsOrDefault(); len(foreignColumns) > 0 {
 		foreignColumns = uniqueStringsPreserveOrder(foreignColumns)
 		info.ForeignColumn = foreignColumns[0]

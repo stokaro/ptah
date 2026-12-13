@@ -231,23 +231,27 @@ func References(database schemamodel.Database) []Reference {
 }
 
 // HeldTarget is the table held, a foreign key the database holds, references,
-// named as a lookup the server resolves when it runs has to name it: with its
-// schema. A read that covers no particular schema writes a table of the
-// default schema without one (dbo on SQL Server), and OBJECT_ID resolves a
-// bare name in the default schema of the session that runs it before dbo.
+// named as a statement that looks the key up or adds it back has to name it:
+// with its schema. On a dialect whose read no schema list scopes leaves
+// DefaultSchema out ([descriptor.Schemas.UnscopedReadOmitsDefaultSchema]),
+// such a read writes dbo.u as u, and the server resolves a bare name in the
+// default schema of the session that runs the statement before dbo.
 // Measured on SQL Server 2022: for a user whose default schema app holds a
 // table u, OBJECT_ID(N'[u]') is app.u, so a lookup for a key into dbo.u finds
-// nothing. So a target read without a schema is qualified with
-// semantics.DefaultSchema. A target read with one, or a dialect with no
-// default schema, keeps the name as read, and a constraint that is not a
-// foreign key has none.
+// nothing, and REFERENCES [u] adds the key on app.u. So there a target read
+// without a schema is qualified with semantics.DefaultSchema. A target read
+// with one, or a dialect whose read leaves out another schema or none, keeps
+// the name as read, and a constraint that is not a foreign key has none.
 //
 // The table that holds the key is not qualified here: the plan names it the
 // same way in every statement, the lookup's own drop among them, so the two
 // resolve it together.
-func HeldTarget(held catalog.Constraint, semantics identifier.Semantics) string {
+func HeldTarget(held catalog.Constraint, dialect string, semantics identifier.Semantics) string {
 	if held.ForeignTable == nil {
 		return ""
+	}
+	if described, _ := platform.Lookup(dialect); !described.Schemas.UnscopedReadOmitsDefaultSchema {
+		return held.QualifiedForeignTableName()
 	}
 	return catalog.QualifyTableName(cmp.Or(held.ForeignSchema, semantics.DefaultSchema), *held.ForeignTable)
 }

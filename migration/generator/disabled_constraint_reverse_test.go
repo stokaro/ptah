@@ -325,7 +325,8 @@ func unkeyedTablesOfU() *schemamodel.Database {
 // among the keys the add leaves enabled and not trusted. Added back under the
 // name read here, it holds a name the server gave in no other database,
 // recorded as its author's (stokaro/ptah#7482). A key a user named goes back
-// under its name and is disabled by it.
+// under its name and is disabled by it. The rollback names the table the key
+// references dbo.u, where the read left dbo out.
 func TestReverseOfARemovedDisabledForeignKey(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -335,7 +336,7 @@ func TestReverseOfARemovedDisabledForeignKey(t *testing.T) {
 		{
 			name:       "named by the server",
 			held:       catalog.Constraint{Disabled: true, NotValid: true, GeneratedName: true},
-			statements: []string{"add (unnamed) unchecked", "disable unnamed FOREIGN KEY (u_id) REFERENCES u"},
+			statements: []string{"add (unnamed) unchecked", "disable unnamed FOREIGN KEY (u_id) REFERENCES dbo.u"},
 		},
 		{
 			name:       "named by a user",
