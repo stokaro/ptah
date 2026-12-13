@@ -5,7 +5,6 @@ package integration_test
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -62,19 +61,10 @@ func TestGenerateKeepsATableThatDiffersFromTheRevisionTableInCaseE2E(t *testing.
 			c.Assert(string(up), qt.Not(qt.Contains), "Schema_Migrations")
 			c.Assert(string(up), qt.Not(qt.Contains), "CREATE TABLE `Users`")
 			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
-			rows, err := conn.QueryContext(c.Context(), "SELECT name FROM system.tables WHERE database = currentDatabase() ORDER BY name")
-			c.Assert(err, qt.IsNil)
-			var names []string
-			for rows.Next() {
-				var name string
-				c.Assert(rows.Scan(&name), qt.IsNil)
-				names = append(names, name)
-			}
-			c.Assert(rows.Err(), qt.IsNil)
-			c.Assert(rows.Close(), qt.IsNil)
-			c.Assert(slices.Contains(names, "extra"), qt.IsTrue, qt.Commentf("%v", names))
-			c.Assert(slices.Contains(names, "Schema_Migrations"), qt.IsTrue, qt.Commentf("%v", names))
-			c.Assert(slices.Contains(names, "schema_migrations"), qt.IsTrue, qt.Commentf("%v", names))
+			c.Assert(catalogReadBack(c, database, []string{
+				"SELECT name FROM system.tables WHERE database = currentDatabase() " +
+					"AND name IN ('Schema_Migrations', 'Users', 'extra', 'schema_migrations') ORDER BY name",
+			}), qt.DeepEquals, [][]string{{"Schema_Migrations", "Users", "extra", "schema_migrations"}})
 		})
 	}
 }
