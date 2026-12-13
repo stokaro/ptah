@@ -225,7 +225,8 @@ var migrationRuleMeta = map[string]ruleMeta{
 	},
 	"dependency/drop-column-in-use": {
 		Summary: "a column a view or routine still reads is dropped, and the finding names what breaks; " +
-			"a view dropped or rebuilt with a plain projection before the column drop is left out",
+			"a view dropped or rebuilt with a plain projection before the column drop is left out; " +
+			"a view whose definition and dependency records could not be read is named as one the rule cannot judge",
 		YDB:     YDBNeedsDevDatabase,
 		YDBNote: "what reads a column comes from a dev database replay",
 	},

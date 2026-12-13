@@ -166,6 +166,9 @@ type UnmetInput struct {
 // existed.
 type baselineDependents struct {
 	byRef map[string][]lintext.BaselineDependent
+	// undecided are the dependents whose reads are not known
+	// ([lintext.BaselineDependent.Undecided]); they stand beside every column.
+	undecided []lintext.BaselineDependent
 	// schemaless carries the same fact, and licenses the same relaxation, that
 	// it does on [lintkit.State].
 	schemaless bool
@@ -182,6 +185,11 @@ func newBaselineDependentIndex(dependents []lintext.BaselineDependent) map[int64
 		state, ok := index[dependent.Version]
 		if !ok {
 			state = baselineDependents{byRef: make(map[string][]lintext.BaselineDependent), schemaless: true}
+		}
+		if dependent.Undecided != "" {
+			state.undecided = append(state.undecided, dependent)
+			index[dependent.Version] = state
+			continue
 		}
 		if strings.TrimSpace(dependent.Schema) != "" {
 			state.schemaless = false

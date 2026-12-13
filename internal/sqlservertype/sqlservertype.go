@@ -443,12 +443,13 @@ func National(typeName string) bool {
 
 // HoldsRowversion reports whether a column of typeName keeps every byte of a
 // rowversion copied into it. Measured on SQL Server 2025, bigint, binary(8),
-// varbinary(8) and varbinary(max) keep all 8; int and binary(4) keep the low
-// or the high 4 with no error, a longer binary pads the value, datetime2
-// refuses the copy with Msg 206, and varchar stores the bytes as characters.
+// varbinary(8), varbinary(max) and image keep all 8; int and binary(4) keep
+// the low or the high 4 with no error, a longer binary pads the value,
+// datetime2 refuses the copy with Msg 206, and varchar stores the bytes as
+// characters.
 func HoldsRowversion(typeName string) bool {
 	switch strings.Join(strings.Fields(Base(typeName)), " ") {
-	case "BIGINT":
+	case "BIGINT", "IMAGE":
 		return true
 	case "BINARY":
 		length, sized := BinaryLength(typeName)

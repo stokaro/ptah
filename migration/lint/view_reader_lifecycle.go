@@ -5,29 +5,47 @@ import (
 	"strings"
 
 	"ptah.run/core/lintext"
+	"ptah.run/core/platform"
 	"ptah.run/internal/lintkit"
 )
 
 // readersAtColumnDrop removes a baseline view only when earlier statements in
 // this file dropped it or rebuilt it with a body that cannot name the column.
 // Other readers retain their baseline evidence.
+//
+// A view's name is compared with the dialect's default schema
+// ([descriptor.Dialect.DefaultSchema]) applied to an unqualified name on
+// either side, since the read and the file may each leave it out: compared as
+// written, `DROP VIEW ve` would not release the view the read names dbo.ve,
+// and `DROP VIEW dbo.ve` would not release the one it names ve.
 func readersAtColumnDrop(file *File, index int, column string, readers []lintext.BaselineDependent) []lintext.BaselineDependent {
+	described, _ := platform.Lookup(file.dialect)
+	defaultSchema := lintkit.NormalizeIdent(described.DefaultSchema)
 	return slices.DeleteFunc(slices.Clone(readers), func(reader lintext.BaselineDependent) bool {
-		return reader.Kind == "view" && viewReleasedBefore(file.Statements[:index], reader.Dependent, column)
+		return reader.Kind == "view" && viewReleasedBefore(file.Statements[:index], defaultSchema, reader.Dependent, column)
 	})
 }
 
-func viewReleasedBefore(statements []Statement, name, column string) bool {
-	name = lintkit.NormalizeIdent(name)
+// inSchema qualifies an unqualified normalized name with defaultSchema, when
+// the dialect has one.
+func inSchema(defaultSchema, name string) string {
+	if defaultSchema == "" || name == "" || strings.Contains(name, ".") {
+		return name
+	}
+	return defaultSchema + "." + name
+}
+
+func viewReleasedBefore(statements []Statement, defaultSchema, name, column string) bool {
+	name = inSchema(defaultSchema, lintkit.NormalizeIdent(name))
 	released := false
 	for i := range statements {
 		statement := &statements[i]
-		if droppedView(statement, name) {
+		if droppedView(statement, defaultSchema, name) {
 			released = true
 			continue
 		}
 		created, body := createdView(statement)
-		if created == name {
+		if inSchema(defaultSchema, created) == name {
 			// A replacement is trusted only after the file removed the baseline
 			// view. Otherwise the original dependency may still stand.
 			released = released && viewBodyExcludesColumn(body, column)
@@ -36,7 +54,7 @@ func viewReleasedBefore(statements []Statement, name, column string) bool {
 	return released
 }
 
-func droppedView(statement *Statement, name string) bool {
+func droppedView(statement *Statement, defaultSchema, name string) bool {
 	w := statement.Words
 	if !lintkit.HasWordPrefix(w, "DROP", "VIEW") {
 		return false
@@ -46,7 +64,7 @@ func droppedView(statement *Statement, name string) bool {
 		if ref.Normalized == "" {
 			return false
 		}
-		if ref.Normalized == name {
+		if inSchema(defaultSchema, ref.Normalized) == name {
 			return true
 		}
 		if next >= len(w) || w[next] != "," {

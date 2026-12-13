@@ -165,9 +165,9 @@ func TestReadViews_RecordsAViewItHoldsNoDefinitionOf(t *testing.T) {
 	c.Assert(views, qt.HasLen, 1)
 	c.Assert(views[0].Name, qt.Equals, "paid_orders")
 	c.Assert(unread, qt.DeepEquals, []catalog.UnreadView{
-		{Schema: "shop", Name: "hidden", Reason: "the connection lacks VIEW DEFINITION on it, so the server answers no definition of it; " +
+		{Schema: "shop", ReadSchema: "shop", Name: "hidden", Reason: "the connection lacks VIEW DEFINITION on it, so the server answers no definition of it; " +
 			"grant VIEW DEFINITION on it to read it"},
-		{Schema: "shop", Name: "locked", Reason: "it is created WITH ENCRYPTION, and the server answers no definition of it"},
+		{Schema: "shop", ReadSchema: "shop", Name: "locked", Reason: "it is created WITH ENCRYPTION, and the server answers no definition of it"},
 	})
 }
 

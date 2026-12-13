@@ -1083,6 +1083,11 @@ type Wording struct {
 	// something from every non-NULL value, where no value the new type keeps
 	// can be stored instead: "keep a zoned type". Empty for any other change.
 	Keep string
+	// KeepType is the type, or the types, a check of the change names for a
+	// failed run to declare: "nchar(25) or nvarchar(25)". It is set where
+	// Keep is and the remedy is a type that can be named, and is empty for a
+	// removed zone, which no one type restores.
+	KeepType string
 }
 
 // WordingOf is how a message names what change takes from a value on dialect
@@ -1097,7 +1102,7 @@ func WordingOf(dialect string, change Change) Wording {
 		return Wording{
 			Loss: "converts from or to a type Ptah reads no values of", Values: "that Ptah cannot tell the new type keeps",
 			Result: "converts every non-NULL value by a rule Ptah does not read", Refused: "the column holds a non-NULL value",
-			Keep: "keep the type the column holds",
+			Keep: "keep the type the column holds", KeepType: change.HeldType,
 		}
 	}
 	loss, loses := Loss(dialect, change)
@@ -1129,7 +1134,7 @@ func WordingOf(dialect string, change Change) Wording {
 		return Wording{
 			Loss: "removes the date", Values: "whose date the new type removes",
 			Result: "removes the date from every non-NULL value", Refused: "the column holds a non-NULL value",
-			Keep: "keep a type that holds the date",
+			Keep: "keep a type that holds the date", KeepType: change.HeldType,
 		}
 	case typechange.LossTimeAsNumber:
 		return Wording{
@@ -1159,8 +1164,9 @@ func WordingOf(dialect string, change Change) Wording {
 			Values: "whose text the new type does not hold, which the server cuts or replaces without an error",
 			Result: "writes each value as text in the session's language, cut to the length, " +
 				"with each character the code page lacks replaced by another, such as ?",
-			Refused: "a row holds a value whose text the new type would not keep",
-			Keep:    "declare nchar(25) or nvarchar(25), which hold the text of any value in any language,",
+			Refused:  "a row holds a value whose text the new type would not keep",
+			Keep:     "declare nchar(25) or nvarchar(25), which hold the text of any value in any language,",
+			KeepType: "nchar(25) or nvarchar(25)",
 		}
 	case typechange.LossRange:
 		return Wording{

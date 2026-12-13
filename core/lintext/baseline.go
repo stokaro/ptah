@@ -328,6 +328,14 @@ type BaselineDependent struct {
 	Dependent string `json:"dependent"`
 	// Kind is what the dependent is.
 	Kind string `json:"kind"`
+	// Undecided says why what the dependent reads is not known: its
+	// definition could not be read, and neither could the server's records
+	// of what it depends on. Table and Column are empty on such a record. It
+	// stands beside every column of the version's starting state, and a rule
+	// that would name it as a reader says instead that it cannot judge it,
+	// rather than treat it as one that reads nothing. Empty on a dependent
+	// whose reads are known.
+	Undecided string `json:"undecided,omitempty"`
 }
 
 // BaselineIndex is one index of the schema state a migration version starts

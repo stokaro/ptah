@@ -50,9 +50,9 @@ func Checked(dialect string, changes []roundingscan.Change) (string, error) {
 		}
 		check := migrator.Check{Kind: kind, Name: Name(change), Assert: assertion}
 		if !words.Zone {
-			// A failed check names the type that keeps every value, where one
-			// does, as the refusal of the plan does.
-			check.Keep = strings.TrimSuffix(words.Keep, ",")
+			// A failed check asks to declare the type that keeps every value,
+			// where one does, as the refusal of the plan does.
+			check.Keep = words.KeepType
 		}
 		directive, err := check.Directive()
 		if err != nil {

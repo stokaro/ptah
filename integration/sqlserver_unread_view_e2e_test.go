@@ -3,14 +3,18 @@
 package integration_test
 
 import (
+	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/clirun"
+	"ptah.run/internal/schemalineage"
 )
 
 // sqlServerEncryptedViewSetup is a table and a view created WITH ENCRYPTION
@@ -253,6 +257,139 @@ func TestSQLServerExcludedEncryptedViewOnTheSideToReach_HappyPath(t *testing.T) 
 	}
 }
 
+// TestCompatSchemaApplySQLServerExcludedEncryptedViewOnTheCurrentSide_HappyPath
+// widens dbo.t.n in a database that holds the encrypted ve, with ve left out
+// of the run by name and by kind. The run is not about the view, so the column
+// is widened to 40 bytes and ve stays. The policy check of the current side
+// converts the read before the selection, so it must leave the view to the
+// comparison: holding it, the check refuses and the exclusion is never
+// honored. Strict mode refuses a SQL Server URL before it reads, so only the
+// default policy reaches this.
+func TestCompatSchemaApplySQLServerExcludedEncryptedViewOnTheCurrentSide_HappyPath(t *testing.T) {
+	for _, exclude := range []string{"dbo.ve", "*[type=view]"} {
+		t.Run(exclude, func(t *testing.T) {
+			c := qt.New(t)
+			current := sqlServerTableOf(c, sqlServerEncryptedViewSetup...)
+			desired := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n nvarchar(20) NULL)")
+
+			run := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "apply", "--url", current, "--to", desired,
+				"--dev-url", sqlServerTableOf(c), "--exclude", exclude, "--auto-approve")
+
+			c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+			c.Assert(sqlServerNVarcharLength(c, current), qt.Equals, 40)
+			c.Assert(sqlServerViewCount(c, current, "ve"), qt.Equals, "1")
+		})
+	}
+}
+
+// TestCompatSchemaApplySQLServerEncryptedViewOnTheCurrentSide_FailurePath is
+// the same change with ve in the run. The comparison cannot tell whether the
+// view matches the desired schema, so the run is refused before any
+// statement, names the view, and n keeps its 20 bytes.
+func TestCompatSchemaApplySQLServerEncryptedViewOnTheCurrentSide_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	current := sqlServerTableOf(c, sqlServerEncryptedViewSetup...)
+	desired := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n nvarchar(20) NULL)")
+
+	run := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "apply", "--url", current, "--to", desired,
+		"--dev-url", sqlServerTableOf(c), "--auto-approve")
+
+	c.Assert(run.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+	c.Assert(run.Stderr, qt.Contains, "the read holds no definition of view dbo.ve: it is created WITH ENCRYPTION")
+	c.Assert(sqlServerNVarcharLength(c, current), qt.Equals, 20)
+}
+
+// TestSchemaReportsSQLServerBesideAnEncryptedView_HappyPath runs each native
+// verb that only reports on a database holding the encrypted ve. No grant
+// makes the view readable and none of the verbs takes a selection, so each
+// goes on: it exits 0, writes its report, and a note names the view and says
+// what the report lacks for it. Refused, each exits 2 on any database that
+// holds an encrypted view.
+//
+// The view is granted to public. The grant is read from the catalog, so the
+// security report judges it as for any view, and only the body goes unread.
+// The lineage reports the view as not fully resolved, beside the edges: left
+// out, the view that reads t.n would look like no view at all, and t.n like a
+// column nothing reads.
+func TestSchemaReportsSQLServerBesideAnEncryptedView_HappyPath(t *testing.T) {
+	tests := []struct {
+		verb   string
+		lacks  string
+		report string
+	}{
+		{verb: "stats", lacks: "which the counts below leave out", report: "ptah_schema_"},
+		{verb: "security", lacks: "whose body this report does not analyze",
+			report: "privileges on table dbo.ve are granted to PUBLIC, which every role holds"},
+		{verb: "lineage", lacks: "whose columns this lineage does not trace",
+			report: "1 view(s) not fully resolved:\n  ve: it is created WITH ENCRYPTION, and the server answers no definition of it\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.verb, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c, append(slices.Clone(sqlServerEncryptedViewSetup), "GRANT SELECT ON dbo.ve TO public")...)
+
+			run := runPtahIn(c, "schema", test.verb, "--db-url", database)
+
+			c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+			c.Assert(run.Stderr, qt.Contains, "note: 1 view this read holds no definition of, "+test.lacks+
+				": dbo.ve: it is created WITH ENCRYPTION")
+			c.Assert(run.Stdout, qt.Contains, test.report)
+		})
+	}
+}
+
+// TestSchemaLineageSQLServerEncryptedViewIsUndecided_HappyPath reads the JSON
+// lineage of the database holding the encrypted ve over t.n. The document a
+// consumer parses carries the view as undecided, so the answer to "what reads
+// t.n" is not an empty list; the note on stderr alone never reaches it.
+func TestSchemaLineageSQLServerEncryptedViewIsUndecided_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c, sqlServerEncryptedViewSetup...)
+
+	run := runPtahIn(c, "schema", "lineage", "--db-url", database, "--format", "json")
+
+	c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+	var document struct {
+		Edges     []schemalineage.Edge      `json:"edges"`
+		Undecided []schemalineage.Undecided `json:"undecided"`
+	}
+	c.Assert(json.Unmarshal([]byte(run.Stdout), &document), qt.IsNil)
+	c.Assert(document.Edges, qt.HasLen, 0)
+	c.Assert(document.Undecided, qt.DeepEquals, []schemalineage.Undecided{
+		{View: "ve", Reason: "it is created WITH ENCRYPTION, and the server answers no definition of it"},
+	})
+}
+
+// TestSchemaLineageSQLServerSpellsEveryViewAlike_HappyPath traces a database
+// holding the readable vr and the encrypted ve, both in dbo. The read leaves
+// dbo out of the names of the views it resolves, and the lineage names the
+// unread view the same way in the table and in DOT, so one answer does not spell
+// views of one schema two ways. Named as the server names it, ve read as
+// dbo.ve beside vr.
+func TestSchemaLineageSQLServerSpellsEveryViewAlike_HappyPath(t *testing.T) {
+	tests := []struct {
+		format string
+		want   []string
+	}{
+		{format: "table", want: []string{"vr.id", "\n  ve: it is created WITH ENCRYPTION"}},
+		{format: "dot", want: []string{`"vr"`, `"ve"`}},
+	}
+	for _, test := range tests {
+		t.Run(test.format, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c, append(slices.Clone(sqlServerEncryptedViewSetup), "CREATE VIEW dbo.vr AS SELECT id FROM dbo.t")...)
+
+			run := runPtahIn(c, "schema", "lineage", "--db-url", database, "--format", test.format)
+
+			c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+			for _, want := range test.want {
+				c.Assert(run.Stdout, qt.Contains, want)
+			}
+			c.Assert(run.Stdout, qt.Not(qt.Contains), "dbo.")
+		})
+	}
+}
+
 // TestSQLServerCheckpointOfAnEncryptedView_FailurePath writes a checkpoint of
 // a history that creates an encrypted view, with each binary. The replayed
 // read holds no definition of the view, and a checkpoint made from it would
@@ -380,4 +517,172 @@ func TestSchemaApplySQLServerDropUnderAnExcludedBoundView_FailurePath(t *testing
 	c.Assert(applied.Stderr, qt.Contains, `cannot drop table "dbo.t2": view dbo.vr, which the selection leaves out, is created `+
 		`WITH SCHEMABINDING over it, so the server refuses the drop while the view exists`)
 	c.Assert(sqlServerObjectCount(c, database, "t2"), qt.Equals, "1")
+}
+
+// TestMigrationsLintSQLServerDropOfAColumnAnEncryptedViewReads_FailurePath
+// lints a history whose first version creates dbo.t and the view ve over
+// t.id and t.n, and whose second drops n. Lint replays the first version on
+// the dev database and reads what reads each column there. The view's body
+// answers that for a readable view; for an encrypted one the server's
+// dependency records do, since no grant makes the body readable. Either way
+// the drop is the error that ve reads n, on the finding channel, and the run
+// exits 1.
+func TestMigrationsLintSQLServerDropOfAColumnAnEncryptedViewReads_FailurePath(t *testing.T) {
+	tests := []struct {
+		name string
+		view string
+	}{
+		{name: "a readable view", view: "CREATE VIEW dbo.ve AS SELECT id, n FROM dbo.t;"},
+		{name: "an encrypted view", view: "CREATE VIEW dbo.ve WITH ENCRYPTION AS SELECT id, n FROM dbo.t;"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := c.TempDir()
+			for name, body := range map[string]string{
+				"0000000001_init.up.sql": "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n nvarchar(10) NULL);\nGO\n" +
+					test.view + "\nGO\n",
+				"0000000001_init.down.sql": "DROP VIEW dbo.ve;\nGO\nDROP TABLE dbo.t;\n",
+				"0000000002_drop.up.sql":   "ALTER TABLE dbo.t DROP COLUMN n;\n",
+				"0000000002_drop.down.sql": "ALTER TABLE dbo.t ADD n nvarchar(10) NULL;\n",
+			} {
+				c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)
+			}
+
+			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
+
+			c.Assert(lint.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", lint.Stdout, lint.Stderr))
+			c.Assert(lint.Stdout, qt.Contains, "dependency/drop-column-in-use")
+			c.Assert(lint.Stdout, qt.Contains, "dropping n breaks view ")
+			c.Assert(lint.Stdout, qt.Not(qt.Contains), "cannot judge")
+		})
+	}
+}
+
+// TestMigrationsLintSQLServerDropBesideABrokenEncryptedView_FailurePath lints
+// a history whose encrypted view ve reads t.m, whose second version drops m,
+// and whose third drops n. Before the third version the view reads a column
+// gone from its table, so the server refuses to answer its dependency records
+// (Msg 207), and its body is encrypted: what it reads is not known. The drop
+// of n is then the error that the rule cannot judge ve, never a pass, and the
+// drop of m is the error that ve reads it.
+func TestMigrationsLintSQLServerDropBesideABrokenEncryptedView_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	dir := c.TempDir()
+	for name, body := range map[string]string{
+		"0000000001_init.up.sql": "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n nvarchar(10) NULL, m int NULL);\nGO\n" +
+			"CREATE VIEW dbo.ve WITH ENCRYPTION AS SELECT id, m FROM dbo.t;\nGO\n",
+		"0000000001_init.down.sql": "DROP VIEW dbo.ve;\nGO\nDROP TABLE dbo.t;\n",
+		"0000000002_m.up.sql":      "ALTER TABLE dbo.t DROP COLUMN m;\n",
+		"0000000002_m.down.sql":    "ALTER TABLE dbo.t ADD m int NULL;\n",
+		"0000000003_n.up.sql":      "ALTER TABLE dbo.t DROP COLUMN n;\n",
+		"0000000003_n.down.sql":    "ALTER TABLE dbo.t ADD n nvarchar(10) NULL;\n",
+	} {
+		c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)
+	}
+
+	lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
+
+	c.Assert(lint.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", lint.Stdout, lint.Stderr))
+	c.Assert(lint.Stdout, qt.Contains, "dropping m breaks view ve")
+	c.Assert(lint.Stdout, qt.Contains, "[error] dependency/drop-column-in-use: cannot judge whether dropping n breaks view ve: "+
+		"it is created WITH ENCRYPTION, and the server answers no definition of it, and what it reads could not be read either")
+}
+
+// lintSQLServerHistory lints a history of two versions, init and change, with
+// a dev database, in the environment env (nil inherits the test's). Each
+// {database} in init is the dev database's name.
+func lintSQLServerHistory(c *qt.C, env []string, init, change string) clirun.Result {
+	c.Helper()
+	dev := sqlServerTableOf(c)
+	parsed, err := url.Parse(dev)
+	c.Assert(err, qt.IsNil)
+	init = strings.ReplaceAll(init, "{database}", parsed.Query().Get("database"))
+	dir := c.TempDir()
+	for name, body := range map[string]string{
+		"0000000001_init.up.sql":     init,
+		"0000000001_init.down.sql":   "SELECT 1;\n",
+		"0000000002_change.up.sql":   change,
+		"0000000002_change.down.sql": "SELECT 1;\n",
+	} {
+		c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)
+	}
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Env: env}, "migrations", "lint", "--dir", dir, "--dev-url", dev)
+}
+
+// TestMigrationsLintSQLServerDropOfAColumnReadThroughAnotherObject_FailurePath
+// drops dbo.t.n beside a view that reads it through a synonym or through
+// another view. A readable view's body names the synonym, which lint follows
+// to its table, also where the target names this database by its own name, so
+// the drop is the error that the view reads n. For an
+// encrypted view the server's records name the synonym with no columns, or
+// the inner view's columns rather than its table's, so what the view reads is
+// not known and the drop is the error that the rule cannot judge it. Reading
+// only the records that name a table, the encrypted view through a synonym
+// read as one that reads nothing, and the drop passed. The replay refuses
+// CREATE SYNONYM unless PTAH_TRUST_REPLAY_SQL=1 trusts it.
+func TestMigrationsLintSQLServerDropOfAColumnReadThroughAnotherObject_FailurePath(t *testing.T) {
+	const unknown = "cannot judge whether dropping n breaks view ve: it is created WITH ENCRYPTION, " +
+		"and the server answers no definition of it, and what it reads could not be read either"
+	trusted := append(os.Environ(), "PTAH_TRUST_REPLAY_SQL=1")
+	tests := []struct {
+		name, objects, want string
+		env                 []string
+	}{
+		{name: "a readable view through a synonym", want: "dropping n breaks view ve", env: trusted,
+			objects: "CREATE SYNONYM dbo.s FOR dbo.t;\nGO\nCREATE VIEW dbo.ve AS SELECT id, n FROM dbo.s;\nGO\n"},
+		{name: "a readable view through a synonym naming this database", want: "dropping n breaks view ve", env: trusted,
+			objects: "CREATE SYNONYM dbo.s FOR [{database}].dbo.t;\nGO\nCREATE VIEW dbo.ve AS SELECT id, n FROM dbo.s;\nGO\n"},
+		{name: "an encrypted view through a synonym", want: unknown, env: trusted,
+			objects: "CREATE SYNONYM dbo.s FOR dbo.t;\nGO\nCREATE VIEW dbo.ve WITH ENCRYPTION AS SELECT id, n FROM dbo.s;\nGO\n"},
+		{name: "an encrypted view through a view", want: unknown,
+			objects: "CREATE VIEW dbo.vi AS SELECT id, n FROM dbo.t;\nGO\nCREATE VIEW dbo.ve WITH ENCRYPTION AS SELECT id, n FROM dbo.vi;\nGO\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			lint := lintSQLServerHistory(c, test.env,
+				"CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n nvarchar(10) NULL);\nGO\n"+test.objects,
+				"ALTER TABLE dbo.t DROP COLUMN n;\n")
+
+			c.Assert(lint.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", lint.Stdout, lint.Stderr))
+			c.Assert(lint.Stdout, qt.Contains, "[error] dependency/drop-column-in-use: "+test.want)
+		})
+	}
+}
+
+// TestMigrationsLintSQLServerDropAfterItsViewIsDropped_FailurePath drops the
+// view ve and then the column n it reads, naming the view with dbo or without
+// it. The read names both views ve, leaving dbo out. The view is gone when n
+// is dropped, so no dependency finding names it: the run fails on the
+// destructive drop of n alone. Compared as written, DROP VIEW dbo.ve left ve
+// standing and the drop was the error that it reads n.
+func TestMigrationsLintSQLServerDropAfterItsViewIsDropped_FailurePath(t *testing.T) {
+	tests := []struct {
+		name, view, change string
+	}{
+		{name: "an encrypted view dropped without its schema",
+			view:   "CREATE VIEW dbo.ve WITH ENCRYPTION AS SELECT id, n FROM dbo.t;",
+			change: "DROP VIEW ve;\nALTER TABLE dbo.t DROP COLUMN n;\n"},
+		{name: "an encrypted view dropped with its schema",
+			view:   "CREATE VIEW dbo.ve WITH ENCRYPTION AS SELECT id, n FROM dbo.t;",
+			change: "DROP VIEW dbo.ve;\nALTER TABLE dbo.t DROP COLUMN n;\n"},
+		{name: "a readable view dropped with its schema",
+			view:   "CREATE VIEW dbo.ve AS SELECT id, n FROM dbo.t;",
+			change: "DROP VIEW dbo.ve;\nALTER TABLE dbo.t DROP COLUMN n;\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			lint := lintSQLServerHistory(c, nil,
+				"CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n nvarchar(10) NULL);\nGO\n"+test.view+"\nGO\n",
+				test.change)
+
+			c.Assert(lint.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", lint.Stdout, lint.Stderr))
+			c.Assert(lint.Stdout, qt.Contains, "[error] destructive/drop-column")
+			c.Assert(lint.Stdout, qt.Not(qt.Contains), "dependency/drop-column-in-use")
+		})
+	}
 }

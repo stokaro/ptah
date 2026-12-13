@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"ptah.run/internal/fileurl"
 	"ptah.run/internal/pathguard"
 )
 
@@ -72,7 +73,7 @@ func localPath(rawURL, resource string) (path string, query url.Values, err erro
 	if value == "" {
 		return "", nil, fmt.Errorf("%s URL is required", resource)
 	}
-	if !strings.HasPrefix(value, "file://") {
+	if !fileurl.Is(value) {
 		if strings.Contains(value, "://") {
 			return "", nil, fmt.Errorf("only local file:// %s are supported", resource)
 		}
@@ -85,7 +86,7 @@ func localPath(rawURL, resource string) (path string, query url.Values, err erro
 			return "", nil, fmt.Errorf("parse %s URL query: %w", resource, err)
 		}
 	}
-	path = strings.TrimPrefix(base, "file://")
+	path = fileurl.Trim(base)
 	if path == "" {
 		path = "."
 	}

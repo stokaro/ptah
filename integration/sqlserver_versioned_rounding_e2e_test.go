@@ -213,10 +213,10 @@ func TestCompatMigrateApplyNamesTheTypeToKeepForASQLServerTimeText_FailurePath(t
 	applied := clirun.Run(c, clirun.Compat, clirun.Options{}, "migrate", "apply",
 		"--dir", "file://"+filepath.ToSlash(dir), "--url", target)
 
-	c.Assert(written, qt.Contains, `keep="declare nchar(25) or nvarchar(25), which hold the text of any value in any language"`)
+	c.Assert(written, qt.Contains, `keep="nchar(25) or nvarchar(25)"`)
 	c.Assert(applied.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
-	c.Assert(applied.Stdout+applied.Stderr, qt.Contains, "without an error; declare nchar(25) or nvarchar(25), which hold "+
-		"the text of any value in any language, or explicitly convert the values in a reviewed migration, "+
+	c.Assert(applied.Stdout+applied.Stderr, qt.Contains, "without an error; declare nchar(25) or nvarchar(25) to keep every value, "+
+		"or explicitly convert the values in a reviewed migration, "+
 		"or ask for the change with PTAH_ALLOW_VALUE_ROUNDING=1")
 	c.Assert(sqlServerColumnType(c, target), qt.Equals, "datetime")
 }

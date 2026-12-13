@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/schemasecurity"
+	"ptah.run/internal/unreadviews"
 )
 
 const (
@@ -191,6 +192,11 @@ func runSchemaSecurity(cmd *cobra.Command, opts schemaSecurityOptions) error {
 	if err := refuseUnreadPrincipals(live); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	// The report only reads and writes nothing derived from the database, so a
+	// view the read holds no definition of is noted rather than refused, and
+	// the note says what the findings lack for it: the body. The grants on the
+	// view are read from the catalog, so the rules over them still run.
+	live = unreadviews.ReportedWith(cmd.ErrOrStderr(), live, "whose body this report does not analyze")
 	// The connection's own set rather than the dialect default: it is what the
 	// session resolved, so a rule gated on a capability this server refines is
 	// gated on what this server answered (stokaro/ptah#1230).
