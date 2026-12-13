@@ -20,8 +20,7 @@ func UnreadViewsKept(read *catalog.Database, scope Scope) ([]catalog.UnreadView,
 		return nil, nil
 	}
 	scoped, err := ScopeDatabase(&catalog.Database{Schemas: read.Schemas, UnreadViews: read.UnreadViews}, scope)
-	var empty *EmptySelectionError
-	if errors.As(err, &empty) {
+	if _, empty := errors.AsType[*EmptySelectionError](err); empty {
 		return nil, nil
 	}
 	if err != nil {

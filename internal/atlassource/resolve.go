@@ -821,20 +821,20 @@ func (s Set) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, op
 // [State.DB] keeps them all, for the caller's selection. No source opts out of
 // the refusal: a desired schema is something made from the read, and a read
 // that only reports does not resolve a source.
-func (opts ResolveOptions) convertibleRead(read *catalog.Database, info catalog.ServerInfo) (*catalog.Database, error) {
+func (o ResolveOptions) convertibleRead(read *catalog.Database, info catalog.ServerInfo) (*catalog.Database, error) {
 	if read == nil || len(read.UnreadViews) == 0 {
 		return read, nil
 	}
-	if len(opts.Include) == 0 && len(opts.Exclude) == 0 {
+	if len(o.Include) == 0 && len(o.Exclude) == 0 {
 		return read, nil
 	}
 	kept, err := atlasfilter.UnreadViewsKept(read, atlasfilter.Scope{
-		Include:       opts.Include,
-		Exclude:       opts.Exclude,
+		Include:       o.Include,
+		Exclude:       o.Exclude,
 		DefaultSchema: cmp.Or(info.Schema, schemaselection.DialectDefault(info.Dialect)),
 		Dialect:       info.Dialect,
 		NameFolding:   info.NameFolding,
-		Selections:    opts.Runtime.Selections(),
+		Selections:    o.Runtime.Selections(),
 	})
 	if err != nil {
 		return nil, err
