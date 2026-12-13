@@ -143,7 +143,7 @@ func ConstraintsWithSemantics(
 				continue
 			}
 			diff.Matched.Constraints++
-			appendStateChange(diff, genConstraint, dbConstraint, dialect, semantics)
+			appendStateChange(diff, genConstraint, dbConstraint, dialect)
 			recordServerNamedCheck(diff, genConstraint, dbConstraint, database, dialect, semantics)
 		}
 	}
@@ -382,7 +382,7 @@ func appendConstraintRemoval(
 	if dbConstraint.GeneratedName && strings.EqualFold(dbConstraint.Type, "FOREIGN KEY") {
 		// Qualified: the drop finds the key by the table it references, in
 		// a lookup the server resolves ([foreignkeyscope.HeldTarget]).
-		info.ForeignTable = foreignkeyscope.HeldTarget(dbConstraint, dialect, semantics)
+		info.ForeignTable = foreignkeyscope.HeldTarget(dbConstraint, dialect)
 	}
 	if twins := generatedTwins(dbConstraint, held); len(twins) > 0 {
 		info.TwinState, info.Disabled, info.NotValid = true, dbConstraint.Disabled, dbConstraint.NotValid
@@ -540,14 +540,12 @@ func needsValidation(genConstraint schemamodel.Constraint, dbConstraint catalog.
 // appendStateChange appends what brings a matched constraint to the state the
 // declaration gives it: the disable where the declaration disables one the
 // server holds enabled, and otherwise the validation [needsValidation] names.
-func appendStateChange(
-	diff *difftypes.SchemaDiff, genConstraint schemamodel.Constraint, dbConstraint catalog.Constraint, dialect string, semantics identifier.Semantics,
-) {
+func appendStateChange(diff *difftypes.SchemaDiff, genConstraint schemamodel.Constraint, dbConstraint catalog.Constraint, dialect string) {
 	switch {
 	case genConstraint.Disabled && !dbConstraint.Disabled:
-		diff.ConstraintsDisabled = append(diff.ConstraintsDisabled, constraintValidation(dbConstraint, dialect, semantics))
+		diff.ConstraintsDisabled = append(diff.ConstraintsDisabled, constraintValidation(dbConstraint, dialect))
 	case needsValidation(genConstraint, dbConstraint):
-		validation := constraintValidation(dbConstraint, dialect, semantics)
+		validation := constraintValidation(dbConstraint, dialect)
 		validation.HeldDisabled = dbConstraint.Disabled
 		diff.ConstraintsValidated = append(diff.ConstraintsValidated, validation)
 	}
@@ -574,7 +572,7 @@ func appendAddedDisabled(entries []difftypes.ConstraintValidation, genConstraint
 // name the server chose carries its definition too, so the statement finds it
 // in a database where the server chose another name. A foreign key's target
 // is qualified, as the lookup that finds it needs ([foreignkeyscope.HeldTarget]).
-func constraintValidation(dbConstraint catalog.Constraint, dialect string, semantics identifier.Semantics) difftypes.ConstraintValidation {
+func constraintValidation(dbConstraint catalog.Constraint, dialect string) difftypes.ConstraintValidation {
 	validation := difftypes.ConstraintValidation{TableName: dbConstraint.QualifiedTableName(), Name: dbConstraint.Name}
 	if !dbConstraint.GeneratedName {
 		return validation
@@ -586,7 +584,7 @@ func constraintValidation(dbConstraint catalog.Constraint, dialect string, seman
 		validation.Deferrable, validation.Initially = dbConstraint.Deferrable, dbConstraint.Initially
 	case strings.EqualFold(dbConstraint.Type, "FOREIGN KEY"):
 		validation.Columns = slices.Clone(dbConstraint.ColumnNamesOrDefault())
-		validation.ForeignTable = foreignkeyscope.HeldTarget(dbConstraint, dialect, semantics)
+		validation.ForeignTable = foreignkeyscope.HeldTarget(dbConstraint, dialect)
 	}
 	return validation
 }

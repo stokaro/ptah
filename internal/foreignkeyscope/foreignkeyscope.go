@@ -240,18 +240,18 @@ func References(database schemamodel.Database) []Reference {
 // Measured on SQL Server 2022: for a user whose default schema app holds a
 // table u, OBJECT_ID(N'[u]') is app.u, so a lookup for a key into dbo.u finds
 // nothing, and REFERENCES [u] adds the key on app.u. So there a target read
-// without a schema is qualified with semantics.DefaultSchema. A target read
+// without a schema is qualified with the dialect's DefaultSchema. A target read
 // with one, or a dialect whose read leaves out another schema or none, keeps
 // the name as read, and a constraint that is not a foreign key has none.
 //
 // The table that holds the key is not qualified here: the plan names it the
 // same way in every statement, the lookup's own drop among them, so the two
 // resolve it together.
-func HeldTarget(held catalog.Constraint, dialect string, semantics identifier.Semantics) string {
+func HeldTarget(held catalog.Constraint, dialect string) string {
 	if held.ForeignTable == nil {
 		return ""
 	}
-	return catalog.QualifyTableName(heldTargetSchema(held, dialect, semantics), *held.ForeignTable)
+	return catalog.QualifyTableName(heldTargetSchema(held, dialect), *held.ForeignTable)
 }
 
 // HeldTargets is database with the table each of its foreign keys
@@ -260,13 +260,13 @@ func HeldTarget(held catalog.Constraint, dialect string, semantics identifier.Se
 // caller's read is never written. A rollback built from the read adds back
 // what the database holds, and each of those statements then names the
 // table the key references with its schema.
-func HeldTargets(database *catalog.Database, dialect string, semantics identifier.Semantics) *catalog.Database {
+func HeldTargets(database *catalog.Database, dialect string) *catalog.Database {
 	if database == nil {
 		return nil
 	}
 	var constraints []catalog.Constraint
 	for i, held := range database.Constraints {
-		schema := heldTargetSchema(held, dialect, semantics)
+		schema := heldTargetSchema(held, dialect)
 		if held.ForeignTable == nil || schema == held.ForeignSchema {
 			continue
 		}
@@ -284,10 +284,14 @@ func HeldTargets(database *catalog.Database, dialect string, semantics identifie
 }
 
 // heldTargetSchema is the schema of the table held references, as
-// [HeldTarget] names it.
-func heldTargetSchema(held catalog.Constraint, dialect string, semantics identifier.Semantics) string {
+// [HeldTarget] names it. The schema a read leaves out is the dialect's own
+// DefaultSchema, the one the reader strips, never the default schema of the
+// session that read: a SQL Server connection sets that one from the login,
+// so for a login whose default schema is app it is app while the reader
+// still strips dbo.
+func heldTargetSchema(held catalog.Constraint, dialect string) string {
 	if described, _ := platform.Lookup(dialect); !described.Schemas.UnscopedReadOmitsDefaultSchema {
 		return held.ForeignSchema
 	}
-	return cmp.Or(held.ForeignSchema, semantics.DefaultSchema)
+	return cmp.Or(held.ForeignSchema, identifier.ForDialect(dialect).DefaultSchema)
 }

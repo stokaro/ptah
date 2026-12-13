@@ -360,7 +360,7 @@ func foreignKeyAdditionFromDBConstraint(
 	// search_path, so without the schema a key into another schema is added
 	// back against a table the server cannot find, or against another table
 	// of the same name (stokaro/ptah#3688).
-	info.ForeignTable = foreignkeyscope.HeldTarget(dbFK, dialect, semantics)
+	info.ForeignTable = foreignkeyscope.HeldTarget(dbFK, dialect)
 	if foreignColumns := dbFK.ForeignColumnsOrDefault(); len(foreignColumns) > 0 {
 		foreignColumns = uniqueStringsPreserveOrder(foreignColumns)
 		info.ForeignColumn = foreignColumns[0]

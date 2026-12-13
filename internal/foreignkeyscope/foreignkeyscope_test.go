@@ -315,7 +315,7 @@ func TestHeldTarget_HappyPath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(foreignkeyscope.HeldTarget(test.held, test.dialect, identifier.ForDialect(test.dialect)), qt.Equals, test.want)
+			c.Assert(foreignkeyscope.HeldTarget(test.held, test.dialect), qt.Equals, test.want)
 		})
 	}
 }
@@ -336,7 +336,7 @@ func TestHeldTargets_HappyPath(t *testing.T) {
 		c := qt.New(t)
 		held := read()
 
-		qualified := foreignkeyscope.HeldTargets(held, "sqlserver", identifier.ForDialect("sqlserver"))
+		qualified := foreignkeyscope.HeldTargets(held, "sqlserver")
 
 		c.Assert(foreignTargets(qualified), qt.DeepEquals, []string{"", "dbo.u", "s1.u"})
 		c.Assert(foreignTargets(held), qt.DeepEquals, []string{"", "u", "s1.u"})
@@ -345,7 +345,7 @@ func TestHeldTargets_HappyPath(t *testing.T) {
 		c := qt.New(t)
 		held := read()
 
-		c.Assert(foreignkeyscope.HeldTargets(held, "postgres", identifier.ForDialect("postgres")), qt.Equals, held)
+		c.Assert(foreignkeyscope.HeldTargets(held, "postgres"), qt.Equals, held)
 	})
 }
 

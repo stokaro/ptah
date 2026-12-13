@@ -1797,9 +1797,9 @@ func (s serverNamedForeignKeys) restoredReference(fk affectedForeignKey) *ast.Fo
 	if !found {
 		held, found = s.named(fk)
 	}
-	target := foreignkeyscope.HeldTarget(held, s.dialect, s.semantics)
+	target := foreignkeyscope.HeldTarget(held, s.dialect)
 	if !found || target == "" ||
-		s.semantics.QualifiedTableIdentityKey(target) != s.semantics.QualifiedTableIdentityKey(fk.ref.Table) {
+		s.semantics.QualifiedTableIdentityKey(held.QualifiedForeignTableName()) != s.semantics.QualifiedTableIdentityKey(fk.ref.Table) {
 		return fk.ref
 	}
 	ref := *fk.ref
@@ -1829,7 +1829,7 @@ func (s serverNamedForeignKeys) named(fk affectedForeignKey) (catalog.Constraint
 func (s serverNamedForeignKeys) removal(table string, held catalog.Constraint) difftypes.ConstraintRemovalInfo {
 	removal := difftypes.ConstraintRemovalInfo{
 		Name: held.Name, TableName: table, Type: "FOREIGN KEY", GeneratedName: true,
-		Columns: held.ColumnNamesOrDefault(), ForeignTable: foreignkeyscope.HeldTarget(held, s.dialect, s.semantics),
+		Columns: held.ColumnNamesOrDefault(), ForeignTable: foreignkeyscope.HeldTarget(held, s.dialect),
 	}
 	dropped := make(map[string]bool, len(s.held))
 	for _, other := range s.held {

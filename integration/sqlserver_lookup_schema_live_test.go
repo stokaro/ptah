@@ -235,3 +235,48 @@ func TestRollbackAddsASQLServerKeyBackOnDboAsAnotherUserLive_HappyPath(t *testin
 	c.Assert(referenced, qt.Equals, "dbo.u,dbo.u")
 	c.Assert(rollback, qt.HasLen, 2)
 }
+
+// TestPlannerFindsASQLServerKeyIntoDboReadByAnotherUserLive_HappyPath reads,
+// plans and applies everything as a login whose default schema is app. The
+// connection reads app, writes app.t with its schema, and leaves dbo out of
+// the key of app.t into dbo.u, which it writes as u, as it does for any read.
+// The plan drops the key, which the server named, by its columns and the
+// table it references. The lookup names [dbo].[u], the schema the reader
+// left out; filled with the session's default schema it names [app].[u],
+// counts no key and refuses with "expects 1 foreign key ... finds 0".
+func TestPlannerFindsASQLServerKeyIntoDboReadByAnotherUserLive_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	admin := sqlServerTableOf(c, "CREATE TABLE dbo.u (id int NOT NULL PRIMARY KEY)")
+	login := sqlServerAppLogin(c, admin)
+	server := connectDevDialect(c, admin)
+	_, err := server.ExecContext(c.Context(),
+		"CREATE TABLE app.t (id int NOT NULL PRIMARY KEY, a int NULL REFERENCES dbo.u (id))")
+	c.Assert(err, qt.IsNil)
+	app := connectDevDialect(c, login)
+	read, err := app.Reader().ReadSchemaContext(c.Context())
+	c.Assert(err, qt.IsNil)
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "t", Name: "t", Schema: "app"}},
+		Fields: []schemamodel.Field{
+			{StructName: "t", Name: "id", Type: "int", Primary: true},
+			{StructName: "t", Name: "a", Type: "int", Nullable: true},
+		},
+	}
+	runtime := must.Must(builtin.New())
+	diff, err := schemadiff.CompareWithDatabase(c.Context(), app, desired, read, config.DefaultCompareOptions(), runtime)
+	c.Assert(err, qt.IsNil)
+	statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), runtime, diff, app.Info().Dialect)
+	c.Assert(err, qt.IsNil)
+
+	for _, statement := range statements {
+		_, err := app.ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	}
+
+	var keys int
+	c.Assert(server.QueryRowContext(c.Context(),
+		"SELECT COUNT(*) FROM sys.foreign_keys WHERE parent_object_id = OBJECT_ID(N'app.t')",
+	).Scan(&keys), qt.IsNil)
+	c.Assert(keys, qt.Equals, 0)
+	c.Assert(statements, qt.Not(qt.HasLen), 0)
+}
