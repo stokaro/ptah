@@ -60,7 +60,14 @@ func sqlServerAppLogin(c *qt.C, admin string) string {
 	_, err = server.ExecContext(c.Context(), "CREATE LOGIN "+login+" WITH PASSWORD = '"+password+"', CHECK_POLICY = OFF")
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() {
-		_, err := server.ExecContext(context.Background(), "DROP LOGIN "+login)
+		// A session of a connection the test closed can outlive it for a
+		// moment, and SQL Server refuses to drop a login with a session
+		// (error 15434), so the cleanup ends them first. One that ends on its
+		// own before its KILL answers error 6106.
+		_, err := server.ExecContext(context.Background(), "DECLARE @kill nvarchar(max) = N''; "+
+			"SELECT @kill += N'BEGIN TRY KILL ' + CAST(session_id AS nvarchar(10)) + N'; END TRY "+
+			"BEGIN CATCH IF ERROR_NUMBER() <> 6106 THROW; END CATCH; ' FROM sys.dm_exec_sessions "+
+			"WHERE login_name = N'"+login+"'; EXEC (@kill); DROP LOGIN "+login)
 		c.Check(err, qt.IsNil)
 	})
 	for _, statement := range []string{
