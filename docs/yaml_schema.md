@@ -365,9 +365,11 @@ Supported `type` values are `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY` and `CHECK`.
 
 Top-level constraints also require `table`. The table is one the schema
 declares, in this file or in another source of the same command, and it is
-matched by its name as declared, letter case and schema included. A render
-refuses a constraint whose table it does not find, since the constraint would
-be written in no statement. A `PRIMARY KEY` on MySQL and MariaDB accepts
+matched by its name as declared, letter case and schema included. A render,
+an apply, a diff and a generated migration refuse a constraint whose table
+they do not find, before anything is written or executed: a render would
+write the constraint in no statement, and a plan would alter a table nothing
+creates. A `PRIMARY KEY` on MySQL and MariaDB accepts
 `using: BTREE` or `using: HASH`; other common constraint types refuse `using`.
 
 PostgreSQL exclusion constraints belong under the top-level `exclusions` map:

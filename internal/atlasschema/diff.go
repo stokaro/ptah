@@ -1280,6 +1280,13 @@ func compareDiffSides(
 	runtime schemadiff.DatabaseRuntime,
 ) (*difftypes.SchemaDiff, schemadiff.Diagnostics, error) {
 	if conn == nil {
+		// The comparison against a server refuses a constraint naming a
+		// table desired does not declare; an offline one plans it, so the
+		// diff refuses it here by the same predicate rather than print an
+		// ALTER TABLE of a table neither side has.
+		if err := schemaprep.ValidateConstraintTables(desired); err != nil {
+			return nil, schemadiff.Diagnostics{}, fmt.Errorf("compare schemas: %w", err)
+		}
 		return schemadiff.CompareReportingUndecidedAdditionsFor(ctx, desired, current, opts, caps, runtime)
 	}
 	compared, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(ctx, conn, desired, current, opts, runtime)

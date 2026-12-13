@@ -3315,31 +3315,22 @@ func referencesUndescribedSchema(database schemamodel.Database, dialect, referen
 	return outside
 }
 
-// validateConstraintTables refuses a constraint whose table names no table the
-// schema declares. A render writes a primary key, unique key or CHECK inside
-// the CREATE TABLE of its table, matched as [constraintOwnerTable] matches it,
-// so without the refusal the constraint is in no statement and the render
-// says nothing: a YAML constraint naming ITEMS for items, or a table of
-// another file that was never added to the sources. A composite merges its
-// sources before the render, so a table another source declares is found.
-// The foreign key validation refuses a foreign key in its own words, so it is
-// left to it.
+// validateConstraintTables is [schemaprep.ValidateConstraintTables] for a
+// render of the whole schema. Without it a constraint naming no declared table
+// is in no CREATE TABLE and the render says nothing: a YAML constraint naming
+// ITEMS for items, or a table of another file that was never added to the
+// sources. A composite merges its sources before the render, so a table
+// another source declares is found.
 //
 // It belongs to a render of the whole schema alone. A schema validation is
 // also asked of a rollback's target, which holds what the plan changes and may
 // leave a constraint's table out.
 func validateConstraintTables(database schemamodel.Database, dialect string) error {
-	for _, constraint := range database.Constraints {
-		if constraint.Table == "" || schemaprep.IsForeignKeyConstraint(constraint) ||
-			constraintOwnerTable(database.Tables, constraint) != nil {
-			continue
-		}
+	if err := schemaprep.ValidateConstraintTables(&database); err != nil {
 		return &ptaherr.RenderError{
 			Dialect: dialect,
-			Err:     ptaherr.ErrInvalidSchemaDiff,
-			Message: fmt.Sprintf("constraint %q names table %q, which the schema does not declare; "+
-				"a table is named as the schema declares it, letter case and schema included",
-				constraint.Name, constraint.Table),
+			Err:     fmt.Errorf("%w: %w", ptaherr.ErrInvalidSchemaDiff, err),
+			Message: err.Error(),
 		}
 	}
 	return nil
