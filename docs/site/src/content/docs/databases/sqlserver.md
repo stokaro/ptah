@@ -683,7 +683,7 @@ leaves the constraint unnamed keeps the name the database holds it under. On a
 database whose table `dbo.t1` holds the primary key `Report`, a schema that
 declares the table with an unnamed primary key beside the view `dbo.REPORT`
 is refused before anything runs, and so is a new table `dbo.t2` whose primary
-key is named `Report`. A default constraint counts too: where `u.m` holds a
+key is named `Report`, or a new synonym `dbo.REPORT`. A default constraint counts too: where `u.m` holds a
 default named `t_n_check` that the declaration writes without a name, a `CHECK`
 on `t.n` nobody named, which takes `t_n_check`, is refused and the refusal names
 the default and its table. Give the new object another name, or rename the

@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemaext"
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/tableref"
 	"ptah.run/migration/internal/identifiervalidation"
@@ -52,6 +53,14 @@ func (o namespaceObject) phrase() string {
 // the plan creates: measured on SQL Server 2022, the primary key pk of a
 // created dbo.t2 beside the primary key pk of dbo.t1 fails with error 2714. A trigger is always declared by its name, so the one
 // the database keeps is the declaration check's.
+//
+// A feature object that holds a name in that namespace, such as a synonym,
+// is compared too where the database does not hold it. The declaration check
+// cannot see the kept name: it derives nt_pkey1 for an unnamed key on nt
+// beside the synonym nt_pkey, and the comparison keeps the key's name
+// nt_pkey. Measured on SQL Server 2025, CREATE SYNONYM nt_pkey beside the
+// kept key nt_pkey, or CREATE SYNONYM x beside the kept u.m CONSTRAINT x
+// DEFAULT 0, fails with error 2714 (stokaro/ptah#7466).
 //
 // A named DEFAULT is a constraint of its own there, which the read lists on
 // its column rather than among the constraints ([keptDefaults]). Measured on
@@ -119,6 +128,11 @@ func refuseCreatesBesideKeptNamesakes(diff *difftypes.SchemaDiff, current *catal
 	}
 	for _, constraint := range identifiervalidation.CreatedConstraints(diff, target) {
 		created = append(created, hosted("constraint", constraint))
+	}
+	for _, ref := range schemaext.SchemaNames(diff.Features.DesiredObjects) {
+		if _, held, _ := current.FeatureObjects.Get(ref); !held {
+			created = append(created, object(identifiervalidation.FeatureNoun(ref.Kind), qualifiedObjectName(identifiervalidation.FeatureName(ref), semantics.DefaultSchema), ""))
+		}
 	}
 	for _, making := range created {
 		for _, holding := range kept {
