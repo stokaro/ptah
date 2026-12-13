@@ -854,12 +854,31 @@ The view keeps `SCHEMABINDING` and `VIEW_METADATA` in the order written.
 A view in the schemas a read covers whose definition the server does not answer,
 one created `WITH ENCRYPTION` or one the connection may select from but lacks
 `VIEW DEFINITION` on, is read without a body. `ptah db read` and
-`ptah-compat schema inspect` go on, write no statement for the view, and name it
-and the reason on stderr. A command that compares the database with a desired
-schema refuses the run while the view is part of it, because it cannot tell
-whether the view matches; the refusal names the view, and an exclusion such as
-`--exclude dbo.ve` or `--exclude '*.ve'` lets the run go on. `ptah db drop-all`
-drops tables and leaves views, so such a view does not stop it.
+`ptah-compat schema inspect` only report what they read, so they go on, write no
+statement for the view, and name it, with its schema, and the reason on stderr.
+
+Every other command refuses the read while such a view is part of it, on either
+side of a comparison: a plan, a diff or an apply cannot tell whether the view
+matches, and a desired schema, a checkpoint or Go models made from the read would
+leave the view out. The refusal names every such view, and an exclusion such as
+`--exclude dbo.ve` or `--exclude '*.ve'` lets a command that takes a selection go
+on. For a view the connection lacks `VIEW DEFINITION` on, the refusal says to
+grant it. `ptah db drop-all` drops tables and leaves views, so such a view does
+not stop it.
+
+`DENY VIEW DEFINITION` on a view hides it from a connection that is not a member
+of `db_owner`: measured on SQL Server 2025, `sys.objects`, `sys.views` and
+`OBJECT_ID` answer nothing for it, so the read holds no trace of the view and
+cannot refuse. A declared view of the same name is planned as `CREATE VIEW`, and
+the server rejects it with `Msg 2714`. Read with a connection the `DENY` does not
+name. A `DENY` on a `db_owner` member does not hide the view, which is read with
+its body.
+
+An excluded view takes what belongs to it out of the run too: its indexes and its
+`INSTEAD OF` triggers stay in the database, and no plan drops them. A table that
+an excluded view created `WITH SCHEMABINDING` reads cannot be dropped while the
+view exists (`Msg 3729`), so a plan that drops such a table is refused before any
+statement, naming the view.
 
 `CLUSTERED` is kept on the index, and a connected database reports it back.
 Ptah creates a view's indexes after the view, with its clustered index first:
@@ -1464,17 +1483,32 @@ migration written by hand:
 
 - a change of a column to a `rowversion` (`Msg 4927`): drop the column and add a
   `rowversion` column in its place, which the server fills with new values;
-- a change of the type of a `rowversion` column (`Msg 4928`): add a column of the
-  new type, copy the values where it takes a rowversion, as `binary(8)` and
-  `bigint` do, drop the `rowversion` column and rename the new one;
+- a change of the type of a `rowversion` column (`Msg 4928`): for `bigint`,
+  `binary(8)` and a `varbinary` of 8 bytes or more, which keep the 8 bytes of each
+  value, add a column of the new type, copy the values, drop the `rowversion`
+  column and rename the new one. Any other type keeps no rowversion whole: a copy
+  into `datetime2` fails with `Msg 206`, and one into `int` or `binary(4)` keeps 4
+  of the 8 bytes with no error, so the refusal prints no copy and names `bigint`
+  and `binary(8)`;
 - a change of the nullability of a `rowversion` column (`Msg 4927`): drop the
   column and add it again;
 - a change between `text`, `ntext` and `image` (`Msg 4927`): declare
   `nvarchar(max)` before `text` for an `ntext` column, `varchar(max)` before
-  `ntext` for a `text` column, and `varbinary(max)` and then `varchar(max)` or
-  `nvarchar(max)` for an `image` column, each in a change of its own. The server
-  converts `text` and `ntext` to bytes only through `CONVERT`, so a change to
-  `image` is a migration written by hand.
+  `ntext` or `image` for a `text` column, and `varbinary(max)` and then
+  `varchar(max)` or `nvarchar(max)` for an `image` column, each in a change of its
+  own. Each such change keeps every byte, `NULL` and an empty value included;
+- a change of an `ntext` column to `image` (`Msg 4927`), and of a national
+  character, number, time, `bit`, `xml` or `sql_variant` column to `image`
+  (`Msg 206`): the server converts the values to bytes only through `CONVERT`,
+  so the remedy is a migration written by hand that reads the text in
+  `nvarchar(max)`, which keeps a character the database's code page lacks.
+
+The statements a remedy prints for a migration written by hand go in batches of
+their own, separated by `GO`: a batch that adds a column cannot name it, and the
+server answers `Msg 207`. A remedy that adds, copies, drops and renames puts the
+new column last in the table, and the server refuses to drop a column a default,
+a constraint or an index uses, so drop those first and declare them again on the
+new column in the same migration.
 
 Three types have a second name, and each is compared by the name the catalog
 reports: `rowversion` is `timestamp`, `sysname` is `nvarchar(128)`, and `dec` is
