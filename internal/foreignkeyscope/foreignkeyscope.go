@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
@@ -227,4 +228,26 @@ func References(database schemamodel.Database) []Reference {
 		})
 	}
 	return references
+}
+
+// HeldTarget is the table held, a foreign key the database holds, references,
+// named as a lookup the server resolves when it runs has to name it: with its
+// schema. A read that covers no particular schema writes a table of the
+// default schema without one (dbo on SQL Server), and OBJECT_ID resolves a
+// bare name in the default schema of the session that runs it before dbo.
+// Measured on SQL Server 2022: for a user whose default schema app holds a
+// table u, OBJECT_ID(N'[u]') is app.u, so a lookup for a key into dbo.u finds
+// nothing. So a target read without a schema is qualified with
+// semantics.DefaultSchema. A target read with one, or a dialect with no
+// default schema, keeps the name as read, and a constraint that is not a
+// foreign key has none.
+//
+// The table that holds the key is not qualified here: the plan names it the
+// same way in every statement, the lookup's own drop among them, so the two
+// resolve it together.
+func HeldTarget(held catalog.Constraint, semantics identifier.Semantics) string {
+	if held.ForeignTable == nil {
+		return ""
+	}
+	return catalog.QualifyTableName(cmp.Or(held.ForeignSchema, semantics.DefaultSchema), *held.ForeignTable)
 }

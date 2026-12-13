@@ -409,8 +409,8 @@ func TestEnableOfAServerNamedConstraint(t *testing.T) {
 		},
 		{
 			name: "a foreign key", desired: declaredKey, held: serverKeyedTables(key),
-			validated: []string{"validate server-named u_id u"},
-			disabled:  []string{"disable server-named FOREIGN KEY (u_id) REFERENCES u"},
+			validated: []string{"validate server-named u_id dbo.u"},
+			disabled:  []string{"disable server-named FOREIGN KEY (u_id) REFERENCES dbo.u"},
 		},
 	}
 	for _, test := range tests {

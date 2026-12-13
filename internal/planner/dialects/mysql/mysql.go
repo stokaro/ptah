@@ -25,6 +25,7 @@ import (
 	"ptah.run/internal/definer"
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/descriptortable"
+	"ptah.run/internal/foreignkeyscope"
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/objectlookup"
@@ -1777,10 +1778,12 @@ func heldServerNamedForeignKeys(diff *difftypes.SchemaDiff, fks []affectedForeig
 // held in the state it is in, counts the twins in that state, and counts how
 // many of them the plan keeps: the ones it drops no key for. The path that
 // removes a key with no column change counts its twins the same way.
+// The table the key references is qualified, as the lookup needs
+// ([foreignkeyscope.HeldTarget]).
 func (s serverNamedForeignKeys) removal(table string, held catalog.Constraint) difftypes.ConstraintRemovalInfo {
 	removal := difftypes.ConstraintRemovalInfo{
 		Name: held.Name, TableName: table, Type: "FOREIGN KEY", GeneratedName: true,
-		Columns: held.ColumnNamesOrDefault(), ForeignTable: held.QualifiedForeignTableName(),
+		Columns: held.ColumnNamesOrDefault(), ForeignTable: foreignkeyscope.HeldTarget(held, s.semantics),
 	}
 	dropped := make(map[string]bool, len(s.held))
 	for _, other := range s.held {
@@ -2968,7 +2971,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// 5.65. Disable the constraints the declaration disables, once every
 	// constraint the plan adds exists.
 	disabled := len(result)
-	result = disableConstraints(result, diff)
+	result = disableConstraints(result, diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))
 	checks.retarget(result[disabled:])
 
 	// 5.7. Grant privileges once the objects they name exist.
