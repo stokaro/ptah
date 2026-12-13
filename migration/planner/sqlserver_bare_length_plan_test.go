@@ -350,6 +350,10 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerUnalterableType_FailurePath(t 
 			want: `.*Msg 4928; int keeps no rowversion whole.*adding one of the new type, NOT NULL with its default, which the ` +
 				`server gives every row, in a migration written by hand, each statement in a batch of its own:\n` +
 				`ALTER TABLE \[flags\] DROP COLUMN \[ai\];\nGO\nALTER TABLE \[flags\] ADD \[ai\] int NOT NULL DEFAULT 0;` + replaced},
+		{name: "rowversion to int NOT NULL with a named default", notNull: true,
+			desired: schemamodel.Field{Type: "int", TypeIsDeclaredText: true, Default: "0", DefaultSet: true,
+				DefaultConstraintName: "df_a]i"},
+			change: "TIMESTAMP -> int", want: `.*ADD \[ai\] int NOT NULL CONSTRAINT \[df_a\]\]i\] DEFAULT 0;` + replaced},
 		{name: "rowversion to nvarchar(10) NOT NULL with a default", notNull: true,
 			desired: schemamodel.Field{Type: "nvarchar(10)", TypeIsDeclaredText: true, Default: "it's", DefaultSet: true},
 			change:  "TIMESTAMP -> nvarchar", want: `.*ADD \[ai\] nvarchar\(10\) NOT NULL DEFAULT N'it''s';` + replaced},

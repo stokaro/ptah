@@ -186,25 +186,38 @@ func TestCompatSQLServerRowversionRemedyCopiesNothing_FailurePath(t *testing.T) 
 // is added NOT NULL with the default, which the server gives both rows, so the
 // second apply has nothing to change and exits 0. Added NULL, as for a column
 // declared NULL, the second apply would plan ALTER COLUMN [n] int NOT NULL and
-// fail with Msg 515.
+// fail with Msg 515. A named default is added under its name: added unnamed,
+// the server names it, and the second apply drops it and adds it again.
 func TestCompatSQLServerRowversionRemedyToANotNullType_HappyPath(t *testing.T) {
-	c := qt.New(t)
-	database := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n rowversion NOT NULL)",
-		"INSERT INTO dbo.t (id) VALUES (1), (2)")
-	dev := sqlServerTableOf(c)
-	declared := sqlServerCompatSchemaFile(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n int NOT NULL DEFAULT 7);\n")
-	refused := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "apply", "--url", database, "--to", declared,
-		"--dev-url", dev, "--auto-approve")
-	c.Assert(refused.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))
-	c.Assert(sqlServerRemedy(c, database, refused.Stderr), qt.IsNil)
+	tests := []struct {
+		name    string
+		declare string
+	}{
+		{name: "an unnamed default", declare: "n int NOT NULL DEFAULT 7"},
+		{name: "a named default", declare: "n int NOT NULL CONSTRAINT df_n DEFAULT 7"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n rowversion NOT NULL)",
+				"INSERT INTO dbo.t (id) VALUES (1), (2)")
+			dev := sqlServerTableOf(c)
+			declared := sqlServerCompatSchemaFile(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, "+test.declare+");\n")
+			refused := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "apply", "--url", database, "--to", declared,
+				"--dev-url", dev, "--auto-approve")
+			c.Assert(refused.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))
+			c.Assert(sqlServerRemedy(c, database, refused.Stderr), qt.IsNil)
 
-	applied := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "apply", "--url", database, "--to", declared,
-		"--dev-url", dev, "--auto-approve")
+			applied := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "apply", "--url", database, "--to", declared,
+				"--dev-url", dev, "--auto-approve")
 
-	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
-	c.Assert(sqlServerColumnType(c, database), qt.Equals, "int")
-	c.Assert(readCaseOnlyFact(c, database, "SELECT CONCAT(COUNT(*), ' ', SUM(n), ' ', "+
-		"(SELECT is_nullable FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.t') AND name = N'n')) FROM dbo.t"), qt.Equals, "2 14 0")
+			c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+			c.Assert(applied.Stdout, qt.Contains, "Schema is synced, no changes to be made\n")
+			c.Assert(sqlServerColumnType(c, database), qt.Equals, "int")
+			c.Assert(readCaseOnlyFact(c, database, "SELECT CONCAT(COUNT(*), ' ', SUM(n), ' ', "+
+				"(SELECT is_nullable FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.t') AND name = N'n')) FROM dbo.t"), qt.Equals, "2 14 0")
+		})
+	}
 }
 
 // TestCompatSQLServerRowversionRemedyToANotNullType_FailurePath is the same

@@ -908,8 +908,15 @@ func rowversionRemedy(table string, colDiff difftypes.ColumnDiff, declared strin
 			return lost + "; the column is declared NOT NULL with no default, so nothing fills the rows it is added to: " +
 				"declare a default for it, and the refusal prints the statements that give it to every row, or declare it NULL"
 		}
+		// A declared name goes with the default, as the renderer writes it;
+		// unnamed, the server names it, and the next plan drops and adds it
+		// again under the declared name.
+		named := ""
+		if name := colDiff.Desired.DefaultConstraintName; name != "" {
+			named = "CONSTRAINT [" + strings.ReplaceAll(name, "]", "]]") + "] "
+		}
 		return lost + ", NOT NULL with its default, which the server gives every row, " +
-			columnReplacement(dropped, fmt.Sprintf("ALTER TABLE %s ADD %s %s NOT NULL DEFAULT %s", table, column, declared, value))
+			columnReplacement(dropped, fmt.Sprintf("ALTER TABLE %s ADD %s %s NOT NULL %sDEFAULT %s", table, column, declared, named, value))
 	}
 	statements := []string{
 		fmt.Sprintf("ALTER TABLE %s ADD %s %s NULL", table, added, declared),
