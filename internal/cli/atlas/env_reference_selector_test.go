@@ -206,3 +206,69 @@ func TestEnvSelectorConfigSurvivesAWindowsPath(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 }
+
+// writeValidateAtlasHCL writes a project whose env "good" names a valid
+// schema file, whose env "bad" names one with a foreign key to a table it
+// does not declare, and whose env "two" names both.
+func writeValidateAtlasHCL(t *testing.T) string {
+	t.Helper()
+	c := qt.New(t)
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad.sql")
+	good := filepath.Join(dir, "good.sql")
+	c.Assert(os.WriteFile(bad, []byte("CREATE TABLE t (id INTEGER REFERENCES nosuch (id));\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(good, []byte("CREATE TABLE u (id INTEGER PRIMARY KEY);\n"), 0o600), qt.IsNil)
+	configPath := filepath.Join(dir, "atlas.hcl")
+	config := `env "good" {
+  src = ` + hclString("file://"+filepath.ToSlash(good)) + `
+}
+env "bad" {
+  src = ` + hclString("file://"+filepath.ToSlash(bad)) + `
+}
+env "two" {
+  src = [` + hclString("file://"+filepath.ToSlash(good)) + `, ` + hclString("file://"+filepath.ToSlash(bad)) + `]
+}
+`
+	c.Assert(os.WriteFile(configPath, []byte(config), 0o600), qt.IsNil)
+	return configPath
+}
+
+// TestSchemaValidateResolvesAnEnvReferenceSource_HappyPath validates the
+// schema file the selected env names through `env://src`. Forwarded
+// unexpanded, the native command refused the reference and asked for the
+// --env the run had passed.
+func TestSchemaValidateResolvesAnEnvReferenceSource_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	configPath := writeValidateAtlasHCL(t)
+
+	_, err := atlastest.RunCompatCommand(t, "schema", "validate", "--dialect", "sqlite", "--schema-file", "env://src",
+		"--config", "file://"+configPath, "--env", "good")
+
+	c.Assert(err, qt.IsNil)
+}
+
+// TestSchemaValidateResolvesAnEnvReferenceSource_FailurePath reports the
+// problem of the file the env names, and refuses an env whose src names two
+// files, since each --schema-file value forwards one.
+func TestSchemaValidateResolvesAnEnvReferenceSource_FailurePath(t *testing.T) {
+	tests := []struct {
+		env  string
+		want string
+	}{
+		{env: "bad", want: `(?s).*references unknown table "nosuch".*`},
+		{env: "two", want: `(?s).*"env://src" names 2 desired-state sources of kind local schema file, ` +
+			`and this flag forwards one schema file; name the schema file itself, or repeat --schema-file once for each.*`},
+	}
+	for _, test := range tests {
+		t.Run(test.env, func(t *testing.T) {
+			c := qt.New(t)
+			configPath := writeValidateAtlasHCL(t)
+
+			out, err := atlastest.RunCompatCommand(t, "schema", "validate", "--dialect", "sqlite", "--schema-file", "env://src",
+				"--config", "file://"+configPath, "--env", test.env)
+
+			c.Assert(err, qt.Not(qt.IsNil))
+			c.Assert(out+err.Error(), qt.Matches, test.want)
+		})
+	}
+}

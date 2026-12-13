@@ -2226,7 +2226,7 @@ func logFormatWritesReportDirectly(args []string) bool {
 }
 
 // atlasEnvAwareSourceFlags binds the selected project environment into the
-// test verbs' desired-state source flag.
+// desired-state source flag of `schema test` and `schema validate`.
 //
 // The flag list is built at registration, where no environment exists yet, so
 // the mapper it carries could only ever refuse `env://`. Rewriting the entry
@@ -2234,9 +2234,14 @@ func logFormatWritesReportDirectly(args []string) bool {
 // mapper the environment the run actually selected, which is what --to and
 // --from have had all along (stokaro/ptah#1761).
 //
-// Verbs other than `schema test` are returned untouched, and so is a run that
-// selected no environment: with nothing selected there is no attribute to read,
-// and the mapper's own refusal still names the scheme and the attribute. A file
+// `schema validate` forwards to a native command that reads the
+// environment from flags this surface does not forward, so without the binding
+// an `env://` value reached it unexpanded, and its refusal asked for the
+// --env the run had passed.
+//
+// Other verbs are returned untouched, and so is a run that selected no
+// environment: with nothing selected there is no attribute to read, and the
+// mapper's own refusal still names the scheme and the attribute. A file
 // --config names without --env is loaded with no environment in it, so it is
 // such a run too, as it is for --to.
 func atlasEnvAwareSourceFlags(
@@ -2244,7 +2249,14 @@ func atlasEnvAwareSourceFlags(
 	verb atlasVerb,
 	project atlasVerbArgs,
 ) ([]atlasargs.Flag, error) {
-	if group != "schema" || verb.use != "test" || !project.projectLoaded || project.projectFlags.envName == "" {
+	sourceFlag, mapper := "", atlasSchemaTestSourceValueWithEnv
+	switch verb.use {
+	case "test":
+		sourceFlag = "url"
+	case "validate":
+		sourceFlag, mapper = "schema-file", atlasSchemaValidateSourceValueWithEnv
+	}
+	if group != "schema" || sourceFlag == "" || !project.projectLoaded || project.projectFlags.envName == "" {
 		return verb.flags, nil
 	}
 	baseDir, err := atlasProjectConfigBaseDir(project.projectFlags)
@@ -2259,12 +2271,38 @@ func atlasEnvAwareSourceFlags(
 	}
 	out := slices.Clone(verb.flags)
 	for i := range out {
-		if out[i].Name != "url" {
+		if out[i].Name != sourceFlag {
 			continue
 		}
-		out[i].MapValue = atlasSchemaTestSourceValueWithEnv(projectEnv)
+		out[i].MapValue = mapper(projectEnv)
 	}
 	return out, nil
+}
+
+// atlasSchemaValidateSourceValueWithEnv maps one --schema-file value of
+// `schema validate`, expanding an `env://` reference through the selected
+// environment into the schema file it names. Any other value is forwarded as
+// given. An environment naming several sources, or a source that is no local
+// schema file, is refused: each value forwards to one native --schema-file,
+// which reads a file.
+func atlasSchemaValidateSourceValueWithEnv(
+	projectEnv atlassource.ProjectEnv,
+) func(string) (string, error) {
+	return func(value string) (string, error) {
+		trimmed := strings.TrimSpace(value)
+		if !strings.HasPrefix(strings.ToLower(trimmed), "env://") {
+			return value, nil
+		}
+		set, err := atlassource.ClassifySet("--schema-file", []string{trimmed}, projectEnv, nil)
+		if err != nil {
+			return "", err
+		}
+		if len(set.Sources) != 1 || set.Sources[0].Kind != atlassource.KindLocalFile {
+			return "", fmt.Errorf("%q names %d desired-state sources of kind %s, and this flag forwards one schema file; "+
+				"name the schema file itself, or repeat --schema-file once for each", value, len(set.Sources), set.Kind)
+		}
+		return atlasargs.LocalDirValue(set.Sources[0].Raw)
+	}
 }
 
 // atlasSchemaTestSourceValueWithEnv maps one desired-state source URL for
