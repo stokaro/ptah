@@ -254,7 +254,7 @@ func TestSnapshotReadKeepsACompleteRead_HappyPath(t *testing.T) {
 // writes the table .tmp.inner_id.<view UUID>. system.tables lists both
 // beside the view, and the table read returns neither.
 func innerStorageTables(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
-	return viewOwnedTables(query, args, true)
+	return viewOwnedTables(query, args, []int{0, 1, 2})
 }
 
 // refreshAfterTheStorageRead is [innerStorageTables] for a refresh that
@@ -262,12 +262,13 @@ func innerStorageTables(query string, args []driver.NamedValue) (dbtest.QueryRes
 // list .tmp.inner_id.<view UUID>, and the listing of every object after it
 // does.
 func refreshAfterTheStorageRead(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
-	return viewOwnedTables(query, args, false)
+	return viewOwnedTables(query, args, []int{0, 2})
 }
 
-// viewOwnedTables answers for [innerStorageTables]; storageListsRefresh says
-// whether the view storage read lists the refresh table.
-func viewOwnedTables(query string, args []driver.NamedValue, storageListsRefresh bool) (dbtest.QueryResult, error) {
+// viewOwnedTables answers for [innerStorageTables]; storageListed holds the
+// positions in objects of the rows the view storage read lists: the inner
+// storage table, the refresh table and the view.
+func viewOwnedTables(query string, args []driver.NamedValue, storageListed []int) (dbtest.QueryResult, error) {
 	const view, storage = "6c1d4d56-0f5c-4b8e-9a51-2f0e3c1b7a10", "9f2e8a7b-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
 	statement := "CREATE MATERIALIZED VIEW analytics.user_counts UUID '" + view + "' TO INNER UUID '" + storage +
 		"' (`c` UInt64) ENGINE = MergeTree ORDER BY tuple() SETTINGS index_granularity = 8192 AS SELECT count() AS c FROM analytics.users"
@@ -278,9 +279,9 @@ func viewOwnedTables(query string, args []driver.NamedValue, storageListsRefresh
 	}
 	switch {
 	case strings.Contains(query, "toString(uuid)"):
-		storage := objects
-		if !storageListsRefresh {
-			storage = [][]driver.Value{objects[0], objects[2]}
+		storage := make([][]driver.Value, 0, len(storageListed))
+		for _, at := range storageListed {
+			storage = append(storage, objects[at])
 		}
 		return dbtest.QueryResult{Columns: []string{"name", "uuid", "engine", "create_table_query"}, Rows: storage}, nil
 	case strings.Contains(query, "SELECT name, engine FROM system.tables"):
