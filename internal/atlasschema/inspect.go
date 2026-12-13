@@ -230,7 +230,10 @@ func validateInspectSchema(ctx context.Context, schema *catalog.Database, dialec
 	if opts.ValidateSchema == nil {
 		return nil
 	}
-	model, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, schema, dialect, opts.Runtime)
+	// The validation sees the read before the selection; the views it holds no
+	// definition of are noted after the selection, from the scoped schema, so
+	// they are passed over here without a note.
+	model, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, unreadviews.Reported(nil, schema), dialect, opts.Runtime)
 	if err != nil {
 		return err
 	}
@@ -307,8 +310,9 @@ func renderInspectSchema(
 	// stokaro/ptah#1028.
 	sqlitevirtual.ReportUnclassified(opts.Diagnostics, schema)
 	// A view the read holds no definition of is in no rendered document; from
-	// the scoped schema, so a view a selector left out is not named.
-	unreadviews.Report(opts.Diagnostics, schema)
+	// the scoped schema, so a view a selector left out is not named. Inspection
+	// only reports, so it notes the view where every conversion refuses it.
+	schema = unreadviews.Reported(opts.Diagnostics, schema)
 	// From the SCOPED schema for the same reason, and it is the same failure:
 	// `--exclude conditions` removes the hypertable from the document, and a
 	// note emitted before the projection would still name it as a table the

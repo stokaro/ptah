@@ -870,7 +870,10 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.Unrea
 			if encrypted == 1 {
 				reason = encryptedViewReason
 			}
-			unread = append(unread, catalog.UnreadView{Schema: r.outputSchema(view.Schema), Name: view.Name, Reason: reason})
+			// The schema as the server names it, never elided: the record is
+			// printed in notes and refusals, where a bare name reads as a view
+			// of no schema.
+			unread = append(unread, catalog.UnreadView{Schema: view.Schema, Name: view.Name, Reason: reason})
 			continue
 		}
 		view.Body = definition.String
@@ -895,7 +898,7 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.Unrea
 // DEFINITION on it.
 const (
 	encryptedViewReason = "it is created WITH ENCRYPTION, and the server answers no definition of it"
-	hiddenViewReason    = "the connection lacks VIEW DEFINITION on it, so the server answers no definition of it"
+	hiddenViewReason    = "the connection lacks VIEW DEFINITION on it, so the server answers no definition of it; grant VIEW DEFINITION on it to read it"
 )
 
 // readSequences reads the standalone sequences the connected database declares.

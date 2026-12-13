@@ -202,6 +202,14 @@ func TestRefusalError_NamesTheRemediesOfItsCause(t *testing.T) {
 				`the refusal of that drop says how to resolve it`,
 		},
 		{
+			name: "schema-bound view the selection leaves out",
+			removal: difftypes.BlockedRemoval{Kind: difftypes.BlockedTable, Name: "dbo.t2",
+				BlockedBy: catalog.SelectionBlocker{Object: "view dbo.vr", Cause: catalog.SelectionBindingLeftOut, Pattern: "t2"}},
+			want: `cannot drop table "dbo.t2": view dbo.vr, which the selection leaves out, is created WITH SCHEMABINDING over it, ` +
+				`so the server refuses the drop while the view exists; declare the table in the desired schema to keep it, ` +
+				`drop the view first, or exclude the table (--exclude t2) to leave it alone`,
+		},
+		{
 			name: "kind an include leaves unread",
 			removal: difftypes.BlockedRemoval{Kind: difftypes.BlockedDatabase, Name: "db",
 				BlockedBy: catalog.SelectionBlocker{Object: "views", Cause: catalog.SelectionKindNotIncluded}},

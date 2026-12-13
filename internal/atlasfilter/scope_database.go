@@ -70,6 +70,7 @@ func (s *scopeSelection) projectDatabase(db *catalog.Database) (*catalog.Databas
 	}
 	out.Schemas = s.keepDatabaseSchemas(db, out, slices.Concat(extensionSchemas, features.schemas))
 	protectSchemaContents(db, db, out, s.def, s.containerPatterns, catalog.SelectionNotIncluded)
+	protectBoundTables(db, out, s.def, s.containerPatterns)
 	if len(s.selectors) > 0 {
 		for _, kind := range kindsNotIncluded(s.selectors) {
 			for _, schema := range out.Schemas {

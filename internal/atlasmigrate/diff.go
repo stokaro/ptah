@@ -634,12 +634,17 @@ func resolveDesiredState(
 		DialectFromServer: true,
 		// A --to database naming no database is read as the whole server, to
 		// match a dev server; against a dev database it is refused below.
-		ServerScope:               true,
-		DevURL:                    devURL,
-		SchemaScope:               schemaScope,
-		SchemaScopeFlag:           schemaScopeFlag,
-		RequestedSchemas:          opts.Schemas,
-		UnrequestedSchemas:        opts.UnrequestedSchemas,
+		ServerScope:        true,
+		DevURL:             devURL,
+		SchemaScope:        schemaScope,
+		SchemaScopeFlag:    schemaScopeFlag,
+		RequestedSchemas:   opts.Schemas,
+		UnrequestedSchemas: opts.UnrequestedSchemas,
+		// A --to database, or a source replayed on the dev database, refuses
+		// the views its read holds no definition of as it becomes the desired
+		// schema; one the run leaves out is not the run's to refuse.
+		Include:                   opts.Include,
+		Exclude:                   opts.Exclude,
 		ConnectTimeout:            opts.SourceConnectTimeout,
 		DevLockHeld:               true,
 		IgnoreUnknownHCLNames:     opts.IgnoreUnknownHCLNames,

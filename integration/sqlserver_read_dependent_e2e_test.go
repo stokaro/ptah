@@ -276,10 +276,11 @@ func TestDBReadSQLServerNotesAnUnreadableView_HappyPath(t *testing.T) {
 		{name: "encrypted", setup: "CREATE VIEW dbo.ve WITH ENCRYPTION AS SELECT id, n FROM dbo.t",
 			login: []string{"ALTER ROLE db_owner ADD MEMBER [%[1]s]"},
 			want: "note: 1 view this read holds no definition of, which no statement below creates: " +
-				"ve: it is created WITH ENCRYPTION, and the server answers no definition of it"},
+				"dbo.ve: it is created WITH ENCRYPTION, and the server answers no definition of it"},
 		{name: "without VIEW DEFINITION", setup: "CREATE VIEW dbo.ve AS SELECT id, n FROM dbo.t",
 			login: []string{"GRANT SELECT ON dbo.ve TO [%[1]s]", "GRANT SELECT ON dbo.t TO [%[1]s]"},
-			want:  "ve: the connection lacks VIEW DEFINITION on it, so the server answers no definition of it"},
+			want: "dbo.ve: the connection lacks VIEW DEFINITION on it, so the server answers no definition of it; " +
+				"grant VIEW DEFINITION on it to read it"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

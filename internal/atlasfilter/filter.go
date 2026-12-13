@@ -148,6 +148,7 @@ func excludeDatabase(
 		return nil, ExcludeReport{}, err
 	}
 	protectSchemaContents(schema, tablesRead, filtered, defaultSchema, state.containerPatterns, catalog.SelectionExcluded)
+	protectBoundTables(schema, filtered, defaultSchema, state.containerPatterns)
 	state.protectUnreadSchemaContents(filtered)
 	return filtered, state.report(), nil
 }
@@ -217,6 +218,14 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 	// left, and that answer has to exist before the first object is judged.
 	filtered.Schemas = s.filterSchemas(filtered.Schemas)
 	filtered.Tables = s.filterTables(filtered.Tables)
+	// Views go with the tables: an excluded view leaves with its indexes and
+	// its triggers, as an excluded table does, so the views that left have to
+	// be known before the first index or trigger is judged. Filtered later, an
+	// index on an excluded view would stay in the run, and the plan would drop
+	// it.
+	filtered.Views = s.filterViews(filtered.Views)
+	filtered.UnreadViews = s.filterUnreadViews(filtered.UnreadViews)
+	filtered.MatViews = s.filterMatViews(filtered.MatViews)
 	s.excludeObservedRowSecurity(filtered.Tables)
 	s.noteOwnedObjectSelectors(filtered.FeatureObjects)
 	filtered.FeatureObjects, filtered.FeatureCoverage, err = bindings.Select(filtered.FeatureObjects, filtered.FeatureCoverage, func(schema, table string) bool {
@@ -248,9 +257,6 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 		return nil, err
 	}
 	filtered.Functions = s.filterFunctions(filtered.Functions)
-	filtered.Views = s.filterViews(filtered.Views)
-	filtered.UnreadViews = s.filterUnreadViews(filtered.UnreadViews)
-	filtered.MatViews = s.filterMatViews(filtered.MatViews)
 	filtered.Triggers = s.filterTriggers(filtered.Triggers)
 	filtered.RLSPolicies = s.filterRLSPolicies(filtered.RLSPolicies)
 	filtered.Roles = s.filterRoles(filtered.Roles)
@@ -1633,11 +1639,17 @@ func (s *exclusionState) filterViews(views []catalog.View) []catalog.View {
 
 // filterUnreadViews leaves out a view the read holds no definition of where a
 // selector leaves out a view of that name, as [exclusionState.filterViews]
-// leaves out one it read: the run is then not about the view, and the
-// comparison's refusal of an unread view does not reach it.
+// leaves out one it read, together with its indexes and triggers: the run is
+// then not about the view, and the refusal of an unread view does not reach
+// it. Kept, an INSTEAD OF trigger of an excluded view would be planned for a
+// drop.
 func (s *exclusionState) filterUnreadViews(views []catalog.UnreadView) []catalog.UnreadView {
 	return keep(views, func(view catalog.UnreadView) bool {
-		return !s.matches("view", s.nameCandidates(view.Schema, view.Name)...) && !s.schemaExcluded(view.Schema)
+		if s.matches("view", s.nameCandidates(view.Schema, view.Name)...) || s.schemaExcluded(view.Schema) {
+			s.excludeTable(view.Schema, view.Name)
+			return false
+		}
+		return true
 	})
 }
 

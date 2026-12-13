@@ -37,23 +37,32 @@ func unreadViewDesired(views ...schemamodel.View) *schemamodel.Database {
 // whether the view matches nor what a plan would replace.
 func TestCompareUnreadViews_FailurePath(t *testing.T) {
 	encrypted := catalog.UnreadView{Schema: "dbo", Name: "ve", Reason: "it is created WITH ENCRYPTION, and the server answers no definition of it"}
+	hidden := catalog.UnreadView{Schema: "rpt", Name: "vh", Reason: "the connection lacks VIEW DEFINITION on it"}
 	tests := []struct {
 		name    string
 		desired *schemamodel.Database
+		unread  []catalog.UnreadView
+		want    string
 	}{
-		{name: "an undeclared view", desired: unreadViewDesired()},
-		{name: "a declared view", desired: unreadViewDesired(schemamodel.View{Name: "dbo.ve", Body: "SELECT id FROM dbo.t"})},
+		{name: "an undeclared view", desired: unreadViewDesired(), unread: []catalog.UnreadView{encrypted},
+			want: `.*the read holds no definition of view dbo\.ve: it is created WITH ENCRYPTION, and the server answers no definition of it\. ` +
+				`A comparison cannot tell whether the view matches the desired schema, and a schema, checkpoint or model made from the ` +
+				`read would leave it out, so the command refuses the read; exclude it from the run where the command takes a selection`},
+		{name: "a declared view", desired: unreadViewDesired(schemamodel.View{Name: "dbo.ve", Body: "SELECT id FROM dbo.t"}),
+			unread: []catalog.UnreadView{encrypted}, want: `.*the read holds no definition of view dbo\.ve: .*`},
+		{name: "two views", desired: unreadViewDesired(), unread: []catalog.UnreadView{encrypted, hidden},
+			want: `.*the read holds no definition of 2 views: dbo\.ve: it is created WITH ENCRYPTION, and the server answers no ` +
+				`definition of it; rpt\.vh: the connection lacks VIEW DEFINITION on it\. .*`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff, err := schemadiff.CompareWithDialect(c.Context(), test.desired, unreadViewCurrent(encrypted), "sqlserver",
+			diff, err := schemadiff.CompareWithDialect(c.Context(), test.desired, unreadViewCurrent(test.unread...), "sqlserver",
 				must.Must(builtin.New()))
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-			c.Assert(err, qt.ErrorMatches, `.*view dbo\.ve: it is created WITH ENCRYPTION, and the server answers no definition of it; `+
-				`a comparison cannot tell whether the view matches the desired schema, so exclude it from the run`)
+			c.Assert(err, qt.ErrorMatches, test.want)
 			c.Assert(diff, qt.IsNil)
 		})
 	}

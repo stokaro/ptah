@@ -29,6 +29,7 @@ import (
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/reservedstorage"
 	"ptah.run/internal/uniquename"
+	"ptah.run/internal/unreadviews"
 )
 
 // ConvertDBSchemaToGoSchema converts a database schema to goschema format
@@ -45,12 +46,21 @@ import (
 // by runtime, whose column rules read back the defaults its catalog reports.
 // Feature conversion runs as a batch and propagates cancellation and service
 // errors without publishing a partial schema.
+//
+// A read holding a view it has no definition of ([catalog.Database.UnreadViews])
+// is refused with [unreadviews.Refusal], naming every such view: the schema
+// would leave the view out, so a comparison that reaches it would drop the
+// view, and a checkpoint or a generated model would lose it. A caller that
+// only reports passes the read through [unreadviews.Reported] first.
 func ConvertDBSchemaToGoSchema(ctx context.Context, dbSchema *catalog.Database, dialect string, runtime Runtime) (*schemamodel.Database, error) {
 	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
 		return nil, err
 	}
 	if dbSchema == nil {
 		dbSchema = &catalog.Database{}
+	}
+	if err := unreadviews.Refusal(dbSchema, dialect); err != nil {
+		return nil, err
 	}
 	// A read that reports stored names becomes a schema whose names address
 	// the same objects: on Oracle a table stored as orders was created quoted,

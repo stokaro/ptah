@@ -29,6 +29,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpublication"
+	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/chpolicyexport"
@@ -52,6 +53,7 @@ import (
 	"ptah.run/internal/schemaselection"
 	"ptah.run/internal/sourcereaders"
 	"ptah.run/internal/sqlschema"
+	"ptah.run/internal/unreadviews"
 	"ptah.run/internal/urlname"
 	"ptah.run/internal/valuecontext"
 	"ptah.run/migration/migrationfile"
@@ -158,6 +160,21 @@ type ResolveOptions struct {
 	// universe that was never introspected selects nothing, and nothing is
 	// indistinguishable from an empty database.
 	Schemas []string
+	// Include and Exclude are the run's include and exclude selectors. A
+	// database source, and a source replayed on the dev database, applies them
+	// to the views its read holds no definition of before the read becomes the
+	// desired schema (see [atlasfilter.UnreadViewsKept]), because that
+	// conversion refuses every such view the read still holds, and a view the
+	// run leaves out is not the run's to refuse. The rest of the selection is
+	// the caller's, on [State.DB] and [State.Schema]. Empty keeps every such
+	// view, so a caller that passes no selection refuses too much rather than
+	// losing a view.
+	Include, Exclude []string
+	// ReportsUnreadViews is set by a caller that only reads and reports and
+	// writes nothing derived from the state: the views a read holds no
+	// definition of are passed over rather than refused, and kept in
+	// [State.DB] for the caller's note (see [unreadviews.Reported]).
+	ReportsUnreadViews bool
 	// IgnoreUnknownHCLNames accepts and drops schema-HCL names Ptah does not
 	// model instead of refusing the file. Off by default: it belongs to the
 	// Atlas-compatible command tree, which reads files written for another
@@ -579,7 +596,11 @@ func (s Set) resolveDatabase(ctx context.Context, opts ResolveOptions, finish Ho
 			return err
 		}
 	}
-	desired, err := DesiredFromRead(ctx, schema, conn.Info().Dialect, opts.Runtime)
+	convertible, err := opts.convertibleRead(schema, conn.Info())
+	if err != nil {
+		return fmt.Errorf("select %s database schema: %w", s.Flag, err)
+	}
+	desired, err := DesiredFromRead(ctx, convertible, conn.Info().Dialect, opts.Runtime)
 	if err != nil {
 		return fmt.Errorf("convert %s database schema: %w", s.Flag, err)
 	}
@@ -781,7 +802,11 @@ func (s Set) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, op
 			return State{}, err
 		}
 	}
-	desired, err := DesiredFromRead(ctx, schema, conn.Info().Dialect, opts.Runtime)
+	convertible, err := opts.convertibleRead(schema, conn.Info())
+	if err != nil {
+		return State{}, fmt.Errorf("select dev database schema: %w", err)
+	}
+	desired, err := DesiredFromRead(ctx, convertible, conn.Info().Dialect, opts.Runtime)
 	if err != nil {
 		return State{}, fmt.Errorf("convert dev database schema: %w", err)
 	}
@@ -794,6 +819,37 @@ func (s Set) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, op
 		NameFolding:   conn.Info().NameFolding,
 		Address:       conn.Info().URL,
 	}, nil
+}
+
+// convertibleRead is the read a database-backed source turns into its desired
+// schema: read itself, with only the views it holds no definition of that the
+// run's selection keeps, or with none for a caller that only reports. The
+// conversion refuses every such view left; [State.DB] keeps them all, for the
+// caller's selection and note.
+func (opts ResolveOptions) convertibleRead(read *catalog.Database, info catalog.ServerInfo) (*catalog.Database, error) {
+	if read == nil || len(read.UnreadViews) == 0 {
+		return read, nil
+	}
+	if opts.ReportsUnreadViews {
+		return unreadviews.Reported(nil, read), nil
+	}
+	if len(opts.Include) == 0 && len(opts.Exclude) == 0 {
+		return read, nil
+	}
+	kept, err := atlasfilter.UnreadViewsKept(read, atlasfilter.Scope{
+		Include:       opts.Include,
+		Exclude:       opts.Exclude,
+		DefaultSchema: cmp.Or(info.Schema, schemaselection.DialectDefault(info.Dialect)),
+		Dialect:       info.Dialect,
+		NameFolding:   info.NameFolding,
+		Selections:    opts.Runtime.Selections(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	selected := *read
+	selected.UnreadViews = kept
+	return &selected, nil
 }
 
 // DesiredFromRead is the desired form of a database read: the schema a

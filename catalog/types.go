@@ -312,10 +312,18 @@ type Database struct {
 	UnreadTables []UnreadTable `json:"-"`
 
 	// UnreadViews lists the views this read found and holds no definition of,
-	// each with the reader's reason ([UnreadView]). A view named here is one
-	// the database holds and [Database.Views] leaves out, so a document made
-	// from this read names nothing about it, and a comparison refuses a read
-	// that still holds one after the run's selection.
+	// each with the reader's reason ([UnreadView]); nil means none. The SQL
+	// Server reader fills it, for a view created WITH ENCRYPTION and for one
+	// the connection lacks VIEW DEFINITION on; no other reader does. A view
+	// named here is one the database holds and [Database.Views] leaves out.
+	//
+	// A read holding one fails closed: every consumer that turns the read into
+	// something else refuses while the list is not empty after the run's
+	// selection, naming every view. That covers the conversion into a desired
+	// schema, which a comparison, a checkpoint and a generated model all go
+	// through, and the current side of a comparison. Only a consumer that
+	// reads and reports, and writes nothing derived from the database, goes on,
+	// with a note naming each view.
 	//
 	// It is a fact about the read and the connection, not part of the
 	// description, so it is never serialized. Unlike [Database.UnreadTables],

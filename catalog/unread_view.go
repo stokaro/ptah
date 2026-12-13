@@ -4,11 +4,11 @@ package catalog
 // reason the reader gave: SQL Server answers none for a view created WITH
 // ENCRYPTION, or for one the connection holds no VIEW DEFINITION on. The view
 // exists, so its absence from [Database.Views] is not the absence of a view.
-// A comparison refuses a read that still holds one after the run's selection,
-// since it can neither tell whether the view matches a declaration nor
-// replace it; a selection can leave it out, as it leaves out any view.
+// A read holding one fails closed, as [Database.UnreadViews] says; a
+// selection can leave it out, as it leaves out any view.
 type UnreadView struct {
-	// Schema is the schema the view is defined in, as the read names it.
+	// Schema is the schema the view is defined in, as the server names it,
+	// the default schema included.
 	Schema string `json:"schema"`
 	// Name is the view's name.
 	Name string `json:"name"`

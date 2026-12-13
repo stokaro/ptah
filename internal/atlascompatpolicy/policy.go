@@ -36,6 +36,7 @@ import (
 	"ptah.run/internal/providercatalog"
 	"ptah.run/internal/ptahdirective"
 	"ptah.run/internal/schemaselection"
+	"ptah.run/internal/unreadviews"
 	migrationlint "ptah.run/migration/lint"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
@@ -150,7 +151,9 @@ func (p Policy) PrepareInspectedSchema(ctx context.Context, current *catalog.Dat
 		return current, nil
 	}
 	inspected := dbSchemaWithoutInspectedPostgresBaselines(current)
-	model, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, inspected, dialect, runtime)
+	// Inspection notes the views the read holds no definition of after its
+	// selection; this validation passes over them.
+	model, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, unreadviews.Reported(nil, inspected), dialect, runtime)
 	if err != nil {
 		return nil, err
 	}

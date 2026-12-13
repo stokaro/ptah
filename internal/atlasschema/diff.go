@@ -305,6 +305,11 @@ func DiffReportingChanges(ctx context.Context, opts DiffOptions) (atlasreport.Sc
 		// requested schema, so the diff answers "synced" for a database it
 		// never looked at.
 		Schemas: opts.Schemas,
+		// A database side refuses the views its read holds no definition of
+		// as it becomes a desired schema, and one the run leaves out is not
+		// the run's to refuse.
+		Include: opts.Include,
+		Exclude: slices.Concat(opts.Exclude, opts.ImplicitExclude),
 		// Two databases are compared as they are, a MySQL-family server as
 		// the whole server, and so is a database beside a dev server, which
 		// compares whole servers too (stokaro/ptah#3885). Beside a dev
