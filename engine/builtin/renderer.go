@@ -1671,6 +1671,9 @@ func orderedCreateStatements(
 	if err != nil {
 		return nil, err
 	}
+	if err := validateConstraintTables(database, dialect); err != nil {
+		return nil, err
+	}
 	lowering := builtinlowering.ForTarget(ctx, runtime, dialect, caps)
 	lowering.DatabasePath = request.DatabasePath
 	err = modelast.WalkDatabase(database, dialect, func(node ast.Node) error {
@@ -1763,9 +1766,6 @@ func prepareDatabaseForRendering(
 		if err != nil {
 			return schemamodel.Database{}, err
 		}
-	}
-	if err := validateConstraintTables(prepared, dialect); err != nil {
-		return schemamodel.Database{}, err
 	}
 	constraintKeys, err := prepareForeignKeyConstraints(prepared.Constraints, dialect, caps)
 	if err != nil {
@@ -3324,6 +3324,10 @@ func referencesUndescribedSchema(database schemamodel.Database, dialect, referen
 // sources before the render, so a table another source declares is found.
 // The foreign key validation refuses a foreign key in its own words, so it is
 // left to it.
+//
+// It belongs to a render of the whole schema alone. A schema validation is
+// also asked of a rollback's target, which holds what the plan changes and may
+// leave a constraint's table out.
 func validateConstraintTables(database schemamodel.Database, dialect string) error {
 	for _, constraint := range database.Constraints {
 		if constraint.Table == "" || schemaprep.IsForeignKeyConstraint(constraint) ||
