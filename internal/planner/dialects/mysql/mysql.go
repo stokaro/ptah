@@ -2928,7 +2928,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// the plan declares takes, ahead of the views; see
 	// [Planner.checksDroppedAhead].
 	checksAhead := p.checksDroppedAhead(diff)
-	result = p.dropChecksAhead(result, diff, checksAhead)
+	result = p.dropChecksAhead(result, diff, checksAhead, checks.dropped)
 	windows := featurehost.Windows{Creation: len(result), Release: p.releaseWindow(prerequisiteCreation)}
 
 	// 4.4. Drop each table a view takes the name of, with the foreign keys the

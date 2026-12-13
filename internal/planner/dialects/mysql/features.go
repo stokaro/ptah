@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -578,11 +579,15 @@ func listedPrimaryKey(constraint catalog.Constraint) bool {
 	return strings.EqualFold(strings.TrimSpace(constraint.Type), "PRIMARY KEY") && strings.TrimSpace(constraint.Name) != ""
 }
 
-// checksDroppedAhead answers the CHECKs diff removes from a table it keeps
-// and does not add back, whose name a feature object of the desired schema
-// holds in the object namespace of the table's schema, on a target that keeps
-// constraints in that namespace. A holder declared without a schema is in the
-// default one. [Planner.dropChecksAhead] drops them ahead of the views and the
+// checksDroppedAhead answers the CHECKs diff removes from a table it keeps,
+// whose name a feature object of the desired schema holds in the object
+// namespace of the table's schema, on a target that keeps constraints in that
+// namespace. A holder declared without a schema is in the default one. A
+// CHECK of a table the plan drops goes with its table: the comparison lists
+// it among the removals too, and dropped ahead it adds a DROP CONSTRAINT the
+// DROP TABLE makes needless. A CHECK the plan adds back under its name needs
+// no case of its own, because the declaration check refuses a declared
+// synonym or security policy beside a declared constraint of its name. [Planner.dropChecksAhead] drops them ahead of the views and the
 // feature creations, and the reclaim window does not wait for them
 // ([constraintNamesFreed]). A CHECK has no dependents, so its drop may run
 // that early. Dropped with the other constraint removals,
@@ -599,10 +604,6 @@ func (p *Planner) checksDroppedAhead(diff *difftypes.SchemaDiff) map[constraintH
 		return nil
 	}
 	builder := objectidentity.NewBuilder(diff.EffectiveIdentifierSemantics(p.targetDialect()))
-	readded := make(map[constraintHostKey]bool, len(diff.ConstraintsAdded))
-	for _, add := range diff.ConstraintsAdded {
-		readded[add.Identity] = true
-	}
 	dropped := make(map[string]bool, len(diff.TablesRemoved))
 	for _, name := range diff.TablesRemoved.Names() {
 		dropped[strings.ToLower(name)] = true
@@ -610,7 +611,7 @@ func (p *Planner) checksDroppedAhead(diff *difftypes.SchemaDiff) map[constraintH
 	ahead := make(map[constraintHostKey]struct{})
 	for _, removal := range diff.ConstraintsRemoved {
 		if !strings.EqualFold(strings.TrimSpace(removal.Type), "CHECK") || removal.TableName == "" ||
-			readded[removal.Identity] || dropped[strings.ToLower(removal.TableName)] {
+			dropped[strings.ToLower(removal.TableName)] {
 			continue
 		}
 		names := newSchemaNames(builder)
@@ -626,13 +627,20 @@ func (p *Planner) checksDroppedAhead(diff *difftypes.SchemaDiff) map[constraintH
 }
 
 // dropChecksAhead appends the drop of each CHECK of diff that ahead lists
-// ([Planner.checksDroppedAhead]), in the order the diff lists them.
-func (p *Planner) dropChecksAhead(result []ast.Node, diff *difftypes.SchemaDiff, ahead map[constraintHostKey]struct{}) []ast.Node {
+// ([Planner.checksDroppedAhead]), in the order the diff lists them, and
+// leaves out each one already lists: a CHECK over a column whose type or
+// collation changes is dropped ahead of the column change
+// ([Planner.planColumnChangeChecks]), earlier still. Dropped here too, it ran
+// a second DROP CONSTRAINT IF EXISTS that found nothing.
+func (p *Planner) dropChecksAhead(result []ast.Node, diff *difftypes.SchemaDiff, ahead, already map[constraintHostKey]struct{}) []ast.Node {
 	if len(ahead) == 0 {
 		return result
 	}
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
-	dropped := make(map[constraintHostKey]struct{}, len(ahead))
+	dropped := maps.Clone(already)
+	if dropped == nil {
+		dropped = make(map[constraintHostKey]struct{}, len(ahead))
+	}
 	for _, removal := range diff.ConstraintsRemoved {
 		if _, early := ahead[removal.Identity]; early {
 			result = p.appendScopedDrop(result, removal, dropped, semantics)

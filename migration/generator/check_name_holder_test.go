@@ -490,3 +490,41 @@ func TestSQLServerSynonymReadByAViewTakingTheNameOfATable_FailurePath(t *testing
 		`so no order creates synonym dbo\.s before its reader; make the change in two migrations, the first removing what holds the name and the second creating synonym dbo\.s`)
 	c.Assert(plan, qt.IsNil)
 }
+
+// TestSQLServerCheckDroppedAheadOnceUnderATypeChange_HappyPath widens n under
+// the CHECK s, which the declaration drops for a synonym s that a new view v
+// reads. The column change drops the CHECK ahead of itself, ahead of the
+// views, so the plan drops it once. Dropped again ahead of the views, it ran a
+// second ALTER TABLE [dbo].[t] DROP CONSTRAINT IF EXISTS [s], harmless only
+// because of IF EXISTS (stokaro/ptah#7465).
+func TestSQLServerCheckDroppedAheadOnceUnderATypeChange_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := keyedTables("u", "t")
+	current.Constraints = append(current.Constraints, catalog.Constraint{Name: "s", TableName: "t", Type: "CHECK", ColumnName: "n", ColumnNames: []string{"n"}, CheckClause: new("([n]>(0))")})
+	desired := synonymsOf(keyedDeclaration("u", "t"), "s")
+	desired.Fields[3].Type = "bigint"
+	desired.Views = []schemamodel.View{{Name: "v", Body: "SELECT id FROM dbo.s"}}
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(desired.Fields[3].StructName+"."+desired.Fields[3].Name, qt.Equals, "t.n")
+	c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop s", "alter n", "create synonym .s", "create view v"})
+	c.Assert(holderAndViewStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop synonym .s", "alter n", "add s", "drop view v"})
+}
+
+// TestSQLServerCheckOfADroppedTableGoesWithItsTable_HappyPath drops the table
+// x, whose CHECK s gives up its name to a declared synonym s. The comparison
+// lists the CHECK among the removals, but it goes with its table, and the
+// synonym follows the table's drop. Dropped ahead of the views, as a CHECK of
+// a kept table is, it would add an ALTER TABLE [x] DROP CONSTRAINT [s] that
+// the DROP TABLE makes needless.
+func TestSQLServerCheckOfADroppedTableGoesWithItsTable_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := keyedTables("u", "x")
+	current.Constraints = append(current.Constraints, catalog.Constraint{Name: "s", TableName: "x", Type: "CHECK", ColumnName: "n", ColumnNames: []string{"n"}, CheckClause: new("([n]>(0))")})
+
+	plan := planBothWays(c, platform.SQLServer, synonymsOf(keyedDeclaration("u"), "s"), current)
+
+	c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop table x", "create synonym .s"})
+	c.Assert(holderAndViewStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop synonym .s", "create table x", "add s"})
+}
