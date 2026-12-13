@@ -162,10 +162,11 @@ func TestCompare_PostgreSQLCompoundCheck_AnotherCondition(t *testing.T) {
 // TestCompare_PostgreSQLListOverCastElements_HappyPath compares a declared IN
 // with what PostgreSQL 18.1 stores for it on a column whose type makes the
 // server cast each element, or the column, measured with pg_get_constraintdef.
-// The cast is not in the declaration, and taking it away would read
-// i IN (1.5::int, 2.5::int) as i IN (1.5, 2.5), so the pair is not compared
-// and nothing is planned. Compared, the CHECK is dropped and added again on
-// every run (stokaro/ptah#7357).
+// The cast is not in the declaration, and taking it away to call two lists one
+// would read i IN (1.5::int, 2.5::int) as i IN (1.5, 2.5), so a pair whose
+// lists are one without the casts is not compared and nothing is planned.
+// Compared with the casts, the CHECK is dropped and added again on every run
+// (stokaro/ptah#7357).
 func TestCompare_PostgreSQLListOverCastElements_HappyPath(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -229,6 +230,79 @@ func TestCompare_PostgreSQLListOverCastElements_HappyPath(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
 			c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
+		})
+	}
+}
+
+// TestCompare_PostgreSQLListOverCastElements_AnotherList is the control of
+// [TestCompare_PostgreSQLListOverCastElements_HappyPath]: a declared list that
+// differs from the stored one in an element, with the casts PostgreSQL 18 and
+// CockroachDB 26.4 add to each element or to the column, plans the CHECK
+// again. Read with the casts, the two lists said nothing about each other,
+// and the change was not planned (stokaro/ptah#7435).
+func TestCompare_PostgreSQLListOverCastElements_AnotherList(t *testing.T) {
+	tests := []struct {
+		name         string
+		declaredType string
+		heldType     string
+		udt          string
+		declared     string
+		stored       string
+	}{
+		{
+			name: "numeric", declaredType: "NUMERIC", heldType: "numeric", udt: "numeric",
+			declared: "x IN (1, 3)", stored: "(x = ANY (ARRAY[(1)::numeric, (2)::numeric]))",
+		},
+		{
+			name: "char(n)", declaredType: "CHAR(3)", heldType: "character", udt: "bpchar",
+			declared: "x IN ('a', 'c')", stored: "(x = ANY (ARRAY['a'::bpchar, 'b'::bpchar]))",
+		},
+		{
+			name: "varchar", declaredType: "VARCHAR(5)", heldType: "character varying", udt: "varchar",
+			declared: "x IN ('a', 'c')",
+			stored:   "((x)::text = ANY ((ARRAY['a'::character varying, 'b'::character varying])::text[]))",
+		},
+		{
+			name: "an enum", declaredType: "mood", heldType: "USER-DEFINED", udt: "mood",
+			declared: "x IN ('a', 'c')", stored: "(x = ANY (ARRAY['a'::mood, 'b'::mood]))",
+		},
+		{
+			name: "an enum on CockroachDB", declaredType: "mood", heldType: "USER-DEFINED", udt: "mood",
+			declared: "x IN ('a', 'c')", stored: "(x IN ('a'::public.mood, 'b'::public.mood))",
+		},
+		{
+			name: "char(n) on CockroachDB", declaredType: "CHAR(3)", heldType: "character", udt: "bpchar",
+			declared: "x IN ('a', 'c')", stored: "(x IN ('a'::text, 'b'::text))",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			declared := &schemamodel.Database{
+				Tables: []schemamodel.Table{{StructName: "typed", Name: "typed"}},
+				Fields: []schemamodel.Field{
+					{StructName: "typed", Name: "id", Type: "INTEGER", Primary: true},
+					{StructName: "typed", Name: "x", Type: test.declaredType, Nullable: true},
+				},
+				Constraints: []schemamodel.Constraint{{
+					StructName: "typed", Name: "ck", Type: "CHECK", Table: "typed", CheckExpression: test.declared,
+				}},
+			}
+			held := &catalog.Database{
+				Tables: []catalog.Table{{Name: "typed", Schema: "public", Type: "BASE TABLE", Columns: []catalog.Column{
+					{Name: "id", DataType: "integer", UDTName: "int4", IsNullable: "NO", IsPrimaryKey: true},
+					{Name: "x", DataType: test.heldType, UDTName: test.udt, IsNullable: "YES"},
+				}}},
+				Constraints: []catalog.Constraint{{
+					Name: "ck", TableName: "typed", Schema: "public", Type: "CHECK", CheckClause: new(test.stored),
+				}},
+			}
+
+			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), declared, held, postgresInfo(), nil, must.Must(builtin.New()))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.ConstraintsAdded, qt.HasLen, 1)
+			c.Assert(diff.ConstraintsRemoved, qt.HasLen, 1)
 		})
 	}
 }

@@ -47,8 +47,13 @@ func expressionsGroupAlike(left, right, dialect string) bool {
 // expressionsGrouped reads two expressions by the operator precedence
 // dialect's descriptor names, and reports whether they are then the same
 // operations, and whether two keys that differ say the expressions differ:
-// both read, and neither holds a cast. A cast the server added to one side
-// cannot be taken away to compare the rest; see [precedence.Read].
+// both read, and either neither holds a cast or the two differ with every
+// cast taken away ([precedence.ReadWithoutCasts]). A cast the server added
+// to one side cannot be taken away to say two keys are one, since a cast may
+// change a value; see [precedence.Read]. Two keys that differ in more than
+// a cast differ whatever the casts do: PostgreSQL 18 stores n IN (1, 3) on a
+// numeric column as (n = ANY (ARRAY[(1)::numeric, (3)::numeric])), which
+// differs from n IN (1, 2) without its casts too (stokaro/ptah#7435).
 func expressionsGrouped(left, right, dialect string) (alike, decides bool) {
 	scheme := comparisonOf(dialect).OperatorPrecedence
 	if scheme == "" {
@@ -57,6 +62,13 @@ func expressionsGrouped(left, right, dialect string) (alike, decides bool) {
 	lexing := dialectlexer.Options(dialect)
 	groupedLeft, leftCasts, leftRead := precedence.Read(left, scheme, lexing)
 	groupedRight, rightCasts, rightRead := precedence.Read(right, scheme, lexing)
-	read := leftRead && rightRead
-	return read && groupedLeft == groupedRight, read && !leftCasts && !rightCasts
+	if !leftRead || !rightRead {
+		return false, false
+	}
+	if groupedLeft == groupedRight || !leftCasts && !rightCasts {
+		return groupedLeft == groupedRight, true
+	}
+	bareLeft, _ := precedence.ReadWithoutCasts(left, scheme, lexing)
+	bareRight, _ := precedence.ReadWithoutCasts(right, scheme, lexing)
+	return false, bareLeft != bareRight
 }

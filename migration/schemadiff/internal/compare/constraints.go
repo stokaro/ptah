@@ -808,9 +808,9 @@ func checkConstraintChanged(
 		// PostgreSQL stores IN over a list as = ANY (ARRAY[...]). Read by the
 		// dialect's operator precedence the two are compared, so a changed
 		// list is planned. A pair it cannot read stays uncompared, and so does
-		// one where a key holds a cast: on a numeric or char(n) column the
-		// server casts each element, (1)::numeric, 'a'::bpchar, which the
-		// declaration does not write.
+		// one where a key holds a cast and the two are one list without the
+		// casts: on a numeric or char(n) column the server casts each element,
+		// (1)::numeric, 'a'::bpchar, which the declaration does not write.
 		alike, decides := expressionsGrouped(genConstraint.CheckExpression, dbClause, dialect)
 		return decides && !alike
 	}

@@ -181,3 +181,43 @@ FROM pg_constraint WHERE contype = 'c' AND conrelid = 'accounts'::regclass`)
 	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
 	c.Assert(planned.Stdout, qt.Equals, "Schemas are synced, no changes to be made.\n")
 }
+
+// listOverCastElementsStored is what each engine stores for the CHECKs of
+// [listOverCastElementsDeclared], read with pg_get_constraintdef.
+var listOverCastElementsStored = map[string]string{
+	"PostgreSQL": "CONSTRAINT c_listed CHECK ((c = ANY (ARRAY['a'::bpchar, 'b'::bpchar]))), " +
+		"CONSTRAINT n_listed CHECK ((n = ANY (ARRAY[(1)::numeric, (2)::numeric])))",
+	"CockroachDB": "CONSTRAINT c_listed CHECK ((c IN ('a'::text, 'b'::text))), CONSTRAINT n_listed CHECK ((n IN (1, 2)))",
+}
+
+// TestSchemaDiffPlansAChangedListOverCastElementsE2E builds the declared table,
+// writes what the engine stores for each CHECK into a file, as schema inspect
+// writes it, and diffs that file against a declaration whose lists differ in
+// one element. Both CHECKs are planned again. Read with the casts the server
+// adds to each element, the two lists said nothing about each other, and a
+// changed list was not planned. The same stored file against the unchanged
+// declaration plans nothing (stokaro/ptah#7435).
+func TestSchemaDiffPlansAChangedListOverCastElementsE2E(t *testing.T) {
+	for _, engine := range replayCleanupEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := declaredSchemaTarget(c, engine.engine)
+			execPostgresFamilySQL(c, c.Context(), target, listOverCastElementsDeclared)
+			stored := respelledCatalogAnswer(c, target, `SELECT string_agg('CONSTRAINT ' || conname || ' ' || pg_get_constraintdef(oid), ', ' ORDER BY conname)
+FROM pg_constraint WHERE contype = 'c' AND conrelid = 'accounts'::regclass`)
+			held := writeDeclaredSchemaFile(c, "held.sql", "CREATE TABLE accounts (id int PRIMARY KEY, n numeric, c char(3), "+stored+");\n")
+			changed := writeDeclaredSchemaFile(c, "changed.sql", strings.NewReplacer("(1, 2)", "(1, 3)", "('a', 'b')", "('a', 'c')").Replace(listOverCastElementsDeclared))
+			unchanged := writeDeclaredSchemaFile(c, "schema.sql", listOverCastElementsDeclared)
+
+			planned := runPtahIn(c, "schema", "diff", "--from", held, "--to", changed, "--dev-url", declaredSchemaTarget(c, engine.engine))
+			synced := runPtahIn(c, "schema", "diff", "--from", held, "--to", unchanged, "--dev-url", declaredSchemaTarget(c, engine.engine))
+
+			c.Assert(stored, qt.Equals, listOverCastElementsStored[engine.name])
+			c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
+			c.Assert(planned.Stdout, qt.Contains, `ADD CONSTRAINT "n_listed" CHECK (n IN (1, 3))`)
+			c.Assert(planned.Stdout, qt.Contains, `ADD CONSTRAINT "c_listed" CHECK (c IN ('a', 'c'))`)
+			c.Assert(synced.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", synced.Stdout, synced.Stderr))
+			c.Assert(synced.Stdout, qt.Equals, "Schemas are synced, no changes to be made.\n")
+		})
+	}
+}
