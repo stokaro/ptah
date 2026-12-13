@@ -52,6 +52,7 @@ import (
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/devlock"
 	"ptah.run/internal/execpolicy"
+	"ptah.run/internal/fileurl"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/providerurl"
@@ -917,7 +918,7 @@ func (e ProjectEnv) schemaStorage() atlasregistry.Storage {
 // as one (stokaro/ptah#4061).
 func EnvSourceIsLocal(value string) bool {
 	base, _, _ := strings.Cut(strings.TrimSpace(value), "?")
-	return !strings.Contains(base, "://") || strings.HasPrefix(base, "file://")
+	return !strings.Contains(base, "://") || fileurl.Is(base)
 }
 
 func classifyEnvValue(value, baseDir string, databaseTargets map[string]string, storage atlasregistry.Storage) (Source, error) {

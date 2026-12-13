@@ -32,6 +32,7 @@ import (
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/envbool"
+	"ptah.run/internal/fileurl"
 	"ptah.run/internal/mssqlstorage"
 	"ptah.run/internal/providercatalog"
 	"ptah.run/internal/ptahdirective"
@@ -490,7 +491,7 @@ func (p Policy) ValidateLocalSchemaSource(source string) error {
 		return nil
 	}
 	cleaned := strings.TrimSpace(source)
-	if localPath, ok := strings.CutPrefix(cleaned, "file://"); ok {
+	if localPath, ok := fileurl.Cut(cleaned); ok {
 		cleaned = localPath
 		if end := strings.IndexAny(cleaned, "?#"); end >= 0 {
 			cleaned = cleaned[:end]

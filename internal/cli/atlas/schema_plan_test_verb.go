@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/testexternal"
 	"ptah.run/internal/devdocker"
+	"ptah.run/internal/fileurl"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/dbtest"
@@ -303,7 +304,7 @@ func atlasPlanTestTxMode(path string, plan atlasschema.PlanFile) (migrator.Migra
 // than making a typo.
 func atlasPlanTestLocalPath(dir, url, block string) (string, error) {
 	trimmed := strings.TrimSpace(url)
-	if strings.Contains(trimmed, "://") && !strings.HasPrefix(trimmed, "file://") {
+	if strings.Contains(trimmed, "://") && !fileurl.Is(trimmed) {
 		return "", fmt.Errorf(
 			"%s block url %q: only file:// URLs are supported; Ptah has no plan registry", block, url)
 	}

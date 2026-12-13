@@ -30,6 +30,7 @@ import (
 	"strings"
 
 	"ptah.run/atlascompat"
+	"ptah.run/internal/fileurl"
 	"ptah.run/internal/fsnapshot"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/liquibaserun"
@@ -923,10 +924,10 @@ func parseLocalDirURL(raw string) (localDirURL, error) {
 	if err != nil {
 		return localDirURL{}, err
 	}
-	if strings.Contains(base, "://") && !strings.HasPrefix(base, "file://") {
+	if strings.Contains(base, "://") && !fileurl.Is(base) {
 		return localDirURL{}, fmt.Errorf("only local file:// migration directories are supported")
 	}
-	dir := strings.TrimPrefix(base, "file://")
+	dir := fileurl.Trim(base)
 	if dir == "" {
 		dir = "."
 	}

@@ -11,6 +11,7 @@ import (
 
 	"ptah.run/internal/envbinding"
 	"ptah.run/internal/envbool"
+	"ptah.run/internal/fileurl"
 )
 
 // LocalDir describes a parsed local Atlas migration directory URL.
@@ -256,17 +257,6 @@ func UnsupportedFlagError(group, use string, flag Flag, displayName string) erro
 		group, use, displayName)
 }
 
-// fileScheme is the scheme and separator of a local file URL.
-const fileScheme = "file://"
-
-// IsFileURL reports whether value is a file:// URL. A URL scheme matches
-// without regard to case, as net/url parses one, so FILE://x.sql is the file
-// x.sql; [ParseLocalDir] and every caller deciding whether a value is a URL
-// ask here, so the two answers cannot part.
-func IsFileURL(value string) bool {
-	return len(value) >= len(fileScheme) && strings.EqualFold(value[:len(fileScheme)], fileScheme)
-}
-
 // LocalDirValue converts a local Atlas file:// directory URL to a native local
 // path and rejects remote migration directory URLs.
 func LocalDirValue(value string) (string, error) {
@@ -319,7 +309,7 @@ func RequireDirScheme(value string) error {
 // preserving its query parameters for command-specific validation. Plain
 // filesystem paths are preserved verbatim and do not have query semantics.
 func ParseLocalDir(value string) (LocalDir, error) {
-	if !IsFileURL(value) {
+	if !fileurl.Is(value) {
 		if strings.Contains(value, "://") {
 			return LocalDir{}, fmt.Errorf("only local file:// migration directories are supported")
 		}
@@ -330,7 +320,7 @@ func ParseLocalDir(value string) (LocalDir, error) {
 	if err != nil {
 		return LocalDir{}, fmt.Errorf("parse migration directory URL query: %w", err)
 	}
-	path := base[len(fileScheme):]
+	path := fileurl.Trim(base)
 	if path == "" {
 		return LocalDir{Query: query}, nil
 	}

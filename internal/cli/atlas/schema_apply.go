@@ -38,6 +38,7 @@ import (
 	"ptah.run/internal/devreach"
 	"ptah.run/internal/envbool"
 	"ptah.run/internal/featureselect"
+	"ptah.run/internal/fileurl"
 	"ptah.run/internal/mysqldefiner"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/pathguard"
@@ -1291,7 +1292,7 @@ func validateAtlasSchemaApplyPlanOptions(cmd *cobra.Command, opts atlasSchemaApp
 // Ptah has no plan registry, and the open replacement is a local plan file.
 func atlasSchemaApplyPlanFilePath(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
-	if strings.Contains(trimmed, "://") && !strings.HasPrefix(trimmed, "file://") {
+	if strings.Contains(trimmed, "://") && !fileurl.Is(trimmed) {
 		return "", fmt.Errorf("atlas schema apply accepts registry plan URLs like %q, but Ptah has no plan registry; "+
 			"pass a local plan file saved by `schema plan` as --plan file://<path>", raw)
 	}
