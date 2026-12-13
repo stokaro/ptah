@@ -237,14 +237,103 @@ func TestAnalyzeFS_AddedBackAfterTheTableIsReplaced_FailurePath(t *testing.T) {
 	}
 }
 
-// TestAnalyzeFS_AddedBackBesideAnotherTable_HappyPath pins that a table of
-// another name created between the drop and the add-back leaves the add-back
-// in effect.
-func TestAnalyzeFS_AddedBackBesideAnotherTable_HappyPath(t *testing.T) {
+// TestAnalyzeFS_AddedBackBesideAnotherTable_FailurePath pins that a table
+// created between the drop and the add-back keeps the drop reported, whatever
+// its name: CREATE TABLE is not on the list of statements an add-back may
+// follow, since a table created in a schema the search path reads first takes
+// the bare name over.
+func TestAnalyzeFS_AddedBackBesideAnotherTable_FailurePath(t *testing.T) {
 	c := qt.New(t)
 
 	got := analyzeAddedBackOptions(c, "ALTER TABLE t DROP CONSTRAINT t_pkey;\nCREATE TABLE audit (id int);\n"+
 		"ALTER TABLE t ADD CONSTRAINT t_pkey PRIMARY KEY (id);", readIn("postgres", "public", publicKey))
 
-	c.Assert(got, qt.IsNil)
+	c.Assert(got, qt.DeepEquals, []string{"integrity/drop-untyped-constraint"})
+}
+
+// The drop and the add-back of the primary key of t that the allowed and
+// refused statements below stand between, on PostgreSQL (publicKey) and on
+// SQL Server (unscopedKey).
+const (
+	postgresKeyDrop  = "ALTER TABLE t DROP CONSTRAINT t_pkey;\n"
+	postgresKeyAdd   = "\nALTER TABLE t ADD CONSTRAINT t_pkey PRIMARY KEY (id);"
+	sqlServerKeyDrop = "ALTER TABLE t DROP CONSTRAINT pk_t;\n"
+	sqlServerKeyAdd  = "\nALTER TABLE t ADD CONSTRAINT pk_t PRIMARY KEY (id, k);"
+)
+
+// TestAnalyzeFS_AddedBackAfterAnAllowedStatement_HappyPath pins the
+// statements an add-back may follow and still restore the drop: an ALTER
+// TABLE, an index created or dropped, a row written, a comment set, and on
+// SQL Server the lookup batch Ptah writes.
+func TestAnalyzeFS_AddedBackAfterAnAllowedStatement_HappyPath(t *testing.T) {
+	postgres, sqlServer := readIn("postgres", "public", publicKey), readIn("sqlserver", "dbo", unscopedKey)
+	tests := []struct {
+		name    string
+		options lint.Options
+		sql     string
+	}{
+		{name: "an ALTER TABLE", options: postgres, sql: postgresKeyDrop + "ALTER TABLE t ALTER COLUMN id TYPE bigint;" + postgresKeyAdd},
+		{name: "a CREATE UNIQUE INDEX", options: postgres, sql: postgresKeyDrop + "CREATE UNIQUE INDEX t_n ON t (n);" + postgresKeyAdd},
+		{name: "a DROP INDEX", options: postgres, sql: postgresKeyDrop + "DROP INDEX t_n;" + postgresKeyAdd},
+		{name: "an INSERT", options: postgres, sql: postgresKeyDrop + "INSERT INTO t (id) VALUES (1);" + postgresKeyAdd},
+		{name: "an UPDATE", options: postgres, sql: postgresKeyDrop + "UPDATE t SET n = 1;" + postgresKeyAdd},
+		{name: "a DELETE", options: postgres, sql: postgresKeyDrop + "DELETE FROM t WHERE n IS NULL;" + postgresKeyAdd},
+		{name: "a COMMENT ON", options: postgres, sql: postgresKeyDrop + "COMMENT ON TABLE t IS 'kept';" + postgresKeyAdd},
+		{
+			name: "a SQL Server comment", options: sqlServer,
+			sql: sqlServerKeyDrop + "EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'kept', @level0type = N'SCHEMA', " +
+				"@level0name = N'dbo', @level1type = N'TABLE', @level1name = N't';" + sqlServerKeyAdd,
+		},
+		{
+			name: "a SQL Server CREATE UNIQUE NONCLUSTERED INDEX", options: sqlServer,
+			sql: sqlServerKeyDrop + "CREATE UNIQUE NONCLUSTERED INDEX ix_n ON t (n);" + sqlServerKeyAdd,
+		},
+		{
+			name: "a SQL Server lookup batch", options: sqlServer,
+			sql: sqlServerKeyDrop + sqlserverexec.GeneratedState{Table: []string{"dbo", "t"}, Definition: "([n]>(0))", Enable: true}.Statement() + sqlServerKeyAdd,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := analyzeAddedBackOptions(c, test.sql, test.options)
+
+			c.Assert(got, qt.Not(qt.Contains), "integrity/drop-untyped-constraint")
+		})
+	}
+}
+
+// TestAnalyzeFS_AddedBackAfterAnotherStatement_FailurePath pins that a
+// statement off the list keeps the drop reported, since it may change where
+// the add-back's bare name resolves or whether the add-back runs at all, and
+// that an ALTER TABLE ONLY adds nothing back: on a partitioned table it
+// leaves the partitions without the constraint.
+func TestAnalyzeFS_AddedBackAfterAnotherStatement_FailurePath(t *testing.T) {
+	postgres, sqlServer := readIn("postgres", "public", publicKey), readIn("sqlserver", "dbo", unscopedKey)
+	tests := []struct {
+		name    string
+		options lint.Options
+		sql     string
+	}{
+		{name: "a SET LOCAL search_path", options: postgres, sql: postgresKeyDrop + "SET LOCAL search_path TO s1;" + postgresKeyAdd},
+		{name: "a CREATE SCHEMA with a table", options: postgres, sql: postgresKeyDrop + "CREATE SCHEMA postgres CREATE TABLE t (id int);" + postgresKeyAdd},
+		{name: "an ALTER SCHEMA RENAME", options: postgres, sql: postgresKeyDrop + "ALTER SCHEMA s9 RENAME TO postgres;" + postgresKeyAdd},
+		{name: "a SELECT that sets the search path", options: postgres, sql: postgresKeyDrop + "SELECT set_config('search_path', 's1', true);" + postgresKeyAdd},
+		{name: "an ALTER TABLE ONLY between", options: postgres, sql: postgresKeyDrop + "ALTER TABLE ONLY t ALTER COLUMN n SET NOT NULL;" + postgresKeyAdd},
+		{name: "an add-back with ONLY", options: postgres, sql: postgresKeyDrop + "ALTER TABLE ONLY t ADD CONSTRAINT t_pkey PRIMARY KEY (id);"},
+		{name: "an add-back with IF EXISTS ONLY", options: postgres, sql: postgresKeyDrop + "ALTER TABLE IF EXISTS ONLY t ADD CONSTRAINT t_pkey PRIMARY KEY (id);"},
+		{name: "an EXECUTE AS USER", options: sqlServer, sql: sqlServerKeyDrop + "EXECUTE AS USER = 'rp2u';" + sqlServerKeyAdd},
+		{name: "a SET NOEXEC ON", options: sqlServer, sql: sqlServerKeyDrop + "SET NOEXEC ON;" + sqlServerKeyAdd},
+		{name: "an EXEC of another procedure", options: sqlServer, sql: sqlServerKeyDrop + "EXEC dbo.reshape;" + sqlServerKeyAdd},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := analyzeAddedBackOptions(c, test.sql, test.options)
+
+			c.Assert(got, qt.Contains, "integrity/drop-untyped-constraint")
+		})
+	}
 }

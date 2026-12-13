@@ -111,8 +111,17 @@ stay reported:
   also drops the foreign keys that reference the key;
 - a drop whose add-back leaves out a part the state holds, such as `MATCH
   FULL`, `NULLS NOT DISTINCT` or `DEFERRABLE`, or writes one it does not;
-- a drop whose add-back follows a statement that renames, moves, drops or
-  creates the table;
+- a drop with a statement between it and its add-back that is not on the
+  list of statements that leave the add-back in place: `ALTER TABLE` without
+  `ONLY` that renames or moves no table, `CREATE INDEX`, `DROP INDEX`,
+  `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COMMENT ON` and the SQL Server
+  procedures that set a comment, and the SQL Server lookup batches Ptah
+  writes. Any other statement may change where the add-back's table name
+  resolves, as `SET search_path`, `CREATE SCHEMA` and `EXECUTE AS` do, or
+  whether the add-back runs at all, as `SET NOEXEC ON` does;
+- a drop whose add-back is written `ALTER TABLE ONLY`, which on a
+  partitioned or inherited table leaves the partitions and children without
+  the constraint;
 - a drop of a table written without a schema, where the run did not read
   every schema the connection's search path tries before the one that holds
   the table.

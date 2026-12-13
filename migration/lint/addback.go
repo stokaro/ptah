@@ -216,9 +216,9 @@ func addBackDropStatements(file *File) []int {
 // table, and [laterAdds] keys them once the state says so.
 func addsToTheTableLater(file *File, index int, table string) []constraintRef {
 	var adds []constraintRef
-	for i := index + 1; i < len(file.Statements) && !replacesTable(&file.Statements[i], table); i++ {
+	for i := index + 1; i < len(file.Statements) && !breaksAddBack(&file.Statements[i], table); i++ {
 		later := &file.Statements[i]
-		if lintkit.IsAlterTable(later.Words) &&
+		if lintkit.IsAlterTable(later.Words) && !alterTableOnly(later.Words) &&
 			lastComponent(lintkit.AlterTableReference(later.Words, later.sourceWords).Normalized) == lastComponent(table) {
 			adds = append(adds, addedConstraints(later)...)
 		}
@@ -243,14 +243,17 @@ type laterAdd struct {
 
 // laterAdds lists the constraints the statements of file after index add to
 // table, as scope keys it, with the table a foreign key among them references
-// keyed too, up to the first statement that may put another table under the
-// name ([replacesTable]).
+// keyed too, up to the first statement that may change what the add-back
+// lands on ([breaksAddBack]). An ALTER TABLE ONLY adds nothing back: on a
+// partitioned or inherited table it leaves the partitions and children
+// without the constraint, and on PostgreSQL a unique constraint added that
+// way stands on an invalid index that refuses no duplicate.
 func laterAdds(file *File, index int, scope addBackScope, table string) []laterAdd {
 	key := scope.tableKey(table)
 	var adds []laterAdd
-	for i := index + 1; i < len(file.Statements) && !replacesTable(&file.Statements[i], table); i++ {
+	for i := index + 1; i < len(file.Statements) && !breaksAddBack(&file.Statements[i], table); i++ {
 		later := &file.Statements[i]
-		if !lintkit.IsAlterTable(later.Words) {
+		if !lintkit.IsAlterTable(later.Words) || alterTableOnly(later.Words) {
 			continue
 		}
 		owner := lintkit.AlterTableReference(later.Words, later.sourceWords).Normalized
@@ -265,6 +268,95 @@ func laterAdds(file *File, index int, scope addBackScope, table string) []laterA
 		}
 	}
 	return adds
+}
+
+// breaksAddBack reports whether stmt, standing between a constraint's drop
+// and a statement that adds a constraint back, means the add-back cannot be
+// trusted to restore the drop. The rule is a list of what may stand there,
+// and anything else breaks it: a statement off the list may change where the
+// server resolves a bare name (SET search_path, EXECUTE AS, CREATE SCHEMA,
+// ALTER SCHEMA ... RENAME), whether the later statements run at all
+// (SET NOEXEC ON), or what the name means. On the list are an ALTER TABLE
+// without ONLY that renames or moves no table, CREATE INDEX and DROP INDEX,
+// INSERT, UPDATE, DELETE and MERGE, COMMENT ON and the SQL Server procedures
+// that set a comment, and the lookup batches Ptah writes for SQL Server
+// ([sqlserverexec]). A drop with anything else before its add-back stays
+// reported, which over-reports and never lets a loss through.
+func breaksAddBack(stmt *Statement, table string) bool {
+	return !allowedBetweenDropAndAddBack(stmt) || replacesTable(stmt, table)
+}
+
+// allowedBetweenDropAndAddBack reports whether stmt is on the list
+// [breaksAddBack] holds.
+func allowedBetweenDropAndAddBack(stmt *Statement) bool {
+	w := stmt.Words
+	switch {
+	case lintkit.IsAlterTable(w):
+		return !alterTableOnly(w)
+	case lintkit.HasWordPrefix(w, "INSERT"), lintkit.HasWordPrefix(w, "UPDATE"), lintkit.HasWordPrefix(w, "DELETE"),
+		lintkit.HasWordPrefix(w, "MERGE"), lintkit.HasWordPrefix(w, "COMMENT", "ON"), lintkit.HasWordPrefix(w, "DROP", "INDEX"):
+		return true
+	case createsIndex(w), setsCommentProperty(w):
+		return true
+	}
+	return writtenLookupBatch(stmt.SQL)
+}
+
+// alterTableOnly reports an ALTER TABLE w that names its table with ONLY,
+// which leaves the partitions and children of the table out.
+func alterTableOnly(w []string) bool {
+	if !lintkit.IsAlterTable(w) {
+		return false
+	}
+	at := lintkit.SkipIfExists(w, 2)
+	return at < len(w) && w[at] == "ONLY"
+}
+
+// createsIndex reports a CREATE INDEX w, with any of the words that may stand
+// between CREATE and INDEX: UNIQUE, CLUSTERED, NONCLUSTERED, FULLTEXT,
+// SPATIAL or BITMAP.
+func createsIndex(w []string) bool {
+	if !lintkit.HasWordPrefix(w, "CREATE") {
+		return false
+	}
+	for _, word := range w[1:] {
+		switch word {
+		case "INDEX":
+			return true
+		case "UNIQUE", "CLUSTERED", "NONCLUSTERED", "FULLTEXT", "SPATIAL", "BITMAP":
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// setsCommentProperty reports an EXEC of the SQL Server procedure that adds,
+// updates or drops the extended property a comment is held in, which is how
+// SQL Server spells COMMENT ON.
+func setsCommentProperty(w []string) bool {
+	if !lintkit.HasWordPrefix(w, "EXEC") && !lintkit.HasWordPrefix(w, "EXECUTE") {
+		return false
+	}
+	return slices.ContainsFunc(w[1:min(len(w), 4)], func(word string) bool {
+		return word == "SP_ADDEXTENDEDPROPERTY" || word == "SP_UPDATEEXTENDEDPROPERTY" || word == "SP_DROPEXTENDEDPROPERTY"
+	})
+}
+
+// writtenLookupBatch reports one of the batches Ptah writes for SQL Server
+// that finds a constraint or a default by what identifies it when it runs.
+func writtenLookupBatch(sql string) bool {
+	if _, ok := sqlserverexec.ReadGeneratedDrop(sql); ok {
+		return true
+	}
+	if _, ok := sqlserverexec.ReadGeneratedState(sql); ok {
+		return true
+	}
+	if _, ok := sqlserverexec.ReadDefaultDrop(sql); ok {
+		return true
+	}
+	_, ok := sqlserverexec.ReadDefaultReplace(sql)
+	return ok
 }
 
 // replacesTable reports whether stmt may leave another table, or none, under
@@ -389,11 +481,11 @@ func sameGeneratedKind(a, b sqlserverexec.GeneratedDrop) bool {
 }
 
 // tableBarrier is the position of the first statement of file after index
-// that may put another table under the name table ([replacesTable]), or the
+// that breaks an add-back of a constraint of table ([breaksAddBack]), or the
 // number of statements where none does.
 func tableBarrier(file *File, index int, table string) int {
 	barrier := index + 1
-	for barrier < len(file.Statements) && !replacesTable(&file.Statements[barrier], table) {
+	for barrier < len(file.Statements) && !breaksAddBack(&file.Statements[barrier], table) {
 		barrier++
 	}
 	return barrier

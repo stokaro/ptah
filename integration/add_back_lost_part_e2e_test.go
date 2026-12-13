@@ -30,6 +30,19 @@ func addBackDirectory(c *qt.C, database, query, init, change string) string {
 	return dir
 }
 
+// lintDirectory writes init and change as versions 1 and 2 of a new
+// migration directory, each with a down file that does nothing, and returns
+// the directory.
+func lintDirectory(c *qt.C, init, change string) string {
+	c.Helper()
+	dir := c.TempDir()
+	for _, version := range []struct{ name, up string }{{"0000000001_init", init}, {"0000000002_change", change}} {
+		c.Assert(os.WriteFile(filepath.Join(dir, version.name+".up.sql"), []byte(version.up), 0o600), qt.IsNil)
+		c.Assert(os.WriteFile(filepath.Join(dir, version.name+".down.sql"), []byte("-- nothing\n"), 0o600), qt.IsNil)
+	}
+	return dir
+}
+
 // sqlServerConstraintCensus lists every CHECK, key and foreign key of the
 // database at url as its schema, table, name, type, CHECK definition and
 // is_not_trusted, in that order.
@@ -229,4 +242,158 @@ func TestMigrationsRefuseAPostgresAddBackThatLosesAConstraint_FailurePath(t *tes
 			c.Assert(lint.Stdout+lint.Stderr, qt.Contains, "integrity/drop-")
 		})
 	}
+}
+
+// TestMigrationsRefuseAPostgresAddBackAfterAStatementOffTheList_FailurePath
+// applies files that drop a constraint of public.t or public.p and add it
+// back after a statement that is not on the list an add-back may follow, or
+// with ONLY. Each statement makes the add-back land elsewhere: SET LOCAL
+// search_path and a schema created or renamed to the connecting role's name
+// move the bare name t to another schema's table, and ALTER TABLE ONLY on a
+// partitioned table adds the unique constraint on an invalid index that
+// refuses no duplicate and leaves the partition without one. migrations up
+// refuses each without --allow-destructive and leaves every constraint of
+// public as it was.
+func TestMigrationsRefuseAPostgresAddBackAfterAStatementOffTheList_FailurePath(t *testing.T) {
+	tests := []struct {
+		name   string
+		init   string
+		change string
+	}{
+		{
+			name: "SET LOCAL search_path",
+			init: postgresCheckedTable + "CREATE SCHEMA s1;\nCREATE TABLE s1.t (id int PRIMARY KEY, n int);\n",
+			change: "ALTER TABLE t DROP CONSTRAINT ck;\nSET LOCAL search_path TO s1;\n" +
+				"ALTER TABLE t ADD CONSTRAINT ck CHECK (n > 0);\n",
+		},
+		{
+			name:   "a schema of the role's name created with a table",
+			init:   postgresCheckedTable,
+			change: postgresAddBackInANewSchema,
+		},
+		{
+			name: "a schema renamed to the role's name",
+			init: postgresCheckedTable + "CREATE SCHEMA s9;\nCREATE TABLE s9.t (id int PRIMARY KEY, n int);\n",
+			change: "ALTER TABLE t DROP CONSTRAINT ck;\nALTER SCHEMA s9 RENAME TO postgres;\n" +
+				"ALTER TABLE t ADD CONSTRAINT ck CHECK (n > 0);\n",
+		},
+		{
+			name:   "a unique constraint added back with ONLY on a partitioned table",
+			init:   postgresPartitionedTable,
+			change: postgresAddBackWithOnly,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := postgresScratchDevURL(c, "ptah_add_back_list")
+			dir := addBackDirectory(c, database, "", test.init, test.change)
+			before := postgresConstraintCensus(c, database)
+
+			up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir)
+
+			c.Assert(up.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", up.Stdout))
+			c.Assert(up.Stdout+up.Stderr, qt.Contains, "integrity/drop-untyped-constraint")
+			c.Assert(postgresConstraintCensus(c, database), qt.DeepEquals, before)
+		})
+	}
+}
+
+// The tables and changes the PostgreSQL tests above and below share.
+const (
+	postgresCheckedTable        = "CREATE TABLE t (id int PRIMARY KEY, n int, CONSTRAINT ck CHECK (n > 0));\n"
+	postgresAddBackInANewSchema = "ALTER TABLE t DROP CONSTRAINT ck;\nCREATE SCHEMA postgres CREATE TABLE t (id int, n int);\n" +
+		"ALTER TABLE t ADD CONSTRAINT ck CHECK (n > 0);\n"
+	postgresPartitionedTable = "CREATE TABLE p (id int, k int, CONSTRAINT p_k UNIQUE (id, k)) PARTITION BY RANGE (id);\n" +
+		"CREATE TABLE p1 PARTITION OF p FOR VALUES FROM (0) TO (100);\n"
+	postgresAddBackWithOnly = "ALTER TABLE p DROP CONSTRAINT p_k;\nALTER TABLE ONLY p ADD CONSTRAINT p_k UNIQUE (id, k);\n"
+)
+
+// TestMigrationsLintReportsAPostgresAddBackAfterAStatementOffTheList_FailurePath
+// lints, with a dev database, the files above whose statements the dev
+// replay accepts: a schema of the role's name created with a table between
+// the drop and the add-back, and an add-back with ONLY on a partitioned
+// table. The replay refuses SET search_path and ALTER SCHEMA, so the other
+// files fail there. migrations lint reports the drop of each.
+func TestMigrationsLintReportsAPostgresAddBackAfterAStatementOffTheList_FailurePath(t *testing.T) {
+	tests := []struct {
+		name   string
+		init   string
+		change string
+	}{
+		{name: "a schema of the role's name created with a table", init: postgresCheckedTable, change: postgresAddBackInANewSchema},
+		{name: "a unique constraint added back with ONLY on a partitioned table", init: postgresPartitionedTable, change: postgresAddBackWithOnly},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := lintDirectory(c, test.init, test.change)
+
+			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir,
+				"--dev-url", postgresScratchDevURL(c, "ptah_add_back_list_dev"))
+
+			c.Assert(lint.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", lint.Stdout))
+			c.Assert(lint.Stdout+lint.Stderr, qt.Contains, "integrity/drop-untyped-constraint")
+		})
+	}
+}
+
+// TestMigrationsRefuseASQLServerAddBackAfterAStatementOffTheList_FailurePath
+// applies files that drop a CHECK of dbo.t and add it back after a statement
+// that is not on the list an add-back may follow: EXECUTE AS a user whose
+// default schema is app, which resolves the bare name t to app.t, and SET
+// NOEXEC ON, after which the add-back compiles and never runs. migrations up
+// refuses each without --allow-destructive and leaves every constraint as it
+// was.
+func TestMigrationsRefuseASQLServerAddBackAfterAStatementOffTheList_FailurePath(t *testing.T) {
+	const table = "CREATE TABLE dbo.t (id int PRIMARY KEY, n int NULL, CONSTRAINT ck_n CHECK (n > 0));\n"
+	tests := []struct {
+		name   string
+		init   string
+		change string
+	}{
+		{
+			name: "EXECUTE AS a user of another default schema",
+			init: table + "CREATE SCHEMA app;\nCREATE TABLE app.t (id int PRIMARY KEY, n int NULL);\n" +
+				"CREATE USER rp2u WITHOUT LOGIN WITH DEFAULT_SCHEMA = app;\nGRANT ALTER ON SCHEMA::app TO rp2u;\n",
+			change: "ALTER TABLE t DROP CONSTRAINT ck_n;\nEXECUTE AS USER = 'rp2u';\n" +
+				"ALTER TABLE t ADD CONSTRAINT ck_n CHECK (([n]>(0)));\nREVERT;\n",
+		},
+		{
+			name: "SET NOEXEC ON",
+			init: table,
+			change: "ALTER TABLE t DROP CONSTRAINT ck_n;\nSET NOEXEC ON;\n" +
+				"ALTER TABLE t ADD CONSTRAINT ck_n CHECK (([n]>(0)));\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c)
+			dir := addBackDirectory(c, database, "", test.init, test.change)
+			before := sqlServerConstraintCensus(c, database)
+
+			up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir)
+
+			c.Assert(up.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", up.Stdout))
+			c.Assert(up.Stdout+up.Stderr, qt.Contains, "integrity/drop-untyped-constraint")
+			c.Assert(sqlServerConstraintCensus(c, database), qt.DeepEquals, before)
+		})
+	}
+}
+
+// TestMigrationsLintRefusesToReplayASQLServerSetNoexec_FailurePath lints,
+// with a dev database, a file that drops a CHECK and adds it back after SET
+// NOEXEC ON, which leaves the add-back unrun. The dev replay refuses the SET,
+// which would leave its own cleanup unrun too, and migrations lint fails on
+// the refusal.
+func TestMigrationsLintRefusesToReplayASQLServerSetNoexec_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	dir := lintDirectory(c, "CREATE TABLE dbo.t (id int PRIMARY KEY, n int NULL, CONSTRAINT ck_n CHECK (n > 0));\n",
+		"ALTER TABLE t DROP CONSTRAINT ck_n;\nSET NOEXEC ON;\nALTER TABLE t ADD CONSTRAINT ck_n CHECK (([n]>(0)));\n")
+
+	lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
+
+	c.Assert(lint.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", lint.Stdout))
+	c.Assert(lint.Stdout+lint.Stderr, qt.Contains, "sqlserver migration replay rejects SET NOEXEC ON")
 }

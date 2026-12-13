@@ -174,16 +174,16 @@ func transactSQLRanges(statements []sqlserverbatch.Statement) []transactSQLRange
 // literal runs, mapped from the literal's text onto the file. ok is false for
 // any other statement and for a literal that holds nothing the reader reads.
 //
-// The statement that drops a constraint the server named
-// ([sqlserverexec.GeneratedDrop]) stays whole too. Its literal holds a lookup
-// and an EXEC of the name it finds, and none of those statements says that it
-// drops a constraint, which the whole statement does; the lint rule that
-// reports a drop reads it back by its shape.
+// The lookup batches Ptah writes stay whole too: the drop of a constraint
+// the server named ([sqlserverexec.GeneratedDrop]), the enable or disable of
+// one ([sqlserverexec.GeneratedState]), and the drop or replacement of a
+// default by a lookup of its name ([sqlserverexec.DefaultDrop],
+// [sqlserverexec.DefaultReplace]). Each literal holds a lookup and an EXEC of
+// the name it finds, and none of those statements says what the whole
+// statement does; the lint rules read each back by its shape, among them the
+// rule that lets a constraint's add-back follow one.
 func execRanges(stmt sqlserverbatch.Statement) ([]transactSQLRange, bool) {
-	if stmt.Kind != sqlserverbatch.Simple {
-		return nil, false
-	}
-	if _, generated := sqlserverexec.ReadGeneratedDrop(stmt.SQL); generated {
+	if stmt.Kind != sqlserverbatch.Simple || lookupBatch(stmt.SQL) {
 		return nil, false
 	}
 	literal, ok := sqlserverbatch.ExecLiteral(stmt.SQL)
@@ -209,6 +209,21 @@ func execRanges(stmt sqlserverbatch.Statement) ([]transactSQLRange, bool) {
 		})
 	}
 	return spans, true
+}
+
+// lookupBatch reports one of the lookup batches [execRanges] keeps whole.
+func lookupBatch(sql string) bool {
+	if _, ok := sqlserverexec.ReadGeneratedDrop(sql); ok {
+		return true
+	}
+	if _, ok := sqlserverexec.ReadGeneratedState(sql); ok {
+		return true
+	}
+	if _, ok := sqlserverexec.ReadDefaultDrop(sql); ok {
+		return true
+	}
+	_, ok := sqlserverexec.ReadDefaultReplace(sql)
+	return ok
 }
 
 type transactSQLLocation struct {
