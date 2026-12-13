@@ -993,6 +993,12 @@ or similar. A declared unnamed `CHECK` whose condition the server stores the sam
 is that constraint, and the plan neither drops nor adds it. A held condition the schema
 does not declare is dropped, and the declared one is added under the name Ptah writes.
 
+A foreign key written without a name, as `u_id int REFERENCES u (id)` on `t`, is
+held the same way, as `FK__t__u_id__4CA06362` or similar. A schema that leaves the
+foreign key unnamed is that key where the columns and the referenced table and
+columns agree, and the plan neither drops nor adds it. A key with another delete or
+update rule is replaced, as any changed key is.
+
 Another database that holds the same table gave its `CHECK` another name, so a
 migration does not drop a `CHECK`, a primary key or a foreign key the server named
 by the name it read. It looks the name up when it runs: the `CHECK` of the table
