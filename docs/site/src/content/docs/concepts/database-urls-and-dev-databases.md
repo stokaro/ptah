@@ -475,9 +475,11 @@ proven to stay inside the disposable realm:
 - SQL Server `EXEC`/`EXECUTE`, `SETUSER` in every form,
   procedure/function/trigger creation or alteration, synonym/external-table
   creation, `BULK INSERT`, `BACKUP`, `RESTORE`, and server-level maintenance
-  statements. `SET NOEXEC ON`, `SET PARSEONLY ON` and `SET FMTONLY ON` are
+  statements. `SET NOEXEC ON`, `SET PARSEONLY ON`, `SET FMTONLY ON`,
+  `SET SHOWPLAN_XML ON`, `SET SHOWPLAN_ALL ON` and `SET SHOWPLAN_TEXT ON` are
   refused even where the replayed SQL is trusted: the session then compiles
-  every later statement without running it, the replay's cleanup included.
+  or describes every later statement without running it, the replay's
+  cleanup included.
   T-SQL has no DDL to
   rename an object or to drop a default the server named, so Ptah writes an
   `EXEC` for each, and the guard accepts those in the shape the SQL Server

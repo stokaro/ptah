@@ -216,7 +216,7 @@ func addBackDropStatements(file *File) []int {
 // table, and [laterAdds] keys them once the state says so.
 func addsToTheTableLater(file *File, index int, table string) []constraintRef {
 	var adds []constraintRef
-	for i := index + 1; i < len(file.Statements) && !breaksAddBack(&file.Statements[i], table); i++ {
+	for i := index + 1; i < tableBarrier(file, index, table); i++ {
 		later := &file.Statements[i]
 		if lintkit.IsAlterTable(later.Words) &&
 			lastComponent(lintkit.AlterTableReference(later.Words, later.sourceWords).Normalized) == lastComponent(table) {
@@ -251,7 +251,7 @@ type laterAdd struct {
 func laterAdds(file *File, index int, scope addBackScope, table string) []laterAdd {
 	key := scope.tableKey(table)
 	var adds []laterAdd
-	for i := index + 1; i < len(file.Statements) && !breaksAddBack(&file.Statements[i], table); i++ {
+	for i := index + 1; i < tableBarrier(file, index, table); i++ {
 		later := &file.Statements[i]
 		if !lintkit.IsAlterTable(later.Words) {
 			continue
@@ -280,8 +280,14 @@ func laterAdds(file *File, index int, scope addBackScope, table string) []laterA
 // without ONLY that renames or moves no table, CREATE INDEX and DROP INDEX,
 // INSERT, UPDATE, DELETE and MERGE, COMMENT ON and the SQL Server procedures
 // that set a comment, and the lookup batches Ptah writes for SQL Server
-// ([sqlserverexec]). A drop with anything else before its add-back stays
-// reported, which over-reports and never lets a loss through.
+// ([sqlserverexec]). An ALTER TABLE that attaches or detaches a partition,
+// or adds or removes a parent, is not on it, whatever table it names: it
+// changes which tables a constraint of a partitioned or inherited table
+// covers, and an add-back after it covers another set than the drop did. A
+// drop with anything else before its add-back stays reported, which
+// over-reports and never lets a loss through. A statement on the list that
+// calls a function the list does not know ends the search after it
+// ([callsUnknownFunction], [tableBarrier]).
 //
 // The search for an add-back asks this of each statement before it reads the
 // statement as an add-back, so an ALTER TABLE ONLY that adds the constraint
@@ -297,7 +303,7 @@ func allowedBetweenDropAndAddBack(stmt *Statement) bool {
 	w := stmt.Words
 	switch {
 	case lintkit.IsAlterTable(w):
-		return !alterTableOnly(w)
+		return !alterTableOnly(w) && !movesPartitionsOrParents(w)
 	case lintkit.HasWordPrefix(w, "INSERT"), lintkit.HasWordPrefix(w, "UPDATE"), lintkit.HasWordPrefix(w, "DELETE"),
 		lintkit.HasWordPrefix(w, "MERGE"), lintkit.HasWordPrefix(w, "COMMENT", "ON"), lintkit.HasWordPrefix(w, "DROP", "INDEX"):
 		return true
@@ -486,14 +492,25 @@ func sameGeneratedKind(a, b sqlserverexec.GeneratedDrop) bool {
 }
 
 // tableBarrier is the position of the first statement of file after index
-// that breaks an add-back of a constraint of table ([breaksAddBack]), or the
-// number of statements where none does.
+// that an add-back of a constraint of table cannot follow, or the number of
+// statements where every one can: a statement that breaks the add-back
+// ([breaksAddBack]), or the one after a statement that calls a function the
+// list does not know ([callsUnknownFunction]). Such a function may run any
+// statement, set_config('search_path', ...) or a DETACH PARTITION among them,
+// so a later add-back may resolve another table or cover other partitions.
+// The statement that calls it may still be the add-back: the server resolves
+// its names before its expressions run.
 func tableBarrier(file *File, index int, table string) int {
-	barrier := index + 1
-	for barrier < len(file.Statements) && !breaksAddBack(&file.Statements[barrier], table) {
-		barrier++
+	for i := index + 1; i < len(file.Statements); i++ {
+		stmt := &file.Statements[i]
+		switch {
+		case breaksAddBack(stmt, table):
+			return i
+		case callsUnknownFunction(stmt.Words):
+			return i + 1
+		}
 	}
-	return barrier
+	return len(file.Statements)
 }
 
 // generatedTableRef is the table a [sqlserverexec.GeneratedDrop] names, in

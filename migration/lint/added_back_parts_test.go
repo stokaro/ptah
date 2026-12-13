@@ -264,7 +264,9 @@ const (
 // TestAnalyzeFS_AddedBackAfterAnAllowedStatement_HappyPath pins the
 // statements an add-back may follow and still restore the drop: an ALTER
 // TABLE, an index created or dropped, a row written, a comment set, and on
-// SQL Server the lookup batch Ptah writes.
+// SQL Server the lookup batch Ptah writes. Built-ins, type modifiers, column
+// lists and index methods are not calls of an unknown function, and the
+// add-back's own expressions run after its names resolve.
 func TestAnalyzeFS_AddedBackAfterAnAllowedStatement_HappyPath(t *testing.T) {
 	postgres, sqlServer := readIn("postgres", "public", publicKey), readIn("sqlserver", "dbo", unscopedKey)
 	tests := []struct {
@@ -292,6 +294,17 @@ func TestAnalyzeFS_AddedBackAfterAnAllowedStatement_HappyPath(t *testing.T) {
 			name: "a SQL Server lookup batch", options: sqlServer,
 			sql: sqlServerKeyDrop + sqlserverexec.GeneratedState{Table: []string{"dbo", "t"}, Definition: "([n]>(0))", Enable: true}.Statement() + sqlServerKeyAdd,
 		},
+		{name: "an UPDATE through built-ins", options: postgres, sql: postgresKeyDrop + "UPDATE t SET n = coalesce(n, 0) + length('x') WHERE n IN (1, 2);" + postgresKeyAdd},
+		{
+			name: "an INSERT of a cast value", options: postgres,
+			sql: postgresKeyDrop + "INSERT INTO public.t (id, n) VALUES (1, CAST('2' AS numeric(10,2)));" + postgresKeyAdd,
+		},
+		{name: "an ADD COLUMN with a type modifier", options: postgres, sql: postgresKeyDrop + "ALTER TABLE t ADD COLUMN v varchar(10);" + postgresKeyAdd},
+		{name: "a CREATE INDEX with a method", options: postgres, sql: postgresKeyDrop + "CREATE INDEX t_n ON t USING btree (lower(n));" + postgresKeyAdd},
+		{
+			name: "an add-back that calls a function itself", options: postgres,
+			sql: postgresKeyDrop + "ALTER TABLE t ADD CONSTRAINT t_pkey PRIMARY KEY (id), ADD CONSTRAINT t_n_check CHECK (reshape(n) > 0);",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -308,7 +321,10 @@ func TestAnalyzeFS_AddedBackAfterAnAllowedStatement_HappyPath(t *testing.T) {
 // statement off the list keeps the drop reported, since it may change where
 // the add-back's bare name resolves or whether the add-back runs at all, and
 // that an ALTER TABLE ONLY adds nothing back: on a partitioned table it
-// leaves the partitions without the constraint.
+// leaves the partitions without the constraint. A statement on the list that
+// calls a function the list does not know keeps it reported too, since the
+// function may set the search path, and so does a change of partitions or
+// parents, which changes the tables the constraint covers.
 func TestAnalyzeFS_AddedBackAfterAnotherStatement_FailurePath(t *testing.T) {
 	postgres, sqlServer := readIn("postgres", "public", publicKey), readIn("sqlserver", "dbo", unscopedKey)
 	tests := []struct {
@@ -326,6 +342,23 @@ func TestAnalyzeFS_AddedBackAfterAnotherStatement_FailurePath(t *testing.T) {
 		{name: "an EXECUTE AS USER", options: sqlServer, sql: sqlServerKeyDrop + "EXECUTE AS USER = 'rp2u';" + sqlServerKeyAdd},
 		{name: "a SET NOEXEC ON", options: sqlServer, sql: sqlServerKeyDrop + "SET NOEXEC ON;" + sqlServerKeyAdd},
 		{name: "an EXEC of another procedure", options: sqlServer, sql: sqlServerKeyDrop + "EXEC dbo.reshape;" + sqlServerKeyAdd},
+		{
+			name: "an UPDATE that sets the search path", options: postgres,
+			sql: postgresKeyDrop + "UPDATE t SET n = n WHERE set_config('search_path', 's1', true) IS NOT NULL;" + postgresKeyAdd,
+		},
+		{
+			name: "an INSERT SELECT that sets the search path", options: postgres,
+			sql: postgresKeyDrop + "INSERT INTO t (id) SELECT id + 100 FROM t WHERE set_config('search_path', 's1', true) IS NOT NULL;" + postgresKeyAdd,
+		},
+		{name: "an UPDATE through a function", options: postgres, sql: postgresKeyDrop + "UPDATE t SET n = reshape(n);" + postgresKeyAdd},
+		{name: "an UPDATE through a built-in's name in a schema", options: postgres, sql: postgresKeyDrop + "UPDATE t SET n = s1.lower(n);" + postgresKeyAdd},
+		{name: "a DETACH PARTITION", options: postgres, sql: postgresKeyDrop + "ALTER TABLE pt DETACH PARTITION pt_p1;" + postgresKeyAdd},
+		{
+			name: "an ATTACH PARTITION", options: postgres,
+			sql: postgresKeyDrop + "ALTER TABLE pt ATTACH PARTITION pt_p2 FOR VALUES FROM (1) TO (10);" + postgresKeyAdd,
+		},
+		{name: "a NO INHERIT", options: postgres, sql: postgresKeyDrop + "ALTER TABLE c NO INHERIT t;" + postgresKeyAdd},
+		{name: "an INHERIT", options: postgres, sql: postgresKeyDrop + "ALTER TABLE c INHERIT t;" + postgresKeyAdd},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

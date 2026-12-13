@@ -251,9 +251,12 @@ func TestMigrationsRefuseAPostgresAddBackThatLosesAConstraint_FailurePath(t *tes
 // search_path and a schema created or renamed to the connecting role's name
 // move the bare name t to another schema's table, and ALTER TABLE ONLY on a
 // partitioned table adds the unique constraint on an invalid index that
-// refuses no duplicate and leaves the partition without one. migrations up
-// refuses each without --allow-destructive and leaves every constraint of
-// public as it was.
+// refuses no duplicate and leaves the partition without one. An UPDATE or an
+// INSERT ... SELECT whose set_config('search_path', ...) runs on a row of t
+// moves the bare name t too, a detached partition keeps no constraint the
+// partitioned table adds back, and a child that leaves its parent keeps no
+// CHECK the parent adds back. migrations up refuses each without
+// --allow-destructive and leaves every constraint of public as it was.
 func TestMigrationsRefuseAPostgresAddBackAfterAStatementOffTheList_FailurePath(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -281,6 +284,30 @@ func TestMigrationsRefuseAPostgresAddBackAfterAStatementOffTheList_FailurePath(t
 			name:   "a unique constraint added back with ONLY on a partitioned table",
 			init:   postgresPartitionedTable,
 			change: postgresAddBackWithOnly,
+		},
+		{
+			name: "an UPDATE that sets the search path",
+			init: postgresCheckedTable + "CREATE SCHEMA s1;\nCREATE TABLE s1.t (id int PRIMARY KEY, n int);\nINSERT INTO t VALUES (1, 1);\n",
+			change: "ALTER TABLE t DROP CONSTRAINT ck;\nUPDATE t SET n = n WHERE set_config('search_path', 's1', true) IS NOT NULL;\n" +
+				"ALTER TABLE t ADD CONSTRAINT ck CHECK (n > 0);\n",
+		},
+		{
+			name: "an INSERT SELECT that sets the search path",
+			init: postgresCheckedTable + "CREATE SCHEMA s1;\nCREATE TABLE s1.t (id int PRIMARY KEY, n int);\nINSERT INTO t VALUES (1, 1);\n",
+			change: "ALTER TABLE t DROP CONSTRAINT ck;\n" +
+				"INSERT INTO t (id, n) SELECT id + 100, n FROM t WHERE set_config('search_path', 's1', true) IS NOT NULL;\n" +
+				"ALTER TABLE t ADD CONSTRAINT ck CHECK (n > 0);\n",
+		},
+		{
+			name:   "a partition detached",
+			init:   postgresPartitionedTable,
+			change: "ALTER TABLE p DROP CONSTRAINT p_k;\nALTER TABLE p DETACH PARTITION p1;\nALTER TABLE p ADD CONSTRAINT p_k UNIQUE (id, k);\n",
+		},
+		{
+			name: "a child that leaves its parent",
+			init: "CREATE TABLE pa (id int, n int, CONSTRAINT pa_ck CHECK (n > 0));\nCREATE TABLE ch () INHERITS (pa);\n",
+			change: "ALTER TABLE pa DROP CONSTRAINT pa_ck;\nALTER TABLE ch NO INHERIT pa;\n" +
+				"ALTER TABLE pa ADD CONSTRAINT pa_ck CHECK (n > 0);\n",
 		},
 	}
 	for _, test := range tests {

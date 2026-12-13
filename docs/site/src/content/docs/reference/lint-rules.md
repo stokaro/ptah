@@ -119,6 +119,20 @@ stay reported:
   writes. Any other statement may change where the add-back's table name
   resolves, as `SET search_path`, `CREATE SCHEMA` and `EXECUTE AS` do, or
   whether the add-back runs at all, as `SET NOEXEC ON` does;
+- a drop with a statement between it and its add-back that calls a function
+  outside a short list of built-ins that only compute a value, such as
+  `lower`, `coalesce` or `now`. Any other function may run any statement:
+  `UPDATE t SET n = n WHERE set_config('search_path', 's1', true) IS NOT
+  NULL` moves the add-back to `s1.t` once `t` holds a row. A function
+  qualified by a schema counts as unknown, whatever its name. The add-back
+  itself may call one, since its table name resolves before its expressions
+  run. A schema-qualified table name is no defense here, because such a
+  function can also rename, move or detach the table;
+- a drop with an `ALTER TABLE` between it and its add-back that attaches or
+  detaches a partition (`ATTACH PARTITION`, `DETACH PARTITION`) or adds or
+  removes a parent (`INHERIT`, `NO INHERIT`), whatever table it names. The
+  add-back then covers other tables than the drop did: a detached partition
+  keeps no key the partitioned table adds back;
 - a drop whose add-back is written `ALTER TABLE ONLY`, which on a
   partitioned or inherited table leaves the partitions and children without
   the constraint;
