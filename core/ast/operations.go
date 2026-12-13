@@ -367,6 +367,11 @@ type ValidateConstraintOperation struct {
 	CheckExpression string
 	Deferrable      bool
 	Initially       string
+	// ForeignTable is the table a foreign key references, qualified as the
+	// database holds it, for a renderer that finds a foreign key by its
+	// columns and the table it references. A renderer reads it only with
+	// GeneratedName.
+	ForeignTable string
 }
 
 // Accept hands the visitor this operation.
@@ -385,19 +390,26 @@ func (op *ValidateConstraintOperation) alterOperation() {}
 type DisableConstraintOperation struct {
 	// ConstraintName is the name of the constraint to disable.
 	ConstraintName string
-	// GeneratedName reports that the plan adds the CHECK just before,
-	// without a name and without checking the rows the table holds
-	// ([AddConstraintOperation.Disabled]), so the server names it and no
-	// name is known when the plan is written. ConstraintName is then the
-	// name another database gave it. A renderer finds the CHECK by
-	// CheckExpression among the CHECKs the server named that are enabled
-	// and not trusted, the state that ADD leaves; two such CHECKs of one
-	// definition cannot be told apart, and disabling either is the same
-	// change.
+	// GeneratedName reports that the server chose ConstraintName, so another
+	// database holding the constraint gave it another name. A renderer finds
+	// the constraint by its definition: a CHECK by CheckExpression, a foreign
+	// key by Columns and ForeignTable.
 	GeneratedName bool
-	// CheckExpression is the CHECK's condition as the database holds it. A
-	// renderer reads it only with GeneratedName.
+	// Added reports, with GeneratedName, that the plan adds the constraint
+	// just before, without a name and without checking the rows the table
+	// holds ([AddConstraintOperation.Disabled]), so the server names it where
+	// the plan runs. A renderer then looks only among the constraints in the
+	// state that ADD leaves, enabled and not trusted; two such constraints of
+	// one definition cannot be told apart, and disabling either is the same
+	// change.
+	Added bool
+	// CheckExpression is a CHECK's condition, and Columns and ForeignTable a
+	// foreign key's columns in constraint order and the table it references,
+	// as the database holds them. A renderer reads them only with
+	// GeneratedName.
 	CheckExpression string
+	Columns         []string
+	ForeignTable    string
 }
 
 // Accept hands the visitor this operation.

@@ -555,6 +555,7 @@ func constraintValidation(dbConstraint catalog.Constraint) difftypes.ConstraintV
 		validation.Deferrable, validation.Initially = dbConstraint.Deferrable, dbConstraint.Initially
 	case strings.EqualFold(dbConstraint.Type, "FOREIGN KEY"):
 		validation.Columns = slices.Clone(dbConstraint.ColumnNamesOrDefault())
+		validation.ForeignTable = dbConstraint.QualifiedForeignTableName()
 	}
 	return validation
 }

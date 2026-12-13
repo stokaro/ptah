@@ -468,26 +468,51 @@ func (r *Renderer) writeAddConstraint(table string, op *ast.AddConstraintOperati
 //
 // NOCHECK CONSTRAINT keeps the constraint and stops checking rows against it:
 // is_disabled and is_not_trusted both read 1 after it, measured on SQL Server
-// 2025. A CHECK the plan added unnamed has no name to write, so it is
-// disabled through [sqlserverexec.GeneratedDisable].
+// 2025.
+//
+// A constraint the server named holds another name in every other database,
+// so either change finds it by its definition through
+// [sqlserverexec.GeneratedState]: a CHECK by its condition, a foreign key by
+// its columns and the table it references. The name read would fail there
+// with error 4917.
 func (r *Renderer) renderConstraintState(table string, operation ast.AlterOperation) {
 	switch op := operation.(type) {
 	case *ast.ValidateConstraintOperation:
+		if state, ok := generatedState(table, op.GeneratedName, op.CheckExpression, op.Columns, op.ForeignTable); ok {
+			state.Enable = true
+			r.w.WriteLine(state.Statement())
+			return
+		}
 		r.w.WriteLinef("ALTER TABLE %s WITH CHECK CHECK CONSTRAINT %s;",
 			escapeQualifiedIdentifier(table),
 			escapeIdentifier(op.ConstraintName),
 		)
 	case *ast.DisableConstraintOperation:
-		if op.GeneratedName && op.CheckExpression != "" {
-			// The CHECK was added unnamed just before, so the server
-			// named it here, and the lookup finds the name.
-			r.w.WriteLine(sqlserverexec.GeneratedDisable{Table: nameParts(table), Definition: op.CheckExpression}.Statement())
+		if state, ok := generatedState(table, op.GeneratedName, op.CheckExpression, op.Columns, op.ForeignTable); ok {
+			state.Added = op.Added
+			r.w.WriteLine(state.Statement())
 			return
 		}
 		r.w.WriteLinef("ALTER TABLE %s NOCHECK CONSTRAINT %s;",
 			escapeQualifiedIdentifier(table),
 			escapeIdentifier(op.ConstraintName),
 		)
+	}
+}
+
+// generatedState is the lookup that finds a constraint of table the server
+// named by its definition, and whether the operation carries one: a CHECK's
+// condition, or a foreign key's columns and the table it references.
+func generatedState(table string, generated bool, check string, columns []string, foreignTable string) (sqlserverexec.GeneratedState, bool) {
+	switch {
+	case !generated:
+		return sqlserverexec.GeneratedState{}, false
+	case len(columns) > 0 && foreignTable != "":
+		return sqlserverexec.GeneratedState{Table: nameParts(table), Columns: columns, Referenced: nameParts(foreignTable)}, true
+	case check != "":
+		return sqlserverexec.GeneratedState{Table: nameParts(table), Definition: check}, true
+	default:
+		return sqlserverexec.GeneratedState{}, false
 	}
 }
 

@@ -245,14 +245,21 @@ func TestGuard_RefusesWhatTheRendererDoesNotWrite(t *testing.T) {
 		},
 		{
 			name: "disable of a CHECK added back unnamed, with a statement after it",
-			statement: strings.Replace(sqlserverexec.GeneratedDisable{Table: []string{"dbo", "users"}, Definition: "([n]>(0))"}.Statement(),
-				"EXEC (@disable);", "EXEC (@disable); DROP TABLE [dbo].[orders];", 1),
+			statement: strings.Replace(sqlserverexec.GeneratedState{Table: []string{"dbo", "users"}, Definition: "([n]>(0))", Added: true}.Statement(),
+				"EXEC (@change);", "EXEC (@change); DROP TABLE [dbo].[orders];", 1),
 			operation: "EXEC/EXECUTE sublanguage",
 		},
 		{
 			name:      "disable of a CHECK added back unnamed on a table in another database",
-			statement: sqlserverexec.GeneratedDisable{Table: []string{"a6688_other", "dbo", "users"}, Definition: "([n]>(0))"}.Statement(),
+			statement: sqlserverexec.GeneratedState{Table: []string{"a6688_other", "dbo", "users"}, Definition: "([n]>(0))", Added: true}.Statement(),
 			operation: `cross-database target "a6688_other.dbo.users"`,
+		},
+		{
+			name: "enable of a foreign key that references a table in another database",
+			statement: sqlserverexec.GeneratedState{
+				Table: []string{"dbo", "users"}, Columns: []string{"org_id"}, Referenced: []string{"a6688_other", "dbo", "orgs"}, Enable: true,
+			}.Statement(),
+			operation: `cross-database target "a6688_other.dbo.orgs"`,
 		},
 		{
 			name:      "server-named CHECK drop on a table in another database",

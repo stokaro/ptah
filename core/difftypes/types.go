@@ -1629,9 +1629,11 @@ type ConstraintValidation struct {
 	// renderer the definition below to find it by, as it does for
 	// [ConstraintRemovalInfo].
 	GeneratedName bool `json:"generated_name,omitempty"`
-	// Columns are a foreign key's columns in constraint order. They are set
-	// only with GeneratedName.
-	Columns []string `json:"columns,omitempty"`
+	// Columns are a foreign key's columns in constraint order, and
+	// ForeignTable the table it references, qualified as the database holds
+	// it. They are set only with GeneratedName.
+	Columns      []string `json:"columns,omitempty"`
+	ForeignTable string   `json:"foreign_table,omitempty"`
 	// CheckExpression, Deferrable and Initially are a CHECK's condition and
 	// deferral as the database holds them, with Initially "deferred" or
 	// "immediate". They are set only with GeneratedName.

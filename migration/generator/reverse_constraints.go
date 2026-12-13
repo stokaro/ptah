@@ -168,12 +168,12 @@ func reverseConstraintAdditions(
 // enforces, the rollback fails with error 547 on any row the constraint
 // refuses, measured on SQL Server 2025 (stokaro/ptah#7370).
 //
-// A CHECK the server named goes back unnamed, as the database held it, and
-// the disable finds it by its condition: the name the server gave it in the
-// database the migration was made from is one no other database gave it,
-// and added back under that name the server records it as chosen by a user
-// (stokaro/ptah#7461). A foreign key the server named goes back under the
-// name it held, since the statement that disables it names it.
+// A CHECK or a foreign key the server named goes back unnamed, as the
+// database held it, and the disable finds it by its definition, a CHECK by
+// its condition and a foreign key by its columns and the table it references:
+// the name the server gave it in the database the migration was made from is
+// one no other database gave it, and added back under that name the server
+// records it as chosen by a user (stokaro/ptah#7461, stokaro/ptah#7482).
 func restoredDisables(
 	additions difftypes.ConstraintAdditions,
 	dbSchema *catalog.Database,
@@ -200,14 +200,19 @@ func restoredDisables(
 			Type:            "",
 			GeneratedName:   false,
 			Columns:         nil,
+			ForeignTable:    "",
 			CheckExpression: "",
 			Deferrable:      false,
 			Initially:       "",
 			HeldDisabled:    false,
 		}
-		if add.GeneratedName && strings.EqualFold(add.Type, "CHECK") && strings.TrimSpace(add.CheckExpression) != "" {
+		switch {
+		case add.GeneratedName && strings.EqualFold(add.Type, "CHECK") && strings.TrimSpace(add.CheckExpression) != "":
 			disable.Type, disable.GeneratedName, disable.CheckExpression = "CHECK", true, add.CheckExpression
-		} else {
+		case add.GeneratedName && strings.EqualFold(add.Type, "FOREIGN KEY") && len(add.Columns) > 0 && add.ForeignTable != "":
+			disable.Type, disable.GeneratedName = "FOREIGN KEY", true
+			disable.Columns, disable.ForeignTable = slices.Clone(add.Columns), add.ForeignTable
+		default:
 			additions[i].GeneratedName = false
 		}
 		disables = append(disables, disable)

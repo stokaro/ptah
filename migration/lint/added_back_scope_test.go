@@ -436,7 +436,7 @@ var (
 		Table: []string{"dbo", "t"}, Definition: "([n]>(0))", State: &sqlserverexec.ConstraintState{Disabled: true, Untrusted: true},
 	}.Statement()
 	generatedKey = sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, PrimaryKey: true}.Statement()
-	disableN     = sqlserverexec.GeneratedDisable{Table: []string{"dbo", "t"}, Definition: "([n]>(0))"}.Statement()
+	disableN     = sqlserverexec.GeneratedState{Table: []string{"dbo", "t"}, Definition: "([n]>(0))", Added: true}.Statement()
 
 	heldUnscopedUncheckedN = lintext.BaselineConstraint{
 		Version: 2, Table: "t", Name: "CK__t__n__4AB81AF0", Kind: lintext.BaselineCheck, Check: "([n]>(0))", NotValid: true,

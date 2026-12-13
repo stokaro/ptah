@@ -1,6 +1,7 @@
 package generator_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -175,13 +176,18 @@ func constraintStatements(nodes []ast.Node) []string {
 	return statements
 }
 
-// disableStatement names the CHECK op disables: by its name, or, for one the
-// plan added back unnamed, by the condition the lookup finds it by.
+// disableStatement names the constraint op disables: by its name, or, for
+// one the server named, by the definition the lookup finds it by, among the
+// ones the plan added back unnamed or among every one the server named.
 func disableStatement(op *ast.DisableConstraintOperation) string {
-	if op.GeneratedName {
-		return "disable unnamed CHECK " + op.CheckExpression
+	if !op.GeneratedName {
+		return "disable " + op.ConstraintName
 	}
-	return "disable " + op.ConstraintName
+	definition := "CHECK " + op.CheckExpression
+	if len(op.Columns) > 0 {
+		definition = "FOREIGN KEY (" + strings.Join(op.Columns, ", ") + ") REFERENCES " + op.ForeignTable
+	}
+	return "disable " + map[bool]string{true: "unnamed", false: "server-named"}[op.Added] + " " + definition
 }
 
 // TestReverseOfARemovedDisabledConstraint adds back disabled, in the
@@ -277,6 +283,73 @@ func TestDisabledConstraintAddedToAHeldTable(t *testing.T) {
 			plan := planBothWays(c, platform.SQLServer, test.desired, heldTable(test.held...))
 
 			c.Assert(constraintStatements(plan.Forward.Nodes), qt.DeepEquals, test.statements)
+		})
+	}
+}
+
+// serverKeyedTables is `u (id)` and `t (id, u_id)` as a catalog reads them, t
+// holding the foreign key key on u_id.
+func serverKeyedTables(key catalog.Constraint) *catalog.Database {
+	key.Name, key.TableName, key.Type, key.ColumnName = "FK__t__u_id__4AB81AF0", "t", "FOREIGN KEY", "u_id"
+	key.ColumnNames, key.ForeignTable, key.ForeignColumn = []string{"u_id"}, new("u"), new("id")
+	return &catalog.Database{
+		Tables: []catalog.Table{
+			{Name: "u", Columns: []catalog.Column{{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true}}},
+			{Name: "t", Columns: []catalog.Column{
+				{Name: "id", DataType: "int", IsNullable: "NO", IsPrimaryKey: true},
+				{Name: "u_id", DataType: "int", IsNullable: "YES"},
+			}},
+		},
+		Constraints: []catalog.Constraint{key},
+	}
+}
+
+// unkeyedTablesOfU declares `u (id)` and `t (id, u_id)` with no foreign key.
+func unkeyedTablesOfU() *schemamodel.Database {
+	return &schemamodel.Database{
+		Tables: []schemamodel.Table{
+			{StructName: "U", Name: "u", PrimaryKey: []string{"id"}},
+			{StructName: "T", Name: "t", PrimaryKey: []string{"id"}},
+		},
+		Fields: []schemamodel.Field{
+			{StructName: "U", Name: "id", Type: "int", Primary: true},
+			{StructName: "T", Name: "id", Type: "int", Primary: true},
+			{StructName: "T", Name: "u_id", Type: "int", Nullable: true},
+		},
+	}
+}
+
+// TestReverseOfARemovedDisabledForeignKey adds back unnamed, in the
+// rollback, a foreign key the server named and held disabled that the
+// change drops, and disables it by its columns and the table it references
+// among the keys the add leaves enabled and not trusted. Added back under the
+// name read here, it holds a name the server gave in no other database,
+// recorded as its author's (stokaro/ptah#7482). A key a user named goes back
+// under its name and is disabled by it.
+func TestReverseOfARemovedDisabledForeignKey(t *testing.T) {
+	tests := []struct {
+		name       string
+		held       catalog.Constraint
+		statements []string
+	}{
+		{
+			name:       "named by the server",
+			held:       catalog.Constraint{Disabled: true, NotValid: true, GeneratedName: true},
+			statements: []string{"add (unnamed) unchecked", "disable unnamed FOREIGN KEY (u_id) REFERENCES u"},
+		},
+		{
+			name:       "named by a user",
+			held:       catalog.Constraint{Disabled: true, NotValid: true},
+			statements: []string{"add FK__t__u_id__4AB81AF0 unchecked", "disable FK__t__u_id__4AB81AF0"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			plan := planBothWays(c, platform.SQLServer, unkeyedTablesOfU(), serverKeyedTables(test.held))
+
+			c.Assert(constraintStatements(plan.Reverse.Nodes), qt.DeepEquals, test.statements)
 		})
 	}
 }
