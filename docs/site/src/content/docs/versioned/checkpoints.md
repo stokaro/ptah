@@ -65,10 +65,10 @@ the connection's user read it. On
 ClickHouse that is a system table the server refused the user, a materialized
 view stored with an engine Ptah does not model, or a dictionary; see
 [ClickHouse dev-database cleanup](../../databases/clickhouse/#dev-database-cleanup).
-On an engine a provider serves it is a part the provider reports as not
-inspected or as one it cannot represent, such as the YDB roles and memberships
-of a server that refuses to list its principals, and a table the provider found
-and does not describe.
+On an engine a provider serves it is a part the provider did not describe for
+any reason but the read's scope: one it did not inspect, cannot read or could
+not resolve, such as the YDB roles and memberships of a server that refuses to
+list its principals, and a table the provider found and does not describe.
 
 An object that belongs to the server rather than to the database, such as a
 ClickHouse workload entity or a role, survives the reset of the shadow
