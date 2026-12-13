@@ -766,8 +766,13 @@ key PRIMARY, so the key cannot carry the name; remove the name
 ```
 
 The refusal comes before anything is rendered or planned, so nothing reaches
-the server. On MariaDB the message names `mariadb`. `ptah-compat` refuses the
-HCL label the same way, where the community binary drops it; see
+the server. On MariaDB the message names `mariadb`.
+
+`ptah-compat` refuses both spellings. A SQL file given as the `--to` schema is
+refused as it loads, with `load --to schema:` in front of the message, and the
+database stays empty. The HCL label is refused with `remove the label`. The
+community binary drops the label, and it replays the SQL file on the dev
+database, where the server names the key `PRIMARY`, and applies that; see
 [Compatibility differences](../../atlas/retained-divergences/#a-primary_key-block-label).
 
 ## Table options

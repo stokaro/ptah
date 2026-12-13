@@ -182,7 +182,7 @@ own measurement conditions.
 | [A column change a row does not fit, on a MySQL session without a strict mode](#a-column-change-a-row-does-not-fit-on-a-mysql-session-without-a-strict-mode) | runs the plan under a strict mode, so the server refuses the change, the row keeps its value, and the run exits `1` naming the column | applies the change, the server rewrites the row, and the run exits `0` |
 | [A drop that would remove an excluded object](#a-drop-that-would-remove-an-excluded-object) | refuses `schema apply` and `migrate diff`, and warns on `schema diff`, naming the object | drops the table or the database with the object in it (v1.4.0) |
 | [A type change that rounds stored values](#a-type-change-that-rounds-stored-values) | refuses a type change that rounds or cuts stored values while a row holds a value it would change, and names each column, unless `PTAH_ALLOW_VALUE_ROUNDING=1` | applies the change, the server rounds each value, and the run exits `0` |
-| [A `primary_key` block label](#a-primary_key-block-label) | reads the label as the key's name, plans a rename where the server's name differs, and refuses a label other than `PRIMARY` on MySQL and MariaDB | accepts the label and drops it |
+| [A `primary_key` block label](#a-primary_key-block-label) | reads the label as the key's name, plans a rename where the server's name differs, and refuses a label or a SQL key name other than `PRIMARY` on MySQL and MariaDB | accepts the label and drops it, and applies a SQL key name as `PRIMARY` |
 
 ## A `--config` selection naming more than one file
 
@@ -2664,7 +2664,10 @@ most.
 A SQL, DBML or YAML schema file and a Go annotation follow the same rule. MySQL
 and MariaDB accept `CONSTRAINT items_pk PRIMARY KEY (id)` and name the key
 `PRIMARY`, so a name other than `PRIMARY` is refused there as the HCL label is,
-with `remove the name` in place of `remove the label`.
+with `remove the name` in place of `remove the label`. A SQL file given as the
+`--to` schema is refused as it loads, with `load --to schema:` in front of the
+message. The binary replays that file on the dev database, where the server
+names the key `PRIMARY`, and applies what it reads back.
 
 Measured on 2026-12-10 with a file declaring `items (id int NOT NULL)` and
 `primary_key "items_pk" { columns = [column.id] }`, against PostgreSQL 18
@@ -2677,13 +2680,16 @@ holding `items (id int PRIMARY KEY)`, whose key the server named
 | `schema diff` on PostgreSQL, empty database | creates the table with an unnamed `PRIMARY KEY ("id")` | creates the table with `CONSTRAINT "items_pk" PRIMARY KEY ("id")` |
 | `schema diff` on MariaDB | `Schemas are synced, no changes to be made.` | exit `1`, the refusal above |
 
-Measured on 2026-12-13 with the same file applied to an empty database on
-MySQL 8.4.13 and on MariaDB 12.3.3:
+Measured on 2026-12-13 against an empty database on MySQL 8.4.13 and on
+MariaDB 12.3.3, with the same file and with a SQL file declaring
+`CREATE TABLE items (id INT NOT NULL, CONSTRAINT items_pk PRIMARY KEY (id));`,
+each applied with `--dev-url`:
 
 | Command | Pinned community binary v1.4.0 | `ptah-compat` |
 | --- | --- | --- |
 | `schema apply` | creates the table with ``PRIMARY KEY (`id`)``, exit `0`; the server names the key `PRIMARY` | exit `1`, the refusal above |
-| `schema diff` after that apply | `Schemas are synced, no changes to be made.` | not reached |
+| `schema apply` of the SQL file | creates the table with ``PRIMARY KEY (`id`)``, exit `0`; the server names the key `PRIMARY` | exit `1` at `load --to schema`, with `remove the name`; the database stays empty |
+| `schema diff` after either apply | `Schemas are synced, no changes to be made.` | not reached |
 
 The binary drops a name the author wrote, so a later statement that names the
 key, such as `ALTER TABLE items DROP CONSTRAINT items_pk`, fails against a
@@ -2693,7 +2699,8 @@ exist, and refusing the label says so where the binary keeps silent.
 lacks, and does not reproduce a defect.
 
 **Evidence.** `internal/atlashcl/primary_key_label_test.go`,
-`integration/atlas_primary_key_label_e2e_test.go`
+`integration/atlas_primary_key_label_e2e_test.go`,
+`integration/mysql_family_primary_key_name_e2e_test.go`
 
 **Tracking.** [`stokaro/ptah#7351`](https://github.com/stokaro/ptah/issues/7351)
 

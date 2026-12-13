@@ -128,6 +128,33 @@ func TestSchemaApplyRefusesAMySQLFamilyPrimaryKeyNameE2E(t *testing.T) {
 	}
 }
 
+// ptah-compat refuses the SQL file as it loads the --to schema, and the
+// database stays empty, read back from the catalog. Measured on MySQL 8.4.13
+// and MariaDB 12.3.3, the community binary v1.4.0 replays the file on the dev
+// database, applies it with exit 0 and creates the key under the name PRIMARY,
+// and its next diff reports the schemas synced: the name the file wrote is
+// gone without a word. Ptah is stricter here, deliberately.
+func TestCompatSchemaApplyRefusesAMySQLFamilyPrimaryKeyNameE2E(t *testing.T) {
+	for _, server := range mysqlFamilyKeyNameServers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, server.engine)
+			name, url := scratch.database(c, "pk_name")
+			_, dev := scratch.database(c, "pk_name_dev")
+			dir := writeMySQLFamilyKeyNameSources(c)
+
+			run := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir},
+				"schema", "apply", "--url", url, "--to", "file://s.sql", "--dev-url", dev, "--auto-approve")
+
+			c.Assert(run.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+			c.Assert(run.Stderr, qt.Contains, `load --to schema: the engine cannot give the primary key that name: `+
+				`table "items" declares primary key "items_pk", and `+server.dialect+
+				` names every primary key PRIMARY, so the key cannot carry the name; remove the name`)
+			c.Assert(mySQLTableCount(c, c.Context(), scratch.admin, name, "items"), qt.Equals, 0)
+		})
+	}
+}
+
 // The control: a schema that names the key PRIMARY, the name the server gives
 // every primary key, applies, and the catalog holds the key under that name.
 func TestSchemaApplyKeepsTheMySQLFamilyPrimaryKeyNameE2E(t *testing.T) {
