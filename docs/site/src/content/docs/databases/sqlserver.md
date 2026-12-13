@@ -1608,12 +1608,15 @@ migration written by hand:
 - a change of a column to a `rowversion` (`Msg 4927`): drop the column and add a
   `rowversion` column in its place, which the server fills with new values;
 - a change of the type of a `rowversion` column (`Msg 4928`): for `bigint`,
-  `binary(8)` and a `varbinary` of 8 bytes or more, which keep the 8 bytes of each
-  value, add a column of the new type, copy the values, drop the `rowversion`
-  column and rename the new one. Any other type keeps no rowversion whole: a copy
-  into `datetime2` fails with `Msg 206`, and one into `int` or `binary(4)` keeps 4
-  of the 8 bytes with no error, so the refusal prints no copy and names `bigint`
-  and `binary(8)`;
+  `binary(8)`, a `varbinary` of 8 bytes or more and `image`, which keep the 8
+  bytes of each value, add a column of the new type, copy the values, drop the
+  `rowversion` column and rename the new one. Any other type keeps no rowversion
+  whole: a copy into `datetime2` fails with `Msg 206`, and one into `int` or
+  `binary(4)` keeps 4 of the 8 bytes with no error, so the refusal prints no copy,
+  names `bigint` and `binary(8)`, and replaces the column. A replacement declared
+  `NULL` holds `NULL` in every row. One declared `NOT NULL` is added with its
+  default, which the server gives every row; with no default, nothing fills the
+  rows, so the refusal prints no statement and asks for a default or `NULL`;
 - a change of the nullability of a `rowversion` column (`Msg 4927`): drop the
   column and add it again;
 - a change between `text`, `ntext` and `image` (`Msg 4927`): declare

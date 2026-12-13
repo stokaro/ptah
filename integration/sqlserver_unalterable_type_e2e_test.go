@@ -102,7 +102,8 @@ func sqlServerRemedy(c *qt.C, url, stderr string) error {
 // N'Ωμέγα 漢字' an ntext or nvarchar(max) column holds reaches image with
 // every byte when it is read in nvarchar(max), and becomes Oµ??a ?? through
 // varchar(max); a rowversion copied into bigint, binary(8) or varbinary(max)
-// keeps its 8 bytes, the value before the copy. Run as one batch the
+// keeps its 8 bytes, the value before the copy, and so does one copied into
+// image. Run as one batch the
 // statements fail with Msg 207, since the batch compiles before the column it
 // adds exists.
 func TestCompatSQLServerUnalterableTypeRemedyKeepsTheValues_HappyPath(t *testing.T) {
@@ -131,6 +132,9 @@ func TestCompatSQLServerUnalterableTypeRemedyKeepsTheValues_HappyPath(t *testing
 		{name: "rowversion to varbinary(max)", setup: "n rowversion NOT NULL", insert: "DEFAULT",
 			before: "SELECT CONVERT(nvarchar(40), CONVERT(varbinary(8), n), 1) FROM dbo.t", declared: "n varbinary(max) NULL",
 			after: "SELECT CONVERT(nvarchar(40), n, 1) FROM dbo.t", held: "varbinary"},
+		{name: "rowversion to image", setup: "n rowversion NOT NULL", insert: "DEFAULT",
+			before: "SELECT CONVERT(nvarchar(40), CONVERT(varbinary(8), n), 1) FROM dbo.t", declared: "n image NULL",
+			after: "SELECT CONVERT(nvarchar(40), CONVERT(varbinary(max), n), 1) FROM dbo.t", held: "image"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -174,6 +178,53 @@ func TestCompatSQLServerRowversionRemedyCopiesNothing_FailurePath(t *testing.T) 
 			c.Assert(readCaseOnlyFact(c, database, "SELECT CONCAT(COUNT(*), ' ', COUNT(n)) FROM dbo.t"), qt.Equals, "1 0")
 		})
 	}
+}
+
+// TestCompatSQLServerRowversionRemedyToANotNullType_HappyPath changes a
+// rowversion column of two rows to int NOT NULL with a default, runs the
+// statements the refusal prints, and applies the schema again. The new column
+// is added NOT NULL with the default, which the server gives both rows, so the
+// second apply has nothing to change and exits 0. Added NULL, as for a column
+// declared NULL, the second apply would plan ALTER COLUMN [n] int NOT NULL and
+// fail with Msg 515.
+func TestCompatSQLServerRowversionRemedyToANotNullType_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n rowversion NOT NULL)",
+		"INSERT INTO dbo.t (id) VALUES (1), (2)")
+	dev := sqlServerTableOf(c)
+	declared := sqlServerCompatSchemaFile(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n int NOT NULL DEFAULT 7);\n")
+	refused := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "apply", "--url", database, "--to", declared,
+		"--dev-url", dev, "--auto-approve")
+	c.Assert(refused.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))
+	c.Assert(sqlServerRemedy(c, database, refused.Stderr), qt.IsNil)
+
+	applied := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "apply", "--url", database, "--to", declared,
+		"--dev-url", dev, "--auto-approve")
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+	c.Assert(sqlServerColumnType(c, database), qt.Equals, "int")
+	c.Assert(readCaseOnlyFact(c, database, "SELECT CONCAT(COUNT(*), ' ', SUM(n), ' ', "+
+		"(SELECT is_nullable FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.t') AND name = N'n')) FROM dbo.t"), qt.Equals, "2 14 0")
+}
+
+// TestCompatSQLServerRowversionRemedyToANotNullType_FailurePath is the same
+// change to int NOT NULL with no default. No value fills the rows the new
+// column is added to, so the refusal prints no statement, asks for a default
+// or NULL, and the column stays a rowversion.
+func TestCompatSQLServerRowversionRemedyToANotNullType_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n rowversion NOT NULL)",
+		"INSERT INTO dbo.t (id) VALUES (1), (2)")
+
+	refused := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "apply", "--url", database,
+		"--to", sqlServerCompatSchemaFile(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n int NOT NULL);\n"),
+		"--dev-url", sqlServerTableOf(c), "--auto-approve")
+
+	c.Assert(refused.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))
+	c.Assert(refused.Stderr, qt.Contains, "the column is declared NOT NULL with no default, so nothing fills the rows it is "+
+		"added to: declare a default for it, and the refusal prints the statements that give it to every row, or declare it NULL")
+	c.Assert(refused.Stderr, qt.Not(qt.Contains), "ALTER TABLE")
+	c.Assert(sqlServerColumnType(c, database), qt.Equals, "timestamp")
 }
 
 // TestCompatSQLServerTextToImageThroughVarchar_HappyPath follows the refusal
