@@ -242,7 +242,7 @@ func (p *Planner) addForeignKeyConstraintsForNewTables(result []ast.Node, diff *
 		result,
 		diff.TablesAdded.Qualified(diff.DeclaredUserTypes, p.targetDialect()).InDependencyOrder(),
 		diff.DeclaredTables,
-		tablelookup.SessionScopeOf(p.targetDialect(), diff.EffectiveIdentifierSemantics(p.targetDialect())),
+		tablelookup.ScopeOf(p.targetDialect(), diff.EffectiveIdentifierSemantics(p.targetDialect()).DefaultSchema),
 	)
 }
 
