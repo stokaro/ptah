@@ -905,11 +905,15 @@ an encrypted view. A drop of a column the view reads is then the
 `dependency/drop-column-in-use` error, as for a readable view. The records count
 only where every object they name is a table. Where they cannot say what the
 view reads, the drop of any column is the same error, saying the rule cannot
-judge that view. That covers a view without `VIEW DEFINITION`, which the server
-answers with no records, a view that reads through a synonym or another view,
-and a view that reads a column gone from its table. A readable view that reads
-through a synonym for a table of the same database counts as a reader of that
-table.
+judge that view. That covers an empty answer, a view that reads through a
+synonym or another view, and a view that reads a column gone from its table.
+A readable view that reads through a synonym for a table of the same database,
+named with or without that database's name, counts as a reader of that table.
+
+An empty answer cannot tell a view that reads no table, such as one that
+selects only constants, from a view whose records the connection cannot see,
+as for a connection without `VIEW DEFINITION`. To clear the finding, drop or
+rebuild that view earlier in the migration, or make its definition readable.
 
 `DENY VIEW DEFINITION` on a view hides it from a connection that is not a member
 of `db_owner`: measured on SQL Server 2025, `sys.objects`, `sys.views` and

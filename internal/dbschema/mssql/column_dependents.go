@@ -143,11 +143,13 @@ func (r *Reader) readColumnDependents(ctx context.Context) ([]catalog.ColumnDepe
 // this database, since only a table's columns are what a drop removes. Each of
 // these answers leaves it false, and the read goes on:
 //
-//   - no row at all. A view selects something, so an empty answer is not a
-//     view that reads nothing; it is what a connection that lacks VIEW
-//     DEFINITION on the view is answered, with no error. HAS_PERMS_BY_NAME
-//     cannot tell that case apart in advance: it answered 0 for a db_ddladmin
-//     member that the function answered in full.
+//   - no row at all. An empty answer cannot tell a view that reads no table,
+//     such as one that selects only constants, from one whose records the
+//     connection cannot see: a connection that lacks VIEW DEFINITION on the
+//     view is answered no row and no error. So it is unknown, and a view that
+//     truly reads no table is reported as one the rule cannot judge.
+//     HAS_PERMS_BY_NAME cannot tell the two apart in advance: it answered 0
+//     for a db_ddladmin member that the function answered in full.
 //   - an object that is not a table: a synonym, answered with no columns, or
 //     another view, answered with its own columns rather than its table's.
 //   - a call the server refuses, as it refuses one on a view whose column is
