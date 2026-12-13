@@ -313,6 +313,57 @@ func NameHolders(dialect string, diff *difftypes.SchemaDiff, semantics identifie
 	return holders
 }
 
+// DefaultNameHolders answers, in the order diff lists its removals, the
+// constraints diff removes that hold, in the schema of their table, the name
+// a DEFAULT takes that the column changes write: the default of a column a
+// modified table adds, and the default of a column whose default, its name or
+// its type changes, each under the name the declaration gives it. A plan
+// drops each ahead of the column changes, as it drops the holders
+// [NameHolders] answers: SQL Server holds the names of constraints and
+// defaults in one namespace per schema and refuses the second of a name with
+// error 2714, and the plan drops the constraints the declaration leaves out
+// only after the column changes. Measured on SQL Server 2025: the rollback of
+// a change that drops u.m CONSTRAINT t_n_check DEFAULT 0 and adds a CHECK
+// t_n_check to t adds the default back while the CHECK stands, and fails
+// (stokaro/ptah#7467). It answers nil on any other dialect.
+func DefaultNameHolders(dialect string, diff *difftypes.SchemaDiff, semantics identifier.Semantics) []difftypes.ConstraintRemovalInfo {
+	if diff == nil || dialect != platform.SQLServer {
+		return nil
+	}
+	var taken []difftypes.ConstraintIdentity
+	takes := func(table string, field schemamodel.Field) {
+		if field.DefaultConstraintName != "" && (field.Default != "" || field.DefaultExpr != "" || field.DefaultSet) {
+			taken = append(taken, constraintscope.Identity(semantics, table, field.DefaultConstraintName))
+		}
+	}
+	for _, table := range diff.TablesModified {
+		for _, column := range table.ColumnsAdded {
+			takes(table.TableName, column)
+		}
+		for _, column := range table.ColumnsModified {
+			if slices.ContainsFunc([]string{"default", "default_expr", "default_name", "type"}, func(key string) bool {
+				_, changed := column.Changes[key]
+				return changed
+			}) {
+				takes(table.TableName, column.Desired)
+			}
+		}
+	}
+	if len(taken) == 0 {
+		return nil
+	}
+	var holders []difftypes.ConstraintRemovalInfo
+	for _, info := range diff.ConstraintsRemoved {
+		holder := constraintscope.Identity(semantics, info.TableName, info.Name)
+		if releasable(diff, info, semantics) && slices.ContainsFunc(taken, func(name difftypes.ConstraintIdentity) bool {
+			return sameName(holder, name)
+		}) {
+			holders = append(holders, info)
+		}
+	}
+	return holders
+}
+
 // RenamedNameHolders answers, in the order diff lists its removals, the
 // additions that rename in place a constraint of one table holding, in the
 // schema of another, the name a CHECK the server named comes back under there

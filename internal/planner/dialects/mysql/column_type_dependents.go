@@ -33,7 +33,9 @@ import (
 //     name, so the plan's later statements that name it find it.
 //   - holders are the constraints the diff removes from another table that
 //     hold a name a CHECK comes back under
-//     ([sqlservercolumnchange.NameHolders]), but those dropped here and the
+//     ([sqlservercolumnchange.NameHolders]), and those that hold a name a
+//     DEFAULT the column changes write takes
+//     ([sqlservercolumnchange.DefaultNameHolders]), once each, but those dropped here and the
 //     foreign keys [Planner.releaseForeignKeysOverNameHolders] finds dropped
 //     already. The plan releases them with the keys it drops ahead of the
 //     column changes.
@@ -144,8 +146,16 @@ func (p *Planner) planColumnChangeChecks(diff *difftypes.SchemaDiff) columnChang
 			}
 		}
 	}
-	for _, holder := range sqlservercolumnchange.NameHolders(p.targetDialect(), diff, semantics) {
-		if _, dropped := plan.dropped[constraintscope.Identity(semantics, holder.TableName, holder.Name)]; !dropped {
+	held := make(map[constraintHostKey]struct{})
+	for _, holder := range slices.Concat(
+		sqlservercolumnchange.NameHolders(p.targetDialect(), diff, semantics),
+		sqlservercolumnchange.DefaultNameHolders(p.targetDialect(), diff, semantics),
+	) {
+		identity := constraintscope.Identity(semantics, holder.TableName, holder.Name)
+		_, dropped := plan.dropped[identity]
+		_, listed := held[identity]
+		if !dropped && !listed {
+			held[identity] = struct{}{}
 			plan.holders = append(plan.holders, holder)
 		}
 	}

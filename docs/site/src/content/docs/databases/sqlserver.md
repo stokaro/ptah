@@ -1279,6 +1279,14 @@ replaced by the same default under the declared name, through the batch above,
 since a plan holds no name to rename from. A default the schema does not name
 keeps the name the database holds.
 
+A default shares the namespace of its schema with constraints, so a default
+that takes the name of a constraint the plan drops waits for that drop. The
+plan drops the constraint before the column changes that add or rename the
+default, and a rollback does the same: where the change drops the default
+`t_n_check` and adds a `CHECK` under that name, the rollback drops the `CHECK`
+before it adds the default back. Otherwise the server refuses the default with
+error 2714.
+
 Beside a Unicode character type, `NCHAR`, `NVARCHAR`, `NTEXT` or `sysname`,
 Ptah writes a string default as a Unicode constant, `N'active'`, in
 `CREATE TABLE` and in `ADD DEFAULT` alike. Without the `N` the server reads the

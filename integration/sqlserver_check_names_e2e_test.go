@@ -1546,3 +1546,69 @@ func TestMigrationsRefuseASQLServerSynonymAViewReadsWhileItsNameIsHeld_FailurePa
 		})
 	}
 }
+
+// TestMigrationsHandASQLServerDefaultNameToACheck_HappyPath runs a migration
+// in which a DEFAULT and a CHECK trade a name, through a whole cycle: the
+// default t_n_check of u.m is dropped or changed and a CHECK nobody named on
+// t.n takes t_n_check, or the default of u.m takes the name x of a CHECK of u
+// the declaration drops. SQL Server keeps constraints and defaults in one
+// namespace of a schema, so each direction frees the name before it takes it
+// again. The rollback that adds the default t_n_check back while the CHECK
+// stands fails with error 2714, and so does the rename of df_m to x while the
+// CHECK x stands (stokaro/ptah#7467). The rows read the defaults too.
+func TestMigrationsHandASQLServerDefaultNameToACheck_HappyPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		held    []string
+		desired string
+		up      string
+		down    string
+	}{
+		{
+			name:    "the default dropped",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT t_n_check DEFAULT 0)", "CREATE TABLE t (id int PRIMARY KEY, n int)"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY, m int);\nCREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n",
+			up:      "t U,t_n_check C,u U",
+			down:    "t U,t_n_check D,u U",
+		},
+		{
+			name:    "the default changed to one nobody named",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT t_n_check DEFAULT 0)", "CREATE TABLE t (id int PRIMARY KEY, n int)"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY, m int DEFAULT 1);\nCREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0));\n",
+			up:      "t U,t_n_check C,u U",
+			down:    "t U,t_n_check D,u U",
+		},
+		{
+			name:    "the default renamed to the name of a CHECK the plan drops",
+			held:    []string{"CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT df_m DEFAULT 0, CONSTRAINT x CHECK (m > 0))"},
+			desired: "CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT x DEFAULT 0);\n",
+			up:      "u U,x D",
+			down:    "df_m D,u U,x C",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerDatabaseHolding(c, "SQL_Latin1_General_CP1_CI_AS", test.held...)
+			desired := sqlServerSources(c, test.desired, "")
+			migrations := sqlServerGeneratedMigration(c, database, desired)
+			rows := func() string {
+				return readCaseOnlyFact(c, database, `SELECT ISNULL(STRING_AGG(CONCAT(name, N' ', RTRIM(type)) COLLATE Latin1_General_BIN, N',')
+						WITHIN GROUP (ORDER BY name COLLATE Latin1_General_BIN), N'')
+					FROM sys.objects WHERE is_ms_shipped = 0 AND type IN ('U', 'C', 'D')
+						AND name NOT LIKE N'ptah[_]%' AND name NOT LIKE N'schema[_]migrations%' AND name NOT LIKE N'DF[_][_]%'`)
+			}
+
+			sqlServerMigrationsUp(c, database, migrations)
+			up := rows()
+			sqlServerSyncedWith(c, database, desired)
+			rolledBack := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "down", "--db-url", database,
+				"--migrations-dir", migrations, "--target", "0", "--confirm")
+			c.Assert(rolledBack.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", rolledBack.Stdout, rolledBack.Stderr))
+
+			c.Assert(up, qt.Equals, test.up)
+			c.Assert(rows(), qt.Equals, test.down)
+			sqlServerSyncedWith(c, database, sqlServerSources(c, strings.Join(test.held, ";\n")+";\n", ""))
+		})
+	}
+}
