@@ -635,11 +635,11 @@ func TestAnalyzeFS_GeneratedDropAddedBack_FailurePath(t *testing.T) {
 		},
 		{
 			name: "a foreign key twin of a trusted one added back unchecked",
-			options: readIn("sqlserver", "dbo", heldServerNamedForeignKey, lintext.BaselineConstraint{
+			options: readIn("sqlserver", "dbo", lintext.BaselineConstraint{
 				Version: 2, Table: "t", Name: "FK__t__u_id__5BC9C9F1", Kind: lintext.BaselineForeignKey, Columns: []string{"u_id"},
 				ForeignSchema: "dbo", ForeignTable: "u", ForeignColumns: []string{"id"}, OnDelete: "NO ACTION", OnUpdate: "NO ACTION",
 				GeneratedName: true, NotValid: true,
-			}),
+			}, heldServerNamedForeignKey),
 			sql:  generatedForeignKey + "\nALTER TABLE [dbo].[t] WITH NOCHECK ADD FOREIGN KEY ([u_id]) REFERENCES [dbo].[u] ([id]);",
 			want: []string{"integrity/drop-untyped-constraint"},
 		},
