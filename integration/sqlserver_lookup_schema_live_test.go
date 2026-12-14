@@ -90,23 +90,23 @@ func lookupSchemaPlan(c *qt.C, server *dbschema.DatabaseConnection, desired *sch
 	return statements
 }
 
+// lookupSchemaKey is the key of t.code into u, declared without a name.
+var lookupSchemaKey = schemamodel.Constraint{
+	StructName: "t", Type: "FOREIGN KEY", Table: "t", Columns: []string{"code"}, ForeignTable: "u", ForeignColumns: []string{"code"},
+}
+
 // lookupSchemaDesired declares u and t with code of the given type, and the
-// key of t.code into u when keyed.
-func lookupSchemaDesired(codeType string, keyed bool) *schemamodel.Database {
-	desired := &schemamodel.Database{
+// constraints given.
+func lookupSchemaDesired(codeType string, constraints ...schemamodel.Constraint) *schemamodel.Database {
+	return &schemamodel.Database{
 		Tables: []schemamodel.Table{{StructName: "u", Name: "u"}, {StructName: "t", Name: "t"}},
 		Fields: []schemamodel.Field{
 			{StructName: "u", Name: "code", Type: codeType, Primary: true},
 			{StructName: "t", Name: "id", Type: "int", Primary: true},
 			{StructName: "t", Name: "code", Type: codeType, Nullable: true},
 		},
+		Constraints: constraints,
 	}
-	if keyed {
-		desired.Constraints = []schemamodel.Constraint{{
-			StructName: "t", Type: "FOREIGN KEY", Table: "t", Columns: []string{"code"}, ForeignTable: "u", ForeignColumns: []string{"code"},
-		}}
-	}
-	return desired
 }
 
 // TestPlannerChangesTheSQLServerSchemaTheLoginResolvesLive_HappyPath plans,
@@ -126,30 +126,30 @@ func TestPlannerChangesTheSQLServerSchemaTheLoginResolvesLive_HappyPath(t *testi
 		wantKeys string
 	}{
 		{
-			name: "a server-named key the schema drops, as app", desired: lookupSchemaDesired("nvarchar(10)", false),
+			name: "a server-named key the schema drops, as app", desired: lookupSchemaDesired("nvarchar(10)"),
 			login: "app", changed: "app", kept: "dbo", wantKeys: "t.id int(4), t.code nvarchar(20), u.code nvarchar(20) | ",
 		},
 		{
-			name: "a server-named key the schema drops, as sa", desired: lookupSchemaDesired("nvarchar(10)", false),
+			name: "a server-named key the schema drops, as sa", desired: lookupSchemaDesired("nvarchar(10)"),
 			login: "sa", changed: "dbo", kept: "app", wantKeys: "t.id int(4), t.code nvarchar(20), u.code nvarchar(20) | ",
 		},
 		{
 			name: "a disabled key the schema enables, as app", setup: []string{"ALTER TABLE %[1]s.t NOCHECK CONSTRAINT ALL"},
-			desired: lookupSchemaDesired("nvarchar(10)", true), login: "app", changed: "app", kept: "dbo",
+			desired: lookupSchemaDesired("nvarchar(10)", lookupSchemaKey), login: "app", changed: "app", kept: "dbo",
 			wantKeys: "t.id int(4), t.code nvarchar(20), u.code nvarchar(20) | t -> app.u server-named",
 		},
 		{
 			name: "a disabled key the schema enables, as sa", setup: []string{"ALTER TABLE %[1]s.t NOCHECK CONSTRAINT ALL"},
-			desired: lookupSchemaDesired("nvarchar(10)", true), login: "sa", changed: "dbo", kept: "app",
+			desired: lookupSchemaDesired("nvarchar(10)", lookupSchemaKey), login: "sa", changed: "dbo", kept: "app",
 			wantKeys: "t.id int(4), t.code nvarchar(20), u.code nvarchar(20) | t -> dbo.u server-named",
 		},
 		{
-			name: "a key around a column change, as app", desired: lookupSchemaDesired("nvarchar(20)", true),
+			name: "a key around a column change, as app", desired: lookupSchemaDesired("nvarchar(20)", lookupSchemaKey),
 			login: "app", changed: "app", kept: "dbo",
 			wantKeys: "t.id int(4), t.code nvarchar(40), u.code nvarchar(40) | t -> app.u server-named",
 		},
 		{
-			name: "a key around a column change, as sa", desired: lookupSchemaDesired("nvarchar(20)", true),
+			name: "a key around a column change, as sa", desired: lookupSchemaDesired("nvarchar(20)", lookupSchemaKey),
 			login: "sa", changed: "dbo", kept: "app",
 			wantKeys: "t.id int(4), t.code nvarchar(40), u.code nvarchar(40) | t -> dbo.u server-named",
 		},
@@ -206,7 +206,7 @@ func TestRollbackAddsASQLServerKeyBackInTheSchemaTheLoginResolvesLive_HappyPath(
 			server := connectDevDialect(c, admin)
 			read, err := server.Reader().ReadSchemaContext(c.Context())
 			c.Assert(err, qt.IsNil)
-			desired := lookupSchemaDesired("nvarchar(10)", false)
+			desired := lookupSchemaDesired("nvarchar(10)")
 			runtime := must.Must(builtin.New())
 			diff, err := schemadiff.CompareWithDatabase(c.Context(), server, desired, read, config.DefaultCompareOptions(), runtime)
 			c.Assert(err, qt.IsNil)
@@ -252,7 +252,7 @@ func TestPlannerRefusesASQLServerLookupTheLoginResolvesAcrossSchemasLive_Failure
 	)
 	app := sqlServerAppLogin(c, admin)
 	server := connectDevDialect(c, admin)
-	statements := lookupSchemaPlan(c, server, lookupSchemaDesired("nvarchar(10)", false))
+	statements := lookupSchemaPlan(c, server, lookupSchemaDesired("nvarchar(10)"))
 	_, err := server.ExecContext(c.Context(), "CREATE TABLE app.u (code nvarchar(10) NOT NULL CONSTRAINT pk_u PRIMARY KEY)")
 	c.Assert(err, qt.IsNil)
 	kept := lookupSchemaCensus(c, server, "dbo")
