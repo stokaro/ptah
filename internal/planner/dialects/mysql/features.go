@@ -610,15 +610,15 @@ func (p *Planner) constraintsDroppedAhead(diff *difftypes.SchemaDiff) map[constr
 		return nil
 	}
 	builder := objectidentity.NewBuilder(diff.EffectiveIdentifierSemantics(p.targetDialect()))
-	dropped := make(map[string]bool, len(diff.TablesRemoved))
+	dropped := make(map[objectidentity.Key]bool, len(diff.TablesRemoved))
 	for _, name := range diff.TablesRemoved.Names() {
-		dropped[strings.ToLower(name)] = true
+		dropped[builder.Table(name).Key()] = true
 	}
 	ahead := make(map[constraintHostKey]struct{})
 	for _, removal := range diff.ConstraintsRemoved {
 		kind := strings.TrimSpace(removal.Type)
 		if !strings.EqualFold(kind, "CHECK") && !strings.EqualFold(kind, "FOREIGN KEY") || removal.TableName == "" ||
-			dropped[strings.ToLower(removal.TableName)] {
+			dropped[builder.Table(removal.TableName).Key()] {
 			continue
 		}
 		names := newSchemaNames(builder)

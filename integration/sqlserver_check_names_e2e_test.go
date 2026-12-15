@@ -705,6 +705,26 @@ func TestMigrationsNumberASQLServerCheckPastAnObjectTheSelectionHides_HappyPath(
 	}
 }
 
+// TestMigrationsNumberASQLServerCheckPastTheDefaultOfAnExcludedColumn_HappyPath
+// keeps u while --exclude u.m hides the column whose DEFAULT holds the name
+// t_n_check. The widened column's CHECK must take another name and leave the
+// excluded DEFAULT in place.
+func TestMigrationsNumberASQLServerCheckPastTheDefaultOfAnExcludedColumn_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	const source = "CREATE TABLE u (id int PRIMARY KEY, m int);\nCREATE TABLE t (id int PRIMARY KEY, n %s CHECK (n > 0));\n"
+	desired := append(sqlServerSources(c, fmt.Sprintf(source, "bigint"), ""), "--exclude", "u.m")
+	restored := append(sqlServerSources(c, fmt.Sprintf(source, "int"), ""), "--exclude", "u.m")
+
+	cycle := sqlServerMigrationCycle(c, []string{
+		"CREATE TABLE u (id int PRIMARY KEY, m int CONSTRAINT t_n_check DEFAULT 0)",
+		"CREATE TABLE t (id int PRIMARY KEY, n int CHECK (n > 0))",
+	}, desired, restored)
+
+	c.Assert(cycle.up, qt.DeepEquals, []string{"t t_n_check1 ([n]>(0))"})
+	c.Assert(cycle.constraints, qt.Contains, "u.t_n_check D m ((0))")
+	c.Assert(cycle.again, qt.DeepEquals, cycle.up)
+}
+
 // TestMigrationsNameASQLServerCheckPastAForeignKeyName_HappyPath adds t, whose
 // column n_check references u, and fk_t with a CHECK nobody named on n, and
 // runs the migration through a whole cycle (zfkc). The foreign key derives
@@ -1390,6 +1410,24 @@ func TestSchemaApplyRefusesASQLServerCheckBesideAKeptDefaultOfItsName_FailurePat
 	}
 }
 
+// TestSchemaApplyCreatesASQLServerTableBesideAKeptNamedDefault_HappyPath
+// creates a new table beside a DEFAULT the database keeps under a different
+// name. Sharing the same schema with the DEFAULT leaves the new table and
+// its key free to take their names.
+func TestSchemaApplyCreatesASQLServerTableBesideAKeptNamedDefault_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c, "CREATE TABLE u (id int CONSTRAINT pk_u PRIMARY KEY, m int CONSTRAINT df_x DEFAULT 0)")
+	document := sqlServerSchemaFile(c, "CREATE TABLE u (id int CONSTRAINT pk_u PRIMARY KEY, m int DEFAULT 0);\n"+
+		"CREATE TABLE t (id int CONSTRAINT pk_t PRIMARY KEY);\n")
+
+	run := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database, "--to", document, "--auto-approve")
+
+	c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
+	constraints := sqlServerConstraintRows(c, database)
+	c.Assert(constraints, qt.Contains, "t.pk_t PK (id)")
+	c.Assert(constraints, qt.Contains, "u.df_x D m ((0))")
+}
+
 // TestSchemaInspectDescribesASQLServerCheckBesideANamedOne_HappyPath reads a
 // database holding a CHECK the server named beside one the author named
 // t_check back as the document schema inspect writes, and plans the document
@@ -1601,6 +1639,18 @@ func TestMigrationsGiveASQLServerNameToAnotherKindOfObject_HappyPath(t *testing.
 				"CREATE SYNONYM s FOR dbo.u;\nCREATE VIEW v AS SELECT id FROM dbo.s;\n",
 			up:   "s SN,t U,u U,v V",
 			down: "t U,u U",
+		},
+		{
+			name:      "cs2: t releases a foreign key name while T is dropped, case-sensitive",
+			collation: "Latin1_General_CS_AS",
+			held: []string{
+				"CREATE TABLE u (id int PRIMARY KEY)", "CREATE TABLE T (id int)",
+				"CREATE TABLE t (id int PRIMARY KEY, uid int CONSTRAINT s REFERENCES u (id))",
+			},
+			desired: "CREATE TABLE u (id int PRIMARY KEY);\nCREATE TABLE t (id int PRIMARY KEY, uid int);\n" +
+				"CREATE SYNONYM s FOR dbo.u;\nCREATE VIEW v AS SELECT id FROM dbo.s;\n",
+			up:   "s SN,t U,u U,v V",
+			down: "T U,t U,u U",
 		},
 		{
 			name: "zfkr: a synonym a view reads whose name a foreign key takes",

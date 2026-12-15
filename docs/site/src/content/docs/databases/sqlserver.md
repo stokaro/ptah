@@ -1076,7 +1076,8 @@ Any object `--exclude` or `--include` hides from the comparison counts, because 
 plan changes none of them: a table, a view, a sequence, a routine, a trigger, a synonym
 or a security policy, and each constraint and named default of a table the selection
 hides. With `--exclude u`, where `u` holds the `CHECK` `t_n_check`, the `CHECK` on
-`t.n` takes `t_n_check1`.
+`t.n` takes `t_n_check1`. A named default on a hidden column also holds its name
+when the selection keeps the rest of the table.
 
 A synonym or a security policy the database holds counts where the plan keeps it
 without a declaration: a security policy a SQL schema file cannot describe, and one whose

@@ -32,10 +32,11 @@ func (p *Planner) refuseDropsUnderForeignKeysFromOutside(diff *difftypes.SchemaD
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
 	blockerOf := func(table, key string) (catalog.RemovalBlocker, bool) {
 		tableKey := semantics.QualifiedTableIdentityKey(table)
+		indexKey := semantics.IndexIdentityKey(key)
 		for _, blocker := range diff.CurrentRemovalBlockers {
 			if blocker.Kind == catalog.RemovalBlockerForeignKey &&
 				semantics.QualifiedTableIdentityKey(tableref.Canonical(blocker.Schema, blocker.Table)) == tableKey &&
-				(key == "" || strings.EqualFold(blocker.Key, key)) {
+				(key == "" || semantics.IndexIdentityKey(blocker.Key) == indexKey) {
 				return blocker, true
 			}
 		}
@@ -77,7 +78,7 @@ func foreignKeyFromOutsideError(kind, name, table string, blocker catalog.Remova
 	return fmt.Errorf(
 		"%w: the plan drops %s, which foreign key %q references from schema %q, a schema this run does not read; "+
 			"SQL Server refuses that drop while the foreign key stands, and a plan that does not read the foreign key "+
-			"cannot drop it first and add it back; add schema %q to the schemas the run reads",
+			"cannot drop it first and add it back; add schema %q to the schemas the run reads with --schemas (--schema in ptah-compat)",
 		ptaherr.ErrInvalidSchemaDiff, subject, blocker.Name, keySchema, keySchema,
 	)
 }

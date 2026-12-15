@@ -1305,15 +1305,11 @@ type SchemaDiff struct {
 	// read.
 	CurrentOutOfScope catalog.TableParts `json:"-"`
 
-	// CurrentRemovalBlockers is the RemovalBlockers of the catalog read this
-	// plan runs against, carried once for the whole diff and off the wire:
-	// the objects outside the model that block the removal of a table, its
-	// columns, or the key over the columns a foreign key in a schema the read
-	// leaves out references ([catalog.RemovalBlockerForeignKey]). A change
-	// whose only effect on a table is the drop of such a key or of a unique
-	// index has no per-table operand to carry them, so a planner that refuses
-	// the drop reads them here. A reversal runs against the same database and
-	// carries the same list.
+	// CurrentRemovalBlockers holds the key-bound [catalog.RemovalBlockerForeignKey]
+	// facts for the SQL Server planner. A drop of the referenced key or unique
+	// index can have no table operand, so the facts travel once for the whole
+	// diff and stay off the wire. A reversal carries the same list. Provider
+	// blockers travel with observed tables through the provider contract.
 	CurrentRemovalBlockers []catalog.RemovalBlocker `json:"-"`
 
 	// CurrentDatabasePath is the DatabasePath of the catalog read this plan

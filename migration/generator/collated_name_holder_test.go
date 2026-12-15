@@ -97,6 +97,24 @@ func TestSQLServerSynonymAViewReadsBesideAnObjectOfAnotherName_HappyPath(t *test
 	}
 }
 
+// TestSQLServerForeignKeyOfAKeptCaseSensitiveTableReleasesItsName_HappyPath
+// drops T while t releases the name s to a synonym that a new view reads.
+// T and t occupy distinct names under a case-sensitive collation, so the
+// foreign key of t needs an explicit drop before the synonym is created.
+func TestSQLServerForeignKeyOfAKeptCaseSensitiveTableReleasesItsName_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := heldForeignKeyS()
+	current.Tables = append(current.Tables, keyedTables("T").Tables...)
+	desired := synonymsOf(keyedDeclaration("u", "t"), "s")
+	desired.Fields = append(desired.Fields, schemamodel.Field{StructName: "t", Name: "uid", Type: "int", Nullable: true})
+	desired.Views = []schemamodel.View{{Name: "v", Body: "SELECT id FROM dbo.s"}}
+
+	plan, err := planUnderClasses(c, desired, current, []string{"dbo", "S", "s", "T", "t", "u", "v", "id", "n", "uid", "T_pkey", "t_pkey", "u_pkey"}, nil)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop s", "create synonym .s", "create view v", "drop table T"})
+}
+
 // TestSQLServerSynonymAViewReadsTakingAName_FailurePath is the refusal of
 // [TestSQLServerSynonymReadByAViewTakingTheNameOfATable_FailurePath] where the
 // server reads the dropped object's name as s: a table S under a

@@ -55,8 +55,8 @@ func keepHoldersInContext(read, filtered *catalog.Database, dialect string) erro
 // namesOutOfScope names each object of read that holds a name in the object
 // namespace of its schema and that filtered leaves out, after the names read
 // recorded already, on a dialect that keeps the constraints of a schema in
-// that namespace: a table, a view, a routine, a sequence, a trigger, and each
-// constraint and named DEFAULT of a table filtered leaves out
+// that namespace. The names include the DEFAULT constraints of columns the
+// selection hides, even where it keeps their table
 // ([catalog.Database.NamesOutOfScope]). The plan changes nothing a selection
 // hides, so a constraint name Ptah derives has to pass over each: measured on
 // SQL Server 2025, ADD CONSTRAINT t_n_check fails with error 2714 beside the
@@ -89,13 +89,15 @@ func namesOutOfScope(read, filtered *catalog.Database, dialect string) []catalog
 			return catalog.ObjectName{Schema: trigger.Schema, Table: trigger.Table, Name: trigger.Name, Kind: "trigger"}
 		}),
 	)
+	type tableName struct{ schema, name string }
+	keptColumns := make(map[tableName][]catalog.Column, len(filtered.Tables))
+	for _, table := range filtered.Tables {
+		keptColumns[tableName{table.Schema, table.Name}] = table.Columns
+	}
 	for _, table := range read.Tables {
-		if slices.ContainsFunc(filtered.Tables, func(held catalog.Table) bool { return held.Schema == table.Schema && held.Name == table.Name }) {
-			continue
-		}
-		for _, column := range table.Columns {
-			names = append(names, catalog.ObjectName{Schema: table.Schema, Table: table.Name, Name: column.DefaultConstraintName, Kind: "default"})
-		}
+		names = append(names, leftOut(table.Columns, keptColumns[tableName{table.Schema, table.Name}], func(column catalog.Column) catalog.ObjectName {
+			return catalog.ObjectName{Schema: table.Schema, Table: table.Name, Name: column.DefaultConstraintName, Kind: "default"}
+		})...)
 	}
 	names = slices.DeleteFunc(names, func(name catalog.ObjectName) bool { return strings.TrimSpace(name.Name) == "" })
 	slices.SortFunc(names, func(a, b catalog.ObjectName) int {

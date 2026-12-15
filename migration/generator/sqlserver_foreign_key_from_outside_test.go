@@ -93,11 +93,12 @@ func TestSQLServerDropUnderAForeignKeyFromOutside_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			plan, err := planSQLServer(c, test.desired, referencedFromOutside(test.key, test.held...))
+			names := []string{"PK_u", "dbo", "id", "j", "k", "m", "u", "u_pkey", "ux_m"}
+			plan, err := planUnderClasses(c, test.desired, referencedFromOutside(test.key, test.held...), names, [][]string{{"U_K", "u_k"}})
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 			c.Assert(err, qt.ErrorMatches, `(?s).*`+test.wantErr+`, which foreign key "s2\.fk_s2" references from schema "s2", `+
-				`a schema this run does not read;.* add schema "s2" to the schemas the run reads`)
+				`a schema this run does not read;.* add schema "s2" to the schemas the run reads with --schemas \(--schema in ptah-compat\)`)
 			c.Assert(plan, qt.IsNil)
 		})
 	}
@@ -113,5 +114,24 @@ func TestSQLServerDropBesideAForeignKeyFromOutside_HappyPath(t *testing.T) {
 	plan, err := planSQLServer(c, declaredU("j", false, true), referencedFromOutside("ux_m"))
 
 	c.Assert(err, qt.IsNil)
+	c.Assert(plan.Forward.Nodes, qt.Not(qt.HasLen), 0)
+}
+
+// SQL Server's catalog can distinguish index names that differ in case. A
+// foreign key bound to one index leaves the other available to drop.
+func TestSQLServerDropBesideACaseSensitiveForeignKeyFromOutside_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := referencedFromOutside("UX_M")
+	current.Indexes = append(current.Indexes, catalog.Index{Name: "UX_M", TableName: "u", Schema: "dbo", Columns: []string{"j"}, IsUnique: true})
+	current.RemovalBlockers[0].Columns = []string{"j"}
+	desired := declaredU("id", false, false)
+	desired.Indexes = append(desired.Indexes, schemamodel.Index{StructName: "u", Name: "UX_M", Fields: []string{"j"}, Unique: true})
+
+	names := []string{"PK_u", "dbo", "id", "j", "k", "m", "u", "u_pkey", "UX_M", "ux_m"}
+	plan, err := planUnderClasses(c, desired, current, names, nil)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(plan.Forward.Diff.IndexesRemoved, qt.HasLen, 1)
+	c.Assert(plan.Forward.Diff.IndexesRemoved[0].Name, qt.Equals, "ux_m")
 	c.Assert(plan.Forward.Nodes, qt.Not(qt.HasLen), 0)
 }

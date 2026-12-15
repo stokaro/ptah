@@ -52,6 +52,11 @@ func TestScopeDatabase_NamesWhatASelectionHides_HappyPath(t *testing.T) {
 			},
 		},
 		{
+			name:  "an excluded column of a kept table",
+			scope: atlasfilter.Scope{Exclude: []string{"u.m"}, Dialect: platform.SQLServer},
+			want:  []catalog.ObjectName{{Schema: "dbo", Table: "u", Name: "DF_u_m", Kind: "default"}},
+		},
+		{
 			name:  "an excluded view, function, sequence and trigger",
 			scope: atlasfilter.Scope{Exclude: []string{"v_hidden", "f_hidden", "s_hidden", "t.tr_hidden"}, Dialect: platform.SQLServer},
 			want: []catalog.ObjectName{
