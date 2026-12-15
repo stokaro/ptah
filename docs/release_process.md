@@ -47,10 +47,18 @@ waiting on one is a reason to cut it rather than a note on its own backlog
   margin for every job that mints one.
 - GitHub Actions package permissions enabled for publishing
   `ghcr.io/stokaro/ptah`.
-- No signing key or secret. The `release` job signs the checksum file and the
-  SBOMs, and the `Sign the release images` job signs the image index, each
-  with its own GitHub OIDC token. `id-token: write` on those two jobs grants
-  it, and on no pull-request job, so there is no key to rotate or leak.
+- The `release` job signs the checksum file and the SBOMs with its GitHub OIDC
+  token. The `Sign the release images` job signs the image index with its own
+  token. These jobs need `id-token: write` for Sigstore keyless signing.
+- For macOS, set the Apple Developer ID Application certificate and private key
+  as `APPLE_CERTIFICATE_BASE64` (base64 of the PKCS#12 file) and
+  `APPLE_CERTIFICATE_PASSWORD`. Set `APPLE_SIGNING_IDENTITY` to the identity
+  in that certificate and `APPLE_TEAM_ID` to the Apple Developer Team ID.
+  Supply the App Store Connect team API key as `APPLE_API_KEY` (the `.p8` file
+  contents or its base64 encoding), with `APPLE_API_KEY_ID` and
+  `APPLE_API_ISSUER_ID`. The tag workflow uses these secrets to sign all three
+  binaries for amd64 and arm64. It requires Apple to accept the submission
+  and every binary to pass the online ticket check before publishing.
 - `DOCKER_HUB_USER` and `DOCKER_HUB_TOKEN` as repository secrets, for the
   Docker Hub mirror. The account is a secret rather than the repository owner's
   name because the two are different things that look alike: `stokaro` on
@@ -138,6 +146,9 @@ that job stays skipped and npm is not a release channel.
    `GORELEASER_PREVIOUS_TAG`. `provider-sdk/v*` and `sqlsyntax/v*` tags also sit
    on `master`, and GoReleaser would otherwise start the changelog at the newest
    of them.
+   The macOS signing job runs on release tag pushes. The publishing job checks
+   that the binaries it built match the signed handoff by commit, tag, workflow
+   run, and unsigned and signed digests before GoReleaser creates the archives.
 5. Verify the GitHub Release contains archives for Linux, macOS, and Windows,
    the source archive, `checksums.txt`, SBOM artifacts, and one
    `<artifact>.sigstore.json` cosign bundle per checksum and SBOM file. Verify a
@@ -148,6 +159,22 @@ that job stays skipped and npm is not a release channel.
      --certificate-identity "https://github.com/stokaro/ptah/.github/workflows/release.yml@refs/tags/v0.1.2" \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com
    ```
+
+   On macOS, download the matching release archive in a browser and extract it
+   with Archive Utility. From the extracted directory, check each binary's
+   signature and Apple notarization ticket, then run all three:
+
+   ```bash
+   for binary in ptah ptah-compat ptah-ls; do
+     codesign --verify --strict --check-notarization "./$binary" || exit 1
+   done
+   ./ptah version
+   ./ptah-compat version
+   ./ptah-ls --version
+   ```
+
+   Use a Mac with network access for the first run. Gatekeeper looks up tickets
+   for the standalone binaries online.
 
    No archive or image carries a database provider. Each provider publishes its
    own releases, and users install one with `ptah providers install <engine>`

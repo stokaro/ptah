@@ -84,6 +84,9 @@ jobs:
           version: v2.20.6
           args: check
 
+      - name: Check the macOS binary handoff with fixtures
+        run: scripts/release-macos-selftest.sh
+
       - uses: anchore/sbom-action/download-syft@v0.24.4
 
       - uses: docker/setup-qemu-action@v4
@@ -173,9 +176,84 @@ jobs:
             --scope "$CODE_SCOPE" \
             --scoped "goreleaser-check=$GORELEASER_RESULT"
 
+  sign-macos:
+    name: Sign and notarize macOS binaries
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.signed.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the release tag
+        run: scripts/check-release-image-signatures.sh preflight "$GITHUB_REF_NAME"
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      # Use the same build definitions and version as the publishing job.
+      # The release's post-build hook checks the unsigned digest of every
+      # binary before it installs the signed copy.
+      - name: Build macOS amd64 binaries
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: v2.20.6
+          args: build --single-target --clean --skip=post-hooks
+        env:
+          GOOS: darwin
+          GOARCH: amd64
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+
+      - name: Stage macOS amd64 binaries
+        run: scripts/release-macos.sh stage amd64 "${RUNNER_TEMP}/ptah-macos"
+
+      - name: Build macOS arm64 binaries
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: v2.20.6
+          args: build --single-target --clean --skip=post-hooks
+        env:
+          GOOS: darwin
+          GOARCH: arm64
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+
+      - name: Stage macOS arm64 binaries
+        run: scripts/release-macos.sh stage arm64 "${RUNNER_TEMP}/ptah-macos"
+
+      - name: Sign and notarize the staged binaries
+        env:
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: scripts/release-macos.sh sign "${RUNNER_TEMP}/ptah-macos"
+
+      - name: Upload the signed binaries for this release run
+        id: signed
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-binaries-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ptah-macos
+          if-no-files-found: error
+
   release:
     name: release
-    if: github.event_name == 'push'
+    needs: sign-macos
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     # `id-token: write` signs the checksum file and the SBOMs: GoReleaser's
@@ -262,6 +340,12 @@ jobs:
       # rather than after the images and the GitHub release are public.
       - name: The tag is one the release can sign
         run: scripts/check-release-image-signatures.sh preflight "$GITHUB_REF_NAME"
+
+      - name: Fetch this run's notarized macOS binaries
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.sign-macos.outputs.artifact-id }}
+          path: ${{ runner.temp }}/ptah-macos
 
       - uses: actions/setup-go@v7
         with:
@@ -360,6 +444,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GORELEASER_PREVIOUS_TAG: ${{ steps.previous-release.outputs.tag }}
+          PTAH_MACOS_RELEASE_DIR: ${{ runner.temp }}/ptah-macos
           # The name is .goreleaser.yaml's; what it carries is now whichever
           # credential the step above resolved.
           HOMEBREW_TAP_TOKEN: ${{ steps.tap-token.outputs.value }}
