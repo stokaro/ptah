@@ -46,3 +46,39 @@ func TestCompareWithDatabaseInfo_PrimaryKeyNameOnPostgreSQL_HappyPath(t *testing
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff, qt.IsNotNil)
 }
+
+// undeclaredConstraintTable declares table items and a unique key whose table
+// is table.
+func undeclaredConstraintTable(table string) *schemamodel.Database {
+	return &schemamodel.Database{
+		Tables:      []schemamodel.Table{{StructName: "items", Name: "items"}},
+		Fields:      []schemamodel.Field{{StructName: "items", Name: "id", Type: "INTEGER"}},
+		Constraints: []schemamodel.Constraint{{Name: "items_u", Type: "UNIQUE", Table: table, Columns: []string{"id"}}},
+	}
+}
+
+// A comparison refuses a constraint naming a table the desired state does not
+// declare, before anything is compared: the plan would alter a table it never
+// creates, and the server refuses that statement after the ones before it
+// have run.
+func TestCompareWithDatabaseInfo_UndeclaredConstraintTable_FailurePath(t *testing.T) {
+	c := qt.New(t)
+
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), undeclaredConstraintTable("nosuch"), &catalog.Database{},
+		serverOf("postgres"), nil, must.Must(builtin.New()))
+
+	c.Assert(err, qt.ErrorIs, schemaprep.ErrUndeclaredConstraintTable)
+	c.Assert(err, qt.ErrorMatches, `constraint "items_u" names table "nosuch", which the schema does not declare; .*`)
+	c.Assert(diff, qt.IsNil)
+}
+
+// The control: the constraint naming its table as declared compares.
+func TestCompareWithDatabaseInfo_DeclaredConstraintTable_HappyPath(t *testing.T) {
+	c := qt.New(t)
+
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), undeclaredConstraintTable("items"), &catalog.Database{},
+		serverOf("postgres"), nil, must.Must(builtin.New()))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff, qt.IsNotNil)
+}

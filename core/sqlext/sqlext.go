@@ -458,6 +458,14 @@ type Extension struct {
 	// document's header whose kind is one of Header, and the objects the
 	// document declares. It is optional; without it the owner claims nothing.
 	Coverage func(request CoverageRequest) (schemaext.Coverage, error)
+	// Limits writes the header entries of a SQL document of one of Targets
+	// for what known, the document's coverage of the owner's models, does
+	// not describe, such as a range type the source of the document had no
+	// syntax for. Each entry is of one of Header, so the document's reader
+	// hands it back to Coverage, and a document written without it claims
+	// what its statements show. An owner that sets Limits must also supply
+	// Coverage and Header. Without Limits the owner writes no entry.
+	Limits func(known schemaext.Coverage) ([]coverage.Object, error)
 	// Statements is what the owner states about how the server of Targets
 	// treats a statement a document of the shared grammar writes, which the
 	// reader follows for a target no dialect descriptor describes, such as

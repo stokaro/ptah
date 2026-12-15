@@ -71,11 +71,21 @@ the connection's user read it. The parts differ by engine:
   for any reason but the read's scope: one it did not inspect, cannot read or
   could not resolve, such as the YDB roles and memberships of a server that
   refuses to list its principals, and a table the provider found and does not
-  describe.
-- A kind the provider records with provenance `derived-from-target` is not a
-  part. The record says the engine can hold such objects, not that the
-  database holds one, as the Spanner provider records every change stream on
-  every read. The read keeps the record.
+  describe. A kind the provider did not inspect or could not resolve is a part
+  whatever its provenance, `derived-from-target` included, because the
+  provider did not look at a kind the engine can hold.
+- A kind the provider cannot read, recorded with reason `unsupported` and
+  provenance `derived-from-target`, is not a part. The record says the engine
+  can hold such objects, not that the database holds one, as the Spanner
+  provider records every change stream on every read. The checkpoint is
+  written, and it says what it leaves out: a note on stderr names the kind and
+  says that an object of that kind the history creates is not in the file,
+  and the file opens with the line a document made from the read carries, so
+  a later reader of the file does not take the absence for a removal:
+
+  ```text
+  -- ptah:not-described change_stream reason=unsupported provenance=derived-from-target
+  ```
 
 An object that belongs to the server rather than to the database, such as a
 ClickHouse workload entity or a role, survives the reset of the shadow

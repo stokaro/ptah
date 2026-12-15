@@ -70,7 +70,7 @@ func (o *owner) Inspect(ctx context.Context, request *protocol.InspectRequest) (
 	if slices.Contains(reads, provider.NotDescribedFeature) {
 		// By default the kind is recorded for the engine, not for what this
 		// database holds: the fixture keeps no such object in SQLite.
-		result.NotDescribed = []*protocol.SchemaCoverageLimit{{Kind: o.notDescribed, Reason: "unsupported", Provenance: o.notDescribedProvenance}}
+		result.NotDescribed = []*protocol.SchemaCoverageLimit{{Kind: o.notDescribed, Reason: o.notDescribedReason, Provenance: o.notDescribedProvenance}}
 	}
 	return result, nil
 }

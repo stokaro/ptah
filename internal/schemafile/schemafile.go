@@ -458,7 +458,11 @@ func loadSchemaDirEntry(ctx context.Context,
 		// applies the format limits itself. A directory entry that skipped
 		// them would be the one route where the round trip is still
 		// destructive.
-		return withFormatLimits(db, resolved, opts.CoverageVocabulary), statements, nil
+		db, err = withFormatLimits(db, resolved, opts.CoverageVocabulary)
+		if err != nil {
+			return nil, nil, err
+		}
+		return db, statements, nil
 	}
 	db, err := loadSchemaFile(ctx, resolved, opts)
 	if err != nil {
@@ -491,7 +495,7 @@ func loadSchemaFile(ctx context.Context, resolved string, opts Options) (*schema
 	if err != nil {
 		return nil, err
 	}
-	return withFormatLimits(database, resolved, opts.CoverageVocabulary), nil
+	return withFormatLimits(database, resolved, opts.CoverageVocabulary)
 }
 
 // yamlOnlyExtensions are the extensions [withFormatLimits] treats as the YAML
@@ -530,9 +534,11 @@ var yamlOnlyExtensions = []string{".yaml", ".yml"}
 //   - The YAML surface has a top-level key for tables, enums, extensions,
 //     functions, views, matviews, triggers, roles, grants, default privileges
 //     and row-level security, and NONE for a sequence, a domain, a composite
-//     type or a range. A YAML schema declaring one table was measured planning
-//     `DROP SEQUENCE`, `DROP DOMAIN` and both `DROP TYPE`s against a database
-//     holding one of each.
+//     type or a range. Without these records a YAML schema declaring one
+//     table plans `DROP SEQUENCE`, `DROP DOMAIN` and `DROP TYPE` against a
+//     database holding one of each. A range type is the PostgreSQL type
+//     owner's, which reads no YAML, so a YAML document enrolls no range
+//     coverage and its silence about a range is uninspected without a record.
 //   - YAML, Go, and YQL schemas express a YDB topic. HCL and DBML cannot,
 //     and SQL without the YDB dialect cannot either. Those sources must not
 //     request DROP TOPIC by omission.
@@ -560,22 +566,26 @@ var yamlOnlyExtensions = []string{".yaml", ".yml"}
 //     table, an async replication and a transfer are the same: YAML, YQL and
 //     a Go schema declare them, and the other formats make no claim about
 //     their namespaces.
-func withFormatLimits(database *schemamodel.Database, resolved string, vocabulary coverage.Vocabulary) *schemamodel.Database {
+func withFormatLimits(database *schemamodel.Database, resolved string, vocabulary coverage.Vocabulary) (*schemamodel.Database, error) {
 	if database == nil {
-		return nil
+		return nil, nil
 	}
 	extension := strings.ToLower(filepath.Ext(resolved))
-	if owned := vocabulary.FormatLimits(documentFormats[extension]); len(owned) > 0 {
-		database.NotDescribed = database.NotDescribed.With(unsupportedByFormat(owned...)...)
-	}
+	kinds := vocabulary.FormatLimits(documentFormats[extension])
 	if slices.Contains(yamlOnlyExtensions, extension) {
-		database.NotDescribed = database.NotDescribed.With(unsupportedByFormat(
-			coverage.Sequence, coverage.Domain, coverage.Composite, coverage.Range)...)
+		kinds = append(kinds, coverage.Sequence, coverage.Domain, coverage.Composite)
 	}
 	if extension == dbmlExtension {
-		database.NotDescribed = database.NotDescribed.With(unsupportedByFormat(dbmlCannotExpress()...)...)
+		kinds = append(kinds, dbmlCannotExpress()...)
 	}
-	return database
+	records, err := unsupportedByFormat(vocabulary, kinds...)
+	if err != nil {
+		return nil, err
+	}
+	if len(records) > 0 {
+		database.NotDescribed = database.NotDescribed.With(records...)
+	}
+	return database, nil
 }
 
 // documentFormats maps a document's extension to the format an owner states
@@ -603,14 +613,16 @@ const dbmlExtension = ".dbml"
 //
 // [coverage.Schema] is not in the list. DBML qualifies a name with a schema, so
 // a document can say which schema an object belongs to, and no other format
-// here declares that kind either.
+// here declares that kind either. Neither is a range type: it is the
+// PostgreSQL type owner's, which reads no DBML, so a DBML document enrolls no
+// range coverage and its silence about a range is uninspected without a
+// record.
 func dbmlCannotExpress() []coverage.Kind {
 	return []coverage.Kind{
 		coverage.Composite,
 		coverage.Domain,
 		coverage.Extension,
 		coverage.Policy,
-		coverage.Range,
 		coverage.Role,
 		coverage.Sequence,
 	}
@@ -656,16 +668,24 @@ func dbmlLossReporter(ctx context.Context, out io.Writer) func(string) {
 // rather than from anything read out of a database or from a selection the run
 // was given, and a surface that can say so tells an author to use a format that
 // has the syntax instead of leaving them to guess (stokaro/ptah#1346).
-func unsupportedByFormat(kinds ...coverage.Kind) []coverage.Object {
+//
+// Each kind has to be one vocabulary names, and one it does not name is
+// refused. The vocabulary is the list a document writer checks a record
+// against, so a record of another kind loads and then fails where a document
+// is written from the schema, such as `schema inspect --dev-url` of the file.
+func unsupportedByFormat(vocabulary coverage.Vocabulary, kinds ...coverage.Kind) ([]coverage.Object, error) {
 	records := make([]coverage.Object, 0, len(kinds))
 	for _, kind := range kinds {
+		if _, err := vocabulary.ParseKind(string(kind)); err != nil {
+			return nil, fmt.Errorf("record a kind the document format cannot express: %w", err)
+		}
 		records = append(records, coverage.Object{
 			Kind:       kind,
 			Reason:     coverage.Unsupported,
 			Provenance: coverage.DerivedFromFact,
 		})
 	}
-	return records
+	return records, nil
 }
 
 func parseSchemaFile(ctx context.Context, resolved string, opts Options) (*schemamodel.Database, error) {
@@ -977,8 +997,8 @@ func loadSourceInto(ctx context.Context, source Source, opts Options, merged *sc
 		if err := loadSQLWithImports(ctx, filepath.Dir(resolved), resolved, opts, make(map[string]struct{}), 0, merged, document); err != nil {
 			return err
 		}
-		withFormatLimits(merged, resolved, opts.CoverageVocabulary)
-		return nil
+		_, err := withFormatLimits(merged, resolved, opts.CoverageVocabulary)
+		return err
 	}
 	db, err := LoadPath(ctx, resolved, opts)
 	if err != nil {

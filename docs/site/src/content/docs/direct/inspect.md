@@ -209,6 +209,13 @@ the object, which is what you asked for. The compatibility surface, which does l
 out, says so in the document; see
 [The document says what it does not describe](../../atlas/schema-commands/#the-document-says-what-it-does-not-describe).
 
+A schema file evaluated on the `--dev-url` database adds what the file says it
+does not describe: the lines of its own header, and the object families its
+format has no syntax for, such as a sequence in YAML. A PostgreSQL range type
+has no YAML or DBML syntax either, and the HCL and the SQL document carry a
+`range` line for it, so applying the document leaves the range types of the
+target in place. A checkpoint inspected this way keeps its account of itself.
+
 What HCL has no syntax for at all is a different question, and it is answered
 when the document is read rather than when it is written. A SQLite virtual table
 has no block, so a document written in this format could not have named one —

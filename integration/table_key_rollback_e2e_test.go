@@ -80,7 +80,7 @@ func TestTableKeyRollbackE2E_DownDropsTheKeyFirst(t *testing.T) {
 			c.Assert(os.MkdirAll(dir, 0o750), qt.IsNil)
 			schemaPath := filepath.Join(work, "schema.sql")
 			c.Assert(os.WriteFile(schemaPath,
-				[]byte("CREATE TABLE t (a INTEGER, b INTEGER, CONSTRAINT t_pk PRIMARY KEY (a, b));\n"), 0o600), qt.IsNil)
+				[]byte("CREATE TABLE t (a INTEGER, b INTEGER, PRIMARY KEY (a, b));\n"), 0o600), qt.IsNil)
 
 			generated, stderr, err := runCLIProcess(ctx, work, binary, "migrations", "generate",
 				"--db-url", dbURL, "--schema-file", schemaPath, "--migrations-dir", dir, "--name", "keys")

@@ -253,7 +253,7 @@ func TestWriterDropAllTables_RejectsMariaDBCrossDatabaseViews(t *testing.T) {
 
 	err := writer.DropAllTables(t.Context())
 
-	c.Assert(err, qt.ErrorMatches, `mysql: refusing to clean database "test": 2 views from other databases reference it`)
+	c.Assert(err, qt.ErrorMatches, `mariadb: refusing to clean database "test": 2 views from other databases reference it`)
 	c.Assert(recorder.statements(), qt.HasLen, 0)
 	viewQuery, viewArgs := recorder.viewCatalog()
 	c.Assert(viewQuery, qt.Contains, "information_schema.views")
@@ -447,7 +447,7 @@ func TestWriterDropAllTables_RequiresMariaDBViewVisibility(t *testing.T) {
 	err := writer.DropAllTables(t.Context())
 
 	c.Assert(err, qt.ErrorMatches,
-		`mysql: refusing to clean database "test": global SELECT, DROP, ALTER, ALTER ROUTINE, EVENT, LOCK TABLES, PROCESS, and SHOW VIEW privileges are required `+
+		`mariadb: refusing to clean database "test": global SELECT, DROP, ALTER, ALTER ROUTINE, EVENT, LOCK TABLES, PROCESS, and SHOW VIEW privileges are required `+
 			`to prove complete metadata visibility and protect destructive DDL`,
 	)
 	c.Assert(recorder.statements(), qt.HasLen, 0)
@@ -629,7 +629,7 @@ func TestWriterDropAllTables_ReturnsImmediateViewDropFailure(t *testing.T) {
 
 	c.Assert(err, qt.ErrorIs, viewDropErr)
 	c.Assert(err, qt.ErrorMatches,
-		"failed to drop view active_users: SQL execution failed: view drop failed before waiting\n"+
+		"mysql: failed to drop view active_users: SQL execution failed: view drop failed before waiting\n"+
 			"SQL: DROP VIEW IF EXISTS `test`.`active_users`",
 	)
 	statements := recorder.statements()
@@ -998,7 +998,7 @@ func TestWriterDropAllTables_StopsWhenInternalForeignKeyDropFails(t *testing.T) 
 
 	c.Assert(err, qt.ErrorIs, dropErr)
 	c.Assert(err, qt.ErrorMatches,
-		"failed to drop foreign key fk_users_account on table users: "+
+		"mysql: failed to drop foreign key fk_users_account on table users: "+
 			"SQL execution failed: cannot drop constraint\n"+
 			"SQL: ALTER TABLE `test`.`users` DROP FOREIGN KEY `fk_users_account`",
 	)
@@ -1020,7 +1020,7 @@ func TestWriterDropAllTables_ReturnsQualifiedExecutionFailure(t *testing.T) {
 
 	err := writer.DropAllTables(t.Context())
 
-	c.Assert(err, qt.ErrorMatches, "failed to drop table users: SQL execution failed: boom\nSQL: DROP TABLE IF EXISTS `test`.`users`")
+	c.Assert(err, qt.ErrorMatches, "mysql: failed to drop table users: SQL execution failed: boom\nSQL: DROP TABLE IF EXISTS `test`.`users`")
 }
 
 type mysqlCleanupRecorder struct {

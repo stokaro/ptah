@@ -626,6 +626,10 @@ func loadPlacedDesiredApplySchema(
 	if err != nil {
 		return placedDesired{}, err
 	}
+	desired, err = schemaprep.PrepareConstraintTables(desired, defaultSchemaOf(conn.Info()))
+	if err != nil {
+		return placedDesired{}, &planrefusal.DeclarationError{Err: err}
+	}
 	// Checked on the placed schema, so a fault names its table as the plan
 	// writes it, and ahead of the selection, as every comparing command checks
 	// it; see [schemavalidate.CollectTargetIndexProblems].

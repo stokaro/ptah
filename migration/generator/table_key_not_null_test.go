@@ -143,7 +143,7 @@ func TestPlanBidirectionalSchemaDiff_TableKeyStatesNotNullWhereTheKeyDoesNotOwnI
 			name:        "mysql",
 			dialect:     platform.MySQL,
 			caps:        capability.MySQL84(),
-			declared:    "CREATE TABLE t (a INT, b INT, CONSTRAINT t_pk PRIMARY KEY (a, b));\n",
+			declared:    "CREATE TABLE t (a INT, b INT, PRIMARY KEY (a, b));\n",
 			wantForward: []string{"ALTER TABLE `t` MODIFY COLUMN `a` INT NOT NULL;", "ALTER TABLE `t` MODIFY COLUMN `b` INT NOT NULL;"},
 			wantReverse: []string{
 				"ALTER TABLE `t` DROP PRIMARY KEY", "ALTER TABLE `t` MODIFY COLUMN `a` integer", "ALTER TABLE `t` MODIFY COLUMN `b` integer",

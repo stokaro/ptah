@@ -47,7 +47,7 @@ func TestWriterDropDatabaseRealm_LiveRejectsProtectedDatabase(t *testing.T) {
 
 			err := writer.DropDatabaseRealm(t.Context())
 
-			c.Assert(err, qt.ErrorMatches, `mysql: refusing to clean protected database "mysql"`)
+			c.Assert(err, qt.ErrorMatches, test.dialect+`: refusing to clean protected database "mysql"`)
 		})
 	}
 }

@@ -1114,7 +1114,10 @@ repeatable migrations, `ptah_migration_tags`, `ptah_schema_apply_log` and the
 seed ledger `schema_seeds`. A read leaves them out by those names. A table
 `SCHEMA_MIGRATIONS` or `SCHEMA_SEEDS`, which an unquoted name creates, belongs
 to the account: a read describes it, and `migrations generate` plans nothing
-for it when the schema declares it. The migration lock's table is the
+for it when the schema declares it. `ptah seed` refuses to start a ledger
+beside a `SCHEMA_SEEDS` that holds the ledger's columns, and names the rename
+that keeps its records; see [seed data](../../operate/seed-data/). The
+migration lock's table is the
 exception: it is created unquoted and stored as `PTAH_LOCKS`, the name a read
 leaves out.
 

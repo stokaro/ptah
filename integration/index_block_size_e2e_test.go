@@ -191,7 +191,8 @@ func TestIndexBlockSizeDiscardedByTheRowFormatE2E(t *testing.T) {
 
 // TestPrimaryKeyBlockSizeOwnerPlanE2E drives the MySQL owner's plan of a
 // primary key's block-size change against each engine, the key named PRIMARY
-// by the server and declared on the table or as a named constraint. MySQL
+// by the server and declared on the table or as a constraint of that name,
+// the one name a MySQL-family primary key can carry. MySQL
 // keeps the old hint through an in-place replacement that changes nothing
 // else, so a change of the hint alone asks for the table copy, which the
 // safety classification names; without the copy the key was replaced on every
@@ -218,7 +219,7 @@ func TestPrimaryKeyBlockSizeOwnerPlanE2E(t *testing.T) {
 		{name: "MySQL, the hint removed", engine: dbtarget.MySQLAdmin, options: " ROW_FORMAT=COMPRESSED", comment: "id", wanted: "id", size: 0,
 			plan:   "ALTER TABLE `pk` DROP PRIMARY KEY, ADD PRIMARY KEY (`id`) COMMENT 'id', ALGORITHM=COPY;",
 			safety: "ALGORITHM=COPY rebuilds the whole table to rebuild the primary key", copies: 1},
-		{name: "MySQL, a named constraint", engine: dbtarget.MySQLAdmin, constraint: "CONSTRAINT pk_t ", options: " ROW_FORMAT=COMPRESSED",
+		{name: "MySQL, a named constraint", engine: dbtarget.MySQLAdmin, constraint: "CONSTRAINT `PRIMARY` ", options: " ROW_FORMAT=COMPRESSED",
 			comment: "id", wanted: "id", size: 8,
 			plan:   "ALTER TABLE `pk` DROP PRIMARY KEY, ADD PRIMARY KEY (`id`) KEY_BLOCK_SIZE=8 COMMENT 'id', ALGORITHM=COPY;",
 			safety: "ALGORITHM=COPY rebuilds the whole table to rebuild the primary key", copies: 1},

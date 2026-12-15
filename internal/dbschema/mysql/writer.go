@@ -99,7 +99,9 @@ type transactionWriter struct {
 	mu               sync.Mutex
 	tx               *sql.Tx
 	schema           string
-	dryRun           bool
+	// dialect is the engine the connection reached, as [Writer] keeps it.
+	dialect string
+	dryRun  bool
 }
 
 // NewMySQLWriter creates a new MySQL-family schema writer.
@@ -176,7 +178,7 @@ func (w *Writer) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) er
 
 	_, err := w.db.ExecContext(ctx, sqlExpr, args...)
 	if err != nil {
-		if refusal := describeRoutinePrivilegeRefusal(err, sqlExpr); refusal != nil {
+		if refusal := describeRoutinePrivilegeRefusal(w.dialect, err, sqlExpr); refusal != nil {
 			return refusal
 		}
 		return fmt.Errorf("SQL execution failed: %w\nSQL: %s", err, sqlExpr)
@@ -189,7 +191,7 @@ func (w *Writer) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) er
 func (w *Writer) BeginTransaction(ctx context.Context) (catalog.SchemaTransaction, error) {
 	if w.dryRun {
 		slog.Info("[DRY RUN] Would begin transaction")
-		return &transactionWriter{schema: w.schema, dryRun: true}, nil
+		return &transactionWriter{schema: w.schema, dialect: w.dialect, dryRun: true}, nil
 	}
 	if w.db == nil {
 		return nil, fmt.Errorf("no database connection")
@@ -199,7 +201,7 @@ func (w *Writer) BeginTransaction(ctx context.Context) (catalog.SchemaTransactio
 	if err != nil {
 		return nil, err
 	}
-	return &transactionWriter{beginContext: ctx, tx: tx, schema: w.schema}, nil
+	return &transactionWriter{beginContext: ctx, tx: tx, schema: w.schema, dialect: w.dialect}, nil
 }
 
 // ExecuteSQL executes SQL against the transaction.
@@ -215,7 +217,7 @@ func (w *transactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args
 	}
 	_, err := w.tx.ExecContext(ctx, sqlExpr, args...)
 	if err != nil {
-		if refusal := describeRoutinePrivilegeRefusal(err, sqlExpr); refusal != nil {
+		if refusal := describeRoutinePrivilegeRefusal(w.dialect, err, sqlExpr); refusal != nil {
 			return refusal
 		}
 		return fmt.Errorf("SQL execution failed: %w\nSQL: %s", err, sqlExpr)
@@ -271,9 +273,19 @@ type cleanupForeignKey struct {
 
 // DropAllTables drops all user schema objects in the configured database.
 func (w *Writer) DropAllTables(ctx context.Context) error {
-	return w.withCleanupConnection(ctx, "cleanup", func(conn *sql.Conn) error {
+	return w.engineError(w.withCleanupConnection(ctx, "cleanup", func(conn *sql.Conn) error {
 		return w.dropAllTablesOnConnection(ctx, conn)
-	})
+	}))
+}
+
+// engineError puts the server the connection reached, mysql or mariadb, in
+// front of err, as the read's snapshot refusal does. The cleanup entry points
+// name it once, so nothing below them names an engine.
+func (w *Writer) engineError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", w.dialect, err)
 }
 
 func (w *Writer) withCleanupConnection(
@@ -288,7 +300,7 @@ func (w *Writer) withCleanupConnection(
 		return fmt.Errorf("no database connection")
 	}
 	if w.connector == nil {
-		return fmt.Errorf("mysql: cleanup requires a database connection pool")
+		return fmt.Errorf("cleanup requires a database connection pool")
 	}
 
 	conn := w.cleanupConn
@@ -324,7 +336,7 @@ func (w *Writer) dropAllTablesOnConnection(
 	// its absence is a policy that lives here.
 	if w.dialect == platform.MySQL && !w.capabilities().Has(capability.CatalogViewDependencies) {
 		return fmt.Errorf(
-			"mysql: refusing to clean database %q: server version %q lacks "+
+			"refusing to clean database %q: server version %q lacks "+
 				"information_schema.VIEW_TABLE_USAGE required for complete external-view dependency checks",
 			schema,
 			serverVersion,
@@ -436,11 +448,11 @@ func withForeignKeyChecksEnabled(
 		defer cancel()
 		if _, restoreErr := conn.ExecContext(cleanupCtx, "SET FOREIGN_KEY_CHECKS = 0"); restoreErr != nil {
 			discardConn(conn)
-			resultErr = errors.Join(resultErr, fmt.Errorf("mysql: restore foreign key checks: %w", restoreErr))
+			resultErr = errors.Join(resultErr, fmt.Errorf("restore foreign key checks: %w", restoreErr))
 		}
 	}()
 	if _, err := conn.ExecContext(ctx, "SET FOREIGN_KEY_CHECKS = 1"); err != nil {
-		return fmt.Errorf("mysql: enable foreign key checks for cleanup: %w", err)
+		return fmt.Errorf("enable foreign key checks for cleanup: %w", err)
 	}
 	return use()
 }
@@ -516,12 +528,17 @@ func dropRemainingCleanupObjects(
 // It reads the catalog whatever the writer's dry-run setting, because a caller
 // that refuses a database holding one of these has to see them before anything
 // is dropped.
-func (w *Writer) ResetObjects(ctx context.Context, _ dbreset.Scope) ([]dbreset.Object, error) {
+func (w *Writer) ResetObjects(ctx context.Context, scope dbreset.Scope) ([]dbreset.Object, error) {
+	objects, err := w.resetObjects(ctx, scope)
+	return objects, w.engineError(err)
+}
+
+func (w *Writer) resetObjects(ctx context.Context, _ dbreset.Scope) ([]dbreset.Object, error) {
 	if w.db == nil {
 		return nil, fmt.Errorf("no database connection")
 	}
 	if w.connector == nil {
-		return nil, fmt.Errorf("mysql: listing what a reset drops requires a database connection pool")
+		return nil, fmt.Errorf("listing what a reset drops requires a database connection pool")
 	}
 	conn := w.cleanupConn
 	if conn == nil {
@@ -557,7 +574,7 @@ func (w *Writer) DropDatabaseRealm(ctx context.Context) error {
 	if w.dryRun {
 		return nil
 	}
-	return w.withCleanupConnection(ctx, "realm-cleanup", func(conn *sql.Conn) error {
+	return w.engineError(w.withCleanupConnection(ctx, "realm-cleanup", func(conn *sql.Conn) error {
 		schema, err := w.selectedDatabase(ctx, conn)
 		if err != nil {
 			return err
@@ -572,7 +589,7 @@ func (w *Writer) DropDatabaseRealm(ctx context.Context) error {
 			return err
 		}
 		return w.verifyDatabaseRealm(ctx, conn)
-	})
+	}))
 }
 
 // selectedDatabase is the database the writer cleans, and "" for a session
@@ -586,7 +603,7 @@ func (w *Writer) selectedDatabase(ctx context.Context, conn *sql.Conn) (string, 
 	}
 	var selected sql.NullString
 	if err := conn.QueryRowContext(ctx, "SELECT DATABASE()").Scan(&selected); err != nil {
-		return "", fmt.Errorf("mysql: read current database: %w", err)
+		return "", fmt.Errorf("read current database: %w", err)
 	}
 	return strings.TrimSpace(selected.String), nil
 }
@@ -619,12 +636,12 @@ func dropServerDatabases(ctx context.Context, conn *sql.Conn) error {
 		statement := "ALTER TABLE " + quoteQualifiedIdent(key[0], key[1]) +
 			" DROP FOREIGN KEY " + quoteIdent(key[2])
 		if _, err := conn.ExecContext(ctx, statement); err != nil {
-			return fmt.Errorf("mysql: drop foreign key %s.%s.%s between databases: %w", key[0], key[1], key[2], err)
+			return fmt.Errorf("drop foreign key %s.%s.%s between databases: %w", key[0], key[1], key[2], err)
 		}
 	}
 	for _, database := range databases {
 		if _, err := conn.ExecContext(ctx, "DROP DATABASE "+quoteIdent(database)); err != nil {
-			return fmt.Errorf("mysql: drop database %s from the dev server: %w", database, err)
+			return fmt.Errorf("drop database %s from the dev server: %w", database, err)
 		}
 	}
 	left, err := serverUserDatabases(ctx, conn)
@@ -632,7 +649,7 @@ func dropServerDatabases(ctx context.Context, conn *sql.Conn) error {
 		return err
 	}
 	if len(left) > 0 {
-		return fmt.Errorf("mysql: dev server cleanup left %d user databases; first is %s", len(left), left[0])
+		return fmt.Errorf("dev server cleanup left %d user databases; first is %s", len(left), left[0])
 	}
 	return nil
 }
@@ -641,19 +658,19 @@ func dropServerDatabases(ctx context.Context, conn *sql.Conn) error {
 func serverUserDatabases(ctx context.Context, conn *sql.Conn) ([]string, error) {
 	rows, err := conn.QueryContext(ctx, userDatabasesQuery())
 	if err != nil {
-		return nil, fmt.Errorf("mysql: list the dev server's databases: %w", err)
+		return nil, fmt.Errorf("list the dev server's databases: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var databases []string
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			return nil, fmt.Errorf("mysql: scan a dev server database: %w", err)
+			return nil, fmt.Errorf("scan a dev server database: %w", err)
 		}
 		databases = append(databases, name)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("mysql: list the dev server's databases: %w", err)
+		return nil, fmt.Errorf("list the dev server's databases: %w", err)
 	}
 	return databases, nil
 }
@@ -663,26 +680,26 @@ func serverUserDatabases(ctx context.Context, conn *sql.Conn) ([]string, error) 
 func serverCrossDatabaseForeignKeys(ctx context.Context, conn *sql.Conn) ([][3]string, error) {
 	rows, err := conn.QueryContext(ctx, crossDatabaseForeignKeysQuery())
 	if err != nil {
-		return nil, fmt.Errorf("mysql: list foreign keys between the dev server's databases: %w", err)
+		return nil, fmt.Errorf("list foreign keys between the dev server's databases: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var keys [][3]string
 	for rows.Next() {
 		var key [3]string
 		if err := rows.Scan(&key[0], &key[1], &key[2]); err != nil {
-			return nil, fmt.Errorf("mysql: scan a foreign key between databases: %w", err)
+			return nil, fmt.Errorf("scan a foreign key between databases: %w", err)
 		}
 		keys = append(keys, key)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("mysql: list foreign keys between the dev server's databases: %w", err)
+		return nil, fmt.Errorf("list foreign keys between the dev server's databases: %w", err)
 	}
 	return keys, nil
 }
 
 func rejectProtectedMySQLDatabase(database string) error {
 	if mysqlsystemdb.IsMySQLSystemDatabase(database) {
-		return fmt.Errorf("mysql: refusing to clean protected database %q", database)
+		return fmt.Errorf("refusing to clean protected database %q", database)
 	}
 	return nil
 }
@@ -698,7 +715,7 @@ func (w *Writer) verifyDatabaseRealm(ctx context.Context, conn *sql.Conn) error 
 	}
 	if len(objects) > 0 {
 		return fmt.Errorf(
-			"mysql: database-realm cleanup left %d user objects; first residual object is %s %s",
+			"database-realm cleanup left %d user objects; first residual object is %s %s",
 			len(objects),
 			strings.ToLower(objects[0].Kind),
 			objects[0].Name,
@@ -713,7 +730,7 @@ func (w *Writer) cleanupServerVersion(ctx context.Context, conn *sql.Conn) (stri
 	}
 	var version string
 	if err := conn.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version); err != nil {
-		return "", fmt.Errorf("mysql: read server version for cleanup: %w", err)
+		return "", fmt.Errorf("read server version for cleanup: %w", err)
 	}
 	return version, nil
 }
@@ -765,7 +782,7 @@ func requireGlobalMetadataVisibility(
 	}
 	if !requirements.satisfiedBy(privileges) {
 		return fmt.Errorf(
-			"mysql: refusing to clean database %q: global %s privileges are required "+
+			"refusing to clean database %q: global %s privileges are required "+
 				"to prove complete metadata visibility and protect destructive DDL",
 			schema,
 			requirements.names,
@@ -813,7 +830,7 @@ func readGlobalMetadataPrivileges(
 ) (globalMetadataPrivileges, error) {
 	var current string
 	if err := conn.QueryRowContext(ctx, "SELECT CURRENT_USER()").Scan(&current); err != nil {
-		return globalMetadataPrivileges{}, fmt.Errorf("mysql: prove global metadata visibility: %w", err)
+		return globalMetadataPrivileges{}, fmt.Errorf("prove global metadata visibility: %w", err)
 	}
 	var privileges globalMetadataPrivileges
 	if err := conn.QueryRowContext(ctx, `
@@ -854,7 +871,7 @@ func readGlobalMetadataPrivileges(
 		&privileges.showRoutinePrivilege,
 		&privileges.triggerPrivilege,
 	); err != nil {
-		return globalMetadataPrivileges{}, fmt.Errorf("mysql: prove global metadata visibility: %w", err)
+		return globalMetadataPrivileges{}, fmt.Errorf("prove global metadata visibility: %w", err)
 	}
 	return privileges, nil
 }
@@ -862,25 +879,25 @@ func readGlobalMetadataPrivileges(
 func rejectPartialPrivilegeRevokes(ctx context.Context, conn *sql.Conn, schema string) error {
 	rows, err := conn.QueryContext(ctx, "SHOW GRANTS")
 	if err != nil {
-		return fmt.Errorf("mysql: inspect metadata visibility restrictions: %w", err)
+		return fmt.Errorf("inspect metadata visibility restrictions: %w", err)
 	}
 	defer rows.Close()
 
 	for rows.Next() {
 		var grant string
 		if err := rows.Scan(&grant); err != nil {
-			return fmt.Errorf("mysql: scan metadata visibility grant: %w", err)
+			return fmt.Errorf("scan metadata visibility grant: %w", err)
 		}
 		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(grant)), "REVOKE ") {
 			return fmt.Errorf(
-				"mysql: refusing to clean database %q: partial privilege revokes "+
+				"refusing to clean database %q: partial privilege revokes "+
 					"prevent proving complete metadata visibility",
 				schema,
 			)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("mysql: iterate metadata visibility grants: %w", err)
+		return fmt.Errorf("iterate metadata visibility grants: %w", err)
 	}
 	return nil
 }
@@ -980,7 +997,7 @@ func (w *Writer) handOffViewDrop(
 
 	var dropConnectionID int64
 	if err := dropConn.QueryRowContext(ctx, "SELECT CONNECTION_ID()").Scan(&dropConnectionID); err != nil {
-		return fmt.Errorf("mysql: read view-drop connection ID: %w", err)
+		return fmt.Errorf("read view-drop connection ID: %w", err)
 	}
 	dropSQL := buildDropObjectsSQL(schema, "VIEW", views)
 	dropCtx, cancelDrop := context.WithCancel(ctx)
@@ -1084,7 +1101,7 @@ func findUnopenableViews(
 		case isUnopenableViewError(err):
 			unopenable = append(unopenable, view)
 		default:
-			return nil, nil, fmt.Errorf("mysql: lock cleanup view %s: %w", view, err)
+			return nil, nil, fmt.Errorf("lock cleanup view %s: %w", view, err)
 		}
 	}
 	return unopenable, lockable, nil
@@ -1133,11 +1150,11 @@ func waitForOwnedMetadataLock(
 			FROM information_schema.processlist
 			WHERE LOWER(COALESCE(state, '')) LIKE '%metadata lock%'
 		`, dropConnectionID, dropConnectionID).Scan(&ownedWaiters, &otherWaiters); err != nil {
-			return nil, false, fmt.Errorf("mysql: inspect metadata-lock waiters: %w", err)
+			return nil, false, fmt.Errorf("inspect metadata-lock waiters: %w", err)
 		}
 		if otherWaiters > 0 {
 			return nil, false, fmt.Errorf(
-				"mysql: refusing view cleanup: %d competing metadata-lock waiters appeared before the protected DROP VIEW handoff",
+				"refusing view cleanup: %d competing metadata-lock waiters appeared before the protected DROP VIEW handoff",
 				otherWaiters,
 			)
 		}
@@ -1150,7 +1167,7 @@ func waitForOwnedMetadataLock(
 			return dropErr, true, nil
 		case <-ctx.Done():
 			return nil, false, fmt.Errorf(
-				"mysql: wait for protected DROP VIEW metadata lock: %w",
+				"wait for protected DROP VIEW metadata lock: %w",
 				ctx.Err(),
 			)
 		case <-ticker.C:
@@ -1167,7 +1184,7 @@ func acquireAuxiliaryConnection(
 	defer cancel()
 	conn, err := connector.Conn(acquireCtx)
 	if err != nil {
-		return nil, fmt.Errorf("mysql: acquire %s connection: %w", label, err)
+		return nil, fmt.Errorf("acquire %s connection: %w", label, err)
 	}
 	return conn, nil
 }
@@ -1182,13 +1199,13 @@ func waitForCanceledViewDrop(dropDone <-chan error) error {
 		}
 		return err
 	case <-timer.C:
-		return fmt.Errorf("mysql: canceled DROP VIEW did not stop within %s", sessionRestoreTimeout)
+		return fmt.Errorf("canceled DROP VIEW did not stop within %s", sessionRestoreTimeout)
 	}
 }
 
 func closeCleanupConnection(conn *sql.Conn, label string) error {
 	if err := conn.Close(); err != nil && !errors.Is(err, sql.ErrConnDone) {
-		return fmt.Errorf("mysql: close %s connection: %w", label, err)
+		return fmt.Errorf("close %s connection: %w", label, err)
 	}
 	return nil
 }
@@ -1263,7 +1280,7 @@ func isMixedEngineLockError(err error) bool {
 // in the error.
 func lockCleanupTargets(ctx context.Context, conn *sql.Conn, schema string, names []string, what string) error {
 	if _, err := conn.ExecContext(ctx, buildLockTablesSQL(schema, names)); err != nil {
-		return fmt.Errorf("mysql: lock cleanup %s: %w", what, err)
+		return fmt.Errorf("lock cleanup %s: %w", what, err)
 	}
 	return nil
 }
@@ -1405,7 +1422,7 @@ func cleanupLockGroups(
 		}
 		if !alone {
 			return nil, fmt.Errorf(
-				"mysql: refusing to clean database %q: the server enforces GTID consistency, so it refuses one "+
+				"refusing to clean database %q: the server enforces GTID consistency, so it refuses one "+
 					"WRITE lock over a transactional and a non-transactional table, and %s",
 				schema,
 				unlockableCleanupObject(schema, name, views),
@@ -1431,7 +1448,7 @@ func seededCleanupTableGroups(
 	}
 	rows, err := conn.QueryContext(ctx, cleanupTableEnginesQuery(), mysqlname.BindList(schema, 1)...)
 	if err != nil {
-		return nil, nil, fmt.Errorf("mysql: query cleanup table engines: %w", err)
+		return nil, nil, fmt.Errorf("query cleanup table engines: %w", err)
 	}
 	defer func() {
 		resultErr = errors.Join(resultErr, rows.Close())
@@ -1440,12 +1457,12 @@ func seededCleanupTableGroups(
 	for rows.Next() {
 		var name, transactions string
 		if err := rows.Scan(&name, &transactions); err != nil {
-			return nil, nil, fmt.Errorf("mysql: scan cleanup table engine: %w", err)
+			return nil, nil, fmt.Errorf("scan cleanup table engine: %w", err)
 		}
 		transactional[name] = strings.ToUpper(transactions)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, fmt.Errorf("mysql: iterate cleanup table engines: %w", err)
+		return nil, nil, fmt.Errorf("iterate cleanup table engines: %w", err)
 	}
 	var yes, no []string
 	for _, table := range tables {
@@ -1539,7 +1556,7 @@ func releaseTableLocks(ctx context.Context, conn *sql.Conn) error {
 	defer cancel()
 	if _, err := conn.ExecContext(unlockCtx, "UNLOCK TABLES"); err != nil {
 		discardConn(conn)
-		return fmt.Errorf("mysql: release cleanup table locks: %w", err)
+		return fmt.Errorf("release cleanup table locks: %w", err)
 	}
 	return nil
 }
@@ -1567,10 +1584,10 @@ func (w *Writer) cleanupSchema(ctx context.Context, conn *sql.Conn) (string, err
 	}
 	var schema sql.NullString
 	if err := conn.QueryRowContext(ctx, "SELECT DATABASE()").Scan(&schema); err != nil {
-		return "", fmt.Errorf("mysql: read current database: %w", err)
+		return "", fmt.Errorf("read current database: %w", err)
 	}
 	if !schema.Valid || strings.TrimSpace(schema.String) == "" {
-		return "", fmt.Errorf("mysql: cleanup requires a selected database")
+		return "", fmt.Errorf("cleanup requires a selected database")
 	}
 	return schema.String, nil
 }
@@ -1578,7 +1595,7 @@ func (w *Writer) cleanupSchema(ctx context.Context, conn *sql.Conn) (string, err
 func readForeignKeyChecks(ctx context.Context, conn *sql.Conn) (bool, error) {
 	var value bool
 	if err := conn.QueryRowContext(ctx, "SELECT @@SESSION.FOREIGN_KEY_CHECKS").Scan(&value); err != nil {
-		return false, fmt.Errorf("mysql: read foreign key checks: %w", err)
+		return false, fmt.Errorf("read foreign key checks: %w", err)
 	}
 	return value, nil
 }
@@ -1594,10 +1611,10 @@ func rejectExternalForeignKeys(ctx context.Context, conn *sql.Conn, schema strin
 			  AND NOT `+mysqlname.SameDatabase("constraint_schema", "?")+`
 		) AS external_foreign_keys
 	`, mysqlname.BindList(schema, 2)...).Scan(&count); err != nil {
-		return fmt.Errorf("mysql: inspect cross-database foreign keys: %w", err)
+		return fmt.Errorf("inspect cross-database foreign keys: %w", err)
 	}
 	if count > 0 {
-		return fmt.Errorf("mysql: refusing to clean database %q: %d foreign key constraints from other databases reference it", schema, count)
+		return fmt.Errorf("refusing to clean database %q: %d foreign key constraints from other databases reference it", schema, count)
 	}
 	return nil
 }
@@ -1624,7 +1641,7 @@ func listInternalForeignKeys(
 ) ([]cleanupForeignKey, error) {
 	rows, err := conn.QueryContext(ctx, internalForeignKeysQuery(), mysqlname.BindList(schema, 1)...)
 	if err != nil {
-		return nil, fmt.Errorf("mysql: query internal foreign keys: %w", err)
+		return nil, fmt.Errorf("query internal foreign keys: %w", err)
 	}
 	defer rows.Close()
 
@@ -1632,12 +1649,12 @@ func listInternalForeignKeys(
 	for rows.Next() {
 		var foreignKey cleanupForeignKey
 		if err := rows.Scan(&foreignKey.Table, &foreignKey.Name); err != nil {
-			return nil, fmt.Errorf("mysql: scan internal foreign key: %w", err)
+			return nil, fmt.Errorf("scan internal foreign key: %w", err)
 		}
 		foreignKeys = append(foreignKeys, foreignKey)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("mysql: iterate internal foreign keys: %w", err)
+		return nil, fmt.Errorf("iterate internal foreign keys: %w", err)
 	}
 
 	return foreignKeys, nil
@@ -1650,7 +1667,7 @@ func rejectExternalViews(ctx context.Context, conn *sql.Conn, schema, dialect st
 	}
 	if count > 0 {
 		return fmt.Errorf(
-			"mysql: refusing to clean database %q: %d views from other databases reference it",
+			"refusing to clean database %q: %d views from other databases reference it",
 			schema,
 			count,
 		)
@@ -1701,10 +1718,10 @@ func rejectExternalStoredPrograms(ctx context.Context, conn *sql.Conn, schema st
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("mysql: inspect external stored programs: %w", err)
+		return fmt.Errorf("inspect external stored programs: %w", err)
 	}
 	return fmt.Errorf(
-		"mysql: refusing to clean database %q: external %s %s may reference the cleanup realm",
+		"refusing to clean database %q: external %s %s may reference the cleanup realm",
 		schema,
 		strings.ToLower(kind),
 		quoteQualifiedIdent(externalSchema, name),
@@ -1722,7 +1739,7 @@ func mySQLExternalViewCount(ctx context.Context, conn *sql.Conn, schema string) 
 			  AND NOT `+mysqlname.SameDatabase("view_schema", "?")+`
 		) AS external_views
 	`, mysqlname.BindList(schema, 2)...).Scan(&count); err != nil {
-		return 0, fmt.Errorf("mysql: inspect cross-database views: %w", err)
+		return 0, fmt.Errorf("inspect cross-database views: %w", err)
 	}
 	return count, nil
 }
@@ -1770,7 +1787,7 @@ func mariaDBExternalViewCount(ctx context.Context, conn *sql.Conn, schema string
 	var count int
 	binds := append(mysqlname.BindList(schema, 3), mysqlname.BindList(quoteIdent(schema)+".", 1)...)
 	if err := conn.QueryRowContext(ctx, mariaDBExternalViewsQuery(), binds...).Scan(&count); err != nil {
-		return 0, fmt.Errorf("mariadb: inspect cross-database views: %w", err)
+		return 0, fmt.Errorf("inspect cross-database views: %w", err)
 	}
 	return count, nil
 }
@@ -1816,7 +1833,7 @@ func cleanupObjectsQuery() string {
 func listCleanupObjects(ctx context.Context, conn *sql.Conn, schema string) ([]cleanupObject, error) {
 	rows, err := conn.QueryContext(ctx, cleanupObjectsQuery(), mysqlname.BindList(schema, 3)...)
 	if err != nil {
-		return nil, fmt.Errorf("mysql: query schema objects: %w", err)
+		return nil, fmt.Errorf("query schema objects: %w", err)
 	}
 	defer rows.Close()
 
@@ -1824,12 +1841,12 @@ func listCleanupObjects(ctx context.Context, conn *sql.Conn, schema string) ([]c
 	for rows.Next() {
 		var object cleanupObject
 		if err := rows.Scan(&object.Name, &object.Kind); err != nil {
-			return nil, fmt.Errorf("mysql: scan schema object: %w", err)
+			return nil, fmt.Errorf("scan schema object: %w", err)
 		}
 		objects = append(objects, object)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("mysql: iterate schema objects: %w", err)
+		return nil, fmt.Errorf("iterate schema objects: %w", err)
 	}
 
 	return objects, nil

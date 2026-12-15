@@ -16,8 +16,9 @@ import (
 
 // A primary key declared as a PRIMARY KEY constraint, applied twice
 // (stokaro/ptah#3959). The second apply is where the key has to meet its
-// declaration: MySQL and MariaDB call it PRIMARY whatever it was declared as,
-// and PostgreSQL keeps the declared name or gives an unnamed key
+// declaration: MySQL and MariaDB call every primary key PRIMARY, so a
+// declaration there names it PRIMARY or gives no name (any other name is
+// refused), and PostgreSQL keeps the declared name or gives an unnamed key
 // `<table>_pkey`.
 
 // primaryKeyConstraintEntities writes table hk with its primary key declared
@@ -54,7 +55,8 @@ func postgresPrimaryKeyName(c *qt.C, url string) string {
 	return name
 }
 
-// primaryKeyDeclarations are the two spellings of the declaration.
+// primaryKeyDeclarations are the two spellings of the declaration on
+// PostgreSQL.
 var primaryKeyDeclarations = []struct {
 	name          string
 	nameAttribute string
@@ -62,6 +64,16 @@ var primaryKeyDeclarations = []struct {
 }{
 	{name: "named", nameAttribute: `name="hk_pk" `, postgresName: "hk_pk"},
 	{name: "unnamed", postgresName: "hk_pkey"},
+}
+
+// mySQLFamilyPrimaryKeyDeclarations are the two spellings of the declaration
+// on MySQL and MariaDB: the name the server gives every primary key, and none.
+var mySQLFamilyPrimaryKeyDeclarations = []struct {
+	name          string
+	nameAttribute string
+}{
+	{name: "named PRIMARY", nameAttribute: `name="PRIMARY" `},
+	{name: "unnamed"},
 }
 
 // TestSchemaApplyReappliesADeclaredPrimaryKeyOnMySQLFamilyE2E applies the
@@ -75,7 +87,7 @@ func TestSchemaApplyReappliesADeclaredPrimaryKeyOnMySQLFamilyE2E(t *testing.T) {
 		{name: "MariaDB", engine: dbtarget.MariaDBAdmin},
 	}
 	for _, engine := range engines {
-		for _, declaration := range primaryKeyDeclarations {
+		for _, declaration := range mySQLFamilyPrimaryKeyDeclarations {
 			t.Run(engine.name+" "+declaration.name, func(t *testing.T) {
 				c := qt.New(t)
 				_, target := newMySQLFamilyScratch(c, engine.engine).database(c, "hk_reapply")

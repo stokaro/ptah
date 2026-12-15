@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -137,11 +138,11 @@ func TestProviderNotDescribedCommonKind_FailurePath(t *testing.T) {
 // snapshotReadOfNotDescribed reads the fixture database marked as a snapshot,
 // as a checkpoint reads the schema its replay built, from the provider whose
 // every read records fixture_stream as not described with provenance.
-func snapshotReadOfNotDescribed(c *qt.C, provenance string) (*catalog.Database, error) {
+func snapshotReadOfNotDescribed(c *qt.C, reason, provenance string) (*catalog.Database, error) {
 	c.Helper()
 	spec := fixtureReleaseSpec(c, "constraints", testutils.FixtureRelease{})
 	spec.Environment = append(spec.Environment, "FIXTURE_CONSTRAINT_MODE=text", "FIXTURE_NOT_DESCRIBED=fixture_stream",
-		"FIXTURE_NOT_DESCRIBED_PROVENANCE="+provenance)
+		"FIXTURE_NOT_DESCRIBED_REASON="+reason, "FIXTURE_NOT_DESCRIBED_PROVENANCE="+provenance)
 	f := newProviderCLI(c, spec)
 	host, err := providerhost.Start(c.Context(), spec)
 	c.Assert(err, qt.IsNil)
@@ -163,7 +164,7 @@ func snapshotReadOfNotDescribed(c *qt.C, provenance string) (*catalog.Database, 
 func TestProviderNotDescribedKindSnapshotRead_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
-	observed, err := snapshotReadOfNotDescribed(c, "derived-from-target")
+	observed, err := snapshotReadOfNotDescribed(c, "unsupported", "derived-from-target")
 
 	c.Assert(err, qt.IsNil)
 	record, recorded := observed.NotDescribed.Limit("fixture_stream")
@@ -175,15 +176,161 @@ func TestProviderNotDescribedKindSnapshotRead_HappyPath(t *testing.T) {
 }
 
 // A read written as a snapshot refuses a kind the provider observed in this
-// database and cannot read: the file would leave out every object of the kind
-// the database holds.
-func TestProviderObservedNotDescribedKindSnapshotRead_FailurePath(t *testing.T) {
+// database and cannot read, since the file would leave out every object of the
+// kind the database holds, and a kind derived from the target that the
+// provider did not inspect, since the provider did not look at a kind this
+// engine can hold.
+func TestProviderNotDescribedKindSnapshotRead_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name, reason, provenance, wantPart string
+	}{
+		{name: "observed and unreadable", reason: "unsupported", provenance: "observed",
+			wantPart: `the fixture_stream objects \(the provider cannot read it\)`},
+		{name: "derived from the target and not inspected", reason: "not-inspected", provenance: "derived-from-target",
+			wantPart: `the fixture_stream objects \(the provider did not inspect it\)`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			observed, err := snapshotReadOfNotDescribed(c, test.reason, test.provenance)
+
+			c.Assert(err, qt.ErrorIs, readscope.ErrSnapshotIncomplete)
+			c.Assert(err, qt.ErrorMatches, `(?s).*a snapshot of the database would leave out what the read could not establish: `+
+				test.wantPart+`.*`)
+			c.Assert(observed, qt.IsNil)
+		})
+	}
+}
+
+// checkpointOfNotDescribed writes a checkpoint of the fixture migration
+// directory, replayed on the dev database of the provider whose every read
+// records the kind fixture_stream with reason, derived from the target, and
+// returns the command's diagnostics, its exit code and the written up file,
+// which is empty when none was written.
+func checkpointOfNotDescribed(c *qt.C, reason string) (diagnostics string, code int, written string) {
+	c.Helper()
+	dir := c.TempDir()
+	spec := devdbSpec(c, dir)
+	spec.Environment = append(spec.Environment, "FIXTURE_NOT_DESCRIBED=fixture_stream", "FIXTURE_NOT_DESCRIBED_REASON="+reason)
+	f := devCLI{providerCLI: newProviderCLI(c, spec), dir: dir}
+	migrations := hashedMigrations(c)
+	before, err := filepath.Glob(filepath.Join(migrations, "*.up.sql"))
+	c.Assert(err, qt.IsNil)
+
+	_, diagnostics, code = executeProviderCLI(c.Context(), []string{
+		"migrations", "checkpoint", "--provider-config", f.manifestPath, "--shadow-db", "docker://fixture/1",
+		"--migrations-dir", migrations,
+	})
+
+	f.assertStopped(c)
+	after, err := filepath.Glob(filepath.Join(migrations, "*.up.sql"))
+	c.Assert(err, qt.IsNil)
+	for _, path := range after[len(before):] {
+		data, err := os.ReadFile(path) // #nosec G304 -- the checkpoint the command wrote into the test's own directory
+		c.Assert(err, qt.IsNil)
+		written += string(data)
+	}
+	return diagnostics, code, written
+}
+
+// A checkpoint replayed on an engine whose provider cannot read a kind it can
+// hold writes what the replay built and says what it leaves out: a note names
+// the kind, and the file carries the not-described line a document made from
+// the read carries, so a later reader of the file does not take the absence
+// of such an object for a removal.
+func TestProviderCheckpointReportsAKindTheProviderCannotRead_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
-	observed, err := snapshotReadOfNotDescribed(c, "observed")
+	diagnostics, code, written := checkpointOfNotDescribed(c, "unsupported")
 
-	c.Assert(err, qt.ErrorIs, readscope.ErrSnapshotIncomplete)
-	c.Assert(err, qt.ErrorMatches, `(?s).*a snapshot of the database would leave out what the read could not establish: `+
-		`the fixture_stream objects \(the provider cannot read it\).*`)
-	c.Assert(observed, qt.IsNil)
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+	c.Assert(diagnostics, qt.Contains, "note: the checkpoint does not describe fixture_stream objects, which the provider "+
+		"cannot read on this engine: an object of those kinds the history creates is not in the file\n")
+	c.Assert(written, qt.Contains, "-- ptah:not-described fixture_stream reason=unsupported provenance=derived-from-target\n")
+	c.Assert(written, qt.Contains, `CREATE TABLE "records" ("id" INTEGER);`)
+}
+
+// A checkpoint refuses a kind the provider did not inspect, derived from the
+// target or not, and writes no file.
+func TestProviderCheckpointReportsAKindTheProviderCannotRead_FailurePath(t *testing.T) {
+	c := qt.New(t)
+
+	diagnostics, code, written := checkpointOfNotDescribed(c, "not-inspected")
+
+	c.Assert(code, qt.Not(qt.Equals), 0)
+	c.Assert(diagnostics, qt.Contains, "the fixture_stream objects (the provider did not inspect it)")
+	c.Assert(written, qt.Equals, "")
+}
+
+// describeCheckpoint describes the SQL file text as a schema, replayed on a
+// dev database of the provider started with environment, and returns the
+// description, the diagnostics, the exit code and the path the file was
+// written to.
+func describeCheckpoint(c *qt.C, text string, environment ...string) (described, diagnostics string, code int, path string) {
+	c.Helper()
+	path = filepath.Join(c.TempDir(), "checkpoint.sql")
+	c.Assert(os.WriteFile(path, []byte(text), 0o600), qt.IsNil)
+	dir := c.TempDir()
+	spec := devdbSpec(c, dir)
+	spec.Environment = append(spec.Environment, environment...)
+	f := devCLI{providerCLI: newProviderCLI(c, spec), dir: dir}
+
+	described, diagnostics, code = executeProviderCLI(c.Context(), []string{
+		"schema", "inspect", "--provider-config", f.manifestPath, "--schema-file", path, "--dev-url", "docker://fixture/1",
+		"--format", "hcl",
+	})
+
+	f.assertStopped(c)
+	return described, diagnostics, code, path
+}
+
+// checkpointHeader is the line a checkpoint carries for the kind the
+// fixture's provider cannot read.
+const checkpointHeader = "-- ptah:not-described fixture_stream reason=unsupported provenance=derived-from-target\n"
+
+// A later reader of the checkpoint reads its header as the file's account of
+// itself: a provider whose engine declares fixture_stream takes the file,
+// though none of its reads records the kind, and the document made from the
+// dev replay carries the header's record. No read records the kind, so the
+// same file without the header renders no such line. Without the record the
+// document would say the replay read every kind, and a plan of it against a
+// database would take the absence of a fixture_stream object for a removal.
+func TestProviderCheckpointHeaderReadsBack_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	diagnostics, code, written := checkpointOfNotDescribed(c, "unsupported")
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+	c.Assert(written, qt.Contains, checkpointHeader)
+
+	described, diagnostics, code, _ := describeCheckpoint(c, written, "FIXTURE_NOT_DESCRIBED=fixture_stream",
+		"FIXTURE_NOT_DESCRIBED_READS=none")
+	headless, headlessDiagnostics, headlessCode, _ := describeCheckpoint(c, strings.Replace(written, checkpointHeader, "", 1),
+		"FIXTURE_NOT_DESCRIBED=fixture_stream", "FIXTURE_NOT_DESCRIBED_READS=none")
+
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+	c.Assert(described, qt.Contains, `table "records"`)
+	c.Assert(described, qt.Contains, notDescribedLine+"\n")
+	c.Assert(headlessCode, qt.Equals, 0, qt.Commentf("%s", headlessDiagnostics))
+	c.Assert(headless, qt.Contains, `table "records"`)
+	c.Assert(headless, qt.Not(qt.Contains), "fixture_stream")
+}
+
+// A reader that does not know the kind the header names refuses the
+// checkpoint by its path rather than read it as a file that describes every
+// kind, and the same file without the header is taken. Without the header read
+// the refusal is gone, and a reader takes the absence of a fixture_stream
+// object from the file for a removal.
+func TestProviderCheckpointHeaderReadsBack_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	diagnostics, code, written := checkpointOfNotDescribed(c, "unsupported")
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+	c.Assert(written, qt.Contains, checkpointHeader)
+
+	refused, refusal, refusedCode, path := describeCheckpoint(c, written)
+	headless, diagnostics, headlessCode, _ := describeCheckpoint(c, strings.Replace(written, checkpointHeader, "", 1))
+
+	c.Assert(refusedCode, qt.Not(qt.Equals), 0, qt.Commentf("%s", refused))
+	c.Assert(refusal, qt.Contains, "read SQL schema file "+path+`: unknown coverage kind "fixture_stream"`)
+	c.Assert(refused, qt.Equals, "")
+	c.Assert(headlessCode, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+	c.Assert(headless, qt.Contains, `table "records"`)
 }

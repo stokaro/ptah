@@ -20,6 +20,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemaproperties"
+	"ptah.run/core/sqlext"
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/internal/atlashclrender"
 	"ptah.run/internal/backslashmode"
@@ -40,6 +41,7 @@ type InspectRuntime interface {
 	schemaproperties.Runtime
 	coverage.Runtime
 	hclext.Runtime
+	sqlext.Runtime
 }
 
 type SchemaInspectReport struct {
@@ -369,9 +371,7 @@ func schemaInspectTemplateFuncs(report *SchemaInspectReport, files *[]SchemaInsp
 		"mermaid":   atlasSchemaInspectMermaid,
 		"dbml":      atlasSchemaInspectDBML,
 		"sql":       atlasSchemaInspectSQL,
-		"split": func(args ...any) (schemaInspectArchive, error) {
-			return atlasSchemaInspectSplit(report.defaultSchemaName(), report.coverageVocabulary(), report.hclOwners(), args...)
-		},
+		"split":     report.split,
 		"write": func(args ...any) (string, error) {
 			return atlasSchemaInspectWrite(files, args...)
 		},
@@ -418,6 +418,10 @@ func (r *SchemaInspectReport) hclOwners() hclext.Set {
 		return hclext.Set{}
 	}
 	return r.runtime.HCL()
+}
+
+func (r *SchemaInspectReport) readsSQLHeader(kind coverage.Kind) bool {
+	return r != nil && r.runtime != nil && r.runtime.SQL().ReadsHeader(r.info.Dialect, kind)
 }
 
 func (r *SchemaInspectReport) defaultSchemaName() string {
@@ -621,7 +625,9 @@ func (r *SchemaInspectReport) requireStated(format string) error {
 
 // sqlCoverageHeader is the document's record of what it does not describe, as
 // `--` directives, which the SQL schema reader reads back
-// ([ptah.run/core/coverage]). The HCL document carries the same record. Left
+// ([ptah.run/core/coverage]): the common records, then the entries the owners
+// of the dialect write for their own models ([sqlext.Set.Limits]). The HCL
+// document carries the same record. Left
 // out of the SQL, a role the read could not describe, such as a MySQL role on
 // a host other than %, is gone from the file without a word, and a plan from
 // the file reads the silence as complete.
@@ -634,7 +640,17 @@ func (r *SchemaInspectReport) sqlCoverageHeader() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("render SQL: %w", err)
 	}
-	return coverageHeader(documented.Directives(), sqlCommentPrefix), nil
+	directives := documented.Directives()
+	if r.runtime != nil {
+		owned, err := r.runtime.SQL().Limits(r.info.Dialect, source.FeatureCoverage)
+		if err != nil {
+			return "", fmt.Errorf("render SQL: %w", err)
+		}
+		for _, entry := range owned {
+			directives = append(directives, entry.Directive())
+		}
+	}
+	return coverageHeader(directives, sqlCommentPrefix), nil
 }
 
 // statementLines writes each statement on lines of its own, each ending the

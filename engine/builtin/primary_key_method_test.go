@@ -23,13 +23,14 @@ func primaryKeyMethodSchema() *schemamodel.Database {
 
 // primaryKeyConstraintSchema is table t whose primary key is a PRIMARY KEY
 // constraint asking for method, the spelling a Go annotation, a YAML document
-// and an HCL constraint block produce.
+// and an HCL constraint block produce. It is named PRIMARY, the one name the
+// MySQL family gives a key.
 func primaryKeyConstraintSchema(method string) *schemamodel.Database {
 	return &schemamodel.Database{
 		Tables: []schemamodel.Table{{StructName: "T", Name: "t"}},
 		Fields: []schemamodel.Field{{StructName: "T", Name: "id", Type: "INT"}},
 		Constraints: []schemamodel.Constraint{{
-			StructName: "T", Table: "t", Name: "t_pk", Type: "PRIMARY KEY", Columns: []string{"id"},
+			StructName: "T", Table: "t", Name: "PRIMARY", Type: "PRIMARY KEY", Columns: []string{"id"},
 			UsingMethod: method,
 		}},
 	}
