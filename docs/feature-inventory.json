@@ -1090,6 +1090,12 @@
       "claimed_by": null
     },
     {
+      "id": "gopkg-dialect-mssql-mssqlprepare",
+      "kind": "public-package",
+      "surface": "ptah.run/dialect/mssql/mssqlprepare",
+      "claimed_by": null
+    },
+    {
       "id": "gopkg-dialect-mssql-mssqlprobe",
       "kind": "public-package",
       "surface": "ptah.run/dialect/mssql/mssqlprobe",
