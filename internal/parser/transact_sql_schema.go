@@ -120,7 +120,7 @@ func (p *Parser) parseCommentCall() (ast.Node, error) {
 	if next := p.peekSignificantToken(); next.MatchIdentifierValue("sp_executesql") {
 		return p.parseResolvedSchemaComment(unsupported)
 	}
-	arguments, ok := p.extendedPropertyCall("")
+	arguments, ok := p.extendedPropertyCall()
 	if !ok {
 		return nil, unsupported
 	}
@@ -136,7 +136,7 @@ func (p *Parser) parseCommentCall() (ast.Node, error) {
 
 // parseResolvedSchemaComment reads the batch the SQL Server renderer writes for
 // the comment on a table written without a schema
-// ([sqlserverexec.ResolvedSchemaCall]). The batch reads the schema from the
+// ([sqlserverexec.ResolvedTableComment]). The batch reads the schema from the
 // table the name resolves to when it runs, so the comment belongs to the
 // table as the statements beside it write it, without a schema. Any other
 // batch runs something the model does not hold, and stays refused.
@@ -145,33 +145,40 @@ func (p *Parser) parseResolvedSchemaComment(unsupported error) (ast.Node, error)
 		return nil, unsupported
 	}
 	p.skipWhitespace()
-	if p.current.MatchIdentifierValue("N") {
-		p.advance()
+	if !p.current.MatchIdentifierValue("N") {
+		return nil, unsupported
+	}
+	literalStart := p.current.End
+	p.advance()
+	if p.current.Start != literalStart || !strings.HasPrefix(p.current.Value, "'") {
+		return nil, unsupported
 	}
 	batch, err := p.stringConstant("the batch sp_executesql runs")
 	if err != nil {
+		return nil, unsupported
+	}
+	p.skipWhitespace()
+	if p.current.MatchOperatorValue(",") {
 		return nil, unsupported
 	}
 	call, ok := sqlserverexec.ReadResolvedSchemaBatch(batch)
 	if !ok {
 		return nil, unsupported
 	}
-	inner := NewParser(call.Call, WithDialect(p.dialect))
-	arguments, ok := inner.extendedPropertyCall(sqlserverexec.SchemaVariable)
-	if inner.current.Type == lexer.TokenSemicolon {
-		inner.advance()
-	}
-	inner.skipWhitespace()
-	if !ok || !inner.isAtEnd() || arguments["level1type"] == "" || arguments["level1name"] != call.Table {
+	comment, ok := sqlserverexec.ReadResolvedTableComment(call)
+	if !ok || comment.Replace || comment.Value == "" {
 		return nil, unsupported
 	}
-	return tableCommentNode(arguments, unsupported)
+	target := "TABLE " + bracketed(comment.Table)
+	if comment.Column != "" {
+		target = "COLUMN " + bracketed(comment.Table) + "." + bracketed(comment.Column)
+	}
+	return constraintCommentNode(target, comment.Value, quotedStringConstant(comment.Value))
 }
 
 // tableCommentNode is the COMMENT ON the call means for a table or one of its
-// columns, which the model reads the way it reads the PostgreSQL family's. A property
-// on anything else, or under another name, stays refused. An empty schema, as
-// a resolved-schema batch passes, reads as the table written without one.
+// columns, which the model reads the way it reads the PostgreSQL family's. A
+// property on anything else, or under another name, stays refused.
 func tableCommentNode(arguments map[string]string, unsupported error) (ast.Node, error) {
 	want, kind := 6, "TABLE"
 	target := bracketed(arguments["level0name"]) + "." + bracketed(arguments["level1name"])
@@ -191,7 +198,7 @@ func tableCommentNode(arguments map[string]string, unsupported error) (ast.Node,
 // schemaCommentCall consumes `EXEC sp_addextendedproperty` addressing a schema's
 // MS_Description property, and answers the schema and the comment.
 func (p *Parser) schemaCommentCall() (schema, comment string, ok bool) {
-	arguments, ok := p.extendedPropertyCall("")
+	arguments, ok := p.extendedPropertyCall()
 	if !ok {
 		return "", "", false
 	}
@@ -208,10 +215,8 @@ func schemaCommentOf(arguments map[string]string) (schema, comment string, ok bo
 }
 
 // extendedPropertyCall consumes `EXEC sp_addextendedproperty` and answers its
-// arguments by lowercase name. A non-empty schemaVariable is the variable a
-// [sqlserverexec.ResolvedSchemaCall] batch declares: @level0name may pass it,
-// and then answers an empty name.
-func (p *Parser) extendedPropertyCall(schemaVariable string) (map[string]string, bool) {
+// arguments by lowercase name.
+func (p *Parser) extendedPropertyCall() (map[string]string, bool) {
 	if err := p.expectWords("EXEC", "sp_addextendedproperty"); err != nil {
 		return nil, false
 	}
@@ -227,20 +232,6 @@ func (p *Parser) extendedPropertyCall(schemaVariable string) (map[string]string,
 			return nil, false
 		}
 		p.skipWhitespace()
-		if name == "level0name" && schemaVariable != "" && p.current.MatchOperatorValue("@") {
-			p.advance()
-			if "@"+p.current.Value != schemaVariable {
-				return nil, false
-			}
-			p.advance()
-			arguments[name] = ""
-			p.skipWhitespace()
-			if !p.current.MatchOperatorValue(",") {
-				return arguments, true
-			}
-			p.advance()
-			continue
-		}
 		if p.current.MatchIdentifierValue("N") {
 			p.advance()
 		}

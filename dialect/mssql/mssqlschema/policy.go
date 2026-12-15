@@ -81,11 +81,9 @@ type DesiredSecurityPolicy struct {
 	// ResolveTableSchema reports that the declaration wrote no schema for the
 	// tables its predicates bind. Each predicate names its table in dbo, the
 	// schema a read reports for a database owner's table, and a comparison
-	// reads it there. A statement that creates the policy or changes its
-	// predicates reads the schema when it runs instead, from the table of the
-	// first predicate in canonical order, as SQL Server resolves its one-part
-	// name, and binds every predicate there. So the policy binds the table a
-	// CREATE TABLE beside it creates, whichever login applies the file.
+	// reads it there. The renderer reads the schema of that one table when
+	// the statement runs. A policy that binds several tables requires
+	// explicit schemas.
 	ResolveTableSchema bool `json:"resolve_table_schema,omitempty"`
 	// ResolveSchema reports that the declaration wrote no schema for the
 	// policy either, so a statement that names the policy names it in the
@@ -260,6 +258,15 @@ func ValidateDesiredSecurityPolicy(v *DesiredSecurityPolicy) error {
 	if v.ResolveSchema && !v.ResolveTableSchema {
 		return modelError(schemaext.Desired, fmt.Errorf("%w: a security policy resolves its schema from its table's, "+
 			"so it resolves its table's schema too", schemaext.ErrInvalidValue))
+	}
+	if v.ResolveTableSchema {
+		if len(v.Predicates) == 0 {
+			return modelError(schemaext.Desired, fmt.Errorf("%w: a security policy needs a table to resolve its schema", schemaext.ErrInvalidValue))
+		}
+		table := v.Predicates[0].Table
+		if slices.ContainsFunc(v.Predicates[1:], func(predicate Predicate) bool { return predicate.Table != table }) {
+			return modelError(schemaext.Desired, fmt.Errorf("%w: qualify every table of a security policy that binds multiple tables", schemaext.ErrInvalidValue))
+		}
 	}
 	if v.Normalized != nil {
 		if err := validatePredicates(v.Normalized); err != nil {

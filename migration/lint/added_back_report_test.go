@@ -35,6 +35,8 @@ func TestAnalyzeFS_AddedBackNamesEachRestoredConstraint_HappyPath(t *testing.T) 
 	serverNamed := lintext.BaselineConstraint{
 		Version: 2, Table: "t", Name: "CK__t__ab__1234", Kind: lintext.BaselineCheck, Check: "([a]<[b])", GeneratedName: true,
 	}
+	trusted := heldUnscopedTrustedN
+	trusted.Name = "CK__t__n__5678"
 	tests := []struct {
 		name    string
 		change  string
@@ -55,6 +57,13 @@ func TestAnalyzeFS_AddedBackNamesEachRestoredConstraint_HappyPath(t *testing.T) 
 			want: []lintext.BaselineConstraint{{
 				Version: 2, Table: "t", Name: "CK__t__ab__1234", Kind: lintext.BaselineCheck, Check: "([a]<[b])", GeneratedName: true,
 			}},
+		},
+		{
+			name: "a CHECK selected by its disabled state",
+			change: generatedDisabledN + "\nALTER TABLE [dbo].[t] WITH NOCHECK ADD CHECK (([n]>(0)));\n" +
+				disableN,
+			options: targetIn("sqlserver", "dbo", trusted, heldUnscopedUncheckedN),
+			want:    []lintext.BaselineConstraint{heldUnscopedUncheckedN},
 		},
 	}
 	for _, test := range tests {

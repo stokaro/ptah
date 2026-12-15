@@ -1943,6 +1943,16 @@ const commentPropertyName = "MS_Description"
 // not about the desired one.
 func (r *Renderer) writeSetComment(table string, op *ast.SetCommentOperation) error {
 	schemaName, tableName, bare := commentTarget(table)
+	columnName := unquoteIdentifier(strings.TrimSpace(op.Column))
+	if strings.TrimSpace(columnName) == "" {
+		columnName = ""
+	}
+	if bare {
+		r.w.WriteLine(sqlserverexec.ResolvedTableComment{
+			Table: tableName, Column: columnName, Value: op.Comment, Replace: op.HasCurrent,
+		}.Statement())
+		return nil
+	}
 	procedure := "sp_addextendedproperty"
 	switch {
 	case op.Comment == "":
@@ -1950,36 +1960,25 @@ func (r *Renderer) writeSetComment(table string, op *ast.SetCommentOperation) er
 	case op.HasCurrent:
 		procedure = "sp_updateextendedproperty"
 	}
-	// Every argument is a string literal, the names of the objects the
-	// comment hangs off included, except the schema of a table written
-	// without one, which the batch reads when it runs: @level1name is a
-	// sysname, so bracket quoting would address an object literally called
-	// `[docs]`. The address stops
-	// where the comment's owner stops, and a drop passes no @value, which
-	// sp_dropextendedproperty refuses.
+	// Every argument is a string literal. @level1name is a sysname, so
+	// bracket quoting would address an object literally called `[docs]`.
+	// The address stops where the comment's owner stops. A drop passes no
+	// @value, which sp_dropextendedproperty refuses.
 	arguments := []string{"@name = N" + escapeStringLiteral(commentPropertyName)}
 	if op.Comment != "" {
 		arguments = append(arguments, "@value = N"+escapeStringLiteral(op.Comment))
 	}
-	schemaArgument := "N" + escapeStringLiteral(schemaName)
-	if bare {
-		schemaName, schemaArgument = sqlserverexec.SchemaVariable, sqlserverexec.SchemaVariable
-	}
-	for _, level := range []struct{ number, kind, name, argument string }{
-		{"0", "SCHEMA", schemaName, schemaArgument},
-		{"1", "TABLE", tableName, "N" + escapeStringLiteral(tableName)},
-		{"2", "COLUMN", unquoteIdentifier(strings.TrimSpace(op.Column)), "N" + escapeStringLiteral(unquoteIdentifier(strings.TrimSpace(op.Column)))},
+	for _, level := range []struct{ number, kind, name string }{
+		{"0", "SCHEMA", schemaName},
+		{"1", "TABLE", tableName},
+		{"2", "COLUMN", columnName},
 	} {
 		if strings.TrimSpace(level.name) == "" {
 			break
 		}
-		arguments = append(arguments, "@level"+level.number+"type = N'"+level.kind+"'", "@level"+level.number+"name = "+level.argument)
+		arguments = append(arguments, "@level"+level.number+"type = N'"+level.kind+"'", "@level"+level.number+"name = N"+escapeStringLiteral(level.name))
 	}
-	call := fmt.Sprintf("EXEC %s %s;", procedure, strings.Join(arguments, ", "))
-	if bare {
-		call = sqlserverexec.ResolvedSchemaCall{Table: tableName, Call: call}.Statement()
-	}
-	r.w.WriteLine(call)
+	r.w.WriteLinef("EXEC %s %s;", procedure, strings.Join(arguments, ", "))
 	return nil
 }
 

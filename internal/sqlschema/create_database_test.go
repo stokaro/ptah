@@ -223,13 +223,11 @@ func TestRead_TableCommentCall_HappyPath(t *testing.T) {
 // resolvedComment is the batch the SQL Server renderer writes for the comment
 // on t, written without a schema, or on its column.
 func resolvedComment(column string) string {
-	call := "EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'it''s t', @level0type = N'SCHEMA', " +
-		"@level0name = @ptah_schema, @level1type = N'TABLE', @level1name = N't';"
+	value := "it's t"
 	if column != "" {
-		call = "EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'the id', @level0type = N'SCHEMA', " +
-			"@level0name = @ptah_schema, @level1type = N'TABLE', @level1name = N't', @level2type = N'COLUMN', @level2name = N'" + column + "';"
+		value = "the id"
 	}
-	return sqlserverexec.ResolvedSchemaCall{Table: "t", Call: call}.Statement() + "\n"
+	return (sqlserverexec.ResolvedTableComment{Table: "t", Column: column, Value: value}).Statement() + "\n"
 }
 
 // TestRead_ResolvedCommentCall_FailurePath refuses an sp_executesql batch
@@ -244,7 +242,7 @@ func TestRead_ResolvedCommentCall_FailurePath(t *testing.T) {
 	}{
 		{name: "another table", call: head + "@level0name = @ptah_schema, @level1type = N'TABLE', @level1name = N'other';"},
 		{name: "another variable", call: head + "@level0name = @other, @level1type = N'TABLE', @level1name = N't';"},
-		{name: "a statement after the call", call: head + "@level0name = @ptah_schema, @level1type = N'TABLE', @level1name = N't'; DROP TABLE t;"},
+		{name: "a statement after the call", call: head + "@level0name = @ptah_schema, @level1type = N'TABLE', @level1name = N't'; PRINT N'finished';"},
 		{name: "another procedure", call: "EXEC dbo.reshape @schema = @ptah_schema;"},
 	}
 	for _, row := range rows {

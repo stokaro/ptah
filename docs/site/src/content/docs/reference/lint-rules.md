@@ -163,16 +163,19 @@ So `ptah migrations up` verifies on the server each drop the starting state
 clears. Before the migration commits, inside its transaction, it reads every
 such constraint again. The constraint must be on the same table object it was
 dropped from (the PostgreSQL oid, the SQL Server `object_id`), with the
-definition the server held before the migration ran. If not, the migration is
+definition the server held before the migration ran. For a SQL Server
+constraint whose name can change, Ptah also checks the count of matching
+definitions. If verification fails, the migration is
 rolled back, and the refusal names the constraint, the table it was dropped
 from and where it landed, and points to `--allow-destructive`.
 
 The exemption therefore holds only where that check can roll back. That means
-PostgreSQL and SQL Server, for a migration that runs in a transaction.
-Elsewhere the drop needs `--allow-destructive`: under `txmode none`, and on an
-engine whose DDL does not roll back with the transaction, such as CockroachDB
-and YugabyteDB. MySQL and MariaDB are the exception, and need no check: no
-statement on the list can run user code there. Measured on MySQL 8.4 and
+PostgreSQL and SQL Server, for a migration that runs in a transaction Ptah
+controls. A file that manages its own transactions or uses `txmode none`
+needs `--allow-destructive`. The same applies to an engine whose DDL cannot
+roll back, such as CockroachDB or YugabyteDB. MySQL and MariaDB skip the
+runtime check because the allowed statements cannot run user code there.
+Measured on MySQL 8.4 and
 MariaDB 11.4, a CHECK, a column DEFAULT, a generated column, a functional
 index and a partition expression all refuse a stored function, and neither
 engine has a trigger on DDL.

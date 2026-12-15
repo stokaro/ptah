@@ -1,6 +1,7 @@
 package migrator_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -129,6 +130,7 @@ func (t *metadataTags) OpenRead(context.Context, dbschema.MigrationMetadataTable
 }
 
 type metadataSession struct {
+	dialect     string
 	log         metadataLog
 	tags        metadataTags
 	history     []dbschema.HistoryRecord
@@ -140,8 +142,10 @@ func (s *metadataSession) Open(context.Context, dbschema.NativeRequest) (dbschem
 	return s, nil
 }
 func (s *metadataSession) OpenSession(context.Context) (dbschema.NativeSession, error) { return s, nil }
-func (*metadataSession) Info() catalog.ServerInfo {
-	return catalog.ServerInfo{Dialect: "sqlite", Schema: "main", IdentifierSemantics: identifier.ForDialect("sqlite"), Provider: catalog.ProviderIdentity{ID: "metadata.fixture", Version: "test", SemanticIdentity: "metadata-1", ProtocolRevision: 19, ArtifactSHA256: strings.Repeat("a", 64), ContractSHA256: strings.Repeat("b", 64)}}
+func (s *metadataSession) Info() catalog.ServerInfo {
+	dialect := cmp.Or(s.dialect, "sqlite")
+	identifiers := identifier.ForDialect(dialect)
+	return catalog.ServerInfo{Dialect: dialect, Schema: identifiers.DefaultSchema, IdentifierSemantics: identifiers, Provider: catalog.ProviderIdentity{ID: "metadata.fixture", Version: "test", SemanticIdentity: "metadata-1", ProtocolRevision: 19, ArtifactSHA256: strings.Repeat("a", 64), ContractSHA256: strings.Repeat("b", 64)}}
 }
 func (s *metadataSession) Reader([]string) catalog.SchemaReader { return s }
 func (s *metadataSession) Writer() catalog.SchemaWriter         { return s }
@@ -206,6 +210,25 @@ func metadataMigrator(c *qt.C, owner *metadataSession) (*dbschema.DatabaseConnec
 	runner := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(migration)).WithMigrationsTable("main", "_revisions").
 		WithTransactionMode(migrator.MigrationTxModeNone).WithoutMigrationLock().WithActor("release-bot")
 	return conn, runner
+}
+
+// A provider serving PostgreSQL owns its history. Initialization must reach
+// that store without querying the built-in catalog through the connection.
+func TestProviderHistoryOwnsItsLocationOnABuiltinDialect_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	owner := &metadataSession{dialect: "postgres"}
+	ctx, err := dbschema.WithNativeConnections(c.Context(), map[string]dbschema.NativeRegistration{"metadata": {Target: "postgres", Connector: owner}})
+	c.Assert(err, qt.IsNil)
+	conn, err := dbschema.ConnectToDatabase(ctx, "metadata://database")
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { c.Check(conn.Close(), qt.IsNil) })
+	runner := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider())
+
+	err = runner.Initialize(ctx)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(owner.exists, qt.IsTrue)
+	c.Assert(owner.statements, qt.Equals, 0)
 }
 
 func TestProviderMetadataLogRetainsCompletedRollback(t *testing.T) {

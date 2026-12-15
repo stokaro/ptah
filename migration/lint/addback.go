@@ -493,14 +493,9 @@ func droppedTableRefs(stmt *Statement) []string {
 // name or none, as the planner writes one: under the name the target
 // declares, or unnamed for the server to name.
 //
-// A CHECK is compared with the definition the batch carries, which needs no
-// state. Whether it was trusted is the state the batch selects, else what the
-// starting state holds for a CHECK of that definition, and else unknown,
-// which an add-back WITH NOCHECK does not restore. A primary key's columns
-// are not in the batch, so they come from the starting state, and a run that
-// read none keeps the drop reported. A foreign key's batch carries its
-// columns alone, so the table it references and its actions come from the
-// starting state the same way.
+// The starting state identifies the constraint the runtime will check.
+// Without a single matching constraint, the drop stays reported even
+// when the batch carries its definition.
 //
 // One add-back restores one drop. Two server-named CHECKs of one definition
 // dropped and one added back leave the second drop reported, and a
@@ -508,7 +503,10 @@ func droppedTableRefs(stmt *Statement) []string {
 // add-back, not this one's.
 func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedDrop) ([]lintext.BaselineConstraint, bool) {
 	table := generatedTableRef(drop.Table)
-	scope, lookup, _ := addBackScopeOf(file, table)
+	scope, lookup, resolved := addBackScopeOf(file, table)
+	if !resolved || lookup == "" {
+		return nil, false
+	}
 	key := scope.tableKey(table)
 	namedDrops := make(map[string]bool)
 	for i := range file.Statements {
@@ -608,94 +606,46 @@ func generatedTableRef(parts []string) string {
 	return strings.Join(normalized, ".")
 }
 
-// generatedHeld is the constraint drop finds as [generatedDropAddedBack]
-// judges it, and whether it can be judged. lookup is the name the state files
-// the table under, empty where no state was read or the state cannot name it.
+// generatedHeld finds the one starting constraint that can account for a
+// generated drop. The selected trust must agree with the baseline. That
+// baseline records disabled and untrusted together, so where it has two
+// candidates of that state it cannot identify the one the batch selects.
 func generatedHeld(scope addBackScope, lookup string, drop sqlserverexec.GeneratedDrop) (lintext.BaselineConstraint, bool) {
-	if drop.PrimaryKey {
-		if lookup == "" {
-			return lintext.BaselineConstraint{}, false
-		}
-		return scope.state.TablePrimaryKey(lookup)
-	}
-	if len(drop.Columns) > 0 {
-		return generatedForeignKeyHeld(scope, lookup, drop)
-	}
-	held := lintext.BaselineConstraint{Kind: lintext.BaselineCheck, Check: drop.Definition}
-	if drop.State != nil {
-		held.NotValid = drop.State.Disabled || drop.State.Untrusted
-		return held, true
-	}
-	// The batch drops a CHECK of the definition that the server named, or
-	// that carries the name the batch records, and the state cannot say which
-	// of several such CHECKs that is. So the CHECK counts as unchecked only
-	// where every candidate is, and a trusted one among them keeps an
-	// add-back WITH NOCHECK reported, whatever the order of their names. An
-	// empty lookup names no table, so the state finds nothing and the CHECK
-	// counts as trusted.
-	candidate := func(constraint lintext.BaselineConstraint) bool {
-		return constraint.Kind == lintext.BaselineCheck && sameCondition(constraint.Check, drop.Definition) &&
-			(constraint.GeneratedName || drop.Name != "" && lintkit.NormalizeIdent(constraint.Name) == lintkit.NormalizeIdent(drop.Name))
-	}
-	match, found := scope.state.FindTableConstraint(lookup, candidate)
-	_, trusted := scope.state.FindTableConstraint(lookup, func(constraint lintext.BaselineConstraint) bool {
-		return candidate(constraint) && !constraint.NotValid
-	})
-	held.NotValid = found && !trusted
-	// The name and the table say where the server holds the CHECK, which
-	// the apply gate reads again after the migration ([Analysis.AddedBack]).
-	held.Schema, held.Table, held.Name, held.GeneratedName = match.Schema, match.Table, match.Name, match.GeneratedName
-	return held, true
-}
-
-// generatedForeignKeyHeld is the foreign key a generated drop finds, as the
-// starting state records it, and whether it can be judged. The batch carries
-// the key's columns and the table it references, so the key's actions and
-// referenced columns come from the state: a foreign key on those columns that
-// the server named or that carries the name the batch records.
-//
-// The batch names the referenced table as the session that runs it resolves
-// the name, so a table holding such keys to two tables leaves the drop
-// unjudged, and it stays reported: it is judged only where every candidate is
-// the same key. Its trust is the state the batch selects, where it selects
-// one; else the key counts as unchecked only where every candidate is, as a
-// CHECK does.
-func generatedForeignKeyHeld(scope addBackScope, lookup string, drop sqlserverexec.GeneratedDrop) (lintext.BaselineConstraint, bool) {
-	if lookup == "" {
-		return lintext.BaselineConstraint{}, false
-	}
 	columns := normalizedIdents(drop.Columns)
-	candidate := func(constraint lintext.BaselineConstraint) bool {
-		return constraint.Kind == lintext.BaselineForeignKey && slices.Equal(normalizedIdents(constraint.Columns), columns) &&
-			(constraint.GeneratedName || drop.Name != "" && lintkit.NormalizeIdent(constraint.Name) == lintkit.NormalizeIdent(drop.Name))
+	recorded := lintkit.NormalizeIdent(drop.Name)
+	candidate := func(held lintext.BaselineConstraint) bool {
+		if !held.GeneratedName && (recorded == "" || lintkit.NormalizeIdent(held.Name) != recorded) {
+			return false
+		}
+		if drop.State != nil && held.NotValid != (drop.State.Disabled || drop.State.Untrusted) {
+			return false
+		}
+		switch {
+		case drop.PrimaryKey:
+			return held.Kind == lintext.BaselinePrimaryKey
+		case len(columns) != 0:
+			// A referenced bare name resolves on the applying session. If
+			// there are two keys on these columns, the read cannot prove
+			// which one the batch will select.
+			return held.Kind == lintext.BaselineForeignKey && slices.Equal(normalizedIdents(held.Columns), columns)
+		default:
+			return held.Kind == lintext.BaselineCheck && sameCondition(held.Check, drop.Definition)
+		}
 	}
 	held, found := scope.state.FindTableConstraint(lookup, candidate)
-	if !found {
+	if !found || held.Table == "" || held.Name == "" {
 		return lintext.BaselineConstraint{}, false
 	}
 	if _, other := scope.state.FindTableConstraint(lookup, func(constraint lintext.BaselineConstraint) bool {
-		return candidate(constraint) && !sameKeyTarget(scope, constraint, held)
+		return candidate(constraint) && constraint.Name != held.Name
 	}); other {
 		return lintext.BaselineConstraint{}, false
 	}
-	_, trusted := scope.state.FindTableConstraint(lookup, func(constraint lintext.BaselineConstraint) bool {
-		return candidate(constraint) && !constraint.NotValid
-	})
-	held.NotValid = !trusted
-	if drop.State != nil {
-		held.NotValid = drop.State.Disabled || drop.State.Untrusted
-	}
+	// The batch can find a constraint explicitly added under its recorded
+	// name. Its add-back still matches by definition, just as on the
+	// database where the server chose the name.
+	held.GeneratedName = true
 	return held, true
-}
-
-// sameKeyTarget reports whether two foreign keys of one table reference the
-// same table and columns with the same actions and MATCH type, the parts
-// [restoresForeignKey] compares an add-back on.
-func sameKeyTarget(scope addBackScope, a, b lintext.BaselineConstraint) bool {
-	return scope.heldReferencedKey(a) == scope.heldReferencedKey(b) &&
-		slices.Equal(normalizedIdents(a.ForeignColumns), normalizedIdents(b.ForeignColumns)) &&
-		scope.action(a.OnDelete) == scope.action(b.OnDelete) && scope.action(a.OnUpdate) == scope.action(b.OnUpdate) &&
-		matchType(a.Match) == matchType(b.Match)
 }
 
 // heldIn is the constraint r drops as state records it on the table lookup

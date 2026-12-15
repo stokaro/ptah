@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"ptah.run/internal/migratorext"
@@ -14,8 +15,7 @@ import (
 // qualified with pg_catalog: a schema earlier on the path cannot shadow
 // them. The definition is pg_get_constraintdef, which also states NOT VALID
 // and DEFERRABLE, with the kind and, for a foreign key, the oid of the table
-// it references, since the definition names that table as search_path finds
-// it.
+// it references. Both reads deparse under the same search path.
 type addedBackGuard struct{}
 
 // addedBackColumns are the table oid and the definition of a constraint k,
@@ -30,7 +30,12 @@ func (addedBackGuard) Before(
 	ctx context.Context,
 	q migratorext.RowsQueryer,
 	refs []migratorext.AddedBackRef,
-) ([]migratorext.AddedBackState, error) {
+) (_ []migratorext.AddedBackState, err error) {
+	restore, err := canonicalConstraintSearchPath(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, restore()) }()
 	const query = `SELECT ` + addedBackColumns + `
 FROM pg_catalog.pg_constraint k
 JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) k.conrelid
@@ -57,7 +62,12 @@ func (addedBackGuard) After(
 	ctx context.Context,
 	q migratorext.RowsQueryer,
 	state migratorext.AddedBackState,
-) (migratorext.AddedBackOutcome, error) {
+) (_ migratorext.AddedBackOutcome, err error) {
+	restore, err := canonicalConstraintSearchPath(ctx, q)
+	if err != nil {
+		return migratorext.AddedBackOutcome{}, err
+	}
+	defer func() { err = errors.Join(err, restore()) }()
 	const originQuery = `SELECT n.nspname::pg_catalog.text OPERATOR(pg_catalog.||) '.' OPERATOR(pg_catalog.||) c.relname::pg_catalog.text
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
@@ -90,6 +100,28 @@ ORDER BY 4`
 		return migratorext.AddedBackOutcome{}, fmt.Errorf("failed to read constraint %s after the migration: %w", state.Ref.Name, err)
 	}
 	return migratorext.JudgeAddedBack(state, origin, candidates), nil
+}
+
+// canonicalConstraintSearchPath sets a transaction-local path for deparsing
+// constraint definitions. PostgreSQL qualifies a referenced table when it
+// is invisible on search_path, so the same key can render differently after
+// an ordinary path change. Restore the caller's path after each read.
+func canonicalConstraintSearchPath(ctx context.Context, q migratorext.RowsQueryer) (func() error, error) {
+	const readPath = `SELECT pg_catalog.current_setting('search_path')`
+	const setPath = `SELECT pg_catalog.set_config('search_path', $1, true)`
+	var prior, applied string
+	if _, err := scanOne(ctx, q, readPath, nil, &prior); err != nil {
+		return nil, fmt.Errorf("read search path for constraint verification: %w", err)
+	}
+	if _, err := scanOne(ctx, q, setPath, []any{"pg_catalog, pg_temp"}, &applied); err != nil {
+		return nil, fmt.Errorf("set search path for constraint verification: %w", err)
+	}
+	return func() error {
+		if _, err := scanOne(ctx, q, setPath, []any{prior}, &applied); err != nil {
+			return fmt.Errorf("restore search path after constraint verification: %w", err)
+		}
+		return nil
+	}, nil
 }
 
 // scanOne scans the single row query returns into dest, and reports whether

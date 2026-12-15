@@ -116,31 +116,21 @@ type names struct {
 	policy mssqlschema.ObjectName
 	// resolvePolicy is true where the policy takes the schema the batch reads.
 	resolvePolicy bool
-	// resolved holds the tables written with the schema the batch reads, as
-	// the predicates name them.
-	resolved map[mssqlschema.ObjectName]bool
-	// table is the table whose schema the batch reads, one part.
-	table string
+	// resolved is the table the batch resolves, as the predicates name it.
+	resolved mssqlschema.ObjectName
 }
 
 // changeNames reads which names of value take the schema the batch reads:
-// the tables of the declared predicates where the declaration wrote no
-// schema for them, the table of the first predicate in canonical order
-// standing for all of them, and the policy where it wrote none for it either.
-// A predicate the database holds on such a table is dropped from the same
-// table. A removed policy is named as the read names it.
+// the single table of the predicates where the declaration wrote no schema
+// for it, and the policy where it wrote none for it either. A removed policy
+// is named as the read names it.
 func changeNames(value *mssqlast.SecurityPolicy) names {
 	n := names{policy: mssqlschema.ObjectName{Schema: value.Schema, Name: value.Name}}
 	after := value.Change.After
 	if after == nil || !after.ResolveTableSchema || len(after.Predicates) == 0 {
 		return n
 	}
-	sorted := mssqlschema.SortedPredicates(after.Predicates)
-	n.table, n.resolvePolicy = sorted[0].Table.Name, after.ResolveSchema
-	n.resolved = make(map[mssqlschema.ObjectName]bool, len(sorted))
-	for _, predicate := range sorted {
-		n.resolved[predicate.Table] = true
-	}
+	n.resolved, n.resolvePolicy = after.Predicates[0].Table, after.ResolveSchema
 	return n
 }
 
@@ -152,7 +142,7 @@ func (n names) statement(build func(t *text)) string {
 	if len(t.parts) == 1 {
 		return t.parts[0]
 	}
-	return sqlserverexec.ResolvedSchemaStatement{Table: n.table, Parts: t.parts}.Statement()
+	return sqlserverexec.ResolvedSchemaStatement{Table: n.resolved.Name, Parts: t.parts}.Statement()
 }
 
 // writePolicy writes the policy's name, in the schema the batch reads where
@@ -168,7 +158,7 @@ func (n names) writePolicy(t *text) {
 // writeTable writes the name of a predicate's table, in the schema the batch
 // reads where the declaration wrote none.
 func (n names) writeTable(t *text, table mssqlschema.ObjectName) {
-	if n.resolved[table] {
+	if n.resolved == table {
 		t.writeResolved(table)
 		return
 	}

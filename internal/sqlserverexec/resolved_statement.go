@@ -28,7 +28,8 @@ const statementVariable = "@ptah_statement"
 
 // Statement renders s as the renderer writes it: a [ResolvedSchemaCall]
 // whose call builds the statement with CONCAT, the schema passed through
-// QUOTENAME in each place, and runs it with sp_executesql. Where the name
+// QUOTENAME in each place, and runs it with sp_executesql. A large-object
+// argument keeps CONCAT from truncating the statement. Where the name
 // resolves to no table the schema is NULL, CONCAT leaves the place empty, and
 // the server refuses the statement rather than run it elsewhere.
 func (s ResolvedSchemaStatement) Statement() string {
@@ -53,7 +54,7 @@ func (s ResolvedSchemaStatement) call() string {
 }
 
 const (
-	statementHead      = "DECLARE " + statementVariable + " nvarchar(max) = CONCAT("
+	statementHead      = "DECLARE " + statementVariable + " nvarchar(max) = CONCAT(CONVERT(nvarchar(max), N''), "
 	statementSchema    = "QUOTENAME(" + SchemaVariable + ")"
 	statementSeparator = ", "
 	statementTail      = "); EXEC sp_executesql " + statementVariable + ";"

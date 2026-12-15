@@ -103,7 +103,11 @@ func (m *Migrator) admitAddedBack(
 		if err != nil {
 			return ctx, err
 		}
-		if err := m.refuseUnverifiedAddBack(migration, constraints, mode); err != nil {
+		run, err := m.ownTransactionMode(migration, mode, MigrationDirectionUp)
+		if err != nil {
+			return ctx, err
+		}
+		if err := m.refuseUnverifiedAddBack(migration, constraints, run.mode); err != nil {
 			return ctx, err
 		}
 		byVersion[migration.Version] = constraints
@@ -115,8 +119,11 @@ func (m *Migrator) admitAddedBack(
 // back in mode, where the add-back cannot be verified before the migration
 // commits.
 func (m *Migrator) refuseUnverifiedAddBack(migration *Migration, constraints []AddedBackConstraint, mode MigrationTxMode) error {
+	if len(constraints) == 0 {
+		return nil
+	}
 	services := m.services()
-	if len(constraints) == 0 || services.AlterRunsNoUserCode {
+	if services.AlterRunsNoUserCode {
 		return nil
 	}
 	if services.AddedBack != nil && m.conn != nil && m.conn.Info().Capabilities.Has(capability.TransactionalDDL) &&
@@ -180,11 +187,4 @@ func (c addedBackCheck) verify(ctx context.Context, conn *dbschema.DatabaseConne
 		}
 	}
 	return nil
-}
-
-// refuseAddedBackOutsideATransaction refuses a migration that drops and adds
-// back a constraint the migrator would have to verify, when the migration
-// runs outside a transaction after all, as a body replayed without one does.
-func (m *Migrator) refuseAddedBackOutsideATransaction(ctx context.Context, migration *Migration) error {
-	return m.refuseUnverifiedAddBack(migration, addedBackOf(ctx, migration), MigrationTxModeNone)
 }

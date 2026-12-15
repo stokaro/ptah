@@ -84,7 +84,7 @@ func (g guard) validateWrittenStatement(stmt string, scope replay.Scope, depth i
 		return true, g.validateResolvedSchemaStatement(resolved, scope, depth)
 	}
 	if call, ok := sqlserverexec.ReadResolvedSchemaCall(stmt); ok {
-		return true, validateResolvedSchemaCall(call)
+		return true, validateResolvedSchemaCall(call, depth)
 	}
 	return false, nil
 }
@@ -95,26 +95,65 @@ func (g guard) validateWrittenStatement(stmt string, scope replay.Scope, depth i
 // confined to the database whichever schema it names.
 const resolvedSchemaJudged = "dbo"
 
-// validateResolvedSchemaStatement refuses the batch that runs a statement
-// naming a table written without a schema in two parts, unless the statement
-// it runs passes as the same statement written in a migration with the
-// schema in its places. The declaration before it reads the catalog and
-// nothing else, so the table it reads the schema of is not judged: a
-// temporary table the statement names is refused there.
+// validateResolvedSchemaStatement admits one security policy statement,
+// with the dynamic schema only in a two-part name. Checking a stand-in schema
+// is sound only when each substituted value is a whole identifier.
 func (g guard) validateResolvedSchemaStatement(resolved sqlserverexec.ResolvedSchemaStatement, scope replay.Scope, depth int) error {
-	return g.validateBatch(resolved.With(resolvedSchemaJudged), scope, depth+1)
+	const operation = "EXEC/EXECUTE sublanguage"
+	if depth >= maxDynamicDepth {
+		return replay.Refuse(platform.SQLServer, operation)
+	}
+	if err := validateSQLServerDefaultTable([]string{resolved.Table}); err != nil {
+		return err
+	}
+	body := resolved.With(resolvedSchemaJudged)
+	statements, err := sqlserverbatch.Read(body)
+	if err != nil || len(statements) != 1 || statements[0].Kind != sqlserverbatch.Simple || statements[0].SQL != body {
+		return replay.Refuse(platform.SQLServer, operation)
+	}
+	tokens, err := sqlServerTokens(body)
+	if err != nil {
+		return err
+	}
+	if !sqlServerKeywordSequenceAt(tokens, 1, "SECURITY", "POLICY") ||
+		!slices.Contains([]string{"CREATE", "ALTER", "DROP"}, replay.NormalizedIdentifier(tokens[0])) ||
+		!resolvedPolicyNames(tokens, resolved) {
+		return replay.Refuse(platform.SQLServer, operation)
+	}
+	return g.validateReplayStatement(tokens, scope)
+}
+
+// resolvedPolicyNames checks the token boundaries of each schema slot. A
+// table slot must name the same table the batch resolved.
+func resolvedPolicyNames(tokens []lexer.Token, resolved sqlserverexec.ResolvedSchemaStatement) bool {
+	schema := sqlserverexec.QuoteName(resolvedSchemaJudged)
+	table := sqlserverexec.QuoteName(resolved.Table)
+	offset := 0
+	for _, part := range resolved.Parts[:len(resolved.Parts)-1] {
+		offset += len(part)
+		index := slices.IndexFunc(tokens, func(token lexer.Token) bool { return token.Start == offset })
+		if index < 3 || index+2 >= len(tokens) || tokens[index].Value != schema ||
+			!tokens[index+1].MatchOperatorValue(".") || index+3 < len(tokens) && tokens[index+3].MatchOperatorValue(".") {
+			return false
+		}
+		if index == 3 {
+			if !strings.HasPrefix(tokens[index+2].Value, "[") {
+				return false
+			}
+		} else if !tokens[index-1].MatchIdentifierValue("ON") || tokens[index+2].Value != table {
+			return false
+		}
+		offset += len(schema)
+	}
+	return true
 }
 
 // validateResolvedSchemaCall refuses the batch that sets a comment on a table
 // written without a schema unless its call sets, changes or drops an extended
 // property the cleanup takes back, on a table inside the dev database. The
 // declaration before the call reads the catalog and nothing else.
-func validateResolvedSchemaCall(call sqlserverexec.ResolvedSchemaCall) error {
-	tokens, err := sqlServerTokens(call.Call)
-	if err != nil {
-		return err
-	}
-	if !sqlServerConfinedExtendedProperty(tokens) {
+func validateResolvedSchemaCall(call sqlserverexec.ResolvedSchemaCall, depth int) error {
+	if _, ok := sqlserverexec.ReadResolvedTableComment(call); !ok || depth >= maxDynamicDepth {
 		return replay.Refuse(platform.SQLServer, "EXEC/EXECUTE sublanguage")
 	}
 	return validateSQLServerDefaultTable([]string{call.Table})

@@ -9,6 +9,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/devclean/replay"
+	"ptah.run/internal/sqlserverexec"
 )
 
 // TestGuard_RefusesAStatementWhereverTheBatchHoldsIt holds batches whose
@@ -33,18 +34,25 @@ func TestGuard_RefusesAStatementWhereverTheBatchHoldsIt(t *testing.T) {
 			operation: "DROP DATABASE",
 		},
 		{
-			name: "a resolved-schema statement that drops a database",
-			statement: "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[t]'')); " +
-				"DECLARE @ptah_statement nvarchar(max) = CONCAT(N''ALTER TABLE '', QUOTENAME(@ptah_schema), N''.[t] ADD c int " +
-				"DROP DATABASE other;''); EXEC sp_executesql @ptah_statement;';",
-			operation: "DROP DATABASE",
+			name: "a resolved schema on another kind of DDL",
+			statement: (sqlserverexec.ResolvedSchemaStatement{
+				Table: "t", Parts: []string{"ALTER TABLE ", ".[t] ADD c int;"},
+			}).Statement(),
+			operation: "EXEC/EXECUTE sublanguage",
 		},
 		{
-			name: "a resolved-schema statement on a temporary table",
-			statement: "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[#t]'')); " +
-				"DECLARE @ptah_statement nvarchar(max) = CONCAT(N''ALTER TABLE '', QUOTENAME(@ptah_schema), N''.[#t] ADD c int;''); " +
-				"EXEC sp_executesql @ptah_statement;';",
+			name: "a resolved schema from a temporary table",
+			statement: (sqlserverexec.ResolvedSchemaStatement{
+				Table: "#t", Parts: []string{"ALTER SECURITY POLICY ", ".[p] WITH (STATE = ON);"},
+			}).Statement(),
 			operation: "temporary object",
+		},
+		{
+			name: "a schema slot inside a predicate literal",
+			statement: (sqlserverexec.ResolvedSchemaStatement{
+				Table: "t", Parts: []string{"CREATE SECURITY POLICY [dbo].[p] ADD FILTER PREDICATE [dbo].[fn](N'", "') ON [dbo].[t];"},
+			}).Statement(),
+			operation: "EXEC/EXECUTE sublanguage",
 		},
 		{
 			name: "a resolved-schema batch whose call runs another procedure",
@@ -428,10 +436,22 @@ func TestGuard_AcceptsTheBatchesTheRendererWrites(t *testing.T) {
 		},
 		{
 			name: "a security policy on a table without a schema, resolved when it runs",
-			statement: "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[t]'')); " +
-				"DECLARE @ptah_statement nvarchar(max) = CONCAT(N''CREATE SECURITY POLICY '', QUOTENAME(@ptah_schema), " +
-				"N''.[p]\n    ADD FILTER PREDICATE [dbo].[fn](n) ON '', QUOTENAME(@ptah_schema), N''.[t]\n    " +
-				"WITH (STATE = ON, SCHEMABINDING = ON);''); EXEC sp_executesql @ptah_statement;';",
+			statement: (sqlserverexec.ResolvedSchemaStatement{
+				Table: "t", Parts: []string{"CREATE SECURITY POLICY ", ".[p]\n    ADD FILTER PREDICATE [dbo].[fn](n) ON ", ".[t]\n" +
+					"    WITH (STATE = ON, SCHEMABINDING = ON);"},
+			}).Statement(),
+		},
+		{
+			name: "a policy predicate changed on a table without a schema",
+			statement: (sqlserverexec.ResolvedSchemaStatement{
+				Table: "t", Parts: []string{"ALTER SECURITY POLICY [dbo].[p]\n    ALTER FILTER PREDICATE [dbo].[fn](n) ON ", ".[t];"},
+			}).Statement(),
+		},
+		{
+			name: "a policy on a table without a schema disabled",
+			statement: (sqlserverexec.ResolvedSchemaStatement{
+				Table: "t", Parts: []string{"ALTER SECURITY POLICY ", ".[p] WITH (STATE = OFF);"},
+			}).Statement(),
 		},
 		{name: "two statements with no separator", statement: "CREATE TABLE dbo.t (id int) CREATE INDEX ix ON dbo.t (id)"},
 		{name: "a block", statement: "BEGIN UPDATE dbo.t SET a = 1 DELETE FROM dbo.u END"},

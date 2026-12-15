@@ -558,6 +558,11 @@ func TestValidateDesiredSecurityPolicy_FailurePath(t *testing.T) {
 		{name: "a table without its schema", wantErr: `.*a predicate table needs its schema and its name`,
 			policy: &mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{
 				{Type: mssqlschema.Filter, Function: tenantFunction, Table: mssqlschema.ObjectName{Name: "orders"}}}}},
+		{name: "a resolved schema with no table", wantErr: `.*a security policy needs a table to resolve its schema`,
+			policy: &mssqlschema.DesiredSecurityPolicy{ResolveTableSchema: true}},
+		{name: "a resolved schema across two tables", wantErr: `.*qualify every table of a security policy that binds multiple tables`,
+			policy: &mssqlschema.DesiredSecurityPolicy{ResolveTableSchema: true, Predicates: []mssqlschema.Predicate{
+				filter(orders, "tenant_id"), filter(invoices, "tenant_id")}}},
 		{name: "a function without its schema", wantErr: `.*a predicate function needs its schema and its name`,
 			policy: &mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{
 				{Type: mssqlschema.Filter, Function: mssqlschema.ObjectName{Name: "fn_tenant"}, Table: orders}}}},

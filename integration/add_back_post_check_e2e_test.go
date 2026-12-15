@@ -4,11 +4,14 @@ package integration_test
 
 import (
 	"testing"
+	"testing/fstest"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
+	"ptah.run/migration/migrator"
 )
 
 // postgresSchemaCensus lists every constraint and every column of the user
@@ -201,6 +204,41 @@ func TestMigrationsRefuseAPostgresAddBackOutsideATransaction_FailurePath(t *test
 	c.Assert(up.Stdout+up.Stderr, qt.Contains,
 		"migration 2 drops constraint ck on public.t and adds it back; a statement between them may run code that moves the add-back to another table")
 	c.Assert(postgresSchemaCensus(c, database), qt.DeepEquals, before)
+}
+
+// TestMigrationsRefuseAFileOwnedPostgresAddBackWithoutDirtyHistory_FailurePath
+// checks that refusing an add-back in a migration that owns its transaction
+// leaves both the schema and the revision rows intact.
+func TestMigrationsRefuseAFileOwnedPostgresAddBackWithoutDirtyHistory_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	database := postgresScratchDevURL(c, "ptah_file_add_back")
+	conn := connectDevDialect(c, database)
+	files := fstest.MapFS{
+		"0000000001_init.up.sql":   {Data: []byte(postgresCheckedTable)},
+		"0000000001_init.down.sql": {Data: []byte("DROP TABLE t;\n")},
+		"0000000002_change.up.sql": {Data: []byte("BEGIN;\nALTER TABLE t DROP CONSTRAINT ck;\n" +
+			"ALTER TABLE t ALTER COLUMN n TYPE bigint;\nALTER TABLE t ADD CONSTRAINT ck CHECK (n > 0);\nCOMMIT;\n")},
+		"0000000002_change.down.sql": {Data: []byte("ALTER TABLE t ALTER COLUMN n TYPE integer;\n")},
+	}
+	m, err := migrator.NewFSMigrator(conn, files, migrator.WithOwnTransactions())
+	c.Assert(err, qt.IsNil)
+	c.Assert(m.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{Amount: 1}), qt.IsNil)
+	schema := postgresSchemaCensus(c, database)
+	revisions, err := m.GetRevisions(c.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(revisions, qt.HasLen, 1)
+
+	err = m.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{
+		AddedBack: func(version int64) []migrator.AddedBackConstraint {
+			c.Assert(version, qt.Equals, int64(2))
+			return []migrator.AddedBackConstraint{{Schema: "public", Table: "t", Name: "ck"}}
+		},
+	})
+	c.Assert(err, qt.ErrorMatches, `.*migration 2 drops constraint ck on public\.t and adds it back.*does not run in on postgres.*`)
+	c.Assert(postgresSchemaCensus(c, database), qt.DeepEquals, schema)
+	gotRevisions, err := m.GetRevisions(c.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(gotRevisions, qt.CmpEquals(cmpopts.IgnoreUnexported(migrator.MigrationRevision{})), revisions)
 }
 
 // TestMigrationsApplyAMySQLFamilyAddBackWithoutACheck_HappyPath applies, on

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"ptah.run/internal/migratorext"
 )
@@ -61,17 +62,29 @@ func (addedBackGuard) Before(
 	q migratorext.RowsQueryer,
 	refs []migratorext.AddedBackRef,
 ) ([]migratorext.AddedBackState, error) {
-	const query = addedBackSelect + ` AND SCHEMA_NAME(t.schema_id) = @p1 AND t.name = @p2 AND o.name = @p3`
+	const query = addedBackSelect + ` AND SCHEMA_NAME(t.schema_id) = @p1 AND t.name = @p2`
 	states := make([]migratorext.AddedBackState, 0, len(refs))
 	for _, ref := range refs {
-		candidates, err := readCandidates(ctx, q, query, ref.Schema, ref.Table, ref.Name)
+		candidates, err := readCandidates(ctx, q, query, ref.Schema, ref.Table)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read constraint %s on %s.%s: %w", ref.Name, ref.Schema, ref.Table, err)
 		}
-		if len(candidates) == 0 {
+		index := slices.IndexFunc(candidates, func(candidate migratorext.AddedBackCandidate) bool {
+			return candidate.Name == ref.Name
+		})
+		if index < 0 {
 			return nil, fmt.Errorf("constraint %s is not on %s.%s", ref.Name, ref.Schema, ref.Table)
 		}
-		states = append(states, migratorext.AddedBackState{Ref: ref, Table: candidates[0].Table, Definition: candidates[0].Definition})
+		held := candidates[index]
+		state := migratorext.AddedBackState{Ref: ref, Table: held.Table, Definition: held.Definition}
+		if ref.GeneratedName {
+			for _, candidate := range candidates {
+				if candidate.Definition == state.Definition {
+					state.Equivalent++
+				}
+			}
+		}
+		states = append(states, state)
 	}
 	return states, nil
 }

@@ -94,7 +94,9 @@ The rest of the file resolves by the same rule, so one file never changes
   default schema of the login.
 - A security policy on `u` reads its schema the same way, since a
   schema-bound policy takes only a two-part table name. It is created in that
-  schema when its own name has none.
+  schema when its own name has none. Give every predicate table an explicit
+  schema when one policy binds several tables. Go export keeps an explicit
+  policy schema even when the policy's table has no schema.
 - A key the server named is found by its table and the table it references,
   each named as the read names it. A key added back around a column change or
   by a rollback references the table as the read names it.
@@ -1425,16 +1427,13 @@ schema and `dbo`, so for a user whose default schema is `dbo`, `[dbo].[t]`,
 reads only that schema cannot say which `t` a statement names, and its drop
 stays reported.
 
-A `CHECK` the server named is dropped by a statement that finds it by its
-definition when it runs, as the next paragraph says, and comes back under
-another name or none. Its drop is left out where a later statement adds a
-`CHECK` of that definition to the table, under any name the file does not
-drop. One add-back restores one drop, so of two such `CHECK`s dropped and one
-added back, one drop is reported. The definition is in the statement, so a run
-that reads no state judges it too; an add-back `WITH NOCHECK` restores it only
-where the statement shows the `CHECK` was not trusted, or where every `CHECK`
-of that definition the server named is untrusted in the state. A `CHECK` of
-the same definition that a user named does not count.
+A `CHECK` the server named is dropped by a statement that finds it by
+definition when it runs. The drop is left out of the report when the
+starting state identifies the constraint and a later statement adds the
+same definition back to the same table. A run with no starting state
+reports the drop. When several candidates fit the lookup, the drop stays
+reported as well. An add-back `WITH NOCHECK` can restore an unchecked
+constraint.
 
 A primary key the server named comes back on the columns the state holds for
 it. A foreign key the server named is found by its columns and the table it

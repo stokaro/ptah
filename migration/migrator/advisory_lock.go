@@ -110,20 +110,15 @@ func (m *Migrator) withMigrationLock(ctx context.Context, operation string, fn f
 	// Every run goes through here, with the lock or without it, so the
 	// statements it executes are rewritten as the run's validator says.
 	ctx = withStatementRewriter(ctx, m.statementValidator)
-	// Before the run without a lock returns: fn names the history either way,
-	// and the lock's table, where the engine keeps one, sits beside it.
-	if err := m.locateHistory(ctx); err != nil {
-		return err
-	}
 	if m.conn == nil || m.conn.Writer().IsDryRun() || m.migrationLockSkipped {
-		return fn(ctx)
+		return m.withLocatedHistory(ctx, fn)
 	}
 
 	dialect := m.conn.Info().Dialect
 	held := migrationLockHolder{conn: m.conn, name: m.effectiveMigrationLockName(), scope: m.migrationLockScope()}
 	lockName := held.name
 	if holder, ok := ctx.Value(migrationLockHolderKey{}).(migrationLockHolder); ok && holder == held {
-		return fn(ctx)
+		return m.withLocatedHistory(ctx, fn)
 	}
 	if err := m.refuseForeignLockTable(ctx); err != nil {
 		return fmt.Errorf("failed to acquire migration lock for %s: %w", operation, err)
@@ -168,7 +163,7 @@ func (m *Migrator) withMigrationLock(ctx context.Context, operation string, fn f
 	if service, err := m.conn.SessionLocker(); err == nil && service != nil {
 		runCtx = withMigrationLockSession(runCtx, m.conn)
 	}
-	runErr := fn(runCtx)
+	runErr := m.withLocatedHistory(runCtx, fn)
 	// Read before the release, which is not a loss and hides one.
 	lostErr := lock.Err()
 	stopGuard()
@@ -176,6 +171,16 @@ func (m *Migrator) withMigrationLock(ctx context.Context, operation string, fn f
 	defer cancel()
 	releaseErr := lock.Release(releaseCtx)
 	return migrationLockOutcome(operation, runErr, lostErr, releaseErr)
+}
+
+// withLocatedHistory finds the history before running fn. When the run takes
+// a lock, it locates the history under that lock so a runner that waited can
+// see the revision table the previous holder created.
+func (m *Migrator) withLocatedHistory(ctx context.Context, fn func(context.Context) error) error {
+	if err := m.locateHistory(ctx); err != nil {
+		return err
+	}
+	return fn(ctx)
 }
 
 // migrationLockOutcome is the error of a run that held the migration lock.

@@ -25,6 +25,10 @@ type AddedBackState struct {
 	Ref        AddedBackRef
 	Table      string
 	Definition string
+	// Equivalent is the number of constraints with this definition read
+	// on Table. A generated-name add-back must restore that count because
+	// an existing equivalent constraint could otherwise stand in for it.
+	Equivalent int
 }
 
 // AddedBackGuard reads, inside the transaction a migration runs in, where a
@@ -77,11 +81,13 @@ type AddedBackOutcome struct {
 // constraint whose name the server chose matches by its definition alone.
 func JudgeAddedBack(state AddedBackState, origin string, candidates []AddedBackCandidate) AddedBackOutcome {
 	outcome := AddedBackOutcome{Origin: origin}
+	equivalent := 0
 	for _, candidate := range candidates {
 		named := candidate.Name == state.Ref.Name
 		sameTable := candidate.Table == state.Table
 		if sameTable && (named || state.Ref.GeneratedName) && candidate.Definition == state.Definition {
-			return AddedBackOutcome{Kept: true, Origin: origin}
+			equivalent++
+			continue
 		}
 		switch {
 		case named && sameTable:
@@ -89,6 +95,9 @@ func JudgeAddedBack(state AddedBackState, origin string, candidates []AddedBackC
 		case named && !slices.Contains(outcome.Landed, candidate.Qualified):
 			outcome.Landed = append(outcome.Landed, candidate.Qualified)
 		}
+	}
+	if equivalent >= max(1, state.Equivalent) {
+		return AddedBackOutcome{Kept: true, Origin: origin}
 	}
 	return outcome
 }

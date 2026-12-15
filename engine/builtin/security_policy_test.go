@@ -402,20 +402,20 @@ func TestSecurityPolicyRender(t *testing.T) {
 		{name: "a new policy on a table written without a schema", after: &mssqlschema.DesiredSecurityPolicy{
 			Predicates: []mssqlschema.Predicate{policyFilter(policyBare, "tenant_id")}, ResolveTableSchema: true, ResolveSchema: true},
 			want: rlsSchemaGuard + "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[orders]'')); " +
-				"DECLARE @ptah_statement nvarchar(max) = CONCAT(N''CREATE SECURITY POLICY '', QUOTENAME(@ptah_schema), N''.[tenancy]\n" +
+				"DECLARE @ptah_statement nvarchar(max) = CONCAT(CONVERT(nvarchar(max), N''''), N''CREATE SECURITY POLICY '', QUOTENAME(@ptah_schema), N''.[tenancy]\n" +
 				"    ADD FILTER PREDICATE [rls].[fn_tenant](tenant_id) ON '', QUOTENAME(@ptah_schema), N''.[orders]\n" +
 				"    WITH (STATE = ON, SCHEMABINDING = ON);''); EXEC sp_executesql @ptah_statement;'"},
 		{name: "a predicate on a table written without a schema, in a policy that writes its own", before: enabled(policyFilter(policyBare, "[tenant_id]")),
 			after: &mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{policyFilter(policyBare, "owner_id")}, ResolveTableSchema: true},
 			want: "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[orders]'')); " +
-				"DECLARE @ptah_statement nvarchar(max) = CONCAT(N''ALTER SECURITY POLICY [rls].[tenancy]\n" +
+				"DECLARE @ptah_statement nvarchar(max) = CONCAT(CONVERT(nvarchar(max), N''''), N''ALTER SECURITY POLICY [rls].[tenancy]\n" +
 				"    ALTER FILTER PREDICATE [rls].[fn_tenant](owner_id) ON '', QUOTENAME(@ptah_schema), N''.[orders];''); " +
 				"EXEC sp_executesql @ptah_statement;'"},
 		{name: "a policy on a table written without a schema, disabled", before: enabled(policyFilter(policyBare, "[tenant_id]")),
 			after: &mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{policyFilter(policyBare, "tenant_id")},
 				ResolveTableSchema: true, ResolveSchema: true, Enabled: new(false)},
 			want: "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[orders]'')); " +
-				"DECLARE @ptah_statement nvarchar(max) = CONCAT(N''ALTER SECURITY POLICY '', QUOTENAME(@ptah_schema), " +
+				"DECLARE @ptah_statement nvarchar(max) = CONCAT(CONVERT(nvarchar(max), N''''), N''ALTER SECURITY POLICY '', QUOTENAME(@ptah_schema), " +
 				"N''.[tenancy] WITH (STATE = OFF);''); EXEC sp_executesql @ptah_statement;'"},
 	}
 	for _, test := range tests {

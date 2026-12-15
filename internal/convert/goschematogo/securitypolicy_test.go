@@ -64,9 +64,9 @@ func TestRender_WritesASecurityPolicyTheSourceReadsBack(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	parsed := must.Must(goschema.ParseSource(builtintest.Annotations(), "models.go", source))
 
-	c.Assert(source, qt.Contains, `//ptah:schema:rls:policy name="rls.tenancy" table="orders" for="INSERT" `+
+	c.Assert(source, qt.Contains, `//ptah:schema:rls:policy name="rls.tenancy" table="dbo.orders" for="INSERT" `+
 		`using="[rls].[fn_read](tenant_id)" with_check="[rls].[fn_read](CAST(tenant_id AS int) + 0)" dialects="sqlserver"`)
-	c.Assert(source, qt.Contains, `//ptah:schema:rls:policy name="rls.tenancy" table="orders" for="DELETE" `+
+	c.Assert(source, qt.Contains, `//ptah:schema:rls:policy name="rls.tenancy" table="dbo.orders" for="DELETE" `+
 		`with_check="[rls].[fn_read](tenant_id)" dialects="sqlserver"`)
 	read, found, err := parsed.FeatureObjects.Get(mssqlschema.SecurityPolicyRef("rls", "tenancy"))
 	c.Assert(err, qt.IsNil)

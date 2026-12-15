@@ -25,7 +25,7 @@ func TestResolvedSchemaStatement_HappyPath(t *testing.T) {
 	read, ok := sqlserverexec.ReadResolvedSchemaStatement(stmt)
 
 	c.Assert(stmt, qt.Equals, "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[t]'')); "+
-		"DECLARE @ptah_statement nvarchar(max) = CONCAT(N''CREATE SECURITY POLICY '', QUOTENAME(@ptah_schema), "+
+		"DECLARE @ptah_statement nvarchar(max) = CONCAT(CONVERT(nvarchar(max), N''''), N''CREATE SECURITY POLICY '', QUOTENAME(@ptah_schema), "+
 		"N''.[p] ADD FILTER PREDICATE [dbo].[fn](N''''it''''''''s'''') ON '', QUOTENAME(@ptah_schema), N''.[t];''); "+
 		"EXEC sp_executesql @ptah_statement;';")
 	c.Assert(policyStatement.With("app"), qt.Equals,
@@ -39,11 +39,11 @@ func TestResolvedSchemaStatement_HappyPath(t *testing.T) {
 // place for the schema, one that runs a variable the batch did not build, and
 // one that runs something after the statement.
 func TestReadResolvedSchemaStatement_FailurePath(t *testing.T) {
-	single := sqlserverexec.ResolvedSchemaCall{Table: "t", Call: "DECLARE @ptah_statement nvarchar(max) = CONCAT(" +
+	single := sqlserverexec.ResolvedSchemaCall{Table: "t", Call: "DECLARE @ptah_statement nvarchar(max) = CONCAT(CONVERT(nvarchar(max), N''), " +
 		"N'DROP TABLE [t];'); EXEC sp_executesql @ptah_statement;"}.Statement()
-	other := sqlserverexec.ResolvedSchemaCall{Table: "t", Call: "DECLARE @ptah_statement nvarchar(max) = CONCAT(" +
+	other := sqlserverexec.ResolvedSchemaCall{Table: "t", Call: "DECLARE @ptah_statement nvarchar(max) = CONCAT(CONVERT(nvarchar(max), N''), " +
 		"N'DROP TABLE ', QUOTENAME(@ptah_schema), N'.[t];'); EXEC sp_executesql @other;"}.Statement()
-	trailing := sqlserverexec.ResolvedSchemaCall{Table: "t", Call: "DECLARE @ptah_statement nvarchar(max) = CONCAT(" +
+	trailing := sqlserverexec.ResolvedSchemaCall{Table: "t", Call: "DECLARE @ptah_statement nvarchar(max) = CONCAT(CONVERT(nvarchar(max), N''), " +
 		"N'DROP TABLE ', QUOTENAME(@ptah_schema), N'.[t];'); EXEC sp_executesql @ptah_statement; DROP TABLE [u];"}.Statement()
 	tests := []struct {
 		name string

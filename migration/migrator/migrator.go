@@ -3545,6 +3545,11 @@ func (m *Migrator) applyUpMigrationObserved(
 			txMode, own = MigrationTxModeNone, ownTransactionRun{mode: MigrationTxModeNone}
 		}
 	}
+	// A replay can change modes after admission. Refuse before restoring
+	// session progress or recording the migration as pending.
+	if err := m.refuseUnverifiedAddBack(migration, addedBackOf(ctx, migration), txMode); err != nil {
+		return false, err
+	}
 	plan, err := m.planUpRetry(ctx, migration)
 	if err != nil {
 		return false, own.describeUnknownOutcome(err, migration, m.migrationStatementCount(migration.UpSQL))
@@ -3959,11 +3964,7 @@ func (m *Migrator) applyUpMigrationNoTransactionOnSession(
 	// migration had any revision row.
 	executionCtx := m.withRecordedStatementProgress(ctx, migration, startedAt, MigrationDirectionUp)
 	executionCtx = m.withPostgresIndexObservation(executionCtx, executionConn)
-	err := m.refuseAddedBackOutsideATransaction(ctx, migration)
-	if err == nil {
-		err = migration.executeUp(executionCtx, executionConn, migrationExecutionNoTransaction)
-	}
-	if err != nil {
+	if err := migration.executeUp(executionCtx, executionConn, migrationExecutionNoTransaction); err != nil {
 		failure := m.failMigrationWithDirtyStateWithMode(
 			ctx,
 			migration,
