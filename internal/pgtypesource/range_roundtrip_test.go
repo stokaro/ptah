@@ -2,6 +2,7 @@ package pgtypesource_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -127,4 +128,67 @@ func TestRangeHCLCanceledBatchReturnsNoDeclarations(t *testing.T) {
 	result, err := pgtypesource.HCL(pgtypeprovider.Targets()).Decoder.DecodeHCL(ctx, hclext.Request{Claims: []hclext.Claim{{Block: "range", Name: "span", Attributes: map[string]hclext.Value{"subtype": {Text: "numeric"}}}}})
 	c.Assert(err, qt.ErrorIs, context.Canceled)
 	c.Assert(result, qt.DeepEquals, hclext.Result{})
+}
+
+// sqlHeader renders the range lines the type owner writes into a SQL document
+// for known, as the document's coverage header.
+func sqlHeader(c *qt.C, known schemaext.Coverage) string {
+	c.Helper()
+	limits, err := builtintest.Runtime().SQL().Limits("postgres", known)
+	c.Assert(err, qt.IsNil)
+	var header strings.Builder
+	for _, limit := range limits {
+		header.WriteString("-- " + limit.Directive() + "\n")
+	}
+	return header.String()
+}
+
+// TestRangeSQLLimitsPreserveUnmanagedTypes is the SQL document's half of
+// [TestRangeLimitsPreserveUnmanagedTypes]: the range lines the type owner
+// writes into a SQL header read back as the same limits, so a plan from the
+// document leaves the types it does not describe alone.
+func TestRangeSQLLimitsPreserveUnmanagedTypes(t *testing.T) {
+	ref := pgtype.Ref(pgtype.RangeKind, " app ", `"span.type"`)
+	for _, test := range []struct {
+		name     string
+		coverage schemaext.Coverage
+		state    schemaext.KnowledgeState
+		subjects int
+	}{
+		{name: "uninspected namespace", coverage: must.Must(pgtype.Coverage(pgtype.RangeKind, schemaext.Desired, schemaext.Knowledge{State: schemaext.Uninspected, Reason: "catalog is unavailable"}, nil)), state: schemaext.Uninspected},
+		{name: "one unread type", coverage: must.Must(pgtype.Coverage(pgtype.RangeKind, schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, []schemaext.SubjectCoverage{{Kind: pgtype.RangeKind, Subject: ref, Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "catalog row is incomplete"}}})), state: schemaext.Complete, subjects: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			header := sqlHeader(c, test.coverage)
+
+			read, _, err := sqlschema.ReadWith(c.Context(), []byte(header+"\nCREATE TABLE t (id integer);\n"), "postgres", nil,
+				sqlschema.Options{Owners: builtintest.Runtime().SQL()})
+
+			c.Assert(err, qt.IsNil, qt.Commentf("header:\n%s", header))
+			known := read.FeatureCoverage.SelectKinds([]schemaext.Kind{pgtype.RangeKind})
+			c.Assert(known.KindRecords(), qt.HasLen, 1)
+			c.Assert(known.KindRecords()[0].Knowledge.Unscoped().State, qt.Equals, test.state)
+			c.Assert(known.Lookup(pgtype.RangeKind, ref).State, qt.Equals, schemaext.Uninspected)
+			c.Assert(known.SubjectRecords(), qt.HasLen, test.subjects)
+		})
+	}
+}
+
+// TestRangeSQLLimitsWriteNothingForACompleteOrAbsentRecord pins that the type
+// owner writes no SQL header line where the coverage describes every range
+// type, or holds no range record, as for a read of SQLite or MySQL.
+func TestRangeSQLLimitsWriteNothingForACompleteOrAbsentRecord(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		coverage schemaext.Coverage
+	}{
+		{name: "complete", coverage: must.Must(pgtype.Coverage(pgtype.RangeKind, schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))},
+		{name: "absent", coverage: schemaext.Coverage{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlHeader(c, test.coverage), qt.Equals, "")
+		})
+	}
 }

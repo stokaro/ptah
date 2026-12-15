@@ -89,13 +89,18 @@ func TestCompatSchemaValidate_ReadsSQLServerTypes_HappyPath(t *testing.T) {
 // validates it. Forwarded as given, the URL is read as a relative path, and
 // the run refuses because file:/schema.sql does not exist.
 func TestCompatSchemaValidate_ReadsAFileURL_HappyPath(t *testing.T) {
-	c := qt.New(t)
-	schema := writeSchemaFile(c, c.TempDir(), "schema.sql", "CREATE TABLE t (id int NOT NULL PRIMARY KEY, flag bit NULL);\n")
+	// A URL scheme matches without regard to case, as net/url parses one.
+	for _, scheme := range []string{"file://", "FILE://", "File://"} {
+		t.Run(scheme, func(t *testing.T) {
+			c := qt.New(t)
+			schema := writeSchemaFile(c, c.TempDir(), "schema.sql", "CREATE TABLE t (id int NOT NULL PRIMARY KEY, flag bit NULL);\n")
 
-	run := runTree(atlas.NewCompatCommand("atlas"), "schema", "validate", "--schema-file", "file://"+filepath.ToSlash(schema),
-		"--dialect", "sqlserver")
+			run := runTree(atlas.NewCompatCommand("atlas"), "schema", "validate", "--schema-file", scheme+filepath.ToSlash(schema),
+				"--dialect", "sqlserver")
 
-	c.Assert(run, qt.Equals, compatRun{})
+			c.Assert(run, qt.Equals, compatRun{})
+		})
+	}
 }
 
 // TestCompatSchemaValidate_ReadsAFileURL_FailurePath is the control that the

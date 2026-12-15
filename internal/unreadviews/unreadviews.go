@@ -6,7 +6,7 @@
 // the conversion of a read into a desired schema, the comparison's current
 // side and every command built on either call it. A consumer that only reads
 // and reports, and writes nothing derived from the database, opts out with
-// [Reported], which prints a note in place of the refusal.
+// [Reported] or [ReportedWith], which print a note in place of the refusal.
 package unreadviews
 
 import (
@@ -53,24 +53,35 @@ func Refusal(schema *catalog.Database, dialect string) error {
 
 // Reported writes one note naming each view the read holds no definition of,
 // with the reader's reason, and answers the read without them, for a consumer
-// that only reads and reports. It answers schema itself when the read holds
-// none, and a shallow copy otherwise; schema is not modified. One view fits
-// on the note's line; several follow it, one per line.
+// that only reads and reports a schema document: the note says no statement
+// below creates the view. It is [ReportedWith] with that clause.
+func Reported(w io.Writer, schema *catalog.Database) *catalog.Database {
+	return ReportedWith(w, schema, "which no statement below creates")
+}
+
+// ReportedWith writes one note naming each view the read holds no definition
+// of, with the reader's reason, and answers the read without them, for a
+// consumer that only reads and reports. lacks completes "1 view this read
+// holds no definition of," and says what the report leaves out for each
+// view: "whose body and grants this report does not analyze". It answers
+// schema itself when the read holds none, and a shallow copy otherwise;
+// schema is not modified. One view fits on the note's line; several follow
+// it, one per line.
 //
 // w may be nil, which is how the read surfaces spell "no diagnostics stream".
 // Write errors are dropped: a diagnostic that fails to print must not fail a
 // read that succeeded.
-func Reported(w io.Writer, schema *catalog.Database) *catalog.Database {
+func ReportedWith(w io.Writer, schema *catalog.Database, lacks string) *catalog.Database {
 	if schema == nil || len(schema.UnreadViews) == 0 {
 		return schema
 	}
 	if w != nil {
 		if len(schema.UnreadViews) == 1 {
-			_, _ = fmt.Fprintf(w, "note: 1 view this read holds no definition of, which no statement below creates: %s\n",
-				entries(schema.UnreadViews, ""))
+			_, _ = fmt.Fprintf(w, "note: 1 view this read holds no definition of, %s: %s\n",
+				lacks, entries(schema.UnreadViews, ""))
 		} else {
-			_, _ = fmt.Fprintf(w, "note: %d views this read holds no definition of, which no statement below creates:\n  %s\n",
-				len(schema.UnreadViews), entries(schema.UnreadViews, "\n  "))
+			_, _ = fmt.Fprintf(w, "note: %d views this read holds no definition of, %s:\n  %s\n",
+				len(schema.UnreadViews), lacks, entries(schema.UnreadViews, "\n  "))
 		}
 	}
 	reported := *schema

@@ -84,6 +84,30 @@ func (r *Reader) outputSchema(schemaName string) string {
 	return ""
 }
 
+// recordWhere records where the read is: the schemas it covers
+// ([Reader.recordSchemas]) and the database the connection is in
+// ([Reader.recordConnectedDatabase]).
+func (r *Reader) recordWhere(ctx context.Context, schema *catalog.Database) error {
+	if err := r.recordSchemas(ctx, schema); err != nil {
+		return err
+	}
+	return r.recordConnectedDatabase(ctx, schema)
+}
+
+// recordConnectedDatabase records the database the connection is in
+// ([catalog.Database.ConnectedDatabase]), so a three-part name naming it is
+// read as a name in this database. A server that answers no row leaves it
+// empty.
+func (r *Reader) recordConnectedDatabase(ctx context.Context, schema *catalog.Database) error {
+	var name sql.NullString
+	err := r.db.QueryRowContext(ctx, "SELECT DB_NAME()").Scan(&name)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("sqlserver: read the connected database: %w", err)
+	}
+	schema.ConnectedDatabase = name.String
+	return nil
+}
+
 // ReadSchema is [Reader.ReadSchemaContext] under context.Background(), the
 // context-free half of the pair [catalog.SchemaReader] declares. Prefer the
 // Context form: only it can be told to stop.
@@ -94,7 +118,7 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error) {
 	schema := &catalog.Database{}
 
-	if err := r.recordSchemas(ctx, schema); err != nil {
+	if err := r.recordWhere(ctx, schema); err != nil {
 		return nil, err
 	}
 
@@ -882,7 +906,9 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.Unrea
 			// The schema as the server names it, never elided: the record is
 			// printed in notes and refusals, where a bare name reads as a view
 			// of no schema.
-			unread = append(unread, catalog.UnreadView{Schema: view.Schema, Name: view.Name, Reason: reason})
+			unread = append(unread, catalog.UnreadView{
+				Schema: view.Schema, ReadSchema: r.outputSchema(view.Schema), Name: view.Name, Reason: reason,
+			})
 			continue
 		}
 		view.Body = definition.String

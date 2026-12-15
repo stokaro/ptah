@@ -56,28 +56,23 @@ func (a schemaInspectArchive) String() string {
 	return out.String()
 }
 
-func atlasSchemaInspectSplit(defaultSchema string, vocabulary coverage.Vocabulary, owners hclext.Set, args ...any) (schemaInspectArchive, error) {
+func (r *SchemaInspectReport) split(args ...any) (schemaInspectArchive, error) {
 	opts, input, err := atlasSchemaInspectSplitArgs(args...)
 	if err != nil {
 		return schemaInspectArchive{}, err
 	}
-	if defaultSchema == "" {
-		defaultSchema = splitFallbackSchema
-	}
-	opts.DefaultSchema = defaultSchema
-
-	// The document's account of its own limits lives in its leading comment
-	// header, and splitting throws that header away: every member is rebuilt
-	// from a parsed block, and a leading comment belongs to no block. Read it
-	// from the input before the split so each member can carry it
-	// (stokaro/ptah#1276).
-	directives, err := splitCoverageDirectives(input, vocabulary, owners)
-	if err != nil {
-		return schemaInspectArchive{}, fmt.Errorf("split schema output: %w", err)
+	opts.DefaultSchema = r.defaultSchemaName()
+	if opts.DefaultSchema == "" {
+		opts.DefaultSchema = splitFallbackSchema
 	}
 
 	hclArchive, hclErr := splitSchemaInspectHCL(input, opts.withDefaultExtension(".hcl"))
 	if hclErr == nil && len(hclArchive.Files) > 0 {
+		owners := r.hclOwners()
+		directives, err := splitCoverageDirectives(input, r.coverageVocabulary(), owners.SplitRecognizes, owners)
+		if err != nil {
+			return schemaInspectArchive{}, fmt.Errorf("split schema output: %w", err)
+		}
 		hclArchive = withCoverageHeaders(hclArchive, directives, hclCommentPrefix)
 		if err := validateUniqueSchemaInspectArchivePaths(hclArchive); err != nil {
 			return schemaInspectArchive{}, err
@@ -85,7 +80,11 @@ func atlasSchemaInspectSplit(defaultSchema string, vocabulary coverage.Vocabular
 		return hclArchive, nil
 	}
 
-	sqlArchive, err := splitSchemaInspectSQL(input, opts.withDefaultExtension(".sql"))
+	directives, err := splitCoverageDirectives(input, r.coverageVocabulary(), r.readsSQLHeader, hclext.Set{})
+	if err != nil {
+		return schemaInspectArchive{}, fmt.Errorf("split schema output: %w", err)
+	}
+	sqlArchive, err := splitSchemaInspectSQL(withoutCoverageDirectives(input), opts.withDefaultExtension(".sql"))
 	if err != nil {
 		return schemaInspectArchive{}, err
 	}
@@ -96,16 +95,48 @@ func atlasSchemaInspectSplit(defaultSchema string, vocabulary coverage.Vocabular
 	return sqlArchive, nil
 }
 
+// withoutCoverageDirectives removes only the leading coverage comments before
+// the SQL splitter attaches comments to statements. The archive adds the
+// validated directives to every member. A retained original would declare a
+// named coverage exception twice in the member holding the first statement.
+func withoutCoverageDirectives(input string) string {
+	var out strings.Builder
+	for input != "" {
+		line, rest, newline := strings.Cut(input, "\n")
+		if strings.TrimSpace(line) != "" {
+			comment, directive := false, false
+			for body := range coverage.HeaderComments(line) {
+				comment = true
+				directive = strings.HasPrefix(body, coverage.DirectiveMarker)
+			}
+			if !comment {
+				out.WriteString(input)
+				break
+			}
+			if directive {
+				input = rest
+				continue
+			}
+		}
+		out.WriteString(line)
+		if newline {
+			out.WriteByte('\n')
+		}
+		input = rest
+	}
+	return out.String()
+}
+
 // splitCoverageDirectives transports validated owner records without adding
 // them to the common coverage set. Reason, provenance, and exact names survive
 // even though the splitter does not interpret their schema semantics. Which
-// entries belong to an owner, and what an owner restates from a captured
-// header, the owners say; see [hclext.HeaderSplitter].
-func splitCoverageDirectives(input string, vocabulary coverage.Vocabulary, owners hclext.Set) ([]string, error) {
+// entries belong to an owner depends on the source format. HCL owners may
+// restate coverage from a captured header through [hclext.HeaderSplitter].
+func splitCoverageDirectives(input string, vocabulary coverage.Vocabulary, recognizes func(coverage.Kind) bool, owners hclext.Set) ([]string, error) {
 	var directives []string
 	var owned []coverage.Object
 	common, err := coverage.DecodeHeader(input, vocabulary, func(object coverage.Object) (bool, error) {
-		if !owners.SplitRecognizes(object.Kind) {
+		if !recognizes(object.Kind) {
 			return false, nil
 		}
 		directives = append(directives, object.Directive())

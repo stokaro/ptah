@@ -42,6 +42,22 @@ func TestReported_HappyPath(t *testing.T) {
 	}
 }
 
+// TestReportedWith_SaysWhatTheReportLacks holds the note of a report that is
+// not a schema document to the clause its caller gives, which says what the
+// report leaves out for each view, and answers the read without the views.
+func TestReportedWith_SaysWhatTheReportLacks(t *testing.T) {
+	c := qt.New(t)
+	var out strings.Builder
+	read := &catalog.Database{UnreadViews: []catalog.UnreadView{{Schema: "dbo", Name: "ve", Reason: "it is created WITH ENCRYPTION"}}}
+
+	reported := unreadviews.ReportedWith(&out, read, "whose body and grants this report does not analyze")
+
+	c.Assert(out.String(), qt.Equals, "note: 1 view this read holds no definition of, whose body and grants this report "+
+		"does not analyze: dbo.ve: it is created WITH ENCRYPTION\n")
+	c.Assert(reported.UnreadViews, qt.HasLen, 0)
+	c.Assert(read.UnreadViews, qt.HasLen, 1)
+}
+
 // TestReported_NilInputs writes nothing for a nil stream or read, answers the
 // read without its views for a nil stream, and does not panic.
 func TestReported_NilInputs(t *testing.T) {

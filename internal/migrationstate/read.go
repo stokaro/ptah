@@ -13,7 +13,9 @@ import (
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/portablegrants"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemascope"
+	"ptah.run/internal/tablelookup"
 )
 
 // Request is what narrows the two states [Read] returns. The zero value reads
@@ -86,6 +88,10 @@ func Read(ctx context.Context, conn *dbschema.DatabaseConnection, desired *schem
 	// The read and the pairing see the placed names; the selection reads
 	// only what it keeps.
 	readCtx, desired, err := Place(request.Inclusion.ReadContext(ctx), info, desired)
+	if err != nil {
+		return States{}, err
+	}
+	desired, err = schemaprep.PrepareConstraintTables(desired, tablelookup.ScopeOf(info.Dialect, info.Schema).DefaultSchema)
 	if err != nil {
 		return States{}, err
 	}

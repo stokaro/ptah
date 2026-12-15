@@ -1671,6 +1671,9 @@ func orderedCreateStatements(
 	if err != nil {
 		return nil, err
 	}
+	if err := validateConstraintTables(database, dialect); err != nil {
+		return nil, err
+	}
 	lowering := builtinlowering.ForTarget(ctx, runtime, dialect, caps)
 	lowering.DatabasePath = request.DatabasePath
 	err = modelast.WalkDatabase(database, dialect, func(node ast.Node) error {
@@ -1715,7 +1718,7 @@ func prepareDatabaseForRendering(
 	if err != nil {
 		return schemamodel.Database{}, err
 	}
-	database = projected
+	database = schemaprep.BindQualifiedConstraintTables(projected, references.DefaultSchema)
 
 	prepared := *database
 	prepared.Tables = slices.Clone(database.Tables)
@@ -3310,6 +3313,27 @@ func (v foreignKeyValidation) constraintKeys() ([]foreignKeyBinding, error) {
 func referencesUndescribedSchema(database schemamodel.Database, dialect, reference string, scope tablelookup.Scope) bool {
 	_, outside := foreignkeyscope.Outside(database, dialect, reference, scope.DefaultSchema)
 	return outside
+}
+
+// validateConstraintTables is [schemaprep.ValidateConstraintTables] for a
+// render of the whole schema. Without it a constraint naming no declared table
+// is in no CREATE TABLE and the render says nothing: a YAML constraint naming
+// ITEMS for items, or a table of another file that was never added to the
+// sources. A composite merges its sources before the render, so a table
+// another source declares is found.
+//
+// It belongs to a render of the whole schema alone. A schema validation is
+// also asked of a rollback's target, which holds what the plan changes and may
+// leave a constraint's table out.
+func validateConstraintTables(database schemamodel.Database, dialect string) error {
+	if err := schemaprep.ValidateConstraintTables(&database); err != nil {
+		return &ptaherr.RenderError{
+			Dialect: dialect,
+			Err:     fmt.Errorf("%w: %w", ptaherr.ErrInvalidSchemaDiff, err),
+			Message: err.Error(),
+		}
+	}
+	return nil
 }
 
 func isEmbeddedHelperStruct(embeddedFields []schemamodel.EmbeddedField, structName string) bool {

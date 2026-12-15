@@ -893,11 +893,30 @@ func rowversionRemedy(table string, colDiff difftypes.ColumnDiff, declared strin
 	refused := "holds a rowversion, and SQL Server refuses to change the type of a rowversion column with Msg 4928; "
 	column, added := bracketed(colDiff.ColumnName), bracketed(colDiff.ColumnName+"_new")
 	if !sqlservertype.HoldsRowversion(declared) {
-		return refused + fmt.Sprintf("%s keeps no rowversion whole, so no copy keeps the values: declare bigint or binary(8) "+
-			"to keep them, or give them up by dropping the column and adding one of the new type, which holds NULL in every row, ",
-			declared) + columnReplacement(
-			fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", table, column),
-			fmt.Sprintf("ALTER TABLE %s ADD %s %s NULL", table, column, declared))
+		lost := refused + fmt.Sprintf("%s keeps no rowversion whole, so no copy keeps the values: declare bigint or binary(8) "+
+			"to keep them, or give them up by dropping the column and adding one of the new type", declared)
+		dropped := fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", table, column)
+		if colDiff.Desired.Nullable {
+			return lost + ", which holds NULL in every row, " +
+				columnReplacement(dropped, fmt.Sprintf("ALTER TABLE %s ADD %s %s NULL", table, column, declared))
+		}
+		// A NOT NULL column added to rows that exist needs a value for each of
+		// them. Added NULL, the next plan's ALTER COLUMN ... NOT NULL fails with
+		// Msg 515; the declared default is the one value the author gave.
+		value, found := declaredDefaultSQL(colDiff.Desired, declared)
+		if !found {
+			return lost + "; the column is declared NOT NULL with no default, so nothing fills the rows it is added to: " +
+				"declare a default for it, and the refusal prints the statements that give it to every row, or declare it NULL"
+		}
+		// A declared name goes with the default, as the renderer writes it;
+		// unnamed, the server names it, and the next plan drops and adds it
+		// again under the declared name.
+		named := ""
+		if name := colDiff.Desired.DefaultConstraintName; name != "" {
+			named = "CONSTRAINT [" + strings.ReplaceAll(name, "]", "]]") + "] "
+		}
+		return lost + ", NOT NULL with its default, which the server gives every row, " +
+			columnReplacement(dropped, fmt.Sprintf("ALTER TABLE %s ADD %s %s NOT NULL %sDEFAULT %s", table, column, declared, named, value))
 	}
 	statements := []string{
 		fmt.Sprintf("ALTER TABLE %s ADD %s %s NULL", table, added, declared),
@@ -912,6 +931,24 @@ func rowversionRemedy(table string, colDiff difftypes.ColumnDiff, declared strin
 	}
 	return refused + fmt.Sprintf("add a column of %s, which keeps the 8 bytes of each value, copy the values, drop the rowversion "+
 		"column and rename the new one, ", declared) + columnReplacement(statements...)
+}
+
+// declaredDefaultSQL is the default field declares, as SQL Server reads it in
+// a column definition of type declared, and false when it declares none. An
+// expression goes as written; a literal goes bare where the type takes it as
+// a number and as a string constant otherwise, N'x' beside a Unicode type, as
+// [sqlServerSetDefault] writes it.
+func declaredDefaultSQL(field schemamodel.Field, declared string) (string, bool) {
+	if expression := strings.TrimSpace(field.DefaultExpr); expression != "" {
+		return expression, true
+	}
+	if !field.DefaultSet && field.Default == "" {
+		return "", false
+	}
+	if sqlservertype.BareNumber(declared, field.Default) {
+		return strings.TrimSpace(field.Default), true
+	}
+	return sqlservertype.Declaration{Type: declared, Verbatim: field.TypeIsDeclaredText}.StringLiteral(field.Default), true
 }
 
 // largeObjectRemedy is refused followed by the changes that reach declared
@@ -3866,10 +3903,15 @@ func (p *Planner) foreignKeyAdditionNode(add difftypes.ConstraintAdditionInfo) *
 	return node
 }
 
+// checkNotEnforcedMessage says why a CHECK is skipped, naming the release
+// line of the target's engine that does not enforce one: MySQL before 8.0.16,
+// and MariaDB before 10.2, the floor capability.MariaDBLegacy covers.
 func (p *Planner) checkNotEnforcedMessage() string {
 	switch p.targetDialect() {
 	case platform.SQLServer:
 		return "the target does not enforce CHECK constraints"
+	case platform.MariaDB:
+		return "the target parses but does not enforce CHECK constraints (MariaDB < 10.2)"
 	default:
 		return "the target parses but does not enforce CHECK constraints (MySQL < 8.0.16)"
 	}

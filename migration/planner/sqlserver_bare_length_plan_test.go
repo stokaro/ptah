@@ -336,6 +336,30 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerUnalterableType_FailurePath(t 
 			want:   `.*Msg 4928; add a column of binary\(8\).*N'COLUMN';\nGO\nALTER TABLE \[flags\] ALTER COLUMN \[ai\] binary\(8\) NOT NULL;\n.*`},
 		{name: "rowversion to varbinary(max)", desired: schemamodel.Field{Type: "varbinary(max)", TypeIsDeclaredText: true},
 			change: "TIMESTAMP -> varbinary", want: `.*Msg 4928; add a column of varbinary\(max\), which keeps the 8 bytes.*`},
+		{name: "rowversion to image", desired: schemamodel.Field{Type: "image", TypeIsDeclaredText: true},
+			change: "TIMESTAMP -> image", want: `.*Msg 4928; add a column of image, which keeps the 8 bytes.*UPDATE \[flags\] SET \[ai_new\] = \[ai\].*`},
+		{name: "rowversion to int NOT NULL", desired: schemamodel.Field{Type: "int", TypeIsDeclaredText: true}, notNull: true,
+			change: "TIMESTAMP -> int",
+			want: `flags\.ai holds a rowversion, and SQL Server refuses to change the type of a rowversion column with Msg 4928; ` +
+				`int keeps no rowversion whole, so no copy keeps the values: declare bigint or binary\(8\) to keep them, ` +
+				`or give them up by dropping the column and adding one of the new type; the column is declared NOT NULL with ` +
+				`no default, so nothing fills the rows it is added to: declare a default for it, and the refusal prints the ` +
+				`statements that give it to every row, or declare it NULL$`},
+		{name: "rowversion to int NOT NULL with a default", notNull: true,
+			desired: schemamodel.Field{Type: "int", TypeIsDeclaredText: true, Default: "0", DefaultSet: true}, change: "TIMESTAMP -> int",
+			want: `.*Msg 4928; int keeps no rowversion whole.*adding one of the new type, NOT NULL with its default, which the ` +
+				`server gives every row, in a migration written by hand, each statement in a batch of its own:\n` +
+				`ALTER TABLE \[flags\] DROP COLUMN \[ai\];\nGO\nALTER TABLE \[flags\] ADD \[ai\] int NOT NULL DEFAULT 0;` + replaced},
+		{name: "rowversion to int NOT NULL with a named default", notNull: true,
+			desired: schemamodel.Field{Type: "int", TypeIsDeclaredText: true, Default: "0", DefaultSet: true,
+				DefaultConstraintName: "df_a]i"},
+			change: "TIMESTAMP -> int", want: `.*ADD \[ai\] int NOT NULL CONSTRAINT \[df_a\]\]i\] DEFAULT 0;` + replaced},
+		{name: "rowversion to nvarchar(10) NOT NULL with a default", notNull: true,
+			desired: schemamodel.Field{Type: "nvarchar(10)", TypeIsDeclaredText: true, Default: "it's", DefaultSet: true},
+			change:  "TIMESTAMP -> nvarchar", want: `.*ADD \[ai\] nvarchar\(10\) NOT NULL DEFAULT N'it''s';` + replaced},
+		{name: "rowversion to datetime2 NOT NULL with an expression", notNull: true,
+			desired: schemamodel.Field{Type: "datetime2", TypeIsDeclaredText: true, DefaultExpr: "SYSUTCDATETIME()"},
+			change:  "TIMESTAMP -> datetime2", want: `.*ADD \[ai\] datetime2 NOT NULL DEFAULT SYSUTCDATETIME\(\);` + replaced},
 		{name: "rowversion to a portable timestamp", desired: schemamodel.Field{Type: "timestamp"}, change: "timestamp -> datetime2",
 			want: `.*holds a rowversion.*Msg 4928.*`},
 		{name: "ntext to text", desired: schemamodel.Field{Type: "text", TypeIsDeclaredText: true}, change: "NTEXT -> text",

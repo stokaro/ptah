@@ -18,6 +18,7 @@ import (
 	"ptah.run/core/selectext"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/featureselect"
+	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
 )
@@ -74,8 +75,8 @@ func (s LiveSelection) ReadContext(ctx context.Context, selections selectext.Set
 	return atlasfilter.ReadScope(ctx, selections, s.Exclude, s.Include)
 }
 
-// Apply projects a live read and a desired state through the selection, and
-// returns both unchanged when no selector was given.
+// Apply resolves and checks the desired constraint owners before projecting
+// the live read and the desired state through the selection.
 //
 // An Exclude selector that matched nothing on either side is a warning, because
 // the verbs that take this selection only report. Include selectors that matched
@@ -89,6 +90,10 @@ func (s LiveSelection) Apply(
 	current *catalog.Database,
 	desired *schemamodel.Database,
 ) (*catalog.Database, *schemamodel.Database, error) {
+	desired, err := schemaprep.PrepareConstraintTables(desired, defaultSchemaOf(info))
+	if err != nil {
+		return nil, nil, err
+	}
 	return s.applyCounted(ctx, runtime, countedOn{
 		dialect: info.Dialect,
 		naming:  atlasfilter.ConnectionNaming(info),

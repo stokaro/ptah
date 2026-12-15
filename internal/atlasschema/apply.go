@@ -175,6 +175,8 @@ type ApplyOptions struct {
 	ValidateDesiredSchema func(*schemamodel.Database) error
 	// ValidateCurrentSchema applies a caller-selected policy to the fully
 	// introspected target before planning. Nil accepts every modeled object.
+	// The views the read holds no definition of are not shown to it: the
+	// comparison refuses those after the run's selection.
 	ValidateCurrentSchema func(*schemamodel.Database) error
 	// ValidateLiveObject applies a caller-selected policy to supplemental
 	// catalog objects in the current target and in database-backed or replayed
@@ -623,6 +625,10 @@ func loadPlacedDesiredApplySchema(
 	desired, err = naming.place(desired, conn.Info().Dialect)
 	if err != nil {
 		return placedDesired{}, err
+	}
+	desired, err = schemaprep.PrepareConstraintTables(desired, defaultSchemaOf(conn.Info()))
+	if err != nil {
+		return placedDesired{}, &planrefusal.DeclarationError{Err: err}
 	}
 	// Checked on the placed schema, so a fault names its table as the plan
 	// writes it, and ahead of the selection, as every comparing command checks
@@ -1136,7 +1142,19 @@ func validateCurrentApplySchema(
 	if validate == nil {
 		return nil
 	}
-	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, current, dialect, runtime)
+	// The policy judges the kinds of object the database holds, on the read
+	// before the run's selection. A view the read holds no definition of is
+	// not the policy's to refuse: the comparison refuses it on the selected
+	// read (see [schemadiff.CompareWithDatabase]), where an exclusion that
+	// leaves it out is honored. Converted with the views, the read refuses
+	// here and an excluded view still fails the run.
+	judged := current
+	if current != nil && len(current.UnreadViews) > 0 {
+		withoutUnread := *current
+		withoutUnread.UnreadViews = nil
+		judged = &withoutUnread
+	}
+	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, judged, dialect, runtime)
 	if err != nil {
 		return err
 	}

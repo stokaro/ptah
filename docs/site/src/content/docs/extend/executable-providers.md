@@ -724,12 +724,17 @@ A kind belongs to its engine: Ptah refuses a provider that declares one of its
 common kinds, such as `view`, before it reads anything. Without the feature a
 read leaves such objects out without saying so.
 
-A checkpoint reads the shadow database as a snapshot, and refuses a record
-whose reason is not `outside-scope` unless its provenance is
-`derived-from-target`. Such a record says what the engine can hold, so it does
-not stop a snapshot of a database that holds none of those objects. A record
-that a read observed in the database, or one with any other provenance, says
-the file would leave something out.
+A checkpoint reads the shadow database as a snapshot. It keeps a record whose
+reason is `outside-scope`, and a record with reason `unsupported` and
+provenance `derived-from-target`, which says what the engine can hold and so
+does not stop a snapshot of a database that holds none of those objects. It
+refuses every other record: one with reason `not-inspected` or `unresolved`
+says the provider did not look at a kind the engine can hold, whatever its
+provenance, and an `unsupported` record that a read observed in the database,
+or one with any other provenance, says the file would leave something out. A
+kept `unsupported` record is reported: the checkpoint names the kind in a note
+on stderr, and its SQL file opens with the `-- ptah:not-described` line for
+the record.
 
 With `schema.common-namespaces`, an engine also carries its namespaces, such as
 the schemas of a DuckDB catalog or of Spanner's PostgreSQL interface, as the

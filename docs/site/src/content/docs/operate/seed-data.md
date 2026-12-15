@@ -132,9 +132,12 @@ get, so each has its own:
   (name already used). The same block runs on Oracle 21, which has no
   `IF NOT EXISTS`, and on Oracle 23. Ptah writes the name quoted, as it writes
   every table of its own, so Oracle stores it in lower case as
-  `"schema_seeds"`. A table `SCHEMA_SEEDS` is not the ledger; to keep its
-  records as the ledger, rename it with
-  `ALTER TABLE SCHEMA_SEEDS RENAME TO "schema_seeds"` before the next run.
+  `"schema_seeds"`. A table `SCHEMA_SEEDS` with the ledger's columns, which an
+  unquoted name creates, stops the run before it applies anything while
+  `"schema_seeds"` is absent: the error names
+  `ALTER TABLE SCHEMA_SEEDS RENAME TO "schema_seeds"`, which keeps its records
+  as the ledger. Dropping the table instead starts a new ledger and applies
+  every seed again.
 - On Spanner the [provider](../../extend/providers/spanner/) creates the
   table, with `checksum` as `TEXT` and `applied_at` as `TIMESTAMPTZ`: Spanner's
   PostgreSQL interface has neither `CHAR(64)`, which arrives as `bpchar`, nor

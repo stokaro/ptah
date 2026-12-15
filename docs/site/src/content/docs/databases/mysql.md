@@ -750,6 +750,31 @@ SQL:
   deliberately: that spelling changes the data the user declared; see
   [Compatibility differences](../../atlas/retained-divergences/#a-backslash-on-a-no_backslash_escapes-session).
 
+## A primary key's name
+
+MySQL and MariaDB name every primary key `PRIMARY`. Both servers accept
+`CONSTRAINT items_pk PRIMARY KEY (id)` and keep the key as `PRIMARY`, so a
+name the schema gives the key would be lost when the table is created. Ptah
+refuses a primary key name other than `PRIMARY` in every format that carries
+one: a SQL, DBML or YAML schema file, a Go constraint annotation, and the label
+of an HCL `primary_key` block. The name is compared as the server compares
+index names, so `primary` passes. A key with no name passes too.
+
+```text
+table "items" declares primary key "items_pk", and mysql names every primary
+key PRIMARY, so the key cannot carry the name; remove the name
+```
+
+The refusal comes before anything is rendered or planned, so nothing reaches
+the server. On MariaDB the message names `mariadb`.
+
+`ptah-compat` refuses both spellings. A SQL file given as the `--to` schema is
+refused as it loads, with `load --to schema:` in front of the message, and the
+database stays empty. The HCL label is refused with `remove the label`. The
+community binary drops the label, and it replays the SQL file on the dev
+database, where the server names the key `PRIMARY`, and applies that; see
+[Compatibility differences](../../atlas/retained-divergences/#a-primary_key-block-label).
+
 ## Table options
 
 A table's storage engine, the first value of its auto-increment column and its

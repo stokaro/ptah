@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
-	"ptah.run/core/coverage"
 	"ptah.run/core/lintext"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
@@ -17,6 +16,7 @@ import (
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/dialect/timescaledb/tsschema"
 	"ptah.run/feature/pgtype"
+	"ptah.run/feature/synonym"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/lintbaseline"
 	"ptah.run/internal/schemalineage"
@@ -67,7 +67,7 @@ func readBaselineState(ctx context.Context,
 		return baselineState{}, fmt.Errorf("convert dev database baseline: %w", err)
 	}
 	info := conn.Info()
-	listed := listedObjectKinds(schema, info.Dialect)
+	listed := lintbaseline.ListedObjects(schema, info.Dialect)
 	return baselineState{
 		columns:     baselineColumnsOf(schema, version),
 		indexes:     baselineIndexesOf(schema, version),
@@ -77,44 +77,6 @@ func readBaselineState(ctx context.Context,
 		constraints: lintbaseline.Constraints(schema, version),
 		read:        lintext.BaselineRead{Version: version, Listed: listed},
 	}, nil
-}
-
-// listedObjectKinds are the kinds of object the read lists in full: those the
-// dev database's dialect names in [descriptor.Lint.ListedObjects], less the
-// types where this read did not describe every domain, composite type and
-// range type. A kind the dialect names that the linter does not know is left
-// out, which keeps every drop of it judged as a drop of something there.
-func listedObjectKinds(schema *catalog.Database, dialect string) []lintext.BaselineObjectKind {
-	described, _ := platform.Lookup(dialect)
-	var listed []lintext.BaselineObjectKind
-	for _, kind := range lintext.BaselineObjectKinds() {
-		if !slices.Contains(described.Lint.ListedObjects, string(kind)) {
-			continue
-		}
-		if kind == lintext.BaselineType && !typesDescribed(schema) {
-			continue
-		}
-		listed = append(listed, kind)
-	}
-	return listed
-}
-
-// typesDescribed reports a read that described every user-defined type a DROP
-// TYPE can name: the enums, which a read takes from the core catalog, and the
-// domains, composite types and range types the type owner models, which a
-// server without catalog dependencies does not let the read reach.
-func typesDescribed(schema *catalog.Database) bool {
-	for _, kind := range []coverage.Kind{coverage.Domain, coverage.Composite, coverage.Range} {
-		if !schema.NotDescribed.Describes(kind) {
-			return false
-		}
-	}
-	for _, kind := range pgtype.Kinds() {
-		if schema.FeatureCoverage.Lookup(kind, objectidentity.ID{Kind: objectidentity.Kind(kind)}).State != schemaext.Complete {
-			return false
-		}
-	}
-	return true
 }
 
 // baselineObjectsOf lists the objects of the read schema, of the kinds listed,
@@ -434,22 +396,45 @@ func numericDataType(column catalog.Column) string {
 // columns they read. A drop can then say what it breaks instead of only that it
 // deletes data, which is what #1270's criterion 9 asked for.
 //
-// What the analysis could not resolve is not reported here. An undecided view
-// contributes no dependent, so the rule stays silent about it rather than
-// naming a reader it did not establish -- the rule reports a fact, and the
-// analysis's own undecided list is where the gaps are stated.
+// What the analysis could not resolve in a body it read is not reported here.
+// An undecided view contributes no dependent, so the rule stays silent about
+// it rather than naming a reader it did not establish -- the rule reports a
+// fact, and the analysis's own undecided list is where the gaps are stated. A
+// view the read holds no body of is another case, which
+// [unreadViewDependents] answers from the server's dependency records.
 func baselineDependentsOf(ctx context.Context, schema *catalog.Database, version int64, dialect string, runtime baselineRuntime) ([]lintext.BaselineDependent, error) {
-	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, schema, dialect, runtime)
+	// A view the read holds no definition of has no body to resolve, so the
+	// conversion is given the read without it and its readers come from the
+	// server's dependency records instead (unreadViewDependents).
+	converted := schema
+	if len(schema.UnreadViews) > 0 {
+		withoutUnread := *schema
+		withoutUnread.UnreadViews = nil
+		converted = &withoutUnread
+	}
+	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, converted, dialect, runtime)
 	if err != nil {
 		return nil, err
 	}
 	tableSchemas := tableSchemasByName(schema)
+	described, _ := platform.Lookup(dialect)
+	bases, err := synonymBases(schema, described.DefaultSchema)
+	if err != nil {
+		return nil, err
+	}
+	readTable := func(name string) (tableSchema, table string) {
+		if base, ok := bases[qualifiedKey(described.DefaultSchema, name)]; ok {
+			return base.Schema, base.Name
+		}
+		return tableSchemas[name], name
+	}
 
-	dependents := make([]lintext.BaselineDependent, 0)
+	dependents := unreadViewDependents(schema.UnreadViews, version)
 	for _, edge := range schemalineage.Derive(desired).Edges {
+		tableSchema, table := readTable(edge.FromTable)
 		dependents = append(dependents, lintext.BaselineDependent{
-			Version: version, Schema: tableSchemas[edge.FromTable],
-			Table: edge.FromTable, Column: edge.FromColumn,
+			Version: version, Schema: tableSchema,
+			Table: table, Column: edge.FromColumn,
 			Dependent: edge.ToView, Kind: viewKinds[edge.Materialized],
 		})
 	}
@@ -458,13 +443,95 @@ func baselineDependentsOf(ctx context.Context, schema *catalog.Database, version
 		return nil, err
 	}
 	for _, read := range routines.Reads {
+		tableSchema, table := readTable(read.Table)
 		dependents = append(dependents, lintext.BaselineDependent{
-			Version: version, Schema: tableSchemas[read.Table],
-			Table: read.Table, Column: read.Column,
+			Version: version, Schema: tableSchema,
+			Table: table, Column: read.Column,
 			Dependent: read.ByRoutine, Kind: routineKind(read.Kind),
 		})
 	}
 	return dependents, nil
+}
+
+// unreadViewDependents are the readers the views a read holds no definition
+// of stand for: one per column the server's dependency records say a view
+// reads, and one undecided record for a view whose records could not be read
+// either. Without them, a column only such a view reads would look unread,
+// and a drop of it would pass with no finding.
+func unreadViewDependents(views []catalog.UnreadView, version int64) []lintext.BaselineDependent {
+	dependents := make([]lintext.BaselineDependent, 0)
+	for _, view := range views {
+		if !view.ReadsKnown {
+			dependents = append(dependents, lintext.BaselineDependent{
+				Version: version, Dependent: view.ReadName(), Kind: viewKinds[false],
+				Undecided: view.Reason + ", and what it reads could not be read either",
+			})
+			continue
+		}
+		for _, read := range view.Reads {
+			dependents = append(dependents, lintext.BaselineDependent{
+				Version: version, Schema: read.Schema, Table: read.Table, Column: read.Column,
+				Dependent: view.ReadName(), Kind: viewKinds[false],
+			})
+		}
+	}
+	return dependents
+}
+
+// synonymBases maps each synonym the read holds that stands for a table of
+// the same database to that table, keyed by [qualifiedKey]. A view body that
+// reads through a synonym names the synonym, and a column drop names the
+// table, so without the mapping a view reading n through s = t never reads as
+// a reader of t.n, and its drop passes with no finding. A target that names
+// this database by its own name ([sameDatabaseName]) is in this database. A
+// synonym for an object of another server or database, or for anything but a
+// table, is left out: a drop here does not remove what it reads.
+func synonymBases(schema *catalog.Database, defaultSchema string) (map[string]catalog.Table, error) {
+	objects, err := schema.FeatureObjects.All()
+	if err != nil {
+		return nil, err
+	}
+	tables := make(map[string]catalog.Table, len(schema.Tables))
+	for _, table := range schema.Tables {
+		tables[qualifiedKey(defaultSchema, catalog.QualifyTableName(table.Schema, table.Name))] = table
+	}
+	bases := make(map[string]catalog.Table)
+	for _, object := range objects {
+		observed, ok := object.Value.(*synonym.ObservedSynonym)
+		if !ok {
+			continue
+		}
+		target := synonym.TargetParts(observed.Target)
+		if target[0] != "" || (target[1] != "" && !sameDatabaseName(target[1], schema.ConnectedDatabase)) {
+			continue
+		}
+		base, ok := tables[qualifiedKey(defaultSchema, catalog.QualifyTableName(target[2], target[3]))]
+		if !ok {
+			continue
+		}
+		bases[qualifiedKey(defaultSchema, catalog.QualifyTableName(observed.Schema, observed.Name))] = base
+	}
+	return bases, nil
+}
+
+// sameDatabaseName reports whether a synonym target's database part names the
+// database the read is of ([catalog.Database.ConnectedDatabase]): compared
+// without regard to case and with trailing spaces ignored, as SQL Server
+// compares names under its default collation. Under a case-sensitive server
+// collation a part that differs only in case reads as this database too, and
+// the drop is then reported against this database's table: the error side.
+func sameDatabaseName(part, connected string) bool {
+	return connected != "" && strings.EqualFold(strings.TrimRight(part, " "), strings.TrimRight(connected, " "))
+}
+
+// qualifiedKey is a relation name as schema.name in lower case, with
+// defaultSchema standing for an absent schema, so the read's spelling and a
+// view body's spelling of one relation meet.
+func qualifiedKey(defaultSchema, name string) string {
+	if !strings.Contains(name, ".") && defaultSchema != "" {
+		name = defaultSchema + "." + name
+	}
+	return strings.ToLower(name)
 }
 
 // tableSchemasByName maps each table to the schema the server spells it in, so

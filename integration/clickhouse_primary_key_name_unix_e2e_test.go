@@ -48,25 +48,35 @@ func writeNamedPrimaryKeySources(c *qt.C) string {
 	return dir
 }
 
-// A render refuses a primary key name for ClickHouse, whose primary key is a
-// clause of the table and has no name, whichever way the schema arrives: a
-// SQL, DBML or HCL file with no dialect, which renders every review target,
-// and the output of --schema-cmd. Nothing is written to stdout. Without the
-// refusal in the render the ClickHouse statement drops the name without a
-// word. The schema command is cat, so the test runs where it exists.
-func TestSchemaRenderRefusesAClickHousePrimaryKeyNameE2E(t *testing.T) {
+// A render refuses a primary key name for each target that cannot carry it:
+// ClickHouse, whose primary key is a clause of the table and has no name, and
+// MySQL, which names every primary key PRIMARY. The refusal holds whichever way
+// the schema arrives: a SQL, DBML or HCL file with no dialect, which renders
+// every review target and stops at the first that cannot carry the name,
+// MySQL, and the output of --schema-cmd for one target. Nothing is written to
+// stdout. Without the refusal in the render the statement drops the name
+// without a word. The schema command is cat, so the test runs where it exists.
+func TestSchemaRenderRefusesAPrimaryKeyNameTheTargetCannotCarryE2E(t *testing.T) {
+	const (
+		clickhouse = "clickhouse keeps no name for a primary key, which is a clause of the table"
+		mysql      = "mysql names every primary key PRIMARY"
+	)
 	tests := []struct {
-		name  string
-		args  []string
-		table string
+		name, target, reason, table string
+		args                        []string
 	}{
-		{name: "SQL file, no dialect", args: []string{"--schema-file", "s.sql"}, table: "items"},
-		{name: "DBML file, no dialect", args: []string{"--schema-file", "s.dbml"}, table: "items"},
-		{name: "HCL label, no dialect", args: []string{"--schema-file", "s.hcl"}, table: "main.items"},
+		{name: "SQL file, no dialect", args: []string{"--schema-file", "s.sql"}, target: "mysql", reason: mysql, table: "items"},
+		{name: "DBML file, no dialect", args: []string{"--schema-file", "s.dbml"}, target: "mysql", reason: mysql, table: "items"},
+		{name: "HCL label, no dialect", args: []string{"--schema-file", "s.hcl"}, target: "mysql", reason: mysql, table: "main.items"},
 		{
-			name:  "schema command, ClickHouse",
-			args:  []string{"--dialect", "clickhouse", "--allow-config-exec", "--schema-cmd", "cat s.sql"},
-			table: "items",
+			name:   "schema command, ClickHouse",
+			args:   []string{"--dialect", "clickhouse", "--allow-config-exec", "--schema-cmd", "cat s.sql"},
+			target: "clickhouse", reason: clickhouse, table: "items",
+		},
+		{
+			name:   "schema command, MySQL",
+			args:   []string{"--dialect", "mysql", "--allow-config-exec", "--schema-cmd", "cat s.sql"},
+			target: "mysql", reason: mysql, table: "items",
 		},
 	}
 	for _, test := range tests {
@@ -77,16 +87,16 @@ func TestSchemaRenderRefusesAClickHousePrimaryKeyNameE2E(t *testing.T) {
 			run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir}, append([]string{"schema", "render"}, test.args...)...)
 
 			c.Assert(run.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
-			c.Assert(run.Stderr, qt.Contains, `error rendering clickhouse schema: the engine cannot give the primary key that name: `+
-				`table "`+test.table+`" declares primary key "items_pk", and clickhouse keeps no name for a primary key, `+
-				`which is a clause of the table, so the key cannot carry the name; remove the name`)
+			c.Assert(run.Stderr, qt.Contains, `error rendering `+test.target+` schema: the engine cannot give the primary key that name: `+
+				`table "`+test.table+`" declares primary key "items_pk", and `+test.reason+`, so the key cannot carry the name; `+
+				`remove the name`)
 			c.Assert(run.Stdout, qt.Equals, "")
 		})
 	}
 }
 
 // The control: the same schema command renders for PostgreSQL, which keeps
-// the name, so the refusal belongs to the ClickHouse target alone.
+// the name, so the refusal belongs to the targets that cannot carry it.
 func TestSchemaRenderKeepsAPostgreSQLPrimaryKeyNameFromASchemaCommandE2E(t *testing.T) {
 	c := qt.New(t)
 	dir := writeNamedPrimaryKeySources(c)

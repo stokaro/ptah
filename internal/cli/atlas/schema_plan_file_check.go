@@ -12,6 +12,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/featureselect"
+	"ptah.run/internal/fileurl"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/migrator"
@@ -178,7 +179,7 @@ func verifyAtlasSchemaPlanFile(
 // the operator actually ran.
 func atlasSchemaPlanFilePath(verb, raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
-	if strings.Contains(trimmed, "://") && !strings.HasPrefix(trimmed, "file://") {
+	if strings.Contains(trimmed, "://") && !fileurl.Is(trimmed) {
 		return "", fmt.Errorf("%s accepts registry plan URLs like %q, but Ptah has no plan registry; "+
 			"pass a local plan file saved by `schema plan` as --file file://<path>", verb, raw)
 	}

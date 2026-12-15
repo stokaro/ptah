@@ -363,9 +363,14 @@ Supported `type` values are `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY` and `CHECK`.
 | `FOREIGN KEY` | `columns`, `foreign_table`, `foreign_column` |
 | `CHECK` | `check` |
 
-Top-level constraints also require `table`. A `PRIMARY KEY` on MySQL and
-MariaDB accepts `using: BTREE` or `using: HASH`; other common constraint
-types refuse `using`.
+Top-level constraints also require `table`. The table is one the schema
+declares, in this file or in another source of the same command, and it is
+matched by its name as declared, letter case and schema included. A table
+declared without a schema can also be named in the target's default schema,
+such as `public.items` on PostgreSQL. A render, an apply, a diff and a
+generated migration refuse a constraint whose table they do not find, before
+writing SQL or changing the database. A `PRIMARY KEY` on MySQL and MariaDB accepts
+`using: BTREE` or `using: HASH`; other common constraint types refuse `using`.
 
 PostgreSQL exclusion constraints belong under the top-level `exclusions` map:
 

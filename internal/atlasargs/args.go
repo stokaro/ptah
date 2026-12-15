@@ -11,6 +11,7 @@ import (
 
 	"ptah.run/internal/envbinding"
 	"ptah.run/internal/envbool"
+	"ptah.run/internal/fileurl"
 )
 
 // LocalDir describes a parsed local Atlas migration directory URL.
@@ -308,7 +309,7 @@ func RequireDirScheme(value string) error {
 // preserving its query parameters for command-specific validation. Plain
 // filesystem paths are preserved verbatim and do not have query semantics.
 func ParseLocalDir(value string) (LocalDir, error) {
-	if !strings.HasPrefix(value, "file://") {
+	if !fileurl.Is(value) {
 		if strings.Contains(value, "://") {
 			return LocalDir{}, fmt.Errorf("only local file:// migration directories are supported")
 		}
@@ -319,7 +320,7 @@ func ParseLocalDir(value string) (LocalDir, error) {
 	if err != nil {
 		return LocalDir{}, fmt.Errorf("parse migration directory URL query: %w", err)
 	}
-	path := strings.TrimPrefix(base, "file://")
+	path := fileurl.Trim(base)
 	if path == "" {
 		return LocalDir{Query: query}, nil
 	}

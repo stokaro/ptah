@@ -43,18 +43,21 @@ const errBinlogCreateRoutineNeedSuper = 1419
 // suggest it.
 // It returns nil when err is any other failure, so callers keep their own
 // generic wrapping for everything this function does not recognize.
-func describeRoutinePrivilegeRefusal(err error, sqlExpr string) error {
+//
+// dialect names the engine the connection reached, mysql or mariadb, as the
+// writer's other errors name it: both servers answer the statement with 1419.
+func describeRoutinePrivilegeRefusal(dialect string, err error, sqlExpr string) error {
 	var mysqlErr *mysqldriver.MySQLError
 	if !errors.As(err, &mysqlErr) || mysqlErr.Number != errBinlogCreateRoutineNeedSuper {
 		return nil
 	}
 	return fmt.Errorf(
-		"this MySQL deployment does not permit Ptah to manage stored functions: "+
+		"this %s deployment does not permit Ptah to manage stored functions: "+
 			"binary logging is enabled and the connected user lacks the SUPER privilege, "+
 			"so the server refuses CREATE FUNCTION whatever Ptah renders. "+
 			"Grant SUPER to the migrating user, run the migration as a user that holds it, "+
 			"or remove the function declaration for this target. "+
-			"The server also names log_bin_trust_function_creators, which MySQL itself calls "+
+			"The server also names log_bin_trust_function_creators, which the server itself calls "+
 			"the less safe option; it switches off the characteristic check as well, and Ptah does not suggest it: %w\nSQL: %s",
-		err, sqlExpr)
+		dialect, err, sqlExpr)
 }
