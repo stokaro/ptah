@@ -9,6 +9,7 @@ import (
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/parser"
 	"ptah.run/internal/sqlsafety"
+	"ptah.run/internal/sqlservertype"
 	"ptah.run/internal/storedtype"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/typechange"
@@ -22,6 +23,9 @@ type Held struct {
 	Column string
 	// Type is the type the database holds, as its catalog spells it.
 	Type string
+	// Collation is the column's effective collation. DatabaseCollation is
+	// the default a SQL Server ALTER takes when it names none.
+	Collation, DatabaseCollation string
 }
 
 // HeldColumn answers the columns of the database that table and column, as a
@@ -79,7 +83,8 @@ func FromStatements(dialect string, statements []string, held HeldColumn, domain
 	}
 	derivation := derivation{
 		dialect: dialect, rules: described.Rounding, engine: typechange.EngineOf(described.Comparison), held: held,
-		created: make(map[string]creation), converted: make(map[Held]string), domains: domains,
+		created: make(map[string]creation), converted: make(map[Held]Held), domains: domains,
+		databaseDefault: described.Columns.CollationNames.DatabaseDefault,
 	}
 	for i, statement := range statements {
 		parts, err := statementsOf(dialect, sqlsafety.SQLForAssessment(statement, dialect))
@@ -102,12 +107,14 @@ type derivation struct {
 	rules   descriptor.Rounding
 	engine  typechange.Engine
 	held    HeldColumn
+	// databaseDefault is the COLLATE spelling that inherits the database's
+	// default, where the dialect's DDL accepts one.
+	databaseDefault string
 	// created holds the tables earlier statements create and the columns
 	// they add, by [createdKey].
 	created map[string]creation
-	// converted holds the type the last statement read converted each column
-	// to.
-	converted map[Held]string
+	// converted holds each column's type and collation after its last ALTER.
+	converted map[Held]Held
 	// domains are the domains the database holds, with each one an earlier
 	// statement creates in place of the database's.
 	domains typechange.Domains
@@ -202,19 +209,30 @@ func (d *derivation) convert(conversion parser.ColumnTypeChange) error {
 	}
 	declared := d.domains.Resolve(d.rules.BuiltIns, storedtype.Of(d.dialect, conversion.Type))
 	for _, match := range matches {
-		heldType := d.domains.Resolve(d.rules.BuiltIns, strings.TrimSpace(match.Type))
+		current := match
+		current.Type = d.domains.Resolve(d.rules.BuiltIns, strings.TrimSpace(match.Type))
 		if earlier, ok := d.converted[match]; ok {
-			heldType = earlier
+			current = earlier
 		}
-		d.converted[match] = declared
-		loss, loses, unread := d.engine.Conversion(d.rules.BuiltIns, heldType, declared)
-		if !loses && !unread {
+		destination := match
+		destination.Type = declared
+		change := Change{Table: match.Table, Column: match.Column, HeldType: current.Type, DeclaredType: declared}
+		if d.rules.CodePage != "" {
+			change.Collation = conversion.Collation
+			destination.Collation = conversion.Collation
+			if destination.Collation == "" || strings.EqualFold(destination.Collation, d.databaseDefault) {
+				destination.Collation = match.DatabaseCollation
+			}
+			change.CodePageConversion = sqlservertype.CodePageString(current.Type) && sqlservertype.CodePageString(declared) &&
+				!strings.EqualFold(current.Collation, destination.Collation)
+		}
+		d.converted[match] = destination
+		loss, loses, unread := d.engine.Conversion(d.rules.BuiltIns, current.Type, declared)
+		if !loses && !unread && !change.CodePageConversion {
 			continue
 		}
-		d.changes = append(d.changes, Change{
-			Table: match.Table, Column: match.Column, HeldType: heldType, DeclaredType: declared, Temporal: loss.Temporal,
-			Unread: unread,
-		})
+		change.Temporal, change.Unread = loss.Temporal, unread
+		d.changes = append(d.changes, change)
 	}
 	return nil
 }

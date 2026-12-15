@@ -78,6 +78,7 @@ var registry = []Entry{
 	{Field: "mssqlproperty.Property.Table", Disposition: DDL},
 	{Field: "mssqlproperty.Property.Value", Disposition: DDL},
 	{Field: "mssqlplacement.Desired.Placement", Disposition: DDL},
+	{Field: "mssqlkey.Clustering.Layout", Disposition: DDL},
 	{Field: "mssqlplacement.Placement.Column", Disposition: DDL},
 	{Field: "mssqlplacement.Placement.DataSpace", Disposition: DDL},
 	{Field: "mssqlstorage.DesiredFilegroup.Files", Disposition: DDL},

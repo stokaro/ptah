@@ -56,6 +56,8 @@ var slotPositions = map[hclext.SlotKind][]string{
 // A kind of block missing here has no such place, and refuses every
 // attribute its positions do not name.
 var slotOwnNames = map[hclext.SlotKind][]string{
+	hclext.SlotKey: {"columns", "on", "include", "type", "without_overlaps", "using", "check", "nulls_distinct", "period",
+		"foreign_table", "foreign_columns", "on_delete", "on_update", "comment", "disabled"},
 	hclext.SlotColumn: {"type", "api_name", "openapi_name", "graphql_name", "proto_name", "api_type", "api_expose", "null", "auto_increment",
 		"unique", "default", "as", "identity", "unique_expr", "enum", "check", "check_name", "collate", "comment", "unsigned", "platform"},
 	hclext.SlotTable: {"schema", "qualifier", "depends_on", "api_name", "openapi_name", "graphql_name", "proto_name", "collate", "comment",

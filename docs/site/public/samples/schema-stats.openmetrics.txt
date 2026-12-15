@@ -76,6 +76,9 @@ ptah_schema_extended_properties{dialect="sqlite"} 0
 # HELP ptah_schema_filegroups SQL Server filegroups.
 # TYPE ptah_schema_filegroups gauge
 ptah_schema_filegroups{dialect="sqlite"} 0
+# HELP ptah_schema_sqlserver_key_clustering SQL Server primary and unique keys with a captured layout.
+# TYPE ptah_schema_sqlserver_key_clustering gauge
+ptah_schema_sqlserver_key_clustering{dialect="sqlite"} 0
 # HELP ptah_schema_partition_functions SQL Server partition functions.
 # TYPE ptah_schema_partition_functions gauge
 ptah_schema_partition_functions{dialect="sqlite"} 0

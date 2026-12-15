@@ -618,6 +618,7 @@ func columnsWithDesiredDomains(
 			ctx.baseTypes)
 		colDiff.PreviousType = held
 	}
+	applyCodePageRounding(&colDiff, dbCol, dbRawType, declared, dialect)
 
 	applyNullableChange(&colDiff, genCol, dbCol, dialect, ctx)
 	applyColumnSequence(&colDiff, genCol, dbCol, ctx)
@@ -683,6 +684,9 @@ func columnCollationChange(desired schemamodel.Field, current catalog.Column, di
 	if !facts.Collations {
 		return ""
 	}
+	if current.CollationReadOnly && desired.Collate == "" {
+		return ""
+	}
 	if facts.InheritedCollationVaries {
 		held := heldCollation(current)
 		declared := desired.Collate
@@ -691,7 +695,7 @@ func columnCollationChange(desired schemamodel.Field, current catalog.Column, di
 		// holds one; a current side projected from a document, such as the
 		// --from file of a diff, holds none for a column that names none, and
 		// states nothing to compare it with.
-		if declared == "" && held != "" {
+		if held != "" && (declared == "" || (inherited != "" && strings.EqualFold(declared, facts.CollationNames.DatabaseDefault))) {
 			declared = inherited
 		}
 		// A column that reports no collation holds the one the descriptor
@@ -1794,6 +1798,20 @@ func typeChangeNarrows(change, dbRawType, renderedType, dialect string) bool {
 // beside them, for the type it is declared with.
 type columnBaseTypes struct {
 	held, declared typechange.Domains
+}
+
+// applyCodePageRounding checks both directions of a collation change between
+// code page types. The cast checks character substitution and length together.
+func applyCodePageRounding(diff *difftypes.ColumnDiff, current catalog.Column, rawType string, desired schemamodel.Field, dialect string) {
+	if !comparisonOf(dialect).CodePageText || diff.Changes["collation"] == "" {
+		return
+	}
+	held := heldType(current, rawType, dialect)
+	written := renderedDeclaredType(desired, dialect)
+	if sqlservertype.CodePageString(held) && sqlservertype.CodePageString(written) {
+		diff.Rounding = &difftypes.Rounding{HeldType: held, DeclaredType: written, CodePageConversion: true}
+		diff.ReverseRounding = &difftypes.Rounding{HeldType: written, DeclaredType: held, CodePageConversion: true}
+	}
 }
 
 // typeChangeRounding reads the same type operands as typeChangeNarrows and

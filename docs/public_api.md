@@ -117,6 +117,7 @@ These packages are intended for application and tool embedders:
 - `ptah.run/dialect/mssql/mssqldiff`
 - `ptah.run/dialect/mssql/mssqllint`
 - `ptah.run/dialect/mssql/mssqlplan`
+- `ptah.run/dialect/mssql/mssqlprepare`
 - `ptah.run/dialect/mssql/mssqlprobe`
 - `ptah.run/dialect/mssql/mssqlproperty`
 - `ptah.run/dialect/mssql/mssqlrelation`
@@ -2455,6 +2456,13 @@ facts and the declaration's table and column character sets, falling back to
 the target descriptor's aliases where the read reports none, states the stored
 type of each character column of the binary character set, and refuses any
 other target.
+
+`Request.DatabaseCollation` carries `catalog.Database.CurrentCollate`, the
+default collation of the database the read connected to, empty where the read
+reports none. `mssqlprepare.Service` resolves the inherited collation of SQL
+Server columns that omit `COLLATE` or name `DATABASE_DEFAULT`. A computed
+column takes its collation from the expression. The service accepts only
+SQL Server.
 
 `Target.Lowering` selects `schemapreparation.Lowering`. It rewrites the whole
 desired schema into the shape the target's reader reports it in before a

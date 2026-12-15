@@ -39,15 +39,15 @@ func answeringDefaultNames(_ string, _ []driver.NamedValue) (dbtest.QueryResult,
 			"schema_name", "table_name", "column_name", "type_name",
 			"max_length", "precision", "scale", "is_nullable",
 			"is_identity", "ident_seed", "ident_incr", "column_id",
-			"default_definition", "default_name", "generated_expression", "is_persisted", "comment", "collation_name", "database_collation",
+			"default_definition", "default_name", "generated_expression", "is_persisted", "comment", "collation_name", "database_collation", "is_user_defined",
 		},
 		Rows: [][]driver.Value{
 			{"dbo", "t", "code", "nvarchar",
 				int64(10), int64(0), int64(0), true,
-				int64(0), nil, nil, int64(1), "(N'x')", "df_t_code", nil, nil, nil, nil, "SQL_Latin1_General_CP1_CI_AS"},
+				int64(0), nil, nil, int64(1), "(N'x')", "df_t_code", nil, nil, nil, nil, "SQL_Latin1_General_CP1_CI_AS", false},
 			{"dbo", "t", "n", "int",
 				int64(4), int64(10), int64(0), true,
-				int64(0), nil, nil, int64(2), "((0))", nil, nil, nil, nil, nil, "SQL_Latin1_General_CP1_CI_AS"},
+				int64(0), nil, nil, int64(2), "((0))", nil, nil, nil, nil, nil, "SQL_Latin1_General_CP1_CI_AS", false},
 		},
 	}, nil
 }

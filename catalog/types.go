@@ -458,7 +458,9 @@ type Database struct {
 	// collation of CurrentDatabase, as the server reports them for the
 	// connection's database. A comparison changes them where a schema of that
 	// name declares others. Empty wherever CurrentDatabase is, and never
-	// serialized either.
+	// serialized either. A SQL Server read leaves CurrentDatabase empty and
+	// records CurrentCollate for ConnectedDatabase: the collation a column
+	// that names none takes.
 	CurrentCharset string `json:"-"`
 	CurrentCollate string `json:"-"`
 
@@ -826,12 +828,16 @@ type Column struct {
 	// or inherited, and the one every output written from a read prints.
 	// MySQL and MariaDB name it for every character column. PostgreSQL and
 	// CockroachDB name it as information_schema.COLUMNS does, empty for the
-	// database default. SQLite and SQL Server read no inherited name, so
-	// there it is the declared one, empty for BINARY and for the database's
-	// collation. Oracle names it for every column that holds a collation other
+	// database default. SQLite reports the declared name, empty for BINARY.
+	// SQL Server reports the stored collation, including its database's
+	// default and the collation of a computed expression. Oracle names it for every column that holds a collation other
 	// than USING_NLS_COMP, its table's default included. A description that is not a read, such as a schema file or
 	// a provider's answer, sets both fields to the collation it names.
 	EffectiveCollate string `json:"effective_collate,omitempty"`
+	// CollationReadOnly reports that the collation is part of another
+	// definition, such as a SQL Server computed expression or alias type.
+	// Inspection and comparison do not make a separate declaration from it.
+	CollationReadOnly bool `json:"collation_read_only,omitempty"`
 	// Comment is the column's own comment, where the target has one and the
 	// reader reads it. It is empty for a column nobody commented, which is why
 	// it is omitted from the encoding rather than written as "".

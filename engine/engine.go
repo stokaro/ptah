@@ -472,6 +472,7 @@ func (r *Runtime) register(owner string, declared Target) error {
 		{"column comparison", declared.Comparison.Columns},
 		{"column batch", declared.Comparison.ColumnService},
 		{"check comparison", declared.Comparison.Checks},
+		{"constraint comparison", declared.Comparison.Constraints},
 		{"index comparison", declared.Comparison.Indexes},
 		{"index definition comparison", declared.Comparison.IndexDefinitions},
 		{"index predicate comparison", declared.Comparison.IndexPredicates},

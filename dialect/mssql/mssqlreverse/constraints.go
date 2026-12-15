@@ -7,6 +7,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaprojection"
+	"ptah.run/internal/mssqlkey"
 )
 
 // Constraints projects what a SQL Server key, foreign key or CHECK change
@@ -21,8 +22,8 @@ import (
 // CHECK create nothing beside themselves. The table after the change is the
 // one the request states.
 //
-// A constraint that carries facets is reported unavailable: its owner decides
-// what it does to the table.
+// A key's rowstore clustering affects its backing index and no separate
+// captured object. Other facets require their owner's lifecycle projection.
 type Constraints struct{}
 
 // ProjectConstraints returns the request's After state, or an unavailable
@@ -40,7 +41,7 @@ func (Constraints) ProjectConstraints(ctx context.Context, request schemaproject
 	}
 	for _, change := range request.Changes {
 		for _, operand := range []*catalog.Constraint{change.Before, change.After} {
-			if operand != nil && !operand.Facets.IsZero() {
+			if operand != nil && !operand.Facets.Without(mssqlkey.Kind).IsZero() {
 				return schemaprojection.ConstraintResult{Unavailable: "constraint facets require their owner's lifecycle projection"}, nil
 			}
 		}

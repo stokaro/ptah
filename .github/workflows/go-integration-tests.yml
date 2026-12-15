@@ -597,14 +597,15 @@ jobs:
       # the container connects to the host's port 1433 by the bridge gateway,
       # so the port mapping and the server are measured together. A running
       # container, or a port the proxy already accepts, is not yet a server
-      # that answers. The deadline includes the image pull, so an attempt
-      # starts only while a minute of it is left.
+      # that answers. Start the readiness timer after the first container
+      # starts, so a slow image pull leaves the full budget available. A retry
+      # starts with at least a minute left.
       - name: Start SQL Server
         run: |
           password='P@ssw0rd-ptah-2026'
-          deadline=$((SECONDS + 600))
+          deadline=0
           for attempt in 1 2 3; do
-            if [ "$((deadline - SECONDS))" -lt 60 ]; then
+            if ((deadline != 0 && deadline - SECONDS < 60)); then
               echo "attempt $attempt: less than a minute of the deadline is left"
               break
             fi
@@ -619,6 +620,9 @@ jobs:
               echo "attempt $attempt: the container did not start"
               continue
             }
+            if ((deadline == 0)); then
+              deadline=$((SECONDS + 600))
+            fi
             attempt_deadline=$((SECONDS + 180))
             while [ "$SECONDS" -lt "$attempt_deadline" ] && [ "$SECONDS" -lt "$deadline" ]; do
               if [ "$(docker inspect --format '{{.State.Running}}' ptah-sqlserver)" != true ]; then

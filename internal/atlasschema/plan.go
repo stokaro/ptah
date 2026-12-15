@@ -1315,10 +1315,21 @@ func planSourceFingerprint(ctx context.Context,
 		return "", err
 	}
 	scoped := *unreserved
-	roleScope := described(info.Dialect).Roles.OutOfScope
+	target := described(info.Dialect)
+	roleScope := target.Roles.OutOfScope
 	scoped.RoleMemberships = rolegraph.ForPlan(current, bodies, roleScope, info.Capabilities)
 	scoped.Roles = rolegraph.ForPlanRoles(current, bodies, roleScope, info.Capabilities)
-	return SchemaFingerprint(ctx, &scoped, runtime)
+	fingerprint, err := SchemaFingerprint(ctx, &scoped, runtime)
+	if err != nil {
+		return "", err
+	}
+	// A database default can change while every existing column retains its
+	// stored collation. The plan still depends on that default when its DDL
+	// lets the server choose a collation.
+	if target.Columns.CollationNames.DatabaseDefault != "" && scoped.CurrentCollate != "" {
+		return digest.FromString(fingerprint + "\ndatabase collation\n" + scoped.CurrentCollate).String(), nil
+	}
+	return fingerprint, nil
 }
 
 // defaultPlanName derives a plan's name from what it was computed between. The
@@ -1402,6 +1413,12 @@ type PlanRounding struct {
 	// values without converting them. The two types say which scan runs.
 	HeldType     string `json:"held_type"`
 	DeclaredType string `json:"declared_type"`
+	// Collation is the SQL Server destination collation as written. Empty
+	// uses the database default.
+	Collation string `json:"collation,omitempty"`
+	// CodePageConversion marks a SQL Server character set translation that
+	// may discard characters even when the column keeps its SQL type.
+	CodePageConversion bool `json:"code_page_conversion,omitempty"`
 	// Temporal reports a temporal type; false reports a number.
 	Temporal bool `json:"temporal,omitempty"`
 	// Unread reports a conversion whose values Ptah cannot read, which the
@@ -1430,7 +1447,7 @@ func planRoundings(changes []roundingscan.Change, dialect string, statements []s
 		}
 		recorded[i] = PlanRounding{
 			Table: change.Table, Column: change.Column, HeldType: change.HeldType, DeclaredType: change.DeclaredType,
-			Temporal: change.Temporal, Unread: change.Unread,
+			Temporal: change.Temporal, Unread: change.Unread, Collation: change.Collation, CodePageConversion: change.CodePageConversion,
 		}
 	}
 	return recorded, nil
@@ -1441,7 +1458,7 @@ func roundingChanges(recorded []PlanRounding) []roundingscan.Change {
 	for i, rounding := range recorded {
 		changes[i] = roundingscan.Change{
 			Table: rounding.Table, Column: rounding.Column, HeldType: rounding.HeldType, DeclaredType: rounding.DeclaredType,
-			Temporal: rounding.Temporal, Unread: rounding.Unread,
+			Temporal: rounding.Temporal, Unread: rounding.Unread, Collation: rounding.Collation, CodePageConversion: rounding.CodePageConversion,
 		}
 	}
 	return changes

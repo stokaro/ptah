@@ -33,8 +33,8 @@ func scopedBlock(block Block) bool {
 }
 
 func validateBlockScope(owner string, block Block) error {
-	if scopedBlock(block) && block.Site != TopLevel {
-		return fmt.Errorf("HCL %s block %q of %s scopes its dialect, which only a top-level block does", block.Site, block.Type, owner)
+	if scopedBlock(block) && block.Site != TopLevel && block.Site != KeyAttributes {
+		return fmt.Errorf("HCL %s block %q of %s scopes its dialect, which top-level blocks and key attributes support", block.Site, block.Type, owner)
 	}
 	if block.Unscoped && len(block.Dialects) == 0 {
 		return fmt.Errorf("HCL block %q of %s selects unscoped declarations without a dialect", block.Type, owner)

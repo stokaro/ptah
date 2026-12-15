@@ -31,6 +31,7 @@ import (
 	"ptah.run/feature/pgpublication"
 	"ptah.run/feature/pgtype"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/mssqlkey"
 	"ptah.run/internal/mssqlplacement"
 	"ptah.run/internal/mssqlstorage"
 	"ptah.run/internal/oraclephysical"
@@ -323,6 +324,11 @@ func prepareConstraintFacets(dialect string, facets schemaext.Facets) (schemaext
 		return projected, nil
 	case platform.MySQL, platform.MariaDB:
 		if err := mysqlrender.ValidateConstraintFacets(projected); err != nil {
+			return schemaext.Facets{}, err
+		}
+		return projected, nil
+	case platform.SQLServer:
+		if err := mssqlkey.ValidateFacets(projected); err != nil {
 			return schemaext.Facets{}, err
 		}
 		return projected, nil

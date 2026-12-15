@@ -215,11 +215,15 @@ func TestMySQLFamilyLiveColumnCollation_CaseVariantTablesKeepTheirOwn(t *testing
 func TestSQLServerLiveColumnCollation_ReportsOnlyADeclaredCollation(t *testing.T) {
 	c := qt.New(t)
 	conn := connectSQLServerCollationDatabase(c, provisionSQLServerCollationDatabase(c, sqlServerCSCollation))
-	_, err := conn.ExecContext(c.Context(), `CREATE TABLE [dbo].[t] (
+	_, err := conn.ExecContext(c.Context(), `CREATE TYPE dbo.catalog_alias FROM varchar(20)`)
+	c.Assert(err, qt.IsNil)
+	_, err = conn.ExecContext(c.Context(), `CREATE TABLE [dbo].[t] (
 	[inherited] nvarchar(10),
 	[declared] nvarchar(10) COLLATE `+sqlServerCICollation+`,
 	[restated] nvarchar(10) COLLATE `+sqlServerCSCollation+`,
 	[narrow] varchar(max),
+	[computed] AS ([declared]),
+	[alias] dbo.catalog_alias,
 	[counted] int
 )`)
 	c.Assert(err, qt.IsNil)
@@ -227,13 +231,19 @@ func TestSQLServerLiveColumnCollation_ReportsOnlyADeclaredCollation(t *testing.T
 	schema, err := dbschema.ReadSchemaWithSchemasContext(c.Context(), conn, []string{"dbo"})
 
 	c.Assert(err, qt.IsNil)
+	c.Assert(schema.CurrentCollate, qt.Equals, sqlServerCSCollation)
 	c.Assert(collationsOf(c, schema, "t"), qt.DeepEquals, map[string]columnCollation{
-		"inherited": {},
+		"inherited": {Effective: sqlServerCSCollation},
 		"declared":  {Declared: sqlServerCICollation, Effective: sqlServerCICollation},
-		"restated":  {},
-		"narrow":    {},
+		"restated":  {Effective: sqlServerCSCollation},
+		"narrow":    {Effective: sqlServerCSCollation},
+		"computed":  {Effective: sqlServerCICollation},
+		"alias":     {Effective: sqlServerCSCollation},
 		"counted":   {},
 	})
+	for _, column := range schema.Tables[0].Columns {
+		c.Assert(column.CollationReadOnly, qt.Equals, column.Name == "computed" || column.Name == "alias", qt.Commentf("column %s", column.Name))
+	}
 }
 
 // ALTER DATABASE ... COLLATE changes the default for columns created after it
@@ -266,7 +276,7 @@ func TestSQLServerLiveColumnCollation_AColumnOlderThanTheDatabaseCollationDeclar
 	c.Assert(err, qt.IsNil)
 	c.Assert(collationsOf(c, schema, "t"), qt.DeepEquals, map[string]columnCollation{
 		"older": {Declared: sqlServerCSCollation, Effective: sqlServerCSCollation},
-		"newer": {},
+		"newer": {Effective: sqlServerCICollation},
 	})
 }
 

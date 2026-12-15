@@ -184,7 +184,7 @@ func TestSQLServerDescribedComputedColumnsRoundTripE2E(t *testing.T) {
 		{
 			name: "db read", target: clirun.Ptah, describe: []string{"db", "read", "--db-url"}, file: "described.sql",
 			wantStored:  "[d_stored] AS (([amount]+(1))) PERSISTED,",
-			wantVirtual: "[d_virtual] AS (([amount]-(1)))\n",
+			wantVirtual: "[d_virtual] AS (([amount]-(1))),",
 		},
 		{
 			name: "schema inspect", target: clirun.Compat, describe: []string{"schema", "inspect", "-u"}, file: "described.hcl",

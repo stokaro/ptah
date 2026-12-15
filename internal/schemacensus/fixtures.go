@@ -19,6 +19,7 @@ import (
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/mssqlkey"
 	"ptah.run/internal/mssqlplacement"
 	"ptah.run/internal/mssqlstorage"
 	"ptah.run/internal/oraclephysical"
@@ -185,6 +186,7 @@ func corpus() []Fixture {
 		{Name: "storage", Schema: storageFixture()},
 		{Name: "table-mssql-placement", Schema: tablePlacementFixture()},
 		{Name: "index-mssql-placement", Schema: indexPlacementFixture()},
+		{Name: "mssql-key-clustering", Schema: sqlServerKeyClusteringFixture()},
 		{Name: "role", Schema: roleFixture()},
 		{Name: "role-settings", Schema: roleSettingsFixture()},
 		{Name: "role-cockroachdb", Schema: cockroachRoleFixture()},
@@ -1701,6 +1703,11 @@ func indexPlacementFixture() schemamodel.Database {
 	}}
 	db.FeatureCoverage = must.Must(mssqlplacement.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
 	return db
+}
+
+func sqlServerKeyClusteringFixture() schemamodel.Database {
+	return oneTable("T", schemamodel.Table{Name: "t", PrimaryKey: []string{"id"},
+		PrimaryKeyFacets: mssqlkey.Facets(mssqlkey.Nonclustered)})
 }
 
 func roleFixture() schemamodel.Database {

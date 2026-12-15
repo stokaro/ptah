@@ -1667,7 +1667,8 @@ func orderedCreateStatements(
 	if err != nil {
 		return nil, err
 	}
-	database, err := prepareDatabaseForRendering(r, dialect, caps, referenceScope(dialect, request.Identifiers))
+	scope := referenceScope(dialect, request.Identifiers)
+	database, err := prepareDatabaseForRendering(r, dialect, caps, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -1676,7 +1677,9 @@ func orderedCreateStatements(
 	}
 	lowering := builtinlowering.ForTarget(ctx, runtime, dialect, caps)
 	lowering.DatabasePath = request.DatabasePath
+	prepareTable := clusteredIndexLayout(database, dialect, request.Identifiers)
 	err = modelast.WalkDatabase(database, dialect, func(node ast.Node) error {
+		prepareTable(node)
 		sql, err := renderNodeReporting(ctx, dialect, caps, sink, node)
 		if err != nil {
 			return err

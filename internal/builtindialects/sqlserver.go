@@ -196,7 +196,16 @@ END`,
 		// keeps the name CONSTRAINT df_t_code DEFAULT N'x' gives a default,
 		// with is_system_named 0, and EXEC sp_rename N'[dbo].[df_t_code]',
 		// N'df_t_code2', N'OBJECT' renames it.
-		Columns: descriptor.Columns{AlterColumnKeepsRest: true, SerialNotNull: true, NamedDefaults: true},
+		Columns: descriptor.Columns{
+			AlterColumnKeepsRest: true, SerialNotNull: true, NamedDefaults: true,
+			// A column COLLATE is written after the type and compared with the
+			// collation the catalog reports. A column that declares none takes
+			// the database's default collation, which differs from one
+			// database to the next, so the SQL Server preparation resolves it
+			// from the read.
+			Collations: true, InheritedCollationVaries: true,
+			CollationNames: descriptor.CollationNames{DatabaseDefault: "DATABASE_DEFAULT"},
+		},
 
 		// Dev databases.
 		DevRealm: descriptor.DevRealm{
@@ -243,10 +252,9 @@ END`,
 			// an nvarchar column of Cyrillic_General_CI_AS holding N'Привет'
 			// is stored as '??????' under a SQL_Latin1_General_CP1_CI_AS
 			// database, where a cast in the column's own collation keeps every
-			// character. The plan writes no COLLATE on SQL Server
-			// (stokaro/ptah#7373), so the value is cast in DATABASE_DEFAULT.
+			// character. The scan casts in the collation of the planned ALTER.
 			CodePage: "CAST(RTRIM(CAST({column} AS nvarchar(max))) AS varbinary(max)) <> " +
-				"CAST(RTRIM(CAST(CAST(CAST({column} AS nvarchar(max)) COLLATE DATABASE_DEFAULT AS {type}) AS nvarchar(max))) AS varbinary(max))",
+				"CAST(RTRIM(CAST(CAST(CAST({column} AS nvarchar(max)) COLLATE {collation} AS {type}) AS nvarchar(max))) AS varbinary(max))",
 			Domains: map[string]string{
 				"datetime2": "datetime2(7)", "datetimeoffset": "datetimeoffset(7)", "time": "time(7)",
 				"datetime": "datetime2(7)", "smalldatetime": "datetime2(7)",

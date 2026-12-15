@@ -250,6 +250,9 @@ func (p *Parser) ownerSpan(site sqlext.Site, pattern sqlext.Pattern) (string, in
 		}
 		end = p.current.End
 		p.advance()
+		if site == sqlext.KeyModifier && opening == 0 {
+			break
+		}
 		if site == sqlext.ReferenceOption && pattern.Words[0] == "(" && depth == 0 {
 			break
 		}
@@ -762,4 +765,17 @@ func (p *Parser) claimOwnerReferenceOption(event, action string, columns []strin
 		claim.Reference = &sqlext.ReferenceContext{Event: event, Action: action, Columns: slices.Clone(columns)}
 	}
 	return claimed
+}
+
+// claimOwnerKeyModifier attaches a key constraint's modifier to that key.
+func (p *Parser) claimOwnerKeyModifier(constraint *ast.ConstraintNode) bool {
+	p.skipWhitespace()
+	return p.claimOwnerSyntax(sqlext.KeyModifier, constraint.Name, func(value sqlext.Value) error {
+		facets, err := constraint.Facets.Merge(value.Facets)
+		if err != nil {
+			return err
+		}
+		constraint.Facets = facets
+		return nil
+	})
 }

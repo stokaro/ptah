@@ -6,6 +6,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/migration/internal/generatedschema"
@@ -441,6 +442,20 @@ func addedPrimaryKeyPastHolders(
 			constraint.Name = keyed.PrimaryKeyName
 		}
 		break
+	}
+	return constraint
+}
+
+// inheritReplacedPrimaryKey carries the layout of a table's held primary
+// key when a declaration replaces it under another name.
+func inheritReplacedPrimaryKey(
+	constraint schemamodel.Constraint, current []catalog.Constraint, semantics identifier.Semantics, rules schemacomparison.Constraints,
+) schemamodel.Constraint {
+	if rules != nil && isPrimaryKey(constraint.Type) {
+		table := newQualifiedTableIdentity(constraint.Table, semantics)
+		if held, found := livePrimaryKey(current, table, semantics); found {
+			return rules.Rebuild(constraint, held)
+		}
 	}
 	return constraint
 }

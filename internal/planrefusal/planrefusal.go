@@ -143,6 +143,9 @@ type RoundedValue struct {
 	HeldType string `json:"held_type"`
 	// DeclaredType is the type the schema declares.
 	DeclaredType string `json:"declared_type"`
+	// CodePageConversion identifies a collation change that can alter stored
+	// characters even when the SQL type stays the same.
+	CodePageConversion bool `json:"code_page_conversion,omitempty"`
 	// Rows is how many rows hold a value the conversion would change.
 	Rows int64 `json:"rows"`
 	// Unconvertible is the server's error where it cannot convert a value the

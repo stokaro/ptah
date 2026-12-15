@@ -35,7 +35,7 @@ func TestNewWithCapabilitiesUsesSQLServerDialect(t *testing.T) {
 		diff,
 	)
 
-	c.Assert(err, qt.ErrorMatches, `.*SQL Server planner only supports type, nullability and default changes on users\.status; unsupported changes: unique.*`)
+	c.Assert(err, qt.ErrorMatches, `.*SQL Server planner only supports type, nullability, collation and default changes on users\.status; unsupported changes: unique.*`)
 }
 
 func TestNewWithCapabilitiesRejectsSQLServerColumnRemoval(t *testing.T) {

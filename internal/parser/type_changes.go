@@ -9,6 +9,8 @@ type ColumnTypeChange struct {
 	Table  string
 	Column string
 	Type   string
+	// Collation is the written COLLATE clause, empty when omitted.
+	Collation string
 }
 
 // ReadColumnTypeChanges reads explicit column type conversions from SQL text, in source order.
@@ -33,25 +35,26 @@ func ReadColumnTypeChanges(text string, options ...Option) ([]ColumnTypeChange, 
 			continue
 		}
 		for _, operation := range table.Operations {
-			column, typ := operationType(operation)
-			if typ != "" {
-				changes = append(changes, ColumnTypeChange{Table: table.Name, Column: column, Type: typ})
+			change := operationType(operation)
+			if change.Type != "" {
+				change.Table = table.Name
+				changes = append(changes, change)
 			}
 		}
 	}
 	return changes, nil
 }
 
-func operationType(operation ast.AlterOperation) (columnName, typ string) {
+func operationType(operation ast.AlterOperation) ColumnTypeChange {
 	switch operation := operation.(type) {
 	case *ast.ModifyColumnOperation:
 		if operation.Column != nil {
-			return operation.Column.Name, operation.Column.Type
+			return ColumnTypeChange{Column: operation.Column.Name, Type: operation.Column.Type, Collation: operation.Column.Collate}
 		}
 	case *ast.AlterColumnOperation:
 		if operation.Action == ast.AlterColumnSetType {
-			return operation.ColumnName, operation.Type
+			return ColumnTypeChange{Column: operation.ColumnName, Type: operation.Type}
 		}
 	}
-	return "", ""
+	return ColumnTypeChange{}
 }

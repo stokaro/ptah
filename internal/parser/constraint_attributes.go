@@ -420,6 +420,15 @@ func (p *Parser) handleColumnUnique(table *ast.CreateTableNode, column *ast.Colu
 	if err != nil {
 		return err
 	}
+	constraint := &ast.ConstraintNode{
+		Type:          ast.UniqueConstraint,
+		Columns:       []string{column.Name},
+		NullsDistinct: nullsDistinct,
+	}
+	if table != nil && p.claimOwnerKeyModifier(constraint) {
+		table.AddConstraint(constraint)
+		return nil
+	}
 	if nullsDistinct == nil {
 		column.SetUnique()
 		return nil
@@ -430,11 +439,7 @@ func (p *Parser) handleColumnUnique(table *ast.CreateTableNode, column *ast.Colu
 				"the column, and this column has no table to attach it to; add it with ALTER TABLE ... ADD UNIQUE",
 		))
 	}
-	table.AddConstraint(&ast.ConstraintNode{
-		Type:          ast.UniqueConstraint,
-		Columns:       []string{column.Name},
-		NullsDistinct: nullsDistinct,
-	})
+	table.AddConstraint(constraint)
 	return nil
 }
 

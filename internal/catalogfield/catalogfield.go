@@ -111,6 +111,9 @@ func Field(column catalog.Column, opts Options) schemamodel.Field {
 	if column.GeneratedExpression != nil {
 		field.GeneratedExpression = *column.GeneratedExpression
 	}
+	if column.CollationReadOnly {
+		field.Collate = ""
+	}
 	if opts.Default != nil {
 		setOwnedDefault(&field, *opts.Default)
 	} else if column.ColumnDefault != nil && serialType(column) == "" {

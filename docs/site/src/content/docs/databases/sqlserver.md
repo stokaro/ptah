@@ -191,6 +191,8 @@ names every missing column the run reads: `seed_path`, `checksum` and
   `NULL` on one is refused, as the server refuses it (`Msg 8147`).
 - Core table DDL: primary keys, unique constraints, foreign keys, `CHECK`
   constraints, and indexes with ascending or descending key columns.
+- [Column collations](#column-collations) in table creation, inspection, and
+  migration plans.
 - Filtered indexes (see below).
 - Views and triggers rendered from raw SQL definitions. A SQL schema file
   declares a trigger in T-SQL's own order (see [Triggers](#triggers)).
@@ -221,6 +223,27 @@ SQL Server has no native enum object, so enum annotations render as
 ```sql
 [status] NVARCHAR(255) NOT NULL CHECK ([status] IN ('active', 'blocked'))
 ```
+
+## Primary key and unique constraint clustering
+
+In a SQL schema file, write `CLUSTERED` or `NONCLUSTERED` after
+`PRIMARY KEY` or `UNIQUE` in a `CREATE TABLE` or `ADD CONSTRAINT` clause. In HCL, `nonclustered = true` selects
+`NONCLUSTERED` and `nonclustered = false` selects `CLUSTERED`.
+
+```sql
+CREATE TABLE orders (
+    id int NOT NULL,
+    order_number int NOT NULL,
+    CONSTRAINT orders_pk PRIMARY KEY NONCLUSTERED (id),
+    CONSTRAINT orders_number_key UNIQUE CLUSTERED (order_number)
+);
+```
+
+SQL and HCL inspection preserve the layout of each key's backing rowstore
+index. A migration that changes a key's declared layout drops and rebuilds
+the key. The rollback restores the layout the catalog reported. A key whose
+declaration omits clustering keeps its observed layout during comparison.
+For a new key with no declared layout, SQL Server chooses the layout.
 
 ## Synonyms
 
@@ -596,6 +619,26 @@ reads them back, so a description keeps them.
 
 **MySQL, MariaDB, ClickHouse and Oracle do not do this:** a schema there is a
 database, or on Oracle a user, which a migration does not create.
+
+## Column collations
+
+Declare a column's collation with `COLLATE` in a SQL schema file or `collate`
+in HCL. Ptah writes it in `CREATE TABLE`, `ADD`, and `ALTER COLUMN`. SQL and
+HCL inspection report the collation each character column holds, including
+one that took the database default. A computed column or a column of an
+alias type gets its collation from the expression or type definition.
+
+A declaration without `COLLATE`, or with `COLLATE DATABASE_DEFAULT`, takes
+the connected database's default. Ptah uses that default for comparison when
+it can read it from the database. A comparison with no database read leaves
+an omitted collation unresolved.
+
+When a collation change affects a `CHECK` constraint, Ptah drops it before
+the change and restores it afterward. The plan refuses an index that would
+block the change unless the plan also removes the index. A change to a
+`char`, `varchar`, or `text` collation can replace characters or cut the stored text
+when the destination code page uses a different encoding. Ptah checks the
+values in the destination collation and reports any that would change.
 
 ## Identifier collation
 
@@ -1651,11 +1694,11 @@ before any work, with the line and column and the type to declare instead:
 `timestamptz` is `datetimeoffset`, and `serial` is `int IDENTITY(1,1)`. The server
 would refuse the statement with `Cannot find data type`.
 
-A column that holds `nvarchar` and is declared `varchar` keeps only the characters
-of the code page of the database's default collation, which the column takes since
-the plan writes no `COLLATE`. So the change carries the same check as a rounding
-type change:
-`ptah-compat schema apply` refuses it while a row holds another character, unless
+A change from `nvarchar` to `varchar` keeps the characters supported by the
+destination collation's code page. The destination is the declared collation
+or the database default when the declaration omits `COLLATE`.
+`ptah-compat schema apply` refuses the change while a row holds a character
+the destination cannot store, unless
 `PTAH_ALLOW_VALUE_ROUNDING=1` is set; see
 [A change that rounds stored values](../../direct/plan-and-approve/#a-change-that-rounds-stored-values).
 
@@ -1679,7 +1722,7 @@ whose month names are Cyrillic.
 Under `nchar(n)` or `nvarchar(n)` the length
 counts characters, so 25 holds the text in any language and a shorter length is
 refused. Under `char(n)` or `varchar(n)` the length counts bytes in the code page
-of the database's default collation: the Bulgarian text takes 34 bytes under a
+of the destination collation. The Bulgarian text takes 34 bytes under a
 UTF-8 collation, and a code page without Cyrillic letters stores each one as `?`
 at any length. So the plan reads the rows in the session that runs it, and a row
 whose text the type would not hold refuses the change, naming `nchar(25)` and

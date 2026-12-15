@@ -794,6 +794,7 @@ func (p *parser) parseTableBlock(table *schemamodel.Table, fieldsStart, unlabele
 		table.PrimaryKeyInclude = primaryKey.include
 		table.PrimaryKeyMethod = primaryKey.method
 		table.PrimaryKeyWithoutOverlaps = primaryKey.withoutOverlaps
+		return p.claimOwnerKey(block, table, len(p.db.Tables), primaryKey.name, "PRIMARY KEY", primaryKey.columns)
 	case "index":
 		index, err := p.parseIndex(table.StructName, table.Name, block)
 		if err != nil {
@@ -818,6 +819,7 @@ func (p *parser) parseTableBlock(table *schemamodel.Table, fieldsStart, unlabele
 		}
 		constraint.Table = table.QualifiedName()
 		p.db.Constraints = append(p.db.Constraints, constraint)
+		return p.claimOwnerKey(block, table, len(p.db.Constraints)-1, constraint.Name, constraint.Type, constraint.Columns)
 	case "foreign_key":
 		spec, err := p.parseForeignKey(block)
 		if err != nil {
@@ -850,6 +852,7 @@ func (p *parser) parseAdditionalTableBlock(table *schemamodel.Table, block *hcls
 			return err
 		}
 		p.db.Constraints = append(p.db.Constraints, constraint)
+		return p.claimOwnerKey(block, table, len(p.db.Constraints)-1, constraint.Name, constraint.Type, constraint.Columns)
 	case "platform":
 		// Parsed before the child walk so duplicate dialect/key pairs are
 		// detected across all platform blocks on the table.
@@ -2139,7 +2142,7 @@ func (p *parser) rejectUnsupportedTableAttrs(block *hclsyntax.Block) error {
 }
 
 func (p *parser) rejectUnsupportedPrimaryKeyAttrs(block *hclsyntax.Block) error {
-	return p.rejectUnsupportedAttrs(block, map[string]bool{
+	return p.rejectUnsupportedKeyAttrs(block, map[string]bool{
 		"columns":          true,
 		"include":          true,
 		"type":             true,
@@ -2247,7 +2250,7 @@ func (p *parser) rejectUnsupportedIndexAttrs(block *hclsyntax.Block) error {
 }
 
 func (p *parser) rejectUnsupportedConstraintAttrs(block *hclsyntax.Block) error {
-	return p.rejectUnsupportedAttrs(block, map[string]bool{
+	return p.rejectUnsupportedKeyAttrs(block, map[string]bool{
 		"type":             true,
 		"using":            true,
 		"check":            true,
@@ -2266,7 +2269,7 @@ func (p *parser) rejectUnsupportedConstraintAttrs(block *hclsyntax.Block) error 
 }
 
 func (p *parser) rejectUnsupportedUniqueAttrs(block *hclsyntax.Block) error {
-	return p.rejectUnsupportedAttrs(block, map[string]bool{
+	return p.rejectUnsupportedKeyAttrs(block, map[string]bool{
 		"columns":          true,
 		"include":          true,
 		"nulls_distinct":   true,

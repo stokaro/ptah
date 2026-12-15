@@ -2281,6 +2281,10 @@ func (d *TableDiff) HasChanges() bool {
 // unchanged, and which kind it is: fewer digits after the point, fewer
 // significant digits, no time of day, or no zone.
 type Rounding struct {
+	// CodePageConversion marks a SQL Server collation change between
+	// character types that can translate code pages. The scan checks whether
+	// the destination loses characters or cuts the value to fit.
+	CodePageConversion bool `json:"code_page_conversion,omitempty"`
 	// Temporal reports a temporal type, or an array of one. False reports a
 	// number: a decimal under a decimal, an integer or a floating-point type,
 	// or an integer or floating-point type under a floating-point type.

@@ -332,11 +332,11 @@ func compareReportingUndecidedAdditions(
 	if err != nil {
 		return nil, Diagnostics{}, err
 	}
-	compare.ConstraintsWithSemantics(desired, database, diff, opts, identifierSemantics)
+	compare.ConstraintsWithRules(desired, database, diff, opts, identifierSemantics, rules.Constraints)
 	compare.ForeignKeyBackingIndexesLeaving(desired, database, diff, rules.ForeignKeyIndexes, opts.Dialect, identifierSemantics)
 	compare.ForeignKeyBackingIndexesTakenOver(desired, database, diff, rules.ForeignKeyIndexes, opts.Dialect, identifierSemantics)
 	compare.ForeignKeyIndexesStaying(database, diff, opts.Dialect, identifierSemantics)
-	compare.ConstraintComments(desired, database, diff, opts, caps, identifierSemantics)
+	compare.ConstraintComments(desired, database, diff, opts, caps, identifierSemantics, rules.Constraints)
 
 	// The declaration of every table those constraints name, for a target that
 	// rebuilds a table to change one. It is filled here rather than beside the

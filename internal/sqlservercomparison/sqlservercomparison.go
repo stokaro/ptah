@@ -12,11 +12,13 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/mssqlkey"
 )
 
 // Rules returns SQL Server's comparison rules.
 func Rules() schemacomparison.Rules {
 	return schemacomparison.Rules{
+		Constraints:          Constraints{},
 		IndexDefinitions:     IndexDefinitions{},
 		IndexPredicates:      IndexPredicates{},
 		GeneratedExpressions: GeneratedExpressions{},
@@ -248,4 +250,32 @@ func writeBracketedIdentifier(b *strings.Builder, expression string, start int) 
 
 	b.WriteByte('[')
 	return start
+}
+
+// Constraints compares the rowstore clustering SQL Server keeps on its keys.
+type Constraints struct{}
+
+// OptionsChanged reports a difference only when the declaration specifies
+// clustering. A key whose declaration omits it keeps its physical layout.
+func (Constraints) OptionsChanged(desired schemamodel.Constraint, current catalog.Constraint) bool {
+	want, _ := mssqlkey.Layout(desired.Facets)
+	have, _ := mssqlkey.Layout(current.Facets)
+	return want != "" && want != have
+}
+
+// Rebuild keeps the held layout when rebuilding a key whose declaration
+// leaves it unspecified.
+func (Constraints) Rebuild(desired schemamodel.Constraint, current catalog.Constraint) schemamodel.Constraint {
+	if desired.Type != current.Type {
+		return desired
+	}
+	want, _ := mssqlkey.Layout(desired.Facets)
+	have, _ := mssqlkey.Layout(current.Facets)
+	if want == "" && have != "" {
+		facets, err := desired.Facets.Merge(mssqlkey.Facets(have))
+		if err == nil {
+			desired.Facets = facets
+		}
+	}
+	return desired
 }

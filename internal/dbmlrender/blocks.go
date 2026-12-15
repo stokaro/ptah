@@ -42,8 +42,15 @@ func (b *builder) tables() []string {
 		var out strings.Builder
 		fields := b.fieldsOf(table)
 		key := primaryKeyOf(table, fields)
+		unique := make(map[string]bool)
+		for _, constraint := range b.constraintsOf(table, constraintUnique) {
+			if column := inlineUniqueColumn(table, constraint); column != "" {
+				unique[column] = true
+			}
+		}
 		fmt.Fprintf(&out, "Table %s {\n", qualified(table.Schema, table.Name))
 		for _, field := range fields {
+			field.Unique = field.Unique || unique[field.Name]
 			fmt.Fprintf(&out, "  %s\n", column(field, key))
 		}
 		if indexes := b.indexesOf(table, key); len(indexes) > 0 {
@@ -189,7 +196,9 @@ func (b *builder) indexesOf(table schemamodel.Table, key primaryKey) []string {
 		lines = append(lines, indexLine(index))
 	}
 	for _, constraint := range b.constraintsOf(table, constraintUnique) {
-		lines = append(lines, uniqueLine(constraint))
+		if inlineUniqueColumn(table, constraint) == "" {
+			lines = append(lines, uniqueLine(constraint))
+		}
 	}
 	sort.Strings(lines)
 	if line, ok := key.line(); ok {

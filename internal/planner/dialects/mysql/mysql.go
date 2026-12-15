@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/modelast"
+	"ptah.run/internal/mssqlkey"
 	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/oraclecollation"
 	"ptah.run/internal/planner/columnchange"
@@ -211,6 +212,8 @@ func (p *Planner) addNewTables(result []ast.Node, diff *difftypes.SchemaDiff) []
 	// ordering rules read the same three plus the document's dependency map,
 	// which travels too (stokaro/ptah#2315).
 	creations := diff.TablesAdded.Qualified(diff.DeclaredUserTypes, p.targetDialect()).InDependencyOrder()
+	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	clusteredIndexes := p.addedClusteredIndexTables(diff, semantics)
 	autoIncrement := p.autoIncrementKeysOf(diff)
 	for _, creation := range creations {
 		astNode := modelast.FromTableWithConstraints(creation.Table, creation.Fields, creation.Enums, p.targetDialect(), creation.Constraints)
@@ -219,6 +222,18 @@ func (p *Planner) addNewTables(result []ast.Node, diff *difftypes.SchemaDiff) []
 		}
 		if key := slices.IndexFunc(creation.Constraints, isPrimaryKeyConstraint); key >= 0 {
 			astNode.AddConstraint(modelast.FromConstraint(creation.Constraints[key]))
+		}
+		// With the clustered UNIQUE in the CREATE, SQL Server assigns an
+		// unspecified primary key the remaining nonclustered layout.
+		if p.targetDialect() == platform.SQLServer {
+			for _, constraint := range creation.Constraints {
+				if constraint.Type == "UNIQUE" && clusteredConstraint(constraint.Type, constraint.Facets) {
+					astNode.AddConstraint(modelast.FromConstraint(constraint))
+				}
+			}
+		}
+		if clusteredIndexes[semantics.QualifiedTableIdentityKey(creation.Name)] {
+			mssqlkey.KeepClusteredIndexSlot(astNode)
 		}
 		astNode.Indexes = append(astNode.Indexes, autoIncrement.insideNewTable(creation)...)
 		result = append(result, astNode)
@@ -617,8 +632,8 @@ func (p *Planner) modifyExistingColumns(
 }
 
 // sqlServerColumnChange plans a column change of table the way SQL Server
-// takes it: modify, the ALTER COLUMN that restates the column's type and
-// nullability, and the column's default as a change of its own.
+// takes it: modify, the ALTER COLUMN that restates the column's type,
+// collation and nullability, and the column's default as a change of its own.
 //
 // SQL Server's ALTER COLUMN cannot carry a default, because a default is a
 // constraint there rather than a property of the column. Setting or dropping
@@ -632,7 +647,11 @@ func (p *Planner) modifyExistingColumns(
 // but telling the two apart needs the declared type in the server's spelling,
 // so every type change takes the drop; it costs two statements and changes
 // nothing. Nullability needs no such step, since ALTER COLUMN ... NOT NULL
-// leaves the default where it is. Measured on SQL Server 2022.
+// leaves the default where it is. Measured on SQL Server 2022. Neither does a
+// collation: measured on SQL Server 2025, ALTER COLUMN ... COLLATE succeeds
+// with a default bound to the column, and fails with Msg 5074 only while a
+// CHECK or an index reads it, which the column change planning moves out of
+// the way as it does for a type change.
 func sqlServerColumnChange(table string, modify *ast.ModifyColumnOperation) []ast.Node {
 	column, changed := modify.Column, modify.Changed
 	declaresDefault := column.Default != nil && (column.Default.HasLiteral() || column.Default.Expression != "")
@@ -652,7 +671,7 @@ func sqlServerColumnChange(table string, modify *ast.ModifyColumnOperation) []as
 			Action:     ast.AlterColumnDropDefault,
 		}))
 	}
-	if changed.Type || changed.Nullability {
+	if changed.Type || changed.Nullability || changed.Collation {
 		nodes = append(nodes, alter(modify))
 	}
 	if declaresDefault && (changed.Type || changed.Default) {
@@ -774,7 +793,7 @@ func (p *Planner) validateColumnModification(tableName string, colDiff difftypes
 	var unsupported []string
 	for changeType := range colDiff.Changes {
 		switch changeType {
-		case "type", "nullable", "default", "default_expr", "default_name":
+		case "type", "nullable", "collation", "default", "default_expr", "default_name":
 		default:
 			unsupported = append(unsupported, changeType)
 		}
@@ -788,7 +807,7 @@ func (p *Planner) validateColumnModification(tableName string, colDiff difftypes
 		Feature: "column modification",
 		Err:     ptaherr.ErrUnsupportedFeature,
 		Message: fmt.Sprintf(
-			"SQL Server planner only supports type, nullability and default changes on %s.%s; unsupported changes: %s",
+			"SQL Server planner only supports type, nullability, collation and default changes on %s.%s; unsupported changes: %s",
 			tableName,
 			colDiff.ColumnName,
 			strings.Join(unsupported, ", "),
@@ -2681,6 +2700,30 @@ func (p *Planner) refuseUnplannableChanges(diff *difftypes.SchemaDiff) error {
 	return schemaprecondition.RefuseSerialSequenceChanges(p.targetDialect(), diff)
 }
 
+// validateMigrationDiff admits the diff and resolves the constraint and index
+// identities before a planning step uses them.
+func (p *Planner) validateMigrationDiff(diff *difftypes.SchemaDiff) (keyrelease.Releases, error) {
+	if err := p.refuseUnplannableChanges(diff); err != nil {
+		return keyrelease.Releases{}, err
+	}
+	// One fold, at the door, beside the index resolver that has always been
+	// here. A diff the comparator produced arrives with its identities
+	// resolved; one an embedder built by hand does not, and the zero identity
+	// is a single key -- every such constraint would pair with every other
+	// (stokaro/ptah#1663).
+	constraintscope.Normalize(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))
+	// The identity check alone. Nothing is resolved: an addition carries its
+	// own declaration (stokaro/ptah#2315).
+	if err := indexscope.ValidateDiffWithSemantics(
+		p.targetDialect(),
+		diff.EffectiveIdentifierSemantics(p.targetDialect()),
+		diff,
+	); err != nil {
+		return keyrelease.Releases{}, err
+	}
+	return p.clusteredKeysReleased(diff)
+}
+
 // GenerateMigrationAST generates MySQL-specific migration AST statements from schema differences.
 //
 // This method transforms the schema differences captured in the SchemaDiff into executable
@@ -2769,26 +2812,11 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		}
 	}()
 
-	if err := p.refuseUnplannableChanges(diff); err != nil {
+	clusteredHandover, err := p.validateMigrationDiff(diff)
+	if err != nil {
 		return nil, err
 	}
 	var result []ast.Node
-	// One fold, at the door, beside the index resolver that has always been
-	// here. A diff the comparator produced arrives with its identities
-	// resolved; one an embedder built by hand does not, and the zero identity
-	// is a single key -- every such constraint would pair with every other
-	// (stokaro/ptah#1663).
-	constraintscope.Normalize(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))
-	// The identity check alone. Nothing is resolved: an addition carries its
-	// own declaration (stokaro/ptah#2315).
-	if err := indexscope.ValidateDiffWithSemantics(
-		p.targetDialect(),
-		diff.EffectiveIdentifierSemantics(p.targetDialect()),
-		diff,
-	); err != nil {
-		return nil, err
-	}
-	var err error
 
 	if err := p.rejectUniqueIncludeConstraints(diff); err != nil {
 		return nil, err
@@ -2907,6 +2935,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		With(keyrelease.UnderColumnDrops(diff, p.targetDialect())).
 		With(keyrelease.UnderColumnKeys(diff, p.targetDialect())).
 		With(p.primaryKeysUnderColumnDrops(diff)).
+		With(clusteredHandover).
 		With(keyrelease.Releases{Constraints: checks.holders})
 	uniquesRebuilt := p.uniquesRebuiltAsIndexes(diff, released)
 	released = released.With(keyrelease.NamesIndexesTake(diff, p.targetDialect()).Without(uniquesRebuilt))
@@ -3374,9 +3403,21 @@ func (p *Planner) addNewConstraints(
 	rebuiltIndexes := diff.IndexRemovalsRebuiltAsUniqueConstraints()
 	maps.DeleteFunc(rebuiltIndexes, released)
 	maps.DeleteFunc(state.indexesNamedByForeignKeys, released)
+	additions := diff.ConstraintsAdded
+	if p.targetDialect() == platform.SQLServer {
+		created := diff.TablesAdded.Names()
+		additions = slices.DeleteFunc(slices.Clone(additions), func(add difftypes.ConstraintAdditionInfo) bool {
+			inside := add.Type == "UNIQUE" && clusteredConstraint(add.Type, add.Facets) &&
+				objectlookup.Contains(created, add.TableName, state.semantics)
+			if inside {
+				state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
+			}
+			return inside
+		})
+	}
 	result = p.addNonForeignKeyConstraintsWithTables(
 		result,
-		diff.ConstraintsAdded,
+		additions,
 		state.removalByTableName,
 		state.handled,
 		state.droppedForModify,
@@ -3562,7 +3603,7 @@ func (p *Planner) addPrimaryKeyConstraintsWithTables(
 		}
 		primaryKey.Deferrable, primaryKey.Initially = add.Deferrable, add.Initially
 		primaryKey.UsingMethod = add.UsingMethod
-		primaryKey.Facets = add.Facets
+		primaryKey.Facets = p.primaryKeyFacetsForAddition(add, diff)
 		primaryKey.Comment = add.Comment
 		alter := withTakeovers(add.TableName, state.taken.drops(add.Replaces), &ast.AddConstraintOperation{Constraint: primaryKey})
 		if info, modified := state.removalByTableName[add.Identity]; modified {
@@ -3842,6 +3883,7 @@ func (p *Planner) constraintAdditionNode(add difftypes.ConstraintAdditionInfo) *
 		}
 		unique := ast.NewUniqueConstraint(name, add.Columns...)
 		unique.Deferrable, unique.Initially = add.Deferrable, add.Initially
+		unique.Facets = add.Facets
 		return unique
 	default:
 		return nil

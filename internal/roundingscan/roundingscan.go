@@ -46,6 +46,7 @@ import (
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/servercode"
 	"ptah.run/internal/sqlident"
+	"ptah.run/internal/sqlservertype"
 	"ptah.run/internal/storedtype"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/typechange"
@@ -64,6 +65,12 @@ type Change struct {
 	// DeclaredType the type the plan converts the column to, as the plan's
 	// statement spells it.
 	HeldType, DeclaredType string
+	// Collation is the destination of a SQL Server COLLATE clause. Empty
+	// selects the database default.
+	Collation string
+	// CodePageConversion marks a potential code page change between SQL
+	// Server character types.
+	CodePageConversion bool
 	// Temporal reports a temporal type; false reports a number.
 	Temporal bool
 	// Unread reports a conversion whose values this build cannot read
@@ -90,7 +97,12 @@ func (c Change) DropsTimeZone() bool {
 // provider's engine, is read with no descriptor, as the comparison that records
 // the change reads it, so the loss it names is the one the comparison found.
 func Loss(dialect string, change Change) (typechange.Loss, bool) {
-	return engineOf(dialect).Loses(change.HeldType, change.DeclaredType)
+	engine := engineOf(dialect)
+	if engine.CodePageText && change.CodePageConversion &&
+		sqlservertype.CodePageString(change.HeldType) && sqlservertype.CodePageString(change.DeclaredType) {
+		return typechange.Loss{Kind: typechange.LossCharacters}, true
+	}
+	return engine.Loses(change.HeldType, change.DeclaredType)
 }
 
 // engineOf is how dialect's descriptor reads a type change, and how a type
@@ -149,12 +161,16 @@ func Changes(diff *difftypes.SchemaDiff, dialect string) []Change {
 				continue
 			}
 			change := Change{
-				Table:        table.TableName,
-				Column:       column.ColumnName,
-				HeldType:     column.Rounding.HeldType,
-				DeclaredType: column.Rounding.DeclaredType,
-				Temporal:     column.Rounding.Temporal,
-				Unread:       column.Rounding.Unread,
+				Table:              table.TableName,
+				Column:             column.ColumnName,
+				HeldType:           column.Rounding.HeldType,
+				DeclaredType:       column.Rounding.DeclaredType,
+				Temporal:           column.Rounding.Temporal,
+				Unread:             column.Rounding.Unread,
+				CodePageConversion: column.Rounding.CodePageConversion,
+			}
+			if rules.CodePage != "" {
+				change.Collation = strings.TrimSpace(column.Desired.Collate)
 			}
 			if found && !states(rules) {
 				continue
@@ -369,7 +385,8 @@ func Check(dialect string, change Change) error {
 	if template(rules, recordedLoss(dialect, change)) == "" {
 		return fmt.Errorf("dialect %q reads no value of such a change", dialect)
 	}
-	loss, loses := engineOf(dialect).Loses(held, declared)
+	change.HeldType, change.DeclaredType = held, declared
+	loss, loses := Loss(dialect, change)
 	if !loses {
 		return fmt.Errorf("%s under %s is not a change that alters a stored value without an error", held, declared)
 	}
@@ -452,6 +469,14 @@ func Condition(dialect, quotedColumn string, change Change) (string, error) {
 			return "", err
 		}
 		replacements = append(replacements, descriptor.RoundingHeld, domain(rules, held))
+	}
+	if strings.Contains(condition, descriptor.RoundingCollation) {
+		target, _ := platform.Lookup(dialect)
+		collation := cmp.Or(change.Collation, target.Columns.CollationNames.DatabaseDefault)
+		if !sqlservertype.ValidCollationName(collation) {
+			return "", fmt.Errorf("invalid SQL Server collation name %q", collation)
+		}
+		replacements = append(replacements, descriptor.RoundingCollation, collation)
 	}
 	return strings.NewReplacer(replacements...).Replace(condition), nil
 }
@@ -1013,6 +1038,7 @@ func refusedValue(change Change, rows int64, unconvertible string) planrefusal.R
 		Table: change.Table, Column: change.Column,
 		HeldType: change.HeldType, DeclaredType: change.DeclaredType,
 		Rows: rows, Unconvertible: unconvertible, Unread: change.Unread,
+		CodePageConversion: change.CodePageConversion,
 	}
 }
 
@@ -1022,9 +1048,14 @@ func refusal(dialect string, refused []planrefusal.RoundedValue, request string)
 	keep := ""
 	losses := make(map[string]bool)
 	engine := engineOf(dialect)
+	operation := "type change"
 	for i, value := range refused {
 		change := Change{
 			Table: value.Table, Column: value.Column, HeldType: value.HeldType, DeclaredType: value.DeclaredType, Unread: value.Unread,
+			CodePageConversion: value.CodePageConversion,
+		}
+		if change.CodePageConversion {
+			operation = "column change"
 		}
 		words := WordingOf(dialect, change)
 		losses[words.Loss] = true
@@ -1062,7 +1093,7 @@ func refusal(dialect string, refused []planrefusal.RoundedValue, request string)
 			loss = only
 		}
 	}
-	return errors.New("refusing a type change that " + loss + " while the table holds values it " +
+	return errors.New("refusing a " + operation + " that " + loss + " while the table holds values it " +
 		"would change: " + strings.Join(described, "; ") + ". Nothing was changed; " + how)
 }
 
@@ -1151,8 +1182,16 @@ func WordingOf(dialect string, change Change) Wording {
 			Refused: "a row holds a value the time would not keep",
 		}
 	case typechange.LossCharacters:
+		if change.CodePageConversion {
+			return Wording{
+				Loss:    "converts text to the code page of the destination collation",
+				Values:  "whose text would change in the destination code page or length",
+				Result:  "can replace characters the destination code page lacks or cut a value to fit",
+				Refused: "a row holds text the destination cannot preserve",
+			}
+		}
 		return Wording{
-			Loss:    "keeps only the characters of the code page of the database's default collation",
+			Loss:    "keeps only the characters of the code page of the destination collation",
 			Values:  "with a character the code page lacks, which the server replaces without an error",
 			Result:  "replaces each character the code page lacks with another, such as ?",
 			Refused: "a row holds a character the code page lacks",
@@ -1160,7 +1199,7 @@ func WordingOf(dialect string, change Change) Wording {
 	case typechange.LossTimeText:
 		return Wording{
 			Loss: "writes each value as text in the session's language, cut to the length and to the code page " +
-				"of the database's default collation",
+				"of the destination collation",
 			Values: "whose text the new type does not hold, which the server cuts or replaces without an error",
 			Result: "writes each value as text in the session's language, cut to the length, " +
 				"with each character the code page lacks replaced by another, such as ?",

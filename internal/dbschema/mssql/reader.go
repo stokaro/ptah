@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqlschema"
+	"ptah.run/internal/mssqlkey"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlrunner"
 )
@@ -96,15 +97,18 @@ func (r *Reader) recordWhere(ctx context.Context, schema *catalog.Database) erro
 
 // recordConnectedDatabase records the database the connection is in
 // ([catalog.Database.ConnectedDatabase]), so a three-part name naming it is
-// read as a name in this database. A server that answers no row leaves it
-// empty.
+// read as a name in this database, and its default collation
+// ([catalog.Database.CurrentCollate]), the collation a column that names
+// none takes. A server that answers no row leaves both empty.
 func (r *Reader) recordConnectedDatabase(ctx context.Context, schema *catalog.Database) error {
-	var name sql.NullString
-	err := r.db.QueryRowContext(ctx, "SELECT DB_NAME()").Scan(&name)
+	var name, collation sql.NullString
+	err := r.db.QueryRowContext(ctx,
+		"SELECT DB_NAME(), CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS NVARCHAR(128))",
+	).Scan(&name, &collation)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("sqlserver: read the connected database: %w", err)
 	}
-	schema.ConnectedDatabase = name.String
+	schema.ConnectedDatabase, schema.CurrentCollate = name.String, collation.String
 	return nil
 }
 
@@ -415,7 +419,8 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 				-- and so does one that restates it; the catalog keeps the
 				-- same name for both.
 				c.collation_name,
-				CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS NVARCHAR(128))
+				CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS NVARCHAR(128)),
+				typ.is_user_defined
 		FROM sys.columns AS c
 		JOIN sys.tables AS t ON t.object_id = c.object_id
 		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
@@ -453,6 +458,7 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 			generatedPersisted    sql.NullBool
 			comment               sql.NullString
 			collation             sql.NullString
+			userDefinedType       bool
 			databaseCollation     sql.NullString
 			column                catalog.Column
 		)
@@ -476,12 +482,12 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 			&comment,
 			&collation,
 			&databaseCollation,
+			&userDefinedType,
 		); err != nil {
 			return nil, err
 		}
-		if collation.Valid && !strings.EqualFold(collation.String, databaseCollation.String) {
-			column.Collate, column.EffectiveCollate = collation.String, collation.String
-		}
+		column.CollationReadOnly = collation.Valid && (generatedExpression.Valid || userDefinedType)
+		recordColumnCollation(&column, collation.String, databaseCollation.String)
 		column.DataType = strings.ToUpper(typeName)
 		// The catalog answers with SQL Server's own type name, and the portable
 		// mapping uses some of those names for something else: a declared
@@ -551,6 +557,18 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 		return nil, err
 	}
 	return columns, nil
+}
+
+// recordColumnCollation keeps the observed collation for inspection and lint,
+// including collations inherited from a database, expression, or alias type.
+func recordColumnCollation(column *catalog.Column, effective, database string) {
+	if effective == "" {
+		return
+	}
+	column.EffectiveCollate = effective
+	if !column.CollationReadOnly && !strings.EqualFold(effective, database) {
+		column.Collate = effective
+	}
 }
 
 func (r *Reader) readIndexes(ctx context.Context) ([]catalog.Index, error) {
@@ -667,10 +685,11 @@ func (r *Reader) readConstraints(ctx context.Context) ([]catalog.Constraint, err
 // its own.
 func (r *Reader) readKeyConstraints(ctx context.Context) ([]catalog.Constraint, error) {
 	query := `
-		SELECT s.name, t.name, kc.name, kc.type_desc, kc.is_system_named, c.name, ic.key_ordinal
+		SELECT s.name, t.name, kc.name, kc.type_desc, kc.is_system_named, i.type_desc, c.name, ic.key_ordinal
 		FROM sys.key_constraints AS kc
 		JOIN sys.tables AS t ON t.object_id = kc.parent_object_id
 		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
+		JOIN sys.indexes AS i ON i.object_id = kc.parent_object_id AND i.index_id = kc.unique_index_id
 		JOIN sys.index_columns AS ic ON ic.object_id = kc.parent_object_id AND ic.index_id = kc.unique_index_id
 		JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
 		WHERE t.is_ms_shipped = 0
@@ -686,10 +705,10 @@ func (r *Reader) readKeyConstraints(ctx context.Context) ([]catalog.Constraint, 
 	byKey := make(map[catalogObjectKey]*catalog.Constraint)
 	var order []catalogObjectKey
 	for rows.Next() {
-		var schemaName, tableName, name, typeDesc, column string
+		var schemaName, tableName, name, typeDesc, layout, column string
 		var systemNamed bool
 		var ordinal int
-		if err := rows.Scan(&schemaName, &tableName, &name, &typeDesc, &systemNamed, &column, &ordinal); err != nil {
+		if err := rows.Scan(&schemaName, &tableName, &name, &typeDesc, &systemNamed, &layout, &column, &ordinal); err != nil {
 			return nil, err
 		}
 		key := catalogObjectKey{
@@ -705,6 +724,7 @@ func (r *Reader) readKeyConstraints(ctx context.Context) ([]catalog.Constraint, 
 			constraint = &catalog.Constraint{
 				Name: name, TableName: tableName, Schema: r.outputSchema(schemaName), Type: constraintType,
 				GeneratedName: systemNamed && constraintType == "PRIMARY KEY",
+				Facets:        mssqlkey.Facets(layout),
 			}
 			byKey[key] = constraint
 			order = append(order, key)
