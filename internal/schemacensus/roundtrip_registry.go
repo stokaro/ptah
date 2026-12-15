@@ -1,6 +1,10 @@
 package schemacensus
 
-import "slices"
+import (
+	"slices"
+
+	"ptah.run/internal/mssqlkey"
+)
 
 // RecordedLoss is a set of census fixtures whose round trip is known to plan
 // a change, and why: every fixture, on every dialect, in every direction
@@ -195,6 +199,9 @@ func alternates() map[string][]any {
 		// Another mode is valid only without an OFFSET; the AFTER fixture
 		// changes to EVERY.
 		"chschema.Schedule.Mode": {"EVERY"},
+		// A key layout facet requires a valid keyword. Change NONCLUSTERED
+		// to CLUSTERED to measure an explicit layout change in both directions.
+		"mssqlkey.Clustering.Layout": {mssqlkey.Clustered},
 		// A role setting's value is SQL the owner reads, so a suffix makes it
 		// text no statement may carry; another value of each setting is a
 		// change it can plan.

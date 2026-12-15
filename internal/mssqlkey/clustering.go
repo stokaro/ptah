@@ -15,7 +15,9 @@ import (
 	"ptah.run/engine"
 )
 
-const owner = "ptah.run/" + platform.SQLServer
+// Owner is the SQL Server provider's codec namespace.
+const Owner = "ptah.run/" + platform.SQLServer
+
 const layoutMetric = "sqlserver_key_clustering"
 
 // Kind identifies the rowstore clustering of a primary or unique key.
@@ -111,8 +113,8 @@ func (service) ConvertFeatures(ctx context.Context, request schemaext.Conversion
 	return values, ctx.Err()
 }
 
-// Register adds key layout codecs and source readers to the SQL Server provider.
-func Register(provider *engine.Provider) {
+// Codecs returns the desired and observed SQL Server key layout codecs.
+func Codecs() []schemaext.Codec {
 	codecs := make([]schemaext.Codec, 0, 2)
 	for _, representation := range []schemaext.Representation{schemaext.Desired, schemaext.Observed} {
 		codecs = append(codecs, schemaext.ModelCodec[*Clustering]{
@@ -125,7 +127,12 @@ func Register(provider *engine.Provider) {
 			Validate: validate,
 		}.Codec())
 	}
-	provider.Codecs = append(provider.Codecs, codecs...)
+	return codecs
+}
+
+// Register adds key layout codecs and source readers to the SQL Server provider.
+func Register(provider *engine.Provider) {
+	provider.Codecs = append(provider.Codecs, Codecs()...)
 	provider.Conversions = append(provider.Conversions, engine.Conversion{
 		Target: platform.SQLServer, Kinds: []schemaext.Kind{Kind}, Service: service{},
 	})
@@ -149,7 +156,7 @@ func Register(provider *engine.Provider) {
 
 func sqlExtension() sqlext.Extension {
 	return sqlext.Extension{
-		Owner: owner, Targets: []string{platform.SQLServer}, Facets: []schemaext.Kind{Kind}, Parser: service{},
+		Owner: Owner, Targets: []string{platform.SQLServer}, Facets: []schemaext.Kind{Kind}, Parser: service{},
 		Patterns: []sqlext.Pattern{
 			{Name: Clustered, Site: sqlext.KeyModifier, Words: []string{Clustered}, Targeted: true},
 			{Name: Nonclustered, Site: sqlext.KeyModifier, Words: []string{Nonclustered}, Targeted: true},

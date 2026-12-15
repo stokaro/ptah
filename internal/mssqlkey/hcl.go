@@ -12,7 +12,7 @@ import (
 const nonclusteredAttr = "nonclustered"
 
 func hclExtension() hclext.Extension {
-	extension := hclext.Extension{Owner: owner, Kinds: []schemaext.Kind{Kind}, Decoder: service{}, Encoder: service{}}
+	extension := hclext.Extension{Owner: Owner, Kinds: []schemaext.Kind{Kind}, Decoder: service{}, Encoder: service{}}
 	for _, block := range []string{"primary_key", "unique", "constraint"} {
 		extension.Blocks = append(extension.Blocks, hclext.Block{
 			Type: block, Site: hclext.KeyAttributes, Dialects: []string{platform.SQLServer}, Unscoped: true,
