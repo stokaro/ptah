@@ -40,7 +40,7 @@ func TestComparisonRules_EachTargetRegistersItsOwnersRules(t *testing.T) {
 		"mariadb":     {"Indexes", "ForeignKeyIndexes", "GeneratedExpressions", "Routines"},
 		"clickhouse":  {"Checks", "IndexDefinitions", "GeneratedExpressions", "ViewQueries"},
 		"sqlite":      {"Indexes"},
-		"sqlserver":   {"IndexDefinitions", "IndexPredicates", "GeneratedExpressions", "Routines"},
+		"sqlserver":   {"Constraints", "IndexDefinitions", "IndexPredicates", "GeneratedExpressions", "Routines"},
 		"cockroachdb": {"Indexes", "Routines"},
 		"yugabytedb":  {"Indexes", "Routines"},
 		"oracle":      {"Routines"},

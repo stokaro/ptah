@@ -29,6 +29,8 @@ type Rules struct {
 	// Checks decides whether a declared CHECK and the held one are one
 	// constraint.
 	Checks Checks
+	// Constraints compares settings the target keeps on table constraints.
+	Constraints Constraints
 	// Indexes compares index definitions.
 	Indexes Indexes
 	// IndexDefinitions compares whole index definitions, in place of the
@@ -90,6 +92,16 @@ type Columns interface {
 	// and reports it as a literal, and false for a default that is no such
 	// literal. A column read back into a declaration carries that value.
 	DefaultValue(reported string) (value string, ok bool)
+}
+
+// Constraints compares settings an engine owns on its table constraints.
+type Constraints interface {
+	// OptionsChanged reports whether the declaration requires a rebuild of
+	// the held constraint, beyond what their common definitions require.
+	OptionsChanged(desired schemamodel.Constraint, current catalog.Constraint) bool
+	// Rebuild carries the held settings a declaration leaves unspecified
+	// into a rebuilt constraint on the same table.
+	Rebuild(desired schemamodel.Constraint, current catalog.Constraint) schemamodel.Constraint
 }
 
 // Indexes compares the index definitions of one target.

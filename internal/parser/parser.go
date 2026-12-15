@@ -4054,6 +4054,7 @@ func (p *Parser) namedSingleColumnPrimaryKey(
 	if err := p.expect(lexer.TokenIdentifier, "KEY"); err != nil {
 		return fmt.Errorf("expected KEY after PRIMARY: %w", err)
 	}
+	p.claimOwnerKeyModifier(table.Constraints[len(table.Constraints)-1])
 	return nil
 }
 
@@ -4096,6 +4097,7 @@ func (p *Parser) namedSingleColumnConstraint(
 			return err
 		}
 		constraint.NullsDistinct = nullsDistinct
+		p.claimOwnerKeyModifier(constraint)
 	}
 	table.AddConstraint(constraint)
 	return nil
@@ -4121,13 +4123,19 @@ func (p *Parser) handlePrimaryKeyOrInlineTableConstraint(table *ast.CreateTableN
 	if err := p.expect(lexer.TokenIdentifier, "KEY"); err != nil {
 		return false, fmt.Errorf("expected KEY after PRIMARY: %w", err)
 	}
+	constraint := &ast.ConstraintNode{Type: ast.PrimaryKeyConstraint}
+	modified := p.claimOwnerKeyModifier(constraint)
 	p.skipWhitespace()
 	if !p.current.MatchOperatorValue("(") {
-		column.SetPrimary()
+		if modified {
+			constraint.Columns = []string{column.Name}
+			table.AddConstraint(constraint)
+		} else {
+			column.SetPrimary()
+		}
 		return true, nil
 	}
 
-	constraint := &ast.ConstraintNode{Type: ast.PrimaryKeyConstraint}
 	if err := p.parseTableColumnList(constraint); err != nil {
 		return false, err
 	}
@@ -6965,6 +6973,9 @@ func (p *Parser) parseConstraintAfterName(constraint *ast.ConstraintNode) (*ast.
 		return nil, nil, err
 	}
 
+	if !isIndex && (constraint.Type == ast.PrimaryKeyConstraint || constraint.Type == ast.UniqueConstraint) {
+		p.claimOwnerKeyModifier(constraint)
+	}
 	p.skipWhitespace()
 	if !isIndex && p.opensKeyUsingIndex(constraint) {
 		return p.parseKeyUsingIndex(constraint)

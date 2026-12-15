@@ -29,6 +29,8 @@ import (
 // references are the [hclext.Ref] attributes the block writes, as written,
 // which are resolved once every table of the document is read.
 type ownerClaim struct {
+	key          *int
+	primaryKey   *int
 	materialized *int
 	routine      *int
 	field        *int
@@ -695,6 +697,20 @@ func (p *parser) addOwnerFacets(claim ownerClaim, facets schemaext.Facets) error
 	switch {
 	case facets.Len() == 0:
 		return nil
+	case claim.primaryKey != nil:
+		table := &p.db.Tables[*claim.primaryKey]
+		merged, err := table.PrimaryKeyFacets.Merge(facets)
+		if err != nil {
+			return p.blockError(claim.block, "primary key of %q: %v", table.Name, err)
+		}
+		table.PrimaryKeyFacets = merged
+	case claim.key != nil:
+		constraint := &p.db.Constraints[*claim.key]
+		merged, err := constraint.Facets.Merge(facets)
+		if err != nil {
+			return p.blockError(claim.block, "constraint %q: %v", constraint.Name, err)
+		}
+		constraint.Facets = merged
 	case claim.materialized != nil:
 		view := &p.db.MaterializedViews[*claim.materialized]
 		merged, err := view.Facets.Merge(facets)
@@ -850,5 +866,45 @@ func (p *parser) claimOwnerMaterializedView(block *hclsyntax.Block, position int
 	}
 	p.ownerClaims = append(p.ownerClaims, ownerClaim{block: block, materialized: new(position), index: -1, table: -1, references: references,
 		match: hclext.Match{Shape: shape, Claim: hclext.Claim{Block: block.Type, Name: view.Name, Attributes: values, At: blockAt(block), Range: blockRange(block)}}})
+	return nil
+}
+
+// rejectUnsupportedKeyAttrs allows attributes declared by a key's owner.
+func (p *parser) rejectUnsupportedKeyAttrs(block *hclsyntax.Block, allowed map[string]bool, label string) error {
+	if shape, owned := p.owners.Lookup(hclext.KeyAttributes, block.Type); owned {
+		for _, attribute := range shape.Block.Attributes {
+			if allowed[attribute.Name] {
+				return p.blockError(block, "owner attribute %q conflicts with a key attribute", attribute.Name)
+			}
+			allowed[attribute.Name] = true
+		}
+	}
+	return p.rejectUnsupportedAttrs(block, allowed, label)
+}
+
+// claimOwnerKey hands evaluated attributes to the selected key owner. A
+// primary_key block stores its facets on the table; a constraint block
+// stores them on the constraint it declares.
+func (p *parser) claimOwnerKey(block *hclsyntax.Block, table *schemamodel.Table, position int, name, kind string, columns []string) error {
+	shape, owned := p.owners.Lookup(hclext.KeyAttributes, block.Type)
+	if !owned {
+		return nil
+	}
+	values, references, err := p.ownerValues(block, shape, name)
+	if err != nil || len(values) == 0 && len(references) == 0 {
+		return err
+	}
+	claim := ownerClaim{block: block, index: -1, table: -1, references: references,
+		match: hclext.Match{Shape: shape, Claim: hclext.Claim{
+			Block: block.Type, Name: name, Attributes: values, At: blockAt(block), Range: blockRange(block),
+			Table: &hclext.Table{Schema: table.Schema, Name: table.Name, Struct: table.StructName},
+			Key:   &hclext.KeyContext{Type: kind, Columns: slices.Clone(columns)},
+		}}}
+	if block.Type == "primary_key" {
+		claim.primaryKey = new(position)
+	} else {
+		claim.key = new(position)
+	}
+	p.ownerClaims = append(p.ownerClaims, claim)
 	return nil
 }

@@ -8,6 +8,7 @@ import (
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
 )
 
@@ -42,11 +43,12 @@ func foreignKeysOverRemovedKeys(
 	dialect string,
 	semantics identifier.Semantics,
 	opts *config.CompareOptions,
+	rules schemacomparison.Constraints,
 ) map[tableMemberKey]bool {
 	if !comparisonOf(dialect).ForeignKeyHoldsItsKey {
 		return nil
 	}
-	keys := removedKeysOf(genConstraints, dbConstraints, database, diff, dialect, semantics, opts)
+	keys := removedKeysOf(genConstraints, dbConstraints, database, diff, dialect, semantics, opts, rules)
 	if len(keys) == 0 {
 		return nil
 	}
@@ -70,6 +72,7 @@ func removedKeysOf(
 	dialect string,
 	semantics identifier.Semantics,
 	opts *config.CompareOptions,
+	rules schemacomparison.Constraints,
 ) []removedKey {
 	var keys []removedKey
 	for constraintKey, dbConstraint := range dbConstraints {
@@ -77,7 +80,7 @@ func removedKeysOf(
 			continue
 		}
 		genConstraint, kept := genConstraints[constraintKey]
-		if !kept || constraintDefinitionsChanged(genConstraint, dbConstraint, dialect, semantics, opts) {
+		if !kept || constraintDefinitionsChanged(genConstraint, dbConstraint, dialect, semantics, opts, rules) {
 			keys = append(keys, removedKey{
 				table:   semantics.QualifiedTableIdentityKey(dbConstraint.QualifiedTableName()),
 				name:    dbConstraint.Name,

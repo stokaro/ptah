@@ -276,7 +276,7 @@ func validatePatterns(extension Extension) error {
 // [ColumnOption], [IndexOption], [ReferenceOption] and [RoutineOption].
 func FacetSite(site Site) bool {
 	switch site {
-	case ViewClause, TablePrefix, TableOption, ColumnOption, IndexOption, ReferenceOption, RoutineOption:
+	case ViewClause, TablePrefix, TableOption, ColumnOption, IndexOption, KeyModifier, ReferenceOption, RoutineOption:
 		return true
 	default:
 		return false
@@ -285,7 +285,7 @@ func FacetSite(site Site) bool {
 
 func knownSite(site Site) bool {
 	switch site {
-	case TableElement, AlterOperation, ViewClause, TablePrefix, TableOption, ColumnOption, IndexOption, ReferenceOption, RoutineOption, Statement:
+	case TableElement, AlterOperation, ViewClause, TablePrefix, TableOption, ColumnOption, IndexOption, KeyModifier, ReferenceOption, RoutineOption, Statement:
 		return true
 	default:
 		return false

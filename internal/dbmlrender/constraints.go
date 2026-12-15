@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/mssqlkey"
 )
 
 // Constraint types as the schema model spells them.
@@ -236,4 +237,22 @@ func countConstraint(counts map[string]int, constraint schemamodel.Constraint) {
 	if constraint.NullsDistinct != nil && !*constraint.NullsDistinct {
 		counts["NULLS NOT DISTINCT on keys"]++
 	}
+}
+
+// inlineUniqueColumn leaves a single-column key in the compact spelling its
+// generated name permits. A captured clustering facet keeps the key an
+// explicit constraint in SQL and HCL. DBML cannot write that layout, and
+// rendering it as an Indexes entry would also change the constraint into a
+// standalone index.
+func inlineUniqueColumn(table schemamodel.Table, constraint schemamodel.Constraint) string {
+	layout, _ := mssqlkey.Layout(constraint.Facets)
+	if layout == "" || !constraint.Facets.Without(mssqlkey.Kind).IsZero() ||
+		len(constraint.Columns) != 1 || constraint.Deferrable || constraint.NullsDistinct != nil {
+		return ""
+	}
+	column := constraint.Columns[0]
+	if constraint.Name == "" || constraint.Name == column || constraint.Name == table.Name+"_"+column+"_key" {
+		return column
+	}
+	return ""
 }

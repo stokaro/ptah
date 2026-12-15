@@ -72,6 +72,11 @@ const (
 	// or another ColumnOption pattern of the document's owners. Its [Value]
 	// carries the owner's facets of the column.
 	ColumnOption Site = "column-option"
+	// KeyModifier is a word after PRIMARY KEY or UNIQUE and before the
+	// parts of a table constraint, or after the keyword of a column key.
+	// Its span is the pattern's opening words. Its Value carries facets of
+	// the key constraint.
+	KeyModifier Site = "key-modifier"
 	// IndexOption is an option of a key after its parts: of a PRIMARY KEY,
 	// UNIQUE, KEY, INDEX, FULLTEXT or SPATIAL element of CREATE TABLE or of
 	// ALTER TABLE ADD, and of CREATE INDEX. It may stand inside a version
@@ -145,7 +150,7 @@ type Claim struct {
 	// Subject names the object the syntax belongs to, as the document
 	// writes it: the table of a table element, an ALTER TABLE operation or a
 	// table option, the view of a view clause, the column of a column option,
-	// and the key of an index option, empty for a key the document leaves
+	// and the key of an index option or key modifier, empty for a key the document leaves
 	// unnamed.
 	Subject string
 	// Text is the span's source text, its opening words included.

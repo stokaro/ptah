@@ -8,6 +8,7 @@ import (
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
 )
 
@@ -20,6 +21,7 @@ func renamedPrimaryKeys(
 	dbConstraints map[tableMemberKey]catalog.Constraint,
 	dialect string,
 	semantics identifier.Semantics,
+	rules schemacomparison.Constraints,
 ) map[tableMemberKey]schemamodel.Constraint {
 	if !comparisonOf(dialect).PrimaryKeyRenames {
 		return nil
@@ -35,7 +37,7 @@ func renamedPrimaryKeys(
 		identity := newQualifiedTableIdentity(declared.Table, semantics)
 		for liveKey, live := range dbConstraints {
 			if isPrimaryKey(live.Type) && newQualifiedTableIdentity(live.QualifiedTableName(), semantics) == identity &&
-				!primaryKeyConstraintChanged(declared, live, dialect, semantics) {
+				!primaryKeyConstraintChanged(declared, live, dialect, semantics) && (rules == nil || !rules.OptionsChanged(declared, live)) {
 				renamed[liveKey] = declared
 			}
 		}
@@ -53,8 +55,9 @@ func renamedConstraints(
 	dialect string,
 	checks map[string]config.CheckExpression,
 	semantics identifier.Semantics,
+	rules schemacomparison.Constraints,
 ) map[tableMemberKey]schemamodel.Constraint {
-	renamed := renamedPrimaryKeys(genConstraints, dbConstraints, dialect, semantics)
+	renamed := renamedPrimaryKeys(genConstraints, dbConstraints, dialect, semantics, rules)
 	checkRenames := renamedServerNamedChecks(genConstraints, dbConstraints, dialect, checks, semantics)
 	if len(checkRenames) == 0 {
 		return renamed

@@ -29,6 +29,7 @@ import (
 	"ptah.run/internal/builtindialects"
 	"ptah.run/internal/clickhousecomparison"
 	"ptah.run/internal/lintscan"
+	"ptah.run/internal/mssqlkey"
 	"ptah.run/internal/mssqlplacement"
 	"ptah.run/internal/mssqlroutineprep"
 	"ptah.run/internal/mysqlcomparison"
@@ -97,6 +98,7 @@ func New(additional ...engine.Provider) (*engine.Runtime, error) {
 			// only the read knows.
 			provider.Targets[0].Preparation = mssqlprepare.Service{}
 			registerSQLServerRoutineServices(&provider)
+			mssqlkey.Register(&provider)
 		}
 		if name == platform.Postgres {
 			provider.Targets[0].Constraints = pgproject.Constraints{}

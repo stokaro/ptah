@@ -58,6 +58,10 @@ const (
 	// index's type may select the owner's reading without any of the
 	// owner's attributes. Its [Declaration] carries facets of the index.
 	IndexAttributes Site = "index-attributes"
+	// KeyAttributes adds owner attributes to primary_key, unique, and
+	// constraint blocks inside a table. Declaration.Facets carries their
+	// settings. Claim.Key gives the constraint type and column names.
+	KeyAttributes Site = "key-attributes"
 	// TableAttributes adds owner attributes to the frontend's table block.
 	// The block's Type is "table" and Naming is empty. Every table is claimed;
 	// Claim.Table retains its identity and Declaration.Facets carries its settings.
@@ -245,8 +249,9 @@ type Block struct {
 	DeclaresType bool
 	// Dialects selects the targets whose declarations this shape reads.
 	// Empty, with Unscoped false, reads the block for every target. Scoped
-	// shapes may share a top-level block type when their dialects do not
-	// overlap. A scoped block reserves the dialect attribute for selection.
+	// shapes for top-level blocks and key attributes may share a type when
+	// their dialects do not overlap. A scoped top-level block reserves the
+	// dialect attribute for selection.
 	Dialects []string
 	// Unscoped also selects this shape when neither the caller nor the
 	// block names a dialect. At most one shape of a block type sets it, and
@@ -330,6 +335,8 @@ type Claim struct {
 	// Index is the index an [IndexAttributes] claim is about, whose name is
 	// Name, and nil for a claim at another site.
 	Index *Index
+	// Key is the constraint a [KeyAttributes] claim describes.
+	Key *KeyContext
 	// Table identifies an [InTable], [TableAttributes], [TablePlatform] or
 	// [ColumnAttributes] claim, and is nil for a claim at another site.
 	Table *Table
@@ -443,7 +450,7 @@ type Declaration struct {
 	// claim, or of its table, for an [InTable], [TableAttributes] or
 	// [TablePlatform] claim. Each
 	// facet has one of the extension's Kinds. RoutineAttributes,
-	// MaterializedViewAttributes and ColumnAttributes attach facets to their
+	// MaterializedViewAttributes, ColumnAttributes and KeyAttributes attach facets to their
 	// declared object.
 	Facets schemaext.Facets
 }
@@ -816,6 +823,8 @@ func extendedBlockTypes(site Site) (types []string, phrase string, found bool) {
 	switch site {
 	case IndexAttributes:
 		return []string{"index"}, `of type "index"`, true
+	case KeyAttributes:
+		return []string{"primary_key", "unique", "constraint"}, "a primary_key, unique, or constraint", true
 	case TableAttributes:
 		return []string{"table"}, "a table", true
 	case RoutineAttributes:

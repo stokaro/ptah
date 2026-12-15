@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqlschema"
+	"ptah.run/internal/mssqlkey"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlrunner"
 )
@@ -679,10 +680,11 @@ func (r *Reader) readConstraints(ctx context.Context) ([]catalog.Constraint, err
 // its own.
 func (r *Reader) readKeyConstraints(ctx context.Context) ([]catalog.Constraint, error) {
 	query := `
-		SELECT s.name, t.name, kc.name, kc.type_desc, kc.is_system_named, c.name, ic.key_ordinal
+		SELECT s.name, t.name, kc.name, kc.type_desc, kc.is_system_named, i.type_desc, c.name, ic.key_ordinal
 		FROM sys.key_constraints AS kc
 		JOIN sys.tables AS t ON t.object_id = kc.parent_object_id
 		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
+		JOIN sys.indexes AS i ON i.object_id = kc.parent_object_id AND i.index_id = kc.unique_index_id
 		JOIN sys.index_columns AS ic ON ic.object_id = kc.parent_object_id AND ic.index_id = kc.unique_index_id
 		JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
 		WHERE t.is_ms_shipped = 0
@@ -698,10 +700,10 @@ func (r *Reader) readKeyConstraints(ctx context.Context) ([]catalog.Constraint, 
 	byKey := make(map[catalogObjectKey]*catalog.Constraint)
 	var order []catalogObjectKey
 	for rows.Next() {
-		var schemaName, tableName, name, typeDesc, column string
+		var schemaName, tableName, name, typeDesc, layout, column string
 		var systemNamed bool
 		var ordinal int
-		if err := rows.Scan(&schemaName, &tableName, &name, &typeDesc, &systemNamed, &column, &ordinal); err != nil {
+		if err := rows.Scan(&schemaName, &tableName, &name, &typeDesc, &systemNamed, &layout, &column, &ordinal); err != nil {
 			return nil, err
 		}
 		key := catalogObjectKey{
@@ -717,6 +719,7 @@ func (r *Reader) readKeyConstraints(ctx context.Context) ([]catalog.Constraint, 
 			constraint = &catalog.Constraint{
 				Name: name, TableName: tableName, Schema: r.outputSchema(schemaName), Type: constraintType,
 				GeneratedName: systemNamed && constraintType == "PRIMARY KEY",
+				Facets:        mssqlkey.Facets(layout),
 			}
 			byKey[key] = constraint
 			order = append(order, key)

@@ -10,6 +10,7 @@ import (
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/constraintowner"
 	"ptah.run/internal/exprkey"
@@ -94,6 +95,19 @@ func ConstraintsWithSemantics(
 	opts *config.CompareOptions,
 	semantics identifier.Semantics,
 ) {
+	ConstraintsWithRules(desired, database, diff, opts, semantics, nil)
+}
+
+// ConstraintsWithRules compares constraints with the selected target's
+// rules for settings beyond the common definitions.
+func ConstraintsWithRules(
+	desired *schemamodel.Database,
+	database *catalog.Database,
+	diff *difftypes.SchemaDiff,
+	opts *config.CompareOptions,
+	semantics identifier.Semantics,
+	rules schemacomparison.Constraints,
+) {
 	dialect := ""
 	if opts != nil {
 		dialect = opts.Dialect
@@ -104,6 +118,7 @@ func ConstraintsWithSemantics(
 	for constraintKey, genConstraint := range genConstraints {
 		if _, exists := dbConstraints[constraintKey]; !exists {
 			genConstraint = addedPrimaryKeyPastHolders(genConstraint, desired, database, dialect, semantics)
+			genConstraint = inheritReplacedPrimaryKey(genConstraint, database.Constraints, semantics, rules)
 			diff.ConstraintsAdded = appendConstraintAddition(diff.ConstraintsAdded, genConstraint, semantics)
 			diff.ConstraintsDisabled = appendAddedDisabled(diff.ConstraintsDisabled, genConstraint)
 		}
@@ -122,14 +137,14 @@ func ConstraintsWithSemantics(
 		}
 	}
 
-	renamed := renamedConstraints(genConstraints, dbConstraints, dialect, checkExpressionsOf(opts), semantics)
+	renamed := renamedConstraints(genConstraints, dbConstraints, dialect, checkExpressionsOf(opts), semantics, rules)
 	markRenamedConstraints(diff.ConstraintsAdded, renamed, dbConstraints, semantics)
 
 	// Find modified constraints (constraints that exist in both but have different definitions)
-	underRemovedKey := foreignKeysOverRemovedKeys(genConstraints, constraintsLessRenames(dbConstraints, renamed), database, diff, dialect, semantics, opts)
+	underRemovedKey := foreignKeysOverRemovedKeys(genConstraints, constraintsLessRenames(dbConstraints, renamed), database, diff, dialect, semantics, opts, rules)
 	for constraintKey, genConstraint := range genConstraints {
 		if dbConstraint, exists := dbConstraints[constraintKey]; exists {
-			if constraintDefinitionsChanged(genConstraint, dbConstraint, dialect, semantics, opts) || underRemovedKey[constraintKey] {
+			if constraintDefinitionsChanged(genConstraint, dbConstraint, dialect, semantics, opts, rules) || underRemovedKey[constraintKey] {
 				if mariaDBColumnCheckChange(desired, database, diff, dbConstraint, &genConstraint, dialect, semantics) {
 					continue
 				}
@@ -137,6 +152,9 @@ func ConstraintsWithSemantics(
 				// In the future, we could add a ConstraintsModified field to SchemaDiff
 				diff.ConstraintsRemoved = appendConstraintRemoval(diff.ConstraintsRemoved, dbConstraint, database.Constraints, semantics)
 				diff.ForeignKeysRemovedWithTables = appendForeignKeyRemoval(diff.ForeignKeysRemovedWithTables, dbConstraint, semantics)
+				if rules != nil {
+					genConstraint = rules.Rebuild(genConstraint, dbConstraint)
+				}
 				diff.ConstraintsAdded = appendConstraintAddition(diff.ConstraintsAdded, addedPrimaryKeyNamed(genConstraint, desired, dialect, semantics), semantics)
 				diff.ConstraintsDisabled = appendAddedDisabled(diff.ConstraintsDisabled, genConstraint)
 				continue
@@ -592,9 +610,10 @@ func constraintDefinitionsChanged(
 	dialect string,
 	semantics identifier.Semantics,
 	opts *config.CompareOptions,
+	rules schemacomparison.Constraints,
 ) bool {
 	// Basic constraint type comparison
-	if genConstraint.Type != dbConstraint.Type {
+	if genConstraint.Type != dbConstraint.Type || (rules != nil && rules.OptionsChanged(genConstraint, dbConstraint)) {
 		return true
 	}
 

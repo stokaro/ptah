@@ -220,6 +220,15 @@ func (p *Planner) addNewTables(result []ast.Node, diff *difftypes.SchemaDiff) []
 		if key := slices.IndexFunc(creation.Constraints, isPrimaryKeyConstraint); key >= 0 {
 			astNode.AddConstraint(modelast.FromConstraint(creation.Constraints[key]))
 		}
+		// With the clustered UNIQUE in the CREATE, SQL Server assigns an
+		// unspecified primary key the remaining nonclustered layout.
+		if p.targetDialect() == platform.SQLServer {
+			for _, constraint := range creation.Constraints {
+				if constraint.Type == "UNIQUE" && clusteredConstraint(constraint.Type, constraint.Facets) {
+					astNode.AddConstraint(modelast.FromConstraint(constraint))
+				}
+			}
+		}
 		astNode.Indexes = append(astNode.Indexes, autoIncrement.insideNewTable(creation)...)
 		result = append(result, astNode)
 	}
@@ -2905,12 +2914,17 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// column its key instead; see [columnKeyHolders]. A removed constraint of
 	// another table that holds the name a CHECK of step 4.05 comes back under
 	// goes here too, on SQL Server, where constraint names are per schema.
+	clusteredHandover, err := p.clusteredKeysReleased(diff)
+	if err != nil {
+		return nil, err
+	}
 	nameHolders := keyrelease.Find(diff, p.targetDialect())
 	released := nameHolders.
 		With(keyrelease.PrimaryKeysUnderColumnChanges(diff, p.targetDialect())).
 		With(keyrelease.UnderColumnDrops(diff, p.targetDialect())).
 		With(keyrelease.UnderColumnKeys(diff, p.targetDialect())).
 		With(p.primaryKeysUnderColumnDrops(diff)).
+		With(clusteredHandover).
 		With(keyrelease.Releases{Constraints: checks.holders})
 	uniquesRebuilt := p.uniquesRebuiltAsIndexes(diff, released)
 	released = released.With(keyrelease.NamesIndexesTake(diff, p.targetDialect()).Without(uniquesRebuilt))
@@ -3378,9 +3392,21 @@ func (p *Planner) addNewConstraints(
 	rebuiltIndexes := diff.IndexRemovalsRebuiltAsUniqueConstraints()
 	maps.DeleteFunc(rebuiltIndexes, released)
 	maps.DeleteFunc(state.indexesNamedByForeignKeys, released)
+	additions := diff.ConstraintsAdded
+	if p.targetDialect() == platform.SQLServer {
+		created := diff.TablesAdded.Names()
+		additions = slices.DeleteFunc(slices.Clone(additions), func(add difftypes.ConstraintAdditionInfo) bool {
+			inside := add.Type == "UNIQUE" && clusteredConstraint(add.Type, add.Facets) &&
+				objectlookup.Contains(created, add.TableName, state.semantics)
+			if inside {
+				state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
+			}
+			return inside
+		})
+	}
 	result = p.addNonForeignKeyConstraintsWithTables(
 		result,
-		diff.ConstraintsAdded,
+		additions,
 		state.removalByTableName,
 		state.handled,
 		state.droppedForModify,
@@ -3566,7 +3592,7 @@ func (p *Planner) addPrimaryKeyConstraintsWithTables(
 		}
 		primaryKey.Deferrable, primaryKey.Initially = add.Deferrable, add.Initially
 		primaryKey.UsingMethod = add.UsingMethod
-		primaryKey.Facets = add.Facets
+		primaryKey.Facets = p.primaryKeyFacetsForAddition(add, diff)
 		primaryKey.Comment = add.Comment
 		alter := withTakeovers(add.TableName, state.taken.drops(add.Replaces), &ast.AddConstraintOperation{Constraint: primaryKey})
 		if info, modified := state.removalByTableName[add.Identity]; modified {
@@ -3846,6 +3872,7 @@ func (p *Planner) constraintAdditionNode(add difftypes.ConstraintAdditionInfo) *
 		}
 		unique := ast.NewUniqueConstraint(name, add.Columns...)
 		unique.Deferrable, unique.Initially = add.Deferrable, add.Initially
+		unique.Facets = add.Facets
 		return unique
 	default:
 		return nil

@@ -87,7 +87,7 @@ func TestNewSet_RefusesInvalidBlockDialects(t *testing.T) {
 	}{
 		{"empty dialect", scopedShape([]string{" "}, false), `HCL block "domain" of example.org/a declares an empty dialect`},
 		{"no concrete dialect", scopedShape(nil, true), `HCL block "domain" of example.org/a selects unscoped declarations without a dialect`},
-		{"nested", hclext.Block{Site: hclext.InTable, Type: "domain", Dialects: []string{"oracle"}}, `HCL in-table block "domain" of example.org/a scopes its dialect, which only a top-level block does`},
+		{"nested", hclext.Block{Site: hclext.InTable, Type: "domain", Dialects: []string{"oracle"}}, `HCL in-table block "domain" of example.org/a scopes its dialect, which top-level blocks and key attributes support`},
 		{"reserved attribute", hclext.Block{Site: hclext.TopLevel, Type: "domain", Naming: hclext.SchemaAndName, Dialects: []string{"oracle"}, Attributes: []hclext.Attribute{{Name: "dialect", Kind: hclext.String}}}, `.*declares attribute "dialect" twice or as its naming's own`},
 	} {
 		t.Run(test.name, func(t *testing.T) {

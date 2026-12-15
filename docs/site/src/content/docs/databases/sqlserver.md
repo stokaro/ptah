@@ -224,6 +224,27 @@ SQL Server has no native enum object, so enum annotations render as
 [status] NVARCHAR(255) NOT NULL CHECK ([status] IN ('active', 'blocked'))
 ```
 
+## Primary key and unique constraint clustering
+
+In a SQL schema file, write `CLUSTERED` or `NONCLUSTERED` after
+`PRIMARY KEY` or `UNIQUE` in a `CREATE TABLE` or `ADD CONSTRAINT` clause. In HCL, `nonclustered = true` selects
+`NONCLUSTERED` and `nonclustered = false` selects `CLUSTERED`.
+
+```sql
+CREATE TABLE orders (
+    id int NOT NULL,
+    order_number int NOT NULL,
+    CONSTRAINT orders_pk PRIMARY KEY NONCLUSTERED (id),
+    CONSTRAINT orders_number_key UNIQUE CLUSTERED (order_number)
+);
+```
+
+SQL and HCL inspection preserve the layout of each key's backing rowstore
+index. A migration that changes a key's declared layout drops and rebuilds
+the key. The rollback restores the layout the catalog reported. A key whose
+declaration omits clustering keeps its observed layout during comparison.
+For a new key with no declared layout, SQL Server chooses the layout.
+
 ## Synonyms
 
 A synonym is an alias for another object, and it is the one schema object whose

@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
 )
 
@@ -34,6 +35,7 @@ func ConstraintComments(
 	opts *config.CompareOptions,
 	caps capability.Capabilities,
 	semantics identifier.Semantics,
+	rules schemacomparison.Constraints,
 ) {
 	if !caps.Has(capability.ConstraintComments) {
 		return
@@ -50,7 +52,7 @@ func ConstraintComments(
 		if _, stated := declared[key]; !stated || !exists {
 			continue
 		}
-		if constraintDefinitionsChanged(genConstraint, dbConstraint, dialect, semantics, opts) {
+		if constraintDefinitionsChanged(genConstraint, dbConstraint, dialect, semantics, opts, rules) {
 			continue
 		}
 		desiredComment := strings.TrimSpace(genConstraint.Comment)

@@ -1078,7 +1078,11 @@ func (r *renderer) renderPrimaryKey(slot ownerSlot, table schemamodel.Table, fie
 		return
 	}
 	columns := primaryKeyColumns(table, fields)
-	r.line("  primary_key {")
+	if table.PrimaryKeyName != "" && !table.PrimaryKeyServerNamed {
+		r.linef(`  primary_key %s {`, quote(table.PrimaryKeyName))
+	} else {
+		r.line("  primary_key {")
+	}
 	if len(table.PrimaryKeyParts) > 0 && !simplePrimaryKeyParts(table.PrimaryKeyParts) {
 		for _, part := range table.PrimaryKeyParts {
 			r.line("    on {")
@@ -1108,6 +1112,7 @@ func (r *renderer) renderPrimaryKey(slot ownerSlot, table schemamodel.Table, fie
 	}
 	r.reportSlotLosses(primaryKeyPath(table), slot)
 	renderPrimaryKeyMethod(r, table.PrimaryKeyMethod)
+	r.slotOthers(2, slot, hclext.SlotKey)
 	r.line("  }")
 }
 
@@ -1123,13 +1128,13 @@ func renderPrimaryKeyMethod(r *renderer, method string) {
 // it loses, whichever block writes it.
 func (r *renderer) renderConstraint(slot ownerSlot, constraint schemamodel.Constraint) {
 	r.reportSlotLosses(constraintPath(constraint), slot)
-	if r.renderAtlasConstraint(constraint) {
+	if r.renderAtlasConstraint(slot, constraint) {
 		return
 	}
-	r.renderPtahConstraint(constraint)
+	r.renderPtahConstraint(slot, constraint)
 }
 
-func (r *renderer) renderAtlasConstraint(constraint schemamodel.Constraint) bool {
+func (r *renderer) renderAtlasConstraint(slot ownerSlot, constraint schemamodel.Constraint) bool {
 	switch strings.ToUpper(constraint.Type) {
 	case "CHECK":
 		if !atlasCheckConstraint(constraint) {
@@ -1159,6 +1164,7 @@ func (r *renderer) renderAtlasConstraint(constraint schemamodel.Constraint) bool
 		if constraint.WithoutOverlaps {
 			r.rawAttr(2, "without_overlaps", "true")
 		}
+		r.slotOthers(2, slot, hclext.SlotKey)
 		r.line("  }")
 		return true
 	case "FOREIGN KEY":
@@ -1190,6 +1196,7 @@ func (r *renderer) renderAtlasConstraint(constraint schemamodel.Constraint) bool
 		if constraint.WithoutOverlaps {
 			r.rawAttr(2, "without_overlaps", "true")
 		}
+		r.slotOthers(2, slot, hclext.SlotKey)
 		r.line("  }")
 		return true
 	default:
@@ -1197,7 +1204,7 @@ func (r *renderer) renderAtlasConstraint(constraint schemamodel.Constraint) bool
 	}
 }
 
-func (r *renderer) renderPtahConstraint(constraint schemamodel.Constraint) {
+func (r *renderer) renderPtahConstraint(slot ownerSlot, constraint schemamodel.Constraint) {
 	r.linef(`  constraint %s {`, quote(constraint.Name))
 	r.stringAttr(2, "type", constraint.Type)
 	r.stringAttr(2, "using", constraint.UsingMethod)
@@ -1225,6 +1232,7 @@ func (r *renderer) renderPtahConstraint(constraint schemamodel.Constraint) {
 	if constraint.Disabled {
 		r.rawAttr(2, "disabled", "true")
 	}
+	r.slotOthers(2, slot, hclext.SlotKey)
 	r.line("  }")
 }
 

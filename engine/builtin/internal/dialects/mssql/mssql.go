@@ -14,6 +14,7 @@ import (
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
 	"ptah.run/engine/builtin/internal/dialects/internal/grantrefusal"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewrefusal"
+	"ptah.run/internal/mssqlkey"
 	"ptah.run/internal/mssqlplacement"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/sqlserverexec"
@@ -1689,6 +1690,17 @@ func columnDeclaration(column *ast.ColumnNode) sqlservertype.Declaration {
 }
 
 func renderConstraint(constraint *ast.ConstraintNode) (string, error) {
+	layout, err := mssqlkey.Layout(constraint.Facets)
+	if err != nil {
+		return "", err
+	}
+	if layout != "" {
+		if constraint.Type != ast.PrimaryKeyConstraint && constraint.Type != ast.UniqueConstraint {
+			return "", fmt.Errorf("SQL Server clustering is only available on a primary key or UNIQUE constraint")
+		}
+		layout = " " + layout
+	}
+
 	switch constraint.Type {
 	case ast.PrimaryKeyConstraint:
 		// The name, where one was given. SQL Server keeps it: a named key is
@@ -1705,13 +1717,13 @@ func renderConstraint(constraint *ast.ConstraintNode) (string, error) {
 		if constraint.Name != "" {
 			prefix += "CONSTRAINT " + escapeIdentifier(constraint.Name) + " "
 		}
-		return prefix + "PRIMARY KEY (" + renderConstraintColumns(constraint) + ")", nil
+		return prefix + "PRIMARY KEY" + layout + " (" + renderConstraintColumns(constraint) + ")", nil
 	case ast.UniqueConstraint:
 		prefix := "  "
 		if constraint.Name != "" {
 			prefix += "CONSTRAINT " + escapeIdentifier(constraint.Name) + " "
 		}
-		return prefix + "UNIQUE (" + renderConstraintColumns(constraint) + ")", nil
+		return prefix + "UNIQUE" + layout + " (" + renderConstraintColumns(constraint) + ")", nil
 	case ast.ForeignKeyConstraint:
 		if constraint.Reference == nil {
 			return "", fmt.Errorf("foreign key constraint missing reference")
