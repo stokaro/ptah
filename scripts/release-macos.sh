@@ -49,6 +49,7 @@ stage() {
 
 sign_binaries() {
 	local directory=$1 secret arch name binary unsigned_hash signed_hash signature receipt attempt
+	local submission_id submission_status command_status=0
 	local -a records signed_binaries
 	require_tag
 	for secret in APPLE_API_ISSUER_ID APPLE_API_KEY APPLE_API_KEY_ID \
@@ -111,8 +112,13 @@ sign_binaries() {
 	receipt="$signing_tmp/receipt.json"
 	xcrun notarytool submit "$signing_tmp/submission.zip" --wait --timeout 30m --output-format json \
 		--key "$signing_tmp/api-key.p8" --key-id "$APPLE_API_KEY_ID" \
-		--issuer "$APPLE_API_ISSUER_ID" > "$receipt"
-	jq -e '.status == "Accepted"' "$receipt" >/dev/null ||
+		--issuer "$APPLE_API_ISSUER_ID" > "$receipt" || command_status=$?
+	submission_id="$(jq -er '.id | select(test("^[0-9A-Fa-f-]{36}$"))' "$receipt")" ||
+		fail "Apple did not return a notarization submission ID"
+	submission_status="$(jq -er '.status | select(test("^[A-Za-z ]+$"))' "$receipt")" ||
+		fail "Apple did not return a valid status for submission $submission_id"
+	printf 'Apple notarization submission %s (%s)\n' "$submission_id" "$submission_status"
+	[[ $command_status == 0 && $submission_status == Accepted ]] ||
 		fail "Apple did not accept the macOS binary submission"
 	# The online tickets can take time to reach Gatekeeper after acceptance.
 	for attempt in 1 2 3 4 5 6; do

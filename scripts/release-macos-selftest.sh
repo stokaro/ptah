@@ -58,7 +58,7 @@ case "${0##*/}" in
 	ditto) ;;
 	xcrun)
 		[[ $1 == notarytool && $2 == submit ]]
-		printf '{"status":"%s"}\n' "${FIXTURE_NOTARY_STATUS:-Accepted}"
+		printf '{"id":"00000000-0000-0000-0000-000000000001","status":"%s"}\n' "${FIXTURE_NOTARY_STATUS:-Accepted}"
 		;;
 	*) exit 1 ;;
 esac
