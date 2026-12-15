@@ -6099,6 +6099,7 @@ func (p *Parser) handleTableConstraintPrimaryKey(constraint *ast.ConstraintNode)
 		p.skipWhitespace()
 		constraint.UsingMethod = p.readIndexAccessMethod()
 	}
+	p.claimOwnerKeyModifier(constraint)
 	return nil
 }
 
@@ -6132,6 +6133,7 @@ func (p *Parser) handleTableConstraintUnique(constraint *ast.ConstraintNode) err
 	}
 	p.indexAccessMethod = p.readIndexAccessMethod()
 	constraint.Type = ast.UniqueConstraint
+	p.claimOwnerKeyModifier(constraint)
 
 	return nil
 }
@@ -6973,9 +6975,6 @@ func (p *Parser) parseConstraintAfterName(constraint *ast.ConstraintNode) (*ast.
 		return nil, nil, err
 	}
 
-	if !isIndex && (constraint.Type == ast.PrimaryKeyConstraint || constraint.Type == ast.UniqueConstraint) {
-		p.claimOwnerKeyModifier(constraint)
-	}
 	p.skipWhitespace()
 	if !isIndex && p.opensKeyUsingIndex(constraint) {
 		return p.parseKeyUsingIndex(constraint)

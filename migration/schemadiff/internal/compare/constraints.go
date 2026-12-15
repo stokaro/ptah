@@ -152,9 +152,7 @@ func ConstraintsWithRules(
 				// In the future, we could add a ConstraintsModified field to SchemaDiff
 				diff.ConstraintsRemoved = appendConstraintRemoval(diff.ConstraintsRemoved, dbConstraint, database.Constraints, semantics)
 				diff.ForeignKeysRemovedWithTables = appendForeignKeyRemoval(diff.ForeignKeysRemovedWithTables, dbConstraint, semantics)
-				if rules != nil {
-					genConstraint = rules.Rebuild(genConstraint, dbConstraint)
-				}
+				genConstraint = rebuildConstraint(genConstraint, dbConstraint, rules)
 				diff.ConstraintsAdded = appendConstraintAddition(diff.ConstraintsAdded, addedPrimaryKeyNamed(genConstraint, desired, dialect, semantics), semantics)
 				diff.ConstraintsDisabled = appendAddedDisabled(diff.ConstraintsDisabled, genConstraint)
 				continue
@@ -903,4 +901,13 @@ func lastOf(columns []string) []string {
 		return nil
 	}
 	return columns[len(columns)-1:]
+}
+
+// rebuildConstraint keeps the target's observed settings where the
+// declaration asks for no change to them.
+func rebuildConstraint(desired schemamodel.Constraint, current catalog.Constraint, rules schemacomparison.Constraints) schemamodel.Constraint {
+	if rules != nil {
+		return rules.Rebuild(desired, current)
+	}
+	return desired
 }

@@ -33,8 +33,8 @@ func (p *Planner) clusteredKeysReleased(diff *difftypes.SchemaDiff) (keyrelease.
 	}
 	for _, observed := range diff.ObservedConstraintHosts {
 		table := observed.Table.QualifiedName()
-		added := tables[semantics.QualifiedTableIdentityKey(table)]
-		if added == "" {
+		added, found := tables[semantics.QualifiedTableIdentityKey(table)]
+		if !found {
 			continue
 		}
 		constraints, err := clusteredConstraintRemovals(diff, observed, added, semantics)
@@ -55,7 +55,7 @@ func clusteredKeyAdditions(diff *difftypes.SchemaDiff, semantics identifier.Sema
 	tables := make(map[string]string)
 	record := func(table, name string) error {
 		key := semantics.QualifiedTableIdentityKey(table)
-		if prior := tables[key]; prior != "" {
+		if prior, found := tables[key]; found {
 			return clusteringConflict(table, name, prior)
 		}
 		tables[key] = name
@@ -154,4 +154,19 @@ func (p *Planner) primaryKeyFacetsForAddition(add difftypes.ConstraintAdditionIn
 		}
 	}
 	return add.Facets
+}
+
+// addedClusteredIndexTables names tables whose separately created clustered
+// index needs the clustered slot left free by CREATE TABLE.
+func (p *Planner) addedClusteredIndexTables(diff *difftypes.SchemaDiff, semantics identifier.Semantics) map[string]bool {
+	if p.targetDialect() != platform.SQLServer || len(diff.TablesAdded) == 0 {
+		return nil
+	}
+	tables := make(map[string]bool)
+	for _, add := range diff.IndexesAdded {
+		if strings.EqualFold(add.Index.Type, mssqlkey.Clustered) {
+			tables[semantics.QualifiedTableIdentityKey(add.TableName)] = true
+		}
+	}
+	return tables
 }

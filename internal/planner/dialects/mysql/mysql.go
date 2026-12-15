@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/modelast"
+	"ptah.run/internal/mssqlkey"
 	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/oraclecollation"
 	"ptah.run/internal/planner/columnchange"
@@ -211,6 +212,8 @@ func (p *Planner) addNewTables(result []ast.Node, diff *difftypes.SchemaDiff) []
 	// ordering rules read the same three plus the document's dependency map,
 	// which travels too (stokaro/ptah#2315).
 	creations := diff.TablesAdded.Qualified(diff.DeclaredUserTypes, p.targetDialect()).InDependencyOrder()
+	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	clusteredIndexes := p.addedClusteredIndexTables(diff, semantics)
 	autoIncrement := p.autoIncrementKeysOf(diff)
 	for _, creation := range creations {
 		astNode := modelast.FromTableWithConstraints(creation.Table, creation.Fields, creation.Enums, p.targetDialect(), creation.Constraints)
@@ -228,6 +231,9 @@ func (p *Planner) addNewTables(result []ast.Node, diff *difftypes.SchemaDiff) []
 					astNode.AddConstraint(modelast.FromConstraint(constraint))
 				}
 			}
+		}
+		if clusteredIndexes[semantics.QualifiedTableIdentityKey(creation.Name)] {
+			mssqlkey.KeepClusteredIndexSlot(astNode)
 		}
 		astNode.Indexes = append(astNode.Indexes, autoIncrement.insideNewTable(creation)...)
 		result = append(result, astNode)
@@ -2694,6 +2700,30 @@ func (p *Planner) refuseUnplannableChanges(diff *difftypes.SchemaDiff) error {
 	return schemaprecondition.RefuseSerialSequenceChanges(p.targetDialect(), diff)
 }
 
+// validateMigrationDiff admits the diff and resolves the constraint and index
+// identities before a planning step uses them.
+func (p *Planner) validateMigrationDiff(diff *difftypes.SchemaDiff) (keyrelease.Releases, error) {
+	if err := p.refuseUnplannableChanges(diff); err != nil {
+		return keyrelease.Releases{}, err
+	}
+	// One fold, at the door, beside the index resolver that has always been
+	// here. A diff the comparator produced arrives with its identities
+	// resolved; one an embedder built by hand does not, and the zero identity
+	// is a single key -- every such constraint would pair with every other
+	// (stokaro/ptah#1663).
+	constraintscope.Normalize(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))
+	// The identity check alone. Nothing is resolved: an addition carries its
+	// own declaration (stokaro/ptah#2315).
+	if err := indexscope.ValidateDiffWithSemantics(
+		p.targetDialect(),
+		diff.EffectiveIdentifierSemantics(p.targetDialect()),
+		diff,
+	); err != nil {
+		return keyrelease.Releases{}, err
+	}
+	return p.clusteredKeysReleased(diff)
+}
+
 // GenerateMigrationAST generates MySQL-specific migration AST statements from schema differences.
 //
 // This method transforms the schema differences captured in the SchemaDiff into executable
@@ -2782,26 +2812,11 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		}
 	}()
 
-	if err := p.refuseUnplannableChanges(diff); err != nil {
+	clusteredHandover, err := p.validateMigrationDiff(diff)
+	if err != nil {
 		return nil, err
 	}
 	var result []ast.Node
-	// One fold, at the door, beside the index resolver that has always been
-	// here. A diff the comparator produced arrives with its identities
-	// resolved; one an embedder built by hand does not, and the zero identity
-	// is a single key -- every such constraint would pair with every other
-	// (stokaro/ptah#1663).
-	constraintscope.Normalize(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))
-	// The identity check alone. Nothing is resolved: an addition carries its
-	// own declaration (stokaro/ptah#2315).
-	if err := indexscope.ValidateDiffWithSemantics(
-		p.targetDialect(),
-		diff.EffectiveIdentifierSemantics(p.targetDialect()),
-		diff,
-	); err != nil {
-		return nil, err
-	}
-	var err error
 
 	if err := p.rejectUniqueIncludeConstraints(diff); err != nil {
 		return nil, err
@@ -2914,10 +2929,6 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// column its key instead; see [columnKeyHolders]. A removed constraint of
 	// another table that holds the name a CHECK of step 4.05 comes back under
 	// goes here too, on SQL Server, where constraint names are per schema.
-	clusteredHandover, err := p.clusteredKeysReleased(diff)
-	if err != nil {
-		return nil, err
-	}
 	nameHolders := keyrelease.Find(diff, p.targetDialect())
 	released := nameHolders.
 		With(keyrelease.PrimaryKeysUnderColumnChanges(diff, p.targetDialect())).

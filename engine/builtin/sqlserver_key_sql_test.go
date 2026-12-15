@@ -15,22 +15,30 @@ import (
 
 func TestSQLServerKeyClustering_ReadsCreateAndAlter(t *testing.T) {
 	tests := []struct {
-		name, source, primary, unique string
+		name, source, primary, secondary string
 	}{
 		{
 			name: "column constraints",
 			source: "CREATE TABLE u (id int NOT NULL PRIMARY KEY /* physical layout */ NONCLUSTERED, " +
 				"m int CONSTRAINT u_m UNIQUE CLUSTERED);",
-			primary: "PRIMARY KEY NONCLUSTERED ([id])",
-			unique:  "CONSTRAINT [u_m] UNIQUE CLUSTERED ([m])",
+			primary:   "PRIMARY KEY NONCLUSTERED ([id])",
+			secondary: "CONSTRAINT [u_m] UNIQUE CLUSTERED ([m])",
 		},
 		{
 			name: "alter table",
 			source: "CREATE TABLE u (id int NOT NULL, m int); " +
 				"ALTER TABLE u ADD CONSTRAINT u_pk PRIMARY KEY NONCLUSTERED (id); " +
 				"ALTER TABLE u ADD CONSTRAINT u_m UNIQUE CLUSTERED (m);",
-			primary: "CONSTRAINT [u_pk] PRIMARY KEY NONCLUSTERED ([id])",
-			unique:  "CONSTRAINT [u_m] UNIQUE CLUSTERED ([m])",
+			primary:   "CONSTRAINT [u_pk] PRIMARY KEY NONCLUSTERED ([id])",
+			secondary: "CONSTRAINT [u_m] UNIQUE CLUSTERED ([m])",
+		},
+		{
+			name: "fresh table with a standalone clustered index",
+			source: "CREATE TABLE u (id int NOT NULL, m int); " +
+				"CREATE CLUSTERED INDEX u_ix ON u (m); " +
+				"ALTER TABLE u ADD CONSTRAINT u_pk PRIMARY KEY (id);",
+			primary:   "CONSTRAINT [u_pk] PRIMARY KEY NONCLUSTERED ([id])",
+			secondary: "CREATE CLUSTERED INDEX [u_ix] ON [u] ([m])",
 		},
 	}
 	for _, test := range tests {
@@ -44,7 +52,7 @@ func TestSQLServerKeyClustering_ReadsCreateAndAlter(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(omissions, qt.HasLen, 0)
 			c.Assert(strings.Join(sql, "\n"), qt.Contains, test.primary)
-			c.Assert(strings.Join(sql, "\n"), qt.Contains, test.unique)
+			c.Assert(strings.Join(sql, "\n"), qt.Contains, test.secondary)
 		})
 	}
 }

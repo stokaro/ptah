@@ -92,18 +92,37 @@ func TestSQLServerKeyClustering_Migration(t *testing.T) {
 	}
 }
 
-// The explicit clustered UNIQUE determines the remaining layout when the
-// primary key in the same declaration omits it.
+// A clustered key or standalone index determines the remaining layout
+// when the primary key of a new table omits it.
 func TestSQLServerKeyClustering_Default(t *testing.T) {
-	c := qt.New(t)
-	database := sqlServerTableOf(c)
-	document := sqlServerSchemaFile(c,
-		"CREATE TABLE u (id int NOT NULL, m int NOT NULL, "+
-			"CONSTRAINT u_pk PRIMARY KEY (id), CONSTRAINT u_m UNIQUE CLUSTERED (m));")
-	applied := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database,
-		"--schema-file", document, "--auto-approve")
-	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
-	c.Assert(keyLayouts(c, database), qt.DeepEquals, []string{"u_m CLUSTERED", "u_pk NONCLUSTERED"})
+	tests := []struct {
+		name, source string
+		want         []string
+	}{
+		{
+			name: "clustered unique",
+			source: "CREATE TABLE u (id int NOT NULL, m int NOT NULL, " +
+				"CONSTRAINT u_pk PRIMARY KEY (id), CONSTRAINT u_m UNIQUE CLUSTERED (m));",
+			want: []string{"u_m CLUSTERED", "u_pk NONCLUSTERED"},
+		},
+		{
+			name: "standalone clustered index",
+			source: "CREATE TABLE u (id int NOT NULL, m int NOT NULL); " +
+				"CREATE CLUSTERED INDEX u_ix ON u (m); ALTER TABLE u ADD CONSTRAINT u_pk PRIMARY KEY (id);",
+			want: []string{"u_ix CLUSTERED", "u_pk NONCLUSTERED"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := sqlServerTableOf(c)
+			document := sqlServerSchemaFile(c, test.source)
+			applied := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database,
+				"--schema-file", document, "--auto-approve")
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(keyLayouts(c, database), qt.DeepEquals, test.want)
+		})
+	}
 }
 
 // A standalone clustered rowstore index and a clustered key share the same

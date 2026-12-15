@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"ptah.run/core/ast"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
@@ -187,4 +188,27 @@ func (service) ReportValues(ctx context.Context, request schemaext.ReportingRequ
 		reports[i] = schemaext.ValueReport{Kind: Kind, Counts: []schemaext.MetricCount{{Name: layoutMetric, Value: 1}}}
 	}
 	return reports, ctx.Err()
+}
+
+// KeepClusteredIndexSlot gives an unspecified primary key the remaining
+// layout when a new table's clustered index is created separately.
+func KeepClusteredIndexSlot(table *ast.CreateTableNode) {
+	for _, key := range table.Constraints {
+		if key.Type == ast.PrimaryKeyConstraint {
+			if key.Facets.IsZero() {
+				key.Facets = Facets(Nonclustered)
+			}
+			return
+		}
+	}
+	for _, column := range table.Columns {
+		if column.Primary && !column.Unique {
+			column.Primary = false
+			column.SetNotNull()
+			key := ast.NewPrimaryKeyConstraint(column.Name)
+			key.Facets = Facets(Nonclustered)
+			table.AddConstraint(key)
+			return
+		}
+	}
 }
