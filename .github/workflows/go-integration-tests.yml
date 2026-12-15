@@ -597,11 +597,16 @@ jobs:
       # the container connects to the host's port 1433 by the bridge gateway,
       # so the port mapping and the server are measured together. A running
       # container, or a port the proxy already accepts, is not yet a server
-      # that answers. The deadline includes the image pull, so an attempt
-      # starts only while a minute of it is left.
+      # that answers. Pull the image first so registry latency leaves the full
+      # startup budget available. An attempt starts with at least a minute left.
       - name: Start SQL Server
+        env:
+          # renovate: datasource=docker depName=mcr.microsoft.com/mssql/server
+          SQLSERVER_IMAGE: >-
+            mcr.microsoft.com/mssql/server:2025-latest
         run: |
           password='P@ssw0rd-ptah-2026'
+          docker pull "$SQLSERVER_IMAGE"
           deadline=$((SECONDS + 600))
           for attempt in 1 2 3; do
             if [ "$((deadline - SECONDS))" -lt 60 ]; then
@@ -609,13 +614,12 @@ jobs:
               break
             fi
             docker rm --force ptah-sqlserver >/dev/null 2>&1 || true
-            # renovate: datasource=docker depName=mcr.microsoft.com/mssql/server
-            docker run --detach --name ptah-sqlserver \
+            docker run --pull=never --detach --name ptah-sqlserver \
               --publish 1433:1433 \
               --env ACCEPT_EULA=Y \
               --env MSSQL_PID=Developer \
               --env "MSSQL_SA_PASSWORD=$password" \
-              mcr.microsoft.com/mssql/server:2025-latest >/dev/null || {
+              "$SQLSERVER_IMAGE" >/dev/null || {
               echo "attempt $attempt: the container did not start"
               continue
             }
