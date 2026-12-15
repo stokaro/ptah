@@ -81,3 +81,13 @@ func TestSet_Limits_FailurePath(t *testing.T) {
 		c.Assert(limits, qt.IsNil)
 	})
 }
+
+func TestNewSet_RefusesLimitsWithoutAReader_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	_, err := sqlext.NewSet(sqlext.Extension{
+		Owner: "example.org/a", Targets: []string{"a"},
+		Header: []coverage.Kind{"secret"}, Limits: writes(coverage.Object{Kind: "secret"}),
+	})
+
+	c.Assert(err, qt.ErrorMatches, `SQL extension of example.org/a writes limits without a coverage reader and header kinds`)
+}

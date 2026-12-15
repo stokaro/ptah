@@ -148,6 +148,64 @@ func TestSchemaDiffRefusesAYAMLConstraintOnAnUndeclaredTableE2E(t *testing.T) {
 	}
 }
 
+// A pinned search path keeps table names bare in the plan. A constraint
+// attached through that schema must still bind to the table in both commands.
+func TestSchemaApplyAndDiffBindAQualifiedYAMLConstraintE2E(t *testing.T) {
+	c := qt.New(t)
+	adminURL := dbtarget.URL(t, dbtarget.PostgreSQL)
+	admin := postgresAdmin(c, adminURL)
+	dbURL := postgresDevURL(c, admin, adminURL)
+	dir := c.TempDir()
+	writeFiles(c, dir, yamlConstraintTableFiles)
+	qualified := strings.Replace(yamlConstraintTableFiles["declared.yaml"], "table: items", "table: public.items", 1)
+	writeFiles(c, dir, map[string]string{"qualified.yaml": qualified})
+	options := clirun.Options{Dir: dir}
+
+	diff := clirun.Run(c, clirun.Ptah, options,
+		"schema", "diff", "--from", "file://items.sql", "--to", "file://qualified.yaml", "--dev-url", dbURL)
+	c.Assert(diff.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", diff.Stdout, diff.Stderr))
+	c.Assert(diff.Stdout, qt.Contains, `ALTER TABLE "items" ADD CONSTRAINT "items_u" UNIQUE ("id")`)
+
+	applied := clirun.Run(c, clirun.Ptah, options,
+		"schema", "apply", "--db-url", dbURL, "--schema-file", "qualified.yaml", "--auto-approve")
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+	synced := clirun.Run(c, clirun.Ptah, options,
+		"schema", "diff", "--from", dbURL, "--to", "file://qualified.yaml")
+	c.Assert(synced.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", synced.Stdout, synced.Stderr))
+	c.Assert(synced.Stdout, qt.Contains, "Schemas are synced")
+}
+
+// Excluding a table cannot erase a typo in a separate constraint's owner.
+// The same validation applies to the starting and desired diff documents.
+func TestSchemaSelectionCannotHideAnOrphanYAMLConstraintE2E(t *testing.T) {
+	c := qt.New(t)
+	adminURL := dbtarget.URL(t, dbtarget.PostgreSQL)
+	dev := postgresDevURL(c, postgresAdmin(c, adminURL), adminURL)
+	dir := c.TempDir()
+	writeFiles(c, dir, yamlConstraintTableFiles)
+	options := clirun.Options{Dir: dir}
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "apply", args: []string{"apply", "--db-url", dev, "--schema-file", "nosuch.yaml", "--auto-approve"}},
+		{name: "diff from an orphan", args: []string{"diff", "--from", "file://nosuch.yaml", "--to", "file://declared.yaml", "--dev-url", dev}},
+		{name: "diff to an orphan", args: []string{"diff", "--from", "file://declared.yaml", "--to", "file://nosuch.yaml", "--dev-url", dev}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			args := append(append([]string{"schema"}, test.args...), "--exclude", "items")
+
+			run := clirun.Run(c, clirun.Ptah, options, args...)
+
+			c.Assert(run.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(run.Stderr, qt.Contains, yamlConstraintTableRefusal)
+			c.Assert(run.Stdout, qt.Equals, "")
+		})
+	}
+}
+
 // A migration generated without a shadow database refuses the constraint and
 // writes no file. Without the refusal it writes an up migration that fails at
 // `migrations up`, since nothing checks the statements before they are

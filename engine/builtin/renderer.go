@@ -1671,7 +1671,6 @@ func orderedCreateStatements(
 	if err != nil {
 		return nil, err
 	}
-	database = constraintsOnBareTables(database, dialect)
 	if err := validateConstraintTables(database, dialect); err != nil {
 		return nil, err
 	}
@@ -1719,7 +1718,7 @@ func prepareDatabaseForRendering(
 	if err != nil {
 		return schemamodel.Database{}, err
 	}
-	database = projected
+	database = schemaprep.BindQualifiedConstraintTables(projected, references.DefaultSchema)
 
 	prepared := *database
 	prepared.Tables = slices.Clone(database.Tables)
@@ -3335,37 +3334,6 @@ func validateConstraintTables(database schemamodel.Database, dialect string) err
 		}
 	}
 	return nil
-}
-
-// constraintsOnBareTables is database with each constraint that names a
-// table by the dialect's default schema pointed at the table declared under
-// that name without a schema, where the target puts it. A comparison against a
-// server places a bare table in the server's schema before it matches a
-// constraint, so without this a render refuses, or renders without, a
-// constraint on public.items beside a bare items that an apply of the same
-// file plans. A table declared in the default schema by name keeps its
-// constraints, and a dialect with no default schema matches names as written.
-func constraintsOnBareTables(database schemamodel.Database, dialect string) schemamodel.Database {
-	described, _ := platform.Lookup(dialect)
-	if described.DefaultSchema == "" {
-		return database
-	}
-	declared := make(map[string]bool, len(database.Tables))
-	bare := make(map[string]string)
-	for _, table := range database.Tables {
-		declared[table.QualifiedName()] = true
-		if table.Schema == "" {
-			bare[schemamodel.QualifyTableName(described.DefaultSchema, table.Name)] = table.QualifiedName()
-		}
-	}
-	constraints := slices.Clone(database.Constraints)
-	for i, constraint := range constraints {
-		if name, found := bare[constraint.Table]; found && !declared[constraint.Table] {
-			constraints[i].Table = name
-		}
-	}
-	database.Constraints = constraints
-	return database
 }
 
 func isEmbeddedHelperStruct(embeddedFields []schemamodel.EmbeddedField, structName string) bool {

@@ -92,6 +92,8 @@ func TestGetOrderedCreateStatements_ConstraintTable_HappyPath(t *testing.T) {
 			want: `CONSTRAINT "items_c" PRIMARY KEY ("id")`},
 		{name: "the default schema beside a bare table on PostgreSQL", dialect: platform.Postgres, table: "public.items", kind: "PRIMARY KEY",
 			want: `CONSTRAINT "items_c" PRIMARY KEY ("id")`},
+		{name: "a quoted default schema and bare table on PostgreSQL", dialect: platform.Postgres, table: `'"public"."items"'`, kind: "PRIMARY KEY",
+			want: `CONSTRAINT "items_c" PRIMARY KEY ("id")`},
 		{name: "the default schema beside a bare table on SQL Server", dialect: platform.SQLServer, table: "dbo.items", kind: "UNIQUE",
 			want: `CONSTRAINT [items_c] UNIQUE ([id])`},
 	}
@@ -106,4 +108,33 @@ func TestGetOrderedCreateStatements_ConstraintTable_HappyPath(t *testing.T) {
 			c.Assert(statements, qt.Any(qt.Contains), test.want)
 		})
 	}
+}
+
+func TestGetOrderedCreateStatements_QualifiedForeignKeyOwner_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	database, err := yamlschema.Parse(c.Context(), yamlext.None(), []byte(`tables:
+  items:
+    columns:
+      id:
+        type: integer
+        primary: true
+  children:
+    columns:
+      item_id:
+        type: integer
+constraints:
+  child_item:
+    type: FOREIGN KEY
+    table: public.children
+    columns: [item_id]
+    foreign_table: items
+    foreign_column: id
+`))
+	c.Assert(err, qt.IsNil)
+
+	statements, err := builtin.GetOrderedCreateStatements(database, platform.Postgres)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(statements, qt.Any(qt.Contains), `ALTER TABLE "children" ADD CONSTRAINT "child_item" FOREIGN KEY ("item_id") REFERENCES "items"("id")`)
+	c.Assert(database.Constraints[0].Table, qt.Equals, "public.children")
 }

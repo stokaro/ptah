@@ -26,8 +26,7 @@ func constraintTables(second, kind, table, owner string) *schemamodel.Database {
 // A constraint naming its table as the schema declares it is accepted: by the
 // qualified name, by a bare name only one table carries, and by its struct
 // alone. A constraint naming no table is its struct's to place, whether or not
-// the struct declares a table, and a foreign key is the foreign key
-// validation's to answer.
+// the struct declares a table.
 func TestValidateConstraintTables_HappyPath(t *testing.T) {
 	tests := []struct {
 		name, second, kind, table, owner string
@@ -36,7 +35,7 @@ func TestValidateConstraintTables_HappyPath(t *testing.T) {
 		{name: "a bare name one table carries", kind: "UNIQUE", table: "items"},
 		{name: "the struct alone", kind: "PRIMARY KEY", owner: "Items"},
 		{name: "a struct that declares no table", kind: "UNIQUE", owner: "Helper"},
-		{name: "a foreign key", kind: "FOREIGN KEY", table: "nosuch"},
+		{name: "a foreign key", kind: "FOREIGN KEY", table: "app.items"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -73,6 +72,8 @@ func TestValidateConstraintTables_FailurePath(t *testing.T) {
 			wantErr: `constraint "items_c" names table "other.items", which the schema does not declare; .*`},
 		{name: "a bare name two schemas carry", second: "billing", kind: "UNIQUE", table: "items",
 			wantErr: `constraint "items_c" names table "items", which the schema does not declare; .*`},
+		{name: "a foreign key with no owning table", kind: "FOREIGN KEY", table: "nosuch",
+			wantErr: `invalid foreign key: constraint "items_c" has no owning table`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -371,9 +371,7 @@ func schemaInspectTemplateFuncs(report *SchemaInspectReport, files *[]SchemaInsp
 		"mermaid":   atlasSchemaInspectMermaid,
 		"dbml":      atlasSchemaInspectDBML,
 		"sql":       atlasSchemaInspectSQL,
-		"split": func(args ...any) (schemaInspectArchive, error) {
-			return atlasSchemaInspectSplit(report.defaultSchemaName(), report.coverageVocabulary(), report.hclOwners(), args...)
-		},
+		"split":     report.split,
 		"write": func(args ...any) (string, error) {
 			return atlasSchemaInspectWrite(files, args...)
 		},
@@ -420,6 +418,10 @@ func (r *SchemaInspectReport) hclOwners() hclext.Set {
 		return hclext.Set{}
 	}
 	return r.runtime.HCL()
+}
+
+func (r *SchemaInspectReport) readsSQLHeader(kind coverage.Kind) bool {
+	return r != nil && r.runtime != nil && r.runtime.SQL().ReadsHeader(r.info.Dialect, kind)
 }
 
 func (r *SchemaInspectReport) defaultSchemaName() string {

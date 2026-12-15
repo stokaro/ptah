@@ -225,6 +225,9 @@ func validateExtension(extension Extension) error {
 	if extension.Grammar != nil && len(extension.Patterns) > 0 {
 		return fmt.Errorf("SQL extension of %s declares patterns beside a grammar", extension.Owner)
 	}
+	if extension.Limits != nil && (extension.Coverage == nil || len(extension.Header) == 0) {
+		return fmt.Errorf("SQL extension of %s writes limits without a coverage reader and header kinds", extension.Owner)
+	}
 	for _, kind := range extension.Kinds {
 		if !kind.Valid() {
 			return fmt.Errorf("SQL extension of %s declares invalid object kind %q", extension.Owner, kind)

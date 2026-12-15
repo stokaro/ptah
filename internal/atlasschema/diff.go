@@ -54,6 +54,7 @@ import (
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
+	"ptah.run/internal/schemaselection"
 	"ptah.run/internal/schemavalidate"
 	"ptah.run/internal/servertarget"
 	"ptah.run/internal/sqlitevirtual"
@@ -734,9 +735,8 @@ func replaysCurrent(conn *dbschema.DatabaseConnection, fromState atlassource.Sta
 
 // scopedDiffSides prepares the two resolved sides for scoping: both are
 // narrowed on a dev server, the one-database rule reads the narrowed sides, the
-// documents' unqualified names are placed, and the indexes of each side read
-// from a document are checked on the placed names; see [placeDiffDocuments]
-// and [refuseDocumentIndexProblems].
+// documents' unqualified names are placed, and the constraint owners and
+// indexes of each document are checked before selection can hide them.
 func scopedDiffSides(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -760,6 +760,21 @@ func scopedDiffSides(
 	fromState, toState, err = placeDiffDocuments(ctx, conn, fromState, toState, dialect, devSource, devURL)
 	if err != nil {
 		return atlassource.State{}, atlassource.State{}, err
+	}
+	defaultSchema, _ := diffPatternScope(dialect, fromState, toState)
+	if fromState.DB == nil && toState.DB == nil {
+		if pinnedSchema, pinned := schemaselection.URLScope(devURL); pinned {
+			defaultSchema = pinnedSchema
+		}
+	}
+	for _, state := range []*atlassource.State{&fromState, &toState} {
+		if state.DB != nil {
+			continue
+		}
+		state.Schema = schemaprep.BindQualifiedConstraintTables(state.Schema, defaultSchema)
+		if err := schemaprep.ValidateConstraintTables(state.Schema); err != nil {
+			return atlassource.State{}, atlassource.State{}, fmt.Errorf("compare schemas: %w", err)
+		}
 	}
 	if err := refuseDocumentIndexProblems(resolver, dialect, fromState, toState); err != nil {
 		return atlassource.State{}, atlassource.State{}, err
@@ -1280,13 +1295,6 @@ func compareDiffSides(
 	runtime schemadiff.DatabaseRuntime,
 ) (*difftypes.SchemaDiff, schemadiff.Diagnostics, error) {
 	if conn == nil {
-		// The comparison against a server refuses a constraint naming a
-		// table desired does not declare; an offline one plans it, so the
-		// diff refuses it here by the same predicate rather than print an
-		// ALTER TABLE of a table neither side has.
-		if err := schemaprep.ValidateConstraintTables(desired); err != nil {
-			return nil, schemadiff.Diagnostics{}, fmt.Errorf("compare schemas: %w", err)
-		}
 		return schemadiff.CompareReportingUndecidedAdditionsFor(ctx, desired, current, opts, caps, runtime)
 	}
 	compared, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(ctx, conn, desired, current, opts, runtime)

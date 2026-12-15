@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
+	"ptah.run/core/hclext"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
@@ -75,12 +76,19 @@ func TestSchemaInspect_APostgreSQLReadKeepsItsTypeLimits(t *testing.T) {
 	}, qt.Commentf("output:\n%s", output.Text))
 }
 
-// rangeInspectReport is a PostgreSQL report holding the table items, whose
-// coverage of range types has knowledge.
+// sqlRangeInspectRuntime isolates SQL owner recognition in the split test.
+type sqlRangeInspectRuntime struct {
+	atlasreport.InspectRuntime
+}
+
+func (sqlRangeInspectRuntime) HCL() hclext.Set { return hclext.Set{} }
+
+// rangeInspectReport holds the table items and range coverage from a runtime
+// whose HCL readers do not recognize the SQL owner's header.
 func rangeInspectReport(c *qt.C, knowledge schemaext.Knowledge) *atlasreport.SchemaInspectReport {
 	c.Helper()
 	ranges := must.Must(pgtype.Coverage(pgtype.RangeKind, schemaext.Desired, knowledge, nil))
-	return newInspectReport(c,
+	report, err := atlasreport.NewSchemaInspectReport(c.Context(),
 		&schemamodel.Database{
 			Tables:          []schemamodel.Table{{StructName: "items", Name: "items"}},
 			Fields:          []schemamodel.Field{{StructName: "items", Name: "id", Type: "INTEGER", Primary: true}},
@@ -90,7 +98,10 @@ func rangeInspectReport(c *qt.C, knowledge schemaext.Knowledge) *atlasreport.Sch
 		catalog.ServerInfo{Dialect: platform.Postgres, Schema: "public"},
 		nil,
 		atlasreport.SchemaInspectReportOptions{},
+		sqlRangeInspectRuntime{InspectRuntime: inspectRuntime(c)},
 	)
+	c.Assert(err, qt.IsNil)
+	return report
 }
 
 // The SQL document of a read that does not describe range types carries the
@@ -106,6 +117,21 @@ func TestSchemaInspectSQLCarriesTheRangeLimit_HappyPath(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(sql, qt.Matches, `(?s)-- ptah:not-described range\n\nCREATE TABLE "items" .*`)
 	read, _, err := sqlschema.ReadWith(c.Context(), []byte(sql), platform.Postgres, nil,
+		sqlschema.Options{Owners: builtintest.Runtime().SQL()})
+	c.Assert(err, qt.IsNil)
+	whole := objectidentity.ID{Kind: objectidentity.Kind(pgtype.RangeKind)}
+	c.Assert(read.FeatureCoverage.Lookup(pgtype.RangeKind, whole).State, qt.Equals, schemaext.Uninspected)
+}
+
+func TestSchemaInspectSplitSQLCarriesTheRangeLimit_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	report := rangeInspectReport(c, schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the source has no range type syntax"})
+
+	output, err := atlasreport.RenderSchemaInspect(`{{ sql . | split "type" | write "out" }}`, report)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(output.Files, qt.HasLen, 1)
+	read, _, err := sqlschema.ReadWith(c.Context(), []byte(output.Files[0].Data), platform.Postgres, nil,
 		sqlschema.Options{Owners: builtintest.Runtime().SQL()})
 	c.Assert(err, qt.IsNil)
 	whole := objectidentity.ID{Kind: objectidentity.Kind(pgtype.RangeKind)}
