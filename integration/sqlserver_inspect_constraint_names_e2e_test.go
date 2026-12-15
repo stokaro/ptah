@@ -112,7 +112,8 @@ func TestSQLServerInspectedSQLKeepsAUnicodeDefaultE2E(t *testing.T) {
 
 	inspected := runPtahIn(c, "schema", "inspect", "--db-url", source, "--format", "sql")
 	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", inspected.Stderr))
-	c.Assert(inspected.Stdout, qt.Contains, "[code] NVARCHAR(5) DEFAULT N'日本'")
+	heldCollation := heldColumns(c, source, "SELECT collation_name FROM sys.columns WHERE object_id = OBJECT_ID('dbo.uni') AND name = 'code'")
+	c.Assert(inspected.Stdout, qt.Contains, "[code] NVARCHAR(5) COLLATE "+heldCollation+" DEFAULT N'日本'")
 	document := writeDeclaredSchemaFile(c, "schema.sql", inspected.Stdout)
 
 	planned := runPtahIn(c, "schema", "apply", "--db-url", source, "--dry-run", "--schema-file", document)

@@ -141,8 +141,8 @@ func TestSQLServerServerNamedKeyDescriptionE2E(t *testing.T) {
 	plan := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", description, "--dry-run")
 
 	c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
-	c.Assert(inspected.Stdout, qt.Contains, "[id] INT PRIMARY KEY")
-	c.Assert(inspected.Stdout, qt.Contains, "PRIMARY KEY ([a], [b])")
+	c.Assert(inspected.Stdout, qt.Contains, "PRIMARY KEY CLUSTERED ([id])")
+	c.Assert(inspected.Stdout, qt.Contains, "PRIMARY KEY CLUSTERED ([a], [b])")
 	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "_pkey")
 	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "PK__")
 	c.Assert(plan.ExitCode, qt.Equals, 0, historyComment(plan))

@@ -140,8 +140,8 @@ func TestApplySQLServerKeepsAServerNamedPrimaryKeyItsDescriptionDeclaresE2E(t *t
 
 	applied := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", file, "--auto-approve")
 
-	c.Assert(read.Stdout, qt.Contains, "CREATE TABLE [rich] (\n  [id] INT PRIMARY KEY\n);")
-	c.Assert(read.Stdout, qt.Contains, "CONSTRAINT [child_pkey] PRIMARY KEY")
+	c.Assert(read.Stdout, qt.Contains, "CREATE TABLE [rich] (\n  [id] INT NOT NULL,\n  PRIMARY KEY CLUSTERED ([id])\n);")
+	c.Assert(read.Stdout, qt.Contains, "CONSTRAINT [child_pkey] PRIMARY KEY CLUSTERED")
 	c.Assert(read.Stdout, qt.Not(qt.Contains), "rich_pkey")
 	c.Assert(read.Stdout, qt.Not(qt.Contains), "PK__")
 	c.Assert(applied.Stdout, qt.Not(qt.Contains), "sp_rename")
