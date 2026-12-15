@@ -50,18 +50,18 @@ func TestEncodeAnnotations_HappyPath(t *testing.T) {
 		{name: "a filter alone, scoped to SQL Server by default",
 			objects: []schemaext.Object{policyObject("dbo", mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{filter}})},
 			want: []annotation.EncodedDirective{{Directive: "ptah:schema:rls:policy", Placement: annotation.AfterPolicies, Table: &orders,
-				Attributes: []annotation.EncodedAttribute{{Name: "name", Value: "tenancy"}, {Name: "table", Value: "orders"},
+				Attributes: []annotation.EncodedAttribute{{Name: "name", Value: "tenancy"}, {Name: "table", Value: "dbo.orders"},
 					{Name: "using", Value: "[rls].[fn_read](tenant_id)"}}, Targets: []string{"sqlserver"}}}},
 		{name: "a filter beside two block predicates, the filter on the first",
 			objects: []schemaext.Object{policyObject("rls", mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{update, filter, insert}},
 				"sqlserver")},
 			want: []annotation.EncodedDirective{
 				{Directive: "ptah:schema:rls:policy", Placement: annotation.AfterPolicies, Table: &orders,
-					Attributes: []annotation.EncodedAttribute{{Name: "name", Value: "rls.tenancy"}, {Name: "table", Value: "orders"},
+					Attributes: []annotation.EncodedAttribute{{Name: "name", Value: "rls.tenancy"}, {Name: "table", Value: "dbo.orders"},
 						{Name: "for", Value: "INSERT"}, {Name: "using", Value: "[rls].[fn_read](tenant_id)"},
 						{Name: "with_check", Value: "[rls].[fn_read](tenant_id)"}}, Targets: []string{"sqlserver"}},
 				{Directive: "ptah:schema:rls:policy", Placement: annotation.AfterPolicies, Table: &orders,
-					Attributes: []annotation.EncodedAttribute{{Name: "name", Value: "rls.tenancy"}, {Name: "table", Value: "orders"},
+					Attributes: []annotation.EncodedAttribute{{Name: "name", Value: "rls.tenancy"}, {Name: "table", Value: "dbo.orders"},
 						{Name: "for", Value: "UPDATE"}, {Name: "with_check", Value: "[rls].[fn_read](region)"}}, Targets: []string{"sqlserver"}},
 			}},
 		{name: "a table in its own schema",
@@ -75,7 +75,7 @@ func TestEncodeAnnotations_HappyPath(t *testing.T) {
 					Operation: mssqlschema.AfterInsert}}})},
 			want: []annotation.EncodedDirective{
 				{Directive: "ptah:schema:rls:policy", Placement: annotation.AfterPolicies, Table: &orders,
-					Attributes: []annotation.EncodedAttribute{{Name: "name", Value: "rls.tenancy"}, {Name: "table", Value: "orders"},
+					Attributes: []annotation.EncodedAttribute{{Name: "name", Value: "rls.tenancy"}, {Name: "table", Value: "dbo.orders"},
 						{Name: "using", Value: "[rls].[fn_read](tenant_id)"}}, Targets: []string{"sqlserver"}},
 				{Directive: "ptah:schema:rls:policy", Placement: annotation.AfterPolicies, Table: &sales,
 					Attributes: []annotation.EncodedAttribute{{Name: "name", Value: "rls.tenancy"}, {Name: "table", Value: "sales.orders"},
@@ -94,6 +94,58 @@ func TestEncodeAnnotations_HappyPath(t *testing.T) {
 			c.Assert(result.Directives, qt.DeepEquals, test.want)
 		})
 	}
+}
+
+// TestEncodeAnnotations_RetainsPolicyQualification_HappyPath reads the
+// written annotations back for a table declared without a schema. The two
+// flags record whether each name is fixed or resolved on the server.
+func TestEncodeAnnotations_RetainsPolicyQualification_HappyPath(t *testing.T) {
+	tests := []struct {
+		name                              string
+		resolveTableSchema, resolveSchema bool
+	}{
+		{name: "an explicitly qualified policy and table"},
+		{name: "an explicitly qualified policy on a bare table", resolveTableSchema: true},
+		{name: "a bare policy on a bare table", resolveTableSchema: true, resolveSchema: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			tables := annotation.Tables{{Name: "orders", Struct: "Order"}}
+			policy := mssqlschema.DesiredSecurityPolicy{
+				ResolveTableSchema: test.resolveTableSchema, ResolveSchema: test.resolveSchema,
+				Predicates: []mssqlschema.Predicate{{Type: mssqlschema.Filter, Function: readFn, Arguments: []string{"tenant_id"}, Table: ordersTable}},
+			}
+			object := policyObject("dbo", policy)
+
+			encoded, err := encodeSecurityPolicies(c, annotation.EncodeRequest{Objects: []schemaext.Object{object}, Tables: tables})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(encoded.Directives, qt.HasLen, 1)
+			directive := encoded.Directives[0]
+			decoded := mssqlpolicysource.Annotations().File()
+			_, err = decoded.Decode(annotation.Declaration{
+				Directive: directive.Directive, Struct: directive.Table.Struct,
+				Attributes: policyDirectiveAttributes(directive), Targets: directive.Targets,
+			})
+			c.Assert(err, qt.IsNil)
+			result, err := decoded.Finish(tables)
+			c.Assert(err, qt.IsNil)
+			c.Assert(result, qt.HasLen, 1)
+			c.Assert(result[0].Object.Ref, qt.DeepEquals, object.Ref)
+			read := result[0].Object.Value.(*mssqlschema.DesiredSecurityPolicy)
+			c.Assert(read.ResolveTableSchema, qt.Equals, test.resolveTableSchema)
+			c.Assert(read.ResolveSchema, qt.Equals, test.resolveSchema)
+		})
+	}
+}
+
+func policyDirectiveAttributes(directive annotation.EncodedDirective) map[string]string {
+	attributes := make(map[string]string, len(directive.Attributes))
+	for _, attribute := range directive.Attributes {
+		attributes[attribute.Name] = attribute.Value
+	}
+	return attributes
 }
 
 func TestEncodeAnnotations_FailurePath(t *testing.T) {

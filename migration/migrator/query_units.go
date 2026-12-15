@@ -122,13 +122,20 @@ func migrationSplitter(conn *dbschema.DatabaseConnection) (migrationsplit.Splitt
 // verdicts come through its session (see [grammarFor] and
 // [Migrator.checkAssertionRule]), and the provider proves what a check reads
 // when it runs it. Nor does it take what a built-in engine reads of a rollback
-// from that engine's catalog.
+// from that engine's catalog. The history locator and add-back verifier also
+// require a built-in connection. A provider owns its history and may not
+// share the built-in engine's rules about code run by DDL.
 func servicesFor(conn *dbschema.DatabaseConnection) migratorext.Services {
 	services := builtin.Lookup(databaseConnectionDialect(conn))
 	if _, provider := providerSplitter(conn); provider {
 		services.Checks = nil
 		services.RollbackSurvivors = nil
 		services.RollbackResidue = nil
+	}
+	if conn != nil && !conn.Info().Provider.IsZero() {
+		services.HistorySchema = nil
+		services.AddedBack = nil
+		services.AlterRunsNoUserCode = false
 	}
 	return services
 }

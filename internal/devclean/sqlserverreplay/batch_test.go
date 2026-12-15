@@ -9,6 +9,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/devclean/replay"
+	"ptah.run/internal/sqlserverexec"
 )
 
 // TestGuard_RefusesAStatementWhereverTheBatchHoldsIt holds batches whose
@@ -31,6 +32,40 @@ func TestGuard_RefusesAStatementWhereverTheBatchHoldsIt(t *testing.T) {
 			name:      "an ALTER TABLE after DROP DATABASE with no separator",
 			statement: "DROP DATABASE other ALTER TABLE dbo.t ADD c int",
 			operation: "DROP DATABASE",
+		},
+		{
+			name: "a resolved schema on another kind of DDL",
+			statement: (sqlserverexec.ResolvedSchemaStatement{
+				Table: "t", Parts: []string{"ALTER TABLE ", ".[t] ADD c int;"},
+			}).Statement(),
+			operation: "EXEC/EXECUTE sublanguage",
+		},
+		{
+			name: "a resolved schema from a temporary table",
+			statement: (sqlserverexec.ResolvedSchemaStatement{
+				Table: "#t", Parts: []string{"ALTER SECURITY POLICY ", ".[p] WITH (STATE = ON);"},
+			}).Statement(),
+			operation: "temporary object",
+		},
+		{
+			name: "a schema slot inside a predicate literal",
+			statement: (sqlserverexec.ResolvedSchemaStatement{
+				Table: "t", Parts: []string{"CREATE SECURITY POLICY [dbo].[p] ADD FILTER PREDICATE [dbo].[fn](N'", "') ON [dbo].[t];"},
+			}).Statement(),
+			operation: "EXEC/EXECUTE sublanguage",
+		},
+		{
+			name: "a resolved-schema batch whose call runs another procedure",
+			statement: "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[t]'')); " +
+				"EXEC dbo.reshape @schema = @ptah_schema;';",
+			operation: "EXEC/EXECUTE sublanguage",
+		},
+		{
+			name: "a resolved-schema batch that comments on a temporary table",
+			statement: "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[#t]'')); " +
+				"EXEC sp_addextendedproperty @name = N''MS_Description'', @value = N''x'', @level0type = N''SCHEMA'', " +
+				"@level0name = @ptah_schema, @level1type = N''TABLE'', @level1name = N''#t'';';",
+			operation: "temporary object",
 		},
 		{
 			name:      "sp_executesql after a CREATE TABLE with no separator",
@@ -388,6 +423,36 @@ func TestGuard_AcceptsTheBatchesTheRendererWrites(t *testing.T) {
 			statement: "EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'at', @level0type = N'SCHEMA', " +
 				"@level0name = N'dbo', @level1type = N'TABLE', @level1name = N't';",
 		},
+		{
+			name: "a sequence without a schema created where it is missing",
+			statement: "IF NOT EXISTS (SELECT 1 FROM sys.sequences sq JOIN sys.schemas sc ON sc.schema_id = sq.schema_id " +
+				"WHERE sq.schema_id = COALESCE(SCHEMA_ID(), 1) AND sq.name = 'order_seq')\n    EXEC('CREATE SEQUENCE [order_seq] AS bigint START WITH 1');",
+		},
+		{
+			name: "a comment on a table without a schema, resolved when it runs",
+			statement: "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[t]'')); " +
+				"EXEC sp_addextendedproperty @name = N''MS_Description'', @value = N''at'', @level0type = N''SCHEMA'', " +
+				"@level0name = @ptah_schema, @level1type = N''TABLE'', @level1name = N''t'';';",
+		},
+		{
+			name: "a security policy on a table without a schema, resolved when it runs",
+			statement: (sqlserverexec.ResolvedSchemaStatement{
+				Table: "t", Parts: []string{"CREATE SECURITY POLICY ", ".[p]\n    ADD FILTER PREDICATE [dbo].[fn](n) ON ", ".[t]\n" +
+					"    WITH (STATE = ON, SCHEMABINDING = ON);"},
+			}).Statement(),
+		},
+		{
+			name: "a policy predicate changed on a table without a schema",
+			statement: (sqlserverexec.ResolvedSchemaStatement{
+				Table: "t", Parts: []string{"ALTER SECURITY POLICY [dbo].[p]\n    ALTER FILTER PREDICATE [dbo].[fn](n) ON ", ".[t];"},
+			}).Statement(),
+		},
+		{
+			name: "a policy on a table without a schema disabled",
+			statement: (sqlserverexec.ResolvedSchemaStatement{
+				Table: "t", Parts: []string{"ALTER SECURITY POLICY ", ".[p] WITH (STATE = OFF);"},
+			}).Statement(),
+		},
 		{name: "two statements with no separator", statement: "CREATE TABLE dbo.t (id int) CREATE INDEX ix ON dbo.t (id)"},
 		{name: "a block", statement: "BEGIN UPDATE dbo.t SET a = 1 DELETE FROM dbo.u END"},
 		{name: "IF and ELSE with blocks", statement: "IF 1=1 BEGIN UPDATE dbo.t SET a = 1 END ELSE BEGIN DELETE FROM dbo.t END"},
@@ -409,7 +474,8 @@ func TestGuard_AcceptsTheBatchesTheRendererWrites(t *testing.T) {
 }
 
 // TestGuard_RefusesASetThatStopsTheSessionRunning_FailurePath pins that a SET
-// turning on NOEXEC, PARSEONLY or FMTONLY is refused whatever the run trusts:
+// turning on NOEXEC, PARSEONLY, FMTONLY, SHOWPLAN_XML, SHOWPLAN_ALL or
+// SHOWPLAN_TEXT is refused whatever the run trusts:
 // the session then runs nothing after it, the replay's cleanup included, and
 // the cleanup reads an empty catalog.
 func TestGuard_RefusesASetThatStopsTheSessionRunning_FailurePath(t *testing.T) {
@@ -421,6 +487,10 @@ func TestGuard_RefusesASetThatStopsTheSessionRunning_FailurePath(t *testing.T) {
 		{name: "NOEXEC", statement: "SET NOEXEC ON", operation: "SET NOEXEC ON"},
 		{name: "PARSEONLY", statement: "SET PARSEONLY ON", operation: "SET PARSEONLY ON"},
 		{name: "FMTONLY", statement: "SET FMTONLY ON", operation: "SET FMTONLY ON"},
+		{name: "SHOWPLAN_XML", statement: "SET SHOWPLAN_XML ON", operation: "SET SHOWPLAN_XML ON"},
+		{name: "SHOWPLAN_ALL", statement: "SET SHOWPLAN_ALL ON", operation: "SET SHOWPLAN_ALL ON"},
+		{name: "SHOWPLAN_TEXT", statement: "SET SHOWPLAN_TEXT ON", operation: "SET SHOWPLAN_TEXT ON"},
+		{name: "SHOWPLAN_TEXT in lower case", statement: "set showplan_text on", operation: "SET SHOWPLAN_TEXT ON"},
 		{name: "NOEXEC in a list", statement: "SET ANSI_NULLS, NOEXEC ON", operation: "SET NOEXEC ON"},
 		{name: "NOEXEC after a statement", statement: "ALTER TABLE dbo.t DROP CONSTRAINT ck SET NOEXEC ON", operation: "SET NOEXEC ON"},
 	}
@@ -437,9 +507,12 @@ func TestGuard_RefusesASetThatStopsTheSessionRunning_FailurePath(t *testing.T) {
 
 // TestGuard_AcceptsASetThatKeepsTheSessionRunning_HappyPath is the control
 // for the refusal above: the same options turned off, and other options, are
-// replayed.
+// replayed. The STATISTICS options run each statement and report on it.
 func TestGuard_AcceptsASetThatKeepsTheSessionRunning_HappyPath(t *testing.T) {
-	statements := []string{"SET NOEXEC OFF", "SET PARSEONLY OFF", "SET ANSI_NULLS ON", "SET XACT_ABORT ON", "SET NOCOUNT, ANSI_WARNINGS ON"}
+	statements := []string{
+		"SET NOEXEC OFF", "SET PARSEONLY OFF", "SET SHOWPLAN_XML OFF", "SET ANSI_NULLS ON", "SET XACT_ABORT ON",
+		"SET NOCOUNT, ANSI_WARNINGS ON", "SET STATISTICS XML ON", "SET STATISTICS PROFILE ON",
+	}
 	for _, statement := range statements {
 		t.Run(statement, func(t *testing.T) {
 			c := qt.New(t)

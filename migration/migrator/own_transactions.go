@@ -319,6 +319,33 @@ func (m *Migrator) ownTransactionMode(
 	return kept, nil
 }
 
+// upTransactionRun checks the final mode before the caller restores any
+// session progress or records the migration as pending.
+func (m *Migrator) upTransactionRun(ctx context.Context, migration *Migration, mode MigrationTxMode) (ownTransactionRun, error) {
+	run, err := m.ownTransactionMode(migration, mode, MigrationDirectionUp)
+	if err != nil {
+		return ownTransactionRun{}, err
+	}
+	if err := m.refuseBodyForItsMode(migration, MigrationDirectionUp, run); err != nil {
+		return ownTransactionRun{}, err
+	}
+	if usesTransactionalProgressWitness(m.connectionDialect(), run.mode) {
+		if err := m.requireTransactionalTarget(ctx, migration); err != nil {
+			// Only a refusal of what the database holds says how the file
+			// ran. A failure to read the catalog says nothing about it.
+			var refusal *TransactionalTargetError
+			if !m.replaysWithoutATransaction(migration, errors.As(err, &refusal)) {
+				return ownTransactionRun{}, err
+			}
+			m.logger.Info("Replaying migration without a transaction, as tx-mode file refuses it",
+				"version", m.logVersion(migration.Version), "reason", err.Error())
+			run = ownTransactionRun{mode: MigrationTxModeNone}
+		}
+	}
+	// A replay can change modes after admission.
+	return run, m.refuseUnverifiedAddBack(migration, addedBackOf(ctx, migration), run.mode)
+}
+
 // applyUpMigrationOwnTransactions runs a body that opens and closes its own
 // transactions, on one session the run pins, outside any transaction of the
 // migrator's; see [WithOwnTransactions].

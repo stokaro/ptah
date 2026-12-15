@@ -99,6 +99,8 @@ var registry = []Entry{
 	{Field: "mssqlschema.DesiredSecurityPolicy.Normalized", Disposition: Comparison, Reason: "a connected server's spelling of the declared predicates, attached before a live comparison; a statement writes the predicates as declared"},
 	{Field: "mssqlschema.DesiredSecurityPolicy.NotForReplication", Disposition: DDL},
 	{Field: "mssqlschema.DesiredSecurityPolicy.Predicates", Disposition: DDL},
+	{Field: "mssqlschema.DesiredSecurityPolicy.ResolveSchema", Disposition: DDL},
+	{Field: "mssqlschema.DesiredSecurityPolicy.ResolveTableSchema", Disposition: DDL},
 	{Field: "mssqlschema.DesiredSecurityPolicy.SchemaBinding", Disposition: DDL},
 	{Field: "mssqlschema.DesiredSecurityPolicy.StructName", Disposition: SourceOrigin, Reason: "the Go struct the declaration was read from; the policy's schema and name are its identity"},
 	{Field: "mssqlschema.ObjectName.Name", Disposition: DDL},

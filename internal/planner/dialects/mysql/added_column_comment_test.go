@@ -67,8 +67,10 @@ func TestPlanner_AddedColumnComment_HappyPath(t *testing.T) {
 			want: "-- Modify table: tasks\n" +
 				"ALTER TABLE [tasks] ADD [note] NVARCHAR(64);\n" +
 				"ALTER TABLE [tasks] ADD [code] AS (upper(title)) PERSISTED;\n" +
-				"EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'plain note', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'tasks', @level2type = N'COLUMN', @level2name = N'note';\n" +
-				"EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'derived code', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'tasks', @level2type = N'COLUMN', @level2name = N'code';\n",
+				"EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[tasks]'')); " +
+				"EXEC sp_addextendedproperty @name = N''MS_Description'', @value = N''plain note'', @level0type = N''SCHEMA'', @level0name = @ptah_schema, @level1type = N''TABLE'', @level1name = N''tasks'', @level2type = N''COLUMN'', @level2name = N''note'';';\n" +
+				"EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[tasks]'')); " +
+				"EXEC sp_addextendedproperty @name = N''MS_Description'', @value = N''derived code'', @level0type = N''SCHEMA'', @level0name = @ptah_schema, @level1type = N''TABLE'', @level1name = N''tasks'', @level2type = N''COLUMN'', @level2name = N''code'';';\n",
 		},
 		{
 			name:    "sqlserver, a table in a schema",

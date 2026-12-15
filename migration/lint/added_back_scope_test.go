@@ -450,11 +450,15 @@ var (
 		Table: []string{"dbo", "t"}, Columns: []string{"u_id"}, Referenced: []string{"dbo", "u"}, Added: true,
 	}.Statement()
 
+	heldUnscopedTrustedN = lintext.BaselineConstraint{
+		Version: 2, Table: "t", Name: "CK__t__n__4AB81AF0", Kind: lintext.BaselineCheck, Check: "([n]>(0))", GeneratedName: true,
+	}
 	heldUnscopedUncheckedN = lintext.BaselineConstraint{
-		Version: 2, Table: "t", Name: "CK__t__n__4AB81AF0", Kind: lintext.BaselineCheck, Check: "([n]>(0))", NotValid: true,
+		Version: 2, Table: "t", Name: "CK__t__n__4AB81AF0", Kind: lintext.BaselineCheck, Check: "([n]>(0))",
+		GeneratedName: true, NotValid: true,
 	}
 	heldUnscopedKey = lintext.BaselineConstraint{
-		Version: 2, Table: "t", Name: "PK__t__3213E83F", Kind: lintext.BaselinePrimaryKey, Columns: []string{"id"},
+		Version: 2, Table: "t", Name: "PK__t__3213E83F", Kind: lintext.BaselinePrimaryKey, Columns: []string{"id"}, GeneratedName: true,
 	}
 	heldServerNamedForeignKey = lintext.BaselineConstraint{
 		Version: 2, Table: "t", Name: "FK__t__u_id__4AB81AF0", Kind: lintext.BaselineForeignKey, Columns: []string{"u_id"},
@@ -472,14 +476,16 @@ var (
 
 // TestAnalyzeFS_GeneratedDropAddedBack_HappyPath pins the drops SQL Server
 // writes for a constraint the server named, by a lookup when the batch runs,
-// that the file adds back. The batch carries the CHECK's definition, so the
-// add-back is matched with it under any name or none, and a run that read no
-// state judges it too. A CHECK the batch selects disabled, or the state holds
+// that the file adds back. The starting state identifies the constraint,
+// and the add-back can match its definition under any name or none. A CHECK
+// the batch selects disabled, or the state holds
 // unchecked, may come back unchecked. A primary key comes back on the columns
 // the state holds for it, and a foreign key, found by its columns, comes back
 // on them with the referenced table and columns the state holds for it, and
 // unchecked where the batch selects it disabled or the state holds it so.
 func TestAnalyzeFS_GeneratedDropAddedBack_HappyPath(t *testing.T) {
+	disabledKey := heldServerNamedForeignKey
+	disabledKey.NotValid = true
 	tests := []struct {
 		name    string
 		options lint.Options
@@ -487,18 +493,18 @@ func TestAnalyzeFS_GeneratedDropAddedBack_HappyPath(t *testing.T) {
 	}{
 		{
 			name:    "a CHECK added back under the name the target declares",
-			options: lint.Options{Dialect: "sqlserver"},
+			options: targetIn("sqlserver", "dbo", heldUnscopedTrustedN),
 			sql: generatedCheckN + "\nALTER TABLE [dbo].[t] ALTER COLUMN [n] bigint NULL;\n" +
 				"ALTER TABLE [dbo].[t] ADD CONSTRAINT [t_n_check] CHECK (([n]>(0)));",
 		},
 		{
 			name:    "a CHECK added back unnamed",
-			options: lint.Options{Dialect: "sqlserver"},
+			options: targetIn("sqlserver", "dbo", heldUnscopedTrustedN),
 			sql:     generatedCheckN + "\nALTER TABLE [dbo].[t] ADD CHECK (([n]>(0)));",
 		},
 		{
 			name:    "a CHECK the batch selects disabled, added back unchecked and disabled",
-			options: lint.Options{Dialect: "sqlserver"},
+			options: targetIn("sqlserver", "dbo", heldUnscopedUncheckedN),
 			sql:     generatedDisabledN + "\nALTER TABLE [dbo].[t] WITH NOCHECK ADD CHECK (([n]>(0)));\n" + disableN,
 		},
 		{
@@ -519,7 +525,7 @@ func TestAnalyzeFS_GeneratedDropAddedBack_HappyPath(t *testing.T) {
 		},
 		{
 			name:    "a foreign key the batch selects disabled, added back unchecked and disabled",
-			options: readIn("sqlserver", "dbo", heldServerNamedForeignKey),
+			options: readIn("sqlserver", "dbo", disabledKey),
 			sql: generatedDisabledForeignKey + "\nALTER TABLE [dbo].[t] WITH NOCHECK ADD FOREIGN KEY ([u_id]) REFERENCES [dbo].[u] ([id]);\n" +
 				disableForeignKey,
 		},
@@ -555,6 +561,8 @@ func TestAnalyzeFS_GeneratedDropAddedBack_HappyPath(t *testing.T) {
 // cannot tell from a second server-named key on its columns that references
 // another table, which the batch may drop instead.
 func TestAnalyzeFS_GeneratedDropAddedBack_FailurePath(t *testing.T) {
+	twin := heldUnscopedTrustedN
+	twin.Name = "CK__t__n__5BC9C9F1"
 	tests := []struct {
 		name    string
 		options lint.Options
@@ -563,8 +571,14 @@ func TestAnalyzeFS_GeneratedDropAddedBack_FailurePath(t *testing.T) {
 	}{
 		{
 			name:    "a CHECK of another condition",
-			options: lint.Options{Dialect: "sqlserver"},
+			options: targetIn("sqlserver", "dbo", heldUnscopedTrustedN),
 			sql:     generatedCheckN + "\nALTER TABLE [dbo].[t] ADD CHECK (([n]>=(0)));",
+			want:    []string{"integrity/drop-untyped-constraint"},
+		},
+		{
+			name:    "a CHECK restored as written without a starting read",
+			options: lint.Options{Dialect: "sqlserver"},
+			sql:     generatedCheckN + "\nALTER TABLE [dbo].[t] ADD CHECK (([n]>(0)));",
 			want:    []string{"integrity/drop-untyped-constraint"},
 		},
 		{
@@ -575,25 +589,25 @@ func TestAnalyzeFS_GeneratedDropAddedBack_FailurePath(t *testing.T) {
 		},
 		{
 			name:    "a CHECK added back to another table",
-			options: lint.Options{Dialect: "sqlserver"},
+			options: targetIn("sqlserver", "dbo", heldUnscopedTrustedN),
 			sql:     generatedCheckN + "\nALTER TABLE [dbo].[u] ADD CHECK (([n]>(0)));",
 			want:    []string{"integrity/drop-untyped-constraint"},
 		},
 		{
 			name:    "a CHECK added before the drop",
-			options: lint.Options{Dialect: "sqlserver"},
+			options: targetIn("sqlserver", "dbo", heldUnscopedTrustedN),
 			sql:     "ALTER TABLE [dbo].[t] ADD CHECK (([n]>(0)));\n" + generatedCheckN,
 			want:    []string{"integrity/drop-untyped-constraint"},
 		},
 		{
-			name:    "two twins dropped and one added back",
-			options: lint.Options{Dialect: "sqlserver"},
-			sql:     generatedTwinN + "\n" + generatedTwinN + "\nALTER TABLE [dbo].[t] ADD CHECK (([n]>(0)));",
+			name:    "a CHECK with two eligible twins",
+			options: targetIn("sqlserver", "dbo", heldUnscopedTrustedN, twin),
+			sql:     generatedTwinN + "\nALTER TABLE [dbo].[t] ADD CHECK (([n]>(0)));",
 			want:    []string{"integrity/drop-untyped-constraint"},
 		},
 		{
 			name:    "a CHECK added under a name the file drops",
-			options: lint.Options{Dialect: "sqlserver"},
+			options: targetIn("sqlserver", "dbo", heldUnscopedTrustedN),
 			sql: generatedCheckN + "\nALTER TABLE [dbo].[t] DROP CONSTRAINT [t_n_check];\n" +
 				"ALTER TABLE [dbo].[t] ADD CONSTRAINT [t_n_check] CHECK (([n]>(0)));",
 			want: []string{"integrity/drop-untyped-constraint", "integrity/drop-untyped-constraint"},

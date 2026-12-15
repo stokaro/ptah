@@ -28,6 +28,8 @@ func MySQL() migratorext.Services {
 		Timeouts:          timeouts{statementVariable: "max_execution_time", statementValue: millis},
 		ReadOnlyChecks:    true,
 		AutocommitControl: true,
+		// See [migratorext.Services.AlterRunsNoUserCode].
+		AlterRunsNoUserCode: true,
 		// MySQL shows a table's triggers in information_schema only to an
 		// account holding TRIGGER on it.
 		TriggerGrant: true,
@@ -48,6 +50,8 @@ func MariaDB() migratorext.Services {
 		Timeouts:          timeouts{statementVariable: "max_statement_time", statementValue: seconds},
 		ReadOnlyChecks:    true,
 		AutocommitControl: true,
+		// See [migratorext.Services.AlterRunsNoUserCode].
+		AlterRunsNoUserCode: true,
 		// Measured on MariaDB 11.8, with the answers MySQL gives: 1142 for the
 		// table and 1044 for the database.
 		CreateChecksPrivilegeFirst: true,

@@ -22,11 +22,17 @@ import (
 // Postgres returns PostgreSQL's services: the family's, the guard against an
 // index a failed concurrent build left unusable, the reading of a body's own
 // transactions, whose words are PostgreSQL's, what puts back the sequence
-// values and session state a rollback leaves, and the schema the migrator's
-// tables stay in when a migration creates the schema "$user" names.
+// values and session state a rollback leaves, the schema the migrator's
+// tables stay in when a migration creates the schema "$user" names, and the
+// check of an add-back.
 //
 // The last is PostgreSQL's alone. CockroachDB never runs a refused body a
 // second time, and on YugabyteDB the catalog it reads is not measured.
+//
+// So is the check that a constraint a migration drops and adds back came
+// back to its table ([migratorext.Services.AddedBack]): it needs DDL that
+// rolls back with the transaction, which CockroachDB and YugabyteDB do not
+// declare.
 func Postgres() migratorext.Services {
 	services := Family()
 	services.Dialects = []string{platform.Postgres}
@@ -34,6 +40,7 @@ func Postgres() migratorext.Services {
 	services.OwnTransactions = filetx.ReadUnwrapped
 	services.RollbackResidue = rollbackResidue{}
 	services.HistorySchema = historySchema{}
+	services.AddedBack = addedBackGuard{}
 	return services
 }
 

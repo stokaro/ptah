@@ -31,14 +31,15 @@ import (
 // belongs to the connection, so what a migration leaves on it outlives the
 // run.
 func (m *Migrator) withRunSession(ctx context.Context, use func(*Migrator) error) error {
+	// Before the copy pins its tables to the connection's schema, which a
+	// migration of an earlier run may have moved away from them, and before
+	// the run without a session of its own returns.
+	if err := m.locateHistory(ctx); err != nil {
+		return err
+	}
 	services := m.services()
 	if m.runSession != nil || m.conn == nil || m.conn.Writer().IsDryRun() || services.PoolSessions {
 		return use(m)
-	}
-	// Before the copy pins its tables to the connection's schema, which a
-	// migration of an earlier run may have moved away from them.
-	if err := m.locateHistory(ctx); err != nil {
-		return err
 	}
 	// The lock is the session's that took it, so a migrator on another
 	// connection, such as a shadow replay run while the target's lock is held,

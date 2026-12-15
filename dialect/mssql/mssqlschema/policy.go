@@ -78,6 +78,17 @@ type DesiredSecurityPolicy struct {
 	// StructName preserves the Go struct a declaration was read from. It has no
 	// server counterpart and does not change the policy.
 	StructName string `json:"struct_name,omitempty"`
+	// ResolveTableSchema reports that the declaration wrote no schema for the
+	// tables its predicates bind. Each predicate names its table in dbo, the
+	// schema a read reports for a database owner's table, and a comparison
+	// reads it there. The renderer reads the schema of that one table when
+	// the statement runs. A policy that binds several tables requires
+	// explicit schemas.
+	ResolveTableSchema bool `json:"resolve_table_schema,omitempty"`
+	// ResolveSchema reports that the declaration wrote no schema for the
+	// policy either, so a statement that names the policy names it in the
+	// schema it reads for the table. It requires ResolveTableSchema.
+	ResolveSchema bool `json:"resolve_schema,omitempty"`
 	// Normalized is the connected server's spelling of Predicates, one for
 	// each, as sys.security_predicates reports them for a policy created from
 	// this declaration. A normalization probe attaches it and a comparison
@@ -243,6 +254,19 @@ func ValidateDesiredSecurityPolicy(v *DesiredSecurityPolicy) error {
 	}
 	if err := validText("struct name", v.StructName); err != nil {
 		return modelError(schemaext.Desired, err)
+	}
+	if v.ResolveSchema && !v.ResolveTableSchema {
+		return modelError(schemaext.Desired, fmt.Errorf("%w: a security policy resolves its schema from its table's, "+
+			"so it resolves its table's schema too", schemaext.ErrInvalidValue))
+	}
+	if v.ResolveTableSchema {
+		if len(v.Predicates) == 0 {
+			return modelError(schemaext.Desired, fmt.Errorf("%w: a security policy needs a table to resolve its schema", schemaext.ErrInvalidValue))
+		}
+		table := v.Predicates[0].Table
+		if slices.ContainsFunc(v.Predicates[1:], func(predicate Predicate) bool { return predicate.Table != table }) {
+			return modelError(schemaext.Desired, fmt.Errorf("%w: qualify every table of a security policy that binds multiple tables", schemaext.ErrInvalidValue))
+		}
 	}
 	if v.Normalized != nil {
 		if err := validatePredicates(v.Normalized); err != nil {

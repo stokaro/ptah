@@ -720,8 +720,7 @@ func (r *Renderer) renderCreateSequence(node *ast.CreateSequenceNode) error {
 		return nil
 	}
 	r.w.WriteLinef("IF NOT EXISTS (SELECT 1 FROM sys.sequences sq JOIN sys.schemas sc "+
-		"ON sc.schema_id = sq.schema_id WHERE sc.name = %s AND sq.name = %s)",
-		escapeStringLiteral(sequenceSchemaOrDefault(node.Schema)), escapeStringLiteral(unquoteIdentifier(node.Name)))
+		"ON sc.schema_id = sq.schema_id WHERE %s)", sequenceGuardCondition(node.Name, node.Schema))
 	r.w.WriteLinef("    EXEC(%s);", escapeStringLiteral(statement))
 	return nil
 }
@@ -796,6 +795,30 @@ func sequenceIdentifier(name, schema string) string {
 		return escapeQualifiedIdentifier(name)
 	}
 	return escapeQualifiedIdentifier(schema + "." + name)
+}
+
+// sequenceGuardCondition is the existence guard's condition on the schema
+// and the name of the sequence CREATE SEQUENCE creates, split as
+// [sequenceIdentifier] writes them: a name that carries its schema is the
+// schema and the last part, and the schema field is then not written. A name
+// written without a schema is created in the default schema of the login that
+// runs the statement, or in dbo for one with none, so the guard reads that
+// schema when it runs: a literal dbo would find dbo.s for a login whose
+// default schema is app and skip creating app.s, or miss app.s and create it
+// twice, and for a name that carries app it would look for app.s in dbo.
+func sequenceGuardCondition(name, schema string) string {
+	if strings.Contains(name, ".") {
+		parts := splitQualifiedIdentifier(name)
+		schema, name = "", parts[len(parts)-1]
+		if len(parts) > 1 {
+			schema = parts[len(parts)-2]
+		}
+	}
+	condition := "sq.schema_id = COALESCE(SCHEMA_ID(), 1)"
+	if strings.TrimSpace(schema) != "" {
+		condition = "sc.name = " + escapeStringLiteral(sequenceSchemaOrDefault(schema))
+	}
+	return condition + " AND sq.name = " + escapeStringLiteral(unquoteIdentifier(name))
 }
 
 // sequenceSchemaOrDefault names the schema an unqualified sequence lands in,
@@ -1919,7 +1942,17 @@ const commentPropertyName = "MS_Description"
 // does not exist`. Which procedure to call is a fact about the current state,
 // not about the desired one.
 func (r *Renderer) writeSetComment(table string, op *ast.SetCommentOperation) error {
-	schemaName, tableName := commentTarget(table)
+	schemaName, tableName, bare := commentTarget(table)
+	columnName := unquoteIdentifier(strings.TrimSpace(op.Column))
+	if strings.TrimSpace(columnName) == "" {
+		columnName = ""
+	}
+	if bare {
+		r.w.WriteLine(sqlserverexec.ResolvedTableComment{
+			Table: tableName, Column: columnName, Value: op.Comment, Replace: op.HasCurrent,
+		}.Statement())
+		return nil
+	}
 	procedure := "sp_addextendedproperty"
 	switch {
 	case op.Comment == "":
@@ -1927,17 +1960,18 @@ func (r *Renderer) writeSetComment(table string, op *ast.SetCommentOperation) er
 	case op.HasCurrent:
 		procedure = "sp_updateextendedproperty"
 	}
-	// Every argument is a string literal, the names of the objects the
-	// comment hangs off included: @level1name is a sysname, so bracket quoting
-	// would address an object literally called `[docs]`. The address stops
-	// where the comment's owner stops, and a drop passes no @value, which
-	// sp_dropextendedproperty refuses.
+	// Every argument is a string literal. @level1name is a sysname, so
+	// bracket quoting would address an object literally called `[docs]`.
+	// The address stops where the comment's owner stops. A drop passes no
+	// @value, which sp_dropextendedproperty refuses.
 	arguments := []string{"@name = N" + escapeStringLiteral(commentPropertyName)}
 	if op.Comment != "" {
 		arguments = append(arguments, "@value = N"+escapeStringLiteral(op.Comment))
 	}
 	for _, level := range []struct{ number, kind, name string }{
-		{"0", "SCHEMA", schemaName}, {"1", "TABLE", tableName}, {"2", "COLUMN", unquoteIdentifier(strings.TrimSpace(op.Column))},
+		{"0", "SCHEMA", schemaName},
+		{"1", "TABLE", tableName},
+		{"2", "COLUMN", columnName},
 	} {
 		if strings.TrimSpace(level.name) == "" {
 			break
@@ -1949,18 +1983,21 @@ func (r *Renderer) writeSetComment(table string, op *ast.SetCommentOperation) er
 }
 
 // commentTarget splits a table reference into the schema and table an extended
-// property is addressed by, filling in the schema an unqualified name lands in.
+// property is addressed by, and reports a reference written without a schema.
 //
-// The property's address is a pair of string literals, so an unqualified name
-// cannot be left for the server to resolve the way a statement's would be:
-// sp_addextendedproperty needs the schema spelled out.
-func commentTarget(table string) (schemaName, tableName string) {
+// The property's address is a list of string literals, so sp_addextendedproperty
+// cannot resolve a name the way a statement does. For a bare reference the
+// schema is read when the statement runs, from the table the name resolves to
+// ([sqlserverexec.ResolvedSchemaCall]), so the comment lands on the table the
+// statements beside it change. A literal dbo there would put it on dbo.u while
+// ALTER TABLE [u] changes app.u for a login whose default schema is app.
+func commentTarget(table string) (schemaName, tableName string, bare bool) {
 	parts := splitQualifiedIdentifier(table)
 	last := unquoteIdentifier(strings.TrimSpace(parts[len(parts)-1]))
 	if len(parts) < 2 {
-		return defaultSchema, last
+		return "", last, true
 	}
-	return sequenceSchemaOrDefault(parts[len(parts)-2]), last
+	return sequenceSchemaOrDefault(parts[len(parts)-2]), last, false
 }
 
 // recordLostOperatorClasses names every operator class the index declares.

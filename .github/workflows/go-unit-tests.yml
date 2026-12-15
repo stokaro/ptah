@@ -61,7 +61,9 @@ jobs:
     needs: scope
     if: github.event_name != 'pull_request' || needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # Leave room for cold compilation and runner finalization. The race
+    # tests have their own package timeout.
+    timeout-minutes: 35
     
     steps:
       - uses: actions/checkout@v7

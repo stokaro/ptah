@@ -390,6 +390,7 @@ type Analysis struct {
 	extensions       []ExtensionRequest
 	extensionAt      []int64
 	addBackAt        []int64
+	addedBack        []lintext.BaselineConstraint
 	unmetInputs      []UnmetInput
 	unjudged         []UnjudgedStatement
 	target           Target
@@ -469,6 +470,23 @@ func (a Analysis) ExtensionVersions() []int64 {
 // whose add-back the state then rejects.
 func (a Analysis) AddBackVersions() []int64 {
 	return slices.Clone(a.addBackAt)
+}
+
+// AddedBack returns the constraints the selected up files drop and add back
+// with the definition the starting state holds, which is what keeps their
+// drops out of [Analysis.Findings], in file and statement order. Each is the
+// row of the state, with the version of its file; a row the state wrote
+// without a schema is in the state's default schema
+// ([Options.DefaultSchemaAtStart]). It is empty where no state was read.
+//
+// No reading of a file can prove that the statements between a drop and its
+// add-back run no code a user wrote: a trigger, a CHECK that calls a function
+// or a column default can move the add-back to another table. A caller that
+// applies the files lets these drops through only where it verifies on the
+// server, before the migration commits, that each constraint came back to
+// its table with its definition.
+func (a Analysis) AddedBack() []lintext.BaselineConstraint {
+	return slices.Clone(a.addedBack)
 }
 
 // UnmetInputs returns every rule that asked for an analyzer input this run did
@@ -749,6 +767,7 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 		extensions:       requests,
 		extensionAt:      requestVersions,
 		addBackAt:        addBackVersions(files),
+		addedBack:        addedBack(files),
 		unmetInputs:      unmetInputs(files, opts, rules),
 		unjudged:         unjudgedStatements(files, split),
 		target:           target,

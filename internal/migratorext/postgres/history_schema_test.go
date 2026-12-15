@@ -16,11 +16,13 @@ import (
 
 // historySession answers the questions [migratorext.HistorySchema] asks: the
 // session's schema, role and search_path, and the first schema of the path
-// that holds the table, which is empty where none does.
+// that holds a table: holdingOf[table] where holdingOf is set, else holding,
+// which is empty where none does.
 type historySession struct {
 	migratorext.Queryer
 	current, role, path string
 	holding             string
+	holdingOf           map[string]string
 	err                 error
 	asked               int
 }
@@ -28,6 +30,7 @@ type historySession struct {
 type historyRow struct {
 	session *historySession
 	first   bool
+	table   string
 }
 
 func (r historyRow) Scan(dest ...any) error {
@@ -35,10 +38,14 @@ func (r historyRow) Scan(dest ...any) error {
 		return r.session.err
 	}
 	if !r.first {
-		if r.session.holding == "" {
+		holding := r.session.holding
+		if r.session.holdingOf != nil {
+			holding = r.session.holdingOf[r.table]
+		}
+		if holding == "" {
 			return sql.ErrNoRows
 		}
-		*dest[0].(*sql.NullString) = sql.NullString{String: r.session.holding, Valid: true}
+		*dest[0].(*sql.NullString) = sql.NullString{String: holding, Valid: true}
 		return nil
 	}
 	if len(dest) != 3 {
@@ -51,9 +58,43 @@ func (r historyRow) Scan(dest ...any) error {
 
 func (r historyRow) Err() error { return r.session.err }
 
-func (s *historySession) QueryRowContext(context.Context, string, ...any) dataext.Row {
+func (s *historySession) QueryRowContext(_ context.Context, _ string, args ...any) dataext.Row {
 	s.asked++
-	return historyRow{session: s, first: s.asked == 1}
+	row := historyRow{session: s, first: s.asked == 1}
+	if len(args) > 0 {
+		row.table, _ = args[0].(string)
+	}
+	return row
+}
+
+// TestHistorySchema_SeveralTables_HappyPath locates the migrator's tables by
+// the first of them a schema of the path holds. The revision table, named
+// first, keeps the history where it is even where another schema the path
+// reads first holds the schema apply log; a database that only schema apply
+// wrote keeps the log where it is.
+func TestHistorySchema_SeveralTables_HappyPath(t *testing.T) {
+	tests := []struct {
+		name      string
+		holdingOf map[string]string
+		want      string
+		wantAsked int
+	}{
+		{name: "the revision table", holdingOf: map[string]string{"schema_migrations": "public", "ptah_schema_apply_log": "postgres"}, want: "public", wantAsked: 2},
+		{name: "the schema apply log alone", holdingOf: map[string]string{"ptah_schema_apply_log": "public"}, want: "public", wantAsked: 3},
+		{name: "neither", holdingOf: make(map[string]string), want: "postgres", wantAsked: 3},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			session := historySession{current: "postgres", role: "postgres", path: `"$user", public`, holdingOf: test.holdingOf}
+
+			got, err := postgres.Postgres().HistorySchema.Locate(c.Context(), &session, "schema_migrations", "ptah_schema_apply_log")
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.Equals, test.want)
+			c.Assert(session.asked, qt.Equals, test.wantAsked)
+		})
+	}
 }
 
 // TestHistorySchema_HappyPath locates the schema the migrator's tables live

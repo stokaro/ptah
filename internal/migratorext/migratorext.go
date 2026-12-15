@@ -177,10 +177,13 @@ type ResidueScope struct {
 // nothing configures one and the engine resolves a name without a schema
 // along a path that a migration can change.
 type HistorySchema interface {
-	// Locate returns the schema of q's session that holds the table named
-	// table, or the schema an unqualified CREATE TABLE of it targets where
-	// none holds it. An empty schema leaves the table unqualified.
-	Locate(ctx context.Context, q Queryer, table string) (string, error)
+	// Locate returns the schema of q's session that holds the first of
+	// tables that some schema holds, or the schema an unqualified CREATE
+	// TABLE targets where none holds any of them. The order of tables is a
+	// preference: the migrator names its revision table first, so its
+	// history stays where that table is, and the other tables it keeps
+	// beside it after. An empty schema leaves the tables unqualified.
+	Locate(ctx context.Context, q Queryer, tables ...string) (string, error)
 }
 
 // Services is what one engine gives the migrator. A nil service, or a false
@@ -237,6 +240,20 @@ type Services struct {
 	// Indexes guards the revision table against an index a failed build
 	// left unusable. Nil means the engine leaves none.
 	Indexes IndexGuard
+	// AddedBack verifies, before a migration's transaction commits, that a
+	// constraint the migration drops and adds back is on the table it was
+	// dropped from with the definition it had. The apply gate lets such a
+	// drop through only where this check can roll the migration back, so the
+	// engine must also roll DDL back with the transaction. Nil means the
+	// engine has no such check, and the drop needs --allow-destructive.
+	AddedBack AddedBackGuard
+	// AlterRunsNoUserCode reports that no statement the apply gate allows
+	// between a drop and its add-back can run code a user wrote, so an
+	// add-back needs no check after the body. Measured on MySQL 8.4 and
+	// MariaDB 11.4: a CHECK, a column DEFAULT, a generated column, a
+	// functional index and a partition expression all refuse a stored
+	// function, and neither engine has a trigger on DDL.
+	AlterRunsNoUserCode bool
 	// OwnTransactions reads a migration body, split into statements, for the
 	// transactions it opens and closes itself, as a runner that sends the body
 	// as it is runs them; see internal/filetx. Nil reads none, so a migrator

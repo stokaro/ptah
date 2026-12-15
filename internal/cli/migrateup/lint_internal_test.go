@@ -209,7 +209,7 @@ func TestLockedDestructiveLintHookUsesLockedPlanVersions(t *testing.T) {
 	}
 	policy, err := migrationlintgate.LoadPolicy(builtintest.Runtime(), fsys, "sqlite")
 	c.Assert(err, qt.IsNil)
-	hook := lockedDestructiveLintHook(builtintest.Runtime(), fsys, policy, "", nil)
+	hook := lockedDestructiveLintHook(builtintest.Runtime(), fsys, policy, "", nil, nil)
 
 	err = hook(context.Background(), migrator.MigrationPlan{
 		Versions: []int64{2},
@@ -236,7 +236,7 @@ func TestLockedDestructiveLintHookAllowsSafeLockedPlan(t *testing.T) {
 	}
 	policy, err := migrationlintgate.LoadPolicy(builtintest.Runtime(), fsys, "sqlite")
 	c.Assert(err, qt.IsNil)
-	hook := lockedDestructiveLintHook(builtintest.Runtime(), fsys, policy, "", nil)
+	hook := lockedDestructiveLintHook(builtintest.Runtime(), fsys, policy, "", nil, nil)
 
 	err = hook(context.Background(), migrator.MigrationPlan{
 		Versions: []int64{1},
@@ -293,7 +293,7 @@ func regeneratedTotalHook(c *qt.C, target *targetColumns) migrator.PreMigrationH
 	c.Helper()
 	policy, err := migrationlintgate.LoadPolicy(builtintest.Runtime(), regeneratedTotalFS, "postgres")
 	c.Assert(err, qt.IsNil)
-	return lockedDestructiveLintHook(builtintest.Runtime(), regeneratedTotalFS, policy, "", target.read)
+	return lockedDestructiveLintHook(builtintest.Runtime(), regeneratedTotalFS, policy, "", target.read, nil)
 }
 
 // The gate reads the target's generated columns on the path where it would
@@ -343,7 +343,7 @@ func TestLockedDestructiveLintHookReadsTheTargetsGeneratedColumnsForTheFirstVers
 	policy, err := migrationlintgate.LoadPolicy(builtintest.Runtime(), storedThenRegeneratedFS, "postgres")
 	c.Assert(err, qt.IsNil)
 	target := &targetColumns{generated: true}
-	hook := lockedDestructiveLintHook(builtintest.Runtime(), storedThenRegeneratedFS, policy, "", target.read)
+	hook := lockedDestructiveLintHook(builtintest.Runtime(), storedThenRegeneratedFS, policy, "", target.read, nil)
 
 	err = hook(context.Background(), migrator.MigrationPlan{Versions: []int64{1, 2}})
 
@@ -362,7 +362,7 @@ func TestLockedDestructiveLintHookRefusesWhenTheTargetReadFails_FailurePath(t *t
 	policy, err := migrationlintgate.LoadPolicy(builtintest.Runtime(), regeneratedTotalFS, "postgres")
 	c.Assert(err, qt.IsNil)
 	failing := func(context.Context, int64) (startState, error) { return startState{}, errTargetRead }
-	hook := lockedDestructiveLintHook(builtintest.Runtime(), regeneratedTotalFS, policy, "", failing)
+	hook := lockedDestructiveLintHook(builtintest.Runtime(), regeneratedTotalFS, policy, "", failing, nil)
 
 	err = hook(context.Background(), migrator.MigrationPlan{Versions: []int64{2}})
 
@@ -378,7 +378,7 @@ func TestLockedDestructiveLintHookWithoutATargetRead_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	policy, err := migrationlintgate.LoadPolicy(builtintest.Runtime(), regeneratedTotalFS, "postgres")
 	c.Assert(err, qt.IsNil)
-	hook := lockedDestructiveLintHook(builtintest.Runtime(), regeneratedTotalFS, policy, "", nil)
+	hook := lockedDestructiveLintHook(builtintest.Runtime(), regeneratedTotalFS, policy, "", nil, nil)
 
 	err = hook(context.Background(), migrator.MigrationPlan{Versions: []int64{2}})
 
@@ -388,8 +388,8 @@ func TestLockedDestructiveLintHookWithoutATargetRead_FailurePath(t *testing.T) {
 // checkAddedBackFS creates t with the CHECK ck_n in version 1, and drops and
 // adds it back around a column type change in version 2, as a SQL Server plan
 // writes it: the server refuses ALTER COLUMN while a CHECK reads the column.
-// Version 3 inserts a row the CHECK refuses between a drop and an add-back
-// WITH NOCHECK.
+// Version 3 drops it and adds it back WITH NOCHECK, which checks none of the
+// rows the table holds.
 var checkAddedBackFS = fstest.MapFS{
 	"0000000001_t.up.sql": {
 		Data: []byte("CREATE TABLE t (id int PRIMARY KEY, n int NULL, CONSTRAINT ck_n CHECK (n > 0));\n"),
@@ -401,7 +401,6 @@ var checkAddedBackFS = fstest.MapFS{
 	},
 	"0000000003_unchecked.up.sql": {
 		Data: []byte("ALTER TABLE [t] DROP CONSTRAINT [ck_n];\n" +
-			"INSERT INTO [t] ([id], [n]) VALUES (1, -5);\n" +
 			"ALTER TABLE [t] WITH NOCHECK ADD CONSTRAINT [ck_n] CHECK ([n]>(0));\n"),
 	},
 }
@@ -440,7 +439,7 @@ func TestLockedDestructiveLintHookReadsTheTargetsConstraints_HappyPath(t *testin
 			policy, err := migrationlintgate.LoadPolicy(builtintest.Runtime(), checkAddedBackFS, "sqlserver")
 			c.Assert(err, qt.IsNil)
 			target := &targetConstraints{notValid: test.notValid}
-			hook := lockedDestructiveLintHook(builtintest.Runtime(), checkAddedBackFS, policy, "", target.read)
+			hook := lockedDestructiveLintHook(builtintest.Runtime(), checkAddedBackFS, policy, "", target.read, nil)
 
 			err = hook(context.Background(), migrator.MigrationPlan{Versions: []int64{test.version}})
 
@@ -450,8 +449,8 @@ func TestLockedDestructiveLintHookReadsTheTargetsConstraints_HappyPath(t *testin
 	}
 }
 
-// A trusted CHECK added back WITH NOCHECK keeps the row the migration inserts
-// in between, so it is refused after the read. A version after the first
+// A trusted CHECK added back WITH NOCHECK keeps any row that breaks it, so it
+// is refused after the read. A version after the first
 // pending one starts from a state the target does not show, so it is refused,
 // and where the first pending version drops nothing it adds back the target
 // is not read. Without a read the add-back is refused too.
@@ -486,7 +485,7 @@ func TestLockedDestructiveLintHookReadsTheTargetsConstraints_FailurePath(t *test
 			policy, err := migrationlintgate.LoadPolicy(builtintest.Runtime(), checkAddedBackFS, "sqlserver")
 			c.Assert(err, qt.IsNil)
 			target := &targetConstraints{}
-			hook := lockedDestructiveLintHook(builtintest.Runtime(), checkAddedBackFS, policy, "", target.read)
+			hook := lockedDestructiveLintHook(builtintest.Runtime(), checkAddedBackFS, policy, "", target.read, nil)
 
 			err = hook(context.Background(), migrator.MigrationPlan{Versions: test.versions})
 
@@ -498,7 +497,7 @@ func TestLockedDestructiveLintHookReadsTheTargetsConstraints_FailurePath(t *test
 		c := qt.New(t)
 		policy, err := migrationlintgate.LoadPolicy(builtintest.Runtime(), checkAddedBackFS, "sqlserver")
 		c.Assert(err, qt.IsNil)
-		hook := lockedDestructiveLintHook(builtintest.Runtime(), checkAddedBackFS, policy, "", nil)
+		hook := lockedDestructiveLintHook(builtintest.Runtime(), checkAddedBackFS, policy, "", nil, nil)
 
 		err = hook(context.Background(), migrator.MigrationPlan{Versions: []int64{2}})
 

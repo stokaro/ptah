@@ -34,6 +34,15 @@ func FileModeRefusal(ctx context.Context, conn *dbschema.DatabaseConnection, bod
 	}
 	migration := CreateMigrationFromSQL(1, "file mode refusal", body, "")
 	m := NewMigrator(conn, NewRegisteredMigrationProvider(migration))
+	return m.fileModeWitnessRefusal(ctx, migration)
+}
+
+func (m *Migrator) fileModeWitnessRefusal(ctx context.Context, migration *Migration) error {
+	// The check compares the body with the revision table's name, so it names
+	// the table where the history is.
+	if err := m.locateHistory(ctx); err != nil {
+		return err
+	}
 	if err := m.validateTransactionalProgressSQL(migration, MigrationDirectionUp); err != nil {
 		return err
 	}
