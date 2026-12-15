@@ -47,9 +47,11 @@ stage() {
 	done
 }
 
-sign_binaries() {
+sign_binaries() (
 	local directory=$1 secret arch name binary unsigned_hash signed_hash signature receipt attempt
 	local submission_id submission_status command_status=0
+	local signing_tmp signing_keychain keychain_password keychain_list line signing_identity
+	local -a original_keychains=()
 	local -a records signed_binaries
 	require_tag
 	for secret in APPLE_API_ISSUER_ID APPLE_API_KEY APPLE_API_KEY_ID \
@@ -66,9 +68,20 @@ sign_binaries() {
 
 	# Keep the keys, receipt, and submission archive outside the handoff.
 	umask 077
+	keychain_list="$(security list-keychains -d user)"
+	local keychain_path_pattern='^[[:space:]]*"(.*)"[[:space:]]*$'
+	while IFS= read -r line; do
+		[[ -n $line ]] || continue
+		[[ $line =~ $keychain_path_pattern ]] || fail "cannot read the user keychain search list"
+		original_keychains+=("${BASH_REMATCH[1]}")
+	done <<< "$keychain_list"
 	signing_tmp="$(mktemp -d "${RUNNER_TEMP:?}/ptah-macos-signing.XXXXXX")"
 	signing_keychain="$signing_tmp/signing.keychain-db"
-	trap 'security delete-keychain "$signing_keychain" >/dev/null 2>&1 || true; rm -rf "$signing_tmp"' EXIT
+	trap '
+		security list-keychains -d user -s ${original_keychains[@]+"${original_keychains[@]}"} >/dev/null 2>&1 || true
+		security delete-keychain "$signing_keychain" >/dev/null 2>&1 || true
+		rm -rf "$signing_tmp"
+	' EXIT
 
 	printf '%s' "$APPLE_CERTIFICATE_BASE64" | base64 --decode > "$signing_tmp/certificate.p12"
 	case "$APPLE_API_KEY" in
@@ -76,23 +89,46 @@ sign_binaries() {
 		*) printf '%s' "$APPLE_API_KEY" | base64 --decode > "$signing_tmp/api-key.p8" ;;
 	esac
 
-	local keychain_password
 	keychain_password="$(openssl rand -hex 32)"
 	printf '::add-mask::%s\n' "$keychain_password"
 	security create-keychain -p "$keychain_password" "$signing_keychain"
+	security list-keychains -d user -s "$signing_keychain" ${original_keychains[@]+"${original_keychains[@]}"}
 	security set-keychain-settings -lut 3600 "$signing_keychain"
 	security unlock-keychain -p "$keychain_password" "$signing_keychain"
 	security import "$signing_tmp/certificate.p12" -f pkcs12 -k "$signing_keychain" \
 		-P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-	security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" \
+	security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" \
 		"$signing_keychain" >/dev/null
+	signing_identity="$(security find-identity -v -p codesigning "$signing_keychain" |
+		awk '
+			BEGIN {
+				expected = ENVIRON["APPLE_SIGNING_IDENTITY"]
+				use_fingerprint = length(expected) == 40 && expected ~ /^[[:xdigit:]]+$/
+			}
+			$2 ~ /^[[:xdigit:]]+$/ && length($2) == 40 && match($0, /"Developer ID Application: .*"/) {
+				name = substr($0, RSTART + 1, RLENGTH - 2)
+				if (use_fingerprint ? toupper($2) == toupper(expected) : name == expected) {
+					exact = $2
+					exact_count++
+				} else if (!use_fingerprint && index(name, expected) > 0) {
+					partial = $2
+					partial_count++
+				}
+			}
+			END {
+				if (exact_count == 1) print exact
+				else if (!exact_count && partial_count == 1) print partial
+			}
+		')"
+	[[ $signing_identity =~ ^[[:xdigit:]]{40}$ ]] ||
+		fail "expected exactly one valid Developer ID Application identity matching APPLE_SIGNING_IDENTITY"
 
 	for arch in "${ARCHITECTURES[@]}"; do
 		for name in "${BINARIES[@]}"; do
 			binary="$directory/$arch/$name"
 			unsigned_hash="$(digest "$binary")"
 			codesign --force --options runtime --timestamp --keychain "$signing_keychain" \
-				--sign "$APPLE_SIGNING_IDENTITY" "$binary"
+				--sign "$signing_identity" "$binary"
 			codesign --verify --strict "$binary"
 			signature="$(codesign --display --verbose=4 "$binary" 2>&1)"
 			if ! grep -q '^Authority=Developer ID Application: ' <<< "$signature" ||
@@ -132,7 +168,7 @@ sign_binaries() {
 	printf '%s\n' "${records[@]}" | jq -s --arg tag "$GITHUB_REF_NAME" --arg commit "$release_commit" \
 		--arg run "$GITHUB_RUN_ID" '{tag: $tag, commit: $commit, run: $run, binaries: .}' \
 		> "$directory/manifest.json"
-}
+)
 
 install_binary() {
 	local arch=$1 binary=$2 path name manifest signed hashes unsigned_hash signed_hash
