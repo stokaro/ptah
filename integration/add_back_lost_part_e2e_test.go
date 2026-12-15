@@ -251,9 +251,15 @@ func TestMigrationsRefuseAPostgresAddBackThatLosesAConstraint_FailurePath(t *tes
 // search_path and a schema created or renamed to the connecting role's name
 // move the bare name t to another schema's table, and ALTER TABLE ONLY on a
 // partitioned table adds the unique constraint on an invalid index that
-// refuses no duplicate and leaves the partition without one. migrations up
-// refuses each without --allow-destructive and leaves every constraint of
-// public as it was.
+// refuses no duplicate and leaves the partition without one. An UPDATE or an
+// INSERT ... SELECT whose set_config('search_path', ...) runs on a row of t
+// moves the bare name t too, a detached partition keeps no constraint the
+// partitioned table adds back, and a child that leaves its parent keeps no
+// CHECK the parent adds back. So does a set_config that a BEFORE INSERT
+// trigger runs for an INSERT whose text calls nothing, one a DELETE calls as
+// a FROM item, and one the drop statement's own ALTER COLUMN ... USING calls
+// on a row of t. migrations up refuses each without
+// --allow-destructive and leaves every constraint of public as it was.
 func TestMigrationsRefuseAPostgresAddBackAfterAStatementOffTheList_FailurePath(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -281,6 +287,50 @@ func TestMigrationsRefuseAPostgresAddBackAfterAStatementOffTheList_FailurePath(t
 			name:   "a unique constraint added back with ONLY on a partitioned table",
 			init:   postgresPartitionedTable,
 			change: postgresAddBackWithOnly,
+		},
+		{
+			name: "an UPDATE that sets the search path",
+			init: postgresCheckedTable + "CREATE SCHEMA s1;\nCREATE TABLE s1.t (id int PRIMARY KEY, n int);\nINSERT INTO t VALUES (1, 1);\n",
+			change: "ALTER TABLE t DROP CONSTRAINT ck;\nUPDATE t SET n = n WHERE set_config('search_path', 's1', true) IS NOT NULL;\n" +
+				"ALTER TABLE t ADD CONSTRAINT ck CHECK (n > 0);\n",
+		},
+		{
+			name: "an INSERT SELECT that sets the search path",
+			init: postgresCheckedTable + "CREATE SCHEMA s1;\nCREATE TABLE s1.t (id int PRIMARY KEY, n int);\nINSERT INTO t VALUES (1, 1);\n",
+			change: "ALTER TABLE t DROP CONSTRAINT ck;\n" +
+				"INSERT INTO t (id, n) SELECT id + 100, n FROM t WHERE set_config('search_path', 's1', true) IS NOT NULL;\n" +
+				"ALTER TABLE t ADD CONSTRAINT ck CHECK (n > 0);\n",
+		},
+		{
+			name:   "a partition detached",
+			init:   postgresPartitionedTable,
+			change: "ALTER TABLE p DROP CONSTRAINT p_k;\nALTER TABLE p DETACH PARTITION p1;\nALTER TABLE p ADD CONSTRAINT p_k UNIQUE (id, k);\n",
+		},
+		{
+			name: "a child that leaves its parent",
+			init: "CREATE TABLE pa (id int, n int, CONSTRAINT pa_ck CHECK (n > 0));\nCREATE TABLE ch () INHERITS (pa);\n",
+			change: "ALTER TABLE pa DROP CONSTRAINT pa_ck;\nALTER TABLE ch NO INHERIT pa;\n" +
+				"ALTER TABLE pa ADD CONSTRAINT pa_ck CHECK (n > 0);\n",
+		},
+		{
+			name: "an INSERT a trigger sets the search path for",
+			init: postgresCheckedTable + "CREATE SCHEMA s1;\nCREATE TABLE s1.t (id int PRIMARY KEY, n int);\n" +
+				"CREATE FUNCTION setsp() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN PERFORM set_config('search_path', 's1', true); RETURN NEW; END$$;\n" +
+				"CREATE TRIGGER t_setsp BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION setsp();\n",
+			change: "ALTER TABLE t DROP CONSTRAINT ck;\nINSERT INTO t VALUES (2, 2);\n" +
+				"ALTER TABLE t ADD CONSTRAINT ck CHECK (n > 0);\n",
+		},
+		{
+			name: "a DELETE that sets the search path in a FROM item",
+			init: postgresCheckedTable + "CREATE SCHEMA s1;\nCREATE TABLE s1.t (id int PRIMARY KEY, n int);\n",
+			change: "ALTER TABLE t DROP CONSTRAINT ck;\nDELETE FROM t USING set_config('search_path', 's1', true) AS s WHERE t.id < 0;\n" +
+				"ALTER TABLE t ADD CONSTRAINT ck CHECK (n > 0);\n",
+		},
+		{
+			name: "a drop that sets the search path in its own clauses",
+			init: postgresCheckedTable + "CREATE SCHEMA s1;\nCREATE TABLE s1.t (id int PRIMARY KEY, n int);\nINSERT INTO t VALUES (1, 1);\n",
+			change: "ALTER TABLE t DROP CONSTRAINT ck, ALTER COLUMN n TYPE bigint USING (n + length(set_config('search_path', 's1', true)) * 0);\n" +
+				"ALTER TABLE t ADD CONSTRAINT ck CHECK (n > 0);\n",
 		},
 	}
 	for _, test := range tests {
@@ -382,18 +432,23 @@ func TestMigrationsRefuseASQLServerAddBackAfterAStatementOffTheList_FailurePath(
 	}
 }
 
-// TestMigrationsLintRefusesToReplayASQLServerSetNoexec_FailurePath lints,
-// with a dev database, a file that drops a CHECK and adds it back after SET
-// NOEXEC ON, which leaves the add-back unrun. The dev replay refuses the SET,
+// TestMigrationsLintRefusesToReplayASQLServerSetThatStopsTheSession_FailurePath lints,
+// with a dev database, a file that drops a CHECK and adds it back after a SET
+// that stops the session running statements: NOEXEC, or one of the SHOWPLAN
+// options, which leave the add-back unrun. The dev replay refuses the SET,
 // which would leave its own cleanup unrun too, and migrations lint fails on
 // the refusal.
-func TestMigrationsLintRefusesToReplayASQLServerSetNoexec_FailurePath(t *testing.T) {
-	c := qt.New(t)
-	dir := lintDirectory(c, "CREATE TABLE dbo.t (id int PRIMARY KEY, n int NULL, CONSTRAINT ck_n CHECK (n > 0));\n",
-		"ALTER TABLE t DROP CONSTRAINT ck_n;\nSET NOEXEC ON;\nALTER TABLE t ADD CONSTRAINT ck_n CHECK (([n]>(0)));\n")
+func TestMigrationsLintRefusesToReplayASQLServerSetThatStopsTheSession_FailurePath(t *testing.T) {
+	for _, option := range []string{"NOEXEC", "SHOWPLAN_XML", "SHOWPLAN_ALL", "SHOWPLAN_TEXT"} {
+		t.Run(option, func(t *testing.T) {
+			c := qt.New(t)
+			dir := lintDirectory(c, "CREATE TABLE dbo.t (id int PRIMARY KEY, n int NULL, CONSTRAINT ck_n CHECK (n > 0));\n",
+				"ALTER TABLE t DROP CONSTRAINT ck_n;\nSET "+option+" ON;\nALTER TABLE t ADD CONSTRAINT ck_n CHECK (([n]>(0)));\n")
 
-	lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
+			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
 
-	c.Assert(lint.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", lint.Stdout))
-	c.Assert(lint.Stdout+lint.Stderr, qt.Contains, "sqlserver migration replay rejects SET NOEXEC ON")
+			c.Assert(lint.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", lint.Stdout))
+			c.Assert(lint.Stdout+lint.Stderr, qt.Contains, "sqlserver migration replay rejects SET "+option+" ON")
+		})
+	}
 }

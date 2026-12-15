@@ -523,6 +523,13 @@ func validateDeclaredBeforeComparison(
 	if err := schemaprep.ValidatePrimaryKeyNames(desired, info.Dialect); err != nil {
 		return err
 	}
+	// A constraint naming a table the desired state does not declare would
+	// be planned as an ALTER TABLE of that table, which the server refuses
+	// partway through an apply, after the statements before it have run. The
+	// render refuses the same constraints by the same predicate.
+	if err := schemaprep.ValidateConstraintTables(desired); err != nil {
+		return err
+	}
 	// So does a second key over one column list, where the server holds one.
 	if err := schemaprep.ValidateKeyColumnLists(desired, info.Dialect); err != nil {
 		return err

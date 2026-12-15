@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
-	"ptah.run/core/coverage"
 	"ptah.run/core/lintext"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
@@ -68,7 +67,7 @@ func readBaselineState(ctx context.Context,
 		return baselineState{}, fmt.Errorf("convert dev database baseline: %w", err)
 	}
 	info := conn.Info()
-	listed := listedObjectKinds(schema, info.Dialect)
+	listed := lintbaseline.ListedObjects(schema, info.Dialect)
 	return baselineState{
 		columns:     baselineColumnsOf(schema, version),
 		indexes:     baselineIndexesOf(schema, version),
@@ -78,44 +77,6 @@ func readBaselineState(ctx context.Context,
 		constraints: lintbaseline.Constraints(schema, version),
 		read:        lintext.BaselineRead{Version: version, Listed: listed},
 	}, nil
-}
-
-// listedObjectKinds are the kinds of object the read lists in full: those the
-// dev database's dialect names in [descriptor.Lint.ListedObjects], less the
-// types where this read did not describe every domain, composite type and
-// range type. A kind the dialect names that the linter does not know is left
-// out, which keeps every drop of it judged as a drop of something there.
-func listedObjectKinds(schema *catalog.Database, dialect string) []lintext.BaselineObjectKind {
-	described, _ := platform.Lookup(dialect)
-	var listed []lintext.BaselineObjectKind
-	for _, kind := range lintext.BaselineObjectKinds() {
-		if !slices.Contains(described.Lint.ListedObjects, string(kind)) {
-			continue
-		}
-		if kind == lintext.BaselineType && !typesDescribed(schema) {
-			continue
-		}
-		listed = append(listed, kind)
-	}
-	return listed
-}
-
-// typesDescribed reports a read that described every user-defined type a DROP
-// TYPE can name: the enums, which a read takes from the core catalog, and the
-// domains, composite types and range types the type owner models, which a
-// server without catalog dependencies does not let the read reach.
-func typesDescribed(schema *catalog.Database) bool {
-	for _, kind := range []coverage.Kind{coverage.Domain, coverage.Composite, coverage.Range} {
-		if !schema.NotDescribed.Describes(kind) {
-			return false
-		}
-	}
-	for _, kind := range pgtype.Kinds() {
-		if schema.FeatureCoverage.Lookup(kind, objectidentity.ID{Kind: objectidentity.Kind(kind)}).State != schemaext.Complete {
-			return false
-		}
-	}
-	return true
 }
 
 // baselineObjectsOf lists the objects of the read schema, of the kinds listed,

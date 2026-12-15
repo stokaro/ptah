@@ -231,6 +231,18 @@ type MigrateUpOptions struct {
 	// preview can say how much of the guard it did not answer instead of
 	// dropping it silently.
 	ChecksDeferredObserver ChecksDeferredObserver
+	// AddedBack names, for a version, the constraints it drops and adds back
+	// that the caller let through without review because the file restores
+	// them. The migrator reads each one inside the version's transaction
+	// before the body runs and again before the commit, and rolls the version
+	// back with an [*AddedBackLostError] where a constraint is not on the
+	// table object it was dropped from with the definition it had. A version
+	// that would run outside a transaction, or on an engine whose DDL does
+	// not roll back with one, is refused before the run changes anything,
+	// unless the engine's ALTER TABLE runs no code a user wrote. It is read
+	// after Preflight returns, so a preflight hook may decide it. Nil names
+	// none.
+	AddedBack func(version int64) []AddedBackConstraint
 }
 
 // ChecksDeferredObserver is notified with the migration versions whose checks
@@ -1314,6 +1326,18 @@ func (m *Migrator) connectionMetadataSchema() string {
 // session's search path, the tables move whenever a migration creates a
 // schema the path names before theirs, and the next run reads an empty
 // history and applies every migration again.
+//
+// It is the one place the history is located. Every exported method that
+// takes a context and names a history table reaches it before naming one:
+// through Initialize, the run session, the lock, or the catalog check every
+// read starts with ([Migrator.metadataTableExists]). A method that skips it
+// names the connection's current schema: after a migration creates a schema
+// under the role's name, `migrations log` finds no log there and reports no
+// operations while public holds them. A function that calls it calls it
+// before any return but one that returns an error, so a dry run or a run
+// without the lock cannot hand its caller an unlocated migrator.
+// TestEveryHistoryReaderLocatesIt and TestHistoryIsLocatedBeforeAnyReturn
+// hold the rule.
 func (m *Migrator) locateHistory(ctx context.Context) error {
 	if m.historyLocated || m.conn == nil || m.migrationsSchema != "" {
 		return nil
@@ -1323,7 +1347,10 @@ func (m *Migrator) locateHistory(ctx context.Context) error {
 		m.historyLocated = true
 		return nil
 	}
-	schema, err := locator.Locate(ctx, m.conn, m.migrationsTableName())
+	// The revision table first, so a history stays where it is; then the
+	// schema apply log, so a database only schema apply has written keeps
+	// its log where the first apply put it.
+	schema, err := locator.Locate(ctx, m.conn, m.migrationsTableName(), revisiontable.ApplyLog)
 	if err != nil {
 		return err
 	}
@@ -1413,6 +1440,11 @@ func (m *Migrator) Initialize(ctx context.Context) error {
 	if err := m.validateMetadataInputs(); err != nil {
 		return err
 	}
+	// Before any other return, so every caller that goes on to name a table
+	// names the located one ([Migrator.locateHistory]).
+	if err := m.locateHistory(ctx); err != nil {
+		return err
+	}
 
 	// Skip if already initialized. The memoized result is only valid for the
 	// dry-run mode it was computed under: a real Initialize records that the
@@ -1429,9 +1461,6 @@ func (m *Migrator) Initialize(ctx context.Context) error {
 	}
 	if store != nil {
 		return m.initializeProviderHistory(ctx, store)
-	}
-	if err := m.locateHistory(ctx); err != nil {
-		return err
 	}
 
 	// Before any statement, including the dry run's inspection: a named engine
@@ -2367,7 +2396,8 @@ func (m *Migrator) migrateUpLocked(ctx context.Context, opts MigrateUpOptions) e
 		VersionKeys:          migrationVersionKeys(migrationsToApply),
 		Repeatables:          repeatableWork,
 	}
-	if err := m.admitUpPlan(ctx, opts, plan, migrationsToApply); err != nil {
+	ctx, err = m.admitUpPlan(ctx, opts, plan, migrationsToApply)
+	if err != nil {
 		return err
 	}
 	if span := rootSpanFromContext(ctx); span != nil {
@@ -2895,21 +2925,26 @@ func notifyChecksDeferredObserver(ctx context.Context, observer ChecksDeferredOb
 // of it executes, in this order: the observer sees the plan, the guard decides
 // whether it may run at all, the transaction modes are validated, and the
 // pre-migration hook runs last. The observer comes first so that it still
-// records a plan the steps after it refuse.
+// records a plan the steps after it refuse. After the hook, it reads the
+// constraints the hook let through as added back, and returns ctx carrying
+// them ([Migrator.admitAddedBack]).
 func (m *Migrator) admitUpPlan(
 	ctx context.Context,
 	opts MigrateUpOptions,
 	plan MigrationPlan,
 	migrations []*Migration,
-) error {
+) (context.Context, error) {
 	notifyMigrationPlanObserver(ctx, opts.PlanObserver, plan)
 	if err := runMigrationPlanGuard(ctx, opts.PlanGuard, plan); err != nil {
-		return err
+		return ctx, err
 	}
 	if err := m.validateUpTransactionMode(ctx, migrations); err != nil {
-		return err
+		return ctx, err
 	}
-	return runPreMigrationHook(ctx, opts.Preflight, plan)
+	if err := runPreMigrationHook(ctx, opts.Preflight, plan); err != nil {
+		return ctx, err
+	}
+	return m.admitAddedBack(ctx, opts, migrations)
 }
 
 func runMigrationPlanGuard(ctx context.Context, guard MigrationPlanGuard, plan MigrationPlan) error {
@@ -3489,27 +3524,11 @@ func (m *Migrator) applyUpMigrationObserved(
 	}()
 
 	m.logger.Info("Applying migration", "version", m.logVersion(migration.Version), "description", migration.Description)
-	own, err := m.ownTransactionMode(migration, txMode, MigrationDirectionUp)
+	own, err := m.upTransactionRun(ctx, migration, txMode)
 	if err != nil {
 		return false, err
 	}
-	if err := m.refuseBodyForItsMode(migration, MigrationDirectionUp, own); err != nil {
-		return false, err
-	}
 	txMode = own.mode
-	if usesTransactionalProgressWitness(m.connectionDialect(), txMode) {
-		if err := m.requireTransactionalTarget(ctx, migration); err != nil {
-			// Only a refusal of what the database holds says how the file
-			// ran. A failure to read the catalog says nothing about it.
-			var refusal *TransactionalTargetError
-			if !m.replaysWithoutATransaction(migration, errors.As(err, &refusal)) {
-				return false, err
-			}
-			m.logger.Info("Replaying migration without a transaction, as tx-mode file refuses it",
-				"version", m.logVersion(migration.Version), "reason", err.Error())
-			txMode, own = MigrationTxModeNone, ownTransactionRun{mode: MigrationTxModeNone}
-		}
-	}
 	plan, err := m.planUpRetry(ctx, migration)
 	if err != nil {
 		return false, own.describeUnknownOutcome(err, migration, m.migrationStatementCount(migration.UpSQL))
@@ -3632,11 +3651,19 @@ func (m *Migrator) applyUpMigrationInExistingTransaction(
 	}
 	executionCtx := scoped.withPostgresIndexObservation(ctx, txConn)
 	executionCtx = withStatementBound(executionCtx, txConn, timeouts)
+	addedBack, err := m.readAddedBack(ctx, txConn, migration)
+	if err != nil {
+		err = m.restoreTimeoutsAfterFailure(ctx, migration.Version, restoreTimeouts, err)
+		return err
+	}
 	if err := migration.executeUp(executionCtx, txConn, migrationExecutionTransactional); err != nil {
 		err = m.restoreTimeoutsAfterFailure(ctx, migration.Version, restoreTimeouts, err)
 		return fmt.Errorf("failed to apply migration %d: %w", m.versionText(migration.Version), err)
 	}
 	if err := m.restoreTimeouts(ctx, migration.Version, restoreTimeouts); err != nil {
+		return err
+	}
+	if err := addedBack.verify(ctx, txConn); err != nil {
 		return err
 	}
 	if err := scoped.refuseUpCompletionOverUnsafeIndex(ctx, txConn, migration); err != nil {
@@ -3724,9 +3751,24 @@ func (m *Migrator) applyUpMigrationTransactionalOnSession(ctx context.Context, m
 	if err != nil {
 		return err
 	}
+	// Read in the transaction before the body runs and checked in it after,
+	// so a constraint that came back elsewhere rolls the body back.
+	var addedBack addedBackCheck
 	return m.runTransactionalMigration(ctx, migration, startedAt, transactionMigration{
-		direction: MigrationDirectionUp, timeouts: timeouts, execute: migration.executeUp,
-		verify: (*Migrator).refuseUpCompletionOverUnsafeIndex,
+		direction: MigrationDirectionUp, timeouts: timeouts,
+		execute: func(ctx context.Context, conn *dbschema.DatabaseConnection, mode migrationExecutionMode) error {
+			var err error
+			if addedBack, err = m.readAddedBack(ctx, conn, migration); err != nil {
+				return err
+			}
+			return migration.executeUp(ctx, conn, mode)
+		},
+		verify: func(scoped *Migrator, ctx context.Context, conn *dbschema.DatabaseConnection, migration *Migration) error {
+			if err := addedBack.verify(ctx, conn); err != nil {
+				return err
+			}
+			return scoped.refuseUpCompletionOverUnsafeIndex(ctx, conn, migration)
+		},
 		record: func(ctx context.Context, conn *dbschema.DatabaseConnection) error {
 			return m.completeMigrationRevisionOn(ctx, conn, migration, startedAt)
 		},

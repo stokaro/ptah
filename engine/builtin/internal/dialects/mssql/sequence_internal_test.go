@@ -47,7 +47,9 @@ func TestRenderer_CreateSequenceUsesTSQLClauseOrder(t *testing.T) {
 // `CREATE SEQUENCE IF NOT EXISTS` is `Incorrect syntax near the keyword 'IF'`,
 // so the guard becomes the sys.sequences existence test this renderer already
 // uses for CREATE SCHEMA. Rendering the bare CREATE instead would turn a
-// re-runnable statement into one that fails the second time.
+// re-runnable statement into one that fails the second time. A sequence
+// written without a schema is created in the default schema of the login
+// that runs the statement, so the guard reads that schema when it runs.
 func TestRenderer_CreateSequenceGuardsWithAnExistenceTest(t *testing.T) {
 	c := qt.New(t)
 	node := ast.NewCreateSequence("order_number_seq").SetAs("bigint").SetIfNotExists()
@@ -57,7 +59,7 @@ func TestRenderer_CreateSequenceGuardsWithAnExistenceTest(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(sql, qt.Equals, ""+
 		"IF NOT EXISTS (SELECT 1 FROM sys.sequences sq JOIN sys.schemas sc "+
-		"ON sc.schema_id = sq.schema_id WHERE sc.name = 'dbo' AND sq.name = 'order_number_seq')\n"+
+		"ON sc.schema_id = sq.schema_id WHERE sq.schema_id = COALESCE(SCHEMA_ID(), 1) AND sq.name = 'order_number_seq')\n"+
 		"    EXEC('CREATE SEQUENCE [order_number_seq] AS bigint');\n")
 	c.Assert(sql, qt.Not(qt.Contains), "CREATE SEQUENCE IF NOT EXISTS")
 }
@@ -77,6 +79,30 @@ func TestRenderer_CreateSequenceGuardLooksInTheSchemaItCreatesIn(t *testing.T) {
 		"IF NOT EXISTS (SELECT 1 FROM sys.sequences sq JOIN sys.schemas sc "+
 		"ON sc.schema_id = sq.schema_id WHERE sc.name = ' b' AND sq.name = 's')\n"+
 		"    EXEC('CREATE SEQUENCE [ b].[s]');\n")
+}
+
+// TestRenderer_CreateSequenceGuardReadsTheSchemaItsNameCarries pins that a
+// sequence whose name carries its schema is looked for there, under its last
+// part: a guard that looked for app.s in dbo never found the sequence, and a
+// second run of the file failed on the CREATE SEQUENCE it should have
+// skipped. A dot inside one bracketed part is part of the name, and the guard
+// reads the login's schema for it.
+func TestRenderer_CreateSequenceGuardReadsTheSchemaItsNameCarries(t *testing.T) {
+	tests := []struct {
+		name, sequence, want string
+	}{
+		{name: "a plain name", sequence: "app.s", want: "sc.name = 'app' AND sq.name = 's'"},
+		{name: "a bracketed name", sequence: "[app].[s]", want: "sc.name = 'app' AND sq.name = 's'"},
+		{name: "a dot inside the name", sequence: "[a.s]", want: "sq.schema_id = COALESCE(SCHEMA_ID(), 1) AND sq.name = 'a.s'"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			sql, err := New().Render(ast.NewCreateSequence(test.sequence).SetIfNotExists())
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Contains, "WHERE "+test.want+")\n")
+		})
+	}
 }
 
 // TestRenderer_SequenceCacheOfZeroBecomesNoCache pins the second clause the

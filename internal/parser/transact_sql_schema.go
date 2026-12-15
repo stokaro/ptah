@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/sqlserverexec"
 	"ptah.run/internal/tableref"
 )
 
@@ -116,6 +117,9 @@ func (p *Parser) parseNotExistsGuard(unsupported error) (ast.Node, error) {
 // hold, and stays refused.
 func (p *Parser) parseCommentCall() (ast.Node, error) {
 	unsupported := ptaherr.At(p.current.Start, fmt.Errorf("unsupported SQL statement: EXEC"))
+	if next := p.peekSignificantToken(); next.MatchIdentifierValue("sp_executesql") {
+		return p.parseResolvedSchemaComment(unsupported)
+	}
 	arguments, ok := p.extendedPropertyCall()
 	if !ok {
 		return nil, unsupported
@@ -130,9 +134,51 @@ func (p *Parser) parseCommentCall() (ast.Node, error) {
 	return schemaCommentNode(schema, comment)
 }
 
+// parseResolvedSchemaComment reads the batch the SQL Server renderer writes for
+// the comment on a table written without a schema
+// ([sqlserverexec.ResolvedTableComment]). The batch reads the schema from the
+// table the name resolves to when it runs, so the comment belongs to the
+// table as the statements beside it write it, without a schema. Any other
+// batch runs something the model does not hold, and stays refused.
+func (p *Parser) parseResolvedSchemaComment(unsupported error) (ast.Node, error) {
+	if err := p.expectWords("EXEC", "sp_executesql"); err != nil {
+		return nil, unsupported
+	}
+	p.skipWhitespace()
+	if !p.current.MatchIdentifierValue("N") {
+		return nil, unsupported
+	}
+	literalStart := p.current.End
+	p.advance()
+	if p.current.Start != literalStart || !strings.HasPrefix(p.current.Value, "'") {
+		return nil, unsupported
+	}
+	batch, err := p.stringConstant("the batch sp_executesql runs")
+	if err != nil {
+		return nil, unsupported
+	}
+	p.skipWhitespace()
+	if p.current.MatchOperatorValue(",") {
+		return nil, unsupported
+	}
+	call, ok := sqlserverexec.ReadResolvedSchemaBatch(batch)
+	if !ok {
+		return nil, unsupported
+	}
+	comment, ok := sqlserverexec.ReadResolvedTableComment(call)
+	if !ok || comment.Replace || comment.Value == "" {
+		return nil, unsupported
+	}
+	target := "TABLE " + bracketed(comment.Table)
+	if comment.Column != "" {
+		target = "COLUMN " + bracketed(comment.Table) + "." + bracketed(comment.Column)
+	}
+	return constraintCommentNode(target, comment.Value, quotedStringConstant(comment.Value))
+}
+
 // tableCommentNode is the COMMENT ON the call means for a table or one of its
-// columns, which the model reads the way it reads the PostgreSQL family's. A property
-// on anything else, or under another name, stays refused.
+// columns, which the model reads the way it reads the PostgreSQL family's. A
+// property on anything else, or under another name, stays refused.
 func tableCommentNode(arguments map[string]string, unsupported error) (ast.Node, error) {
 	want, kind := 6, "TABLE"
 	target := bracketed(arguments["level0name"]) + "." + bracketed(arguments["level1name"])

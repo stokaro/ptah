@@ -6,10 +6,12 @@ import (
 	"slices"
 
 	"ptah.run/core/annotation"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqlschema"
+	"ptah.run/internal/tableref"
 )
 
 // blockCommands is the FOR clause a Go annotation writes for each block
@@ -77,46 +79,72 @@ func policyDirectives(object schemaext.Object, declared annotation.Tables) ([]an
 	}
 	var directives []annotation.EncodedDirective
 	for _, table := range policyTables(policy.Predicates) {
-		at, found := declaredTable(declared, table)
-		if !found {
-			return nil, fmt.Errorf("%w: security policy %s binds table %s, which the export does not declare",
-				ptaherr.ErrUnsupportedFeature, object.Ref, table)
+		encoded, err := policyTableDirectives(object.Ref, policy, declared, table, targets)
+		if err != nil {
+			return nil, err
 		}
-		name := object.Ref.Name.Source
-		if object.Ref.Schema.Source != table.Schema {
-			name = object.Ref.Schema.Source + "." + name
+		directives = append(directives, encoded...)
+	}
+	return directives, nil
+}
+
+// policyTableDirectives writes the predicates bound to one declared table.
+// The filter travels on the first block directive or on a directive of its own.
+func policyTableDirectives(
+	ref objectidentity.ID,
+	policy *mssqlschema.DesiredSecurityPolicy,
+	declared annotation.Tables,
+	table mssqlschema.ObjectName,
+	targets []string,
+) ([]annotation.EncodedDirective, error) {
+	at, found := declaredTable(declared, table)
+	if !found {
+		return nil, fmt.Errorf("%w: security policy %s binds table %s, which the export does not declare",
+			ptaherr.ErrUnsupportedFeature, ref, table)
+	}
+	policySchema := ref.Schema.Source
+	if policy.ResolveSchema || !policy.ResolveTableSchema && policySchema == table.Schema {
+		policySchema = ""
+	}
+	tableSchema := table.Schema
+	if policy.ResolveTableSchema {
+		if at.Schema != "" {
+			return nil, fmt.Errorf("%w: Go annotations cannot resolve the schema of security policy %s through the explicitly qualified table %s",
+				ptaherr.ErrUnsupportedFeature, ref, at.QualifiedName())
 		}
-		var filter string
-		for _, predicate := range policy.Predicates {
-			if predicate.Table == table && predicate.Type == mssqlschema.Filter {
-				filter = predicate.Invocation()
-			}
+		tableSchema = ""
+	}
+	name := tableref.Canonical(policySchema, ref.Name.Source)
+	tableName := tableref.Canonical(tableSchema, table.Name)
+	var filter string
+	for _, predicate := range policy.Predicates {
+		if predicate.Table == table && predicate.Type == mssqlschema.Filter {
+			filter = predicate.Invocation()
 		}
-		written := 0
-		for _, predicate := range mssqlschema.SortedPredicates(policy.Predicates) {
-			if predicate.Table != table || predicate.Type != mssqlschema.Block {
-				continue
-			}
-			command, sayable := blockCommands[predicate.Operation]
-			if !sayable {
-				return nil, fmt.Errorf("%w: Go annotations cannot declare the %s block predicate of security policy %s",
-					ptaherr.ErrUnsupportedFeature, predicate.Operation, object.Ref)
-			}
-			directives = append(directives, policyAnnotation(name, at, command, filter, predicate.Invocation(), targets))
-			filter = ""
-			written++
+	}
+	var directives []annotation.EncodedDirective
+	for _, predicate := range mssqlschema.SortedPredicates(policy.Predicates) {
+		if predicate.Table != table || predicate.Type != mssqlschema.Block {
+			continue
 		}
-		if written == 0 {
-			directives = append(directives, policyAnnotation(name, at, "", filter, "", targets))
+		command, sayable := blockCommands[predicate.Operation]
+		if !sayable {
+			return nil, fmt.Errorf("%w: Go annotations cannot declare the %s block predicate of security policy %s",
+				ptaherr.ErrUnsupportedFeature, predicate.Operation, ref)
 		}
+		directives = append(directives, policyAnnotation(name, tableName, at, command, filter, predicate.Invocation(), targets))
+		filter = ""
+	}
+	if len(directives) == 0 {
+		directives = append(directives, policyAnnotation(name, tableName, at, "", filter, "", targets))
 	}
 	return directives, nil
 }
 
 // policyAnnotation is one row-level security annotation of a security policy,
 // beside table.
-func policyAnnotation(name string, table annotation.Table, command, using, withCheck string, targets []string) annotation.EncodedDirective {
-	attributes := []annotation.EncodedAttribute{{Name: "name", Value: name}, {Name: "table", Value: table.QualifiedName()}}
+func policyAnnotation(name, tableName string, table annotation.Table, command, using, withCheck string, targets []string) annotation.EncodedDirective {
+	attributes := []annotation.EncodedAttribute{{Name: "name", Value: name}, {Name: "table", Value: tableName}}
 	for _, attribute := range []annotation.EncodedAttribute{{Name: "for", Value: command}, {Name: "using", Value: using}, {Name: "with_check", Value: withCheck}} {
 		if attribute.Value != "" {
 			attributes = append(attributes, attribute)

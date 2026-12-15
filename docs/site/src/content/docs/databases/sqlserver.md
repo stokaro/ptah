@@ -77,6 +77,36 @@ without a schema through it, naming each name and both schemas. Qualify the
 names, or leave the parameter out for a user whose default schema is the one
 to read.
 
+A migration file is applied later, by whichever login runs it, so a name
+written without a schema stays that way in it. `ptah migrations generate` and
+`migrate diff` in `ptah-compat` write `ALTER TABLE [u] ADD [c] int` for a
+desired `u`, and SQL Server resolves `[u]` in the default schema of the login
+that applies the file. Measured on SQL Server 2022, a file planned as `sa` and
+applied by a login whose default schema `app` holds a `u` beside `dbo.u` adds
+the column to `app.u`.
+
+The rest of the file resolves by the same rule, so one file never changes
+`app.u` in one statement and `dbo.u` in another:
+
+- A comment on `u` reads its schema from the table `[u]` reaches when the
+  batch runs.
+- The existence guard of a sequence written without a schema looks in the
+  default schema of the login.
+- A security policy on `u` reads its schema the same way, since a
+  schema-bound policy takes only a two-part table name. It is created in that
+  schema when its own name has none. Give every predicate table an explicit
+  schema when one policy binds several tables. Go export keeps an explicit
+  policy schema even when the policy's table has no schema.
+- A key the server named is found by its table and the table it references,
+  each named as the read names it. A key added back around a column change or
+  by a rollback references the table as the read names it.
+
+To pin the schema, write it in the desired schema: a desired `dbo.u` is
+written as `[dbo].[u]`. `--qualifier` is refused for SQL Server. A plan saved
+by `ptah schema plan` is bound to the read it was computed from:
+`ptah schema apply --plan` reads the target again through the applying login
+and refuses the plan when that login reaches another schema.
+
 `ptah schema diff` through such a URL reads that schema alone and compares a
 table the desired schema declares in another schema as absent. Where the
 desired schema declares, in the schema read, a foreign key to a table it
@@ -1407,7 +1437,11 @@ name lands on whatever the name then means, so it restores nothing.
 migration, it reads the target, which is the state the first pending version
 starts from, and applies a file whose every drop comes back. A later pending
 version starts from a state the target does not show, so its drops ask for
-`--allow-destructive`.
+`--allow-destructive`. A database DDL trigger can still rename the table and
+create another under its name between the drop and the add-back. So before
+the migration commits, `migrations up` checks that each such constraint is on
+the same `object_id` with the definition it had, and rolls the migration back
+where it is not ([lint rules](../../reference/lint-rules/)).
 
 A `CHECK` or a foreign key added back `WITH NOCHECK` checks none of the rows
 the table holds, so it restores only one the state holds untrusted or
@@ -1434,16 +1468,13 @@ schema and `dbo`, so for a user whose default schema is `dbo`, `[dbo].[t]`,
 reads only that schema cannot say which `t` a statement names, and its drop
 stays reported.
 
-A `CHECK` the server named is dropped by a statement that finds it by its
-definition when it runs, as the next paragraph says, and comes back under
-another name or none. Its drop is left out where a later statement adds a
-`CHECK` of that definition to the table, under any name the file does not
-drop. One add-back restores one drop, so of two such `CHECK`s dropped and one
-added back, one drop is reported. The definition is in the statement, so a run
-that reads no state judges it too; an add-back `WITH NOCHECK` restores it only
-where the statement shows the `CHECK` was not trusted, or where every `CHECK`
-of that definition the server named is untrusted in the state. A `CHECK` of
-the same definition that a user named does not count.
+A `CHECK` the server named is dropped by a statement that finds it by
+definition when it runs. The drop is left out of the report when the
+starting state identifies the constraint and a later statement adds the
+same definition back to the same table. A run with no starting state
+reports the drop. When several candidates fit the lookup, the drop stays
+reported as well. An add-back `WITH NOCHECK` can restore an unchecked
+constraint.
 
 A primary key the server named comes back on the columns the state holds for
 it. A foreign key the server named is found by its columns and the table it
@@ -2334,7 +2365,10 @@ before it plans the cascade; an offline render cannot make that check.
   refused when the schema is read, because SQL Server scopes a predicate
   inside the function body. SQL Server stores some predicate arguments
   rewritten, such as a `CAST`; a comparison against a connected database asks
-  the server how it stores the declaration.
+  the server how it stores the declaration. A policy on a table declared
+  without a schema is compared in `dbo`, and the statement that creates it
+  binds the table SQL Server resolves the name to when the statement runs
+  (see [Connecting](#connecting)).
 - Column drift planning handles type, nullability, and default changes, and
   the `CHECK`s that read a column whose type changes (see
   [Column defaults](#column-defaults)). A change of a computed column's

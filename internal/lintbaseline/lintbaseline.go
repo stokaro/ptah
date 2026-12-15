@@ -2,7 +2,8 @@
 // the migration linter reads. A dev database replay and the apply gate of
 // `ptah migrations up`, which reads the target before it refuses a plan, both
 // describe a version's starting state through it, so the two give the linter
-// the same facts about a constraint.
+// the same facts about a constraint. It also says which kinds of object a read
+// lists in full, which is what lets the linter show one absent.
 package lintbaseline
 
 import (

@@ -72,8 +72,9 @@ func blockSizeFacets(size uint64) schemaext.Facets {
 }
 
 // keyBlockSizeSchema is table t with primary key id and the comment,
-// carrying the hint on the table or on a PRIMARY KEY constraint, and a UNIQUE
-// constraint carrying one where unique says so.
+// carrying the hint on the table or on a PRIMARY KEY constraint named PRIMARY,
+// the one name the MySQL family gives a key, and a UNIQUE constraint carrying
+// one where unique says so.
 func keyBlockSizeSchema(onConstraint, unique bool, comment string) *schemamodel.Database {
 	db := &schemamodel.Database{
 		Tables: []schemamodel.Table{{StructName: "T", Name: "t", PrimaryKeyComment: comment}},
@@ -81,7 +82,7 @@ func keyBlockSizeSchema(onConstraint, unique bool, comment string) *schemamodel.
 	}
 	db.Tables[0].PrimaryKey = map[bool][]string{false: {"id"}}[onConstraint]
 	db.Tables[0].PrimaryKeyFacets = map[bool]schemaext.Facets{false: blockSizeFacets(8)}[onConstraint]
-	db.Constraints = map[bool][]schemamodel.Constraint{true: {{StructName: "T", Name: "pk_t", Type: "PRIMARY KEY", Columns: []string{"id"},
+	db.Constraints = map[bool][]schemamodel.Constraint{true: {{StructName: "T", Name: "PRIMARY", Type: "PRIMARY KEY", Columns: []string{"id"},
 		Facets: blockSizeFacets(8)}}}[onConstraint]
 	db.Constraints = append(db.Constraints, map[bool][]schemamodel.Constraint{true: {{StructName: "T", Name: "u", Type: "UNIQUE",
 		Columns: []string{"a"}, Facets: blockSizeFacets(8)}}}[unique]...)

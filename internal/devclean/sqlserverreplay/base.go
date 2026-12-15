@@ -370,11 +370,16 @@ func containsTemporaryTarget(tokens []lexer.Token) bool {
 
 // sqlServerRunStopper returns the option a SET statement turns on that makes
 // the session stop running the statements after it: NOEXEC and PARSEONLY,
-// which compile a statement and run none, and FMTONLY, which returns the shape
-// of a result and runs nothing else. One SET may name several options before
-// its ON. The replay runs a migration and then its cleanup on one session, so
-// the option would leave the replay unrun and the cleanup reading nothing,
-// whatever the run trusts.
+// which compile a statement and run none, FMTONLY, which returns the shape of
+// a result and runs nothing else, and SHOWPLAN_XML, SHOWPLAN_ALL and
+// SHOWPLAN_TEXT, which return the plan of each statement and run none.
+// Measured on SQL Server 2022: a CREATE TABLE after each of them leaves
+// OBJECT_ID of the table NULL. These are the SET options the SQL Server
+// reference says stop execution; the STATISTICS options run the statements
+// and report on them. One SET may name several options before its ON. The
+// replay runs a migration and then its cleanup on one session, so the option
+// would leave the replay unrun and the cleanup reading nothing, whatever the
+// run trusts.
 func sqlServerRunStopper(tokens []lexer.Token) (string, bool) {
 	if len(tokens) < 3 || replay.NormalizedIdentifier(tokens[0]) != "SET" {
 		return "", false
@@ -382,7 +387,7 @@ func sqlServerRunStopper(tokens []lexer.Token) (string, bool) {
 	var stopper string
 	for _, token := range tokens[1:] {
 		switch word := replay.NormalizedIdentifier(token); word {
-		case "NOEXEC", "PARSEONLY", "FMTONLY":
+		case "NOEXEC", "PARSEONLY", "FMTONLY", "SHOWPLAN_XML", "SHOWPLAN_ALL", "SHOWPLAN_TEXT":
 			stopper = cmp.Or(stopper, word)
 		case "ON":
 			return stopper, stopper != ""

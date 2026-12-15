@@ -88,7 +88,7 @@ type HK struct {
 	ID int
 	//ptah:schema:field name="a" type="INT"
 	A int
-	//ptah:schema:constraint name="hk_pk" type="PRIMARY KEY" columns="id" using="HASH"
+	//ptah:schema:constraint type="PRIMARY KEY" columns="id" using="HASH"
 	_ int
 }
 `

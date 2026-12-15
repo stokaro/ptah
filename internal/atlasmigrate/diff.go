@@ -44,6 +44,7 @@ import (
 	"ptah.run/internal/planstyle"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemafile"
+	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
@@ -390,6 +391,10 @@ func generateDiff(
 	devNaming := atlasfilter.ConnectionNaming(info)
 	desiredNaming := devNaming
 	desiredNaming.DefaultSchema = cmp.Or(desiredState.DefaultSchema, devNaming.DefaultSchema)
+	desiredState.Schema, err = schemaprep.PrepareConstraintTables(desiredState.Schema, desiredNaming.DefaultSchema)
+	if err != nil {
+		return DiffResult{}, err
+	}
 	// The directory is replayed as native Atlas in every case, but a foreign
 	// layout is CONVERTED into that shape first rather than parsed as if it
 	// already were one. The conversion is the same one every reading verb runs

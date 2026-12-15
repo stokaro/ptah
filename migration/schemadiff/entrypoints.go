@@ -219,6 +219,7 @@ func compareWithDatabaseInfoReportingUndecidedAdditions(
 	selected := scoped.target
 	info.Dialect = selected.Name()
 	merged.Dialect = info.Dialect
+	desired = schemaprep.BindQualifiedConstraintTables(desired, info.IdentifierSemantics.Normalize(info.Dialect).DefaultSchema)
 	// Resolved before any of the validations below can return, so a malformed
 	// drop toggle is reported on every SQLite comparison rather than only the
 	// ones that get far enough to classify a virtual table (stokaro/ptah#1028).

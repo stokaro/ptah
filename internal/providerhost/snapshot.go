@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/coverage"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/unreadkinds"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 )
 
@@ -28,18 +29,21 @@ import (
 //   - a table the provider found and does not describe
 //     ([catalog.Database.UnreadTables]);
 //   - a not-described record the provider sent, unless its reason is
-//     outside-scope, which the selection the read was given decides, its
-//     provenance is derived-from-target, or it names a common kind already
-//     named above. A record says the provider left the object out of the
-//     read, as not inspected, as one it cannot read (unsupported) or as one
-//     whose reference it could not resolve, and each of those would leave
-//     the object out of the file. A derived-from-target record says only that
-//     the target's kind of engine can hold such objects, not that this
-//     database holds one: the Spanner provider records every change stream
-//     so on every read. Refusing it would refuse every snapshot of the
-//     engine, so it stays a not-described record of the read. Any other
-//     provenance, observed in this database or one the host cannot place,
-//     is refused.
+//     outside-scope, which the selection the read was given decides, it is
+//     one [unreadkinds.Kept] keeps, or it names a common kind already named
+//     above. A record says the provider left the object out of the read, as
+//     not inspected, as one it cannot read (unsupported) or as one whose
+//     reference it could not resolve, and each of those would leave the
+//     object out of the file. A kept record says the provider cannot read
+//     the kind on this kind of engine at all (unsupported, derived from the
+//     target), not that this database holds such an object: the Spanner
+//     provider records every change stream so on every read. Refusing it
+//     would refuse every snapshot of the engine, so it stays a not-described
+//     record of the read, and the checkpoint reports it. A not-inspected or
+//     unresolved record says the provider did not look at a kind this engine
+//     can hold, whatever its provenance, and an unsupported one observed in
+//     this database, or with a provenance the host cannot place, says the
+//     database may hold such an object; each is refused.
 //
 // A common kind with no coverage row is not a part: an engine without object
 // owners or role memberships sends none, and the read records such a kind as
@@ -72,7 +76,8 @@ func snapshotRefusal(engine string, result *catalog.Database, snapshot *protocol
 	for _, record := range snapshot.GetNotDescribed() {
 		kind := coverage.Kind(record.GetKind())
 		reason := coverage.Reason(record.GetReason())
-		if reason == coverage.OutsideScope || coverage.Provenance(record.GetProvenance()) == coverage.DerivedFromTarget ||
+		if reason == coverage.OutsideScope ||
+			unreadkinds.Kept(coverage.Object{Kind: kind, Reason: reason, Provenance: coverage.Provenance(record.GetProvenance())}) ||
 			(record.GetName() == "" && named[kind]) {
 			continue
 		}

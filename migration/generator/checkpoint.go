@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/preexisting"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/sqlitevirtual"
+	"ptah.run/internal/unreadkinds"
 	"ptah.run/migration/internal/shadowdb"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
@@ -555,6 +556,11 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 	heldRoles := preexisting.LeaveOutRoles(shadowConn.Info().Dialect, historyText(migrations), held, shadowSchema)
 	logingrants.Report(opts.Diagnostics, shadowSchema)
 	preexisting.Report(opts.Diagnostics, slices.Concat(leftOut.LeftOut(), heldRoles))
+	// The snapshot keeps a record of a kind the provider cannot read on this
+	// engine at all, so the file leaves out every object of the kind the
+	// history creates; the note and the header say so (unreadkinds).
+	unread := unreadkinds.Of(shadowSchema.NotDescribed)
+	unreadkinds.Report(opts.Diagnostics, unread)
 	// The grants name the shadow database, which is never the database the
 	// checkpoint is replayed into; without the rewrite a replay elsewhere
 	// grants on objects that do not exist there.
@@ -582,7 +588,7 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 	if err != nil {
 		return "", "", err
 	}
-	return markCheckpointFileMode(ctx, shadowConn, withCarriedRows(bodies, bootstrap), bodies.down)
+	return markCheckpointFileMode(ctx, shadowConn, unreadkinds.Header(unread)+withCarriedRows(bodies, bootstrap), bodies.down)
 }
 
 // historyText returns the up SQL of each migration a replay runs, which

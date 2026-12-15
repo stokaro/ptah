@@ -68,6 +68,12 @@ how it ended. Neither
 entry is part of the plan's transaction: a plan that rolled back still leaves
 the record that it ran.
 
+On PostgreSQL, when `search_path` reaches the current schema through
+`"$user"`, Ptah looks along that path for the migration revision table. It
+writes the apply log in the schema that holds the revision table. If there is
+no revision table on the path, it uses the schema of an existing apply log
+or starts the log in the current schema. Both entries use the same schema.
+
 ## Naming the run
 
 `--actor` names the run, as it does for `ptah migrations up`. It is unverified:

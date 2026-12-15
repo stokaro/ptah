@@ -78,10 +78,12 @@ func TestVisitAlterTable_SetCommentChoosesTheProcedure(t *testing.T) {
 	}
 }
 
-// An unqualified table lands in dbo, and the property's address has to spell
-// that out: the levels are string literals, so there is no name for the server
-// to resolve the way it would in a statement.
-func TestVisitAlterTable_SetCommentAddressesAnUnqualifiedTableThroughDbo(t *testing.T) {
+// The property's address is a list of string literals, so there is no name
+// for the server to resolve the way it would in a statement. For an
+// unqualified table the batch reads the schema when it runs, from the table
+// the name resolves to, so the comment lands on the table ALTER TABLE [users]
+// changes for the login that runs it.
+func TestVisitAlterTable_SetCommentResolvesAnUnqualifiedTableWhenItRuns(t *testing.T) {
 	c := qt.New(t)
 
 	sql, err := builtin.RenderSQL(platform.SQLServer, &ast.AlterTableNode{
@@ -92,6 +94,7 @@ func TestVisitAlterTable_SetCommentAddressesAnUnqualifiedTableThroughDbo(t *test
 	})
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(sql, qt.Contains, "@level0name = N'dbo'")
-	c.Assert(sql, qt.Contains, "@level1name = N'users'")
+	c.Assert(sql, qt.Equals, "EXEC sp_executesql N'DECLARE @ptah_schema sysname = OBJECT_SCHEMA_NAME(OBJECT_ID(N''[users]'')); "+
+		"EXEC sp_addextendedproperty @name = N''MS_Description'', @value = N''customers of record'', "+
+		"@level0type = N''SCHEMA'', @level0name = @ptah_schema, @level1type = N''TABLE'', @level1name = N''users'';';\n")
 }

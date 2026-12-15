@@ -685,7 +685,7 @@ func TestRender_OwnersPoliciesFollowTheTablesOwn(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(string(files[0].Data), qt.Contains, `//ptah:schema:rls:policy name="common" table="orders" using="true"
 //ptah:schema:rowpolicy name="tenant" table="orders"
-//ptah:schema:rls:policy name="rls.tenancy" table="orders" using="[rls].[fn](tenant_id)" dialects="sqlserver"
+//ptah:schema:rls:policy name="rls.tenancy" table="dbo.orders" using="[rls].[fn](tenant_id)" dialects="sqlserver"
 //ptah:schema:table name="orders"
 `)
 }

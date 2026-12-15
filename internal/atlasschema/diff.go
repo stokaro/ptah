@@ -54,6 +54,7 @@ import (
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
+	"ptah.run/internal/schemaselection"
 	"ptah.run/internal/schemavalidate"
 	"ptah.run/internal/servertarget"
 	"ptah.run/internal/sqlitevirtual"
@@ -734,9 +735,8 @@ func replaysCurrent(conn *dbschema.DatabaseConnection, fromState atlassource.Sta
 
 // scopedDiffSides prepares the two resolved sides for scoping: both are
 // narrowed on a dev server, the one-database rule reads the narrowed sides, the
-// documents' unqualified names are placed, and the indexes of each side read
-// from a document are checked on the placed names; see [placeDiffDocuments]
-// and [refuseDocumentIndexProblems].
+// documents' unqualified names are placed, and the constraint owners and
+// indexes of each document are checked before selection can hide them.
 func scopedDiffSides(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -760,6 +760,21 @@ func scopedDiffSides(
 	fromState, toState, err = placeDiffDocuments(ctx, conn, fromState, toState, dialect, devSource, devURL)
 	if err != nil {
 		return atlassource.State{}, atlassource.State{}, err
+	}
+	defaultSchema, _ := diffPatternScope(dialect, fromState, toState)
+	if fromState.DB == nil && toState.DB == nil {
+		if pinnedSchema, pinned := schemaselection.URLScope(devURL); pinned {
+			defaultSchema = pinnedSchema
+		}
+	}
+	for _, state := range []*atlassource.State{&fromState, &toState} {
+		if state.DB != nil {
+			continue
+		}
+		state.Schema, err = schemaprep.PrepareConstraintTables(state.Schema, defaultSchema)
+		if err != nil {
+			return atlassource.State{}, atlassource.State{}, fmt.Errorf("compare schemas: %w", err)
+		}
 	}
 	if err := refuseDocumentIndexProblems(resolver, dialect, fromState, toState); err != nil {
 		return atlassource.State{}, atlassource.State{}, err

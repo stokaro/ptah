@@ -8,10 +8,13 @@ package mysql
 
 import (
 	"errors"
+	"regexp"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 	mysqldriver "github.com/go-sql-driver/mysql"
+
+	"ptah.run/core/platform"
 )
 
 // TestDescribeRoutinePrivilegeRefusal pins which error is rewritten and what the
@@ -61,7 +64,7 @@ func TestDescribeRoutinePrivilegeRefusal(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			got := describeRoutinePrivilegeRefusal(test.err, statement)
+			got := describeRoutinePrivilegeRefusal(platform.MySQL, test.err, statement)
 
 			c.Check(got != nil, qt.Equals, test.rewrite)
 		})
@@ -70,6 +73,7 @@ func TestDescribeRoutinePrivilegeRefusal(t *testing.T) {
 	t.Run("the rewritten message is actionable and keeps the cause", func(t *testing.T) {
 		c := qt.New(t)
 		got := describeRoutinePrivilegeRefusal(
+			platform.MySQL,
 			&mysqldriver.MySQLError{Number: 1419, Message: "You do not have the SUPER privilege and binary logging is enabled"},
 			statement,
 		)
@@ -80,11 +84,36 @@ func TestDescribeRoutinePrivilegeRefusal(t *testing.T) {
 		// It names the privilege and a remedy the operator controls.
 		c.Check(got.Error(), qt.Contains, "SUPER privilege")
 		c.Check(got.Error(), qt.Contains, "Grant SUPER to the migrating user")
-		// It does not recommend the variable MySQL itself calls less safe.
+		// It does not recommend the variable the server itself calls less safe.
 		c.Check(got.Error(), qt.Contains, "Ptah does not suggest it")
 		// The driver error is still wrapped, so errors.As keeps working.
 		c.Check(got.Error(), qt.Contains, statement)
 		var mysqlErr *mysqldriver.MySQLError
 		c.Check(got, qt.ErrorAs, &mysqlErr)
 	})
+}
+
+// TestDescribeRoutinePrivilegeRefusal_NamesTheEngine pins the engine the
+// refusal names: the one the connection reached, as the writer's other errors
+// name it. MariaDB answers the statement with 1419 as MySQL does, so a fixed
+// "MySQL" would name the wrong server there.
+func TestDescribeRoutinePrivilegeRefusal_NamesTheEngine(t *testing.T) {
+	tests := []struct {
+		dialect, want string
+	}{
+		{dialect: platform.MySQL, want: "this mysql deployment does not permit Ptah to manage stored functions: "},
+		{dialect: platform.MariaDB, want: "this mariadb deployment does not permit Ptah to manage stored functions: "},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := describeRoutinePrivilegeRefusal(test.dialect,
+				&mysqldriver.MySQLError{Number: 1419, Message: "You do not have the SUPER privilege and binary logging is enabled"},
+				"CREATE FUNCTION `f1`() RETURNS int DETERMINISTIC RETURN 1")
+
+			c.Assert(got, qt.ErrorMatches, `(?s)`+regexp.QuoteMeta(test.want)+`.*`)
+			c.Assert(got, qt.Not(qt.ErrorMatches), `(?s).*MySQL.*`)
+		})
+	}
 }

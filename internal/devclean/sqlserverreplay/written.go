@@ -44,9 +44,11 @@ const defaultTableReach = 2
 // validateWrittenStatement answers a statement the SQL Server
 // renderer writes where T-SQL has no DDL for the change: an sp_rename call,
 // the batches that drop or replace a column's default, whose name the server
-// gave it, the batch that drops a primary key or CHECK the server named, and
-// the batch that enables or disables a CHECK or a foreign key the server
-// named. Each is an EXEC, which [guard.validateReplayStatement]
+// gave it, the batch that drops a primary key or CHECK the server named, the
+// batch that enables or disables a CHECK or a foreign key the server named,
+// the batch that sets a comment on a table written without a schema, and the
+// batch that runs a statement naming such a table in two parts. Each
+// is an EXEC, which [guard.validateReplayStatement]
 // refuses because it can run anything. These do only what their shape says,
 // and internal/sqlserverexec, which writes the shape, reads it back, so a
 // statement in any other shape is not one of them: written is false, and the
@@ -56,7 +58,7 @@ const defaultTableReach = 2
 // database, as in otherdb..sp_rename or master.sys.sp_rename, runs in that
 // database and renames its objects there. Measured on SQL Server 2022 and
 // 2025.
-func (g guard) validateWrittenStatement(stmt string, scope replay.Scope) (written bool, err error) {
+func (g guard) validateWrittenStatement(stmt string, scope replay.Scope, depth int) (written bool, err error) {
 	if rename, ok := sqlserverexec.ReadRename(stmt); ok {
 		return true, validateSQLServerRename(rename)
 	}
@@ -78,7 +80,83 @@ func (g guard) validateWrittenStatement(stmt string, scope replay.Scope) (writte
 	if replace, ok := sqlserverexec.ReadDefaultReplace(stmt); ok {
 		return true, g.validateDefaultReplace(replace, scope)
 	}
+	if resolved, ok := sqlserverexec.ReadResolvedSchemaStatement(stmt); ok {
+		return true, g.validateResolvedSchemaStatement(resolved, scope, depth)
+	}
+	if call, ok := sqlserverexec.ReadResolvedSchemaCall(stmt); ok {
+		return true, validateResolvedSchemaCall(call, depth)
+	}
 	return false, nil
+}
+
+// resolvedSchemaJudged is the schema the guard puts in the places of a
+// [sqlserverexec.ResolvedSchemaStatement] to judge the statement it runs. The
+// batch reads a schema of the dev database, and a name of two parts is
+// confined to the database whichever schema it names.
+const resolvedSchemaJudged = "dbo"
+
+// validateResolvedSchemaStatement admits one security policy statement,
+// with the dynamic schema only in a two-part name. Checking a stand-in schema
+// is sound only when each substituted value is a whole identifier.
+func (g guard) validateResolvedSchemaStatement(resolved sqlserverexec.ResolvedSchemaStatement, scope replay.Scope, depth int) error {
+	const operation = "EXEC/EXECUTE sublanguage"
+	if depth >= maxDynamicDepth {
+		return replay.Refuse(platform.SQLServer, operation)
+	}
+	if err := validateSQLServerDefaultTable([]string{resolved.Table}); err != nil {
+		return err
+	}
+	body := resolved.With(resolvedSchemaJudged)
+	statements, err := sqlserverbatch.Read(body)
+	if err != nil || len(statements) != 1 || statements[0].Kind != sqlserverbatch.Simple || statements[0].SQL != body {
+		return replay.Refuse(platform.SQLServer, operation)
+	}
+	tokens, err := sqlServerTokens(body)
+	if err != nil {
+		return err
+	}
+	if !sqlServerKeywordSequenceAt(tokens, 1, "SECURITY", "POLICY") ||
+		!slices.Contains([]string{"CREATE", "ALTER", "DROP"}, replay.NormalizedIdentifier(tokens[0])) ||
+		!resolvedPolicyNames(tokens, resolved) {
+		return replay.Refuse(platform.SQLServer, operation)
+	}
+	return g.validateReplayStatement(tokens, scope)
+}
+
+// resolvedPolicyNames checks the token boundaries of each schema slot. A
+// table slot must name the same table the batch resolved.
+func resolvedPolicyNames(tokens []lexer.Token, resolved sqlserverexec.ResolvedSchemaStatement) bool {
+	schema := sqlserverexec.QuoteName(resolvedSchemaJudged)
+	table := sqlserverexec.QuoteName(resolved.Table)
+	offset := 0
+	for _, part := range resolved.Parts[:len(resolved.Parts)-1] {
+		offset += len(part)
+		index := slices.IndexFunc(tokens, func(token lexer.Token) bool { return token.Start == offset })
+		if index < 3 || index+2 >= len(tokens) || tokens[index].Value != schema ||
+			!tokens[index+1].MatchOperatorValue(".") || index+3 < len(tokens) && tokens[index+3].MatchOperatorValue(".") {
+			return false
+		}
+		if index == 3 {
+			if !strings.HasPrefix(tokens[index+2].Value, "[") {
+				return false
+			}
+		} else if !tokens[index-1].MatchIdentifierValue("ON") || tokens[index+2].Value != table {
+			return false
+		}
+		offset += len(schema)
+	}
+	return true
+}
+
+// validateResolvedSchemaCall refuses the batch that sets a comment on a table
+// written without a schema unless its call sets, changes or drops an extended
+// property the cleanup takes back, on a table inside the dev database. The
+// declaration before the call reads the catalog and nothing else.
+func validateResolvedSchemaCall(call sqlserverexec.ResolvedSchemaCall, depth int) error {
+	if _, ok := sqlserverexec.ReadResolvedTableComment(call); !ok || depth >= maxDynamicDepth {
+		return replay.Refuse(platform.SQLServer, "EXEC/EXECUTE sublanguage")
+	}
+	return validateSQLServerDefaultTable([]string{call.Table})
 }
 
 // validateSQLServerRename refuses an sp_rename whose type the guard does not

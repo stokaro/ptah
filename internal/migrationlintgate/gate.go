@@ -282,6 +282,12 @@ type Result struct {
 	// caller reads the target's state for the first pending version only when
 	// it is among them, since the state clears nothing else.
 	AddBackVersions []int64
+	// AddedBack are the constraints the pending versions drop and add back
+	// with the definition the starting state holds, which is what keeps their
+	// drops out of Findings ([lint.Analysis.AddedBack]). A caller that
+	// applies the versions verifies each on the server before the version
+	// commits; the files alone cannot prove it.
+	AddedBack []lintext.BaselineConstraint
 }
 
 // AnalyzePending is [AnalyzeWithPolicy] with the versions whose drops a
@@ -315,7 +321,7 @@ func AnalyzePending(
 			blocking = append(blocking, finding)
 		}
 	}
-	return Result{Findings: blocking, AddBackVersions: analysis.AddBackVersions()}, nil
+	return Result{Findings: blocking, AddBackVersions: analysis.AddBackVersions(), AddedBack: analysis.AddedBack()}, nil
 }
 
 // gatesOn reports whether a rule is one the policy blocks on, by name or by

@@ -1247,8 +1247,12 @@ func constraintExcludeFixture(initially string) schemamodel.Database {
 	return db
 }
 
+// constraintPrimaryKeyMethodFixture asks for HASH, which only the MySQL
+// family writes, so the key carries PRIMARY, the one name that family gives
+// a primary key.
 func constraintPrimaryKeyMethodFixture() schemamodel.Database {
 	db := constraintPrimaryKeyFixture()
+	db.Constraints[0].Name = "PRIMARY"
 	db.Constraints[0].UsingMethod = "HASH"
 	return db
 }

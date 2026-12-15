@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/sqlite/sqlitetable"
 	"ptah.run/dialect/timescaledb/tsschema"
+	"ptah.run/internal/atlashclrender"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemafile"
 )
@@ -52,13 +53,15 @@ func TestAFormatThatCannotExpressAKindSaysSoAndSaysWhy(t *testing.T) {
 			want:     nil,
 		},
 		{
-			// YAML expresses the fewest common families of the three.
-			name:     "YAML cannot name four families",
+			// YAML expresses the fewest common families of the three. A
+			// range type is the PostgreSQL type owner's, which reads no
+			// YAML, so the document enrolls no range coverage and needs no
+			// record of it.
+			name:     "YAML cannot name three families",
 			file:     "schema.yaml",
 			contents: "tables:\n  users:\n    fields:\n      id:\n        type: INTEGER\n",
 			want: unsupportedRecords(
-				coverage.Composite, coverage.Domain,
-				coverage.Range, coverage.Sequence),
+				coverage.Composite, coverage.Domain, coverage.Sequence),
 		},
 		{
 			// DBML declares the widest boundary of any format here, and that is
@@ -73,7 +76,7 @@ func TestAFormatThatCannotExpressAKindSaysSoAndSaysWhy(t *testing.T) {
 			contents: "Table users {\n  id integer [pk]\n}\n",
 			want: unsupportedRecords(
 				coverage.Composite, coverage.Domain, coverage.Extension,
-				coverage.Policy, coverage.Range, coverage.Role, coverage.Sequence),
+				coverage.Policy, coverage.Role, coverage.Sequence),
 		},
 	}
 
@@ -110,7 +113,7 @@ func TestAFormatRecordsNoKindOfAnOwnerTheLoadDidNotSelect(t *testing.T) {
 			name: "DBML", file: "schema.dbml", contents: "Table users {\n  id integer [pk]\n}\n",
 			want: unsupportedRecords(
 				coverage.Composite, coverage.Domain, coverage.Extension,
-				coverage.Policy, coverage.Range, coverage.Role, coverage.Sequence),
+				coverage.Policy, coverage.Role, coverage.Sequence),
 		},
 	}
 
@@ -228,6 +231,40 @@ func TestTimescaleCoverageFollowsWhatAFormatCanName(t *testing.T) {
 			for _, kind := range []schemaext.Kind{tsschema.HypertableKind, tsschema.ContinuousAggregateKind} {
 				c.Assert(database.FeatureCoverage.Lookup(kind, tsschema.ContinuousAggregateRef("", "users")).State, qt.Equals, test.want, qt.Commentf("%s", kind))
 			}
+		})
+	}
+}
+
+// Every record a format's limits add is one the document writer can name, so
+// a document written from the loaded schema, such as `schema inspect
+// --dev-url` of the file, carries the limits rather than refusing them. The
+// writer refuses a kind its vocabulary does not hold, and a limit on a kind
+// that only an owner's header reads, such as a range type, would load and
+// then fail there.
+func TestAFormatsLimitsAreKindsADocumentNames(t *testing.T) {
+	tests := []struct {
+		name, file, contents string
+	}{
+		{name: "HCL", file: "schema.hcl", contents: "schema \"main\" {\n}\n"},
+		{name: "SQL", file: "schema.sql", contents: "CREATE TABLE users (id INTEGER PRIMARY KEY);\n"},
+		{name: "YAML", file: "schema.yaml", contents: "tables:\n  users:\n    fields:\n      id:\n        type: INTEGER\n"},
+		{name: "DBML", file: "schema.dbml", contents: "Table users {\n  id integer [pk]\n}\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			path := filepath.Join(t.TempDir(), test.file)
+			c.Assert(os.WriteFile(path, []byte(test.contents), 0o600), qt.IsNil)
+			runtime := builtintest.Runtime()
+			database, err := schemafile.LoadPath(t.Context(), path, schemafile.Options{
+				YAML: runtime.YAML(), SQL: runtime.SQL(), HCL: runtime.HCL(), CoverageVocabulary: runtime.CoverageVocabulary(),
+			})
+			c.Assert(err, qt.IsNil)
+
+			documented, err := atlashclrender.DocumentedLimits(database.NotDescribed, runtime.CoverageVocabulary())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(documented.Objects, qt.DeepEquals, database.NotDescribed.Objects)
 		})
 	}
 }

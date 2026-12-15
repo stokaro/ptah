@@ -104,8 +104,11 @@ rename, so it asks for no starting state and never prints the notice.
 
 `integrity/drop-untyped-constraint`, `integrity/drop-check` and
 `integrity/drop-primary-key` read the starting state to learn whether a
-constraint the file drops and adds back comes back as it was. These drops
-stay reported:
+constraint the file drops and adds back comes back as it was. The state is
+read in the server's spelling. MariaDB reports a foreign key declared without
+an action as `RESTRICT`, which means `NO ACTION` on MySQL and MariaDB, and
+both engines report each column of a CHECK in backticks. An add-back written
+as the constraint was declared restores it. These drops stay reported:
 
 - a drop that cascades, such as `DROP CONSTRAINT p_pkey CASCADE`, since it
   also drops the foreign keys that reference the key;
@@ -114,17 +117,69 @@ stay reported:
 - a drop with a statement between it and its add-back that is not on the
   list of statements that leave the add-back in place: `ALTER TABLE` without
   `ONLY` that renames or moves no table, `CREATE INDEX`, `DROP INDEX`,
-  `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COMMENT ON` and the SQL Server
-  procedures that set a comment, and the SQL Server lookup batches Ptah
-  writes. Any other statement may change where the add-back's table name
-  resolves, as `SET search_path`, `CREATE SCHEMA` and `EXECUTE AS` do, or
-  whether the add-back runs at all, as `SET NOEXEC ON` does;
+  `COMMENT ON` and the SQL Server procedures that set a comment, and the SQL
+  Server lookup batches Ptah writes. Any other statement may change where
+  the add-back's table name resolves, as `SET search_path`, `CREATE SCHEMA`
+  and `EXECUTE AS` do, or whether the add-back runs at all, as `SET NOEXEC
+  ON` does;
+- a drop with a statement between it and its add-back that reads or writes
+  rows, on every engine: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`,
+  `SELECT`, `CALL` or `DO`. Such a statement runs user code that its text
+  does not show, through a trigger, a rule, a column default, a view, an
+  operator or a function a bare name resolves to, and that code may set
+  `search_path`. A planner writes no such statement between a drop and its
+  add-back, so a data fix written there needs `--allow-destructive`;
+- a drop with a statement between it and its add-back, or a drop statement
+  itself, that calls a function outside a short list of built-ins that only
+  compute a value, such as `lower`, `coalesce` or `now`. Any other function
+  may run any statement: `ALTER TABLE t ALTER COLUMN n TYPE text USING
+  set_config('search_path', 's1', true)` moves the add-back to `s1.t` once
+  `t` holds a row. A function qualified by a schema counts as unknown,
+  whatever its name. The add-back itself may call one, since its table name
+  resolves before its expressions run. A schema-qualified table name is no
+  defense here, because such a function can also rename, move or detach the
+  table;
+- a drop with an `ALTER TABLE` between it and its add-back that attaches or
+  detaches a partition (`ATTACH PARTITION`, `DETACH PARTITION`) or adds or
+  removes a parent (`INHERIT`, `NO INHERIT`), whatever table it names. The
+  add-back then covers other tables than the drop did: a detached partition
+  keeps no key the partitioned table adds back;
 - a drop whose add-back is written `ALTER TABLE ONLY`, which on a
   partitioned or inherited table leaves the partitions and children without
   the constraint;
 - a drop of a table written without a schema, where the run did not read
   every schema the connection's search path tries before the one that holds
   the table.
+
+No reading of the file can prove that a statement on that list runs no user
+code. On PostgreSQL 17, `ALTER TABLE t VALIDATE CONSTRAINT` runs a CHECK that
+calls a function, `ADD CONSTRAINT ... CHECK (n === n)` runs a user operator,
+`ADD COLUMN v d` runs the default of the domain `d`, and a type change runs
+again every CHECK on the column. Each of these can set `search_path` and move
+the add-back to another table. On SQL Server, a database DDL trigger can
+rename the table and create another under its name.
+
+So `ptah migrations up` verifies on the server each drop the starting state
+clears. Before the migration commits, inside its transaction, it reads every
+such constraint again. The constraint must be on the same table object it was
+dropped from (the PostgreSQL oid, the SQL Server `object_id`), with the
+definition the server held before the migration ran. For a SQL Server
+constraint whose name can change, Ptah also checks the count of matching
+definitions. If verification fails, the migration is
+rolled back, and the refusal names the constraint, the table it was dropped
+from and where it landed, and points to `--allow-destructive`.
+
+The exemption therefore holds only where that check can roll back. That means
+PostgreSQL and SQL Server, for a migration that runs in a transaction Ptah
+controls. A file that manages its own transactions or uses `txmode none`
+needs `--allow-destructive`. The same applies to an engine whose DDL cannot
+roll back, such as CockroachDB or YugabyteDB. MySQL and MariaDB skip the
+runtime check because the allowed statements cannot run user code there.
+Measured on MySQL 8.4 and
+MariaDB 11.4, a CHECK, a column DEFAULT, a generated column, a functional
+index and a partition expression all refuse a stored function, and neither
+engine has a trigger on DDL.
+
 `integrity/drop-foreign-key` asks for it only for a drop the file adds a
 foreign key back for under the same name. Any other foreign key drop is
 reported from the text alone, and the notice above does not name the rule for

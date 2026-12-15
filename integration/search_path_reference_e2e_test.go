@@ -8,10 +8,12 @@ import (
 	"encoding/hex"
 	"net/url"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/clirun"
+	"ptah.run/internal/servercode"
 )
 
 // TestSchemaApplyReadsAPostgresKeyAlongTheSearchPath_HappyPath applies,
@@ -60,8 +62,32 @@ func sqlServerAppLogin(c *qt.C, admin string) string {
 	_, err = server.ExecContext(c.Context(), "CREATE LOGIN "+login+" WITH PASSWORD = '"+password+"', CHECK_POLICY = OFF")
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() {
-		_, err := server.ExecContext(context.Background(), "DROP LOGIN "+login)
-		c.Check(err, qt.IsNil)
+		// SQL Server can keep a closed connection's session while it rolls
+		// back. End any remaining sessions and wait for them before dropping
+		// the login. A session that already ended answers 6106 to KILL.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := server.ExecContext(ctx, "DECLARE @kill nvarchar(max) = N''; "+
+			"SELECT @kill += N'BEGIN TRY KILL ' + CAST(session_id AS nvarchar(10)) + N'; END TRY "+
+			"BEGIN CATCH IF ERROR_NUMBER() <> 6106 THROW; END CATCH; ' FROM sys.dm_exec_sessions "+
+			"WHERE login_name = N'"+login+"'; EXEC (@kill);")
+		if !c.Check(err, qt.IsNil) {
+			return
+		}
+		for {
+			_, err := server.ExecContext(ctx, "DROP LOGIN "+login)
+			_, code := servercode.Read(err)
+			if code != 15434 {
+				c.Check(err, qt.IsNil)
+				return
+			}
+			select {
+			case <-ctx.Done():
+				c.Check(err, qt.IsNil)
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
 	})
 	for _, statement := range []string{
 		"CREATE SCHEMA app",

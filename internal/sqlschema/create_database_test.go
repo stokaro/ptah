@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/sqlschema"
+	"ptah.run/internal/sqlserverexec"
 )
 
 // TestRead_CreateDatabase reads a CREATE DATABASE as the schema it declares on
@@ -187,7 +188,8 @@ func TestRead_SchemaCommentCall_FailurePath(t *testing.T) {
 
 // TestRead_TableCommentCall_HappyPath reads a table's comment and a column's back
 // from the statements a description writes them in, for a table in the connected
-// schema and for one in another.
+// schema, for one in another, and for one written without a schema, whose
+// calls read the schema when they run.
 func TestRead_TableCommentCall_HappyPath(t *testing.T) {
 	onTable := func(schema string) string {
 		return sqlServerSchemaCommentCall("MS_Description", "it''s t", "SCHEMA", schema) + ", @level1type = N'TABLE', @level1name = N't';\n"
@@ -201,6 +203,7 @@ func TestRead_TableCommentCall_HappyPath(t *testing.T) {
 	}{
 		{name: "the connected schema", sql: "CREATE TABLE [t] (\n  [id] INT NOT NULL\n);\nGO\n" + onTable("dbo") + "GO\n" + onColumn("dbo") + "GO\n"},
 		{name: "another schema", sql: "CREATE SCHEMA [app];\nGO\nCREATE TABLE [app].[t] (\n  [id] INT NOT NULL\n);\n" + onTable("app") + onColumn("app")},
+		{name: "a table written without a schema", sql: "CREATE TABLE [t] (\n  [id] INT NOT NULL\n);\n" + resolvedComment("") + resolvedComment("id")},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -213,6 +216,44 @@ func TestRead_TableCommentCall_HappyPath(t *testing.T) {
 			c.Assert(database.Tables[0].Comment, qt.Equals, "it's t")
 			c.Assert(database.Fields, qt.HasLen, 1)
 			c.Assert(database.Fields[0].Comment, qt.Equals, "the id")
+		})
+	}
+}
+
+// resolvedComment is the batch the SQL Server renderer writes for the comment
+// on t, written without a schema, or on its column.
+func resolvedComment(column string) string {
+	value := "it's t"
+	if column != "" {
+		value = "the id"
+	}
+	return (sqlserverexec.ResolvedTableComment{Table: "t", Column: column, Value: value}).Statement() + "\n"
+}
+
+// TestRead_ResolvedCommentCall_FailurePath refuses an sp_executesql batch
+// that is not the renderer's: a call addressing another table than the one
+// the batch resolves, a variable of another name, a statement after the
+// call, and another procedure.
+func TestRead_ResolvedCommentCall_FailurePath(t *testing.T) {
+	const table = "CREATE TABLE [t] (\n  [id] INT NOT NULL\n);\n"
+	const head = "EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'x', @level0type = N'SCHEMA', "
+	rows := []struct {
+		name, call string
+	}{
+		{name: "another table", call: head + "@level0name = @ptah_schema, @level1type = N'TABLE', @level1name = N'other';"},
+		{name: "another variable", call: head + "@level0name = @other, @level1type = N'TABLE', @level1name = N't';"},
+		{name: "a statement after the call", call: head + "@level0name = @ptah_schema, @level1type = N'TABLE', @level1name = N't'; PRINT N'finished';"},
+		{name: "another procedure", call: "EXEC dbo.reshape @schema = @ptah_schema;"},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			file := table + sqlserverexec.ResolvedSchemaCall{Table: "t", Call: row.call}.Statement() + "\n"
+
+			got, _, err := sqlschema.Read([]byte(file), platform.SQLServer)
+
+			c.Assert(err, qt.ErrorMatches, `line 4, column 1: .*unsupported SQL statement: EXEC.*`)
+			c.Assert(got.Tables, qt.HasLen, 0)
 		})
 	}
 }

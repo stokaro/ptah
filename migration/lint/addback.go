@@ -58,6 +58,22 @@ type addBackScope struct {
 	// MySQL does, rather than in the session's default schema
 	// ([descriptor.Schemas.BareReferenceInSessionSchema]).
 	ownerSchema bool
+	// restrictIsNoAction reports a dialect on which a RESTRICT action means
+	// what NO ACTION means ([descriptor.Comparison.RestrictIsNoAction]).
+	// MariaDB reports a key declared without an action as RESTRICT, so an
+	// add-back that writes none restores it there.
+	restrictIsNoAction bool
+}
+
+// action is a foreign key action in the spelling [referentialAction] gives
+// it, with RESTRICT read as NO ACTION where the dialect treats the two as
+// one.
+func (s addBackScope) action(spelled string) string {
+	normalized := referentialAction(spelled)
+	if normalized == "RESTRICT" && s.restrictIsNoAction {
+		return ""
+	}
+	return normalized
 }
 
 // addBackScopeOf is the scope a drop of table in file is judged in, the name
@@ -71,7 +87,10 @@ type addBackScope struct {
 // the scope holds an empty state and the name is not found.
 func addBackScopeOf(file *File, table string) (addBackScope, string, bool) {
 	described, known := platform.Lookup(file.dialect)
-	scope := addBackScope{ownerSchema: known && !described.Schemas.BareReferenceInSessionSchema}
+	scope := addBackScope{
+		ownerSchema:        known && !described.Schemas.BareReferenceInSessionSchema,
+		restrictIsNoAction: known && described.Comparison.RestrictIsNoAction,
+	}
 	switch {
 	case !file.baseline.Unread():
 		scope.state = file.baseline
@@ -147,7 +166,20 @@ func (s addBackScope) heldReferencedKey(held lintext.BaselineConstraint) string 
 //
 // The drop SQL Server writes for a constraint the server named is matched by
 // definition ([generatedDropAddedBack]).
+//
+// No reading of the file can prove that the statements between the drop and
+// the add-back run no code a user wrote, so the apply gate verifies each
+// add-back this clears on the server before the migration commits
+// ([Analysis.AddedBack]).
 func constraintsAddedBack(file *File, index int) bool {
+	_, restored := restoredConstraints(file, index)
+	return restored
+}
+
+// restoredConstraints returns the constraints the statement at index drops,
+// as the starting state holds them, and whether a later statement adds every
+// one of them back ([constraintsAddedBack]).
+func restoredConstraints(file *File, index int) ([]lintext.BaselineConstraint, bool) {
 	stmt := &file.Statements[index]
 	if generated, ok := sqlserverexec.ReadGeneratedDrop(stmt.SQL); ok {
 		return generatedDropAddedBack(file, index, generated)
@@ -156,19 +188,48 @@ func constraintsAddedBack(file *File, index int) bool {
 	scope, lookup, resolvable := addBackScopeOf(file, table)
 	drops := droppedConstraints(file.dialect, stmt)
 	if table == "" || !resolvable || len(drops) == 0 || cascades(stmt.Words) {
-		return false
+		return nil, false
 	}
 	var added []constraintRef
 	for _, later := range laterAdds(file, index, scope, table) {
 		added = append(added, later.add)
 	}
+	restored := make([]lintext.BaselineConstraint, 0, len(drops))
 	for _, drop := range drops {
 		held, found := drop.heldIn(scope.state, lookup)
 		if !found || !slices.ContainsFunc(added, func(add constraintRef) bool { return drop.addedBackBy(add, held, scope) }) {
-			return false
+			return nil, false
+		}
+		restored = append(restored, held)
+	}
+	return restored, true
+}
+
+// addedBack returns the constraints the selected up files drop and add back
+// ([Analysis.AddedBack]), each with the version of its file.
+func addedBack(files []File) []lintext.BaselineConstraint {
+	var restored []lintext.BaselineConstraint
+	for i := range files {
+		file := &files[i]
+		if !file.Selected || !file.IsUp || file.baseline.Unread() && file.atStart.Unread() {
+			continue
+		}
+		for index := range file.Statements {
+			stmt := &file.Statements[index]
+			if _, generated := sqlserverexec.ReadGeneratedDrop(stmt.SQL); !generated && !lintkit.IsAlterTable(stmt.Words) {
+				continue
+			}
+			held, ok := restoredConstraints(file, index)
+			if !ok {
+				continue
+			}
+			for _, constraint := range held {
+				constraint.Version = file.Version
+				restored = append(restored, constraint)
+			}
 		}
 	}
-	return true
+	return restored
 }
 
 // addBackVersions returns the versions of the selected up files that hold a
@@ -216,7 +277,7 @@ func addBackDropStatements(file *File) []int {
 // table, and [laterAdds] keys them once the state says so.
 func addsToTheTableLater(file *File, index int, table string) []constraintRef {
 	var adds []constraintRef
-	for i := index + 1; i < len(file.Statements) && !breaksAddBack(&file.Statements[i], table); i++ {
+	for i := index + 1; i < tableBarrier(file, index, table); i++ {
 		later := &file.Statements[i]
 		if lintkit.IsAlterTable(later.Words) &&
 			lastComponent(lintkit.AlterTableReference(later.Words, later.sourceWords).Normalized) == lastComponent(table) {
@@ -251,7 +312,7 @@ type laterAdd struct {
 func laterAdds(file *File, index int, scope addBackScope, table string) []laterAdd {
 	key := scope.tableKey(table)
 	var adds []laterAdd
-	for i := index + 1; i < len(file.Statements) && !breaksAddBack(&file.Statements[i], table); i++ {
+	for i := index + 1; i < tableBarrier(file, index, table); i++ {
 		later := &file.Statements[i]
 		if !lintkit.IsAlterTable(later.Words) {
 			continue
@@ -278,10 +339,23 @@ func laterAdds(file *File, index int, scope addBackScope, table string) []laterA
 // ALTER SCHEMA ... RENAME), whether the later statements run at all
 // (SET NOEXEC ON), or what the name means. On the list are an ALTER TABLE
 // without ONLY that renames or moves no table, CREATE INDEX and DROP INDEX,
-// INSERT, UPDATE, DELETE and MERGE, COMMENT ON and the SQL Server procedures
-// that set a comment, and the lookup batches Ptah writes for SQL Server
-// ([sqlserverexec]). A drop with anything else before its add-back stays
-// reported, which over-reports and never lets a loss through.
+// COMMENT ON and the SQL Server procedures that set a comment, and the lookup
+// batches Ptah writes for SQL Server ([sqlserverexec]). No statement that
+// reads or writes rows is on it: INSERT, UPDATE, DELETE and MERGE run user
+// code with no call in their text, through a trigger, a rule, a column
+// default, a view, an operator or a function a bare name resolves to.
+// Measured on PostgreSQL 17, a BEFORE INSERT trigger that calls
+// set_config('search_path', 's1', true) moves the add-back to s1.t, and a
+// SQL Server trigger may run DDL. A planner writes no such statement between
+// a drop and its add-back, so a data fix written there needs
+// --allow-destructive. An ALTER TABLE that attaches or detaches a partition,
+// or adds or removes a parent, is not on it, whatever table it names: it
+// changes which tables a constraint of a partitioned or inherited table
+// covers, and an add-back after it covers another set than the drop did. A
+// drop with anything else before its add-back stays reported, which
+// over-reports and never lets a loss through. A statement on the list that
+// calls a function the list does not know ends the search after it
+// ([callsUnknownFunction], [tableBarrier]).
 //
 // The search for an add-back asks this of each statement before it reads the
 // statement as an add-back, so an ALTER TABLE ONLY that adds the constraint
@@ -297,9 +371,8 @@ func allowedBetweenDropAndAddBack(stmt *Statement) bool {
 	w := stmt.Words
 	switch {
 	case lintkit.IsAlterTable(w):
-		return !alterTableOnly(w)
-	case lintkit.HasWordPrefix(w, "INSERT"), lintkit.HasWordPrefix(w, "UPDATE"), lintkit.HasWordPrefix(w, "DELETE"),
-		lintkit.HasWordPrefix(w, "MERGE"), lintkit.HasWordPrefix(w, "COMMENT", "ON"), lintkit.HasWordPrefix(w, "DROP", "INDEX"):
+		return !alterTableOnly(w) && !movesPartitionsOrParents(w)
+	case lintkit.HasWordPrefix(w, "COMMENT", "ON"), lintkit.HasWordPrefix(w, "DROP", "INDEX"):
 		return true
 	case createsIndex(w), setsCommentProperty(w):
 		return true
@@ -420,22 +493,20 @@ func droppedTableRefs(stmt *Statement) []string {
 // name or none, as the planner writes one: under the name the target
 // declares, or unnamed for the server to name.
 //
-// A CHECK is compared with the definition the batch carries, which needs no
-// state. Whether it was trusted is the state the batch selects, else what the
-// starting state holds for a CHECK of that definition, and else unknown,
-// which an add-back WITH NOCHECK does not restore. A primary key's columns
-// are not in the batch, so they come from the starting state, and a run that
-// read none keeps the drop reported. A foreign key's batch carries its
-// columns alone, so the table it references and its actions come from the
-// starting state the same way.
+// The starting state identifies the constraint the runtime will check.
+// Without a single matching constraint, the drop stays reported even
+// when the batch carries its definition.
 //
 // One add-back restores one drop. Two server-named CHECKs of one definition
 // dropped and one added back leave the second drop reported, and a
 // constraint added under a name the file drops on the table is that drop's
 // add-back, not this one's.
-func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedDrop) bool {
+func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedDrop) ([]lintext.BaselineConstraint, bool) {
 	table := generatedTableRef(drop.Table)
-	scope, lookup, _ := addBackScopeOf(file, table)
+	scope, lookup, resolved := addBackScopeOf(file, table)
+	if !resolved || lookup == "" {
+		return nil, false
+	}
 	key := scope.tableKey(table)
 	namedDrops := make(map[string]bool)
 	for i := range file.Statements {
@@ -457,18 +528,20 @@ func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedD
 		}
 		held, found := generatedHeld(scope, lookup, twin)
 		barrier := tableBarrier(file, i, table)
-		restored := -1
 		for k, later := range adds {
 			if !used[k] && later.at > i && later.at < barrier && found && restores(later.add, held, scope) {
-				restored, used[k] = k, true
+				if i == index {
+					return []lintext.BaselineConstraint{held}, true
+				}
+				used[k] = true
 				break
 			}
 		}
 		if i == index {
-			return restored >= 0
+			return nil, false
 		}
 	}
-	return false
+	return nil, false
 }
 
 // sameGeneratedKind reports whether two generated drops find constraints of
@@ -486,14 +559,40 @@ func sameGeneratedKind(a, b sqlserverexec.GeneratedDrop) bool {
 }
 
 // tableBarrier is the position of the first statement of file after index
-// that breaks an add-back of a constraint of table ([breaksAddBack]), or the
-// number of statements where none does.
+// that an add-back of a constraint of table cannot follow, or the number of
+// statements where every one can: a statement that breaks the add-back
+// ([breaksAddBack]), or the one after a statement that calls a function the
+// list does not know ([callsUnknownFunction]). Such a function may run any
+// statement, set_config('search_path', ...) or a DETACH PARTITION among them,
+// so a later add-back may resolve another table or cover other partitions.
+// The statement that calls it may still be the add-back: the server resolves
+// its names before its expressions run. The drop statement is read the same
+// way: `ALTER TABLE t DROP CONSTRAINT ck, ALTER COLUMN n TYPE bigint USING
+// (f(n))` runs f before any later statement, so no add-back can follow it.
 func tableBarrier(file *File, index int, table string) int {
-	barrier := index + 1
-	for barrier < len(file.Statements) && !breaksAddBack(&file.Statements[barrier], table) {
-		barrier++
+	if index >= 0 && callsUnknownFunction(file.Statements[index].Words) {
+		return index + 1
 	}
-	return barrier
+	for i := index + 1; i < len(file.Statements); i++ {
+		stmt := &file.Statements[i]
+		switch {
+		case readsCommentSchema(stmt):
+		case breaksAddBack(stmt, table):
+			return i
+		case callsUnknownFunction(stmt.Words):
+			return i + 1
+		}
+	}
+	return len(file.Statements)
+}
+
+// readsCommentSchema reports the declaration a SQL Server comment batch
+// reads its table's schema with ([sqlserverexec.ReadSchemaDeclaration]). It
+// reads the catalog and nothing else, and the call after it is the
+// procedure that sets the comment.
+func readsCommentSchema(stmt *Statement) bool {
+	_, ok := sqlserverexec.ReadSchemaDeclaration(stmt.SQL)
+	return ok
 }
 
 // generatedTableRef is the table a [sqlserverexec.GeneratedDrop] names, in
@@ -506,91 +605,46 @@ func generatedTableRef(parts []string) string {
 	return strings.Join(normalized, ".")
 }
 
-// generatedHeld is the constraint drop finds as [generatedDropAddedBack]
-// judges it, and whether it can be judged. lookup is the name the state files
-// the table under, empty where no state was read or the state cannot name it.
+// generatedHeld finds the one starting constraint that can account for a
+// generated drop. The selected trust must agree with the baseline. That
+// baseline records disabled and untrusted together, so where it has two
+// candidates of that state it cannot identify the one the batch selects.
 func generatedHeld(scope addBackScope, lookup string, drop sqlserverexec.GeneratedDrop) (lintext.BaselineConstraint, bool) {
-	if drop.PrimaryKey {
-		if lookup == "" {
-			return lintext.BaselineConstraint{}, false
-		}
-		return scope.state.TablePrimaryKey(lookup)
-	}
-	if len(drop.Columns) > 0 {
-		return generatedForeignKeyHeld(scope, lookup, drop)
-	}
-	held := lintext.BaselineConstraint{Kind: lintext.BaselineCheck, Check: drop.Definition}
-	if drop.State != nil {
-		held.NotValid = drop.State.Disabled || drop.State.Untrusted
-		return held, true
-	}
-	// The batch drops a CHECK of the definition that the server named, or
-	// that carries the name the batch records, and the state cannot say which
-	// of several such CHECKs that is. So the CHECK counts as unchecked only
-	// where every candidate is, and a trusted one among them keeps an
-	// add-back WITH NOCHECK reported, whatever the order of their names. An
-	// empty lookup names no table, so the state finds nothing and the CHECK
-	// counts as trusted.
-	candidate := func(constraint lintext.BaselineConstraint) bool {
-		return constraint.Kind == lintext.BaselineCheck && sameCondition(constraint.Check, drop.Definition) &&
-			(constraint.GeneratedName || drop.Name != "" && lintkit.NormalizeIdent(constraint.Name) == lintkit.NormalizeIdent(drop.Name))
-	}
-	_, found := scope.state.FindTableConstraint(lookup, candidate)
-	_, trusted := scope.state.FindTableConstraint(lookup, func(constraint lintext.BaselineConstraint) bool {
-		return candidate(constraint) && !constraint.NotValid
-	})
-	held.NotValid = found && !trusted
-	return held, true
-}
-
-// generatedForeignKeyHeld is the foreign key a generated drop finds, as the
-// starting state records it, and whether it can be judged. The batch carries
-// the key's columns and the table it references, so the key's actions and
-// referenced columns come from the state: a foreign key on those columns that
-// the server named or that carries the name the batch records.
-//
-// The batch names the referenced table as the session that runs it resolves
-// the name, so a table holding such keys to two tables leaves the drop
-// unjudged, and it stays reported: it is judged only where every candidate is
-// the same key. Its trust is the state the batch selects, where it selects
-// one; else the key counts as unchecked only where every candidate is, as a
-// CHECK does.
-func generatedForeignKeyHeld(scope addBackScope, lookup string, drop sqlserverexec.GeneratedDrop) (lintext.BaselineConstraint, bool) {
-	if lookup == "" {
-		return lintext.BaselineConstraint{}, false
-	}
 	columns := normalizedIdents(drop.Columns)
-	candidate := func(constraint lintext.BaselineConstraint) bool {
-		return constraint.Kind == lintext.BaselineForeignKey && slices.Equal(normalizedIdents(constraint.Columns), columns) &&
-			(constraint.GeneratedName || drop.Name != "" && lintkit.NormalizeIdent(constraint.Name) == lintkit.NormalizeIdent(drop.Name))
+	recorded := lintkit.NormalizeIdent(drop.Name)
+	candidate := func(held lintext.BaselineConstraint) bool {
+		if !held.GeneratedName && (recorded == "" || lintkit.NormalizeIdent(held.Name) != recorded) {
+			return false
+		}
+		if drop.State != nil && held.NotValid != (drop.State.Disabled || drop.State.Untrusted) {
+			return false
+		}
+		switch {
+		case drop.PrimaryKey:
+			return held.Kind == lintext.BaselinePrimaryKey
+		case len(columns) != 0:
+			// A referenced bare name resolves on the applying session. If
+			// there are two keys on these columns, the read cannot prove
+			// which one the batch will select.
+			return held.Kind == lintext.BaselineForeignKey && slices.Equal(normalizedIdents(held.Columns), columns)
+		default:
+			return held.Kind == lintext.BaselineCheck && sameCondition(held.Check, drop.Definition)
+		}
 	}
 	held, found := scope.state.FindTableConstraint(lookup, candidate)
-	if !found {
+	if !found || held.Table == "" || held.Name == "" {
 		return lintext.BaselineConstraint{}, false
 	}
 	if _, other := scope.state.FindTableConstraint(lookup, func(constraint lintext.BaselineConstraint) bool {
-		return candidate(constraint) && !sameKeyTarget(scope, constraint, held)
+		return candidate(constraint) && constraint.Name != held.Name
 	}); other {
 		return lintext.BaselineConstraint{}, false
 	}
-	_, trusted := scope.state.FindTableConstraint(lookup, func(constraint lintext.BaselineConstraint) bool {
-		return candidate(constraint) && !constraint.NotValid
-	})
-	held.NotValid = !trusted
-	if drop.State != nil {
-		held.NotValid = drop.State.Disabled || drop.State.Untrusted
-	}
+	// The batch can find a constraint explicitly added under its recorded
+	// name. Its add-back still matches by definition, just as on the
+	// database where the server chose the name.
+	held.GeneratedName = true
 	return held, true
-}
-
-// sameKeyTarget reports whether two foreign keys of one table reference the
-// same table and columns with the same actions and MATCH type, the parts
-// [restoresForeignKey] compares an add-back on.
-func sameKeyTarget(scope addBackScope, a, b lintext.BaselineConstraint) bool {
-	return scope.heldReferencedKey(a) == scope.heldReferencedKey(b) &&
-		slices.Equal(normalizedIdents(a.ForeignColumns), normalizedIdents(b.ForeignColumns)) &&
-		referentialAction(a.OnDelete) == referentialAction(b.OnDelete) && referentialAction(a.OnUpdate) == referentialAction(b.OnUpdate) &&
-		matchType(a.Match) == matchType(b.Match)
 }
 
 // heldIn is the constraint r drops as state records it on the table lookup
@@ -643,7 +697,8 @@ func restoresForeignKey(add constraintRef, held lintext.BaselineConstraint, scop
 	return len(held.Columns) > 0 && slices.Equal(add.columns, normalizedIdents(held.Columns)) &&
 		!add.foreign.opaque && held.ForeignTable != "" && add.foreign.table == scope.heldReferencedKey(held) &&
 		slices.Equal(add.foreign.columns, normalizedIdents(held.ForeignColumns)) &&
-		add.foreign.onDelete == referentialAction(held.OnDelete) && add.foreign.onUpdate == referentialAction(held.OnUpdate) &&
+		scope.action(add.foreign.onDelete) == scope.action(held.OnDelete) &&
+		scope.action(add.foreign.onUpdate) == scope.action(held.OnUpdate) &&
 		add.foreign.match == matchType(held.Match)
 }
 
@@ -695,8 +750,10 @@ func sameCondition(a, b string) bool {
 }
 
 // bareCondition is condition without the spaces outside quoted spans
-// ([quotedSpans]) and without parentheses around the whole.
+// ([quotedSpans]), without parentheses around the whole, and with each name
+// in backticks that needs none written bare ([unquotedBacktickNames]).
 func bareCondition(condition string) string {
+	condition = unquotedBacktickNames(condition)
 	var b strings.Builder
 	inside := quotedSpans(condition)
 	for i, r := range condition {
@@ -709,6 +766,66 @@ func bareCondition(condition string) string {
 		text = text[1 : len(text)-1]
 	}
 	return text
+}
+
+// unquotedBacktickNames is condition with the backticks taken off each name
+// that reads the same without them: letters, digits, `_` and `$`, not
+// beginning with a digit. MySQL and MariaDB write every column of a CHECK
+// they report in backticks: for CHECK (p_id > 0), measured on MySQL 8.4 and
+// MariaDB 11.4, they report the column as `p_id`, and a column name is the
+// same name in either spelling. A name that needs its backticks keeps them,
+// and a string literal, a name in double quotes and one in brackets are
+// copied as written.
+func unquotedBacktickNames(condition string) string {
+	var b strings.Builder
+	for i := 0; i < len(condition); {
+		closing, quoted := spanClosers[condition[i]]
+		if !quoted {
+			b.WriteByte(condition[i])
+			i++
+			continue
+		}
+		end, closed := spanEnd(condition, i, closing)
+		if closed && condition[i] == '`' && bareName(condition[i+1:end-1]) {
+			b.WriteString(condition[i+1 : end-1])
+		} else {
+			b.WriteString(condition[i:end])
+		}
+		i = end
+	}
+	return b.String()
+}
+
+// spanClosers maps each character that opens a quoted span to the one that
+// closes it, as [quotedSpans] reads them.
+var spanClosers = map[byte]byte{'\'': '\'', '"': '"', '`': '`', '[': ']'}
+
+// spanEnd is the index just after the character that closes the span text
+// opens at start, a closer doubled inside it staying inside, and whether
+// one closes it: where none does, the span runs to the end of text.
+func spanEnd(text string, start int, closing byte) (int, bool) {
+	for i := start + 1; i < len(text); i++ {
+		switch {
+		case text[i] != closing:
+		case i+1 < len(text) && text[i+1] == closing:
+			i++
+		default:
+			return i + 1, true
+		}
+	}
+	return len(text), false
+}
+
+// bareName reports a name that reads the same without its backticks.
+func bareName(name string) bool {
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		letter := c == '_' || c == '$' || (c|0x20 >= 'a' && c|0x20 <= 'z')
+		if !letter && (i == 0 || c < '0' || c > '9') {
+			return false
+		}
+	}
+	return name != ""
 }
 
 // quotedSpans marks each byte of text that stands inside a quoted span, the

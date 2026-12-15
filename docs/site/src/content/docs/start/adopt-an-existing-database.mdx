@@ -349,7 +349,8 @@ Ptah empties the shadow database before replaying into it, and on MySQL and
 MariaDB it refuses to empty one unless the connected account holds `SELECT`,
 `DROP`, `ALTER`, `ALTER ROUTINE`, `EVENT`, `LOCK TABLES`, `PROCESS`,
 `SHOW VIEW`, `SHOW_ROUTINE` and `TRIGGER` **globally** — `ON *.*`, not
-`ON shadow_db.*`. The refusal names the privileges:
+`ON shadow_db.*`. The refusal names the server, `mysql` or `mariadb`, and the
+privileges:
 
 ```text illustration
 error: baseline shadow check failed: drop all objects: mysql: refusing to clean

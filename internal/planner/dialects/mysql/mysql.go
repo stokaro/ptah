@@ -3906,10 +3906,15 @@ func (p *Planner) foreignKeyAdditionNode(add difftypes.ConstraintAdditionInfo) *
 	return node
 }
 
+// checkNotEnforcedMessage says why a CHECK is skipped, naming the release
+// line of the target's engine that does not enforce one: MySQL before 8.0.16,
+// and MariaDB before 10.2, the floor capability.MariaDBLegacy covers.
 func (p *Planner) checkNotEnforcedMessage() string {
 	switch p.targetDialect() {
 	case platform.SQLServer:
 		return "the target does not enforce CHECK constraints"
+	case platform.MariaDB:
+		return "the target parses but does not enforce CHECK constraints (MariaDB < 10.2)"
 	default:
 		return "the target parses but does not enforce CHECK constraints (MySQL < 8.0.16)"
 	}

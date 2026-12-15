@@ -12,8 +12,9 @@
 // of the tables they name, and its planning service refuses a plan that drops
 // a blocked table or column (contract 25.39). Where FIXTURE_NOT_DESCRIBED names
 // a kind, the engine declares it and every read records it as not described
-// (contract 25.41), with the provenance FIXTURE_NOT_DESCRIBED_PROVENANCE names,
-// or derived-from-target.
+// (contract 25.41), with the reason FIXTURE_NOT_DESCRIBED_REASON names, or
+// unsupported, and the provenance FIXTURE_NOT_DESCRIBED_PROVENANCE names, or
+// derived-from-target.
 // It reads the constraints back from the SQLite tables it writes, in
 // the table text it writes itself, and changes a constraint or an index by
 // rebuilding its table, since SQLite adds no constraint to a table in place.
@@ -21,6 +22,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -172,10 +174,8 @@ func main() {
 		engine.Features = append(engine.Features, provider.RemovalBlockersFeature)
 	}
 	notDescribed := os.Getenv("FIXTURE_NOT_DESCRIBED")
-	notDescribedProvenance := os.Getenv("FIXTURE_NOT_DESCRIBED_PROVENANCE")
-	if notDescribedProvenance == "" {
-		notDescribedProvenance = "derived-from-target"
-	}
+	notDescribedReason := cmp.Or(os.Getenv("FIXTURE_NOT_DESCRIBED_REASON"), "unsupported")
+	notDescribedProvenance := cmp.Or(os.Getenv("FIXTURE_NOT_DESCRIBED_PROVENANCE"), "derived-from-target")
 	if notDescribed != "" {
 		// The engine declares the kind and every read records it, whatever
 		// the database holds, as a provider records a kind its engine has
@@ -186,7 +186,7 @@ func main() {
 		engine.NotDescribedKinds = []string{notDescribed}
 	}
 	owner := &owner{Provider: &backend.Provider{}, description: description, text: mode == "text" || mode == "migrations", transactional: mode == "migrations", ownsTables: ownership == "service",
-		otherSchemas: mode == "schemas", grants: grants != "", blockers: blockers, notDescribed: notDescribed, notDescribedProvenance: notDescribedProvenance,
+		otherSchemas: mode == "schemas", grants: grants != "", blockers: blockers, notDescribed: notDescribed, notDescribedReason: notDescribedReason, notDescribedProvenance: notDescribedProvenance,
 		operation: &protocol.Envelope{ProviderId: description.GetProviderId(), Kind: statementsKind, SchemaVersion: 1, Encoding: "json", DefinitionSha256: hex.EncodeToString(digest[:])}}
 	server := runtime.Server{Description: description, Sessions: owner, Inspector: owner, Renderer: owner, Executor: owner, SQLAnalyzer: owner,
 		ValueNormalizer: owner, SourceDecoder: owner, ValueConverter: owner, FeaturePlanner: owner, TablePreparer: owner, TableCreations: owner, SchemaValidator: owner,
@@ -232,6 +232,8 @@ type owner struct {
 	// notDescribed is the kind every read records as not described, where
 	// FIXTURE_NOT_DESCRIBED names one.
 	notDescribed string
+	// notDescribedReason is the reason of the record of notDescribed.
+	notDescribedReason string
 	// notDescribedProvenance is the provenance of the record of
 	// notDescribed.
 	notDescribedProvenance string

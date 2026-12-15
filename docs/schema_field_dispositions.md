@@ -79,12 +79,12 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-572 fields are reachable from the desired schema, and each one carries
+574 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 465 | reaches rendered SQL on at least one target |
+| `ddl` | 467 | reaches rendered SQL on at least one target |
 | `comparison` | 40 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 16 | computed from other fields rather than authored |
@@ -175,7 +175,7 @@ migration nobody asked for.
 
 ### Compared fields that do not reach a plan by design
 
-66 exemptions, each with the reason it is right.
+68 exemptions, each with the reason it is right.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -209,6 +209,8 @@ migration nobody asked for.
 | `coverage.Object.Reason` | any | both | records what a description does not describe, which turns an absence on one side into no conclusion. A schema compared with its own conversion holds the same objects on both sides, so no change of it can plan something; migration/schemadiff's coverage tests compare it with a read that disagrees |
 | `coverage.Set.Objects` | any | both | records what a description does not describe, which turns an absence on one side into no conclusion. A schema compared with its own conversion holds the same objects on both sides, so no change of it can plan something; migration/schemadiff's coverage tests compare it with a read that disagrees |
 | `mssqlschema.Predicate.Type` | `sqlserver` | both | the fixture's other predicate is a BLOCK for every operation, and a second BLOCK beside it is refused, so no single change of the type is valid there. The predicate's other fields are reached |
+| `mssqlschema.DesiredSecurityPolicy.ResolveSchema` | `sqlserver` | both | it says a statement reads the schema of a table, and of a policy, the declaration wrote without one when it runs; a catalog records where the objects are, not how a declaration spelled their names, so the declaration converted back from a read names the schema and a change of the flag plans nothing |
+| `mssqlschema.DesiredSecurityPolicy.ResolveTableSchema` | `sqlserver` | both | it says a statement reads the schema of a table, and of a policy, the declaration wrote without one when it runs; a catalog records where the objects are, not how a declaration spelled their names, so the declaration converted back from a read names the schema and a change of the flag plans nothing |
 | `pgextension.DesiredExtension.IfNotExists` | `postgres`, `yugabytedb` | both | IF NOT EXISTS says how a statement behaves when the object exists; no catalog records it |
 | `schemamodel.Constraint.NotValid` | `cockroachdb`, `postgres`, `yugabytedb` | both | NOT VALID permits an unvalidated constraint and does not demand one: a validated one satisfies it, and no statement unvalidates a constraint. Without it, an unvalidated constraint plans VALIDATE CONSTRAINT |
 | `schemamodel.Constraint.ServerNamed` | `sqlserver` | both | it says the server chose the CHECK's name, so a render writes the CHECK unnamed; an unnamed CHECK pairs with one the server named by its condition, whichever name either side carries |
@@ -366,6 +368,8 @@ migration nobody asked for.
 | `mssqlschema.DesiredSecurityPolicy.Normalized` | `comparison` | a connected server's spelling of the declared predicates, attached before a live comparison; a statement writes the predicates as declared |
 | `mssqlschema.DesiredSecurityPolicy.NotForReplication` | `ddl` | — |
 | `mssqlschema.DesiredSecurityPolicy.Predicates` | `ddl` | — |
+| `mssqlschema.DesiredSecurityPolicy.ResolveSchema` | `ddl` | — |
+| `mssqlschema.DesiredSecurityPolicy.ResolveTableSchema` | `ddl` | — |
 | `mssqlschema.DesiredSecurityPolicy.SchemaBinding` | `ddl` | — |
 | `mssqlschema.DesiredSecurityPolicy.StructName` | `source` | the Go struct the declaration was read from; the policy's schema and name are its identity |
 | `mssqlschema.ObjectName.Name` | `ddl` | — |

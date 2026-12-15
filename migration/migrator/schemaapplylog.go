@@ -254,6 +254,12 @@ func (l *SchemaApplyLog) Report() *SchemaApplyLogReport {
 // write appends the entry that records entry.State over conn. The caller
 // holds l.mu.
 func (l *SchemaApplyLog) write(ctx context.Context, conn *dbschema.DatabaseConnection, entry SchemaApplyLogOutcome) {
+	scoped := *l.migrator
+	scoped.conn = conn
+	// Located once per log, so the outcome lands in the table the started
+	// entry did even where the apply creates a schema the path reads first.
+	err := scoped.locateHistory(ctx)
+	l.migrator.locatedSchema, l.migrator.historyLocated = scoped.locatedSchema, scoped.historyLocated
 	if l.unkept != nil {
 		if !l.warned {
 			l.logger.Warn("The schema apply log is not kept", "table", revisiontable.ApplyLog, "reason", l.unkept.Error())
@@ -262,9 +268,9 @@ func (l *SchemaApplyLog) write(ctx context.Context, conn *dbschema.DatabaseConne
 		l.report.Lost = append(l.report.Lost, SchemaApplyLogLoss{State: entry.State, Message: l.unkept.Error()})
 		return
 	}
-	scoped := *l.migrator
-	scoped.conn = conn
-	err := l.ensureTable(ctx, &scoped)
+	if err == nil {
+		err = l.ensureTable(ctx, &scoped)
+	}
 	if err == nil {
 		l.seq++
 		err = l.insert(ctx, &scoped, l.seq, entry)

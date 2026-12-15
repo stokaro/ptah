@@ -486,6 +486,16 @@ func inspectOnDev(
 					return err
 				}
 				schema = baseline.WithoutEnvironment(schema, devclean.DeclaredEnvironment(desired))
+				// The document is made from the source as much as from the
+				// dev read, so it keeps the source's account of itself: a
+				// kind the file's `ptah:not-described` header leaves out is
+				// one the dev database holds nothing of because the file
+				// made no claim about it, and the read alone would render
+				// that silence as a claim.
+				schema.NotDescribed = schema.NotDescribed.Merge(desired.NotDescribed)
+				if schema.FeatureCoverage, err = withSourceRangeLimits(schema.FeatureCoverage, desired.FeatureCoverage); err != nil {
+					return err
+				}
 				declared, err := goschematodb.ToDBSchema(ctx, desired, materializedConn.Info().Dialect, opts.Runtime)
 				if err != nil {
 					return err

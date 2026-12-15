@@ -113,7 +113,6 @@ func TestAnalyzeFS_ConstraintAddedBack_HappyPath(t *testing.T) {
 			dialect: "sqlserver",
 			state:   []lintext.BaselineConstraint{heldUncheckedN},
 			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [ck_n];\n" +
-				"INSERT INTO [dbo].[t] ([id], [n]) VALUES (1, -5);\n" +
 				"ALTER TABLE [dbo].[t] WITH NOCHECK ADD CONSTRAINT [ck_n] CHECK (([n]>(0)));",
 		},
 		{
@@ -233,16 +232,14 @@ func TestAnalyzeFS_ConstraintAddedBack_FailurePath(t *testing.T) {
 			dialect: "sqlserver",
 			state:   []lintext.BaselineConstraint{heldCheckAB},
 			sql: "ALTER TABLE [dbo].[t] DROP CONSTRAINT [ck_ab];\n" +
-				"UPDATE [dbo].[t] SET [a] = [b] + 50;\n" +
 				"ALTER TABLE [dbo].[t] WITH NOCHECK ADD CONSTRAINT [ck_ab] CHECK ([a] < [b] + 100);",
 			want: []string{"integrity/drop-untyped-constraint"},
 		},
 		{
-			name:    "a trusted SQL Server CHECK added back unchecked after a row it refuses",
+			name:    "a trusted SQL Server CHECK added back unchecked",
 			dialect: "sqlserver",
 			state:   []lintext.BaselineConstraint{heldTrustedN},
 			sql: "ALTER TABLE t DROP CONSTRAINT ck_n;\n" +
-				"INSERT INTO t (id, n) VALUES (1, -5);\n" +
 				"ALTER TABLE t WITH NOCHECK ADD CONSTRAINT ck_n CHECK (([n]>(0)));",
 			want: []string{"integrity/drop-untyped-constraint"},
 		},

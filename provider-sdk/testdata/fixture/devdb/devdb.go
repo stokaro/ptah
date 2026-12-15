@@ -34,7 +34,13 @@ import (
 type Provider struct {
 	backend.TransactionalProvider
 	// Dir holds the databases the provider provisions.
-	Dir    string
+	Dir string
+	// NotDescribed are the not-described records every read of a host that
+	// negotiates them sends, as a provider records a kind its engine has and
+	// it does not model. The description declares their kinds
+	// ([DeclareNotDescribed]).
+	NotDescribed []*protocol.SchemaCoverageLimit
+
 	mu     sync.Mutex
 	next   int
 	leases map[string]string
@@ -112,12 +118,40 @@ func (p *Provider) Inspect(ctx context.Context, request *protocol.InspectRequest
 			NormalizedObject: proto.CloneOf(table.GetNormalizedIdentity()), Purpose: protocol.ReservedObject_HISTORY, ConflictKinds: []string{"table"}})
 		return true
 	})
+	if p.sendsNotDescribed(ctx) {
+		snapshot.TargetFeatures = append(snapshot.TargetFeatures, provider.NotDescribedFeature)
+		for _, record := range p.NotDescribed {
+			snapshot.NotDescribed = append(snapshot.NotDescribed, proto.CloneOf(record))
+		}
+	}
 	return snapshot, nil
+}
+
+// DeclareNotDescribed declares on description, and on its first engine, the
+// not-described records the provider's reads send, and the kind each names.
+func DeclareNotDescribed(description *protocol.Description, records []*protocol.SchemaCoverageLimit) {
+	if len(records) == 0 {
+		return
+	}
+	description.SemanticIdentity += "-not-described"
+	description.Features = append(description.Features, provider.NotDescribedFeature)
+	engine := description.Engines[0]
+	engine.Features = append(engine.Features, provider.NotDescribedFeature)
+	for _, record := range records {
+		engine.NotDescribedKinds = append(engine.NotDescribedKinds, record.GetKind())
+	}
+}
+
+// sendsNotDescribed reports whether the provider's reads send their
+// not-described records: it holds some, and the host of ctx negotiates them.
+func (p *Provider) sendsNotDescribed(ctx context.Context) bool {
+	return len(p.NotDescribed) > 0 && slices.Contains(provider.HostFeatures(ctx), provider.NotDescribedFeature)
 }
 
 // Open accepts a fixture address with the host localhost, which a realm
 // address keeps from the operator's, as well as one with no host. It records
-// the trust the host sent; see [RecordTrust].
+// the trust the host sent; see [RecordTrust]. A session states the
+// not-described records its reads send ([Provider.NotDescribed]).
 func (p *Provider) Open(ctx context.Context, request *protocol.OpenRequest) (*protocol.Session, error) {
 	if err := RecordTrust("open", request.GetTrustedSql()); err != nil {
 		return nil, err
@@ -126,7 +160,12 @@ func (p *Provider) Open(ctx context.Context, request *protocol.OpenRequest) (*pr
 		address.Host = ""
 		request = &protocol.OpenRequest{Engine: request.GetEngine(), Address: address.String(), TrustedSql: request.GetTrustedSql()}
 	}
-	return p.TransactionalProvider.Open(ctx, request)
+	session, err := p.TransactionalProvider.Open(ctx, request)
+	if err != nil || !p.sendsNotDescribed(ctx) {
+		return session, err
+	}
+	session.Features = append(session.Features, provider.NotDescribedFeature)
+	return session, nil
 }
 
 // RecordTrust appends the request kind and the trust it carried to the file
