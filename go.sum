@@ -528,8 +528,8 @@ golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da h1:noIWHXmPHxILtqtCOPIhS
 golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da/go.mod h1:NDW/Ps6MPRej6fsCIbMTohpP40sJ/P/vI1MoTEGwX90=
 gonum.org/v1/gonum v0.17.0 h1:VbpOemQlsSMrYmn7T2OUvQ4dqxQXU+ouZFQsZOx50z4=
 gonum.org/v1/gonum v0.17.0/go.mod h1:El3tOrEuMpv2UdMrbNlKEh9vd86bmQ6vqIcDwxEOc1E=
-google.golang.org/api v0.318.0 h1:SEvUKgkILohoCfkG2eFXmyOHRBZEDOwR5YVky6CIw48=
-google.golang.org/api v0.318.0/go.mod h1:g0AOfspFHkqcHQ3kGPZePNMTwk7WncDdFDeEpAQCXPY=
+google.golang.org/api v0.319.0 h1:eLbEH1rQBK0YHdeZqv8WQee/zZ1o5bou5LvSCHYs+ks=
+google.golang.org/api v0.319.0/go.mod h1:8niu83zDEaUhRKdlhVa09PhAZLWG2kFQ1gaMQfPIFJI=
 google.golang.org/genproto v0.0.0-20261214173527-5f09e1c32006 h1:iNaxc7Rjv1QgZu86ieQrBmBOs+hdcj4hJMLy7CC2Pos=
 google.golang.org/genproto v0.0.0-20261214173527-5f09e1c32006/go.mod h1:NMcG80I3ew3Ytwgh/kk2ZWz0oXt+KSL3qVw4REKZZss=
 google.golang.org/genproto/googleapis/api v0.0.0-20261214173527-5f09e1c32006 h1:2o5OG+L1DByEsDnC2WPk0oeamQwoe3t0wSuzV98TP1Y=
