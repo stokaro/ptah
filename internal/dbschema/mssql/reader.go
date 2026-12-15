@@ -486,15 +486,7 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 		); err != nil {
 			return nil, err
 		}
-		// Keep the observed collation for inspection and lint, including a
-		// collation a column inherits from the database or its expression.
-		if collation.Valid {
-			column.EffectiveCollate = collation.String
-			column.CollationReadOnly = generatedExpression.Valid || userDefinedType
-			if !column.CollationReadOnly && !strings.EqualFold(collation.String, databaseCollation.String) {
-				column.Collate = collation.String
-			}
-		}
+		recordColumnCollation(&column, collation.String, databaseCollation.String, generatedExpression.Valid || userDefinedType)
 		column.DataType = strings.ToUpper(typeName)
 		// The catalog answers with SQL Server's own type name, and the portable
 		// mapping uses some of those names for something else: a declared
@@ -564,6 +556,18 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 		return nil, err
 	}
 	return columns, nil
+}
+
+// recordColumnCollation keeps the observed collation for inspection and lint,
+// including collations inherited from a database, expression, or alias type.
+func recordColumnCollation(column *catalog.Column, effective, database string, readOnly bool) {
+	if effective == "" {
+		return
+	}
+	column.EffectiveCollate, column.CollationReadOnly = effective, readOnly
+	if !readOnly && !strings.EqualFold(effective, database) {
+		column.Collate = effective
+	}
 }
 
 func (r *Reader) readIndexes(ctx context.Context) ([]catalog.Index, error) {

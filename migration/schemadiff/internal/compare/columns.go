@@ -618,14 +618,7 @@ func columnsWithDesiredDomains(
 			ctx.baseTypes)
 		colDiff.PreviousType = held
 	}
-	if comparisonOf(dialect).CodePageText && colDiff.Changes["collation"] != "" {
-		held := heldType(dbCol, dbRawType, dialect)
-		written := renderedDeclaredType(declared, dialect)
-		if sqlservertype.CodePageString(held) && sqlservertype.CodePageString(written) {
-			colDiff.Rounding = &difftypes.Rounding{HeldType: held, DeclaredType: written, CodePageConversion: true}
-			colDiff.ReverseRounding = &difftypes.Rounding{HeldType: written, DeclaredType: held, CodePageConversion: true}
-		}
-	}
+	applyCodePageRounding(&colDiff, dbCol, dbRawType, declared, dialect)
 
 	applyNullableChange(&colDiff, genCol, dbCol, dialect, ctx)
 	applyColumnSequence(&colDiff, genCol, dbCol, ctx)
@@ -1805,6 +1798,20 @@ func typeChangeNarrows(change, dbRawType, renderedType, dialect string) bool {
 // beside them, for the type it is declared with.
 type columnBaseTypes struct {
 	held, declared typechange.Domains
+}
+
+// applyCodePageRounding checks both directions of a collation change between
+// code page types. The cast checks character substitution and length together.
+func applyCodePageRounding(diff *difftypes.ColumnDiff, current catalog.Column, rawType string, desired schemamodel.Field, dialect string) {
+	if !comparisonOf(dialect).CodePageText || diff.Changes["collation"] == "" {
+		return
+	}
+	held := heldType(current, rawType, dialect)
+	written := renderedDeclaredType(desired, dialect)
+	if sqlservertype.CodePageString(held) && sqlservertype.CodePageString(written) {
+		diff.Rounding = &difftypes.Rounding{HeldType: held, DeclaredType: written, CodePageConversion: true}
+		diff.ReverseRounding = &difftypes.Rounding{HeldType: written, DeclaredType: held, CodePageConversion: true}
+	}
 }
 
 // typeChangeRounding reads the same type operands as typeChangeNarrows and

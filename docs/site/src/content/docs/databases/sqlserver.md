@@ -625,8 +625,8 @@ database, or on Oracle a user, which a migration does not create.
 Declare a column's collation with `COLLATE` in a SQL schema file or `collate`
 in HCL. Ptah writes it in `CREATE TABLE`, `ADD`, and `ALTER COLUMN`. SQL and
 HCL inspection report the collation each character column holds, including
-one that took the database default. A computed column gets its collation
-from its expression.
+one that took the database default. A computed column or a column of an
+alias type gets its collation from the expression or type definition.
 
 A declaration without `COLLATE`, or with `COLLATE DATABASE_DEFAULT`, takes
 the connected database's default. Ptah uses that default for comparison when
@@ -636,7 +636,7 @@ an omitted collation unresolved.
 When a collation change affects a `CHECK` constraint, Ptah drops it before
 the change and restores it afterward. The plan refuses an index that would
 block the change unless the plan also removes the index. A change to a
-`char` or `varchar` collation can replace characters or cut the stored text
+`char`, `varchar`, or `text` collation can replace characters or cut the stored text
 when the destination code page uses a different encoding. Ptah checks the
 values in the destination collation and reports any that would change.
 
