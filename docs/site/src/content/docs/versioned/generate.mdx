@@ -287,9 +287,16 @@ UP:   .../migrations/1785255952_init.up.sql
 DOWN: .../migrations/1785255952_init.down.sql
 ```
 
-The version prefix is a timestamp; `--name` becomes the description in the
-file name. Ptah writes both directions — the generated down file reverses the
-up file:
+The version prefix is a timestamp. `--name` supplies the description for both
+file names. The description uses ASCII letters and digits, hyphens, and
+underscores. Ptah replaces spaces with underscores, lowercases letters, and
+removes characters outside this set. If lowercasing or removal changes the
+name, the command prints the requested name and the result on standard error.
+Use the resulting name in file globs. Omit `--name` to use `migration`. An
+explicit name that yields an empty description is refused before a replay
+starts.
+
+The generated down file reverses the up file:
 
 ```sql illustration
 -- Migration rollback

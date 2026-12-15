@@ -22,6 +22,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/fsnapshot"
+	"ptah.run/internal/migrationname"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/sqlitevirtual"
@@ -181,6 +182,9 @@ func preparePlan(opts GenerateMigrationOptions) (planPreconditions, error) {
 func normalizeGenerateMigrationOptions(opts GenerateMigrationOptions) (GenerateMigrationOptions, error) {
 	if opts.MigrationName == "" {
 		opts.MigrationName = "migration"
+	}
+	if err := migrationname.ValidatePairedDescription(opts.MigrationName); err != nil {
+		return opts, err
 	}
 	dialect := ""
 	if opts.DBConn != nil {

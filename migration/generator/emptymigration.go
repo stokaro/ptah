@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/migrationname"
 	"ptah.run/internal/migrationversion"
 	"ptah.run/internal/pathguard"
 	"ptah.run/migration/migrationfile"
@@ -65,7 +66,7 @@ func GenerateEmptyMigration(opts EmptyMigrationOptions) (*MigrationFiles, error)
 	// it validates before the directory is bound, so a rejected name never
 	// creates a directory.
 	if dirFormat != migrationfile.DirFormatAtlas {
-		if err := validateEmptyMigrationName(name); err != nil {
+		if err := migrationname.ValidatePairedDescription(name); err != nil {
 			return nil, err
 		}
 	} else if err := checkAtlasEmptyMigrationNameReadable(name); err != nil {
@@ -310,19 +311,6 @@ func checkAtlasEmptyMigrationNameReadable(name string) error {
 		name,
 		shape,
 	)
-}
-
-func validateEmptyMigrationName(name string) error {
-	if name == "" {
-		return fmt.Errorf("migration name is required")
-	}
-
-	fileName := migrationfile.FileName(1, name, "up")
-	if strings.HasPrefix(fileName, "0000000001_.") {
-		return fmt.Errorf("migration name must contain letters, digits, or underscores")
-	}
-
-	return nil
 }
 
 func emptyMigrationSQL(name, generatedAt, direction string) string {

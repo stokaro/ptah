@@ -169,7 +169,7 @@ func TestGenerateEmptyMigrationValidation(t *testing.T) {
 		MigrationName: "!!!",
 		OutputDir:     root,
 	})
-	c.Assert(err, qt.ErrorMatches, `migration name must contain letters, digits, or underscores`)
+	c.Assert(err, qt.ErrorMatches, `migration name must contain letters, digits, underscores, or hyphens`)
 
 	_, err = generator.GenerateEmptyMigration(generator.EmptyMigrationOptions{
 		MigrationName:     "init",

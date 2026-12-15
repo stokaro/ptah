@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/featurejson"
 )
@@ -45,6 +46,41 @@ func TestSchemaInspectOutDirExportsFiles(t *testing.T) {
 	entries, err := os.ReadDir(outDir)
 	c.Assert(err, qt.IsNil)
 	c.Assert(len(entries) > 0, qt.IsTrue, qt.Commentf("no files exported to %s", outDir))
+}
+
+func TestSchemaInspectOutDirExportsEmptySQL_HappyPath(t *testing.T) {
+	for _, mode := range []string{"object", "schema", "type"} {
+		t.Run(mode, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			outDir := filepath.Join(dir, "exported")
+			dbPath := filepath.Join(dir, "empty.db")
+			c.Assert(os.WriteFile(dbPath, nil, 0o600), qt.IsNil)
+			url := atlasurl.SQLiteURLFromPath(dbPath)
+
+			out, err := runSchema("", "inspect",
+				"--db-url", url,
+				"--format", "sql",
+				"--out-dir", outDir,
+				"--split", mode,
+			)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			entries, err := os.ReadDir(outDir)
+			c.Assert(err, qt.IsNil)
+			c.Assert(entries, qt.HasLen, 1)
+			c.Assert(entries[0].Name(), qt.Equals, "main.sql")
+			entryPoint := filepath.Join(outDir, "main.sql")
+			sql, err := os.ReadFile(entryPoint)
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(sql), qt.Equals, "")
+
+			diff, err := runSchema("", "diff", "--from", entryPoint, "--to", url)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", diff))
+			c.Assert(diff, qt.Contains, "Schemas are synced")
+		})
+	}
 }
 
 func TestSchemaInspectRequiresSource(t *testing.T) {

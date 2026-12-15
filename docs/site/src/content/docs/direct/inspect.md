@@ -368,6 +368,10 @@ stream — one file per object by default, or grouped with `--split schema` /
 ptah schema inspect --db-url "sqlite://$PWD/app.db" --format sql --out-dir ./schema
 ```
 
+When the SQL export has no statements, every split mode writes a single
+`main.sql`. It carries the same coverage directives as the SQL output on
+standard output. The file is empty when there are no directives.
+
 The Atlas-compatible spelling, `ptah-compat schema inspect --url ...`, adds
 custom Go templates, Mermaid output, and template-driven split exports; see
 [Atlas schema commands](../../atlas/schema-commands/#inspect-a-schema-source).

@@ -35,6 +35,7 @@ import (
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/migrationintegrity"
+	"ptah.run/internal/migrationname"
 	"ptah.run/internal/migrationreplay"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/internal/pathguard"
@@ -641,7 +642,7 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	name, err := cmd.Flags().GetString(generateNameFlag)
+	name, err := generateMigrationName(cmd)
 	if err != nil {
 		return err
 	}
@@ -864,7 +865,15 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	} else {
 		files, err = generateAgainstTarget(cmd.Context(), generateOpts, targetURL, connectTimeout, loadDesired, loadShadowDesired)
 	}
-	return outcome.report(cmd, targetURL, files, err)
+	return outcome.report(cmd, targetURL, name, files, err)
+}
+
+func generateMigrationName(cmd *cobra.Command) (string, error) {
+	name, err := cmd.Flags().GetString(generateNameFlag)
+	if err != nil {
+		return "", err
+	}
+	return name, migrationname.ValidatePairedDescription(name)
 }
 
 // generateOutcome collects what the comparison withheld during one generate
@@ -885,7 +894,7 @@ func (o *generateOutcome) collect(objects schemadiff.Diagnostics) {
 // it succeeded, and then says what the run produced.
 func (o *generateOutcome) report(
 	cmd *cobra.Command,
-	targetURL string,
+	targetURL, name string,
 	files *generator.MigrationFiles,
 	err error,
 ) error {
@@ -896,6 +905,10 @@ func (o *generateOutcome) report(
 	if files == nil {
 		reportNothingToGenerate(cmd.OutOrStdout(), targetURL, o.undecided)
 		return nil
+	}
+	stem := migrationname.PairedDescription(name)
+	if stem != strings.ReplaceAll(name, " ", "_") {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: migration name %q is written as %q in file names\n", name, stem)
 	}
 	reportGeneratedMigrationFiles(cmd.OutOrStdout(), targetURL, files)
 	return nil
