@@ -57,7 +57,10 @@ case "${0##*/}" in
 				;;
 			find-identity)
 				if grep -Fxq "    \"$5\"" "$FIXTURE_KEYCHAIN_LIST"; then
-					printf '  1) %s "Developer ID Application: Fixture"\n' "$FIXTURE_CERTIFICATE_FINGERPRINT"
+					printf '  1) %s "Developer ID Application: Fixture (FIXTURE123)"\n' "$FIXTURE_CERTIFICATE_FINGERPRINT"
+					if [[ ${FIXTURE_EXTRA_CERTIFICATE:-0} == 1 ]]; then
+						printf '  2) BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB "Developer ID Application: Fixture (ANOTHER123)"\n'
+					fi
 				fi
 				;;
 		esac
@@ -102,6 +105,8 @@ expect_failure "APPLE_API_KEY secret is required" env APPLE_API_KEY= \
 	"$release_script" sign "$PTAH_MACOS_RELEASE_DIR"
 expect_failure "expected exactly one valid Developer ID Application identity" env APPLE_SIGNING_IDENTITY=unmatched \
 	"$release_script" sign "$PTAH_MACOS_RELEASE_DIR"
+expect_failure "expected exactly one valid Developer ID Application identity" env FIXTURE_EXTRA_CERTIFICATE=1 \
+	"$release_script" sign "$PTAH_MACOS_RELEASE_DIR"
 cmp "$fixture/keychain list" "$FIXTURE_KEYCHAIN_LIST"
 expect_failure "unexpected signing authority or team" env APPLE_TEAM_ID=ANOTHER123 \
 	"$release_script" sign "$PTAH_MACOS_RELEASE_DIR"
@@ -113,7 +118,8 @@ expect_failure "missing notarized binary or manifest" "$release_script" install 
 for arch in amd64 arm64; do
 	cp "dist/$arch/"* "$PTAH_MACOS_RELEASE_DIR/$arch"
 done
-"$release_script" sign "$PTAH_MACOS_RELEASE_DIR" >/dev/null
+FIXTURE_EXTRA_CERTIFICATE=1 APPLE_SIGNING_IDENTITY="Developer ID Application: Fixture (FIXTURE123)" \
+	"$release_script" sign "$PTAH_MACOS_RELEASE_DIR" >/dev/null
 cmp "$fixture/keychain list" "$FIXTURE_KEYCHAIN_LIST"
 expect_failure "no signed handoff" env GITHUB_RUN_ID=12346 \
 	"$release_script" install arm64 "$sample"

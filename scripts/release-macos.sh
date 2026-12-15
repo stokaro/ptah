@@ -100,10 +100,24 @@ sign_binaries() (
 	security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" \
 		"$signing_keychain" >/dev/null
 	signing_identity="$(security find-identity -v -p codesigning "$signing_keychain" |
-		awk -v expected="$APPLE_SIGNING_IDENTITY" '
+		awk '
+			BEGIN {
+				expected = ENVIRON["APPLE_SIGNING_IDENTITY"]
+				use_fingerprint = length(expected) == 40 && expected ~ /^[[:xdigit:]]+$/
+			}
 			$2 ~ /^[[:xdigit:]]+$/ && length($2) == 40 && match($0, /"Developer ID Application: .*"/) {
 				name = substr($0, RSTART + 1, RLENGTH - 2)
-				if (name == expected || toupper($2) == toupper(expected)) print $2
+				if (use_fingerprint ? toupper($2) == toupper(expected) : name == expected) {
+					exact = $2
+					exact_count++
+				} else if (!use_fingerprint && index(name, expected) > 0) {
+					partial = $2
+					partial_count++
+				}
+			}
+			END {
+				if (exact_count == 1) print exact
+				else if (!exact_count && partial_count == 1) print partial
 			}
 		')"
 	[[ $signing_identity =~ ^[[:xdigit:]]{40}$ ]] ||
