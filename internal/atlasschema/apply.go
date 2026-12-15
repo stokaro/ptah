@@ -626,10 +626,8 @@ func loadPlacedDesiredApplySchema(
 	if err != nil {
 		return placedDesired{}, err
 	}
-	desired = schemaprep.BindQualifiedConstraintTables(desired, defaultSchemaOf(conn.Info()))
-	// A selector drops a constraint with no owning table. Check the
-	// declaration first so that a misspelled owner cannot disappear.
-	if err := schemaprep.ValidateConstraintTables(desired); err != nil {
+	desired, err = schemaprep.PrepareConstraintTables(desired, defaultSchemaOf(conn.Info()))
+	if err != nil {
 		return placedDesired{}, &planrefusal.DeclarationError{Err: err}
 	}
 	// Checked on the placed schema, so a fault names its table as the plan

@@ -206,6 +206,45 @@ func TestSchemaSelectionCannotHideAnOrphanYAMLConstraintE2E(t *testing.T) {
 	}
 }
 
+// Migration selection cannot discard an orphan before the planner sees it.
+// Neither command writes migration files for the invalid declaration.
+func TestMigrationSelectionCannotHideAnOrphanYAMLConstraintE2E(t *testing.T) {
+	c := qt.New(t)
+	adminURL := dbtarget.URL(t, dbtarget.PostgreSQL)
+	dev := postgresDevURL(c, postgresAdmin(c, adminURL), adminURL)
+	tests := []struct {
+		name   string
+		target clirun.Target
+		env    []string
+		args   []string
+	}{
+		{name: "native generate", target: clirun.Ptah,
+			args: []string{"migrations", "generate", "--db-url", dev, "--schema-file", "nosuch.yaml",
+				"--migrations-dir", "migrations", "--exclude", "items"}},
+		{name: "compat diff", target: clirun.Compat, env: []string{"PTAH_ATLAS_MIGRATE_DIFF_EXCLUDE=items"},
+			args: []string{"migrate", "diff", "--dev-url", dev, "--to", "file://nosuch.yaml", "--dir", "file://migrations"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := c.TempDir()
+			writeFiles(c, dir, yamlConstraintTableFiles)
+			c.Assert(os.Mkdir(filepath.Join(dir, "migrations"), 0o750), qt.IsNil)
+			options := clirun.Options{Dir: dir, Env: append(environmentWithoutPtahVariables(), test.env...)}
+
+			run := clirun.Run(c, test.target, options, test.args...)
+
+			c.Assert(run.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(run.Stderr, qt.Contains, yamlConstraintTableRefusal)
+			written, err := os.ReadDir(filepath.Join(dir, "migrations"))
+			c.Assert(err, qt.IsNil)
+			for _, entry := range written {
+				c.Assert(filepath.Ext(entry.Name()), qt.Not(qt.Equals), ".sql")
+			}
+		})
+	}
+}
+
 // A migration generated without a shadow database refuses the constraint and
 // writes no file. Without the refusal it writes an up migration that fails at
 // `migrations up`, since nothing checks the statements before they are

@@ -80,19 +80,51 @@ func (r *SchemaInspectReport) split(args ...any) (schemaInspectArchive, error) {
 		return hclArchive, nil
 	}
 
-	sqlArchive, err := splitSchemaInspectSQL(input, opts.withDefaultExtension(".sql"))
-	if err != nil {
-		return schemaInspectArchive{}, err
-	}
 	directives, err := splitCoverageDirectives(input, r.coverageVocabulary(), r.readsSQLHeader, hclext.Set{})
 	if err != nil {
 		return schemaInspectArchive{}, fmt.Errorf("split schema output: %w", err)
+	}
+	sqlArchive, err := splitSchemaInspectSQL(withoutCoverageDirectives(input), opts.withDefaultExtension(".sql"))
+	if err != nil {
+		return schemaInspectArchive{}, err
 	}
 	sqlArchive = withCoverageHeaders(sqlArchive, directives, sqlCommentPrefix)
 	if err := validateUniqueSchemaInspectArchivePaths(sqlArchive); err != nil {
 		return schemaInspectArchive{}, err
 	}
 	return sqlArchive, nil
+}
+
+// withoutCoverageDirectives removes only the leading coverage comments before
+// the SQL splitter attaches comments to statements. The archive adds the
+// validated directives to every member. A retained original would declare a
+// named coverage exception twice in the member holding the first statement.
+func withoutCoverageDirectives(input string) string {
+	var out strings.Builder
+	for input != "" {
+		line, rest, newline := strings.Cut(input, "\n")
+		if strings.TrimSpace(line) != "" {
+			comment, directive := false, false
+			for body := range coverage.HeaderComments(line) {
+				comment = true
+				directive = strings.HasPrefix(body, coverage.DirectiveMarker)
+			}
+			if !comment {
+				out.WriteString(input)
+				break
+			}
+			if directive {
+				input = rest
+				continue
+			}
+		}
+		out.WriteString(line)
+		if newline {
+			out.WriteByte('\n')
+		}
+		input = rest
+	}
+	return out.String()
 }
 
 // splitCoverageDirectives transports validated owner records without adding

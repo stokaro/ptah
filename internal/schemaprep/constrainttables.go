@@ -42,6 +42,16 @@ func BindQualifiedConstraintTables(database *schemamodel.Database, defaultSchema
 	return &bound
 }
 
+// PrepareConstraintTables binds qualified owners and validates the whole
+// declaration before a selector can discard a constraint with no owner.
+func PrepareConstraintTables(database *schemamodel.Database, defaultSchema string) (*schemamodel.Database, error) {
+	bound := BindQualifiedConstraintTables(database, defaultSchema)
+	if err := ValidateConstraintTables(bound); err != nil {
+		return nil, err
+	}
+	return bound, nil
+}
+
 // ErrUndeclaredConstraintTable is the class of a constraint whose table names
 // no table the schema declares.
 var ErrUndeclaredConstraintTable = errors.New("constraint names an undeclared table")

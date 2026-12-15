@@ -18,6 +18,7 @@ import (
 	"ptah.run/core/selectext"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/featureselect"
+	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
 )
@@ -89,6 +90,10 @@ func (s LiveSelection) Apply(
 	current *catalog.Database,
 	desired *schemamodel.Database,
 ) (*catalog.Database, *schemamodel.Database, error) {
+	desired, err := schemaprep.PrepareConstraintTables(desired, defaultSchemaOf(info))
+	if err != nil {
+		return nil, nil, err
+	}
 	return s.applyCounted(ctx, runtime, countedOn{
 		dialect: info.Dialect,
 		naming:  atlasfilter.ConnectionNaming(info),

@@ -771,8 +771,8 @@ func scopedDiffSides(
 		if state.DB != nil {
 			continue
 		}
-		state.Schema = schemaprep.BindQualifiedConstraintTables(state.Schema, defaultSchema)
-		if err := schemaprep.ValidateConstraintTables(state.Schema); err != nil {
+		state.Schema, err = schemaprep.PrepareConstraintTables(state.Schema, defaultSchema)
+		if err != nil {
 			return atlassource.State{}, atlassource.State{}, fmt.Errorf("compare schemas: %w", err)
 		}
 	}

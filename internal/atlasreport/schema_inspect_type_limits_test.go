@@ -1,7 +1,9 @@
 package atlasreport_test
 
 import (
+	"fmt"
 	"regexp"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -136,6 +138,27 @@ func TestSchemaInspectSplitSQLCarriesTheRangeLimit_HappyPath(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	whole := objectidentity.ID{Kind: objectidentity.Kind(pgtype.RangeKind)}
 	c.Assert(read.FeatureCoverage.Lookup(pgtype.RangeKind, whole).State, qt.Equals, schemaext.Uninspected)
+}
+
+func TestSchemaInspectSplitSQLCopiesANamedRangeLimitOnce_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	report := rangeInspectReport(c, schemaext.Knowledge{State: schemaext.Complete})
+	directive := `-- ptah:not-described range "public.floatrange"`
+	document := directive + "\n-- Keep this comment\n\nCREATE TABLE items (id INT);\n"
+	format := fmt.Sprintf(`{{ %q | split "type" | write "out" }}`, document)
+
+	output, err := atlasreport.RenderSchemaInspect(format, report)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(output.Files, qt.HasLen, 1)
+	data := output.Files[0].Data
+	c.Assert(strings.Count(data, directive), qt.Equals, 1)
+	c.Assert(data, qt.Contains, "-- Keep this comment")
+	read, _, err := sqlschema.ReadWith(c.Context(), []byte(data), platform.Postgres, nil,
+		sqlschema.Options{Owners: builtintest.Runtime().SQL()})
+	c.Assert(err, qt.IsNil)
+	ref := pgtype.Ref(pgtype.RangeKind, "public", "floatrange")
+	c.Assert(read.FeatureCoverage.Lookup(pgtype.RangeKind, ref).State, qt.Equals, schemaext.Uninspected)
 }
 
 // The control: a read that describes every range type writes no range line,
