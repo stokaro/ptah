@@ -159,7 +159,7 @@ func TestRender_GivesAnOwnersAttributesToTheBlockThatHoldsTheFacets(t *testing.T
 }
 
 // TestRender_RefusesAnOwnersAttribute_FailurePath refuses an attribute a
-// block has no place for or writes itself, and two blocks of one name that
+// block reserves for its own attributes, and two blocks of one name that
 // both hold an owner's facets, which HCL cannot tell apart.
 func TestRender_RefusesAnOwnersAttribute_FailurePath(t *testing.T) {
 	misplaced := slotWriter{attributes: map[string][]hclext.EncodedAttribute{
@@ -172,8 +172,8 @@ func TestRender_RefusesAnOwnersAttribute_FailurePath(t *testing.T) {
 		primaryKey schemaext.Facets
 		wantErr    string
 	}{
-		{name: "an attribute with no place", primaryKey: gadgetFacets("key"),
-			wantErr: `an HCL encoder wrote attribute "comment" of the primary key of table "t", which the writer has no place for`},
+		{name: "a primary key attribute the writer reserves", primaryKey: gadgetFacets("key"),
+			wantErr: `an HCL encoder wrote attribute "comment" of the primary key of table "t", which the writer writes itself`},
 		{name: "a column attribute the writer writes", field: gadgetFacets("column"),
 			wantErr: `an HCL encoder wrote attribute "comment" of column "id" of table "t", which the writer writes itself`},
 		{name: "two indexes of one name", indexes: []schemamodel.Index{{StructName: "T", Name: "i", Fields: []string{"id"}, Facets: gadgetFacets("index")},

@@ -99,7 +99,7 @@ for the message and the flag it names.
 | `schema` | Labels and comments for table namespace references. |
 | `table` | Columns, keys, indexes, constraints, checks, row security, and Ptah `checks`, `custom`, `platform`, `api_name`, `openapi_name`, `graphql_name`, and `proto_name` extensions. An executable provider may claim the `platform` block of its engine, such as the YDB provider's `platform "ydb"` TTL; an `override` it does not read is refused. |
 | `column` | Type, nullability, defaults, generated/identity metadata, comments, checks, and Ptah `enum`, `platform`, `api_name`, `openapi_name`, `graphql_name`, `proto_name`, `api_type`, and `api_expose` extensions. A ClickHouse column accepts `codec` and `ttl`; see [column codecs and column TTLs](../../databases/clickhouse/#column-codecs-and-column-ttls). |
-| `primary_key` | `columns`; PostgreSQL also supports `include` and `without_overlaps` (with an optional `type = GIST`), and MySQL and MariaDB support `type = HASH`. SQL Server supports `nonclustered` on primary keys and unique constraints. A label names the key, as `primary_key "items_pk"`. Ptah refuses a label other than `PRIMARY` on MySQL and MariaDB, and every label on ClickHouse, because the server cannot give the key that name. |
+| `primary_key` | `columns`; PostgreSQL also supports `include` and `without_overlaps` (with an optional `type = GIST`), and MySQL and MariaDB support `type = HASH`. A label names the key, as `primary_key "items_pk"`. Ptah refuses a label other than `PRIMARY` on MySQL and MariaDB, and every label on ClickHouse, because the server cannot give the key that name. |
 | `index` | `columns`, `on { column = ... }`, `on { expr = ... }`, `desc`, `on { nulls_first = ... }` or `on { nulls_last = ... }`, `unique`, `type`, `where`, `comment`, PostgreSQL include/storage options, and Ptah `platform` blocks for provider-owned source properties, such as a ClickHouse data-skipping index's `type` and `granularity`. |
 | `constraint` | Ptah block used when annotation metadata cannot fit the Atlas-native constraint blocks, and for `EXCLUDE` constraints. `using` is refused on a `UNIQUE`, `CHECK` or `FOREIGN KEY` constraint. On PostgreSQL it also takes `without_overlaps` on a `PRIMARY KEY` or `UNIQUE` constraint and `period` on a `FOREIGN KEY`. |
 | `unique` | `columns`; PostgreSQL also supports `include`, `nulls_distinct` and `without_overlaps` (with an optional `type = GIST`). |
@@ -127,6 +127,10 @@ for the message and the flag it names.
 | `extended_property` | SQL Server named value: `value`, and the object it is attached to as `schema`, `table` and `column`. |
 | `coordination_node` | A block the [YDB provider](../../extend/providers/ydb/) claims: a YDB coordination node, with `schema` and the settings of the [`//ptah:schema:coordinationnode`](../../extend/providers/ydb/declarations/#ptahschemacoordinationnode) annotation as strings. Ptah reads it only when a command selects the provider. |
 | `data` | Ptah managed-data declaration with a table reference, key columns, and a file path relative to the HCL file. |
+
+On SQL Server, `primary_key` and `unique` blocks accept the boolean
+`nonclustered` attribute. See
+[key clustering](../../databases/sqlserver/#primary-key-and-unique-constraint-clustering).
 
 A `check` block without a label takes the name `<table>_check`, then
 `<table>_check_2` and on, and so does an entry of a table's `checks` list. Ptah
