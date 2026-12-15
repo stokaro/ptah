@@ -580,6 +580,33 @@ func TestCompareWithDatabase_SQLServerCreatesBesideAKeptConstraintOrTrigger_Fail
 				`which are one name; sqlserver keeps both kinds in one namespace in a schema, so the create would fail while the ` +
 				`default constraint exists; give the constraint another name, or rename or drop the default constraint first`,
 		},
+		{
+			// The declaration check derives REPORT1 for the key nobody
+			// named beside the synonym, and the comparison keeps the key's
+			// name Report (stokaro/ptah#7466).
+			name: "a synonym beside the primary key an unnamed declaration keeps",
+			desired: func() *schemamodel.Database {
+				desired := withSynonym(*unnamedReportKey(), "REPORT")
+				desired.Views = nil
+				return &desired
+			}(),
+			held: heldReportKey(),
+			want: `the plan creates synonym dbo\.REPORT, and the database keeps constraint dbo\.Report on dbo\.t1, ` +
+				`which it may read as one name; sqlserver keeps both kinds in one namespace in a schema, so the create would fail ` +
+				`while the constraint exists; give the synonym another name, or rename or drop the constraint first`,
+		},
+		{
+			name: "a synonym beside a DEFAULT an unnamed declaration keeps",
+			desired: func() *schemamodel.Database {
+				desired := checkBesideDefault()
+				desired.Fields[3].Check = ""
+				named := withSynonym(*desired, "t_n_check")
+				return &named
+			}(),
+			held: heldDefaultOfTheCheckName(),
+			want: `the plan creates synonym dbo\.t_n_check, and the database keeps default constraint dbo\.t_n_check on dbo\.u, ` +
+				`which are one name`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -675,6 +702,34 @@ func TestCompareWithDatabase_SQLServerCreatesBesideAKeptConstraintOrTrigger_Happ
 			held: heldDefaultOfTheCheckName(),
 		},
 		{
+			// A synonym the database holds is the declaration check's, and
+			// the key keeps its name beside a synonym of another name.
+			name:       "a synonym of another name beside a key an unnamed declaration keeps",
+			connection: caseInsensitiveDatabase,
+			desired: func() *schemamodel.Database {
+				desired := withSynonym(*unnamedReportKey(), "REPORT2")
+				desired.Views = nil
+				return &desired
+			}(),
+			held: heldReportKey(),
+		},
+		{
+			// A DEFAULT the declaration keeps under its name is compared
+			// with what the plan creates, and a table of another name is
+			// created beside it (stokaro/ptah#7472).
+			name:       "a table of another name beside a DEFAULT the declaration keeps",
+			connection: caseInsensitiveDatabase,
+			desired: func() *schemamodel.Database {
+				desired := checkBesideDefault()
+				desired.Fields[3].Check = ""
+				desired.Tables = append(desired.Tables, schemamodel.Table{StructName: "W", Name: "w", PrimaryKey: []string{"id"}})
+				desired.Fields = append(desired.Fields, schemamodel.Field{StructName: "W", Name: "id", Type: "INT", Primary: true})
+				return desired
+			}(),
+			held: heldDefaultOfTheCheckName(),
+			want: []string{"table added w"},
+		},
+		{
 			name:       "the constraint of a table the plan drops",
 			connection: caseInsensitiveDatabase,
 			desired:    &schemamodel.Database{Views: []schemamodel.View{{Name: "REPORT", Body: "SELECT 1 AS a"}}},
@@ -717,4 +772,26 @@ func TestCompareWithDatabase_SQLServerCreatesBesideAKeptConstraintOrTrigger_Happ
 			c.Assert(namedObjectChanges(diff), qt.DeepEquals, test.want)
 		})
 	}
+}
+
+// TestCompareWithDatabaseInfo_SQLServerSynonymTheDatabaseHoldsBesideAKeptKey_HappyPath
+// keeps the synonym dbo.REPORT and the primary key Report of dbo.t1, both of
+// which the database holds, compared without a connection. The synonym is no
+// create, so the kept key is no reason to refuse it: the server holds both,
+// which it does only where it reads the two names apart.
+func TestCompareWithDatabaseInfo_SQLServerSynonymTheDatabaseHoldsBesideAKeptKey_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	desired := withSynonym(*unnamedReportKey(), "REPORT")
+	desired.Views = nil
+	desired.FeatureCoverage = must.Must(synonym.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
+	held := heldReportKey()
+	held.FeatureObjects = must.Must(schemaext.NewObjects(synonym.ObservedObject(synonym.ObservedSynonym{
+		Synonym: synonym.Synonym{Schema: "dbo", Name: "REPORT", Target: "dbo.u"},
+	})))
+	held.FeatureCoverage = must.Must(synonym.Coverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil))
+
+	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), &desired, held, catalog.ServerInfo{Dialect: platform.SQLServer}, nil, must.Must(builtin.New()))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(namedObjectChanges(diff), qt.IsNil)
 }

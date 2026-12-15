@@ -11,8 +11,8 @@ import (
 	"ptah.run/core/schemaext"
 )
 
-// PropertiesService converts, compares and reverses PostgreSQL function
-// properties through data contracts. Its zero value is concurrent-safe and
+// PropertiesService converts, compares, reverses and reports PostgreSQL
+// function properties through data contracts. Its zero value is concurrent-safe and
 // performs no database access.
 type PropertiesService struct{}
 
@@ -219,4 +219,51 @@ func completedProperties[T any](ctx context.Context, result T) (T, error) {
 		return zero, err
 	}
 	return result, nil
+}
+
+// PropertiesReportDefinitions returns the report definition of the function
+// properties facet. Each call returns an independent definition.
+func PropertiesReportDefinitions() []schemaext.ReportDefinition {
+	return []schemaext.ReportDefinition{{Kind: PropertiesKind, DisplayName: "function properties", Metrics: []schemaext.MetricDefinition{
+		{Name: "postgres_function_properties", Help: "PostgreSQL functions that state LEAKPROOF, STRICT or PARALLEL"},
+	}}}
+}
+
+// ReportValues counts each properties facet once, in input order. An inspect
+// and a stats scrape hand every facet of a function to the report batch, and a
+// facet with no report refuses the whole batch. A value of another
+// representation, an invalid value and cancellation return no partial report.
+func (PropertiesService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
+	if ctx == nil {
+		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
+	}
+	reports := make([]schemaext.ValueReport, 0, len(request.Values))
+	for _, value := range request.Values {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		var err error
+		switch typed := value.(type) {
+		case *DesiredProperties:
+			err = representationMatches(request.Representation, schemaext.Desired, value, ValidateDesiredProperties(typed))
+		case *ObservedProperties:
+			err = representationMatches(request.Representation, schemaext.Observed, value, ValidateObservedProperties(typed))
+		default:
+			err = fmt.Errorf("%w: function properties report has unexpected value %T", schemaext.ErrInvalidValue, value)
+		}
+		if err != nil {
+			return nil, err
+		}
+		reports = append(reports, schemaext.ValueReport{Kind: PropertiesKind, Counts: []schemaext.MetricCount{{Name: "postgres_function_properties", Value: 1}}})
+	}
+	return reports, ctx.Err()
+}
+
+// representationMatches refuses a value of the representation held where the
+// request asked for another, and otherwise answers invalid.
+func representationMatches(requested, held schemaext.Representation, value schemaext.Value, invalid error) error {
+	if requested != held {
+		return fmt.Errorf("%w: function properties report has mismatched value %T for %q", schemaext.ErrInvalidValue, value, requested)
+	}
+	return invalid
 }

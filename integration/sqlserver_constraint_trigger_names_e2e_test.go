@@ -41,7 +41,10 @@ const (
 // applies, on a case-insensitive database, a schema that names a constraint
 // or a trigger like an object of another kind or like a constraint or a
 // trigger of another table, or creates an object beside a constraint of that
-// name the database keeps or drops after the create. The plan is refused before
+// name the database keeps or drops after the create. A synonym is such an
+// object: the declaration check derives another name for a key nobody named
+// beside it, and only the comparison sees the name the database keeps
+// (stokaro/ptah#7466). The plan is refused before
 // anything runs, naming both objects, and the database keeps what it held.
 func TestSchemaApplyRefusesASQLServerConstraintOrTriggerNamedLikeAnotherKindE2E(t *testing.T) {
 	tests := []struct {
@@ -67,6 +70,24 @@ func TestSchemaApplyRefusesASQLServerConstraintOrTriggerNamedLikeAnotherKindE2E(
 				"read as one name; sqlserver keeps both kinds in one namespace in a schema, so the create would fail " +
 				"while the constraint exists",
 			kept: "Report PK,t1 U",
+		},
+		{
+			name:   "a synonym beside the primary key an unnamed declaration keeps",
+			held:   []string{reportKeyTable},
+			schema: "CREATE TABLE dbo.t1 (id INT NOT NULL PRIMARY KEY);\nGO\nCREATE SYNONYM dbo.REPORT FOR dbo.t1;\nGO\n",
+			want: "the plan creates synonym dbo.REPORT, and the database keeps constraint dbo.Report on dbo.t1, which it may " +
+				"read as one name; sqlserver keeps both kinds in one namespace in a schema, so the create would fail " +
+				"while the constraint exists",
+			kept: "Report PK,t1 U",
+		},
+		{
+			name: "a synonym beside a DEFAULT an unnamed declaration keeps",
+			held: []string{"CREATE TABLE dbo.u (id INT NOT NULL CONSTRAINT pk_u PRIMARY KEY, m INT NULL CONSTRAINT x DEFAULT 0)"},
+			schema: "CREATE TABLE dbo.u (id INT NOT NULL CONSTRAINT pk_u PRIMARY KEY, m INT NULL DEFAULT 0);\nGO\n" +
+				"CREATE SYNONYM dbo.x FOR dbo.u;\nGO\n",
+			want: "the plan creates synonym dbo.x, and the database keeps default constraint dbo.x on dbo.u, which are " +
+				"one name",
+			kept: "pk_u PK,u U",
 		},
 		{
 			name: "a trigger beside a procedure",

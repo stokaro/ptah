@@ -469,8 +469,8 @@ func TestSQLServerCheckGivingUpItsNameToASynonymAViewReads_HappyPath(t *testing.
 // TestSQLServerSynonymReadByAViewTakingTheNameOfATable_FailurePath replaces a
 // table s with a synonym s that a new view v reads (r24). The view has to
 // follow the synonym, and the synonym the drop of the table, which runs after
-// the views; the plan refuses and says to make the change in two migrations,
-// rather than reporting the contradiction it cannot schedule.
+// the views; the plan refuses, names the view and says to make the change in
+// two steps, rather than reporting the contradiction it cannot schedule.
 func TestSQLServerSynonymReadByAViewTakingTheNameOfATable_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	desired := synonymsOf(keyedDeclaration("u"), "s")
@@ -486,7 +486,158 @@ func TestSQLServerSynonymReadByAViewTakingTheNameOfATable_FailurePath(t *testing
 	})
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
-	c.Assert(err, qt.ErrorMatches, `(?s).*the plan creates synonym dbo\.s, which a statement of the plan reads, and frees its name only after that statement runs, `+
-		`so no order creates synonym dbo\.s before its reader; make the change in two migrations, the first removing what holds the name and the second creating synonym dbo\.s`)
+	c.Assert(err, qt.ErrorMatches, `error planning forward migration: invalid schema diff: the plan creates synonym dbo\.s, which view dbo\.v reads, `+
+		`but frees its name only after view dbo\.v is in place, so no order creates synonym dbo\.s before its reader; `+
+		`make the change in two steps, two migrations or two applies, the first removing what holds the name and the second creating synonym dbo\.s`)
 	c.Assert(plan, qt.IsNil)
+}
+
+// TestSQLServerCheckDroppedAheadOnceUnderATypeChange_HappyPath widens n under
+// the CHECK s, which the declaration drops for a synonym s that a new view v
+// reads. The column change drops the CHECK ahead of itself, ahead of the
+// views, so the plan drops it once. Dropped again ahead of the views, it ran a
+// second ALTER TABLE [dbo].[t] DROP CONSTRAINT IF EXISTS [s], harmless only
+// because of IF EXISTS (stokaro/ptah#7465).
+func TestSQLServerCheckDroppedAheadOnceUnderATypeChange_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := keyedTables("u", "t")
+	current.Constraints = append(current.Constraints, catalog.Constraint{Name: "s", TableName: "t", Type: "CHECK", ColumnName: "n", ColumnNames: []string{"n"}, CheckClause: new("([n]>(0))")})
+	desired := synonymsOf(keyedDeclaration("u", "t"), "s")
+	desired.Fields[3].Type = "bigint"
+	desired.Views = []schemamodel.View{{Name: "v", Body: "SELECT id FROM dbo.s"}}
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(desired.Fields[3].StructName+"."+desired.Fields[3].Name, qt.Equals, "t.n")
+	c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop s", "alter n", "create synonym .s", "create view v"})
+	c.Assert(holderAndViewStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop synonym .s", "alter n", "add s", "drop view v"})
+}
+
+// TestSQLServerCheckOfADroppedTableGoesWithItsTable_HappyPath drops the table
+// x, whose CHECK s gives up its name to a declared synonym s. The comparison
+// lists the CHECK among the removals, but it goes with its table, and the
+// synonym follows the table's drop. Dropped ahead of the views, as a CHECK of
+// a kept table is, it would add an ALTER TABLE [x] DROP CONSTRAINT [s] that
+// the DROP TABLE makes needless.
+func TestSQLServerCheckOfADroppedTableGoesWithItsTable_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := keyedTables("u", "x")
+	current.Constraints = append(current.Constraints, catalog.Constraint{Name: "s", TableName: "x", Type: "CHECK", ColumnName: "n", ColumnNames: []string{"n"}, CheckClause: new("([n]>(0))")})
+
+	plan := planBothWays(c, platform.SQLServer, synonymsOf(keyedDeclaration("u"), "s"), current)
+
+	c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop table x", "create synonym .s"})
+	c.Assert(holderAndViewStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop synonym .s", "create table x", "add s"})
+}
+
+// TestSQLServerRollbackOfASynonymReplacedByATable_FailurePath replaces a
+// synonym s that a view v reads with a table s and drops the view. The
+// forward plan applies; its rollback has to create the synonym again ahead
+// of the view, while the table holds the name until the removals, after the
+// views. The refusal says the rollback cannot be planned and words the change
+// as the user wrote it, a removal of the synonym, with a remedy whose steps
+// each have a rollback: worded for a forward plan, it named the creation of
+// the synonym the change drops and asked for migrations that `schema apply`
+// does not write, behind a feature step identifier (stokaro/ptah#7463).
+func TestSQLServerRollbackOfASynonymReplacedByATable_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	current := keyedTables("u")
+	current.FeatureObjects = must.Must(schemaext.NewObjects(synonym.ObservedObject(synonym.ObservedSynonym{
+		Synonym: synonym.Synonym{Schema: "dbo", Name: "s", Target: "dbo.u"},
+	})))
+	current.Views = []catalog.View{{Name: "v", Schema: "dbo", Body: "SELECT id FROM dbo.s"}}
+	desired := synonymsOf(keyedDeclaration("u", "s"))
+	runtime := must.Must(builtin.New())
+	caps := capability.ForDialect(platform.SQLServer)
+	diff := must.Must(schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
+		catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime))
+
+	plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
+		Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: platform.SQLServer, Capabilities: caps,
+	})
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+	c.Assert(err, qt.ErrorMatches, `error planning reverse migration: invalid schema diff: the change removes synonym dbo\.s, and its rollback cannot be planned: `+
+		`the rollback creates synonym dbo\.s again, which view dbo\.v reads, but frees its name only after view dbo\.v is in place, `+
+		`so no order creates synonym dbo\.s before its reader; make the change in two steps, two migrations or two applies, `+
+		`the first changing or removing view dbo\.v and the second removing synonym dbo\.s`)
+	c.Assert(plan, qt.IsNil)
+}
+
+// heldForeignKeyS holds u, and t with a column uid and the foreign key s over
+// it to u.
+func heldForeignKeyS() *catalog.Database {
+	current := keyedTables("u", "t")
+	current.Tables[1].Columns = append(current.Tables[1].Columns, catalog.Column{Name: "uid", DataType: "int", IsNullable: "YES"})
+	current.Constraints = []catalog.Constraint{{
+		Name: "s", TableName: "t", Type: "FOREIGN KEY", ColumnName: "uid", ColumnNames: []string{"uid"},
+		ForeignTable: new("u"), ForeignColumn: new("id"), ForeignColumns: []string{"id"},
+	}}
+	return current
+}
+
+// TestSQLServerForeignKeyGivingUpItsNameToASynonymAViewReads_HappyPath drops
+// the foreign key s of t and creates a synonym s that a new view v reads. A
+// foreign key has no dependents, so the up drops it ahead of the views,
+// creates the synonym, and then the view; the rollback drops the synonym and
+// adds the key back. Dropped with the other constraint removals, after the
+// views, the key held the name until after the view, and the plan was refused
+// with "no order creates synonym dbo.s before its reader" (stokaro/ptah#7462).
+// Where the column under the key changes its type too, the key is dropped
+// once, ahead of the column change.
+func TestSQLServerForeignKeyGivingUpItsNameToASynonymAViewReads_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		uidType  string
+		forward  []string
+		rollback []string
+	}{
+		{
+			name:     "the column kept",
+			uidType:  "int",
+			forward:  []string{"drop s", "create synonym .s", "create view v"},
+			rollback: []string{"drop synonym .s", "add s", "drop view v"},
+		},
+		{
+			name:     "the column widened",
+			uidType:  "bigint",
+			forward:  []string{"drop s", "alter uid", "create synonym .s", "create view v"},
+			rollback: []string{"drop synonym .s", "alter uid", "add s", "drop view v"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := synonymsOf(keyedDeclaration("u", "t"), "s")
+			desired.Fields = append(desired.Fields, schemamodel.Field{StructName: "t", Name: "uid", Type: test.uidType, Nullable: true})
+			desired.Views = []schemamodel.View{{Name: "v", Body: "SELECT id FROM dbo.s"}}
+
+			plan := planBothWays(c, platform.SQLServer, desired, heldForeignKeyS())
+
+			c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, test.forward)
+			c.Assert(holderAndViewStatements(plan.Reverse.Nodes), qt.DeepEquals, test.rollback)
+		})
+	}
+}
+
+// TestSQLServerForeignKeyTakingTheNameOfASynonymAViewReads_HappyPath is the
+// rollback shape: the database holds a synonym s that a view v reads, and the
+// declaration drops both and adds a foreign key s on t. The down drops the key
+// ahead of the views, creates the synonym, and then the view
+// (stokaro/ptah#7462).
+func TestSQLServerForeignKeyTakingTheNameOfASynonymAViewReads_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := keyedTables("u", "t")
+	current.Tables[1].Columns = append(current.Tables[1].Columns, catalog.Column{Name: "uid", DataType: "int", IsNullable: "YES"})
+	current.FeatureObjects = must.Must(schemaext.NewObjects(synonym.ObservedObject(synonym.ObservedSynonym{
+		Synonym: synonym.Synonym{Schema: "dbo", Name: "s", Target: "dbo.u"},
+	})))
+	current.Views = []catalog.View{{Name: "v", Schema: "dbo", Body: "SELECT id FROM dbo.s"}}
+	desired := synonymsOf(keyedDeclaration("u", "t"))
+	desired.Fields = append(desired.Fields, schemamodel.Field{StructName: "t", Name: "uid", Type: "int", Nullable: true, Foreign: "u(id)", ForeignKeyName: "s"})
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop synonym dbo.s", "add s", "drop view dbo.v"})
+	c.Assert(holderAndViewStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop s", "create synonym dbo.s", "create view dbo.v"})
 }

@@ -93,6 +93,25 @@ func Canonical(expression, scheme string, lexing lexer.Options) (string, bool) {
 // caller that compares such keys only where neither holds a cast reads no
 // difference into one.
 func Read(expression, scheme string, lexing lexer.Options) (key string, casts, ok bool) {
+	return read(expression, scheme, lexing, false)
+}
+
+// ReadWithoutCasts is [Read] with every cast taken away: x::T and CAST(x AS T)
+// are x. Two such keys that differ say the expressions differ in more than a
+// cast, which is all a caller can learn where [Read] reports a cast on either
+// side: the key of n IN (1, 2) and that of (n = ANY (ARRAY[(1)::numeric,
+// (3)::numeric])) differ here, and the list changed. Two keys that are equal
+// here say nothing, since a cast may change a value. A cast that changes the
+// value on one side only, as n IN (1.5::int) beside n IN (2), reads as a
+// difference; the server adds no such cast, only casts to the type of the
+// column.
+func ReadWithoutCasts(expression, scheme string, lexing lexer.Options) (key string, ok bool) {
+	key, _, ok = read(expression, scheme, lexing, true)
+	return key, ok
+}
+
+// read is [Read], and with erase, [ReadWithoutCasts].
+func read(expression, scheme string, lexing lexer.Options, erase bool) (key string, casts, ok bool) {
 	table, known := schemes[scheme]
 	if !known {
 		return "", false, false
@@ -101,7 +120,7 @@ func Read(expression, scheme string, lexing lexer.Options) (key string, casts, o
 	if !read || len(tokens) == 0 {
 		return "", false, false
 	}
-	r := reader{tokens: tokens, table: table, lexing: lexing}
+	r := reader{tokens: tokens, table: table, lexing: lexing, eraseCasts: erase}
 	op, read := r.expression(0)
 	if !read || r.pos != len(r.tokens) {
 		return "", false, false
@@ -739,7 +758,7 @@ func (r *tokens) add(tok lexer.Token) bool {
 		r.wordEnd = tok.End
 		return ok
 	case lexer.TokenOperator:
-		if tok.Value == "." && r.table.qualifiedNames {
+		if tok.Value == "." && (r.table.qualifiedNames || r.afterCastType()) {
 			r.list = append(r.list, token{kind: kindDot})
 			return true
 		}
@@ -749,6 +768,15 @@ func (r *tokens) add(tok lexer.Token) bool {
 	default:
 		return false
 	}
+}
+
+// afterCastType reports whether the list ends in a word right after ::, the
+// schema of a type a cast names on a table that reads casts, as in
+// 'a'::public.mood ([reader.wordCastType]).
+func (r *tokens) afterCastType() bool {
+	last := len(r.list) - 1
+	return r.table.casts && last >= 1 && r.list[last].kind == kindWord &&
+		r.list[last-1].kind == kindSymbol && r.list[last-1].text == "::"
 }
 
 // prefixedString reads the string token tok, together with the word before it
@@ -1055,6 +1083,8 @@ type reader struct {
 	plusOperands map[int]bool
 	// casts reports that the reader built a cast into the key; see [Read].
 	casts bool
+	// eraseCasts takes every cast away from the key; see [ReadWithoutCasts].
+	eraseCasts bool
 }
 
 func (r *reader) peek() (token, bool) {
@@ -1167,14 +1197,51 @@ func (r *reader) arrayMembership(comparison string, left operation) (op operatio
 		return operation{}, false, true
 	}
 	r.pos++
-	if !r.consume(kindOpen) || !r.consumeWord("ARRAY") || !r.consume(kindOpenBracket) {
+	if !r.consume(kindOpen) {
+		return operation{}, true, false
+	}
+	// PostgreSQL 18 stores k IN ('a', 'b') on a varchar column as
+	// (k)::text = ANY ((ARRAY['a'::character varying, ...])::text[]): the
+	// array in a group, cast to an array of the column's type, which casts
+	// each element.
+	grouped := r.consume(kindOpen)
+	if !r.consumeWord("ARRAY") || !r.consume(kindOpenBracket) {
 		return operation{}, true, false
 	}
 	elements, ok := r.elements(kindCloseBracket)
+	if ok && grouped {
+		elements, ok = r.arrayCast(elements)
+	}
 	if !ok || len(elements) < 2 || !r.consume(kindClose) || r.bindsTighter(r.table.binary[comparison]) {
 		return operation{}, true, false
 	}
 	return r.memberOperation(membership.membership, left, "("+strings.Join(elements, ", ")+")"), true, true
+}
+
+// arrayCast reads the close of the group around an array whose elements the
+// reader has read, and the cast to an array type written after it,
+// ::T[], and returns the elements, each cast to T as the cast casts it.
+func (r *reader) arrayCast(elements []string) ([]string, bool) {
+	if !r.consume(kindClose) {
+		return nil, false
+	}
+	if next, more := r.peek(); !more || next.kind != kindSymbol || next.text != "::" {
+		return nil, false
+	}
+	r.pos++
+	typ, typed := r.wordCastType()
+	if !typed || !r.consume(kindOpenBracket) || !r.consume(kindCloseBracket) {
+		return nil, false
+	}
+	r.casts = true
+	if r.eraseCasts {
+		return elements, true
+	}
+	cast := make([]string, len(elements))
+	for i, element := range elements {
+		cast[i] = castOperation(atomOperation(element), typ).text
+	}
+	return cast, true
 }
 
 // binaryOperation writes left operator right, where operator, as spelled,
@@ -1732,6 +1799,9 @@ func (r *reader) cast(op operation, literal bool) (result operation, oneString, 
 		return op, true, true
 	}
 	r.casts = true
+	if r.eraseCasts {
+		return op, false, true
+	}
 	return castOperation(op, typ), false, true
 }
 
@@ -1814,6 +1884,12 @@ func (r *reader) wordCastType() (string, bool) {
 	}
 	typ := slices.Clone(r.tokens[r.pos : r.pos+words])
 	r.pos += words
+	// A type of a schema: CockroachDB 26.4 stores m IN ('a', 'b') on an enum
+	// column as (m IN ('a'::public.mood, 'b'::public.mood)).
+	for words == 1 && r.pos+1 < len(r.tokens) && r.tokens[r.pos].kind == kindDot && r.tokens[r.pos+1].kind == kindWord {
+		typ = append(typ, r.tokens[r.pos], r.tokens[r.pos+1])
+		r.pos += 2
+	}
 	if tok, more := r.peek(); !more || tok.kind != kindOpen {
 		return r.table.typeText(typ)
 	}
@@ -1902,6 +1978,8 @@ func (t *table) typeTokenText(tok token, upper bool) (string, bool) {
 		return "(", true
 	case tok.kind == kindClose:
 		return ")", true
+	case tok.kind == kindDot:
+		return ".", true
 	case tok.kind == kindWord, tok.kind == kindLiteral, tok.kind == kindSymbol:
 		return tok.text, true
 	}
@@ -2282,6 +2360,9 @@ func (r *reader) arguments(name string) (arguments []operation, cast *operation,
 				return nil, nil, false
 			}
 			r.casts = true
+			if r.eraseCasts {
+				return nil, &argument, true
+			}
 			return nil, new(castOperation(argument, typ)), true
 		}
 		if r.consume(kindClose) {

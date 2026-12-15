@@ -340,7 +340,8 @@ func TestGraph_ReadAheadOfANameSurelyReclaimed_FailurePath(t *testing.T) {
 		releaseResult(featureplan.PhaseDependent, []plangraph.Action{plangraph.Create}, []string{"freed"}))
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
-	c.Assert(err, qt.ErrorMatches, `(?s).*the plan creates extension freed, which a statement of the plan reads, and frees its name only after that statement runs, `+
-		`so no order creates extension freed before its reader; make the change in two migrations.*`)
+	c.Assert(err, qt.ErrorMatches, `invalid schema diff: the plan creates extension freed, which a statement of the plan reads, but frees its name only after that statement runs, `+
+		`so no order creates extension freed before its reader; make the change in two steps, two migrations or two applies, `+
+		`the first removing what holds the name and the second creating extension freed`)
 	c.Assert(nodes, qt.IsNil)
 }

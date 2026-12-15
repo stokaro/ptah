@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -192,8 +193,11 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 	}
 	if windows.Reclaim != nil {
 		reclaim := *windows.Reclaim
-		freed := constraintNamesFreed(builder, diff, target, p.checksDroppedAhead(diff))
-		objectNamesOf(freed, nodes, droppedObjectNames)
+		freed := constraintNamesFreed(builder, diff, target, p.constraintsDroppedAhead(diff))
+		// A drop ahead of the creation window, such as a view a handover
+		// drops ([viewHandovers]), runs before every feature create, so
+		// nothing has to wait for it.
+		objectNamesOf(freed, nodes[windows.Creation:], droppedObjectNames)
 		reclaim.Frees = holdersNamed(diff.Features.DesiredObjects, freed)
 		windows.Reclaim = &reclaim
 	}
@@ -503,7 +507,8 @@ func createdObjectNames(node ast.Node) []string {
 
 // droppedObjectNames answers the names of the tables, views, routines or
 // sequences node drops. Every common drop of such an object runs before the
-// reclaim window.
+// reclaim window, and the ones ahead of the creation window before every
+// feature create.
 func droppedObjectNames(node ast.Node) []string {
 	switch node := node.(type) {
 	case *ast.DropTableNode:
@@ -548,8 +553,8 @@ func sequenceName(schema, name string) string {
 // derived one: measured on SQL Server 2025, a table whose key the server
 // named PK__nt__3213E83FD94F154F holds no nt_pkey, and a synonym nt_pkey
 // that a new view reads is created ahead of the view, before the table goes.
-// A CHECK ahead lists is left out: it goes ahead of the views
-// ([Planner.checksDroppedAhead]), so nothing has to wait for it.
+// A constraint ahead lists is left out: it goes ahead of the views
+// ([Planner.constraintsDroppedAhead]), so nothing has to wait for it.
 func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.SchemaDiff, dialect string, ahead map[constraintHostKey]struct{}) schemaNames {
 	freed := newSchemaNames(builder)
 	for _, removal := range diff.ConstraintsRemoved {
@@ -578,19 +583,25 @@ func listedPrimaryKey(constraint catalog.Constraint) bool {
 	return strings.EqualFold(strings.TrimSpace(constraint.Type), "PRIMARY KEY") && strings.TrimSpace(constraint.Name) != ""
 }
 
-// checksDroppedAhead answers the CHECKs diff removes from a table it keeps
-// and does not add back, whose name a feature object of the desired schema
-// holds in the object namespace of the table's schema, on a target that keeps
-// constraints in that namespace. A holder declared without a schema is in the
-// default one. [Planner.dropChecksAhead] drops them ahead of the views and the
-// feature creations, and the reclaim window does not wait for them
-// ([constraintNamesFreed]). A CHECK has no dependents, so its drop may run
-// that early. Dropped with the other constraint removals,
+// constraintsDroppedAhead answers the CHECKs and the foreign keys diff
+// removes from a table it keeps, whose name a feature object of the desired
+// schema holds in the object namespace of the table's schema, on a target
+// that keeps constraints in that namespace. A holder declared without a
+// schema is in the default one. A constraint of a table the plan drops goes
+// with its table: the comparison lists it among the removals too, and dropped
+// ahead it adds a DROP CONSTRAINT the DROP TABLE makes needless. A constraint
+// the plan adds back under its name needs no case of its own, because the
+// declaration check refuses a declared synonym or security policy beside a
+// declared constraint of its name. [Planner.dropConstraintsAhead] drops them
+// ahead of the views and the feature creations, and the reclaim window does
+// not wait for them ([constraintNamesFreed]). Neither kind has dependents, so
+// its drop may run that early. Dropped with the other constraint removals,
 // after the views, it holds the name until a synonym of that name that a view
 // reads has to exist: measured on SQL Server 2025, the reclaim window and the
-// read-ahead span then contradict, and the plan is refused with "create after
-// read".
-func (p *Planner) checksDroppedAhead(diff *difftypes.SchemaDiff) map[constraintHostKey]struct{} {
+// read-ahead span then contradict, and the plan is refused with "no order
+// creates synonym dbo.s before its reader", for a CHECK and for a foreign key
+// alike (stokaro/ptah#7462).
+func (p *Planner) constraintsDroppedAhead(diff *difftypes.SchemaDiff) map[constraintHostKey]struct{} {
 	if !p.sharesConstraintNamespace() || diff == nil {
 		return nil
 	}
@@ -599,18 +610,15 @@ func (p *Planner) checksDroppedAhead(diff *difftypes.SchemaDiff) map[constraintH
 		return nil
 	}
 	builder := objectidentity.NewBuilder(diff.EffectiveIdentifierSemantics(p.targetDialect()))
-	readded := make(map[constraintHostKey]bool, len(diff.ConstraintsAdded))
-	for _, add := range diff.ConstraintsAdded {
-		readded[add.Identity] = true
-	}
-	dropped := make(map[string]bool, len(diff.TablesRemoved))
+	dropped := make(map[objectidentity.Key]bool, len(diff.TablesRemoved))
 	for _, name := range diff.TablesRemoved.Names() {
-		dropped[strings.ToLower(name)] = true
+		dropped[builder.Table(name).Key()] = true
 	}
 	ahead := make(map[constraintHostKey]struct{})
 	for _, removal := range diff.ConstraintsRemoved {
-		if !strings.EqualFold(strings.TrimSpace(removal.Type), "CHECK") || removal.TableName == "" ||
-			readded[removal.Identity] || dropped[strings.ToLower(removal.TableName)] {
+		kind := strings.TrimSpace(removal.Type)
+		if !strings.EqualFold(kind, "CHECK") && !strings.EqualFold(kind, "FOREIGN KEY") || removal.TableName == "" ||
+			dropped[builder.Table(removal.TableName).Key()] {
 			continue
 		}
 		names := newSchemaNames(builder)
@@ -625,14 +633,27 @@ func (p *Planner) checksDroppedAhead(diff *difftypes.SchemaDiff) map[constraintH
 	return ahead
 }
 
-// dropChecksAhead appends the drop of each CHECK of diff that ahead lists
-// ([Planner.checksDroppedAhead]), in the order the diff lists them.
-func (p *Planner) dropChecksAhead(result []ast.Node, diff *difftypes.SchemaDiff, ahead map[constraintHostKey]struct{}) []ast.Node {
+// dropConstraintsAhead appends the drop of each constraint of diff that ahead
+// lists ([Planner.constraintsDroppedAhead]), in the order the diff lists
+// them, and leaves out each one a set of already lists: a CHECK over a column whose
+// type or collation changes is dropped ahead of the column change
+// ([Planner.planColumnChangeChecks]), and a foreign key over such a column
+// with the column changes too, earlier still. Dropped here too, it ran a
+// second DROP CONSTRAINT IF EXISTS that found nothing.
+func (p *Planner) dropConstraintsAhead(
+	result []ast.Node,
+	diff *difftypes.SchemaDiff,
+	ahead map[constraintHostKey]struct{},
+	already ...map[constraintHostKey]struct{},
+) []ast.Node {
 	if len(ahead) == 0 {
 		return result
 	}
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
 	dropped := make(map[constraintHostKey]struct{}, len(ahead))
+	for _, set := range already {
+		maps.Copy(dropped, set)
+	}
 	for _, removal := range diff.ConstraintsRemoved {
 		if _, early := ahead[removal.Identity]; early {
 			result = p.appendScopedDrop(result, removal, dropped, semantics)

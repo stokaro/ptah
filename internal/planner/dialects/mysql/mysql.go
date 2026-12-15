@@ -2655,6 +2655,9 @@ func (p *Planner) refuseUnplannableChanges(diff *difftypes.SchemaDiff) error {
 	if err := p.refuseColumnChangeDependents(diff); err != nil {
 		return err
 	}
+	if err := p.refuseDropsUnderForeignKeysFromOutside(diff); err != nil {
+		return err
+	}
 	// A nil diff is refused as invalid further on, where every planner refuses it.
 	if diff != nil {
 		if err := p.refuseUnreadRoutinePrivileges(diff); err != nil {
@@ -2924,11 +2927,11 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	result = append(result, fkPlan.readds...)
 	result = append(result, checks.readds...)
 
-	// 4.3. On SQL Server, drop each removed CHECK whose name a feature object
-	// the plan declares takes, ahead of the views; see
-	// [Planner.checksDroppedAhead].
-	checksAhead := p.checksDroppedAhead(diff)
-	result = p.dropChecksAhead(result, diff, checksAhead)
+	// 4.3. On SQL Server, drop each removed CHECK or foreign key whose name a
+	// feature object the plan declares takes, ahead of the views; see
+	// [Planner.constraintsDroppedAhead].
+	constraintsAhead := p.constraintsDroppedAhead(diff)
+	result = p.dropConstraintsAhead(result, diff, constraintsAhead, checks.dropped, fkPlan.dropped)
 	windows := featurehost.Windows{Creation: len(result), Release: p.releaseWindow(prerequisiteCreation)}
 
 	// 4.4. Drop each table a view takes the name of, with the foreign keys the
@@ -2968,7 +2971,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	alreadyDropped := make(map[constraintHostKey]struct{}, len(fkPlan.dropped))
 	maps.Copy(alreadyDropped, fkPlan.dropped)
 	maps.Copy(alreadyDropped, checks.dropped)
-	maps.Copy(alreadyDropped, checksAhead)
+	maps.Copy(alreadyDropped, constraintsAhead)
 	maps.Copy(alreadyDropped, keyrelease.DroppedWithColumns(diff, p.targetDialect()))
 	maps.Copy(alreadyDropped, keyrelease.UniquesTakenOver(diff, p.targetDialect()))
 	maps.Copy(alreadyDropped, released.ConstraintSet())

@@ -1421,13 +1421,11 @@ func collectIdentifierNames(
 // a plan creates beside the constraints the database keeps reads it as any
 // name. A database with no such object adds nothing.
 func appendConstraintNamesPastHeldObjects(names []string, desired *schemamodel.Database, database *catalog.Database, dialect string) []string {
-	if desired == nil || database == nil ||
-		len(schemaext.SchemaNames(database.FeatureObjects)) == 0 && len(schemaext.SchemaNames(database.PlanningContextObjects)) == 0 {
+	if desired == nil || database == nil || len(schemaext.SchemaNames(database.FeatureObjects)) == 0 &&
+		len(schemaext.SchemaNames(database.PlanningContextObjects)) == 0 && len(database.NamesOutOfScope) == 0 {
 		return names
 	}
-	held := schemaprep.HeldFeatureObjects{
-		Objects: database.FeatureObjects, Context: database.PlanningContextObjects, Declared: desired.FeatureCoverage, Dialect: dialect,
-	}
+	held := schemaprep.HeldIn(database, desired.FeatureCoverage, dialect)
 	named := schemaprep.AssignConstraintNamesBeside(desired, dialect, held)
 	for _, field := range named.Fields {
 		names = slices.AppendSeq(names, slices.Values(nonEmpty(field.CheckName, field.ForeignKeyName)))

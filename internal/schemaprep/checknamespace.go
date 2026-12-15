@@ -3,6 +3,7 @@ package schemaprep
 import (
 	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
@@ -112,15 +113,35 @@ func NamesBesideChecks(database *schemamodel.Database, schema, dialect string) [
 // it: the planning context of the read ([ptah.run/catalog.Database.PlanningContextObjects]),
 // which holds a holder a selection hides and a security policy the read
 // records without describing it.
+//
+// OutOfScope names the objects a selection took out of the compared
+// database that hold a name in that namespace
+// ([catalog.Database.NamesOutOfScope]), tables, views, routines, sequences,
+// triggers and the constraints of tables the selection hides among them. The
+// plan changes none of them, so each stays too.
 type HeldFeatureObjects struct {
-	Objects  schemaext.Objects
-	Context  schemaext.Objects
-	Declared schemaext.Coverage
-	Dialect  string
+	Objects    schemaext.Objects
+	Context    schemaext.Objects
+	OutOfScope []catalog.ObjectName
+	Declared   schemaext.Coverage
+	Dialect    string
+}
+
+// HeldIn is the [HeldFeatureObjects] of database, compared on dialect with a
+// declaration whose coverage is declared. A nil database holds none.
+func HeldIn(database *catalog.Database, declared schemaext.Coverage, dialect string) HeldFeatureObjects {
+	if database == nil {
+		return HeldFeatureObjects{Declared: declared, Dialect: dialect}
+	}
+	return HeldFeatureObjects{
+		Objects: database.FeatureObjects, Context: database.PlanningContextObjects, OutOfScope: database.NamesOutOfScope,
+		Declared: declared, Dialect: dialect,
+	}
 }
 
 // HeldNamesBesideChecks returns the names the feature objects that stay past
-// the plan hold in the object namespace of schema.
+// the plan, and the objects out of scope, hold in the object namespace of
+// schema.
 func (h HeldFeatureObjects) HeldNamesBesideChecks(schema string) []string {
 	kept := schemaext.SchemaNames(h.Context)
 	for _, ref := range schemaext.SchemaNames(h.Objects) {
@@ -128,7 +149,17 @@ func (h HeldFeatureObjects) HeldNamesBesideChecks(schema string) []string {
 			kept = append(kept, ref)
 		}
 	}
-	return namesInSchema(kept, schema, h.Dialect)
+	names := namesInSchema(kept, schema, h.Dialect)
+	if !describe(h.Dialect).objectNamespace.Constraints {
+		return names
+	}
+	defaultSchema := identifier.ForDialect(h.Dialect).DefaultSchema
+	for _, held := range h.OutOfScope {
+		if sameObjectSchema(held.Schema, schema, defaultSchema) {
+			names = append(names, held.Name)
+		}
+	}
+	return names
 }
 
 // dropped reports whether the plan drops the holder ref the read described:

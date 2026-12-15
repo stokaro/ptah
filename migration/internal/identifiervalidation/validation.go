@@ -134,7 +134,7 @@ func ObjectNames(desired *schemamodel.Database, dialect string) []string {
 		names = append(names, constraint.Name)
 	}
 	for _, ref := range schemaext.SchemaNames(desired.FeatureObjects) {
-		names = appendQualifiedIdentifier(names, featureName(ref))
+		names = appendQualifiedIdentifier(names, FeatureName(ref))
 	}
 	return names
 }
@@ -399,7 +399,7 @@ func validateSharedNamespace(desired *schemamodel.Database, dialect string, sema
 		hosted(namespace.Triggers, "trigger", HostedTrigger(trigger.Name, trigger.Table))
 	}
 	for _, ref := range schemaext.SchemaNames(desired.FeatureObjects) {
-		add(namespace.Constraints, featureNoun(ref.Kind), featureName(ref))
+		add(namespace.Constraints, FeatureNoun(ref.Kind), FeatureName(ref))
 	}
 	byKey := make(map[string][]kindedName, len(objects))
 	var seen, unresolved []kindedName
@@ -423,10 +423,10 @@ func validateSharedNamespace(desired *schemamodel.Database, dialect string, sema
 	return nil
 }
 
-// featureNoun is the noun a message names a feature object of kind by: the
+// FeatureNoun is the noun a message names a feature object of kind by: the
 // last segment of the kind, words apart, so ptah.run/synonym/synonym is a
 // synonym.
-func featureNoun(kind objectidentity.Kind) string {
+func FeatureNoun(kind objectidentity.Kind) string {
 	noun := string(kind)
 	if at := strings.LastIndex(noun, "/"); at >= 0 {
 		noun = noun[at+1:]
@@ -434,9 +434,9 @@ func featureNoun(kind objectidentity.Kind) string {
 	return strings.NewReplacer("-", " ", "_", " ").Replace(noun)
 }
 
-// featureName is the name of the feature object ref with the schema it is in,
+// FeatureName is the name of the feature object ref with the schema it is in,
 // or bare where the declaration left the schema to the target's default.
-func featureName(ref objectidentity.ID) string {
+func FeatureName(ref objectidentity.ID) string {
 	if ref.Schema.Defaulted {
 		return tableref.Canonical("", ref.Name.Source)
 	}

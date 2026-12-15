@@ -140,7 +140,7 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	}
 	schema.Constraints = constraints
 
-	if err := r.recordViews(ctx, schema); err != nil {
+	if err := r.recordViewsAndForeignKeysFromOutside(ctx, schema); err != nil {
 		return nil, err
 	}
 
@@ -935,6 +935,16 @@ const (
 	encryptedViewReason = "it is created WITH ENCRYPTION, and the server answers no definition of it"
 	hiddenViewReason    = "the connection lacks VIEW DEFINITION on it, so the server answers no definition of it; grant VIEW DEFINITION on it to read it"
 )
+
+// recordViewsAndForeignKeysFromOutside records the views, and then the
+// foreign keys of schemas the read leaves out, which block the removal of a
+// table or a key as a view that reads a table does.
+func (r *Reader) recordViewsAndForeignKeysFromOutside(ctx context.Context, schema *catalog.Database) error {
+	if err := r.recordViews(ctx, schema); err != nil {
+		return err
+	}
+	return r.recordForeignKeysFromOutside(ctx, schema)
+}
 
 // readSequences reads the standalone sequences the connected database declares.
 //

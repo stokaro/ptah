@@ -351,6 +351,7 @@ func compareReportingUndecidedAdditions(
 	// target: a part out of scope survives a rewrite only if the plan carries
 	// it.
 	diff.CurrentOutOfScope = database.OutOfScope
+	diff.CurrentRemovalBlockers = boundForeignKeyBlockers(database.RemovalBlockers)
 	// Where the read happened, for the statements YDB takes only with an
 	// absolute path, and every grant and partial revoke it reported, for a
 	// plan that recreates an object and must give it its grants back.
@@ -390,6 +391,19 @@ func compareReportingUndecidedAdditions(
 	}
 	features := withoutDroppedRelationObjects(featureResult.Undecided, diff, outlivingKinds(runtime, opts.Dialect), identifierSemantics)
 	return diff, Diagnostics{Common: undecided, Features: features}, nil
+}
+
+// boundForeignKeyBlockers carries SQL Server key bindings even when a change
+// has no table operand. Providers supply table and column blockers through
+// the observed table in their planning contract.
+func boundForeignKeyBlockers(blockers []catalog.RemovalBlocker) []catalog.RemovalBlocker {
+	var result []catalog.RemovalBlocker
+	for _, blocker := range blockers {
+		if blocker.Kind == catalog.RemovalBlockerForeignKey && blocker.Key != "" {
+			result = append(result, blocker)
+		}
+	}
+	return result
 }
 
 func normalizeInlineEnumsForCompare(

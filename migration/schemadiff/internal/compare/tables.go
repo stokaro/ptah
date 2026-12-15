@@ -232,9 +232,7 @@ func TablesAndColumnsWithTableContext(
 	// A created table's unnamed primary key passes over the names the feature
 	// objects the plan keeps hold in its schema; see
 	// [schemaprep.NameCreatedPrimaryKey].
-	held := schemaprep.HeldFeatureObjects{
-		Objects: database.FeatureObjects, Context: database.PlanningContextObjects, Declared: desired.FeatureCoverage, Dialect: dialect,
-	}
+	held := schemaprep.HeldIn(database, desired.FeatureCoverage, dialect)
 	for identity, table := range genTables {
 		if _, exists := dbTables[identity]; !exists {
 			table, _ = schemaprep.NameCreatedPrimaryKey(desired, table, dialect, held)

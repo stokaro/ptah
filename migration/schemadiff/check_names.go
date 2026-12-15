@@ -71,9 +71,7 @@ type heldCheckPairing struct {
 // does a holder in the planning context of database; a synonym the
 // declaration leaves out is dropped ahead of the CHECK and holds no name.
 func (p heldCheckPairing) HeldNamesBesideChecks(schema string) []string {
-	return schemaprep.HeldFeatureObjects{
-		Objects: p.database.FeatureObjects, Context: p.database.PlanningContextObjects, Declared: p.declared, Dialect: p.dialect,
-	}.HeldNamesBesideChecks(schema)
+	return schemaprep.HeldIn(p.database, p.declared, p.dialect).HeldNamesBesideChecks(schema)
 }
 
 // Held returns the CHECKs with a condition that database holds on table,

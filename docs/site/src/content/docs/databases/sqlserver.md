@@ -713,7 +713,7 @@ leaves the constraint unnamed keeps the name the database holds it under. On a
 database whose table `dbo.t1` holds the primary key `Report`, a schema that
 declares the table with an unnamed primary key beside the view `dbo.REPORT`
 is refused before anything runs, and so is a new table `dbo.t2` whose primary
-key is named `Report`. A default constraint counts too: where `u.m` holds a
+key is named `Report`, or a new synonym `dbo.REPORT`. A default constraint counts too: where `u.m` holds a
 default named `t_n_check` that the declaration writes without a name, a `CHECK`
 on `t.n` nobody named, which takes `t_n_check`, is refused and the refusal names
 the default and its table. Give the new object another name, or rename the
@@ -741,13 +741,22 @@ case-insensitive collation, where the server would refuse the create with error
 A plan that replaces a table, a view, a routine or a sequence with a synonym or
 a security policy of its name, or replaces one of those with a table, a view, a
 routine or a sequence, drops the old object before it creates the new one, in
-the up and in the down. Where a view the plan creates reads such a synonym and
-the server reads the two names as one, no order exists: the view has to follow
-the synonym, and the synonym the drop of the table, which runs after the views.
-The plan is refused and asks for two migrations, the first removing what holds
-the name and the second creating the synonym. Under a case-sensitive collation
-a table `S` and a synonym `s` are two names, and the plan creates the synonym
-ahead of the view.
+the up and in the down. Where a view or a routine the plan creates reads such a
+synonym, the synonym has to exist before its reader. A view the synonym
+replaces is dropped ahead of the views the plan creates, so the order is: drop
+the old view, create the synonym, create the reader. A table the synonym
+replaces is dropped after the views, so no order exists. The plan is refused,
+names the reader, and asks for two steps, two migrations or two applies, the
+first removing what holds the name and the second creating the synonym. Under a
+case-sensitive collation a table `S` and a synonym `s` are two names, and the
+plan creates the synonym ahead of the view.
+
+A rollback can meet the same contradiction. A change that replaces a synonym a
+view reads with a table, and drops the view, applies; its rollback would have
+to create the synonym again ahead of the view, while the table holds the name
+until after the views. `migrations generate` refuses before it writes anything:
+the message says the rollback cannot be planned and asks for two steps, the
+first changing or removing the view and the second removing the synonym.
 
 `schema diff` of two schema files, in both binaries, asks the dev database how
 it compares the names the two files hold, and pairs them the way it answers.
@@ -982,9 +991,10 @@ hash of the whole name in front of the suffix.
 The key of a table the plan creates takes `<table>_pkey1` where the schema holds a
 synonym or a security policy named `<table>_pkey` that the plan keeps, described below. So does a key the plan adds to a
 table the database holds without one, and the key `schema render` writes beside a
-declared synonym of that name. The rollback drops such a key, and a foreign key named
-past a synonym, under the name the up gave it. A key the database holds keeps its
-name.
+declared synonym of that name. Where the number does not fit within 128 characters,
+the table's name is cut short and hashed as above, with the number after the suffix.
+The rollback drops such a key, and a foreign key named past a synonym, under the name
+the up gave it. A key the database holds keeps its name.
 
 `ptah schema inspect`, in HCL, SQL and DBML alike, `ptah db read` and `ptah-compat
 schema inspect` write the name a primary key carries, so a database built from the
@@ -1024,8 +1034,15 @@ columns a key of their own, such as a `UNIQUE`. This holds for a foreign key in 
 schema the read covers. The rollback drops that `UNIQUE` before it adds the foreign key back:
 SQL Server binds the foreign key to one of the keys over its columns, so added while
 the `UNIQUE` stands, it may take the `UNIQUE`, and the drop after it fails with error
-3725. A foreign key in a schema the read leaves out is not seen, and the apply fails
-with error 3725; name its schema in `--schemas`.
+3725.
+
+A foreign key in a schema the read leaves out is not compared, so the plan cannot
+drop it first and add it back. The read still lists it, because `sys.foreign_keys`
+holds every foreign key of the database. A plan that drops or moves the key it
+references, or drops its table, is refused before anything runs, and the refusal
+names the foreign key and its schema. The server would refuse the drop with error
+3725, or error 3726 for the table. Add that schema to the schemas the run reads,
+with `--schemas` (`--schema` in `ptah-compat`).
 
 ## Unique constraints and checks nobody named
 
@@ -1055,10 +1072,16 @@ sequences, routines, triggers, synonyms and security policies of the schema. So 
 - a function, a procedure or a trigger;
 - a synonym or a security policy, declared or held by the database.
 
+Any object `--exclude` or `--include` hides from the comparison counts, because the
+plan changes none of them: a table, a view, a sequence, a routine, a trigger, a synonym
+or a security policy, and each constraint and named default of a table the selection
+hides. With `--exclude u`, where `u` holds the `CHECK` `t_n_check`, the `CHECK` on
+`t.n` takes `t_n_check1`. A named default on a hidden column also holds its name
+when the selection keeps the rest of the table.
+
 A synonym or a security policy the database holds counts where the plan keeps it
-without a declaration: a security policy a SQL schema file cannot describe, one whose
-predicate the read cannot read, and an object `--exclude` or `--include` hides from the
-comparison. One the plan drops, because the source describes every object of its kind
+without a declaration: a security policy a SQL schema file cannot describe, and one whose
+predicate the read cannot read. One the plan drops, because the source describes every object of its kind
 and leaves it out, does not count: the plan drops it ahead of the statement that adds
 the `CHECK`, a column change or the `CREATE TABLE` of a new table, so the `CHECK`
 takes `t_n_check`. The rollback creates it again after it drops the `CHECK`, alone or
@@ -1066,10 +1089,21 @@ with its table. The same holds for a default constraint named as the synonym, an
 the derived name of a key the server named: a synonym `nt_pkey` beside the drop of
 `nt`, whose key the server named, does not wait for the drop.
 
-The other way round, a `CHECK` the plan drops whose name a synonym or a security
-policy the plan creates takes is dropped ahead of the views, since nothing depends on
-a `CHECK`. A view the plan creates that reads the synonym then finds it, in the up and
-in a rollback that gives the name back to the synonym. An index name does not count, because SQL Server keeps index names per
+A view the plan drops does not count either. Where a column change adds a `CHECK` the
+server named back under `t_n_check`, the plan drops the view `t_n_check` ahead of the
+column change, and the rollback drops the `CHECK` with its column change, before it
+creates the view again. A table, a sequence, a routine or a trigger the plan drops
+holds the name until after the column change, and the plan is not reordered to drop
+first, for the reason [Identifier collation](#identifier-collation) gives. So that plan is
+refused before anything runs, and the refusal names the `CHECK`, the name and the
+holder. Declare a name for the `CHECK`, such as `n bigint CONSTRAINT t_n_positive
+CHECK (n > 0)`, or make the change in two migrations: the first drops the holder, and
+the second changes the column.
+
+The other way round, a `CHECK` or a foreign key the plan drops whose name a synonym
+or a security policy the plan creates takes is dropped ahead of the views, since
+nothing depends on either. A view the plan creates that reads the synonym then finds
+it, in the up and in a rollback that gives the name back to the synonym. An index name does not count, because SQL Server keeps index names per
 table. The names compare without case, because the default collation,
 `SQL_Latin1_General_CP1_CI_AS`, refuses `t_n_check` beside `T_N_CHECK` with error
 2714. Under a case-sensitive collation this only passes over a name that was free.
@@ -1299,6 +1333,14 @@ replaced by the same default under the declared name, through the batch above,
 since a plan holds no name to rename from. A default the schema does not name
 keeps the name the database holds.
 
+A default shares the namespace of its schema with constraints, so a default
+that takes the name of a constraint the plan drops waits for that drop. The
+plan drops the constraint before the column changes that add or rename the
+default, and a rollback does the same: where the change drops the default
+`t_n_check` and adds a `CHECK` under that name, the rollback drops the `CHECK`
+before it adds the default back. Otherwise the server refuses the default with
+error 2714.
+
 Beside a Unicode character type, `NCHAR`, `NVARCHAR`, `NTEXT` or `sysname`,
 Ptah writes a string default as a Unicode constant, `N'active'`, in
 `CREATE TABLE` and in `ADD DEFAULT` alike. Without the `N` the server reads the
@@ -1494,9 +1536,9 @@ or give the holder another name in a change of its own first. Giving the
 `CHECK` the name that the holder has does not help.
 
 A name longer than the 128 characters SQL Server allows is refused too, and so
-is a `CHECK` that no declaration pairs with. A table excluded with
-`--exclude` is not read, so a constraint of that table that holds the name is
-not seen, and the apply fails with error 2714 (stokaro/ptah#7391).
+is a `CHECK` that no declaration pairs with. A constraint of a table excluded
+with `--exclude` holds its name past the plan, so the `CHECK` passes over it,
+as `t_n_check1`.
 
 One the database holds disabled comes back disabled as `t_n_check` too, and a
 plan that enables or disables it names `t_n_check`. A schema file can disable

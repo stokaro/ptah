@@ -56,7 +56,8 @@ func mssqlProvider() engine.Provider {
 
 // registerSQLServerRoutineServices gives the SQL Server target's provider the
 // options a routine's header writes: the facet's codecs, its conversion, its
-// comparison, the reversal of its change, and the SQL syntax that reads it.
+// comparison, the reversal of its change, the SQL syntax that reads it, and
+// its report.
 // A change of it replaces the routine, which the host plans as the routine's
 // CREATE OR ALTER, so no owner plan is registered for it.
 func registerSQLServerRoutineServices(provider *engine.Provider) {
@@ -80,4 +81,8 @@ func registerSQLServerRoutineServices(provider *engine.Provider) {
 		Service: mssqlreverse.RoutineOptionsService{},
 	})
 	provider.SQL = append(provider.SQL, mssqlroutinesource.SQL())
+	for _, representation := range []schemaext.Representation{schemaext.Desired, schemaext.Observed} {
+		provider.Reporting = append(provider.Reporting, engine.Reporting{Representation: representation,
+			Definitions: mssqlreport.RoutineOptionsDefinitions(), Service: mssqlreport.RoutineOptionsService{}})
+	}
 }

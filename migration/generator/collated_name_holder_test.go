@@ -97,6 +97,24 @@ func TestSQLServerSynonymAViewReadsBesideAnObjectOfAnotherName_HappyPath(t *test
 	}
 }
 
+// TestSQLServerForeignKeyOfAKeptCaseSensitiveTableReleasesItsName_HappyPath
+// drops T while t releases the name s to a synonym that a new view reads.
+// T and t occupy distinct names under a case-sensitive collation, so the
+// foreign key of t needs an explicit drop before the synonym is created.
+func TestSQLServerForeignKeyOfAKeptCaseSensitiveTableReleasesItsName_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := heldForeignKeyS()
+	current.Tables = append(current.Tables, keyedTables("T").Tables...)
+	desired := synonymsOf(keyedDeclaration("u", "t"), "s")
+	desired.Fields = append(desired.Fields, schemamodel.Field{StructName: "t", Name: "uid", Type: "int", Nullable: true})
+	desired.Views = []schemamodel.View{{Name: "v", Body: "SELECT id FROM dbo.s"}}
+
+	plan, err := planUnderClasses(c, desired, current, []string{"dbo", "S", "s", "T", "t", "u", "v", "id", "n", "uid", "T_pkey", "t_pkey", "u_pkey"}, nil)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop s", "create synonym .s", "create view v", "drop table T"})
+}
+
 // TestSQLServerSynonymAViewReadsTakingAName_FailurePath is the refusal of
 // [TestSQLServerSynonymReadByAViewTakingTheNameOfATable_FailurePath] where the
 // server reads the dropped object's name as s: a table S under a
@@ -128,8 +146,53 @@ func TestSQLServerSynonymAViewReadsTakingAName_FailurePath(t *testing.T) {
 			plan, err := planUnderClasses(c, readSynonym(), test.held, test.names, test.classes)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
-			c.Assert(err, qt.ErrorMatches, `(?s).*no order creates synonym dbo\.s before its reader; make the change in two migrations.*`)
+			c.Assert(err, qt.ErrorMatches, `(?s).*no order creates synonym dbo\.s before its reader; make the change in two steps.*`)
 			c.Assert(plan, qt.IsNil)
+		})
+	}
+}
+
+// TestSQLServerSynonymAViewReadsTakingTheNameOfAView_HappyPath drops a view S
+// and creates a synonym s that a new view v reads, under a case-insensitive
+// collation that reads S and s as one name. The plan drops S ahead of the
+// views, creates the synonym and then v; the rollback drops the synonym ahead
+// of S, which takes its name back. Dropped with the other views, after v, S
+// held the name until after v, and the plan was refused with "no order
+// creates synonym dbo.s before its reader" (stokaro/ptah#7472). Under a
+// case-sensitive collation the two names are apart and S keeps its place.
+func TestSQLServerSynonymAViewReadsTakingTheNameOfAView_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		names    []string
+		classes  [][]string
+		forward  []string
+		rollback []string
+	}{
+		{
+			name:     "case-insensitive",
+			names:    namesOfTheReadSynonym,
+			classes:  [][]string{{"S", "s"}},
+			forward:  []string{"drop view dbo.S", "create synonym .s", "create view v"},
+			rollback: []string{"drop synonym .s", "create view dbo.S", "drop view v"},
+		},
+		{
+			name:     "control: case-sensitive",
+			names:    append(slices.Clone(namesOfTheReadSynonym), "S", "s"),
+			forward:  []string{"create synonym .s", "create view v", "drop view dbo.S"},
+			rollback: []string{"create view dbo.S", "drop synonym .s", "drop view v"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			held := keyedTables("u")
+			held.Views = []catalog.View{{Name: "S", Schema: "dbo", Body: "SELECT id FROM dbo.u"}}
+
+			plan, err := planUnderClasses(c, readSynonym(), held, test.names, test.classes)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(objectStatements(plan.Forward.Nodes), qt.DeepEquals, test.forward)
+			c.Assert(objectStatements(plan.Reverse.Nodes), qt.DeepEquals, test.rollback)
 		})
 	}
 }

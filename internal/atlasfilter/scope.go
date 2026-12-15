@@ -777,6 +777,7 @@ func ScopeDatabaseSelectionReport(
 	if err := keepHoldersInContext(db, filtered, scope.Dialect); err != nil {
 		return nil, ScopeReports{}, err
 	}
+	filtered.NamesOutOfScope = namesOutOfScope(db, filtered, scope.Dialect)
 	return filtered, reports, nil
 }
 

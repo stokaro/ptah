@@ -103,6 +103,10 @@ func driftedDatabase(gen *schemamodel.Database) *catalog.Database {
 // a map (the ENABLE ROW LEVEL SECURITY statements, the "Modify column"
 // comments built from colDiff.Changes, the ALTER ROLE operations built from
 // roleDiff.Changes) permutes between runs unless the keys are sorted first.
+//
+// Each scenario plans 101 times with a runtime of its own, so the scenarios
+// run as parallel subtests: they share only the read-only fixture, and one
+// after another they made this the slowest test of the package.
 func TestGenerateSchemaDiffSQL_Deterministic(t *testing.T) {
 	gen := multiTenantRLSSchema()
 
@@ -117,6 +121,7 @@ func TestGenerateSchemaDiffSQL_Deterministic(t *testing.T) {
 	for _, dialect := range []string{"postgres", "mysql", "mariadb"} {
 		for _, scenario := range scenarios {
 			t.Run(dialect+"/"+scenario.name, func(t *testing.T) {
+				t.Parallel()
 				c := qt.New(t)
 				dialectGen, dialectDB := determinismInputsForDialect(gen, scenario.db, dialect)
 

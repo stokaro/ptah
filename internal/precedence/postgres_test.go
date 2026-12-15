@@ -337,3 +337,76 @@ func TestRead_FailurePath(t *testing.T) {
 	c.Assert(casts, qt.IsFalse)
 	c.Assert(key, qt.Equals, "")
 }
+
+// TestReadWithoutCasts_PostgreSQL_HappyPath pins the key without casts of an
+// IN list as an author writes it and as PostgreSQL 18 and CockroachDB 26.4
+// store it, with the casts each adds to the elements or the column: one key
+// for one list, so a key that differs says the list changed
+// (stokaro/ptah#7435).
+func TestReadWithoutCasts_PostgreSQL_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		declared string
+		stored   []string
+		want     string
+	}{
+		{
+			name:     "numeric",
+			declared: "n IN (1, 2)",
+			stored:   []string{"(n = ANY (ARRAY[(1)::numeric, (2)::numeric]))", "(n IN (1, 2))"},
+			want:     "`n` IN (1, 2)",
+		},
+		{
+			name:     "varchar",
+			declared: "k IN ('a', 'b')",
+			stored:   []string{"((k)::text = ANY ((ARRAY['a'::character varying, 'b'::character varying])::text[]))", "(k IN ('a'::text, 'b'::text))"},
+			want:     "`k` IN ('a', 'b')",
+		},
+		{
+			name:     "char(n)",
+			declared: "c IN ('a', 'b')",
+			stored:   []string{"(c = ANY (ARRAY['a'::bpchar, 'b'::bpchar]))", "(c IN ('a'::text, 'b'::text))"},
+			want:     "`c` IN ('a', 'b')",
+		},
+		{
+			name:     "enum",
+			declared: "m IN ('a', 'b')",
+			stored:   []string{"(m = ANY (ARRAY['a'::mood, 'b'::mood]))", "(m IN ('a'::public.mood, 'b'::public.mood))"},
+			want:     "`m` IN ('a', 'b')",
+		},
+		{
+			name:     "CAST written as a call",
+			declared: "n IN (CAST(1 AS numeric), 2)",
+			stored:   []string{"(n = ANY (ARRAY[(1)::numeric, (2)::numeric]))"},
+			want:     "`n` IN (1, 2)",
+		},
+	}
+	for _, test := range tests {
+		for _, expression := range append([]string{test.declared}, test.stored...) {
+			t.Run(test.name+": "+expression, func(t *testing.T) {
+				c := qt.New(t)
+
+				got, ok := precedence.ReadWithoutCasts(expression, precedence.PostgreSQLOperators, postgresLexing)
+
+				c.Assert(ok, qt.IsTrue)
+				c.Assert(got, qt.Equals, test.want)
+			})
+		}
+	}
+}
+
+// TestReadWithoutCasts_PostgreSQL_KeepsTheRest pins that taking the casts away
+// leaves what differs: a list with another element keeps it, and Read still
+// writes the casts.
+func TestReadWithoutCasts_PostgreSQL_KeepsTheRest(t *testing.T) {
+	c := qt.New(t)
+
+	bare, bareRead := precedence.ReadWithoutCasts("(n = ANY (ARRAY[(1)::numeric, (3)::numeric]))", precedence.PostgreSQLOperators, postgresLexing)
+	key, casts, read := precedence.Read("(n = ANY (ARRAY[(1)::numeric, (3)::numeric]))", precedence.PostgreSQLOperators, postgresLexing)
+
+	c.Assert(bareRead, qt.IsTrue)
+	c.Assert(bare, qt.Equals, "`n` IN (1, 3)")
+	c.Assert(read, qt.IsTrue)
+	c.Assert(casts, qt.IsTrue)
+	c.Assert(key, qt.Equals, "`n` IN (CAST(1, 'numeric'), CAST(3, 'numeric'))")
+}

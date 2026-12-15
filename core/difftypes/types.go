@@ -1305,6 +1305,13 @@ type SchemaDiff struct {
 	// read.
 	CurrentOutOfScope catalog.TableParts `json:"-"`
 
+	// CurrentRemovalBlockers holds the key-bound [catalog.RemovalBlockerForeignKey]
+	// facts for the SQL Server planner. A drop of the referenced key or unique
+	// index can have no table operand, so the facts travel once for the whole
+	// diff and stay off the wire. A reversal carries the same list. Provider
+	// blockers travel with observed tables through the provider contract.
+	CurrentRemovalBlockers []catalog.RemovalBlocker `json:"-"`
+
 	// CurrentDatabasePath is the DatabasePath of the catalog read this plan
 	// runs against, carried once for the whole diff and off the wire: the
 	// absolute path a YDB plan names an object by where a statement takes no

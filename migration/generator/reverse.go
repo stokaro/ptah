@@ -346,6 +346,7 @@ func reverseSchemaDiffWithPrior(
 	// settings.
 	reversed.CurrentNotDescribed = diff.CurrentNotDescribed
 	reversed.CurrentOutOfScope = diff.CurrentOutOfScope
+	reversed.CurrentRemovalBlockers = diff.CurrentRemovalBlockers
 	// The same database's path and grants: a rollback names an object by the
 	// same absolute path, and an object it recreates held the same grants,
 	// partial revokes and privileges on routines.

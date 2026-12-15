@@ -259,6 +259,15 @@ func clonedCollectionRows() []clonedCollectionRow {
 			},
 		},
 		{
+			// Not filtered, for the reason TablesOutOfScope is not: the
+			// database still holds the object, and a derived constraint name
+			// passes over it. It is still ASKED.
+			field: "NamesOutOfScope", present: "archived_view", absent: "nosuch_archived_view",
+			seed: func(s *catalog.Database) {
+				s.NamesOutOfScope = append(s.NamesOutOfScope, catalog.ObjectName{Name: "archived_view", Kind: "view"})
+			},
+		},
+		{
 			// Filtered: a selector that names the object takes it out of the
 			// report, and is matched while it does.
 			field: "UnmodeledObjects", present: "nightly_cleanup", absent: "nosuch_event",

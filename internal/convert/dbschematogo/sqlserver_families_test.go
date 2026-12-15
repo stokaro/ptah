@@ -126,6 +126,7 @@ var unconvertedFamilies = map[string]string{
 	"UnmodeledObjects":          "objects of a kind Ptah does not model, which no declaration can name",
 	"RemovalBlockers":           "objects outside the model that block a drop, which only a plan reads",
 	"ColumnDependents":          "objects outside the model that block a column change, which only a plan reads",
+	"NamesOutOfScope":           "the names of objects a selector took out of the read, which only a comparison reads",
 	"TablesOutOfScope":          "the names of tables a selector took out of the read, which only a comparison reads",
 }
 
