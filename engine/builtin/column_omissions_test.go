@@ -49,9 +49,9 @@ func lostProperties(c *qt.C, database *schemamodel.Database, dialect string) []s
 // It decides which values a comparison and a unique index treat as equal, and
 // most of the targets that drop it here do have a column COLLATE clause, so the
 // declaration is lost passing through Ptah rather than by the server's
-// incapacity (stokaro/ptah#2983). PostgreSQL, SQLite and Oracle write it, and
-// CockroachDB and YugabyteDB, which the PostgreSQL renderer serves, report it
-// lost.
+// incapacity (stokaro/ptah#2983). PostgreSQL, SQLite, SQL Server and Oracle
+// write it, and CockroachDB and YugabyteDB, which the PostgreSQL renderer
+// serves, report it lost.
 func TestGetOrderedCreateStatementsReportingOmissions_NamesALostCollation(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -64,7 +64,7 @@ func TestGetOrderedCreateStatementsReportingOmissions_NamesALostCollation(t *tes
 		{name: "cockroachdb drops it", dialect: platform.CockroachDB, want: []string{"collation"}},
 		{name: "yugabytedb drops it", dialect: platform.YugabyteDB, want: []string{"collation"}},
 		{name: "sqlite writes it", dialect: platform.SQLite, want: nil},
-		{name: "sql server drops it", dialect: platform.SQLServer, want: []string{"collation"}},
+		{name: "sql server writes it", dialect: platform.SQLServer, want: nil},
 		{name: "oracle writes it", dialect: platform.Oracle, want: nil},
 		{name: "clickhouse drops it", dialect: platform.ClickHouse, want: []string{"collation"}},
 	}
@@ -79,6 +79,19 @@ func TestGetOrderedCreateStatementsReportingOmissions_NamesALostCollation(t *tes
 			c.Assert(lostProperties(c, database, test.dialect), qt.DeepEquals, test.want)
 		})
 	}
+}
+
+// TestGetOrderedCreateStatementsReportingOmissions_NamesTheCollationOfASQLServerComputedColumn
+// pins the one SQL Server column that cannot carry a COLLATE: a computed
+// column takes the collation of its expression, so a collation it declares is
+// reported lost rather than written.
+func TestGetOrderedCreateStatementsReportingOmissions_NamesTheCollationOfASQLServerComputedColumn(t *testing.T) {
+	c := qt.New(t)
+	database := columnSchema(schemamodel.Field{
+		Name: "title", Type: "NVARCHAR(80)", Collate: "Latin1_General_BIN", GeneratedExpression: "N'x'",
+	})
+
+	c.Assert(lostProperties(c, database, platform.SQLServer), qt.DeepEquals, []string{"collation"})
 }
 
 // mysqlSettingsSchema declares one column with the MySQL owner's character

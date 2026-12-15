@@ -20,6 +20,23 @@ import (
 
 var portableTimestamp = regexp.MustCompile(`(?i)^\s*(timestamp|timestamptz)\s*(?:\(\s*([0-9]+)\s*\))?\s*(with(?:out)?\s+time\s+zone)?\s*$`)
 
+var collationName = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
+
+// ValidCollationName reports whether name can occupy the unquoted name
+// position of a SQL Server COLLATE clause. The server checks availability.
+func ValidCollationName(name string) bool { return collationName.MatchString(name) }
+
+// CodePageString reports whether a character column stores its values in
+// the code page of its collation.
+func CodePageString(typ string) bool {
+	switch Base(typ) {
+	case "CHAR", "CHARACTER", "VARCHAR", "CHAR VARYING", "CHARACTER VARYING", "TEXT":
+		return true
+	default:
+		return false
+	}
+}
+
 // Map translates a portable type name to the type the renderer writes on SQL Server.
 // A name it does not know stands as written.
 //

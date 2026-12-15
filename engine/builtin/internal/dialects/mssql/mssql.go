@@ -212,13 +212,13 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 			Generation: column.IdentityGeneration,
 			Options:    column.IdentityOptions,
 		})
-		// UNIQUE and IDENTITY are written; the rest is not. T-SQL does have a
-		// column COLLATE clause, so the collation is a declaration this target
-		// could carry and does not.
+		// UNIQUE, IDENTITY and COLLATE are written; the rest is not. A
+		// computed column takes the collation of its expression and has no
+		// COLLATE of its own.
 		r.sink.RecordLostColumnProperties(
 			renderdiag.ColumnName(node.Name, column.Name),
 			renderdiag.ColumnProperties{
-				Collate:               column.Collate,
+				Collate:               computedCollation(column),
 				NotNullConstraintName: column.NotNullConstraintName,
 			},
 		)
@@ -1434,6 +1434,11 @@ func renderColumn(column *ast.ColumnNode) (string, error) {
 		return "", err
 	}
 	parts := []string{"  " + escapeIdentifier(column.Name), columnTypeFor(column)}
+	collate, err := collateClause(column)
+	if err != nil {
+		return "", err
+	}
+	parts = append(parts, collate...)
 	if column.AutoInc {
 		parts = append(parts, renderIdentity(column))
 	}
@@ -1468,6 +1473,31 @@ func renderColumn(column *ast.ColumnNode) (string, error) {
 		parts = append(parts, renderInlineForeignKey(column.ForeignKey))
 	}
 	return strings.Join(parts, " "), nil
+}
+
+// collateClause is the COLLATE clause of a column that declares a collation,
+// none for one that declares none. A collation name is a word of letters,
+// digits and underscores, such as Latin1_General_100_CI_AS_SC_UTF8; T-SQL does
+// not quote it, so any other name is refused rather than written into the
+// statement.
+func collateClause(column *ast.ColumnNode) ([]string, error) {
+	name := strings.TrimSpace(column.Collate)
+	if name == "" {
+		return nil, nil
+	}
+	if !sqlservertype.ValidCollationName(name) {
+		return nil, unsupportedFeaturef("column %q declares collation %q, and a SQL Server collation name is a word of letters, digits and underscores", column.Name, column.Collate)
+	}
+	return []string{"COLLATE", name}, nil
+}
+
+// computedCollation is the collation a computed column declares, which the
+// renderer cannot write: the column takes the collation of its expression.
+func computedCollation(column *ast.ColumnNode) string {
+	if column.GeneratedExpression == "" {
+		return ""
+	}
+	return column.Collate
 }
 
 // refusePrimaryKeyBesideUnique refuses a column SQL Server will not accept.
@@ -1532,6 +1562,13 @@ func renderColumnForAlter(column *ast.ColumnNode) (string, error) {
 		return "", fmt.Errorf("nil column")
 	}
 	parts := []string{escapeIdentifier(column.Name), columnTypeFor(column)}
+	// An ALTER COLUMN that names no COLLATE gives the column the database's
+	// default collation, so a column that declares one restates it.
+	collate, err := collateClause(column)
+	if err != nil {
+		return "", err
+	}
+	parts = append(parts, collate...)
 	if !column.Nullable || column.Primary {
 		parts = append(parts, "NOT NULL")
 	} else {

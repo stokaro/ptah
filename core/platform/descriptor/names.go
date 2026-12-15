@@ -251,9 +251,10 @@ type Columns struct {
 	// InheritedCollationVaries reports that a column declaring no collation
 	// takes one the server picks: its table's default, or the default
 	// collation of a character set the column names, as MySQL and MariaDB
-	// do. Only the server knows which that is, so the comparison compares a
-	// collation only where the column declares one, against the collation
-	// the column holds.
+	// do, or the database's default collation, as SQL Server does. Only the
+	// server knows which that is, so the comparison compares a collation
+	// only where the column declares one, or where the target's preparation
+	// resolved the one it inherits, against the collation the column holds.
 	InheritedCollationVaries bool `json:"inherited_collation_varies,omitempty"`
 	// CollationNames states how the server resolves a collation name a column
 	// declares where InheritedCollationVaries holds. The zero value resolves
@@ -273,6 +274,9 @@ type Columns struct {
 // the name the server stores, and a comparison that read the name as written
 // would restate the column on every run.
 type CollationNames struct {
+	// DatabaseDefault names the clause that explicitly inherits the database
+	// default, DATABASE_DEFAULT on SQL Server.
+	DatabaseDefault string `json:"database_default,omitempty"`
 	// CharsetAliases maps a character set name a definition may write to the
 	// name the server stores it under, in lower case: utf8 to utf8mb3 on MySQL
 	// 8.4 and MariaDB 11.8. A collation named after the alias is stored under

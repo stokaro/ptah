@@ -27,6 +27,22 @@ func beforeLock(c *qt.C) *catalog.Database {
 	}
 }
 
+func TestPlanSourceFingerprint_SQLServerDatabaseCollation(t *testing.T) {
+	c := qt.New(t)
+	runtime := must.Must(builtin.New())
+	info := catalog.ServerInfo{Dialect: "sqlserver"}
+	before := &catalog.Database{CurrentCollate: "Latin1_General_CI_AS"}
+	after := &catalog.Database{CurrentCollate: "Latin1_General_BIN"}
+	statements := []PlanStatement{{SQL: "ALTER TABLE dbo.t ALTER COLUMN s varchar(20) COLLATE DATABASE_DEFAULT NULL"}}
+
+	planned, err := planSourceFingerprint(c.Context(), before, info, statements, runtime)
+	c.Assert(err, qt.IsNil)
+	verified, err := planSourceFingerprint(c.Context(), after, info, statements, runtime)
+	c.Assert(err, qt.IsNil)
+
+	c.Assert(verified, qt.Not(qt.Equals), planned)
+}
+
 // withSubjectAt is read with knowledge that no extension can be at name, as a
 // provider records it at a name its storage holds.
 func withSubjectAt(c *qt.C, read *catalog.Database, name string) *catalog.Database {

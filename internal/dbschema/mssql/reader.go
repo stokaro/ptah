@@ -96,15 +96,18 @@ func (r *Reader) recordWhere(ctx context.Context, schema *catalog.Database) erro
 
 // recordConnectedDatabase records the database the connection is in
 // ([catalog.Database.ConnectedDatabase]), so a three-part name naming it is
-// read as a name in this database. A server that answers no row leaves it
-// empty.
+// read as a name in this database, and its default collation
+// ([catalog.Database.CurrentCollate]), the collation a column that names
+// none takes. A server that answers no row leaves both empty.
 func (r *Reader) recordConnectedDatabase(ctx context.Context, schema *catalog.Database) error {
-	var name sql.NullString
-	err := r.db.QueryRowContext(ctx, "SELECT DB_NAME()").Scan(&name)
+	var name, collation sql.NullString
+	err := r.db.QueryRowContext(ctx,
+		"SELECT DB_NAME(), CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS NVARCHAR(128))",
+	).Scan(&name, &collation)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("sqlserver: read the connected database: %w", err)
 	}
-	schema.ConnectedDatabase = name.String
+	schema.ConnectedDatabase, schema.CurrentCollate = name.String, collation.String
 	return nil
 }
 
@@ -415,7 +418,8 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 				-- and so does one that restates it; the catalog keeps the
 				-- same name for both.
 				c.collation_name,
-				CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS NVARCHAR(128))
+				CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS NVARCHAR(128)),
+				typ.is_user_defined
 		FROM sys.columns AS c
 		JOIN sys.tables AS t ON t.object_id = c.object_id
 		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
@@ -453,6 +457,7 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 			generatedPersisted    sql.NullBool
 			comment               sql.NullString
 			collation             sql.NullString
+			userDefinedType       bool
 			databaseCollation     sql.NullString
 			column                catalog.Column
 		)
@@ -476,11 +481,18 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 			&comment,
 			&collation,
 			&databaseCollation,
+			&userDefinedType,
 		); err != nil {
 			return nil, err
 		}
-		if collation.Valid && !strings.EqualFold(collation.String, databaseCollation.String) {
-			column.Collate, column.EffectiveCollate = collation.String, collation.String
+		// Keep the observed collation for inspection and lint, including a
+		// collation a column inherits from the database or its expression.
+		if collation.Valid {
+			column.EffectiveCollate = collation.String
+			column.CollationReadOnly = generatedExpression.Valid || userDefinedType
+			if !column.CollationReadOnly && !strings.EqualFold(collation.String, databaseCollation.String) {
+				column.Collate = collation.String
+			}
 		}
 		column.DataType = strings.ToUpper(typeName)
 		// The catalog answers with SQL Server's own type name, and the portable

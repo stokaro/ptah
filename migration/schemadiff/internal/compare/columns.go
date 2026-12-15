@@ -618,6 +618,14 @@ func columnsWithDesiredDomains(
 			ctx.baseTypes)
 		colDiff.PreviousType = held
 	}
+	if comparisonOf(dialect).CodePageText && colDiff.Changes["collation"] != "" {
+		held := heldType(dbCol, dbRawType, dialect)
+		written := renderedDeclaredType(declared, dialect)
+		if sqlservertype.CodePageString(held) && sqlservertype.CodePageString(written) {
+			colDiff.Rounding = &difftypes.Rounding{HeldType: held, DeclaredType: written, CodePageConversion: true}
+			colDiff.ReverseRounding = &difftypes.Rounding{HeldType: written, DeclaredType: held, CodePageConversion: true}
+		}
+	}
 
 	applyNullableChange(&colDiff, genCol, dbCol, dialect, ctx)
 	applyColumnSequence(&colDiff, genCol, dbCol, ctx)
@@ -683,6 +691,9 @@ func columnCollationChange(desired schemamodel.Field, current catalog.Column, di
 	if !facts.Collations {
 		return ""
 	}
+	if current.CollationReadOnly && desired.Collate == "" {
+		return ""
+	}
 	if facts.InheritedCollationVaries {
 		held := heldCollation(current)
 		declared := desired.Collate
@@ -691,7 +702,7 @@ func columnCollationChange(desired schemamodel.Field, current catalog.Column, di
 		// holds one; a current side projected from a document, such as the
 		// --from file of a diff, holds none for a column that names none, and
 		// states nothing to compare it with.
-		if declared == "" && held != "" {
+		if held != "" && (declared == "" || (inherited != "" && strings.EqualFold(declared, facts.CollationNames.DatabaseDefault))) {
 			declared = inherited
 		}
 		// A column that reports no collation holds the one the descriptor

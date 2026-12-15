@@ -51,6 +51,7 @@ func prepareComparisonTables(ctx context.Context, desired *schemamodel.Database,
 	request := schemapreparation.Request{
 		Target: target, Identifiers: semantics, Capabilities: caps,
 		CharsetDefaultCollations: current.CharsetDefaultCollations, CharsetAliases: current.CharsetAliases,
+		DatabaseCollation: current.CurrentCollate,
 	}
 	for _, table := range desired.Tables {
 		subject := tableidentity.Subject(table.Schema, table.Name, target, semantics)

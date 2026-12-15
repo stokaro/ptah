@@ -617,8 +617,8 @@ func (p *Planner) modifyExistingColumns(
 }
 
 // sqlServerColumnChange plans a column change of table the way SQL Server
-// takes it: modify, the ALTER COLUMN that restates the column's type and
-// nullability, and the column's default as a change of its own.
+// takes it: modify, the ALTER COLUMN that restates the column's type,
+// collation and nullability, and the column's default as a change of its own.
 //
 // SQL Server's ALTER COLUMN cannot carry a default, because a default is a
 // constraint there rather than a property of the column. Setting or dropping
@@ -632,7 +632,11 @@ func (p *Planner) modifyExistingColumns(
 // but telling the two apart needs the declared type in the server's spelling,
 // so every type change takes the drop; it costs two statements and changes
 // nothing. Nullability needs no such step, since ALTER COLUMN ... NOT NULL
-// leaves the default where it is. Measured on SQL Server 2022.
+// leaves the default where it is. Measured on SQL Server 2022. Neither does a
+// collation: measured on SQL Server 2025, ALTER COLUMN ... COLLATE succeeds
+// with a default bound to the column, and fails with Msg 5074 only while a
+// CHECK or an index reads it, which the column change planning moves out of
+// the way as it does for a type change.
 func sqlServerColumnChange(table string, modify *ast.ModifyColumnOperation) []ast.Node {
 	column, changed := modify.Column, modify.Changed
 	declaresDefault := column.Default != nil && (column.Default.HasLiteral() || column.Default.Expression != "")
@@ -652,7 +656,7 @@ func sqlServerColumnChange(table string, modify *ast.ModifyColumnOperation) []as
 			Action:     ast.AlterColumnDropDefault,
 		}))
 	}
-	if changed.Type || changed.Nullability {
+	if changed.Type || changed.Nullability || changed.Collation {
 		nodes = append(nodes, alter(modify))
 	}
 	if declaresDefault && (changed.Type || changed.Default) {
@@ -774,7 +778,7 @@ func (p *Planner) validateColumnModification(tableName string, colDiff difftypes
 	var unsupported []string
 	for changeType := range colDiff.Changes {
 		switch changeType {
-		case "type", "nullable", "default", "default_expr", "default_name":
+		case "type", "nullable", "collation", "default", "default_expr", "default_name":
 		default:
 			unsupported = append(unsupported, changeType)
 		}
@@ -788,7 +792,7 @@ func (p *Planner) validateColumnModification(tableName string, colDiff difftypes
 		Feature: "column modification",
 		Err:     ptaherr.ErrUnsupportedFeature,
 		Message: fmt.Sprintf(
-			"SQL Server planner only supports type, nullability and default changes on %s.%s; unsupported changes: %s",
+			"SQL Server planner only supports type, nullability, collation and default changes on %s.%s; unsupported changes: %s",
 			tableName,
 			colDiff.ColumnName,
 			strings.Join(unsupported, ", "),

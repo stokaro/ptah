@@ -413,38 +413,10 @@ func TestCompatSQLServerFileDatetimeUnderABulgarianLogin_HappyPath(t *testing.T)
 }
 
 // TestCompatSQLServerFileDatetimeUnderADeclaredCollation_FailurePath changes
-// a datetime column to varchar(25) COLLATE Cyrillic_General_CI_AS, in a
-// database of SQL_Latin1_General_CP1_CI_AS, as a login whose default language
-// is Bulgarian. The plan's ALTER COLUMN writes no COLLATE (stokaro/ptah#7373),
-// so the column takes the database's default collation, and measured on SQL
-// Server 2025 with the check waived the value is stored as
-// "?????????  1 2020 12:34PM". The check reads the text in the database's
-// default collation, the one the column takes, and refuses; a check in the
-// declared collation would pass and the letters would be lost.
+// a datetime column to varchar(25) with a Latin1 collation as a Bulgarian
+// login in a Cyrillic database. The scan must check the declared collation
+// to catch the loss of the Cyrillic month name.
 func TestCompatSQLServerFileDatetimeUnderADeclaredCollation_FailurePath(t *testing.T) {
-	c := qt.New(t)
-	database := sqlServerDatabaseHolding(c, "SQL_Latin1_General_CP1_CI_AS",
-		"CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n datetime NULL)", "INSERT INTO dbo.t VALUES (1, '2020-09-01T12:34:00')")
-	dev := sqlServerTableOf(c)
-	bulgarian := sqlServerLogin(c, database, "Bulgarian", "ALTER ROLE db_owner ADD MEMBER [%[1]s]")
-
-	applied := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "apply", "--url", bulgarian,
-		"--to", sqlServerCompatSchemaFile(c,
-			"CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n varchar(25) COLLATE Cyrillic_General_CI_AS NULL);\n"),
-		"--dev-url", dev, "--auto-approve")
-
-	c.Assert(applied.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
-	c.Assert(applied.Stderr, qt.Contains, "refusing a type change that writes each value as text in the session's language, "+
-		"cut to the length and to the code page of the database's default collation while the table holds values it would change")
-	c.Assert(sqlServerColumnType(c, database), qt.Equals, "datetime")
-}
-
-// TestCompatSQLServerFileDatetimeUnderADeclaredCollation_HappyPath is the
-// control: in a database of Cyrillic_General_CI_AS the column takes the
-// Cyrillic default whatever collation varchar(25) declares, since the plan
-// writes no COLLATE, so the check reads the Bulgarian text whole and the
-// change is planned and applied with every letter kept.
-func TestCompatSQLServerFileDatetimeUnderADeclaredCollation_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	database := sqlServerDatabaseHolding(c, "Cyrillic_General_CI_AS",
 		"CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n datetime NULL)", "INSERT INTO dbo.t VALUES (1, '2020-09-01T12:34:00')")
@@ -454,6 +426,27 @@ func TestCompatSQLServerFileDatetimeUnderADeclaredCollation_HappyPath(t *testing
 	applied := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "apply", "--url", bulgarian,
 		"--to", sqlServerCompatSchemaFile(c,
 			"CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n varchar(25) COLLATE SQL_Latin1_General_CP1_CI_AS NULL);\n"),
+		"--dev-url", dev, "--auto-approve")
+
+	c.Assert(applied.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+	c.Assert(applied.Stderr, qt.Contains, "refusing a type change that writes each value as text in the session's language, "+
+		"cut to the length and to the code page of the destination collation while the table holds values it would change")
+	c.Assert(sqlServerColumnType(c, database), qt.Equals, "datetime")
+}
+
+// TestCompatSQLServerFileDatetimeUnderADeclaredCollation_HappyPath is the
+// control: a Cyrillic destination preserves the Bulgarian text in a
+// database with a Latin1 default.
+func TestCompatSQLServerFileDatetimeUnderADeclaredCollation_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerDatabaseHolding(c, "SQL_Latin1_General_CP1_CI_AS",
+		"CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n datetime NULL)", "INSERT INTO dbo.t VALUES (1, '2020-09-01T12:34:00')")
+	dev := sqlServerTableOf(c)
+	bulgarian := sqlServerLogin(c, database, "Bulgarian", "ALTER ROLE db_owner ADD MEMBER [%[1]s]")
+
+	applied := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "apply", "--url", bulgarian,
+		"--to", sqlServerCompatSchemaFile(c,
+			"CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n varchar(25) COLLATE Cyrillic_General_CI_AS NULL);\n"),
 		"--dev-url", dev, "--auto-approve")
 
 	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))

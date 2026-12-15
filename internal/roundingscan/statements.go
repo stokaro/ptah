@@ -86,6 +86,10 @@ func StatementType(dialect string, statements []string, change Change, domains t
 			if !ok || name != change.Column || !sameTable(dialect, converted.Table, change.Table) {
 				continue
 			}
+			if rules.CodePage != "" && !strings.EqualFold(change.Collation, converted.Collation) {
+				return "", fmt.Errorf("%s declared collation %q differs from the statement's collation %q; generate and review a new plan",
+					column(change), change.Collation, converted.Collation)
+			}
 			convertedType := domains.Resolve(rules.BuiltIns, converted.Type)
 			if target != "" && typeTokens(dialect, convertedType) != typeTokens(dialect, target) {
 				return "", fmt.Errorf("statements apply different types %q and %q to %s", target, convertedType, column(change))

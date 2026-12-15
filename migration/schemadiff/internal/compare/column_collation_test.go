@@ -70,7 +70,7 @@ func TestColumnsWithDialect_ComparesAPostgreSQLColumnCollation(t *testing.T) {
 // compared, since its renderer writes no COLLATE or its reader has not been
 // measured.
 func TestColumnsWithDialect_LeavesAColumnCollationAloneElsewhere(t *testing.T) {
-	for _, dialect := range []string{"cockroachdb", "yugabytedb", "sqlserver"} {
+	for _, dialect := range []string{"cockroachdb", "yugabytedb"} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 

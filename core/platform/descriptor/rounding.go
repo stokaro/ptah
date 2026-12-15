@@ -65,14 +65,14 @@ type Rounding struct {
 	Arrays string `json:"arrays,omitempty"`
 	// CodePage is the condition for a national character type under one that
 	// holds the characters of a code page ([Comparison.CodePageText]), with
-	// the placeholders RoundTrip has. It compares bytes rather than text: a
+	// the placeholders RoundTrip has and {collation}. It compares bytes rather than text: a
 	// collation that ignores case or accents reads a replaced character as
 	// the one it replaced. The conversion has to run in the collation the
 	// column takes after the change, not the one it holds: on SQL Server an
 	// ALTER COLUMN without COLLATE takes the database's default. Such as
 	// `CAST(RTRIM(CAST({column} AS nvarchar(max))) AS varbinary(max)) <>
 	// CAST(RTRIM(CAST(CAST(CAST({column} AS nvarchar(max)) COLLATE
-	// DATABASE_DEFAULT AS {type}) AS nvarchar(max))) AS varbinary(max))`.
+	// {collation} AS {type}) AS nvarchar(max))) AS varbinary(max))`.
 	CodePage string `json:"code_page,omitempty"`
 	// CastTypes maps a type name, in lowercase, to the spelling the server's
 	// CAST takes for the type, where it does not take the name a statement
@@ -168,6 +168,8 @@ const (
 	// converted value back in: the domain of the type the column holds; see
 	// [Rounding.Domains].
 	RoundingHeld = "{held}"
+	// RoundingCollation is the collation the converted column takes.
+	RoundingCollation = "{collation}"
 	// RoundingArguments is what a type's parentheses hold, with them, in a
 	// [Rounding.CastTypes] or [Rounding.Domains] spelling.
 	RoundingArguments = "{args}"

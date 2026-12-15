@@ -104,7 +104,7 @@ func TestGenerateSchemaDiffSQL_SQLServerRejectsUnsupportedColumnDrift(t *testing
 		diff, platform.SQLServer,
 	)
 
-	c.Assert(err, qt.ErrorMatches, `.*SQL Server planner only supports type, nullability and default changes on users\.status; unsupported changes: unique.*`)
+	c.Assert(err, qt.ErrorMatches, `.*SQL Server planner only supports type, nullability, collation and default changes on users\.status; unsupported changes: unique.*`)
 }
 
 func TestGenerateSchemaDiffSQL_SQLServerAddsColumnToQualifiedTable(t *testing.T) {

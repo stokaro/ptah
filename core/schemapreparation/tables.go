@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacapture"
@@ -78,14 +79,13 @@ type Table struct {
 	// spelling, keyed by index name. They take part in comparison only.
 	IndexStorageParameters map[string]map[string]string
 	// InheritedCollations holds the collation the target gives each declared
-	// column that names none, keyed by the column's declared name: the default
-	// collation of the character set the column names, or the table's default
-	// collation. It is output-only, and a target that resolves none leaves it
+	// column that inherits it, keyed by the column's declared name. It can
+	// come from the character set, table, or database. It is output-only,
+	// and a target that resolves none leaves it
 	// nil. A column with no entry and no declared collation is not compared on
 	// its collation. The column comparison compares an entry as if the column
-	// declared it; the source declaration in Desired keeps naming none, so a
-	// planned statement restates the column without a collation and the
-	// server resolves it the same way.
+	// declared it. Desired keeps the authored declaration, including an
+	// explicit database default if the target accepts that spelling.
 	InheritedCollations map[string]string
 	// DefaultCollation is the default collation the declaration gives the
 	// table as the target resolves it: the one it names, or the default
@@ -155,6 +155,11 @@ type Request struct {
 	// [ptah.run/catalog.Database.CharsetAliases] of that read, nil where it
 	// reports none.
 	CharsetAliases map[string]string
+	// DatabaseCollation is the server fact
+	// [ptah.run/catalog.Database.CurrentCollate] of that read: the default
+	// collation of the database it connected to. Empty where the read
+	// reports none.
+	DatabaseCollation string
 }
 
 // Clone returns an independent batch, including mutable target facts.
@@ -254,15 +259,16 @@ func Accept(request Request, result Result) (Capture, error) {
 	if !result.Complete || len(request.Tables) != len(result.Tables) {
 		return Capture{}, fmt.Errorf("%w: preparation did not complete the captured batch", ErrInvalid)
 	}
+	target, _ := platform.Lookup(request.Target)
 	for i, table := range request.Tables {
-		if err := samePreparedTable(table, result.Tables[i], request.Identifiers); err != nil {
+		if err := samePreparedTable(table, result.Tables[i], request.Identifiers, target.Columns.CollationNames.DatabaseDefault); err != nil {
 			return Capture{}, err
 		}
 	}
 	return (Capture{Source: request.Tables, Prepared: result.Tables}).Clone(), nil
 }
 
-func samePreparedTable(before, after Table, semantics identifier.Semantics) error {
+func samePreparedTable(before, after Table, semantics identifier.Semantics, databaseDefault string) error {
 	if err := acceptResolvedFacets(before, after.ResolvedFacets, semantics); err != nil {
 		return err
 	}
@@ -278,7 +284,7 @@ func samePreparedTable(before, after Table, semantics identifier.Semantics) erro
 	if err := acceptIndexStorageParameters(before, after.IndexStorageParameters); err != nil {
 		return err
 	}
-	if err := acceptCollations(before, after); err != nil {
+	if err := acceptCollations(before, after, databaseDefault); err != nil {
 		return err
 	}
 	if err := acceptStoredTypes(before, after.StoredTypes); err != nil {
@@ -312,7 +318,7 @@ func samePreparedTable(before, after Table, semantics identifier.Semantics) erro
 // acceptCollations refuses an input that already states collations, an
 // inherited collation for a column the table does not declare or that
 // declares its own, and an empty collation.
-func acceptCollations(source, prepared Table) error {
+func acceptCollations(source, prepared Table, databaseDefault string) error {
 	if len(source.InheritedCollations) != 0 || source.DefaultCollation != "" {
 		return fmt.Errorf("%w: preparation input already states collations", ErrInvalid)
 	}
@@ -321,7 +327,7 @@ func acceptCollations(source, prepared Table) error {
 		switch {
 		case index < 0:
 			return fmt.Errorf("%w: inherited collation for undeclared column %q", ErrInvalid, name)
-		case source.Desired.Fields[index].Collate != "":
+		case source.Desired.Fields[index].Collate != "" && !strings.EqualFold(source.Desired.Fields[index].Collate, databaseDefault):
 			return fmt.Errorf("%w: inherited collation for column %q, which declares its own", ErrInvalid, name)
 		case collation == "":
 			return fmt.Errorf("%w: empty inherited collation for column %q", ErrInvalid, name)

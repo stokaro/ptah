@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/schemapreparation"
 	"ptah.run/core/schemaprojection"
 	"ptah.run/dialect/mssql/mssqllint"
+	"ptah.run/dialect/mssql/mssqlprepare"
 	"ptah.run/dialect/mssql/mssqlreverse"
 	"ptah.run/dialect/mssql/mssqlroutine"
 	"ptah.run/dialect/mysql/mysqlconvert"
@@ -92,6 +93,9 @@ func New(additional ...engine.Provider) (*engine.Runtime, error) {
 			// rollback a table to start from, which the CHECKs its column
 			// change moves are read from.
 			provider.Targets[0].Constraints = mssqlreverse.Constraints{}
+			// A column that names no collation takes the database's, which
+			// only the read knows.
+			provider.Targets[0].Preparation = mssqlprepare.Service{}
 			registerSQLServerRoutineServices(&provider)
 		}
 		if name == platform.Postgres {

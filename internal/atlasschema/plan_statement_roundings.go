@@ -48,6 +48,7 @@ func planRecords(changes []roundingscan.Change) []PlanRounding {
 		recorded = append(recorded, PlanRounding{
 			Table: change.Table, Column: change.Column, HeldType: change.HeldType,
 			DeclaredType: change.DeclaredType, Temporal: change.Temporal, Unread: change.Unread,
+			Collation: change.Collation, CodePageConversion: change.CodePageConversion,
 		})
 	}
 	return recorded
@@ -85,7 +86,10 @@ func heldColumns(current *catalog.Database, info catalog.ServerInfo, placed stri
 			}
 			for _, held := range table.Columns {
 				if strings.EqualFold(held.Name, column) {
-					matches = append(matches, roundingscan.Held{Table: name, Column: held.Name, Type: held.RawType()})
+					matches = append(matches, roundingscan.Held{
+						Table: name, Column: held.Name, Type: held.RawType(),
+						Collation: held.EffectiveCollate, DatabaseCollation: current.CurrentCollate,
+					})
 				}
 			}
 		}
