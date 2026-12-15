@@ -22,6 +22,13 @@ builds:
     mod_timestamp: "{{ .CommitTimestamp }}"
     flags:
       - -trimpath
+    # This hook requires the signed handoff only in the workflow that
+    # publishes a tag. It runs before GoReleaser packages the binaries.
+    hooks: &macos-release-hooks
+      post: >-
+        {{ if and (eq .Os "darwin") (not .IsSnapshot) (eq (index .Env "GITHUB_JOB") "release") -}}
+        scripts/release-macos.sh install "{{ .Arch }}" "{{ .Path }}"
+        {{- end }}
     ldflags:
       - >-
         -s -w
@@ -43,6 +50,7 @@ builds:
     mod_timestamp: "{{ .CommitTimestamp }}"
     flags:
       - -trimpath
+    hooks: *macos-release-hooks
     ldflags:
       - >-
         -s -w
@@ -64,6 +72,7 @@ builds:
     mod_timestamp: "{{ .CommitTimestamp }}"
     flags:
       - -trimpath
+    hooks: *macos-release-hooks
     ldflags:
       - >-
         -s -w
