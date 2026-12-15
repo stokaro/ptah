@@ -10,6 +10,8 @@ import (
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
+
+	"ptah.run/internal/migrationname"
 )
 
 // Migration file naming pattern: NNNNNNNNNN_description.up.sql or NNNNNNNNNN_description.down.sql.
@@ -396,15 +398,13 @@ func splitAtlasStem(stem string) (versionDigits, rawName string, ok bool) {
 // FileName returns the file name for one direction of a migration:
 // NNNNNNNNNN_description.(up|down).sql, with the version zero-padded to the
 // ten digits [ParseFileName] requires. The description is normalized to the
-// stem the name grammar accepts — lowercased, spaces become underscores, and
-// every remaining character outside [a-z0-9_] is stripped — so the result
-// round-trips through ParseFileName, which title-cases it back into
-// [File.Name], provided the normalized description is non-empty (a
-// description with no [a-z0-9_] characters produces a name ParseFileName
-// refuses). Direction is used verbatim and must be "up" or "down" for the
-// result to parse as a migration file.
+// filename stem. The stem keeps hyphens and underscores, lowercases letters,
+// turns spaces into underscores, and removes characters outside [a-z0-9_-].
+// The stem must contain at least one character to round-trip through
+// [ParseFileName], which title-cases it into [File.Name]. Direction is used
+// verbatim and must be "up" or "down" for the result to parse.
 func FileName(version int64, description, direction string) string {
-	return fmt.Sprintf("%010d_%s.%s.sql", version, normalizeDescription(description), direction)
+	return fmt.Sprintf("%010d_%s.%s.sql", version, migrationname.PairedDescription(description), direction)
 }
 
 // CheckpointFileName returns the file name for one direction of
@@ -412,16 +412,7 @@ func FileName(version int64, description, direction string) string {
 // mirrors FileName but carries the checkpoint marker that
 // ParseFileName recognizes, so a written checkpoint file round-trips.
 func CheckpointFileName(version int64, description, direction string) string {
-	return fmt.Sprintf("%010d_%s.checkpoint.%s.sql", version, normalizeDescription(description), direction)
-}
-
-// normalizeDescription lower-cases the description, replaces spaces
-// with underscores, and strips any remaining non [a-z0-9_] characters, matching
-// the snake_case stem the file name regex accepts.
-func normalizeDescription(description string) string {
-	desc := strings.ToLower(description)
-	desc = strings.ReplaceAll(desc, " ", "_")
-	return regexp.MustCompile(`[^a-z0-9_]`).ReplaceAllString(desc, "")
+	return fmt.Sprintf("%010d_%s.checkpoint.%s.sql", version, migrationname.PairedDescription(description), direction)
 }
 
 // NextVersion returns a version number for a new migration: the current time

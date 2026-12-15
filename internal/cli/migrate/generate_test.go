@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/config/projectconfig"
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/migrate"
 	"ptah.run/internal/sqlitevirtual"
@@ -30,6 +32,96 @@ func TestMigrateGenerateCommandExposesShadowDBFlag(t *testing.T) {
 	c.Assert(cmd.Flags().Lookup("env"), qt.IsNotNil)
 	c.Assert(cmd.Flags().Lookup("migrations-table"), qt.IsNotNil)
 	c.Assert(cmd.Flags().Lookup("revision-format"), qt.IsNotNil)
+}
+
+func TestMigrateGenerateUsesAndReportsThePairedFileName_HappyPath(t *testing.T) {
+	tests := []struct {
+		name        string
+		description string
+		stem        string
+		warning     string
+	}{
+		{name: "hyphens", description: "declarative-delete-field", stem: "declarative-delete-field"},
+		{name: "underscores", description: "declarative_delete_field", stem: "declarative_delete_field"},
+		{name: "spaces", description: "declarative delete field", stem: "declarative_delete_field"},
+		{
+			name:        "case",
+			description: "Create-Widgets",
+			stem:        "create-widgets",
+			warning:     "warning: migration name \"Create-Widgets\" is written as \"create-widgets\" in file names\n",
+		},
+		{
+			name:        "case and punctuation",
+			description: "Fix-Bug.v2",
+			stem:        "fix-bugv2",
+			warning:     "warning: migration name \"Fix-Bug.v2\" is written as \"fix-bugv2\" in file names\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			t.Chdir(dir)
+			schemaFile := filepath.Join(dir, "schema.sql")
+			migrations := filepath.Join(dir, "migrations")
+			c.Assert(os.WriteFile(schemaFile, []byte("CREATE TABLE t (id INTEGER PRIMARY KEY);\n"), 0o600), qt.IsNil)
+			var stderr bytes.Buffer
+			cmd := migrate.NewMigrateGenerateCommand()
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&stderr)
+			cmd.SetArgs([]string{
+				"--db-url", atlasurl.SQLiteURLFromPath(filepath.Join(dir, "current.db")),
+				"--schema-file", schemaFile,
+				"--migrations-dir", migrations,
+				"--name", test.description,
+			})
+
+			err := cmd.Execute()
+
+			c.Assert(err, qt.IsNil)
+			files, err := filepath.Glob(filepath.Join(migrations, "*.sql"))
+			c.Assert(err, qt.IsNil)
+			c.Assert(files, qt.HasLen, 2)
+			prefix := `[0-9]{10}_` + regexp.QuoteMeta(test.stem)
+			c.Assert(filepath.Base(files[0]), qt.Matches, prefix+`\.down\.sql`)
+			c.Assert(filepath.Base(files[1]), qt.Matches, prefix+`\.up\.sql`)
+			c.Assert(stderr.String(), qt.Equals, test.warning)
+		})
+	}
+}
+
+func TestMigrateGenerateRefusesAnEmptyFilenameStemBeforeReplay_FailurePath(t *testing.T) {
+	tests := []struct {
+		name        string
+		description string
+		want        string
+	}{
+		{name: "explicitly empty", want: "migration name is required"},
+		{name: "punctuation", description: "!!!", want: "migration name must contain letters, digits, underscores, or hyphens"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			t.Chdir(dir)
+			migrations := filepath.Join(dir, "migrations")
+			cmd := migrate.NewMigrateGenerateCommand()
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+			cmd.SetArgs([]string{
+				"--replay",
+				"--dev-url", "postgres://127.0.0.1:1/unreachable",
+				"--migrations-dir", migrations,
+				"--name", test.description,
+			})
+
+			err := cmd.Execute()
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			_, err = os.Stat(migrations)
+			c.Assert(os.IsNotExist(err), qt.IsTrue)
+		})
+	}
 }
 
 // TestMigrateGenerateRefusesAnUnknownRevisionFormatFailure refuses a revision
