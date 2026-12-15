@@ -679,7 +679,7 @@ jobs:
           # renovate: datasource=docker depName=chrislusf/seaweedfs
           docker run --detach --name ptah-s3 \
             --publish 8333:8333 \
-            chrislusf/seaweedfs:4.57 \
+            chrislusf/seaweedfs:4.58 \
             server -s3 -s3.port=8333 -dir=/data -ip.bind=0.0.0.0 \
             -master.volumeSizeLimitMB=64 -volume.max=0
 
