@@ -350,7 +350,8 @@ supported for HCL and SQL output with the documented Atlas split strategies:
 per object (the default: one file per object under per-type directories, with
 a `main.sql` `atlas:import` entry point for SQL, which reads back as the whole
 export), `"schema"` (one file per schema), and `"type"` (one file per object
-type), plus an optional file-extension argument:
+type), plus an optional file-extension argument. An empty SQL export writes
+`main.sql` in every mode and keeps any coverage directives.
 
 ```bash
 ptah-compat schema inspect \

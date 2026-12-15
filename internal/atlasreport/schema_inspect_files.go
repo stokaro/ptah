@@ -309,12 +309,16 @@ func atlasSchemaInspectWriteArgs(args ...any) (string, schemaInspectArchive, err
 }
 
 func splitSchemaInspectSQL(sqlText string, opts schemaInspectSplitOptions) (schemaInspectArchive, error) {
+	// At this point the caller has validated and removed coverage directives.
+	// A blank SQL document has no objects to group, so give every split mode
+	// one entry point for the caller to attach the coverage header to.
+	if strings.TrimSpace(sqlText) == "" {
+		return schemaInspectArchive{Files: []schemaInspectArchiveFile{sqlMainFile(nil)}}, nil
+	}
 	statements := sqlutil.SplitSQLStatements(sqlText)
-	// Piping non-schema output (for example json or mermaid text) into split
-	// must fail explicitly instead of producing a nonsense object bucket: a
-	// schema SQL dump always contains at least one recognizable CREATE
-	// statement.
-	if len(statements) == 0 || !anyRecognizedSQLStatement(statements) {
+	// Require a recognizable schema statement in a nonempty document. JSON
+	// and Mermaid output must not become an object file.
+	if !anyRecognizedSQLStatement(statements) {
 		return schemaInspectArchive{}, fmt.Errorf("split requires hcl or sql schema output")
 	}
 	// Schema and type modes produce flat single-level files; only the

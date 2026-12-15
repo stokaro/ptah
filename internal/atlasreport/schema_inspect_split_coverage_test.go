@@ -261,6 +261,33 @@ func TestSplitCarriesTheRecordWithSQLCommentSyntax(t *testing.T) {
 	}
 }
 
+func TestSplitCarriesTheCoverageRecordInAnEmptySQLExport_HappyPath(t *testing.T) {
+	for _, mode := range []string{"object", "schema", "type"} {
+		t.Run(mode, func(t *testing.T) {
+			c := qt.New(t)
+			report := newInspectReport(c,
+				&schemamodel.Database{NotDescribed: coverage.Set{}.WithKind(coverage.Sequence)},
+				&catalog.Database{},
+				catalog.ServerInfo{Dialect: platform.Postgres, Schema: "public"},
+				nil,
+				atlasreport.SchemaInspectReportOptions{},
+			)
+			stdout, err := atlasreport.RenderSchemaInspect(`{{ sql . }}`, report)
+			c.Assert(err, qt.IsNil)
+			c.Assert(stdout.Text, qt.Contains, "-- ptah:not-described sequence")
+
+			exported, err := atlasreport.RenderSchemaInspect(
+				fmt.Sprintf(`{{ sql . | split %q | write "out" }}`, mode), report,
+			)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(exported.Files, qt.DeepEquals, []atlasreport.SchemaInspectFile{
+				{Dir: "out", Path: "main.sql", Data: stdout.Text},
+			})
+		})
+	}
+}
+
 // TestSplitRefusesAMalformedRecordRatherThanDroppingIt keeps the closed-list
 // promise across the split boundary. A directive this build cannot parse must
 // not be silently discarded on the way into a member, because a record nothing
