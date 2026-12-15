@@ -3524,32 +3524,11 @@ func (m *Migrator) applyUpMigrationObserved(
 	}()
 
 	m.logger.Info("Applying migration", "version", m.logVersion(migration.Version), "description", migration.Description)
-	own, err := m.ownTransactionMode(migration, txMode, MigrationDirectionUp)
+	own, err := m.upTransactionRun(ctx, migration, txMode)
 	if err != nil {
 		return false, err
 	}
-	if err := m.refuseBodyForItsMode(migration, MigrationDirectionUp, own); err != nil {
-		return false, err
-	}
 	txMode = own.mode
-	if usesTransactionalProgressWitness(m.connectionDialect(), txMode) {
-		if err := m.requireTransactionalTarget(ctx, migration); err != nil {
-			// Only a refusal of what the database holds says how the file
-			// ran. A failure to read the catalog says nothing about it.
-			var refusal *TransactionalTargetError
-			if !m.replaysWithoutATransaction(migration, errors.As(err, &refusal)) {
-				return false, err
-			}
-			m.logger.Info("Replaying migration without a transaction, as tx-mode file refuses it",
-				"version", m.logVersion(migration.Version), "reason", err.Error())
-			txMode, own = MigrationTxModeNone, ownTransactionRun{mode: MigrationTxModeNone}
-		}
-	}
-	// A replay can change modes after admission. Refuse before restoring
-	// session progress or recording the migration as pending.
-	if err := m.refuseUnverifiedAddBack(migration, addedBackOf(ctx, migration), txMode); err != nil {
-		return false, err
-	}
 	plan, err := m.planUpRetry(ctx, migration)
 	if err != nil {
 		return false, own.describeUnknownOutcome(err, migration, m.migrationStatementCount(migration.UpSQL))

@@ -528,15 +528,14 @@ func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedD
 		}
 		held, found := generatedHeld(scope, lookup, twin)
 		barrier := tableBarrier(file, i, table)
-		restored := -1
 		for k, later := range adds {
 			if !used[k] && later.at > i && later.at < barrier && found && restores(later.add, held, scope) {
-				restored, used[k] = k, true
+				if i == index {
+					return []lintext.BaselineConstraint{held}, true
+				}
+				used[k] = true
 				break
 			}
-		}
-		if i == index && restored >= 0 {
-			return []lintext.BaselineConstraint{held}, true
 		}
 		if i == index {
 			return nil, false

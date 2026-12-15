@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"ptah.run/core/annotation"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
@@ -78,47 +79,64 @@ func policyDirectives(object schemaext.Object, declared annotation.Tables) ([]an
 	}
 	var directives []annotation.EncodedDirective
 	for _, table := range policyTables(policy.Predicates) {
-		at, found := declaredTable(declared, table)
-		if !found {
-			return nil, fmt.Errorf("%w: security policy %s binds table %s, which the export does not declare",
-				ptaherr.ErrUnsupportedFeature, object.Ref, table)
+		encoded, err := policyTableDirectives(object.Ref, policy, declared, table, targets)
+		if err != nil {
+			return nil, err
 		}
-		policySchema := object.Ref.Schema.Source
-		if policy.ResolveSchema || !policy.ResolveTableSchema && policySchema == table.Schema {
-			policySchema = ""
+		directives = append(directives, encoded...)
+	}
+	return directives, nil
+}
+
+// policyTableDirectives writes the predicates bound to one declared table.
+// The filter travels on the first block directive or on a directive of its own.
+func policyTableDirectives(
+	ref objectidentity.ID,
+	policy *mssqlschema.DesiredSecurityPolicy,
+	declared annotation.Tables,
+	table mssqlschema.ObjectName,
+	targets []string,
+) ([]annotation.EncodedDirective, error) {
+	at, found := declaredTable(declared, table)
+	if !found {
+		return nil, fmt.Errorf("%w: security policy %s binds table %s, which the export does not declare",
+			ptaherr.ErrUnsupportedFeature, ref, table)
+	}
+	policySchema := ref.Schema.Source
+	if policy.ResolveSchema || !policy.ResolveTableSchema && policySchema == table.Schema {
+		policySchema = ""
+	}
+	tableSchema := table.Schema
+	if policy.ResolveTableSchema {
+		if at.Schema != "" {
+			return nil, fmt.Errorf("%w: Go annotations cannot resolve the schema of security policy %s through the explicitly qualified table %s",
+				ptaherr.ErrUnsupportedFeature, ref, at.QualifiedName())
 		}
-		name := tableref.Canonical(policySchema, object.Ref.Name.Source)
-		tableName := tableref.Canonical(table.Schema, table.Name)
-		if policy.ResolveTableSchema {
-			if at.Schema != "" {
-				return nil, fmt.Errorf("%w: Go annotations cannot resolve the schema of security policy %s through the explicitly qualified table %s",
-					ptaherr.ErrUnsupportedFeature, object.Ref, at.QualifiedName())
-			}
-			tableName = tableref.Canonical("", table.Name)
+		tableSchema = ""
+	}
+	name := tableref.Canonical(policySchema, ref.Name.Source)
+	tableName := tableref.Canonical(tableSchema, table.Name)
+	var filter string
+	for _, predicate := range policy.Predicates {
+		if predicate.Table == table && predicate.Type == mssqlschema.Filter {
+			filter = predicate.Invocation()
 		}
-		var filter string
-		for _, predicate := range policy.Predicates {
-			if predicate.Table == table && predicate.Type == mssqlschema.Filter {
-				filter = predicate.Invocation()
-			}
+	}
+	var directives []annotation.EncodedDirective
+	for _, predicate := range mssqlschema.SortedPredicates(policy.Predicates) {
+		if predicate.Table != table || predicate.Type != mssqlschema.Block {
+			continue
 		}
-		written := 0
-		for _, predicate := range mssqlschema.SortedPredicates(policy.Predicates) {
-			if predicate.Table != table || predicate.Type != mssqlschema.Block {
-				continue
-			}
-			command, sayable := blockCommands[predicate.Operation]
-			if !sayable {
-				return nil, fmt.Errorf("%w: Go annotations cannot declare the %s block predicate of security policy %s",
-					ptaherr.ErrUnsupportedFeature, predicate.Operation, object.Ref)
-			}
-			directives = append(directives, policyAnnotation(name, tableName, at, command, filter, predicate.Invocation(), targets))
-			filter = ""
-			written++
+		command, sayable := blockCommands[predicate.Operation]
+		if !sayable {
+			return nil, fmt.Errorf("%w: Go annotations cannot declare the %s block predicate of security policy %s",
+				ptaherr.ErrUnsupportedFeature, predicate.Operation, ref)
 		}
-		if written == 0 {
-			directives = append(directives, policyAnnotation(name, tableName, at, "", filter, "", targets))
-		}
+		directives = append(directives, policyAnnotation(name, tableName, at, command, filter, predicate.Invocation(), targets))
+		filter = ""
+	}
+	if len(directives) == 0 {
+		directives = append(directives, policyAnnotation(name, tableName, at, "", filter, "", targets))
 	}
 	return directives, nil
 }
