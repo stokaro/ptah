@@ -44,6 +44,12 @@ var keyNullability = descriptortable.New(func(described descriptor.Dialect) desc
 	}
 })
 
+// primaryKeyNames reports whether the target's description retains a
+// primary key name.
+var primaryKeyNames = descriptortable.New(func(described descriptor.Dialect) bool {
+	return described.Conversion.PrimaryKeyNames
+})
+
 // primaryKeyImpliesNotNull reports whether the dialect makes a primary key
 // column NOT NULL on its own, which it does unless its descriptor says a key
 // column may hold NULL (descriptor.Comparison.PrimaryKeyNullable).
@@ -1078,7 +1084,7 @@ func (r *renderer) renderPrimaryKey(slot ownerSlot, table schemamodel.Table, fie
 		return
 	}
 	columns := primaryKeyColumns(table, fields)
-	if table.PrimaryKeyName != "" && !table.PrimaryKeyServerNamed {
+	if primaryKeyNames.Get(r.dialect) && table.PrimaryKeyName != "" && !table.PrimaryKeyServerNamed {
 		r.linef(`  primary_key %s {`, quote(table.PrimaryKeyName))
 	} else {
 		r.line("  primary_key {")
