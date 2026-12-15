@@ -597,9 +597,9 @@ jobs:
       # the container connects to the host's port 1433 by the bridge gateway,
       # so the port mapping and the server are measured together. A running
       # container, or a port the proxy already accepts, is not yet a server
-      # that answers. The first successful docker run gives readiness its full
-      # startup budget even if the image pull was slow. A retry starts with at
-      # least a minute left.
+      # that answers. Start the readiness timer after the first container
+      # starts, so a slow image pull leaves the full budget available. A retry
+      # starts with at least a minute left.
       - name: Start SQL Server
         run: |
           password='P@ssw0rd-ptah-2026'
