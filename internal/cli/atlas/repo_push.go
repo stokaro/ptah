@@ -42,29 +42,35 @@ func (o *repoPushOptions) register(flags *pflag.FlagSet) {
 	flags.DurationVar(&o.lockTimeout, "lock-timeout", 10*time.Second, "Maximum time to wait for the dev database lock")
 }
 
+type repoPushDestination struct {
+	reference atlasregistry.Reference
+	report    *template.Template
+	plainHTTP bool
+}
+
 func (o repoPushOptions) resolve(
 	cmd *cobra.Command, name string, storage *projectconfig.RepoStorage,
-) (atlasregistry.Reference, *template.Template, bool, error) {
+) (repoPushDestination, error) {
 	plainHTTP, err := atlasregistry.PlainHTTP.Resolve()
 	if err != nil {
-		return atlasregistry.Reference{}, nil, false, err
+		return repoPushDestination{}, err
 	}
 	repository, suffix, hasSuffix := strings.Cut(name, ":")
 	if strings.TrimSpace(repository) == "" || strings.ContainsAny(repository, "?#@") || strings.HasPrefix(repository, "/") {
-		return atlasregistry.Reference{}, nil, false, fmt.Errorf("expected a repository name with an optional :tag")
+		return repoPushDestination{}, fmt.Errorf("expected a repository name with an optional :tag")
 	}
 	if hasSuffix && suffix == "" {
-		return atlasregistry.Reference{}, nil, false, fmt.Errorf("repository tag cannot be empty")
+		return repoPushDestination{}, fmt.Errorf("repository tag cannot be empty")
 	}
 	if hasSuffix && cmd.Flags().Changed("tag") {
-		return atlasregistry.Reference{}, nil, false, fmt.Errorf("set the tag in the repository name or with --tag")
+		return repoPushDestination{}, fmt.Errorf("set the tag in the repository name or with --tag")
 	}
 	tag := o.tag
 	if hasSuffix {
 		tag = suffix
 	}
 	if cmd.Flags().Changed("tag") && strings.TrimSpace(tag) == "" {
-		return atlasregistry.Reference{}, nil, false, fmt.Errorf("--tag cannot be empty")
+		return repoPushDestination{}, fmt.Errorf("--tag cannot be empty")
 	}
 	reference := atlasregistry.Scheme + repository
 	if tag != "" {
@@ -72,14 +78,14 @@ func (o repoPushOptions) resolve(
 	}
 	destination, err := atlasregistry.ResolveIn(reference, repoStorage(storage))
 	if err != nil {
-		return atlasregistry.Reference{}, nil, false, err
+		return repoPushDestination{}, err
 	}
 	format := o.format
 	if !cmd.Flags().Changed("format") {
 		format = "Pushed {{.URL}}\n"
 	}
 	report, err := template.New("push receipt").Option("missingkey=error").Parse(format)
-	return destination, report, plainHTTP, err
+	return repoPushDestination{reference: destination, report: report, plainHTTP: plainHTTP}, err
 }
 
 type repoPushReceipt struct {
@@ -115,7 +121,7 @@ func newAtlasMigratePushCommand() *cobra.Command {
 				return cmdutil.Fail(cmd, err)
 			}
 			defer closeAtlasProject(&project, &runErr)
-			ref, report, plainHTTP, err := options.resolve(cmd, args[0], project.Migration.Repo)
+			destination, err := options.resolve(cmd, args[0], project.Migration.Repo)
 			if err != nil {
 				return cmdutil.Fail(cmd, err)
 			}
@@ -150,17 +156,17 @@ func newAtlasMigratePushCommand() *cobra.Command {
 					return cmdutil.Fail(cmd, err)
 				}
 			}
-			client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: plainHTTP, Backups: ref.Backups})
+			client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: destination.plainHTTP, Backups: destination.reference.Backups})
 			if err != nil {
 				return cmdutil.Fail(cmd, err)
 			}
-			result, err := migrationartifact.Push(cmd.Context(), client, ref.Location, snapshot, migrationartifact.PushOptions{
+			result, err := migrationartifact.Push(cmd.Context(), client, destination.reference.Location, snapshot, migrationartifact.PushOptions{
 				DirFormat: migrationfile.DirFormatAuto,
 			})
 			if err != nil {
 				return cmdutil.Fail(cmd, err)
 			}
-			return writeRepoPushReceipt(cmd.OutOrStdout(), report, ref, result, "")
+			return writeRepoPushReceipt(cmd.OutOrStdout(), destination.report, destination.reference, result, "")
 		},
 	}
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.ExactArgs(1))
@@ -193,21 +199,21 @@ func newAtlasSchemaPushCommand() *cobra.Command {
 			if err != nil {
 				return cmdutil.Fail(cmd, err)
 			}
-			ref, report, plainHTTP, err := options.resolve(cmd, args[0], config.Schema.Repo.Storage)
+			destination, err := options.resolve(cmd, args[0], config.Schema.Repo.Storage)
 			if err != nil {
 				return cmdutil.Fail(cmd, err)
 			}
-			annotations := map[string]string{}
+			annotations := make(map[string]string)
 			if description != "" {
 				annotations["org.opencontainers.image.description"] = description
 			}
-			result, err := pushAtlasSchema(cmd, config, options, urls, schemas, ref.Location, schemaartifact.PushOptions{
-				Version: version, GeneratedVersion: true, PlainHTTP: plainHTTP, Backups: ref.Backups, Annotations: annotations,
+			result, err := pushAtlasSchema(cmd, config, options, urls, schemas, destination.reference.Location, schemaartifact.PushOptions{
+				Version: version, GeneratedVersion: true, PlainHTTP: destination.plainHTTP, Backups: destination.reference.Backups, Annotations: annotations,
 			})
 			if err != nil {
 				return cmdutil.Fail(cmd, err)
 			}
-			return writeRepoPushReceipt(cmd.OutOrStdout(), report, ref, result.PushResult, result.Version)
+			return writeRepoPushReceipt(cmd.OutOrStdout(), destination.report, destination.reference, result.PushResult, result.Version)
 		},
 	}
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.ExactArgs(1))
