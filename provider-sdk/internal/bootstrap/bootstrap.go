@@ -97,8 +97,8 @@ func ValidateEnvironment(entries []string) error {
 }
 
 // Options select the executable a host launches. The caller has validated
-// them: the path is absolute, the checksum is a SHA-256 digest, and the
-// environment holds no reserved name.
+// them: the path is absolute, the checksum is a SHA-256 digest or nil for an
+// explicitly unpinned launch, and the environment holds no reserved name.
 type Options struct {
 	Executable  string
 	Checksum    []byte
@@ -134,15 +134,19 @@ func Start(ctx context.Context, options Options) (*Process, error) {
 	}
 	life, cancelLife := context.WithCancel(context.Background())
 	stopCancel := context.AfterFunc(ctx, cancelLife)
-	command := exec.CommandContext(life, options.Executable) // #nosec G204 -- the caller explicitly authorizes an absolute, checksum-pinned executable
+	command := exec.CommandContext(life, options.Executable) // #nosec G204 -- the caller explicitly authorizes this absolute executable path
 	command.Dir = directory
 	command.Env = append(slices.Clone(options.Environment), ParentEnvironment+"="+strconv.Itoa(os.Getpid()))
 	launched := &Process{stopCancel: stopCancel, cancel: cancelLife}
+	var pin *plugin.SecureConfig
+	if options.Checksum != nil {
+		pin = &plugin.SecureConfig{Checksum: options.Checksum, Hash: sha256.New()}
+	}
 	launched.client = plugin.NewClient(&plugin.ClientConfig{
 		HandshakeConfig: Handshake,
 		Plugins:         map[string]plugin.Plugin{ServiceName: &Binding{}},
 		Cmd:             command, AllowedProtocols: []plugin.Protocol{plugin.ProtocolGRPC},
-		SecureConfig: &plugin.SecureConfig{Checksum: options.Checksum, Hash: sha256.New()},
+		SecureConfig: pin,
 		AutoMTLS:     true, SkipHostEnv: true, StartTimeout: options.Timeout,
 		Logger: hclog.NewNullLogger(), SyncStdout: io.Discard, SyncStderr: io.Discard,
 		GRPCDialOptions: options.DialOptions,

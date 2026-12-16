@@ -34,6 +34,10 @@ type Options struct {
 	SHA256           string
 	ProviderID       string
 	RequiredFeatures []string
+	// AllowUnpinned permits an empty SHA256 for an explicitly trusted
+	// executable path. A nonempty SHA256 must still be a valid digest and
+	// match the executable before launch.
+	AllowUnpinned bool
 	// Environment is an explicit allowlist of name=value entries. It must not
 	// include credentials; connection credentials belong to Open requests.
 	Environment []string
@@ -293,6 +297,9 @@ func validateOptions(options Options) ([]byte, error) {
 	}
 	if err := provider.ValidateHostFeatures(options.HostFeatures); err != nil {
 		return nil, err
+	}
+	if options.AllowUnpinned && options.SHA256 == "" {
+		return nil, nil
 	}
 	checksum, err := hex.DecodeString(options.SHA256)
 	if err != nil || len(checksum) != sha256.Size {
