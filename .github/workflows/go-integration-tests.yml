@@ -680,7 +680,7 @@ jobs:
           docker run --detach --name ptah-postgres-profile-wal \
             --publish 5549:5432 \
             --env POSTGRES_USER=ptah_user --env POSTGRES_PASSWORD=ptah_password --env POSTGRES_DB=ptah_test \
-            postgres:18 -c shared_preload_libraries=pg_stat_statements
+            postgres:19 -c shared_preload_libraries=pg_stat_statements
 
       # Object storage emulators for the artifact backends. Each takes server
       # arguments, which a service container cannot pass. SeaweedFS answers
