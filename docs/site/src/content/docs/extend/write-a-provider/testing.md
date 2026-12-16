@@ -32,7 +32,8 @@ the executable driven through the SDK client, and the executable driven by a
 `ptah` binary. The examples below come from the
 [minimal provider example (latest development source)](https://github.com/stokaro/ptah/blob/master/examples/minimal-provider/README.md)
 that [Build a minimal provider](../tutorial/) builds. You need a provider
-module of your own built with the SDK.
+module of your own built with the SDK. If you use another language, start with
+[testing an executable directly](#test-an-executable-from-another-language).
 
 ## What a passing provider does
 
@@ -318,20 +319,35 @@ func TestConformance(t *testing.T) {
 }
 ```
 
-A check that does not apply, such as transactions for a provider that offers
-none, is logged rather than skipped. Outside Go, or in a pipeline, the
-command runs the suite against an executable and prints the report as JSON:
+The report marks checks outside the provider's feature set as inapplicable.
+
+## Test an executable from another language
+
+Use the conformance runner with any provider executable that implements the
+[authenticated bootstrap](../another-language/). This command assumes
+you are in the example repository and have built its Python executable.
+Supply a disposable database so the suite can test reads, locks, and changes.
 
 ```bash
-go run ptah.run/provider-sdk/cmd/ptah-provider-conformance \
-  -executable ./ptah-tutorial-provider -provider-id example.com/ptah-tutorial-provider -json
+go install ptah.run/provider-sdk/cmd/ptah-provider-conformance@v0.50.0
+test_dir=$(mktemp -d)
+PTAH_CONFORMANCE_ADDRESS="polyglot://$test_dir/check.db" \
+  ptah-provider-conformance -executable "$PWD/build/python/ptah-provider-python" \
+  -provider-id github.com/stokaro/ptah-provider-examples/python -engine polyglot \
+  -fixtures fixtures.json -json
 ```
 
-The command reads the address of a live database from
-`PTAH_CONFORMANCE_ADDRESS` and the canary address from
-`PTAH_CONFORMANCE_CREDENTIAL_ADDRESS`, and the rest from `-fixtures`, a JSON
-file of protocol messages. It exits 1 when a check failed. Run the offline
-part with your unit tests and the live part where your live tests run.
+If `ptah-provider-conformance` is unavailable, add Go's binary installation
+directory to `PATH`. The runner reads the database address from
+`PTAH_CONFORMANCE_ADDRESS`, an optional credential canary address from
+`PTAH_CONFORMANCE_CREDENTIAL_ADDRESS`, and the requests and changes from
+`-fixtures`. Pass `-sha256` to verify a known digest before launch. The runner
+exits 1 when a check fails. Confirm the live checks show `passed` when you
+expect their features to run. Remove the disposable database directory after
+you finish checking the report.
+
+The [example repository](https://github.com/stokaro/ptah-provider-examples)
+keeps the fixture file and automates the same checks for all five languages.
 
 ## Drive the provider through Ptah
 

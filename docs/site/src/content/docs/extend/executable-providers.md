@@ -966,6 +966,15 @@ request rather than process arguments. Ptah starts the provider in its own
 working directory, so a relative file address, such as `duckdb://./app.db` for
 an engine that runs inside the provider, names the file it names for Ptah.
 
+For an interpreted language, build a standalone executable for the host
+platform. A packed Python application or a Node.js single executable
+application includes its application and runtime in the file that `sha256`
+covers. If you use an executable script or launcher, its digest covers
+that file alone. Any interpreter, script, package, or shared library loaded
+from a separate file is outside that digest. The
+[examples in other languages](../write-a-provider/another-language/)
+show how to package and pin each executable.
+
 Pass `--provider-config providers.json` on each supported command. This flag has
 no environment-variable binding. Ptah does not discover providers from `PATH` or
 the current directory. Conflicting engine names or URL aliases are errors, even

@@ -292,6 +292,7 @@ export const sidebar = [
         label: 'Write a provider',
         items: [
           { slug: 'extend/write-a-provider/tutorial' },
+          { slug: 'extend/write-a-provider/another-language' },
           { slug: 'extend/write-a-provider/architecture' },
           { slug: 'extend/write-a-provider/models-and-planning' },
           { slug: 'extend/write-a-provider/ydb-walkthrough' },

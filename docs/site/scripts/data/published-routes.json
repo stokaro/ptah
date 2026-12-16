@@ -76,6 +76,7 @@
   "/extend/providers/ydb/yql-reference/",
   "/extend/public-api/",
   "/extend/query-builder/",
+  "/extend/write-a-provider/another-language/",
   "/extend/write-a-provider/architecture/",
   "/extend/write-a-provider/models-and-planning/",
   "/extend/write-a-provider/release/",
