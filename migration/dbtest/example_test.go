@@ -251,11 +251,11 @@ func ExampleProfileOptions_Check() {
 		Limits: dbtest.ProfileLimits{FailOnRewrite: true, MaxBlocking: new(100 * time.Millisecond)},
 	}
 
-	err := profile.Check("mysql://root@localhost:3306/shop", cases)
+	err := profile.Check("clickhouse://localhost:9000/shop", cases)
 	fmt.Println(errors.Is(err, dbtest.ErrProfileRefused))
 	fmt.Println(err)
 
 	// Output:
 	// true
-	// cannot profile this run: profiling measures PostgreSQL only, and the test database is mysql
+	// cannot profile this run: profiling has no collector for clickhouse
 }

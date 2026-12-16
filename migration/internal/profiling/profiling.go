@@ -189,6 +189,29 @@ type Collector interface {
 	Close() error
 }
 
+// SpaceObserver samples disk use attributable to the test database.
+type SpaceObserver interface {
+	// DatabaseBytes reads the size of the case database at this instant.
+	DatabaseBytes(context.Context) (int64, error)
+	// TemporaryBytes reads visible temporary files owned by case sessions.
+	TemporaryBytes(context.Context) (int64, error)
+}
+
+// WALCounter is a per-database statement counter and its continuity markers.
+type WALCounter struct {
+	Bytes   int64
+	Evicted int64
+	Epoch   string
+}
+
+// WALObserver records WAL emitted by tracked statements in the case database.
+type WALObserver interface {
+	// EnableWAL prepares the case-local views for the counter.
+	EnableWAL(ctx context.Context) ([]string, error)
+	// WAL reads the counter and evidence of resets or evictions.
+	WAL(context.Context) (WALCounter, error)
+}
+
 // Service opens the collector of one dialect.
 type Service struct {
 	// Dialect is the canonical dialect name, as platform.NormalizeDialect

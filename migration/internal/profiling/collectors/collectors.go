@@ -6,13 +6,18 @@ package collectors
 import (
 	"ptah.run/core/platform"
 	"ptah.run/migration/internal/profiling"
+	"ptah.run/migration/internal/profiling/mysqlprofile"
 	"ptah.run/migration/internal/profiling/pgprofile"
+	"ptah.run/migration/internal/profiling/sqlserverprofile"
 )
 
 // All returns every built-in collector. Each call returns a new slice.
 func All() []profiling.Service {
 	return []profiling.Service{
 		{Dialect: pgprofile.Dialect, Open: pgprofile.Open, CheckServer: pgprofile.CheckServer},
+		{Dialect: sqlserverprofile.Dialect, Open: sqlserverprofile.Open, CheckServer: sqlserverprofile.CheckServer},
+		{Dialect: platform.MySQL, Open: mysqlprofile.OpenMySQL, CheckServer: mysqlprofile.CheckServer},
+		{Dialect: platform.MariaDB, Open: mysqlprofile.OpenMariaDB, CheckServer: mysqlprofile.CheckServer},
 	}
 }
 

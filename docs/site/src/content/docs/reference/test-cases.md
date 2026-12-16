@@ -54,7 +54,8 @@ describes what they measure.
 | `--profile-fail-on-rewrite` | Fail a case whose profiled step made the server announce a table rewrite | Off |
 | `--profile-fail-on-storage-change` | Fail a case whose profiled step gave a table, its TOAST relation or an index that existed before the step new storage | Off |
 | `--profile-max-growth` | Fail a case whose profiled step grew stored size by more than this, such as `64MiB` or `500MB` | No limit |
-| `--profile-require` | Repeatable `locks`, `rewrites`, `storage`, `sizes` or `all`: fail a case whose profiled step could not fully measure the metric | Nothing required |
+| `--profile-require` | Repeatable metric name or `all`. Fail a case whose profiled step could not fully measure the metric | Nothing required |
+| `--profile-baseline` | Prior JSON test report with matching profiled cases | — |
 
 The profiling flags read no environment variable. A `--profile-*` flag without
 `--profile` is refused. `ptah-compat migrate test` and `schema test` refuse
@@ -416,7 +417,7 @@ names its version. The profiler is tested on PostgreSQL 13, 14, 15, 16, 17, 18
 and 19. [Profile a migration](../../testing/profile-migrations/) walks through a
 run. These rules decide what a run does and what it reports:
 
-- **Target.** `--db-url` names a PostgreSQL server, and the run creates a
+- **Target.** `--db-url` names a server with a profile collector, and the run creates a
   database for each case on it, runs the cases one at a time, and drops each
   database afterward, including after a failure or an interruption. The drop
   ends any other session still connected to the case's database. When it
@@ -426,7 +427,7 @@ run. These rules decide what a run does and what it reports:
   interruption, carries the warnings of the cases that ran in its error
   message. The database `--db-url` names is never
   instrumented. A run without `--db-url`, a
-  non-PostgreSQL URL, and a run where no selected case marks a step are refused
+  URL for an engine without a collector, and a run where no selected case marks a step are refused
   before anything connects. A role with neither `CREATEDB` nor `SUPERUSER` is
   refused before the first case's database is created, and the message names
   the role.
@@ -477,6 +478,11 @@ run. These rules decide what a run does and what it reports:
 - **Sizes.** Heap, index and TOAST bytes of every user table, before and after
   the step. The growth is the stored-size difference, not the peak during the
   step.
+
+PostgreSQL also reports sampled peak database and temporary space. PostgreSQL
+18 can report WAL volume for tracked statements when the server preloads
+`pg_stat_statements`. See [engine coverage](../../testing/profile-migrations/#engine-coverage)
+for the scope of MySQL, MariaDB and SQL Server observations.
 
 Every metric reports one of the states `measured`, `partial`, `unavailable`,
 `unsupported`, or `failed`, with a reason when it is not `measured`. A metric

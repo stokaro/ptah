@@ -81,8 +81,8 @@ func TestOptions_FailurePath(t *testing.T) {
 			wantErr: `--profile-max-blocking: time: invalid duration "soon"`},
 		{name: "a size without a number", args: []string{"--profile", "--profile-max-growth", "MiB"},
 			wantErr: `--profile-max-growth: "": want a byte count .*`},
-		{name: "an unknown metric", args: []string{"--profile", "--profile-require", "wal"},
-			wantErr: `--profile-require: unknown metric "wal": want locks, rewrites, storage, sizes or all`},
+		{name: "an unknown metric", args: []string{"--profile", "--profile-require", "runtime"},
+			wantErr: `--profile-require: unknown metric "runtime": want locks, rewrites, storage, sizes, peak-space, temporary-space, wal or all`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

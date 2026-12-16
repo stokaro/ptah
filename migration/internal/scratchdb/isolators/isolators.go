@@ -12,6 +12,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/migration/internal/scratchdb/pgscratch"
 	"ptah.run/migration/internal/scratchdb/sqlitescratch"
+	"ptah.run/migration/internal/scratchdb/sqlserverscratch"
 )
 
 // Service gives a case of one dialect a database of its own.
@@ -45,5 +46,6 @@ type Removal struct {
 func Removals() []Removal {
 	return []Removal{
 		{Dialect: pgscratch.Dialect, Drop: pgscratch.Drop},
+		{Dialect: sqlserverscratch.Dialect, Drop: sqlserverscratch.Drop},
 	}
 }

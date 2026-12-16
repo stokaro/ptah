@@ -24,6 +24,31 @@ func Open(ctx context.Context, ref Reference) (*Target, error) {
 	if ref.Path() == "" {
 		return nil, fmt.Errorf("%w: %s names a bucket and no repository path", ErrInvalidReference, ref)
 	}
+	bucket, err := openBucket(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	return NewTarget(bucket, ref.Path()), nil
+}
+
+// ReadObject reads one bounded object through the same provider client as
+// an artifact repository. The reference path is the complete object key.
+func ReadObject(ctx context.Context, ref Reference, maxBytes int64) ([]byte, error) {
+	if ref.Path() == "" || ref.Selector() != "" {
+		return nil, fmt.Errorf("%w: %s must name an object key without a selector", ErrInvalidReference, ref)
+	}
+	bucket, err := openBucket(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	data, err := bucket.Get(ctx, ref.Path(), maxBytes)
+	if err != nil {
+		return nil, fmt.Errorf("read object %s: %w", ref, err)
+	}
+	return data, nil
+}
+
+func openBucket(ctx context.Context, ref Reference) (Bucket, error) {
 	var (
 		bucket Bucket
 		err    error
@@ -41,5 +66,5 @@ func Open(ctx context.Context, ref Reference) (*Target, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", ref, err)
 	}
-	return NewTarget(bucket, ref.Path()), nil
+	return bucket, nil
 }

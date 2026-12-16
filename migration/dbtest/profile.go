@@ -48,6 +48,10 @@ type ProfileOptions struct {
 	Require []ProfileMetric
 	// Limits fail a case whose profiled step exceeds them.
 	Limits ProfileLimits
+	// Baseline is a prior JSON test report that supplies profiles to compare
+	// by case name. A comparison requires equal prepared data and sampling
+	// settings. A nil baseline leaves comparison disabled.
+	Baseline *Report
 }
 
 // ProfileLimits are the thresholds a CI job fails on. A nil field sets no
@@ -90,11 +94,17 @@ const (
 	// MetricSizes is the stored size of every relation before and after the
 	// step.
 	MetricSizes ProfileMetric = "sizes"
+	// MetricPeakSpace is the highest sampled size of the case database.
+	MetricPeakSpace ProfileMetric = "peak-space"
+	// MetricTemporarySpace is the highest sampled size of attributable temporary files.
+	MetricTemporarySpace ProfileMetric = "temporary-space"
+	// MetricWAL is the volume of log records that the measured step generated.
+	MetricWAL ProfileMetric = "wal"
 )
 
 // ProfileMetrics returns every metric a profile reports, in report order.
 func ProfileMetrics() []ProfileMetric {
-	return []ProfileMetric{MetricLocks, MetricRewrites, MetricStorage, MetricSizes}
+	return []ProfileMetric{MetricLocks, MetricRewrites, MetricStorage, MetricSizes, MetricPeakSpace, MetricTemporarySpace, MetricWAL}
 }
 
 // MetricState says how much of a metric a profile measured. Only
@@ -130,6 +140,8 @@ type CaseProfile struct {
 	// Violations lists every limit and requirement the case broke. A case
 	// with any violation fails.
 	Violations []ProfileViolation `json:"violations,omitempty"`
+	// Comparison describes the difference from a saved profile of this case.
+	Comparison *ProfileComparison `json:"comparison,omitempty"`
 }
 
 // ProfileEnvironment describes the server a profile was taken on and how it
@@ -224,11 +236,22 @@ type StepProfile struct {
 	ElapsedNS int64 `json:"elapsed_ns"`
 	// Statements lists the migration statements the step executed, in order,
 	// when it ran migrations.
-	Statements []StatementProfile `json:"statements,omitempty"`
-	Locks      LockProfile        `json:"locks"`
-	Rewrites   RewriteProfile     `json:"rewrites"`
-	Storage    StorageProfile     `json:"storage"`
-	Sizes      SizeProfile        `json:"sizes"`
+	Statements     []StatementProfile `json:"statements,omitempty"`
+	Locks          LockProfile        `json:"locks"`
+	Rewrites       RewriteProfile     `json:"rewrites"`
+	Storage        StorageProfile     `json:"storage"`
+	Sizes          SizeProfile        `json:"sizes"`
+	PeakSpace      *ByteProfile       `json:"peak_space,omitempty"`
+	TemporarySpace *ByteProfile       `json:"temporary_space,omitempty"`
+	WAL            *ByteProfile       `json:"wal,omitempty"`
+}
+
+// ByteProfile reports an attributable byte count or the reason it is missing.
+// Sampled peaks are lower bounds on the peak reached between samples.
+type ByteProfile struct {
+	State  MetricState `json:"state"`
+	Reason string      `json:"reason,omitempty"`
+	Bytes  *int64      `json:"bytes,omitempty"`
 }
 
 // StatementProfile is one migration statement a profiled step executed.
@@ -445,18 +468,18 @@ func (o *ProfileOptions) Check(dbURL string, cases []Case) error {
 	}
 	if strings.TrimSpace(dbURL) == "" {
 		return fmt.Errorf(
-			"%w: profiling needs a PostgreSQL server to create each case's database on, "+
+			"%w: profiling needs a server with a collector to create each case's database on, "+
 				"and the default ephemeral test database is SQLite", ErrProfileRefused)
 	}
 	// The dialect reader names the URL it reads --dev-url, which is not the
 	// flag a test run takes, so its refusal is restated here.
 	dialect, err := atlasurl.DialectFromURL(dbURL)
 	if err != nil {
-		return fmt.Errorf("%w: profiling measures PostgreSQL only, and the test database URL %s names no engine Ptah knows",
+		return fmt.Errorf("%w: profiling has no collector, and the test database URL %s names no engine Ptah knows",
 			ErrProfileRefused, dburldisplay.Format(dbURL))
 	}
 	if _, found := collectors.Lookup(dialect); !found {
-		return fmt.Errorf("%w: profiling measures PostgreSQL only, and the test database is %s",
+		return fmt.Errorf("%w: profiling has no collector for %s",
 			ErrProfileRefused, dialect)
 	}
 	if !slices.ContainsFunc(cases, caseProfilesAStep) {

@@ -207,7 +207,7 @@ func (d *Dataset) Plan(ctx context.Context, tx *sql.Tx, engine Engine, shapes ma
 // columns: a sequence does not roll back with the transaction, so it moves
 // last.
 func (p *Plan) Load(ctx context.Context, tx *sql.Tx, engine Engine) (Record, error) {
-	record := Record{Manifest: p.dataset.path, SHA256: p.dataset.sha256, Seed: p.dataset.seed}
+	record := Record{Manifest: p.dataset.path, SHA256: p.dataset.sha256, SnapshotSHA256: p.dataset.archiveDigest, Seed: p.dataset.seed}
 	for _, table := range p.tables {
 		if err := table.load(ctx, tx, engine); err != nil {
 			return Record{}, fmt.Errorf("load table %s: %w", table.shape.Name, err)

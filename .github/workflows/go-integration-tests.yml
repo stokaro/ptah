@@ -674,6 +674,14 @@ jobs:
             yugabytedb/yugabyte:2026.1.2.0-b137 \
             bash -lc 'ip=$(hostname -i); ip=${ip%% *}; exec bin/yugabyted start --daemon=false --advertise_address=$ip --ui=false'
 
+      - name: Start PostgreSQL statement WAL test server
+        run: |
+          # renovate: datasource=docker depName=postgres
+          docker run --detach --name ptah-postgres-profile-wal \
+            --publish 5549:5432 \
+            --env POSTGRES_USER=ptah_user --env POSTGRES_PASSWORD=ptah_password --env POSTGRES_DB=ptah_test \
+            postgres:18 -c shared_preload_libraries=pg_stat_statements
+
       # Object storage emulators for the artifact backends. Each takes server
       # arguments, which a service container cannot pass. SeaweedFS answers
       # the S3 API; its volume size limit keeps the buckets a run creates
@@ -736,7 +744,8 @@ jobs:
             --env MARIADB_ROOT_PASSWORD=root_password \
             --publish 3322:3306 \
             mariadb:11.8 \
-            --lower-case-table-names=1
+            --lower-case-table-names=1 --performance-schema=ON \
+            --performance-schema-instrument=wait/lock/metadata/sql/mdl=ON
 
       # A MySQL server started with --partial-revokes=ON, under which a
       # database grant reads "%" and "_" as the characters themselves. The
@@ -1213,6 +1222,7 @@ jobs:
           # PostgreSQL 13, with an account that creates roles.
           POSTGRES_13_TEST_URL: "postgres://ptah_user:ptah_password@localhost:5437/ptah_test?sslmode=disable"
           POSTGRES_TEST_URL: "postgres://ptah_user:ptah_password@localhost:5432/ptah_test?sslmode=disable"
+          POSTGRES_PROFILE_WAL_TEST_URL: "postgres://ptah_user:ptah_password@localhost:5549/ptah_test?sslmode=disable"
           POSTGRES_URL: "postgres://ptah_user:ptah_password@localhost:5432/ptah_test?sslmode=disable"
           TEST_DATABASE_URL: "postgres://ptah_user:ptah_password@localhost:5432/ptah_test?sslmode=disable"
           TEST_DB_URL: "postgres://ptah_user:ptah_password@localhost:5432/ptah_test?sslmode=disable"

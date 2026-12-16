@@ -32,9 +32,11 @@ const sampleTimeout = 10 * time.Second
 // database is dropped, because a session still connected to a database keeps
 // the server from dropping it.
 type caseProfiler struct {
-	options   *ProfileOptions
-	collector profiling.Collector
-	profile   CaseProfile
+	walObserver profiling.WALObserver
+	walState    measurementState
+	options     *ProfileOptions
+	collector   profiling.Collector
+	profile     CaseProfile
 
 	// rewriteState and rewriteReason are what the recorder install decided
 	// for every step of the case.
@@ -58,7 +60,7 @@ func openCaseProfiler(ctx context.Context, options *ProfileOptions, url string) 
 	}
 	service, found := collectors.Lookup(dialect)
 	if !found {
-		return nil, fmt.Errorf("%w: profiling measures PostgreSQL only, and the test database is %s",
+		return nil, fmt.Errorf("%w: profiling has no collector for %s",
 			ErrProfileRefused, dialect)
 	}
 	collector, err := service.Open(ctx, url)
@@ -95,6 +97,7 @@ func openCaseProfiler(ctx context.Context, options *ProfileOptions, url string) 
 			"event trigger ptah_profile_table_rewrite",
 		}
 	}
+	p.enableWAL(ctx)
 	return p, nil
 }
 
@@ -105,6 +108,15 @@ func openCaseProfiler(ctx context.Context, options *ProfileOptions, url string) 
 func (p *caseProfiler) finish(result *CaseResult) {
 	p.finishUnprofiled()
 	p.profile.Violations = p.evaluate()
+	if p.options.Baseline != nil {
+		baseline := findBaselineProfile(p.options.Baseline, result.Name)
+		comparison, err := compareProfiles(baseline, &p.profile)
+		if err != nil {
+			p.profile.Violations = append(p.profile.Violations, ProfileViolation{Rule: "compare profile", Cause: err.Error()})
+		} else {
+			p.profile.Comparison = comparison
+		}
+	}
 	if len(p.profile.Violations) > 0 {
 		result.Passed = false
 		result.ProfileFailed = true
@@ -203,7 +215,8 @@ const phaseBoundary = " .. "
 
 // lockSample is one lock sample and what the runner was doing around it.
 type lockSample struct {
-	sent, received time.Time
+	space, temporary byteSample
+	sent, received   time.Time
 	// during is the statement or step the sample was taken in. A sample
 	// whose request and response straddle a statement boundary names both.
 	during string
@@ -266,6 +279,7 @@ func (p *caseProfiler) measure(
 
 	before, beforeErr := p.collector.Relations(ctx)
 	mark, markErr := p.rewriteMark(ctx)
+	walStart, walErr := p.readWAL(ctx)
 
 	trace := &stepTrace{}
 	trace.setPhase(stepLabel)
@@ -310,7 +324,18 @@ func (p *caseProfiler) measure(
 	stepProfile.Locks = lockProfile(samples, before, ctx.Err())
 	stepProfile.Sizes = sizeProfile(before, after, sizesErr)
 	stepProfile.Storage = storageProfile(before, after, sizesErr)
+	if evidence, ok := p.collector.(profiling.RelationEvidence); ok {
+		if !evidence.RelationStorage() {
+			stepProfile.Storage = StorageProfile{State: MetricUnsupported, Reason: "the engine does not expose a stable storage identity"}
+		}
+		if !evidence.RelationSizes() {
+			stepProfile.Sizes = SizeProfile{State: MetricUnsupported, Reason: "the engine reports size estimates"}
+		}
+	}
 	stepProfile.Rewrites = p.rewriteProfile(finishCtx, mark, markErr, before, after)
+	stepProfile.PeakSpace = sampledPeak(samples, func(sample lockSample) byteSample { return sample.space }, ctx.Err())
+	stepProfile.TemporarySpace = sampledPeak(samples, func(sample lockSample) byteSample { return sample.temporary }, ctx.Err())
+	stepProfile.WAL = p.walProfile(finishCtx, walStart, walErr, stepProfile.Outcome)
 	p.profile.Steps = append(p.profile.Steps, stepProfile)
 	return passed, detail
 }
@@ -327,9 +352,11 @@ func (p *caseProfiler) rewriteMark(ctx context.Context) (int64, error) {
 // reach: a sample interrupted halfway leaves the observer session in a state
 // the next sample cannot trust.
 func (p *caseProfiler) sample(ctx context.Context, trace *stepTrace) lockSample {
+	sample := lockSample{}
+	sample.space, sample.temporary = p.sampleSpace(ctx)
 	sampleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sampleTimeout)
 	defer cancel()
-	sample := lockSample{sent: time.Now()}
+	sample.sent = time.Now()
 	phaseBefore := trace.currentPhase()
 	sample.locks, sample.err = p.collector.Locks(sampleCtx)
 	sample.received = time.Now()
@@ -338,6 +365,19 @@ func (p *caseProfiler) sample(ctx context.Context, trace *stepTrace) lockSample 
 		sample.during = phaseBefore + phaseBoundary + phaseAfter
 	}
 	return sample
+}
+
+func (p *caseProfiler) sampleSpace(ctx context.Context) (peak, temporary byteSample) {
+	observer, ok := p.collector.(profiling.SpaceObserver)
+	if !ok {
+		unsupported := byteSample{err: profiling.ErrUnsupported}
+		return unsupported, unsupported
+	}
+	sampleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sampleTimeout)
+	defer cancel()
+	peak.bytes, peak.err = observer.DatabaseBytes(sampleCtx)
+	temporary.bytes, temporary.err = observer.TemporaryBytes(sampleCtx)
+	return peak, temporary
 }
 
 // sampleUntil samples at the configured interval until stop closes. A sample
@@ -394,12 +434,14 @@ func lockProfile(samples []lockSample, before []profiling.Relation, interrupted 
 			}
 		}
 	}
-	existed := make(map[uint32]bool)
+	relationIDs := make(map[uint32]bool)
+	relationNames := make(map[string]bool)
 	for _, relation := range before {
-		existed[relation.ID] = true
+		relationIDs[relation.ID] = true
+		relationNames[relation.Name] = true
 	}
 	for _, key := range order {
-		profile.Locks = append(profile.Locks, lockSpans(samples, key, existed)...)
+		profile.Locks = append(profile.Locks, lockSpans(samples, key, relationIDs, relationNames)...)
 	}
 
 	profile.State = MetricMeasured
@@ -430,7 +472,7 @@ func afterStatement(during string) bool {
 }
 
 // lockSpans finds the continuous runs of samples that saw key.
-func lockSpans(samples []lockSample, key lockKey, existed map[uint32]bool) []ObservedLock {
+func lockSpans(samples []lockSample, key lockKey, existed map[uint32]bool, names map[string]bool) []ObservedLock {
 	var spans []ObservedLock
 	var open *ObservedLock
 	first, last, previousAbsent := -1, -1, -1
@@ -459,7 +501,7 @@ func lockSpans(samples []lockSample, key lockKey, existed map[uint32]bool) []Obs
 			open = &ObservedLock{
 				PID: lock.PID, LockType: lock.LockType, Relation: lock.RelationName, Mode: lock.Mode,
 				Granted: lock.Granted, BlocksWrites: lock.BlocksWrites,
-				Preexisting: lock.Relation != 0 && existed[lock.Relation],
+				Preexisting: lock.Relation != 0 && existed[lock.Relation] || lock.Relation == 0 && names[lock.RelationName],
 			}
 			first = i
 		}
@@ -663,14 +705,14 @@ func (p *caseProfiler) evaluate() []ProfileViolation {
 		if step.Name != "" {
 			label += " " + strconv.Quote(step.Name)
 		}
-		states := map[ProfileMetric]struct {
-			state  MetricState
-			reason string
-		}{
-			MetricLocks:    {step.Locks.State, step.Locks.Reason},
-			MetricRewrites: {step.Rewrites.State, step.Rewrites.Reason},
-			MetricStorage:  {step.Storage.State, step.Storage.Reason},
-			MetricSizes:    {step.Sizes.State, step.Sizes.Reason},
+		states := map[ProfileMetric]measurementState{
+			MetricLocks:          {step.Locks.State, step.Locks.Reason},
+			MetricRewrites:       {step.Rewrites.State, step.Rewrites.Reason},
+			MetricStorage:        {step.Storage.State, step.Storage.Reason},
+			MetricSizes:          {step.Sizes.State, step.Sizes.Reason},
+			MetricPeakSpace:      byteProfileState(step.PeakSpace),
+			MetricTemporarySpace: byteProfileState(step.TemporarySpace),
+			MetricWAL:            byteProfileState(step.WAL),
 		}
 		for _, metric := range ProfileMetrics() {
 			if got := states[metric]; p.options.required(metric) && got.state != MetricMeasured {

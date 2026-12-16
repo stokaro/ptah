@@ -36,6 +36,9 @@ func writeProfileText(b *strings.Builder, profile *CaseProfile) {
 	for _, violation := range profile.Violations {
 		fmt.Fprintf(b, "    LIMIT    %s: %s -- %s\n", violation.Step, violation.Rule, violation.Cause)
 	}
+	if profile.Comparison != nil {
+		b.WriteString(comparisonText(profile.Comparison))
+	}
 }
 
 func settingsText(settings map[string]string) string {
@@ -129,6 +132,9 @@ func writeStepProfileText(b *strings.Builder, step StepProfile) {
 	fmt.Fprintf(b, "      storage: %s%s\n", step.Storage.State, storageText(step.Storage))
 	sizes := step.Sizes
 	fmt.Fprintf(b, "      sizes: %s%s%s\n", sizes.State, reasonText(sizes.Reason), sizeTotalsText(sizes))
+	for _, metric := range stepSpaceMetrics(step) {
+		fmt.Fprintf(b, "      %s: %s\n", metric.name, byteProfileText(metric.profile))
+	}
 	if sizes.State != MetricMeasured {
 		return
 	}
@@ -136,10 +142,38 @@ func writeStepProfileText(b *strings.Builder, step StepProfile) {
 		fmt.Fprintf(b, "        %s: %s -> %s (%s)\n",
 			table.Table, relationBytesText(table.Before), relationBytesText(table.After), signedBytes(table.GrowthBytes))
 	}
+
 }
 
 // sizeTotalsText renders the totals of a measured size profile. A profile a
 // caller built without them renders none rather than failing the report.
+type namedByteProfile struct {
+	name    string
+	profile *ByteProfile
+}
+
+func stepSpaceMetrics(step StepProfile) []namedByteProfile {
+	var metrics []namedByteProfile
+	for _, metric := range []namedByteProfile{
+		{"peak space (sampled)", step.PeakSpace},
+		{"temporary space (sampled)", step.TemporarySpace},
+		{"WAL", step.WAL},
+	} {
+		if metric.profile != nil {
+			metrics = append(metrics, metric)
+		}
+	}
+	return metrics
+}
+
+func byteProfileText(profile *ByteProfile) string {
+	text := string(profile.State)
+	if profile.Bytes != nil {
+		text += ", " + formatBytes(*profile.Bytes)
+	}
+	return text + reasonText(profile.Reason)
+}
+
 func sizeTotalsText(sizes SizeProfile) string {
 	if sizes.State != MetricMeasured || sizes.BeforeBytes == nil || sizes.AfterBytes == nil || sizes.GrowthBytes == nil {
 		return ""
@@ -255,6 +289,14 @@ const profileCSS = `
 `
 
 var profileFuncs = template.FuncMap{
+	"comparison": comparisonText,
+	"spacemetrics": func(step StepProfile) []map[string]string {
+		var rows []map[string]string
+		for _, metric := range stepSpaceMetrics(step) {
+			rows = append(rows, map[string]string{"Name": metric.name, "Value": byteProfileText(metric.profile)})
+		}
+		return rows
+	},
 	"duration":       durationText,
 	"sizetotals":     sizeTotalsText,
 	"signed":         signedBytes,
@@ -277,7 +319,8 @@ const profileTemplate = `{{define "profile"}}<div class="profile">
 <h3>Preparation{{if .Preparation.Baseline}}, baseline migrate_to {{.Preparation.Baseline}}{{end}}</h3>
 <table>{{range .Preparation.Steps}}<tr><td>{{steplabel .Index .Name}}</td><td>{{.Kind}}</td><td>{{if .SHA256}}sha256:{{short .SHA256}}{{end}}{{if .Env}}env {{.Env}}{{end}}{{- /* */ -}}
 {{range .Files}} {{.Name}} sha256:{{short .SHA256}}{{end}}</td><td>{{if .RowsAffected}}{{.RowsAffected}} row(s) affected{{end}}</td></tr>{{with .Dataset -}}
-<tr><td></td><td>manifest {{.Manifest}}</td><td>sha256:{{short .SHA256}}, seed {{.Seed}}</td><td></td></tr>{{range .Tables}}<tr><td></td><td colspan="3">{{datasettable .}}</td></tr>{{end}}{{end}}{{end}}
+<tr><td></td><td>manifest {{.Manifest}}</td><td>sha256:{{short .SHA256}}, seed {{.Seed}}</td><td></td></tr>{{if .SnapshotSHA256}}<tr><td></td><td>snapshot</td><td>sha256:{{short .SnapshotSHA256}}</td><td></td></tr>{{end}}
+{{range .Tables}}<tr><td></td><td colspan="3">{{datasettable .}}</td></tr>{{end}}{{end}}{{end}}
 {{range .Preparation.Tables}}<tr><td>table {{.Table}}</td><td>{{.Rows}} row(s)</td><td>fingerprint {{.Fingerprint}}</td><td></td></tr>{{end}}</table>
 {{if .Preparation.ExcludedTables}}<div class="note">not fingerprinted, revision history: {{join .Preparation.ExcludedTables ", "}}</div>{{end}}
 {{if ne .Preparation.TablesState "measured"}}<div class="state">tables: {{.Preparation.TablesState}} -- {{.Preparation.TablesReason}}</div>{{end}}
@@ -294,8 +337,9 @@ const profileTemplate = `{{define "profile"}}<div class="profile">
 <div class="state">storage: {{.Storage.State}}{{storage .Storage}}</div>
 <div class="state">sizes: {{.Sizes.State}}{{if .Sizes.Reason}} ({{.Sizes.Reason}}){{end}}{{sizetotals .Sizes}}</div>
 {{if eq .Sizes.State "measured"}}<table>{{range .Sizes.Tables}}<tr><td>{{.Table}}</td><td>{{relbytes .Before}}</td><td>{{relbytes .After}}</td><td>{{signed .GrowthBytes}}</td></tr>{{end}}</table>{{end}}
+{{range spacemetrics .}}<div class="state">{{.Name}}: {{.Value}}</div>{{end}}
 {{end}}{{range .Violations}}<div class="violation">LIMIT {{.Step}}: {{.Rule}} -- {{.Cause}}</div>
-{{end}}</div>{{end}}`
+{{end}}{{if .Comparison}}<pre>{{comparison .Comparison}}</pre>{{end}}</div>{{end}}`
 
 // durationText renders a measured duration for a reader. The report keeps
 // nanoseconds; a tenth of a millisecond is finer than a sampled bound or a

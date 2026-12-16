@@ -34,13 +34,38 @@ type DatasetStep struct {
 	// Manifest is the manifest file's path, relative to the working
 	// directory. The files it names are relative to the manifest.
 	Manifest string `yaml:"manifest"`
+	// Snapshot names a ZIP containing dataset.yaml and its CSVs. The value
+	// is a local path or an S3, Google Cloud Storage, or Azure Blob Storage URL.
+	Snapshot string `yaml:"snapshot"`
 }
 
 func (s *DatasetStep) validate() error {
-	if strings.TrimSpace(s.Manifest) == "" {
-		return fmt.Errorf("dataset requires a manifest")
+	manifest, snapshot := strings.TrimSpace(s.Manifest), strings.TrimSpace(s.Snapshot)
+	switch {
+	case manifest == "" && snapshot == "":
+		return fmt.Errorf("dataset requires a manifest or snapshot")
+	case manifest != "" && snapshot != "":
+		return fmt.Errorf("dataset takes either a manifest or a snapshot")
 	}
 	return nil
+}
+
+func (s *DatasetStep) sourceKey() string {
+	if snapshot := strings.TrimSpace(s.Snapshot); snapshot != "" {
+		return "snapshot:" + snapshot
+	}
+	return "manifest:" + strings.TrimSpace(s.Manifest)
+}
+
+func (s *DatasetStep) pin(ctx context.Context) (dataset.Pin, error) {
+	if snapshot := strings.TrimSpace(s.Snapshot); snapshot != "" {
+		return dataset.PinSnapshot(ctx, snapshot)
+	}
+	opened, err := dataset.Open(strings.TrimSpace(s.Manifest))
+	if err != nil {
+		return dataset.Pin{}, err
+	}
+	return opened.Pin(), nil
 }
 
 // DatasetRecord identifies the data a dataset step loaded, with no value of
@@ -50,6 +75,8 @@ type DatasetRecord struct {
 	// digest of its bytes.
 	Manifest string `json:"manifest"`
 	SHA256   string `json:"sha256"`
+	// SnapshotSHA256 is the digest of the source ZIP, if present.
+	SnapshotSHA256 string `json:"snapshot_sha256,omitempty"`
 	// Seed selects the rows of a sampled table and drives every generator.
 	Seed   int64          `json:"seed"`
 	Tables []DatasetTable `json:"tables"`
@@ -92,7 +119,7 @@ type DatasetMask struct {
 // of each and lets its rows go, so a run holds the rows of one dataset at a
 // time. It returns nil for a run without a dataset step, which then runs
 // exactly as before.
-func openDatasets(dbURL string, cases []Case) (map[string]dataset.Pin, dataset.Engine, error) {
+func openDatasets(ctx context.Context, dbURL string, cases []Case) (map[string]dataset.Pin, dataset.Engine, error) {
 	var datasets map[string]dataset.Pin
 	var engine dataset.Engine
 	for caseIndex := range cases {
@@ -112,15 +139,15 @@ func openDatasets(dbURL string, cases []Case) (map[string]dataset.Pin, dataset.E
 				}
 				engine, datasets = found, make(map[string]dataset.Pin)
 			}
-			path := strings.TrimSpace(step.Dataset.Manifest)
+			path := step.Dataset.sourceKey()
 			if _, read := datasets[path]; read {
 				continue
 			}
-			opened, err := dataset.Open(path)
+			pin, err := step.Dataset.pin(ctx)
 			if err != nil {
 				return nil, nil, fmt.Errorf("%w: test case %q, %s: %s", ErrDatasetRefused, cases[caseIndex].Name, label, err.Error())
 			}
-			datasets[path] = opened.Pin()
+			datasets[path] = pin
 		}
 	}
 	return datasets, engine, nil
@@ -148,11 +175,11 @@ func datasetEngine(dbURL string) (dataset.Engine, error) {
 // runDataset reads the step's dataset again and loads it in one transaction.
 func (r *runner) runDataset(ctx context.Context, step *DatasetStep) (passed bool, detail string) {
 	r.lastDataset = nil
-	pin, read := r.datasets[strings.TrimSpace(step.Manifest)]
+	pin, read := r.datasets[step.sourceKey()]
 	if !read || r.datasetEngine == nil {
 		return false, "dataset failed: the run did not read this manifest"
 	}
-	loaded, err := dataset.Reopen(pin)
+	loaded, err := dataset.ReopenSource(ctx, pin)
 	var record dataset.Record
 	if err == nil {
 		// The loader composes its own statements, so it runs them in a
@@ -178,7 +205,7 @@ func (r *runner) runDataset(ctx context.Context, step *DatasetStep) (passed bool
 
 func datasetRecord(record dataset.Record) *DatasetRecord {
 	converted := &DatasetRecord{
-		Manifest: record.Manifest, SHA256: record.SHA256, Seed: record.Seed,
+		Manifest: record.Manifest, SHA256: record.SHA256, SnapshotSHA256: record.SnapshotSHA256, Seed: record.Seed,
 		Tables: make([]DatasetTable, 0, len(record.Tables)),
 	}
 	for _, table := range record.Tables {
