@@ -2441,6 +2441,21 @@ Read the columns as follows.
 
 </div>
 
+**`ptah-compat migrate push`**
+
+<div class="ptah-wide-table">
+
+| Flag | Type | Default | Environment variable | Notes |
+| --- | --- | --- | --- | --- |
+| `--dev-url` | `string` | — | `PTAH_DEV_URL` | — |
+| `--dir` | `string` | `file://migrations` | `PTAH_DIR` | — |
+| `--dir-format` | `string` | `atlas` | `PTAH_DIR_FORMAT` | — |
+| `--format` | `string` | — | `PTAH_FORMAT` | — |
+| `--lock-timeout` | `duration` | `10s` | `PTAH_LOCK_TIMEOUT` | — |
+| `--tag` | `string` | — | `PTAH_TAG` | — |
+
+</div>
+
 **`ptah-compat migrate rebase`**
 
 <div class="ptah-wide-table">
@@ -2717,6 +2732,23 @@ Read the columns as follows.
 | `--repo` | `string` | — | `PTAH_REPO` | — |
 | `--schema`, `-s` | `stringSlice` | — | `PTAH_SCHEMA` | — |
 | `--to` | `stringArray` | `[]` | `PTAH_TO` | — |
+
+</div>
+
+**`ptah-compat schema push`**
+
+<div class="ptah-wide-table">
+
+| Flag | Type | Default | Environment variable | Notes |
+| --- | --- | --- | --- | --- |
+| `--desc` | `string` | — | `PTAH_DESC` | — |
+| `--dev-url` | `string` | — | `PTAH_DEV_URL` | — |
+| `--format` | `string` | — | `PTAH_FORMAT` | — |
+| `--lock-timeout` | `duration` | `10s` | `PTAH_LOCK_TIMEOUT` | — |
+| `--schema`, `-s` | `stringSlice` | — | `PTAH_SCHEMA` | — |
+| `--tag` | `string` | — | `PTAH_TAG` | — |
+| `--url`, `-u` | `stringSlice` | `[]` | `PTAH_URL` | — |
+| `--version` | `string` | — | `PTAH_VERSION` | — |
 
 </div>
 
