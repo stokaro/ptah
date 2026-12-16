@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ptah.run/catalog"
+	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/capability"
@@ -19,6 +20,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/chreplayprofile"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/logingrants"
@@ -132,11 +134,11 @@ func checkpointEmptyDatabase(ctx context.Context, runtime Runtime, databasePath 
 			kinds = append(kinds, schemaext.KindCoverage{Model: definition, Knowledge: schemaext.GlobalKnowledge(schemaext.Knowledge{State: schemaext.Complete})})
 		}
 	}
-	coverage, err := schemaext.NewCoverage(schemaext.Observed, kinds, nil)
+	features, err := schemaext.NewCoverage(schemaext.Observed, kinds, nil)
 	if err != nil {
 		return nil, err
 	}
-	return &catalog.Database{FeatureCoverage: coverage, DatabasePath: databasePath}, nil
+	return &catalog.Database{FeatureCoverage: features, DatabasePath: databasePath}, nil
 }
 
 func generateCheckpointFromDiff(
@@ -412,6 +414,11 @@ type CheckpointFromShadowOptions struct {
 	// database, and the remedies a refusal ends with; see
 	// [ptah.run/migration/shadow.ReplayTrust]. The zero value trusts nothing.
 	Trust shadow.ReplayTrust
+	// RetainClickHouseProfileSettings names effective settings that the shadow
+	// session may keep from its ClickHouse profile. Each name must be supported
+	// and absent from the shadow URL's query settings. Diagnostics reports
+	// the values kept. This option requires an untrusted replay.
+	RetainClickHouseProfileSettings []string
 	// MigrationsEngine names the storage engine of the revision table the
 	// replay writes on the shadow database and drops afterwards, as
 	// [migrator.Migrator.WithMigrationsEngine] names it for a target; empty
@@ -450,6 +457,13 @@ func GenerateCheckpointFromShadow(ctx context.Context, opts CheckpointFromShadow
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return "", "", err
 	}
+	if opts.Trust.Trusted && len(opts.RetainClickHouseProfileSettings) != 0 {
+		return "", "", fmt.Errorf("--%s requires a checkpoint that confines replay to the shadow database", chreplayprofile.Flag)
+	}
+	ctx, err = chreplayprofile.WithSelection(ctx, opts.ShadowDatabaseURL, opts.RetainClickHouseProfileSettings, opts.Diagnostics)
+	if err != nil {
+		return "", "", fmt.Errorf("checkpoint generation failed: %w", err)
+	}
 	dialect := opts.Dialect
 	if resolvedDialect, dialectErr := atlasurl.DialectFromURL(opts.ShadowDatabaseURL); dialectErr == nil {
 		dialect = resolvedDialect
@@ -484,6 +498,9 @@ func checkpointTrust(trust shadow.ReplayTrust) devclean.ShadowTrust {
 func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.DatabaseConnection, opts CheckpointFromShadowOptions) (upSQL, downSQL string, err error) {
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return "", "", err
+	}
+	if len(opts.RetainClickHouseProfileSettings) > 0 && devclean.DevReplayRealm(shadowConn.Info()) != devclean.ReplayRealmDatabase {
+		return "", "", fmt.Errorf("--%s requires a checkpoint that confines replay to the shadow database", chreplayprofile.Flag)
 	}
 	if opts.Dialect != "" && !shadowdb.SameDialect(opts.Dialect, shadowConn.Info().Dialect) {
 		return "", "", fmt.Errorf(
@@ -542,25 +559,53 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 		return "", "", fmt.Errorf("checkpoint generation failed: %w", err)
 	}
 
-	// The checkpoint writes the read out as the schema the history leaves, so
-	// a part the read could not establish is refused rather than left out of
-	// the file (readscope.Snapshot).
-	// A checkpoint writes what the replay created, so the read leaves out
-	// the objects the server held before the replay, and the checkpoint
-	// names them (readscope.Held).
-	heldCtx, leftOut := readscope.Held(readscope.Authored(ctx), heldSubjects(held))
-	shadowSchema, err := dbschema.ReadSchemaWithSchemasContext(readscope.Snapshot(heldCtx), shadowConn, opts.Schemas)
+	shadowRead, err := readCheckpointShadow(ctx, shadowConn, opts, held)
 	if err != nil {
-		return "", "", fmt.Errorf("checkpoint generation failed: read shadow schema: %w", err)
+		return "", "", err
 	}
-	heldRoles := preexisting.LeaveOutRoles(shadowConn.Info().Dialect, historyText(migrations), held, shadowSchema)
-	logingrants.Report(opts.Diagnostics, shadowSchema)
-	preexisting.Report(opts.Diagnostics, slices.Concat(leftOut.LeftOut(), heldRoles))
+	heldRoles := preexisting.LeaveOutRoles(shadowConn.Info().Dialect, historyText(migrations), held, shadowRead.schema)
+	logingrants.Report(opts.Diagnostics, shadowRead.schema)
+	preexisting.Report(opts.Diagnostics, slices.Concat(shadowRead.leftOut.LeftOut(), heldRoles))
+	return renderCheckpointShadow(ctx, shadowConn, opts, shadowRead.schema, shadowRead.withheld)
+}
+
+type checkpointShadowRead struct {
+	schema   *catalog.Database
+	leftOut  *readscope.HeldObjects
+	withheld coverage.Set
+}
+
+func readCheckpointShadow(
+	ctx context.Context, conn *dbschema.DatabaseConnection, opts CheckpointFromShadowOptions, held *catalog.Database,
+) (checkpointShadowRead, error) {
+	// A snapshot describes the objects the replay built. The reader records
+	// pre-existing server objects separately from unread access catalog kinds.
+	readCtx, leftOut := readscope.Held(readscope.Snapshot(readscope.Authored(ctx)), heldSubjects(held))
+	var withheld *readscope.WithheldAccessCatalog
+	if !opts.Trust.Trusted && devclean.DevReplayRealm(conn.Info()) == devclean.ReplayRealmDatabase {
+		readCtx, withheld = readscope.AllowWithheldAccessCatalog(readCtx)
+	}
+	schema, err := dbschema.ReadSchemaWithSchemasContext(readCtx, conn, opts.Schemas)
+	if err != nil {
+		return checkpointShadowRead{}, fmt.Errorf("checkpoint generation failed: read shadow schema: %w", err)
+	}
+	access := withheld.Coverage()
+	if len(opts.DataTables) > 0 && !access.Describes(coverage.Policy) {
+		return checkpointShadowRead{}, fmt.Errorf("checkpoint generation failed: cannot carry reference rows when the shadow account cannot inspect row policies")
+	}
+	return checkpointShadowRead{schema: schema, leftOut: leftOut, withheld: access}, nil
+}
+
+func renderCheckpointShadow(
+	ctx context.Context, shadowConn *dbschema.DatabaseConnection, opts CheckpointFromShadowOptions,
+	shadowSchema *catalog.Database, withheld coverage.Set,
+) (upSQL, downSQL string, err error) {
 	// The snapshot keeps a record of a kind the provider cannot read on this
 	// engine at all, so the file leaves out every object of the kind the
 	// history creates; the note and the header say so (unreadkinds).
 	unread := unreadkinds.Of(shadowSchema.NotDescribed)
 	unreadkinds.Report(opts.Diagnostics, unread)
+	unreadkinds.ReportWithheldAccess(opts.Diagnostics, withheld)
 	// The grants name the shadow database, which is never the database the
 	// checkpoint is replayed into; without the rewrite a replay elsewhere
 	// grants on objects that do not exist there.
@@ -588,7 +633,7 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 	if err != nil {
 		return "", "", err
 	}
-	return markCheckpointFileMode(ctx, shadowConn, unreadkinds.Header(unread)+withCarriedRows(bodies, bootstrap), bodies.down)
+	return markCheckpointFileMode(ctx, shadowConn, unreadkinds.Header(unread.With(withheld.Objects...))+withCarriedRows(bodies, bootstrap), bodies.down)
 }
 
 // historyText returns the up SQL of each migration a replay runs, which

@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/buildinfo"
+	"ptah.run/internal/chreplayprofile"
 	"ptah.run/internal/cli/banner"
 	"ptah.run/internal/cli/internal/cmdadapter"
 	"ptah.run/internal/cli/internal/cmdflags"
@@ -492,7 +493,7 @@ func atlasMigrateForwardVerbs() []atlasVerb {
 			// through PTAH_MIGRATIONS_ENGINE alone, which the target still
 			// reads through the native binding: the community binary has
 			// neither flag.
-			nativeOnlyFlags: []string{dbcli.TrustReplaySQLFlagName, dbcli.MigrationsEngineFlagName},
+			nativeOnlyFlags: []string{dbcli.TrustReplaySQLFlagName, dbcli.MigrationsEngineFlagName, chreplayprofile.Flag},
 			flags: []atlasargs.Flag{
 				atlasargs.NativeLocalDir("dir", "", "Migration directory", "migrations-dir"),
 				atlasargs.NativeString("dev-url", "", "URL of the dev database the directory is replayed into", "shadow-db"),

@@ -64,6 +64,16 @@ func Report(w io.Writer, kept coverage.Set) {
 		"an object of those kinds the history creates is not in the file\n", readscope.JoinNames(kinds))
 }
 
+// ReportWithheldAccess names the inaccessible access catalog sections that a
+// checkpoint records as not described after replay confined to its database.
+func ReportWithheldAccess(w io.Writer, kept coverage.Set) {
+	if w == nil || len(kept.Objects) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "warning: the checkpoint does not describe %s objects because the shadow account could not read the access catalog\n",
+		readscope.JoinNames(kindNames(kept)))
+}
+
 // Header returns the not-described header for kept, one `-- ` directive line
 // per record and a blank line after them, which goes first in a checkpoint's
 // SQL, and "" where kept holds no record. It is the line a document made from

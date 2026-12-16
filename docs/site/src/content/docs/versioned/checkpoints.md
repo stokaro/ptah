@@ -63,10 +63,10 @@ written as a checkpoint that leaves the part out. The error names each part
 and the reason, and, where the server refused the read, the grant that lets
 the connection's user read it. The parts differ by engine:
 
-- On ClickHouse a part is a system table the server refused the user, a
-  materialized view stored with an engine Ptah does not model, or a
-  dictionary; see
-  [ClickHouse dev-database cleanup](../../databases/clickhouse/#dev-database-cleanup).
+- On ClickHouse the check covers skipping indexes, refresh schedules,
+  workload entities, access catalogs, materialized view storage, and
+  unmodeled objects. A replay confined to the shadow database can withhold
+  the access catalog as described in [Managed ClickHouse](#managed-clickhouse).
 - On an engine a provider serves, a part is one the provider did not describe
   for any reason but the read's scope: one it did not inspect, cannot read or
   could not resolve, such as the YDB roles and memberships of a server that
@@ -124,7 +124,34 @@ a routine, which the server does not record in `mysql.procs_priv`.
 | `--schemas` | Comma-separated schemas to introspect. |
 | `--dir-format` | Checkpoint convention: `ptah` (default) or `atlas`. `auto` is refused. |
 | `--data-table` | Reference table whose rows the checkpoint carries, as `table` or `schema.table`. Repeatable. |
+| `--retain-clickhouse-profile-setting` | Keep one supported setting from the ClickHouse shadow user's settings profile. Repeatable. |
 | `--dry-run` | Print the checkpoint SQL instead of writing files. |
+
+## Managed ClickHouse
+
+If the provider fixes the shadow user's settings profile, name each supported
+setting that the checkpoint may keep at its effective value. Keep those names
+out of the shadow URL's query string. Stderr lists the settings retained and
+their effective values using the same redaction as other session diagnostics.
+
+```bash
+ptah migrations checkpoint --migrations-dir ./migrations \
+  --shadow-db "$SHADOW_DB_URL" \
+  --retain-clickhouse-profile-setting http_send_timeout \
+  --retain-clickhouse-profile-setting http_receive_timeout \
+  --dry-run
+```
+
+The option applies to a replay that confines writes to the shadow database.
+The statement guard still checks the history's `SET` and `SETTINGS` clauses.
+
+If that replay's account cannot read roles, grants, role memberships, or row
+policies, the checkpoint writes `ptah:not-described` directives for the
+inaccessible kinds and names them on stderr. Those directives preserve the
+distinction between an inaccessible catalog and an empty catalog. If row
+policies are inaccessible, `--data-table` refuses because they can filter the
+reference rows. A replay trusted to change server-wide objects requires a
+readable access catalog.
 
 ## Reference rows a fresh database needs
 

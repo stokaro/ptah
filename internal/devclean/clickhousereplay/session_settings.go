@@ -11,6 +11,7 @@ import (
 	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 
 	"ptah.run/core/platform"
+	"ptah.run/internal/chreplayprofile"
 	"ptah.run/internal/chviewstorage"
 	"ptah.run/internal/clickhousereadfailure"
 	"ptah.run/internal/devclean/replay"
@@ -165,10 +166,15 @@ func refuseChangedSettings(ctx context.Context, session replay.Session, scope re
 	if err != nil {
 		return nil, err
 	}
-	var refused []string
+	profile := chreplayprofile.FromContext(ctx)
+	var refused, retained []string
 	for _, setting := range settings {
 		atDefault := setting.value == setting.defaultValue && !hiddenValueSettings[setting.name]
 		if atDefault || sessionSettingAllowed(setting, scope) {
+			continue
+		}
+		if !scope.Server && !scope.Databases && !scope.TrustedSQL && profile.Contains(setting.name) {
+			retained = append(retained, setting.printed())
 			continue
 		}
 		if hiddenValueSettings[setting.name] {
@@ -178,6 +184,7 @@ func refuseChangedSettings(ctx context.Context, session replay.Session, scope re
 		refused = append(refused, setting.printed())
 	}
 	if len(refused) == 0 {
+		profile.Report(retained)
 		return cutModes(settings), nil
 	}
 	return nil, &replay.SessionRefusal{Reason: "the dev session changes settings from the server's defaults, which the " +
