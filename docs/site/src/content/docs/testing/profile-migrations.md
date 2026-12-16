@@ -31,9 +31,10 @@ version of it, and turns the difference into a CI check.
 
 The examples use PostgreSQL 13 or later with a role that can create
 databases. The rewrite recorder needs a superuser. Install
-[Ptah](../../start/install/) and prepare a migrations directory and a test file
-that marks the steps to measure. See the [engine coverage](#engine-coverage)
-for other servers and the metrics each collector supplies.
+[Ptah](../../start/install/). Pass the migrations directory and the directory
+of YAML test files as inputs to `ptah migrations test`. Mark the steps to
+measure in the test file. See [engine coverage](#engine-coverage) for the
+metrics each collector supplies.
 
 ## Prepare the data
 
