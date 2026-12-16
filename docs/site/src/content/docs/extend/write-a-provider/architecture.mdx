@@ -40,10 +40,11 @@ README's sections fit into.
 
 ## The process boundary
 
-Ptah starts a provider as a subprocess of the command that needs it. Before
-every start, it checks the SHA-256 digest of the executable against the
-manifest entry or the install record, and after the start it compares the
-provider ID the process reports with the expected one.
+Ptah starts a provider as a subprocess of the command that needs it. It
+checks an executable's configured SHA-256 digest before starting it. An
+explicit manifest may omit that digest and trust the file at the path.
+After startup, Ptah compares the provider ID the process reports with the
+expected one.
 
 - **Trust.** A digest detects changed bytes; it does not prove who built them.
   The process runs with the operator's operating-system permissions and is not
@@ -87,9 +88,9 @@ A command that selects a provider goes through the same steps each time:
   themeWithSite
   src={lifecycleLight}
   darkSrc={lifecycleDark}
-  alt="The Ptah command selects a provider, verifies the executable's digest and starts the provider process. It sends Describe and checks the provider ID, the engines and the contract in the reply. It sends Open with the engine and the address, and the provider connects to the database with the engine's driver. Ptah calls Inspect, Render, Execute and the locks, the provider reads and changes the database, and Ptah receives replies the SDK has validated. Ptah then closes the sessions and ends the process."
-  caption="Ptah verifies and starts the provider, negotiates, and calls it over one authenticated local connection."
-  notice="The provider runs with the operator's permissions. A digest proves that the bytes did not change, not who built them."
+  alt="The Ptah command selects a pinned provider, verifies the executable's digest and starts the provider process. It sends Describe and checks the provider ID, the engines and the contract in the reply. It sends Open with the engine and the address, and the provider connects to the database with the engine's driver. Ptah calls Inspect, Render, Execute and the locks, the provider reads and changes the database, and Ptah receives replies the SDK has validated. Ptah then closes the sessions and ends the process."
+  caption="Ptah verifies a pinned executable before starting it, then negotiates and calls the provider over an authenticated local connection."
+  notice="The provider runs with the operator's permissions. A configured digest pins the executable bytes."
   fullSizeHref={lifecycleLight.src}
   downloadHref={lifecycleLight.src}
   sourceHref={lifecycleSource}
@@ -98,7 +99,8 @@ A command that selects a provider goes through the same steps each time:
 1. **Selection.** A manifest entry or an installation from
    `ptah providers install` names the executable. See
    [Which provider serves an engine](../../executable-providers/#which-provider-serves-an-engine).
-2. **Start.** Ptah verifies the digest, starts the process and completes the
+2. **Start.** Ptah verifies the digest when present and warns on standard
+   error when a manifest omits it. Ptah starts the process and completes the
    authenticated handshake.
 3. **Describe.** Ptah sends its contract version, the features it acts on, and
    the features it requires: `schema.inspect`, `schema.render`, `units.execute`
