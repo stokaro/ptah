@@ -16,6 +16,7 @@ import (
 	"ptah.run/config/projectconfig"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasargs"
+	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/atlasurl"
@@ -219,7 +220,7 @@ func newAtlasSchemaPushCommand() *cobra.Command {
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.ExactArgs(1))
 	options.register(cmd.Flags())
 	cmd.Flags().StringSliceVarP(&urls, "url", "u", nil, "Desired schema URLs to publish")
-	cmd.Flags().StringSliceVarP(&schemas, "schema", "s", nil, "Set schema names")
+	registerAtlasSchemaFlag(cmd.Flags(), &schemas, "Set schema names", atlascompatpolicy.Full())
 	cmd.Flags().StringVar(&version, "version", "", "Write-once version of the schema")
 	cmd.Flags().StringVar(&description, "desc", "", "Description of the pushed schema version")
 	return cmd

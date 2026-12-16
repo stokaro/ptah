@@ -36,16 +36,18 @@ var projectEnvExempt = []string{"ptah seed", "ptah-compat security"}
 // projectEnvArgs are the arguments a command needs before it reads anything
 // that could depend on an env.
 var projectEnvArgs = map[string][]string{
-	"ptah schema validate": {"--dialect", "postgres", "--root-dir", "."},
+	"ptah schema validate":     {"--dialect", "postgres", "--root-dir", "."},
+	"ptah-compat migrate push": {"example"},
+	"ptah-compat schema push":  {"example"},
 }
 
 // The floors on the commands each walk finds, so a walk that stopped matching
 // cannot pass by running nothing. `ptah` has 23 commands that read PTAH_ENV
-// outside projectEnvExempt, and `ptah-compat` has 38 with the security scan
+// outside projectEnvExempt, and `ptah-compat` has 40 with the security scan
 // enabled.
 const (
 	minNativeProjectEnvCommands = 23
-	minCompatProjectEnvCommands = 38
+	minCompatProjectEnvCommands = 40
 )
 
 // projectEnvTree is one binary's tree, the project file that declares an env

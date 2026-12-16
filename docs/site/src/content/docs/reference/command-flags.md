@@ -2743,7 +2743,7 @@ Read the columns as follows.
 | `--dev-url` | `string` | — | `PTAH_DEV_URL` | — |
 | `--format` | `string` | — | `PTAH_FORMAT` | — |
 | `--lock-timeout` | `duration` | `10s` | `PTAH_LOCK_TIMEOUT` | — |
-| `--schema`, `-s` | `stringSlice` | `[]` | `PTAH_SCHEMA` | — |
+| `--schema`, `-s` | `stringSlice` | — | `PTAH_SCHEMA` | — |
 | `--tag` | `string` | — | `PTAH_TAG` | — |
 | `--url`, `-u` | `stringSlice` | `[]` | `PTAH_URL` | — |
 | `--version` | `string` | — | `PTAH_VERSION` | — |
