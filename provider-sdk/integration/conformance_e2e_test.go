@@ -176,3 +176,38 @@ func TestConformanceCommandInProcessLocks_FailurePath(t *testing.T) {
 	c.Assert(report.Failures(), qt.DeepEquals, []conformance.Result{{ID: "live.locks", Status: conformance.Failed,
 		Detail: "a second process opened the database while a session of the first held it; Live.InProcessLocks is for an engine whose database one process holds at a time"}})
 }
+
+// The command starts the provider with the arguments and in the working
+// directory it is given, as a manifest entry would. The sdk-address-base
+// program refuses to start without the configuration file its --config names,
+// relative to its working directory, so the start is the measurement: it
+// passes in the directory that holds the file and fails in the test's own.
+func TestConformanceCommandLaunchesWithArgumentsAndAWorkingDirectory(t *testing.T) {
+	c := qt.New(t)
+	binary := buildSDKFixture(c, "sdk-address-base")
+	command := buildConformanceCommand(c)
+	working := c.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(working, "provider.conf"), []byte("conformance\n"), 0o600), qt.IsNil)
+	t.Chdir(c.TempDir())
+	for _, test := range []struct {
+		name   string
+		launch []string
+		want   conformance.Status
+	}{
+		{name: "in the directory that holds the configuration", launch: []string{"-arg", "--config", "-arg", "provider.conf", "-working-directory", working}, want: conformance.Passed},
+		{name: "in the test's working directory", launch: []string{"-arg", "--config", "-arg", "provider.conf"}, want: conformance.Failed},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			arguments := append([]string{"-json", "-executable", binary, "-provider-id", "example.org/fixture", "-require", provider.InspectFeature}, test.launch...)
+			run := exec.CommandContext(c.Context(), command, arguments...)
+
+			stdout, err := run.Output()
+
+			var report conformance.Report
+			c.Assert(json.Unmarshal(stdout, &report), qt.IsNil, qt.Commentf("%v: %s", err, stdout))
+			c.Assert(report.Results[0].ID, qt.Equals, "bootstrap.start")
+			c.Assert(report.Results[0].Status, qt.Equals, test.want, qt.Commentf("%s", report.Results[0].Detail))
+		})
+	}
+}

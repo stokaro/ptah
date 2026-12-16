@@ -738,12 +738,17 @@ message DatabaseContext {
 message DatabaseContextRequest {
   string engine = 1;
   string address = 2;
+  // The directory a relative file path in address resolves against, as in
+  // OpenRequest.address_base_directory. Contract 26.7, sent only when both
+  // sides list database.address-base-directory.
+  string address_base_directory = 3;
 }
 message OpenRequest {
   string engine = 1;
   // The connection address can contain credentials. Neither logs nor durable
   // identity records may contain it. A relative file path in it resolves
-  // against the provider's working directory, which the bootstrap sets to the
+  // against address_base_directory when the request carries one, and
+  // otherwise against the provider's working directory, which is then the
   // host's own, so it names the file the host's user means.
   string address = 2;
   // The operator trusts the SQL the run executes on this dev database, with
@@ -753,6 +758,14 @@ message OpenRequest {
   // ownership of the server and changes no cleanup scope. Contract 25.43,
   // sent only when both sides list database.dev-replay-trust.
   bool trusted_sql = 3;
+  // The absolute directory the host resolves its own relative paths against,
+  // fixed for the command. A provider that starts in a working directory of
+  // its own resolves a relative file path in address against it, so the
+  // address names the file the user means wherever the provider runs. A
+  // provider never resolves a path of its own configuration against it.
+  // Contract 26.7, sent only when both sides list
+  // database.address-base-directory.
+  string address_base_directory = 4;
 }
 message Session {
   string id = 1;
@@ -3648,6 +3661,11 @@ message ProvisionDevRequest {
   string engine = 1;
   string spec = 2;
   string address = 3;
+  // The directory a relative file path in spec or address resolves against,
+  // as in OpenRequest.address_base_directory. The address of the reply is
+  // absolute or resolved against the same directory. Contract 26.7, sent only
+  // when both sides list database.address-base-directory.
+  string address_base_directory = 4;
 }
 // DevDatabaseRefusal is a typed answer from an owner that will not provision.
 message DevDatabaseRefusal {

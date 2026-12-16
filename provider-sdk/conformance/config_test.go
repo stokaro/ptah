@@ -81,6 +81,10 @@ func TestCheck_NotStarted(t *testing.T) {
 		{name: "a relative executable", target: conformance.Executable("bin/provider", strings.Repeat("0", 64)), want: "the executable's path is not absolute"},
 		{name: "a checksum of another length", target: conformance.Executable(absolute, "00"), want: "the executable's checksum is not a SHA-256 digest"},
 		{name: "a reserved environment entry", target: conformance.Executable(absolute, strings.Repeat("0", 64), "PLUGIN_X=1"), want: "invalid or reserved provider environment entry"},
+		{name: "an argument holding NUL", target: conformance.ExecutableWith(absolute, strings.Repeat("0", 64), conformance.Launch{Args: []string{"--config", "a\x00b"}}),
+			want: "a launch argument holds NUL"},
+		{name: "a relative working directory", target: conformance.ExecutableWith(absolute, strings.Repeat("0", 64), conformance.Launch{WorkingDirectory: "provider"}),
+			want: "the working directory is not an absolute path"},
 		{name: "a false advertisement", target: conformance.InProcess(runtime.Server{Description: memoryDescription(), Sessions: newMemoryProvider(memoryDefects{})}),
 			want: "invalid provider protocol exchange: schema.inspect advertisement differs from implementation"},
 	} {

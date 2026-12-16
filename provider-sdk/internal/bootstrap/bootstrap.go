@@ -98,11 +98,18 @@ func ValidateEnvironment(entries []string) error {
 
 // Options select the executable a host launches. The caller has validated
 // them: the path is absolute, the checksum is a SHA-256 digest or nil for an
-// explicitly unpinned launch, and the environment holds no reserved name.
+// explicitly unpinned launch, the arguments hold no NUL, the directory is
+// absolute or empty, and the environment holds no reserved name.
 type Options struct {
-	Executable  string
+	Executable string
+	// Args follow the executable's path in its argv, in order. No shell reads
+	// them.
+	Args        []string
 	Checksum    []byte
 	Environment []string
+	// Directory is the working directory the provider starts in. Empty is the
+	// host's working directory.
+	Directory string
 	// Timeout bounds the bootstrap; it must be positive.
 	Timeout time.Duration
 	// DialOptions are the gRPC options the host dials the provider with.
@@ -124,17 +131,22 @@ type Process struct {
 // The provider's standard output and standard error are discarded, because
 // they may contain credentials.
 //
-// The provider starts in the host's working directory, which the contract
-// promises a provider: a relative file address, such as duckdb://./app.db,
+// Without a directory the provider starts in the host's working directory,
+// which the contract promises a provider that receives no address base
+// directory: a relative file address, such as duckdb://./app.db, then
 // resolves for the provider as it does for the host.
 func Start(ctx context.Context, options Options) (*Process, error) {
-	directory, err := os.Getwd()
-	if err != nil {
-		return nil, ErrBootstrap
+	directory := options.Directory
+	if directory == "" {
+		host, err := os.Getwd()
+		if err != nil {
+			return nil, ErrBootstrap
+		}
+		directory = host
 	}
 	life, cancelLife := context.WithCancel(context.Background())
 	stopCancel := context.AfterFunc(ctx, cancelLife)
-	command := exec.CommandContext(life, options.Executable) // #nosec G204 -- the caller explicitly authorizes this absolute executable path
+	command := exec.CommandContext(life, options.Executable, options.Args...) // #nosec G204 -- the caller explicitly authorizes this absolute executable path and its arguments
 	command.Dir = directory
 	command.Env = append(slices.Clone(options.Environment), ParentEnvironment+"="+strconv.Itoa(os.Getpid()))
 	launched := &Process{stopCancel: stopCancel, cancel: cancelLife}

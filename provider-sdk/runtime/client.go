@@ -1,13 +1,16 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +44,32 @@ type Options struct {
 	// Environment is an explicit allowlist of name=value entries. It must not
 	// include credentials; connection credentials belong to Open requests.
 	Environment []string
+	// Args are passed to the executable in order after its path, with no
+	// shell, so nothing in them is expanded. The exception is a batch file on
+	// Windows: a .bat or .cmd executable runs under cmd.exe, which parses its
+	// arguments by its own rules. Other users of the machine can read the
+	// arguments in its process list, so they must not carry credentials. An
+	// argument holding NUL is refused. A checksum pins the executable's bytes
+	// alone, never a file an argument names.
+	Args []string
+	// WorkingDirectory is the absolute directory the provider starts in.
+	// Empty starts it in AddressBaseDirectory, or without one in the host's
+	// working directory. The host must list provider.AddressBaseFeature in
+	// HostFeatures to set it, and Start refuses a provider that does not list
+	// the feature after Describe, before any address reaches it: such a
+	// provider would resolve a relative file address against its own
+	// directory and open another file.
+	WorkingDirectory string
+	// AddressBaseDirectory is the absolute directory the host resolves its own
+	// relative paths against, as provider.CheckAddressBaseDirectory accepts
+	// it. Empty is the host's working directory when Start is called. When
+	// both sides list provider.AddressBaseFeature, the client sends it in every
+	// OpenRequest, DatabaseContextRequest and ProvisionDevRequest, so resolving
+	// an address during planning and opening it later select one database.
+	// Without a WorkingDirectory the provider also starts in it, so a provider
+	// that does not list the feature resolves a relative address against it
+	// too.
+	AddressBaseDirectory string
 	// HostFeatures are the two-way features the host acts on, from
 	// provider.TwoWayFeatures. The provider uses an addition to an existing
 	// message only when its feature is listed here and in its description.
@@ -57,6 +86,10 @@ type Client struct {
 	process     *bootstrap.Process
 	rpc         protocol.ProviderClient
 	description *protocol.Description
+	// addressBase is Options.AddressBaseDirectory, or the host's working
+	// directory when Start ran; see withAddressBase. It is empty when the
+	// host's directory could not be sent, and the provider then runs in it.
+	addressBase string
 	closeOnce   sync.Once
 }
 
@@ -71,6 +104,18 @@ func Start(ctx context.Context, options Options) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	base, err := addressBase(options)
+	if err != nil {
+		return nil, err
+	}
+	for _, directory := range []string{options.WorkingDirectory, options.AddressBaseDirectory} {
+		if directory == "" {
+			continue
+		}
+		if info, err := os.Stat(directory); err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("%w: the provider's working directory and the address base directory must be existing directories", ErrStartup)
+		}
+	}
 	timeout := options.StartupTimeout
 	if timeout == 0 {
 		timeout = 10 * time.Second
@@ -79,8 +124,8 @@ func Start(ctx context.Context, options Options) (*Client, error) {
 	defer cancelStartup()
 	exchange := &negotiatedTransport{}
 	process, err := bootstrap.Start(startup, bootstrap.Options{
-		Executable: options.Executable, Checksum: checksum, Environment: options.Environment,
-		Timeout: timeout, DialOptions: dialOptions(exchange),
+		Executable: options.Executable, Args: options.Args, Checksum: checksum, Environment: options.Environment,
+		Directory: cmp.Or(options.WorkingDirectory, options.AddressBaseDirectory), Timeout: timeout, DialOptions: dialOptions(exchange),
 	})
 	switch {
 	case errors.Is(err, bootstrap.ErrService), errors.Is(err, bootstrap.ErrServiceType):
@@ -88,7 +133,7 @@ func Start(ctx context.Context, options Options) (*Client, error) {
 	case err != nil:
 		return nil, startupError(startup)
 	}
-	client := &Client{process: process, rpc: process.Provider()}
+	client := &Client{process: process, rpc: process.Provider(), addressBase: base}
 	description, err := client.rpc.Describe(startup, &protocol.DescribeRequest{Revision: provider.Revision, RequiredFeatures: options.RequiredFeatures,
 		HostContract: provider.Contract(), HostFeatures: options.HostFeatures})
 	if err != nil {
@@ -103,6 +148,11 @@ func Start(ctx context.Context, options Options) (*Client, error) {
 	if description.GetProviderId() != options.ProviderID {
 		client.Close()
 		return nil, fmt.Errorf("%w: executable provider identity differs from the trusted manifest", provider.ErrProtocol)
+	}
+	if options.WorkingDirectory != "" && !slices.Contains(description.GetFeatures(), provider.AddressBaseFeature) {
+		client.Close()
+		return nil, fmt.Errorf("%w: the provider does not list %s, so it cannot start in a working directory of its own: "+
+			"it would resolve a relative file address against that directory instead of the host's", provider.ErrProtocol, provider.AddressBaseFeature)
 	}
 	client.description = proto.CloneOf(description)
 	exchange.negotiated(client.description)
@@ -159,6 +209,13 @@ func (c *Client) Close() {
 // SQL that the engine did not negotiate is refused before it is sent.
 func (c *Client) Open(ctx context.Context, request *protocol.OpenRequest) (*protocol.Session, error) {
 	request = proto.CloneOf(request)
+	if request != nil {
+		base, err := c.withAddressBase(request.GetAddressBaseDirectory())
+		if err != nil {
+			return nil, err
+		}
+		request.AddressBaseDirectory = base
+	}
 	if err := provider.ValidateOpenRequest(c.description, request); err != nil {
 		return nil, err
 	}
@@ -288,9 +345,68 @@ func executeTimeout(request *protocol.ExecuteRequest) time.Duration {
 	return CallTimeout + limit*units
 }
 
+// addressBase returns the directory the client sends as the address base:
+// Options.AddressBaseDirectory, or the host's working directory. os.Getwd
+// returns $PWD as the shell wrote it, which may not be clean, such as //tmp;
+// the directory's path without symbolic links names the same directory and is
+// sent instead. A working directory that is unavailable, or that
+// provider.CheckAddressBaseDirectory still refuses, is not sent; a provider
+// started in it resolves a relative address against it without a base, and a
+// provider that is to start elsewhere is refused.
+func addressBase(options Options) (string, error) {
+	if options.AddressBaseDirectory != "" {
+		return options.AddressBaseDirectory, nil
+	}
+	host, err := os.Getwd()
+	if err == nil && provider.CheckAddressBaseDirectory(host) != nil {
+		host, err = filepath.EvalSymlinks(host)
+	}
+	if err == nil {
+		err = provider.CheckAddressBaseDirectory(host)
+	}
+	switch {
+	case err == nil:
+		return host, nil
+	case options.WorkingDirectory != "":
+		return "", fmt.Errorf("%w: the host's working directory cannot be sent as the address base directory (%w), "+
+			"so the provider cannot start in a working directory of its own", ErrStartup, err)
+	default:
+		return "", nil
+	}
+}
+
+// withAddressBase returns the address base directory of a request that names
+// requested. When both sides list provider.AddressBaseFeature it is the
+// client's base, and a request that names another one is refused: every
+// request of one client resolves against one directory. Otherwise requested
+// is returned for the request validator to refuse when it is set.
+func (c *Client) withAddressBase(requested string) (string, error) {
+	if !slices.Contains(c.description.GetFeatures(), provider.AddressBaseFeature) {
+		return requested, nil
+	}
+	if requested != "" && requested != c.addressBase {
+		return "", fmt.Errorf("%w: the request names an address base directory other than the client's", provider.ErrProtocol)
+	}
+	return c.addressBase, nil
+}
+
 func validateOptions(options Options) ([]byte, error) {
 	if !filepath.IsAbs(options.Executable) || options.ProviderID == "" || options.StartupTimeout < 0 {
 		return nil, fmt.Errorf("%w: absolute executable, provider identity, and nonnegative startup timeout are required", provider.ErrProtocol)
+	}
+	if slices.ContainsFunc(options.Args, func(argument string) bool { return strings.ContainsRune(argument, 0) }) {
+		return nil, fmt.Errorf("%w: a launch argument must not contain NUL", provider.ErrProtocol)
+	}
+	if directory := options.WorkingDirectory; directory != "" && (!filepath.IsAbs(directory) || strings.ContainsRune(directory, 0)) {
+		return nil, fmt.Errorf("%w: the working directory must be an absolute path", provider.ErrProtocol)
+	}
+	if directory := options.AddressBaseDirectory; directory != "" {
+		if err := provider.CheckAddressBaseDirectory(directory); err != nil {
+			return nil, fmt.Errorf("%w: %w", provider.ErrProtocol, err)
+		}
+	}
+	if options.WorkingDirectory != "" && !slices.Contains(options.HostFeatures, provider.AddressBaseFeature) {
+		return nil, fmt.Errorf("%w: a working directory requires the host feature %s", provider.ErrProtocol, provider.AddressBaseFeature)
 	}
 	if err := bootstrap.ValidateEnvironment(options.Environment); err != nil {
 		return nil, fmt.Errorf("%w: %w", provider.ErrProtocol, err)

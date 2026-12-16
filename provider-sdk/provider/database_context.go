@@ -52,12 +52,13 @@ func ValidateDatabaseContext(value *protocol.DatabaseContext) error {
 }
 
 // ValidateDatabaseContextRequest requires an explicitly owned engine and an
-// address. Refusals never repeat address text.
+// address, and an address base directory only under [AddressBaseFeature].
+// Refusals never repeat address text.
 func ValidateDatabaseContextRequest(description *protocol.Description, request *protocol.DatabaseContextRequest) error {
 	if !EngineOffers(description, request.GetEngine(), DatabaseContextFeature) || strings.TrimSpace(request.GetAddress()) == "" {
 		return fmt.Errorf("%w: database context requires its negotiated engine and an address", ErrProtocol)
 	}
-	return nil
+	return validateAddressBase(description, request.GetAddressBaseDirectory())
 }
 
 // ValidateResolvedDatabaseContext validates the complete pure resolution result.

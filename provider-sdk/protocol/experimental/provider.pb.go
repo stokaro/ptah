@@ -7384,11 +7384,15 @@ func (x *DatabaseContext) GetSourceDatabase() string {
 // DatabaseContextRequest asks for pure address parsing without opening a session
 // or resolving credentials. The address is never retained in the receipt.
 type DatabaseContextRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Engine        string                 `protobuf:"bytes,1,opt,name=engine,proto3" json:"engine,omitempty"`
-	Address       string                 `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Engine  string                 `protobuf:"bytes,1,opt,name=engine,proto3" json:"engine,omitempty"`
+	Address string                 `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
+	// The directory a relative file path in address resolves against, as in
+	// OpenRequest.address_base_directory. Contract 26.7, sent only when both
+	// sides list database.address-base-directory.
+	AddressBaseDirectory string `protobuf:"bytes,3,opt,name=address_base_directory,json=addressBaseDirectory,proto3" json:"address_base_directory,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *DatabaseContextRequest) Reset() {
@@ -7435,12 +7439,20 @@ func (x *DatabaseContextRequest) GetAddress() string {
 	return ""
 }
 
+func (x *DatabaseContextRequest) GetAddressBaseDirectory() string {
+	if x != nil {
+		return x.AddressBaseDirectory
+	}
+	return ""
+}
+
 type OpenRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Engine string                 `protobuf:"bytes,1,opt,name=engine,proto3" json:"engine,omitempty"`
 	// The connection address can contain credentials. Neither logs nor durable
 	// identity records may contain it. A relative file path in it resolves
-	// against the provider's working directory, which the bootstrap sets to the
+	// against address_base_directory when the request carries one, and
+	// otherwise against the provider's working directory, which is then the
 	// host's own, so it names the file the host's user means.
 	Address string `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
 	// The operator trusts the SQL the run executes on this dev database, with
@@ -7449,9 +7461,17 @@ type OpenRequest struct {
 	// ReplayScope.trusted_sql, and keeps every other check. It grants no
 	// ownership of the server and changes no cleanup scope. Contract 25.43,
 	// sent only when both sides list database.dev-replay-trust.
-	TrustedSql    bool `protobuf:"varint,3,opt,name=trusted_sql,json=trustedSql,proto3" json:"trusted_sql,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	TrustedSql bool `protobuf:"varint,3,opt,name=trusted_sql,json=trustedSql,proto3" json:"trusted_sql,omitempty"`
+	// The absolute directory the host resolves its own relative paths against,
+	// fixed for the command. A provider that starts in a working directory of
+	// its own resolves a relative file path in address against it, so the
+	// address names the file the user means wherever the provider runs. A
+	// provider never resolves a path of its own configuration against it.
+	// Contract 26.7, sent only when both sides list
+	// database.address-base-directory.
+	AddressBaseDirectory string `protobuf:"bytes,4,opt,name=address_base_directory,json=addressBaseDirectory,proto3" json:"address_base_directory,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *OpenRequest) Reset() {
@@ -7503,6 +7523,13 @@ func (x *OpenRequest) GetTrustedSql() bool {
 		return x.TrustedSql
 	}
 	return false
+}
+
+func (x *OpenRequest) GetAddressBaseDirectory() string {
+	if x != nil {
+		return x.AddressBaseDirectory
+	}
+	return ""
 }
 
 type Session struct {
@@ -27657,12 +27684,17 @@ func (x *CheckedLint) GetFindings() []*LintFinding {
 // spec or address, never both. address is contract 25.1 and is sent only
 // when both sides list database.dev-realms.
 type ProvisionDevRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Engine        string                 `protobuf:"bytes,1,opt,name=engine,proto3" json:"engine,omitempty"`
-	Spec          string                 `protobuf:"bytes,2,opt,name=spec,proto3" json:"spec,omitempty"`
-	Address       string                 `protobuf:"bytes,3,opt,name=address,proto3" json:"address,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Engine  string                 `protobuf:"bytes,1,opt,name=engine,proto3" json:"engine,omitempty"`
+	Spec    string                 `protobuf:"bytes,2,opt,name=spec,proto3" json:"spec,omitempty"`
+	Address string                 `protobuf:"bytes,3,opt,name=address,proto3" json:"address,omitempty"`
+	// The directory a relative file path in spec or address resolves against,
+	// as in OpenRequest.address_base_directory. The address of the reply is
+	// absolute or resolved against the same directory. Contract 26.7, sent only
+	// when both sides list database.address-base-directory.
+	AddressBaseDirectory string `protobuf:"bytes,4,opt,name=address_base_directory,json=addressBaseDirectory,proto3" json:"address_base_directory,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *ProvisionDevRequest) Reset() {
@@ -27712,6 +27744,13 @@ func (x *ProvisionDevRequest) GetSpec() string {
 func (x *ProvisionDevRequest) GetAddress() string {
 	if x != nil {
 		return x.Address
+	}
+	return ""
+}
+
+func (x *ProvisionDevRequest) GetAddressBaseDirectory() string {
+	if x != nil {
+		return x.AddressBaseDirectory
 	}
 	return ""
 }
@@ -38379,15 +38418,17 @@ const file_protocol_experimental_provider_proto_rawDesc = "" +
 	"\acontext\x18\t \x01(\v2+.ptah.provider.experimental.DatabaseContextR\acontext\"V\n" +
 	"\x0fDatabaseContext\x12\x1a\n" +
 	"\bdatabase\x18\x01 \x01(\tR\bdatabase\x12'\n" +
-	"\x0fsource_database\x18\x02 \x01(\tR\x0esourceDatabase\"J\n" +
+	"\x0fsource_database\x18\x02 \x01(\tR\x0esourceDatabase\"\x80\x01\n" +
 	"\x16DatabaseContextRequest\x12\x16\n" +
 	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x18\n" +
-	"\aaddress\x18\x02 \x01(\tR\aaddress\"`\n" +
+	"\aaddress\x18\x02 \x01(\tR\aaddress\x124\n" +
+	"\x16address_base_directory\x18\x03 \x01(\tR\x14addressBaseDirectory\"\x96\x01\n" +
 	"\vOpenRequest\x12\x16\n" +
 	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x1f\n" +
 	"\vtrusted_sql\x18\x03 \x01(\bR\n" +
-	"trustedSql\"\xe9\x03\n" +
+	"trustedSql\x124\n" +
+	"\x16address_base_directory\x18\x04 \x01(\tR\x14addressBaseDirectory\"\xe9\x03\n" +
 	"\aSession\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06engine\x18\x02 \x01(\tR\x06engine\x12\x1a\n" +
@@ -40414,11 +40455,12 @@ const file_protocol_experimental_provider_proto_rawDesc = "" +
 	"\bsubjects\x18\x05 \x03(\v2'.ptah.provider.experimental.LintSubjectR\bsubjects\"n\n" +
 	"\vCheckedLint\x12\x1a\n" +
 	"\bcomplete\x18\x01 \x01(\bR\bcomplete\x12C\n" +
-	"\bfindings\x18\x02 \x03(\v2'.ptah.provider.experimental.LintFindingR\bfindings\"[\n" +
+	"\bfindings\x18\x02 \x03(\v2'.ptah.provider.experimental.LintFindingR\bfindings\"\x91\x01\n" +
 	"\x13ProvisionDevRequest\x12\x16\n" +
 	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x12\n" +
 	"\x04spec\x18\x02 \x01(\tR\x04spec\x12\x18\n" +
-	"\aaddress\x18\x03 \x01(\tR\aaddress\"\xb5\x01\n" +
+	"\aaddress\x18\x03 \x01(\tR\aaddress\x124\n" +
+	"\x16address_base_directory\x18\x04 \x01(\tR\x14addressBaseDirectory\"\xb5\x01\n" +
 	"\x12DevDatabaseRefusal\x12G\n" +
 	"\x04kind\x18\x01 \x01(\x0e23.ptah.provider.experimental.DevDatabaseRefusal.KindR\x04kind\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\">\n" +

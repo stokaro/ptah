@@ -13,9 +13,19 @@ import (
 
 // ProvisionDevDatabase asks the owner for a throwaway database. An invalid reply
 // and cancellation expose no lease. A reply that is not a lease is a typed
-// refusal in the result, not an error.
+// refusal in the result, not an error. The request carries the client's
+// address base directory, and one that names another is refused; see
+// Options.AddressBaseDirectory.
 func (c *Client) ProvisionDevDatabase(ctx context.Context, request *protocol.ProvisionDevRequest) (*protocol.DevDatabase, error) {
-	return callWithin(ctx, ProvisionTimeout, c.description, proto.CloneOf(request), "provision dev database", provider.ValidateProvisionDevRequest, provider.ValidateDevDatabaseReply, c.rpc.ProvisionDevDatabase)
+	request = proto.CloneOf(request)
+	if request != nil {
+		base, err := c.withAddressBase(request.GetAddressBaseDirectory())
+		if err != nil {
+			return nil, err
+		}
+		request.AddressBaseDirectory = base
+	}
+	return callWithin(ctx, ProvisionTimeout, c.description, request, "provision dev database", provider.ValidateProvisionDevRequest, provider.ValidateDevDatabaseReply, c.rpc.ProvisionDevDatabase)
 }
 
 // ReleaseDevDatabase removes what a lease names.

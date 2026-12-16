@@ -13,8 +13,18 @@ import (
 
 // ResolveDatabaseContext obtains the provider's non-secret interpretation of an
 // explicit address without opening a session. Errors exclude provider text.
+// The request carries the client's address base directory, and one that names
+// another is refused; see Options.AddressBaseDirectory.
 func (c *Client) ResolveDatabaseContext(ctx context.Context, request *protocol.DatabaseContextRequest) (*protocol.DatabaseContext, error) {
-	return callOffline(ctx, c.description, proto.CloneOf(request), "resolve database context", provider.ValidateDatabaseContextRequest,
+	request = proto.CloneOf(request)
+	if request != nil {
+		base, err := c.withAddressBase(request.GetAddressBaseDirectory())
+		if err != nil {
+			return nil, err
+		}
+		request.AddressBaseDirectory = base
+	}
+	return callOffline(ctx, c.description, request, "resolve database context", provider.ValidateDatabaseContextRequest,
 		provider.ValidateResolvedDatabaseContextReply, c.rpc.ResolveDatabaseContext)
 }
 
@@ -30,12 +40,14 @@ func (c *Client) addressContext(ctx context.Context, request *protocol.OpenReque
 	if !provider.EngineOffers(c.description, request.GetEngine(), provider.DatabaseContextFeature) {
 		return nil, nil
 	}
-	return c.ResolveDatabaseContext(ctx, &protocol.DatabaseContextRequest{Engine: request.GetEngine(), Address: request.GetAddress()})
+	return c.ResolveDatabaseContext(ctx, &protocol.DatabaseContextRequest{Engine: request.GetEngine(), Address: request.GetAddress(),
+		AddressBaseDirectory: request.GetAddressBaseDirectory()})
 }
 
 func (s *serverAdapter) addressContext(ctx context.Context, request *protocol.OpenRequest) (*protocol.DatabaseContext, error) {
 	if !provider.EngineOffers(s.negotiated(), request.GetEngine(), provider.DatabaseContextFeature) {
 		return nil, nil
 	}
-	return s.ResolveDatabaseContext(ctx, &protocol.DatabaseContextRequest{Engine: request.GetEngine(), Address: request.GetAddress()})
+	return s.ResolveDatabaseContext(ctx, &protocol.DatabaseContextRequest{Engine: request.GetEngine(), Address: request.GetAddress(),
+		AddressBaseDirectory: request.GetAddressBaseDirectory()})
 }
