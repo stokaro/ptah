@@ -1171,7 +1171,7 @@ Error: checkpoint generation failed: the dev session changes settings from the s
 On a managed server, the default settings profile may change a setting outside
 these families. A native checkpoint can retain selected supported values from
 that profile with the repeatable `--retain-clickhouse-profile-setting` flag.
-See [Managed ClickHouse checkpoints](../versioned/checkpoints/#managed-clickhouse).
+See [Managed ClickHouse checkpoints](../../versioned/checkpoints/#managed-clickhouse).
 If you control the dev user's profile, you can also set the value back to the
 server's built-in default. The server lists the setting as changed with the
 default value, and the replay reads it as unchanged.
