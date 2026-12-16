@@ -1,8 +1,8 @@
 // Package main serves the fixture from a working directory of its own, so a
 // host test can tell that directory from the host's. The program requires
 // --config, a file it reads relative to its working directory and whose text
-// ends its semantic identity, and it opens fixture:<file>, a relative database
-// address, against the address base directory the host sends.
+// ends its semantic identity, and it opens fixture://./<file>, a relative
+// database address, against the address base directory the host sends.
 package main
 
 import (
@@ -87,13 +87,19 @@ func (p *addressed) Open(ctx context.Context, request *protocol.OpenRequest) (*p
 	return session, nil
 }
 
-// databaseFile resolves fixture:<file> against base. Without a base, the file
-// resolves against the working directory, as for every provider that does not
-// list provider.AddressBaseFeature.
+// databaseFile resolves fixture://./<file> against base. Without a base, the
+// file resolves against the working directory, as for every provider that does
+// not list provider.AddressBaseFeature. The path is joined, never cleaned, so
+// the operating system resolves it as it would for the host.
 func databaseFile(base, address string) (string, error) {
 	u, err := url.Parse(address)
-	if err != nil || u.Scheme != "fixture" || u.Opaque == "" || u.RawQuery != "" {
-		return "", fmt.Errorf("the working-directory fixture opens fixture:<file>")
+	if err != nil || u.Scheme != "fixture" || u.Host != "." || u.Path == "" || u.RawQuery != "" {
+		return "", fmt.Errorf("the working-directory fixture opens fixture://./<file>")
 	}
-	return filepath.Abs(provider.AddressPath(base, filepath.FromSlash(u.Opaque)))
+	if base == "" {
+		if base, err = os.Getwd(); err != nil {
+			return "", err
+		}
+	}
+	return provider.AddressPath(base, filepath.FromSlash(strings.TrimPrefix(u.Path, "/"))), nil
 }

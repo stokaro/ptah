@@ -84,7 +84,7 @@ func workingDirectorySpec(c *qt.C, layout twoDirectories) providerhost.Spec {
 // TestProviderManifestStartsTheProviderInItsWorkingDirectory runs ptah in the
 // project directory with a manifest entry that starts the provider in the
 // provider directory. The provider reads the fixture.conf its arguments name
-// from its own directory, and the relative address fixture:app.db still opens
+// from its own directory, and the relative address fixture://./app.db still opens
 // the project's database.
 func TestProviderManifestStartsTheProviderInItsWorkingDirectory(t *testing.T) {
 	c := qt.New(t)
@@ -94,7 +94,7 @@ func TestProviderManifestStartsTheProviderInItsWorkingDirectory(t *testing.T) {
 	t.Chdir(layout.project)
 
 	out, stderr, code := executeProviderCLI(c.Context(), []string{"schema", "inspect", "--provider-config", layout.manifest,
-		"--db-url", "fixture:app.db", "--format", "json"})
+		"--db-url", "fixture://./app.db", "--format", "json"})
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 	c.Assert(out, qt.Contains, "project_items")
 	c.Assert(out, qt.Not(qt.Contains), "provider_items")
@@ -118,7 +118,7 @@ func TestProviderManifestStartsTheProviderInItsWorkingDirectory(t *testing.T) {
 
 // TestProviderResolvesAndOpensOneDatabaseFromItsWorkingDirectory starts the
 // provider in the provider directory through the host. The database context
-// resolved for fixture:app.db, as planning resolves one, and the session a
+// resolved for fixture://./app.db, as planning resolves one, and the session a
 // connection to the same address opens later name the same file: the
 // project's.
 func TestProviderResolvesAndOpensOneDatabaseFromItsWorkingDirectory(t *testing.T) {
@@ -132,11 +132,11 @@ func TestProviderResolvesAndOpensOneDatabaseFromItsWorkingDirectory(t *testing.T
 	runtime, err := engine.New(host.Provider())
 	c.Assert(err, qt.IsNil)
 
-	resolved, err := runtime.ResolveDatabaseContext(c.Context(), schemaext.DatabaseContextRequest{Target: "fixture", Address: "fixture:app.db"})
+	resolved, err := runtime.ResolveDatabaseContext(c.Context(), schemaext.DatabaseContextRequest{Target: "fixture", Address: "fixture://./app.db"})
 	c.Assert(err, qt.IsNil)
 	c.Assert(resolved.Database, qt.Equals, filepath.Join(layout.project, "app.db"))
 
-	observed, err := connectTransactionAddress(c, host, "fixture:app.db").Reader().ReadSchema()
+	observed, err := connectTransactionAddress(c, host, "fixture://./app.db").Reader().ReadSchema()
 	c.Assert(err, qt.IsNil)
 	c.Assert(observed.DatabasePath, qt.Equals, resolved.Database)
 	c.Assert(tableNames(observed.Tables), qt.DeepEquals, []string{"project_items"})
