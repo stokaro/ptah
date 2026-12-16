@@ -17,13 +17,19 @@ type collector struct {
 	engine string
 }
 
-// OpenMySQL connects to a MySQL case database.
-func OpenMySQL(ctx context.Context, url string) (profiling.Collector, error) {
+// Services registers the engine-owned collectors for MySQL and MariaDB.
+func Services() []profiling.Service {
+	return []profiling.Service{
+		{Dialect: platform.MySQL, Open: openMySQL, CheckServer: checkServer},
+		{Dialect: platform.MariaDB, Open: openMariaDB, CheckServer: checkServer},
+	}
+}
+
+func openMySQL(ctx context.Context, url string) (profiling.Collector, error) {
 	return open(ctx, url, platform.MySQL)
 }
 
-// OpenMariaDB connects to a MariaDB case database.
-func OpenMariaDB(ctx context.Context, url string) (profiling.Collector, error) {
+func openMariaDB(ctx context.Context, url string) (profiling.Collector, error) {
 	return open(ctx, url, platform.MariaDB)
 }
 
@@ -35,8 +41,8 @@ func open(ctx context.Context, url, engine string) (profiling.Collector, error) 
 	return &collector{ObserverSession: session, engine: engine}, nil
 }
 
-// CheckServer checks that metadata locks are visible without changing a global setting.
-func CheckServer(ctx context.Context, url string) error {
+// checkServer checks that metadata locks are visible without changing a global setting.
+func checkServer(ctx context.Context, url string) error {
 	session, err := profiling.ConnectObserver(ctx, url)
 	if err != nil {
 		return err

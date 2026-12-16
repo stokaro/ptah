@@ -13,12 +13,10 @@ import (
 
 // All returns every built-in collector. Each call returns a new slice.
 func All() []profiling.Service {
-	return []profiling.Service{
+	return append([]profiling.Service{
 		{Dialect: pgprofile.Dialect, Open: pgprofile.Open, CheckServer: pgprofile.CheckServer},
 		{Dialect: sqlserverprofile.Dialect, Open: sqlserverprofile.Open, CheckServer: sqlserverprofile.CheckServer},
-		{Dialect: platform.MySQL, Open: mysqlprofile.OpenMySQL, CheckServer: mysqlprofile.CheckServer},
-		{Dialect: platform.MariaDB, Open: mysqlprofile.OpenMariaDB, CheckServer: mysqlprofile.CheckServer},
-	}
+	}, mysqlprofile.Services()...)
 }
 
 // Lookup returns the collector serving dialect, which may be spelled any way
