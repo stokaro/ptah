@@ -986,7 +986,7 @@ Error: missing data source handler for "composite_schema"
 
 ## Remote schema data source
 
-`data "remote_schema"` names the OCI artifact holding a desired schema. `name`
+`data "remote_schema"` names the artifact holding a desired schema. `name`
 is required; `tag` selects a moving tag and defaults to `latest`, and `version`
 selects a write-once tag. Set `PTAH_ATLAS_REGISTRY`, or the env's
 [`schema.repo` url](#the-repo-block-names-the-storage), to the namespace
@@ -1019,7 +1019,7 @@ ptah schema inspect --schema-file oci://ghcr.io/acme/app:prod
 
 ## Remote directory data source
 
-`data "remote_dir"` pulls a migration directory from an OCI registry.
+`data "remote_dir"` pulls a migration directory from the selected repository.
 
 ```hcl
 data "remote_dir" "app" {
