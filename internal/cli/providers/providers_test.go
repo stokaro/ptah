@@ -3,6 +3,8 @@ package providers_test
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -98,4 +100,64 @@ func TestProviderInstallTakesExactlyOneEngine(t *testing.T) {
 		command.SetArgs(args)
 		c.Assert(command.ExecuteContext(c.Context()), qt.IsNotNil, qt.Commentf("%v", args))
 	}
+}
+
+// Listing reads the manifest and starts nothing, so the executable is a plain
+// file and the entry carries no digest.
+func TestProviderListShowsLaunchOptions(t *testing.T) {
+	c := qt.New(t)
+	root := c.TempDir()
+	executable := filepath.Join(root, "provider")
+	c.Assert(os.WriteFile(executable, []byte("provider"), 0o600), qt.IsNil)
+	entry, err := json.Marshal(map[string]any{
+		"provider_id": "example.org/custom", "executable": executable, "engines": []map[string]any{{"id": "custom"}},
+		"args": []string{"--config", "prod config.yaml", ""}, "working_directory": root,
+	})
+	c.Assert(err, qt.IsNil)
+	manifest := filepath.Join(root, "providers.json")
+	c.Assert(os.WriteFile(manifest, []byte(`{"format_version":2,"providers":[`+string(entry)+`]}`), 0o600), qt.IsNil)
+
+	var report struct {
+		Installations []struct {
+			Args             []string `json:"args"`
+			WorkingDirectory string   `json:"working_directory"`
+			Status           string   `json:"status"`
+		} `json:"installations"`
+	}
+	c.Assert(json.Unmarshal(runProviders(c, "list", "--provider-config", manifest, "--json"), &report), qt.IsNil)
+	c.Assert(report.Installations, qt.HasLen, 1)
+	c.Assert(report.Installations[0].Args, qt.DeepEquals, []string{"--config", "prod config.yaml", ""})
+	c.Assert(report.Installations[0].WorkingDirectory, qt.Equals, root)
+	c.Assert(report.Installations[0].Status, qt.Equals, "unpinned")
+
+	text := string(runProviders(c, "list", "--provider-config", manifest))
+	c.Assert(text, qt.Contains, "example.org/custom\tunpinned\t"+executable+"\targs: --config \"prod config.yaml\" \"\"\tworking directory: "+root+"\n")
+}
+
+// An entry without launch options prints the row it prints without the
+// fields, and its JSON carries neither key.
+func TestProviderListOmitsAbsentLaunchOptions(t *testing.T) {
+	c := qt.New(t)
+	root := c.TempDir()
+	executable := filepath.Join(root, "provider")
+	c.Assert(os.WriteFile(executable, []byte("provider"), 0o600), qt.IsNil)
+	path, err := json.Marshal(executable)
+	c.Assert(err, qt.IsNil)
+	manifest := filepath.Join(root, "providers.json")
+	c.Assert(os.WriteFile(manifest, []byte(`{"format_version":2,"providers":[{"provider_id":"example.org/custom","executable":`+
+		string(path)+`,"engines":[{"id":"custom"}]}]}`), 0o600), qt.IsNil)
+
+	c.Assert(string(runProviders(c, "list", "--provider-config", manifest, "--json")), qt.Not(qt.Matches), `(?s).*"(args|working_directory)".*`)
+	c.Assert(string(runProviders(c, "list", "--provider-config", manifest)), qt.Contains, "example.org/custom\tunpinned\t"+executable+"\n")
+}
+
+func runProviders(c *qt.C, args ...string) []byte {
+	c.Helper()
+	command := providers.NewCommand()
+	var out, stderr bytes.Buffer
+	command.SetOut(&out)
+	command.SetErr(&stderr)
+	command.SetArgs(args)
+	c.Assert(command.ExecuteContext(c.Context()), qt.IsNil, qt.Commentf("stderr: %s", stderr.String()))
+	return out.Bytes()
 }

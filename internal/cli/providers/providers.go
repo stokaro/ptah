@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -58,9 +60,11 @@ func load(command *cobra.Command, path string) (providerconfig.Configuration, er
 }
 
 type installationReport struct {
-	ProviderID     string                         `json:"provider_id"`
-	Executable     string                         `json:"executable"`
-	SHA256         string                         `json:"sha256"`
+	ProviderID       string                         `json:"provider_id"`
+	Executable       string                         `json:"executable"`
+	Args             []string                       `json:"args,omitempty"`
+	WorkingDirectory string                         `json:"working_directory,omitempty"`
+	SHA256           string                         `json:"sha256"`
 	PinStatus      string                         `json:"pin_status"`
 	Engines        []providerconfig.Engine        `json:"engines"`
 	Status         string                         `json:"status"`
@@ -84,7 +88,8 @@ func newListCommand() *cobra.Command {
 		}
 		report := listReport{ContractVersion: 1, Catalog: providercatalog.Entries(), Installations: make([]installationReport, 0, len(config.Providers))}
 		for _, installation := range config.Providers {
-			row := installationReport{ProviderID: installation.ProviderID, Executable: installation.Executable, SHA256: installation.SHA256,
+			row := installationReport{ProviderID: installation.ProviderID, Executable: installation.Executable, Args: installation.Args,
+				WorkingDirectory: installation.WorkingDirectory, SHA256: installation.SHA256,
 				PinStatus: installation.PinStatus(), Engines: installation.Engines, Status: "integrity_verified", ProtocolStatus: "not_checked"}
 			if installation.Unpinned() {
 				row.Status = row.PinStatus
@@ -108,7 +113,7 @@ func newListCommand() *cobra.Command {
 			if row.PinStatus == "unpinned" && status != row.PinStatus {
 				status += " (unpinned)"
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\n", row.ProviderID, status, row.Executable)
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s%s\n", row.ProviderID, status, row.Executable, launchDetails("\t", row.Args, row.WorkingDirectory))
 			if row.Diagnostic != nil {
 				fmt.Fprintln(cmd.OutOrStdout(), row.Diagnostic.Error())
 			}
@@ -120,13 +125,15 @@ func newListCommand() *cobra.Command {
 }
 
 type checkReport struct {
-	ContractVersion int                        `json:"contract_version"`
-	Status          string                     `json:"status"`
-	PinStatus       string                     `json:"pin_status"`
-	Executable      string                     `json:"executable"`
-	EngineID        string                     `json:"engine_id"`
-	Provider        providerhost.Metadata      `json:"provider"`
-	ReleaseLines    []providerhost.ReleaseLine `json:"release_lines,omitempty"`
+	ContractVersion  int                        `json:"contract_version"`
+	Status           string                     `json:"status"`
+	PinStatus        string                     `json:"pin_status"`
+	Executable       string                     `json:"executable"`
+	Args             []string                   `json:"args,omitempty"`
+	WorkingDirectory string                     `json:"working_directory,omitempty"`
+	EngineID         string                     `json:"engine_id"`
+	Provider         providerhost.Metadata      `json:"provider"`
+	ReleaseLines     []providerhost.ReleaseLine `json:"release_lines,omitempty"`
 }
 
 func newCheckCommand() *cobra.Command {
@@ -151,7 +158,8 @@ func newCheckCommand() *cobra.Command {
 		}
 		defer host.Close()
 		report := checkReport{ContractVersion: 1, Status: "compatible", PinStatus: installation.PinStatus(),
-			Executable: installation.Executable, EngineID: target, Provider: host.Metadata(), ReleaseLines: host.ReleaseLines(target)}
+			Executable: installation.Executable, Args: installation.Args, WorkingDirectory: installation.WorkingDirectory,
+			EngineID: target, Provider: host.Metadata(), ReleaseLines: host.ReleaseLines(target)}
 		if opts.json {
 			return writeJSON(cmd, report)
 		}
@@ -159,7 +167,8 @@ func newCheckCommand() *cobra.Command {
 		if installation.Unpinned() {
 			status = " [unpinned]"
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "%s %s: compatible protocol revision %d (%s)%s\n", report.Provider.ProviderID, report.Provider.Version, report.Provider.ProtocolRevision, report.Executable, status)
+		fmt.Fprintf(cmd.OutOrStdout(), "%s %s: compatible protocol revision %d (%s%s)%s\n", report.Provider.ProviderID, report.Provider.Version,
+			report.Provider.ProtocolRevision, report.Executable, launchDetails(", ", report.Args, report.WorkingDirectory), status)
 		return nil
 	}
 	flags(command, opts)
@@ -168,6 +177,31 @@ func newCheckCommand() *cobra.Command {
 		panic(err)
 	}
 	return command
+}
+
+// launchDetails names the arguments and the working directory of a manifest
+// entry, each after separator, and nothing for an entry that sets neither. An
+// argument a reader could not otherwise tell apart from its neighbors is
+// quoted: an empty one, and one holding white space, a quote, a backslash or a
+// character that does not print.
+func launchDetails(separator string, args []string, directory string) string {
+	var details strings.Builder
+	if len(args) > 0 {
+		words := make([]string, 0, len(args))
+		for _, argument := range args {
+			if argument == "" || strings.ContainsFunc(argument, func(r rune) bool {
+				return unicode.IsSpace(r) || r == '"' || r == '\'' || r == '\\' || !unicode.IsPrint(r)
+			}) {
+				argument = strconv.Quote(argument)
+			}
+			words = append(words, argument)
+		}
+		details.WriteString(separator + "args: " + strings.Join(words, " "))
+	}
+	if directory != "" {
+		details.WriteString(separator + "working directory: " + directory)
+	}
+	return details.String()
 }
 
 func writeJSON(command *cobra.Command, value any) error {

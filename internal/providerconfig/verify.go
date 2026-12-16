@@ -9,8 +9,9 @@ import (
 	"strings"
 )
 
-// Verify checks the configured file and any pinned digest without executing it.
-// A matching digest verifies integrity, not the publisher's authenticity.
+// Verify checks the configured file and any pinned digest without executing it,
+// and that a configured working directory is a directory. A matching digest
+// verifies integrity, not the publisher's authenticity.
 func (i Installation) Verify(engine string) error {
 	_, err := i.verifiedDigest(engine)
 	return err
@@ -39,6 +40,12 @@ func (i Installation) verifiedDigest(engine string) (string, error) {
 	observed := hex.EncodeToString(digest.Sum(nil))
 	if !i.Unpinned() && !strings.EqualFold(observed, i.SHA256) {
 		return "", i.Diagnostic(engine, "provider_untrusted", i.origin.untrusted(engine))
+	}
+	if i.WorkingDirectory != "" {
+		if info, err := os.Stat(i.WorkingDirectory); err != nil || !info.IsDir() {
+			return "", i.Diagnostic(engine, "provider_working_directory_missing",
+				"The configured provider working directory was not found or is not a directory; create it or correct the trusted manifest.")
+		}
 	}
 	return observed, nil
 }

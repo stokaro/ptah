@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"ptah.run/internal/atlassource"
@@ -143,6 +144,12 @@ func (c Configuration) validate() error {
 		}
 		if !installation.Unpinned() && !validChecksum(installation.SHA256) {
 			return fmt.Errorf("provider %q requires a SHA-256 checksum", installation.ProviderID)
+		}
+		if slices.ContainsFunc(installation.Args, func(argument string) bool { return strings.ContainsRune(argument, 0) }) {
+			return fmt.Errorf("provider %q has a launch argument that holds a NUL byte", installation.ProviderID)
+		}
+		if directory := installation.WorkingDirectory; directory != "" && (!filepath.IsAbs(directory) || strings.ContainsRune(directory, 0)) {
+			return fmt.Errorf("provider %q requires an absolute working directory", installation.ProviderID)
 		}
 		if len(installation.Engines) == 0 {
 			return fmt.Errorf("provider %q must declare its engines", installation.ProviderID)
