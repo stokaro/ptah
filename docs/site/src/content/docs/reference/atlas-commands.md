@@ -74,7 +74,7 @@ listed.
 | `ptah-compat migrate lint` | Lint migration files | — |
 | `ptah-compat migrate ls` | List the migration files in the directory | — |
 | `ptah-compat migrate new` | Create a new migration file | — |
-| `ptah-compat migrate push` | Push migration directory to a remote registry | — |
+| `ptah-compat migrate push` | Publish a migration directory to its configured repository | — |
 | `ptah-compat migrate rebase` | Move a migration to the end of history and update the directory checksum | — |
 | `ptah-compat migrate rm` | Remove a migration file and update the directory checksum | — |
 | `ptah-compat migrate set` | Set migration revision state | — |
@@ -98,7 +98,7 @@ listed.
 | `ptah-compat schema plan rm` | Remove a plan from a remote registry | — |
 | `ptah-compat schema plan test` | Run schema plan tests | — |
 | `ptah-compat schema plan validate` | Validate a plan file against the schema transition | — |
-| `ptah-compat schema push` | Push schema state to a remote registry | — |
+| `ptah-compat schema push` | Publish the desired schema to its configured repository | — |
 | `ptah-compat schema stats` | Schema statistics | group |
 | `ptah-compat schema stats inspect` | Count the objects in a live schema and emit them as OpenMetrics | — |
 | `ptah-compat schema test` | Run declarative schema tests against a dev database | — |
@@ -262,6 +262,7 @@ the file name it was installed as.
 | `ptah-compat migrate drift` | absorbed by the group | `0` | stdout | `ptah-compat migrate` |
 | `ptah-compat migrate edit` | refused | `1` | stderr | `ptah-compat migrate edit` |
 | `ptah-compat migrate ls` | absorbed by the group | `0` | stdout | `ptah-compat migrate` |
+| `ptah-compat migrate push` | refused | `1` | stderr | `ptah-compat migrate push` |
 | `ptah-compat migrate rebase` | refused | `1` | stderr | `ptah-compat migrate rebase` |
 | `ptah-compat migrate rm` | refused | `1` | stderr | `ptah-compat migrate rm` |
 | `ptah-compat migrate show` | absorbed by the group | `0` | stdout | `ptah-compat migrate` |
@@ -276,6 +277,7 @@ the file name it was installed as.
 | `ptah-compat schema plan rm` | refused by its group | `1` | stderr | `ptah-compat schema plan` |
 | `ptah-compat schema plan test` | refused by its group | `1` | stderr | `ptah-compat schema plan` |
 | `ptah-compat schema plan validate` | refused by its group | `1` | stderr | `ptah-compat schema plan` |
+| `ptah-compat schema push` | refused | `1` | stderr | `ptah-compat schema push` |
 | `ptah-compat schema stats` | refused | `1` | stderr | `ptah-compat schema stats` |
 | `ptah-compat schema stats inspect` | refused by its group | `1` | stderr | `ptah-compat schema stats` |
 | `ptah-compat schema test` | refused | `1` | stderr | `ptah-compat schema test` |

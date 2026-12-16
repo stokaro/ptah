@@ -384,8 +384,8 @@ behavior such as migration apply, the license notice, or schema formatting.
 | `ptah-compat schema fmt` | Format local `.hcl` files |
 | `ptah-compat schema test` | `ptah schema test` |
 | `ptah-compat schema validate` | `ptah schema validate` |
-| `ptah-compat migrate push` | Publish a migration directory through the selected repository |
-| `ptah-compat schema push` | Publish a desired schema through the selected repository |
+| `ptah-compat migrate push` | Publish migrations to the configured repository |
+| `ptah-compat schema push` | Publish the schema to the configured repository |
 | `ptah-compat schema plan` | Local Atlas-style plan computation saved to a fingerprinted plan file; `new`, `validate`, `lint` and `test` are implemented; the registry sub-verbs stay boundary stubs. `lint` exits 0 with findings reported unless `PTAH_ATLAS_PLAN_LINT_FAIL_ON_ERROR=1` makes an error-severity finding exit 1 |
 
 `ptah-compat` reports its version through the `version` command only. It
