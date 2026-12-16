@@ -83,7 +83,7 @@ uncommitted `go.work` file, and build with `GOWORK=off` before you push.
 The contract between a host and a provider has a version, major.minor.
 `provider.Revision` is the major, sent as `revision` in both directions of
 `Describe`. `provider.ContractMinor` is the minor this SDK speaks. This SDK
-speaks contract 26.6. Each released SDK speaks one contract:
+speaks contract 26.7. Each released SDK speaks one contract:
 
 | SDK release | Contract |
 | --- | --- |
@@ -281,7 +281,8 @@ does not oblige a peer to use it.
   `sessions.repeatable-record`, `schema.reserved-repeatable-record`,
   `query.lexical-dollars`, `source.sql-statements`,
   `schema.index-storage-parameters`, `query.lexical-identifier-escapes`,
-  `engine.rounding` and `engine.rounding-readings`. The
+  `engine.rounding`, `engine.rounding-readings` and
+  `database.address-base-directory`. The
   embedding store's calls, `PrepareCommonObjects`, `ReverseChanges` and
   `ReportValues` are new, and each
   comes with an addition to `Engine`, so a host lists the feature to receive
@@ -702,17 +703,69 @@ does not pass a file checksum in that case. Mutual TLS and provider identity
 verification still apply. A supplied digest is always validated and checked
 before the executable starts.
 
+`runtime.Options.Args` follow the executable's path in its argv, in order. No
+shell reads them, so `$VAR`, `~` and globs reach the provider as written. An
+argument holding NUL is refused before anything starts. The checksum pins the
+executable's bytes alone: when the executable is an interpreter and an argument
+names a script, the script is not pinned. Other users of the machine can read
+the arguments in its process list, so credentials never go in them; they
+belong to the session request.
+
 ### Working directory
 
-[ADR 0097](../docs/adr/0097-a-provider-starts-in-the-hosts-working-directory.md)
-decides this rule. The host starts the provider in its own working directory,
-the one it resolves its own relative paths against, and `runtime.Start` sets
-it explicitly. A relative file path in `OpenRequest.address`, such as
-`duckdb://./app.db` for an engine that runs inside the provider, therefore
-resolves for the provider as it does for the host, and a provider resolves it
-against its working directory without asking the host. A provider must not
-change its working directory while it serves. `TestProviderStartsInTheHostsWorkingDirectory`
-in `integration` holds the rule.
+[ADR 0097](../docs/adr/0097-a-relative-address-resolves-against-the-hosts-working-directory.md)
+decides these rules. One directory can serve two jobs: the provider process's
+working directory, where a provider reads its own configuration, and the base
+of a relative address the user gave the host, such as `duckdb://./app.db` for
+an engine that runs inside the provider. The address has to name the file the
+user means wherever the provider runs.
+
+By default the host starts the provider in its own working directory, the one
+it resolves its own relative paths against, and `runtime.Start` sets it
+explicitly. A provider that receives no address base directory resolves a
+relative file path in an address against its working directory, which is then
+the host's. A provider must not change its working directory while it serves.
+
+`database.address-base-directory` (contract 26.7) separates the two jobs. It
+is a two-way feature that the provider lists and no engine lists, since the
+working directory belongs to the process. Under it, `OpenRequest`,
+`DatabaseContextRequest` and `ProvisionDevRequest` carry
+`address_base_directory`: the absolute directory the host resolves its own
+relative paths against. The client fixes it when `Start` runs, from
+`runtime.Options.AddressBaseDirectory` or else the host's working directory,
+and puts it into every such request that names none. Resolving an address
+during planning and opening it later therefore select one database. The SDK
+refuses the field on either side when the feature was not negotiated, and a
+base that is not a clean absolute path.
+
+A provider that lists the feature resolves a relative file path in an address
+against the field with `provider.AddressPath`, never against its working
+directory. With no field, from a host that does not list the feature,
+`AddressPath` keeps the path, which then resolves against the provider's
+working directory, the host's. The base applies only to an address the host
+passed: a relative path in the provider's own configuration is the provider's
+to define. An address the provider returns, such as a provisioned dev
+database's, is absolute or resolved against the same base.
+
+`runtime.Options.WorkingDirectory` starts the provider in a directory of its
+own. The host must list the feature to set it, and the directory must exist.
+`Start` refuses a provider that does not list the feature after `Describe`,
+before any address reaches it, because such a provider would resolve a
+relative address against that directory and open another file without an
+error.
+
+| Situation | Behavior |
+| --- | --- |
+| No working directory | The provider starts in the host's working directory |
+| A working directory, and the provider lists the feature | The provider starts there and resolves addresses against the base |
+| A working directory, and the provider does not list it | Refused after `Describe` |
+| A provider that lists the feature, and a host that sends no base | The provider resolves against its working directory, the host's |
+
+The process tests `TestProviderStartsInTheHostsWorkingDirectory`,
+`TestProviderStartsInAWorkingDirectoryOfItsOwn`,
+`TestProviderWithoutAnAddressBaseResolvesAgainstItsDirectory` and
+`TestProviderWithoutTheFeatureIsRefusedAWorkingDirectory` in `integration`
+hold the rules.
 
 ## Validation
 
