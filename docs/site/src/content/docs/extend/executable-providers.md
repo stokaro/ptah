@@ -958,8 +958,16 @@ with the values for the artifact you trust:
 }
 ```
 
-The executable path must be absolute. A checksum detects changed bytes; it does
-not verify a publisher. Providers run with your operating-system permissions.
+The executable path must be absolute. A checksum detects changed bytes and
+publisher verification is a separate step. Providers run with your
+operating-system permissions.
+
+An explicit manifest may omit `sha256` for a provider you rebuild locally. The
+entry then trusts whichever executable is at that path when Ptah launches it.
+A file replaced after review starts without a checksum error. Keep a digest
+on shared machines and in CI. A present value must be a 64-digit hexadecimal
+SHA-256 digest. `ptah providers install` always records and verifies a digest.
+
 Only environment entries explicitly listed as `NAME=value` reach the provider.
 Database credentials belong in the database address, which travels in the session
 request rather than process arguments. Ptah starts the provider in its own
@@ -1110,8 +1118,9 @@ ptah providers list --provider-config providers.json --json
 
 The catalog lists official identities and setup links. It does not prove an
 installation exists. Each configured entry reports its integrity status and
-`"protocol_status": "not_checked"`. Listing exits successfully after reporting
-installation failures; use `providers check` to require a usable installation.
+`"protocol_status": "not_checked"`. Entries without a digest also report
+`"pin_status": "unpinned"`. Listing exits successfully after reporting
+installation failures. Use `providers check` to require a usable installation.
 
 Check one trusted executable without opening a database:
 
@@ -1123,6 +1132,9 @@ ptah providers check --provider-config providers.json \
 Success reports `"status": "compatible"`, the executable path, provider version,
 protocol revision, semantic identity, and in `provider.features` the provider's
 features as negotiated with this Ptah. The process closes after negotiation.
+Both text and JSON mark a selected manifest entry without a digest as unpinned,
+including when the check fails after selection.
+Any command that starts it prints one warning on stderr naming the path.
 Compatibility with the transport does not establish support for every schema
 object or database operation.
 

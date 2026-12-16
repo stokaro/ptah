@@ -34,13 +34,16 @@ release. After startup, negotiated declarations must match the manifest exactly.
 
 Select one installation and start only that process. The operator supplies the
 manifest path explicitly. No working-directory, PATH, environment, or implicit
-project-file discovery authorizes a binary. The absolute executable path and
-SHA-256 digest select reviewed bytes; publisher verification remains an operator
-responsibility. No command downloads, enables, replaces, or updates a provider.
+project-file discovery authorizes a binary. A SHA-256 digest pins reviewed bytes
+at the absolute executable path. If an explicit manifest omits the digest, it
+trusts the file at that path. Protecting the path and verifying the publisher
+are operator responsibilities. Installed providers always have a digest.
 
 Separate integrity listing from protocol negotiation. `providers list` reads and
 hashes files without execution. `providers check` starts one selected executable,
 checks its identity and protocol, and closes it without opening a database.
+Listing and checking identify unpinned manifests. A command starting an
+unpinned executable reports its path on stderr.
 Machine-readable diagnostics distinguish absence, disabled installations, missing
 files, integrity failures, startup failures, and protocol incompatibility.
 

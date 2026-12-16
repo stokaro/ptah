@@ -10,8 +10,8 @@
 //
 // Selection is data until [Choice.Start] runs: nothing here executes a binary
 // because a name, a URL scheme or a catalog entry matched. A manifest entry or
-// the install record of an official provider authorizes bytes, and those bytes
-// are hashed before each start.
+// the install record of an official provider authorizes execution. An install
+// record always pins its bytes. An explicit manifest can trust the path alone.
 package providerselect
 
 import (

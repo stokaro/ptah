@@ -112,7 +112,7 @@ func (s *Selection) Start(cmd *cobra.Command, targets []providerselect.Target) (
 	if explicit && strings.TrimSpace(s.engine) == "" {
 		return nil, noop, fmt.Errorf("--%s requires an engine ID", EngineFlag)
 	}
-	base := cmd.Context()
+	base := providerconfig.WithLaunchWarnings(cmd.Context(), cmd.ErrOrStderr())
 	if cmd.Flags().Changed(ExchangesFlag) {
 		if strings.TrimSpace(s.exchanges) == "" {
 			return nil, noop, fmt.Errorf("--%s requires a directory", ExchangesFlag)

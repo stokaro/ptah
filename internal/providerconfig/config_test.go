@@ -27,7 +27,6 @@ func TestManifestRejectsAmbiguousOrUntrustedDeclarations(t *testing.T) {
 	}{
 		{"old format", func(v *providerconfig.Configuration) { v.FormatVersion = 1 }, "format_version 2"},
 		{"relative executable", func(v *providerconfig.Configuration) { v.Providers[0].Executable = "provider" }, "absolute executable"},
-		{"missing checksum", func(v *providerconfig.Configuration) { v.Providers[0].SHA256 = "" }, "SHA-256"},
 		{"invalid checksum", func(v *providerconfig.Configuration) { v.Providers[0].SHA256 = strings.Repeat("z", 64) }, "SHA-256"},
 		{"missing engines", func(v *providerconfig.Configuration) { v.Providers[0].Engines = nil }, "declare its engines"},
 		{"duplicate provider", func(v *providerconfig.Configuration) { v.Providers = append(v.Providers, v.Providers[0]) }, "unique nonempty provider"},
@@ -59,6 +58,38 @@ func TestManifestRejectsAmbiguousOrUntrustedDeclarations(t *testing.T) {
 			c.Assert(err.Error(), qt.Contains, test.want)
 		})
 	}
+}
+
+func TestManifestAcceptsOmittedChecksum(t *testing.T) {
+	c := qt.New(t)
+	config, err := providerconfig.Decode(manifestWithChecksumField(c, ""))
+	c.Assert(err, qt.IsNil)
+	c.Assert(config.Providers[0].Unpinned(), qt.IsTrue)
+}
+
+func TestManifestRejectsMalformedChecksum(t *testing.T) {
+	tests := []struct{ name, field string }{
+		{name: "empty", field: `,"sha256":""`},
+		{name: "null", field: `,"sha256":null`},
+		{name: "nonstring", field: `,"sha256":42`},
+		{name: "short", field: `,"sha256":"0012"`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := providerconfig.Decode(manifestWithChecksumField(c, test.field))
+			c.Assert(err, qt.ErrorMatches, `.*valid SHA-256 checksum when sha256 is present`)
+		})
+	}
+}
+
+func manifestWithChecksumField(c *qt.C, field string) []byte {
+	c.Helper()
+	executable := filepath.Join(c.TempDir(), "provider")
+	path, err := json.Marshal(executable)
+	c.Assert(err, qt.IsNil)
+	return []byte(`{"format_version":2,"providers":[{"provider_id":"example.org/custom","executable":` +
+		string(path) + `,"engines":[{"id":"custom"}]` + field + `}]}`)
 }
 
 func TestManifestRequiresOneStrictBoundedDocument(t *testing.T) {

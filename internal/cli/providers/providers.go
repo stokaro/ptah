@@ -61,6 +61,7 @@ type installationReport struct {
 	ProviderID     string                         `json:"provider_id"`
 	Executable     string                         `json:"executable"`
 	SHA256         string                         `json:"sha256"`
+	PinStatus      string                         `json:"pin_status"`
 	Engines        []providerconfig.Engine        `json:"engines"`
 	Status         string                         `json:"status"`
 	ProtocolStatus string                         `json:"protocol_status"`
@@ -84,7 +85,10 @@ func newListCommand() *cobra.Command {
 		report := listReport{ContractVersion: 1, Catalog: providercatalog.Entries(), Installations: make([]installationReport, 0, len(config.Providers))}
 		for _, installation := range config.Providers {
 			row := installationReport{ProviderID: installation.ProviderID, Executable: installation.Executable, SHA256: installation.SHA256,
-				Engines: installation.Engines, Status: "integrity_verified", ProtocolStatus: "not_checked"}
+				PinStatus: installation.PinStatus(), Engines: installation.Engines, Status: "integrity_verified", ProtocolStatus: "not_checked"}
+			if installation.Unpinned() {
+				row.Status = row.PinStatus
+			}
 			if err := installation.Verify(installation.Engines[0].ID); err != nil {
 				row.Diagnostic, _ = errors.AsType[*providerdiagnostic.Diagnostic](err)
 				row.Status = row.Diagnostic.Code
@@ -100,7 +104,11 @@ func newListCommand() *cobra.Command {
 		}
 		fmt.Fprintln(cmd.OutOrStdout(), "Configured installations (protocol not checked):")
 		for _, row := range report.Installations {
-			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\n", row.ProviderID, row.Status, row.Executable)
+			status := row.Status
+			if row.PinStatus == "unpinned" && status != row.PinStatus {
+				status += " (unpinned)"
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\n", row.ProviderID, status, row.Executable)
 			if row.Diagnostic != nil {
 				fmt.Fprintln(cmd.OutOrStdout(), row.Diagnostic.Error())
 			}
@@ -114,6 +122,7 @@ func newListCommand() *cobra.Command {
 type checkReport struct {
 	ContractVersion int                        `json:"contract_version"`
 	Status          string                     `json:"status"`
+	PinStatus       string                     `json:"pin_status"`
 	Executable      string                     `json:"executable"`
 	EngineID        string                     `json:"engine_id"`
 	Provider        providerhost.Metadata      `json:"provider"`
@@ -135,16 +144,22 @@ func newCheckCommand() *cobra.Command {
 		if err != nil {
 			return opts.fail(cmd, err)
 		}
-		host, err := providerconfig.Start(cmd.Context(), installation, target)
+		ctx := providerconfig.WithLaunchWarnings(cmd.Context(), cmd.ErrOrStderr())
+		host, err := providerconfig.Start(ctx, installation, target)
 		if err != nil {
-			return opts.fail(cmd, err)
+			return opts.failWithPin(cmd, err, installation.PinStatus())
 		}
 		defer host.Close()
-		report := checkReport{ContractVersion: 1, Status: "compatible", Executable: installation.Executable, EngineID: target, Provider: host.Metadata(), ReleaseLines: host.ReleaseLines(target)}
+		report := checkReport{ContractVersion: 1, Status: "compatible", PinStatus: installation.PinStatus(),
+			Executable: installation.Executable, EngineID: target, Provider: host.Metadata(), ReleaseLines: host.ReleaseLines(target)}
 		if opts.json {
 			return writeJSON(cmd, report)
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "%s %s: compatible protocol revision %d (%s)\n", report.Provider.ProviderID, report.Provider.Version, report.Provider.ProtocolRevision, report.Executable)
+		status := ""
+		if installation.Unpinned() {
+			status = " [unpinned]"
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "%s %s: compatible protocol revision %d (%s)%s\n", report.Provider.ProviderID, report.Provider.Version, report.Provider.ProtocolRevision, report.Executable, status)
 		return nil
 	}
 	flags(command, opts)
@@ -162,17 +177,27 @@ func writeJSON(command *cobra.Command, value any) error {
 }
 
 func (opts *options) fail(command *cobra.Command, err error) error {
+	return opts.failWithPin(command, err, "")
+}
+
+func (opts *options) failWithPin(command *cobra.Command, err error, pinStatus string) error {
 	if opts.json {
 		diagnostic, _ := errors.AsType[*providerdiagnostic.Diagnostic](err)
 		report := struct {
 			ContractVersion int                            `json:"contract_version"`
 			Status          string                         `json:"status"`
+			PinStatus       string                         `json:"pin_status,omitempty"`
 			Error           string                         `json:"error"`
 			Diagnostic      *providerdiagnostic.Diagnostic `json:"diagnostic,omitempty"`
-		}{1, "failed", err.Error(), diagnostic}
+		}{
+			ContractVersion: 1, Status: "failed", PinStatus: pinStatus,
+			Error: err.Error(), Diagnostic: diagnostic,
+		}
 		if writeErr := writeJSON(command, report); writeErr != nil {
 			return cmdutil.Fail(command, writeErr)
 		}
+	} else if pinStatus == "unpinned" {
+		fmt.Fprintln(command.ErrOrStderr(), "The configured provider is unpinned.")
 	}
 	return cmdutil.Fail(command, err)
 }

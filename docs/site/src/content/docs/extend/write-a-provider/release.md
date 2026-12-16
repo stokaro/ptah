@@ -35,8 +35,8 @@ GoReleaser.
 
 ## How operators run a release
 
-Ptah runs a provider executable only when it can verify the exact bytes. An
-operator reaches a release on one of two paths:
+An operator can select a release by picking its executable in a manifest or
+by installing an official provider through Ptah.
 
 - **A manifest entry.** The operator downloads and verifies a build, then names
   its absolute path, its SHA-256 digest, the provider ID and the engines in a
@@ -49,8 +49,9 @@ operator reaches a release on one of two paths:
 A third-party engine name needs no catalog entry and no Ptah release, and a
 manifest is how operators select it. The catalog lists official providers
 only, and an entry in it is a change to Ptah itself.
-Either way, Ptah checks the digest before every start, and the provider ID, the
-engines, the contract and the required features after it. The
+Ptah checks a supplied digest before startup and then checks the provider ID,
+engines, contract, and required features. A manifest can omit its digest to
+trust whatever file is at the executable path. The
 [operator page](../../executable-providers/#which-provider-serves-an-engine)
 says how Ptah picks between a manifest entry and an installation.
 

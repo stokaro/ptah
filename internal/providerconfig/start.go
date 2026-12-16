@@ -12,10 +12,16 @@ import (
 // Start verifies one selected installation, starts it, and checks its engine
 // declarations against the manifest. Every failure closes any started process.
 func Start(ctx context.Context, installation Installation, target string) (*providerhost.Host, error) {
-	if err := installation.Verify(target); err != nil {
+	digest, err := installation.verifiedDigest(target)
+	if err != nil {
 		return nil, err
 	}
-	host, err := providerhost.Start(ctx, installation.Spec)
+	spec := installation.Spec
+	if installation.Unpinned() {
+		spec.ObservedSHA256 = digest
+		warnUnpinned(ctx, spec.Executable)
+	}
+	host, err := providerhost.Start(ctx, spec)
 	if err != nil {
 		code, message := "provider_start_failed", err.Error()
 		if errors.Is(err, provider.ErrProtocol) {
