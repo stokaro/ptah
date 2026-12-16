@@ -377,12 +377,26 @@ func RenamedNameHolders(dialect string, diff *difftypes.SchemaDiff, semantics id
 		return nil
 	}
 	taken := takenNames(dialect, diff, semantics)
-	var renames []difftypes.ConstraintAdditionInfo
+	removed := make(map[difftypes.ConstraintIdentity]difftypes.ConstraintRemovalInfo, len(diff.ConstraintsRemoved))
 	for _, info := range diff.ConstraintsRemoved {
-		if rename, renamed := renamedAway(diff, info, semantics); renamed && holdsTakenName(info, taken, semantics) {
-			renames = append(renames, rename)
+		removed[constraintscope.Identity(semantics, info.TableName, info.Name)] = info
+	}
+	var renames []difftypes.ConstraintAdditionInfo
+	// Primary key renames arrive in dependency order. Walking backward
+	// also moves each key that must free a name for an early rename.
+	for i := len(diff.ConstraintsAdded) - 1; i >= 0; i-- {
+		rename := diff.ConstraintsAdded[i]
+		source := constraintscope.Identity(semantics, rename.TableName, rename.RenamedFrom)
+		info, found := removed[source]
+		if !found || !holdsTakenName(info, taken, semantics) {
+			continue
+		}
+		renames = append(renames, rename)
+		if constraintscope.PrimaryKeyRename(rename) {
+			taken = append(taken, constraintscope.Identity(semantics, rename.TableName, rename.Name))
 		}
 	}
+	slices.Reverse(renames)
 	return renames
 }
 

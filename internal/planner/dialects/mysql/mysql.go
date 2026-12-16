@@ -2812,6 +2812,15 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		}
 	}()
 
+	if diff != nil && p.targetDialect() == platform.SQLServer {
+		ordered, err := constraintscope.OrderPrimaryKeyRenames(diff.ConstraintsAdded, diff.EffectiveIdentifierSemantics(p.targetDialect()))
+		if err != nil {
+			return nil, err
+		}
+		adjusted := *diff
+		adjusted.ConstraintsAdded = ordered
+		diff = &adjusted
+	}
 	clusteredHandover, err := p.validateMigrationDiff(diff)
 	if err != nil {
 		return nil, err
@@ -2932,6 +2941,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	nameHolders := keyrelease.Find(diff, p.targetDialect())
 	released := nameHolders.
 		With(keyrelease.PrimaryKeysUnderColumnChanges(diff, p.targetDialect())).
+		With(p.uniqueKeysUnderColumnChanges(diff)).
 		With(keyrelease.UnderColumnDrops(diff, p.targetDialect())).
 		With(keyrelease.UnderColumnKeys(diff, p.targetDialect())).
 		With(p.primaryKeysUnderColumnDrops(diff)).

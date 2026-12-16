@@ -1056,7 +1056,10 @@ and a foreign key over it references the renamed key. A key the server named its
 is renamed the same way to any name the schema writes, `<table>_pkey` and the
 cut-short name included: the author asked for the name, and a later
 `DROP CONSTRAINT <table>_pkey` finds the key. A schema that names no key keeps the
-name the database holds. The rename runs in the apply's transaction.
+name the database holds. The rename runs in the apply's transaction. When one
+key takes a name another key is leaving, Ptah renames the key leaving that name
+first. The rollback orders the inverse renames the same way. To swap names in a
+cycle, rename one key to an unused intermediate name in a separate migration.
 
 A rollback that `migrations generate` writes for such a rename renames the key back
 to the name the server chose, since rebuilding it would stop at a foreign key over
@@ -1596,13 +1599,14 @@ the server, disabled and not trusted. A second up of the same migration
 succeeds, because its drop finds the `CHECK` by its definition.
 
 An index, a primary key, a unique constraint or a computed column over the
-column blocks a change of its type or collation too, and the plan does not
-move them. So the plan is refused before any statement runs, with a message
-that names the object; drop it in a change of its own first. An index or a key
-takes one change in place: a longer `varchar`, `nvarchar` or `varbinary` that
-stays short of `(max)`, which is planned. A shorter one is planned too, because
-it is the rollback of a longer one, and the server refuses it with error 5074
-while the index stands. A computed column takes no change.
+column can block a change of its type or collation. When the schema removes or
+renames a blocking unique constraint, the plan drops it before changing the
+column and adds any replacement afterward. The rollback uses the same order
+for the inverse change. A blocking constraint the schema keeps is reported
+before any statement runs. An index or a key takes a longer `varchar`,
+`nvarchar` or `varbinary` that stays short of `(max)`. The planner also allows
+the rollback of a length increase. SQL Server can refuse that shorter length
+with error 5074 while the index stands. A computed column takes no change.
 
 A change of nullability is refused the same way where the server refuses it:
 `NULL` to `NOT NULL` under an index or a unique constraint, `NOT NULL` to
@@ -1619,13 +1623,14 @@ Statistics made with `CREATE STATISTICS` block what an index blocks for a column
 they are built on: a change of type other than a longer length, a change of
 collation, and `NULL` to `NOT NULL`. A column the `WHERE` of filtered statistics
 reads, and a column a view or function created `WITH SCHEMABINDING` reads, block
-every change of type, collation or nullability, a longer length too. Ptah reads all
-of them and refuses such a change before any statement runs, naming the statistics,
-the view or the function. A view or function in another schema counts, and so does
-one created `WITH ENCRYPTION`. The plan drops a view the schema leaves out after the
-column changes, so that view blocks the change as well; drop it in a change of its
-own first. Statistics the server creates for an index or on its own do not block a
-change.
+every change of type, collation or nullability, a longer length too. The plan
+drops a schema-bound view the desired schema removes before changing the column.
+If the desired schema also removes views that read it, the plan drops those
+readers first. The rollback restores the old column definition before creating
+the views. Ptah still refuses a change blocked by statistics or a binding that
+the plan cannot remove. This includes a kept view, a function, and a binding
+hidden by `WITH ENCRYPTION`. Statistics the server creates for an index or on
+its own do not block a change.
 
 A temporal column's precision is compared. `datetime2`, `datetimeoffset` and `time`
 hold seven fractional-second digits where a column declares none, so `datetime2` and

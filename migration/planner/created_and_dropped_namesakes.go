@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
+	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/mysqlroutine"
@@ -240,7 +241,8 @@ func refuseSharedNamespaceNamesakes(kinds []namesakeKind, target string) error {
 					if creating.droppedLast {
 						apart = identifiervalidation.Apart(created.noun, created.host, removed.noun, removed.host)
 					}
-					if apart && created.MayBe(removed.Namesake) {
+					keyHandover := created.keyRename != (difftypes.ConstraintIdentity{}) && created.keyRename == removed.keyRename
+					if apart && created.MayBe(removed.Namesake) && !keyHandover {
 						return sharedNamespaceError(created, removed, target)
 					}
 				}
@@ -358,6 +360,9 @@ type plannedName struct {
 	name     string
 	spelling string
 	host     string
+	// keyRename is a SQL Server primary key rename's name in the shared
+	// namespace. Two renames can exchange this name in dependency order.
+	keyRename difftypes.ConstraintIdentity
 }
 
 // namesakeKind is the objects of one kind a plan creates and drops, or its
@@ -465,11 +470,18 @@ func hostedNamesakeKinds(diff *difftypes.SchemaDiff, rules identifier.Semantics,
 		return planned
 	}
 	constraints := namesakeKind{shared: namespace.Constraints, droppedLast: true, loss: lostObject}
+	from, to := primaryKeyRenameNames(diff, rules, described.Name)
 	for _, created := range identifiervalidation.CreatedConstraints(diff, described.Name) {
-		constraints.created = append(constraints.created, hosted("constraint", created))
+		planned := hosted("constraint", created)
+		planned.keyRename = to[constraintscope.Identity(rules, created.Table, created.Name)]
+		constraints.created = append(constraints.created, planned)
 	}
 	for _, removed := range diff.ConstraintsRemoved {
-		constraints.dropped = append(constraints.dropped, hosted("constraint", identifiervalidation.Hosted{Name: removed.Name, Table: removed.TableName}))
+		planned := hosted("constraint", identifiervalidation.Hosted{Name: removed.Name, Table: removed.TableName})
+		if removed.Type == "PRIMARY KEY" {
+			planned.keyRename = from[constraintscope.Identity(rules, removed.TableName, removed.Name)]
+		}
+		constraints.dropped = append(constraints.dropped, planned)
 	}
 	triggers := namesakeKind{shared: namespace.Triggers, loss: lostObject}
 	for _, added := range diff.TriggersAdded {
@@ -479,6 +491,26 @@ func hostedNamesakeKinds(diff *difftypes.SchemaDiff, rules identifier.Semantics,
 		triggers.dropped = append(triggers.dropped, hosted("trigger", identifiervalidation.HostedTrigger(removed.TriggerName, removed.TableName)))
 	}
 	return []namesakeKind{constraints, triggers}
+}
+
+// primaryKeyRenameNames admits a shared name only when both sides of the
+// handover are in-place SQL Server primary key renames. The dialect planner
+// orders those renames and refuses cycles.
+func primaryKeyRenameNames(diff *difftypes.SchemaDiff, rules identifier.Semantics, dialect string) (from, to map[difftypes.ConstraintIdentity]difftypes.ConstraintIdentity) {
+	if dialect != platform.SQLServer {
+		return nil, nil
+	}
+	from = make(map[difftypes.ConstraintIdentity]difftypes.ConstraintIdentity)
+	to = make(map[difftypes.ConstraintIdentity]difftypes.ConstraintIdentity)
+	for _, add := range diff.ConstraintsAdded {
+		if constraintscope.PrimaryKeyRename(add) {
+			old := constraintscope.Identity(rules, add.TableName, add.RenamedFrom)
+			next := constraintscope.Identity(rules, add.TableName, add.Name)
+			from[old] = constraintscope.InSchema(old)
+			to[next] = constraintscope.InSchema(next)
+		}
+	}
+	return from, to
 }
 
 func routineNoun(routine difftypes.RoutineChange) string {
