@@ -34,8 +34,8 @@ type Engine struct {
 	Aliases []string `json:"aliases,omitempty"`
 }
 
-// Installation authorizes exact executable bytes for the declared engines.
-// An entry alone never authorizes downloading or changing those bytes.
+// Installation authorizes a path for the declared engines, with an optional
+// digest that pins its bytes. It never authorizes downloading an executable.
 type Installation struct {
 	providerhost.Spec
 	Engines  []Engine `json:"engines"`
@@ -44,6 +44,45 @@ type Installation struct {
 	// origin records where the installation came from. The zero value is a
 	// manifest entry. It is never read from or written to a manifest.
 	origin origin
+}
+
+// UnmarshalJSON distinguishes an omitted pin from a malformed value, including
+// an explicitly empty string or null. Unknown entry fields still fail.
+func (i *Installation) UnmarshalJSON(data []byte) error {
+	type fields Installation
+	var entry fields
+	wire := struct {
+		*fields
+		Checksum json.RawMessage `json:"sha256"`
+	}{fields: &entry}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&wire); err != nil {
+		return err
+	}
+	if wire.Checksum != nil {
+		if err := json.Unmarshal(wire.Checksum, &entry.SHA256); err != nil || !validChecksum(entry.SHA256) {
+			return fmt.Errorf("provider %q requires a valid SHA-256 checksum when sha256 is present", entry.ProviderID)
+		}
+	}
+	*i = Installation(entry)
+	return nil
+}
+
+func validChecksum(value string) bool {
+	checksum, err := hex.DecodeString(value)
+	return err == nil && len(checksum) == sha256.Size
+}
+
+// Unpinned reports an explicit manifest that trusts the executable path.
+func (i Installation) Unpinned() bool { return i.origin == originManifest && i.SHA256 == "" }
+
+// PinStatus reports whether the installation declares a checksum.
+func (i Installation) PinStatus() string {
+	if i.Unpinned() {
+		return "unpinned"
+	}
+	return "pinned"
 }
 
 // Configuration is a versioned explicit installation manifest.
@@ -102,8 +141,7 @@ func (c Configuration) validate() error {
 		if !filepath.IsAbs(installation.Executable) {
 			return fmt.Errorf("provider %q requires an absolute executable path", installation.ProviderID)
 		}
-		checksum, err := hex.DecodeString(installation.SHA256)
-		if err != nil || len(checksum) != sha256.Size {
+		if !installation.Unpinned() && !validChecksum(installation.SHA256) {
 			return fmt.Errorf("provider %q requires a SHA-256 checksum", installation.ProviderID)
 		}
 		if len(installation.Engines) == 0 {

@@ -52,13 +52,17 @@ func (startupTimeoutError) Is(target error) bool {
 	return target == ErrStartupTimeout || target == context.DeadlineExceeded
 }
 
-// Spec selects executable bytes already trusted by the caller. Environment is
+// Spec selects an executable explicitly trusted by the caller. Environment is
 // an explicit non-secret allowlist. Addresses belong to connection requests.
 type Spec struct {
 	Executable  string   `json:"executable"`
-	SHA256      string   `json:"sha256"`
+	SHA256      string   `json:"sha256,omitempty"`
 	ProviderID  string   `json:"provider_id"`
 	Environment []string `json:"environment,omitempty"`
+	// ObservedSHA256 binds plans to the file observed at startup when an
+	// explicit manifest omits its pin. It does not authorize or verify bytes
+	// at the process boundary.
+	ObservedSHA256 string `json:"-"`
 }
 
 // Host owns one provider process and its frozen target declarations. Close it
@@ -449,6 +453,7 @@ func Start(ctx context.Context, spec Spec) (*Host, error) {
 	started := time.Now()
 	client, err := providerruntime.Start(ctx, providerruntime.Options{
 		Executable: spec.Executable, SHA256: spec.SHA256, ProviderID: spec.ProviderID,
+		AllowUnpinned:    spec.SHA256 == "" && spec.ObservedSHA256 != "",
 		Environment:      slices.Clone(spec.Environment),
 		RequiredFeatures: []string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature, provider.AnalyzeSQLFeature},
 		HostFeatures:     slices.Clone(hostFeatures),
@@ -457,7 +462,11 @@ func Start(ctx context.Context, spec Spec) (*Host, error) {
 	if err != nil {
 		return nil, startupFailure(ctx, spec, time.Since(started), err)
 	}
-	host := &Host{client: client, description: client.Description(), artifact: strings.ToLower(spec.SHA256), targets: make(map[string]*target)}
+	artifact := spec.SHA256
+	if artifact == "" {
+		artifact = spec.ObservedSHA256
+	}
+	host := &Host{client: client, description: client.Description(), artifact: strings.ToLower(artifact), targets: make(map[string]*target)}
 	for _, engine := range host.description.GetEngines() {
 		if err := providercatalog.CheckOwnership(spec.ProviderID, engine.GetId(), engine.GetAliases()); err != nil {
 			client.Close()

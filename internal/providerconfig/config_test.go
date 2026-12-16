@@ -27,7 +27,6 @@ func TestManifestRejectsAmbiguousOrUntrustedDeclarations(t *testing.T) {
 	}{
 		{"old format", func(v *providerconfig.Configuration) { v.FormatVersion = 1 }, "format_version 2"},
 		{"relative executable", func(v *providerconfig.Configuration) { v.Providers[0].Executable = "provider" }, "absolute executable"},
-		{"missing checksum", func(v *providerconfig.Configuration) { v.Providers[0].SHA256 = "" }, "SHA-256"},
 		{"invalid checksum", func(v *providerconfig.Configuration) { v.Providers[0].SHA256 = strings.Repeat("z", 64) }, "SHA-256"},
 		{"missing engines", func(v *providerconfig.Configuration) { v.Providers[0].Engines = nil }, "declare its engines"},
 		{"duplicate provider", func(v *providerconfig.Configuration) { v.Providers = append(v.Providers, v.Providers[0]) }, "unique nonempty provider"},
@@ -57,6 +56,38 @@ func TestManifestRejectsAmbiguousOrUntrustedDeclarations(t *testing.T) {
 			_, err = providerconfig.Decode(data)
 			c.Assert(err, qt.IsNotNil)
 			c.Assert(err.Error(), qt.Contains, test.want)
+		})
+	}
+}
+
+func TestManifestDistinguishesOmittedAndMalformedChecksums(t *testing.T) {
+	tests := []struct {
+		name, field string
+		wantOK      bool
+	}{
+		{name: "omitted", wantOK: true},
+		{name: "empty", field: `,"sha256":""`},
+		{name: "null", field: `,"sha256":null`},
+		{name: "nonstring", field: `,"sha256":42`},
+		{name: "short", field: `,"sha256":"0012"`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			executable := filepath.Join(c.TempDir(), "provider")
+			path, err := json.Marshal(executable)
+			c.Assert(err, qt.IsNil)
+			data := `{"format_version":2,"providers":[{"provider_id":"example.org/custom","executable":` +
+				string(path) + `,"engines":[{"id":"custom"}]` + test.field + `}]}`
+
+			config, err := providerconfig.Decode([]byte(data))
+
+			if test.wantOK {
+				c.Assert(err, qt.IsNil)
+				c.Assert(config.Providers[0].Unpinned(), qt.IsTrue)
+				return
+			}
+			c.Assert(err, qt.ErrorMatches, `.*valid SHA-256 checksum when sha256 is present`)
 		})
 	}
 }

@@ -116,7 +116,8 @@ func installProviderSession(cmd *cobra.Command) {
 		// failing, panicking and being interrupted all pass through this defer.
 		defer session.Close()
 		previous := cmd.Context()
-		cmd.SetContext(session.With(contextOrBackground(cmd)))
+		ctx := providerconfig.WithLaunchWarnings(contextOrBackground(cmd), cmd.ErrOrStderr())
+		cmd.SetContext(session.With(ctx))
 		defer cmd.SetContext(previous)
 		return run(cmd, args)
 	}

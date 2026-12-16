@@ -46,6 +46,41 @@ func providerSelectionCases(t *testing.T, spec providerhost.Spec) {
 		_, err := os.Stat(f.databasePath)
 		c.Assert(os.IsNotExist(err), qt.IsTrue)
 	})
+	t.Run("explicit unpinned manifest", func(t *testing.T) {
+		c := qt.New(t)
+		f := newProviderCLI(c, spec)
+		changeManifest(c, f, func(config *providerconfig.Configuration) { config.Providers[0].SHA256 = "" })
+		for _, test := range []struct {
+			command, status string
+			warn            bool
+		}{
+			{command: "list", status: "unpinned"},
+			{command: "check", status: "compatible", warn: true},
+		} {
+			args := []string{"providers", test.command, "--provider-config", f.manifestPath, "--json"}
+			if test.command == "check" {
+				args = append(args, "--provider-engine", "fixture")
+			}
+
+			out, stderr, code := executeProviderCLI(c.Context(), args)
+
+			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
+			c.Assert(json.Valid([]byte(out)), qt.IsTrue)
+			c.Assert(out, qt.Contains, `"status": "`+test.status+`"`)
+			c.Assert(out, qt.Contains, `"pin_status": "unpinned"`)
+			c.Assert(strings.Count(stderr, "starting unpinned provider") == 1, qt.Equals, test.warn)
+		}
+
+		out, stderr, code := executeProviderCLI(c.Context(), f.arguments("plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json"))
+
+		c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
+		c.Assert(json.Valid([]byte(out)), qt.IsTrue)
+		c.Assert(strings.Count(stderr, "starting unpinned provider"), qt.Equals, 1)
+
+		c.Assert(out, qt.Contains, `"outcome": "changes"`)
+		applied := f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--json")
+		c.Assert(applied, qt.Contains, `"outcome": "applied"`)
+	})
 	t.Run("unused missing provider never starts", func(t *testing.T) {
 		c := qt.New(t)
 		f := newProviderCLI(c, spec)
