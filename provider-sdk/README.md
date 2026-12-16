@@ -695,6 +695,12 @@ services. The pinned upstream
 define those control messages. Application traffic uses only gRPC and Protobuf;
 net/rpc and gob are not supported.
 
+An SDK caller that explicitly trusts an executable path can set
+`runtime.Options.AllowUnpinned` and leave `SHA256` empty. The bootstrap
+does not pass a file checksum in that case. Mutual TLS and provider identity
+verification still apply. A supplied digest is always validated and checked
+before the executable starts.
+
 ### Working directory
 
 [ADR 0097](../docs/adr/0097-a-provider-starts-in-the-hosts-working-directory.md)

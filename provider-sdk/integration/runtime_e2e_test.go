@@ -201,9 +201,23 @@ func TestIndependentProviderProcess(t *testing.T) {
 		c := qt.New(t)
 		wrong := options
 		wrong.SHA256 = strings.Repeat("0", 64)
+		wrong.AllowUnpinned = true
 		client, err := startProvider(c.Context(), wrong)
 		c.Assert(err, qt.ErrorIs, transport.ErrStartup)
 		c.Assert(client, qt.IsNil)
+	})
+
+	t.Run("only an explicit unpinned launch accepts an omitted checksum", func(t *testing.T) {
+		c := qt.New(t)
+		unpinned := options
+		unpinned.SHA256 = ""
+		client, err := startProvider(c.Context(), unpinned)
+		c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
+		c.Assert(client, qt.IsNil)
+
+		unpinned.AllowUnpinned = true
+		running := start(c, unpinned)
+		c.Assert(running.Description().GetProviderId(), qt.Equals, options.ProviderID)
 	})
 
 	t.Run("identity mismatch prevents sessions", func(t *testing.T) {
