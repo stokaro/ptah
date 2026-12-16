@@ -1,4 +1,4 @@
-//go:build integration && !windows
+//go:build integration
 
 package integration_test
 
@@ -14,12 +14,13 @@ import (
 )
 
 // The host runs in a symbolic link to a project directory and passes
-// fixture:../app.db. The operating system resolves .. after the link, so the
-// host means the app.db beside the project; the app.db beside the link is what
-// cleaning the joined path would name. A provider opens the first, whether the
-// host sends its directory as the address base or sends none. The file is
-// Unix-only because creating a symbolic link on Windows needs a privilege a
-// test cannot assume.
+// fixture:../app.db. There is an app.db beside the link and one beside its
+// target, and which one ../app.db names is the operating system's answer:
+// Unix resolves .. after the link, Windows removes .. first. The expected file
+// is whatever the test process opens for ../app.db, the host's own answer,
+// and the provider opens the same file whether the host sends its directory
+// as the address base or sends none. Cleaning the joined path would give the
+// Windows answer on Unix too.
 func TestProviderResolvesAClimbThroughASymbolicLink(t *testing.T) {
 	for _, test := range []struct {
 		name     string
@@ -43,14 +44,14 @@ func TestProviderResolvesAClimbThroughASymbolicLink(t *testing.T) {
 			options := addressBaseOptions(c, "--config", "provider.conf")
 			options.HostFeatures = test.features
 			t.Chdir(link)
+			meant, err := os.Stat(filepath.Join("..", "app.db"))
+			c.Assert(err, qt.IsNil)
 
 			client := start(c, options)
 			session, err := client.Open(c.Context(), &protocol.OpenRequest{Engine: "fixture", Address: "fixture:../app.db"})
 
 			c.Assert(err, qt.IsNil)
 			opened, err := os.Stat(session.GetDatabase())
-			c.Assert(err, qt.IsNil)
-			meant, err := os.Stat(filepath.Join(root, "real", "app.db"))
 			c.Assert(err, qt.IsNil)
 			c.Assert(os.SameFile(opened, meant), qt.IsTrue, qt.Commentf("the provider opened %s", session.GetDatabase()))
 		})
