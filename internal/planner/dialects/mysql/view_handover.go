@@ -99,16 +99,21 @@ func (p *Planner) removedViewsBlockingColumnChanges(diff *difftypes.SchemaDiff, 
 			}
 		}
 	}
+	addRemovedViewReaders(diff.ViewsRemoved, readers, semantics)
+	return readers
+}
+
+func addRemovedViewReaders(removed difftypes.ViewChanges, readers map[string]bool, semantics identifier.Semantics) {
 	// Only views that leave can follow an early removal. Expand to their
 	// removed readers so a schema-bound chain is dropped from leaf to root.
 	for changed := true; changed; {
 		changed = false
-		for _, view := range diff.ViewsRemoved {
+		for _, view := range removed {
 			key := semantics.QualifiedTableIdentityKey(view.Name)
 			if readers[key] {
 				continue
 			}
-			for _, source := range diff.ViewsRemoved {
+			for _, source := range removed {
 				if readers[semantics.QualifiedTableIdentityKey(source.Name)] &&
 					(deporder.ReferencesRelation(view.Body, source.Name, semantics) || objectlookup.Contains(view.DependsOn, source.Name, semantics)) {
 					readers[key], changed = true, true
@@ -117,7 +122,6 @@ func (p *Planner) removedViewsBlockingColumnChanges(diff *difftypes.SchemaDiff, 
 			}
 		}
 	}
-	return readers
 }
 
 // holdersReadByCreations answers the feature objects of the desired schema

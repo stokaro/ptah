@@ -470,7 +470,7 @@ func hostedNamesakeKinds(diff *difftypes.SchemaDiff, rules identifier.Semantics,
 		return planned
 	}
 	constraints := namesakeKind{shared: namespace.Constraints, droppedLast: true, loss: lostObject}
-	from, to := primaryKeyRenameNames(diff, rules, namespace.Constraints && described.Comparison.PrimaryKeyRenames)
+	from, to := primaryKeyRenameNames(diff, rules, described.Comparison)
 	for _, created := range identifiervalidation.CreatedConstraints(diff, described.Name) {
 		planned := hosted("constraint", created)
 		planned.keyRename = to[constraintscope.Identity(rules, created.Table, created.Name)]
@@ -496,8 +496,8 @@ func hostedNamesakeKinds(diff *difftypes.SchemaDiff, rules identifier.Semantics,
 // primaryKeyRenameNames admits a shared name only when both sides of the
 // handover are in-place primary key renames in the shared schema namespace.
 // The dialect planner orders those renames and refuses cycles.
-func primaryKeyRenameNames(diff *difftypes.SchemaDiff, rules identifier.Semantics, sharesRenameNamespace bool) (from, to map[difftypes.ConstraintIdentity]difftypes.ConstraintIdentity) {
-	if !sharesRenameNamespace {
+func primaryKeyRenameNames(diff *difftypes.SchemaDiff, rules identifier.Semantics, comparison descriptor.Comparison) (from, to map[difftypes.ConstraintIdentity]difftypes.ConstraintIdentity) {
+	if !comparison.SharedObjectNamespace.Constraints || !comparison.PrimaryKeyRenames {
 		return nil, nil
 	}
 	from = make(map[difftypes.ConstraintIdentity]difftypes.ConstraintIdentity)
