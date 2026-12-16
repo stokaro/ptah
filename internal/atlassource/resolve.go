@@ -150,6 +150,8 @@ type ResolveOptions struct {
 	// DevLockHeld tells migration-directory resolution that the caller already
 	// holds the dev database realm lock across a larger operation.
 	DevLockHeld bool
+	// DevLockTimeout bounds waiting for a replay to acquire the dev database.
+	DevLockTimeout time.Duration
 	// Schemas restricts introspection of database-backed sources (live database
 	// URLs and replayed migration directories) to the named schema scopes.
 	// Repeated and comma-separated values union deterministically; empty reads
@@ -760,6 +762,7 @@ func (s Set) resolveMigrationDir(ctx context.Context, opts ResolveOptions, finis
 			finishErr = finish(state, replayConn)
 			return nil
 		},
+		migrationreplay.LockTimeout(opts.DevLockTimeout),
 	); err != nil {
 		return errors.Join(finishErr, fmt.Errorf("%s %q: %w", s.Flag, source.Raw, err))
 	}

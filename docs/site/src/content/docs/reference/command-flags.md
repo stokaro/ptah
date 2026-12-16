@@ -753,6 +753,7 @@ Read the columns as follows.
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
 | `--qualifier` | `string` | — | `PTAH_QUALIFIER` | — |
+| `--retain-clickhouse-profile-setting` | `stringArray` | `[]` | — | — |
 | `--schemas` | `string` | — | `PTAH_SCHEMAS` | — |
 | `--shadow-db` | `string` | — | `PTAH_SHADOW_DB` | — |
 | `--trust-replay-sql` | `bool` | `false` | `PTAH_TRUST_REPLAY_SQL` | — |
@@ -1367,6 +1368,7 @@ Read the columns as follows.
 | `--migrations-dir` | `string` | `./migrations` | `PTAH_MIGRATIONS_DIR` | — |
 | `--migrations-schema` | `string` | — | `PTAH_MIGRATIONS_SCHEMA` | — |
 | `--profile` | `bool` | `false` | — | — |
+| `--profile-baseline` | `string` | — | — | — |
 | `--profile-fail-on-rewrite` | `bool` | `false` | — | — |
 | `--profile-fail-on-storage-change` | `bool` | `false` | — | — |
 | `--profile-interval` | `duration` | `10ms` | — | — |
@@ -2084,6 +2086,7 @@ Read the columns as follows.
 | `--dir` | `string` | `./tests` | `PTAH_DIR` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--profile` | `bool` | `false` | — | — |
+| `--profile-baseline` | `string` | — | — | — |
 | `--profile-fail-on-rewrite` | `bool` | `false` | — | — |
 | `--profile-fail-on-storage-change` | `bool` | `false` | — | — |
 | `--profile-interval` | `duration` | `10ms` | — | — |
@@ -2439,6 +2442,21 @@ Read the columns as follows.
 
 </div>
 
+**`ptah-compat migrate push`**
+
+<div class="ptah-wide-table">
+
+| Flag | Type | Default | Environment variable | Notes |
+| --- | --- | --- | --- | --- |
+| `--dev-url` | `string` | — | `PTAH_DEV_URL` | — |
+| `--dir` | `string` | `file://migrations` | `PTAH_DIR` | — |
+| `--dir-format` | `string` | `atlas` | `PTAH_DIR_FORMAT` | — |
+| `--format` | `string` | — | `PTAH_FORMAT` | — |
+| `--lock-timeout` | `duration` | `10s` | `PTAH_LOCK_TIMEOUT` | — |
+| `--tag` | `string` | — | `PTAH_TAG` | — |
+
+</div>
+
 **`ptah-compat migrate rebase`**
 
 <div class="ptah-wide-table">
@@ -2715,6 +2733,23 @@ Read the columns as follows.
 | `--repo` | `string` | — | `PTAH_REPO` | — |
 | `--schema`, `-s` | `stringSlice` | — | `PTAH_SCHEMA` | — |
 | `--to` | `stringArray` | `[]` | `PTAH_TO` | — |
+
+</div>
+
+**`ptah-compat schema push`**
+
+<div class="ptah-wide-table">
+
+| Flag | Type | Default | Environment variable | Notes |
+| --- | --- | --- | --- | --- |
+| `--desc` | `string` | — | `PTAH_DESC` | — |
+| `--dev-url` | `string` | — | `PTAH_DEV_URL` | — |
+| `--format` | `string` | — | `PTAH_FORMAT` | — |
+| `--lock-timeout` | `duration` | `10s` | `PTAH_LOCK_TIMEOUT` | — |
+| `--schema`, `-s` | `stringSlice` | — | `PTAH_SCHEMA` | — |
+| `--tag` | `string` | — | `PTAH_TAG` | — |
+| `--url`, `-u` | `stringSlice` | `[]` | `PTAH_URL` | — |
+| `--version` | `string` | — | `PTAH_VERSION` | — |
 
 </div>
 

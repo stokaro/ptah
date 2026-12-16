@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
@@ -210,6 +211,14 @@ func OwnTransactions() SnapshotOption {
 	}
 }
 
+// LockTimeout bounds waiting for the dev database lock. Zero waits until the
+// context ends. A negative duration requests an immediate answer.
+func LockTimeout(timeout time.Duration) SnapshotOption {
+	return func(hooks *replayHooks) {
+		hooks.lockTimeout = timeout
+	}
+}
+
 // WithReplayedSnapshot replays one immutable migration filesystem, invokes
 // consume while the replayed database is bound to the same physical session,
 // and cleans the database realm before returning.
@@ -286,7 +295,8 @@ type replayHooks struct {
 	ownTransactions bool
 	// txMode, when set, replays the directory with [migrator.ReplayUpRun] as a
 	// run of `migrations up` in that mode applies it.
-	txMode migrator.MigrationTxMode
+	txMode      migrator.MigrationTxMode
+	lockTimeout time.Duration
 }
 
 func replayOnConnection(
@@ -301,7 +311,7 @@ func replayOnConnection(
 	if conn == nil {
 		return fmt.Errorf("replay migrations: nil database connection")
 	}
-	lock, err := devlock.Acquire(ctx, conn, 0)
+	lock, err := devlock.Acquire(ctx, conn, hooks.lockTimeout)
 	if err != nil {
 		return err
 	}

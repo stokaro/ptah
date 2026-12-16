@@ -968,6 +968,11 @@ func TestSameTypeColumnChangeUnderAKey_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			desired, current := columnSOfType(test.held, test.declared, test.computed, test.indexes, test.constraints)
+			for _, constraint := range test.constraints {
+				desired.Constraints = append(desired.Constraints, schemamodel.Constraint{
+					StructName: "T", Table: "t", Name: constraint.Name, Type: constraint.Type, Columns: constraint.ColumnNames,
+				})
+			}
 			runtime := must.Must(builtin.New())
 			caps := capability.ForDialect(platform.SQLServer)
 			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,
@@ -1026,6 +1031,11 @@ func TestColumnTypeChangeUnderAnIndexOrAKey_FailurePath(t *testing.T) {
 				catalog.Column{Name: "n1", DataType: "int", IsNullable: "YES", GeneratedExpression: new(test.computed)})
 			desired := widenedTable()
 			desired.Fields = append(desired.Fields, schemamodel.Field{StructName: "T", Name: "n1", Type: "int", Nullable: true})
+			for _, constraint := range test.constraints {
+				desired.Constraints = append(desired.Constraints, schemamodel.Constraint{
+					StructName: "T", Table: "t", Name: constraint.Name, Type: constraint.Type, Columns: constraint.ColumnNames,
+				})
+			}
 			runtime := must.Must(builtin.New())
 			caps := capability.ForDialect(platform.SQLServer)
 			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current,

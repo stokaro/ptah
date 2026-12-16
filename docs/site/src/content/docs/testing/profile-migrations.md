@@ -29,14 +29,12 @@ whether the server rewrites the table, and how much the stored size grows. This
 page profiles one migration on a million rows, profiles a less disruptive
 version of it, and turns the difference into a CI check.
 
-Profiling measures PostgreSQL 13 and later, and is tested on 13, 14, 15, 16,
-17, 18 and 19; an older server is refused before the first case. The run takes
-three inputs: a migrations directory, a test file whose steps prepare rows and
-mark the step to measure, and a PostgreSQL server where your role has
-`CREATEDB`; a run without it is refused before it starts. You need a `ptah` binary
-([install Ptah](../../start/install/)). The rewrite evidence needs a superuser;
-the [last section](#what-a-profile-cannot-tell-you) says what changes without
-one.
+The examples use PostgreSQL 13 or later with a role that can create
+databases. The rewrite recorder needs a superuser. Install
+[Ptah](../../start/install/). Pass the migrations directory and the directory
+of YAML test files as inputs to `ptah migrations test`. Mark the steps to
+measure in the test file. See [engine coverage](#engine-coverage) for the
+metrics each collector supplies.
 
 ## Prepare the data
 
@@ -138,6 +136,18 @@ from the directory that holds `datasets`, `migrations` and `tests`, with the
       - name: orders
         dataset:
           manifest: datasets/orders.yaml
+```
+
+To reuse a dataset as one file, put `dataset.yaml` and its CSV files in a
+ZIP. Keep the CSV paths relative to the manifest. Set `dataset.snapshot` to
+a local ZIP path or to its object key in S3, Google Cloud Storage, or Azure
+Blob Storage. Ptah validates the ZIP and its digest before the case starts
+and checks it again before loading rows.
+
+```yaml
+      - name: orders
+        dataset:
+          snapshot: s3://test-fixtures/orders.zip?region=us-east-1
 ```
 
 The profile names the dataset by its digests, never by its rows. On the
@@ -319,29 +329,45 @@ A limit makes its metric required. If the run cannot measure rewrites, for
 example because the account is not a superuser, `--profile-fail-on-rewrite`
 fails the case for that reason rather than passing it with no rewrites seen.
 
+## Compare a change with a baseline
+
+Save the first run with `--profile --report json`. Run the revised case
+with `--profile --profile-baseline baseline.json`. The current report carries
+both elapsed times and differences for the metrics measured in both runs.
+Keep the case name, profiled step names, prepared data, server settings and
+sampling interval consistent between runs. Ptah refuses a comparison when
+the preparation fingerprints or the sampling environment differ.
+
+In `ptah-compat`, set `PTAH_ATLAS_TEST_PROFILE=1` to profile the marked
+steps in `migrate test` or `schema test`. Strict CE mode refuses the setting.
+Use the native test commands to configure intervals, limits, and baseline
+comparison.
+
+## Engine coverage
+
+| Server verified | Locks | Storage evidence |
+| --- | --- | --- |
+| PostgreSQL 18 | Relation and session locks | Rewrite events, storage identity, relation sizes, sampled database and temporary space |
+| MySQL 8.4 and MariaDB 11.8 | Table metadata locks | Unsupported for measured size and storage replacement |
+| SQL Server 2025 | Database lock requests from `sys.dm_tran_locks` | Used pages by table and index |
+
+On MySQL and MariaDB, enable Performance Schema and the
+`wait/lock/metadata/sql/mdl` instrument. SQL Server needs permission to read
+`sys.dm_tran_locks` and `sys.dm_db_partition_stats`. Each account also
+needs permission to create and drop disposable test databases.
+
+On PostgreSQL 18, preload `pg_stat_statements` with `track=top` and
+`track_utility=on` to measure WAL bytes for tracked statements in the
+case database. The test role needs access to the extension views. If
+statistics reset, are evicted, or the step fails, the report gives a reason
+instead of reporting a measured zero.
+
 ## Overhead and dataset size
 
-Profiling adds work around the marked step, and a little during it:
-
-- Each case gets a database of its own, and the cases run one at a time.
-- Before the first marked step, the profile reads every row of every user table
-  to fingerprint it.
-- During the step, the observer runs one `pg_locks` query per interval on its
-  own connection.
-- Before and after the step, it reads the relation sizes.
-
-Measured on PostgreSQL 18.7 in Docker on a remote host, three runs each of the
-first migration above on 1,000,000 rows (164.8 MiB):
-
-| Run | Whole run | Profiled step |
-| --- | --- | --- |
-| Without `--profile` | 2.10 to 2.20 s | Not measured |
-| `--profile --profile-interval 1s` | 2.91 to 2.93 s | 907 to 934 ms |
-| `--profile` (10 ms interval) | 2.95 to 3.07 s | 912 to 987 ms |
-
-Most of the added time is the fingerprint read, which grows with the rows you
-prepare. The sampling adds a few percent to the step. A shorter interval
-narrows the bounds and adds queries; a longer one misses more short locks.
+The run fingerprints each user table before the first marked step. On
+PostgreSQL the observer samples database files, visible temporary files,
+and locks. It reads relation sizes before and after each marked step.
+A shorter interval narrows the observed lock bounds and adds queries.
 
 Prepare enough rows that the durations you care about are several intervals
 long. A table that takes 5 ms to rewrite reads the same as a catalog change at a
@@ -355,8 +381,9 @@ version and the settings that change those durations, such as
 
 - **Short locks.** A lock shorter than the interval can be missed. The report
   never says a lock was absent.
-- **Peak size.** The growth is the stored size after the step minus before it.
-  The space a rewrite needs while both copies exist is not measured.
+- **Peaks between samples.** A sampled peak is a lower bound. Temporary-space
+  sampling counts visible PostgreSQL temporary files that belong to live case
+  sessions. It can miss files that appear and disappear between samples.
 - **Rewrites without a superuser.** The rewrite evidence comes from a
   `table_rewrite` event trigger, which only a superuser can create. Without
   one, rewrites are reported as `unavailable` and the storage changes are still
@@ -366,8 +393,7 @@ version and the settings that change those durations, such as
   `REINDEX` and `SET TABLESPACE` give a relation new storage and raise no
   `table_rewrite` event, so `--profile-fail-on-rewrite` passes them. They show
   under storage, and `--profile-fail-on-storage-change` fails on them.
-- **Other engines.** Profiling a run on any other engine is refused before
-  anything connects.
+- **Engines without a collector.** Ptah refuses the run before connecting.
 - **Other sessions.** The profile measures the step alone. It does not run your
   application's traffic beside the migration, so it shows what would block that
   traffic, not how long the traffic would wait.

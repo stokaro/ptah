@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -117,10 +118,11 @@ const (
 // far as possible without a database. It is immutable, so several cases may
 // load the same Dataset.
 type Dataset struct {
-	path   string
-	sha256 string
-	seed   int64
-	tables []*sourceTable
+	path          string
+	sha256        string
+	archiveDigest string
+	seed          int64
+	tables        []*sourceTable
 }
 
 // sourceTable is one table entry with its file read.
@@ -165,6 +167,15 @@ func Open(path string) (*Dataset, error) {
 	if err != nil {
 		return nil, err
 	}
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, fmt.Errorf("%s: open the manifest directory: %w", path, err)
+	}
+	defer root.Close()
+	return openManifest(path, data, root.FS())
+}
+
+func openManifest(path string, data []byte, root fs.FS) (*Dataset, error) {
 	var parsed manifest
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
@@ -180,11 +191,6 @@ func Open(path string) (*Dataset, error) {
 	if err := parsed.validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	root, err := os.OpenRoot(filepath.Dir(path))
-	if err != nil {
-		return nil, fmt.Errorf("%s: open the manifest directory: %w", path, err)
-	}
-	defer root.Close()
 	total := 0
 	for _, spec := range parsed.Tables {
 		table, err := parsed.openTable(root, spec)
@@ -205,9 +211,11 @@ func Open(path string) (*Dataset, error) {
 // validates each dataset before its first case and keeps the Pin, so it
 // holds the rows of one dataset at a time; [Reopen] reads them again.
 type Pin struct {
-	path   string
-	sha256 string
-	files  []string
+	path          string
+	sha256        string
+	archiveDigest string
+	archiveSource string
+	files         []string
 }
 
 // Pin returns the dataset's path and digests.
@@ -216,7 +224,7 @@ func (d *Dataset) Pin() Pin {
 	for i, table := range d.tables {
 		files[i] = table.sha256
 	}
-	return Pin{path: d.path, sha256: d.sha256, files: files}
+	return Pin{path: d.path, sha256: d.sha256, archiveDigest: d.archiveDigest, files: files}
 }
 
 // Reopen reads the dataset the pin names again, as [Open] does, and refuses
@@ -229,6 +237,13 @@ func Reopen(pin Pin) (*Dataset, error) {
 	opened, err := Open(pin.path)
 	if err != nil {
 		return nil, &unreadable{err: err}
+	}
+	return verifyPin(opened, pin)
+}
+
+func verifyPin(opened *Dataset, pin Pin) (*Dataset, error) {
+	if opened.archiveDigest != pin.archiveDigest {
+		return nil, refusef("%s: the dataset snapshot changed after the run validated it", pin.path)
 	}
 	if opened.sha256 != pin.sha256 {
 		return nil, refusef("%s: the manifest changed after the run validated it: it has sha256 %s, and the run validated %s",
@@ -642,7 +657,7 @@ func (m *manifest) maxFileBytes() int64 {
 
 // openTable reads the file of a CSV table, or checks the row count of a
 // generated one.
-func (m *manifest) openTable(root *os.Root, spec tableSpec) (*sourceTable, error) {
+func (m *manifest) openTable(root fs.FS, spec tableSpec) (*sourceTable, error) {
 	table := &sourceTable{spec: spec, maxRows: m.maxRows()}
 	if spec.Generate != nil {
 		if spec.Generate.Rows > table.maxRows {
@@ -673,12 +688,12 @@ func (m *manifest) openTable(root *os.Root, spec tableSpec) (*sourceTable, error
 
 // readCSV reads the table's file through the root, within limit bytes and
 // the table's row ceiling, and digests the bytes it read.
-func (t *sourceTable) readCSV(root *os.Root, limit int64) error {
+func (t *sourceTable) readCSV(root fs.FS, limit int64) error {
 	name := filepath.FromSlash(t.spec.CSV)
 	if filepath.IsAbs(name) || filepath.VolumeName(name) != "" {
 		return refusef("csv %s is absolute; name a file in the manifest's directory", t.spec.CSV)
 	}
-	file, err := root.Open(name)
+	file, err := root.Open(filepath.ToSlash(filepath.Clean(name)))
 	if err != nil {
 		return refusef("open csv %s: %v", t.spec.CSV, err)
 	}

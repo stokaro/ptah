@@ -35,7 +35,7 @@ func TestDescriptors_DevDatabases(t *testing.T) {
 		{dialect: platform.YugabyteDB, want: descriptor.DevRealm{
 			Identity: "query", Query: currentDatabase, ScratchDatabase: true,
 		}},
-		{dialect: platform.SQLServer, want: descriptor.DevRealm{Identity: "query", Query: "SELECT DB_NAME()"}},
+		{dialect: platform.SQLServer, want: descriptor.DevRealm{Identity: "query", Query: "SELECT DB_NAME()", ScratchDatabase: true}},
 		{dialect: platform.MySQL, want: descriptor.DevRealm{
 			Identity: "query", Query: "SELECT DATABASE()", ServerQuery: "SELECT @@server_uuid", ScratchDatabase: true,
 		}, schemaIsDatabase: true},

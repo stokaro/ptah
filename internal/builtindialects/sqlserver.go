@@ -209,8 +209,9 @@ END`,
 
 		// Dev databases.
 		DevRealm: descriptor.DevRealm{
-			Identity: "query",
-			Query:    "SELECT DB_NAME()",
+			Identity:        "query",
+			Query:           "SELECT DB_NAME()",
+			ScratchDatabase: true,
 		},
 
 		// How the common model is lowered for the engine.

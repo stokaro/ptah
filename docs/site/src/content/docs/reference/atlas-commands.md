@@ -74,7 +74,7 @@ listed.
 | `ptah-compat migrate lint` | Lint migration files | — |
 | `ptah-compat migrate ls` | List the migration files in the directory | — |
 | `ptah-compat migrate new` | Create a new migration file | — |
-| `ptah-compat migrate push` | Push migration directory to a remote registry | — |
+| `ptah-compat migrate push` | Publish a migration directory to its configured repository | — |
 | `ptah-compat migrate rebase` | Move a migration to the end of history and update the directory checksum | — |
 | `ptah-compat migrate rm` | Remove a migration file and update the directory checksum | — |
 | `ptah-compat migrate set` | Set migration revision state | — |
@@ -98,7 +98,7 @@ listed.
 | `ptah-compat schema plan rm` | Remove a plan from a remote registry | — |
 | `ptah-compat schema plan test` | Run schema plan tests | — |
 | `ptah-compat schema plan validate` | Validate a plan file against the schema transition | — |
-| `ptah-compat schema push` | Push schema state to a remote registry | — |
+| `ptah-compat schema push` | Publish the desired schema to its configured repository | — |
 | `ptah-compat schema stats` | Schema statistics | group |
 | `ptah-compat schema stats inspect` | Count the objects in a live schema and emit them as OpenMetrics | — |
 | `ptah-compat schema test` | Run declarative schema tests against a dev database | — |
@@ -1309,10 +1309,13 @@ stub.
 
 ### `ptah-compat migrate push`
 
-Registered but not implemented because the command targets an account-bound
-hosted registry protocol. `--help` reports that the command is not implemented
-and exits 0; direct execution reports the same status and exits 1. The open
-replacement is the native `ptah migrations push` to any OCI registry.
+Publishes the migration directory selected by `--dir` or `migration.dir`.
+The command checks its checksum and uses `migration.repo` to choose storage.
+
+Pass the repository as `name` or `name:tag`. An untagged name uses `latest`
+unless `--tag` selects a tag. Use
+[repository storage in atlas.hcl](../../atlas/project-config/#the-repo-block-names-the-storage)
+to configure the primary and backups. Strict CE mode refuses this command.
 
 ## Schema commands
 
@@ -2177,10 +2180,14 @@ rather than an Atlas CE stub.
 
 ### `ptah-compat schema push`
 
-Registered but not implemented because the command targets an account-bound
-hosted registry protocol. `--help` reports that the command is not implemented
-and exits 0; direct execution reports the same status and exits 1. The open
-replacement is the native `ptah schema push` to any OCI registry.
+Publishes the desired schema selected by `--url` or `src`.
+The command uses `schema.repo` to choose storage and supports a write-once
+`--version`.
+
+Pass the repository as `name` or `name:tag`. An untagged name uses `latest`
+unless `--tag` selects a tag. Use
+[repository storage in atlas.hcl](../../atlas/project-config/#the-repo-block-names-the-storage)
+to configure the primary and backups. Strict CE mode refuses this command.
 
 ## Related pages
 

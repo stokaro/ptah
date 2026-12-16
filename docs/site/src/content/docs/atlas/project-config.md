@@ -986,7 +986,7 @@ Error: missing data source handler for "composite_schema"
 
 ## Remote schema data source
 
-`data "remote_schema"` names the OCI artifact holding a desired schema. `name`
+`data "remote_schema"` names the artifact holding a desired schema. `name`
 is required; `tag` selects a moving tag and defaults to `latest`, and `version`
 selects a write-once tag. Set `PTAH_ATLAS_REGISTRY`, or the env's
 [`schema.repo` url](#the-repo-block-names-the-storage), to the namespace
@@ -1019,7 +1019,7 @@ ptah schema inspect --schema-file oci://ghcr.io/acme/app:prod
 
 ## Remote directory data source
 
-`data "remote_dir"` pulls a migration directory from an OCI registry.
+`data "remote_dir"` pulls a migration directory from the selected repository.
 
 ```hcl
 data "remote_dir" "app" {
@@ -1151,6 +1151,21 @@ names the backup and the primary's error:
 warning: s3://acme-migrations/registry/app:prod?region=eu-west-1 was read from the backup
 gs://acme-migrations-backup/registry/app:prod, because the primary did not serve it: ...
 ```
+
+**Publishing writes to every store.** Use `ptah-compat migrate push` with
+an env whose `migration.dir` selects the local directory to publish. Use
+`ptah-compat schema push` with an env whose `src` selects the desired
+schema. The schema command uses the `schema.repo` block.
+
+```bash
+ptah-compat migrate push --env release app:prod
+ptah-compat schema push --env release app-schema:prod
+```
+
+A push writes the artifact under the supplied repository and tag in the
+primary and each backup. A backup write error fails the command. Use the
+published digest to identify the same artifact in each store. To complete a
+mirror after a partial push, copy the artifact by digest with `ptah oci copy`.
 
 **An unsupported scheme is refused while the file is read**, with its line, so
 a pipeline does not fall through to another store:

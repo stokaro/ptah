@@ -226,6 +226,22 @@ func assertNotADockerURL(c *qt.C, stdout, stderr string, err error) {
 func compatDockerRows() []compatDockerRow {
 	return []compatDockerRow{
 		{
+			name: "migrate push provisions the dev database",
+			verb: "migrate push",
+			args: func(fx compatDockerFixture) []string {
+				return []string{"migrate", "push", "demo", "--dir", "file://" + fx.dir}
+			},
+			check: refusedByProvisioner, checkWhitespace: notADockerURL,
+		},
+		{
+			name: "schema push provisions the dev database for a migration source",
+			verb: "schema push",
+			args: func(fx compatDockerFixture) []string {
+				return []string{"schema", "push", "demo", "--url", "file://" + fx.dir}
+			},
+			check: refusedByProvisioner, checkWhitespace: notADockerURL,
+		},
+		{
 			name: "migrate diff reaches the provisioner",
 			verb: "migrate diff",
 			args: func(fx compatDockerFixture) []string {
@@ -385,6 +401,7 @@ func TestCompatDockerDevURL_ReachesTheProvisioner(t *testing.T) {
 	c := qt.New(t)
 	// `migrate drift` answers as its group without it; see compatDockerRows.
 	c.Setenv("PTAH_ATLAS_MIGRATE_DRIFT", "1")
+	c.Setenv("PTAH_ATLAS_REGISTRY", "localhost:1/test")
 	fx := newCompatDockerFixture(c)
 
 	for _, tt := range compatDockerRows() {
@@ -427,6 +444,7 @@ func TestCompatDockerDevURL_DoesNotProvisionAValueTheBinaryCannotParse(t *testin
 	c := qt.New(t)
 	// `migrate drift` answers as its group without it; see compatDockerRows.
 	c.Setenv("PTAH_ATLAS_MIGRATE_DRIFT", "1")
+	c.Setenv("PTAH_ATLAS_REGISTRY", "localhost:1/test")
 	fx := newCompatDockerFixture(c)
 
 	for _, tt := range compatDockerRows() {

@@ -511,7 +511,7 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 	if err := refuseUnprofilableRun(ctx, opts.Profile, opts.DBURL, opts.Cases); err != nil {
 		return nil, err
 	}
-	datasets, datasetEngine, err := openDatasets(opts.DBURL, opts.Cases)
+	datasets, datasetEngine, err := openDatasets(ctx, opts.DBURL, opts.Cases)
 	if err != nil {
 		return nil, err
 	}

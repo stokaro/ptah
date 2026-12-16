@@ -142,7 +142,7 @@ func TestParseCases_DatasetStep_FailurePath(t *testing.T) {
 		{
 			name:    "no manifest",
 			yaml:    "cases:\n  - name: load\n    steps:\n      - dataset: {}\n",
-			wantErr: `case 1: test case "load", step 1: dataset requires a manifest`,
+			wantErr: `case 1: test case "load", step 1: dataset requires a manifest or snapshot`,
 		},
 		{
 			name:    "a second action",

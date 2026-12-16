@@ -34,10 +34,8 @@ var (
 // measured on SQL Server 2025: statistics refuse int to bigint and NULL to NOT
 // NULL as an index does, and a schema-bound view refuses every change, a
 // longer nvarchar too, as do a schema-bound function and the WHERE of filtered
-// statistics. The plan models no statistics or functions, and drops a view the
-// declaration leaves out after the column changes, so without the refusal the
-// server answered the ALTER COLUMN with Msg 5074 after the plan had started
-// (stokaro/ptah#7436, stokaro/ptah#7487, stokaro/ptah#7493).
+// statistics. The refusal keeps the ALTER out of a plan while a blocking
+// dependent will still exist when it runs.
 func TestColumnChangeUnderAReadDependent_FailurePath(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -63,11 +61,6 @@ func TestColumnChangeUnderAReadDependent_FailurePath(t *testing.T) {
 			views: []catalog.View{heldViewV}, declaredViews: []schemamodel.View{{Name: "v", Body: heldViewV.Body}},
 			want: `.*column "s" of table "t" cannot change while schema-bound view "dbo.v" depends on it: ` +
 				`SQL Server refuses the ALTER COLUMN with error 5074; drop the schema-bound view in a change of its own first`,
-		},
-		{
-			name: "longer nvarchar under a schema-bound view the declaration drops", held: "NVARCHAR(10)", declared: "nvarchar(20)",
-			dependent: viewOverS, views: []catalog.View{heldViewV},
-			want: `.*column "s" of table "t" cannot change while schema-bound view "dbo.v" depends on it.*`,
 		},
 		{
 			name: "longer nvarchar under the filter of statistics", held: "NVARCHAR(10)", declared: "nvarchar(20)",
@@ -103,6 +96,21 @@ func TestColumnChangeUnderAReadDependent_FailurePath(t *testing.T) {
 			c.Assert(plan, qt.IsNil)
 		})
 	}
+}
+
+func TestRemovedSQLServerSchemaBoundViewBracketsColumnChange_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	desired, current := columnSOfType("NVARCHAR(10)", "nvarchar(20)", "", nil, nil)
+	current.ColumnDependents = []catalog.ColumnDependent{viewOverS}
+	current.Views = []catalog.View{
+		{Name: "v", Body: heldViewV.Body, Attributes: []string{"SCHEMABINDING"}},
+		{Name: "v2", Body: "SELECT id, s FROM dbo.v", Attributes: []string{"SCHEMABINDING"}},
+	}
+
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+
+	c.Assert(holderAndViewStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"drop view v2", "drop view v", "alter s"})
+	c.Assert(holderAndViewStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"alter s", "create view v", "create view v2"})
 }
 
 // TestColumnChangeUnderAReadDependent_HappyPath plans the changes SQL Server

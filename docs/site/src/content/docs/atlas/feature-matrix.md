@@ -111,12 +111,12 @@ Across the 218 capabilities below:
 
 | Reading | Count |
 | --- | --- |
-| Ptah supports it fully | 200 |
+| Ptah supports it fully | 201 |
 | Ptah supports it with a stated limitation | 7 |
 | Ptah does not implement it | 0 |
-| Ptah covers it in its own form, against a hosted service it cannot interoperate with | 11 |
+| Ptah covers it in its own form, against a hosted service it cannot interoperate with | 10 |
 | Ptah and Atlas CE both support it | 66 |
-| Ptah implements it openly where Atlas gates it behind Pro or Cloud | 61 |
+| Ptah implements it openly where Atlas gates it behind Pro or Cloud | 62 |
 | Ptah has it and neither Atlas edition does | 29 |
 | Atlas CE has it and Ptah does not, or only in part | 2 |
 | An Atlas column is ❔ — not established by this page's evidence | 15 |
@@ -335,8 +335,8 @@ seven of them as open capabilities regardless.
 | GCP Cloud SQL token project data source (data "gcp_cloudsql_token") | ✅ | ✅ | ✅ | Resolves to an OAuth2 access token from application default credentials under the sqlservice.admin scope. The block takes no required attribute. |
 | Native project config (ptah.yaml) | ✅ | ➖ | ➖ | Keys url, dev, schemas, exclude, external_schema, migration, lint, migrate, diff, online_ddl. No variables or functions. An unknown key fails, naming the key, its line, and the accepted keys. |
 | PTAH_* environment-variable flag equivalents | ✅ | ❌ | ❌ | Native verbs bind their flags to documented PTAH_* variables ([env: PTAH_X] in help). A flag that must be typed per run, such as `--auto-approve`, binds none. CE annotates no flag with one. |
-| Remote directory project data source (data "remote_dir") | ✅ | ❌ | ✅ | Resolves through Ptah's OCI backend: `name`, `tag` and `version` map onto a movable or a write-once tag in the namespace `PTAH_ATLAS_REGISTRY` names. |
-| Remote schema project data source (data "remote_schema") | ✅ | ❌ | ✅ | `data "remote_schema"` resolves through Ptah's OCI backend via an internal marker. The `oci://` spelling stays refused on compat flags, where the community binary answers `unknown driver`. |
+| Remote directory project data source (data "remote_dir") | ✅ | ❌ | ✅ | Reads a migration directory from the OCI or object storage configured in migration.repo. The PTAH_ATLAS_REGISTRY namespace applies when the env has no repo URL. |
+| Remote schema project data source (data "remote_schema") | ✅ | ❌ | ✅ | Reads a desired schema from the OCI or object storage configured in schema.repo. The PTAH_ATLAS_REGISTRY namespace applies when the env has no repo URL. |
 | Runtime variable project data source (data "runtimevar") | ✅ | ✅ | ✅ | Reads Go CDK runtime-variable URLs with byte-preserving string output and a configurable positive timeout. Constant, file, HTTP(S), AWS, and Google Cloud providers are registered. |
 | SQL project data source (data "sql") | ✅ | ✅ | ✅ | Runs one query and exports count, first value, and all values. Requires one column and one HCL row type. Heterogeneous rows fail explicitly; Atlas CE panics. Unreferenced blocks stay lazy. |
 | Template directory project data source (data "template_dir") | ✅ | ✅ | ✅ | Shared Go templates emit root lowercase .sql migrations only. New and diff synchronize new files and checksum to the confined source path; hash-only stays virtual. |
@@ -430,7 +430,7 @@ control — come from the registry, not from Ptah. The full workflow is on
 | Environment-scoped SQL seed runner | ✅ | ❌ | ❌ | NNN_desc.env.sql files recorded in schema_seeds with protected-env gates. No seed verb in the CE inventory or the cited Pro list. |
 | oci:// as a `--schema-file` desired-state source | ✅ | ❌ | ✅ | Accepted wherever a desired state or a migration directory is read from a registry. Every verb that resolves one exposes `--plain-http`, and a walk of the command tree gates the pairing. |
 | Referrer attachments: lint, plan, deployment reports | ✅ | ❌ | ❌ | lint `--attach`, migrations plan `--attach` and up attach reports to an exact digest, and `oci fetch` returns the payload behind a descriptor rather than the descriptor alone. |
-| Registry-backed distribution: `oci://` vs `atlas://` | ✅ | ❌ | ✅ | `atlas://` functions — publish, pull, digest-pin, run migrations directly, schemas via `--schema-file` — over any OCI registry, no account. See [OCI registry artifacts](../../operate/oci-registry/). |
+| Registry-backed distribution: `oci://` vs `atlas://` | ✅ | ❌ | ✅ | Publish and read schema and migration artifacts through OCI or object storage. The compatibility commands resolve logical repository names through the selected env's repo URL. |
 
 </div>
 
@@ -450,8 +450,8 @@ is genuinely absent and the difference column names the issue that owns it.
 
 | Capability | Ptah | CE | Pro | Difference |
 | --- | :-: | :-: | :-: | --- |
-| `atlas://` vendor protocol | 🔷 | ❌ | ✅ | Ptah addresses any OCI registry with `oci://` and its own push and pull verbs. The vendor spelling resolves beneath an env's repo url, or the namespace `PTAH_ATLAS_REGISTRY` names. |
-| `migrate push` and `schema push` | 🔷 | ❌ | ✅ | `ptah schema push` and `ptah migrations push` publish to any OCI registry. The Atlas verbs address the hosted registry an account owns; the compat stubs say so and exit 1. |
+| `atlas://` vendor protocol | 🔷 | ❌ | ✅ | The reference resolves beneath an env's OCI or object-storage repo URL, or the namespace PTAH_ATLAS_REGISTRY names. |
+| `migrate push` and `schema push` | ✅ | ❌ | ✅ | The compatibility verbs publish and mirror migration directories and desired schemas through the selected env's OCI or object-storage repository. Strict CE mode refuses both verbs. |
 | `schema plan --edit` and `--name-format` | ✅ | ❌ | ✅ | `--edit` preserves comments and re-derives dialect-aware severity; `--name-format` uses Atlas-shaped Base64 .FromHash/.ToHash values. |
 | `schema plan --format` and `--directive` | 🔷 | ❌ | ✅ | Both are implemented under Ptah's own payload and directive vocabulary. Atlas gates the verb behind its hosted registry, so its field names and directive set are not obtainable. |
 | `schema plan --push`, `--pending`, `--repo` | 🔷 | ❌ | ✅ | All three name a repository in the hosted registry and fail loudly. Ptah's plan workflow saves and reads local plan files instead, so the function is here and the service is not. |

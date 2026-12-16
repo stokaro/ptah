@@ -2,18 +2,18 @@
 // `ptah migrations test` share, and turns them into the
 // [dbtest.ProfileOptions] both runners take.
 //
-// The flags are explicit-only: none reads an environment variable. A profile
-// changes where a run executes -- every case moves into a database the run
-// creates -- and installs instrumentation there, which is a decision for one
-// invocation rather than a setting a shell carries into every run. The
-// compatibility surface builds these commands too, and a variable bound here
-// would reach it undeclared.
+// The native flags are explicit-only. Profiling provisions a separate
+// database for each case. The compatibility adapter can opt in through
+// PTAH_ATLAS_TEST_PROFILE and forwards the choice to the native runner.
 package testprofile
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,6 +34,7 @@ const (
 	FailOnStorageFlag = "profile-fail-on-storage-change"
 	MaxGrowthFlag     = "profile-max-growth"
 	RequireFlag       = "profile-require"
+	BaselineFlag      = "profile-baseline"
 )
 
 // Invocation is the native command-line spelling that takes the profiling
@@ -50,7 +51,7 @@ func Invocation(name string) string {
 // a new slice.
 func Names() []string {
 	return []string{
-		ProfileFlag, IntervalFlag, MaxBlockingFlag, FailOnRewriteFlag, FailOnStorageFlag, MaxGrowthFlag, RequireFlag,
+		ProfileFlag, IntervalFlag, MaxBlockingFlag, FailOnRewriteFlag, FailOnStorageFlag, MaxGrowthFlag, RequireFlag, BaselineFlag,
 	}
 }
 
@@ -63,18 +64,19 @@ type Flags struct {
 	failOnStorage bool
 	maxGrowth     string
 	require       []string
+	baseline      string
 }
 
 // Register adds the profiling flags to flags.
 func Register(flags *pflag.FlagSet) *Flags {
 	f := &Flags{}
 	flags.BoolVar(&f.enabled, ProfileFlag, false,
-		"Measure the steps marked profile: true on PostgreSQL: lock samples, table rewrites and stored sizes. "+
+		"Measure the steps marked profile: true on a server with a profile collector. "+
 			"Each case runs in a database the run creates on the --db-url server")
 	flags.DurationVar(&f.interval, IntervalFlag, dbtest.DefaultProfileInterval,
 		"Time between two lock samples")
 	flags.StringVar(&f.maxBlocking, MaxBlockingFlag, "",
-		"Fail a case whose profiled step held or waited for a lock of SHARE mode or stronger on a relation that existed "+
+		"Fail a case whose profiled step held or waited for a write-blocking lock on a relation that existed "+
 			"before the step for longer than this, by the observed lower bound, such as 100ms; 0 fails on any. "+
 			"A waiting lock counts, since later writers queue behind it")
 	flags.BoolVar(&f.failOnRewrite, FailOnRewriteFlag, false,
@@ -88,6 +90,7 @@ func Register(flags *pflag.FlagSet) *Flags {
 		"Fail a case whose profiled step grew stored size by more than this, such as 64MiB")
 	flags.StringArrayVar(&f.require, RequireFlag, nil,
 		"Fail a case whose profiled step could not fully measure this metric: "+metricNames()+" or all (repeatable)")
+	flags.StringVar(&f.baseline, BaselineFlag, "", "Compare each profiled case with a prior JSON test report")
 	for _, name := range Names() {
 		_ = cmdflags.DisableEnvBinding(flags, name)
 	}
@@ -134,7 +137,37 @@ func (f *Flags) Options(flags *pflag.FlagSet) (*dbtest.ProfileOptions, error) {
 		return nil, err
 	}
 	options.Require = required
+	if flags.Changed(BaselineFlag) {
+		options.Baseline, err = readProfileBaseline(f.baseline)
+		if err != nil {
+			return nil, fmt.Errorf("--%s: %w", BaselineFlag, err)
+		}
+	}
 	return options, nil
+}
+
+func readProfileBaseline(path string) (*dbtest.Report, error) {
+	file, err := os.Open(path) // #nosec G304 -- the operator selected the baseline report
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	const ceiling = 128 << 20
+	data, err := io.ReadAll(io.LimitReader(file, ceiling+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > ceiling {
+		return nil, fmt.Errorf("baseline report exceeds %d bytes", ceiling)
+	}
+	var report dbtest.Report
+	if err := json.Unmarshal(data, &report); err != nil {
+		return nil, fmt.Errorf("decode baseline report: %w", err)
+	}
+	if len(report.Cases) == 0 {
+		return nil, fmt.Errorf("baseline report has no cases")
+	}
+	return &report, nil
 }
 
 // parseRequire reads --profile-require values: names, comma-separated and

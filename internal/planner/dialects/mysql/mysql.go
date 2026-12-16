@@ -2700,6 +2700,22 @@ func (p *Planner) refuseUnplannableChanges(diff *difftypes.SchemaDiff) error {
 	return schemaprecondition.RefuseSerialSequenceChanges(p.targetDialect(), diff)
 }
 
+// prepareMigrationDiff orders key renames on a copy, then validates the diff
+// in the order the plan will use.
+func (p *Planner) prepareMigrationDiff(diff *difftypes.SchemaDiff) (*difftypes.SchemaDiff, keyrelease.Releases, error) {
+	if diff != nil && p.targetDialect() == platform.SQLServer {
+		ordered, err := constraintscope.OrderPrimaryKeyRenames(diff.ConstraintsAdded, diff.EffectiveIdentifierSemantics(p.targetDialect()))
+		if err != nil {
+			return nil, keyrelease.Releases{}, err
+		}
+		adjusted := *diff
+		adjusted.ConstraintsAdded = ordered
+		diff = &adjusted
+	}
+	clustered, err := p.validateMigrationDiff(diff)
+	return diff, clustered, err
+}
+
 // validateMigrationDiff admits the diff and resolves the constraint and index
 // identities before a planning step uses them.
 func (p *Planner) validateMigrationDiff(diff *difftypes.SchemaDiff) (keyrelease.Releases, error) {
@@ -2812,7 +2828,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		}
 	}()
 
-	clusteredHandover, err := p.validateMigrationDiff(diff)
+	diff, clusteredHandover, err := p.prepareMigrationDiff(diff)
 	if err != nil {
 		return nil, err
 	}
@@ -2932,6 +2948,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	nameHolders := keyrelease.Find(diff, p.targetDialect())
 	released := nameHolders.
 		With(keyrelease.PrimaryKeysUnderColumnChanges(diff, p.targetDialect())).
+		With(p.uniqueKeysUnderColumnChanges(diff)).
 		With(keyrelease.UnderColumnDrops(diff, p.targetDialect())).
 		With(keyrelease.UnderColumnKeys(diff, p.targetDialect())).
 		With(p.primaryKeysUnderColumnDrops(diff)).

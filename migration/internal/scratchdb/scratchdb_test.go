@@ -37,7 +37,7 @@ func TestCanIsolate_HappyPath(t *testing.T) {
 func TestCanIsolate_FailurePath(t *testing.T) {
 	for _, baseURL := range []string{
 		"clickhouse://localhost:9000/app",
-		"sqlserver://localhost:1433?database=app",
+		"oracle://localhost:1521/FREEPDB1",
 		"oracle://localhost:1521/app",
 	} {
 		t.Run(baseURL, func(t *testing.T) {

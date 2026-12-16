@@ -4,9 +4,11 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/deporder"
@@ -15,8 +17,8 @@ import (
 	"ptah.run/internal/tableref"
 )
 
-// viewHandovers are the views and materialized views a plan drops for good
-// while it creates a table under the same name. MySQL, MariaDB and SQL Server
+// viewHandovers are the view drops a plan moves ahead of new tables and
+// changes to existing columns. MySQL, MariaDB and SQL Server
 // keep tables and views in one namespace and refuse the table's CREATE while
 // the view holds the name: measured on MySQL 26.10 and MariaDB 12.3, CREATE
 // TABLE v answers Error 1050 (42S01) "Table 'v' already exists" while a view v
@@ -31,8 +33,7 @@ import (
 // phase, where a revoke on a view a handover dropped would name the new table,
 // so it keeps the removal-phase order.
 type viewHandovers struct {
-	// drops are the DROP statements, views first, in the order the diff
-	// lists them.
+	// drops are the DROP statements, with readers ahead of views they read.
 	drops []ast.Node
 	// views and materializedViews are the removals drops covers, by the
 	// spelling the diff carries.
@@ -51,12 +52,17 @@ func (p *Planner) planViewHandovers(diff *difftypes.SchemaDiff) viewHandovers {
 	tablesAdded := diff.TablesAdded.Names()
 	readHolders := p.holdersReadByCreations(diff, semantics)
 	checkNames := sqlservercolumnchange.TakenNames(p.targetDialect(), diff, semantics)
+	columnReaders := p.removedViewsBlockingColumnChanges(diff, semantics)
+	var viewDrops []deporder.ViewLike
 	for _, view := range diff.ViewsRemoved {
 		if objectlookup.Contains(tablesAdded, view.Name, semantics) || takenByReadHolder(view.Name, readHolders, semantics) ||
-			takenByReleasedCheck(view.Name, checkNames, semantics) {
+			takenByReleasedCheck(view.Name, checkNames, semantics) || columnReaders[semantics.QualifiedTableIdentityKey(view.Name)] {
 			handovers.views = append(handovers.views, view.Name)
-			handovers.drops = append(handovers.drops, ast.NewDropView(view.Name).SetIfExists())
+			viewDrops = append(viewDrops, deporder.ViewLike{Name: view.Name, Body: view.Body, DependsOn: view.DependsOn})
 		}
+	}
+	for _, view := range deporder.ViewLikesForDropIn(viewDrops, p.targetDialect(), semantics) {
+		handovers.drops = append(handovers.drops, ast.NewDropView(view.Name).SetIfExists())
 	}
 	for _, view := range diff.MaterializedViewsRemoved {
 		if objectlookup.Contains(tablesAdded, view.Name, semantics) {
@@ -65,6 +71,57 @@ func (p *Planner) planViewHandovers(diff *difftypes.SchemaDiff) viewHandovers {
 		}
 	}
 	return handovers
+}
+
+// removedViewsBlockingColumnChanges finds removed SQL Server views that must
+// leave before ALTER COLUMN. The catalog supplies the direct column readers.
+// The rollback also plans over views the forward diff added, so their declared
+// bindings and source relations supply the dependency when there is no read.
+func (p *Planner) removedViewsBlockingColumnChanges(diff *difftypes.SchemaDiff, semantics identifier.Semantics) map[string]bool {
+	if p.targetDialect() != platform.SQLServer || len(diff.ViewsRemoved) == 0 {
+		return nil
+	}
+	readers := make(map[string]bool)
+	for _, table := range diff.TablesModified {
+		blocked := sqlservercolumnchange.ColumnsOf(table, semantics).ComputedBlocked
+		if len(blocked) == 0 {
+			continue
+		}
+		for _, dependent := range table.Current.ColumnDependents {
+			if _, reads := firstBlocked(dependent.Columns, blocked, semantics); reads && dependent.Kind == catalog.ColumnDependentSchemaBoundView {
+				readers[semantics.QualifiedTableIdentityKey(dependent.Name)] = true
+			}
+		}
+		for _, view := range diff.ViewsRemoved {
+			if slices.ContainsFunc(view.Attributes, func(attribute string) bool { return strings.EqualFold(attribute, "SCHEMABINDING") }) &&
+				deporder.ReferencesRelation(view.Body, table.TableName, semantics) {
+				readers[semantics.QualifiedTableIdentityKey(view.Name)] = true
+			}
+		}
+	}
+	addRemovedViewReaders(diff.ViewsRemoved, readers, semantics)
+	return readers
+}
+
+func addRemovedViewReaders(removed difftypes.ViewChanges, readers map[string]bool, semantics identifier.Semantics) {
+	// Only views that leave can follow an early removal. Expand to their
+	// removed readers so a schema-bound chain is dropped from leaf to root.
+	for changed := true; changed; {
+		changed = false
+		for _, view := range removed {
+			key := semantics.QualifiedTableIdentityKey(view.Name)
+			if readers[key] {
+				continue
+			}
+			for _, source := range removed {
+				if readers[semantics.QualifiedTableIdentityKey(source.Name)] &&
+					(deporder.ReferencesRelation(view.Body, source.Name, semantics) || objectlookup.Contains(view.DependsOn, source.Name, semantics)) {
+					readers[key], changed = true, true
+					break
+				}
+			}
+		}
+	}
 }
 
 // holdersReadByCreations answers the feature objects of the desired schema

@@ -112,7 +112,7 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	if err != nil {
 		return nil, err
 	}
-	if err := snapshotRefusal(schema, unmodeled); err != nil {
+	if err := snapshotRefusal(ctx, schema, unmodeled); err != nil {
 		return nil, err
 	}
 	return schema, nil

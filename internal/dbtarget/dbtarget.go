@@ -305,6 +305,8 @@ const (
 	// without its WHEN condition, and a test pointed at CockroachDB, which
 	// runs a line that has the function, never reaches that read.
 	CockroachDB25
+	// PostgreSQLProfileWAL preloads pg_stat_statements for profiling tests.
+	PostgreSQLProfileWAL
 )
 
 // source is where one engine's address comes from.
@@ -461,6 +463,10 @@ var sources = map[Engine]source{
 	MariaDB118: {
 		canonical: "MARIADB_11_8_TEST_URL",
 		scheme:    []string{"mariadb", "mysql"},
+	},
+	PostgreSQLProfileWAL: {
+		canonical: "POSTGRES_PROFILE_WAL_TEST_URL",
+		scheme:    []string{"postgres", "postgresql"},
 	},
 	PostgreSQL16: {
 		canonical: "POSTGRES_16_TEST_URL",
@@ -629,6 +635,7 @@ var engineNames = map[Engine]string{
 	MySQLDevServer:         "second MySQL server",
 	MariaDBDevServer:       "second MariaDB server",
 	MariaDB118:             "MariaDB 11.8 server with an administrative account",
+	PostgreSQLProfileWAL:   "PostgreSQL server with pg_stat_statements preloaded",
 	PostgreSQL16:           "PostgreSQL 16 server with an administrative account",
 	PostgreSQL13:           "PostgreSQL 13 server with an administrative account",
 	MySQLFoldedServer:      "MySQL server that folds names to lower case",
@@ -800,7 +807,7 @@ func Engines() []Engine {
 		MariaDBRefoldedServer, ClickHouse2410, PostgreSQLRefusingPool, MySQLCleanup, PostgreSQLRealmDev,
 		MySQLPartialRevokesServer, MySQLGTIDServer, Oracle23, OracleAdmin23, ClickHouseKeeper,
 		ClickHouseDropLimit, ClickHouse2410DropLimit,
-		CockroachDB25,
+		CockroachDB25, PostgreSQLProfileWAL,
 	}
 }
 

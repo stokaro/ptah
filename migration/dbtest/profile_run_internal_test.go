@@ -133,7 +133,7 @@ func TestLockSpans_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := lockSpans(test.samples, keyOf(tableLock), map[uint32]bool{100: true})
+			got := lockSpans(test.samples, keyOf(tableLock), map[uint32]bool{100: true}, nil)
 
 			c.Assert(got, qt.DeepEquals, test.want)
 		})
@@ -159,7 +159,7 @@ func TestLockSpans_HeldAfterStatement(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := lockSpans(test.samples, keyOf(tableLock), nil)
+			got := lockSpans(test.samples, keyOf(tableLock), nil, nil)
 
 			c.Assert(got, qt.HasLen, 1)
 			c.Assert(got[0].HeldAfterStatement, qt.Equals, test.want)

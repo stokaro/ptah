@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/buildinfo"
+	"ptah.run/internal/chreplayprofile"
 	"ptah.run/internal/cli/banner"
 	"ptah.run/internal/cli/internal/cmdadapter"
 	"ptah.run/internal/cli/internal/cmdflags"
@@ -433,9 +434,7 @@ func newAtlasSchemaCommand(policy atlascompatpolicy.Policy) *cobra.Command {
 		cmd.AddCommand(newAtlasAdapterCommand("schema", atlasSchemaTestVerb()))
 		cmd.AddCommand(newAtlasAdapterCommand("schema", atlasSchemaValidateVerb()))
 		cmd.AddCommand(newAtlasSchemaStatsCommand())
-		addAtlasUnsupportedCommands(cmd, []atlasUnsupportedVerb{
-			{use: "push", short: "Push schema state to a remote registry"},
-		})
+		cmd.AddCommand(newAtlasSchemaPushCommand())
 	}
 	return cmd
 }
@@ -469,9 +468,7 @@ func newAtlasMigrateCommand(policy atlascompatpolicy.Policy) *cobra.Command {
 		for _, verb := range atlasMigrateForwardVerbs() {
 			cmd.AddCommand(newAtlasAdapterCommand("migrate", verb))
 		}
-		addAtlasUnsupportedCommands(cmd, []atlasUnsupportedVerb{
-			{use: "push", short: "Push migration directory to a remote registry"},
-		})
+		cmd.AddCommand(newAtlasMigratePushCommand())
 	}
 	return cmd
 }
@@ -496,7 +493,7 @@ func atlasMigrateForwardVerbs() []atlasVerb {
 			// through PTAH_MIGRATIONS_ENGINE alone, which the target still
 			// reads through the native binding: the community binary has
 			// neither flag.
-			nativeOnlyFlags: []string{dbcli.TrustReplaySQLFlagName, dbcli.MigrationsEngineFlagName},
+			nativeOnlyFlags: []string{dbcli.TrustReplaySQLFlagName, dbcli.MigrationsEngineFlagName, chreplayprofile.Flag},
 			flags: []atlasargs.Flag{
 				atlasargs.NativeLocalDir("dir", "", "Migration directory", "migrations-dir"),
 				atlasargs.NativeString("dev-url", "", "URL of the dev database the directory is replayed into", "shadow-db"),
@@ -919,8 +916,7 @@ func atlasMigrateTestVerb() atlasVerb {
 		factory:            migrationstest.NewMigrationsTestCommand,
 		positionals:        []atlasPositionalArg{{name: "paths", nativeName: "dir"}},
 		positionalOptional: true,
-		// Profiling is a native capability the Atlas contract has no
-		// spelling for; this surface keeps it out rather than taking a flag.
+		// The compatibility surface enables profiling through PTAH_ATLAS_TEST_PROFILE.
 		nativeOnlyFlags:      testprofile.Names(),
 		nativeOnlyInvocation: testprofile.Invocation,
 		flags: []atlasargs.Flag{
@@ -1276,8 +1272,7 @@ func atlasSchemaTestVerb() atlasVerb {
 		factory:            atlasSchemaTestNativeCommand,
 		positionals:        []atlasPositionalArg{{name: "paths", nativeName: "dir"}},
 		positionalOptional: true,
-		// Profiling is a native capability the Atlas contract has no
-		// spelling for; this surface keeps it out rather than taking a flag.
+		// The compatibility surface enables profiling through PTAH_ATLAS_TEST_PROFILE.
 		nativeOnlyFlags:      testprofile.Names(),
 		nativeOnlyInvocation: testprofile.Invocation,
 		projectConfig:        applyAtlasSchemaTestProjectConfig,
@@ -1714,6 +1709,10 @@ func atlasArgMapper(group string, verb atlasVerb) cmdadapter.ArgMapper {
 		args []string,
 		cleanup *cmdadapter.CleanupScope,
 	) ([]string, context.Context, error) {
+		profile, err := atlasTestProfileArgs(group, verb.use)
+		if err != nil {
+			return nil, nil, err
+		}
 		project, err := resolveAtlasVerbProject(cmd, group, verb, args, cleanup)
 		if err != nil {
 			return nil, nil, err
@@ -1762,7 +1761,7 @@ func atlasArgMapper(group string, verb atlasVerb) cmdadapter.ArgMapper {
 				return nil, nil, err
 			}
 		}
-		return mapped, project.context, nil
+		return append(mapped, profile...), project.context, nil
 	}
 }
 
