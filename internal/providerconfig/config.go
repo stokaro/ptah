@@ -131,6 +131,19 @@ func Decode(data []byte) (Configuration, error) {
 	return config, nil
 }
 
+// validateLaunch refuses launch options no process can be started with: an
+// argument holding NUL, and a working directory that is not absolute. Whether
+// the directory exists is decided when the provider starts, by Verify.
+func (i Installation) validateLaunch() error {
+	if slices.ContainsFunc(i.Args, func(argument string) bool { return strings.ContainsRune(argument, 0) }) {
+		return fmt.Errorf("provider %q has a launch argument that holds a NUL byte", i.ProviderID)
+	}
+	if directory := i.WorkingDirectory; directory != "" && (!filepath.IsAbs(directory) || strings.ContainsRune(directory, 0)) {
+		return fmt.Errorf("provider %q requires an absolute working directory", i.ProviderID)
+	}
+	return nil
+}
+
 func (c Configuration) validate() error {
 	owners := make(map[string]string)
 	providers := make(map[string]bool)
@@ -145,11 +158,8 @@ func (c Configuration) validate() error {
 		if !installation.Unpinned() && !validChecksum(installation.SHA256) {
 			return fmt.Errorf("provider %q requires a SHA-256 checksum", installation.ProviderID)
 		}
-		if slices.ContainsFunc(installation.Args, func(argument string) bool { return strings.ContainsRune(argument, 0) }) {
-			return fmt.Errorf("provider %q has a launch argument that holds a NUL byte", installation.ProviderID)
-		}
-		if directory := installation.WorkingDirectory; directory != "" && (!filepath.IsAbs(directory) || strings.ContainsRune(directory, 0)) {
-			return fmt.Errorf("provider %q requires an absolute working directory", installation.ProviderID)
+		if err := installation.validateLaunch(); err != nil {
+			return err
 		}
 		if len(installation.Engines) == 0 {
 			return fmt.Errorf("provider %q must declare its engines", installation.ProviderID)

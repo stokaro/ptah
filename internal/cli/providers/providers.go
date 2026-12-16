@@ -65,11 +65,11 @@ type installationReport struct {
 	Args             []string                       `json:"args,omitempty"`
 	WorkingDirectory string                         `json:"working_directory,omitempty"`
 	SHA256           string                         `json:"sha256"`
-	PinStatus      string                         `json:"pin_status"`
-	Engines        []providerconfig.Engine        `json:"engines"`
-	Status         string                         `json:"status"`
-	ProtocolStatus string                         `json:"protocol_status"`
-	Diagnostic     *providerdiagnostic.Diagnostic `json:"diagnostic,omitempty"`
+	PinStatus        string                         `json:"pin_status"`
+	Engines          []providerconfig.Engine        `json:"engines"`
+	Status           string                         `json:"status"`
+	ProtocolStatus   string                         `json:"protocol_status"`
+	Diagnostic       *providerdiagnostic.Diagnostic `json:"diagnostic,omitempty"`
 }
 
 type listReport struct {

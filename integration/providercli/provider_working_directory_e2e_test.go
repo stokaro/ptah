@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-
 	_ "modernc.org/sqlite" // registers the "sqlite" driver the test seeds each app.db with
 
 	"ptah.run/catalog"
