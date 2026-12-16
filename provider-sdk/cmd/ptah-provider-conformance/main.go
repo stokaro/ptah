@@ -83,7 +83,8 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	set.StringVar(&o.fixtures, "fixtures", "", "a JSON file of calls, recorded model identities and live changes")
 	set.Var(&o.environment, "env", "an environment entry NAME=value for the provider; may repeat")
 	set.Var(&o.args, "arg", "an argument for the provider executable, passed as is; may repeat, in order")
-	set.StringVar(&o.workingDirectory, "working-directory", "", "the absolute directory the provider starts in; empty is the current one")
+	set.StringVar(&o.workingDirectory, "working-directory", "",
+		"the absolute directory the provider starts in; empty is the current one. The suite sends no address base directory, so give the live address as an absolute one")
 	set.BoolVar(&o.jsonReport, "json", false, "print the machine-readable report")
 	set.BoolVar(&o.list, "list", false, "print the checks of the suite as JSON and exit")
 	set.DurationVar(&o.timeout, "timeout", 0, "the bound of each call; zero means two minutes")

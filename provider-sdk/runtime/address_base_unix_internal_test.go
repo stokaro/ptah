@@ -54,3 +54,20 @@ func TestAddressBaseOfTheHostDirectory(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(base, qt.Equals, host)
 }
+
+// A shell keeps a leading // in $PWD, and os.Getwd returns it as written. The
+// path is not clean, but the directory can still be sent: its path without
+// symbolic links names it.
+func TestAddressBaseOfAnUncleanHostPath(t *testing.T) {
+	c := qt.New(t)
+	host := c.TempDir()
+	t.Chdir(host)
+	t.Setenv("PWD", "/"+host)
+	resolved, err := filepath.EvalSymlinks(host)
+	c.Assert(err, qt.IsNil)
+
+	base, err := addressBase(Options{WorkingDirectory: host, HostFeatures: []string{provider.AddressBaseFeature}})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(base, qt.Equals, resolved)
+}

@@ -101,7 +101,7 @@ would then be the wrong one.
 | An explicit base and no working directory | The provider starts in the base |
 | A working directory, and the provider lists the feature | The provider starts there and resolves addresses against the base |
 | A working directory, and the provider does not list it | Refused after `Describe`, before any address reaches the provider |
-| A provider that lists the feature, and a host that sends no base | The provider resolves against its working directory, the host's |
+| A provider that lists the feature, and a host that sends no base | The provider resolves against its working directory: the explicit base, or the host's |
 
 ## Alternatives considered
 
@@ -122,9 +122,10 @@ answers both: only a provider that lists the feature receives the field, and
 only such a provider may start elsewhere. Even under the feature, resolving
 against a field moves work from the operating system to the provider, which
 must join the path the way the operating system resolves it; the SDK's
-`provider.AddressPath` carries that rule so each provider does not restate it. A host could also send a directory
-other than its own; the rule above defines the value as the directory the host
-resolves its own paths against, fixed for the command.
+`provider.AddressPath` carries that rule so each provider does not restate it.
+A host could also send a directory other than its own; the rule above defines
+the value as the directory the host resolves its own paths against, fixed for
+the command.
 
 **Resolve relative paths on the host.** The host does not parse a provider's
 address. An engine could declare which part of its address is a file path,
@@ -144,8 +145,9 @@ for a provider whose own code or libraries read relative paths.
 - A relative file address names the same file for the host and for a
   provider that resolves it with `provider.AddressPath`, wherever the
   provider runs.
-- A provider that does not list the feature keeps the host's working
-  directory, and a host refuses to start it anywhere else.
+- A provider that does not list the feature starts in the host's working
+  directory or in the explicit base, and a host refuses to start it in a
+  working directory of its own.
 - A host that embeds the SDK in a long-running process resolves a relative
   address against the directory it named, or against its working directory
   when `Start` ran.

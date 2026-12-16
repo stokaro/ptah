@@ -780,7 +780,7 @@ list the feature resolves a relative address against it too.
 | An explicit base and no working directory | The provider starts in the base |
 | A working directory, and the provider lists the feature | The provider starts there and resolves addresses against the base |
 | A working directory, and the provider does not list it | Refused after `Describe` |
-| A provider that lists the feature, and a host that sends no base | The provider resolves against its working directory, the host's |
+| A provider that lists the feature, and a host that sends no base | The provider resolves against its working directory: the explicit base, or the host's |
 
 The process tests `TestProviderStartsInTheHostsWorkingDirectory`,
 `TestProviderStartsInAWorkingDirectoryOfItsOwn`,
@@ -943,7 +943,10 @@ A target is how the suite reaches the provider:
   through the bootstrap a host uses, once for each connection a check needs;
   `conformance.ExecutableWith(path, sha256, conformance.Launch{...})` also
   passes arguments and a working directory, as a manifest entry does, and the
-  command takes them as `-arg` (repeated, in order) and `-working-directory`;
+  command takes them as `-arg` (repeated, in order) and `-working-directory`.
+  The suite sends no address base directory and starts a provider in that
+  directory whether or not it lists `database.address-base-directory`, so a
+  live address is given as an absolute one;
 - `conformance.InProcess(server)` serves a `runtime.Server` in the test
   process through `runtime.ServeInMemory`, which applies the checks,
   interceptors and limits `Serve` applies, over a connection that never leaves

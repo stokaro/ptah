@@ -346,16 +346,21 @@ func executeTimeout(request *protocol.ExecuteRequest) time.Duration {
 }
 
 // addressBase returns the directory the client sends as the address base:
-// Options.AddressBaseDirectory, or the host's working directory. A working
-// directory that is unavailable, or that provider.CheckAddressBaseDirectory
-// refuses, is not sent; a provider started in it resolves a relative address
-// against it without a base, and a provider that is to start elsewhere is
-// refused.
+// Options.AddressBaseDirectory, or the host's working directory. os.Getwd
+// returns $PWD as the shell wrote it, which may not be clean, such as //tmp;
+// the directory's path without symbolic links names the same directory and is
+// sent instead. A working directory that is unavailable, or that
+// provider.CheckAddressBaseDirectory still refuses, is not sent; a provider
+// started in it resolves a relative address against it without a base, and a
+// provider that is to start elsewhere is refused.
 func addressBase(options Options) (string, error) {
 	if options.AddressBaseDirectory != "" {
 		return options.AddressBaseDirectory, nil
 	}
 	host, err := os.Getwd()
+	if err == nil && provider.CheckAddressBaseDirectory(host) != nil {
+		host, err = filepath.EvalSymlinks(host)
+	}
 	if err == nil {
 		err = provider.CheckAddressBaseDirectory(host)
 	}
