@@ -323,6 +323,8 @@ type Record struct {
 	Manifest string
 	// SHA256 is the digest of the manifest bytes.
 	SHA256 string
+	// SnapshotSHA256 is the ZIP digest for datasets read from a snapshot.
+	SnapshotSHA256 string
 	// Seed is the selection and generation seed.
 	Seed int64
 	// Tables lists the tables in load order.

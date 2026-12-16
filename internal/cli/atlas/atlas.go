@@ -919,8 +919,7 @@ func atlasMigrateTestVerb() atlasVerb {
 		factory:            migrationstest.NewMigrationsTestCommand,
 		positionals:        []atlasPositionalArg{{name: "paths", nativeName: "dir"}},
 		positionalOptional: true,
-		// Profiling is a native capability the Atlas contract has no
-		// spelling for; this surface keeps it out rather than taking a flag.
+		// The compatibility surface enables profiling through PTAH_ATLAS_TEST_PROFILE.
 		nativeOnlyFlags:      testprofile.Names(),
 		nativeOnlyInvocation: testprofile.Invocation,
 		flags: []atlasargs.Flag{
@@ -1276,8 +1275,7 @@ func atlasSchemaTestVerb() atlasVerb {
 		factory:            atlasSchemaTestNativeCommand,
 		positionals:        []atlasPositionalArg{{name: "paths", nativeName: "dir"}},
 		positionalOptional: true,
-		// Profiling is a native capability the Atlas contract has no
-		// spelling for; this surface keeps it out rather than taking a flag.
+		// The compatibility surface enables profiling through PTAH_ATLAS_TEST_PROFILE.
 		nativeOnlyFlags:      testprofile.Names(),
 		nativeOnlyInvocation: testprofile.Invocation,
 		projectConfig:        applyAtlasSchemaTestProjectConfig,
@@ -1714,6 +1712,10 @@ func atlasArgMapper(group string, verb atlasVerb) cmdadapter.ArgMapper {
 		args []string,
 		cleanup *cmdadapter.CleanupScope,
 	) ([]string, context.Context, error) {
+		profile, err := atlasTestProfileArgs(group, verb.use)
+		if err != nil {
+			return nil, nil, err
+		}
 		project, err := resolveAtlasVerbProject(cmd, group, verb, args, cleanup)
 		if err != nil {
 			return nil, nil, err
@@ -1762,7 +1764,7 @@ func atlasArgMapper(group string, verb atlasVerb) cmdadapter.ArgMapper {
 				return nil, nil, err
 			}
 		}
-		return mapped, project.context, nil
+		return append(mapped, profile...), project.context, nil
 	}
 }
 

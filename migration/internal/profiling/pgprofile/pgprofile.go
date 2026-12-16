@@ -51,7 +51,7 @@ var settings = []string{
 }
 
 // userRelations restricts pg_namespace n to schemas the test owns.
-const userRelations = `n.nspname NOT IN ('pg_catalog', 'information_schema', '` + Schema + `')
+const userRelations = `n.nspname NOT IN ('pg_catalog', 'information_schema', '` + Schema + `', 'ptah_profile_wal')
 	AND n.nspname NOT LIKE 'pg\_toast%' AND n.nspname NOT LIKE 'pg\_temp\_%'`
 
 // Open connects an observer session to the database url names.
@@ -140,6 +140,7 @@ func quoteIdent(name string) string {
 }
 
 type collector struct {
+	walSchema  string
 	connection *dbschema.DatabaseConnection
 	session    *sql.Conn
 }
@@ -441,4 +442,27 @@ func (c *collector) Locks(ctx context.Context) ([]profiling.Lock, error) {
 		return nil, fmt.Errorf("sample pg_locks: %w", err)
 	}
 	return locks, nil
+}
+
+func (c *collector) DatabaseBytes(ctx context.Context) (int64, error) {
+	var size int64
+	err := c.session.QueryRowContext(ctx, "SELECT pg_database_size(current_database())").Scan(&size)
+	return size, err
+}
+
+// PostgreSQL names ordinary temporary files after the backend that created
+// them. Match live case sessions and include tablespaces other than pg_default.
+const visibleCaseTempFiles = `SELECT COALESCE(sum(f.size), 0)::bigint
+FROM pg_tablespace t
+CROSS JOIN LATERAL pg_ls_tmpdir(t.oid) AS f
+JOIN pg_stat_activity a
+  ON f.name ~ ('^pgsql_tmp' || a.pid::text || '[.]')
+WHERE t.spcname <> 'pg_global'
+  AND a.datname = current_database()
+  AND a.pid <> pg_backend_pid()`
+
+func (c *collector) TemporaryBytes(ctx context.Context) (int64, error) {
+	var size int64
+	err := c.session.QueryRowContext(ctx, visibleCaseTempFiles).Scan(&size)
+	return size, err
 }

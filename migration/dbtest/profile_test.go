@@ -36,20 +36,20 @@ func TestRunMigrationTest_Profile_FailurePath(t *testing.T) {
 	}{
 		{
 			name: "the ephemeral SQLite default", cases: []dbtest.Case{markedCase()},
-			wantErr: `cannot profile this run: profiling needs a PostgreSQL server to create each case's database on, ` +
+			wantErr: `cannot profile this run: profiling needs a server with a collector to create each case's database on, ` +
 				`and the default ephemeral test database is SQLite`,
 		},
 		{
 			name: "a SQLite URL", dbURL: "sqlite:///tmp/never-created.db", cases: []dbtest.Case{markedCase()},
-			wantErr: `cannot profile this run: profiling measures PostgreSQL only, and the test database is sqlite`,
+			wantErr: `cannot profile this run: profiling has no collector for sqlite`,
 		},
 		{
-			name: "a MySQL URL", dbURL: "mysql://root@localhost:1/db", cases: []dbtest.Case{markedCase()},
-			wantErr: `cannot profile this run: profiling measures PostgreSQL only, and the test database is mysql`,
+			name: "a ClickHouse URL", dbURL: "clickhouse://root@localhost:1/db", cases: []dbtest.Case{markedCase()},
+			wantErr: `cannot profile this run: profiling has no collector for clickhouse`,
 		},
 		{
 			name: "an engine Ptah does not know", dbURL: "redshift://user:secret@localhost:1/db", cases: []dbtest.Case{markedCase()},
-			wantErr: `cannot profile this run: profiling measures PostgreSQL only, and the test database URL ` +
+			wantErr: `cannot profile this run: profiling has no collector, and the test database URL ` +
 				`redshift://user:\*\*\*@localhost:1/db names no engine Ptah knows`,
 		},
 		{
@@ -67,8 +67,8 @@ func TestRunMigrationTest_Profile_FailurePath(t *testing.T) {
 		},
 		{
 			name: "an unknown metric", dbURL: "postgres://localhost:1/db", cases: []dbtest.Case{markedCase()},
-			profile: dbtest.ProfileOptions{Require: []dbtest.ProfileMetric{"wal"}},
-			wantErr: `cannot profile this run: unknown metric "wal": want locks, rewrites, storage, sizes`,
+			profile: dbtest.ProfileOptions{Require: []dbtest.ProfileMetric{"runtime"}},
+			wantErr: `cannot profile this run: unknown metric "runtime": want locks, rewrites, storage, sizes, peak-space, temporary-space, wal`,
 		},
 		{
 			name: "a negative growth limit", dbURL: "postgres://localhost:1/db", cases: []dbtest.Case{markedCase()},
