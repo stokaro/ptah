@@ -1132,7 +1132,8 @@ ptah providers check --provider-config providers.json \
 Success reports `"status": "compatible"`, the executable path, provider version,
 protocol revision, semantic identity, and in `provider.features` the provider's
 features as negotiated with this Ptah. The process closes after negotiation.
-Both text and JSON mark an executable launched without a digest as unpinned.
+Both text and JSON mark a selected manifest entry without a digest as unpinned,
+including when the check fails after selection.
 Any command that starts it prints one warning on stderr naming the path.
 Compatibility with the transport does not establish support for every schema
 object or database operation.

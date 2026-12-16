@@ -147,7 +147,7 @@ func newCheckCommand() *cobra.Command {
 		ctx := providerconfig.WithLaunchWarnings(cmd.Context(), cmd.ErrOrStderr())
 		host, err := providerconfig.Start(ctx, installation, target)
 		if err != nil {
-			return opts.fail(cmd, err)
+			return opts.failWithPin(cmd, err, installation.PinStatus())
 		}
 		defer host.Close()
 		report := checkReport{ContractVersion: 1, Status: "compatible", PinStatus: installation.PinStatus(),
@@ -177,17 +177,27 @@ func writeJSON(command *cobra.Command, value any) error {
 }
 
 func (opts *options) fail(command *cobra.Command, err error) error {
+	return opts.failWithPin(command, err, "")
+}
+
+func (opts *options) failWithPin(command *cobra.Command, err error, pinStatus string) error {
 	if opts.json {
 		diagnostic, _ := errors.AsType[*providerdiagnostic.Diagnostic](err)
 		report := struct {
 			ContractVersion int                            `json:"contract_version"`
 			Status          string                         `json:"status"`
+			PinStatus       string                         `json:"pin_status,omitempty"`
 			Error           string                         `json:"error"`
 			Diagnostic      *providerdiagnostic.Diagnostic `json:"diagnostic,omitempty"`
-		}{1, "failed", err.Error(), diagnostic}
+		}{
+			ContractVersion: 1, Status: "failed", PinStatus: pinStatus,
+			Error: err.Error(), Diagnostic: diagnostic,
+		}
 		if writeErr := writeJSON(command, report); writeErr != nil {
 			return cmdutil.Fail(command, writeErr)
 		}
+	} else if pinStatus == "unpinned" {
+		fmt.Fprintln(command.ErrOrStderr(), "The configured provider is unpinned.")
 	}
 	return cmdutil.Fail(command, err)
 }

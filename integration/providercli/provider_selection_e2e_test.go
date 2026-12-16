@@ -83,6 +83,24 @@ func providerSelectionCases(t *testing.T, spec providerhost.Spec) {
 		applied := f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--json")
 		c.Assert(applied, qt.Contains, `"outcome": "applied"`)
 	})
+	t.Run("failed unpinned check reports pin status", func(t *testing.T) {
+		c := qt.New(t)
+		f := newProviderCLI(c, spec)
+		changeManifest(c, f, func(config *providerconfig.Configuration) {
+			config.Providers[0].SHA256 = ""
+			config.Providers[0].Executable = filepath.Join(c.TempDir(), "missing")
+		})
+		args := []string{"providers", "check", "--provider-config", f.manifestPath, "--provider-engine", "fixture"}
+		_, stderr, code := executeProviderCLI(c.Context(), args)
+		c.Assert(code, qt.Equals, 2)
+		c.Assert(stderr, qt.Contains, "The configured provider is unpinned.")
+		c.Assert(stderr, qt.Not(qt.Contains), "starting unpinned provider")
+		out, stderr, code := executeProviderCLI(c.Context(), append(args, "--json"))
+		c.Assert(code, qt.Equals, 2)
+		c.Assert(out, qt.Contains, `"status": "failed"`)
+		c.Assert(out, qt.Contains, `"pin_status": "unpinned"`)
+		c.Assert(stderr, qt.Not(qt.Contains), "starting unpinned provider")
+	})
 	t.Run("unused missing provider never starts", func(t *testing.T) {
 		c := qt.New(t)
 		f := newProviderCLI(c, spec)
