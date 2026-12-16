@@ -13,12 +13,16 @@ import (
 
 // ResolveDatabaseContext obtains the provider's non-secret interpretation of an
 // explicit address without opening a session. Errors exclude provider text.
-// A request that names no address base directory carries the client's; see
-// Options.AddressBaseDirectory.
+// The request carries the client's address base directory, and one that names
+// another is refused; see Options.AddressBaseDirectory.
 func (c *Client) ResolveDatabaseContext(ctx context.Context, request *protocol.DatabaseContextRequest) (*protocol.DatabaseContext, error) {
 	request = proto.CloneOf(request)
 	if request != nil {
-		request.AddressBaseDirectory = c.withAddressBase(request.GetAddressBaseDirectory())
+		base, err := c.withAddressBase(request.GetAddressBaseDirectory())
+		if err != nil {
+			return nil, err
+		}
+		request.AddressBaseDirectory = base
 	}
 	return callOffline(ctx, c.description, request, "resolve database context", provider.ValidateDatabaseContextRequest,
 		provider.ValidateResolvedDatabaseContextReply, c.rpc.ResolveDatabaseContext)

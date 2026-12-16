@@ -54,7 +54,8 @@ func main() {
 // options are the command's flags.
 type options struct {
 	executable, digest, providerID, engine, fixtures, require string
-	environment                                               stringList
+	workingDirectory                                          string
+	environment, args                                         stringList
 	jsonReport, list                                          bool
 	timeout                                                   time.Duration
 }
@@ -81,6 +82,8 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	set.StringVar(&o.engine, "engine", "", "the engine of the live part; empty selects the provider's only engine")
 	set.StringVar(&o.fixtures, "fixtures", "", "a JSON file of calls, recorded model identities and live changes")
 	set.Var(&o.environment, "env", "an environment entry NAME=value for the provider; may repeat")
+	set.Var(&o.args, "arg", "an argument for the provider executable, passed as is; may repeat, in order")
+	set.StringVar(&o.workingDirectory, "working-directory", "", "the absolute directory the provider starts in; empty is the current one")
 	set.BoolVar(&o.jsonReport, "json", false, "print the machine-readable report")
 	set.BoolVar(&o.list, "list", false, "print the checks of the suite as JSON and exit")
 	set.DurationVar(&o.timeout, "timeout", 0, "the bound of each call; zero means two minutes")
@@ -156,7 +159,8 @@ func digest(path string) (string, error) {
 
 func configure(o options, getenv func(string) string) (conformance.Config, error) {
 	config := conformance.Config{
-		Target:            conformance.Executable(o.executable, o.digest, o.environment...),
+		Target: conformance.ExecutableWith(o.executable, o.digest,
+			conformance.Launch{Args: o.args, WorkingDirectory: o.workingDirectory, Environment: o.environment}),
 		ProviderID:        o.providerID,
 		Engine:            o.engine,
 		CredentialAddress: getenv(credentialVariable),
@@ -187,7 +191,7 @@ func configure(o options, getenv func(string) string) (conformance.Config, error
 // feature and prints the identities of the models it describes.
 func printModels(ctx context.Context, o options, stdout, stderr io.Writer) int {
 	client, err := runtime.Start(ctx, runtime.Options{Executable: o.executable, SHA256: o.digest, ProviderID: o.providerID,
-		Environment: o.environment, HostFeatures: provider.TwoWayFeatures()})
+		Args: o.args, WorkingDirectory: o.workingDirectory, Environment: o.environment, HostFeatures: provider.TwoWayFeatures()})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitUsage

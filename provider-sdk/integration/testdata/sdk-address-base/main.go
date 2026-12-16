@@ -47,13 +47,20 @@ type baseOwner struct {
 }
 
 // file is the database file a relative fixture address names, resolved
-// against base, or against the working directory when the host sent none.
+// against base, or against the working directory when the host sent none. It
+// is not cleaned, so a climb through a symbolic link in the base resolves as
+// the operating system resolves it.
 func file(base, address string) (string, error) {
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != "fixture" || u.Opaque == "" {
 		return "", fmt.Errorf("the address names no relative fixture file")
 	}
-	return filepath.Abs(provider.AddressPath(base, filepath.FromSlash(u.Opaque)))
+	if base == "" {
+		if base, err = os.Getwd(); err != nil {
+			return "", err
+		}
+	}
+	return provider.AddressPath(base, filepath.FromSlash(u.Opaque)), nil
 }
 
 func (*baseOwner) ResolveDatabaseContext(_ context.Context, request *protocol.DatabaseContextRequest) (*protocol.DatabaseContext, error) {

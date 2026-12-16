@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -44,8 +46,35 @@ type link struct {
 // started the way a host starts it: by the bootstrap, with the checksum
 // pinned and nothing in its environment but environment, entries of the
 // form NAME=value. sha256 is the executable's lowercase hexadecimal SHA-256
-// digest.
+// digest. It is [ExecutableWith] with no arguments and the test's working
+// directory.
 func Executable(path, sha256 string, environment ...string) Target {
+	return ExecutableWith(path, sha256, Launch{Environment: environment})
+}
+
+// Launch is how [ExecutableWith] starts a provider executable, as a host's
+// manifest entry describes it. The zero value starts it with no arguments,
+// no environment and in the test's working directory.
+type Launch struct {
+	// Args follow the executable's path in its argv, in order. An argument
+	// holding NUL is refused.
+	Args []string
+	// WorkingDirectory is the absolute directory the provider starts in.
+	// Empty is the test's working directory. The suite sends no address base
+	// directory, so a relative file address in a live run resolves against
+	// this directory; give the live address as an absolute one. A host
+	// refuses a working directory to a provider that does not list
+	// provider.AddressBaseFeature; the suite does not.
+	WorkingDirectory string
+	// Environment holds entries of the form NAME=value, and nothing else is
+	// in the provider's environment.
+	Environment []string
+}
+
+// ExecutableWith is the provider executable at path, which must be absolute,
+// started by the bootstrap with the checksum pinned, as launch describes.
+// sha256 is the executable's lowercase hexadecimal SHA-256 digest.
+func ExecutableWith(path, sha256 string, launch Launch) Target {
 	return Target{kind: "executable", connect: func(ctx context.Context) (*link, error) {
 		checksum, err := hex.DecodeString(sha256)
 		if err != nil || len(checksum) != 32 {
@@ -54,11 +83,17 @@ func Executable(path, sha256 string, environment ...string) Target {
 		if !filepath.IsAbs(path) {
 			return nil, fmt.Errorf("the executable's path is not absolute")
 		}
-		if err := bootstrap.ValidateEnvironment(environment); err != nil {
+		if slices.ContainsFunc(launch.Args, func(argument string) bool { return strings.ContainsRune(argument, 0) }) {
+			return nil, fmt.Errorf("a launch argument holds NUL")
+		}
+		if directory := launch.WorkingDirectory; directory != "" && (!filepath.IsAbs(directory) || strings.ContainsRune(directory, 0)) {
+			return nil, fmt.Errorf("the working directory is not an absolute path")
+		}
+		if err := bootstrap.ValidateEnvironment(launch.Environment); err != nil {
 			return nil, err
 		}
 		started, err := bootstrap.Start(ctx, bootstrap.Options{
-			Executable: path, Checksum: checksum, Environment: environment, Timeout: startupTimeout,
+			Executable: path, Args: launch.Args, Checksum: checksum, Environment: launch.Environment, Directory: launch.WorkingDirectory, Timeout: startupTimeout,
 			DialOptions: []grpc.DialOption{grpc.WithDisableRetry(),
 				grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(runtime.LargeMessageBytes), grpc.MaxCallSendMsgSize(runtime.LargeMessageBytes))},
 		})

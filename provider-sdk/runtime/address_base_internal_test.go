@@ -73,17 +73,16 @@ func baseRequests(client *Client, c *qt.C, base string) {
 	c.Assert(err, qt.IsNil)
 }
 
-// A negotiated feature puts the client's base into every request that names
-// none, so the context resolved before Open and the session agree, and a
-// request that names its own base keeps it.
+// A negotiated feature puts the client's base into every request, so the
+// context resolved before Open and the session agree. A request may name the
+// client's base itself.
 func TestClientSendsTheAddressBase_HappyPath(t *testing.T) {
 	host := t.TempDir()
-	own := t.TempDir()
 	for _, test := range []struct {
 		name, requested, want string
 	}{
-		{name: "the client's base", requested: "", want: host},
-		{name: "the request's own base", requested: own, want: own},
+		{name: "a request that names no base", requested: "", want: host},
+		{name: "a request that names the client's base", requested: host, want: host},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -139,4 +138,27 @@ func TestClientSendsTheAddressBase_FailurePath(t *testing.T) {
 			c.Assert(sent.provisioned, qt.HasLen, 0)
 		})
 	}
+}
+
+// Every request of one client resolves against one directory, so a request
+// that names a base other than the client's is refused before it is sent.
+func TestClientRefusesAnotherAddressBase(t *testing.T) {
+	c := qt.New(t)
+	host, other := c.TempDir(), c.TempDir()
+	peer := &basePeer{}
+	negotiated := provider.NegotiatedDescription(baseDescription(provider.AddressBaseFeature), []string{provider.DatabaseContextFeature, provider.AddressBaseFeature})
+	client := &Client{description: negotiated, rpc: peer, addressBase: host}
+
+	session, err := client.Open(c.Context(), &protocol.OpenRequest{Engine: "fixture", Address: "fixture:app.db", AddressBaseDirectory: other})
+	c.Assert(err, qt.ErrorMatches, `.*the request names an address base directory other than the client's`)
+	c.Assert(session, qt.IsNil)
+	resolved, err := client.ResolveDatabaseContext(c.Context(), &protocol.DatabaseContextRequest{Engine: "fixture", Address: "fixture:app.db", AddressBaseDirectory: other})
+	c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
+	c.Assert(resolved, qt.IsNil)
+	provisioned, err := client.ProvisionDevDatabase(c.Context(), &protocol.ProvisionDevRequest{Engine: "fixture", Spec: "fixture://dev", AddressBaseDirectory: other})
+	c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
+	c.Assert(provisioned, qt.IsNil)
+	c.Assert(peer.resolved, qt.HasLen, 0)
+	c.Assert(peer.opened, qt.HasLen, 0)
+	c.Assert(peer.provisioned, qt.HasLen, 0)
 }

@@ -129,3 +129,42 @@ func TestProviderWithoutTheFeatureIsRefusedAWorkingDirectory(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `.*the provider does not list database\.address-base-directory, so it cannot start in a working directory of its own.*`)
 	c.Assert(client, qt.IsNil)
 }
+
+// An address base directory the host names explicitly is also where a
+// provider without a working directory of its own starts. A provider that
+// does not list the feature receives no base, and resolves a relative address
+// against that directory too, so the host's own working directory, which
+// differs, never decides the file. The program names its working directory as
+// the session's database.
+func TestProviderStartsInAnExplicitAddressBaseDirectory(t *testing.T) {
+	c := qt.New(t)
+	binary := buildSDKFixture(c, "sdk-working-directory")
+	data, err := os.ReadFile(binary)
+	c.Assert(err, qt.IsNil)
+	checksum := sha256.Sum256(data)
+	for _, test := range []struct {
+		name     string
+		features []string
+	}{
+		{name: "a host that lists the feature", features: []string{provider.AddressBaseFeature}},
+		{name: "a host that does not list it", features: nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			base, err := filepath.EvalSymlinks(c.TempDir())
+			c.Assert(err, qt.IsNil)
+			t.Chdir(c.TempDir())
+			database := filepath.Join(c.TempDir(), "app.db")
+
+			client := start(c, transport.Options{Executable: binary, SHA256: hex.EncodeToString(checksum[:]), ProviderID: "example.org/fixture",
+				AddressBaseDirectory: base, HostFeatures: test.features})
+			session, err := client.Open(c.Context(), &protocol.OpenRequest{Engine: "fixture",
+				Address: (&url.URL{Scheme: "fixture", Path: "/" + strings.TrimPrefix(filepath.ToSlash(database), "/")}).String()})
+
+			c.Assert(err, qt.IsNil)
+			reported, err := filepath.EvalSymlinks(session.GetDatabase())
+			c.Assert(err, qt.IsNil)
+			c.Assert(reported, qt.Equals, base)
+		})
+	}
+}
