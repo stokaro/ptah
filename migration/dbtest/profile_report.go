@@ -142,11 +142,8 @@ func writeStepProfileText(b *strings.Builder, step StepProfile) {
 		fmt.Fprintf(b, "        %s: %s -> %s (%s)\n",
 			table.Table, relationBytesText(table.Before), relationBytesText(table.After), signedBytes(table.GrowthBytes))
 	}
-
 }
 
-// sizeTotalsText renders the totals of a measured size profile. A profile a
-// caller built without them renders none rather than failing the report.
 type namedByteProfile struct {
 	name    string
 	profile *ByteProfile
@@ -174,6 +171,8 @@ func byteProfileText(profile *ByteProfile) string {
 	return text + reasonText(profile.Reason)
 }
 
+// sizeTotalsText renders the totals of a measured size profile. A profile a
+// caller built without them renders none rather than failing the report.
 func sizeTotalsText(sizes SizeProfile) string {
 	if sizes.State != MetricMeasured || sizes.BeforeBytes == nil || sizes.AfterBytes == nil || sizes.GrowthBytes == nil {
 		return ""
