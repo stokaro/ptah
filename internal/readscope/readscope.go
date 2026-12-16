@@ -30,6 +30,7 @@ import (
 	"strings"
 	"sync"
 
+	"ptah.run/core/coverage"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
 )
@@ -125,6 +126,48 @@ var ErrSnapshotIncomplete = errors.New("a snapshot of the database would leave o
 func IsSnapshot(ctx context.Context) bool {
 	snapshot, _ := ctx.Value(snapshotKey{}).(bool)
 	return snapshot
+}
+
+type withheldAccessKey struct{}
+
+// WithheldAccessCatalog records access kinds the reader could not inspect
+// after replay was confined to a database and barred from changing the access
+// catalog. The snapshot writer carries these records into its output.
+type WithheldAccessCatalog struct {
+	mu  sync.Mutex
+	set coverage.Set
+}
+
+// AllowWithheldAccessCatalog permits a reader to keep access-catalog refusals
+// as coverage records. Other snapshot gaps still require a complete read.
+func AllowWithheldAccessCatalog(ctx context.Context) (context.Context, *WithheldAccessCatalog) {
+	record := &WithheldAccessCatalog{}
+	return context.WithValue(ctx, withheldAccessKey{}, record), record
+}
+
+// WithholdAccessCatalog records refused access kinds when the snapshot caller
+// permits it. It reports whether the reader may continue with those gaps.
+func WithholdAccessCatalog(ctx context.Context, kinds ...coverage.Kind) bool {
+	record, _ := ctx.Value(withheldAccessKey{}).(*WithheldAccessCatalog)
+	if record == nil {
+		return false
+	}
+	record.mu.Lock()
+	defer record.mu.Unlock()
+	for _, kind := range kinds {
+		record.set = record.set.With(coverage.Refused(kind))
+	}
+	return true
+}
+
+// Coverage returns the access kinds the snapshot reader withheld.
+func (r *WithheldAccessCatalog) Coverage() coverage.Set {
+	if r == nil {
+		return coverage.Set{}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.set.Normalize()
 }
 
 type heldKey struct{}

@@ -17,6 +17,8 @@ import (
 
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/chreplayprofile"
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/editor"
@@ -65,6 +67,7 @@ type options struct {
 	migrationLockTimeout string
 	dataTables           []string
 	migrationsEngine     string
+	clickHouseProfile    []string
 }
 
 // NewMigrateCheckpointCommand returns the `checkpoint` command.
@@ -111,6 +114,8 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.editor, editorFlag, "", "Editor command used with --edit (defaults to $VISUAL, then $EDITOR)")
 	flags.StringVar(&opts.migrationLockTimeout, migrationLockTimeoutFlag, "", "Maximum time to wait for the shadow database's migration advisory lock during the replay (for example 10s). Empty waits indefinitely.")
 	flags.StringArrayVar(&opts.dataTables, dataTableFlag, nil, "Reference table whose rows the checkpoint carries, as table or schema.table (repeatable); the rows are read at the checkpoint's own version")
+	flags.StringArrayVar(&opts.clickHouseProfile, chreplayprofile.Flag, nil, "Keep a named ClickHouse shadow session setting from its settings profile (repeatable)")
+	_ = cmdflags.DisableEnvBinding(flags, chreplayprofile.Flag)
 	dbcli.RegisterSchemasFlag(flags, &opts.schemas)
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	dbcli.RegisterShadowMigrationsEngineFlag(flags, &opts.migrationsEngine)
@@ -223,20 +228,21 @@ func migrateCheckpointCommand(cmd *cobra.Command, _ []string, opts *options) err
 	}
 
 	upSQL, downSQL, err := generator.GenerateCheckpointFromShadow(ctx, generator.CheckpointFromShadowOptions{
-		Runtime:              runtime,
-		ShadowDatabaseURL:    shadowDB,
-		MigrationsDir:        opts.migrationsDir,
-		MigrationsFS:         migrationsFS,
-		Dialect:              opts.dialect,
-		DataTables:           opts.dataTables,
-		Schemas:              schemas,
-		ProviderOptions:      []migrator.FSProviderOption{migrator.WithMigrationDirFormat(dirFormat)},
-		ConnectTimeout:       connectTimeout,
-		MigrationLockTimeout: migrationLockTimeout,
-		SchemaQualifier:      opts.qualifier,
-		Trust:                dbcli.ShadowReplayTrust(cmd.Context()),
-		Diagnostics:          cmd.ErrOrStderr(),
-		MigrationsEngine:     opts.migrationsEngine,
+		Runtime:                         runtime,
+		ShadowDatabaseURL:               shadowDB,
+		MigrationsDir:                   opts.migrationsDir,
+		MigrationsFS:                    migrationsFS,
+		Dialect:                         opts.dialect,
+		DataTables:                      opts.dataTables,
+		Schemas:                         schemas,
+		ProviderOptions:                 []migrator.FSProviderOption{migrator.WithMigrationDirFormat(dirFormat)},
+		ConnectTimeout:                  connectTimeout,
+		MigrationLockTimeout:            migrationLockTimeout,
+		SchemaQualifier:                 opts.qualifier,
+		Trust:                           dbcli.ShadowReplayTrust(cmd.Context()),
+		Diagnostics:                     cmd.ErrOrStderr(),
+		MigrationsEngine:                opts.migrationsEngine,
+		RetainClickHouseProfileSettings: opts.clickHouseProfile,
 	})
 	if err != nil {
 		return err

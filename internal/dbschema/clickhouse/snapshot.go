@@ -1,6 +1,7 @@
 package clickhouse
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -68,8 +69,8 @@ func (p unreadPart) described() readscope.UnreadPart {
 //
 // unmodeled holds the objects the database holds that the read does not
 // describe at all ([Reader.unmodeledObjects]), and a part each.
-func snapshotRefusal(schema *catalog.Database, unmodeled []unreadPart) error {
-	gaps := append(snapshotGaps(schema), unmodeled...)
+func snapshotRefusal(ctx context.Context, schema *catalog.Database, unmodeled []unreadPart) error {
+	gaps := append(snapshotGaps(ctx, schema), unmodeled...)
 	parts := make([]readscope.UnreadPart, len(gaps))
 	for i, gap := range gaps {
 		parts[i] = gap.described()
@@ -89,11 +90,15 @@ func snapshotRefusal(schema *catalog.Database, unmodeled []unreadPart) error {
 // tuple(), which is not what the replay built. A workload entity the server
 // held before the run is not a subject at all: the read leaves it out of the
 // snapshot ([readscope.Held]).
-func snapshotGaps(schema *catalog.Database) []unreadPart {
+func snapshotGaps(ctx context.Context, schema *catalog.Database) []unreadPart {
 	var parts []unreadPart
 	for _, record := range schema.FeatureCoverage.KindRecords() {
 		knowledge := record.Knowledge.Unscoped()
 		if knowledge.State != schemaext.Uninspected || record.Model.Kind == chschema.TableKind {
+			continue
+		}
+		if record.Model.Kind == chschema.RowPolicyKind && knowledge.Reason == rowPoliciesRefusedReason &&
+			readscope.WithholdAccessCatalog(ctx, coverage.Policy) {
 			continue
 		}
 		parts = append(parts, kindPart(record.Model.Kind, knowledge.Reason))
@@ -118,7 +123,8 @@ func snapshotGaps(schema *catalog.Database) []unreadPart {
 			reason: refreshReason, tables: grantable(refreshReason, "system.view_refreshes"),
 		})
 	}
-	if record, ok := schema.NotDescribed.Limit(coverage.Role); ok && record.Reason == coverage.NotInspected {
+	if record, ok := schema.NotDescribed.Limit(coverage.Role); ok && record.Reason == coverage.NotInspected &&
+		!readscope.WithholdAccessCatalog(ctx, coverage.Role, coverage.Grant, coverage.RoleMembership) {
 		parts = append(parts, unreadPart{
 			part: "the roles, their grants and their memberships", reason: accessCatalogRefused,
 			tables: []string{"system.grants", "system.roles", "system.role_grants"},
