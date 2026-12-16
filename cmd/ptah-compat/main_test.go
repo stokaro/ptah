@@ -145,8 +145,13 @@ func TestCompatBinaryCommandFailuresExit1(t *testing.T) {
 		},
 		{
 			name:       "registered command without an implementation",
+			args:       []string{"schema", "plan", "approve"},
+			wantStderr: "Error: atlas schema plan approve is not implemented by Ptah\n",
+		},
+		{
+			name:       "migrate push without a directory name",
 			args:       []string{"migrate", "push"},
-			wantStderr: "Error: atlas migrate push is not implemented by Ptah\n",
+			wantStderr: "Error: expected exactly 1 positional argument(s), got 0\n",
 		},
 	}
 
