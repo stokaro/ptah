@@ -134,7 +134,9 @@ func ValidateGuardedReplayReply(description *protocol.Description, request *prot
 
 // ValidateOpenRequest checks what the contract adds to an OpenRequest: a
 // session opened for trusted dev SQL needs ReplayTrustFeature negotiated for
-// the engine. The engine and the address are checked where the session opens.
+// the engine, and an address base directory needs AddressBaseFeature and an
+// absolute path. The engine and the address are checked where the session
+// opens.
 func ValidateOpenRequest(description *protocol.Description, request *protocol.OpenRequest) error {
 	if request == nil {
 		return fmt.Errorf("%w: open request is missing", ErrProtocol)
@@ -142,5 +144,5 @@ func ValidateOpenRequest(description *protocol.Description, request *protocol.Op
 	if request.GetTrustedSql() && !EngineOffers(description, request.GetEngine(), ReplayTrustFeature) {
 		return fmt.Errorf("%w: a session for trusted dev SQL requires %s for engine %s", ErrProtocol, ReplayTrustFeature, request.GetEngine())
 	}
-	return nil
+	return validateAddressBase(description, request.GetAddressBaseDirectory())
 }

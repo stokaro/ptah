@@ -42,3 +42,90 @@ func TestProviderStartsInTheHostsWorkingDirectory(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(reported, qt.Equals, invocation)
 }
+
+// addressBaseOptions starts the sdk-address-base program with the arguments
+// given and the host features the address base and the database context need.
+func addressBaseOptions(c *qt.C, args ...string) transport.Options {
+	c.Helper()
+	binary := buildSDKFixture(c, "sdk-address-base")
+	data, err := os.ReadFile(binary)
+	c.Assert(err, qt.IsNil)
+	checksum := sha256.Sum256(data)
+	return transport.Options{Executable: binary, SHA256: hex.EncodeToString(checksum[:]), ProviderID: "example.org/fixture", Args: args,
+		HostFeatures: []string{provider.AddressBaseFeature, provider.DatabaseContextFeature}}
+}
+
+// twoDirectories returns the directory a provider starts in, holding the
+// configuration its --config argument names, and the directory the host runs
+// in. Each holds an app.db, so a provider that resolved fixture:app.db against
+// the wrong one would open a database and say nothing.
+func twoDirectories(c *qt.C) (working, project string) {
+	c.Helper()
+	working, err := filepath.EvalSymlinks(c.TempDir())
+	c.Assert(err, qt.IsNil)
+	project, err = filepath.EvalSymlinks(c.TempDir())
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(working, "provider.conf"), []byte("read-from-the-working-directory\n"), 0o600), qt.IsNil)
+	for _, directory := range []string{working, project} {
+		c.Assert(os.WriteFile(filepath.Join(directory, "app.db"), nil, 0o600), qt.IsNil)
+	}
+	return working, project
+}
+
+// A provider that lists the address base feature starts in the working
+// directory the host names and with the arguments it names: it reads its
+// configuration there. The relative address the host passes still names the
+// file in the host's directory, for the resolved context and for the session.
+func TestProviderStartsInAWorkingDirectoryOfItsOwn(t *testing.T) {
+	c := qt.New(t)
+	working, project := twoDirectories(c)
+	options := addressBaseOptions(c, "--config", "provider.conf")
+	options.WorkingDirectory = working
+	t.Chdir(project)
+
+	client := start(c, options)
+	resolved, err := client.ResolveDatabaseContext(c.Context(), &protocol.DatabaseContextRequest{Engine: "fixture", Address: "fixture:app.db"})
+	c.Assert(err, qt.IsNil)
+	session, err := client.Open(c.Context(), &protocol.OpenRequest{Engine: "fixture", Address: "fixture:app.db"})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(session.GetDatabase(), qt.Equals, filepath.Join(project, "app.db"))
+	c.Assert(resolved.GetDatabase(), qt.Equals, session.GetDatabase())
+	c.Assert(session.GetServerVersion(), qt.Equals, "read-from-the-working-directory")
+}
+
+// A host that does not list the feature sends no base. The provider then
+// starts in the host's directory and resolves a relative address against its
+// working directory, which is the host's.
+func TestProviderWithoutAnAddressBaseResolvesAgainstItsDirectory(t *testing.T) {
+	c := qt.New(t)
+	working, project := twoDirectories(c)
+	options := addressBaseOptions(c, "--config", filepath.Join(working, "provider.conf"))
+	options.HostFeatures = []string{provider.DatabaseContextFeature}
+	t.Chdir(project)
+
+	client := start(c, options)
+	session, err := client.Open(c.Context(), &protocol.OpenRequest{Engine: "fixture", Address: "fixture:app.db"})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(client.Description().GetFeatures(), qt.Not(qt.Contains), provider.AddressBaseFeature)
+	c.Assert(session.GetDatabase(), qt.Equals, filepath.Join(project, "app.db"))
+}
+
+// A provider that does not list the feature cannot start in a working
+// directory of its own: it would resolve a relative address against that
+// directory. The host refuses it after Describe, so no address reaches it.
+func TestProviderWithoutTheFeatureIsRefusedAWorkingDirectory(t *testing.T) {
+	c := qt.New(t)
+	binary := buildSDKFixture(c, "sdk-working-directory")
+	data, err := os.ReadFile(binary)
+	c.Assert(err, qt.IsNil)
+	checksum := sha256.Sum256(data)
+
+	client, err := startProvider(c.Context(), transport.Options{Executable: binary, SHA256: hex.EncodeToString(checksum[:]), ProviderID: "example.org/fixture",
+		WorkingDirectory: c.TempDir(), HostFeatures: []string{provider.AddressBaseFeature}})
+
+	c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
+	c.Assert(err, qt.ErrorMatches, `.*the provider does not list database\.address-base-directory, so it cannot start in a working directory of its own.*`)
+	c.Assert(client, qt.IsNil)
+}
