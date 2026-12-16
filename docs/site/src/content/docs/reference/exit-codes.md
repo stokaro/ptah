@@ -385,8 +385,6 @@ behavior such as migration apply, the license notice, or schema formatting.
 | `ptah-compat schema test` | `ptah schema test` |
 | `ptah-compat schema validate` | `ptah schema validate` |
 | `ptah-compat schema plan` | Local Atlas-style plan computation saved to a fingerprinted plan file; `new`, `validate`, `lint` and `test` are implemented; the registry sub-verbs stay boundary stubs. `lint` exits 0 with findings reported unless `PTAH_ATLAS_PLAN_LINT_FAIL_ON_ERROR=1` makes an error-severity finding exit 1 |
-| `ptah-compat migrate push` | Registered but not implemented boundary command |
-| `ptah-compat schema push` | Registered but not implemented boundary command |
 
 `ptah-compat` reports its version through the `version` command only. It
 deliberately carries no `--version`/`-v` flag — the command set it mirrors

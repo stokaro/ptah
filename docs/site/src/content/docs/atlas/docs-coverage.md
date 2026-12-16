@@ -509,11 +509,15 @@ The Atlas-compatible `ptah-compat migrate test` and `ptah-compat schema test` ve
 
 **Ptah documentation.** [OCI registry artifacts](../../operate/oci-registry/), [License boundary](../license-boundary/), [Feature matrix](../feature-matrix/)
 
-**Implementation status.** Atlas Registry remains out of scope: Ptah has no Atlas Cloud dependency, account model, `atlas://` resolver, hosted UI, or Atlas deployment API. Ptah independently provides native `ptah migrations push` and `pull`, `ptah schema push` and `pull`, and `ptah oci referrers` commands for bring-your-own OCI registries, plus direct native consumers and best-effort deployment-report referrers.
+**Implementation status.** `ptah-compat migrate push` and `schema push`
+publish to the configured OCI or object store and mirror each artifact to
+the configured backups. `atlas://` references resolve under the project's
+storage. Native Ptah also publishes and retrieves artifacts by their storage
+reference and lists OCI referrers.
 
-The referrers command lists descriptor metadata but does not pull report payloads. The Atlas-compatible `migrate push` and `schema push` paths remain registered but not implemented and use Ptah-owned diagnostics.
-
-**Conformance status.** Atlas-compatible push stubs remain measured by CLI-surface conformance. Native OCI behavior is tested in Ptah and is not evidence of Atlas Cloud parity.
+**Conformance status.** Ptah integration tests exercise publication and
+round trips through OCI, S3, Google Cloud Storage, and Azure Blob Storage.
+Strict CE mode refuses both push verbs.
 
 ### Atlas Cloud deployment reporting
 

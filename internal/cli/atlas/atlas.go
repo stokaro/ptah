@@ -433,9 +433,7 @@ func newAtlasSchemaCommand(policy atlascompatpolicy.Policy) *cobra.Command {
 		cmd.AddCommand(newAtlasAdapterCommand("schema", atlasSchemaTestVerb()))
 		cmd.AddCommand(newAtlasAdapterCommand("schema", atlasSchemaValidateVerb()))
 		cmd.AddCommand(newAtlasSchemaStatsCommand())
-		addAtlasUnsupportedCommands(cmd, []atlasUnsupportedVerb{
-			{use: "push", short: "Push schema state to a remote registry"},
-		})
+		cmd.AddCommand(newAtlasSchemaPushCommand())
 	}
 	return cmd
 }
@@ -469,9 +467,7 @@ func newAtlasMigrateCommand(policy atlascompatpolicy.Policy) *cobra.Command {
 		for _, verb := range atlasMigrateForwardVerbs() {
 			cmd.AddCommand(newAtlasAdapterCommand("migrate", verb))
 		}
-		addAtlasUnsupportedCommands(cmd, []atlasUnsupportedVerb{
-			{use: "push", short: "Push migration directory to a remote registry"},
-		})
+		cmd.AddCommand(newAtlasMigratePushCommand())
 	}
 	return cmd
 }

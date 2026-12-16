@@ -74,10 +74,10 @@ schema objects, hides a live object, or corrupts migration state merely because
 the pinned community binary does. Deliberate safety and correctness differences
 are listed in [Compatibility differences](../retained-divergences/).
 
-Atlas Cloud registry operations have no account-independent protocol Ptah can
-implement. Compatibility stubs such as `migrate push` and `schema push` refuse
-with that reason. Native Ptah publishes schema and migration artifacts through
-[OCI registries](../../operate/oci-registry/).
+Use `migrate push` and `schema push` with
+[repository storage in atlas.hcl](../project-config/#the-repo-block-names-the-storage)
+to publish through OCI or object storage. Ptah uses the storage you configure
+and its credentials.
 
 ## Adopt an existing project
 

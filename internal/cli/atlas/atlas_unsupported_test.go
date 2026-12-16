@@ -74,7 +74,6 @@ type unsupportedCommandTest struct {
 // case files that nothing in this repository parses yet.
 func unsupportedCommandTests() []unsupportedCommandTest {
 	return []unsupportedCommandTest{
-		{name: "migrate_push", path: []string{"migrate", "push"}},
 		{name: "schema_plan_approve", path: []string{"schema", "plan", "approve"}},
 		{name: "schema_plan_list", path: []string{"schema", "plan", "list"}},
 		{name: "schema_plan_pull", path: []string{"schema", "plan", "pull"}},
@@ -84,7 +83,6 @@ func unsupportedCommandTests() []unsupportedCommandTest {
 		// --url and is entirely local, so nothing about it depended on the
 		// registry the rest of these do. It is covered by
 		// TestSchemaPlanTest_RunsAPlanCaseEndToEnd.
-		{name: "schema_push", path: []string{"schema", "push"}},
 	}
 }
 

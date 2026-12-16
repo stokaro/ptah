@@ -1084,10 +1084,9 @@ find. The question is put with the client pinned to the API so a success cannot
 have come from the tag-schema fallback, and a failure to ask is reported as an
 error rather than folded into a no.
 
-This does not implement the Atlas Cloud command paths. The Atlas-compatible
-`migrate push` and `schema push` remain Atlas community-edition boundary
-stubs in the `ptah-compat` binary, and Atlas-compatible apply commands do not
-expose the native OCI transport flags.
+The compatibility commands `migrate push` and `schema push` use the selected
+[atlas.hcl repository storage](../../atlas/project-config/#the-repo-block-names-the-storage)
+and its backups. Their strict CE mode refuses both commands.
 
 ## External desired-schema inputs
 

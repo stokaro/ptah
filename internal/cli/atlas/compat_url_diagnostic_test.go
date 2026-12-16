@@ -414,6 +414,8 @@ func TestCompatURLDiagnostics_MatchThePinnedBinary(t *testing.T) {
 // `Error: unknown flag: --url` from the group, not from a verb.
 func compatURLVerbsWithoutOracleRow() []string {
 	return []string{
+		// These verbs require a hosted Atlas edition for an upstream oracle.
+		"schema push",
 		"migrate down",
 		"migrate drift",
 		"schema test",

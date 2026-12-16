@@ -1152,6 +1152,21 @@ warning: s3://acme-migrations/registry/app:prod?region=eu-west-1 was read from t
 gs://acme-migrations-backup/registry/app:prod, because the primary did not serve it: ...
 ```
 
+**Publishing writes to every store.** Use `ptah-compat migrate push` with
+an env whose `migration.dir` selects the local directory to publish. Use
+`ptah-compat schema push` with an env whose `src` selects the desired
+schema. The schema command uses the `schema.repo` block.
+
+```bash
+ptah-compat migrate push --env release app:prod
+ptah-compat schema push --env release app-schema:prod
+```
+
+A push writes the artifact under the supplied repository and tag in the
+primary and each backup. A backup write error fails the command. Use the
+published digest to identify the same artifact in each store. To complete a
+mirror after a partial push, copy the artifact by digest with `ptah oci copy`.
+
 **An unsupported scheme is refused while the file is read**, with its line, so
 a pipeline does not fall through to another store:
 

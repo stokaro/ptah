@@ -591,6 +591,9 @@ func TestCompatDevURLDiagnostics_LeaveAnImageURLToTheProvisioner(t *testing.T) {
 // one; deleting the flags would remove a capability (AGENTS.md rule (c)).
 func compatDevURLVerbsWithoutOracleRow() []string {
 	return []string{
+		// These verbs require a hosted Atlas edition for an upstream oracle.
+		"migrate push",
+		"schema push",
 		"migrate checkpoint",
 		"migrate down",
 		"migrate drift",
