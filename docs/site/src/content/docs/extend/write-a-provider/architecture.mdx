@@ -72,9 +72,10 @@ provider ID the process reports with the expected one.
   exits when the parent dies. Session handles do not survive the process.
 
 A provider written in another language implements the go-plugin control
-services and Ptah's `Provider` gRPC service; the README's
-[bootstrap specification (latest development source)](https://github.com/stokaro/ptah/blob/master/provider-sdk/README.md#bootstrap-specification)
-lists the handshake. A Go provider calls `runtime.Serve` and gets all of it.
+services and Ptah's `Provider` gRPC service. The
+[guide for other languages](../another-language/) covers the handshake and
+links to working providers. A Go provider can use `runtime.Serve` for the
+process transport.
 
 ## From start to the first call
 
