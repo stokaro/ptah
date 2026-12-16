@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/objectidentity"
@@ -14,6 +15,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/sqlservercolumnchange"
 )
 
@@ -187,6 +189,10 @@ func reverseFeatureTableState(
 		return schemacapture.TableObservation{}, nil
 	}
 	current := table.Current.Clone()
+	removedViews := forward.ViewsRemoved.Names()
+	current.ColumnDependents = slices.DeleteFunc(current.ColumnDependents, func(dependent catalog.ColumnDependent) bool {
+		return dependent.Kind == catalog.ColumnDependentSchemaBoundView && objectlookup.Contains(removedViews, dependent.Name, semantics)
+	})
 	columns, err := projectColumns(ctx, table, dialect, semantics, runtime)
 	if err != nil {
 		return schemacapture.TableObservation{}, err

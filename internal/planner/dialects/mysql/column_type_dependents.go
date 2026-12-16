@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/constraintscope"
+	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/planner/keyrelease"
 	"ptah.run/internal/sqlservercolumnchange"
 	"ptah.run/internal/tableref"
@@ -179,13 +180,40 @@ func (p *Planner) refuseColumnChangeDependents(diff *difftypes.SchemaDiff) error
 		return nil
 	}
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
-	ahead := keyrelease.PrimaryKeysUnderColumnChanges(diff, p.targetDialect()).ConstraintSet()
+	ahead := keyrelease.PrimaryKeysUnderColumnChanges(diff, p.targetDialect()).
+		With(p.uniqueKeysUnderColumnChanges(diff)).ConstraintSet()
 	for _, table := range diff.TablesModified {
 		if err := refuseTableColumnChangeDependents(diff, table, ahead, semantics); err != nil {
 			return err
 		}
 	}
 	return refuseReleasedCheckNamesHeldByDrops(diff, semantics)
+}
+
+// uniqueKeysUnderColumnChanges moves removed UNIQUE constraints ahead of the
+// ALTER COLUMN they would block. The ordinary addition pass writes any
+// replacement after the ALTER, once the new column definition is in place.
+func (p *Planner) uniqueKeysUnderColumnChanges(diff *difftypes.SchemaDiff) keyrelease.Releases {
+	if p.targetDialect() != platform.SQLServer {
+		return keyrelease.Releases{}
+	}
+	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	blocked := make(map[string]map[string]bool)
+	for _, table := range diff.TablesModified {
+		blocked[semantics.QualifiedTableIdentityKey(table.TableName)] = sqlservercolumnchange.ColumnsOf(table, semantics).IndexBlocked
+	}
+	var released keyrelease.Releases
+	for _, removal := range diff.ConstraintsRemoved {
+		if !strings.EqualFold(removal.Type, "UNIQUE") {
+			continue
+		}
+		columns := blocked[semantics.QualifiedTableIdentityKey(removal.TableName)]
+		if _, blocks := firstBlocked(removal.Columns, columns, semantics); blocks {
+			removal.Identity = constraintscope.Identity(semantics, removal.TableName, removal.Name)
+			released.Constraints = append(released.Constraints, removal)
+		}
+	}
+	return released
 }
 
 // refuseReleasedCheckNamesHeldByDrops refuses a plan whose column change adds
@@ -315,7 +343,7 @@ func refuseTableColumnChangeDependents(
 	if err := refuseComputedDependents(table, columns, semantics); err != nil {
 		return err
 	}
-	if err := refuseReadDependents(table, columns, semantics); err != nil {
+	if err := refuseReadDependents(table, columns, diff.ViewsRemoved.Names(), semantics); err != nil {
 		return err
 	}
 	return refuseServerNamedChecks(diff, table, columns, semantics)
@@ -328,17 +356,18 @@ func refuseTableColumnChangeDependents(
 // and NULL to NOT NULL. A column the WHERE of filtered statistics reads, and
 // one a schema-bound view or function reads, refuses every change of type,
 // collation or nullability, a longer varchar and NOT NULL to NULL too. The
-// plan models statistics and functions nowhere, and drops a view the
-// declaration leaves out after the column changes, so none is out of the way
-// when the ALTER COLUMN runs; without the refusal the server answered it with
-// Msg 5074 after the plan had started (stokaro/ptah#7436, stokaro/ptah#7487,
-// stokaro/ptah#7493).
+// plan drops a removed schema-bound view before the column changes. Statistics,
+// schema-bound functions and views that stay in the schema still block the ALTER.
 func refuseReadDependents(
 	table difftypes.TableDiff,
 	columns sqlservercolumnchange.Columns,
+	removedViews []string,
 	semantics identifier.Semantics,
 ) error {
 	for _, dependent := range table.Current.ColumnDependents {
+		if dependent.Kind == catalog.ColumnDependentSchemaBoundView && objectlookup.Contains(removedViews, dependent.Name, semantics) {
+			continue
+		}
 		blocked := columns.ComputedBlocked
 		if dependent.Kind == catalog.ColumnDependentStatistics {
 			blocked = columns.IndexBlocked

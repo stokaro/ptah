@@ -16,14 +16,9 @@ import (
 
 // TestSchemaApplyRefusesASQLServerColumnChangeUnderAReadDependent_FailurePath
 // applies a schema file that changes n under statistics made with CREATE
-// STATISTICS, or under a view created WITH SCHEMABINDING, whether the file
-// keeps the view or leaves it out. SQL Server answers the ALTER COLUMN with
-// error 5074 while either stands, a longer nvarchar under the view included.
-// The plan models no statistics, and drops a view the file leaves out after
-// the column changes, so it is refused before any statement runs, naming the
-// dependent, and n keeps its type (stokaro/ptah#7436). The WHERE of filtered
-// statistics and a function created WITH SCHEMABINDING block the change the
-// same way (stokaro/ptah#7487, stokaro/ptah#7493).
+// STATISTICS or under a schema-bound view the migration cannot remove.
+// The refusal names the dependent before ALTER COLUMN can fail. The WHERE of
+// filtered statistics and a schema-bound function block the change the same way.
 func TestSchemaApplyRefusesASQLServerColumnChangeUnderAReadDependent_FailurePath(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -57,16 +52,6 @@ func TestSchemaApplyRefusesASQLServerColumnChangeUnderAReadDependent_FailurePath
 				"CREATE VIEW dbo.v WITH SCHEMABINDING AS SELECT id, n FROM dbo.t;\n",
 			want: `cannot change while schema-bound view "dbo.v" depends on it`,
 			held: "nvarchar",
-		},
-		{
-			name: "a longer nvarchar under a schema-bound view the file leaves out",
-			setup: []string{
-				"CREATE TABLE dbo.t (id int PRIMARY KEY, n nvarchar(10) NULL)",
-				"CREATE VIEW dbo.v WITH SCHEMABINDING AS SELECT id, n FROM dbo.t",
-			},
-			document: "CREATE TABLE dbo.t (id int PRIMARY KEY, n nvarchar(20) NULL);\n",
-			want:     `cannot change while schema-bound view "dbo.v" depends on it`,
-			held:     "nvarchar",
 		},
 		{
 			name: "a longer nvarchar under an encrypted schema-bound view in another schema",
