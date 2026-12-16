@@ -419,6 +419,7 @@ func TestDockerRun_FindsTheDatabasesTheWorkflowStartsByHand(t *testing.T) {
 	// service container does not, and so do the three object storage
 	// emulators, which are not databases. Two CockroachDB lines run, the
 	// newest and 25.4, which reads triggers without their conditions.
+	// PostgreSQL loads pg_stat_statements at startup for the WAL profile tests.
 	c.Assert(repositories, qt.ContentEquals, []string{
 		"chrislusf/seaweedfs",
 		"clickhouse/clickhouse-server",
@@ -434,6 +435,7 @@ func TestDockerRun_FindsTheDatabasesTheWorkflowStartsByHand(t *testing.T) {
 		"mysql",
 		"mysql",
 		"mysql",
+		"postgres",
 		"yugabytedb/yugabyte",
 	})
 }
