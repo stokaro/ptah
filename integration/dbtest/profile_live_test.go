@@ -46,7 +46,9 @@ var profiledServers = []struct {
 // a session it prepares it in a round trip of its own, and between the two
 // the session is idle showing a statement it has not executed. The read is
 // finished once the observer has started a statement after it that reads
-// something else.
+// something else. The statements are told apart by the text pg_locks, which
+// only the profiler's locks query carries; another statement of the sample
+// that gained it would let this wait end before the read.
 const waitForObserverSample = `DO $$
 DECLARE
 	started timestamptz := clock_timestamp();
