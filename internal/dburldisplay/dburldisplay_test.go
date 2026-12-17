@@ -506,6 +506,26 @@ func TestFormat(t *testing.T) {
 			input:    "host=localhost password=s3;cret dbname=mydb",
 			expected: "host=localhost password=redacted dbname=mydb",
 		},
+		{
+			name:     "host list net/url refuses, with no credentials",
+			input:    "docfix://a:1,[::1]:2/?path=%2Fdata%2Fstore.json",
+			expected: "docfix://a:1,[::1]:2/?path=%2Fdata%2Fstore.json",
+		},
+		{
+			name:     "host list with hosts and no ports",
+			input:    "mongodb://h1:27017,h2/app",
+			expected: "mongodb://h1:27017,h2/app",
+		},
+		{
+			name:     "host list with a password",
+			input:    "docfix://alice:wrong-secret@a:1,[::1]:2/?path=%2Fdata%2Fstore.json",
+			expected: "docfix://alice:***@a:1,[::1]:2/?path=%2Fdata%2Fstore.json",
+		},
+		{
+			name:     "a colon list that is no host list stays hidden",
+			input:    "docfix://a:1,[::1]:x/db",
+			expected: "docfix://a:***",
+		},
 	}
 
 	for _, tt := range tests {
@@ -1181,6 +1201,17 @@ func TestRedactError_KeepsAnErrorWithNothingToHide(t *testing.T) {
 
 // The value of a flag whose name holds a secret word is no secret, so an error
 // that says the same word elsewhere keeps it.
+// A host list with no credentials hides nothing, so an error that names a
+// file beside the store keeps its path.
+func TestRedactError_KeepsAnErrorBesideAHostList(t *testing.T) {
+	c := qt.New(t)
+	err := fmtError(`parse /projects/schema.hcl:2,3-11: capacity must be a number`)
+
+	got := dburldisplay.RedactError("docfix://a:1,[::1]:2/?path=%2Fprojects%2Fstore.json", err)
+
+	c.Assert(got, qt.Equals, err)
+}
+
 func TestRedactError_KeepsTheValueOfAFlag(t *testing.T) {
 	c := qt.New(t)
 	err := fmtError(`column "active" default false is not a boolean`)

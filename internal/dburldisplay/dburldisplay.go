@@ -458,7 +458,7 @@ func (h *hiddenText) unparsedCredentials(scheme, rest string) string {
 	if at < 0 {
 		host, afterColon, hasColon := strings.Cut(rest, ":")
 		port, _, _ := strings.Cut(afterColon, "/")
-		if !hasColon || isNumber(port) || fileSchemes.Get()[strings.ToLower(scheme)] {
+		if !hasColon || isNumber(port) || isHostList(rest) || fileSchemes.Get()[strings.ToLower(scheme)] {
 			return h.urlQuery(rest, urlValued)
 		}
 		h.hidePassword(afterColon)
@@ -484,6 +484,47 @@ func (h *hiddenText) afterCredentials(text string, urlValued func(key string) bo
 		return redactedPassword
 	}
 	return h.urlQuery(text, urlValued)
+}
+
+// isHostList reports an address whose authority is a list of hosts, as a
+// MongoDB seed list writes it: two or more comma-separated entries, each a
+// host name or a bracketed IPv6 address with an optional numeric port, such as
+// `a:1,[::1]:2`. net/url refuses such an address, and with no "@" in it the
+// colon after the first host is a port, not the start of a password.
+func isHostList(address string) bool {
+	authority := address
+	if end := strings.IndexAny(address, "/?#"); end >= 0 {
+		authority = address[:end]
+	}
+	entries := strings.Split(authority, ",")
+	if len(entries) < 2 {
+		return false
+	}
+	for _, entry := range entries {
+		if !isHostEntry(entry) {
+			return false
+		}
+	}
+	return true
+}
+
+// isHostEntry reports one entry of a host list: a name holding no colon, or a
+// bracketed address, then nothing or a colon and a numeric port.
+func isHostEntry(entry string) bool {
+	host, port := entry, ""
+	if strings.HasPrefix(entry, "[") {
+		end := strings.Index(entry, "]")
+		if end < 0 {
+			return false
+		}
+		host, port = entry[1:end], entry[end+1:]
+	} else if name, after, hasPort := strings.Cut(entry, ":"); hasPort {
+		host, port = name, ":"+after
+	}
+	if host == "" || strings.ContainsAny(host, "@%") || (!strings.HasPrefix(entry, "[") && strings.Contains(host, ":")) {
+		return false
+	}
+	return port == "" || (strings.HasPrefix(port, ":") && isNumber(port[1:]))
 }
 
 // isNumber reports whether text is digits and nothing else.
