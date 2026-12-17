@@ -74,8 +74,10 @@ func (r *Runtime) registerPlanning(owner string, declaration Planning) error {
 	}
 	declaration.Kinds = slices.Clone(declaration.Kinds)
 	declaration.ParentKinds = slices.Clone(declaration.ParentKinds)
+	// The assessed kinds keep the order the provider declared: a provider
+	// compares the kinds a request assigns with its declaration, and the
+	// order is as deterministic as the declaration is.
 	declaration.ContextKinds = slices.Clone(declaration.ContextKinds)
-	slices.Sort(declaration.ContextKinds)
 	declaration.OperationKinds = slices.Clone(declaration.OperationKinds)
 	r.planningServices = append(r.planningServices, ownedPlanning{owner, declaration})
 	return nil
