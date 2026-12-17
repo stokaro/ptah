@@ -1486,16 +1486,31 @@ reverse change does; `migrations down` runs nothing for it and moves the
 version. An empty down file, or one of white space alone, is refused as a file
 nobody wrote, as a SQL down file with no statements is.
 
-A directory that holds a migration-shaped file of a format the engine does
-not declare is refused, and the refusal names the file and the formats the
-engine declares. So is a name at the top level of the directory that comes
-close to a migration file's name and that no grammar reads, such as
-`1797502368_add_users.UP.mongodb.json`, `1797502368_add_users.mongodb.json`
-or `179750236_add_users.up.mongodb.json`. A leftover copy, a name ending in `~`
-or one that extends the format or `sql` with a further segment, such as
-`1797502368_add_users.up.mongodb.json.orig`, is ignored unless the engine
-declares that exact extension. An Atlas-format directory refuses a file of a
-native format at its top level, the only level Atlas reads.
+Ptah reads the directory's other files by these rules:
+
+- A migration-shaped file of a format the engine does not declare refuses the
+  directory, and the refusal names the file and the formats the engine
+  declares.
+- So does a name at the top level of the directory that comes close to a
+  migration file's name and that no grammar reads, such as
+  `1797502368_add_users.UP.mongodb.json`, `1797502368_add_users.mongodb.json`
+  or `179750236_add_users.up.mongodb.json`.
+- A leftover copy is ignored: a name ending in `~`, or one that extends the
+  format or `sql` with a further segment, such as
+  `1797502368_add_users.up.mongodb.json.orig`, unless the engine declares that
+  exact extension.
+- An Atlas-format directory refuses a file of a native format at its top
+  level, the only level Atlas reads.
+
+A command that reads the directory without an engine, such as
+`ptah migrations hash` or `validate`, takes the format of every other
+migration-shaped file of the directory as declared. So it ignores the same
+copies and refuses the same near misses as a run, and `ptah.sum` still holds
+after a copy appears. It cannot tell a copy whose directory holds no file of
+the format it extends from a file of its own format, and covers it as one. An
+engine whose formats extend one another, such as `json` and `json.gz`, is
+refused for every directory, because those commands would take its `json.gz`
+files for copies.
 
 The SQL readers refuse the format by name rather than read it as SQL.
 `ptah migrations lint` refuses an engine that has neither `sql.analyze` nor

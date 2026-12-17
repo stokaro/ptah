@@ -215,8 +215,9 @@ func PullUnvalidated(ctx context.Context, client *ociartifact.Client, ref string
 // holdsMigrationFile reports whether fsys, read in format, holds a regular
 // file whose name ends in .sql, at any depth, or a file the reading reads as a
 // migration of a native format, or refuses by its name, whatever engine
-// declares the format. A leftover copy, such as a name ending in .sql.orig, is
-// neither: the command that reads the directory leaves it out.
+// declares the format. A leftover copy, such as a name ending in .sql.orig or
+// a copy of a native file beside the file it copies, is neither: every reader
+// of the directory leaves it out (see [migrationfile.Reading]).
 func holdsMigrationFile(fsys fs.FS, format migrationfile.DirFormat) (bool, error) {
 	found := false
 	err := fs.WalkDir(fsys, ".", func(name string, entry fs.DirEntry, walkErr error) error {

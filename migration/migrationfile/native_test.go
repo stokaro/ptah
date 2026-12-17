@@ -128,9 +128,9 @@ func TestReadingDiscover_HappyPath(t *testing.T) {
 // TestReadingDiscover_LeavesOutLeftoverCopies reads a SQL directory, and a
 // directory of a declared format, as if their leftover copies were absent: an
 // editor's backup ending in "~" and a merge tool's or a person's copy whose
-// extension extends sql or the declared format, at any depth. An extension
-// the reading declares exactly is a migration of that format, whatever it
-// extends.
+// extension extends sql, the declared format or the format of another file of
+// the directory, at any depth. An extension the reading declares exactly is a
+// migration of that format, whatever it extends.
 func TestReadingDiscover_LeavesOutLeftoverCopies(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -154,6 +154,15 @@ func TestReadingDiscover_LeavesOutLeftoverCopies(t *testing.T) {
 			"0000000001_init.up.docfix.json.orig": mapFile("{}"),
 			"0000000001_init.up.DOCFIX.JSON.rej":  mapFile("{}"),
 		}, wantPath: []string{"0000000001_init.down.docfix.json", "0000000001_init.up.docfix.json"}},
+		{name: "a format of another file, any format", reading: migrationfile.Reading{AnyMigrationFormat: true}, fsys: fstest.MapFS{
+			"0000000001_init.up.docfix.json":       mapFile("{}"),
+			"0000000001_init.down.docfix.json":     mapFile("{}"),
+			"0000000001_init.up.docfix.json.orig":  mapFile("{}"),
+			"0000000001_init.up.DOCFIX.JSON.rej":   mapFile("{}"),
+			"0000000002_more.down.docfix.json.bak": mapFile("{}"),
+			"nested/0000000003_b.up.docfix.json":   mapFile("{}"),
+			"0000000003_b.up.docfix.json.orig":     mapFile("{}"),
+		}, wantPath: []string{"0000000001_init.down.docfix.json", "0000000001_init.up.docfix.json", "nested/0000000003_b.up.docfix.json"}},
 		{name: "an extension declared exactly", reading: migrationfile.Reading{MigrationFormats: []string{"sql.json", "docfix.json.gz"}}, fsys: fstest.MapFS{
 			"0000000001_init.up.sql.json":       mapFile("{}"),
 			"0000000001_init.down.sql.json":     mapFile("{}"),
@@ -218,6 +227,65 @@ func TestReadingDiscover_FailurePath_RefusesANearMiss(t *testing.T) {
 			c.Assert(files, qt.IsNil)
 		})
 	}
+}
+
+// TestReadingDiscover_FailurePath_RefusesANearMissBesideItsFormat refuses a
+// near miss with no direction before the format of another file of the
+// directory in a reading that knows no engine, as the run of the engine that
+// declares the format refuses it.
+func TestReadingDiscover_FailurePath_RefusesANearMissBesideItsFormat(t *testing.T) {
+	tests := []struct {
+		name    string
+		reading migrationfile.Reading
+	}{
+		{name: "any format", reading: migrationfile.Reading{AnyMigrationFormat: true}},
+		{name: "the declared format", reading: migrationfile.Reading{MigrationFormats: []string{"docfix.json"}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			fsys := fstest.MapFS{
+				"0000000001_init.up.docfix.json": mapFile("{}"),
+				"0000000002_b.docfix.json":       mapFile("{}"),
+			}
+
+			files, err := test.reading.Discover(fsys)
+
+			var unread *migrationfile.UnreadFilesError
+			c.Assert(err, qt.ErrorAs, &unread)
+			c.Assert(unread.Files, qt.DeepEquals, []string{"0000000002_b.docfix.json"})
+			c.Assert(files, qt.IsNil)
+		})
+	}
+}
+
+// TestReadingDiscover_ReadsALoneFileOfAnyFormat reads a file with no direction
+// before a format no other file carries as no migration in a reading that
+// knows no engine, which cannot tell its format from any other extension.
+func TestReadingDiscover_ReadsALoneFileOfAnyFormat(t *testing.T) {
+	c := qt.New(t)
+	fsys := fstest.MapFS{"0000000001_init.up.sql": mapFile("SELECT 1;"), "0000000002_b.docfix.json": mapFile("{}")}
+
+	files, err := migrationfile.Reading{AnyMigrationFormat: true}.Discover(fsys)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(files, qt.HasLen, 1)
+}
+
+// TestReadingDiscover_FailurePath_RefusesFormatsThatExtendOneAnother refuses a
+// reading that declares a format extending another one it declares, whatever
+// the directory holds: a reader that knows no engine would take a file of the
+// longer format beside one of the shorter for a leftover copy.
+func TestReadingDiscover_FailurePath_RefusesFormatsThatExtendOneAnother(t *testing.T) {
+	c := qt.New(t)
+	fsys := fstest.MapFS{"0000000001_init.up.sql": mapFile("SELECT 1;")}
+
+	files, err := migrationfile.Reading{MigrationFormats: []string{"json.gz", "json"}}.Discover(fsys)
+
+	c.Assert(err, qt.ErrorMatches, `the selected engine declares the migration formats "json" and "json\.gz", and a reader that `+
+		`knows no engine, such as ptah\.sum, cannot tell a file of "json\.gz" from a leftover copy of a file of "json", so `+
+		`Ptah reads no migration directory for this engine`)
+	c.Assert(files, qt.IsNil)
 }
 
 // TestReadingDiscover_LeavesANestedNearMissAlone reads a directory whose near

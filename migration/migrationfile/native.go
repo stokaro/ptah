@@ -55,9 +55,23 @@ var directionExtensionRe = regexp.MustCompile(`(?i)^.*\.(?:down|up)\.([^/]+)$`)
 //     letter case: migration tests are kept beside migrations in those files,
 //     and no provider may declare such a format;
 //   - a leftover copy: a name ending in "~", or one whose extension after the
-//     direction extends sql or a declared format by further segments, such as
-//     0000000001_init.up.sql.orig, unless the reading declares that exact
-//     extension.
+//     direction extends sql or a known format by further segments, such as
+//     0000000001_init.up.sql.orig, unless that exact extension is a known
+//     format.
+//
+// A known format is one the reading declares, or the extension of a file of
+// the directory with the shape of a native migration that extends no other
+// known format. So a reading that knows no engine, such as one with
+// AnyMigrationFormat, judges 0000000001_init.up.docfix.json.orig and
+// 0000000002_b.docfix.json beside 0000000001_init.up.docfix.json as a run of
+// an engine that declares docfix.json does: the first is a leftover and the
+// second refuses the directory. Every reader of a directory judges its files
+// by this one rule, so a hash, a validation and a run agree on which files are
+// migrations. For the same reason a reading refuses every directory when it
+// declares a format that extends another one it declares, such as json and
+// json.gz: a reader that knows no engine would take a json.gz file beside a
+// json file for a leftover copy, and the hash would leave out a file the run
+// reads.
 type Reading struct {
 	// Format is the directory format. Empty reads as [DirFormatAuto].
 	Format DirFormat
@@ -167,36 +181,71 @@ func isTestDocument(base string) bool {
 	return last == "yaml" || last == "yml" || last == "hcl"
 }
 
+// knownFormats returns the formats the candidates are judged by (see
+// [Reading]): the formats the reading declares, then the extension of each
+// candidate with the shape of a native migration that is not a leftover of a
+// known format, in the order the candidates come. It is the one answer every
+// reader of a directory takes, whether it knows the engine or not, so that no
+// two of them disagree on which files are migrations.
+func knownFormats(candidates []string, reading Reading) []string {
+	known := slices.Clone(reading.MigrationFormats)
+	var named []string
+	for _, p := range candidates {
+		base := path.Base(p)
+		if !IsMigrationCandidate(base) || strings.HasSuffix(base, "~") {
+			continue
+		}
+		if file, err := ParseNativeFileName(base); err == nil && !strings.HasPrefix(strings.ToLower(file.MigrationFormat), "sql.") {
+			named = append(named, file.MigrationFormat)
+		}
+	}
+	for _, format := range named {
+		if slices.Contains(known, format) || slices.ContainsFunc(slices.Concat(known, named), func(other string) bool {
+			return extendsFormat(format, other)
+		}) {
+			continue
+		}
+		known = append(known, format)
+	}
+	return known
+}
+
+// extendsFormat reports whether extension extends format by further
+// segments, in any letter case, as 0000000001_init.up.docfix.json.orig
+// extends docfix.json.
+func extendsFormat(extension, format string) bool {
+	return strings.HasPrefix(strings.ToLower(extension), strings.ToLower(format)+".")
+}
+
 // isLeftover reports whether base is a leftover copy of a migration file, such
 // as an editor's backup or a merge tool's original, which no reading takes as
 // a migration: a name ending in "~", or one whose extension after its last
-// direction extends sql or a format the reading declares by further segments,
-// unless the reading declares that exact extension.
-func isLeftover(base string, reading Reading) bool {
+// direction extends sql or a known format by further segments, unless that
+// exact extension is a known format.
+func isLeftover(base string, known []string) bool {
 	if strings.HasSuffix(base, "~") {
 		return true
 	}
 	matches := directionExtensionRe.FindStringSubmatch(base)
-	if matches == nil || slices.Contains(reading.MigrationFormats, matches[1]) {
+	if matches == nil || slices.Contains(known, matches[1]) {
 		return false
 	}
-	extension := strings.ToLower(matches[1])
-	return strings.HasPrefix(extension, "sql.") || slices.ContainsFunc(reading.MigrationFormats, func(format string) bool {
-		return strings.HasPrefix(extension, strings.ToLower(format)+".")
+	return slices.ContainsFunc(append([]string{"sql"}, known...), func(format string) bool {
+		return extendsFormat(matches[1], format)
 	})
 }
 
 // isNearMiss reports whether base, which [ParseNativeFileName] does not read,
 // comes close enough to a migration file's name that leaving it out would
 // leave a migration its author wrote unapplied: after the version and its
-// underscore, a direction segment in any letter case, or a format the reading
-// declares at its end in any letter case.
-func isNearMiss(base string, reading Reading) bool {
+// underscore, a direction segment in any letter case, or a known format at its
+// end in any letter case.
+func isNearMiss(base string, known []string) bool {
 	lower := strings.ToLower(base)
 	if strings.Contains(lower, ".up.") || strings.Contains(lower, ".down.") {
 		return true
 	}
-	return slices.ContainsFunc(reading.MigrationFormats, func(format string) bool {
+	return slices.ContainsFunc(known, func(format string) bool {
 		return strings.HasSuffix(lower, "."+strings.ToLower(format))
 	})
 }
@@ -222,15 +271,16 @@ type nativeClassification struct {
 // reading accepts is a Ptah file; every other one is returned by path.
 func classifyNativeFiles(candidates []string, reading Reading) nativeClassification {
 	var classified nativeClassification
+	known := knownFormats(candidates, reading)
 	for _, p := range candidates {
 		base := path.Base(p)
-		if !IsMigrationCandidate(base) || isLeftover(base, reading) {
+		if !IsMigrationCandidate(base) || isLeftover(base, known) {
 			continue
 		}
 		file, err := ParseNativeFileName(base)
 		switch {
 		case err != nil:
-			if base == p && isNearMiss(base, reading) {
+			if base == p && isNearMiss(base, known) {
 				classified.nearMisses = append(classified.nearMisses, p)
 			}
 		case reading.accepts(file.MigrationFormat):
@@ -356,6 +406,9 @@ func RefuseAtlasNativeFiles(fsys fs.FS) error {
 // does not accept is refused rather than left out, and so is a top-level name
 // that comes close to a migration file's name.
 func (w directoryWalk) nativeFiles(format DirFormat, read Reading) ([]File, error) {
+	if err := refuseExtendedFormats(read.MigrationFormats); err != nil {
+		return nil, err
+	}
 	classified := classifyNativeFiles(w.nativeCandidates, read)
 	if w.atlasGoverned(format) {
 		return nil, refuseAtlasNativeFiles(classified.topLevelParsed())
@@ -367,6 +420,21 @@ func (w directoryWalk) nativeFiles(format DirFormat, read Reading) ([]File, erro
 		return nil, err
 	}
 	return classified.files, nil
+}
+
+// refuseExtendedFormats refuses formats of which one extends another, such as
+// json and json.gz (see [Reading]).
+func refuseExtendedFormats(formats []string) error {
+	for _, format := range formats {
+		for _, other := range formats {
+			if extendsFormat(format, other) {
+				return fmt.Errorf("the selected engine declares the migration formats %q and %q, and a reader that knows no "+
+					"engine, such as ptah.sum, cannot tell a file of %q from a leftover copy of a file of %q, so Ptah reads "+
+					"no migration directory for this engine", other, format, format, other)
+			}
+		}
+	}
+	return nil
 }
 
 // refuseAtlasNativeFiles refuses the top-level native files of a directory

@@ -39,28 +39,66 @@ func TestCompute_CoversNativeFilesByteForByte(t *testing.T) {
 	c.Assert(changedSum.DirHash, qt.Not(qt.Equals), sum.DirHash)
 }
 
-// TestCompute_LeavesOutLeftoverCopies hashes a SQL directory as if the
-// leftover copies of its migrations were absent, as a run reads it: the sum
-// of the directory with them equals the sum without them.
+// TestCompute_LeavesOutLeftoverCopies hashes a directory as if the leftover
+// copies of its migrations were absent, as a run reads it: the sum of the
+// directory with them equals the sum without them. A copy of a native file is
+// a leftover by the format of the file it copies, though no engine is selected
+// to declare the format.
 func TestCompute_LeavesOutLeftoverCopies(t *testing.T) {
+	tests := []struct {
+		name          string
+		base          map[string]string
+		withLeftovers map[string]string
+	}{
+		{name: "SQL", base: map[string]string{
+			"0000000001_init.up.sql":   "CREATE TABLE t (id int);\n",
+			"0000000001_init.down.sql": "DROP TABLE t;\n",
+		}, withLeftovers: map[string]string{
+			"0000000001_init.up.sql":      "CREATE TABLE t (id int);\n",
+			"0000000001_init.down.sql":    "DROP TABLE t;\n",
+			"0000000001_init.up.sql.orig": "CREATE TABLE t (id bigint);\n",
+			"0000000001_init.down.sql~":   "DROP TABLE t;\n",
+		}},
+		{name: "a native format", base: map[string]string{
+			"0000000001_init.up.docfix.json":   `{"op":"create"}` + "\n",
+			"0000000001_init.down.docfix.json": `{"op":"drop"}` + "\n",
+		}, withLeftovers: map[string]string{
+			"0000000001_init.up.docfix.json":       `{"op":"create"}` + "\n",
+			"0000000001_init.down.docfix.json":     `{"op":"drop"}` + "\n",
+			"0000000001_init.up.docfix.json.orig":  `{"op":"create","capacity":1}` + "\n",
+			"0000000001_init.down.docfix.json.bak": `{"op":"drop"}` + "\n",
+			"0000000001_init.up.docfix.json~":      `{"op":"create"}` + "\n",
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			sum, err := migratesum.Compute(fixture(test.base))
+			leftoverSum, leftoverErr := migratesum.Compute(fixture(test.withLeftovers))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(sum.Entries, qt.HasLen, 2)
+			c.Assert(leftoverErr, qt.IsNil)
+			c.Assert(leftoverSum, qt.DeepEquals, sum)
+		})
+	}
+}
+
+// TestCompute_FailurePath_RefusesANearMissOfANativeFormat refuses a file with
+// no direction before the format of another file of the directory, as the run
+// of the engine that declares the format does, though no engine is selected.
+func TestCompute_FailurePath_RefusesANearMissOfANativeFormat(t *testing.T) {
 	c := qt.New(t)
-	base := map[string]string{
-		"0000000001_init.up.sql":   "CREATE TABLE t (id int);\n",
-		"0000000001_init.down.sql": "DROP TABLE t;\n",
-	}
-	withLeftovers := map[string]string{
-		"0000000001_init.up.sql":      "CREATE TABLE t (id int);\n",
-		"0000000001_init.down.sql":    "DROP TABLE t;\n",
-		"0000000001_init.up.sql.orig": "CREATE TABLE t (id bigint);\n",
-		"0000000001_init.down.sql~":   "DROP TABLE t;\n",
-	}
+	dir := fixture(map[string]string{
+		"0000000001_init.up.docfix.json": `{"op":"create"}` + "\n",
+		"0000000002_b.docfix.json":       `{"op":"create"}` + "\n",
+	})
 
-	sum, err := migratesum.Compute(fixture(base))
-	leftoverSum, leftoverErr := migratesum.Compute(fixture(withLeftovers))
+	sum, err := migratesum.Compute(dir)
 
-	c.Assert(err, qt.IsNil)
-	c.Assert(leftoverErr, qt.IsNil)
-	c.Assert(leftoverSum, qt.DeepEquals, sum)
+	c.Assert(err, qt.ErrorMatches, `(?s)migration file no migration grammar reads: 0000000002_b\.docfix\.json\. .*`)
+	c.Assert(sum, qt.IsNil)
 }
 
 // TestComputeWithFormat_AtlasLeavesNestedFilesAlone hashes an Atlas-format

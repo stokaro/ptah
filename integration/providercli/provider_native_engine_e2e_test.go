@@ -324,6 +324,77 @@ func TestDocfixMigrations_HappyPath_ADownWithNoUnits(t *testing.T) {
 	c.Assert(f.revisions(c), qt.HasLen, 0)
 }
 
+// TestDocfixMigrationSum_HappyPath_ALeftoverCopy adds a merge tool's copy of a
+// native migration file after ptah.sum covered the directory. The hash, which
+// knows no engine, and the run read the copy as the same leftover: the sum
+// still holds, the run applies the migration, and the hash writes the same
+// sum again.
+func TestDocfixMigrationSum_HappyPath_ALeftoverCopy(t *testing.T) {
+	c := qt.New(t)
+	f := newDocfixCLI(c)
+	f.apply(c, docfixSchemaV1)
+	dir := filepath.Join(f.dir, "migrations")
+	f.write(c, "migrations/0000000001_drop.up.docfix.json", docfixDropEvents)
+	f.write(c, "migrations/0000000001_drop.down.docfix.json", `{"format":"docfix.json/1","direction":"down","units":[]}`+"\n")
+	_, _, code := f.runWithoutProvider(c, "migrations", "hash", "--dir", dir)
+	c.Assert(code, qt.Equals, 0)
+	hashed, err := os.ReadFile(filepath.Join(dir, "ptah.sum"))
+	c.Assert(err, qt.IsNil)
+	f.write(c, "migrations/0000000001_drop.up.docfix.json.orig", `{"format":"docfix.json/1","direction":"up","units":[]}`+"\n")
+
+	f.success(c, "migrations", "up", "--db-url", f.address(""), "--migrations-dir", dir, "--allow-destructive")
+	_, _, rehashCode := f.runWithoutProvider(c, "migrations", "hash", "--dir", dir)
+
+	c.Assert(f.collections(c), qt.DeepEquals, []string{"orders=1000"})
+	c.Assert(f.revisions(c), qt.DeepEquals, []string{"1:APPLIED:UP"})
+	c.Assert(rehashCode, qt.Equals, 0)
+	rehashed, err := os.ReadFile(filepath.Join(dir, "ptah.sum"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(rehashed), qt.Equals, string(hashed))
+}
+
+// TestDocfixMigrationSum_FailurePath_ANearMiss adds a file with no direction
+// before the engine's format beside a migration of that format after ptah.sum
+// covered the directory. The hash and the validation, which know no engine,
+// refuse it by name as the run does, and the sum stays as it was.
+func TestDocfixMigrationSum_FailurePath_ANearMiss(t *testing.T) {
+	for _, command := range []string{"hash", "validate"} {
+		t.Run(command, func(t *testing.T) {
+			c := qt.New(t)
+			f := newDocfixCLI(c)
+			dir := filepath.Join(f.dir, "migrations")
+			f.write(c, "migrations/0000000001_drop.up.docfix.json", docfixDropEvents)
+			_, _, hashCode := f.runWithoutProvider(c, "migrations", "hash", "--dir", dir)
+			c.Assert(hashCode, qt.Equals, 0)
+			hashed, err := os.ReadFile(filepath.Join(dir, "ptah.sum"))
+			c.Assert(err, qt.IsNil)
+			f.write(c, "migrations/0000000002_more.docfix.json", docfixDropEvents)
+
+			_, stderr, code := f.runWithoutProvider(c, "migrations", command, "--dir", dir)
+
+			c.Assert(code, qt.Not(qt.Equals), 0)
+			c.Assert(stderr, qt.Contains, "migration file no migration grammar reads: 0000000002_more.docfix.json. ")
+			kept, err := os.ReadFile(filepath.Join(dir, "ptah.sum"))
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(kept), qt.Equals, string(hashed))
+		})
+	}
+	t.Run("up", func(t *testing.T) {
+		c := qt.New(t)
+		f := newDocfixCLI(c)
+		f.apply(c, docfixSchemaV1)
+		dir := filepath.Join(f.dir, "migrations")
+		f.write(c, "migrations/0000000001_drop.up.docfix.json", docfixDropEvents)
+		f.write(c, "migrations/0000000002_more.docfix.json", docfixDropEvents)
+
+		_, stderr, code := f.run(c, "migrations", "up", "--db-url", f.address(""), "--migrations-dir", dir, "--allow-destructive")
+
+		c.Assert(code, qt.Not(qt.Equals), 0)
+		c.Assert(stderr, qt.Contains, "migration file no migration grammar reads: 0000000002_more.docfix.json. ")
+		c.Assert(f.collections(c), qt.DeepEquals, []string{"app.events=10", "orders=1000"})
+	})
+}
+
 // TestDocfixMigrationSum_FailurePath changes one byte of a native migration
 // file after ptah.sum covered it, and the directory no longer validates.
 func TestDocfixMigrationSum_FailurePath(t *testing.T) {
