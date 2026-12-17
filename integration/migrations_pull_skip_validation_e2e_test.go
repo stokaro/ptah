@@ -121,6 +121,7 @@ func TestMigrationsPullSkipValidationMovesAnUnreadableDirectoryToTheNextCommandE
 // default pull, and a refusal writes nothing.
 func TestMigrationsPullSkipValidationStillChecksTheArtifactE2E(t *testing.T) {
 	noSQL := fstest.MapFS{".ptah-lint.yaml": {Data: []byte("rules: {}\n")}}
+	leftoverOnly := fstest.MapFS{"0000000001_create_widgets.up.sql.orig": {Data: []byte(skipValidationUp)}}
 	tests := []struct {
 		name         string
 		artifactType string
@@ -130,7 +131,8 @@ func TestMigrationsPullSkipValidationStillChecksTheArtifactE2E(t *testing.T) {
 	}{
 		{name: "an unknown migration format", artifactType: ociartifact.MigrationArtifactType, format: "bogus", files: skipValidationMigration(), want: "invalid migration artifact format"},
 		{name: "a desired-schema artifact", artifactType: ociartifact.SchemaArtifactType, format: "ptah", files: skipValidationMigration(), want: ociartifact.SchemaArtifactType},
-		{name: "an artifact with no SQL file", artifactType: ociartifact.MigrationArtifactType, format: "ptah", files: noSQL, want: "migration artifact contains no migration files"},
+		{name: "an artifact with no migration file", artifactType: ociartifact.MigrationArtifactType, format: "ptah", files: noSQL, want: "migration artifact contains no migration files"},
+		{name: "an artifact holding a leftover copy alone", artifactType: ociartifact.MigrationArtifactType, format: "ptah", files: leftoverOnly, want: "migration artifact contains no migration files"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -150,6 +152,29 @@ func TestMigrationsPullSkipValidationStillChecksTheArtifactE2E(t *testing.T) {
 			c.Assert(entries, qt.HasLen, 0)
 		})
 	}
+}
+
+// TestMigrationsPullSkipValidationWritesNativeMigrationsE2E pulls an artifact
+// whose migrations are written in an engine's own format and hold no SQL file:
+// the flag writes them, since the engine that runs them is the one that reads
+// them.
+func TestMigrationsPullSkipValidationWritesNativeMigrationsE2E(t *testing.T) {
+	c := qt.New(t)
+	registry := requiredOCIRegistry(t)
+	reference := skipValidationReference(registry, "native")
+	native := fstest.MapFS{
+		"0000000001_create_widgets.up.docfix.json":   {Data: []byte(`{"units":[]}` + "\n")},
+		"0000000001_create_widgets.down.docfix.json": {Data: []byte(`{"units":[]}` + "\n")},
+	}
+	publishMigrationLayers(c, reference, ociartifact.MigrationArtifactType, "ptah", native)
+	dir := c.TempDir()
+
+	pulled := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
+		"migrations", "pull", reference, "--out", "migrations", "--plain-http", "--skip-validation")
+
+	c.Assert(pulled.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", pulled.Stdout, pulled.Stderr))
+	c.Assert(readSkipParseFile(c, filepath.Join(dir, "migrations", "0000000001_create_widgets.up.docfix.json")), qt.Equals, `{"units":[]}`+"\n")
+	c.Assert(readSkipParseFile(c, filepath.Join(dir, "migrations", "0000000001_create_widgets.down.docfix.json")), qt.Equals, `{"units":[]}`+"\n")
 }
 
 // TestMigrationsPullDefaultReportOmitsUnvalidatedE2E is the control for the
