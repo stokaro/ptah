@@ -16,7 +16,7 @@ import (
 // counts the compatible additions within the major Revision. A host built
 // with this SDK announces Revision.ContractMinor, and a provider built with it
 // may require at most that minor from its host.
-const ContractMinor uint32 = 7
+const ContractMinor uint32 = 8
 
 // The features below each enable an addition to an existing message. An
 // addition is used only when both sides list its feature: the provider in its
@@ -41,8 +41,9 @@ const (
 // A new RPC needs no host feature, since a host that does not know it never
 // calls it, unless it comes with an addition to an existing message: the
 // embedding store declares Engine.embeddings, the common-object wire declares
-// Engine.common_objects, and a migration split comes with the abort flags of
-// Execution and TransactionResult, so their calls are two-way too.
+// Engine.common_objects, a migration split comes with the abort flags of
+// Execution and TransactionResult, and a migration format declares
+// Engine.migration_formats, so their calls are two-way too.
 func TwoWayFeatures() []string {
 	return []string{StatementTimeoutFeature, LintStatementFactsFeature, DevRealmsFeature, QueryDialectFeature, EmbeddingStoreFeature,
 		CommonObjectsFeature, TextUnitsFeature, PlanningPolicyFeature, PlanningStatementStyleFeature, EntryKeysFeature, HCLSourceFeature, ScopeSelectionsFeature,
@@ -59,7 +60,8 @@ func TwoWayFeatures() []string {
 		QueryLexicalFeature, QueryLexicalDollarsFeature, ConnectionCapabilitySourceFeature, OmissionCountsFeature, ViewQueryContextFeature, DeclaredFacetsFeature,
 		SQLUndeclaredFeature, RemovalBlockersFeature, CurrentContextFeature, NotDescribedFeature, SecurityAdvisorySnapshotFeature,
 		ReplayTrustFeature, RepeatableRecordFeature, ReservedRepeatableRecordFeature, SQLStatementsFeature, IndexStorageParametersFeature,
-		QueryLexicalIdentifierEscapesFeature, RoundingFeature, RoundingReadingsFeature, AddressBaseFeature}
+		QueryLexicalIdentifierEscapesFeature, RoundingFeature, RoundingReadingsFeature, AddressBaseFeature, HCLNumbersFeature,
+		MigrationFormatFeature}
 }
 
 // ContractError reports a host and a provider that cannot work together:
@@ -153,6 +155,9 @@ func ValidateHostFeatures(features []string) error {
 // EmbeddingStoreFeature, the common-object declarations unless it lists
 // CommonObjectsFeature, the HCL claims unless it lists HCLSourceFeature, the
 // claims of a table's platform group unless it lists HCLPlatformFeature, the
+// claims that hold a NUMBER attribute unless it lists HCLNumbersFeature, the
+// migration formats unless it lists MigrationFormatFeature and
+// MigrationSplitFeature, the
 // scope selections unless it lists ScopeSelectionsFeature, the reversal
 // services unless it lists ReverseChangesFeature, the database kinds unless
 // it lists DatabaseKindsFeature, the model reports unless it lists
@@ -171,7 +176,9 @@ func ValidateHostFeatures(features []string) error {
 // EntryKeysFeature, the YAML claims of a COLUMN or INDEX scope and the
 // YAML and Go claims that inherit common attributes are removed, since their
 // owner needs what the host would not send, and a model left with no YAML
-// claim loses YAML from its source formats. Both sides validate with this
+// claim loses YAML from its source formats. A model that only claims with
+// a NUMBER attribute named loses HCL from its source formats without
+// HCLNumbersFeature. Both sides validate with this
 // copy, so neither sends an addition the other did not ask for. Services and
 // everything the contract had at minor 0 are kept.
 func NegotiatedDescription(description *protocol.Description, hostFeatures []string) *protocol.Description {
@@ -220,6 +227,7 @@ func NegotiatedDescription(description *protocol.Description, hostFeatures []str
 			withoutEntryKeys(engine)
 		}
 	}
+	negotiateMigrationFormats(negotiated, hostFeatures)
 	return negotiated
 }
 
@@ -281,8 +289,9 @@ func negotiateLaterAdditions(engine *protocol.Engine, hostFeatures []string) {
 }
 
 // negotiateHCLSource removes the HCL claims unless the host lists
-// HCLSourceFeature, and the claims of a table's platform group unless it lists
-// HCLPlatformFeature.
+// HCLSourceFeature, the claims of a table's platform group unless it lists
+// HCLPlatformFeature, and the claims that hold a number unless it lists
+// HCLNumbersFeature.
 func negotiateHCLSource(engine *protocol.Engine, hostFeatures []string) {
 	if !slices.Contains(hostFeatures, HCLSourceFeature) {
 		engine.HclSource = nil
@@ -292,6 +301,7 @@ func negotiateHCLSource(engine *protocol.Engine, hostFeatures []string) {
 			return block.GetSite() == protocol.HCLSourceBlock_TABLE_PLATFORM
 		})
 	}
+	negotiateHCLNumbers(engine, hostFeatures)
 }
 
 // withoutEntryKeys removes the source claims that need EntryKeysFeature, and

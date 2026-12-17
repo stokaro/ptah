@@ -117,6 +117,7 @@ func probes() []probe {
 		empty("ReadStatementRows", provider.StatementsFeature, protocol.ProviderClient.ReadStatementRows),
 		empty("CloseStatement", provider.StatementsFeature, protocol.ProviderClient.CloseStatement),
 		empty("SplitMigration", provider.MigrationSplitFeature, protocol.ProviderClient.SplitMigration),
+		empty("EncodeMigration", provider.MigrationFormatFeature, protocol.ProviderClient.EncodeMigration),
 		empty("ReverseChanges", provider.ReverseChangesFeature, protocol.ProviderClient.ReverseChanges),
 		empty("ReportValues", provider.ReportCountsFeature, protocol.ProviderClient.ReportValues),
 		empty("ScanSQL", provider.ScanSQLFeature, protocol.ProviderClient.ScanSQL),

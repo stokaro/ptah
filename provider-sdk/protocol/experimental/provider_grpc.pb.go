@@ -102,6 +102,7 @@ const (
 	Provider_ScanSQL_FullMethodName                   = "/ptah.provider.experimental.Provider/ScanSQL"
 	Provider_CompareChecks_FullMethodName             = "/ptah.provider.experimental.Provider/CompareChecks"
 	Provider_CompareViewQueries_FullMethodName        = "/ptah.provider.experimental.Provider/CompareViewQueries"
+	Provider_EncodeMigration_FullMethodName           = "/ptah.provider.experimental.Provider/EncodeMigration"
 )
 
 // ProviderClient is the client API for Provider service.
@@ -217,6 +218,8 @@ type ProviderClient interface {
 	// Contract 25.33. A host calls it only for an engine that lists
 	// schema.view-query-equivalence.
 	CompareViewQueries(ctx context.Context, in *CompareViewQueriesRequest, opts ...grpc.CallOption) (*ComparedViewQueries, error)
+	// Contract 26.8. Used only when both sides list units.migration-format.
+	EncodeMigration(ctx context.Context, in *EncodeMigrationRequest, opts ...grpc.CallOption) (*EncodedMigration, error)
 }
 
 type providerClient struct {
@@ -1057,6 +1060,16 @@ func (c *providerClient) CompareViewQueries(ctx context.Context, in *CompareView
 	return out, nil
 }
 
+func (c *providerClient) EncodeMigration(ctx context.Context, in *EncodeMigrationRequest, opts ...grpc.CallOption) (*EncodedMigration, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EncodedMigration)
+	err := c.cc.Invoke(ctx, Provider_EncodeMigration_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ProviderServer is the server API for Provider service.
 // All implementations must embed UnimplementedProviderServer
 // for forward compatibility.
@@ -1170,6 +1183,8 @@ type ProviderServer interface {
 	// Contract 25.33. A host calls it only for an engine that lists
 	// schema.view-query-equivalence.
 	CompareViewQueries(context.Context, *CompareViewQueriesRequest) (*ComparedViewQueries, error)
+	// Contract 26.8. Used only when both sides list units.migration-format.
+	EncodeMigration(context.Context, *EncodeMigrationRequest) (*EncodedMigration, error)
 	mustEmbedUnimplementedProviderServer()
 }
 
@@ -1428,6 +1443,9 @@ func (UnimplementedProviderServer) CompareChecks(context.Context, *CompareChecks
 }
 func (UnimplementedProviderServer) CompareViewQueries(context.Context, *CompareViewQueriesRequest) (*ComparedViewQueries, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CompareViewQueries not implemented")
+}
+func (UnimplementedProviderServer) EncodeMigration(context.Context, *EncodeMigrationRequest) (*EncodedMigration, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method EncodeMigration not implemented")
 }
 func (UnimplementedProviderServer) mustEmbedUnimplementedProviderServer() {}
 func (UnimplementedProviderServer) testEmbeddedByValue()                  {}
@@ -2944,6 +2962,24 @@ func _Provider_CompareViewQueries_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Provider_EncodeMigration_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EncodeMigrationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ProviderServer).EncodeMigration(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Provider_EncodeMigration_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ProviderServer).EncodeMigration(ctx, req.(*EncodeMigrationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Provider_ServiceDesc is the grpc.ServiceDesc for Provider service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -3282,6 +3318,10 @@ var Provider_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CompareViewQueries",
 			Handler:    _Provider_CompareViewQueries_Handler,
+		},
+		{
+			MethodName: "EncodeMigration",
+			Handler:    _Provider_EncodeMigration_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

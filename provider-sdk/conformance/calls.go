@@ -112,6 +112,8 @@ func offlineRPCs() []rpc {
 			provider.ValidatePreparedCommonObjectsReply),
 		described("EncodeSource", provider.EncodeSourceFeature, protocol.ProviderClient.EncodeSource, provider.ValidateEncodeSourceRequest, provider.ValidateEncodedSourceReply),
 		described("SplitMigration", provider.MigrationSplitFeature, protocol.ProviderClient.SplitMigration, provider.ValidateSplitMigrationRequest, provider.ValidateMigrationSplitReply),
+		described("EncodeMigration", provider.MigrationFormatFeature, protocol.ProviderClient.EncodeMigration, provider.ValidateEncodeMigrationRequest,
+			provider.ValidateEncodedMigrationReply),
 		described("ReverseChanges", provider.ReverseChangesFeature, protocol.ProviderClient.ReverseChanges, provider.ValidateReverseChangesRequest, provider.ValidateReversedChangesReply),
 		described("ReportValues", provider.ReportCountsFeature, protocol.ProviderClient.ReportValues, provider.ValidateReportValuesRequest, provider.ValidateValueReportsReply),
 		described("ScanSQL", provider.ScanSQLFeature, protocol.ProviderClient.ScanSQL, provider.ValidateScanSQLRequest, provider.ValidateSQLScanReply),
