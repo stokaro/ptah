@@ -282,6 +282,34 @@ func TestNativeOnlyEngineMigrationFiles_FailurePath(t *testing.T) {
 	c.Assert(split.GetRefusal().GetReason(), qt.Equals, "the document engine reads fixture.json files only")
 }
 
+// The file names a collection by its schema and name alone, so a unit whose
+// owner carries more is refused rather than written without it.
+func TestNativeOnlyEngineMigrationFilesRefuseAWiderOwner(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		owner *protocol.Reference
+	}{
+		{"a database", &protocol.Reference{Engine: documentEngine, Kind: collectionKind, Database: "other", Schema: "app", Name: "items"}},
+		{"a catalog", &protocol.Reference{Engine: documentEngine, Kind: collectionKind, Catalog: "other", Schema: "app", Name: "items"}},
+		{"a path", &protocol.Reference{Engine: documentEngine, Kind: collectionKind, Schema: "app", Path: []string{"parent"}, Name: "items"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			client := start(c, documentOptions(c, provider.TwoWayFeatures()))
+			units := renderCollections(c, client, collectionOperation(c, client, "create", "items", `{"op":"create","capacity":5}`))
+			units[0].GetNative().Owner = test.owner
+
+			encoded, err := client.EncodeMigration(c.Context(), &protocol.EncodeMigrationRequest{Engine: documentEngine, Format: "fixture.json",
+				Direction: protocol.EncodeMigrationRequest_UP, Units: units})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(encoded.GetBody(), qt.Equals, "")
+			c.Assert(encoded.GetRefusal().GetChangeId(), qt.Equals, units[0].GetChangeId())
+			c.Assert(encoded.GetRefusal().GetReason(), qt.Equals, "the unit is not a collection operation of this engine")
+		})
+	}
+}
+
 // A host that does not list source.hcl-numbers and units.migration-format
 // receives no NUMBER claim and no migration format, and the client refuses
 // EncodeMigration before it reaches the provider.

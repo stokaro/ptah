@@ -8,6 +8,8 @@ import (
 	"errors"
 	"strconv"
 
+	"google.golang.org/protobuf/proto"
+
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
 )
@@ -19,16 +21,18 @@ type operation struct {
 }
 
 // operationOf reads a unit. The engine runs no SQL, and a native body is an
-// operation value of this provider's collection model.
+// operation value of this provider's collection model, owned by a collection
+// named by a schema and a name and nothing else.
 func operationOf(unit *protocol.Unit) (operation, error) {
 	native := unit.GetNative()
 	if native == nil {
 		return operation{}, errors.New("the document engine runs no SQL")
 	}
 	model := collectionModels()[representationIndex(protocol.ValueInput_OPERATION)]
+	owner := native.GetOwner()
 	if native.GetProviderId() != providerID || native.GetKind() != collectionKind || native.GetSchemaVersion() != model.GetSchemaVersion() ||
 		native.GetEncoding() != model.GetEncoding() || native.GetDefinitionSha256() != model.GetDefinitionSha256() ||
-		native.GetOwner().GetEngine() != engineID || native.GetOwner().GetKind() != collectionKind || native.GetOwner().GetName() == "" ||
+		owner.GetName() == "" || !proto.Equal(owner, collectionOwner(owner.GetSchema(), owner.GetName())) ||
 		len(native.GetRequiredFeatures()) != 0 || native.GetContext() != nil {
 		return operation{}, errors.New("the unit is not a collection operation of this engine")
 	}
