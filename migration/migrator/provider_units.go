@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/dbschema"
@@ -27,7 +28,10 @@ func (p providerUnits) split(body migrationsplit.Body) ([]queryUnit, error) {
 		return nil, providerRefusal(body.Text, *split.Refusal)
 	}
 	units := make([]queryUnit, 0, len(split.Units))
-	for _, unit := range split.Units {
+	for i, unit := range split.Units {
+		if body.Format != "" && unit.Native.IsZero() {
+			return nil, sqlUnitInNativeFile(body.Format, i+1, unit.Source)
+		}
 		units = append(units, queryUnit{
 			text: unit.SQL, native: unit.Native, source: unit.Source, data: unit.Placement == migrationsplit.WithCheckpoint,
 		})
@@ -38,6 +42,18 @@ func (p providerUnits) split(body migrationsplit.Body) ([]queryUnit, error) {
 func (p providerUnits) refuse(body migrationsplit.Body) error {
 	_, err := p.split(body)
 	return err
+}
+
+// sqlUnitInNativeFile refuses a file of a native migration format that the
+// provider splits into a unit of SQL, the index-th, counted from one. The
+// contract lets a unit of such a file carry SQL, but the native path runs a
+// unit only as the provider's value, and a SQL unit there would need the
+// statement checks, session replay and resume rules of the SQL path. So the
+// whole file is refused when it is split, which every run, rollback and
+// resume does before its first unit, rather than at the unit.
+func sqlUnitInNativeFile(format string, index int, source string) error {
+	return fmt.Errorf("the provider splits this file of migration format %q into SQL at unit %d, %q, and Ptah runs "+
+		"only native units from a file of a native format", format, index, strings.TrimSpace(source))
 }
 
 // providerRefusal words a provider's refusal of a body: the text it names,

@@ -22,7 +22,9 @@ const toyFormat = "toy.json"
 // toyNativeSplit makes each line of body a unit whose payload is the line:
 // a line that starts with "insert" changes data only, a line that starts with
 // "#" is a comment and no unit, and every other line runs outside a
-// transaction.
+// transaction. A line that starts with "sql " is a unit of the SQL after it,
+// which the contract allows in such a file and the host refuses; "sql insert"
+// changes data only.
 func toyNativeSplit(body string, assertions []string) migrationsplit.Split {
 	var split migrationsplit.Split
 	for line := range strings.Lines(body) {
@@ -31,8 +33,12 @@ func toyNativeSplit(body string, assertions []string) migrationsplit.Split {
 			continue
 		}
 		placement := migrationsplit.Outside
-		if strings.HasPrefix(line, "insert") {
+		if strings.HasPrefix(line, "insert") || strings.HasPrefix(line, "sql insert") {
 			placement = migrationsplit.WithCheckpoint
+		}
+		if text, ok := strings.CutPrefix(line, "sql "); ok {
+			split.Units = append(split.Units, migrationsplit.Unit{SQL: text, Source: line, Placement: placement})
+			continue
 		}
 		split.Units = append(split.Units, migrationsplit.Unit{Native: migrationsplit.NewNative(line), Source: line, Placement: placement})
 	}
@@ -168,6 +174,37 @@ func TestNativeMigrations_FailurePath_AUnitFails(t *testing.T) {
 	c.Assert(owner.history[0].Applied, qt.Equals, 2)
 	c.Assert(owner.history[0].ErrorStatement, qt.Equals, "index users name")
 	c.Assert(owner.history[0].Checksum, qt.Matches, `partial:h1:.+`)
+}
+
+// A file of a native format that the provider splits into a unit of SQL is
+// refused before its first unit runs, naming the unit, whether the unit runs
+// outside any transaction or commits with its checkpoint.
+func TestNativeMigrations_FailurePath_ASQLUnit(t *testing.T) {
+	tests := []struct {
+		name    string
+		up      string
+		wantErr string
+	}{
+		{name: "outside", up: "create users\nsql CREATE TABLE t (id int)\nindex users name\n",
+			wantErr: `migration 1 cannot run up on sqlite: the provider splits this file of migration format "toy\.json" into SQL at unit 2, ` +
+				`"sql CREATE TABLE t \(id int\)", and Ptah runs only native units from a file of a native format`},
+		{name: "with its checkpoint", up: "create users\nsql insert INTO t VALUES (1)\n",
+			wantErr: `migration 1 cannot run up on sqlite: the provider splits this file of migration format "toy\.json" into SQL at unit 2, ` +
+				`"sql insert INTO t VALUES \(1\)", and Ptah runs only native units from a file of a native format`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			owner := newNativeOwner()
+			runner := nativeRunner(c, owner, test.up, nativeDown)
+
+			err := runner.MigrateUp(c.Context())
+
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(owner.applied, qt.HasLen, 0)
+			c.Assert(owner.history, qt.HasLen, 0)
+		})
+	}
 }
 
 // A down file the provider splits into no units states that the migration

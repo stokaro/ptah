@@ -1478,7 +1478,9 @@ contract sends no `FILE` form.
 and the provider splits it into the units its engine runs; the units run as
 the units of a SQL body do, and the revision, its partial hashes and its
 failure records read each unit's own text in the file. `ptah.sum` hashes the
-files byte for byte.
+files byte for byte. The contract lets a unit of such a file carry SQL, but
+Ptah runs only native units from it: a split that returns a unit of SQL
+refuses the file before its first unit runs, and the refusal names the unit.
 
 A down file of the engine's format states that its migration has no
 rollback by holding no units, as the file `generate` writes for a plan with no

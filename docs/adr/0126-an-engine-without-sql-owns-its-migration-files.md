@@ -168,7 +168,9 @@ revision it names the repair.
 - The host lists `source.hcl-numbers` and `units.migration-format`, reads HCL
   numbers, discovers files of each declared extension, writes them through
   `EncodeMigration` and runs them through `SplitMigration`. It requires no
-  `sql.analyze` of an engine that has no SQL.
+  `sql.analyze` of an engine that has no SQL. It runs only native units from
+  a file of a declared format: a split that returns a unit of SQL refuses the
+  file before its first unit runs, naming the unit.
 - A host built on an SDK older than contract 26.8 lists neither feature, so it
   receives no `NUMBER` claim and no migration format, and a provider that
   needs them sets its minimum contract to 26.8. Pre-v1, so no compatibility is

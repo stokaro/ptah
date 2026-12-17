@@ -4,6 +4,7 @@ package providercli_test
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -192,6 +193,35 @@ func TestDocfixMigrationRepair_FailurePath_AUnitOfUnknownOutcome(t *testing.T) {
 			c.Assert(stderr, qt.Contains, test.wantErr)
 			c.Assert(f.collections(c), qt.DeepEquals, test.wantCollections)
 			c.Assert(f.revisions(c), qt.DeepEquals, test.wantRevisions)
+		})
+	}
+}
+
+// TestDocfixMigrations_FailurePath_ASQLUnit runs a migration file the provider
+// splits into a unit of SQL, which the contract allows in a file of a declared
+// format and the host does not run there. The run refuses the file before its
+// first unit, naming the unit, whether the unit runs outside any transaction
+// or commits with its checkpoint: the store keeps what it held and no
+// revision is written.
+func TestDocfixMigrations_FailurePath_ASQLUnit(t *testing.T) {
+	for _, collection := range []string{"as-sql", "as-sql-data"} {
+		t.Run(collection, func(t *testing.T) {
+			c := qt.New(t)
+			f := newDocfixCLI(c)
+			dir := filepath.Join(f.dir, "migrations")
+			unit := `{"name":"` + collection + `","operation":{"op":"create","capacity":7}}`
+			f.write(c, "migrations/0000000001_add.up.docfix.json", `{"format":"docfix.json/1","direction":"up","units":[`+
+				`{"name":"before","operation":{"op":"create","capacity":1}},`+unit+`]}`+"\n")
+			f.write(c, "migrations/0000000001_add.down.docfix.json", `{"format":"docfix.json/1","direction":"down","units":[]}`+"\n")
+			want := `migration 1 cannot run up on docfix: the provider splits this file of migration format "docfix.json" into SQL ` +
+				`at unit 2, "` + strings.ReplaceAll(unit, `"`, `\"`) + `", and Ptah runs only native units from a file of a native format`
+
+			_, stderr, code := f.run(c, "migrations", "up", "--db-url", f.address(""), "--migrations-dir", dir, "--allow-destructive")
+
+			c.Assert(code, qt.Not(qt.Equals), 0)
+			c.Assert(stderr, qt.Contains, want)
+			c.Assert(f.collections(c), qt.HasLen, 0)
+			c.Assert(f.revisions(c), qt.HasLen, 0)
 		})
 	}
 }

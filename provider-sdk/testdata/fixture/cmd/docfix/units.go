@@ -263,6 +263,12 @@ func splitUnit(raw json.RawMessage) (*protocol.MigrationUnit, error) {
 	if err != nil {
 		return nil, err
 	}
+	switch written.Name {
+	case sqlUnitName:
+		return &protocol.MigrationUnit{Sql: "CREATE COLLECTION " + written.Name, Source: string(raw), Placement: protocol.MigrationUnit_OUTSIDE}, nil
+	case sqlDataUnitName:
+		return &protocol.MigrationUnit{Sql: "INSERT INTO " + written.Name, Source: string(raw), Placement: protocol.MigrationUnit_WITH_CHECKPOINT}, nil
+	}
 	native := envelope(collectionKind, protocol.ValueInput_OPERATION, collectionOwner(written.Schema, written.Name), value)
 	return &protocol.MigrationUnit{Native: native, Source: string(raw), Placement: protocol.MigrationUnit_OUTSIDE}, nil
 }

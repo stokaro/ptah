@@ -91,6 +91,13 @@ const (
 	// the instance it was planned for: a FILE render of it refuses with
 	// NO_FILE_FORM, so a test can watch a generation stopped.
 	pinnedName = "pinned"
+	// sqlUnitName is a collection whose unit of a migration file the split
+	// returns as SQL, which the contract allows in a file of a declared
+	// format, so a test can watch the host refuse the file before it runs. A
+	// collection named sqlDataUnitName is such a unit that commits with its
+	// checkpoint.
+	sqlUnitName     = "as-sql"
+	sqlDataUnitName = "as-sql-data"
 )
 
 // collectionDefinition is the definition of the collection models. The digest
