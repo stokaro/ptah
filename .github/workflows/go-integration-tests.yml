@@ -651,7 +651,7 @@ jobs:
           # renovate: datasource=docker depName=cockroachdb/cockroach
           docker run --detach --name ptah-cockroachdb \
             --publish 26257:26257 \
-            cockroachdb/cockroach:v26.4.2 \
+            cockroachdb/cockroach:v26.4.3 \
             start-single-node --insecure --advertise-addr=localhost:26257
 
           # The CockroachDB 25.4 line, which has no pg_get_triggerdef, so a
