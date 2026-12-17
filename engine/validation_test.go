@@ -53,6 +53,7 @@ func TestRuntimeValidationRequiresExplicitSupport(t *testing.T) {
 	runtime := mustRuntime(c, validationProvider(nil))
 	result, err := runtime.ValidateSchema(t.Context(), schemavalidation.Request{Target: "custom", Schema: &schemamodel.Database{}})
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err, qt.ErrorIs, schemavalidation.ErrNoService)
 	c.Assert(result, qt.DeepEquals, schemavalidation.Result{})
 	result, err = runtime.ValidateSchema(t.Context(), schemavalidation.Request{Target: "unknown", Schema: &schemamodel.Database{}})
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedDialect)

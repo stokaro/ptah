@@ -850,6 +850,14 @@ type SchemaDiff struct {
 	// result, and [SchemaDiff.HasChanges] does not count them. Like
 	// SkippedFeatures it is not on the wire.
 	UnmanagedFeatures []schemaext.UnmanagedObject `json:"-"`
+	// UnvalidatedTarget names the target of a comparison that took the
+	// desired state without the engine's check of the declaration as a whole,
+	// because the engine offers no schema validation service. It is empty
+	// when the check ran. Such an engine has checked each declared value
+	// against its model, and refuses an object it cannot hold only when the
+	// plan runs. It is a diagnostic, not a change: a report writes one line
+	// beside its result. Like UnmanagedFeatures it is not on the wire.
+	UnvalidatedTarget string `json:"-"`
 	// IdentifierSemantics records live catalog identifier rules used to produce
 	// this diff. It is absent for dialect-only comparisons, whose planners use
 	// conservative offline defaults.

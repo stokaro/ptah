@@ -925,9 +925,10 @@ func diffResolvedStates(
 		return comparedDiff{}, err
 	}
 	capabilities := server.capabilities
-	if err := validateDiffDeclarations(
+	unvalidated, err := validateDiffDeclarations(
 		ctx, conn, opts.Runtime, fromState, toState, to, fromSide.database, dialect, capabilities, server.identifiers,
-	); err != nil {
+	)
+	if err != nil {
 		return comparedDiff{}, err
 	}
 
@@ -945,6 +946,11 @@ func diffResolvedStates(
 	if err != nil {
 		return comparedDiff{}, offlineCapabilityRefusal(err, opts, server.plannedFor)
 	}
+	// A held connection's comparison records the check it went without
+	// itself; see [schemadiff.ValidateDesiredSchema].
+	if unvalidated != "" {
+		compared.UnvalidatedTarget = unvalidated
+	}
 	if err := reportDiffNotes(ctx, opts.Diagnostics, undecided, compared); err != nil {
 		return comparedDiff{}, err
 	}
@@ -959,6 +965,7 @@ func diffResolvedStates(
 	// A feature object --from holds that --to does not manage gets no
 	// statement either, and is named for the same reason.
 	ReportUnmanagedFeatures(opts.Diagnostics, compared.UnmanagedFeatures)
+	ReportUnvalidated(opts.Diagnostics, compared.UnvalidatedTarget)
 	diff, err := reviewedDiff(opts, dialect, compared, fromSide.database, virtualPolicy, capabilities, fromState, toState)
 	if err != nil {
 		return comparedDiff{}, err
@@ -1385,6 +1392,9 @@ func Diff(ctx context.Context, opts DiffOptions) (atlasreport.SchemaDiff, error)
 
 // validateDesiredDiffComparison checks the target declaration before the
 // document comparator, which does not otherwise validate target capabilities.
+// It returns the target's name when the target's engine offers no validation
+// service, which the comparison goes on without and the diff reports; see
+// [difftypes.SchemaDiff.UnvalidatedTarget].
 func validateDesiredDiffComparison(
 	ctx context.Context,
 	service schemavalidation.Runtime,
@@ -1393,19 +1403,24 @@ func validateDesiredDiffComparison(
 	dialect string,
 	capabilities capability.Capabilities,
 	identifiers *identifier.Semantics,
-) error {
+) (string, error) {
 	info := catalog.ServerInfo{Dialect: dialect, Capabilities: capabilities}
 	if identifiers != nil {
 		info.IdentifierSemantics = identifiers.Clone()
 	}
-	if err := schemadiff.ValidateDesiredSchema(ctx, service, desired, info); err != nil {
-		return err
+	validated := schemadiff.ValidateDesiredSchema(ctx, service, desired, info)
+	if validated != nil && !errors.Is(validated, schemavalidation.ErrNoService) {
+		return "", validated
 	}
 	selected, err := service.ResolveTarget(dialect)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return schemadiff.ValidateRolePasswordComparison(desired, current, selected)
+	unvalidated := ""
+	if validated != nil {
+		unvalidated = selected.Name()
+	}
+	return unvalidated, schemadiff.ValidateRolePasswordComparison(desired, current, selected)
 }
 
 // validateDiffDeclarations runs the target validation of both sides before
@@ -1432,12 +1447,12 @@ func validateDiffDeclarations(
 	dialect string,
 	capabilities capability.Capabilities,
 	identifiers *identifier.Semantics,
-) error {
+) (string, error) {
 	if err := refuseDocumentReferenceProblems(service, dialect, capabilities, fromState, toState); err != nil {
-		return err
+		return "", err
 	}
 	if conn != nil {
-		return nil
+		return "", nil
 	}
 	return validateDesiredDiffComparison(ctx, service, to, current, dialect, capabilities, identifiers)
 }

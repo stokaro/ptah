@@ -896,6 +896,7 @@ func reviewApplyDiff(
 	ReportUnmanagedRoleMemberships(opts.Diagnostics, diff.UnmanagedRoleMemberships)
 	ReportUnmanagedDenies(opts.Diagnostics, diff.UnmanagedDenies)
 	ReportUnmanagedFeatures(opts.Diagnostics, diff.UnmanagedFeatures)
+	ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
 	return nil
 }
 
@@ -1942,6 +1943,20 @@ func ReportUnmanagedFeatures(diagnostics io.Writer, objects []schemaext.Unmanage
 	for _, object := range objects {
 		_, _ = fmt.Fprintln(diagnostics, "UNMANAGED: "+object.Note())
 	}
+}
+
+// ReportUnvalidated writes one line when a comparison took the desired state
+// without its engine's check of the declaration as a whole, because the
+// engine of target offers no schema validation service; see
+// [difftypes.SchemaDiff.UnvalidatedTarget]. An empty target writes nothing.
+// The line keeps a plan from reading as checked by the engine when only each
+// declared value was.
+func ReportUnvalidated(diagnostics io.Writer, target string) {
+	if diagnostics == nil || target == "" {
+		return
+	}
+	_, _ = fmt.Fprintf(diagnostics, "warning: the %s engine offers no schema validation, so nothing checked the declaration "+
+		"as a whole before planning; the engine refuses an object it cannot hold only when the plan runs\n", target)
 }
 
 // ReportUnmanagedRoleMemberships writes one line for each membership between

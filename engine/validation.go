@@ -11,7 +11,10 @@ import (
 
 // ValidateSchema invokes the selected target's offline schema validator. A
 // missing target or validation service is an error; registration never grants
-// validation implicitly. Errors and cancellation return no diagnostics.
+// validation implicitly. A target without a validation service returns an
+// error wrapping both [ptaherr.ErrUnsupportedFeature] and
+// [schemavalidation.ErrNoService]. Errors and cancellation return no
+// diagnostics.
 func (r *Runtime) ValidateSchema(ctx context.Context, request schemavalidation.Request) (schemavalidation.Result, error) {
 	if err := schemaext.RequireRuntime(ctx, r); err != nil {
 		return schemavalidation.Result{}, err
@@ -21,7 +24,7 @@ func (r *Runtime) ValidateSchema(ctx context.Context, request schemavalidation.R
 		return schemavalidation.Result{}, fmt.Errorf("%w: %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if selected.validation == nil {
-		return schemavalidation.Result{}, fmt.Errorf("%w: target %q has no schema validation service", ptaherr.ErrUnsupportedFeature, selected.name)
+		return schemavalidation.Result{}, fmt.Errorf("%w: target %q has %w", ptaherr.ErrUnsupportedFeature, selected.name, schemavalidation.ErrNoService)
 	}
 	request.Target = selected.name
 	prepared, err := r.prepareSchemaProperties(ctx, request.Schema, selected.selection)

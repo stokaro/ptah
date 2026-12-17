@@ -19,6 +19,13 @@ import (
 // ErrInvalidResult marks an incomplete or malformed validation reply.
 var ErrInvalidResult = errors.New("invalid schema validation result")
 
+// ErrNoService marks a target that offers no schema validation service. An
+// engine is not required to offer one: such an engine checks each declared
+// value against its model, and refuses an object it cannot hold only when a
+// plan runs. A caller that may go on without the check tests for it with
+// [errors.Is] and says that the check did not run.
+var ErrNoService = errors.New("no schema validation service")
+
 // Code classifies a schema diagnostic independently of its human-readable text.
 // Provider failures are returned as errors, never encoded as a diagnostic.
 type Code string

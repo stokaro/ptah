@@ -592,6 +592,7 @@ func compareForPlan(
 	}
 	definer.WarnUnnamedViews(opts.Diagnostics, diff, conn.Info().Dialect)
 	atlasschema.ReportUnmanagedFeatures(opts.Diagnostics, diff.UnmanagedFeatures)
+	atlasschema.ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
 	return diff, undecided, nil
 }
 

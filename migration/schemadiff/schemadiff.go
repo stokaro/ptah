@@ -705,6 +705,11 @@ func validateKeysIntoComparedSchemas(desired *schemamodel.Database, database *ca
 // ValidateDesiredSchema refuses a desired schema this target cannot be planned
 // against, before anything is compared.
 //
+// A target whose engine offers no validation service returns an error
+// wrapping [schemavalidation.ErrNoService] once the identifier checks pass.
+// A caller that goes on without the engine's check says so; the comparison
+// entry points record it in [difftypes.SchemaDiff.UnvalidatedTarget].
+//
 // Identifier validation and selected target validation need the whole
 // declaration rather than a set of changes. Identifier validation checks an
 // index name used twice, a foreign key whose referenced columns are not unique,

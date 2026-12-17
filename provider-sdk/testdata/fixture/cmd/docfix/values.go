@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math/big"
 	"strconv"
-	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -167,6 +166,9 @@ func (o *documentOwner) NormalizeValues(ctx context.Context, request *protocol.N
 // ConvertValues converts collections between their desired and observed
 // representations, which hold the same capacity.
 func (o *documentOwner) ConvertValues(ctx context.Context, request *protocol.ConvertValuesRequest) (*protocol.NormalizedValues, error) {
+	if request.GetFrom() != protocol.ValueInput_OBSERVED || request.GetTo() != protocol.ValueInput_DESIRED {
+		return nil, errors.New("the docfix engine converts observed values to desired ones only")
+	}
 	result := &protocol.NormalizedValues{Complete: true}
 	for _, source := range request.GetValues() {
 		if err := ctx.Err(); err != nil {
@@ -391,22 +393,6 @@ func (o *documentOwner) CompareModels(ctx context.Context, request *protocol.Com
 	return result, nil
 }
 
-// ValidateSchema checks the declared collections: a name holding "$" is
-// refused, as a document store reserves the character for its operators.
-func (o *documentOwner) ValidateSchema(ctx context.Context, request *protocol.ValidateSchemaRequest) (*protocol.SchemaValidation, error) {
-	result := &protocol.SchemaValidation{Complete: true}
-	for _, declared := range request.GetFeatures().GetObjects().GetRecords() {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if name := declared.GetSubject().GetName().GetSource(); strings.Contains(name, "$") {
-			result.Diagnostics = append(result.Diagnostics, &protocol.SchemaDiagnostic{Code: protocol.SchemaDiagnostic_INVALID_SCHEMA, Kind: "collection",
-				Object: name, Message: "collection " + name + " holds $, which the docfix engine reserves"})
-		}
-	}
-	return result, nil
-}
-
 // effectOf is what an operation does to its collection.
 func effectOf(op string) protocol.PlanningEffect_Action {
 	switch op {
@@ -507,5 +493,4 @@ var (
 	_ provider.ModelComparer   = (*documentOwner)(nil)
 	_ provider.FeaturePlanner  = (*documentOwner)(nil)
 	_ provider.ChangeReverser  = (*documentOwner)(nil)
-	_ provider.SchemaValidator = (*documentOwner)(nil)
 )

@@ -41,6 +41,12 @@ const (
 // docfixFormat is the migration format the engine declares.
 const docfixFormat = "docfix.json"
 
+// docfixUnvalidated is the line a command writes once when it plans without
+// the engine's check of the declaration as a whole, which docfix, as a
+// document store's provider may, does not offer.
+const docfixUnvalidated = "warning: the docfix engine offers no schema validation, so nothing checked the declaration as a whole " +
+	"before planning; the engine refuses an object it cannot hold only when the plan runs\n"
+
 func newDocfixCLI(c *qt.C) docfixCLI {
 	c.Helper()
 	binary := testutils.BuildFixtureProvider(c, "docfix")
@@ -172,15 +178,23 @@ func migrationFiles(c *qt.C, dir string) []string {
 }
 
 // TestDocfixSchemaApply_HappyPath applies a schema of collections to an engine
-// without SQL, reads the store back, and plans again with no change.
+// without SQL, reads the store back, and plans again with no change. The
+// provider converts observed values to desired ones only and offers no schema
+// validation, so each plan goes without both, and says once that nothing
+// checked the declaration as a whole.
 func TestDocfixSchemaApply_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	f := newDocfixCLI(c)
+	schema := f.write(c, "schema.hcl", docfixSchemaV1)
 
-	f.apply(c, docfixSchemaV1)
+	planned, plannedErr, code := f.run(c, "schema", "plan", "--db-url", f.address(""), "--schema-file", schema, "--dry-run")
+	c.Assert(code, qt.Equals, 0, qt.Commentf("stdout: %s\nstderr: %s", planned, plannedErr))
+	c.Assert(strings.Count(plannedErr, docfixUnvalidated), qt.Equals, 1)
+	applied, appliedErr, code := f.run(c, "schema", "apply", "--db-url", f.address(""), "--schema-file", schema, "--tx-mode", "none", "--auto-approve")
+	c.Assert(code, qt.Equals, 0, qt.Commentf("stdout: %s\nstderr: %s", applied, appliedErr))
+	c.Assert(strings.Count(appliedErr, docfixUnvalidated), qt.Equals, 1)
 
 	c.Assert(f.collections(c), qt.DeepEquals, []string{"app.events=10", "orders=1000"})
-	schema := f.write(c, "schema.hcl", docfixSchemaV1)
 	replanned := f.success(c, "schema", "apply", "--db-url", f.address(""), "--schema-file", schema, "--tx-mode", "none", "--dry-run")
 	c.Assert(replanned, qt.Contains, "Schema is synced, no changes to be made.")
 }
@@ -195,7 +209,9 @@ func TestDocfixMigrations_HappyPath(t *testing.T) {
 	dir := filepath.Join(f.dir, "migrations")
 	schema := f.write(c, "schema.hcl", docfixSchemaV2)
 
-	generated := f.success(c, "migrations", "generate", "--db-url", f.address(""), "--schema-file", schema, "--migrations-dir", dir, "--name", "reshape")
+	generated, generatedErr, code := f.run(c, "migrations", "generate", "--db-url", f.address(""), "--schema-file", schema, "--migrations-dir", dir, "--name", "reshape")
+	c.Assert(code, qt.Equals, 0, qt.Commentf("stdout: %s\nstderr: %s", generated, generatedErr))
+	c.Assert(strings.Count(generatedErr, docfixUnvalidated), qt.Equals, 1)
 
 	files := migrationFiles(c, dir)
 	c.Assert(files, qt.HasLen, 2)

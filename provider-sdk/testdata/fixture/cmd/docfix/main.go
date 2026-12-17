@@ -1,9 +1,11 @@
 // Package main serves docfix, an engine without SQL, for the host's own
 // tests: a document store whose one object kind, a collection with a
-// capacity, is a native object. It describes no table and lists no
-// sql.analyze. It reads collections from a top-level HCL block whose capacity
-// is an HCL number, validates their names, selects them by schema and name
-// as a table is selected, compares, plans, reverses, renders and executes them
+// capacity, is a native object. It describes no table and lists neither
+// sql.analyze nor schema.validate, and it converts observed values to desired
+// ones only, as a provider of a document database may. It reads collections
+// from a top-level HCL block whose capacity is an HCL number, selects them by
+// schema and name as a table is selected, compares, plans, reverses, renders
+// and executes them
 // as native values, keeps a native revision history under session locks, and
 // writes its versioned migrations in a format of its own, docfix.json. A
 // change of a collection runs outside any transaction, so a schema apply runs
@@ -107,7 +109,7 @@ func identifierRules() *protocol.IdentifierRules {
 func engineFeatures() []string {
 	return []string{provider.HCLSourceFeature, provider.HCLNumbersFeature, provider.TransactionsFeature, provider.HistoryFeature, provider.LocksFeature,
 		provider.MigrationSplitFeature, provider.MigrationFormatFeature, provider.ReverseChangesFeature, provider.PlanningPolicyFeature,
-		provider.PlanningStatementStyleFeature, provider.ValidateSchemaFeature, provider.ScopeSelectionsFeature}
+		provider.PlanningStatementStyleFeature, provider.ScopeSelectionsFeature}
 }
 
 func description() *protocol.Description {
@@ -142,7 +144,7 @@ func main() {
 	}
 	owner := newDocumentOwner()
 	if err := runtime.Serve(runtime.Server{Description: description(), Sessions: owner, Inspector: owner, Renderer: owner, Executor: owner,
-		ValueNormalizer: owner, ValueConverter: owner, SourceDecoder: owner, ModelComparer: owner, FeaturePlanner: owner, SchemaValidator: owner, ChangeReverser: owner, Transactions: owner,
+		ValueNormalizer: owner, ValueConverter: owner, SourceDecoder: owner, ModelComparer: owner, FeaturePlanner: owner, ChangeReverser: owner, Transactions: owner,
 		History: owner, Locks: owner, MigrationSplits: owner, MigrationEncoder: owner}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
