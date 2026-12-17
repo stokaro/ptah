@@ -27,6 +27,11 @@ func validateUnitForm(description *protocol.Description, engine *protocol.Engine
 			return fmt.Errorf("%w: %s was not negotiated", ErrProtocol, TextUnitsFeature)
 		}
 		return nil
+	case protocol.RenderRequest_FILE:
+		if !slices.Contains(description.GetFeatures(), RenderFileUnitsFeature) || !slices.Contains(engine.GetFeatures(), RenderFileUnitsFeature) {
+			return fmt.Errorf("%w: %s was not negotiated", ErrProtocol, RenderFileUnitsFeature)
+		}
+		return nil
 	default:
 		return fmt.Errorf("%w: unknown unit form", ErrProtocol)
 	}

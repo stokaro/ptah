@@ -458,6 +458,9 @@ func ValidateRenderRowWritesRequest(description *protocol.Description, request *
 	if err := dataEngine(description, RenderRowWritesFeature, request.GetEngine(), request.GetTargetFeatures()); err != nil {
 		return err
 	}
+	if request.GetForm() == protocol.RenderRequest_FILE {
+		return fmt.Errorf("%w: a row write has no FILE form", ErrProtocol)
+	}
 	// dataEngine resolved the engine.
 	engine, _, _ := valueTarget(description, request.GetEngine(), request.GetTargetFeatures())
 	if err := validateUnitForm(description, engine, request.GetForm()); err != nil {

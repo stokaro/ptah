@@ -16,7 +16,7 @@ import (
 // counts the compatible additions within the major Revision. A host built
 // with this SDK announces Revision.ContractMinor, and a provider built with it
 // may require at most that minor from its host.
-const ContractMinor uint32 = 8
+const ContractMinor uint32 = 9
 
 // The features below each enable an addition to an existing message. An
 // addition is used only when both sides list its feature: the provider in its
@@ -61,7 +61,7 @@ func TwoWayFeatures() []string {
 		SQLUndeclaredFeature, RemovalBlockersFeature, CurrentContextFeature, NotDescribedFeature, SecurityAdvisorySnapshotFeature,
 		ReplayTrustFeature, RepeatableRecordFeature, ReservedRepeatableRecordFeature, SQLStatementsFeature, IndexStorageParametersFeature,
 		QueryLexicalIdentifierEscapesFeature, RoundingFeature, RoundingReadingsFeature, AddressBaseFeature, HCLNumbersFeature,
-		MigrationFormatFeature}
+		MigrationFormatFeature, RenderFileUnitsFeature}
 }
 
 // ContractError reports a host and a provider that cannot work together:
@@ -158,10 +158,10 @@ func ValidateHostFeatures(features []string) error {
 // CommonObjectsFeature, the HCL claims unless it lists HCLSourceFeature, the
 // claims of a table's platform group unless it lists HCLPlatformFeature, the
 // claims that hold a NUMBER attribute unless it lists HCLNumbersFeature, the
-// migration formats unless it lists MigrationFormatFeature and
-// MigrationSplitFeature, the scope selections unless it lists
-// ScopeSelectionsFeature, the reversal
-// services unless it lists ReverseChangesFeature, the database kinds unless
+// migration formats, and with them RenderFileUnitsFeature, unless it lists
+// MigrationFormatFeature and MigrationSplitFeature, the scope selections
+// unless it lists ScopeSelectionsFeature, the reversal services unless it
+// lists ReverseChangesFeature, the database kinds unless
 // it lists DatabaseKindsFeature, the model reports unless it lists
 // ReportCountsFeature, the schema separator of each engine's identifier rules
 // unless it lists SchemaSubtreeCoverageFeature, the offline capability facts
