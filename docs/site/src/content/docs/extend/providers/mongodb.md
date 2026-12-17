@@ -1,0 +1,174 @@
+---
+title: Configure the MongoDB provider
+description: Install, select and verify the MongoDB executable provider, diagnose an absent or unusable installation, and find where the provider documents what MongoDB does in Ptah.
+type: how-to
+sourceMode: source-neutral
+audience:
+  - database-engineer
+readerQuestion: "How do I install, configure and verify the MongoDB executable provider?"
+goal: "Install the MongoDB provider and verify that Ptah selects it."
+sourceOfTruth:
+  - internal/providercatalog
+  - internal/providerconfig
+  - internal/providerinstall
+  - internal/cli/providers
+  - stokaro/ptah#4205
+generated: false
+searchAliases:
+  - "MongoDB"
+  - "MongoDB support"
+overlaps: []
+disposition: keep
+---
+
+Ptah serves MongoDB only through this optional provider. The `ptah`,
+`ptah-compat` and `ptah-ls` binaries hold no MongoDB implementation. A schema
+declares collections with their validators, indexes and views in HCL. The
+provider inspects these objects, and plans and applies changes as native
+MongoDB operations, not as SQL. It keeps the migration history and the
+migration lock in the target database, and runs versioned migration files.
+
+Use this page to install the provider, to select a reviewed build with a
+manifest, and to correct a selection that reports a missing or unusable
+installation. What MongoDB does in Ptah is the provider's to document; see
+[Where the provider documents MongoDB](#where-the-provider-documents-mongodb).
+
+## Support level
+
+The provider is written in pure Go. Its releases need provider contract 26.8
+or a later 26.x, and Ptah speaks contract 26.8 in the builds that carry
+provider SDK v0.52.0. The provider's tests run against MongoDB 8.0 and 9.0,
+each as a standalone server and as a replica set.
+
+It is not certified for Amazon DocumentDB, the MongoDB API of Azure Cosmos DB,
+or FerretDB. It refuses to change a database through `mongos` or on a shard
+member.
+
+## Check availability
+
+The official provider ID is `github.com/stokaro/ptah-mongodb-plugin`. Its designated repository
+is [stokaro/ptah-mongodb-plugin](https://github.com/stokaro/ptah-mongodb-plugin).
+The catalog recognizes `mongodb` as the engine name, and `mongodb://` and
+`mongodb+srv://` as its URL schemes.
+
+The provider is optional and installed separately from Ptah. Install the newest
+release this Ptah can run with `ptah providers install mongodb`, or a chosen
+one with `--version`. The
+[install procedure](../../executable-providers/#install-an-official-provider)
+covers how a release is chosen, the checks, and where the file is stored.
+The [published provider releases](https://github.com/stokaro/ptah-mongodb-plugin/releases)
+declare their minimum Ptah contract.
+
+List the catalog without executing providers:
+
+```console
+ptah providers list --json
+```
+
+The MongoDB entry reports its provider ID, repository and setup link. An empty
+`installations` array means this invocation selected no manifest.
+
+## Declare a trusted installation
+
+When you have a compatible MongoDB provider artifact, verify its publisher and
+checksum before authorizing it. Create an explicit manifest using the
+[executable-provider procedure](../../executable-providers/#select-the-executable).
+Set `provider_id` to `github.com/stokaro/ptah-mongodb-plugin` and declare the canonical engine
+`mongodb`. The provider declares no aliases.
+
+## Verify the installation
+
+Check the copy that `ptah providers install mongodb` stored. It needs no manifest:
+
+```console
+ptah providers check --provider-engine mongodb --json
+```
+
+It checks the executable against the SHA-256 in the install record, starts
+it, and reports `"status": "compatible"`. With nothing installed it reports
+`provider_missing`.
+
+To check a manifest entry instead, given the reviewed manifest at
+`providers.json`, run:
+
+```console
+ptah providers check --provider-config providers.json \
+  --provider-engine mongodb --json
+```
+
+A successful check reports `"status": "compatible"`. Read the
+[verification contract](../../executable-providers/#check-the-installation)
+before treating that result as database capability evidence.
+
+## Resolve a refusal
+
+With no configured installation, an explicit selection reports
+`provider_missing`, engine ID `mongodb`, and this setup page. A disabled entry
+reports `provider_disabled`. Missing executable bytes, checksum mismatches,
+startup failures, and incompatible protocols have distinct codes.
+
+Use the [failure reference](../../executable-providers/#resolve-failures) to
+correct the reported installation state, then repeat the check above.
+
+## Use the selected provider
+
+Pass `--provider-config providers.json` to a native command that names a
+database, and add `--provider-engine mongodb` when the command names no
+`mongodb://` or `mongodb+srv://` URL. Such a URL needs neither flag once
+`ptah providers install mongodb` has installed a release. An absent or failed
+installation is refused: Ptah has no built-in MongoDB implementation to use
+instead.
+
+The URL path names the target database, and the provider requires it.
+`authSource` names the database that holds the credentials and never stands in
+for the target. The provider refuses
+`mongodb://localhost:27017/?authSource=admin`, which names no target database.
+
+The [native provider workflow](../../executable-providers/) describes inspection,
+saved plans, application, and its protocol limitations. `ptah-compat` reads the
+manifest from `PTAH_PROVIDER_CONFIG`, and the language server selects no
+provider.
+
+For a first result, save this schema as `schema.hcl`. It declares a `users`
+collection with a validator and a unique index on `email`:
+
+```hcl
+mongodb_collection "users" {
+  validator         = <<-EOT
+    {"$jsonSchema": {"required": ["email"]}}
+  EOT
+  validation_level  = "strict"
+  validation_action = "error"
+}
+
+mongodb_index "email_1" {
+  collection = "users"
+  unique     = true
+
+  key {
+    path = "email"
+    kind = "ascending"
+  }
+}
+```
+
+Then plan, apply and read back the `app` database of a server you can reach:
+
+```console
+ptah schema apply --db-url mongodb://localhost:27017/app --schema-file schema.hcl --dry-run
+ptah schema apply --db-url mongodb://localhost:27017/app --schema-file schema.hcl --auto-approve
+ptah schema inspect --db-url mongodb://localhost:27017/app
+```
+
+Review the dry-run plan before applying it. For versioned migrations, the
+provider runs files named `NNNNNNNNNN_<description>.up.mongodb.json`, which
+hold schema operations and bounded document operations.
+
+## Where the provider documents MongoDB
+
+What MongoDB does in Ptah is the provider's to document: which declarations
+describe collections, indexes and views, which operations a plan writes, which
+changes MongoDB cannot make and the provider refuses, and how a migration file
+is written. The provider's
+[README](https://github.com/stokaro/ptah-mongodb-plugin#readme) is that
+reference.

@@ -43,6 +43,7 @@ var addressForms = []addressForm{
 	{name: "libsql URL", address: "libsql://app:" + password + "@" + refused},
 	{name: "Spanner URL", address: "spanner://app:" + password + "@" + refused + "/shop"},
 	{name: "YDB URL", address: "ydb://app:" + password + "@" + refused + "/local"},
+	{name: "MongoDB URL", address: "mongodb://app:" + password + "@" + refused + "/shop"},
 	{name: "a scheme nothing serves", address: "db2://app:" + password + "@" + refused + "/shop"},
 	{name: "MySQL tcp", address: "mysql://app:" + password + "@tcp(" + refused + ")/shop"},
 	{name: "MariaDB tcp", address: "mariadb://app:" + password + "@tcp(" + refused + ")/shop"},

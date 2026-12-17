@@ -20,6 +20,10 @@ func TestCatalogRecognizesExplicitSelectors(t *testing.T) {
 		{"docker://spanner/emulator", "spanner"}, {"github.com/stokaro/ptah-spanner-plugin", "spanner"},
 		{"ydbs://a:2135,[::1]:2135/local", "ydb"}, {"spanner://host:%zz/db", "spanner"},
 		{"postgres://a:1,b:2/spanner", ""}, {"1ydb://a:1,b:2/local", ""}, {"yd b://a:1,b:2/local", ""},
+		{" MongoDB ", "mongodb"}, {"mongodb://app:secret@db.example.com:27017/app", "mongodb"},
+		{"mongodb://a:27017,b:27017/app", "mongodb"}, {"mongodb://[::1]:27017,b:27017/app", "mongodb"},
+		{"mongodb+srv://cluster.example.com/app", "mongodb"}, {"github.com/stokaro/ptah-mongodb-plugin", "mongodb"},
+		{"postgres://host/mongodb", ""}, {"mongodb.json", ""},
 		{"postgres://host/spanner", ""}, {"file://ydb/schema.sql", ""},
 		{"CREATE TABLE ydb (id INT)", ""}, {"unknown", ""}, {"duckdb.sql", ""},
 	} {
@@ -37,6 +41,8 @@ func TestCatalogOwnershipAndCopies(t *testing.T) {
 	c.Assert(providercatalog.CheckOwnership("example.org/third-party", "custom", []string{"customs"}), qt.IsNil)
 	c.Assert(providercatalog.CheckOwnership("github.com/stokaro/ptah-ydb-plugin", "ydb", []string{"ydbs"}), qt.IsNil)
 	c.Assert(providercatalog.CheckOwnership("example.org/third-party", "ydb", []string{"ydbs"}), qt.ErrorMatches, `.*official owner.*ptah-ydb-plugin.*`)
+	c.Assert(providercatalog.CheckOwnership("github.com/stokaro/ptah-mongodb-plugin", "mongodb", nil), qt.IsNil)
+	c.Assert(providercatalog.CheckOwnership("example.org/third-party", "mongodb", nil), qt.ErrorMatches, `.*official owner.*ptah-mongodb-plugin.*`)
 	first, found := providercatalog.Lookup("ydb")
 	c.Assert(found, qt.IsTrue)
 	first.Aliases[0] = "changed"
@@ -103,7 +109,7 @@ func TestOfficialOwnersRegisterWithTheEngineRuntime(t *testing.T) {
 }
 
 // An official engine is provider-only while no built-in dialect serves it, and
-// no built-in dialect serves any of the three.
+// no built-in dialect serves any of them.
 func TestProviderOnly(t *testing.T) {
 	for _, test := range []struct{ selector, engine string }{
 		{"duckdb", "duckdb"}, {" DuckDB ", "duckdb"}, {"duckdb:///tmp/app.db", "duckdb"}, {"docker://duckdb/1", "duckdb"},
@@ -111,6 +117,8 @@ func TestProviderOnly(t *testing.T) {
 		{"ydb", "ydb"}, {"ydbs://host/db", "ydb"}, {"docker://ydb/26", "ydb"}, {"github.com/stokaro/ptah-ydb-plugin", "ydb"},
 		{"spanner", "spanner"}, {"cloudspanner://host/db", "spanner"}, {"google_spanner", "spanner"},
 		{"github.com/stokaro/ptah-spanner-plugin", "spanner"},
+		{"mongodb", "mongodb"}, {"mongodb://db.example.com/app", "mongodb"}, {"mongodb+srv://cluster.example.com/app", "mongodb"},
+		{"github.com/stokaro/ptah-mongodb-plugin", "mongodb"},
 		{"postgres", ""}, {"sqlite:///tmp/app.db", ""}, {"unknown", ""}, {"", ""},
 	} {
 		t.Run(test.selector, func(t *testing.T) {

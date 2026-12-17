@@ -286,6 +286,7 @@ export const sidebar = [
         { slug: 'extend/providers/ydb' },
         { slug: 'extend/providers/duckdb' },
         { slug: 'extend/providers/spanner' },
+        { slug: 'extend/providers/mongodb' },
       ] },
       ...providerSidebarGroups(),
       {
