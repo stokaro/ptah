@@ -179,11 +179,26 @@ func refuseUnclaimedFiles(unclaimed []string, reading Reading) error {
 // alone: without it such a reader covers a directory whose native files no
 // run reads.
 func RefuseAtlasNativeFiles(fsys fs.FS) error {
-	_, candidates, _, err := walkSQLFiles(fsys)
+	walk, err := walkSQLFiles(fsys)
 	if err != nil {
 		return err
 	}
-	return refuseAtlasNativeFiles(candidates)
+	return refuseAtlasNativeFiles(walk.nativeCandidates)
+}
+
+// nativeFiles reads the native candidates of the walked directory read in
+// format. A native file is never read in a directory Atlas governs, whatever
+// the reading accepts, and one of a format the reading does not accept is
+// refused rather than left out.
+func (w directoryWalk) nativeFiles(format DirFormat, read Reading) ([]File, error) {
+	if w.atlasGoverned(format) {
+		return nil, refuseAtlasNativeFiles(w.nativeCandidates)
+	}
+	files, unclaimed := classifyNativeFiles(w.nativeCandidates, read)
+	if err := refuseUnclaimedFiles(unclaimed, read); err != nil {
+		return nil, err
+	}
+	return files, nil
 }
 
 // refuseAtlasNativeFiles refuses native candidates in a directory read in the

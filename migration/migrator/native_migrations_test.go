@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -143,7 +142,7 @@ func TestNativeMigrations_FailurePath_AUnitFails(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*failed to execute migration unit: the engine refused the statement\nUnit: index users name.*`)
 	var failure *migrator.MigrationExecutionError
-	c.Assert(errors.As(err, &failure), qt.IsTrue)
+	c.Assert(err, qt.ErrorAs, &failure)
 	c.Assert(failure.Statement, qt.Equals, "index users name")
 	c.Assert(failure.StatementIndex, qt.Equals, 3)
 	c.Assert(owner.history[0].Applied, qt.Equals, 2)
@@ -164,7 +163,7 @@ func TestNativeMigrations_FailurePath_AnEmptyDownFile(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `(?s).*migration 1 has a down file with no units \(0000000001_users\.down\.toy\.json\), so a rollback would change nothing and still move the version; `+
 		`write the rollback: a file of migration format "toy\.json" cannot state that a migration has none.*`)
 	var empty *migrator.EmptyRollbackError
-	c.Assert(errors.As(err, &empty), qt.IsTrue)
+	c.Assert(err, qt.ErrorAs, &empty)
 	c.Assert(owner.applied, qt.HasLen, 3)
 }
 
@@ -184,7 +183,7 @@ func TestNativeMigrations_FailurePath_AFormatTheEngineDoesNotDeclare(t *testing.
 	})
 
 	var unread *migrationfile.UnreadFilesError
-	c.Assert(errors.As(err, &unread), qt.IsTrue)
+	c.Assert(err, qt.ErrorAs, &unread)
 	c.Assert(err, qt.ErrorMatches, `migration files of a format that is neither SQL nor declared by the selected engine: `+
 		`0000000001_users\.down\.toy\.json \(format "toy\.json"\), 0000000001_users\.up\.toy\.json \(format "toy\.json"\)\. `+
 		`No selected engine declares a migration format\. .*`)

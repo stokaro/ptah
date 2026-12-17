@@ -55,7 +55,7 @@ func TestParseWithOptions_HappyPath_ReadsANumberAsItsExactDecimalText(t *testing
 		{name: "a decimal fraction a double cannot hold", value: `0.1`, want: map[string]hclext.Value{"capacity": {Kind: hclext.Number, Text: "0.1"}}},
 		{name: "a variable", value: `var.size`, want: map[string]hclext.Value{"capacity": {Kind: hclext.Number, Text: "64"}}},
 		{name: "an expression", value: `var.size * 2`, want: map[string]hclext.Value{"capacity": {Kind: hclext.Number, Text: "128"}}},
-		{name: "a null", value: `null`, want: map[string]hclext.Value{}},
+		{name: "a null", value: `null`, want: make(map[string]hclext.Value)},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

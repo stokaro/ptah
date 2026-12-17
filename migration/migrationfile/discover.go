@@ -164,41 +164,22 @@ func discover(fsys fs.FS, read Reading, reading rReading) (discovered, error) {
 		return discovered{}, err
 	}
 
-	sqlFiles, nativeCandidates, hasAtlasSum, err := walkSQLFiles(fsys)
+	walk, err := walkSQLFiles(fsys)
 	if err != nil {
 		return discovered{}, err
 	}
+	sqlFiles, hasAtlasSum := walk.sqlFiles, walk.hasAtlasSum
 
 	if atlasSumGovernsSelection(format, hasAtlasSum) {
 		sqlFiles = retainAtlasSumCovered(sqlFiles)
 	}
-	// A native file is never read in a directory Atlas governs, whatever the
-	// reading accepts, and one of a format the reading does not accept is
-	// refused rather than left out.
-	var nativeFiles []File
-	if format == DirFormatAtlas || atlasSumGovernsSelection(format, hasAtlasSum) {
-		if err := refuseAtlasNativeFiles(nativeCandidates); err != nil {
-			return discovered{}, err
-		}
-	} else {
-		var unclaimed []string
-		nativeFiles, unclaimed = classifyNativeFiles(nativeCandidates, read)
-		if err := refuseUnclaimedFiles(unclaimed, read); err != nil {
-			return discovered{}, err
-		}
+	atlasGoverned := walk.atlasGoverned(format)
+	nativeFiles, err := walk.nativeFiles(format, read)
+	if err != nil {
+		return discovered{}, err
 	}
 
-	// The Atlas reading of a file name: none under the Ptah format, strict
-	// under the Atlas format or beside a top-level atlas.sum, and the
-	// auto-detection reading otherwise.
-	var parseAtlas func(string) (*File, error)
-	switch {
-	case format == DirFormatPtah:
-	case format == DirFormatAtlas || hasAtlasSum:
-		parseAtlas = ParseAtlasFileName
-	default:
-		parseAtlas = ParseAtlasFileNameForAutoDetection
-	}
+	parseAtlas := atlasNameReading(format, hasAtlasSum)
 	versioned := sqlFiles
 	if atlasRepeatables {
 		versioned = withoutRepeatableClaims(sqlFiles)
@@ -220,7 +201,7 @@ func discover(fsys fs.FS, read Reading, reading rReading) (discovered, error) {
 	// selected: the community binary runs every top-level file atlas.sum
 	// covers, so a file this reading leaves out is one it would never run.
 	// The Ptah format, asked for by name, is never governed by atlas.sum.
-	if format == DirFormatAtlas || atlasSumGovernsSelection(format, hasAtlasSum) {
+	if atlasGoverned {
 		if err := refuseUnreadAtlasFiles(versioned, atlasFiles); err != nil {
 			return discovered{}, err
 		}
@@ -241,11 +222,43 @@ func discover(fsys fs.FS, read Reading, reading rReading) (discovered, error) {
 	return discovered{files: files, repeatables: repeatables}, nil
 }
 
-// walkSQLFiles lists the SQL files under fsys and the other files whose names
-// have the shape of a versioned migration of a native format, and reports
-// whether the directory holds atlas.sum at its top level.
-func walkSQLFiles(fsys fs.FS) (sqlFiles, nativeCandidates []string, hasAtlasSum bool, err error) {
-	err = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, walkErr error) error {
+// directoryWalk is what one walk of a migration directory found.
+type directoryWalk struct {
+	// sqlFiles are the SQL files under the directory.
+	sqlFiles []string
+	// nativeCandidates are the other files whose names have the shape of a
+	// versioned migration of a native format.
+	nativeCandidates []string
+	// hasAtlasSum reports whether the directory holds atlas.sum at its top
+	// level.
+	hasAtlasSum bool
+}
+
+// atlasGoverned reports whether Atlas governs the walked directory read in
+// format: the format asked for by name, or atlas.sum beside a reading that
+// does not name the Ptah format.
+func (w directoryWalk) atlasGoverned(format DirFormat) bool {
+	return format == DirFormatAtlas || atlasSumGovernsSelection(format, w.hasAtlasSum)
+}
+
+// atlasNameReading is the Atlas reading of a file name: none under the Ptah
+// format, strict under the Atlas format or beside a top-level atlas.sum, and
+// the auto-detection reading otherwise.
+func atlasNameReading(format DirFormat, hasAtlasSum bool) func(string) (*File, error) {
+	switch {
+	case format == DirFormatPtah:
+		return nil
+	case format == DirFormatAtlas || hasAtlasSum:
+		return ParseAtlasFileName
+	default:
+		return ParseAtlasFileNameForAutoDetection
+	}
+}
+
+// walkSQLFiles walks fsys for the files a migration directory reads.
+func walkSQLFiles(fsys fs.FS) (directoryWalk, error) {
+	var walk directoryWalk
+	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -264,7 +277,7 @@ func walkSQLFiles(fsys fs.FS) (sqlFiles, nativeCandidates []string, hasAtlasSum 
 		// silently never ran -- the same silent-drop shape this change exists
 		// to remove, pointed the other way.
 		if p == "atlas.sum" {
-			hasAtlasSum = true
+			walk.hasAtlasSum = true
 			return nil
 		}
 		if path.Base(p) == "atlas.sum" {
@@ -272,17 +285,17 @@ func walkSQLFiles(fsys fs.FS) (sqlFiles, nativeCandidates []string, hasAtlasSum 
 		}
 		if !strings.EqualFold(path.Ext(p), ".sql") {
 			if isNativeCandidate(p) {
-				nativeCandidates = append(nativeCandidates, p)
+				walk.nativeCandidates = append(walk.nativeCandidates, p)
 			}
 			return nil
 		}
-		sqlFiles = append(sqlFiles, p)
+		walk.sqlFiles = append(walk.sqlFiles, p)
 		return nil
 	})
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("failed to scan migrations directory: %w", err)
+		return directoryWalk{}, fmt.Errorf("failed to scan migrations directory: %w", err)
 	}
-	return sqlFiles, nativeCandidates, hasAtlasSum, nil
+	return walk, nil
 }
 
 // isAtlasSelection reports whether a walk selected Atlas files. Every file of

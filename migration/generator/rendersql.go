@@ -158,21 +158,17 @@ func renderMigrationArtifacts(
 	artifacts := make([]atlasmigrate.PublicationArtifact, 0, len(specs)*3)
 	pairs := make([]MigrationFilePair, 0, len(specs))
 	for _, spec := range specs {
-		upName, up, downName, down := spec.files()
+		up, down := spec.files()
 		pair := MigrationFilePair{
-			UpFile:        filepath.Join(outputDir, upName),
-			DownFile:      filepath.Join(outputDir, downName),
+			UpFile:        filepath.Join(outputDir, up.Name),
+			DownFile:      filepath.Join(outputDir, down.Name),
 			Version:       spec.Version,
 			NoTransaction: spec.NoTransaction,
 		}
-		artifacts = append(
-			artifacts,
-			atlasmigrate.PublicationArtifact{Name: upName, Contents: up},
-			atlasmigrate.PublicationArtifact{Name: downName, Contents: down},
-		)
+		artifacts = append(artifacts, up, down)
 		if reportFormat != "" {
 			reportName, reportContents, err := renderSafetyReport(
-				upName,
+				up.Name,
 				reportFormat,
 				spec.Assessments,
 			)

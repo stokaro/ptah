@@ -54,14 +54,18 @@ type nativeBodies struct {
 	format, up, down string
 }
 
-// files returns the names and contents of spec's up and down files.
-func (spec generatedMigrationSpec) files() (upName string, up []byte, downName string, down []byte) {
+// files returns spec's up and down files, each a name and its contents.
+func (spec generatedMigrationSpec) files() (up, down atlasmigrate.PublicationArtifact) {
 	if spec.Native.format != "" {
-		return migrationfile.NativeFileName(spec.Version, spec.Name, "up", spec.Native.format), []byte(spec.Native.up),
-			migrationfile.NativeFileName(spec.Version, spec.Name, "down", spec.Native.format), []byte(spec.Native.down)
+		up.Name = migrationfile.NativeFileName(spec.Version, spec.Name, "up", spec.Native.format)
+		down.Name = migrationfile.NativeFileName(spec.Version, spec.Name, "down", spec.Native.format)
+		up.Contents, down.Contents = []byte(spec.Native.up), []byte(spec.Native.down)
+		return up, down
 	}
-	return migrationfile.FileName(spec.Version, spec.Name, "up"), []byte(spec.UpSQL),
-		migrationfile.FileName(spec.Version, spec.Name, "down"), []byte(spec.DownSQL)
+	up.Name = migrationfile.FileName(spec.Version, spec.Name, "up")
+	down.Name = migrationfile.FileName(spec.Version, spec.Name, "down")
+	up.Contents, down.Contents = []byte(spec.UpSQL), []byte(spec.DownSQL)
+	return up, down
 }
 
 func planGeneratedMigrationSpecs(

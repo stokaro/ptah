@@ -135,7 +135,7 @@ func databasePath(address string) (string, error) {
 func read(path string) (*state, error) {
 	content, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return &state{Collections: map[string]*collection{}, Histories: map[string][]json.RawMessage{}}, nil
+		return &state{Collections: make(map[string]*collection), Histories: make(map[string][]json.RawMessage)}, nil
 	}
 	if err != nil {
 		return nil, errors.New("the docfix database cannot be read")
@@ -145,10 +145,10 @@ func read(path string) (*state, error) {
 		return nil, errors.New("the docfix database is not a store of this engine")
 	}
 	if stored.Collections == nil {
-		stored.Collections = map[string]*collection{}
+		stored.Collections = make(map[string]*collection)
 	}
 	if stored.Histories == nil {
-		stored.Histories = map[string][]json.RawMessage{}
+		stored.Histories = make(map[string][]json.RawMessage)
 	}
 	return stored, nil
 }
@@ -327,7 +327,7 @@ func (o *documentOwner) PrepareHistory(_ context.Context, request *protocol.Prep
 		return nil, err
 	}
 	if _, exists := current.Histories[historyKey(request.GetScope())]; !exists {
-		current.Histories[historyKey(request.GetScope())] = []json.RawMessage{}
+		current.Histories[historyKey(request.GetScope())] = make([]json.RawMessage, 0)
 		if err := commit(current); err != nil {
 			return nil, err
 		}

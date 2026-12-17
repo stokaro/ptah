@@ -137,7 +137,7 @@ func encodeRefusal(unit *protocol.Unit, reason string) *protocol.EncodedMigratio
 // unchanged: SQL, another model, a payload not in its canonical form, and a
 // collection whose name the format reserves.
 func (o *documentOwner) EncodeMigration(_ context.Context, request *protocol.EncodeMigrationRequest) (*protocol.EncodedMigration, error) {
-	file := migrationFile{Format: fileFormat, Direction: "up", Description: request.GetDescription(), Units: []json.RawMessage{}}
+	file := migrationFile{Format: fileFormat, Direction: "up", Description: request.GetDescription(), Units: make([]json.RawMessage, 0)}
 	if request.GetDirection() == protocol.EncodeMigrationRequest_DOWN {
 		file.Direction = "down"
 	}

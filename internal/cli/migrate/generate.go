@@ -298,6 +298,31 @@ func validateGenerateIntrospectMode(cmd *cobra.Command) error {
 	return nil
 }
 
+// validateGenerateMode checks the flags of the current-state source the run
+// reads: a replay on the dev database (--replay), or the target database.
+func validateGenerateMode(cmd *cobra.Command, projectCfg projectconfig.Config, devURL, dbURL string) error {
+	replay, err := cmd.Flags().GetBool(generateReplayFlag)
+	if err != nil {
+		return err
+	}
+	if replay {
+		if err := validateGenerateReplayMode(cmd); err != nil {
+			return err
+		}
+		if strings.TrimSpace(devURL) == "" {
+			return dbcli.MissingProjectValue(projectCfg, fmt.Errorf("--%s is required with --%s", generateDevURLFlag, generateReplayFlag))
+		}
+		return nil
+	}
+	if err := validateGenerateIntrospectMode(cmd); err != nil {
+		return err
+	}
+	if dbURL == "" {
+		return dbcli.MissingProjectValue(projectCfg, fmt.Errorf("database URL is required"))
+	}
+	return nil
+}
+
 type generatePriorMigrationOptions struct {
 	migrationsDir string
 	dirFormat     string
@@ -740,20 +765,8 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if _, err := atlasmigrate.ParseQualifier(qualifierValue); err != nil {
 		return err
 	}
-	if replay {
-		if err := validateGenerateReplayMode(cmd); err != nil {
-			return err
-		}
-		if strings.TrimSpace(devURL) == "" {
-			return dbcli.MissingProjectValue(projectCfg, fmt.Errorf("--%s is required with --%s", generateDevURLFlag, generateReplayFlag))
-		}
-	} else {
-		if err := validateGenerateIntrospectMode(cmd); err != nil {
-			return err
-		}
-		if dbURL == "" {
-			return dbcli.MissingProjectValue(projectCfg, fmt.Errorf("database URL is required"))
-		}
+	if err := validateGenerateMode(cmd, projectCfg, devURL, dbURL); err != nil {
+		return err
 	}
 
 	// A `docker://` dev or shadow database is provisioned here, not handed to
