@@ -183,14 +183,17 @@ func newCheckCommand() *cobra.Command {
 // entry, each after separator, and nothing for an entry that sets neither. An
 // argument a reader could not otherwise tell apart from its neighbors is
 // quoted: an empty one, and one holding white space, a quote, a backslash or a
-// character that does not print.
+// character that does not print. The directory is one value, so white space
+// and a backslash, which every Windows path holds, leave it as it is; a quote
+// or a character that does not print, such as a tab or a line break that
+// would split the row, has it quoted.
 func launchDetails(separator string, args []string, directory string) string {
 	var details strings.Builder
 	if len(args) > 0 {
 		words := make([]string, 0, len(args))
 		for _, argument := range args {
 			if argument == "" || strings.ContainsFunc(argument, func(r rune) bool {
-				return unicode.IsSpace(r) || r == '"' || r == '\'' || r == '\\' || !unicode.IsPrint(r)
+				return unicode.IsSpace(r) || r == '\'' || r == '\\' || needsQuoting(r)
 			}) {
 				argument = strconv.Quote(argument)
 			}
@@ -199,9 +202,19 @@ func launchDetails(separator string, args []string, directory string) string {
 		details.WriteString(separator + "args: " + strings.Join(words, " "))
 	}
 	if directory != "" {
+		if strings.ContainsFunc(directory, needsQuoting) {
+			directory = strconv.Quote(directory)
+		}
 		details.WriteString(separator + "working directory: " + directory)
 	}
 	return details.String()
+}
+
+// needsQuoting reports a character that has a launch value quoted wherever it
+// appears: a double quote, which would read as the start of a quoted value,
+// and a character that does not print.
+func needsQuoting(r rune) bool {
+	return r == '"' || !unicode.IsPrint(r)
 }
 
 func writeJSON(command *cobra.Command, value any) error {

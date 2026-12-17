@@ -23,6 +23,11 @@ func launchManifest(c *qt.C, fields string) []byte {
 		string(path) + `,"engines":[{"id":"custom"}]` + fields + `}]}`)
 }
 
+// workingDirectoryMissing is the message of the provider_working_directory_missing
+// diagnostic, as list, check and every command print it.
+const workingDirectoryMissing = "The configured provider working directory was not found, is not a directory, or cannot be entered; " +
+	"create it, let the user running Ptah enter it, or correct the trusted manifest."
+
 func quoted(c *qt.C, value string) string {
 	c.Helper()
 	data, err := json.Marshal(value)
@@ -55,7 +60,6 @@ func TestManifestLaunchOptions_FailurePath(t *testing.T) {
 		{"an argument holding NUL", `,"args":["--config","prod\u0000.yaml"]`, `.*provider "example.org/custom" has a launch argument that holds a NUL byte`},
 		{"arguments that are not an array", `,"args":"--mode read-only"`, `.*cannot unmarshal string.*`},
 		{"a relative working directory", `,"working_directory":"providers/custom"`, `.*provider "example.org/custom" requires an absolute working directory`},
-		{"a working directory holding NUL", `,"working_directory":"/opt/provider\u0000"`, `.*provider "example.org/custom" requires an absolute working directory`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -64,6 +68,15 @@ func TestManifestLaunchOptions_FailurePath(t *testing.T) {
 			c.Assert(config.Providers, qt.HasLen, 0)
 		})
 	}
+}
+
+// The directory is absolute on every platform, so the refusal is the NUL
+// check's and not the absolute-path check's.
+func TestManifestLaunchOptionsRefuseAWorkingDirectoryHoldingNUL(t *testing.T) {
+	c := qt.New(t)
+	config, err := providerconfig.Decode(launchManifest(c, `,"working_directory":`+quoted(c, c.TempDir()+"\x00")))
+	c.Assert(err, qt.ErrorMatches, `.*provider "example.org/custom" has a working directory that holds a NUL byte`)
+	c.Assert(config.Providers, qt.HasLen, 0)
 }
 
 // The manifest is valid, so the absent directory is reported where every
@@ -83,8 +96,7 @@ func TestVerifyRefusesAWorkingDirectoryThatIsNotADirectory(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			diagnostic := diagnosticOf(c, config.Providers[0].Verify("custom"))
 			c.Assert(diagnostic.Code, qt.Equals, "provider_working_directory_missing")
-			c.Assert(diagnostic.Message, qt.Equals,
-				"The configured provider working directory was not found or is not a directory; create it or correct the trusted manifest.")
+			c.Assert(diagnostic.Message, qt.Equals, workingDirectoryMissing)
 		})
 	}
 }

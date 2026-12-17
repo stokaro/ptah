@@ -113,6 +113,12 @@ func TestProviderManifestStartsTheProviderInItsWorkingDirectory(t *testing.T) {
 	c.Assert(report.Provider.SemanticIdentity, qt.Matches, `.*-provider-configuration`)
 	c.Assert(report.Provider.Features, qt.Contains, "database.address-base-directory")
 	layout.assertStopped(c)
+
+	out, stderr, code = executeProviderCLI(c.Context(), []string{"providers", "check", "--provider-config", layout.manifest,
+		"--provider-engine", "fixture"})
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
+	c.Assert(out, qt.Contains, "("+spec.Executable+", args: --config fixture.conf, working directory: "+layout.provider+")")
+	layout.assertStopped(c)
 }
 
 // TestProviderResolvesAndOpensOneDatabaseFromItsWorkingDirectory starts the

@@ -132,13 +132,17 @@ func Decode(data []byte) (Configuration, error) {
 }
 
 // validateLaunch refuses launch options no process can be started with: an
-// argument holding NUL, and a working directory that is not absolute. Whether
-// the directory exists is decided when the provider starts, by Verify.
+// argument or a working directory holding NUL, and a working directory that is
+// not absolute. Whether the directory exists is decided when the provider
+// starts, by Verify.
 func (i Installation) validateLaunch() error {
 	if slices.ContainsFunc(i.Args, func(argument string) bool { return strings.ContainsRune(argument, 0) }) {
 		return fmt.Errorf("provider %q has a launch argument that holds a NUL byte", i.ProviderID)
 	}
-	if directory := i.WorkingDirectory; directory != "" && (!filepath.IsAbs(directory) || strings.ContainsRune(directory, 0)) {
+	if strings.ContainsRune(i.WorkingDirectory, 0) {
+		return fmt.Errorf("provider %q has a working directory that holds a NUL byte", i.ProviderID)
+	}
+	if i.WorkingDirectory != "" && !filepath.IsAbs(i.WorkingDirectory) {
 		return fmt.Errorf("provider %q requires an absolute working directory", i.ProviderID)
 	}
 	return nil

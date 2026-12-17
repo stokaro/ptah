@@ -1004,8 +1004,9 @@ with no arguments.
 
 `working_directory` starts the provider in another absolute directory, for a
 provider that reads its configuration or resources through relative paths. The
-directory must exist when the provider starts. Without the field the provider
-starts in Ptah's working directory.
+directory must exist, and the user running Ptah must be able to enter it, when
+the provider starts. Without the field the provider starts in Ptah's working
+directory.
 
 A relative file address, such as `duckdb://./app.db` for an engine that runs
 inside the provider, names the file next to where you ran `ptah` either way.
@@ -1162,8 +1163,10 @@ installation exists. Each configured entry reports its integrity status and
 `"protocol_status": "not_checked"`. Entries without a digest also report
 `"pin_status": "unpinned"`. Entries with launch options also report `args` and
 `working_directory`; the text output prints them after the executable as
-`args:` and `working directory:`, quoting an argument that holds white space,
-a quote, a backslash or a character that does not print. Listing exits
+`args:` and `working directory:`. It quotes an empty argument and one that
+holds white space, a quote, a backslash or a character that does not print,
+and quotes the directory when it holds a quote or a character that does not
+print, such as a tab or a line break. Listing exits
 successfully after reporting installation failures. Use `providers check` to
 require a usable installation.
 
@@ -1638,10 +1641,10 @@ preserve these fields in `provider_diagnostic`. Installation checks use `diagnos
 | `provider_unknown_engine` | Name an engine from `ptah providers list`. |
 | `provider_disabled` | Enable the intended installation explicitly. |
 | `provider_executable_missing` | Restore the executable or correct its absolute path in the manifest. For a stored provider, run `ptah providers install <engine>`. |
-| `provider_working_directory_missing` | Create the manifest entry's `working_directory`, or correct it. Nothing started. |
+| `provider_working_directory_missing` | Create the manifest entry's `working_directory`, let the user running Ptah enter it, or correct it. Nothing started. |
 | `provider_unreadable` | Check file permissions and ensure the path names a regular file. |
 | `provider_untrusted` | For a manifest entry, verify provenance before accepting a different checksum. For a stored provider, run `ptah providers install <engine>`. |
-| `provider_start_failed` | Check the executable platform and startup environment. |
+| `provider_start_failed` | Check the executable platform and startup environment, and the manifest entry's `args` and `working_directory`. |
 | `provider_start_timeout` | The provider did not finish its handshake within 30 seconds; the message names the provider, its executable and how long it ran. The first start of a new executable can take longer while the system checks it, so run the command again, and if it fails again, run `ptah providers check`. |
 | `provider_incompatible` | Select an artifact with the required identity and contract. For a stored provider whose minimum contract this Ptah does not meet, run `ptah providers install <engine>`. |
 | `provider_identity_mismatch` | Correct the declared engines and aliases after reviewing the artifact. |

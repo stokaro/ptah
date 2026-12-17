@@ -9,9 +9,15 @@ import (
 	"strings"
 )
 
+// workingDirectoryMissing is the message of the provider_working_directory_missing
+// diagnostic.
+const workingDirectoryMissing = "The configured provider working directory was not found, is not a directory, or cannot be entered; " +
+	"create it, let the user running Ptah enter it, or correct the trusted manifest."
+
 // Verify checks the configured file and any pinned digest without executing it,
-// and that a configured working directory is a directory. A matching digest
-// verifies integrity, not the publisher's authenticity.
+// and that a configured working directory is a directory the provider can be
+// started in. A matching digest verifies integrity, not the publisher's
+// authenticity.
 func (i Installation) Verify(engine string) error {
 	_, err := i.verifiedDigest(engine)
 	return err
@@ -42,9 +48,12 @@ func (i Installation) verifiedDigest(engine string) (string, error) {
 		return "", i.Diagnostic(engine, "provider_untrusted", i.origin.untrusted(engine))
 	}
 	if i.WorkingDirectory != "" {
-		if info, err := os.Stat(i.WorkingDirectory); err != nil || !info.IsDir() {
-			return "", i.Diagnostic(engine, "provider_working_directory_missing",
-				"The configured provider working directory was not found or is not a directory; create it or correct the trusted manifest.")
+		// Resolving "." inside the directory needs the permission to enter it
+		// that starting a process there needs, so a directory the provider could
+		// not start in is reported here rather than as a failed start.
+		// filepath.Join would clean the dot away.
+		if info, err := os.Stat(i.WorkingDirectory + string(os.PathSeparator) + "."); err != nil || !info.IsDir() {
+			return "", i.Diagnostic(engine, "provider_working_directory_missing", workingDirectoryMissing)
 		}
 	}
 	return observed, nil
