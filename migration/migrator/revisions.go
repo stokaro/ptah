@@ -4100,7 +4100,7 @@ func (m *Migrator) resumeStatementsOnSession(
 			return fmt.Errorf("failed to record resumed %s %d at statement %d: %w", operation, m.versionText(migration.Version), event.Index, err)
 		}
 		if err := m.executeResumedStatement(ctx, executionConn, migration, direction, event); err != nil {
-			return m.failResumedMigrationDirection(ctx, migration, startedAt, err, event, direction)
+			return m.failResumedMigrationDirection(ctx, migration, startedAt, markedResumeFailure(ctx, err), event, direction)
 		}
 		if err := m.checkpointMigrationRevision(ctx, migration, startedAt, event, direction); err != nil {
 			return fmt.Errorf("failed to record resumed %s %d at statement %d: %w", operation, m.versionText(migration.Version), event.Index, err)

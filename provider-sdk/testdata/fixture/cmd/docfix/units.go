@@ -60,13 +60,19 @@ func (op operation) apply(current *state) error {
 	return nil
 }
 
-// interruption runs the first attempt of a creation the store does not
-// finish answering, and returns why the outcome is unknown. A creation of
-// interruptedName keeps its checkpoint, and one of unrepeatableName commits;
-// any other unit, and a rerun of either, is not interrupted.
+// interruption runs an attempt of a creation the store does not finish
+// answering, and returns why the outcome is unknown. Every attempt of a
+// creation of stalledName keeps its checkpoint. The first attempt of one of
+// interruptedName keeps its checkpoint, and the first of one of
+// unrepeatableName commits; any other unit, and a rerun of either, is not
+// interrupted.
 func (op operation) interruption(current *state) (string, bool) {
 	key := collectionKey(op.owner.GetSchema(), op.owner.GetName())
 	_, exists := current.Collections[key]
+	if op.value.Op == opCreate && !exists && op.owner.GetName() == stalledName {
+		current.Checkpoints[key] = true
+		return "the store stopped answering during the backfill of " + stalledName, true
+	}
 	if op.value.Op != opCreate || exists || current.Checkpoints[key] {
 		return "", false
 	}

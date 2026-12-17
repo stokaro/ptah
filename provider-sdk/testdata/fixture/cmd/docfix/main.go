@@ -56,6 +56,10 @@ const (
 	// fails and the store refuses the rerun as NOT_APPLIED rather than
 	// create it twice.
 	unrepeatableName = "unrepeatable"
+	// stalledName is a collection whose creation the store never finishes
+	// answering: every attempt keeps a checkpoint and answers UNKNOWN, as a
+	// backfill does that outlasts every client sent to finish it.
+	stalledName = "stalled"
 	// blankDescription is a migration description whose files the provider
 	// writes as white space alone, which the SDK's validator accepts, so a
 	// test can watch the host refuse such a file.

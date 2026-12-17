@@ -430,6 +430,17 @@ func markedStatementFailure(ctx context.Context, err error) error {
 	return &markedStatementError{err: err, outcomeUnknown: execoutcome.Unknown(err)}
 }
 
+// markedResumeFailure wraps the failure of a statement a resume marked in
+// flight before it ran it, as markedStatementFailure wraps one a run marked. A
+// failure that leaves the statement's outcome unknown keeps the mark, so no
+// later run reads the statement as one that failed and runs it again.
+func markedResumeFailure(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	return &markedStatementError{err: err, outcomeUnknown: execoutcome.Unknown(err)}
+}
+
 func recordStatementProgressAfter(ctx context.Context, event StatementEvent) error {
 	hooks, _ := ctx.Value(statementProgressRecorderContextKey{}).(statementProgressHooks)
 	if hooks.after == nil {

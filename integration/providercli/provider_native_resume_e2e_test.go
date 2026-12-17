@@ -112,9 +112,10 @@ func TestDocfixMigrationRepair_FailurePath_ADownUnitOfUnknownOutcome(t *testing.
 // TestDocfixMigrationRepair_FailurePath_AUnitOfUnknownOutcome runs what may
 // follow a unit of unknown outcome. A resume from the unit reaches the
 // provider, which refuses a rerun that would create the collection twice and
-// says why. Every other way on is refused before the provider is asked: a
-// retry by up, a repair that records the migration applied, and a resume
-// from another unit.
+// says why, or loses the answer again, which leaves the revision of unknown
+// outcome rather than failed. Every other way on is refused before the
+// provider is asked: a retry by up, a repair that records the migration
+// applied, and a resume from another unit.
 func TestDocfixMigrationRepair_FailurePath_AUnitOfUnknownOutcome(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -131,6 +132,14 @@ func TestDocfixMigrationRepair_FailurePath_AUnitOfUnknownOutcome(t *testing.T) {
 			wantErr:         "provider execution: NOT_APPLIED (0 units confirmed applied): collection unrepeatable exists",
 			wantCollections: []string{"before=1", "unrepeatable=7"},
 			wantRevisions:   []string{"1:FAILED:UP"},
+		},
+		{
+			name:            "a rerun whose outcome is unknown again",
+			collection:      "stalled",
+			args:            []string{"repair", "--version", "1", "--resume-from", "2"},
+			wantErr:         "UNKNOWN (0 units confirmed applied): the store stopped answering during the backfill of stalled",
+			wantCollections: []string{"before=1"},
+			wantRevisions:   []string{"1:PENDING:UP"},
 		},
 		{
 			name:       "a retry by up",
