@@ -56,6 +56,9 @@ type unitsOwner struct {
 	// formats are the native migration formats the engine declares; a body
 	// of one splits by toyNativeSplit.
 	formats []string
+	// writes are the revision rows written outside a transaction, as
+	// state/direction/applied/checksum.
+	writes []string
 }
 
 // timeoutOf is the statement timeout an execution carries to its provider.
@@ -179,6 +182,9 @@ func (h unitsHistory) Read(ctx context.Context, table dbschema.HistoryTable) (db
 func (h unitsHistory) CompareAndSwap(ctx context.Context, table dbschema.HistoryTable, expected, replacement *dbschema.HistoryRecord) error {
 	if replacement != nil && replacement.Error != "" {
 		h.owner.calls = append(h.owner.calls, fmt.Sprintf("mark %d", replacement.Applied))
+	}
+	if replacement != nil {
+		h.owner.writes = append(h.owner.writes, fmt.Sprintf("%s/%s/%d/%s", replacement.State, replacement.Direction, replacement.Applied, replacement.Checksum))
 	}
 	return metadataHistory{h.owner.metadataSession}.CompareAndSwap(ctx, table, expected, replacement)
 }

@@ -131,6 +131,25 @@ func TestNativeMigrations_HappyPath_RollBack(t *testing.T) {
 	c.Assert(owner.applied[len(owner.applied)-1], qt.Equals, "drop users")
 }
 
+// A rollback opens its revision with the checksum of the down file's bytes,
+// which a run that stops before its first unit leaves as the row's
+// checksum, and the unit's in-flight mark keeps it; the checkpoint after the
+// unit carries the hash of the units applied.
+func TestNativeMigrations_HappyPath_ARollBackOpensWithTheDownFile(t *testing.T) {
+	c := qt.New(t)
+	owner := newNativeOwner()
+	runner := nativeRunner(c, owner, nativeUp, nativeDown)
+	c.Assert(runner.MigrateUp(c.Context()), qt.IsNil)
+	owner.writes = nil
+
+	c.Assert(runner.MigrateDown(c.Context()), qt.IsNil)
+
+	sum := sha256.Sum256([]byte(nativeDown))
+	c.Assert(owner.writes, qt.HasLen, 3)
+	c.Assert(owner.writes[:2], qt.DeepEquals, []string{"pending/down/0/" + hex.EncodeToString(sum[:]), "pending/down/0/" + hex.EncodeToString(sum[:])})
+	c.Assert(owner.writes[2], qt.Matches, `pending/down/1/partial:h1:.+`)
+}
+
 // A unit the engine refuses stops the run, names the unit by its source and
 // records it as the failing statement, with the units before it applied.
 func TestNativeMigrations_FailurePath_AUnitFails(t *testing.T) {
