@@ -2530,7 +2530,7 @@ func (m *Migrator) beginRollbackRevision(
 		0,
 		m.migrationStatementCount(migration.body(MigrationDirectionDown)),
 		0,
-		migrationChecksum(migration.DownSQL),
+		migrationChecksum(migration.body(MigrationDirectionDown).Text),
 		migration.Version,
 	)
 }
