@@ -19,8 +19,8 @@ a render returns native units, and `Execute` runs a unit whose body is an
 `Envelope`. MongoDB is the engine that needs it: a collection, its validator
 and its indexes are documents, and no statement creates them.
 
-Three parts of the contract still assume SQL, and each one stops such an
-engine before it reaches a database:
+Where the contract still assumes SQL, it stops such an engine before the
+engine reaches a database:
 
 - the conformance suite requires `sql.analyze` of every provider by default,
   so a provider whose engine has no statement to analyze cannot pass it;
@@ -63,8 +63,10 @@ two-way feature `source.hcl-numbers`. The provider lists it beside
 attribute. A host that does not list the feature receives no claim that holds
 one, and a model only those claims named loses HCL from its source formats: the
 host then reads none of that model's HCL, rather than its blocks without their
-numbers. Both transport boundaries refuse a fragment whose `NUMBER` attribute
-carries anything but a number.
+numbers. HCL numbers extend HCL claims, so a host that lists the feature
+without `source.hcl` negotiates neither. Both transport boundaries refuse a
+fragment whose `NUMBER` attribute carries anything but a number, whether the
+claim's own fragment or an index-kind fragment that reads the attribute.
 
 ### Engine-declared migration formats
 
@@ -73,9 +75,11 @@ An engine names the formats of its migration files in
 which requires `units.migration-split`. A format is its file-name extension,
 the suffix after `.up.` or `.down.`, such as `mongodb.json`. An extension is
 lower-case letters and digits in dot-separated segments, is declared once per
-engine, is not `sql` and does not end in `.sql`, since the host's discovery of
-SQL files would read such a file too, and holds no `up` or `down` segment, so
-a file name states its direction once. An engine declares formats exactly when
+engine, and holds no `up` or `down` segment, so a file name states its
+direction once. Its last segment is none of those the host reads in a
+migration directory for itself: `sql` for the SQL form, `yaml` and `yml` for
+migration tests, and `hcl` for Atlas tests and schema files. A file of the
+format then never reads as one of them. An engine declares formats exactly when
 it lists the feature, and a host that does not list both features receives
 neither the feature nor the formats.
 
@@ -107,10 +111,10 @@ keeps compiling; the validators enforce that a unit holds one body.
 ### EncodeMigration and the round trip
 
 `EncodeMigration` writes a file. The host sends an engine, a declared format,
-a direction, a description of one line or none, and the plan's units in order, each with
-SQL or a native body. The provider returns the complete body as UTF-8 text,
-which the host writes byte for byte, or a refusal: an optional change ID of a
-unit in the request and a one-line reason, with no body.
+a direction, a description of one line or none, and the plan's units in order,
+each with SQL or a native body. The provider returns the complete body as
+UTF-8 text, which the host writes byte for byte, or a refusal: an optional
+change ID of a unit in the request and a one-line reason, with no body.
 
 One law binds the two calls: `SplitMigration` of an encoded body, with the
 format it was encoded in, returns units equal to the encoded ones, in order.
@@ -120,7 +124,8 @@ encode a unit it cannot write back unchanged, such as a payload that is not in
 its canonical form. A file of no units obeys it too, and the conformance check
 `migrations.formats` encodes one for each declared format and direction,
 requires the same body from every call and process, and requires its split to
-hold no unit.
+hold no unit. The suite also splits back the body of each configured
+`EncodeMigration` call, so a split that loses units fails it.
 
 ### Preconditions travel inside the native payload
 

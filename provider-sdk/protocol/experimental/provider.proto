@@ -259,9 +259,10 @@ message Engine {
   // 26.5.
   EngineRounding rounding = 31;
   // The formats of the engine's own versioned migration files, beside the
-  // SQL form every engine has. Non-empty exactly when the engine lists
-  // units.migration-format, and sent only to a host that lists it. Contract
-  // 26.8.
+  // SQL form, which a request names with the empty format. Non-empty exactly
+  // when the engine lists units.migration-format, and sent only to a host
+  // that lists both units.migration-format and units.migration-split.
+  // Contract 26.8.
   repeated MigrationFormat migration_formats = 32;
 }
 // MigrationFormat is a format of versioned migration files the engine's
@@ -271,9 +272,11 @@ message Engine {
 // units.migration-format.
 message MigrationFormat {
   // The file-name suffix after ".up." or ".down.", such as "mongodb.json":
-  // segments of lower-case ASCII letters and digits joined by single dots.
-  // It is never "sql" and never ends in ".sql", and an engine declares it
-  // once.
+  // segments of lower-case ASCII letters and digits joined by single dots,
+  // none of them "up" or "down", so a file name states its direction once.
+  // The last segment is none of "sql", "yaml", "yml" and "hcl", which the
+  // host reads in a migration directory for itself: the SQL form, migration
+  // tests, and Atlas tests and schema files. An engine declares it once.
   string extension = 1;
 }
 // EnumColumns is how an engine builds a column a source declares as an enum:

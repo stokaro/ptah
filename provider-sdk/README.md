@@ -2875,18 +2875,21 @@ holds no `TABLE_PLATFORM` claim and the same models.
 
 [ADR 0126](../docs/adr/0126-an-engine-without-sql-owns-its-migration-files.md)
 decides this kind. `source.hcl-numbers` adds the `NUMBER` kind to
-`HCLSourceAttribute`: an attribute whose value is an HCL number, at any site and
-on a child. The host evaluates the expression and sends the value as
-`SourceValue.number`, the exact decimal text of the number in JSON number
-syntax, never a rounded double. A null value reads as if the attribute were
-absent, and the host sends no entry for it. Both transport boundaries refuse a
-fragment whose `NUMBER` attribute carries anything but a number.
+`HCLSourceAttribute`: an attribute whose value is an HCL number, at any site
+but a table's platform group, which reads only strings, and on a child. The
+host evaluates the expression and sends the value as `SourceValue.number`, the
+exact decimal text of the number in JSON number syntax, never a rounded
+double. A null value reads as if the attribute were absent, and the host sends
+no entry for it. Both transport boundaries refuse a fragment whose `NUMBER`
+attribute carries anything but a number, on the claim's own fragment and on an
+index-kind fragment that reads the attribute of an `INDEX_ATTRIBUTES` claim.
 
 The provider and each engine that declares such an attribute list the feature,
 beside `source.hcl`. Without it negotiated, the description the host receives
 holds no claim with a `NUMBER` attribute, and a model whose every HCL claim
 held one drops HCL from its source formats, as a model left with no YAML claim
-drops YAML without `source.entry-keys`. A provider whose engine cannot read its
+drops YAML without `source.entry-keys`. A host that lists the feature without
+`source.hcl` negotiates neither. A provider whose engine cannot read its
 documents without the numbers sets its minimum contract to 26.8.
 
 ## Index kinds
@@ -4334,11 +4337,14 @@ features negotiated, the description the host receives declares no format.
 
 `Engine.migration_formats` names each format by its `extension`: the file-name
 suffix after `.up.` or `.down.`, such as `mongodb.json` in
-`000001_create_users.up.mongodb.json`. It is segments of lower-case ASCII
-letters and digits joined by single dots, never `sql`, never ending in `.sql`,
-with no segment `up` or `down`, and an engine declares it once. The format's
-version, if it has one, lives in the file; the host hashes the bytes and leaves
-their syntax to the provider.
+`0000000001_create_users.up.mongodb.json`. It is segments of lower-case ASCII
+letters and digits joined by single dots, with no segment `up` or `down`, and
+an engine declares it once. Its last segment is none of `sql`, `yaml`, `yml`
+and `hcl`, which the host reads in a migration directory for itself: `sql` is
+the SQL form, `.yaml` and `.yml` files hold migration tests, and `.hcl` files
+hold Atlas tests (`.test.hcl`) or a schema. The format's version, if it has
+one, lives in the file; the host hashes the bytes and leaves their syntax to
+the provider.
 
 `EncodeMigration` writes one file. The request names the engine, a declared
 format and a direction, `UP` or `DOWN`, and carries the migration's description
@@ -4362,7 +4368,8 @@ returns no refusal and a unit for each encoded unit, in order, with the same
 SQL text or a native envelope equal to the encoded one.
 `provider.ValidateMigrationRoundTrip` checks it for a request and the split of
 the body it encoded; a provider's tests call it, and so does the conformance
-suite for a file of no units.
+suite, for a file of no units and for each configured `EncodeMigration` call
+that returns a body.
 
 A precondition of a unit, such as the identifier of the object it changes or
 the server version it was planned against, travels inside the native payload.

@@ -5180,9 +5180,10 @@ type Engine struct {
 	// 26.5.
 	Rounding *EngineRounding `protobuf:"bytes,31,opt,name=rounding,proto3" json:"rounding,omitempty"`
 	// The formats of the engine's own versioned migration files, beside the
-	// SQL form every engine has. Non-empty exactly when the engine lists
-	// units.migration-format, and sent only to a host that lists it. Contract
-	// 26.8.
+	// SQL form, which a request names with the empty format. Non-empty exactly
+	// when the engine lists units.migration-format, and sent only to a host
+	// that lists both units.migration-format and units.migration-split.
+	// Contract 26.8.
 	MigrationFormats []*MigrationFormat `protobuf:"bytes,32,rep,name=migration_formats,json=migrationFormats,proto3" json:"migration_formats,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
@@ -5450,9 +5451,11 @@ func (x *Engine) GetMigrationFormats() []*MigrationFormat {
 type MigrationFormat struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The file-name suffix after ".up." or ".down.", such as "mongodb.json":
-	// segments of lower-case ASCII letters and digits joined by single dots.
-	// It is never "sql" and never ends in ".sql", and an engine declares it
-	// once.
+	// segments of lower-case ASCII letters and digits joined by single dots,
+	// none of them "up" or "down", so a file name states its direction once.
+	// The last segment is none of "sql", "yaml", "yml" and "hcl", which the
+	// host reads in a migration directory for itself: the SQL form, migration
+	// tests, and Atlas tests and schema files. An engine declares it once.
 	Extension     string `protobuf:"bytes,1,opt,name=extension,proto3" json:"extension,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
