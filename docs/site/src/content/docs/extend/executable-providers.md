@@ -1507,8 +1507,9 @@ Whether unit 2 of 3 took effect is unknown, and nothing after it ran. The provid
 The repair sends unit 2 again. The provider continues it, for example from a
 checkpoint of its backfill, and the rest of the file runs; or it refuses the
 unit as not applied, because its precondition no longer holds, and the repair
-reports the provider's reason. A provider refuses any rerun that could repeat
-an effect. The repair refuses a resume from another unit, and
+reports the provider's reason. When the answer is lost again, the revision
+stays of unknown outcome, with the new reason. A provider refuses any rerun
+that could repeat an effect. The repair refuses a resume from another unit, and
 `migrations up --allow-dirty` resumes no migration of unknown outcome: for one
 of the engine's format it names the repair. A SQL statement of unknown outcome
 is still reconciled by hand, as [Apply](../../versioned/apply/) describes.
