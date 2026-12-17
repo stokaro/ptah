@@ -44,6 +44,11 @@ const (
 	revisionWriteTimeout         = 10 * time.Second
 	atlasIdentityCollationBlock  = 200
 	unknownStatementOutcomeError = "statement execution outcome is unknown after process interruption"
+	// providerUnknownOutcomePrefix begins the error of a row whose unit the
+	// provider answered with an unknown outcome and a reason; the reason
+	// follows it. It replaces the in-flight mark and says the same thing,
+	// with the provider's reason.
+	providerUnknownOutcomePrefix = "the provider cannot tell whether the unit took effect: "
 )
 
 // MigrationRevision records one row from the migration metadata table.
@@ -162,7 +167,15 @@ func (r MigrationRevision) RollbackLeftUnknown() bool {
 // unknownOutcomeRecorded reports whether a row's error says the row cannot tell
 // how far the migration got, in either of the two ways it can say so.
 func unknownOutcomeRecorded(recorded string) bool {
-	return recorded == unknownStatementOutcomeError || recorded == rollbackLeftUnknownError
+	return inFlightOutcomeUnknown(recorded) || recorded == rollbackLeftUnknownError
+}
+
+// inFlightOutcomeUnknown reports whether a row's error says one statement or
+// unit was in flight and nobody knows whether it took effect: the mark the
+// migrator writes before it runs one, or the provider's reason that replaced
+// the mark when the provider answered with an unknown outcome.
+func inFlightOutcomeUnknown(recorded string) bool {
+	return recorded == unknownStatementOutcomeError || strings.HasPrefix(recorded, providerUnknownOutcomePrefix)
 }
 
 // DirtyMigrationError reports that a previous migration run left a dirty row.
@@ -1800,7 +1813,7 @@ func resumeStatementFor(
 			version: revision.VersionLabel(), runner: runner, selection: selection, surface: surface,
 		}
 	}
-	if revision.Error == unknownStatementOutcomeError {
+	if inFlightOutcomeUnknown(revision.Error) {
 		return 0, &unknownOutcomeError{
 			version: revision.VersionLabel(), statement: revision.Applied + 1, runner: runner, selection: selection,
 			surface: surface,
@@ -2580,7 +2593,7 @@ func (m *Migrator) failMigrationRevisionWithMode(
 	// so replacing that marker with an ordinary failure would make the next retry
 	// replay SQL whose outcome is unknowable.
 	if preservesUnknownStatementOutcome(ctx, failure, txMode) {
-		return nil
+		return m.recordProviderUnknownReason(ctx, migration, failure)
 	}
 	recordCtx, cancelRecord := durableRevisionWriteContext(ctx)
 	defer cancelRecord()

@@ -51,6 +51,7 @@ func (op operation) apply(current *state) error {
 	switch op.value.Op {
 	case opCreate:
 		current.Collections[key] = &collection{Schema: op.owner.GetSchema(), Name: op.owner.GetName(), Capacity: *op.value.Capacity}
+		delete(current.Checkpoints, key)
 	case opResize:
 		stored.Capacity = *op.value.Capacity
 	case opDrop:
@@ -59,8 +60,35 @@ func (op operation) apply(current *state) error {
 	return nil
 }
 
+// interruption runs the first attempt of a creation the store does not
+// finish answering, and returns why the outcome is unknown. A creation of
+// interruptedName keeps its checkpoint, and one of unrepeatableName commits;
+// any other unit, and a rerun of either, is not interrupted.
+func (op operation) interruption(current *state) (string, bool) {
+	key := collectionKey(op.owner.GetSchema(), op.owner.GetName())
+	_, exists := current.Collections[key]
+	if op.value.Op != opCreate || exists || current.Checkpoints[key] {
+		return "", false
+	}
+	switch op.owner.GetName() {
+	case interruptedName:
+		current.Checkpoints[key] = true
+		return "the store stopped answering during the backfill of " + interruptedName + ", which keeps a checkpoint to continue from", true
+	case unrepeatableName:
+		if err := op.apply(current); err != nil {
+			return "", false
+		}
+		return "the store stopped answering after it created " + unrepeatableName, true
+	}
+	return "", false
+}
+
 // Execute runs the units in order. Each unit applies whole or not at all;
 // the units before a refused one stay applied, and the reply says how many.
+// A result that is not APPLIED gives its reason as a diagnostic, which the
+// fixture writes itself and which quotes no value.
+// A unit the store stops answering on, see [operation.interruption], ends
+// the call with an UNKNOWN outcome that names the reason.
 func (o *documentOwner) Execute(ctx context.Context, request *protocol.ExecuteRequest) (*protocol.Execution, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -83,10 +111,18 @@ func (o *documentOwner) Execute(ctx context.Context, request *protocol.ExecuteRe
 			break
 		}
 		op, err := operationOf(unit)
-		if err == nil {
-			err = op.apply(changed)
+		if err != nil {
+			refused = err
+			break
 		}
-		if refused = err; refused != nil {
+		if reason, interrupted := op.interruption(changed); interrupted {
+			if err := commit(changed); err != nil {
+				return &protocol.Execution{Outcome: protocol.Execution_UNKNOWN, Message: err.Error()}, nil
+			}
+			return &protocol.Execution{Outcome: protocol.Execution_UNKNOWN, AppliedCount: applied, Message: reason,
+				Diagnostic: &protocol.ProviderDiagnostic{Reason: reason}}, nil
+		}
+		if refused = op.apply(changed); refused != nil {
 			break
 		}
 		applied++
@@ -100,9 +136,11 @@ func (o *documentOwner) Execute(ctx context.Context, request *protocol.ExecuteRe
 	case refused == nil:
 		return &protocol.Execution{Outcome: protocol.Execution_APPLIED, AppliedCount: applied}, nil
 	case applied == 0:
-		return &protocol.Execution{Outcome: protocol.Execution_NOT_APPLIED, Message: refused.Error()}, nil
+		return &protocol.Execution{Outcome: protocol.Execution_NOT_APPLIED, Message: refused.Error(),
+			Diagnostic: &protocol.ProviderDiagnostic{Reason: refused.Error()}}, nil
 	default:
-		return &protocol.Execution{Outcome: protocol.Execution_PARTIAL, AppliedCount: applied, Message: refused.Error()}, nil
+		return &protocol.Execution{Outcome: protocol.Execution_PARTIAL, AppliedCount: applied, Message: refused.Error(),
+			Diagnostic: &protocol.ProviderDiagnostic{Reason: refused.Error()}}, nil
 	}
 }
 

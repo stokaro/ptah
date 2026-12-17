@@ -6280,7 +6280,8 @@ references. A transaction that dispatched a failed execution cannot commit;
 rollback remains available.
 
 `dbschema.UnitExecutionError` records `Applied` and `Total` for a dispatched
-batch. The prefix is acknowledged inside the selected transaction and does not
+batch, and `Reason`, the provider's own reason for the outcome when it gave
+one. The prefix is acknowledged inside the selected transaction and does not
 prove commit. `Unwrap` retains cancellation and `ptaherr.ErrOutcomeUnknown`.
 Unconfirmed operations may have taken effect. Neither this error nor a
 confirmed prefix authorizes replay.

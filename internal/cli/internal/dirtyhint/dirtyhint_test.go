@@ -27,6 +27,20 @@ func TestRecovery(t *testing.T) {
 		want            string
 	}{
 		{
+			name:    "the provider could not tell whether a SQL statement took effect",
+			dialect: "postgres",
+			revision: migrator.MigrationRevision{
+				Version: 2,
+				Applied: 0,
+				Total:   3,
+				Error:   "the provider cannot tell whether the unit took effect: the server stopped answering",
+			},
+			want: "The run was interrupted while statement 1 of 3 was executing, so whether it " +
+				"committed was never recorded, and nothing after it ran. Inspect the database and " +
+				"apply what is missing, then run 'ptah migrations repair --version 2 --force' to record " +
+				"the migration applied -- rerunning it could repeat the statement that committed.",
+		},
+		{
 			name:    "a statement was in flight",
 			dialect: "postgres",
 			revision: migrator.MigrationRevision{

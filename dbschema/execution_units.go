@@ -35,10 +35,14 @@ type UnitInputPreparer interface {
 // Applied confirms execution within the selected transaction, not its commit.
 // Unconfirmed units may have taken effect; this error never authorizes retry.
 // Err retains outcome uncertainty through core/ptaherr.ErrOutcomeUnknown.
+// Reason is the provider's own reason for the outcome, when it gave one; the
+// provider writes it to quote no statement text, value or address, and it is
+// empty otherwise.
 type UnitExecutionError struct {
 	Err     error
 	Applied int
 	Total   int
+	Reason  string
 }
 
 // Error reports progress without including SQL, native payloads, or addresses.

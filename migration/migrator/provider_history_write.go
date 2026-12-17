@@ -111,7 +111,7 @@ func (m *Migrator) beginProviderRevision(ctx context.Context, conn *dbschema.Dat
 
 func (m *Migrator) restartProviderRevision(ctx context.Context, conn *dbschema.DatabaseConnection, migration *Migration, startedAt time.Time, applied int) (bool, error) {
 	return m.editProviderRevision(ctx, conn, migration, func(record *dbschema.HistoryRecord) error {
-		if m.providerRecordState(*record) == migrationStateApplied || record.Error == unknownStatementOutcomeError {
+		if m.providerRecordState(*record) == migrationStateApplied || inFlightOutcomeUnknown(record.Error) {
 			return fmt.Errorf("provider history revision %s changed before retry; inspect durable state", record.Version)
 		}
 		pending, err := m.pendingProviderRevision(migration, startedAt, applied)
@@ -177,6 +177,27 @@ func (m *Migrator) beginProviderRollback(ctx context.Context, migration *Migrati
 		}
 		return nil
 	})
+}
+
+// recordProviderUnknownReason writes the provider's reason for a unit of
+// unknown outcome over the in-flight mark the row kept, so the row says why
+// the outcome is unknown and stays a row of unknown outcome. A failure that
+// carries no reason, and a row of a revision table, keep the mark as it is:
+// only a provider gives a reason, and it gives it through its history.
+func (m *Migrator) recordProviderUnknownReason(ctx context.Context, migration *Migration, failure error) error {
+	unit, ok := errors.AsType[*dbschema.UnitExecutionError](failure)
+	if !ok || strings.TrimSpace(unit.Reason) == "" {
+		return nil
+	}
+	recordCtx, cancelRecord := durableRevisionWriteContext(ctx)
+	defer cancelRecord()
+	_, err := m.editProviderRevision(recordCtx, m.conn, migration, func(record *dbschema.HistoryRecord) error {
+		if record.Error == unknownStatementOutcomeError {
+			record.Error = providerUnknownOutcomePrefix + revisiontext.ValidUTF8(strings.TrimSpace(unit.Reason))
+		}
+		return nil
+	})
+	return err
 }
 
 func (m *Migrator) failProviderRevision(ctx context.Context, failed failedRevision, applied int, txMode MigrationTxMode) (bool, error) {

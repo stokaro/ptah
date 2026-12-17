@@ -30,18 +30,24 @@ type collection struct {
 	Capacity int64  `json:"capacity"`
 }
 
-// state is the whole database: its collections by schema and name, and the
+// state is the whole database: its collections by schema and name, the
+// checkpoints of creations an interrupted attempt left half done, and the
 // revision histories the host keeps in it, each revision in the Protobuf JSON
 // mapping.
 type state struct {
 	Collections map[string]*collection       `json:"collections"`
+	Checkpoints map[string]bool              `json:"checkpoints,omitempty"`
 	Histories   map[string][]json.RawMessage `json:"histories,omitempty"`
 }
 
 func collectionKey(schema, name string) string { return schema + "\x00" + name }
 
 func (s *state) clone() *state {
-	cloned := &state{Collections: make(map[string]*collection, len(s.Collections)), Histories: make(map[string][]json.RawMessage, len(s.Histories))}
+	cloned := &state{Collections: make(map[string]*collection, len(s.Collections)), Checkpoints: maps.Clone(s.Checkpoints),
+		Histories: make(map[string][]json.RawMessage, len(s.Histories))}
+	if cloned.Checkpoints == nil {
+		cloned.Checkpoints = make(map[string]bool)
+	}
 	for key, stored := range s.Collections {
 		copied := *stored
 		cloned.Collections[key] = &copied

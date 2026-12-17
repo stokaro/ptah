@@ -46,6 +46,16 @@ const (
 	// unwritableName is a collection the engine runs but its migration
 	// format cannot hold, so a test can watch a generation refused.
 	unwritableName = "unwritable"
+	// interruptedName is a collection whose creation the store takes in two
+	// steps with a checkpoint between them. The first attempt keeps the
+	// checkpoint and answers UNKNOWN, as a backfill does when its client is
+	// killed; a rerun continues from the checkpoint.
+	interruptedName = "interrupted"
+	// unrepeatableName is a collection whose first creation commits and
+	// answers UNKNOWN. A rerun finds the collection, so its precondition
+	// fails and the store refuses the rerun as NOT_APPLIED rather than
+	// create it twice.
+	unrepeatableName = "unrepeatable"
 	// blankDescription is a migration description whose files the provider
 	// writes as white space alone, which the SDK's validator accepts, so a
 	// test can watch the host refuse such a file.
@@ -114,7 +124,8 @@ func engineFeatures() []string {
 
 func description() *protocol.Description {
 	features := append([]string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature, provider.NormalizeValuesFeature,
-		provider.DecodeSourceFeature, provider.ConvertValuesFeature, provider.CompareModelsFeature, provider.PlanFeaturesFeature}, engineFeatures()...)
+		provider.DecodeSourceFeature, provider.ConvertValuesFeature, provider.CompareModelsFeature, provider.PlanFeaturesFeature,
+		provider.ErrorReasonsFeature}, engineFeatures()...)
 	return &protocol.Description{Revision: provider.Revision, ProviderId: providerID, Version: "1.0.0", SemanticIdentity: "docfix-1", Features: features,
 		Engines: []*protocol.Engine{{
 			Id: engineID, Features: engineFeatures(), Identifiers: identifierRules(), ValueModels: valueModels(),
