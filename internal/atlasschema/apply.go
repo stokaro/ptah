@@ -683,13 +683,19 @@ func computeApplyPlan(
 		return applyComputation{}, err
 	}
 	current := opts.baseline.WithoutEnvironment(read.current, devclean.DeclaredEnvironment(desired))
-	declared, err := goschematodb.ToDBSchema(ctx, desired, conn.Info().Dialect, opts.Runtime)
-	if err != nil {
-		return applyComputation{}, err
-	}
-	current, err = opts.baseline.WithoutStartingPoint(ctx, current, declared, defaultSchemaOf(conn.Info()), opts.Runtime.Selections())
-	if err != nil {
-		return applyComputation{}, err
+	// Only a database a rehearsal returns to a starting point reads the
+	// declaration as a database. An engine whose provider converts observed
+	// values to desired ones only refuses that conversion, so a plan against
+	// any other database must not ask for it.
+	if opts.baseline.StartingPoint() != nil {
+		declared, err := goschematodb.ToDBSchema(ctx, desired, conn.Info().Dialect, opts.Runtime)
+		if err != nil {
+			return applyComputation{}, err
+		}
+		current, err = opts.baseline.WithoutStartingPoint(ctx, current, declared, defaultSchemaOf(conn.Info()), opts.Runtime.Selections())
+		if err != nil {
+			return applyComputation{}, err
+		}
 	}
 	if err := validateCurrentApplyState(ctx, conn, current, read.readScope, opts); err != nil {
 		return applyComputation{}, err
