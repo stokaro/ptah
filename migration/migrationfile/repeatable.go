@@ -111,11 +111,7 @@ func RepeatableFileName(identity string) string {
 // repeatable name and two identities that differ only in letter case, which a
 // case-insensitive filesystem or collation could not tell apart.
 func DiscoverRepeatables(fsys fs.FS, format DirFormat) ([]RepeatableFile, error) {
-	discovered, err := discover(fsys, format, rReadAsAtlas)
-	if err != nil {
-		return nil, err
-	}
-	return discovered.repeatables, nil
+	return Reading{Format: format}.DiscoverRepeatables(fsys)
 }
 
 // DiscoverAtlasRepeatables walks fsys as a directory in the Atlas format and
@@ -132,7 +128,7 @@ func DiscoverRepeatables(fsys fs.FS, format DirFormat) ([]RepeatableFile, error)
 // than read as a version or left out. Other names that start with R, such as
 // 1R_name.sql, keep their Atlas reading.
 func DiscoverAtlasRepeatables(fsys fs.FS) ([]File, []RepeatableFile, error) {
-	discovered, err := discover(fsys, DirFormatAtlas, rReadAsRepeatable)
+	discovered, err := discover(fsys, Reading{Format: DirFormatAtlas}, rReadAsRepeatable)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -55,8 +55,14 @@ type File struct {
 	// Direction is "up" or "down". An Atlas name without a direction suffix
 	// is "up".
 	Direction string
-	// Extension is the ".sql" suffix the name carried, dot included.
+	// Extension is the suffix the name carries after its direction, dot
+	// included: ".sql", or a native format's, such as ".docfix.json".
 	Extension string
+	// MigrationFormat is the native migration format the file is written in,
+	// its extension without the leading dot, such as "docfix.json". It is
+	// empty for a SQL file. Only a reading that accepts the format returns
+	// such a file; see [Reading].
+	MigrationFormat string
 	// Format records which naming family parsed the name: [DirFormatPtah] or
 	// [DirFormatAtlas], never [DirFormatAuto].
 	Format               DirFormat

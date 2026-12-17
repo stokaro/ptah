@@ -40,12 +40,12 @@ import (
 // In a directory read in the Ptah format, a file named R__<identity>.sql is a
 // repeatable migration, which [DiscoverRepeatables] returns and this function
 // leaves out.
+//
+// Discover reads no native migration format: a file with the shape of a
+// versioned migration and an extension other than .sql refuses the directory.
+// [Reading.Discover] reads the formats an engine declares.
 func Discover(fsys fs.FS, format DirFormat) ([]File, error) {
-	discovered, err := discover(fsys, format, rReadAsAtlas)
-	if err != nil {
-		return nil, err
-	}
-	return discovered.files, nil
+	return Reading{Format: format}.Discover(fsys)
 }
 
 // rReading is what a walk makes of a file named R__<identity>.sql in a
@@ -157,20 +157,35 @@ func classifySQLFiles(sqlFiles []string, parseAtlas func(string) (*File, error))
 // the repeatable files of a directory are always read under the same format and
 // the same atlas.sum narrowing. reading says what a file that claims the
 // repeatable prefix is under the Atlas format.
-func discover(fsys fs.FS, format DirFormat, reading rReading) (discovered, error) {
+func discover(fsys fs.FS, read Reading, reading rReading) (discovered, error) {
 	atlasRepeatables := reading == rReadAsRepeatable
-	format, err := normalizeDirFormat(format)
+	format, err := normalizeDirFormat(read.Format)
 	if err != nil {
 		return discovered{}, err
 	}
 
-	sqlFiles, hasAtlasSum, err := walkSQLFiles(fsys)
+	sqlFiles, nativeCandidates, hasAtlasSum, err := walkSQLFiles(fsys)
 	if err != nil {
 		return discovered{}, err
 	}
 
 	if atlasSumGovernsSelection(format, hasAtlasSum) {
 		sqlFiles = retainAtlasSumCovered(sqlFiles)
+	}
+	// A native file is never read in a directory Atlas governs, whatever the
+	// reading accepts, and one of a format the reading does not accept is
+	// refused rather than left out.
+	var nativeFiles []File
+	if format == DirFormatAtlas || atlasSumGovernsSelection(format, hasAtlasSum) {
+		if err := refuseAtlasNativeFiles(nativeCandidates); err != nil {
+			return discovered{}, err
+		}
+	} else {
+		var unclaimed []string
+		nativeFiles, unclaimed = classifyNativeFiles(nativeCandidates, read)
+		if err := refuseUnclaimedFiles(unclaimed, read); err != nil {
+			return discovered{}, err
+		}
 	}
 
 	// The Atlas reading of a file name: none under the Ptah format, strict
@@ -189,6 +204,7 @@ func discover(fsys fs.FS, format DirFormat, reading rReading) (discovered, error
 		versioned = withoutRepeatableClaims(sqlFiles)
 	}
 	ptahFiles, atlasFiles := classifySQLFiles(versioned, parseAtlas)
+	ptahFiles = append(ptahFiles, nativeFiles...)
 	files := selectFiles(format, ptahFiles, atlasFiles)
 	var repeatables []RepeatableFile
 	if atlasRepeatables || readsRepeatables(format, ptahFiles) {
@@ -217,14 +233,18 @@ func discover(fsys fs.FS, format DirFormat, reading rReading) (discovered, error
 	if err := refuseDuplicatePtahFiles(files); err != nil {
 		return discovered{}, err
 	}
+	if err := refuseMixedFormats(files); err != nil {
+		return discovered{}, err
+	}
 	sortDiscovered(files)
 	assignOrderKeys(files)
 	return discovered{files: files, repeatables: repeatables}, nil
 }
 
-// walkSQLFiles lists the SQL files under fsys, and reports whether the
-// directory holds atlas.sum at its top level.
-func walkSQLFiles(fsys fs.FS) (sqlFiles []string, hasAtlasSum bool, err error) {
+// walkSQLFiles lists the SQL files under fsys and the other files whose names
+// have the shape of a versioned migration of a native format, and reports
+// whether the directory holds atlas.sum at its top level.
+func walkSQLFiles(fsys fs.FS) (sqlFiles, nativeCandidates []string, hasAtlasSum bool, err error) {
 	err = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -251,15 +271,18 @@ func walkSQLFiles(fsys fs.FS) (sqlFiles []string, hasAtlasSum bool, err error) {
 			return nil
 		}
 		if !strings.EqualFold(path.Ext(p), ".sql") {
+			if isNativeCandidate(p) {
+				nativeCandidates = append(nativeCandidates, p)
+			}
 			return nil
 		}
 		sqlFiles = append(sqlFiles, p)
 		return nil
 	})
 	if err != nil {
-		return nil, false, fmt.Errorf("failed to scan migrations directory: %w", err)
+		return nil, nil, false, fmt.Errorf("failed to scan migrations directory: %w", err)
 	}
-	return sqlFiles, hasAtlasSum, nil
+	return sqlFiles, nativeCandidates, hasAtlasSum, nil
 }
 
 // isAtlasSelection reports whether a walk selected Atlas files. Every file of
