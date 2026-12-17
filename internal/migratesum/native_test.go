@@ -39,6 +39,47 @@ func TestCompute_CoversNativeFilesByteForByte(t *testing.T) {
 	c.Assert(changedSum.DirHash, qt.Not(qt.Equals), sum.DirHash)
 }
 
+// TestCompute_LeavesOutLeftoverCopies hashes a SQL directory as if the
+// leftover copies of its migrations were absent, as a run reads it: the sum
+// of the directory with them equals the sum without them.
+func TestCompute_LeavesOutLeftoverCopies(t *testing.T) {
+	c := qt.New(t)
+	base := map[string]string{
+		"0000000001_init.up.sql":   "CREATE TABLE t (id int);\n",
+		"0000000001_init.down.sql": "DROP TABLE t;\n",
+	}
+	withLeftovers := map[string]string{
+		"0000000001_init.up.sql":      "CREATE TABLE t (id int);\n",
+		"0000000001_init.down.sql":    "DROP TABLE t;\n",
+		"0000000001_init.up.sql.orig": "CREATE TABLE t (id bigint);\n",
+		"0000000001_init.down.sql~":   "DROP TABLE t;\n",
+	}
+
+	sum, err := migratesum.Compute(fixture(base))
+	leftoverSum, leftoverErr := migratesum.Compute(fixture(withLeftovers))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(leftoverErr, qt.IsNil)
+	c.Assert(leftoverSum, qt.DeepEquals, sum)
+}
+
+// TestComputeWithFormat_AtlasLeavesNestedFilesAlone hashes an Atlas-format
+// directory whose native-shaped file sits below its top level, which Atlas
+// does not read.
+func TestComputeWithFormat_AtlasLeavesNestedFilesAlone(t *testing.T) {
+	c := qt.New(t)
+	dir := fixture(map[string]string{
+		"20260101000000_init.sql":      "CREATE TABLE t (id int);\n",
+		"seed/0000000001_users.up.csv": "id\n1\n",
+	})
+
+	sum, err := migratesum.ComputeWithFormat(dir, migrationfile.DirFormatAtlas)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(sum.Entries, qt.HasLen, 1)
+	c.Assert(sum.Entries[0].Name, qt.Equals, "20260101000000_init.sql")
+}
+
 // TestComputeWithFormat_FailurePath refuses a native file in a directory
 // atlas.sum hashes, which covers the .sql files alone, rather than write a sum
 // that leaves the file out.

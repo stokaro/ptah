@@ -62,18 +62,17 @@ func Capture(fsys fs.FS) (fsnapshot.Snapshot, error) {
 // agree, and it is not the one taken: the capture also feeds the integrity sum,
 // so a Flyway directory Flyway itself wrote would start hashing differently.
 //
-// A name with the shape of a migration in a native format, such as
-// 0000000001_init.up.docfix.json, is covered whatever engine declares the
-// format, by the predicate discovery reads ([migrationfile.ParseNativeFileName]).
-// Discovery then reads the file or refuses the directory by its name: without
-// it here the snapshot drops the file before discovery sees it, and a
-// directory of native migrations reads as empty and applies nothing. The
-// Atlas sum hashes the directory's .sql files alone, so it is unchanged.
+// A name that may be a migration file other than SQL, such as
+// 0000000001_init.up.docfix.json or the near miss 0000000001_init.UP.docfix.json,
+// is covered whatever engine declares the format, by the predicate discovery
+// reads ([migrationfile.IsMigrationCandidate]). Discovery then reads the file,
+// refuses the directory by its name, or leaves the file out as a leftover
+// copy: without it here the snapshot drops the file before discovery sees it,
+// and a directory of native migrations reads as empty and applies nothing.
+// Both sums are computed from the files discovery selects, so a covered file
+// it leaves out changes neither, and the Atlas sum hashes .sql files alone.
 func Covers(name string) bool {
-	if strings.EqualFold(path.Ext(name), ".sql") {
-		return true
-	}
-	if _, err := migrationfile.ParseNativeFileName(path.Base(name)); err == nil {
+	if strings.EqualFold(path.Ext(name), ".sql") || migrationfile.IsMigrationCandidate(name) {
 		return true
 	}
 	_, ok := canonicalMetadataName(path.Base(name))

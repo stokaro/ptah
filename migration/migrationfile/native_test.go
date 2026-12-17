@@ -1,6 +1,7 @@
 package migrationfile_test
 
 import (
+	"regexp"
 	"testing"
 	"testing/fstest"
 
@@ -124,6 +125,119 @@ func TestReadingDiscover_HappyPath(t *testing.T) {
 	}
 }
 
+// TestReadingDiscover_LeavesOutLeftoverCopies reads a SQL directory, and a
+// directory of a declared format, as if their leftover copies were absent: an
+// editor's backup ending in "~" and a merge tool's or a person's copy whose
+// extension extends sql or the declared format, at any depth. An extension
+// the reading declares exactly is a migration of that format, whatever it
+// extends.
+func TestReadingDiscover_LeavesOutLeftoverCopies(t *testing.T) {
+	tests := []struct {
+		name     string
+		reading  migrationfile.Reading
+		fsys     fstest.MapFS
+		wantPath []string
+	}{
+		{name: "SQL", reading: migrationfile.Reading{}, fsys: fstest.MapFS{
+			"0000000001_init.up.sql":          mapFile("SELECT 1;"),
+			"0000000001_init.down.sql":        mapFile("SELECT 1;"),
+			"0000000001_init.up.sql.orig":     mapFile("SELECT 2;"),
+			"0000000001_init.up.SQL.bak":      mapFile("SELECT 2;"),
+			"0000000001_init.down.sql~":       mapFile("SELECT 2;"),
+			"nested/0000000002_a.up.sql.orig": mapFile("SELECT 2;"),
+			"0000000001_init.UP.sql.orig":     mapFile("SELECT 2;"),
+			"0000000001_init.up.docfix.json~": mapFile("{}"),
+		}, wantPath: []string{"0000000001_init.down.sql", "0000000001_init.up.sql"}},
+		{name: "a declared format", reading: migrationfile.Reading{MigrationFormats: []string{"docfix.json"}}, fsys: fstest.MapFS{
+			"0000000001_init.up.docfix.json":      mapFile("{}"),
+			"0000000001_init.down.docfix.json":    mapFile("{}"),
+			"0000000001_init.up.docfix.json.orig": mapFile("{}"),
+			"0000000001_init.up.DOCFIX.JSON.rej":  mapFile("{}"),
+		}, wantPath: []string{"0000000001_init.down.docfix.json", "0000000001_init.up.docfix.json"}},
+		{name: "an extension declared exactly", reading: migrationfile.Reading{MigrationFormats: []string{"sql.json", "docfix.json.gz"}}, fsys: fstest.MapFS{
+			"0000000001_init.up.sql.json":       mapFile("{}"),
+			"0000000001_init.down.sql.json":     mapFile("{}"),
+			"0000000002_more.up.docfix.json.gz": mapFile("{}"),
+		}, wantPath: []string{"0000000001_init.down.sql.json", "0000000001_init.up.sql.json", "0000000002_more.up.docfix.json.gz"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			files, err := test.reading.Discover(test.fsys)
+
+			c.Assert(err, qt.IsNil)
+			paths := make([]string, 0, len(files))
+			for _, file := range files {
+				paths = append(paths, file.Path)
+			}
+			c.Assert(paths, qt.DeepEquals, test.wantPath)
+		})
+	}
+}
+
+// TestReadingDiscover_FailurePath_RefusesANearMiss refuses, by name, a
+// top-level file whose name comes close to a migration file's and that no
+// grammar reads, as a SQL file of such a name is refused: a direction in
+// upper case, no direction before a declared format, nine digits, an empty
+// name, and a checkpoint with an empty name, alone in the directory.
+func TestReadingDiscover_FailurePath_RefusesANearMiss(t *testing.T) {
+	declared := migrationfile.Reading{MigrationFormats: []string{"docfix.json"}}
+	tests := []struct {
+		name       string
+		reading    migrationfile.Reading
+		file       string
+		wantFormat string
+	}{
+		{name: "a direction in upper case", reading: declared, file: "0000000002_b.UP.docfix.json", wantFormat: `the format "docfix\.json"`},
+		{name: "no direction", reading: declared, file: "0000000002_b.docfix.json", wantFormat: `the format "docfix\.json"`},
+		{name: "no direction, in upper case", reading: declared, file: "0000000002_b.DOCFIX.JSON", wantFormat: `the format "docfix\.json"`},
+		{name: "nine digits", reading: declared, file: "000000002_b.up.docfix.json", wantFormat: `the format "docfix\.json"`},
+		{name: "an empty name", reading: declared, file: "0000000002_.up.docfix.json", wantFormat: `the format "docfix\.json"`},
+		{name: "a checkpoint with an empty name", reading: declared, file: "0000000001_.checkpoint.up.docfix.json", wantFormat: `the format "docfix\.json"`},
+		{name: "two formats declared", reading: migrationfile.Reading{MigrationFormats: []string{"docfix.json", "docfix.bson"}},
+			file: "0000000002_b.Up.docfix.bson", wantFormat: `one of the formats "docfix\.json", "docfix\.bson"`},
+		{name: "a direction in upper case, any format", reading: migrationfile.Reading{AnyMigrationFormat: true},
+			file: "0000000002_b.Down.docfix.json", wantFormat: "a format the engine declares"},
+		{name: "a SQL engine", reading: migrationfile.Reading{Format: migrationfile.DirFormatPtah}, file: "1_create_users.up.json",
+			wantFormat: "a format the engine declares"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			files, err := test.reading.Discover(fstest.MapFS{test.file: mapFile("{}")})
+
+			var unread *migrationfile.UnreadFilesError
+			c.Assert(err, qt.ErrorAs, &unread)
+			c.Assert(unread.Files, qt.DeepEquals, []string{test.file})
+			c.Assert(err, qt.ErrorMatches, `migration file no migration grammar reads: `+regexp.QuoteMeta(test.file)+`\. `+
+				`Ptah reads a migration directory whole, so it refuses the directory rather than leave this file unapplied; `+
+				`name it NNNNNNNNNN_<name>\.up\.<format> or NNNNNNNNNN_<name>\.down\.<format>, with a ten-digit version, a name, `+
+				`\.up and \.down in lower case, and `+test.wantFormat+`, or move it out of the directory`)
+			c.Assert(files, qt.IsNil)
+		})
+	}
+}
+
+// TestReadingDiscover_LeavesANestedNearMissAlone reads a directory whose near
+// miss sits below its top level, as a SQL file of such a name there is left
+// to the directory it belongs to.
+func TestReadingDiscover_LeavesANestedNearMissAlone(t *testing.T) {
+	c := qt.New(t)
+	fsys := fstest.MapFS{
+		"0000000001_init.up.docfix.json":        mapFile("{}"),
+		"0000000001_init.down.docfix.json":      mapFile("{}"),
+		"templates/0000000002_b.UP.docfix.json": mapFile("{}"),
+		"templates/0000000002_b.UP.sql":         mapFile("SELECT 1;"),
+	}
+
+	files, err := migrationfile.Reading{MigrationFormats: []string{"docfix.json"}}.Discover(fsys)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(files, qt.HasLen, 2)
+}
+
 // TestReadingDiscover_ReadsSQLBesideNative keeps SQL migrations of other
 // versions and repeatable migrations beside native ones.
 func TestReadingDiscover_ReadsSQLBesideNative(t *testing.T) {
@@ -149,8 +263,7 @@ func TestReadingDiscover_ReadsSQLBesideNative(t *testing.T) {
 
 // TestReadingDiscover_FailurePath_RefusesAnUnclaimedFormat refuses, by name, a
 // file shaped like a migration whose format the reading does not accept,
-// rather than leaving it out of what runs. A backup of a SQL migration has
-// that shape too.
+// rather than leaving it out of what runs.
 func TestReadingDiscover_FailurePath_RefusesAnUnclaimedFormat(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -165,8 +278,6 @@ func TestReadingDiscover_FailurePath_RefusesAnUnclaimedFormat(t *testing.T) {
 		{name: "another format declared", reading: migrationfile.Reading{Format: migrationfile.DirFormatPtah, MigrationFormats: []string{"docfix.bson"}},
 			file:    "nested/0000000001_init.down.docfix.json",
 			wantErr: `migration file of a format that is neither SQL nor declared by the selected engine: nested/0000000001_init.down.docfix.json \(format "docfix.json"\)\. The selected engine declares "docfix.bson"\. .*`},
-		{name: "a SQL backup", reading: migrationfile.Reading{MigrationFormats: []string{"docfix.json"}}, file: "0000000001_init.up.sql.bak",
-			wantErr: `migration file of a format that is neither SQL nor declared by the selected engine: 0000000001_init.up.sql.bak \(format "sql.bak"\)\. .*`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -211,6 +322,8 @@ func TestReadingDiscover_FailurePath_RefusesNativeFilesInAnAtlasDirectory(t *tes
 			fsys: fstest.MapFS{"1_init.sql": mapFile("SELECT 1;"), "0000000002_docs.up.docfix.json": mapFile("{}")}},
 		{name: "atlas.sum in auto mode", reading: migrationfile.Reading{AnyMigrationFormat: true},
 			fsys: fstest.MapFS{"1_init.sql": mapFile("SELECT 1;"), "0000000002_docs.up.docfix.json": mapFile("{}"), "atlas.sum": mapFile("h1:x\n")}},
+		{name: "beside a nested one Atlas does not read", reading: migrationfile.Reading{Format: migrationfile.DirFormatAtlas},
+			fsys: fstest.MapFS{"1_init.sql": mapFile("SELECT 1;"), "0000000002_docs.up.docfix.json": mapFile("{}"), "seed/0000000001_users.up.csv": mapFile("id\n")}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -224,6 +337,24 @@ func TestReadingDiscover_FailurePath_RefusesNativeFilesInAnAtlasDirectory(t *tes
 			c.Assert(files, qt.IsNil)
 		})
 	}
+}
+
+// TestReadingDiscover_AtlasLeavesNestedNativeFilesAlone reads an Atlas-format
+// directory whose native-shaped files sit below its top level, which Atlas
+// does not read, and one holding a leftover copy of a SQL migration.
+func TestReadingDiscover_AtlasLeavesNestedNativeFilesAlone(t *testing.T) {
+	c := qt.New(t)
+	fsys := fstest.MapFS{
+		"1_init.sql":                   mapFile("SELECT 1;"),
+		"seed/0000000001_users.up.csv": mapFile("id\n"),
+		"0000000001_init.up.sql.orig":  mapFile("SELECT 2;"),
+	}
+
+	files, err := migrationfile.Reading{Format: migrationfile.DirFormatAtlas}.Discover(fsys)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(files, qt.HasLen, 1)
+	c.Assert(files[0].Path, qt.Equals, "1_init.sql")
 }
 
 // TestReadingDiscover_FailurePath_RefusesTwoFormatsInOneMigration refuses a

@@ -279,6 +279,19 @@ func TestDocfixNativeEngine_FailurePath(t *testing.T) {
 		c.Assert(stderr, qt.Contains, `migration file of a format that is neither SQL nor declared by the selected engine: `+
 			`0000000001_init.up.other.bin (format "other.bin"). The selected engine declares "docfix.json".`)
 	})
+	t.Run("a near miss of a migration file name", func(t *testing.T) {
+		c := qt.New(t)
+		f := newDocfixCLI(c)
+		f.apply(c, docfixSchemaV1)
+		f.write(c, "migrations/0000000001_drop.UP.docfix.json",
+			`{"format":"docfix.json/1","direction":"up","units":[{"schema":"app","name":"events","operation":{"op":"drop"}}]}`+"\n")
+
+		_, stderr, code := f.run(c, "migrations", "up", "--db-url", f.address(""), "--migrations-dir", filepath.Join(f.dir, "migrations"), "--allow-destructive")
+
+		c.Assert(code, qt.Not(qt.Equals), 0)
+		c.Assert(stderr, qt.Contains, "migration file no migration grammar reads: 0000000001_drop.UP.docfix.json. ")
+		c.Assert(f.collections(c), qt.DeepEquals, []string{"app.events=10", "orders=1000"})
+	})
 	t.Run("a native migration in an Atlas-format directory", func(t *testing.T) {
 		c := qt.New(t)
 		f := newDocfixCLI(c)

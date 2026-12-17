@@ -226,8 +226,8 @@ func discover(fsys fs.FS, read Reading, reading rReading) (discovered, error) {
 type directoryWalk struct {
 	// sqlFiles are the SQL files under the directory.
 	sqlFiles []string
-	// nativeCandidates are the other files whose names have the shape of a
-	// versioned migration of a native format.
+	// nativeCandidates are the other files that may name a migration
+	// ([IsMigrationCandidate]), for the reading to read or refuse.
 	nativeCandidates []string
 	// hasAtlasSum reports whether the directory holds atlas.sum at its top
 	// level.
@@ -284,7 +284,7 @@ func walkSQLFiles(fsys fs.FS) (directoryWalk, error) {
 			return nil
 		}
 		if !strings.EqualFold(path.Ext(p), ".sql") {
-			if isNativeCandidate(p) {
+			if IsMigrationCandidate(p) {
 				walk.nativeCandidates = append(walk.nativeCandidates, p)
 			}
 			return nil

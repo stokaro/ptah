@@ -22,6 +22,14 @@ import (
 // provider may declare holds a direction segment.
 var nativeShapeRe = regexp.MustCompile(`^(\d{10})_(.*)\.(down|up)\.([^/]+)$`)
 
+// candidateLeadRe is how every name that may be a migration file other than
+// SQL starts: a version of digits, then an underscore.
+var candidateLeadRe = regexp.MustCompile(`^\d+_`)
+
+// directionExtensionRe finds the extension after the last direction segment
+// of a name, the direction in any letter case.
+var directionExtensionRe = regexp.MustCompile(`(?i)^.*\.(?:down|up)\.([^/]+)$`)
+
 // Reading is how a migration directory is read: its directory format, and
 // the native migration formats it reads beside SQL. A native migration format
 // is one an engine without SQL declares through its provider, named by the
@@ -31,13 +39,25 @@ var nativeShapeRe = regexp.MustCompile(`^(\d{10})_(.*)\.(down|up)\.([^/]+)$`)
 // The zero value reads a directory as [DirFormatAuto] and accepts no native
 // format: a file with the shape of a versioned migration and an extension
 // other than .sql refuses the directory, naming the file, rather than being
-// left out of what runs. A directory read in the Atlas format, or one atlas.sum
-// governs, holds SQL files only and refuses any such file whatever the
-// reading accepts.
+// left out of what runs. So does a name that comes close to that shape and
+// that no grammar reads, at the top level of the directory: a version of
+// digits and an underscore, then a direction segment in any letter case or,
+// with no direction, a declared format at its end, such as
+// 0000000002_b.UP.docfix.json, 000000002_b.up.docfix.json or
+// 0000000002_b.docfix.json. A directory read in the Atlas format, or one
+// atlas.sum governs, holds SQL files only and refuses a file with the shape of
+// a native migration at its top level whatever the reading accepts; Atlas
+// reads the top level alone, so a nested file is left to the directory it
+// belongs to.
 //
-// A name whose extension ends in a .yaml, .yml or .hcl segment, in any letter
-// case, is never a migration: migration tests are kept beside migrations in
-// those files, and no provider may declare such a format.
+// Some names are never a migration, at any depth:
+//   - a name whose extension ends in a .yaml, .yml or .hcl segment, in any
+//     letter case: migration tests are kept beside migrations in those files,
+//     and no provider may declare such a format;
+//   - a leftover copy: a name ending in "~", or one whose extension after the
+//     direction extends sql or a declared format by further segments, such as
+//     0000000001_init.up.sql.orig, unless the reading declares that exact
+//     extension.
 type Reading struct {
 	// Format is the directory format. Empty reads as [DirFormatAuto].
 	Format DirFormat
@@ -126,26 +146,142 @@ func NativeFileName(version int64, description, direction, extension string) str
 // format: anything but SQL and the test documents kept beside migrations,
 // judged by its last segment in any letter case.
 func nativeExtension(extension string) bool {
-	last := strings.ToLower(extension[strings.LastIndex(extension, ".")+1:])
-	return last != "sql" && last != "yaml" && last != "yml" && last != "hcl"
+	return !strings.EqualFold(extension[strings.LastIndex(extension, ".")+1:], "sql") && !isTestDocument(extension)
 }
 
-// classifyNativeFiles reads each native candidate under the reading: a file of
-// a format it accepts is a Ptah file, and every other one is returned by path.
-func classifyNativeFiles(candidates []string, reading Reading) (files []File, unclaimed []string) {
-	for _, p := range candidates {
-		file, err := ParseNativeFileName(path.Base(p))
-		if err != nil {
-			continue
-		}
-		if !reading.accepts(file.MigrationFormat) {
-			unclaimed = append(unclaimed, p)
-			continue
-		}
-		file.Path = p
-		files = append(files, *file)
+// IsMigrationCandidate reports whether name, the name of a file that is not a
+// SQL file, may name a migration file that [Reading.Discover] reads or
+// refuses: a version of digits, an underscore, and an extension that is not a
+// test document's. A reader that copies a migration directory before
+// discovering it keeps every such file, so discovery decides each one under
+// the reading rather than never seeing it.
+func IsMigrationCandidate(name string) bool {
+	base := path.Base(name)
+	return candidateLeadRe.MatchString(base) && !isTestDocument(base)
+}
+
+// isTestDocument reports whether base ends in a .yaml, .yml or .hcl segment,
+// in any letter case: the documents migration tests are kept in.
+func isTestDocument(base string) bool {
+	last := strings.ToLower(base[strings.LastIndex(base, ".")+1:])
+	return last == "yaml" || last == "yml" || last == "hcl"
+}
+
+// isLeftover reports whether base is a leftover copy of a migration file, such
+// as an editor's backup or a merge tool's original, which no reading takes as
+// a migration: a name ending in "~", or one whose extension after its last
+// direction extends sql or a format the reading declares by further segments,
+// unless the reading declares that exact extension.
+func isLeftover(base string, reading Reading) bool {
+	if strings.HasSuffix(base, "~") {
+		return true
 	}
-	return files, unclaimed
+	matches := directionExtensionRe.FindStringSubmatch(base)
+	if matches == nil || slices.Contains(reading.MigrationFormats, matches[1]) {
+		return false
+	}
+	extension := strings.ToLower(matches[1])
+	return strings.HasPrefix(extension, "sql.") || slices.ContainsFunc(reading.MigrationFormats, func(format string) bool {
+		return strings.HasPrefix(extension, strings.ToLower(format)+".")
+	})
+}
+
+// isNearMiss reports whether base, which [ParseNativeFileName] does not read,
+// comes close enough to a migration file's name that leaving it out would
+// leave a migration its author wrote unapplied: after the version and its
+// underscore, a direction segment in any letter case, or a format the reading
+// declares at its end in any letter case.
+func isNearMiss(base string, reading Reading) bool {
+	lower := strings.ToLower(base)
+	if strings.Contains(lower, ".up.") || strings.Contains(lower, ".down.") {
+		return true
+	}
+	return slices.ContainsFunc(reading.MigrationFormats, func(format string) bool {
+		return strings.HasSuffix(lower, "."+strings.ToLower(format))
+	})
+}
+
+// nativeClassification is what a reading makes of a directory's migration
+// candidates other than SQL files.
+type nativeClassification struct {
+	// files are the files of a format the reading accepts.
+	files []File
+	// parsed are the paths of every file [ParseNativeFileName] reads, of a
+	// format the reading accepts or not.
+	parsed []string
+	// unclaimed are the paths of the files of a format the reading does not
+	// accept.
+	unclaimed []string
+	// nearMisses are the top-level files that come close to a migration file's
+	// name and that no grammar reads.
+	nearMisses []string
+}
+
+// classifyNativeFiles reads each migration candidate under the reading. A
+// test document and a leftover copy are left out; a file of a format the
+// reading accepts is a Ptah file; every other one is returned by path.
+func classifyNativeFiles(candidates []string, reading Reading) nativeClassification {
+	var classified nativeClassification
+	for _, p := range candidates {
+		base := path.Base(p)
+		if !IsMigrationCandidate(base) || isLeftover(base, reading) {
+			continue
+		}
+		file, err := ParseNativeFileName(base)
+		switch {
+		case err != nil:
+			if base == p && isNearMiss(base, reading) {
+				classified.nearMisses = append(classified.nearMisses, p)
+			}
+		case reading.accepts(file.MigrationFormat):
+			file.Path = p
+			classified.files = append(classified.files, *file)
+			classified.parsed = append(classified.parsed, p)
+		default:
+			classified.unclaimed = append(classified.unclaimed, p)
+			classified.parsed = append(classified.parsed, p)
+		}
+	}
+	return classified
+}
+
+// topLevelParsed returns the parsed files at the top level of the directory,
+// the only ones an Atlas-format directory reads.
+func (c nativeClassification) topLevelParsed() []string {
+	var top []string
+	for _, p := range c.parsed {
+		if path.Base(p) == p {
+			top = append(top, p)
+		}
+	}
+	return top
+}
+
+// refuseNearMisses refuses the top-level files that come close to the name of
+// a migration file and that no grammar reads, naming each.
+func refuseNearMisses(nearMisses []string, reading Reading) error {
+	if len(nearMisses) == 0 {
+		return nil
+	}
+	format := "a format the engine declares"
+	switch len(reading.MigrationFormats) {
+	case 0:
+	case 1:
+		format = "the format " + quotedList(reading.MigrationFormats)
+	default:
+		format = "one of the formats " + quotedList(reading.MigrationFormats)
+	}
+	refusal := unreadRefusal{
+		reason: func(w filesWording, list string) string {
+			return fmt.Sprintf("migration %s no migration grammar reads: %s. Ptah reads a migration directory whole, "+
+				"so it refuses the directory rather than leave %s unapplied", w.files, list, w.these)
+		},
+		remedy: func(w filesWording) string {
+			return fmt.Sprintf("name %s NNNNNNNNNN_<name>.up.<format> or NNNNNNNNNN_<name>.down.<format>, with a ten-digit "+
+				"version, a name, .up and .down in lower case, and %s, or move %s out of the directory", w.each, format, w.them)
+		},
+	}
+	return refusal.refuse(nearMisses, strings.Join(nearMisses, ", "))
 }
 
 // refuseUnclaimedFiles refuses native candidates of a format the reading
@@ -183,27 +319,31 @@ func RefuseAtlasNativeFiles(fsys fs.FS) error {
 	if err != nil {
 		return err
 	}
-	return refuseAtlasNativeFiles(walk.nativeCandidates)
+	return refuseAtlasNativeFiles(classifyNativeFiles(walk.nativeCandidates, Reading{}).topLevelParsed())
 }
 
-// nativeFiles reads the native candidates of the walked directory read in
-// format. A native file is never read in a directory Atlas governs, whatever
-// the reading accepts, and one of a format the reading does not accept is
-// refused rather than left out.
+// nativeFiles reads the migration candidates other than SQL files of the
+// walked directory read in format. A native file is never read in a directory
+// Atlas governs, whatever the reading accepts; one of a format the reading
+// does not accept is refused rather than left out, and so is a top-level name
+// that comes close to a migration file's name.
 func (w directoryWalk) nativeFiles(format DirFormat, read Reading) ([]File, error) {
+	classified := classifyNativeFiles(w.nativeCandidates, read)
 	if w.atlasGoverned(format) {
-		return nil, refuseAtlasNativeFiles(w.nativeCandidates)
+		return nil, refuseAtlasNativeFiles(classified.topLevelParsed())
 	}
-	files, unclaimed := classifyNativeFiles(w.nativeCandidates, read)
-	if err := refuseUnclaimedFiles(unclaimed, read); err != nil {
+	if err := refuseUnclaimedFiles(classified.unclaimed, read); err != nil {
 		return nil, err
 	}
-	return files, nil
+	if err := refuseNearMisses(classified.nearMisses, read); err != nil {
+		return nil, err
+	}
+	return classified.files, nil
 }
 
-// refuseAtlasNativeFiles refuses native candidates in a directory read in the
-// Atlas format or governed by atlas.sum: Atlas runs SQL files only, and
-// atlas.sum covers nothing else.
+// refuseAtlasNativeFiles refuses the top-level native files of a directory
+// read in the Atlas format or governed by atlas.sum: Atlas runs the SQL files
+// at the top level only, and atlas.sum covers nothing else.
 func refuseAtlasNativeFiles(candidates []string) error {
 	if len(candidates) == 0 {
 		return nil
@@ -244,13 +384,6 @@ func quotedList(values []string) string {
 		quoted = append(quoted, strconv.Quote(value))
 	}
 	return strings.Join(quoted, ", ")
-}
-
-// isNativeCandidate reports whether p, a file that is not a SQL file, has the
-// shape of a versioned migration of some native format.
-func isNativeCandidate(p string) bool {
-	_, err := ParseNativeFileName(path.Base(p))
-	return err == nil
 }
 
 // MixedFormatError is the refusal of a directory holding files of one version
