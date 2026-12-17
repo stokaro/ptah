@@ -11,6 +11,17 @@
 // change of a collection runs outside any transaction, so a schema apply runs
 // with --tx-mode none.
 //
+// The store names each collection it creates anew with an instance. A
+// resize or a drop planned against a collection expects its instance, so a
+// plan for schema apply is refused on a collection dropped and created again
+// since. A migration file applies to any store at its version, so the
+// provider lists render.file-units: the FILE form leaves the instance out,
+// and its encoder refuses a unit that carries one, naming it. With
+// FIXTURE_NO_FILE_UNITS set, the provider lists no render.file-units, as a
+// provider of contract 26.8 does: the host renders a file's units in the ANY
+// form, the encoder writes them with their instances, and the file applies
+// only to the store it was planned against.
+//
 // With FIXTURE_UNSELECTED set, the engine declares no scope selection, and a
 // read reports each collection under the identity a declaration gives it,
 // which names no store, while its knowledge of collections is a region of the
@@ -73,6 +84,13 @@ const (
 	// unselectedVariable, set to any value, starts the engine with no scope
 	// selection.
 	unselectedVariable = "FIXTURE_UNSELECTED"
+	// noFileUnitsVariable, set to any value, starts the provider without
+	// render.file-units.
+	noFileUnitsVariable = "FIXTURE_NO_FILE_UNITS"
+	// pinnedName is a collection whose change the engine writes only against
+	// the instance it was planned for: a FILE render of it refuses with
+	// NO_FILE_FORM, so a test can watch a generation stopped.
+	pinnedName = "pinned"
 )
 
 // collectionDefinition is the definition of the collection models. The digest
@@ -137,6 +155,9 @@ func (o *documentOwner) engineFeatures() []string {
 	if o.selected {
 		features = append(features, provider.ScopeSelectionsFeature)
 	}
+	if o.fileUnits {
+		features = append(features, provider.RenderFileUnitsFeature)
+	}
 	return features
 }
 
@@ -166,6 +187,11 @@ func (o *documentOwner) description() *protocol.Description {
 	if !o.selected {
 		result.Engines[0].ScopeSelections = nil
 	}
+	// An encoder that refuses a unit bound to an instance needs a host that
+	// sends the FILE form, which contract 26.9 added.
+	if o.fileUnits {
+		result.MinContract = &protocol.ContractVersion{Major: provider.Revision, Minor: 9}
+	}
 	return result
 }
 
@@ -176,7 +202,7 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	owner := newDocumentOwner(os.Getenv(unselectedVariable) == "")
+	owner := newDocumentOwner()
 	if err := runtime.Serve(runtime.Server{Description: owner.description(), Sessions: owner, Inspector: owner, Renderer: owner, Executor: owner,
 		ValueNormalizer: owner, ValueConverter: owner, SourceDecoder: owner, ModelComparer: owner, FeaturePlanner: owner, ChangeReverser: owner, Transactions: owner,
 		History: owner, Locks: owner, MigrationSplits: owner, MigrationEncoder: owner}); err != nil {

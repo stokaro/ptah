@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 
@@ -37,8 +38,9 @@ func operationOf(unit *protocol.Unit) (operation, error) {
 	return operation{owner: native.GetOwner(), value: value}, nil
 }
 
-// apply runs an operation on a state. A collection a creation finds, and one
-// a resize or a drop does not, refuse the operation and change nothing.
+// apply runs an operation on a state. A collection a creation finds, one a
+// resize or a drop does not, and one of another instance than the resize or
+// the drop expects, refuse the operation and change nothing.
 func (op operation) apply(current *state) error {
 	key := collectionKey(op.owner.GetSchema(), op.owner.GetName())
 	stored, exists := current.Collections[key]
@@ -47,10 +49,13 @@ func (op operation) apply(current *state) error {
 		return errors.New("collection " + op.owner.GetName() + " exists")
 	case op.value.Op != opCreate && !exists:
 		return errors.New("collection " + op.owner.GetName() + " does not exist")
+	case op.value.Op != opCreate && op.value.Instance != "" && op.value.Instance != stored.Instance:
+		return errors.New("collection " + op.owner.GetName() + " is not the instance the unit was planned against")
 	}
 	switch op.value.Op {
 	case opCreate:
-		current.Collections[key] = &collection{Schema: op.owner.GetSchema(), Name: op.owner.GetName(), Capacity: *op.value.Capacity}
+		current.Collections[key] = &collection{Schema: op.owner.GetSchema(), Name: op.owner.GetName(), Capacity: *op.value.Capacity,
+			Instance: rand.Text()}
 		delete(current.Checkpoints, key)
 	case opResize:
 		stored.Capacity = *op.value.Capacity
@@ -179,7 +184,9 @@ func encodeRefusal(unit *protocol.Unit, reason string) *protocol.EncodedMigratio
 // EncodeMigration writes the units as a file of the engine's format. It
 // refuses a unit it cannot write so that the split of the file returns it
 // unchanged: SQL, another model, a payload not in its canonical form, and a
-// collection whose name the format reserves.
+// collection whose name the format reserves. A provider that lists
+// render.file-units also refuses a unit bound to an instance, which a file
+// that applies to any store cannot carry; one that does not writes it.
 func (o *documentOwner) EncodeMigration(_ context.Context, request *protocol.EncodeMigrationRequest) (*protocol.EncodedMigration, error) {
 	if request.GetDescription() == blankDescription {
 		return &protocol.EncodedMigration{Body: "\n"}, nil
@@ -198,6 +205,10 @@ func (o *documentOwner) EncodeMigration(_ context.Context, request *protocol.Enc
 		}
 		if op.owner.GetName() == unwritableName {
 			return encodeRefusal(unit, "the "+migrationFormat+" format reserves the collection name "+unwritableName), nil
+		}
+		if o.fileUnits && op.value.Instance != "" {
+			return encodeRefusal(unit, "the unit binds collection "+op.owner.GetName()+
+				" to its instance in the planned store, which a migration file cannot carry"), nil
 		}
 		encoded, err := json.Marshal(migrationUnit{Schema: op.owner.GetSchema(), Name: op.owner.GetName(), Operation: op.value.canonical()})
 		if err != nil {

@@ -23,11 +23,13 @@ import (
 	"ptah.run/provider-sdk/provider"
 )
 
-// collection is one stored collection.
+// collection is one stored collection. Instance names the collection the
+// store created; a collection created again is another instance.
 type collection struct {
 	Schema   string `json:"schema"`
 	Name     string `json:"name"`
 	Capacity int64  `json:"capacity"`
+	Instance string `json:"instance,omitempty"`
 }
 
 // state is the whole database: its collections by schema and name, the
@@ -96,10 +98,15 @@ type documentOwner struct {
 	// selected is whether the engine selects collections by schema and name,
 	// so that a read reports each in the session's store.
 	selected bool
+	// fileUnits is whether the provider lists render.file-units.
+	fileUnits bool
 }
 
-func newDocumentOwner(selected bool) *documentOwner {
-	return &documentOwner{sessions: make(map[string]*session), selected: selected}
+// newDocumentOwner serves the engine in the shape the environment selects;
+// see the package comment.
+func newDocumentOwner() *documentOwner {
+	return &documentOwner{sessions: make(map[string]*session), selected: os.Getenv(unselectedVariable) == "",
+		fileUnits: os.Getenv(noFileUnitsVariable) == ""}
 }
 
 // errAddress is the refusal of an address of another shape.
