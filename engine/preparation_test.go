@@ -131,6 +131,17 @@ func TestPreparation_RequiresSelectedService(t *testing.T) {
 	c.Assert(result, qt.DeepEquals, schemapreparation.Result{})
 }
 
+// A batch of no table prepares nothing, so a target with no preparation
+// service, such as an engine without tables, answers it complete.
+func TestPreparation_AnswersAnEmptyBatchWithoutAService(t *testing.T) {
+	c := qt.New(t)
+	request := preparationRequest()
+	request.Tables = nil
+	result, err := mustRuntime(c, preparationProvider(nil)).PrepareTables(t.Context(), request)
+	c.Assert(err, qt.IsNil)
+	c.Assert(result, qt.DeepEquals, schemapreparation.Result{Complete: true})
+}
+
 func TestPreparation_RejectsTypedNilRegistration(t *testing.T) {
 	c := qt.New(t)
 	var service preparationFunc

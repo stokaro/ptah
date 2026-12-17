@@ -33,10 +33,18 @@ func TestNativeTargetRefusesCommonSchemaServices(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	_, err = runtime.ValidateSchema(c.Context(), schemavalidation.Request{Target: "fixture"})
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-	_, err = runtime.PrepareTables(c.Context(), schemapreparation.Request{Target: "fixture"})
+	_, err = runtime.PrepareTables(c.Context(), schemapreparation.Request{Target: "fixture", Tables: []schemapreparation.Table{{}}})
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-	_, err = runtime.ProjectTableCreations(c.Context(), schemaprojection.TableCreationRequest{Target: "fixture"})
+	_, err = runtime.ProjectTableCreations(c.Context(), schemaprojection.TableCreationRequest{Target: "fixture", Tables: []schemaprojection.TableCreationInput{{}}})
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	// A batch of no table needs neither service, so an engine without tables
+	// prepares a schema of its native objects.
+	prepared, err := runtime.PrepareTables(c.Context(), schemapreparation.Request{Target: "fixture"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(prepared, qt.DeepEquals, schemapreparation.Result{Complete: true})
+	projected, err := runtime.ProjectTableCreations(c.Context(), schemaprojection.TableCreationRequest{Target: "fixture"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(projected, qt.DeepEquals, schemaprojection.TableCreationResult{Complete: true})
 }
 
 func TestProviderTargetCarriesSequenceStartSemantics(t *testing.T) {

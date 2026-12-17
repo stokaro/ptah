@@ -1,0 +1,143 @@
+// Package main serves docfix, an engine without SQL, for the host's own
+// tests: a document store whose one object kind, a collection with a
+// capacity, is a native object. It describes no table and lists no
+// sql.analyze. It reads collections from a top-level HCL block whose capacity
+// is an HCL number, compares, plans, reverses, renders and executes them as
+// native values, keeps a native revision history under session locks, and
+// writes its versioned migrations in a format of its own, docfix.json.
+//
+// The store is a JSON file. Its address is a seed list net/url refuses,
+// docfix://[user[:password]@]host:port[,host:port...]/?path=<escaped absolute
+// path>, so a host reaches the provider only by the address's scheme. The
+// hosts are not contacted; a password other than "fixture" is refused, so a
+// test can watch how the host reports a refused address.
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"strconv"
+
+	"ptah.run/provider-sdk/modeljson"
+	protocol "ptah.run/provider-sdk/protocol/experimental"
+	"ptah.run/provider-sdk/provider"
+	"ptah.run/provider-sdk/runtime"
+)
+
+const (
+	providerID = "example.com/docfix"
+	engineID   = "docfix"
+	// collectionKind is the model kind of a collection in its desired,
+	// observed and operation representations, and the kind of its identity.
+	collectionKind = "example.com/docfix/collection"
+	// changeKind is the model kind of a compared change to a collection.
+	changeKind = "example.com/docfix/collection-change"
+	// migrationFormat is the extension of the engine's migration files.
+	migrationFormat = "docfix.json"
+	// serviceID names the comparison, the planning and the reversal service.
+	serviceID = "collections"
+	// unwritableName is a collection the engine runs but its migration
+	// format cannot hold, so a test can watch a generation refused.
+	unwritableName = "unwritable"
+)
+
+// collectionDefinition is the definition of the collection models. The digest
+// binds the grammar; it is not a fingerprint of a value.
+const collectionDefinition = `{"encoding":"json","kind":"example.com/docfix/collection","schema_version":1,` +
+	`"representations":{"desired":{"capacity":"a whole number"},"observed":{"capacity":"a whole number"},` +
+	`"operation":{"op":"create, resize or drop","capacity":"a whole number"}},` +
+	`"source":{"formats":["hcl"],"block":"collection","naming":"schema and name"},"unknown_fields":"refused"}`
+
+// changeDefinition is the definition of the change model.
+const changeDefinition = `{"encoding":"json","kind":"example.com/docfix/collection-change","schema_version":1,` +
+	`"fields":{"op":"create, resize or drop","capacity":"the capacity the change leaves","before":"the capacity the change finds"},` +
+	`"unknown_fields":"refused"}`
+
+// model returns a model of a kind and representation over a definition.
+func model(kind, definition, format string, representation protocol.ValueInput_Representation) *protocol.ValueModel {
+	canonical, err := modeljson.Canonical([]byte(definition))
+	if err != nil {
+		panic(err) // The definition is a constant: an error is a defect of this program.
+	}
+	digest := sha256.Sum256(canonical)
+	return &protocol.ValueModel{Kind: kind, Representation: representation, SchemaVersion: 1, Encoding: "json", DefinitionJson: canonical,
+		DefinitionSha256: hex.EncodeToString(digest[:]), CanonicalFormat: format}
+}
+
+// valueModels are the engine's models: a collection in each representation,
+// and its change.
+func valueModels() []*protocol.ValueModel {
+	desired := model(collectionKind, collectionDefinition, "example.com/docfix/collection/v1", protocol.ValueInput_DESIRED)
+	desired.DisplayName, desired.SourceFormats = "collections", []protocol.SourceDocument_Format{protocol.SourceDocument_HCL}
+	observed := model(collectionKind, collectionDefinition, "example.com/docfix/collection/v1", protocol.ValueInput_OBSERVED)
+	observed.DisplayName = "collections"
+	return []*protocol.ValueModel{desired, observed,
+		model(collectionKind, collectionDefinition, "example.com/docfix/collection/v1", protocol.ValueInput_OPERATION),
+		model(changeKind, changeDefinition, "example.com/docfix/collection-change/v1", protocol.ValueInput_CHANGE)}
+}
+
+// modelOf returns the engine's model of a kind and representation.
+func modelOf(kind string, representation protocol.ValueInput_Representation) *protocol.ValueModel {
+	for _, candidate := range valueModels() {
+		if candidate.GetKind() == kind && candidate.GetRepresentation() == representation {
+			return candidate
+		}
+	}
+	panic("no model of " + kind) // The models are constants: a miss is a defect of this program.
+}
+
+// identifierRules are how the host compares the names of the engine's
+// objects. A collection stands where a table would.
+func identifierRules() *protocol.IdentifierRules {
+	return &protocol.IdentifierRules{TableNames: protocol.IdentifierRules_EXACT, ColumnNames: protocol.IdentifierRules_EXACT,
+		IndexNames: protocol.IdentifierRules_EXACT, IndexNamespace: protocol.IdentifierRules_TABLE}
+}
+
+// engineFeatures are the features the engine lists. The two-way features of
+// planning are listed by the engine as well as the provider.
+func engineFeatures() []string {
+	return []string{provider.HCLSourceFeature, provider.HCLNumbersFeature, provider.TransactionsFeature, provider.HistoryFeature, provider.LocksFeature,
+		provider.MigrationSplitFeature, provider.MigrationFormatFeature, provider.ReverseChangesFeature, provider.PlanningPolicyFeature,
+		provider.PlanningStatementStyleFeature, provider.ValidateSchemaFeature, provider.ScopeSelectionsFeature}
+}
+
+func description() *protocol.Description {
+	features := append([]string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature, provider.NormalizeValuesFeature,
+		provider.DecodeSourceFeature, provider.ConvertValuesFeature, provider.CompareModelsFeature, provider.PlanFeaturesFeature}, engineFeatures()...)
+	return &protocol.Description{Revision: provider.Revision, ProviderId: providerID, Version: "1.0.0", SemanticIdentity: "docfix-1", Features: features,
+		Engines: []*protocol.Engine{{
+			Id: engineID, Features: engineFeatures(), Identifiers: identifierRules(), ValueModels: valueModels(),
+			HclSource: &protocol.HCLSourceDeclaration{Blocks: []*protocol.HCLSourceBlock{{
+				Site: protocol.HCLSourceBlock_TOP_LEVEL, Type: "collection", Naming: protocol.HCLSourceBlock_SCHEMA_AND_NAME, Selector: "collection",
+				Models: []string{collectionKind}, Attributes: []*protocol.HCLSourceAttribute{{Name: "capacity", Kind: protocol.HCLSourceAttribute_NUMBER}},
+			}}},
+			Comparisons: []*protocol.ModelComparison{{Id: serviceID, Placement: protocol.ModelComparison_OBJECTS, Kinds: []string{collectionKind},
+				ChangeKinds: []string{changeKind}}},
+			Planning:         []*protocol.ModelPlanning{{Id: serviceID, ChangeKinds: []string{changeKind}, OperationKinds: []string{collectionKind}}},
+			Reversals:        []*protocol.ModelReversal{{Id: serviceID, ChangeKinds: []string{changeKind}}},
+			MigrationFormats: []*protocol.MigrationFormat{{Extension: migrationFormat}},
+			// A collection is named in the store as a table is in a database,
+			// so a read reports it in the session's store and the host
+			// compares it with a declaration that names no store.
+			ScopeSelections: []*protocol.ScopeSelection{{Kind: collectionKind, SelectorType: "collection", Naming: protocol.ScopeSelection_IN_SCHEMA}},
+		}},
+	}
+}
+
+func main() {
+	if path := os.Getenv("PTAH_FIXTURE_PID_FILE"); path != "" {
+		if err := os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil { // #nosec G703 -- the host selects this fixture PID file in its private test directory
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+	owner := newDocumentOwner()
+	if err := runtime.Serve(runtime.Server{Description: description(), Sessions: owner, Inspector: owner, Renderer: owner, Executor: owner,
+		ValueNormalizer: owner, ValueConverter: owner, SourceDecoder: owner, ModelComparer: owner, FeaturePlanner: owner, SchemaValidator: owner, ChangeReverser: owner, Transactions: owner,
+		History: owner, Locks: owner, MigrationSplits: owner, MigrationEncoder: owner}); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

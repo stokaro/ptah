@@ -171,6 +171,17 @@ func TestCreationProjectionRequiresSelectedService(t *testing.T) {
 	c.Assert(result, qt.DeepEquals, schemaprojection.TableCreationResult{})
 }
 
+// A batch of no table predicts nothing, so a target with no projection
+// service, such as an engine without tables, answers it complete.
+func TestCreationProjectionAnswersAnEmptyBatchWithoutAService(t *testing.T) {
+	c := qt.New(t)
+	request := creationRequest()
+	request.Tables = nil
+	result, err := mustRuntime(c, creationProvider(nil)).ProjectTableCreations(t.Context(), request)
+	c.Assert(err, qt.IsNil)
+	c.Assert(result, qt.DeepEquals, schemaprojection.TableCreationResult{Complete: true})
+}
+
 func TestCreationProjectionRefusesTypedNilRegistration(t *testing.T) {
 	c := qt.New(t)
 	var service creationFunc
