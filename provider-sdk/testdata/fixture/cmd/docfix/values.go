@@ -17,20 +17,24 @@ import (
 
 // Operations a change and a unit of the engine make.
 const (
-	opCreate = "create"
-	opResize = "resize"
-	opDrop   = "drop"
+	opCreate  = "create"
+	opResize  = "resize"
+	opDrop    = "drop"
+	opReplace = "replace"
 )
 
 // payload is every field a collection value holds in some representation:
-// the operation, the capacity it leaves, in a change the capacity it finds,
-// and the instance of the collection an observed value is and a resize or a
-// drop expects. Which fields a representation takes is checked by fields.
+// the operation, the capacity and the shape it leaves, in a change the
+// capacity and the shape it finds, and the instance of the collection an
+// observed value is and a resize, a drop or a replacement expects. Which
+// fields a representation takes is checked by fields.
 type payload struct {
-	Op       string `json:"op,omitempty"`
-	Capacity *int64 `json:"capacity,omitempty"`
-	Before   *int64 `json:"before,omitempty"`
-	Instance string `json:"instance,omitempty"`
+	Op          string `json:"op,omitempty"`
+	Capacity    *int64 `json:"capacity,omitempty"`
+	Shape       string `json:"shape,omitempty"`
+	Before      *int64 `json:"before,omitempty"`
+	BeforeShape string `json:"before_shape,omitempty"`
+	Instance    string `json:"instance,omitempty"`
 }
 
 // decodePayload reads a payload strictly: an unknown field, a second value
@@ -52,23 +56,26 @@ func (p payload) fields(representation protocol.ValueInput_Representation) error
 	valid := func(capacity *int64) bool { return capacity != nil && *capacity >= 0 }
 	switch representation {
 	case protocol.ValueInput_DESIRED, protocol.ValueInput_OBSERVED:
-		if p.Op != "" || p.Before != nil || !valid(p.Capacity) || (representation == protocol.ValueInput_DESIRED && p.Instance != "") {
-			return errors.New("a collection holds its capacity, and an observed one the instance the store created")
+		if p.Op != "" || p.Before != nil || p.BeforeShape != "" || !valid(p.Capacity) || (representation == protocol.ValueInput_DESIRED && p.Instance != "") {
+			return errors.New("a collection holds its capacity and its shape, and an observed one the instance the store created")
 		}
 	case protocol.ValueInput_OPERATION:
 		switch {
-		case p.Before != nil:
-		case p.Op == opCreate && valid(p.Capacity) && p.Instance == "", p.Op == opResize && valid(p.Capacity), p.Op == opDrop && p.Capacity == nil:
+		case p.Before != nil || p.BeforeShape != "":
+		case p.Op == opCreate && valid(p.Capacity) && p.Instance == "", p.Op == opResize && valid(p.Capacity) && p.Shape == "",
+			p.Op == opDrop && p.Capacity == nil && p.Shape == "":
 			return nil
 		}
-		return errors.New("an operation creates a collection of a capacity, resizes one, or drops one")
+		return errors.New("an operation creates a collection of a capacity and a shape, resizes one, or drops one")
 	case protocol.ValueInput_CHANGE:
 		switch {
-		case p.Op == opCreate && valid(p.Capacity) && p.Before == nil && p.Instance == "", p.Op == opResize && valid(p.Capacity) && valid(p.Before),
-			p.Op == opDrop && p.Capacity == nil && valid(p.Before):
+		case p.Op == opCreate && valid(p.Capacity) && p.Before == nil && p.BeforeShape == "" && p.Instance == "",
+			p.Op == opResize && valid(p.Capacity) && valid(p.Before) && p.BeforeShape == "",
+			p.Op == opReplace && valid(p.Capacity) && valid(p.Before) && p.Shape != p.BeforeShape,
+			p.Op == opDrop && p.Capacity == nil && p.Shape == "" && valid(p.Before):
 			return nil
 		}
-		return errors.New("a change creates a collection of a capacity, resizes one from a capacity, or drops one of a capacity")
+		return errors.New("a change creates a collection, resizes one from a capacity, replaces one of another shape, or drops one of a capacity")
 	default:
 		return errors.New("the engine has no collection model of that representation")
 	}
@@ -95,10 +102,39 @@ func capacityOf(text string) (int64, error) {
 	return number.Num().Int64(), nil
 }
 
-// collectionOwner is the identity of the collection a schema and a name
-// name.
-func collectionOwner(schema, name string) *protocol.Reference {
-	return &protocol.Reference{Engine: engineID, Kind: collectionKind, Schema: schema, Name: name}
+// collectionOwner is the identity of the collection a group and a name name.
+// The group is the collection's schema where the engine selects collections
+// by schema and name. An engine that selects none names the group as the one
+// component of the collection's namespace path, as a document database's
+// provider names an index by its collection, so its identity names a path and
+// no database.
+func (o *documentOwner) collectionOwner(group, name string) *protocol.Reference {
+	owner := &protocol.Reference{Engine: engineID, Kind: collectionKind, Name: name}
+	switch {
+	case group == "":
+	case o.selected:
+		owner.Schema = group
+	default:
+		owner.Path = []string{group}
+	}
+	return owner
+}
+
+// groupOf is the group an identity of a collection names: its schema, or its
+// one path component.
+func groupOf(owner *protocol.Reference) string {
+	if path := owner.GetPath(); len(path) == 1 {
+		return path[0]
+	}
+	return owner.GetSchema()
+}
+
+// local is a collection's identity with no store: the identity a declaration
+// gives it.
+func local(owner *protocol.Reference) *protocol.Reference {
+	owner = proto.CloneOf(owner)
+	owner.Database = ""
+	return owner
 }
 
 // envelope is a collection value of a kind and representation.
@@ -116,6 +152,8 @@ func impactOf(op string) (protocol.ChangeSemantics_Impact, string) {
 		return protocol.ChangeSemantics_ADDITIVE, "a collection create adds an empty collection"
 	case opResize:
 		return protocol.ChangeSemantics_BEHAVIORAL, "a collection resize changes how many documents the collection holds"
+	case opReplace:
+		return protocol.ChangeSemantics_DESTRUCTIVE, "a collection replace drops the collection and creates it of another shape, which deletes its documents"
 	default:
 		return protocol.ChangeSemantics_DESTRUCTIVE, "a collection drop deletes its documents"
 	}
@@ -141,7 +179,7 @@ func normalized(id string, representation protocol.ValueInput_Representation, va
 			Access: protocol.ChangeSemantics_UNCHANGED, AccessReason: "the engine has no privileges"}
 	case protocol.ValueInput_CHANGE:
 		result.ChangeSemantics = &protocol.ChangeSemantics{Impact: impact, Reason: reason, Access: protocol.ChangeSemantics_UNCHANGED,
-			AccessReason: "the engine has no privileges", ReplacesOwner: new(false), RemovesState: new(decoded.Op == opDrop)}
+			AccessReason: "the engine has no privileges", ReplacesOwner: new(decoded.Op == opReplace), RemovesState: new(decoded.Op == opDrop || decoded.Op == opReplace)}
 	}
 	return result, nil
 }
@@ -194,7 +232,8 @@ func (o *documentOwner) ConvertValues(ctx context.Context, request *protocol.Con
 }
 
 // DecodeSource reads collection blocks: one label names the collection, two
-// name its schema and the collection, and capacity is an HCL number.
+// name its group and the collection, capacity is an HCL number, and shape, a
+// string, names how the store lays the collection out.
 func (o *documentOwner) DecodeSource(ctx context.Context, request *protocol.DecodeSourceRequest) (*protocol.DecodedSource, error) {
 	result := &protocol.DecodedSource{Complete: true}
 	for _, document := range request.GetDocuments() {
@@ -207,7 +246,7 @@ func (o *documentOwner) DecodeSource(ctx context.Context, request *protocol.Deco
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			value, err := decodeCollection(document, fragment)
+			value, err := o.decodeCollection(document, fragment)
 			if err != nil {
 				return nil, err
 			}
@@ -221,37 +260,46 @@ func (o *documentOwner) DecodeSource(ctx context.Context, request *protocol.Deco
 	return result, nil
 }
 
-func decodeCollection(document *protocol.SourceDocument, fragment *protocol.SourceFragment) (*protocol.SourceModelValue, error) {
+func (o *documentOwner) decodeCollection(document *protocol.SourceDocument, fragment *protocol.SourceFragment) (*protocol.SourceModelValue, error) {
 	block := fragment.GetBlock()
 	if block.GetType() != "collection" || len(block.GetChildren()) != 0 {
 		return nil, errors.New("the engine reads collection blocks only")
 	}
-	var schema, name string
+	var group, name string
 	switch labels := block.GetLabels(); len(labels) {
 	case 1:
 		name = labels[0].GetValue()
 	case 2:
-		schema, name = labels[0].GetValue(), labels[1].GetValue()
+		group, name = labels[0].GetValue(), labels[1].GetValue()
 	default:
 		return nil, errors.New("a collection block names its collection")
 	}
-	var capacity *int64
+	var declared payload
 	for _, entry := range block.GetAttributes().GetEntries() {
-		number, ok := entry.GetValue().GetValue().(*protocol.SourceValue_Number)
-		if entry.GetKey() != "capacity" || !ok {
-			return nil, errors.New("a collection block holds its capacity as a number")
+		switch value := entry.GetValue().GetValue().(type) {
+		case *protocol.SourceValue_Number:
+			if entry.GetKey() != "capacity" {
+				return nil, errors.New("a collection block holds its capacity as a number")
+			}
+			capacity, err := capacityOf(value.Number)
+			if err != nil {
+				return nil, err
+			}
+			declared.Capacity = &capacity
+		case *protocol.SourceValue_Text:
+			if entry.GetKey() != "shape" || value.Text == "" {
+				return nil, errors.New("a collection block names its shape as a string")
+			}
+			declared.Shape = value.Text
+		default:
+			return nil, errors.New("a collection block holds its capacity as a number and its shape as a string")
 		}
-		value, err := capacityOf(number.Number)
-		if err != nil {
-			return nil, err
-		}
-		capacity = &value
 	}
-	if capacity == nil {
+	if declared.Capacity == nil {
 		return nil, fmt.Errorf("collection %s needs its capacity", name)
 	}
 	value, err := normalized(fragment.GetId(), protocol.ValueInput_DESIRED,
-		envelope(collectionKind, protocol.ValueInput_DESIRED, collectionOwner(schema, name), payload{Capacity: capacity}))
+		envelope(collectionKind, protocol.ValueInput_DESIRED, o.collectionOwner(group, name), declared))
 	if err != nil {
 		return nil, err
 	}
@@ -286,12 +334,12 @@ func (o *documentOwner) Inspect(ctx context.Context, request *protocol.InspectRe
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		owner := collectionOwner(stored.Schema, stored.Name)
+		owner := o.collectionOwner(stored.Schema, stored.Name)
 		if o.selected {
 			owner.Database = s.path
 		}
 		snapshot.NativeObjects = append(snapshot.NativeObjects, envelope(collectionKind, protocol.ValueInput_OBSERVED, owner,
-			payload{Capacity: &stored.Capacity, Instance: stored.Instance}))
+			payload{Capacity: &stored.Capacity, Shape: stored.Shape, Instance: stored.Instance}))
 		snapshot.Coverage.Subjects = append(snapshot.Coverage.Subjects, &protocol.ModelSubjectCoverage{Kind: collectionKind, Subject: proto.CloneOf(owner),
 			NormalizedSubject: proto.CloneOf(owner), Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_COMPLETE}})
 	}
@@ -340,26 +388,16 @@ func record(state *protocol.ComparisonState, subject *protocol.ComparisonRecord)
 	return nil
 }
 
-// instanceIn reads the instance of an observed record.
-func instanceIn(found *protocol.ComparisonRecord) (string, error) {
-	value, err := decodePayload(protocol.ValueInput_OBSERVED, found.GetValue().GetValue().GetPayload())
-	return value.Instance, err
-}
-
-// capacityIn reads the capacity of a desired or observed record.
-func capacityIn(representation protocol.ValueInput_Representation, found *protocol.ComparisonRecord) (int64, error) {
-	value, err := decodePayload(representation, found.GetValue().GetValue().GetPayload())
-	if err != nil {
-		return 0, err
-	}
-	return *value.Capacity, nil
+// stateIn reads the capacity, the shape and, of an observed record, the
+// instance of a desired or observed record.
+func stateIn(representation protocol.ValueInput_Representation, found *protocol.ComparisonRecord) (payload, error) {
+	return decodePayload(representation, found.GetValue().GetValue().GetPayload())
 }
 
 // change is a compared change of a collection the record names.
 func change(id string, found *protocol.ComparisonRecord, value payload) (*protocol.ComparedChange, error) {
-	owner := found.GetValue().GetValue().GetOwner()
 	normalizedChange, err := normalized(id, protocol.ValueInput_CHANGE,
-		envelope(changeKind, protocol.ValueInput_CHANGE, collectionOwner(owner.GetSchema(), owner.GetName()), value))
+		envelope(changeKind, protocol.ValueInput_CHANGE, local(found.GetValue().GetValue().GetOwner()), value))
 	if err != nil {
 		return nil, err
 	}
@@ -367,8 +405,8 @@ func change(id string, found *protocol.ComparisonRecord, value payload) (*protoc
 }
 
 // CompareModels compares the declared collections with the stored ones: a
-// collection only declared is created, one only stored is dropped, and one
-// of another capacity is resized.
+// collection only declared is created, one only stored is dropped, one of
+// another shape is replaced, and one of another capacity is resized.
 func (o *documentOwner) CompareModels(ctx context.Context, request *protocol.CompareModelsRequest) (*protocol.ComparedModels, error) {
 	result := &protocol.ComparedModels{Complete: true, Desired: proto.CloneOf(request.GetDesired())}
 	for _, desired := range request.GetDesired().GetRecords() {
@@ -378,50 +416,49 @@ func (o *documentOwner) CompareModels(ctx context.Context, request *protocol.Com
 		if desired.GetValue() == nil {
 			continue
 		}
-		after, err := capacityIn(protocol.ValueInput_DESIRED, desired)
+		after, err := stateIn(protocol.ValueInput_DESIRED, desired)
 		if err != nil {
 			return nil, err
 		}
 		id := "change/" + strconv.Itoa(len(result.Changes))
 		current := record(request.GetCurrent(), desired)
 		if current == nil {
-			created, err := change(id, desired, payload{Op: opCreate, Capacity: &after})
+			created, err := change(id, desired, payload{Op: opCreate, Capacity: after.Capacity, Shape: after.Shape})
 			if err != nil {
 				return nil, err
 			}
 			result.Changes = append(result.Changes, created)
 			continue
 		}
-		before, err := capacityIn(protocol.ValueInput_OBSERVED, current)
+		before, err := stateIn(protocol.ValueInput_OBSERVED, current)
 		if err != nil {
 			return nil, err
 		}
-		if before == after {
+		var value payload
+		switch {
+		case before.Shape != after.Shape:
+			value = payload{Op: opReplace, Capacity: after.Capacity, Shape: after.Shape, Before: before.Capacity, BeforeShape: before.Shape, Instance: before.Instance}
+		case *before.Capacity != *after.Capacity:
+			value = payload{Op: opResize, Capacity: after.Capacity, Shape: after.Shape, Before: before.Capacity, Instance: before.Instance}
+		default:
 			continue
 		}
-		instance, err := instanceIn(current)
+		changed, err := change(id, desired, value)
 		if err != nil {
 			return nil, err
 		}
-		resized, err := change(id, desired, payload{Op: opResize, Capacity: &after, Before: &before, Instance: instance})
-		if err != nil {
-			return nil, err
-		}
-		result.Changes = append(result.Changes, resized)
+		result.Changes = append(result.Changes, changed)
 	}
 	for _, current := range request.GetCurrent().GetRecords() {
 		if current.GetValue() == nil || record(request.GetDesired(), current) != nil {
 			continue
 		}
-		before, err := capacityIn(protocol.ValueInput_OBSERVED, current)
+		before, err := stateIn(protocol.ValueInput_OBSERVED, current)
 		if err != nil {
 			return nil, err
 		}
-		instance, err := instanceIn(current)
-		if err != nil {
-			return nil, err
-		}
-		dropped, err := change("change/"+strconv.Itoa(len(result.Changes)), current, payload{Op: opDrop, Before: &before, Instance: instance})
+		dropped, err := change("change/"+strconv.Itoa(len(result.Changes)), current,
+			payload{Op: opDrop, Before: before.Capacity, BeforeShape: before.Shape, Instance: before.Instance})
 		if err != nil {
 			return nil, err
 		}
@@ -442,8 +479,29 @@ func effectOf(op string) protocol.PlanningEffect_Action {
 	}
 }
 
-// PlanFeatures plans each change as one operation: the change's operation,
-// the capacity it leaves, and the instance a resize or a drop expects.
+// step is a planned step that runs one operation on the collection a change
+// names, in a phase.
+func step(id *protocol.StepIdentity, planned *protocol.PlanningChange, op payload, phase protocol.PlanningOperation_Phase) (*protocol.PlanningStep, error) {
+	operation, err := normalized(id.GetName(), protocol.ValueInput_OPERATION, envelope(collectionKind, protocol.ValueInput_OPERATION,
+		local(planned.GetValue().GetValue().GetOwner()), op))
+	if err != nil {
+		return nil, err
+	}
+	return &protocol.PlanningStep{Id: id,
+		Operation: &protocol.PlanningOperation{Value: operation, Role: protocol.NativeOperation_STATEMENT, Phase: phase},
+		Metadata: &protocol.PlanningMetadata{Transaction: protocol.PlanningMetadata_ALLOWED, Impact: operation.GetOperationSemantics().GetImpact(),
+			Reason:  operation.GetOperationSemantics().GetReason(),
+			Effects: []*protocol.PlanningEffect{{Subject: proto.CloneOf(planned.GetSubject()), Action: effectOf(op.Op)}}}}, nil
+}
+
+// PlanFeatures plans each change as the operations it needs. A create, a
+// resize and a drop are one operation: the change's operation, the capacity
+// and the shape it leaves, and the instance a resize or a drop expects. The
+// store cannot change a collection's shape in place, so a replacement is two:
+// a drop of the instance the plan read, then a creation of the declared
+// capacity and shape. Both ask for the dependent phase, and the drop runs
+// before the creation, so the creation never meets the collection it
+// replaces.
 func (o *documentOwner) PlanFeatures(ctx context.Context, request *protocol.PlanFeaturesRequest) (*protocol.PlannedFeatures, error) {
 	contribution := &protocol.PlanningContribution{Owner: providerID}
 	result := &protocol.PlannedFeatures{Complete: true}
@@ -456,20 +514,37 @@ func (o *documentOwner) PlanFeatures(ctx context.Context, request *protocol.Plan
 			return nil, err
 		}
 		name := "collection/" + strconv.Itoa(i)
-		owner := planned.GetValue().GetValue().GetOwner()
-		operation, err := normalized(name, protocol.ValueInput_OPERATION, envelope(collectionKind, protocol.ValueInput_OPERATION,
-			collectionOwner(owner.GetSchema(), owner.GetName()), payload{Op: value.Op, Capacity: value.Capacity, Instance: value.Instance}))
-		if err != nil {
-			return nil, err
+		var steps []*protocol.PlanningStep
+		if value.Op == opReplace {
+			drop, err := step(&protocol.StepIdentity{Owner: providerID, Name: name + "/drop"}, planned, payload{Op: opDrop, Instance: value.Instance},
+				protocol.PlanningOperation_DEPENDENT)
+			if err != nil {
+				return nil, err
+			}
+			create, err := step(&protocol.StepIdentity{Owner: providerID, Name: name + "/create"}, planned,
+				payload{Op: opCreate, Capacity: value.Capacity, Shape: value.Shape}, protocol.PlanningOperation_DEPENDENT)
+			if err != nil {
+				return nil, err
+			}
+			steps = []*protocol.PlanningStep{drop, create}
+			contribution.Dependencies = append(contribution.Dependencies, &protocol.PlanningDependency{Before: proto.CloneOf(drop.GetId()), After: proto.CloneOf(create.GetId())})
+		} else {
+			op := payload{Op: value.Op, Capacity: value.Capacity, Instance: value.Instance}
+			if value.Op == opCreate {
+				op.Shape = value.Shape
+			}
+			single, err := step(&protocol.StepIdentity{Owner: providerID, Name: name}, planned, op, protocol.PlanningOperation_DEFAULT)
+			if err != nil {
+				return nil, err
+			}
+			steps = []*protocol.PlanningStep{single}
 		}
-		id := &protocol.StepIdentity{Owner: providerID, Name: name}
-		contribution.Steps = append(contribution.Steps, &protocol.PlanningStep{Id: id,
-			Operation: &protocol.PlanningOperation{Value: operation, Role: protocol.NativeOperation_STATEMENT},
-			Metadata: &protocol.PlanningMetadata{Transaction: protocol.PlanningMetadata_ALLOWED, Impact: operation.GetOperationSemantics().GetImpact(),
-				Reason:  operation.GetOperationSemantics().GetReason(),
-				Effects: []*protocol.PlanningEffect{{Subject: proto.CloneOf(planned.GetSubject()), Action: effectOf(value.Op)}}}})
-		result.Changes = append(result.Changes, &protocol.PlanningReceipt{Subject: proto.CloneOf(planned.GetSubject()), Kind: changeKind,
-			Strategy: "Run the collection " + value.Op, Steps: []*protocol.StepIdentity{proto.CloneOf(id)}})
+		receipt := &protocol.PlanningReceipt{Subject: proto.CloneOf(planned.GetSubject()), Kind: changeKind, Strategy: "Run the collection " + value.Op}
+		for _, planned := range steps {
+			receipt.Steps = append(receipt.Steps, proto.CloneOf(planned.GetId()))
+		}
+		contribution.Steps = append(contribution.Steps, steps...)
+		result.Changes = append(result.Changes, receipt)
 	}
 	if len(contribution.Steps) > 0 {
 		result.Contributions = append(result.Contributions, contribution)
@@ -477,11 +552,27 @@ func (o *documentOwner) PlanFeatures(ctx context.Context, request *protocol.Plan
 	return result, nil
 }
 
-// ReverseChanges undoes each change: a create by a drop, a resize by a
-// resize back of the same instance, and a drop by a create of the capacity
-// the drop found. The instance a create makes is unknown until it runs, so
-// the drop that undoes it expects none. A drop deletes the documents, so its
-// reverse names that limitation.
+// reverseOf is the change that undoes a change. A create is undone by a drop
+// that expects no instance, since the one the create makes is unknown until
+// it runs; a resize by a resize back of the same instance; a drop by a create
+// of the capacity and the shape the drop found; and a replacement by a
+// replacement back, which expects no instance for the same reason a create's
+// reverse does.
+func reverseOf(value payload) payload {
+	switch value.Op {
+	case opCreate:
+		return payload{Op: opDrop, Before: value.Capacity, BeforeShape: value.Shape}
+	case opResize:
+		return payload{Op: opResize, Capacity: value.Before, Shape: value.Shape, Before: value.Capacity, Instance: value.Instance}
+	case opReplace:
+		return payload{Op: opReplace, Capacity: value.Before, Shape: value.BeforeShape, Before: value.Capacity, BeforeShape: value.Shape}
+	default:
+		return payload{Op: opCreate, Capacity: value.Before, Shape: value.BeforeShape}
+	}
+}
+
+// ReverseChanges undoes each change; see reverseOf. A drop and a replacement
+// delete the documents, so their reverse names that limitation.
 func (o *documentOwner) ReverseChanges(ctx context.Context, request *protocol.ReverseChangesRequest) (*protocol.ReversedChanges, error) {
 	result := &protocol.ReversedChanges{Complete: true}
 	for i, forward := range request.GetChanges() {
@@ -492,29 +583,30 @@ func (o *documentOwner) ReverseChanges(ctx context.Context, request *protocol.Re
 		if err != nil {
 			return nil, err
 		}
-		owner := forward.GetValue().GetValue().GetOwner()
-		owner = collectionOwner(owner.GetSchema(), owner.GetName())
+		owner := local(forward.GetValue().GetValue().GetOwner())
 		reversed := &protocol.ReversedChange{Subject: proto.CloneOf(forward.GetSubject()), Strategy: "Undo the collection " + value.Op}
-		var reverse payload
 		state := &protocol.ForwardState{Placement: protocol.ForwardState_OBJECT, Kind: collectionKind}
 		switch value.Op {
-		case opCreate:
-			reverse = payload{Op: opDrop, Before: value.Capacity}
-		case opResize:
-			reverse = payload{Op: opResize, Capacity: value.Before, Before: value.Capacity, Instance: value.Instance}
-		default:
-			reverse = payload{Op: opCreate, Capacity: value.Before}
+		case opDrop:
 			reversed.Limitations = []string{"the rollback creates the collection empty: the documents the drop deleted are not restored"}
+		case opReplace:
+			reversed.Limitations = []string{"the rollback replaces the collection again, empty: the documents the replacement deleted are not restored"}
 		}
 		if value.Op != opDrop {
+			// A create and a replacement leave an instance the plan cannot
+			// know; a resize keeps the one it expects.
+			left := payload{Capacity: value.Capacity, Shape: value.Shape}
+			if value.Op == opResize {
+				left.Instance = value.Instance
+			}
 			state.Value, err = normalized("forward/"+strconv.Itoa(i), protocol.ValueInput_OBSERVED,
-				envelope(collectionKind, protocol.ValueInput_OBSERVED, owner, payload{Capacity: value.Capacity, Instance: value.Instance}))
+				envelope(collectionKind, protocol.ValueInput_OBSERVED, owner, left))
 			if err != nil {
 				return nil, err
 			}
 		}
 		reversed.ForwardState = []*protocol.ForwardState{state}
-		reversed.Value, err = normalized(forward.GetValue().GetId(), protocol.ValueInput_CHANGE, envelope(changeKind, protocol.ValueInput_CHANGE, owner, reverse))
+		reversed.Value, err = normalized(forward.GetValue().GetId(), protocol.ValueInput_CHANGE, envelope(changeKind, protocol.ValueInput_CHANGE, owner, reverseOf(value)))
 		if err != nil {
 			return nil, err
 		}

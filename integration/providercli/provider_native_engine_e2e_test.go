@@ -55,13 +55,16 @@ const docfixUnvalidated = "warning: the docfix engine offers no schema validatio
 
 // docfixShapes are the two ways the fixture reports a collection: in the
 // session's store, as a kind a scope selection names, and in no store, as a
-// declaration names it, with its knowledge a region of the session's store.
+// declaration names it, with its knowledge a region of the session's store
+// and its group a namespace path. events is how a plan labels the collection
+// app.events: by its schema, or by its path with no database.
 var docfixShapes = []struct {
 	name        string
 	environment []string
+	events      string
 }{
-	{name: "collections a scope selection names"},
-	{name: "collections no scope selection names", environment: []string{"FIXTURE_UNSELECTED=1"}},
+	{name: "collections a scope selection names", events: "app.events"},
+	{name: "collections no scope selection names", environment: []string{"FIXTURE_UNSELECTED=1"}, events: `[namespace=["app"]] events`},
 }
 
 // newDocfixCLI writes a manifest that starts the fixture with environment
@@ -143,6 +146,8 @@ type docfixStore struct {
 		Schema   string `json:"schema"`
 		Name     string `json:"name"`
 		Capacity int64  `json:"capacity"`
+		Shape    string `json:"shape"`
+		Instance string `json:"instance"`
 	} `json:"collections"`
 	Histories map[string][]struct {
 		Version   string `json:"version"`

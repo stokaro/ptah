@@ -123,6 +123,20 @@ func (r *Runtime) registerObjectPlanning(owner, target string, kinds []schemaext
 	return nil
 }
 
+// PlansChange reports whether a planning service on target plans changes of
+// kind, so that the service, rather than the host, writes the operations a
+// change of the kind needs, a replacement of its object included. It is false
+// for an unknown target, for a kind no service on target plans, and for a nil
+// runtime.
+func (r *Runtime) PlansChange(target string, kind schemaext.Kind) bool {
+	selected, found := r.lookup(target)
+	if !found {
+		return false
+	}
+	_, planned := r.planning[conversionKey{target: selected.name, kind: kind}]
+	return planned
+}
+
 // PlanFeatures validates the complete request before dispatching one batch per
 // selected service. Inputs and replies are isolated through local codecs. Every
 // change is accounted for; missing ownership, malformed replies, and cancellation

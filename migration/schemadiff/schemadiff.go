@@ -248,7 +248,8 @@ func compareReportingUndecidedAdditions(
 		caps,
 	)
 
-	if err := attachFeatureChanges(diff, desired, database, comparisonChanges(featureResult), opts.Dialect, identifierSemantics, outlivingKinds(runtime, opts.Dialect)); err != nil {
+	if err := attachFeatureChanges(diff, desired, database, comparisonChanges(featureResult), opts.Dialect, identifierSemantics, outlivingKinds(runtime, opts.Dialect),
+		plannedChanges(runtime, opts.Dialect)); err != nil {
 		return nil, Diagnostics{}, err
 	}
 	diff.SkippedFeatures = featureResult.Skipped

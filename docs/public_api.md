@@ -1609,8 +1609,11 @@ refused.
 `ChangeValue` implementations that also implement `OwnerReplacement` report
 whether applying them requires replacing the common owner; `ReplacesOwner`
 answers false for a value that does not. The migration comparator honors it
-for materialized views, which it can replace, and refuses it for tables and
-indexes with `ptaherr.ErrUnsupportedFeature`.
+for materialized views, which it can replace, and for a native object that
+stands below no table where a planning service of the target plans the
+change's kind (`Runtime.PlansChange`), because that service writes the
+replacement. It refuses it for tables, indexes and native objects below a
+table with `ptaherr.ErrUnsupportedFeature`.
 
 A `ChangeValue` that also implements `StateRemoval` says whether applying it
 takes state away from the database: it drops an object, or turns off a

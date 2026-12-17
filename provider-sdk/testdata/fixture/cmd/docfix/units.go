@@ -42,7 +42,7 @@ func operationOf(unit *protocol.Unit) (operation, error) {
 // resize or a drop does not, and one of another instance than the resize or
 // the drop expects, refuse the operation and change nothing.
 func (op operation) apply(current *state) error {
-	key := collectionKey(op.owner.GetSchema(), op.owner.GetName())
+	key := collectionKey(groupOf(op.owner), op.owner.GetName())
 	stored, exists := current.Collections[key]
 	switch {
 	case op.value.Op == opCreate && exists:
@@ -54,8 +54,8 @@ func (op operation) apply(current *state) error {
 	}
 	switch op.value.Op {
 	case opCreate:
-		current.Collections[key] = &collection{Schema: op.owner.GetSchema(), Name: op.owner.GetName(), Capacity: *op.value.Capacity,
-			Instance: rand.Text()}
+		current.Collections[key] = &collection{Schema: groupOf(op.owner), Name: op.owner.GetName(), Capacity: *op.value.Capacity,
+			Shape: op.value.Shape, Instance: rand.Text()}
 		delete(current.Checkpoints, key)
 	case opResize:
 		stored.Capacity = *op.value.Capacity
@@ -72,7 +72,7 @@ func (op operation) apply(current *state) error {
 // unrepeatableName commits; any other unit, and a rerun of either, is not
 // interrupted.
 func (op operation) interruption(current *state) (string, bool) {
-	key := collectionKey(op.owner.GetSchema(), op.owner.GetName())
+	key := collectionKey(groupOf(op.owner), op.owner.GetName())
 	_, exists := current.Collections[key]
 	if op.value.Op == opCreate && !exists && op.owner.GetName() == stalledName {
 		current.Checkpoints[key] = true
@@ -165,7 +165,7 @@ type migrationFile struct {
 }
 
 // migrationUnit is one unit of a migration file: the collection it operates
-// on and the operation's payload.
+// on, by its group and name, and the operation's payload.
 type migrationUnit struct {
 	Schema    string          `json:"schema,omitempty"`
 	Name      string          `json:"name"`
@@ -210,7 +210,7 @@ func (o *documentOwner) EncodeMigration(_ context.Context, request *protocol.Enc
 			return encodeRefusal(unit, "the unit binds collection "+op.owner.GetName()+
 				" to its instance in the planned store, which a migration file cannot carry"), nil
 		}
-		encoded, err := json.Marshal(migrationUnit{Schema: op.owner.GetSchema(), Name: op.owner.GetName(), Operation: op.value.canonical()})
+		encoded, err := json.Marshal(migrationUnit{Schema: groupOf(op.owner), Name: op.owner.GetName(), Operation: op.value.canonical()})
 		if err != nil {
 			return nil, err
 		}
@@ -243,7 +243,7 @@ func (o *documentOwner) SplitMigration(_ context.Context, request *protocol.Spli
 	}
 	result := &protocol.MigrationSplit{}
 	for _, raw := range file.Units {
-		unit, err := splitUnit(raw)
+		unit, err := o.splitUnit(raw)
 		if err != nil {
 			return refuse(err.Error()), nil
 		}
@@ -252,7 +252,7 @@ func (o *documentOwner) SplitMigration(_ context.Context, request *protocol.Spli
 	return result, nil
 }
 
-func splitUnit(raw json.RawMessage) (*protocol.MigrationUnit, error) {
+func (o *documentOwner) splitUnit(raw json.RawMessage) (*protocol.MigrationUnit, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	var written migrationUnit
@@ -269,7 +269,7 @@ func splitUnit(raw json.RawMessage) (*protocol.MigrationUnit, error) {
 	case sqlDataUnitName:
 		return &protocol.MigrationUnit{Sql: "INSERT INTO " + written.Name, Source: string(raw), Placement: protocol.MigrationUnit_WITH_CHECKPOINT}, nil
 	}
-	native := envelope(collectionKind, protocol.ValueInput_OPERATION, collectionOwner(written.Schema, written.Name), value)
+	native := envelope(collectionKind, protocol.ValueInput_OPERATION, o.collectionOwner(written.Schema, written.Name), value)
 	return &protocol.MigrationUnit{Native: native, Source: string(raw), Placement: protocol.MigrationUnit_OUTSIDE}, nil
 }
 

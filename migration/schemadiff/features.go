@@ -259,6 +259,38 @@ func outlivingKinds(runtime any, target string) func(schemaext.Kind) bool {
 	return func(kind schemaext.Kind) bool { return ok && outliver.OutlivesParent(target, kind) }
 }
 
+// changePlanner is the part of a runtime that says which change kinds a
+// target's planning services plan; *engine.Runtime is one (see
+// [ptah.run/engine.Runtime.PlansChange]).
+type changePlanner interface {
+	PlansChange(target string, kind schemaext.Kind) bool
+}
+
+// plannedChanges reports, for target, whether a planning service plans a
+// change kind. A runtime that cannot say plans none, so a change that
+// replaces its object is refused unless the object is a materialized view.
+func plannedChanges(runtime any, target string) func(schemaext.Kind) bool {
+	planner, ok := runtime.(changePlanner)
+	return func(kind schemaext.Kind) bool { return ok && planner.PlansChange(target, kind) }
+}
+
+// refuseHostReplacement refuses a change that asks the host to replace the
+// object it is attached to. The host replaces a materialized view for an
+// attached setting, and nothing else: rebuilding a table or an index for one
+// would destroy state the host has no way to restore, and a change of an
+// object below a table asks to rebuild that table. A change of a native object
+// that stands below no table, whose kind a provider's planning service plans,
+// is the provider's to replace: it plans the drop and the creation itself,
+// and their effects carry what the replacement destroys to the approval gate.
+func refuseHostReplacement(change schemaext.ChangeRecord, plans func(schemaext.Kind) bool) error {
+	if !schemaext.ReplacesOwner(change.Value) ||
+		schemaext.Kind(change.Subject.Kind).Valid() && change.Subject.Parent.Empty() && plans(change.Value.Kind()) {
+		return nil
+	}
+	return fmt.Errorf("%w: feature change %q on %s requires replacing an object this host cannot replace",
+		ptaherr.ErrUnsupportedFeature, change.Value.Kind(), change.Subject)
+}
+
 func comparisonChanges(result schemaext.ComparisonResult) []schemaext.ChangeRecord {
 	changes := slices.Clone(result.Changes)
 	for _, facet := range result.FacetChanges {
@@ -343,7 +375,8 @@ func standsInTheWay(dependent schemaext.ColumnTypeDependent, own string, retyped
 	return false
 }
 
-func attachFeatureChanges(diff *difftypes.SchemaDiff, desired *schemamodel.Database, current *catalog.Database, changes []schemaext.ChangeRecord, target string, semantics identifier.Semantics, outlives func(schemaext.Kind) bool) error {
+func attachFeatureChanges(diff *difftypes.SchemaDiff, desired *schemamodel.Database, current *catalog.Database, changes []schemaext.ChangeRecord,
+	target string, semantics identifier.Semantics, outlives, plans func(schemaext.Kind) bool) error {
 	changes, err := withColumnDependentsRebuilt(changes, diff, semantics)
 	if err != nil {
 		return err
@@ -372,12 +405,8 @@ func attachFeatureChanges(diff *difftypes.SchemaDiff, desired *schemamodel.Datab
 		if change.Subject.Kind == objectidentity.KindMatView || isRoutineSubject(change.Subject) {
 			continue
 		}
-		// Only a materialized view can be replaced for an attached setting:
-		// rebuilding a table or an index for one would destroy state the host
-		// has no way to restore.
-		if schemaext.ReplacesOwner(change.Value) {
-			return fmt.Errorf("%w: feature change %q on %s requires replacing an object this host cannot replace",
-				ptaherr.ErrUnsupportedFeature, change.Value.Kind(), change.Subject)
+		if err := refuseHostReplacement(change, plans); err != nil {
+			return err
 		}
 		if change.Subject.Parent.Empty() && change.Subject.Kind != objectidentity.KindTable {
 			diff.FeatureChanges = append(diff.FeatureChanges, change)

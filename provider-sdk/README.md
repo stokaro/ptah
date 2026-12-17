@@ -1529,6 +1529,15 @@ facts must be reconstructed from the complete payload when it is decoded;
 persisted metadata cannot stand in for owner validation. Planning and execution
 of native changes require their own services and are not supplied by comparison.
 
+`replaces_owner` says that the object cannot take the change in place. The host
+refuses it on a table, an index and a native object below a table, and replaces
+a materialized view for it. A native object that stands below no table is
+replaced by the provider whose planning service plans the change's kind: the
+service plans the drop and the creation as two steps, both in the `DEPENDENT`
+phase, with a dependency from the drop to the creation. The host refuses the
+two steps unordered, and their effects reach the approval gate as any other
+step's do.
+
 ## Desired and observed conversion
 
 The optional `values.convert` service uses a `ValueConverter` alongside

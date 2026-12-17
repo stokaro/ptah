@@ -1,6 +1,6 @@
 // Package main serves docfix, an engine without SQL, for the host's own
 // tests: a document store whose one object kind, a collection with a
-// capacity, is a native object. It describes no table and lists neither
+// capacity and a shape, is a native object. It describes no table and lists neither
 // sql.analyze nor schema.validate, and it converts observed values to desired
 // ones only, as a provider of a document database may. It reads collections
 // from a top-level HCL block whose capacity is an HCL number, selects them by
@@ -9,7 +9,9 @@
 // as native values, keeps a native revision history under session locks, and
 // writes its versioned migrations in a format of its own, docfix.json. A
 // change of a collection runs outside any transaction, so a schema apply runs
-// with --tx-mode none.
+// with --tx-mode none. The store cannot change a collection's shape in place:
+// the change replaces the collection, and the provider plans the drop and the
+// creation itself.
 //
 // The store names each collection it creates anew with an instance. A
 // resize or a drop planned against a collection expects its instance, so a
@@ -26,7 +28,9 @@
 // read reports each collection under the identity a declaration gives it,
 // which names no store, while its knowledge of collections is a region of the
 // session's store, as a document database's provider may report a kind it
-// does not select by name.
+// does not select by name. Its identities name a collection's group as a
+// namespace path rather than as a schema, as such a provider names an index
+// by its collection.
 //
 // The store is a JSON file. Its address is a seed list net/url refuses,
 // docfix://[user[:password]@]host:port[,host:port...]/?path=<escaped absolute
@@ -103,13 +107,14 @@ const (
 // collectionDefinition is the definition of the collection models. The digest
 // binds the grammar; it is not a fingerprint of a value.
 const collectionDefinition = `{"encoding":"json","kind":"example.com/docfix/collection","schema_version":1,` +
-	`"representations":{"desired":{"capacity":"a whole number"},"observed":{"capacity":"a whole number"},` +
-	`"operation":{"op":"create, resize or drop","capacity":"a whole number"}},` +
+	`"representations":{"desired":{"capacity":"a whole number","shape":"a string"},"observed":{"capacity":"a whole number","shape":"a string"},` +
+	`"operation":{"op":"create, resize or drop","capacity":"a whole number","shape":"a string"}},` +
 	`"source":{"formats":["hcl"],"block":"collection","naming":"schema and name"},"unknown_fields":"refused"}`
 
 // changeDefinition is the definition of the change model.
 const changeDefinition = `{"encoding":"json","kind":"example.com/docfix/collection-change","schema_version":1,` +
-	`"fields":{"op":"create, resize or drop","capacity":"the capacity the change leaves","before":"the capacity the change finds"},` +
+	`"fields":{"op":"create, resize, replace or drop","capacity":"the capacity the change leaves","shape":"the shape the change leaves",` +
+	`"before":"the capacity the change finds","before_shape":"the shape the change finds"},` +
 	`"unknown_fields":"refused"}`
 
 // model returns a model of a kind and representation over a definition.
@@ -178,7 +183,8 @@ func (o *documentOwner) description() *protocol.Description {
 			Id: engineID, Features: o.engineFeatures(), Identifiers: identifierRules(), ValueModels: valueModels(),
 			HclSource: &protocol.HCLSourceDeclaration{Blocks: []*protocol.HCLSourceBlock{{
 				Site: protocol.HCLSourceBlock_TOP_LEVEL, Type: "collection", Naming: protocol.HCLSourceBlock_SCHEMA_AND_NAME, Selector: "collection",
-				Models: []string{collectionKind}, Attributes: []*protocol.HCLSourceAttribute{{Name: "capacity", Kind: protocol.HCLSourceAttribute_NUMBER}},
+				Models: []string{collectionKind}, Attributes: []*protocol.HCLSourceAttribute{{Name: "capacity", Kind: protocol.HCLSourceAttribute_NUMBER},
+					{Name: "shape", Kind: protocol.HCLSourceAttribute_STRING}},
 			}}},
 			Comparisons: []*protocol.ModelComparison{{Id: serviceID, Placement: protocol.ModelComparison_OBJECTS, Kinds: []string{collectionKind},
 				ChangeKinds: []string{changeKind}}},

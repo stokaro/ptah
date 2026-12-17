@@ -23,12 +23,15 @@ import (
 	"ptah.run/provider-sdk/provider"
 )
 
-// collection is one stored collection. Instance names the collection the
-// store created; a collection created again is another instance.
+// collection is one stored collection. Schema is the collection's group.
+// Shape names how the store lays the collection out, which it cannot change
+// in place. Instance names the collection the store created; a collection
+// created again is another instance.
 type collection struct {
 	Schema   string `json:"schema"`
 	Name     string `json:"name"`
 	Capacity int64  `json:"capacity"`
+	Shape    string `json:"shape,omitempty"`
 	Instance string `json:"instance,omitempty"`
 }
 
@@ -96,7 +99,8 @@ type documentOwner struct {
 	mu       sync.Mutex
 	sessions map[string]*session
 	// selected is whether the engine selects collections by schema and name,
-	// so that a read reports each in the session's store.
+	// so that a read reports each in the session's store and an identity
+	// names a collection's group as its schema rather than as its path.
 	selected bool
 	// fileUnits is whether the provider lists render.file-units.
 	fileUnits bool
