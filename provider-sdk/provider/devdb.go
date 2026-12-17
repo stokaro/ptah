@@ -80,7 +80,8 @@ func validDevText(text string, allowEmpty bool) bool {
 
 // ValidateProvisionDevRequest checks the negotiated service and the operator's
 // spec or address. A request carries one of them. An address needs an engine
-// that declares DevRealmsFeature, and a scheme and a host to keep.
+// that declares DevRealmsFeature, and a scheme and a host to keep. An address
+// base directory needs AddressBaseFeature and an absolute path.
 func ValidateProvisionDevRequest(description *protocol.Description, request *protocol.ProvisionDevRequest) error {
 	if request == nil {
 		return fmt.Errorf("%w: dev database request is missing", ErrProtocol)
@@ -91,6 +92,9 @@ func ValidateProvisionDevRequest(description *protocol.Description, request *pro
 	}
 	if !validDevText(request.Spec, true) {
 		return fmt.Errorf("%w: invalid dev database spec", ErrProtocol)
+	}
+	if err := validateAddressBase(description, request.GetAddressBaseDirectory()); err != nil {
+		return err
 	}
 	if request.Address == "" {
 		return nil
