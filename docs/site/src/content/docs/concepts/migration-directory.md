@@ -65,11 +65,12 @@ A file is SQL unless the engine has a migration format of its own. An engine
 without SQL, such as a document database, declares its formats through its
 provider by file-name extension, as in `1785255954_add_users.up.mongodb.json`.
 `ptah.sum` hashes such a file byte for byte, and the provider splits it into
-the units the engine runs. A migration-shaped file of a format the engine does
-not declare refuses the directory by name, and an Atlas-format directory
-refuses every file that is not SQL. Lint and the data-safety gate read SQL
-alone; [Migrations in the engine's own format](../../extend/executable-providers/#migrations-in-the-engines-own-format)
-says how they treat such a file.
+the units the engine runs. A migration-shaped file in a format the engine does
+not declare refuses the directory by name, as does a near miss such as
+`1785255954_add_users.UP.mongodb.json`; a leftover copy such as
+`1785255954_add_users.up.sql.orig` is ignored.
+[Migrations in the engine's own format](../../extend/executable-providers/#migrations-in-the-engines-own-format)
+gives the full rules, and how lint and the data-safety gate treat such a file.
 
 Applied versions are recorded in a **revision table** in the target database
 (`schema_migrations` by default). Pending work is the set of directory

@@ -246,8 +246,7 @@ rejected without being overwritten, including one that appears during the pull.
 `--skip-validation` is for a step that holds registry credentials and must not
 report what an artifact says. A file the format does not read is then reported
 by the next command that reads the directory, such as `migrations status --json`. Every check of the artifact
-itself still runs, and an artifact with no migration file, SQL or of an
-engine's own format, is still refused. `--json`
+itself still runs, and an artifact with no migration file is still refused. `--json`
 adds `"unvalidated": true`, and a Git or HTTPS reference refuses the flag.
 
 ## Understand deployment reporting

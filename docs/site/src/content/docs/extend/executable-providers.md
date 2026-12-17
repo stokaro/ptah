@@ -1460,13 +1460,28 @@ units its engine runs; the units run as the units of a SQL body do, and the
 revision, its partial hashes and its failure records read each unit's own
 text in the file. `ptah.sum` hashes the files byte for byte.
 
+A down file of the engine's format states that its migration has no
+rollback by holding no units, as the file `generate` writes for a plan with no
+reverse change does; `migrations down` runs nothing for it and moves the
+version. An empty down file, or one of white space alone, is refused as a file
+nobody wrote, as a SQL down file with no statements is.
+
 A directory that holds a migration-shaped file of a format the engine does
 not declare is refused, and the refusal names the file and the formats the
-engine declares. An Atlas-format directory refuses every file that is not SQL.
+engine declares. So is a name at the top level of the directory that comes
+close to a migration file's name and that no grammar reads, such as
+`1797502368_add_users.UP.mongodb.json`, `1797502368_add_users.mongodb.json`
+or `179750236_add_users.up.mongodb.json`. A leftover copy, a name ending in `~`
+or one that extends the format or `sql` with a further segment, such as
+`1797502368_add_users.up.mongodb.json.orig`, is ignored unless the engine
+declares that exact extension. An Atlas-format directory refuses a file of a
+native format at its top level, the only level Atlas reads.
 
 The SQL readers refuse the format by name rather than read it as SQL.
 `ptah migrations lint` refuses an engine that has neither `sql.analyze` nor
-`lint.migrations`, because nothing splits its statements. The data-safety
+`lint.migrations`, because nothing splits its statements, and refuses a
+directory that holds a file of a native format, or a near miss of one, by
+their names, whatever else it holds. The data-safety
 gate of `migrations up` cannot judge a pending migration of the engine's own
 format, so it names the file and the run needs `--allow-destructive`:
 
@@ -1729,10 +1744,12 @@ table, the routine or the view. A top-level block's value is a setting of the
 table it names.
 
 `source.hcl-numbers` lets a claimed attribute hold an HCL number. Ptah
-evaluates the attribute and sends the provider the number's exact decimal
-text, so `1e3` arrives as `1000` and a number wider than a double keeps every
-digit. A null value reads as an absent attribute. Any other value is refused
-at its position in the file before the provider sees it:
+evaluates the attribute and sends the provider the number's decimal text, so
+`1e3` arrives as `1000`. HCL evaluates a number at 512 bits of precision, far
+more than a double holds: a literal of up to 154 significant digits arrives
+exactly, and a longer one arrives rounded. A null value reads as an absent
+attribute. Any other value is refused at its position in the file before the
+provider sees it:
 
 ```text illustration
 parse HCL schema at /work/schema.hcl:2,3-11: collection attribute "capacity" must be a number
