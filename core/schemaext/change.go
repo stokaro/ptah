@@ -18,8 +18,8 @@ type ChangeValue interface {
 
 // OwnerReplacement is implemented by a change value whose owner cannot apply it
 // while the object the value is attached to survives. A host that receives a
-// change reporting true does one of three things, and never plans the change
-// as if the object could keep its state:
+// change reporting true never plans the change as if the object could keep its
+// state. It answers in one of these ways:
 //
 //   - it replaces that common object, dropping and recreating it with its
 //     effective declaration;
