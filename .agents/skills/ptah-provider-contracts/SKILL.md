@@ -71,7 +71,8 @@ to execute it; preserve selection, identity, digest, and handshake checks.
   `internal/providerhost/session.go` shows bounded cleanup after a failed open.
 - Use the SDK fixture for host-contract and process evidence. Keep real-engine
   SQL, catalog, live execution, and parity tests in the provider repository.
-  Do not describe a fixture pass as DuckDB, Spanner, or YDB engine coverage.
+  Do not describe a fixture pass as DuckDB, MongoDB, Spanner, or YDB engine
+  coverage.
 - Test each changed module and affected host consumer. Apply the relevant
   module, protocol, and generated-output gates from the current workflows and
   [validation policy](../../references/validation.md).

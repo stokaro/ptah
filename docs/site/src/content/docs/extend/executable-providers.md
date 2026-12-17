@@ -2142,7 +2142,8 @@ URLs and saved plans do not select a provider: pass `--provider-engine` with
 every unregistered URL scheme, including schemes with embedded drivers.
 
 The official catalog recognizes [YDB](../providers/ydb/),
-[DuckDB](../providers/duckdb/), and [Spanner](../providers/spanner/). These entries
+[DuckDB](../providers/duckdb/), [Spanner](../providers/spanner/), and
+[MongoDB](../providers/mongodb/). These entries
 state provider ownership and the GitHub repository whose releases
 `providers install` reads. Official extraction remains part of
 [issue #4204](https://github.com/stokaro/ptah/issues/4204).

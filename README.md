@@ -139,6 +139,24 @@ and other network targets are outside this provider's scope. See the
 [DuckDB provider guide](https://docs.ptah.run/edge/extend/providers/duckdb/)
 for setup, supported operations, and limitations.
 
+## MongoDB
+
+Ptah supports MongoDB through the official
+[MongoDB plugin](https://github.com/stokaro/ptah-mongodb-plugin). Install it
+separately from Ptah:
+
+```bash
+ptah providers install mongodb
+```
+
+Use a `mongodb://` or `mongodb+srv://` URL whose path names the target
+database. The provider inspects collections, validators, indexes and views.
+You declare them in HCL, and the provider plans and applies the changes as
+native MongoDB operations, without SQL. It also runs versioned migrations. It
+is tested against MongoDB 8.0 and 9.0, standalone and as a replica set. See the
+[MongoDB provider guide](https://docs.ptah.run/edge/extend/providers/mongodb/)
+for setup and limitations.
+
 <!-- ptah:readme-example -->
 ## Try Ptah with SQLite
 

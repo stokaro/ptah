@@ -85,8 +85,9 @@ rules; check their examples against the repository's owners and test policy.
   Unsupported semantics must not be silently discarded.
 - A failed execution can have committed effects. Preserve durable progress
   and unknown-outcome errors; never authorize replay from an uncertain result.
-- DuckDB, Spanner, and YDB engine knowledge and live tests belong to their
-  provider repositories. Host fixture tests prove the provider contract only.
+- DuckDB, MongoDB, Spanner, and YDB engine knowledge and live tests belong to
+  their provider repositories. Host fixture tests prove the provider contract
+  only.
 
 ## Compatibility policy
 

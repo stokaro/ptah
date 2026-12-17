@@ -60,6 +60,7 @@ repository. Start with its instructions and tests:
 | Engine | Owner repository |
 | --- | --- |
 | DuckDB | [ptah-duckdb-plugin](https://github.com/stokaro/ptah-duckdb-plugin) |
+| MongoDB | [ptah-mongodb-plugin](https://github.com/stokaro/ptah-mongodb-plugin) |
 | Spanner | [ptah-spanner-plugin](https://github.com/stokaro/ptah-spanner-plugin) |
 | YDB | [ptah-ydb-plugin](https://github.com/stokaro/ptah-ydb-plugin) |
 
