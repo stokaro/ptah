@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
+	"ptah.run/provider-sdk/provider"
 )
 
 func TestHCLEncodedValue_HappyPath(t *testing.T) {
@@ -36,6 +37,7 @@ func TestHCLEncodedValue_HappyPath(t *testing.T) {
 	}{
 		{"text as a string", hclext.Text, text("5"), hclext.Value{Kind: hclext.String, Text: "5"}},
 		{"a whole number as a bare number", hclext.Text, &protocol.SourceValue{Value: &protocol.SourceValue_Number{Number: "2048"}}, hclext.Value{Kind: hclext.Number, Text: "2048"}},
+		{"a number for a number attribute", hclext.Number, &protocol.SourceValue{Value: &protocol.SourceValue_Number{Number: "-2.5e3"}}, hclext.Value{Kind: hclext.Number, Text: "-2.5e3"}},
 		{"a type name as a string", hclext.TypeName, text("uint64"), hclext.Value{Kind: hclext.String, Text: "uint64"}},
 		{"sql", hclext.SQL, &protocol.SourceValue{Value: &protocol.SourceValue_Sql{Sql: "x > 0"}}, hclext.Value{Kind: hclext.SQL, Text: "x > 0"}},
 		{"a bool", hclext.Bool, &protocol.SourceValue{Value: &protocol.SourceValue_Boolean{Boolean: true}}, hclext.Value{Kind: hclext.Bool, Bool: true}},
@@ -128,6 +130,7 @@ func TestHCLEncodedValue_FailurePath(t *testing.T) {
 		{"a number for a string", hclext.String, &protocol.SourceValue{Value: &protocol.SourceValue_Number{Number: "5"}}},
 		{"a fraction for text", hclext.Text, &protocol.SourceValue{Value: &protocol.SourceValue_Number{Number: "0.5"}}},
 		{"a negative number for text", hclext.Text, &protocol.SourceValue{Value: &protocol.SourceValue_Number{Number: "-1"}}},
+		{"text for a number attribute", hclext.Number, &protocol.SourceValue{Value: &protocol.SourceValue_Text{Text: "5"}}},
 		{"a reference in a text list", hclext.TextList, &protocol.SourceValue{Value: &protocol.SourceValue_Sequence{Sequence: &protocol.SourceSequence{
 			Values: []*protocol.SourceValue{{Value: &protocol.SourceValue_Reference{Reference: &protocol.Reference{Name: "x"}}}}}}}},
 	} {
@@ -248,4 +251,11 @@ func TestHCLEncodingPlatformGroup_FailurePath(t *testing.T) {
 			c.Assert(encoding.result, qt.DeepEquals, hclext.EncodeResult{})
 		})
 	}
+}
+
+// TestHostListsTheHCLNumbersFeature lists source.hcl-numbers, without which
+// the SDK negotiates every NUMBER attribute out of an engine's HCL claim.
+func TestHostListsTheHCLNumbersFeature(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(hostFeatures, qt.Contains, provider.HCLNumbersFeature)
 }

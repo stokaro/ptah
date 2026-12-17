@@ -47,6 +47,7 @@ var HCLKinds = map[protocol.HCLSourceAttribute_Kind]hclext.Kind{
 	protocol.HCLSourceAttribute_REFERENCES: hclext.Refs,
 	protocol.HCLSourceAttribute_SQL:        hclext.SQL,
 	protocol.HCLSourceAttribute_TYPE_NAME:  hclext.TypeName,
+	protocol.HCLSourceAttribute_NUMBER:     hclext.Number,
 }
 
 // HCLInherited are the attributes of the frontend's own block a claim at an
@@ -305,8 +306,9 @@ func hclMapping(engine string, shapes []*protocol.HCLSourceAttribute, written ma
 	return mapping, nil
 }
 
-// hclValue converts a value as the frontend evaluated it: text stays text, an
-// sql() call its SQL, and a reference the object it resolved to.
+// hclValue converts a value as the frontend evaluated it: text stays text, a
+// number its exact decimal text, an sql() call its SQL, and a reference the
+// object it resolved to.
 func hclValue(engine string, value hclext.Value, span *protocol.SourceSpan) (*protocol.SourceValue, error) {
 	reference := func(ref hclext.Reference) *protocol.SourceValue {
 		return &protocol.SourceValue{Span: span, Value: &protocol.SourceValue_Reference{Reference: &protocol.Reference{Engine: engine, Kind: ref.Kind,
@@ -319,6 +321,8 @@ func hclValue(engine string, value hclext.Value, span *protocol.SourceSpan) (*pr
 		return &protocol.SourceValue{Span: span, Value: &protocol.SourceValue_Sql{Sql: value.Text}}, nil
 	case hclext.Bool:
 		return &protocol.SourceValue{Span: span, Value: &protocol.SourceValue_Boolean{Boolean: value.Bool}}, nil
+	case hclext.Number:
+		return &protocol.SourceValue{Span: span, Value: &protocol.SourceValue_Number{Number: value.Text}}, nil
 	case hclext.TextList:
 		sequence := &protocol.SourceSequence{}
 		for _, text := range value.Texts {

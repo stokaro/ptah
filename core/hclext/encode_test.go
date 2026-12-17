@@ -248,6 +248,26 @@ func TestSet_Encode_HandsEachOwnerItsSlots(t *testing.T) {
 	c.Assert(requests[0].Keys[0].Slot, qt.Equals, document.Keys[0].Slot)
 }
 
+// TestSet_Encode_HappyPath_WritesANumberInJSONSyntax writes a number an owner
+// read from a number attribute back as it read it: a sign, a fraction and an
+// exponent are the syntax HCL reads as the same number.
+func TestSet_Encode_HappyPath_WritesANumberInJSONSyntax(t *testing.T) {
+	table := hclext.Table{Schema: "app", Name: "t"}
+	column := hclext.Slot{Kind: hclext.SlotColumn, Table: table, Name: "c"}
+	for _, text := range []string{"-1", "2.5", "1e3", "-0.25E-7"} {
+		t.Run(text, func(t *testing.T) {
+			c := qt.New(t)
+			slots := []hclext.SlotAttributes{{Slot: column, Attributes: []hclext.EncodedAttribute{{Name: "auto_increment", Value: hclext.Value{Kind: hclext.Number, Text: text}}}}}
+			set := must.Must(hclext.NewSet(encodingExtension("example.org/a", "example.org/a/x", slotEncoder{slots: slots})))
+
+			encoded, err := set.Encode(t.Context(), slotDocument())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(encoded.Attributes, qt.DeepEquals, slots)
+		})
+	}
+}
+
 // TestSet_Encode_RefusesSlotAttributes_FailurePath refuses attributes for a
 // block the extension was not handed or wrote twice, and an attribute the
 // writer cannot write there.
@@ -281,9 +301,9 @@ func TestSet_Encode_RefusesSlotAttributes_FailurePath(t *testing.T) {
 			wantErr: `invalid feature value: HCL encoder of example.org/a wrote attribute " " of column "c" of table "app.t" unnamed or twice`},
 		{name: "an attribute twice", slots: []hclext.SlotAttributes{{Slot: column, Attributes: []hclext.EncodedAttribute{text, text}}},
 			wantErr: `invalid feature value: HCL encoder of example.org/a wrote attribute "charset" of column "c" of table "app.t" unnamed or twice`},
-		{name: "a number with a sign", slots: []hclext.SlotAttributes{{Slot: column, Attributes: number("-1")}},
+		{name: "a number with a plus sign", slots: []hclext.SlotAttributes{{Slot: column, Attributes: number("+1")}},
 			wantErr: `invalid feature value: HCL encoder of example.org/a wrote attribute "auto_increment" of column "c" of table "app.t" as "number", which the writer cannot write`},
-		{name: "a number with an exponent", slots: []hclext.SlotAttributes{{Slot: column, Attributes: number("1e3")}},
+		{name: "a hexadecimal number", slots: []hclext.SlotAttributes{{Slot: column, Attributes: number("0x1F")}},
 			wantErr: `invalid feature value: HCL encoder of example.org/a wrote attribute "auto_increment" of column "c" of table "app.t" as "number", which the writer cannot write`},
 		{name: "an empty number", slots: []hclext.SlotAttributes{{Slot: column, Attributes: number("")}},
 			wantErr: `invalid feature value: HCL encoder of example.org/a wrote attribute "auto_increment" of column "c" of table "app.t" as "number", which the writer cannot write`},

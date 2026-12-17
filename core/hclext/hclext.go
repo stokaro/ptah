@@ -185,9 +185,14 @@ const (
 	// to another type of object is refused, positioned at the attribute.
 	// Local column references follow the same rules as Ref.
 	Refs Kind = "references"
-	// Number is decimal digits the writer writes bare, such as a table's
-	// `auto_increment`. Only the writer takes it: a block an owner reads
-	// takes no Number.
+	// Number is a number. The reader evaluates the attribute and reads an
+	// HCL number into [Value.Text] as its exact decimal text without an
+	// exponent, which JSON number syntax reads too, such as "1000" for 1e3 or
+	// "-2.5", never a rounded double. A
+	// null reads as if the attribute were absent, and any other value, an
+	// infinity included, is refused, positioned at the attribute. The writer
+	// writes the text bare, such as a table's `auto_increment`, and takes
+	// decimal digits or a number in that syntax.
 	Number Kind = "number"
 	// SQL is a SQL expression, such as a column's `on_update`. The writer
 	// always writes it as an sql() call, and writes the text without
@@ -290,7 +295,8 @@ type Child struct {
 type Value struct {
 	// Kind is the kind the attribute was read as.
 	Kind Kind
-	// Text is the value of a [String] or a [Text] attribute.
+	// Text is the value of a [String] or a [Text] attribute, and the exact
+	// decimal text of a [Number].
 	Text string
 	// Bool is the value of a [Bool] attribute.
 	Bool bool
@@ -614,8 +620,8 @@ func None() Set {
 
 // NewSet validates and freezes extensions. It refuses an extension without an
 // owner, a model two extensions claim, a block without a known site, a type, a
-// known naming or a decoder, an attribute without a name or a known kind, a
-// [Number] attribute, which only the writer takes, an attribute named twice or
+// known naming or a decoder, an attribute without a name or a known kind, an
+// attribute named twice or
 // named as the naming's own, children or type declarations at unsupported
 // sites, a child without a type, declared twice or under an attribute's name,
 // a child's non-column reference, an encoder without a model to encode, and a
@@ -862,15 +868,15 @@ func validateTopLevelNaming(owner string, block Block) error {
 	return nil
 }
 
-// validateKind refuses an unknown kind, a kind only the writer takes, a
-// reference without the type it refers to, and a type to refer to on another
-// kind. block names the block in the refusal.
+// validateKind refuses an unknown kind, a reference without the type it
+// refers to, and a type to refer to on another kind. block names the block in
+// the refusal.
 func validateKind(owner, block string, attribute Attribute) error {
 	if attribute.Optional && attribute.Kind != Ref {
 		return fmt.Errorf("HCL attribute %q of %s block %q is a %s, and only a reference is made optional", attribute.Name, owner, block, attribute.Kind)
 	}
 	switch attribute.Kind {
-	case String, Text, TextList, Bool, SQL, TypeName:
+	case String, Text, TextList, Bool, Number, SQL, TypeName:
 		if attribute.Refers != "" {
 			return fmt.Errorf("HCL attribute %q of %s block %q is a %s and refers to nothing", attribute.Name, owner, block, attribute.Kind)
 		}
@@ -878,9 +884,6 @@ func validateKind(owner, block string, attribute Attribute) error {
 		if strings.TrimSpace(attribute.Refers) == "" {
 			return fmt.Errorf("HCL attribute %q of %s block %q is a %s and names no type it refers to", attribute.Name, owner, block, attribute.Kind)
 		}
-	case Number:
-		return fmt.Errorf("HCL attribute %q of %s block %q is a %s, which only the writer takes; a reader reads digits as %s",
-			attribute.Name, owner, block, attribute.Kind, Text)
 	default:
 		return fmt.Errorf("HCL attribute %q of %s block %q names unknown kind %q", attribute.Name, owner, block, attribute.Kind)
 	}

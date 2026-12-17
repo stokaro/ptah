@@ -223,6 +223,11 @@ var hostFeatures = []string{
 	// blocks, read by the frontend and decoded by the provider; see
 	// Host.hclExtensions.
 	provider.HCLSourceFeature,
+	// An attribute a provider's HCL claim reads as a number reaches it as the
+	// exact decimal text of the evaluated number, and a value of any other
+	// kind is refused at the attribute; see atlashcl's optionalNumber and
+	// providersource.HCL.
+	provider.HCLNumbersFeature,
 	// A provider's claim of a table's platform group of its engine, whose
 	// models an HCL document describes only for a table that writes the
 	// group, and the loss of a value such a group writes in part; see
