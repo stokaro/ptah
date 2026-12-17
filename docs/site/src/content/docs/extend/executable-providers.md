@@ -348,6 +348,9 @@ declared one with "comparison requires one captured target profile".
 An inspected catalog retains the opened session's database binding, including
 a selected dev realm, even when the selected scope is empty. Comparison and
 planning receive that binding so they can resolve absolute object references.
+A native object the read reports in no database is an object of that
+database: the rollback `migrations generate` plans reads its earlier state from
+the regions that name the session's database.
 
 With negotiated `database.context` and `values.context`, the selected provider
 resolves the target address without opening a database. Its receipt separates

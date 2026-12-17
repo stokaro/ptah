@@ -270,9 +270,11 @@ func (o *documentOwner) Inspect(ctx context.Context, request *protocol.InspectRe
 		return nil, err
 	}
 	// The read knows every collection of its own store, in every schema, and
-	// nothing of another store.
+	// nothing of another store. An engine that selects collections reports
+	// each in the store; one that does not reports it as a declaration names
+	// it, in no store.
 	database := &protocol.NamespaceComponent{Source: s.path, Normalized: s.path}
-	snapshot := &protocol.Schema{Complete: true, Engine: engineID, TargetFeatures: engineFeatures(), Coverage: &protocol.ModelCoverage{Representation: protocol.ValueInput_OBSERVED,
+	snapshot := &protocol.Schema{Complete: true, Engine: engineID, TargetFeatures: o.engineFeatures(), Coverage: &protocol.ModelCoverage{Representation: protocol.ValueInput_OBSERVED,
 		Kinds: []*protocol.ModelKindCoverage{{Model: modelOf(collectionKind, protocol.ValueInput_OBSERVED),
 			Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_UNINSPECTED, Reason: "the read knows the collections of its own store alone"},
 			Regions: []*protocol.ModelNamespaceKnowledge{{Scope: &protocol.ModelNamespace{Database: database},
@@ -282,7 +284,9 @@ func (o *documentOwner) Inspect(ctx context.Context, request *protocol.InspectRe
 			return nil, err
 		}
 		owner := collectionOwner(stored.Schema, stored.Name)
-		owner.Database = s.path
+		if o.selected {
+			owner.Database = s.path
+		}
 		snapshot.NativeObjects = append(snapshot.NativeObjects, envelope(collectionKind, protocol.ValueInput_OBSERVED, owner, payload{Capacity: &stored.Capacity}))
 		snapshot.Coverage.Subjects = append(snapshot.Coverage.Subjects, &protocol.ModelSubjectCoverage{Kind: collectionKind, Subject: proto.CloneOf(owner),
 			NormalizedSubject: proto.CloneOf(owner), Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_COMPLETE}})

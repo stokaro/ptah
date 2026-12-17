@@ -53,7 +53,20 @@ const docfixUnkeptLog = "The docfix engine keeps no migration log, so this run r
 const docfixUnvalidated = "warning: the docfix engine offers no schema validation, so nothing checked the declaration as a whole " +
 	"before planning; the engine refuses an object it cannot hold only when the plan runs\n"
 
-func newDocfixCLI(c *qt.C) docfixCLI {
+// docfixShapes are the two ways the fixture reports a collection: in the
+// session's store, as a kind a scope selection names, and in no store, as a
+// declaration names it, with its knowledge a region of the session's store.
+var docfixShapes = []struct {
+	name        string
+	environment []string
+}{
+	{name: "collections a scope selection names"},
+	{name: "collections no scope selection names", environment: []string{"FIXTURE_UNSELECTED=1"}},
+}
+
+// newDocfixCLI writes a manifest that starts the fixture with environment
+// added to its own.
+func newDocfixCLI(c *qt.C, environment ...string) docfixCLI {
 	c.Helper()
 	binary := testutils.BuildFixtureProvider(c, "docfix")
 	data, err := os.ReadFile(binary)
@@ -62,7 +75,7 @@ func newDocfixCLI(c *qt.C) docfixCLI {
 	dir := c.TempDir()
 	f := docfixCLI{dir: dir, manifestPath: filepath.Join(dir, "providers.json"), pidPath: filepath.Join(dir, "provider.pid"), storePath: filepath.Join(dir, "store.json")}
 	spec := providerhost.Spec{Executable: binary, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.com/docfix",
-		Environment: []string{"PTAH_FIXTURE_PID_FILE=" + f.pidPath}}
+		Environment: append([]string{"PTAH_FIXTURE_PID_FILE=" + f.pidPath}, environment...)}
 	manifest, err := json.Marshal(providerconfig.Configuration{FormatVersion: providerconfig.FormatVersion,
 		Providers: []providerconfig.Installation{{Spec: spec, Engines: []providerconfig.Engine{{ID: "docfix"}}}}})
 	c.Assert(err, qt.IsNil)
@@ -187,94 +200,105 @@ func migrationFiles(c *qt.C, dir string) []string {
 // without SQL, reads the store back, and plans again with no change. The
 // provider converts observed values to desired ones only and offers no schema
 // validation, so each plan goes without both, and says once that nothing
-// checked the declaration as a whole.
+// checked the declaration as a whole. The read pairs each collection with its
+// declaration whichever store it names the collection in.
 func TestDocfixSchemaApply_HappyPath(t *testing.T) {
-	c := qt.New(t)
-	f := newDocfixCLI(c)
-	schema := f.write(c, "schema.hcl", docfixSchemaV1)
+	for _, shape := range docfixShapes {
+		t.Run(shape.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := newDocfixCLI(c, shape.environment...)
+			schema := f.write(c, "schema.hcl", docfixSchemaV1)
 
-	planned, plannedErr, code := f.run(c, "schema", "plan", "--db-url", f.address(""), "--schema-file", schema, "--dry-run")
-	c.Assert(code, qt.Equals, 0, qt.Commentf("stdout: %s\nstderr: %s", planned, plannedErr))
-	c.Assert(strings.Count(plannedErr, docfixUnvalidated), qt.Equals, 1)
-	applied, appliedErr, code := f.run(c, "schema", "apply", "--db-url", f.address(""), "--schema-file", schema, "--tx-mode", "none", "--auto-approve")
-	c.Assert(code, qt.Equals, 0, qt.Commentf("stdout: %s\nstderr: %s", applied, appliedErr))
-	c.Assert(strings.Count(appliedErr, docfixUnvalidated), qt.Equals, 1)
+			planned, plannedErr, code := f.run(c, "schema", "plan", "--db-url", f.address(""), "--schema-file", schema, "--dry-run")
+			c.Assert(code, qt.Equals, 0, qt.Commentf("stdout: %s\nstderr: %s", planned, plannedErr))
+			c.Assert(strings.Count(plannedErr, docfixUnvalidated), qt.Equals, 1)
+			applied, appliedErr, code := f.run(c, "schema", "apply", "--db-url", f.address(""), "--schema-file", schema, "--tx-mode", "none", "--auto-approve")
+			c.Assert(code, qt.Equals, 0, qt.Commentf("stdout: %s\nstderr: %s", applied, appliedErr))
+			c.Assert(strings.Count(appliedErr, docfixUnvalidated), qt.Equals, 1)
 
-	c.Assert(f.collections(c), qt.DeepEquals, []string{"app.events=10", "orders=1000"})
-	replanned := f.success(c, "schema", "apply", "--db-url", f.address(""), "--schema-file", schema, "--tx-mode", "none", "--dry-run")
-	c.Assert(replanned, qt.Contains, "Schema is synced, no changes to be made.")
+			c.Assert(f.collections(c), qt.DeepEquals, []string{"app.events=10", "orders=1000"})
+			replanned := f.success(c, "schema", "apply", "--db-url", f.address(""), "--schema-file", schema, "--tx-mode", "none", "--dry-run")
+			c.Assert(replanned, qt.Contains, "Schema is synced, no changes to be made.")
+		})
+	}
 }
 
 // TestDocfixMigrations_HappyPath generates a migration in the engine's own
 // format, covers it in ptah.sum, applies it, reports it, and rolls it back,
-// reading the store back after each step.
+// reading the store back after each step. Generating the rollback reads each
+// collection's prior state in the store the plan read, whichever store the
+// read names the collection in.
 func TestDocfixMigrations_HappyPath(t *testing.T) {
-	c := qt.New(t)
-	f := newDocfixCLI(c)
-	f.apply(c, docfixSchemaV1)
-	dir := filepath.Join(f.dir, "migrations")
-	schema := f.write(c, "schema.hcl", docfixSchemaV2)
+	for _, shape := range docfixShapes {
+		t.Run(shape.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := newDocfixCLI(c, shape.environment...)
+			f.apply(c, docfixSchemaV1)
+			dir := filepath.Join(f.dir, "migrations")
+			schema := f.write(c, "schema.hcl", docfixSchemaV2)
 
-	generated, generatedErr, code := f.run(c, "migrations", "generate", "--db-url", f.address(""), "--schema-file", schema, "--migrations-dir", dir, "--name", "reshape")
-	c.Assert(code, qt.Equals, 0, qt.Commentf("stdout: %s\nstderr: %s", generated, generatedErr))
-	c.Assert(strings.Count(generatedErr, docfixUnvalidated), qt.Equals, 1)
+			generated, generatedErr, code := f.run(c, "migrations", "generate", "--db-url", f.address(""), "--schema-file", schema, "--migrations-dir", dir, "--name", "reshape")
+			c.Assert(code, qt.Equals, 0, qt.Commentf("stdout: %s\nstderr: %s", generated, generatedErr))
+			c.Assert(strings.Count(generatedErr, docfixUnvalidated), qt.Equals, 1)
 
-	files := migrationFiles(c, dir)
-	c.Assert(files, qt.HasLen, 2)
-	version, _, _ := strings.Cut(files[0], "_")
-	c.Assert(files, qt.DeepEquals, []string{version + "_reshape.down." + docfixFormat, version + "_reshape.up." + docfixFormat})
-	c.Assert(generated, qt.Contains, filepath.Join(dir, files[1]))
-	up, err := os.ReadFile(filepath.Join(dir, files[1]))
-	c.Assert(err, qt.IsNil)
-	c.Assert(string(up), qt.Contains, `"format": "docfix.json/1"`)
-	c.Assert(string(up), qt.Contains, `"op": "create"`)
-	c.Assert(f.collections(c), qt.DeepEquals, []string{"app.events=10", "orders=1000"})
+			files := migrationFiles(c, dir)
+			c.Assert(files, qt.HasLen, 2)
+			version, _, _ := strings.Cut(files[0], "_")
+			c.Assert(files, qt.DeepEquals, []string{version + "_reshape.down." + docfixFormat, version + "_reshape.up." + docfixFormat})
+			c.Assert(generated, qt.Contains, filepath.Join(dir, files[1]))
+			up, err := os.ReadFile(filepath.Join(dir, files[1]))
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(up), qt.Contains, `"format": "docfix.json/1"`)
+			c.Assert(string(up), qt.Contains, `"op": "create"`)
+			c.Assert(f.collections(c), qt.DeepEquals, []string{"app.events=10", "orders=1000"})
 
-	hashed, _, code := f.runWithoutProvider(c, "migrations", "hash", "--dir", dir)
-	c.Assert(code, qt.Equals, 0)
-	c.Assert(hashed, qt.Contains, "2 migration file(s) hashed")
-	sum, err := os.ReadFile(filepath.Join(dir, "ptah.sum"))
-	c.Assert(err, qt.IsNil)
-	c.Assert(string(sum), qt.Contains, files[1]+" h1:")
+			hashed, _, code := f.runWithoutProvider(c, "migrations", "hash", "--dir", dir)
+			c.Assert(code, qt.Equals, 0)
+			c.Assert(hashed, qt.Contains, "2 migration file(s) hashed")
+			sum, err := os.ReadFile(filepath.Join(dir, "ptah.sum"))
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(sum), qt.Contains, files[1]+" h1:")
 
-	pending := f.success(c, "migrations", "status", "--db-url", f.address(""), "--migrations-dir", dir)
-	c.Assert(pending, qt.Contains, "Pending Migrations: 1")
+			pending := f.success(c, "migrations", "status", "--db-url", f.address(""), "--migrations-dir", dir)
+			c.Assert(pending, qt.Contains, "Pending Migrations: 1")
 
-	// A dry run sends the provider no unit: the store and its history stay
-	// as they were.
-	f.success(c, "migrations", "up", "--db-url", f.address(""), "--migrations-dir", dir, "--allow-destructive", "--dry-run")
-	c.Assert(f.collections(c), qt.DeepEquals, []string{"app.events=10", "orders=1000"})
-	c.Assert(f.revisions(c), qt.HasLen, 0)
+			// A dry run sends the provider no unit: the store and its history stay
+			// as they were.
+			f.success(c, "migrations", "up", "--db-url", f.address(""), "--migrations-dir", dir, "--allow-destructive", "--dry-run")
+			c.Assert(f.collections(c), qt.DeepEquals, []string{"app.events=10", "orders=1000"})
+			c.Assert(f.revisions(c), qt.HasLen, 0)
 
-	// The address carries the password the fixture accepts, and the banner
-	// shows it redacted with both hosts kept.
-	applied, appliedErr, code := f.run(c, "migrations", "up", "--db-url", f.address("app:fixture@"), "--migrations-dir", dir, "--allow-destructive")
-	c.Assert(code, qt.Equals, 0, qt.Commentf("stdout: %s\nstderr: %s", applied, appliedErr))
-	c.Assert(strings.Count(appliedErr, docfixUnkeptLog), qt.Equals, 1)
-	c.Assert(applied+appliedErr, qt.Not(qt.Contains), "migration log table")
-	c.Assert(applied+appliedErr, qt.Not(qt.Contains), "The migration log lost")
-	c.Assert(applied, qt.Contains, "Database: docfix://app:***@a:1,[::1]:2/?path=")
-	c.Assert(applied, qt.Not(qt.Contains), ":fixture@")
-	c.Assert(f.collections(c), qt.DeepEquals, []string{"app.audit=5", "orders=2000"})
-	c.Assert(f.revisions(c), qt.DeepEquals, []string{version + ":APPLIED:UP"})
+			// The address carries the password the fixture accepts, and the banner
+			// shows it redacted with both hosts kept.
+			applied, appliedErr, code := f.run(c, "migrations", "up", "--db-url", f.address("app:fixture@"), "--migrations-dir", dir, "--allow-destructive")
+			c.Assert(code, qt.Equals, 0, qt.Commentf("stdout: %s\nstderr: %s", applied, appliedErr))
+			c.Assert(strings.Count(appliedErr, docfixUnkeptLog), qt.Equals, 1)
+			c.Assert(applied+appliedErr, qt.Not(qt.Contains), "migration log table")
+			c.Assert(applied+appliedErr, qt.Not(qt.Contains), "The migration log lost")
+			c.Assert(applied, qt.Contains, "Database: docfix://app:***@a:1,[::1]:2/?path=")
+			c.Assert(applied, qt.Not(qt.Contains), ":fixture@")
+			c.Assert(f.collections(c), qt.DeepEquals, []string{"app.audit=5", "orders=2000"})
+			c.Assert(f.revisions(c), qt.DeepEquals, []string{version + ":APPLIED:UP"})
 
-	status := f.success(c, "migrations", "status", "--db-url", f.address(""), "--migrations-dir", dir)
-	c.Assert(status, qt.Contains, "Applied Migrations: 1")
-	c.Assert(status, qt.Contains, "Pending Migrations: 0")
-	synced := f.success(c, "schema", "apply", "--db-url", f.address(""), "--schema-file", schema, "--tx-mode", "none", "--dry-run")
-	c.Assert(synced, qt.Contains, "Schema is synced, no changes to be made.")
+			status := f.success(c, "migrations", "status", "--db-url", f.address(""), "--migrations-dir", dir)
+			c.Assert(status, qt.Contains, "Applied Migrations: 1")
+			c.Assert(status, qt.Contains, "Pending Migrations: 0")
+			synced := f.success(c, "schema", "apply", "--db-url", f.address(""), "--schema-file", schema, "--tx-mode", "none", "--dry-run")
+			c.Assert(synced, qt.Contains, "Schema is synced, no changes to be made.")
 
-	f.success(c, "migrations", "down", "--db-url", f.address(""), "--migrations-dir", dir, "--limit", "1", "--confirm", "--dry-run")
-	c.Assert(f.collections(c), qt.DeepEquals, []string{"app.audit=5", "orders=2000"})
-	c.Assert(f.revisions(c), qt.DeepEquals, []string{version + ":APPLIED:UP"})
+			f.success(c, "migrations", "down", "--db-url", f.address(""), "--migrations-dir", dir, "--limit", "1", "--confirm", "--dry-run")
+			c.Assert(f.collections(c), qt.DeepEquals, []string{"app.audit=5", "orders=2000"})
+			c.Assert(f.revisions(c), qt.DeepEquals, []string{version + ":APPLIED:UP"})
 
-	rolledBack, rolledBackErr, code := f.run(c, "migrations", "down", "--db-url", f.address(""), "--migrations-dir", dir, "--limit", "1", "--confirm")
-	c.Assert(code, qt.Equals, 0, qt.Commentf("stdout: %s\nstderr: %s", rolledBack, rolledBackErr))
-	c.Assert(strings.Count(rolledBackErr, docfixUnkeptLog), qt.Equals, 1)
-	c.Assert(rolledBack+rolledBackErr, qt.Not(qt.Contains), "migration log table")
-	c.Assert(rolledBack+rolledBackErr, qt.Not(qt.Contains), "The migration log lost")
-	c.Assert(f.collections(c), qt.DeepEquals, []string{"app.events=10", "orders=1000"})
-	c.Assert(f.revisions(c), qt.HasLen, 0)
+			rolledBack, rolledBackErr, code := f.run(c, "migrations", "down", "--db-url", f.address(""), "--migrations-dir", dir, "--limit", "1", "--confirm")
+			c.Assert(code, qt.Equals, 0, qt.Commentf("stdout: %s\nstderr: %s", rolledBack, rolledBackErr))
+			c.Assert(strings.Count(rolledBackErr, docfixUnkeptLog), qt.Equals, 1)
+			c.Assert(rolledBack+rolledBackErr, qt.Not(qt.Contains), "migration log table")
+			c.Assert(rolledBack+rolledBackErr, qt.Not(qt.Contains), "The migration log lost")
+			c.Assert(f.collections(c), qt.DeepEquals, []string{"app.events=10", "orders=1000"})
+			c.Assert(f.revisions(c), qt.HasLen, 0)
+		})
+	}
 }
 
 // docfixDropEvents is an up file that drops app.events.

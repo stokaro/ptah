@@ -47,7 +47,7 @@ func reverseFeatureChanges(ctx context.Context, forward, reverse *difftypes.Sche
 			return nil, fmt.Errorf("%w: reversal changed a captured subject", schemaext.ErrInvalidValue)
 		}
 	}
-	objectContext, err := reverseObjectContext(ctx, forward.Features, recovery[:len(forward.FeatureChanges)], dialect, runtime)
+	objectContext, err := reverseObjectContext(ctx, forward.Features, recovery[:len(forward.FeatureChanges)], dialect, forward.CurrentDatabasePath, runtime)
 	if err != nil {
 		return nil, err
 	}

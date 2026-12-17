@@ -1680,6 +1680,13 @@ spaces separate. A column path becomes its parent table; unknown parent regions
 remain unknown after this mapping. Unbound, foreign, or renamed databases and
 inconsistent common identifier normalization cause refusal.
 
+A read may report a native object under an identity that names no database, as
+a declaration names it, while its coverage regions name the session's
+database. The host reads such an object as one of the session's database. When
+`migrations generate` plans a rollback, a region that names the session's
+database therefore decides whether the object's state before the change is
+known.
+
 A filtered inspection returns one `scope_bindings` entry per requested selector,
 in request order. Each entry maps that selector to structured owner namespaces.
 An empty namespace list means an empty selection, not global authority. Bindings

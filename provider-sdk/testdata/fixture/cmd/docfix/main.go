@@ -11,6 +11,12 @@
 // change of a collection runs outside any transaction, so a schema apply runs
 // with --tx-mode none.
 //
+// With FIXTURE_UNSELECTED set, the engine declares no scope selection, and a
+// read reports each collection under the identity a declaration gives it,
+// which names no store, while its knowledge of collections is a region of the
+// session's store, as a document database's provider may report a kind it
+// does not select by name.
+//
 // The store is a JSON file. Its address is a seed list net/url refuses,
 // docfix://[user[:password]@]host:port[,host:port...]/?path=<escaped absolute
 // path>, so a host reaches the provider only by the address's scheme. The
@@ -64,6 +70,9 @@ const (
 	// writes as white space alone, which the SDK's validator accepts, so a
 	// test can watch the host refuse such a file.
 	blankDescription = "blank"
+	// unselectedVariable, set to any value, starts the engine with no scope
+	// selection.
+	unselectedVariable = "FIXTURE_UNSELECTED"
 )
 
 // collectionDefinition is the definition of the collection models. The digest
@@ -118,21 +127,27 @@ func identifierRules() *protocol.IdentifierRules {
 		IndexNames: protocol.IdentifierRules_EXACT, IndexNamespace: protocol.IdentifierRules_TABLE}
 }
 
-// engineFeatures are the features the engine lists. The two-way features of
-// planning are listed by the engine as well as the provider.
-func engineFeatures() []string {
-	return []string{provider.HCLSourceFeature, provider.HCLNumbersFeature, provider.TransactionsFeature, provider.HistoryFeature, provider.LocksFeature,
+// engineFeatures are the features the engine lists, with scope selections
+// when the engine selects collections. The two-way features of planning are
+// listed by the engine as well as the provider.
+func (o *documentOwner) engineFeatures() []string {
+	features := []string{provider.HCLSourceFeature, provider.HCLNumbersFeature, provider.TransactionsFeature, provider.HistoryFeature, provider.LocksFeature,
 		provider.MigrationSplitFeature, provider.MigrationFormatFeature, provider.ReverseChangesFeature, provider.PlanningPolicyFeature,
-		provider.PlanningStatementStyleFeature, provider.ScopeSelectionsFeature}
+		provider.PlanningStatementStyleFeature}
+	if o.selected {
+		features = append(features, provider.ScopeSelectionsFeature)
+	}
+	return features
 }
 
-func description() *protocol.Description {
+// description describes the provider and its one engine.
+func (o *documentOwner) description() *protocol.Description {
 	features := append([]string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature, provider.NormalizeValuesFeature,
 		provider.DecodeSourceFeature, provider.ConvertValuesFeature, provider.CompareModelsFeature, provider.PlanFeaturesFeature,
-		provider.ErrorReasonsFeature}, engineFeatures()...)
-	return &protocol.Description{Revision: provider.Revision, ProviderId: providerID, Version: "1.0.0", SemanticIdentity: "docfix-1", Features: features,
+		provider.ErrorReasonsFeature}, o.engineFeatures()...)
+	result := &protocol.Description{Revision: provider.Revision, ProviderId: providerID, Version: "1.0.0", SemanticIdentity: "docfix-1", Features: features,
 		Engines: []*protocol.Engine{{
-			Id: engineID, Features: engineFeatures(), Identifiers: identifierRules(), ValueModels: valueModels(),
+			Id: engineID, Features: o.engineFeatures(), Identifiers: identifierRules(), ValueModels: valueModels(),
 			HclSource: &protocol.HCLSourceDeclaration{Blocks: []*protocol.HCLSourceBlock{{
 				Site: protocol.HCLSourceBlock_TOP_LEVEL, Type: "collection", Naming: protocol.HCLSourceBlock_SCHEMA_AND_NAME, Selector: "collection",
 				Models: []string{collectionKind}, Attributes: []*protocol.HCLSourceAttribute{{Name: "capacity", Kind: protocol.HCLSourceAttribute_NUMBER}},
@@ -148,6 +163,10 @@ func description() *protocol.Description {
 			ScopeSelections: []*protocol.ScopeSelection{{Kind: collectionKind, SelectorType: "collection", Naming: protocol.ScopeSelection_IN_SCHEMA}},
 		}},
 	}
+	if !o.selected {
+		result.Engines[0].ScopeSelections = nil
+	}
+	return result
 }
 
 func main() {
@@ -157,8 +176,8 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	owner := newDocumentOwner()
-	if err := runtime.Serve(runtime.Server{Description: description(), Sessions: owner, Inspector: owner, Renderer: owner, Executor: owner,
+	owner := newDocumentOwner(os.Getenv(unselectedVariable) == "")
+	if err := runtime.Serve(runtime.Server{Description: owner.description(), Sessions: owner, Inspector: owner, Renderer: owner, Executor: owner,
 		ValueNormalizer: owner, ValueConverter: owner, SourceDecoder: owner, ModelComparer: owner, FeaturePlanner: owner, ChangeReverser: owner, Transactions: owner,
 		History: owner, Locks: owner, MigrationSplits: owner, MigrationEncoder: owner}); err != nil {
 		fmt.Fprintln(os.Stderr, err)

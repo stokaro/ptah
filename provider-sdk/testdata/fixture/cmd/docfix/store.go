@@ -93,10 +93,13 @@ type session struct {
 type documentOwner struct {
 	mu       sync.Mutex
 	sessions map[string]*session
+	// selected is whether the engine selects collections by schema and name,
+	// so that a read reports each in the session's store.
+	selected bool
 }
 
-func newDocumentOwner() *documentOwner {
-	return &documentOwner{sessions: make(map[string]*session)}
+func newDocumentOwner(selected bool) *documentOwner {
+	return &documentOwner{sessions: make(map[string]*session), selected: selected}
 }
 
 // errAddress is the refusal of an address of another shape.
@@ -196,7 +199,7 @@ func (o *documentOwner) Open(_ context.Context, request *protocol.OpenRequest) (
 	// own. Every store serves every feature of the engine, so a read and a
 	// source decode capture their values under one profile.
 	return &protocol.Session{Id: id, Engine: engineID, Database: path, ServerVersion: "docfix-1", Identifiers: identifierRules(),
-		Features: engineFeatures()}, nil
+		Features: o.engineFeatures()}, nil
 }
 
 func (o *documentOwner) Close(_ context.Context, request *protocol.CloseRequest) error {
