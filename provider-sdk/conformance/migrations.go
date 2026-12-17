@@ -92,10 +92,11 @@ func (r *run) splitBack(ctx context.Context, request *protocol.EncodeMigrationRe
 // format the engine declares and in each direction, must encode and split
 // back unchanged: a migration file holds every unit the FILE form renders,
 // so a refusal to encode one fails. A render that refuses a change by name
-// leaves nothing to encode.
+// leaves nothing to encode; when every one does, the check passes and says
+// that no file was encoded.
 func (r *run) fileUnits(ctx context.Context) {
 	var failures []string
-	checked := false
+	checked, files := false, 0
 	for _, call := range r.config.Calls {
 		render, isRender := call.Request.(*protocol.RenderRequest)
 		engine := fileUnitsEngine(r.all.description, render.GetEngine())
@@ -103,13 +104,18 @@ func (r *run) fileUnits(ctx context.Context) {
 			continue
 		}
 		checked = true
-		failures = append(failures, prefixed("the FILE form of call "+call.Name, r.fileCall(ctx, engine, render))...)
+		callFailures, encoded := r.fileCall(ctx, engine, render)
+		failures = append(failures, prefixed("the FILE form of call "+call.Name, callFailures)...)
+		files += encoded
 	}
-	if !checked {
+	switch {
+	case !checked:
 		r.add(checkFileUnits, NotApplicable, "no configured Render call names an engine that lists "+provider.RenderFileUnitsFeature)
-		return
+	case len(failures) == 0 && files == 0:
+		r.add(checkFileUnits, Passed, "every FILE render refused a change; no file was encoded")
+	default:
+		r.result(checkFileUnits, failures)
 	}
-	r.result(checkFileUnits, failures)
 }
 
 // fileUnitsEngine returns the engine named id when the description lists
@@ -127,8 +133,11 @@ func fileUnitsEngine(description *protocol.Description, id string) *protocol.Eng
 }
 
 // fileCall renders a configured Render call in the FILE form and writes its
-// units in each declared format and direction.
-func (r *run) fileCall(ctx context.Context, engine *protocol.Engine, render *protocol.RenderRequest) []string {
+// units in each declared format and direction. It returns the failures and
+// the number of files it encoded. Under the narrowed host the SDK's server
+// refuses the FILE form before the provider sees it, so that call checks a
+// provider not built on the SDK's server.
+func (r *run) fileCall(ctx context.Context, engine *protocol.Engine, render *protocol.RenderRequest) ([]string, int) {
 	request := proto.CloneOf(render)
 	request.Form = protocol.RenderRequest_FILE
 	entry := offlineRPCFor(request)
@@ -137,23 +146,25 @@ func (r *run) fileCall(ctx context.Context, engine *protocol.Engine, render *pro
 		failures = append(failures, r.narrowed(ctx, entry, request, false, r.none)...)
 	}
 	if len(failures) != 0 {
-		return failures
+		return failures, 0
 	}
 	rendered, err := invoke(ctx, r, r.all, "Render", r.all.client.Render, request)
 	if err != nil {
-		return []string{"Render refused the request: " + errorText(err)}
+		return []string{"Render refused the request: " + errorText(err)}, 0
 	}
 	if rendered.GetRefusal() != nil {
-		return nil
+		return nil, 0
 	}
+	files := 0
 	for _, format := range engine.GetMigrationFormats() {
 		for _, direction := range []protocol.EncodeMigrationRequest_Direction{protocol.EncodeMigrationRequest_UP, protocol.EncodeMigrationRequest_DOWN} {
 			encode := &protocol.EncodeMigrationRequest{Engine: engine.GetId(), Format: format.GetExtension(), Direction: direction, Description: "conformance",
 				Units: rendered.GetUnits()}
 			failures = append(failures, r.fileEncoding(ctx, encode)...)
+			files++
 		}
 	}
-	return failures
+	return failures, files
 }
 
 // fileEncoding encodes the units of a FILE render and splits the body back.

@@ -1008,8 +1008,9 @@ The offline part needs no database. It checks:
   form answers as a configured call must, and that its units encode in each
   format the engine declares, in each direction, and split back unchanged. A
   refusal to encode one of them fails the check, since a file holds every
-  unit the `FILE` form renders; a render that refuses a change by name passes
-  (`migrations.file-units`);
+  unit the `FILE` form renders. A render that refuses a change by name passes,
+  and when every one refuses, the result's detail says that no file was
+  encoded (`migrations.file-units`);
 - with `Config.Models`, that every desired and observed model identity an
   earlier release described, as `ModelIdentities` returns them, is still a
   model the provider describes or a predecessor one names;
