@@ -2,7 +2,7 @@
 
 Status: Proposed
 
-Contract: 26.8
+Contract: 26.8, 26.9
 
 Deciders: Ptah maintainers
 
@@ -210,10 +210,11 @@ a declared format is. SQL text units for the SQL form stay under `TEXT`, and
 two-way feature `render.file-units`. The provider lists it beside
 `schema.render` and `units.migration-format`, and so does each engine whose
 formats hold its units; such an engine lists `units.migration-format` too. A
-host that does not receive the migration formats receives neither the
-feature. The host sends `FILE` only when both sides list the feature, and only
-where it renders units for a migration file: `migrations generate`, in the host
-change that follows. Every other render keeps the `ANY` form.
+host that does not list both `units.migration-format` and
+`units.migration-split` receives neither the formats nor the feature. The host
+sends `FILE` only when both sides list the feature, and only where it renders
+units for a migration file: `migrations generate`, in the host change that
+follows. Every other render keeps the `ANY` form.
 
 A provider that lists the feature renders `FILE` units, or refuses the batch
 with a `RenderRefusal` of the reason `NO_FILE_FORM` that names the change it
@@ -221,7 +222,7 @@ cannot make portable, on one line, with no unit. The validators on both
 transport boundaries hold the reply to that shape, as they hold a `TEXT`
 refusal to `NO_TEXT_FORM`.
 
-The round-trip law does not change, and three obligations keep it exact:
+The round-trip law does not change. These obligations keep it exact:
 
 - `EncodeMigration` never rewrites a unit. It writes each unit as the request
   holds it, or refuses one it cannot write back unchanged and names it.

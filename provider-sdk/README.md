@@ -2090,8 +2090,13 @@ mode, not a word of one dialect: an engine without one refuses it. Rendering is
 deterministic, so a saved plan and a migration file cannot disagree about a
 row. A native unit must name the write's table as its owner; text units are
 the owner's promise. Execution uses `Execute` and the transaction service as
-for any other unit. A migration file accepts text units only, which a host asks
-for with the `TEXT` form (see [Text units](#text-units)).
+for any other unit.
+
+A migration file in the SQL form accepts text units only, which a host asks for
+with the `TEXT` form (see [Text units](#text-units)). A file of a format the
+engine declares holds native units too (see
+[Migration formats](#migration-formats)). `RenderRowWritesRequest.form` has no
+`FILE` form.
 
 The seed service acts on live sessions. The host discovers files, computes the
 checksum, selects them by environment and applies the protected-table check
@@ -2767,7 +2772,8 @@ or `RenderRowWritesRequest.form` set to `TEXT`. Every unit of the reply is then
 from a file, with no envelope and no session state. A change the engine performs
 only through a native call refuses the whole batch with `RenderResult.refusal`,
 the reason `NO_TEXT_FORM`, a change of the request and one line of text, and no
-unit. `Render` sets a refusal only in the `TEXT` form.
+unit. `Render` sets a refusal only in the `TEXT` form, with `NO_TEXT_FORM`,
+and in the `FILE` form, with `NO_FILE_FORM` (see [File units](#file-units)).
 
 `render.text-units` is a two-way feature. The provider lists it, and so does
 each engine whose changes it can write as text. Without it the host sends the
@@ -4412,7 +4418,7 @@ any database at its version, so its units name objects by name and expected
 definition and bind no identity. The `FILE` form of `RenderRequest.form` asks
 for those units: each unit's preconditions hold on any database at the plan's
 version, and a unit is SQL or native, as a file of a declared format holds it.
-A change the engine cannot write so refuses the batch with
+A change the engine cannot write that way refuses the batch with
 `RenderResult.refusal`, the reason `NO_FILE_FORM`, the change's ID and one line
 of text, and no unit. `RenderRowWritesRequest.form` has no `FILE` form.
 
@@ -4422,7 +4428,10 @@ its units; an engine that lists it lists `units.migration-format` too. A host
 that does not list both `units.migration-format` and `units.migration-split`
 receives neither the formats nor this feature. A host sends the `FILE` form
 only where it renders units for a migration file, and only when both sides
-list the feature; everywhere else it renders in the `ANY` form.
+list the feature; everywhere else it renders in the `ANY` form. A host of an
+earlier contract sends no `FILE` form and encodes the units of the `ANY` form,
+so a provider whose encoder refuses bound units sets its minimum contract to
+26.9.
 
 Each side keeps the [round trip](#migration-formats) exact:
 
