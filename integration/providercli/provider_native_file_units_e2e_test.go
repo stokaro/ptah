@@ -96,8 +96,8 @@ func TestDocfixMigrationFile_FailurePath_NoFileForm(t *testing.T) {
 	_, stderr, code := f.run(c, "migrations", "generate", "--db-url", f.address(""), "--schema-file", schema, "--migrations-dir", dir, "--name", "pin")
 
 	c.Assert(code, qt.Equals, 2)
-	c.Assert(stderr, qt.Contains, "the docfix provider cannot write the change of example.com/docfix/collection pinned into a migration file: "+
-		"the store changes collection pinned only as the instance the plan read")
+	c.Assert(stderr, qt.Contains, "unsupported feature: the change cannot be written into a migration file: the docfix provider refuses "+
+		"the change of example.com/docfix/collection pinned: the store changes collection pinned only as the instance the plan read")
 	_, err := os.ReadDir(dir)
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 }

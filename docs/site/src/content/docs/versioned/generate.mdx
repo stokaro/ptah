@@ -412,7 +412,7 @@ which bind no such identity, and a change the provider cannot write that way
 stops the run before any file is written:
 
 ```text illustration
-the mongodb provider cannot write the change of <kind> app.users into a migration file: <the provider's reason>
+unsupported feature: the change cannot be written into a migration file: the mongodb provider refuses the change of <kind> app.users: <the provider's reason>
 ```
 
 A plan with no reverse change gets a down file that holds no units, which

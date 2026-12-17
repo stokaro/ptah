@@ -127,8 +127,8 @@ func (t *target) renderRefusal(nodes []ast.Node, refusal *protocol.RenderRefusal
 		return fmt.Errorf("%w: render refusal names no change of the batch", provider.ErrProtocol)
 	}
 	if refusal.GetReason() == protocol.RenderRefusal_NO_FILE_FORM {
-		return fmt.Errorf("%w: the %s provider cannot write %s into a migration file: %s", renderer.ErrNoFileForm, t.engine.GetId(),
-			changeName(nodes[index]), refusal.GetMessage())
+		return fmt.Errorf("%w: the %s provider refuses %s: %s", renderer.ErrNoFileForm, t.engine.GetId(), changeName(nodes[index]),
+			refusal.GetMessage())
 	}
 	return fmt.Errorf("%w: the %s provider has no text form for %s: %s", renderer.ErrNativeSQL, t.engine.GetId(), nodeSummary(nodes[index]), refusal.GetMessage())
 }
