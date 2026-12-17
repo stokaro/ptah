@@ -35,9 +35,9 @@ installation. What MongoDB does in Ptah is the provider's to document; see
 
 ## Support level
 
-The provider is written in pure Go. Its releases need provider contract 26.8
-or a later 26.x, and Ptah speaks contract 26.8 in the builds that carry
-provider SDK v0.52.0. The provider's tests run against MongoDB 8.0 and 9.0,
+The provider is written in pure Go. Its releases need provider contract 26.9
+or a later 26.x; `ptah providers check` reports the contract each side speaks
+and refuses a provider the running Ptah cannot serve. The provider's tests run against MongoDB 8.0 and 9.0,
 each as a standalone server and as a replica set.
 
 It is not certified for Amazon DocumentDB, the MongoDB API of Azure Cosmos DB,
