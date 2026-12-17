@@ -643,6 +643,32 @@ func loadPlacedDesiredApplySchema(
 	return placedDesired{database: desired, naming: naming, unqualified: unqualified}, nil
 }
 
+// baselineCurrentState is the read state with what a rehearsal baseline left
+// in it taken out: the environment the declaration names, and the starting
+// point a rehearsal returns to.
+//
+// Only a database a rehearsal returns to a starting point reads the
+// declaration as a database. An engine whose provider converts observed
+// values to desired ones only refuses that conversion, so a plan against any
+// other database must not ask for it.
+func baselineCurrentState(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	opts ApplyOptions,
+	read *catalog.Database,
+	desired *schemamodel.Database,
+) (*catalog.Database, error) {
+	current := opts.baseline.WithoutEnvironment(read, devclean.DeclaredEnvironment(desired))
+	if opts.baseline.StartingPoint() == nil {
+		return current, nil
+	}
+	declared, err := goschematodb.ToDBSchema(ctx, desired, conn.Info().Dialect, opts.Runtime)
+	if err != nil {
+		return nil, err
+	}
+	return opts.baseline.WithoutStartingPoint(ctx, current, declared, defaultSchemaOf(conn.Info()), opts.Runtime.Selections())
+}
+
 func computeApplyPlan(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -682,20 +708,9 @@ func computeApplyPlan(
 	if err != nil {
 		return applyComputation{}, err
 	}
-	current := opts.baseline.WithoutEnvironment(read.current, devclean.DeclaredEnvironment(desired))
-	// Only a database a rehearsal returns to a starting point reads the
-	// declaration as a database. An engine whose provider converts observed
-	// values to desired ones only refuses that conversion, so a plan against
-	// any other database must not ask for it.
-	if opts.baseline.StartingPoint() != nil {
-		declared, err := goschematodb.ToDBSchema(ctx, desired, conn.Info().Dialect, opts.Runtime)
-		if err != nil {
-			return applyComputation{}, err
-		}
-		current, err = opts.baseline.WithoutStartingPoint(ctx, current, declared, defaultSchemaOf(conn.Info()), opts.Runtime.Selections())
-		if err != nil {
-			return applyComputation{}, err
-		}
+	current, err := baselineCurrentState(ctx, conn, opts, read.current, desired)
+	if err != nil {
+		return applyComputation{}, err
 	}
 	if err := validateCurrentApplyState(ctx, conn, current, read.readScope, opts); err != nil {
 		return applyComputation{}, err
