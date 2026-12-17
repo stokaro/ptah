@@ -1165,8 +1165,8 @@ installation exists. Each configured entry reports its integrity status and
 `working_directory`; the text output prints them after the executable as
 `args:` and `working directory:`. It quotes an empty argument and one that
 holds white space, a quote, a backslash or a character that does not print,
-and quotes the directory when it holds a quote or a character that does not
-print, such as a tab or a line break. Listing exits
+and quotes the directory when it holds a double quote or a character that
+does not print, such as a tab or a line break. Listing exits
 successfully after reporting installation failures. Use `providers check` to
 require a usable installation.
 

@@ -110,9 +110,12 @@ func TestProviderListShowsLaunchOptions(t *testing.T) {
 	root := c.TempDir()
 	executable := filepath.Join(root, "provider")
 	c.Assert(os.WriteFile(executable, []byte("provider"), 0o600), qt.IsNil)
+	// A space leaves the directory as written, unlike an argument.
+	directory := filepath.Join(root, "with space")
+	c.Assert(os.Mkdir(directory, 0o700), qt.IsNil)
 	entry, err := json.Marshal(map[string]any{
 		"provider_id": "example.org/custom", "executable": executable, "engines": []map[string]any{{"id": "custom"}},
-		"args": []string{"--config", "prod config.yaml", "", `say="hi"`, `back\slash`, "zw\u200bsp"}, "working_directory": root,
+		"args": []string{"--config", "prod config.yaml", "", `say="hi"`, "it's", `back\slash`, "zw\u200bsp"}, "working_directory": directory,
 	})
 	c.Assert(err, qt.IsNil)
 	manifest := filepath.Join(root, "providers.json")
@@ -127,13 +130,13 @@ func TestProviderListShowsLaunchOptions(t *testing.T) {
 	}
 	c.Assert(json.Unmarshal(runProviders(c, "list", "--provider-config", manifest, "--json"), &report), qt.IsNil)
 	c.Assert(report.Installations, qt.HasLen, 1)
-	c.Assert(report.Installations[0].Args, qt.DeepEquals, []string{"--config", "prod config.yaml", "", `say="hi"`, `back\slash`, "zw\u200bsp"})
-	c.Assert(report.Installations[0].WorkingDirectory, qt.Equals, root)
+	c.Assert(report.Installations[0].Args, qt.DeepEquals, []string{"--config", "prod config.yaml", "", `say="hi"`, "it's", `back\slash`, "zw\u200bsp"})
+	c.Assert(report.Installations[0].WorkingDirectory, qt.Equals, directory)
 	c.Assert(report.Installations[0].Status, qt.Equals, "unpinned")
 
 	text := string(runProviders(c, "list", "--provider-config", manifest))
 	c.Assert(text, qt.Contains, "example.org/custom\tunpinned\t"+executable+
-		`	args: --config "prod config.yaml" "" "say=\"hi\"" "back\\slash" "zw\u200bsp"`+"\tworking directory: "+root+"\n")
+		`	args: --config "prod config.yaml" "" "say=\"hi\"" "it's" "back\\slash" "zw\u200bsp"`+"\tworking directory: "+directory+"\n")
 }
 
 // A working directory holding a tab or a line break would add a column to the
