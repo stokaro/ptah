@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"ptah.run/internal/fsnapshot"
+	"ptah.run/migration/migrationfile"
 )
 
 var ErrChangedDuringCapture = errors.New("migration directory changed during snapshot capture")
@@ -20,8 +21,9 @@ var metadataFiles = map[string]struct{}{
 	"ptah.sum":        {},
 }
 
-// Capture reads SQL migrations and their lint or integrity metadata exactly
-// once, excluding unrelated entries from the immutable snapshot.
+// Capture reads SQL migrations, files with the shape of a migration in a
+// native format, and their lint or integrity metadata exactly once, excluding
+// unrelated entries from the immutable snapshot.
 //
 // The predicate deliberately looks at the NAME and ignores the fs.DirEntry, so
 // a DIRECTORY called 2_evil.sql is captured as a directory in its own right.
@@ -59,8 +61,19 @@ func Capture(fsys fs.FS) (fsnapshot.Snapshot, error) {
 // Widening this to cover the sidecar was the other way to make the two sides
 // agree, and it is not the one taken: the capture also feeds the integrity sum,
 // so a Flyway directory Flyway itself wrote would start hashing differently.
+//
+// A name with the shape of a migration in a native format, such as
+// 0000000001_init.up.docfix.json, is covered whatever engine declares the
+// format, by the predicate discovery reads ([migrationfile.ParseNativeFileName]).
+// Discovery then reads the file or refuses the directory by its name: without
+// it here the snapshot drops the file before discovery sees it, and a
+// directory of native migrations reads as empty and applies nothing. The
+// Atlas sum hashes the directory's .sql files alone, so it is unchanged.
 func Covers(name string) bool {
 	if strings.EqualFold(path.Ext(name), ".sql") {
+		return true
+	}
+	if _, err := migrationfile.ParseNativeFileName(path.Base(name)); err == nil {
 		return true
 	}
 	_, ok := canonicalMetadataName(path.Base(name))
