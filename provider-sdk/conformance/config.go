@@ -22,9 +22,10 @@ type Config struct {
 	// ProviderID is the identity the provider must describe, as a manifest
 	// names it. A host refuses an executable that describes another one.
 	ProviderID string
-	// RequiredFeatures are the features the host requires of every provider.
-	// Ptah requires schema.inspect, schema.render, units.execute and
-	// sql.analyze.
+	// RequiredFeatures are the features the host requires of every provider,
+	// such as schema.inspect, schema.render and units.execute. sql.analyze is
+	// for an engine that runs SQL: the suite checks it wherever the provider
+	// lists it, required or not.
 	RequiredFeatures []string
 	// Engine is the engine the credential and live checks use. Empty selects
 	// the provider's only engine; a provider of several engines names one.
