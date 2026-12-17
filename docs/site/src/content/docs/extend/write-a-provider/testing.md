@@ -52,6 +52,10 @@ most of them for you. Cover at least these behaviors:
   canceled call give different outcomes, and nothing is ever run twice.
 - A lock excludes a second session in another process, a lock ID is used once,
   releasing an unused ID fences it, and closing a session releases its locks.
+- `CheckLock` answers while an `Execute` of the same session runs a long unit.
+- A native unit sent again after an unknown outcome continues from the
+  provider's checkpoint, or is refused as `NOT_APPLIED` when its precondition
+  no longer holds; it never repeats an effect.
 - A reason never quotes an address, a value, a statement or a credential.
 - Every service the description offers has an implementation, and every
   implementation is offered.

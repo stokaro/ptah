@@ -538,7 +538,13 @@ late acquisition. Closing the session releases its locks and fences later calls.
 
 `CheckLock` asks the provider to establish current ownership, including the
 freshness of any lease. An earlier `ACQUIRED` receipt is not proof that a later
-statement remains protected. Providers must check the locks guarding a session
+statement remains protected. While a migration runs, the host calls
+`CheckLock` every second on the session that holds the lock, which is the
+session `Execute` runs on, and counts the lock as lost when a call gets no
+answer within 10 seconds. A provider must therefore answer `CheckLock` while
+an `Execute` of the same session is still running: one that serializes every
+call of a session loses its lock during any unit that runs longer than 10
+seconds, such as a backfill. Providers must check the locks guarding a session
 before execution, history writes, and transaction commits. Lost or uncertain
 ownership fences further work on that session; cleanup remains available.
 A lock loss during execution does not prove that the database rolled back.
@@ -4381,6 +4387,16 @@ The provider rechecks it when `Execute` runs the unit, and a precondition that
 no longer holds refuses the unit: `NOT_APPLIED` when it is the first unit of the
 request, and `PARTIAL` with the units before it otherwise. The contract has no
 separate precondition field.
+
+The host relies on that check after a run loses the outcome of a unit. The
+revision stays dirty, with the reason of the `UNKNOWN` result when the
+provider gave one, and `ptah migrations repair --resume-from N`, where N is the
+unit in doubt, sends the unit again. The provider continues it, from a
+checkpoint of its own, or refuses it as `NOT_APPLIED` and gives its reason,
+which the host reports. A provider must refuse a rerun that could repeat an
+effect: a unit whose second run would repeat a write carries a precondition
+that its first run makes false, or a checkpoint its second run reads. A SQL
+unit of unknown outcome is not run again; the operator reconciles it.
 
 Both transport boundaries refuse an encoding request without an engine, for a
 format the engine does not declare, without a direction, with a description of

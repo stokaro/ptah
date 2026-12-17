@@ -190,6 +190,14 @@ A provider never runs a request again because it carries an ID, and the SDK
 never retries one. A lost reply, a crash or a cancellation after the request
 left is an unknown outcome, and Ptah reads the database before it decides
 anything. Ending the process does not prove that a transaction rolled back.
+The one rerun Ptah makes is the operator's: `ptah migrations repair
+--resume-from` sends a unit of a native migration file whose outcome is
+unknown once more, and the provider, which checks the unit's preconditions
+again, continues it or refuses it. So a provider refuses any rerun that could
+repeat an effect. While a migration runs, Ptah also asks every second whether
+the session still holds its lock, on the session `Execute` runs on, and counts
+the lock lost after 10 seconds without an answer, so that call must not wait
+for a running `Execute`.
 
 Transactions are a separate service, `sessions.transactions`. Listing it does
 not establish transactional DDL: the opened session states that as a

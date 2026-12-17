@@ -366,6 +366,10 @@ Neither the captured context nor the digest contains the connection address.
 typed diagnostics. It requires neither SQL rendering nor a database session.
 The host rejects declaration families it cannot transport completely; a valid
 declaration does not establish that its migration can be planned or applied.
+An engine without `schema.validate` still plans: `ptah schema plan`, `schema
+apply`, `schema compare`, `schema diff` and `migrations generate` compare
+without that check and say so in one `warning:` line on stderr. The engine then refuses an object it
+cannot hold only when the plan runs.
 
 `schema.declarations` gives `ptah schema render` an offline creation path for
 provider-owned objects. The host validates the whole schema, sends complete
@@ -1488,6 +1492,26 @@ format, so it names the file and the run needs `--allow-destructive`:
 ```text illustration
 the data-safety gate reads SQL migrations and cannot judge a migration of a native format: 1797502368_add_users.up.mongodb.json (format "mongodb.json"); review them and rerun with --allow-destructive
 ```
+
+A unit of the engine's format carries its preconditions, and the provider
+checks them again each time it runs the unit. So when a run loses the outcome
+of a unit, the unit is run again rather than reconciled by hand. The revision
+stays dirty, and `migrations status` shows the provider's reason and the
+command that resumes from the unit in doubt:
+
+```text illustration
+Error: the provider cannot tell whether the unit took effect: the server stopped answering during the backfill of users
+Whether unit 2 of 3 took effect is unknown, and nothing after it ran. The provider checks a unit of this migration again before it runs it, so run 'ptah migrations repair --version 1797502368 --resume-from 2': the provider finishes the unit or refuses it and says why.
+```
+
+The repair sends unit 2 again. The provider continues it, for example from a
+checkpoint of its backfill, and the rest of the file runs; or it refuses the
+unit as not applied, because its precondition no longer holds, and the repair
+reports the provider's reason. A provider refuses any rerun that could repeat
+an effect. The repair refuses a resume from another unit, and
+`migrations up --allow-dirty` resumes no migration of unknown outcome: for one
+of the engine's format it names the repair. A SQL statement of unknown outcome
+is still reconciled by hand, as [Apply](../../versioned/apply/) describes.
 
 ## Apply native operations
 

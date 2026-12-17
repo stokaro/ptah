@@ -137,6 +137,28 @@ refusal: `NOT_APPLIED` when it is the first unit, and `PARTIAL` with the units
 before it otherwise, as for any refused unit. The contract adds no
 precondition field.
 
+### A unit of unknown outcome is run again
+
+Because the provider rechecks a unit's preconditions at `Execute`, a native
+unit whose outcome is unknown can be sent again. The run that lost the answer
+keeps the revision dirty, with the provider's reason when the result gave
+one. `ptah migrations repair --resume-from N`, where N is the unit in doubt,
+sends that unit again. The provider either continues it, from a checkpoint
+of its own such as a resumable backfill, or refuses it as `NOT_APPLIED` with
+its reason, and the host reports that refusal. A resume from another unit is
+refused: an earlier one reruns a unit the revision records committed, and a
+later one skips the unit in doubt.
+
+This places an obligation on the provider: it refuses a rerun that could
+repeat an effect. A unit whose second run would insert a document twice, for
+example, carries a precondition that the first run makes false, or a
+checkpoint that the second run reads.
+
+A SQL statement carries no such check, so a SQL revision of unknown outcome
+keeps its refusal: the operator reconciles the database and records the
+result. `ptah migrations up --allow-dirty` resumes neither kind; for a native
+revision it names the repair.
+
 ## Consequences
 
 - A provider of an engine without SQL passes the conformance suite with the
@@ -151,6 +173,9 @@ precondition field.
   receives no `NUMBER` claim and no migration format, and a provider that
   needs them sets its minimum contract to 26.8. Pre-v1, so no compatibility is
   owed.
+- An interrupted native migration resumes through the provider. A provider
+  that cannot tell whether a rerun repeats an effect refuses the rerun, and
+  the operator reconciles the database by hand, as for SQL.
 - Each provider owns the syntax of its files and keeps it stable: the bytes
   are hashed, so a provider that writes the same units differently changes
   the hash of every file it writes afterwards.
