@@ -115,7 +115,8 @@ func TestDocfixMigrationRepair_FailurePath_ADownUnitOfUnknownOutcome(t *testing.
 // says why, or loses the answer again, which leaves the revision of unknown
 // outcome rather than failed. Every other way on is refused before the
 // provider is asked: a retry by up, a repair that records the migration
-// applied, and a resume from another unit.
+// applied, and a resume from an earlier unit, which would run again a unit
+// the revision records committed, or a later one.
 func TestDocfixMigrationRepair_FailurePath_AUnitOfUnknownOutcome(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -156,6 +157,15 @@ func TestDocfixMigrationRepair_FailurePath_AUnitOfUnknownOutcome(t *testing.T) {
 			args:       []string{"repair", "--version", "1"},
 			wantErr: "migration 1 stopped at unit 2, whose outcome is unknown; rerun with --resume-from 2 to have the " +
 				"provider check the unit again and run the rest",
+			wantCollections: []string{"before=1"},
+			wantRevisions:   []string{"1:PENDING:UP"},
+		},
+		{
+			name:       "a resume before the unit",
+			collection: "interrupted",
+			args:       []string{"repair", "--version", "1", "--resume-from", "1"},
+			wantErr: "migration 1 stopped at unit 2, whose outcome is unknown; resume from that unit with " +
+				"--resume-from 2, so that the provider checks it again before the rest runs",
 			wantCollections: []string{"before=1"},
 			wantRevisions:   []string{"1:PENDING:UP"},
 		},
