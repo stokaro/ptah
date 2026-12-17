@@ -110,6 +110,7 @@ Transactions, revision storage, the migration log, the record of repeatable migr
 | `sessions.typed-arguments` | — | [Typed arguments](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#typed-arguments) | 0058 |
 | `units.statement-timeout` | — | [Execution uncertainty](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#execution-uncertainty) | — |
 | `units.migration-split` | `MigrationSplits` | [Migration splits](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#migration-splits) | 0055 |
+| `units.migration-format` | `MigrationEncoder` | [Migration formats](https://github.com/stokaro/ptah/blob/provider-sdk/v0.52.0/provider-sdk/README.md#migration-formats) | 0126 |
 | `units.sensitive-inputs` | `ExecutionInputs` | [Sensitive execution inputs](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#sensitive-execution-inputs) | 0043 |
 | `errors.reasons` | — | [Error reasons](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#error-reasons) | 0059, 0061 |
 
@@ -202,6 +203,7 @@ These features let a provider read and write its part of a YAML, HCL, Go or SQL 
 | `source.encode-groups`, `source.limits` | — | [Source encoding](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#source-encoding) | 0040 |
 | `source.entry-keys`, `source.hcl` | — | [YAML entry keys and HCL claims](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#yaml-entry-keys-and-hcl-claims) | 0036 |
 | `source.hcl-platform` | — | [HCL platform groups](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#hcl-platform-groups) | 0072 |
+| `source.hcl-numbers` | — | [HCL numbers](https://github.com/stokaro/ptah/blob/provider-sdk/v0.52.0/provider-sdk/README.md#hcl-numbers) | 0126 |
 | `source.index-kinds` | — | [Index kinds](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#index-kinds) | 0074 |
 | `source.go-placements` | — | [Go placements](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#go-placements) | 0077 |
 | `schema.read-sql` | `SQLSchemaReader` | [SQL schema documents](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#sql-schema-documents) | 0027 |
