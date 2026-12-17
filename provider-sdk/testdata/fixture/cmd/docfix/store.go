@@ -104,6 +104,9 @@ type documentOwner struct {
 	selected bool
 	// fileUnits is whether the provider lists render.file-units.
 	fileUnits bool
+	// createFirst is whether a replacement's creation is planned ahead of its
+	// drop.
+	createFirst bool
 }
 
 // newDocumentOwner serves the engine in the shape the environment selects;
@@ -111,7 +114,8 @@ type documentOwner struct {
 func newDocumentOwner() *documentOwner {
 	_, unselected := os.LookupEnv(unselectedVariable)
 	_, noFileUnits := os.LookupEnv(noFileUnitsVariable)
-	return &documentOwner{sessions: make(map[string]*session), selected: !unselected, fileUnits: !noFileUnits}
+	_, createFirst := os.LookupEnv(createFirstVariable)
+	return &documentOwner{sessions: make(map[string]*session), selected: !unselected, fileUnits: !noFileUnits, createFirst: createFirst}
 }
 
 // errAddress is the refusal of an address of another shape.

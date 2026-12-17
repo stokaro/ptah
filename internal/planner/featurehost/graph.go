@@ -439,10 +439,70 @@ func (g *Graph) ScheduleSteps(ctx context.Context, features Result) ([]plangraph
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ptaherr.ErrInvalidSchemaDiff, err)
 	}
+	if err := refuseCreationBeforeDrop(features, plan.Steps); err != nil {
+		return nil, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	return plan.Steps, nil
+}
+
+// scheduledHalf is the first step of a replacement that drops, or creates, its
+// subject, and where the schedule placed it; at is -1 where no step does.
+type scheduledHalf struct {
+	step plangraph.StepID
+	at   int
+}
+
+// refuseCreationBeforeDrop holds a replacement its owner split into a drop
+// and a creation of its subject to the drop running first. The graph orders a
+// creation ahead of a drop of one subject on purpose, because an object
+// created and then removed is a valid plan, so only the change that replaces
+// the object says which order it needs. Created first, the new object meets
+// the one it replaces: the creation fails, or, on an engine whose creation
+// does nothing for an object that exists, the apply reports success and the
+// drop then removes the object. One step that does both, and steps that alter
+// the object, are left to their owner.
+func refuseCreationBeforeDrop(features Result, scheduled []plangraph.Step[[]ast.Node]) error {
+	if len(features.Replacements) == 0 {
+		return nil
+	}
+	positions := make(map[plangraph.StepID]int, len(scheduled))
+	for i, step := range scheduled {
+		positions[step.ID] = i
+	}
+	effects := make(map[plangraph.StepID][]plangraph.Effect)
+	for _, contribution := range features.Contributions {
+		for _, step := range contribution.Steps {
+			effects[step.ID] = step.Effects
+		}
+	}
+	for _, replacement := range features.Replacements {
+		drop := firstHalf(replacement, plangraph.Drop, positions, effects)
+		create := firstHalf(replacement, plangraph.Create, positions, effects)
+		if drop.at >= 0 && create.at >= 0 && create.at < drop.at {
+			return fmt.Errorf("%w: feature step %s/%s creates %s before step %s/%s drops it; a replacement drops the object first",
+				ptaherr.ErrInvalidSchemaDiff, create.step.Owner, create.step.Name, replacement.Subject, drop.step.Owner, drop.step.Name)
+		}
+	}
+	return nil
+}
+
+// firstHalf finds the earliest scheduled step of replacement whose effects
+// take action on its subject.
+func firstHalf(replacement Replacement, action plangraph.Action, positions map[plangraph.StepID]int, effects map[plangraph.StepID][]plangraph.Effect) scheduledHalf {
+	half := scheduledHalf{at: -1}
+	for _, id := range replacement.Steps {
+		at, scheduled := positions[id]
+		acts := slices.ContainsFunc(effects[id], func(effect plangraph.Effect) bool {
+			return effect.Action == action && effect.Subject.Key() == replacement.Subject.Key()
+		})
+		if scheduled && acts && (half.at < 0 || at < half.at) {
+			half = scheduledHalf{step: id, at: at}
+		}
+	}
+	return half
 }
 
 // moves reports whether a step of phase with effects leaves the dependent

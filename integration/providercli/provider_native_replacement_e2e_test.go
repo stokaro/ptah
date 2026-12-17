@@ -134,3 +134,43 @@ func TestDocfixReplacement_HappyPath_Migrations(t *testing.T) {
 		})
 	}
 }
+
+// A provider that orders a replacement's creation ahead of its drop is
+// refused by name before anything runs: the creation would meet the
+// collection it replaces. The store keeps the collection it held, and a
+// generation writes no file.
+func TestDocfixReplacement_FailurePath_CreationFirst(t *testing.T) {
+	const refusal = `invalid schema diff: feature step example.com/docfix/collection/0/create creates .* before step ` +
+		`example.com/docfix/collection/0/drop drops it; a replacement drops the object first`
+
+	t.Run("schema apply", func(t *testing.T) {
+		c := qt.New(t)
+		f := newDocfixCLI(c, "FIXTURE_CREATE_FIRST=")
+		f.apply(c, docfixShapedV1)
+		replaced := f.instance(c, "app", "events")
+		schema := f.write(c, "schema.hcl", docfixShapedV2)
+
+		stdout, stderr, code := f.run(c, "schema", "apply", "--db-url", f.address(""), "--schema-file", schema, "--tx-mode", "none", "--auto-approve")
+
+		c.Assert(code, qt.Equals, 2, qt.Commentf("stdout: %s\nstderr: %s", stdout, stderr))
+		c.Assert(stderr, qt.Matches, `(?s).*`+refusal+`.*`)
+		c.Assert(f.shapes(c), qt.DeepEquals, []string{"app.events=10/plain", "orders=1000/"})
+		c.Assert(f.instance(c, "app", "events"), qt.Equals, replaced)
+	})
+
+	t.Run("migrations generate", func(t *testing.T) {
+		c := qt.New(t)
+		f := newDocfixCLI(c, "FIXTURE_CREATE_FIRST=")
+		f.apply(c, docfixShapedV1)
+		dir := filepath.Join(f.dir, "migrations")
+		c.Assert(os.Mkdir(dir, 0o750), qt.IsNil)
+		schema := f.write(c, "schema.hcl", docfixShapedV2)
+
+		stdout, stderr, code := f.run(c, "migrations", "generate", "--db-url", f.address(""), "--schema-file", schema, "--migrations-dir", dir, "--name", "reshape")
+
+		c.Assert(code, qt.Equals, 2, qt.Commentf("stdout: %s\nstderr: %s", stdout, stderr))
+		c.Assert(stderr, qt.Matches, `(?s).*`+refusal+`.*`)
+		c.Assert(migrationFiles(c, dir), qt.HasLen, 0)
+		c.Assert(f.shapes(c), qt.DeepEquals, []string{"app.events=10/plain", "orders=1000/"})
+	})
+}

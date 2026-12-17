@@ -24,6 +24,10 @@
 // form, the encoder writes them with their instances, and the file applies
 // only to the store it was planned against.
 //
+// With FIXTURE_CREATE_FIRST set, the provider orders a replacement's creation
+// ahead of its drop, so a test can watch the host refuse the plan before the
+// creation meets the collection it replaces.
+//
 // With FIXTURE_UNSELECTED set, the engine declares no scope selection, and a
 // read reports each collection under the identity a declaration gives it,
 // which names no store, while its knowledge of collections is a region of the
@@ -91,6 +95,9 @@ const (
 	// noFileUnitsVariable, set to any value, the empty one included, starts
 	// the provider without render.file-units.
 	noFileUnitsVariable = "FIXTURE_NO_FILE_UNITS"
+	// createFirstVariable, set to any value, the empty one included, starts
+	// the provider ordering a replacement's creation ahead of its drop.
+	createFirstVariable = "FIXTURE_CREATE_FIRST"
 	// pinnedName is a collection whose change the engine writes only against
 	// the instance it was planned for: a FILE render of it refuses with
 	// NO_FILE_FORM, so a test can watch a generation stopped.

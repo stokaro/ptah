@@ -527,7 +527,11 @@ func (o *documentOwner) PlanFeatures(ctx context.Context, request *protocol.Plan
 				return nil, err
 			}
 			steps = []*protocol.PlanningStep{drop, create}
-			contribution.Dependencies = append(contribution.Dependencies, &protocol.PlanningDependency{Before: proto.CloneOf(drop.GetId()), After: proto.CloneOf(create.GetId())})
+			first, second := drop, create
+			if o.createFirst {
+				first, second = create, drop
+			}
+			contribution.Dependencies = append(contribution.Dependencies, &protocol.PlanningDependency{Before: proto.CloneOf(first.GetId()), After: proto.CloneOf(second.GetId())})
 		} else {
 			op := payload{Op: value.Op, Capacity: value.Capacity, Instance: value.Instance}
 			if value.Op == opCreate {
