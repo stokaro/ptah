@@ -70,7 +70,10 @@ func Capture(fsys fs.FS, format migrationfile.DirFormat) (fs.FS, error) {
 	if err != nil {
 		return nil, err
 	}
-	files, err := migrationfile.Discover(snapshot, normalized)
+	// An artifact carries the directory to the engine that runs it, so a
+	// file of any native migration format is captured; an Atlas-format
+	// directory still refuses one.
+	files, err := migrationfile.Reading{Format: normalized, AnyMigrationFormat: true}.Discover(snapshot)
 	if err != nil {
 		return nil, fmt.Errorf("validate migration artifact: %w", err)
 	}

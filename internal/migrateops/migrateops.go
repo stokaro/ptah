@@ -211,7 +211,7 @@ func resolveFormat(dir string, format migrationfile.DirFormat) (migrationfile.Di
 		return migrationfile.DirFormatPtah, nil
 	}
 	// No sum file yet: detect from the files themselves, as discovery does.
-	files, err := migrationfile.Discover(os.DirFS(dir), migrationfile.DirFormatAuto)
+	files, err := migrationfile.Reading{Format: migrationfile.DirFormatAuto, AnyMigrationFormat: true}.Discover(os.DirFS(dir))
 	if err != nil {
 		return "", err
 	}
@@ -270,7 +270,10 @@ func versionedFiles(dir string, version int64, format migrationfile.DirFormat) (
 	if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
 		return nil, nil, fmt.Errorf("migrations directory %s is not accessible", dir)
 	}
-	files, err := migrationfile.Discover(os.DirFS(dir), format)
+	// A maintenance command renames, rewrites and removes files and runs
+	// none, so it handles a file of any native migration format as the
+	// engine that runs it reads it.
+	files, err := migrationfile.Reading{Format: format, AnyMigrationFormat: true}.Discover(os.DirFS(dir))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -319,6 +322,11 @@ func validateName(name string, format migrationfile.DirFormat) error {
 		_, err := migrationfile.ParseAtlasFileName(name)
 		return err
 	}
-	_, err := migrationfile.ParseFileName(name)
-	return err
+	if _, err := migrationfile.ParseFileName(name); err != nil {
+		if _, nativeErr := migrationfile.ParseNativeFileName(name); nativeErr == nil {
+			return nil
+		}
+		return err
+	}
+	return nil
 }

@@ -436,7 +436,7 @@ func refuseToVersionNoFileSpells(fsys fs.FS, format migrationfile.DirFormat, val
 	if _, err := strconv.ParseInt(value, 10, 64); err == nil {
 		return nil
 	}
-	files, err := migrationfile.Discover(fsys, format)
+	files, err := migrationfile.Reading{Format: format, AnyMigrationFormat: true}.Discover(fsys)
 	if err != nil || slices.ContainsFunc(files, func(file migrationfile.File) bool { return file.Version <= 0 || file.Repeatable }) {
 		return nil
 	}

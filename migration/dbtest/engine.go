@@ -1083,7 +1083,9 @@ func (r *runner) newMigrator() (*migrator.Migrator, error) {
 	if fsys == nil {
 		fsys = os.DirFS(r.migrationsDir)
 	}
-	provider, err := migrator.NewFSMigrationProvider(fsys, migrator.WithMigrationDirFormat(r.dirFormat))
+	provider, err := migrator.NewFSMigrationProvider(fsys,
+		migrator.WithMigrationDirFormat(r.dirFormat), migrator.WithMigrationFormats(migrator.MigrationFormatsOf(r.conn)...),
+	)
 	if err != nil {
 		return nil, err
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -201,12 +202,14 @@ func migrateBaselineCommand(cmd *cobra.Command, _ []string, opts *options) error
 		migrator.WithMigrationDirFormat(dirFormat),
 		migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: opts.atlasEnv}),
 	}
-	provider, err := migrator.NewFSMigrationProvider(migrationsFS, providerOpts...)
+	// The resolver reads the directory alone, a file of any native migration
+	// format included; it names a version as the revision table records it
+	// and never connects. The rows are read again below, with the formats of
+	// the engine the baseline is recorded on.
+	provider, err := migrator.NewFSMigrationProvider(migrationsFS, append(slices.Clone(providerOpts), migrator.WithAnyMigrationFormat())...)
 	if err != nil {
 		return fmt.Errorf("error registering migrations: %w", err)
 	}
-	// The resolver reads the directory alone; it names a version as the
-	// revision table records it and never connects.
 	resolver := migrator.NewMigrator(nil, provider).WithRevisionTableFormat(revisionFormat)
 	version, err := baselineVersion(opts.version, resolver, provider.Migrations())
 	if err != nil {
@@ -239,6 +242,12 @@ func migrateBaselineCommand(cmd *cobra.Command, _ []string, opts *options) error
 		return err
 	}
 
+	provider, err = migrator.NewFSMigrationProvider(migrationsFS,
+		append(providerOpts, migrator.WithMigrationFormats(migrator.MigrationFormatsOf(conn)...))...,
+	)
+	if err != nil {
+		return fmt.Errorf("error registering migrations: %w", err)
+	}
 	conn.SchemaWriter().SetDryRun(opts.dryRun)
 	mig := migrator.NewMigrator(conn, provider).
 		WithMigrationsTable(opts.migrationsSchema, opts.migrationsTable).

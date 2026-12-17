@@ -546,7 +546,9 @@ const ptahVersionWidth = 10
 // fail to squash it — so those are rejected up front rather than producing a
 // directory that only breaks on a later command.
 func resolveCheckpointVersion(explicit, migrationsDir string, dirFormat migrationfile.DirFormat) (int64, error) {
-	files, err := migrationfile.Discover(os.DirFS(migrationsDir), dirFormat)
+	// The checkpoint sorts above every migration, a file of any native
+	// migration format included.
+	files, err := migrationfile.Reading{Format: dirFormat, AnyMigrationFormat: true}.Discover(os.DirFS(migrationsDir))
 	if err != nil {
 		return 0, fmt.Errorf("failed to scan migrations directory: %w", err)
 	}

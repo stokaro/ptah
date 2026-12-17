@@ -262,11 +262,6 @@ func migrateRepairCommand(cmd *cobra.Command, opts *options) error {
 	case target.repeatable != "":
 		providerOptions = append(providerOptions, migrator.WithRepeatableMigrations())
 	}
-	provider, err := migrator.NewFSMigrationProvider(source.FileSystem, providerOptions...)
-	if err != nil {
-		return fmt.Errorf("error registering migrations: %w", err)
-	}
-
 	ctx := cmd.Context()
 	connectCtx, cancelConnect := dbcli.ConnectContext(ctx, connectTimeout)
 	conn, err := dbschema.ConnectToDatabase(connectCtx, opts.dbURL)
@@ -275,6 +270,13 @@ func migrateRepairCommand(cmd *cobra.Command, opts *options) error {
 		return fmt.Errorf("error connecting to database: %w", err)
 	}
 	defer dbschema.CloseAndWarn(conn)
+	// The directory is read with the migration formats of the engine the
+	// record is repaired on, as the run that wrote the record read it.
+	providerOptions = append(providerOptions, migrator.WithMigrationFormats(migrator.MigrationFormatsOf(conn)...))
+	provider, err := migrator.NewFSMigrationProvider(source.FileSystem, providerOptions...)
+	if err != nil {
+		return fmt.Errorf("error registering migrations: %w", err)
+	}
 
 	// Before the migrator is built, so no revision row is written under a lock
 	// the operator asked for and the target never took.
