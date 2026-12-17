@@ -3,7 +3,6 @@
 package integration_test
 
 import (
-	"context"
 	"database/sql"
 	"fmt"
 	"net/url"
@@ -335,10 +334,7 @@ func TestMigrationsDownSQLServerRunByAGrantorWithControlE2E(t *testing.T) {
 	declaredSQLServerExec(c, db, "CREATE LOGIN ["+login+"] WITH PASSWORD = '"+sqlServerGrantorPassword+"', CHECK_POLICY = OFF")
 	// The login is server-wide, so it is dropped on its own; the user it maps
 	// to goes with the scratch database.
-	c.Cleanup(func() {
-		_, err := db.ExecContext(context.Background(), "DROP LOGIN ["+login+"]")
-		c.Check(err, qt.IsNil)
-	})
+	c.Cleanup(func() { dropSQLServerLogin(c, db, login) })
 	declaredSQLServerExec(c, db, append(append([]string(nil), sqlServerRollbackFixture...),
 		"CREATE USER rb_x FOR LOGIN ["+login+"]",
 		"GRANT SELECT ON dbo.t TO rb_x WITH GRANT OPTION",

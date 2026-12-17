@@ -338,10 +338,7 @@ func sqlServerLoginThatCannotListDatabases(c *qt.C, admin, devDB, otherDB *sql.D
 	declaredSQLServerExec(c, admin, "CREATE LOGIN ["+login+"] WITH PASSWORD = '"+sqlServerHiddenDatabasePassword+"', CHECK_POLICY = OFF")
 	// The login is server-wide, so it is dropped on its own after the two
 	// databases, which it owns or is a user of.
-	c.Cleanup(func() {
-		_, err := admin.ExecContext(context.Background(), "DROP LOGIN ["+login+"]")
-		c.Check(err, qt.IsNil)
-	})
+	c.Cleanup(func() { dropSQLServerLogin(c, admin, login) })
 	declaredSQLServerExec(c, admin, "DENY VIEW ANY DATABASE TO ["+login+"]")
 	database := sqlServerDatabaseName(c, dev)
 	owner := sqlServerStrings(c, admin, "SELECT SUSER_SNAME(owner_sid) FROM sys.databases WHERE name = N'"+database+"'")

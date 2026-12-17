@@ -3,7 +3,6 @@
 package integration_test
 
 import (
-	"context"
 	"fmt"
 	"net/url"
 	"os"
@@ -198,10 +197,7 @@ func sqlServerAccount(c *qt.C, dbURL, schema string) string {
 	password := fmt.Sprintf("Sc0pe-%d-Aa!", time.Now().UnixNano())
 	_, err := admin.ExecContext(c.Context(), fmt.Sprintf("CREATE LOGIN [%s] WITH PASSWORD = N'%s', CHECK_POLICY = OFF", login, password))
 	c.Assert(err, qt.IsNil)
-	c.Cleanup(func() {
-		_, dropErr := admin.ExecContext(context.Background(), fmt.Sprintf("DROP LOGIN [%s]", login))
-		c.Check(dropErr, qt.IsNil)
-	})
+	c.Cleanup(func() { dropSQLServerLogin(c, admin, login) })
 	conn := connectDevDialect(c, dbURL)
 	for _, batch := range []string{
 		"CREATE SCHEMA " + schema,

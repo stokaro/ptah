@@ -3,7 +3,6 @@
 package integration_test
 
 import (
-	"context"
 	"fmt"
 	"net/url"
 	"testing"
@@ -234,10 +233,7 @@ func sqlServerLogin(c *qt.C, database, language string, grants ...string) string
 		_, err := conn.ExecContext(c.Context(), statement)
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
 	}
-	c.Cleanup(func() {
-		_, err := conn.ExecContext(context.Background(), "DROP LOGIN ["+login+"]")
-		c.Check(err, qt.IsNil)
-	})
+	c.Cleanup(func() { dropSQLServerLogin(c, conn, login) })
 	parsed, err := url.Parse(database)
 	c.Assert(err, qt.IsNil)
 	parsed.User = url.UserPassword(login, sqlServerLoginPassword)
