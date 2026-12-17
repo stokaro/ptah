@@ -222,6 +222,7 @@ These features cover addresses, the databases Ptah rehearses and replays on, and
 | Feature | Service | README section | ADR |
 | --- | --- | --- | --- |
 | `database.context` | `DatabaseContexts` | [Database interpretation context](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#database-interpretation-context) | 0046 |
+| `database.address-base-directory` | — | [Working directory](https://github.com/stokaro/ptah/blob/provider-sdk/v0.51.0/provider-sdk/README.md#working-directory) | 0097 |
 | `values.context` | — | [Database interpretation context](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#database-interpretation-context) | 0046 |
 | `database.dev` | `DevProvisioner` | [Dev database cleanup and the replay guard](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#dev-database-cleanup-and-the-replay-guard) | — |
 | `database.dev-realms` | — | [Dev database cleanup and the replay guard](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#dev-database-cleanup-and-the-replay-guard) | — |

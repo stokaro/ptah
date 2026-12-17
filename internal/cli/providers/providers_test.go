@@ -3,6 +3,9 @@ package providers_test
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -98,4 +101,100 @@ func TestProviderInstallTakesExactlyOneEngine(t *testing.T) {
 		command.SetArgs(args)
 		c.Assert(command.ExecuteContext(c.Context()), qt.IsNotNil, qt.Commentf("%v", args))
 	}
+}
+
+// Listing reads the manifest and starts nothing, so the executable is a plain
+// file and the entry carries no digest.
+func TestProviderListShowsLaunchOptions(t *testing.T) {
+	c := qt.New(t)
+	root := c.TempDir()
+	executable := filepath.Join(root, "provider")
+	c.Assert(os.WriteFile(executable, []byte("provider"), 0o600), qt.IsNil)
+	// A space leaves the directory as written, unlike an argument.
+	directory := filepath.Join(root, "with space")
+	c.Assert(os.Mkdir(directory, 0o700), qt.IsNil)
+	entry, err := json.Marshal(map[string]any{
+		"provider_id": "example.org/custom", "executable": executable, "engines": []map[string]any{{"id": "custom"}},
+		"args": []string{"--config", "prod config.yaml", "", `say="hi"`, "it's", `back\slash`, "zw\u200bsp"}, "working_directory": directory,
+	})
+	c.Assert(err, qt.IsNil)
+	manifest := filepath.Join(root, "providers.json")
+	c.Assert(os.WriteFile(manifest, []byte(`{"format_version":2,"providers":[`+string(entry)+`]}`), 0o600), qt.IsNil)
+
+	var report struct {
+		Installations []struct {
+			Args             []string `json:"args"`
+			WorkingDirectory string   `json:"working_directory"`
+			Status           string   `json:"status"`
+		} `json:"installations"`
+	}
+	c.Assert(json.Unmarshal(runProviders(c, "list", "--provider-config", manifest, "--json"), &report), qt.IsNil)
+	c.Assert(report.Installations, qt.HasLen, 1)
+	c.Assert(report.Installations[0].Args, qt.DeepEquals, []string{"--config", "prod config.yaml", "", `say="hi"`, "it's", `back\slash`, "zw\u200bsp"})
+	c.Assert(report.Installations[0].WorkingDirectory, qt.Equals, directory)
+	c.Assert(report.Installations[0].Status, qt.Equals, "unpinned")
+
+	text := string(runProviders(c, "list", "--provider-config", manifest))
+	c.Assert(text, qt.Contains, "example.org/custom\tunpinned\t"+executable+
+		`	args: --config "prod config.yaml" "" "say=\"hi\"" "it's" "back\\slash" "zw\u200bsp"`+"\tworking directory: "+directory+"\n")
+}
+
+// A working directory holding a tab or a line break would add a column to the
+// tab-separated row or split it, and one holding a quote would read as quoted,
+// so each is printed quoted. The directory does not exist, which list reports
+// as the row's status: Windows refuses these characters in a file name.
+func TestProviderListQuotesAWorkingDirectoryThatWouldSplitTheRow(t *testing.T) {
+	for _, test := range []struct{ name, directory string }{
+		{"a tab", "tab\there"},
+		{"a line break", "line\nbreak"},
+		{"a quote", `quo"te`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			root := c.TempDir()
+			executable := filepath.Join(root, "provider")
+			c.Assert(os.WriteFile(executable, []byte("provider"), 0o600), qt.IsNil)
+			directory := filepath.Join(root, test.directory)
+			entry, err := json.Marshal(map[string]any{
+				"provider_id": "example.org/custom", "executable": executable, "engines": []map[string]any{{"id": "custom"}},
+				"working_directory": directory,
+			})
+			c.Assert(err, qt.IsNil)
+			manifest := filepath.Join(root, "providers.json")
+			c.Assert(os.WriteFile(manifest, []byte(`{"format_version":2,"providers":[`+string(entry)+`]}`), 0o600), qt.IsNil)
+
+			text := string(runProviders(c, "list", "--provider-config", manifest))
+
+			c.Assert(text, qt.Contains, "example.org/custom\tprovider_working_directory_missing (unpinned)\t"+executable+
+				"\tworking directory: "+strconv.Quote(directory)+"\n")
+		})
+	}
+}
+
+// An entry without launch options prints the row it prints without the
+// fields, and its JSON carries neither key.
+func TestProviderListOmitsAbsentLaunchOptions(t *testing.T) {
+	c := qt.New(t)
+	root := c.TempDir()
+	executable := filepath.Join(root, "provider")
+	c.Assert(os.WriteFile(executable, []byte("provider"), 0o600), qt.IsNil)
+	path, err := json.Marshal(executable)
+	c.Assert(err, qt.IsNil)
+	manifest := filepath.Join(root, "providers.json")
+	c.Assert(os.WriteFile(manifest, []byte(`{"format_version":2,"providers":[{"provider_id":"example.org/custom","executable":`+
+		string(path)+`,"engines":[{"id":"custom"}]}]}`), 0o600), qt.IsNil)
+
+	c.Assert(string(runProviders(c, "list", "--provider-config", manifest, "--json")), qt.Not(qt.Matches), `(?s).*"(args|working_directory)".*`)
+	c.Assert(string(runProviders(c, "list", "--provider-config", manifest)), qt.Contains, "example.org/custom\tunpinned\t"+executable+"\n")
+}
+
+func runProviders(c *qt.C, args ...string) []byte {
+	c.Helper()
+	command := providers.NewCommand()
+	var out, stderr bytes.Buffer
+	command.SetOut(&out)
+	command.SetErr(&stderr)
+	command.SetArgs(args)
+	c.Assert(command.ExecuteContext(c.Context()), qt.IsNil, qt.Commentf("stderr: %s", stderr.String()))
+	return out.Bytes()
 }

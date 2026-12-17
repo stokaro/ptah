@@ -970,9 +970,51 @@ SHA-256 digest. `ptah providers install` always records and verifies a digest.
 
 Only environment entries explicitly listed as `NAME=value` reach the provider.
 Database credentials belong in the database address, which travels in the session
-request rather than process arguments. Ptah starts the provider in its own
-working directory, so a relative file address, such as `duckdb://./app.db` for
-an engine that runs inside the provider, names the file it names for Ptah.
+request rather than process arguments.
+
+### Arguments and working directory
+
+Two optional fields of a manifest entry change how the provider starts. An
+install record carries neither: a provider from `ptah providers install` starts
+with no arguments, in Ptah's working directory.
+
+```json
+{
+  "executable": "/opt/provider/provider",
+  "sha256": "<artifact-sha256>",
+  "provider_id": "example.org/fixture",
+  "engines": [{"id": "fixture", "aliases": []}],
+  "args": ["--config", "prod.yaml"],
+  "working_directory": "/opt/provider"
+}
+```
+
+`args` follow the executable in its argument list, in order, one entry each.
+No shell reads them, so `$VAR`, `~` and globs reach the provider as written.
+The exception is a batch file on Windows: a `.bat` or `.cmd` executable runs
+under `cmd.exe`, which parses its arguments by its own rules, so pass arguments
+to an executable rather than a batch file. An argument holding a NUL byte is
+refused when the manifest loads. An absent or empty list starts the provider
+with no arguments.
+
+- `sha256` pins the executable's bytes alone. When the executable is an
+  interpreter and an argument names a script, the script is not pinned.
+- Other users of the machine can read the arguments in its process list, so
+  never put a credential or a token in them.
+
+`working_directory` starts the provider in another absolute directory, for a
+provider that reads its configuration or resources through relative paths. The
+directory must exist, and the user running Ptah must be able to enter it, when
+the provider starts. Without the field the provider starts in Ptah's working
+directory.
+
+A relative file address, such as `duckdb://./app.db` for an engine that runs
+inside the provider, names the file next to where you ran `ptah` either way.
+Ptah sends its working directory with every address, and the provider resolves
+a relative path against it rather than against its own directory. A provider
+that does not do that, because it does not list `database.address-base-directory`
+(provider contract 26.7), is refused a working directory once it has described
+itself, before any address reaches it.
 
 For an interpreted language, build a standalone executable for the host
 platform. A packed Python application or a Node.js single executable
@@ -1119,8 +1161,14 @@ ptah providers list --provider-config providers.json --json
 The catalog lists official identities and setup links. It does not prove an
 installation exists. Each configured entry reports its integrity status and
 `"protocol_status": "not_checked"`. Entries without a digest also report
-`"pin_status": "unpinned"`. Listing exits successfully after reporting
-installation failures. Use `providers check` to require a usable installation.
+`"pin_status": "unpinned"`. Entries with launch options also report `args` and
+`working_directory`; the text output prints them after the executable as
+`args:` and `working directory:`. It quotes an empty argument and one that
+holds white space, a quote, a backslash or a character that does not print,
+and quotes the directory when it holds a double quote or a character that
+does not print, such as a tab or a line break. Listing exits
+successfully after reporting installation failures. Use `providers check` to
+require a usable installation.
 
 Check one trusted executable without opening a database:
 
@@ -1129,7 +1177,8 @@ ptah providers check --provider-config providers.json \
   --provider-engine fixture --json
 ```
 
-Success reports `"status": "compatible"`, the executable path, provider version,
+Success reports `"status": "compatible"`, the executable path and any `args`
+and `working_directory`, provider version,
 protocol revision, semantic identity, and in `provider.features` the provider's
 features as negotiated with this Ptah. The process closes after negotiation.
 Both text and JSON mark a selected manifest entry without a digest as unpinned,
@@ -1592,9 +1641,10 @@ preserve these fields in `provider_diagnostic`. Installation checks use `diagnos
 | `provider_unknown_engine` | Name an engine from `ptah providers list`. |
 | `provider_disabled` | Enable the intended installation explicitly. |
 | `provider_executable_missing` | Restore the executable or correct its absolute path in the manifest. For a stored provider, run `ptah providers install <engine>`. |
+| `provider_working_directory_missing` | Create the manifest entry's `working_directory`, let the user running Ptah enter it, or correct it. Nothing started. |
 | `provider_unreadable` | Check file permissions and ensure the path names a regular file. |
 | `provider_untrusted` | For a manifest entry, verify provenance before accepting a different checksum. For a stored provider, run `ptah providers install <engine>`. |
-| `provider_start_failed` | Check the executable platform and startup environment. |
+| `provider_start_failed` | Check the executable platform and startup environment, and the manifest entry's `args` and `working_directory`. |
 | `provider_start_timeout` | The provider did not finish its handshake within 30 seconds; the message names the provider, its executable and how long it ran. The first start of a new executable can take longer while the system checks it, so run the command again, and if it fails again, run `ptah providers check`. |
 | `provider_incompatible` | Select an artifact with the required identity and contract. For a stored provider whose minimum contract this Ptah does not meet, run `ptah providers install <engine>`. |
 | `provider_identity_mismatch` | Correct the declared engines and aliases after reviewing the artifact. |

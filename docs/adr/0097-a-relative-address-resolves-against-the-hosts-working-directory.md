@@ -148,6 +148,10 @@ for a provider whose own code or libraries read relative paths.
 - A provider that does not list the feature starts in the host's working
   directory or in the explicit base, and a host refuses to start it in a
   working directory of its own.
+- Ptah lists the feature and sends the working directory it was run in. A
+  provider manifest entry names a working directory of its own with
+  `working_directory`, which must be absolute and must exist when the provider
+  starts.
 - A host that embeds the SDK in a long-running process resolves a relative
   address against the directory it named, or against its working directory
   when `Start` ran.
@@ -170,3 +174,8 @@ for a provider whose own code or libraries read relative paths.
   `TestAddressBaseOfAnUnsendableHostDirectory` in `provider-sdk/runtime`.
 - `TestAddressPath_HappyPath` and, on Windows,
   `TestAddressPath_WindowsVolumes` in `provider-sdk/provider`.
+- `TestProviderManifestStartsTheProviderInItsWorkingDirectory`,
+  `TestProviderResolvesAndOpensOneDatabaseFromItsWorkingDirectory`,
+  `TestProviderManifestWorkingDirectoryRequiresTheAddressBaseFeature` and
+  `TestProviderManifestRefusesAMissingWorkingDirectory` in
+  `integration/providercli`, through `ptah` and the host.

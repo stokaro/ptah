@@ -55,10 +55,19 @@ func (startupTimeoutError) Is(target error) bool {
 // Spec selects an executable explicitly trusted by the caller. Environment is
 // an explicit non-secret allowlist. Addresses belong to connection requests.
 type Spec struct {
-	Executable  string   `json:"executable"`
-	SHA256      string   `json:"sha256,omitempty"`
-	ProviderID  string   `json:"provider_id"`
+	Executable string `json:"executable"`
+	SHA256     string `json:"sha256,omitempty"`
+	ProviderID string `json:"provider_id"`
+	// Args follow the executable's path in its argv, in order, with no shell
+	// and no expansion. Like Environment, they carry no secret: other users
+	// of the machine can read them in the process list.
+	Args        []string `json:"args,omitempty"`
 	Environment []string `json:"environment,omitempty"`
+	// WorkingDirectory is the absolute directory the provider starts in.
+	// Empty starts it in Ptah's working directory. A provider that does not
+	// resolve a relative address against the address base the host sends
+	// (provider.AddressBaseFeature) is refused one.
+	WorkingDirectory string `json:"working_directory,omitempty"`
 	// ObservedSHA256 binds plans to the file observed at startup when an
 	// explicit manifest omits its pin. It does not authorize or verify bytes
 	// at the process boundary.
@@ -398,6 +407,11 @@ var hostFeatures = []string{
 	// database kinds, such as resource pools, beside its scope, and the
 	// comparison reads them as it reads an unfiltered read's.
 	provider.DatabaseKindsFeature,
+	// Every request that carries an address names the directory Ptah resolves
+	// its own relative paths against, fixed when the provider starts, so a
+	// provider that runs in the working directory of its manifest entry still
+	// opens the file a relative address names here; see Spec.WorkingDirectory.
+	provider.AddressBaseFeature,
 	// A SQL schema reading carries the facets of its tables, columns and
 	// indexes, which the host places where a YAML source places them; see
 	// target.sqlFacets.
@@ -454,6 +468,8 @@ func Start(ctx context.Context, spec Spec) (*Host, error) {
 	client, err := providerruntime.Start(ctx, providerruntime.Options{
 		Executable: spec.Executable, SHA256: spec.SHA256, ProviderID: spec.ProviderID,
 		AllowUnpinned:    spec.SHA256 == "" && spec.ObservedSHA256 != "",
+		Args:             slices.Clone(spec.Args),
+		WorkingDirectory: spec.WorkingDirectory,
 		Environment:      slices.Clone(spec.Environment),
 		RequiredFeatures: []string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature, provider.AnalyzeSQLFeature},
 		HostFeatures:     slices.Clone(hostFeatures),

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"ptah.run/internal/atlassource"
@@ -130,6 +131,23 @@ func Decode(data []byte) (Configuration, error) {
 	return config, nil
 }
 
+// validateLaunch refuses launch options no process can be started with: an
+// argument or a working directory holding NUL, and a working directory that is
+// not absolute. Whether the directory exists is decided when the provider
+// starts, by Verify.
+func (i Installation) validateLaunch() error {
+	if slices.ContainsFunc(i.Args, func(argument string) bool { return strings.ContainsRune(argument, 0) }) {
+		return fmt.Errorf("provider %q has a launch argument that holds a NUL byte", i.ProviderID)
+	}
+	if strings.ContainsRune(i.WorkingDirectory, 0) {
+		return fmt.Errorf("provider %q has a working directory that holds a NUL byte", i.ProviderID)
+	}
+	if i.WorkingDirectory != "" && !filepath.IsAbs(i.WorkingDirectory) {
+		return fmt.Errorf("provider %q requires an absolute working directory", i.ProviderID)
+	}
+	return nil
+}
+
 func (c Configuration) validate() error {
 	owners := make(map[string]string)
 	providers := make(map[string]bool)
@@ -143,6 +161,9 @@ func (c Configuration) validate() error {
 		}
 		if !installation.Unpinned() && !validChecksum(installation.SHA256) {
 			return fmt.Errorf("provider %q requires a SHA-256 checksum", installation.ProviderID)
+		}
+		if err := installation.validateLaunch(); err != nil {
+			return err
 		}
 		if len(installation.Engines) == 0 {
 			return fmt.Errorf("provider %q must declare its engines", installation.ProviderID)
