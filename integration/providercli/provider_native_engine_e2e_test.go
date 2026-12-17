@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -329,6 +330,31 @@ func TestDocfixNativeEngine_FailurePath(t *testing.T) {
 		c.Assert(code, qt.Not(qt.Equals), 0)
 		c.Assert(stderr, qt.Contains, "migration file no migration grammar reads: 0000000001_drop.UP.docfix.json. ")
 		c.Assert(f.collections(c), qt.DeepEquals, []string{"app.events=10", "orders=1000"})
+	})
+	t.Run("a timestamp version a run would apply", func(t *testing.T) {
+		c := qt.New(t)
+		f := newDocfixCLI(c)
+		f.apply(c, docfixSchemaV1)
+		f.write(c, "migrations/20260101000000_drop.up.docfix.json", docfixDropEvents)
+
+		_, stderr, code := f.run(c, "migrations", "up", "--db-url", f.address(""), "--migrations-dir", filepath.Join(f.dir, "migrations"), "--allow-destructive")
+
+		c.Assert(code, qt.Not(qt.Equals), 0)
+		c.Assert(stderr, qt.Contains, "migration file no migration grammar reads: 20260101000000_drop.up.docfix.json. ")
+		c.Assert(stderr, qt.Contains, "with a ten-digit version")
+		c.Assert(f.collections(c), qt.DeepEquals, []string{"app.events=10", "orders=1000"})
+	})
+	t.Run("a timestamp version a hash would cover", func(t *testing.T) {
+		c := qt.New(t)
+		f := newDocfixCLI(c)
+		f.write(c, "migrations/20260101000000_drop.up.docfix.json", docfixDropEvents)
+
+		_, stderr, code := f.runWithoutProvider(c, "migrations", "hash", "--dir", filepath.Join(f.dir, "migrations"))
+
+		c.Assert(code, qt.Not(qt.Equals), 0)
+		c.Assert(stderr, qt.Contains, "migration file no migration grammar reads: 20260101000000_drop.up.docfix.json. ")
+		_, err := os.Stat(filepath.Join(f.dir, "migrations", "ptah.sum"))
+		c.Assert(err, qt.ErrorIs, fs.ErrNotExist)
 	})
 	t.Run("an empty down file", func(t *testing.T) {
 		c := qt.New(t)
