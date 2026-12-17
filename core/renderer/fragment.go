@@ -13,6 +13,11 @@ import (
 // ErrNativeSQL identifies a native operation that cannot be represented as SQL.
 var ErrNativeSQL = fmt.Errorf("%w: native operations cannot be represented as SQL", ptaherr.ErrUnsupportedFeature)
 
+// ErrNoFileForm identifies a change an owner cannot write into a migration
+// file: its units would hold only on the database the plan was made for. See
+// [FormFile].
+var ErrNoFileForm = fmt.Errorf("%w: the change cannot be written into a migration file", ptaherr.ErrUnsupportedFeature)
+
 // Fragment holds SQL text, a typed native operation, or an annotation.
 // Annotation text is host-owned prose and never an execution unit.
 // Empty SQL accounts for a node that emits no work. A native payload remains

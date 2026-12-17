@@ -1088,15 +1088,25 @@ refuses them. Use
 `Runtime.Render` applies the same check. Providers may work in process without
 serialization. `engine/builtin.New` selects the bundled implementations.
 
-`Request.Form` says which units the caller can use. `renderer.FormAny`, the zero
-value, takes SQL text and native operations, as a plan that runs through the
-owner that rendered it does. `renderer.FormText` takes SQL text only, for output
-a later run reads back as text; an owner refuses a change it performs only
-through a native call with an error wrapping `renderer.ErrNativeSQL`, and
-`renderer.Render` refuses a text reply that holds a native fragment the same
-way. The SQL functions of `migration/planner`, `migration/safety`'s rendered
-assessment and the migration file writers render in `FormText`;
-`planner.GenerateSchemaDiffRenderedPlan` renders in `FormAny`.
+`Request.Form` says which units the caller can use:
+
+- `renderer.FormAny`, the zero value, takes SQL text and native operations, as
+  a plan that runs through the owner that rendered it does.
+- `renderer.FormText` takes SQL text only, for output a later run reads back
+  as text. An owner refuses a change it performs only through a native call
+  with an error wrapping `renderer.ErrNativeSQL`, and `renderer.Render`
+  refuses a text reply that holds a native fragment the same way.
+- `renderer.FormFile` takes the units of a migration file written in a format
+  the engine declares: units whose preconditions hold on any database at the
+  file's version, binding no identity of the planned database's objects. An
+  owner refuses a change it cannot write that way with an error wrapping
+  `renderer.ErrNoFileForm`, and an owner whose units bind no such identity
+  renders it as `FormAny`.
+
+The SQL functions of `migration/planner`,
+`migration/safety`'s rendered assessment and the SQL migration file writers
+render in `FormText`; the writer of a native migration file renders in
+`FormFile`; `planner.GenerateSchemaDiffRenderedPlan` renders in `FormAny`.
 
 A completed AST refusal sets `Complete` and returns `Diagnostics`, with no
 fragments or omissions. Each diagnostic may identify its request node with a
