@@ -218,6 +218,12 @@ func TestDocfixMigrations_HappyPath(t *testing.T) {
 	pending := f.success(c, "migrations", "status", "--db-url", f.address(""), "--migrations-dir", dir)
 	c.Assert(pending, qt.Contains, "Pending Migrations: 1")
 
+	// A dry run sends the provider no unit: the store and its history stay
+	// as they were.
+	f.success(c, "migrations", "up", "--db-url", f.address(""), "--migrations-dir", dir, "--allow-destructive", "--dry-run")
+	c.Assert(f.collections(c), qt.DeepEquals, []string{"app.events=10", "orders=1000"})
+	c.Assert(f.revisions(c), qt.HasLen, 0)
+
 	// The address carries the password the fixture accepts, and the banner
 	// shows it redacted with both hosts kept.
 	applied := f.success(c, "migrations", "up", "--db-url", f.address("app:fixture@"), "--migrations-dir", dir, "--allow-destructive")
@@ -231,6 +237,10 @@ func TestDocfixMigrations_HappyPath(t *testing.T) {
 	c.Assert(status, qt.Contains, "Pending Migrations: 0")
 	synced := f.success(c, "schema", "apply", "--db-url", f.address(""), "--schema-file", schema, "--tx-mode", "none", "--dry-run")
 	c.Assert(synced, qt.Contains, "Schema is synced, no changes to be made.")
+
+	f.success(c, "migrations", "down", "--db-url", f.address(""), "--migrations-dir", dir, "--limit", "1", "--confirm", "--dry-run")
+	c.Assert(f.collections(c), qt.DeepEquals, []string{"app.audit=5", "orders=2000"})
+	c.Assert(f.revisions(c), qt.DeepEquals, []string{version + ":APPLIED:UP"})
 
 	f.success(c, "migrations", "down", "--db-url", f.address(""), "--migrations-dir", dir, "--limit", "1", "--confirm")
 	c.Assert(f.collections(c), qt.DeepEquals, []string{"app.events=10", "orders=1000"})

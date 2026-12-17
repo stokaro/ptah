@@ -82,6 +82,32 @@ func TestNativeUnit_FailurePath(t *testing.T) {
 	}
 }
 
+// A dry-run session validates a native unit and sends no Execute: the
+// session's host has no client, so a unit sent to the provider fails the test.
+// A unit that does not validate is refused in a dry run too.
+func TestDryRunSessionSendsNoNativeUnit(t *testing.T) {
+	s := &session{
+		target: &target{engine: &protocol.Engine{Id: "docfix"}, host: &Host{description: &protocol.Description{}}},
+		remote: &protocol.Session{},
+	}
+	s.dry.Store(true)
+	unit := migrationsplit.NewNative(&protocol.Envelope{ProviderId: "example.com/docfix", Kind: "collection-change", SchemaVersion: 1, Encoding: "json"})
+
+	t.Run("on the session", func(t *testing.T) {
+		c := qt.New(t)
+		c.Assert(s.ExecuteNative(context.Background(), unit), qt.IsNil)
+	})
+	t.Run("in the dry-run transaction", func(t *testing.T) {
+		c := qt.New(t)
+		c.Assert(dryTransaction{session: s}.ExecuteNative(context.Background(), unit), qt.IsNil)
+	})
+	t.Run("a unit that does not validate", func(t *testing.T) {
+		c := qt.New(t)
+		err := s.ExecuteNative(context.Background(), migrationsplit.NewNative(&protocol.Envelope{Kind: "collection-change"}))
+		c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
+	})
+}
+
 // A unit transaction carries the one unit its checkpoint names, native or
 // not, and refuses a second before reaching its provider.
 func TestUnitTransactionRunsOneNativeUnit(t *testing.T) {

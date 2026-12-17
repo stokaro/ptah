@@ -118,6 +118,9 @@ func (s *session) executeNative(ctx context.Context, transactionID string, unit 
 	if err != nil {
 		return err
 	}
+	if s.IsDryRun() {
+		return nil
+	}
 	return s.dispatchUnits(ctx, transactionID, &preparedExecution{units: []*protocol.Unit{wire}})
 }
 
