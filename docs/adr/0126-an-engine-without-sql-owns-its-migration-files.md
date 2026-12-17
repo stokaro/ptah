@@ -38,9 +38,10 @@ engine reaches a database:
 The SDK requires no SQL of an engine. `conformance.Config.RequiredFeatures`
 and the default `-require` of `ptah-provider-conformance` list
 `schema.inspect`, `schema.render` and `units.execute`. A provider that lists
-`sql.analyze` is checked as before, wherever it lists it. The host's own
-requirement of `sql.analyze` changes in the host change that follows
-(stokaro/ptah#4205).
+`sql.analyze` is checked as before, wherever it lists it. The host requires
+no `sql.analyze` either: an engine with neither it nor `lint.migrations`
+registers no statement splitter, and `migrations lint` refuses such an engine
+by name (stokaro/ptah#4205).
 
 The SDK's validators accept an engine with no table and no SQL. The proof is a
 provider program in `provider-sdk/integration/testdata/sdk-native-only`: one
@@ -164,11 +165,10 @@ revision it names the repair.
 - A provider of an engine without SQL passes the conformance suite with the
   default requirements, and its description, reads, renders and units pass the
   SDK's validators on both transport boundaries.
-- The host change that follows lists `source.hcl-numbers` and
-  `units.migration-format`, reads HCL numbers, discovers files of each declared
-  extension, writes them through `EncodeMigration` and runs them through
-  `SplitMigration`. It also stops requiring `sql.analyze` of an engine that
-  has no SQL.
+- The host lists `source.hcl-numbers` and `units.migration-format`, reads HCL
+  numbers, discovers files of each declared extension, writes them through
+  `EncodeMigration` and runs them through `SplitMigration`. It requires no
+  `sql.analyze` of an engine that has no SQL.
 - A host built on an SDK older than contract 26.8 lists neither feature, so it
   receives no `NUMBER` claim and no migration format, and a provider that
   needs them sets its minimum contract to 26.8. Pre-v1, so no compatibility is
@@ -238,8 +238,8 @@ formats hold its units; such an engine lists `units.migration-format` too. A
 host that does not list both `units.migration-format` and
 `units.migration-split` receives neither the formats nor the feature. The host
 sends `FILE` only when both sides list the feature, and only where it renders
-units for a migration file: `migrations generate`, in the host change that
-follows. Every other render keeps the `ANY` form.
+units for a migration file: `migrations generate`. Every other render keeps
+the `ANY` form.
 
 A provider that lists the feature renders `FILE` units, or refuses the batch
 with a `RenderRefusal` of the reason `NO_FILE_FORM` that names the change it
@@ -277,8 +277,9 @@ form, and refuses to encode a unit that carries one.
   `ANY` form, which an encoder that refuses bound units refuses. A provider
   that needs the form to write its files sets its minimum contract to 26.9.
   Pre-v1, so no compatibility is owed.
-- The host change that follows lists the feature and sends `FILE` from
-  `migrations generate` when the provider lists it.
+- The host lists the feature and sends `FILE` from `migrations generate` when
+  the provider and the engine list it. A `NO_FILE_FORM` refusal stops the
+  generation, names the change and writes no file.
 
 ### Alternatives considered
 
