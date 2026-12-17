@@ -39,14 +39,32 @@ func numberChild(d *protocol.Description, request *protocol.DecodeSourceRequest,
 	fragment.GetBlock().Children[0].Attributes.Entries[0] = after
 }
 
-// A NUMBER attribute carries the exact text of any JSON number, on a block
-// and on its child.
+// numberIndexKind reads the index declaration's partitions as a number, and
+// sends the index as an index-kind fragment of a claimed "tree" type, which
+// reads the attribute through the INDEX_ATTRIBUTES claim.
+func numberIndexKind(d *protocol.Description, request *protocol.DecodeSourceRequest, partitions *protocol.SourceEntry) {
+	d.Features = append(d.Features, provider.IndexKindsFeature)
+	engine := d.Engines[0]
+	engine.Features = append(engine.Features, provider.IndexKindsFeature)
+	engine.HclSource.Blocks[1].Attributes[0].Kind = protocol.HCLSourceAttribute_NUMBER
+	claim := &protocol.SourceIndexKind{Types: []string{"tree"}, Selector: "tree", Models: []string{engine.ValueModels[0].Kind}}
+	engine.IndexKinds = []*protocol.SourceIndexKind{claim}
+	fragment := request.Documents[0].Fragments[1]
+	fragment.Selector, fragment.HclBlock, fragment.IndexKind = "tree", nil, proto.CloneOf(claim)
+	fragment.InheritedAttributes = &protocol.SourceMapping{Entries: []*protocol.SourceEntry{textEntry("type", "tree"),
+		{Key: "columns", KeySpan: sourceSpan(), Value: textSequence("name")}}}
+	fragment.GetValue().GetMapping().Entries = []*protocol.SourceEntry{partitions}
+}
+
+// A NUMBER attribute carries the exact text of any JSON number, on a block,
+// on its child and on an index-kind fragment.
 func TestHCLNumbers_HappyPath(t *testing.T) {
 	for _, number := range []string{"0", "-3", "0.5", "1e+21", "12345678901234567890.123456789"} {
 		t.Run(number, func(t *testing.T) {
 			c := qt.New(t)
 			d, request, result := hclNumbersExchange()
 			numberChild(d, request, numberEntry("after", number))
+			numberIndexKind(d, request, numberEntry("partitions", number))
 			request.Documents[0].Fragments[0].GetBlock().Attributes.Entries[0] = numberEntry("seconds", number)
 
 			c.Assert(provider.ValidateDescription(d, nil), qt.IsNil)
@@ -97,24 +115,28 @@ func TestHCLNumberDeclarations_FailurePath(t *testing.T) {
 }
 
 // The host sends a number for a NUMBER attribute and no entry for a null, so
-// every other value is refused, on a block and on its child.
+// every other value is refused, on a block, on its child and on an
+// index-kind fragment.
 func TestHCLNumberFragments_FailurePath(t *testing.T) {
 	null := &protocol.SourceEntry{Key: "seconds", KeySpan: sourceSpan(), Value: &protocol.SourceValue{Span: sourceSpan(), Value: &protocol.SourceValue_Null{Null: &protocol.Empty{}}}}
 	for _, test := range []struct {
-		name    string
-		seconds *protocol.SourceEntry
-		after   *protocol.SourceEntry
+		name       string
+		seconds    *protocol.SourceEntry
+		after      *protocol.SourceEntry
+		partitions *protocol.SourceEntry
 	}{
-		{"text", textEntry("seconds", "60"), numberEntry("after", "1")},
-		{"a null", null, numberEntry("after", "1")},
+		{"text", textEntry("seconds", "60"), numberEntry("after", "1"), numberEntry("partitions", "4")},
+		{"a null", null, numberEntry("after", "1"), numberEntry("partitions", "4")},
 		{"a boolean", &protocol.SourceEntry{Key: "seconds", KeySpan: sourceSpan(), Value: &protocol.SourceValue{Span: sourceSpan(), Value: &protocol.SourceValue_Boolean{Boolean: true}}},
-			numberEntry("after", "1")},
-		{"text on a child", numberEntry("seconds", "60"), textEntry("after", "1")},
+			numberEntry("after", "1"), numberEntry("partitions", "4")},
+		{"text on a child", numberEntry("seconds", "60"), textEntry("after", "1"), numberEntry("partitions", "4")},
+		{"text on an index-kind fragment", numberEntry("seconds", "60"), numberEntry("after", "1"), textEntry("partitions", "4")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			d, request, _ := hclNumbersExchange()
 			numberChild(d, request, test.after)
+			numberIndexKind(d, request, test.partitions)
 			request.Documents[0].Fragments[0].GetBlock().Attributes.Entries[0] = test.seconds
 
 			err := provider.ValidateSourceRequest(d, request)
