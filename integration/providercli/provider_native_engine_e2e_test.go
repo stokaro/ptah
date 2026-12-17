@@ -247,6 +247,29 @@ func TestDocfixMigrations_HappyPath(t *testing.T) {
 	c.Assert(f.revisions(c), qt.HasLen, 0)
 }
 
+// docfixDropEvents is an up file that drops app.events.
+const docfixDropEvents = `{"format":"docfix.json/1","direction":"up","units":[{"schema":"app","name":"events","operation":{"op":"drop"}}]}` + "\n"
+
+// TestDocfixMigrations_HappyPath_ADownWithNoUnits rolls back a migration
+// whose down file holds no units, its author's statement that the migration
+// has no rollback: the revision goes and the store keeps what the up file
+// did.
+func TestDocfixMigrations_HappyPath_ADownWithNoUnits(t *testing.T) {
+	c := qt.New(t)
+	f := newDocfixCLI(c)
+	f.apply(c, docfixSchemaV1)
+	dir := filepath.Join(f.dir, "migrations")
+	f.write(c, "migrations/0000000001_drop.up.docfix.json", docfixDropEvents)
+	f.write(c, "migrations/0000000001_drop.down.docfix.json", `{"format":"docfix.json/1","direction":"down","units":[]}`+"\n")
+	f.success(c, "migrations", "up", "--db-url", f.address(""), "--migrations-dir", dir, "--allow-destructive")
+	c.Assert(f.collections(c), qt.DeepEquals, []string{"orders=1000"})
+
+	f.success(c, "migrations", "down", "--db-url", f.address(""), "--migrations-dir", dir, "--limit", "1", "--confirm")
+
+	c.Assert(f.collections(c), qt.DeepEquals, []string{"orders=1000"})
+	c.Assert(f.revisions(c), qt.HasLen, 0)
+}
+
 // TestDocfixMigrationSum_FailurePath changes one byte of a native migration
 // file after ptah.sum covered it, and the directory no longer validates.
 func TestDocfixMigrationSum_FailurePath(t *testing.T) {
@@ -283,14 +306,29 @@ func TestDocfixNativeEngine_FailurePath(t *testing.T) {
 		c := qt.New(t)
 		f := newDocfixCLI(c)
 		f.apply(c, docfixSchemaV1)
-		f.write(c, "migrations/0000000001_drop.UP.docfix.json",
-			`{"format":"docfix.json/1","direction":"up","units":[{"schema":"app","name":"events","operation":{"op":"drop"}}]}`+"\n")
+		f.write(c, "migrations/0000000001_drop.UP.docfix.json", docfixDropEvents)
 
 		_, stderr, code := f.run(c, "migrations", "up", "--db-url", f.address(""), "--migrations-dir", filepath.Join(f.dir, "migrations"), "--allow-destructive")
 
 		c.Assert(code, qt.Not(qt.Equals), 0)
 		c.Assert(stderr, qt.Contains, "migration file no migration grammar reads: 0000000001_drop.UP.docfix.json. ")
 		c.Assert(f.collections(c), qt.DeepEquals, []string{"app.events=10", "orders=1000"})
+	})
+	t.Run("an empty down file", func(t *testing.T) {
+		c := qt.New(t)
+		f := newDocfixCLI(c)
+		f.apply(c, docfixSchemaV1)
+		dir := filepath.Join(f.dir, "migrations")
+		f.write(c, "migrations/0000000001_drop.up.docfix.json", docfixDropEvents)
+		f.write(c, "migrations/0000000001_drop.down.docfix.json", " \n")
+		f.success(c, "migrations", "up", "--db-url", f.address(""), "--migrations-dir", dir, "--allow-destructive")
+
+		_, stderr, code := f.run(c, "migrations", "down", "--db-url", f.address(""), "--migrations-dir", dir, "--limit", "1", "--confirm")
+
+		c.Assert(code, qt.Not(qt.Equals), 0)
+		c.Assert(stderr, qt.Contains, "migration 1 has an empty down file (0000000001_drop.down.docfix.json)")
+		c.Assert(f.collections(c), qt.DeepEquals, []string{"orders=1000"})
+		c.Assert(f.revisions(c), qt.HasLen, 1)
 	})
 	t.Run("a native migration in an Atlas-format directory", func(t *testing.T) {
 		c := qt.New(t)
@@ -353,6 +391,20 @@ func TestDocfixNativeEngine_FailurePath(t *testing.T) {
 		c.Assert(code, qt.Not(qt.Equals), 0)
 		c.Assert(stderr, qt.Contains, `the provider cannot write unit 1 of the up migration in format "docfix.json": `+
 			"the docfix.json format reserves the collection name unwritable")
+		c.Assert(migrationFiles(c, dir), qt.HasLen, 0)
+	})
+	t.Run("a file the provider writes empty", func(t *testing.T) {
+		c := qt.New(t)
+		f := newDocfixCLI(c)
+		f.apply(c, docfixSchemaV1)
+		schema := f.write(c, "schema.hcl", docfixSchemaV2)
+		dir := filepath.Join(f.dir, "migrations")
+		c.Assert(os.MkdirAll(dir, 0o750), qt.IsNil)
+
+		_, stderr, code := f.run(c, "migrations", "generate", "--db-url", f.address(""), "--schema-file", schema, "--migrations-dir", dir, "--name", "blank")
+
+		c.Assert(code, qt.Not(qt.Equals), 0)
+		c.Assert(stderr, qt.Contains, `wrote the up migration in format "docfix.json" as an empty file, which a rollback refuses as a file nobody wrote`)
 		c.Assert(migrationFiles(c, dir), qt.HasLen, 0)
 	})
 	t.Run("a password the store refuses", func(t *testing.T) {

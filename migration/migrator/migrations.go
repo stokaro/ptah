@@ -515,6 +515,10 @@ type sqlMigrationFile struct {
 // does not say so on purpose. Rolling it back would run nothing and move the
 // version anyway, so the objects the up file made stay, and the next apply of
 // that up file fails on them. The rollback is refused before anything changes.
+//
+// For a down file of a native format it reports an empty file, or one of white
+// space alone. Such a file says nothing, where a file the provider splits into
+// no units states that the migration has no rollback.
 type EmptyRollbackError struct {
 	// Version is the migration's version.
 	Version int64
@@ -534,8 +538,8 @@ type EmptyRollbackError struct {
 func (e *EmptyRollbackError) Error() string {
 	if e.format != "" {
 		return fmt.Sprintf(
-			"migration %d has a down file with no units (%s), so a rollback would change nothing and still move the version; "+
-				"write the rollback: a file of migration format %q cannot state that a migration has none",
+			"migration %d has an empty down file (%s), so a rollback would change nothing and still move the version; "+
+				"write the rollback, or state that it has none with a file of migration format %q that holds no units",
 			versionText{number: e.Version, label: e.versionLabel}, cmp.Or(e.Path, e.Description), e.format,
 		)
 	}

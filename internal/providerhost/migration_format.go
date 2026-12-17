@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -35,6 +36,10 @@ func (s *session) MigrationFormats() []string { return s.target.migrationFormats
 // EncodeMigration asks the provider for the body of one migration file of
 // format holding units. Each unit is encoded as an execution would send it,
 // so a native operation reaches the provider as the value it executes.
+//
+// A body that is empty, or white space alone, is refused: a rollback refuses
+// such a down file as one nobody wrote, so the file of a migration with no
+// rollback has to hold something its format splits into no units.
 func (s *session) EncodeMigration(
 	ctx context.Context,
 	format string,
@@ -74,6 +79,11 @@ func (s *session) EncodeMigration(
 			return "", fmt.Errorf("%w: encode refusal names unknown change %q", provider.ErrProtocol, refusal.GetChangeId())
 		}
 		return "", &migrationsplit.EncodeRefusalError{Format: format, Direction: direction, Unit: index + 1, Reason: refusal.GetReason()}
+	}
+	if strings.TrimSpace(reply.GetBody()) == "" {
+		return "", fmt.Errorf("engine %s wrote the %s migration in format %q as an empty file, which a rollback refuses as a file "+
+			"nobody wrote; its provider has to write a file of no units as something its format splits into no units",
+			s.target.engine.GetId(), direction, format)
 	}
 	return reply.GetBody(), nil
 }

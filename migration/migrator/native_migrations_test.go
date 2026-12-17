@@ -20,13 +20,14 @@ import (
 const toyFormat = "toy.json"
 
 // toyNativeSplit makes each line of body a unit whose payload is the line:
-// a line that starts with "insert" changes data only, and every other line
-// runs outside a transaction.
+// a line that starts with "insert" changes data only, a line that starts with
+// "#" is a comment and no unit, and every other line runs outside a
+// transaction.
 func toyNativeSplit(body string, assertions []string) migrationsplit.Split {
 	var split migrationsplit.Split
 	for line := range strings.Lines(body) {
 		line = strings.TrimSpace(line)
-		if line == "" {
+		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		placement := migrationsplit.Outside
@@ -150,21 +151,54 @@ func TestNativeMigrations_FailurePath_AUnitFails(t *testing.T) {
 	c.Assert(owner.history[0].Checksum, qt.Matches, `partial:h1:.+`)
 }
 
-// A down file with no unit cannot state that the migration has no rollback,
-// so the rollback is refused before anything runs.
-func TestNativeMigrations_FailurePath_AnEmptyDownFile(t *testing.T) {
+// A down file the provider splits into no units states that the migration
+// has no rollback: the rollback runs nothing through the provider and moves
+// the version, as a SQL down file that states `-- +ptah empty_rollback` does.
+func TestNativeMigrations_HappyPath_ADownFileWithNoUnits(t *testing.T) {
 	c := qt.New(t)
 	owner := newNativeOwner()
-	runner := nativeRunner(c, owner, nativeUp, "\n")
+	runner := nativeRunner(c, owner, nativeUp, "# no rollback\n")
 	c.Assert(runner.MigrateUp(c.Context()), qt.IsNil)
+	owner.calls = nil
 
 	err := runner.MigrateDown(c.Context())
 
-	c.Assert(err, qt.ErrorMatches, `(?s).*migration 1 has a down file with no units \(0000000001_users\.down\.toy\.json\), so a rollback would change nothing and still move the version; `+
-		`write the rollback: a file of migration format "toy\.json" cannot state that a migration has none.*`)
-	var empty *migrator.EmptyRollbackError
-	c.Assert(err, qt.ErrorAs, &empty)
+	c.Assert(err, qt.IsNil)
+	c.Assert(owner.calls, qt.Not(qt.Contains), "native drop users")
 	c.Assert(owner.applied, qt.HasLen, 3)
+	version, versionErr := runner.GetCurrentVersion(c.Context())
+	c.Assert(versionErr, qt.IsNil)
+	c.Assert(version, qt.Equals, int64(0))
+}
+
+// An empty down file, or one of white space alone, says nothing, so the
+// rollback is refused before anything runs.
+func TestNativeMigrations_FailurePath_AnEmptyDownFile(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		down string
+	}{
+		{name: "empty", down: ""},
+		{name: "white space", down: " \n\t\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			owner := newNativeOwner()
+			runner := nativeRunner(c, owner, nativeUp, test.down)
+			c.Assert(runner.MigrateUp(c.Context()), qt.IsNil)
+
+			err := runner.MigrateDown(c.Context())
+
+			c.Assert(err, qt.ErrorMatches, `(?s).*migration 1 has an empty down file \(0000000001_users\.down\.toy\.json\), so a rollback would change nothing and still move the version; `+
+				`write the rollback, or state that it has none with a file of migration format "toy\.json" that holds no units.*`)
+			var empty *migrator.EmptyRollbackError
+			c.Assert(err, qt.ErrorAs, &empty)
+			c.Assert(owner.applied, qt.HasLen, 3)
+			version, versionErr := runner.GetCurrentVersion(c.Context())
+			c.Assert(versionErr, qt.IsNil)
+			c.Assert(version, qt.Equals, int64(1))
+		})
+	}
 }
 
 // A file of a format the connection's engine does not declare is refused by

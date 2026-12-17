@@ -4570,23 +4570,38 @@ func migrationsToRollback(migrationsByVersion map[int64]*Migration, applied []in
 	return rollbackMigrations, nil
 }
 
-// refuseEmptyRollback refuses a down body of SQL that holds no statements and does
-// not say so on purpose, and one that says so and holds statements. A down written
-// as a Go function has no SQL to read and answers for itself.
-func (m *Migrator) refuseEmptyRollback(migration *Migration) error {
-	if migration.downSQLFunc == nil {
-		return nil
-	}
-	statements := m.migrationStatementCount(migration.body(MigrationDirectionDown))
-	if migration.nativeFormat != "" {
-		if statements > 0 {
-			return nil
+// refuseEmptyNativeRollbacks refuses the first migration of a native format
+// whose down file is empty, or holds white space alone: that is a file nobody
+// wrote. A down file of a native format states that the migration has no
+// rollback by holding something its provider splits into no units, as a file
+// `ptah migrations generate` writes for a plan with no reverse change does.
+//
+// It runs before the provider is asked to split the down files, whose answer
+// to an empty body is about the format rather than the missing rollback. A
+// file the provider cannot split is refused by that answer, before anything
+// changes.
+func (m *Migrator) refuseEmptyNativeRollbacks(migrations []*Migration) error {
+	for _, migration := range migrations {
+		if migration.nativeFormat == "" || migration.downSQLFunc == nil || strings.TrimSpace(migration.nativeDown) != "" {
+			continue
 		}
 		return &EmptyRollbackError{
 			Version: migration.Version, Description: migration.Description, Path: migration.downSourcePath,
 			versionLabel: m.versionText(migration.Version).label, format: migration.nativeFormat,
 		}
 	}
+	return nil
+}
+
+// refuseEmptyRollback refuses a down body of SQL that holds no statements and does
+// not say so on purpose, and one that says so and holds statements. A down written
+// as a Go function has no SQL to read and answers for itself, and a down file of
+// a native format is judged by [Migrator.refuseEmptyNativeRollbacks].
+func (m *Migrator) refuseEmptyRollback(migration *Migration) error {
+	if migration.downSQLFunc == nil || migration.nativeFormat != "" {
+		return nil
+	}
+	statements := m.migrationStatementCount(migration.body(MigrationDirectionDown))
 	declared, err := migrationfile.DeclaresEmptyRollback(migration.DownSQL, m.connectionDialect())
 	if err != nil {
 		return fmt.Errorf("migration %d: %w", m.versionText(migration.Version), err)
@@ -4608,6 +4623,9 @@ func (m *Migrator) refuseEmptyRollback(migration *Migration) error {
 
 func (m *Migrator) validateDownMigrations(ctx context.Context, migrations []*Migration) error {
 	if err := m.reportMisplacedDirectives(migrations, MigrationDirectionDown); err != nil {
+		return err
+	}
+	if err := m.refuseEmptyNativeRollbacks(migrations); err != nil {
 		return err
 	}
 	if err := m.refuseUnsplittableMigrations(ctx, migrations, MigrationDirectionDown); err != nil {

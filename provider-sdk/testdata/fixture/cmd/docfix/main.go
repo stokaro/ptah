@@ -44,6 +44,10 @@ const (
 	// unwritableName is a collection the engine runs but its migration
 	// format cannot hold, so a test can watch a generation refused.
 	unwritableName = "unwritable"
+	// blankDescription is a migration description whose files the provider
+	// writes as white space alone, which the SDK's validator accepts, so a
+	// test can watch the host refuse such a file.
+	blankDescription = "blank"
 )
 
 // collectionDefinition is the definition of the collection models. The digest
