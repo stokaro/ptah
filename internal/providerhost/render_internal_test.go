@@ -30,7 +30,7 @@ func nativeRenderFixture() (*target, *protocol.Change, *protocol.Unit) {
 func TestRenderedNativeUnitRetainsCapturedOperation(t *testing.T) {
 	c := qt.New(t)
 	selected, change, unit := nativeRenderFixture()
-	fragment, err := selected.renderedFragment(change, unit)
+	fragment, err := selected.renderedFragment(change, unit, protocol.RenderRequest_ANY)
 	c.Assert(err, qt.IsNil)
 	operation := fragment.Native.(*resolvedOperation)
 	c.Assert(fragment.SQL, qt.Equals, "")
@@ -63,7 +63,49 @@ func TestRenderedNativeUnitRefusesChangedOrUnboundEnvelope(t *testing.T) {
 			c := qt.New(t)
 			selected, change, unit := nativeRenderFixture()
 			test.mutate(selected, change, unit)
-			fragment, err := selected.renderedFragment(change, unit)
+			fragment, err := selected.renderedFragment(change, unit, protocol.RenderRequest_ANY)
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(fragment, qt.DeepEquals, renderer.Fragment{})
+		})
+	}
+}
+
+// TestRenderedFileUnitCarriesItsOwnPayload renders a unit of the FILE form
+// whose payload leaves out what binds the planned database. The fragment
+// carries the unit's payload, which the file's encoder receives, and keeps
+// the captured operation's semantics.
+func TestRenderedFileUnitCarriesItsOwnPayload(t *testing.T) {
+	c := qt.New(t)
+	selected, change, unit := nativeRenderFixture()
+	unit.GetNative().Payload = []byte(`{"create":"anywhere"}`)
+
+	fragment, err := selected.renderedFragment(change, unit, protocol.RenderRequest_FILE)
+
+	c.Assert(err, qt.IsNil)
+	operation := fragment.Native.(*resolvedOperation)
+	c.Assert(string(operation.model.normalized.GetValue().GetPayload()), qt.Equals, `{"create":"anywhere"}`)
+	c.Assert(string(change.GetNative().GetValue().GetValue().GetPayload()), qt.Equals, `{"create":true}`)
+	c.Assert(operation.Effect(), qt.DeepEquals, schemaext.Effect{Impact: schemaext.Additive, Reason: "create"})
+}
+
+// TestRenderedFileUnitRefusesAnotherOperation refuses a unit of the FILE form
+// whose envelope differs from the captured operation's in more than its
+// payload: the form lets a provider leave a binding out of a payload, and
+// nothing else.
+func TestRenderedFileUnitRefusesAnotherOperation(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(*protocol.Envelope)
+	}{
+		{"changed owner", func(e *protocol.Envelope) { e.Owner.Name = "other" }},
+		{"changed kind", func(e *protocol.Envelope) { e.Kind = "example.org/fixture/drop" }},
+		{"changed schema version", func(e *protocol.Envelope) { e.SchemaVersion = 2 }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			selected, change, unit := nativeRenderFixture()
+			test.mutate(unit.GetNative())
+			fragment, err := selected.renderedFragment(change, unit, protocol.RenderRequest_FILE)
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(fragment, qt.DeepEquals, renderer.Fragment{})
 		})

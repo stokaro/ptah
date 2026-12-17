@@ -78,8 +78,10 @@ func (opts GenerateMigrationOptions) refuseNativeOptions(format string) error {
 
 // planNativeMigrationFiles plans the up and down files of a migration of a
 // native format: it renders each direction's planned nodes in
-// [renderer.FormAny] and asks the engine's provider to write the units. A
-// unit the provider cannot write stops the plan with its reason.
+// [renderer.FormFile], so that each unit holds on any database at the
+// migration's version, and asks the engine's provider to write those units.
+// A change the provider cannot render that way, and a unit it cannot write,
+// stop the plan with the reason, and no file is written.
 func planNativeMigrationFiles(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -153,7 +155,7 @@ func (w nativeWriter) write(ctx context.Context, direction migrationsplit.Direct
 		target = w.plan.Dialect
 	}
 	output, err := renderer.Render(ctx, w.runtime, renderer.Request{
-		Target: target, Capabilities: w.plan.Capabilities, Nodes: nodes, Form: renderer.FormAny,
+		Target: target, Capabilities: w.plan.Capabilities, Nodes: nodes, Form: renderer.FormFile,
 	})
 	if err != nil {
 		return "", 0, fmt.Errorf("error rendering the %s migration: %w", direction, err)

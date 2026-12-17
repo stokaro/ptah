@@ -382,6 +382,10 @@ var hostFeatures = []string{
 	// session.MigrationFormats, session.ExecuteNative and
 	// session.EncodeMigration.
 	provider.MigrationFormatFeature,
+	// `migrations generate` renders the units of a native migration file in
+	// the FILE form, which binds no identity of the planned database, and
+	// encodes those units; see target.Render.
+	provider.RenderFileUnitsFeature,
 	// An operator statement's arguments reach the provider with the types
 	// their caller bound them at; see statementConn.CheckNamedValue.
 	provider.TypedArgumentsFeature,

@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/tableref"
@@ -54,25 +55,21 @@ func (t *target) Render(ctx context.Context, request renderer.Request) (renderer
 	if len(changes) == 0 {
 		return renderer.Result{Complete: true, Fragments: fragments, ExecutableUnits: true}, nil
 	}
-	remote := &protocol.RenderRequest{Engine: t.engine.GetId(), Changes: changes, TargetFeatures: t.engine.GetFeatures(), Capabilities: capabilities}
-	// A provider that did not negotiate text units renders as it always does,
-	// and a native unit in a text consumer is refused below.
-	if request.Form == renderer.FormText && t.negotiated(provider.TextUnitsFeature) {
-		remote.Form = protocol.RenderRequest_TEXT
-	}
+	remote := &protocol.RenderRequest{Engine: t.engine.GetId(), Changes: changes, TargetFeatures: t.engine.GetFeatures(), Capabilities: capabilities,
+		Form: t.remoteForm(request.Form)}
 	result, err := t.host.client.Render(ctx, remote)
 	if err != nil {
 		return renderer.Result{}, err
 	}
 	if refusal := result.GetRefusal(); refusal != nil {
-		return renderer.Result{}, t.textRefusal(request.Nodes, refusal)
+		return renderer.Result{}, t.renderRefusal(request.Nodes, refusal)
 	}
 	none, err := t.readNoInputs(ctx, result.GetUnits())
 	if err != nil {
 		return renderer.Result{}, err
 	}
 	for i, unit := range result.GetUnits() {
-		fragment, err := t.renderedFragment(changes[i], unit)
+		fragment, err := t.renderedFragment(changes[i], unit, remote.GetForm())
 		if err != nil {
 			return renderer.Result{}, err
 		}
@@ -84,6 +81,22 @@ func (t *target) Render(ctx context.Context, request renderer.Request) (renderer
 		fragments[indexes[i]] = fragment
 	}
 	return renderer.Result{Complete: true, Fragments: fragments, ExecutableUnits: true, Omissions: t.renderedOmissions(result.GetOmissions())}, nil
+}
+
+// remoteForm is the form a render of form asks the provider for. A provider
+// that did not negotiate text units renders as it always does, and
+// [renderer.Render] refuses a native unit in a text consumer. One that did
+// not negotiate file units binds no identity of the planned database, so its
+// units of the ANY form are a migration file's units.
+func (t *target) remoteForm(form renderer.Form) protocol.RenderRequest_Form {
+	switch {
+	case form == renderer.FormText && t.negotiated(provider.TextUnitsFeature):
+		return protocol.RenderRequest_TEXT
+	case form == renderer.FormFile && t.negotiated(provider.RenderFileUnitsFeature):
+		return protocol.RenderRequest_FILE
+	default:
+		return protocol.RenderRequest_ANY
+	}
 }
 
 // renderedOmissions are the declarations a provider's render left out
@@ -102,14 +115,20 @@ func (t *target) renderedOmissions(omissions []*protocol.RenderOmission) []rende
 	return result
 }
 
-// textRefusal reports a change the provider performs only through a native
-// call, at the node the plan holds, naming the engine and the provider's
-// reason. The SDK accepts a refusal only in the text form, naming a change of
-// the request.
-func (t *target) textRefusal(nodes []ast.Node, refusal *protocol.RenderRefusal) error {
+// renderRefusal reports a change the provider refused to render in the form
+// asked for, at the node the plan holds, naming the engine and the
+// provider's reason: in the TEXT form a change it performs only through a
+// native call, and in the FILE form one it cannot write so that it holds on
+// any database at the plan's version. The SDK accepts a refusal only in
+// those forms, with their reasons, naming a change of the request.
+func (t *target) renderRefusal(nodes []ast.Node, refusal *protocol.RenderRefusal) error {
 	index, err := strconv.Atoi(refusal.GetChangeId())
 	if err != nil || index < 0 || index >= len(nodes) {
-		return fmt.Errorf("%w: text refusal names no change of the batch", provider.ErrProtocol)
+		return fmt.Errorf("%w: render refusal names no change of the batch", provider.ErrProtocol)
+	}
+	if refusal.GetReason() == protocol.RenderRefusal_NO_FILE_FORM {
+		return fmt.Errorf("%w: the %s provider cannot write %s into a migration file: %s", renderer.ErrNoFileForm, t.engine.GetId(),
+			changeName(nodes[index]), refusal.GetMessage())
 	}
 	return fmt.Errorf("%w: the %s provider has no text form for %s: %s", renderer.ErrNativeSQL, t.engine.GetId(), nodeSummary(nodes[index]), refusal.GetMessage())
 }
@@ -135,6 +154,17 @@ func nodeSummary(node ast.Node) string {
 	return fmt.Sprintf("a %T", node)
 }
 
+// changeName names what a plan node changes by the object it changes, where
+// the node is a native operation on one, and otherwise as nodeSummary does.
+func changeName(node ast.Node) string {
+	if statement, ok := node.(*ast.ExtensionStatement); ok {
+		if operation, ok := statement.Payload.(interface{ Subject() objectidentity.ID }); ok && operation.Subject().Name.Normalized != "" {
+			return "the change of " + operation.Subject().String()
+		}
+	}
+	return nodeSummary(node)
+}
+
 func payloadSummary(payload ast.ExtensionPayload) string {
 	if payload == nil {
 		return "a native operation"
@@ -150,7 +180,12 @@ func payloadSummary(payload ast.ExtensionPayload) string {
 // Native execution retains the captured operation, including its semantic
 // receipt. A different envelope needs a new owner assessment before it can
 // inherit that operation's risk, dependencies, or transaction requirements.
-func (t *target) renderedFragment(change *protocol.Change, unit *protocol.Unit) (renderer.Fragment, error) {
+// A unit of the FILE form, which a migration file holds and the migrator
+// runs through its provider's split, may write the operation's payload
+// without what binds the planned database; the rest of its envelope is the
+// captured operation's, and the fragment carries the unit as the provider
+// wrote it, which is what the file's encoder receives.
+func (t *target) renderedFragment(change *protocol.Change, unit *protocol.Unit, form protocol.RenderRequest_Form) (renderer.Fragment, error) {
 	if _, sql := unit.GetBody().(*protocol.Unit_Sql); sql {
 		if !strings.HasSuffix(strings.TrimSpace(unit.GetSql()), ";") {
 			return renderer.Fragment{}, unsupported("unterminated SQL execution units")
@@ -158,8 +193,12 @@ func (t *target) renderedFragment(change *protocol.Change, unit *protocol.Unit) 
 		return renderer.Fragment{SQL: unit.GetSql()}, nil
 	}
 	captured := change.GetNative().GetValue()
-	if captured == nil || unit.GetNative() == nil || !proto.Equal(captured.GetValue(), unit.GetNative()) {
+	if captured == nil || unit.GetNative() == nil || !proto.Equal(comparedEnvelope(captured.GetValue(), form), comparedEnvelope(unit.GetNative(), form)) {
 		return renderer.Fragment{}, unsupported("native execution without the captured operation envelope")
+	}
+	if form == protocol.RenderRequest_FILE {
+		captured = proto.CloneOf(captured)
+		captured.Value = proto.CloneOf(unit.GetNative())
 	}
 	contract := t.host.models[modelKey{kind: schemaext.Kind(unit.GetNative().GetKind()), representation: schemaext.Operation}]
 	if contract == nil || contract.engines[t.engine.GetId()] == nil {
@@ -170,6 +209,18 @@ func (t *target) renderedFragment(change *protocol.Change, unit *protocol.Unit) 
 		return renderer.Fragment{}, err
 	}
 	return renderer.Fragment{Native: &resolvedOperation{model: model}}, nil
+}
+
+// comparedEnvelope is the part of an operation envelope a unit of form
+// shares with the captured operation: the whole envelope, or in the FILE
+// form everything but the payload.
+func comparedEnvelope(envelope *protocol.Envelope, form protocol.RenderRequest_Form) *protocol.Envelope {
+	if form != protocol.RenderRequest_FILE {
+		return envelope
+	}
+	envelope = proto.CloneOf(envelope)
+	envelope.Payload = nil
+	return envelope
 }
 
 func (t *target) reference(name string) (*protocol.Reference, error) {

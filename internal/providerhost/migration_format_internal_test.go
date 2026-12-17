@@ -23,6 +23,14 @@ func TestHostListsTheMigrationFormatFeature(t *testing.T) {
 	c.Assert(hostFeatures, qt.Contains, provider.MigrationFormatFeature)
 }
 
+// TestHostListsTheRenderFileUnitsFeature lists render.file-units, without
+// which the SDK negotiates the FILE form away and a provider whose units
+// bind its planned database's objects cannot write a migration file.
+func TestHostListsTheRenderFileUnitsFeature(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(hostFeatures, qt.Contains, provider.RenderFileUnitsFeature)
+}
+
 // The formats a session offers are the engine's, in its order.
 func TestSessionMigrationFormatsAreTheEngines(t *testing.T) {
 	c := qt.New(t)
