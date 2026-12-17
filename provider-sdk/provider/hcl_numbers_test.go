@@ -187,3 +187,17 @@ func TestHCLNumbersAreTwoWay_DropsHCLFromAModelNoClaimNames(t *testing.T) {
 	c.Assert(unlisted.Engines[0].ValueModels[0].SourceFormats, qt.HasLen, 0)
 	c.Assert(d.Engines[0].ValueModels[0].SourceFormats, qt.DeepEquals, []protocol.SourceDocument_Format{protocol.SourceDocument_HCL})
 }
+
+// HCL numbers extend HCL claims, so a host that lists the feature without
+// source.hcl negotiates neither, and receives a description the SDK accepts.
+func TestHCLNumbersNeedTheHostsHCLClaims(t *testing.T) {
+	c := qt.New(t)
+	d, _, _ := hclNumbersExchange()
+
+	negotiated := provider.NegotiatedDescription(d, []string{provider.DecodeSourceFeature, provider.HCLNumbersFeature})
+
+	c.Assert(provider.ValidateDescription(negotiated, nil), qt.IsNil)
+	c.Assert(negotiated.Features, qt.Not(qt.Contains), provider.HCLNumbersFeature)
+	c.Assert(negotiated.Engines[0].Features, qt.Not(qt.Contains), provider.HCLNumbersFeature)
+	c.Assert(negotiated.Engines[0].HclSource, qt.IsNil)
+}

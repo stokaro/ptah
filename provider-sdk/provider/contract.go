@@ -149,7 +149,9 @@ func ValidateHostFeatures(features []string) error {
 
 // NegotiatedDescription returns a copy of description with every two-way
 // feature the host did not list removed, from the provider's features and
-// from each engine's. The query dialects are removed unless the host lists
+// from each engine's. HCLPlatformFeature and HCLNumbersFeature extend the
+// HCL claims, so a host that does not list HCLSourceFeature lists neither.
+// The query dialects are removed unless the host lists
 // QueryDialectFeature and their lexical rules unless it lists
 // QueryLexicalFeature, the embedding store declarations unless it lists
 // EmbeddingStoreFeature, the common-object declarations unless it lists
@@ -157,8 +159,8 @@ func ValidateHostFeatures(features []string) error {
 // claims of a table's platform group unless it lists HCLPlatformFeature, the
 // claims that hold a NUMBER attribute unless it lists HCLNumbersFeature, the
 // migration formats unless it lists MigrationFormatFeature and
-// MigrationSplitFeature, the
-// scope selections unless it lists ScopeSelectionsFeature, the reversal
+// MigrationSplitFeature, the scope selections unless it lists
+// ScopeSelectionsFeature, the reversal
 // services unless it lists ReverseChangesFeature, the database kinds unless
 // it lists DatabaseKindsFeature, the model reports unless it lists
 // ReportCountsFeature, the schema separator of each engine's identifier rules
@@ -176,16 +178,17 @@ func ValidateHostFeatures(features []string) error {
 // EntryKeysFeature, the YAML claims of a COLUMN or INDEX scope and the
 // YAML and Go claims that inherit common attributes are removed, since their
 // owner needs what the host would not send, and a model left with no YAML
-// claim loses YAML from its source formats. A model that only claims with
-// a NUMBER attribute named loses HCL from its source formats without
-// HCLNumbersFeature. Both sides validate with this
-// copy, so neither sends an addition the other did not ask for. Services and
-// everything the contract had at minor 0 are kept.
+// claim loses YAML from its source formats. A model named only by claims
+// that hold a NUMBER attribute loses HCL from its source formats without
+// HCLNumbersFeature. Both sides validate with this copy, so neither sends an
+// addition the other did not ask for. Services and everything the contract
+// had at minor 0 are kept.
 func NegotiatedDescription(description *protocol.Description, hostFeatures []string) *protocol.Description {
 	negotiated := proto.CloneOf(description)
 	if negotiated == nil {
 		return nil
 	}
+	hostFeatures = hostHCLFeatures(hostFeatures)
 	unlisted := func(feature string) bool {
 		return slices.Contains(TwoWayFeatures(), feature) && !slices.Contains(hostFeatures, feature)
 	}
@@ -286,6 +289,19 @@ func negotiateLaterAdditions(engine *protocol.Engine, hostFeatures []string) {
 			line.Capabilities = nil
 		}
 	}
+}
+
+// hostHCLFeatures returns the host's features without HCLPlatformFeature and
+// HCLNumbersFeature unless the host lists HCLSourceFeature: both extend HCL
+// claims, which such a host does not receive, and a description that kept
+// either without HCLSourceFeature fails validation.
+func hostHCLFeatures(hostFeatures []string) []string {
+	if slices.Contains(hostFeatures, HCLSourceFeature) {
+		return hostFeatures
+	}
+	return slices.DeleteFunc(slices.Clone(hostFeatures), func(feature string) bool {
+		return feature == HCLPlatformFeature || feature == HCLNumbersFeature
+	})
 }
 
 // negotiateHCLSource removes the HCL claims unless the host lists
