@@ -150,12 +150,16 @@ func urlScheme(name string) (string, bool) {
 		return parsed.Scheme, parsed.Scheme != ""
 	}
 	scheme, _, found := strings.Cut(name, "://")
-	if !found || scheme == "" || strings.ContainsFunc(scheme, func(r rune) bool {
-		return !('a' <= r && r <= 'z' || '0' <= r && r <= '9' || r == '+' || r == '-' || r == '.')
-	}) || !('a' <= scheme[0] && scheme[0] <= 'z') {
+	if !found || scheme == "" || scheme[0] < 'a' || scheme[0] > 'z' || strings.ContainsFunc(scheme, notSchemeRune) {
 		return "", false
 	}
 	return scheme, true
+}
+
+// notSchemeRune reports whether r is outside what RFC 3986 section 3.1 allows
+// in a lower-cased scheme: letters, digits, "+", "-" and ".".
+func notSchemeRune(r rune) bool {
+	return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '+' && r != '-' && r != '.'
 }
 
 // CheckOwnership refuses another provider's claim to an official engine or
