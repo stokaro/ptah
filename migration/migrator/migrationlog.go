@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/sqlutil"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/servercode"
@@ -218,6 +219,9 @@ type migrationLogTally struct {
 	// unreferenced latches the warning that a store dropped the run's
 	// reference, so it is given once per run rather than per entry.
 	unreferenced bool
+	// unkept latches the warning that the engine keeps no log, for the same
+	// reason.
+	unkept bool
 }
 
 // wrote counts one accepted entry. reference is the run reference the entry
@@ -247,6 +251,19 @@ func (t *migrationLogTally) firstUnreferenced() bool {
 	return first
 }
 
+// firstUnkept reports whether this is the first entry the run did not write
+// because the engine keeps no log.
+func (t *migrationLogTally) firstUnkept() bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	first := !t.unkept
+	t.unkept = true
+	return first
+}
+
 func (t *migrationLogTally) lost(loss MigrationLogLoss) {
 	if t == nil {
 		return
@@ -266,8 +283,8 @@ func (t *migrationLogTally) snapshot() MigrationLogReport {
 // to so far, across every run it and the migrators derived from it have made.
 //
 // It returns nil when this migrator keeps no log to write to: the log is turned
-// off, the revision format is the Atlas-compatible one, or the connection is in
-// dry-run mode. A non-nil report with nothing lost means the database accepted
+// off, the revision format is the Atlas-compatible one, the engine keeps no
+// log, or the connection is in dry-run mode. A non-nil report with nothing lost means the database accepted
 // every entry the runs tried to write.
 func (m *Migrator) MigrationLogReport() *MigrationLogReport {
 	if m.migrationLogTally == nil || m.conn == nil || !m.migrationLogWritable() || m.conn.Writer().IsDryRun() {
@@ -287,19 +304,48 @@ func (m *Migrator) reportLostLogEntry(loss MigrationLogLoss, cause error) {
 
 // migrationLogWritable reports whether this migrator keeps the log.
 //
-// Two conditions, in one predicate because the DDL, the writer and the reader
-// all have to agree: the caller asked for it, and the revision format is
-// Ptah's own. The Atlas-compatible format ships the revision table that
-// contract defines and nothing beside it -- a second table Ptah added would
-// appear in a database an Atlas user believes only Atlas writes -- so every
-// compatibility path is covered here rather than by a line in each of them.
+// Three conditions, in one predicate because the DDL, the writer and the reader
+// all have to agree: the caller asked for it, the revision format is Ptah's
+// own, and the engine keeps a log. The Atlas-compatible format ships the
+// revision table that contract defines and nothing beside it -- a second
+// table Ptah added would appear in a database an Atlas user believes only
+// Atlas writes -- so every compatibility path is covered here rather than by
+// a line in each of them. An engine whose provider offers no migration
+// metadata has no store for a log, so a run writes no entry to it and loses
+// none.
 func (m *Migrator) migrationLogWritable() bool {
-	return m.migrationLogEnabled && !m.revisionTableFormat.isAtlas()
+	return m.migrationLogEnabled && !m.revisionTableFormat.isAtlas() && !m.engineKeepsNoLog()
+}
+
+// engineKeepsNoLog reports whether the connection's engine keeps no migration
+// log: an executable provider that offers no migration metadata, whose
+// session refuses a log store as an unsupported feature.
+func (m *Migrator) engineKeepsNoLog() bool {
+	if m.conn == nil {
+		return false
+	}
+	_, err := m.conn.MigrationLogStore()
+	return errors.Is(err, ptaherr.ErrUnsupportedFeature)
+}
+
+// writesMigrationLog reports whether this run writes the log. A run that
+// would and cannot, because its engine keeps no log, says so once.
+func (m *Migrator) writesMigrationLog() bool {
+	if m.conn.Writer().IsDryRun() {
+		return false
+	}
+	if m.migrationLogWritable() {
+		return true
+	}
+	if m.migrationLogEnabled && !m.revisionTableFormat.isAtlas() && m.migrationLogTally.firstUnkept() {
+		m.logger.Warn("The " + m.conn.Info().Dialect + " engine keeps no migration log, so this run records none")
+	}
+	return false
 }
 
 // refuseUnloggedRead says why this migrator has no log to read.
 //
-// Two conditions switch the log off and they have different remedies, so the
+// Three conditions switch the log off and they have different remedies, so the
 // message names the one that applies. A run told the log was absent because of
 // the revision format, when the project simply turned it off, sends its
 // operator to change `revision-format` -- a setting that would not bring the
@@ -314,6 +360,11 @@ func (m *Migrator) refuseUnloggedRead() error {
 		return fmt.Errorf(
 			"this migrator keeps no operation log: logging is turned off for this run, " +
 				"so there is no table to read. Set migration.log to true to record future runs")
+	}
+	if m.engineKeepsNoLog() {
+		return fmt.Errorf(
+			"this migrator keeps no operation log: the %s engine keeps none, because its provider offers no migration metadata",
+			m.conn.Info().Dialect)
 	}
 	return nil
 }
@@ -433,7 +484,7 @@ func (m *Migrator) logEvent(
 	state MigrationLogState,
 	failure error,
 ) {
-	if !m.migrationLogWritable() || m.conn.Writer().IsDryRun() {
+	if !m.writesMigrationLog() {
 		return
 	}
 	// A terminal entry is written with a context of its own, detached from the
@@ -959,7 +1010,7 @@ func (m *Migrator) scanMigrationLogEntry(rows *sql.Rows, added []string) (Migrat
 // [Migrator.MigrationLogReport] says so.
 func (m *Migrator) LogDerivedRollback(ctx context.Context, targetVersion int64) func(error) {
 	noop := func(error) {}
-	if !m.migrationLogWritable() || m.conn.Writer().IsDryRun() {
+	if !m.writesMigrationLog() {
 		return noop
 	}
 	applied, err := m.GetAppliedMigrations(ctx)

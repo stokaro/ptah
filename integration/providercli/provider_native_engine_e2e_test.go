@@ -42,6 +42,11 @@ const (
 // docfixFormat is the migration format the engine declares.
 const docfixFormat = "docfix.json"
 
+// docfixUnkeptLog is the line a migration run writes once: the provider
+// offers no migration metadata, so the engine keeps no migration log, and the
+// run neither tries to write one nor reports entries lost.
+const docfixUnkeptLog = "The docfix engine keeps no migration log, so this run records none"
+
 // docfixUnvalidated is the line a command writes once when it plans without
 // the engine's check of the declaration as a whole, which docfix, as a
 // document store's provider may, does not offer.
@@ -243,7 +248,11 @@ func TestDocfixMigrations_HappyPath(t *testing.T) {
 
 	// The address carries the password the fixture accepts, and the banner
 	// shows it redacted with both hosts kept.
-	applied := f.success(c, "migrations", "up", "--db-url", f.address("app:fixture@"), "--migrations-dir", dir, "--allow-destructive")
+	applied, appliedErr, code := f.run(c, "migrations", "up", "--db-url", f.address("app:fixture@"), "--migrations-dir", dir, "--allow-destructive")
+	c.Assert(code, qt.Equals, 0, qt.Commentf("stdout: %s\nstderr: %s", applied, appliedErr))
+	c.Assert(strings.Count(appliedErr, docfixUnkeptLog), qt.Equals, 1)
+	c.Assert(applied+appliedErr, qt.Not(qt.Contains), "migration log table")
+	c.Assert(applied+appliedErr, qt.Not(qt.Contains), "The migration log lost")
 	c.Assert(applied, qt.Contains, "Database: docfix://app:***@a:1,[::1]:2/?path=")
 	c.Assert(applied, qt.Not(qt.Contains), ":fixture@")
 	c.Assert(f.collections(c), qt.DeepEquals, []string{"app.audit=5", "orders=2000"})
@@ -259,7 +268,11 @@ func TestDocfixMigrations_HappyPath(t *testing.T) {
 	c.Assert(f.collections(c), qt.DeepEquals, []string{"app.audit=5", "orders=2000"})
 	c.Assert(f.revisions(c), qt.DeepEquals, []string{version + ":APPLIED:UP"})
 
-	f.success(c, "migrations", "down", "--db-url", f.address(""), "--migrations-dir", dir, "--limit", "1", "--confirm")
+	rolledBack, rolledBackErr, code := f.run(c, "migrations", "down", "--db-url", f.address(""), "--migrations-dir", dir, "--limit", "1", "--confirm")
+	c.Assert(code, qt.Equals, 0, qt.Commentf("stdout: %s\nstderr: %s", rolledBack, rolledBackErr))
+	c.Assert(strings.Count(rolledBackErr, docfixUnkeptLog), qt.Equals, 1)
+	c.Assert(rolledBack+rolledBackErr, qt.Not(qt.Contains), "migration log table")
+	c.Assert(rolledBack+rolledBackErr, qt.Not(qt.Contains), "The migration log lost")
 	c.Assert(f.collections(c), qt.DeepEquals, []string{"app.events=10", "orders=1000"})
 	c.Assert(f.revisions(c), qt.HasLen, 0)
 }
@@ -448,6 +461,16 @@ func TestDocfixNativeEngine_FailurePath(t *testing.T) {
 		c.Assert(code, qt.Not(qt.Equals), 0)
 		c.Assert(stderr, qt.Contains, `wrote the up migration in format "docfix.json" as an empty file, which a rollback refuses as a file nobody wrote`)
 		c.Assert(migrationFiles(c, dir), qt.HasLen, 0)
+	})
+	t.Run("the log of an engine that keeps none", func(t *testing.T) {
+		c := qt.New(t)
+		f := newDocfixCLI(c)
+
+		_, stderr, code := f.run(c, "migrations", "log", "--db-url", f.address(""))
+
+		c.Assert(code, qt.Not(qt.Equals), 0)
+		c.Assert(stderr, qt.Contains, "this migrator keeps no operation log: the docfix engine keeps none, "+
+			"because its provider offers no migration metadata")
 	})
 	t.Run("a password the store refuses", func(t *testing.T) {
 		c := qt.New(t)
