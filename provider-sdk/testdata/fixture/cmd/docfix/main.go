@@ -2,9 +2,12 @@
 // tests: a document store whose one object kind, a collection with a
 // capacity, is a native object. It describes no table and lists no
 // sql.analyze. It reads collections from a top-level HCL block whose capacity
-// is an HCL number, compares, plans, reverses, renders and executes them as
-// native values, keeps a native revision history under session locks, and
-// writes its versioned migrations in a format of its own, docfix.json.
+// is an HCL number, validates their names, selects them by schema and name
+// as a table is selected, compares, plans, reverses, renders and executes them
+// as native values, keeps a native revision history under session locks, and
+// writes its versioned migrations in a format of its own, docfix.json. A
+// change of a collection runs outside any transaction, so a schema apply runs
+// with --tx-mode none.
 //
 // The store is a JSON file. Its address is a seed list net/url refuses,
 // docfix://[user[:password]@]host:port[,host:port...]/?path=<escaped absolute
