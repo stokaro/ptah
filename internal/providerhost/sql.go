@@ -8,7 +8,17 @@ import (
 	"ptah.run/core/lintext"
 	"ptah.run/core/schemaext"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
+	"ptah.run/provider-sdk/provider"
 )
+
+// splitsStatements reports whether the engine's statements can be split for
+// lint: its own lint service frames them, or the provider analyzes SQL. An
+// engine with neither, such as one whose changes are no SQL at all, registers
+// no splitter, so a lint run on it is refused by name rather than sent SQL
+// the provider never claimed to read.
+func (t *target) splitsStatements() bool {
+	return t.supportsLint() || slices.Contains(t.host.description.GetFeatures(), provider.AnalyzeSQLFeature)
+}
 
 // SplitStatements uses only the selected owner's framing and safety facts.
 func (t *target) SplitStatements(ctx context.Context, request lintext.SplitRequest) (lintext.SplitResult, error) {

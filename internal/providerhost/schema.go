@@ -79,7 +79,7 @@ func appendCoverageKinds(kinds []coverage.Kind, declared *protocol.Engine) []cov
 }
 
 func (t *target) registration() engine.Target {
-	result := engine.Target{Name: t.engine.GetId(), Aliases: slices.Clone(t.engine.GetAliases()), Rendering: t, Splitter: t, Data: t.dataServices(),
+	result := engine.Target{Name: t.engine.GetId(), Aliases: slices.Clone(t.engine.GetAliases()), Rendering: t, Data: t.dataServices(),
 		Planner: func(options planext.Options) planext.Planner {
 			return commonPlanner{selections: t.host.selections, options: options, transactions: t.supportsTransactions(), target: t.engine.GetId(),
 				commonTables: t.supportsCommonTables(), commonObjects: len(t.commonKinds()) > 0, comments: t.commonKinds()[protocol.CommonObjectSupport_COMMENT],
@@ -88,6 +88,9 @@ func (t *target) registration() engine.Target {
 				observedConstraints: t.offers(provider.ObservedConstraintsFeature), constraints: t.offers(provider.ConstraintChangesFeature),
 				observedUnique: t.offers(provider.ObservedUniqueConstraintsFeature), namespaces: t.carriesNamespaces(), assessParents: t.assessesParents()}
 		},
+	}
+	if t.splitsStatements() {
+		result.Splitter = t
 	}
 	if t.offers(provider.DatabaseContextFeature) {
 		result.DatabaseContext = t

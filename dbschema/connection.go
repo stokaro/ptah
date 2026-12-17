@@ -121,13 +121,23 @@ func connect(ctx context.Context, dbURL string, scope ConnectionScope) (*Databas
 
 // open is [connect] with the driver's error as it is.
 func open(ctx context.Context, dbURL string, scope ConnectionScope) (*DatabaseConnection, error) {
+	// A provider's address is its own to parse, so its owner is found by the
+	// scheme alone, before net/url reads a seed list or a socket path it
+	// would refuse.
+	if scheme, written := connector.URLScheme(dbURL); written {
+		if selected, found, err := nativeConnection(ctx, scheme, dbURL, scope); found {
+			return selected, err
+		}
+	}
 	parsedURL, err := parseDatabaseURL(dbURL)
 	if err != nil {
 		return nil, fmt.Errorf("invalid database URL: %w", err)
 	}
 
-	if selected, found, err := nativeConnection(ctx, parsedURL.Scheme, dbURL, scope); found {
-		return selected, err
+	if _, written := connector.URLScheme(dbURL); !written {
+		if selected, found, err := nativeConnection(ctx, parsedURL.Scheme, dbURL, scope); found {
+			return selected, err
+		}
 	}
 
 	request, service, err := admitted(ctx, dbURL, parsedURL, scope)

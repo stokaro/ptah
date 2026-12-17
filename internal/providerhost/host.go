@@ -471,7 +471,7 @@ func Start(ctx context.Context, spec Spec) (*Host, error) {
 		Args:             slices.Clone(spec.Args),
 		WorkingDirectory: spec.WorkingDirectory,
 		Environment:      slices.Clone(spec.Environment),
-		RequiredFeatures: []string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature, provider.AnalyzeSQLFeature},
+		RequiredFeatures: []string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature},
 		HostFeatures:     slices.Clone(hostFeatures),
 		StartupTimeout:   StartupTimeout,
 	})

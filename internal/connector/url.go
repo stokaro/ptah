@@ -38,3 +38,36 @@ func ParseURL(dbURL string) (*url.URL, error) {
 	// parser already knew it.
 	return atlasurl.Parse(dbURL)
 }
+
+// URLScheme reads the scheme of an address written as `scheme://...`, lower
+// cased as net/url reports it, without parsing the rest. It answers false for
+// any other shape, including a DSN with no scheme and a Windows path.
+//
+// The owner of an address is chosen by its scheme before the address is
+// parsed, because the owner decides what the rest means. A MongoDB seed list,
+// `mongodb://a:27017,[::1]:27017/app`, is a valid address that net/url refuses,
+// and the provider that owns the scheme parses it with its own driver.
+func URLScheme(dbURL string) (string, bool) {
+	scheme, _, found := strings.Cut(dbURL, "://")
+	if !found || !isScheme(scheme) {
+		return "", false
+	}
+	return strings.ToLower(scheme), true
+}
+
+// isScheme reports whether s is spelled as RFC 3986 section 3.1 spells a
+// scheme: a letter, then letters, digits, "+", "-" or ".".
+func isScheme(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i, r := range s {
+		switch {
+		case 'a' <= r && r <= 'z', 'A' <= r && r <= 'Z':
+		case i > 0 && ('0' <= r && r <= '9' || r == '+' || r == '-' || r == '.'):
+		default:
+			return false
+		}
+	}
+	return true
+}

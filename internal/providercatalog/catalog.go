@@ -121,19 +121,41 @@ func Lookup(selector string) (Entry, bool) {
 			return clone(entry), true
 		}
 	}
-	parsed, err := url.Parse(name)
-	if err != nil || parsed.Scheme == "" {
+	scheme, found := urlScheme(name)
+	if !found {
 		return Entry{}, false
 	}
-	if parsed.Scheme == "docker" || strings.HasPrefix(parsed.Scheme, "docker+") {
+	if scheme == "docker" || strings.HasPrefix(scheme, "docker+") {
+		parsed, err := url.Parse(name)
+		if err != nil {
+			return Entry{}, false
+		}
 		return Lookup(parsed.Hostname())
 	}
 	for _, entry := range entries {
-		if slices.Contains(entry.URLSchemes, parsed.Scheme) {
+		if slices.Contains(entry.URLSchemes, scheme) {
 			return clone(entry), true
 		}
 	}
 	return Entry{}, false
+}
+
+// urlScheme reads the scheme of a lower-cased database URL. The scheme is all
+// recognition needs, and the provider that owns it parses the rest: a MongoDB
+// seed list such as `mongodb://a:27017,b:27017/app` is a valid address that
+// net/url refuses, so an address net/url cannot parse is read for a
+// `scheme://` prefix instead.
+func urlScheme(name string) (string, bool) {
+	if parsed, err := url.Parse(name); err == nil {
+		return parsed.Scheme, parsed.Scheme != ""
+	}
+	scheme, _, found := strings.Cut(name, "://")
+	if !found || scheme == "" || strings.ContainsFunc(scheme, func(r rune) bool {
+		return !('a' <= r && r <= 'z' || '0' <= r && r <= '9' || r == '+' || r == '-' || r == '.')
+	}) || !('a' <= scheme[0] && scheme[0] <= 'z') {
+		return "", false
+	}
+	return scheme, true
 }
 
 // CheckOwnership refuses another provider's claim to an official engine or
