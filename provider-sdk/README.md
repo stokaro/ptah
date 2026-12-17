@@ -902,11 +902,14 @@ planning.
 
 ## SQL analysis
 
-`AnalyzeSQL` is the `SQLAnalyzer` service under `sql.analyze`. The host Ptah
-ships requires it of every provider it starts. The SDK does not: the
-conformance suite leaves it out of the features it requires by default, and an
-engine without SQL ([ADR 0126](../docs/adr/0126-an-engine-without-sql-owns-its-migration-files.md))
-has no statement to analyze. The reply states the owner's statement
+`AnalyzeSQL` is the `SQLAnalyzer` service under `sql.analyze`. Neither the
+host Ptah ships nor the SDK requires it: the conformance suite leaves it out of
+the features it requires by default, and an engine without SQL
+([ADR 0126](../docs/adr/0126-an-engine-without-sql-owns-its-migration-files.md))
+has no statement to analyze. The host reads an engine's SQL through it, or
+through the engine's lint service, for `ptah migrations lint` and the
+data-safety gate; an engine with neither has no statement splitter, and lint
+refuses it by name. The reply states the owner's statement
 boundaries and tokens and a safety disposition for each statement. Unsupported
 syntax refuses the whole batch.
 

@@ -380,6 +380,33 @@ as `REPORT: ...`; unlike `plan --report json`, it does not write the JSON to
 standard output. HTML reports follow the same rule with a `.safety.html`
 suffix.
 
+### Migration files in the engine's own format
+
+An engine without SQL, such as a document database, can declare migration
+formats of its own through its [provider](../../extend/executable-providers/).
+For such an engine `generate` asks the provider to write each direction of
+the plan in the engine's format, and writes the bytes it returns under the
+format's extension:
+
+```text illustration
+UP:   .../migrations/1797502368_add_users.up.mongodb.json
+DOWN: .../migrations/1797502368_add_users.down.mongodb.json
+```
+
+An engine that declares one format gets it without a flag. When the engine
+declares more than one, `--migration-format` names the one to write, and a
+run without it is refused with the formats the engine declares. A change the
+format cannot hold stops the run before any file is written, with the reason
+the provider gives:
+
+```text illustration
+the provider cannot write unit 1 of the up migration in format "mongodb.json": <the provider's reason>
+```
+
+Such a file holds only what the provider writes, so `--check-destructive`,
+`--report`, `--shadow-db` and `--qualifier` are refused with it: each one
+reads or rewrites SQL statements.
+
 ### Review the HTML safety report
 
 The deterministic fixture starts with a SQLite table that has a legacy column,

@@ -93,7 +93,6 @@ Ptah starts a provider only when it offers these services, and every provider ha
 | `schema.inspect` | `Inspector` | [Observed model coverage](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#observed-model-coverage) | — |
 | `schema.render` | `Renderer` | [Service contract](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#service-contract) | — |
 | `units.execute` | `Executor` | [Execution uncertainty](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#execution-uncertainty) | — |
-| `sql.analyze` | `SQLAnalyzer` | [SQL analysis](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#sql-analysis) | — |
 
 ### Sessions, execution and locks
 
@@ -241,7 +240,7 @@ The release lines an engine declares, `Engine.release_lines`, need no feature:
 
 ### Data, lint and embeddings
 
-These features serve declared rows and seeds, migration lint, and `ptah inference`.
+These features serve declared rows and seeds, migration lint, and `ptah inference`. Lint and the data-safety gate of `ptah migrations up` read an engine's SQL through `sql.analyze` or the engine's lint service; an engine with neither, such as one without SQL, is refused by lint.
 
 | Feature | Service | README section | ADR |
 | --- | --- | --- | --- |
@@ -250,6 +249,7 @@ These features serve declared rows and seeds, migration lint, and `ptah inferenc
 | `data.render-writes` | `RowWriter` | [Rows, row writes and seeds](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#rows-row-writes-and-seeds) | 0028 |
 | `data.seeds` | `Seeds` | [Rows, row writes and seeds](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#rows-row-writes-and-seeds) | 0028 |
 | `schema.reserved-seeds` | — | [Reserved seed ledger](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#reserved-seed-ledger) | 0095 |
+| `sql.analyze` | `SQLAnalyzer` | [SQL analysis](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#sql-analysis) | — |
 | `lint.migrations` | `Linter` | [Migration lint](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#migration-lint) | — |
 | `lint.statement-facts` | — | [Statement facts for SQL lint](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#statement-facts-for-sql-lint) | — |
 | `lint.transaction-owner` | — | [Transaction owner of a lint check](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#transaction-owner-of-a-lint-check) | 0073 |

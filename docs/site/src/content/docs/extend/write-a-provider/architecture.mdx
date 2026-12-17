@@ -103,8 +103,8 @@ A command that selects a provider goes through the same steps each time:
    error when a manifest omits it. Ptah starts the process and completes the
    authenticated handshake.
 3. **Describe.** Ptah sends its contract version, the features it acts on, and
-   the features it requires: `schema.inspect`, `schema.render`, `units.execute`
-   and `sql.analyze`. The provider answers with its description, narrowed to
+   the features it requires: `schema.inspect`, `schema.render` and
+   `units.execute`. The provider answers with its description, narrowed to
    what the host can use.
 4. **Checks.** Ptah compares the provider ID, the engines and their aliases
    with the manifest, refuses an engine name that the catalog gives to another

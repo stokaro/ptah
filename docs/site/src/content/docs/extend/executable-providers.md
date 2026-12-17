@@ -1351,7 +1351,7 @@ the provider, the engine and the feature. With
 storage, as it reports the migration history, so no plan drops it; see
 [Repeatable migrations through a provider](../../versioned/repeatable/#through-a-provider).
 
-Given a reviewed SQL migration directory, apply it and read its recorded state:
+Given a reviewed migration directory, apply it and read its recorded state:
 
 ```bash
 ptah migrations up --provider-config providers.json \
@@ -1437,6 +1437,42 @@ ptah migrations tag release --provider-config providers.json \
 
 Use the same provider manifest when [rolling back migrations](../../versioned/rollback/)
 or [maintaining revision metadata](../../versioned/maintain-history/).
+
+### Migrations in the engine's own format
+
+An engine without SQL, such as a document database, writes its versioned
+migrations in a format of its own. A provider that lists
+`units.migration-format` declares each format of an engine by its file-name
+extension, such as `mongodb.json`, and the engine's migrations are pairs of
+files under it:
+
+```text
+1797502368_add_users.up.mongodb.json
+1797502368_add_users.down.mongodb.json
+ptah.sum
+```
+
+[`ptah migrations generate`](../../versioned/generate/#migration-files-in-the-engines-own-format)
+asks the provider to write each file, and `--migration-format` names the
+format when the engine declares several. `migrations up` and `down` send each
+file to the provider with its format, and the provider splits it into the
+units its engine runs; the units run as the units of a SQL body do, and the
+revision, its partial hashes and its failure records read each unit's own
+text in the file. `ptah.sum` hashes the files byte for byte.
+
+A directory that holds a migration-shaped file of a format the engine does
+not declare is refused, and the refusal names the file and the formats the
+engine declares. An Atlas-format directory refuses every file that is not SQL.
+
+The SQL readers refuse the format by name rather than read it as SQL.
+`ptah migrations lint` refuses an engine that has neither `sql.analyze` nor
+`lint.migrations`, because nothing splits its statements. The data-safety
+gate of `migrations up` cannot judge a pending migration of the engine's own
+format, so it names the file and the run needs `--allow-destructive`:
+
+```text illustration
+the data-safety gate reads SQL migrations and cannot judge a migration of a native format: 1797502368_add_users.up.mongodb.json (format "mongodb.json"); review them and rerun with --allow-destructive
+```
 
 ## Apply native operations
 
@@ -1691,6 +1727,16 @@ values, never HCL text, with the index's `type` or `ops` where an index claim
 inherits them. A value belongs to what its block is about: the index, the
 table, the routine or the view. A top-level block's value is a setting of the
 table it names.
+
+`source.hcl-numbers` lets a claimed attribute hold an HCL number. Ptah
+evaluates the attribute and sends the provider the number's exact decimal
+text, so `1e3` arrives as `1000` and a number wider than a double keeps every
+digit. A null value reads as an absent attribute. Any other value is refused
+at its position in the file before the provider sees it:
+
+```text illustration
+parse HCL schema at /work/schema.hcl:2,3-11: collection attribute "capacity" must be a number
+```
 
 For a document whose header holds a `ptah:not-described` entry
 of a kind the engine lists in `header_kinds`, the provider also states what the

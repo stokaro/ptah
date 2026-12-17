@@ -15,7 +15,7 @@ disposition: keep
 ---
 
 A migration directory is versioned schema history as files: every change is an
-ordered pair of SQL files that lives in your repository, sealed by an
+ordered pair of files that lives in your repository, sealed by an
 integrity file, while each target database records which versions it has
 applied. The directory says what *can* run; the database says what *has* run;
 everything the versioned workflow does is derived from the difference.
@@ -60,6 +60,16 @@ ptah.sum
   a repeatable migration hash the file as it is on disk, mark included, as
   Atlas does for `atlas.sum`. The revision row of a migration in a directory
   without `atlas.sum` hashes the SQL that ran, without the mark.
+
+A file is SQL unless the engine has a migration format of its own. An engine
+without SQL, such as a document database, declares its formats through its
+provider by file-name extension, as in `1785255954_add_users.up.mongodb.json`.
+`ptah.sum` hashes such a file byte for byte, and the provider splits it into
+the units the engine runs. A migration-shaped file of a format the engine does
+not declare refuses the directory by name, and an Atlas-format directory
+refuses every file that is not SQL. Lint and the data-safety gate read SQL
+alone; [Migrations in the engine's own format](../../extend/executable-providers/#migrations-in-the-engines-own-format)
+says how they treat such a file.
 
 Applied versions are recorded in a **revision table** in the target database
 (`schema_migrations` by default). Pending work is the set of directory
