@@ -83,7 +83,7 @@ uncommitted `go.work` file, and build with `GOWORK=off` before you push.
 The contract between a host and a provider has a version, major.minor.
 `provider.Revision` is the major, sent as `revision` in both directions of
 `Describe`. `provider.ContractMinor` is the minor this SDK speaks. This SDK
-speaks contract 26.7. Each released SDK speaks one contract:
+speaks contract 26.8. Each released SDK speaks one contract:
 
 | SDK release | Contract |
 | --- | --- |
@@ -282,14 +282,16 @@ does not oblige a peer to use it.
   `sessions.repeatable-record`, `schema.reserved-repeatable-record`,
   `query.lexical-dollars`, `source.sql-statements`,
   `schema.index-storage-parameters`, `query.lexical-identifier-escapes`,
-  `engine.rounding`, `engine.rounding-readings` and
-  `database.address-base-directory`. The
+  `engine.rounding`, `engine.rounding-readings`,
+  `database.address-base-directory`, `source.hcl-numbers` and
+  `units.migration-format`. The
   embedding store's calls, `PrepareCommonObjects`, `ReverseChanges` and
   `ReportValues` are new, and each
   comes with an addition to `Engine`, so a host lists the feature to receive
   any of them. `SplitMigration` is new too, and comes with the abort flags of
   `Execution` and `TransactionResult`, so a host lists `units.migration-split`
-  to call it.
+  to call it. `EncodeMigration` comes with `Engine.migration_formats`, so a
+  host lists `units.migration-format` to call it.
 - Both transport boundaries validate with the description negotiated this way,
   `provider.NegotiatedDescription`, so neither side sends an addition the other
   did not ask for. A service reads what the host listed with
@@ -900,8 +902,11 @@ planning.
 
 ## SQL analysis
 
-`AnalyzeSQL` is the `SQLAnalyzer` service under `sql.analyze`, which the host
-requires of every provider it starts. The reply states the owner's statement
+`AnalyzeSQL` is the `SQLAnalyzer` service under `sql.analyze`. The host Ptah
+ships requires it of every provider it starts. The SDK does not: the
+conformance suite leaves it out of the features it requires by default, and an
+engine without SQL ([ADR 0126](../docs/adr/0126-an-engine-without-sql-owns-its-migration-files.md))
+has no statement to analyze. The reply states the owner's statement
 boundaries and tokens and a safety disposition for each statement. Unsupported
 syntax refuses the whole batch.
 
@@ -992,6 +997,10 @@ The offline part needs no database. It checks:
   call may need a two-way feature, such as `PrepareCommonObjects`: a narrowed
   host that did not list it sends a request the SDK's server refuses before
   the provider sees it, and that refusal passes;
+- for each migration format an engine declares, that a file of no units
+  encodes in each direction to a body the SDK's validator accepts, the same
+  body each time and from a second process, and that the split of that body
+  holds no unit (`migrations.formats`);
 - with `Config.Models`, that every desired and observed model identity an
   earlier release described, as `ModelIdentities` returns them, is still a
   model the provider describes or a predecessor one names;
@@ -2860,6 +2869,24 @@ The provider and each engine that declares such a claim list the feature,
 beside `source.hcl`. Without it negotiated, the description the host receives
 holds no `TABLE_PLATFORM` claim and the same models.
 
+## HCL numbers
+
+[ADR 0126](../docs/adr/0126-an-engine-without-sql-owns-its-migration-files.md)
+decides this kind. `source.hcl-numbers` adds the `NUMBER` kind to
+`HCLSourceAttribute`: an attribute whose value is an HCL number, at any site and
+on a child. The host evaluates the expression and sends the value as
+`SourceValue.number`, the exact decimal text of the number in JSON number
+syntax, never a rounded double. A null value reads as if the attribute were
+absent, and the host sends no entry for it. Both transport boundaries refuse a
+fragment whose `NUMBER` attribute carries anything but a number.
+
+The provider and each engine that declares such an attribute list the feature,
+beside `source.hcl`. Without it negotiated, the description the host receives
+holds no claim with a `NUMBER` attribute, and a model whose every HCL claim
+held one drops HCL from its source formats, as a model left with no YAML claim
+drops YAML without `source.entry-keys`. A provider whose engine cannot read its
+documents without the numbers sets its minimum contract to 26.8.
+
 ## Index kinds
 
 [ADR 0074](../docs/adr/0074-a-provider-claims-the-index-kinds-it-models.md)
@@ -4292,6 +4319,64 @@ a reason beside a `read_only` verdict, or none without one; and either abort
 flag on another outcome or without the feature. A client that receives a
 misused abort flag returns no reply and reports an unknown outcome, so no
 caller reads the flag and tries again.
+
+## Migration formats
+
+[ADR 0126](../docs/adr/0126-an-engine-without-sql-owns-its-migration-files.md)
+defines `units.migration-format`. An engine without SQL, such as a document
+database, writes its versioned migrations in a format of its own rather than as
+SQL. The provider lists the feature beside `units.migration-split`, and each
+engine that lists it declares its formats and its own `units.migration-split`.
+It adds an RPC and fields to existing messages, so it is two-way. Without both
+features negotiated, the description the host receives declares no format.
+
+`Engine.migration_formats` names each format by its `extension`: the file-name
+suffix after `.up.` or `.down.`, such as `mongodb.json` in
+`000001_create_users.up.mongodb.json`. It is segments of lower-case ASCII
+letters and digits joined by single dots, never `sql`, never ending in `.sql`,
+with no segment `up` or `down`, and an engine declares it once. The format's
+version, if it has one, lives in the file; the host compares and hashes the
+bytes and never reads them.
+
+`EncodeMigration` writes one file. The request names the engine, a declared
+format and a direction, `UP` or `DOWN`, and carries the migration's description
+as its file name holds it, on one line or empty, and the plan's units in run
+order: `Execute`'s `Unit`, each with its own change ID and a SQL text or a
+native envelope. No unit is valid and encodes a file that runs nothing. The
+reply is the complete body, UTF-8 text the host writes byte for byte, or a
+refusal: the change ID of the unit the format cannot hold, or none for the
+request as a whole, and a reason on one line.
+
+`SplitMigrationRequest.format` names the format of the body. Empty is the SQL
+form, which the rest of [Migration splits](#migration-splits) describes. For a
+declared format the request carries no check assertion, because the file holds
+its own assertions as units, and each unit sets exactly one of `sql` and the
+new `native`, an envelope valid as `Execute`'s native unit is. `source` is the
+unit's own text in the file, which partial hashes and failure records read, and
+placement keeps its meaning. A unit of the SQL form carries no `native`.
+
+The two calls obey one law: the split of an encoded body, in the same format,
+returns no refusal and a unit for each encoded unit, in order, with the same
+SQL text or a native envelope equal to the encoded one.
+`provider.ValidateMigrationRoundTrip` checks it for a request and the split of
+the body it encoded; a provider's tests call it, and so does the conformance
+suite for a file of no units.
+
+A precondition of a unit, such as the identifier of the object it changes or
+the server version it was planned against, travels inside the native payload.
+The provider rechecks it when `Execute` runs the unit and answers `NOT_APPLIED`
+when it no longer holds. The contract has no separate precondition field.
+
+Both transport boundaries refuse an encoding request without an engine, for a
+format the engine does not declare, without a direction, with a description of
+more than one line, with an invalid unit or two units of one change ID; a reply
+with neither a body nor a refusal, a body that is not UTF-8, a body beside a
+refusal, a refusal that names a unit the request does not hold or whose reason
+is not one line; a split request for a format the engine does not declare, or
+with check assertions for a declared format; and a split unit with both `sql`
+and `native`, with `native` in the SQL form, or with an invalid envelope.
+`Server.Validate` refuses the feature without `Server.MigrationEncoder`, and the
+encoder without the feature.
 
 ## SQL scanning
 
