@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"ptah.run/internal/dbanswer"
+	"ptah.run/internal/migrationsplit"
 	"ptah.run/internal/revisiontext"
 )
 
@@ -78,8 +79,8 @@ func atlasFailureError(failure error) string {
 // Falling back to the executor's text keeps a shape this cannot resolve — a
 // source that splits differently, or a failure with no statement — reporting
 // the statement it always did rather than nothing at all.
-func atlasFailureStatement(sqlText string, grammar bodyGrammar, failedIndex int, stmt string) string {
-	statements := grammar.sourceStatements(sqlText)
+func atlasFailureStatement(body migrationsplit.Body, grammar bodyGrammar, failedIndex int, stmt string) string {
+	statements := grammar.sourceStatements(body)
 	if failedIndex < 1 || failedIndex > len(statements) {
 		return revisiontext.ValidUTF8(stmt)
 	}

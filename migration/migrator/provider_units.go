@@ -18,23 +18,25 @@ import (
 // for a body no run asked about, which a status count can be.
 type providerUnits struct{ splitter migrationsplit.Splitter }
 
-func (p providerUnits) split(sqlText string) ([]queryUnit, error) {
-	split, err := p.splitter.SplitMigration(context.Background(), sqlText, nil)
+func (p providerUnits) split(body migrationsplit.Body) ([]queryUnit, error) {
+	split, err := p.splitter.SplitMigration(context.Background(), body, nil)
 	if err != nil {
 		return nil, err
 	}
 	if split.Refusal != nil {
-		return nil, providerRefusal(sqlText, *split.Refusal)
+		return nil, providerRefusal(body.Text, *split.Refusal)
 	}
 	units := make([]queryUnit, 0, len(split.Units))
 	for _, unit := range split.Units {
-		units = append(units, queryUnit{text: unit.SQL, source: unit.Source, data: unit.Placement == migrationsplit.WithCheckpoint})
+		units = append(units, queryUnit{
+			text: unit.SQL, native: unit.Native, source: unit.Source, data: unit.Placement == migrationsplit.WithCheckpoint,
+		})
 	}
 	return units, nil
 }
 
-func (p providerUnits) refuse(sqlText string) error {
-	_, err := p.split(sqlText)
+func (p providerUnits) refuse(body migrationsplit.Body) error {
+	_, err := p.split(body)
 	return err
 }
 
@@ -55,7 +57,7 @@ func providerRefusal(body string, refusal migrationsplit.Refusal) error {
 func providerDataQueryCommit(
 	conn *dbschema.DatabaseConnection,
 	splitter migrationsplit.Splitter,
-	unit string,
+	unit queryUnit,
 	checkpoint func(context.Context, *dbschema.DatabaseConnection) error,
 	recorded func(context.Context) (bool, error),
 ) dataQueryCommit {
@@ -77,12 +79,17 @@ func providerDataQueryCommit(
 type providerDataQuery struct {
 	tx     catalog.SchemaTransaction
 	conn   *dbschema.DatabaseConnection
-	unit   string
+	unit   queryUnit
 	record func(context.Context, *dbschema.DatabaseConnection) error
 }
 
+// execute runs the unit in the attempt's transaction: a native unit as the
+// provider's value, any other as its text.
 func (q providerDataQuery) execute(ctx context.Context) error {
-	return executeSQLOn(ctx, q.conn, q.unit)
+	if !q.unit.native.IsZero() {
+		return executeNativeOn(ctx, q.conn, q.unit.native)
+	}
+	return executeSQLOn(ctx, q.conn, q.unit.text)
 }
 func (q providerDataQuery) checkpoint(ctx context.Context) error {
 	return q.record(ctx, q.conn)
@@ -139,7 +146,7 @@ func (m *Migrator) checkAssertionRule(ctx context.Context, conn *dbschema.Databa
 		return staticAssertionRule(conn), nil
 	}
 	assertions := m.checkAssertions(migration, direction)
-	split, err := splitter.SplitMigration(ctx, migrationSQLForDirection(migration, direction), assertions)
+	split, err := splitter.SplitMigration(ctx, migration.body(direction), assertions)
 	if err != nil {
 		return nil, fmt.Errorf("ask the provider to judge the check assertions of migration %d: %w", m.versionText(migration.Version), err)
 	}

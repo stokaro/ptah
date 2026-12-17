@@ -157,11 +157,7 @@ func (m *Migrator) RevisionBodyStatements(revision MigrationRevision) (count int
 	if migration == nil {
 		return 0, false
 	}
-	body := migration.UpSQL
-	if repairMigrationDirection(&revision) == MigrationDirectionDown {
-		body = migration.DownSQL
-	}
-	return m.migrationStatementCount(body), true
+	return m.migrationStatementCount(migration.body(repairMigrationDirection(&revision))), true
 }
 
 // runnerReadsOwnTransactions reports whether the body of direction would run
@@ -403,7 +399,7 @@ func (m *Migrator) applyUpMigrationOwnTransactionsOnSession(
 	executionConn := m.noTransactionConnection()
 	fail := func(err error, prefix string) error {
 		return m.failMigrationWithDirtyStateWithMode(
-			ctx, migration, startedAt, err, migration.UpSQL, prefix, MigrationTxModeNone, MigrationDirectionUp)
+			ctx, migration, startedAt, err, prefix, MigrationTxModeNone, MigrationDirectionUp)
 	}
 	session := &ownTransactionSession{conn: executionConn, transactions: run.transactions, oneQuery: run.oneQuery}
 	executionCtx := m.withOwnTransactionProgress(ctx, migration, startedAt, run, session, MigrationDirectionUp)
@@ -486,7 +482,7 @@ func (m *Migrator) rollbackMigrationOwnTransactionsOnSession(
 ) error {
 	executionConn := m.noTransactionConnection()
 	fail := func(err error, prefix string) error {
-		return m.failRollbackWithDirtyStateWithMode(ctx, migration, startedAt, err, migration.DownSQL, prefix, MigrationTxModeNone)
+		return m.failRollbackWithDirtyStateWithMode(ctx, migration, startedAt, err, prefix, MigrationTxModeNone)
 	}
 	m.startPostgresIndexObservation()
 	session := &ownTransactionSession{conn: executionConn, transactions: run.transactions, oneQuery: run.oneQuery}

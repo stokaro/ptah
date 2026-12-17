@@ -47,24 +47,26 @@ func TestMigrationSplitsKeepTheProvidersAnswers(t *testing.T) {
 		Units:    []migrationsplit.Unit{{SQL: "CREATE TABLE t (id INTEGER)", Source: "CREATE TABLE t (id INTEGER);", Placement: migrationsplit.Outside}},
 		Verdicts: []migrationsplit.Verdict{{ReadOnly: true}, {Reason: "it writes"}},
 	}
-	splits.store("fixture", "body", []string{"SELECT 1", "DELETE FROM t"}, answer)
+	body := migrationsplit.SQL("body")
+	splits.store("fixture", body, []string{"SELECT 1", "DELETE FROM t"}, answer)
 
 	for _, row := range []struct {
 		name       string
 		engine     string
-		body       string
+		body       migrationsplit.Body
 		assertions []string
 		want       migrationsplit.Split
 		found      bool
 	}{
-		{name: "the same question", engine: "fixture", body: "body", assertions: []string{"SELECT 1", "DELETE FROM t"}, want: answer, found: true},
-		{name: "the body alone", engine: "fixture", body: "body", want: migrationsplit.Split{Units: answer.Units}, found: true},
-		{name: "one assertion", engine: "fixture", body: "body", assertions: []string{"DELETE FROM t"},
+		{name: "the same question", engine: "fixture", body: body, assertions: []string{"SELECT 1", "DELETE FROM t"}, want: answer, found: true},
+		{name: "the body alone", engine: "fixture", body: body, want: migrationsplit.Split{Units: answer.Units}, found: true},
+		{name: "one assertion", engine: "fixture", body: body, assertions: []string{"DELETE FROM t"},
 			want: migrationsplit.Split{Units: answer.Units, Verdicts: answer.Verdicts[1:]}, found: true},
-		{name: "an assertion never asked about", engine: "fixture", body: "body", assertions: []string{"SELECT 2"}},
-		{name: "another body", engine: "fixture", body: "other"},
-		{name: "another engine", engine: "other", body: "body"},
-		{name: "an empty body", engine: "fixture", body: "", found: true},
+		{name: "an assertion never asked about", engine: "fixture", body: body, assertions: []string{"SELECT 2"}},
+		{name: "another body", engine: "fixture", body: migrationsplit.SQL("other")},
+		{name: "the same text in a native format", engine: "fixture", body: migrationsplit.Body{Text: "body", Format: "fixture.json"}},
+		{name: "another engine", engine: "other", body: body},
+		{name: "an empty body", engine: "fixture", body: migrationsplit.SQL(""), found: true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)

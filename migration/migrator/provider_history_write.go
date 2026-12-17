@@ -82,7 +82,7 @@ func (m *Migrator) editProviderRevision(ctx context.Context, conn *dbschema.Data
 
 func (m *Migrator) pendingProviderRevision(migration *Migration, startedAt time.Time, applied int) (dbschema.HistoryRecord, error) {
 	record := dbschema.HistoryRecord{Version: m.persistedRevisionIdentity(migration), Description: migration.Description,
-		State: migrationStatePending, Direction: string(MigrationDirectionUp), Applied: applied, Total: m.migrationStatementCount(migration.UpSQL),
+		State: migrationStatePending, Direction: string(MigrationDirectionUp), Applied: applied, Total: m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		AppliedAt: startedAt.UTC().Round(0), Error: unknownStatementOutcomeError,
 		Checksum: m.dirtyRevisionChecksum(migration, MigrationDirectionUp, applied)}
 	if m.revisionTableFormat.isAtlas() {
@@ -94,7 +94,7 @@ func (m *Migrator) pendingProviderRevision(migration *Migration, startedAt time.
 		record.AtlasType = uint32(revisionType)
 		record.Checksum = migrationRevisionHash(migration)
 		record.OperatorVersion = migration.atlasOperatorVersion()
-		record.PartialHashes, _ = atlasPartialHashValues(migration.UpSQL, m.grammar(), applied, record.Total)
+		record.PartialHashes, _ = atlasPartialHashValues(migration.body(MigrationDirectionUp), m.grammar(), applied, record.Total)
 	}
 	return record, nil
 }
@@ -123,7 +123,7 @@ func (m *Migrator) restartProviderRevision(ctx context.Context, conn *dbschema.D
 func (m *Migrator) completeProviderRevision(ctx context.Context, conn *dbschema.DatabaseConnection, migration *Migration, startedAt time.Time) (bool, error) {
 	return m.editProviderRevision(ctx, conn, migration, func(record *dbschema.HistoryRecord) error {
 		record.State, record.Direction = migrationStateApplied, string(MigrationDirectionUp)
-		record.Total = m.migrationStatementCount(migration.UpSQL)
+		record.Total = m.migrationStatementCount(migration.body(MigrationDirectionUp))
 		record.Applied, record.Error, record.ErrorStatement = record.Total, "", ""
 		record.ExecutionTime, record.Checksum = time.Since(startedAt), migrationRevisionHash(migration)
 		record.PartialHashes = nil
@@ -145,11 +145,11 @@ func (m *Migrator) providerRevisionProgress(record *dbschema.HistoryRecord, migr
 		return
 	}
 	record.OperatorVersion = atlasOperatorVersionForMigration(migration, direction)
-	sqlText := migrationSQLForDirection(migration, direction)
+	body := migration.body(direction)
 	if direction == MigrationDirectionDown {
-		record.PartialHashes, _ = cumulativePartialHashValues(sqlText, m.grammar(), applied)
+		record.PartialHashes, _ = cumulativePartialHashValues(body, m.grammar(), applied)
 	} else {
-		record.PartialHashes, _ = atlasPartialHashValues(sqlText, m.grammar(), applied, total)
+		record.PartialHashes, _ = atlasPartialHashValues(body, m.grammar(), applied, total)
 	}
 }
 
@@ -170,7 +170,7 @@ func (m *Migrator) markProviderStatementInFlight(ctx context.Context, conn *dbsc
 
 func (m *Migrator) beginProviderRollback(ctx context.Context, migration *Migration, startedAt time.Time) (bool, error) {
 	return m.editProviderRevision(ctx, m.conn, migration, func(record *dbschema.HistoryRecord) error {
-		m.providerRevisionProgress(record, migration, startedAt, 0, m.migrationStatementCount(migration.DownSQL), MigrationDirectionDown)
+		m.providerRevisionProgress(record, migration, startedAt, 0, m.migrationStatementCount(migration.body(MigrationDirectionDown)), MigrationDirectionDown)
 		record.Error = unknownStatementOutcomeError
 		if m.revisionTableFormat.isAtlas() {
 			record.AppliedAt = startedAt.UTC().Round(0)
@@ -216,7 +216,7 @@ func (m *Migrator) failProviderRevision(ctx context.Context, failed failedRevisi
 		record.ErrorStatement = revisiontext.ValidUTF8(failed.statement)
 		if m.revisionTableFormat.isAtlas() {
 			record.Error = atlasFailureError(failed.failure)
-			record.ErrorStatement = atlasFailureStatement(failed.sqlText, m.grammar(), failed.failedIndex, failed.statement)
+			record.ErrorStatement = atlasFailureStatement(failed.body, m.grammar(), failed.failedIndex, failed.statement)
 		}
 		return nil
 	})

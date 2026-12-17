@@ -45,7 +45,7 @@ func (m *Migrator) repairRolledBackMigration(
 			return err
 		}
 		if err := refuseRollbackResumeOverChangedFile(
-			*revision, scoped.migrationStatementCount(migration.DownSQL), scoped.repairRunner(*revision),
+			*revision, scoped.migrationStatementCount(migration.body(MigrationDirectionDown)), scoped.repairRunner(*revision),
 			scoped.recoverySelection(),
 		); err != nil {
 			return err
@@ -106,7 +106,7 @@ func (m *Migrator) repairRolledBackMigrationWithoutResume(
 	}
 	if !opts.Force && rollbackChangedSchema(revision) {
 		return rollbackRepairNeedsDirectionError(
-			migration, revision, own, m.migrationStatementCount(migration.DownSQL), m.repairRunner(*revision),
+			migration, revision, own, m.migrationStatementCount(migration.body(MigrationDirectionDown)), m.repairRunner(*revision),
 			m.recoverySelection(),
 		)
 	}
@@ -260,8 +260,8 @@ func (m *Migrator) refuseUpResumeOverRecordedRollback(
 	if opts.Force || revision == nil || !revision.Dirty || revision.Total <= 0 {
 		return nil
 	}
-	upCount := m.migrationStatementCount(migration.UpSQL)
-	downCount := m.migrationStatementCount(migration.DownSQL)
+	upCount := m.migrationStatementCount(migration.body(MigrationDirectionUp))
+	downCount := m.migrationStatementCount(migration.body(MigrationDirectionDown))
 	if revision.Total == upCount || revision.Total != downCount {
 		return nil
 	}

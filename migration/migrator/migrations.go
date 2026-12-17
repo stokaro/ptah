@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/execoutcome"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/migrationsplit"
 	"ptah.run/internal/sqliterebuild"
 	"ptah.run/internal/txrequire"
 	"ptah.run/migration/internal/stmttrace"
@@ -43,7 +44,7 @@ func splitSQLStatementsForConnection(conn *dbschema.DatabaseConnection, sql stri
 	if conn == nil {
 		return statementsAsWritten(sql, "")
 	}
-	return grammarFor(conn).statements(sql)
+	return grammarFor(conn).statements(migrationsplit.SQL(sql))
 }
 
 // splitSQLStatementsForDialect splits a migration body into the units the
@@ -51,7 +52,7 @@ func splitSQLStatementsForConnection(conn *dbschema.DatabaseConnection, sql stri
 // connection to dialect: statements, or the queries the engine runs the body
 // as where it has query units.
 func splitSQLStatementsForDialect(sql, dialect string) []string {
-	return grammarForDialect(dialect).statements(sql)
+	return grammarForDialect(dialect).statements(migrationsplit.SQL(sql))
 }
 
 // statementsAsWritten splits sql into the statements the migrator runs. A
@@ -245,6 +246,9 @@ type TransactionBoundaryValidator interface {
 // migration execution or later events.
 type StatementEvent struct {
 	SourcePath string
+	// Statement is the statement's SQL, or, for a migration written in a
+	// native migration format, the source text of the unit the provider
+	// split from the file.
 	Statement  string
 	Index      int
 	Total      int
@@ -522,9 +526,19 @@ type EmptyRollbackError struct {
 	// versionLabel names Version as its file name spells it, for an Atlas
 	// file whose version is not a number; empty otherwise.
 	versionLabel string
+	// format is the native migration format the down file is written in,
+	// and empty for SQL.
+	format string
 }
 
 func (e *EmptyRollbackError) Error() string {
+	if e.format != "" {
+		return fmt.Sprintf(
+			"migration %d has a down file with no units (%s), so a rollback would change nothing and still move the version; "+
+				"write the rollback: a file of migration format %q cannot state that a migration has none",
+			versionText{number: e.Version, label: e.versionLabel}, cmp.Or(e.Path, e.Description), e.format,
+		)
+	}
 	return fmt.Sprintf(
 		"migration %d has a down file with no statements (%s), so a rollback would change nothing and still move the version; "+
 			"write the rollback, or state that it has none with `-- +ptah %s` at the top of the down file",
@@ -785,15 +799,23 @@ type Migration struct {
 	hasRevisionDescription bool
 	Up                     MigrationFunc
 	Down                   MigrationFunc
-	UpSQL                  string
-	DownSQL                string
-	UpTimeouts             migrationfile.Timeouts
-	DownTimeouts           migrationfile.Timeouts
-	upParsedTimeouts       migrationfile.Timeouts
-	downParsedTimeouts     migrationfile.Timeouts
-	upTimeoutsFromSQL      bool
-	downTimeoutsFromSQL    bool
-	downUnavailable        bool
+	// UpSQL and DownSQL are the SQL of a migration written in SQL. A
+	// migration written in a native format holds no SQL, and leaves both
+	// empty; its bodies are in nativeUp and nativeDown.
+	UpSQL   string
+	DownSQL string
+	// nativeFormat is the native migration format both files of the
+	// migration are written in, and empty for SQL.
+	nativeFormat        string
+	nativeUp            string
+	nativeDown          string
+	UpTimeouts          migrationfile.Timeouts
+	DownTimeouts        migrationfile.Timeouts
+	upParsedTimeouts    migrationfile.Timeouts
+	downParsedTimeouts  migrationfile.Timeouts
+	upTimeoutsFromSQL   bool
+	downTimeoutsFromSQL bool
+	downUnavailable     bool
 	// UpTxMode is the up file's explicit transaction mode. The zero value uses
 	// the migrator's global mode. File and none override global file or none;
 	// any explicit file mode conflicts with global all.
@@ -849,6 +871,23 @@ type Migration struct {
 	// directive.
 	IsCheckpoint bool
 }
+
+// body returns what the migration runs in direction: its SQL, or its body in
+// the native format it is written in.
+func (m *Migration) body(direction MigrationDirection) migrationsplit.Body {
+	if m.nativeFormat != "" {
+		if direction == MigrationDirectionDown {
+			return migrationsplit.Body{Text: m.nativeDown, Format: m.nativeFormat}
+		}
+		return migrationsplit.Body{Text: m.nativeUp, Format: m.nativeFormat}
+	}
+	return migrationsplit.SQL(migrationSQLForDirection(m, direction))
+}
+
+// MigrationFormat returns the native migration format the migration's files
+// are written in, such as "docfix.json", and "" for a migration written in
+// SQL or in code.
+func (m *Migration) MigrationFormat() string { return m.nativeFormat }
 
 // atlasSumContribution retains the exact source bytes that fed atlas.sum.
 // One logical migration can own more than one contribution when it uses
@@ -1308,7 +1347,7 @@ func CreateMigrationFromSQL(version int64, description, upSQL, downSQL string) *
 
 // executeSQLStatements splits SQL into individual statements and executes them
 func executeSQLStatements(ctx context.Context, conn *dbschema.DatabaseConnection, sql string) error {
-	if err := grammarFor(conn).refuse(sql); err != nil {
+	if err := grammarFor(conn).refuse(migrationsplit.SQL(sql)); err != nil {
 		return err
 	}
 	statements := splitSQLStatementsForConnection(conn, sql)
@@ -1395,7 +1434,7 @@ func executeMigrationFileSQL(
 		return err
 	}
 
-	if err := grammarFor(conn).refuse(sql); err != nil {
+	if err := grammarFor(conn).refuse(migrationsplit.SQL(sql)); err != nil {
 		return fmt.Errorf("%s: %w", filename, err)
 	}
 	statements := splitSQLStatementsForConnection(conn, sql)
@@ -1422,7 +1461,7 @@ func executeMigrationFileSQL(
 		if migrationStatementAlreadyApplied(ctx, event.Index) {
 			continue
 		}
-		traced := stmttrace.Statement{File: filename, Index: event.Index, Total: event.Total, SQL: stmt}
+		traced := stmttrace.Statement{File: filename, Index: event.Index, Total: event.Total, Text: stmt}
 		if err := stmttrace.Run(ctx, traced, func() error {
 			return runMigrationFileStatement(ctx, conn, event, hooks, interceptorDirectives)
 		}); err != nil {
@@ -1610,6 +1649,9 @@ type MigrationExecutionError struct {
 	// that runs it there, and failed. A refusal raised before any statement ran
 	// names a statement too, and leaves it false.
 	sent bool
+	// unit reports that Statement is the source of a unit of a native
+	// migration format, which Error names as a unit rather than as SQL.
+	unit bool
 }
 
 // sentStatementError reports that a statement the migrator sent failed.
@@ -1635,11 +1677,15 @@ func sentStatementError(err error, statement string, index, total int) *Migratio
 // any SQL line, so a wrapped error mentioning a DIFFERENT statement still gets
 // this one appended.
 func (e *MigrationExecutionError) Error() string {
+	label := "SQL"
+	if e.unit {
+		label = "Unit"
+	}
 	message := fmt.Sprintf("%v", e.Err)
-	if strings.Contains(message, "\nSQL: "+e.Statement) {
+	if strings.Contains(message, "\n"+label+": "+e.Statement) {
 		return message
 	}
-	return fmt.Sprintf("%s\nSQL: %s", message, e.Statement)
+	return fmt.Sprintf("%s\n%s: %s", message, label, e.Statement)
 }
 
 func (e *MigrationExecutionError) Unwrap() error {

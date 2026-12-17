@@ -43,8 +43,11 @@ import (
 // queryUnit is one unit a body runs as.
 type queryUnit struct {
 	// text is what the engine executes, with every definition and setting
-	// the unit needs carried in from earlier statements.
+	// the unit needs carried in from earlier statements. It is empty for a
+	// unit of a native format, which native carries.
 	text string
+	// native is the provider's payload of a unit of a native format.
+	native migrationsplit.Native
 	// source is the unit's own statements as written, which partial hashes
 	// digest and a failure records.
 	source string
@@ -55,11 +58,11 @@ type queryUnit struct {
 
 // queryUnits divides a body into the units an engine runs it as.
 type queryUnits interface {
-	// split returns the units of sqlText, or an error for a body the engine
+	// split returns the units of body, or an error for a body the engine
 	// cannot run as units.
-	split(sqlText string) ([]queryUnit, error)
-	// refuse returns why a run must not start sqlText, or nil.
-	refuse(sqlText string) error
+	split(body migrationsplit.Body) ([]queryUnit, error)
+	// refuse returns why a run must not start body, or nil.
+	refuse(body migrationsplit.Body) error
 }
 
 // bodyGrammar is how the migrator divides a body on one target: into the
@@ -142,38 +145,57 @@ func servicesFor(conn *dbschema.DatabaseConnection) migratorext.Services {
 
 func (g bodyGrammar) hasUnits() bool { return g.units != nil }
 
-// statements returns the texts of the units sqlText runs as, or its
-// statements on a target without units. A body the split refuses is refused
-// before anything runs (see [bodyGrammar.refuse]), so the statements returned
-// for it here are counted but never executed.
-func (g bodyGrammar) statements(sqlText string) []string {
-	if g.units == nil {
-		return statementsAsWritten(sqlText, g.dialect)
-	}
-	units, err := g.units.split(sqlText)
+// statements returns the texts of the units body runs as, or its statements
+// on a target without units. A body the split refuses is refused before
+// anything runs (see [bodyGrammar.refuse]), so the statements returned for it
+// here are counted but never executed. A unit of a native format has no text
+// to execute, and is returned as its source, which only counts and records
+// read. A body of a native format has no statement the dialect's rules could
+// find, so without units it has none.
+func (g bodyGrammar) statements(body migrationsplit.Body) []string {
+	units, err := g.split(body)
 	if err != nil {
-		return statementsAsWritten(sqlText, g.dialect)
+		if body.Format != "" {
+			return nil
+		}
+		return statementsAsWritten(body.Text, g.dialect)
 	}
 	texts := make([]string, 0, len(units))
 	for _, unit := range units {
-		texts = append(texts, unit.text)
+		text := unit.text
+		if !unit.native.IsZero() {
+			text = unit.source
+		}
+		texts = append(texts, text)
 	}
 	return texts
 }
 
-// count is the number of units, or statements, sqlText runs as.
-func (g bodyGrammar) count(sqlText string) int { return len(g.statements(sqlText)) }
-
-// sourceStatements returns the source text of each unit sqlText runs as,
-// which is what partial hashes digest and what a failure records as the
-// failing statement.
-func (g bodyGrammar) sourceStatements(sqlText string) []sqlutil.SourceStatement {
+// split returns the units of body, or an error on a target without units.
+func (g bodyGrammar) split(body migrationsplit.Body) ([]queryUnit, error) {
 	if g.units == nil {
-		return sqlutil.SplitSourceStatements(sqlText, g.dialect)
+		return nil, errNoUnits
 	}
-	units, err := g.units.split(sqlText)
+	return g.units.split(body)
+}
+
+// errNoUnits is the split of a target without units, which runs a SQL body
+// statement by statement.
+var errNoUnits = errors.New("the target has no query units")
+
+// count is the number of units, or statements, body runs as.
+func (g bodyGrammar) count(body migrationsplit.Body) int { return len(g.statements(body)) }
+
+// sourceStatements returns the source text of each unit body runs as, which
+// is what partial hashes digest and what a failure records as the failing
+// statement.
+func (g bodyGrammar) sourceStatements(body migrationsplit.Body) []sqlutil.SourceStatement {
+	units, err := g.split(body)
 	if err != nil {
-		return sqlutil.SplitSourceStatements(sqlText, g.dialect)
+		if body.Format != "" {
+			return nil
+		}
+		return sqlutil.SplitSourceStatements(body.Text, g.dialect)
 	}
 	statements := make([]sqlutil.SourceStatement, 0, len(units))
 	for _, unit := range units {
@@ -185,15 +207,19 @@ func (g bodyGrammar) sourceStatements(sqlText string) []sqlutil.SourceStatement 
 	return statements
 }
 
-// refuse returns why a run must not start sqlText: on a target with units,
-// what its units refuse; on every other target, a body that ends inside a
+// refuse returns why a run must not start body: on a target with units,
+// what its units refuse; on every other target, a body of a native format,
+// which only a provider that splits it runs, and a body that ends inside a
 // PL/SQL unit ([sqlutil.VerifyUnitsTerminated]), whose statements would
 // create the unit INVALID with the rest of the body inside it.
-func (g bodyGrammar) refuse(sqlText string) error {
-	if g.units == nil {
-		return sqlutil.VerifyUnitsTerminated(sqlText, g.dialect)
+func (g bodyGrammar) refuse(body migrationsplit.Body) error {
+	if g.units != nil {
+		return g.units.refuse(body)
 	}
-	return g.units.refuse(sqlText)
+	if body.Format != "" {
+		return fmt.Errorf("the body is written in migration format %q, which only a provider that declares the format runs", body.Format)
+	}
+	return sqlutil.VerifyUnitsTerminated(body.Text, g.dialect)
 }
 
 // refuseCommentedOut returns why a run must not start sqlText: a body that
@@ -203,34 +229,28 @@ func (g bodyGrammar) refuse(sqlText string) error {
 // drop and the run record as applied. Both lint commands report the same
 // bodies. A provider that splits migration bodies reads the comments of its
 // engine itself.
-func (g bodyGrammar) refuseCommentedOut(sqlText string) error {
-	if g.units != nil {
+func (g bodyGrammar) refuseCommentedOut(body migrationsplit.Body) error {
+	if g.units != nil || body.Format != "" {
 		return nil
 	}
-	return sqlutil.VerifyCommentsEnd(sqlText, g.dialect)
+	return sqlutil.VerifyCommentsEnd(body.Text, g.dialect)
 }
 
 // commitsWithCheckpoint reports whether the unit at index, counted from one,
-// of sqlText changes data only and so commits together with its checkpoint.
-func (g bodyGrammar) commitsWithCheckpoint(sqlText string, index int) bool {
-	if g.units == nil {
-		return false
-	}
-	units, err := g.units.split(sqlText)
+// of body changes data only and so commits together with its checkpoint.
+func (g bodyGrammar) commitsWithCheckpoint(body migrationsplit.Body, index int) bool {
+	units, err := g.split(body)
 	if err != nil || index < 1 || index > len(units) {
 		return false
 	}
 	return units[index-1].data
 }
 
-// outsideUnit returns the first unit of sqlText that runs outside any
+// outsideUnit returns the first unit of body that runs outside any
 // transaction, counted from one, or zero when every unit commits with its
 // checkpoint.
-func (g bodyGrammar) outsideUnit(sqlText string) int {
-	if g.units == nil {
-		return 0
-	}
-	units, err := g.units.split(sqlText)
+func (g bodyGrammar) outsideUnit(body migrationsplit.Body) int {
+	units, err := g.split(body)
 	if err != nil {
 		return 0
 	}
@@ -252,11 +272,11 @@ func (m *Migrator) refuseUnsplittableMigrations(ctx context.Context, migrations 
 	}
 	grammar := m.grammar()
 	for _, migration := range migrations {
-		if err := grammar.refuseCommentedOut(migrationSQLForDirection(migration, direction)); err != nil {
+		if err := grammar.refuseCommentedOut(migration.body(direction)); err != nil {
 			return fmt.Errorf("migration %d cannot run %s on %s: %s: %w", m.versionText(migration.Version), direction,
 				m.connectionDialect(), migrationSourceName(migration, direction), err)
 		}
-		if err := grammar.refuse(migrationSQLForDirection(migration, direction)); err != nil {
+		if err := grammar.refuse(migration.body(direction)); err != nil {
 			return fmt.Errorf("migration %d cannot run %s on %s: %w",
 				m.versionText(migration.Version), direction, m.connectionDialect(), err)
 		}
@@ -275,8 +295,7 @@ func (m *Migrator) askForSplits(ctx context.Context, migrations []*Migration, di
 		return nil
 	}
 	for _, migration := range migrations {
-		body := migrationSQLForDirection(migration, direction)
-		if _, err := splitter.SplitMigration(ctx, body, m.checkAssertions(migration, direction)); err != nil {
+		if _, err := splitter.SplitMigration(ctx, migration.body(direction), m.checkAssertions(migration, direction)); err != nil {
 			return fmt.Errorf("migration %d cannot run %s on %s: %w", m.versionText(migration.Version), direction, m.connectionDialect(), err)
 		}
 	}
@@ -297,7 +316,7 @@ func (m *Migrator) refuseUnsplitBody(migration *Migration, direction MigrationDi
 	if !provider || splitter.SplitsMigrations() {
 		return nil
 	}
-	count := m.migrationStatementCount(migrationSQLForDirection(migration, direction))
+	count := m.migrationStatementCount(migration.body(direction))
 	if count <= 1 {
 		return nil
 	}
@@ -320,7 +339,7 @@ func (m *Migrator) refuseOutsideUnitInTransaction(migration *Migration, directio
 	if mode == MigrationTxModeNone || m.conn == nil || !m.conn.Info().Capabilities.Has(capability.TransactionalDDL) {
 		return nil
 	}
-	unit := m.grammar().outsideUnit(migrationSQLForDirection(migration, direction))
+	unit := m.grammar().outsideUnit(migration.body(direction))
 	if unit == 0 {
 		return nil
 	}
@@ -404,9 +423,9 @@ func (m *Migrator) withRecordedStatementProgress(
 	if !grammar.hasUnits() || m.conn.Writer().IsDryRun() {
 		return ctx
 	}
-	sqlText := migrationSQLForDirection(migration, direction)
+	body := migration.body(direction)
 	return withStatementCommitter(ctx, statementCommitter{
-		claims: func(event StatementEvent) bool { return grammar.commitsWithCheckpoint(sqlText, event.Index) },
+		claims: func(event StatementEvent) bool { return grammar.commitsWithCheckpoint(body, event.Index) },
 		run: func(ctx context.Context, event StatementEvent) error {
 			return m.commitDataQuery(ctx, migration, startedAt, event, direction)
 		},
@@ -438,7 +457,18 @@ func (m *Migrator) commitDataQuery(
 		return fmt.Errorf("migration %d: unit %d changes data only, and only a provider that splits migration bodies "+
 			"commits such a unit with its checkpoint", m.versionText(migration.Version), event.Index)
 	}
-	return providerDataQueryCommit(m.conn, splitter, event.Statement, func(ctx context.Context, conn *dbschema.DatabaseConnection) error {
+	unit := queryUnit{text: event.Statement}
+	if body := migration.body(direction); body.Format != "" {
+		units, err := m.grammar().split(body)
+		if err != nil {
+			return err
+		}
+		if event.Index < 1 || event.Index > len(units) {
+			return fmt.Errorf("migration %d: the provider split the file into %d units, not %d", m.versionText(migration.Version), len(units), event.Total)
+		}
+		unit = units[event.Index-1]
+	}
+	return providerDataQueryCommit(m.conn, splitter, unit, func(ctx context.Context, conn *dbschema.DatabaseConnection) error {
 		return m.checkpointMigrationRevisionOn(ctx, conn, migration, startedAt, event, direction)
 	}, recorded).run(ctx)
 }

@@ -53,6 +53,9 @@ type unitsOwner struct {
 	answers map[string]migrationsplit.Split
 	// timeouts are the statement timeouts the executions carried.
 	timeouts []time.Duration
+	// formats are the native migration formats the engine declares; a body
+	// of one splits by toyNativeSplit.
+	formats []string
 }
 
 // timeoutOf is the statement timeout an execution carries to its provider.
@@ -101,16 +104,20 @@ func (u *unitsOwner) BeginTransaction(context.Context) (catalog.SchemaTransactio
 	return &unitsTransaction{owner: u, history: slices.Clone(u.history)}, nil
 }
 func (u *unitsOwner) SplitsMigrations() bool { return u.splits }
-func (u *unitsOwner) SplitMigration(_ context.Context, body string, assertions []string) (migrationsplit.Split, error) {
+func (u *unitsOwner) SplitMigration(_ context.Context, migration migrationsplit.Body, assertions []string) (migrationsplit.Split, error) {
+	body := migration.Text
 	if !u.splits {
 		return migrationsplit.Split{}, ptaherr.ErrUnsupportedFeature
 	}
-	key := body + "\x00" + strings.Join(assertions, "\x00")
+	key := migration.Format + "\x00" + body + "\x00" + strings.Join(assertions, "\x00")
 	if answer, asked := u.answers[key]; asked {
 		return answer, nil
 	}
 	u.calls = append(u.calls, "split "+body)
 	split := toySplit(body, assertions)
+	if migration.Format != "" {
+		split = toyNativeSplit(body, assertions)
+	}
 	if u.answers == nil {
 		u.answers = make(map[string]migrationsplit.Split)
 	}

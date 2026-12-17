@@ -375,6 +375,13 @@ var hostFeatures = []string{
 	// it into, and runs a unit again that the engine aborted for a
 	// conflict; see session.SplitMigration and session.BeginUnitTransaction.
 	provider.MigrationSplitFeature,
+	// A versioned migration file may be written in a native format the
+	// engine declares: discovery reads files of the declared extensions, the
+	// migrator runs the native units their split returns, and
+	// `migrations generate` writes them through EncodeMigration; see
+	// session.MigrationFormats, session.ExecuteNative and
+	// session.EncodeMigration.
+	provider.MigrationFormatFeature,
 	// An operator statement's arguments reach the provider with the types
 	// their caller bound them at; see statementConn.CheckNamedValue.
 	provider.TypedArgumentsFeature,

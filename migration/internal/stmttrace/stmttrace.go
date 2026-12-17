@@ -27,8 +27,9 @@ type Statement struct {
 	// Index is the 1-based position of the statement in the file, and Total
 	// the number of statements the file splits into.
 	Index, Total int
-	// SQL is the statement text as it is sent.
-	SQL string
+	// Text is the statement's SQL as it is sent, or the source text of a
+	// unit of a native migration format, which the provider runs.
+	Text string
 }
 
 // Tracer is told when a statement starts and how it ends.
