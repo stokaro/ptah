@@ -268,17 +268,19 @@ type changePlanner interface {
 
 // plannedChanges reports, for target, whether a planning service plans a
 // change kind. A runtime that cannot say plans none, so a change that
-// replaces its object is refused unless the object is a materialized view.
+// replaces its object is refused unless the object is a materialized view or
+// a routine.
 func plannedChanges(runtime any, target string) func(schemaext.Kind) bool {
 	planner, ok := runtime.(changePlanner)
 	return func(kind schemaext.Kind) bool { return ok && planner.PlansChange(target, kind) }
 }
 
 // refuseHostReplacement refuses a change that asks the host to replace the
-// object it is attached to. The host replaces a materialized view for an
-// attached setting, and nothing else: rebuilding a table or an index for one
-// would destroy state the host has no way to restore, and a change of an
-// object below a table asks to rebuild that table. A change of a native object
+// object it is attached to. The host replaces a materialized view or a
+// routine for an attached setting, and no other common object: rebuilding a
+// table or an index for one would destroy state the host has no way to
+// restore, and a change of an object below a table asks to rebuild that
+// table. A change of a native object
 // that stands below no table, whose kind a provider's planning service plans,
 // is the provider's to replace: it plans the drop and the creation itself,
 // and their effects carry what the replacement destroys to the approval gate.

@@ -125,9 +125,10 @@ func (r *Runtime) registerObjectPlanning(owner, target string, kinds []schemaext
 
 // PlansChange reports whether a planning service on target plans changes of
 // kind, so that the service, rather than the host, writes the operations a
-// change of the kind needs, a replacement of its object included. It is false
-// for an unknown target, for a kind no service on target plans, and for a nil
-// runtime.
+// change of the kind needs, a replacement of its object included. An alias of
+// a target answers as the target does. It is false for an unknown target, for
+// a kind no service on target plans, for a nil runtime, and for the zero
+// Runtime, which registers no service.
 func (r *Runtime) PlansChange(target string, kind schemaext.Kind) bool {
 	selected, found := r.lookup(target)
 	if !found {

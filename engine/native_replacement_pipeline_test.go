@@ -89,9 +89,9 @@ func TestNativeObjectReplacement_HappyPath(t *testing.T) {
 	c.Assert(schemaext.ReplacesOwner(diff.FeatureChanges[0].Value), qt.IsTrue)
 }
 
-// The host replaces no object but a materialized view. A native object whose
-// change no service plans, and one below a table, whose replacement would
-// rebuild the table, are refused.
+// The host replaces no common object but a materialized view or a routine. A
+// native object whose change no service plans, and one below a table, whose
+// replacement would rebuild the table, are refused.
 func TestNativeObjectReplacement_FailurePath(t *testing.T) {
 	for _, test := range []struct {
 		name     string
@@ -133,6 +133,7 @@ func TestRuntimePlansChange(t *testing.T) {
 		{name: "an operation kind", runtime: runtime, target: "custom", kind: planningOperationKind},
 		{name: "an unknown target", runtime: runtime, target: "other", kind: conversionFirst},
 		{name: "a nil runtime", target: "custom", kind: conversionFirst},
+		{name: "the zero runtime", runtime: &engine.Runtime{}, target: "custom", kind: conversionFirst},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

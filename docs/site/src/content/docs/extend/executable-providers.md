@@ -1563,12 +1563,21 @@ an index a provider names by its collection alone reads
 `[namespace=["users"]] email_1`.
 
 A change the object cannot take in place carries `replaces_owner`. Ptah
-refuses it on a table, an index and a native object below a table. A native
-object that stands below no table is replaced by the provider whose planning
-service plans the change's kind. The service plans a drop and a creation, both
-in the `DEPENDENT` phase, with a dependency from the drop to the creation, and
-Ptah refuses the two steps unordered. The drop is a step like any other, so its
+refuses it on a table, an index of a table (the host's `index` kind), and a
+native object below a table. A native object that stands below no table is
+replaced by the provider whose planning service plans the change's kind. The
+service plans a drop and a creation, both in the `DEPENDENT` phase, with a
+dependency from the drop to the creation, or one step that alters the object in
+place of both. Ptah refuses the two steps unordered, and refuses them when the
+creation is ordered first. The drop is a step like any other, so its
 destructive impact needs the same approval.
+
+The drop also removes what the engine keeps inside the object. Ptah cannot
+see that: an index a provider names by its collection reads as an object of
+its own, so the collection looks like an object that contains nothing. The
+provider that replaces a container plans the creation again of every object
+its drop removes, reading them through the kinds its planning service assesses
+under `planning.object-context`, or refuses the change.
 
 Ptah sends every planning service it calls each table of the plan with its
 captured state. A service that plans no table's settings can set `tables` to

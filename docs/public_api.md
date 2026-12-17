@@ -1609,11 +1609,19 @@ refused.
 `ChangeValue` implementations that also implement `OwnerReplacement` report
 whether applying them requires replacing the common owner; `ReplacesOwner`
 answers false for a value that does not. The migration comparator honors it
-for materialized views, which it can replace, and for a native object that
-stands below no table where a planning service of the target plans the
-change's kind (`Runtime.PlansChange`), because that service writes the
-replacement. It refuses it for tables, indexes and native objects below a
-table with `ptaherr.ErrUnsupportedFeature`.
+for materialized views and routines, which it can replace, and for a native
+object that stands below no table where a planning service of the target plans
+the change's kind (`Runtime.PlansChange`), because that service writes the
+replacement. It refuses it with `ptaherr.ErrUnsupportedFeature` on a table, an
+index of a table (the host's `index` kind), and a native object below a table.
+
+A planning service that replaces a native object plans a drop and a creation of
+the subject, the drop ordered first, or one step that alters the subject in
+place of both; a schedule that creates the subject before it drops it is
+refused with `ptaherr.ErrInvalidSchemaDiff`. The service also plans the
+creation again of every object its drop removes with the subject, such as an
+index it names by its collection, or refuses the change: the host sees such an
+object as one standing on its own, not as part of the subject.
 
 A `ChangeValue` that also implements `StateRemoval` says whether applying it
 takes state away from the database: it drops an object, or turns off a

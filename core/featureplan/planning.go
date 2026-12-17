@@ -217,8 +217,11 @@ const (
 	// families and before its removals, in one window that creations and drops
 	// share, and the owner orders its own steps there. The migration planners
 	// of the PostgreSQL family, of SQL Server and of the MySQL family, which
-	// also plans Oracle, accept it; every other host refuses it, a
-	// whole-schema render included.
+	// also plans Oracle, accept it, and so does the host of an executable
+	// provider, in its migration plans and in its whole-schema render, where a
+	// native object's owner orders the steps of a replacement in this phase.
+	// Every other host refuses it, the whole-schema render of a built-in
+	// dialect included.
 	PhaseDependent Phase = "dependent"
 	// PhasePrerequisite is for an operation on an object that common objects
 	// of any family may depend on and that itself depends on schemas alone,

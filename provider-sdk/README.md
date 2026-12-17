@@ -1530,13 +1530,24 @@ persisted metadata cannot stand in for owner validation. Planning and execution
 of native changes require their own services and are not supplied by comparison.
 
 `replaces_owner` says that the object cannot take the change in place. The host
-refuses it on a table, an index and a native object below a table, and replaces
-a materialized view for it. A native object that stands below no table is
-replaced by the provider whose planning service plans the change's kind: the
-service plans the drop and the creation as two steps, both in the `DEPENDENT`
-phase, with a dependency from the drop to the creation. The host refuses the
-two steps unordered, and their effects reach the approval gate as any other
-step's do.
+refuses it on a table, an index of a table (the host's `index` kind), and a
+native object below a table, and replaces a materialized view or a routine for
+it. A native object that stands below no table is replaced by the provider
+whose planning service plans the change's kind: the service plans the drop and
+the creation as two steps, both in the `DEPENDENT` phase, with a dependency
+from the drop to the creation, or one step that alters the object in place of
+both. The host refuses the two steps unordered, and refuses them when the
+creation is ordered before the drop. Their effects reach the approval gate as
+any other step's do.
+
+The drop removes what the engine keeps inside the object, and the host does not
+know what that is. A provider that names a contained object by a namespace
+path, as a MongoDB provider names an index by its collection, makes the
+container look to the host like an object that contains nothing. So the
+provider that replaces a container plans the creation again of every object
+its drop removes, reading them through its context kinds
+([native object assessment](#native-object-assessment)), or refuses the
+change.
 
 ## Desired and observed conversion
 
