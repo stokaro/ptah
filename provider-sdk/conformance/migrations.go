@@ -49,16 +49,36 @@ func (r *run) emptyMigration(ctx context.Context, request *protocol.EncodeMigrat
 	if encoded.GetRefusal() != nil {
 		return []string{where + ": EncodeMigration refused a file of no units"}
 	}
-	split := &protocol.SplitMigrationRequest{Engine: request.GetEngine(), Body: encoded.GetBody(), Format: request.GetFormat()}
+	return prefixed(where, r.splitBack(ctx, request, encoded.GetBody()))
+}
+
+// encodedCall checks the round trip of a configured EncodeMigration call
+// that is not refused: the body it encodes splits back into its units, in
+// order. A reply that refuses the units leaves no body to split.
+func (r *run) encodedCall(ctx context.Context, request *protocol.EncodeMigrationRequest) []string {
+	encoded, err := invoke(ctx, r, r.all, "EncodeMigration", r.all.client.EncodeMigration, request)
+	if err != nil {
+		return []string{"EncodeMigration refused the request: " + errorText(err)}
+	}
+	if encoded.GetRefusal() != nil {
+		return nil
+	}
+	return r.splitBack(ctx, request, encoded.GetBody())
+}
+
+// splitBack splits a body request encoded in the same format: the split must
+// pass the SDK's validator and hold the encoded units, in order.
+func (r *run) splitBack(ctx context.Context, request *protocol.EncodeMigrationRequest, body string) []string {
+	split := &protocol.SplitMigrationRequest{Engine: request.GetEngine(), Body: body, Format: request.GetFormat()}
 	units, err := invoke(ctx, r, r.all, "SplitMigration", r.all.client.SplitMigration, split)
 	if err != nil {
-		return []string{where + ": SplitMigration refused the encoded body: " + errorText(err)}
+		return []string{"SplitMigration refused the encoded body: " + errorText(err)}
 	}
 	if err := provider.ValidateMigrationSplitReply(r.all.description, split, units); err != nil {
-		return []string{where + ": the split of the encoded body fails the SDK's validator: " + err.Error()}
+		return []string{"the split of the encoded body fails the SDK's validator: " + err.Error()}
 	}
 	if err := provider.ValidateMigrationRoundTrip(request, units); err != nil {
-		return []string{where + ": " + err.Error()}
+		return []string{err.Error()}
 	}
 	return nil
 }

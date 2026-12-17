@@ -996,7 +996,9 @@ The offline part needs no database. It checks:
   addition the host did not list, and otherwise a reply that uses none. A
   call may need a two-way feature, such as `PrepareCommonObjects`: a narrowed
   host that did not list it sends a request the SDK's server refuses before
-  the provider sees it, and that refusal passes;
+  the provider sees it, and that refusal passes. The body an `EncodeMigration`
+  call returns must split back, in the same format, into the units it
+  encodes, in order;
 - for each migration format an engine declares, that a file of no units
   encodes in each direction to a body the SDK's validator accepts, the same
   body each time and from a second process, and that the split of that body

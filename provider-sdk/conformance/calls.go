@@ -180,7 +180,8 @@ func (r *run) calls(ctx context.Context) {
 
 // offlineCall checks one call. Under a host that lists every two-way
 // feature it requires the expected outcome, a reply the SDK's validator
-// accepts, and the same reply from a second call and from a second process.
+// accepts, and the same reply from a second call and from a second process;
+// the body an EncodeMigration call returns must split back into its units.
 // Under a host that lists none it requires a refusal of a request that uses
 // an addition, and otherwise a reply that uses none.
 func (r *run) offlineCall(ctx context.Context, call Call) []string {
@@ -192,6 +193,9 @@ func (r *run) offlineCall(ctx context.Context, call Call) []string {
 		return []string{"the request is not one the SDK's client sends: " + err.Error()}
 	}
 	failures := r.answered(ctx, entry, call.Request, call.Refused, r.all, r.second)
+	if encode, isEncode := call.Request.(*protocol.EncodeMigrationRequest); isEncode && !call.Refused && len(failures) == 0 {
+		failures = r.encodedCall(ctx, encode)
+	}
 	if r.none != nil {
 		failures = append(failures, r.narrowed(ctx, entry, call.Request, call.Refused, r.none)...)
 	}

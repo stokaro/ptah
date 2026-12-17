@@ -193,7 +193,7 @@ func ValidateMigrationRoundTrip(request *protocol.EncodeMigrationRequest, split 
 		return migrationFormatError("the split refused the body its provider encoded")
 	}
 	if len(split.GetUnits()) != len(request.GetUnits()) {
-		return migrationFormatError(fmt.Sprintf("the split of an encoded body holds %d units, and the request %d", len(split.GetUnits()), len(request.GetUnits())))
+		return migrationFormatError(fmt.Sprintf("the request encodes %s and the split of its body holds %s", unitCount(len(request.GetUnits())), unitCount(len(split.GetUnits()))))
 	}
 	for i, unit := range request.GetUnits() {
 		got := split.GetUnits()[i]
@@ -202,4 +202,12 @@ func ValidateMigrationRoundTrip(request *protocol.EncodeMigrationRequest, split 
 		}
 	}
 	return nil
+}
+
+// unitCount names a number of units.
+func unitCount(n int) string {
+	if n == 1 {
+		return "1 unit"
+	}
+	return fmt.Sprintf("%d units", n)
 }

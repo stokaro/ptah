@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -25,6 +26,8 @@ type formatDefects struct {
 	encodeCounts bool
 	// splitInvents splits every body into one unit more than it holds.
 	splitInvents bool
+	// splitDrops splits every body into no unit.
+	splitDrops bool
 	// refuseEmpty refuses a file of no units.
 	refuseEmpty bool
 }
@@ -38,7 +41,8 @@ type memoryFile struct {
 }
 
 // memoryFormats splits and encodes the memory engine's files, and keeps no
-// revision history: a history call is refused.
+// revision history: a history call is refused. A VACUUM runs outside a
+// migration file, so a file that holds one is refused.
 type memoryFormats struct {
 	defects  formatDefects
 	encoding atomic.Int64
@@ -47,6 +51,11 @@ type memoryFormats struct {
 func (f *memoryFormats) EncodeMigration(_ context.Context, request *protocol.EncodeMigrationRequest) (*protocol.EncodedMigration, error) {
 	if f.defects.refuseEmpty && len(request.GetUnits()) == 0 {
 		return &protocol.EncodedMigration{Refusal: &protocol.MigrationEncodeRefusal{Reason: "a file runs at least one unit"}}, nil
+	}
+	for _, unit := range request.GetUnits() {
+		if strings.HasPrefix(unit.GetSql(), "VACUUM") {
+			return &protocol.EncodedMigration{Refusal: &protocol.MigrationEncodeRefusal{ChangeId: unit.GetChangeId(), Reason: "a VACUUM runs outside a migration file"}}, nil
+		}
 	}
 	file := memoryFile{Direction: request.GetDirection().String(), Units: make([]json.RawMessage, 0)}
 	if f.defects.encodeCounts {
@@ -73,6 +82,9 @@ func (f *memoryFormats) SplitMigration(_ context.Context, request *protocol.Spli
 	}
 	if f.defects.splitInvents {
 		file.Units = append(file.Units, json.RawMessage(`{"changeId":"invented","sql":"SELECT 1"}`))
+	}
+	if f.defects.splitDrops {
+		file.Units = nil
 	}
 	result := &protocol.MigrationSplit{}
 	for _, raw := range file.Units {
@@ -111,37 +123,61 @@ func (m *memoryProvider) formatServer(formats *memoryFormats) runtime.Server {
 	return server
 }
 
+// formatConfig is memoryConfig with configured calls that encode memory.json
+// files: the notes table's creation, and a VACUUM the engine refuses to
+// encode, which leaves no body to split back.
+func formatConfig(target conformance.Target) conformance.Config {
+	config := memoryConfig(target, "formats")
+	encode := func(description, sql string) *protocol.EncodeMigrationRequest {
+		return &protocol.EncodeMigrationRequest{Engine: memoryEngine, Format: "memory.json", Direction: protocol.EncodeMigrationRequest_UP, Description: description,
+			Units: []*protocol.Unit{{ChangeId: "create", Body: &protocol.Unit_Sql{Sql: sql}}}}
+	}
+	config.Calls = append(config.Calls,
+		conformance.Call{Name: "encode-notes", Request: encode("create notes", "CREATE TABLE notes (id INTEGER)")},
+		conformance.Call{Name: "encode-vacuum", Request: encode("vacuum", "VACUUM")},
+	)
+	return config
+}
+
 func TestCheck_MigrationFormats_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	target := conformance.InProcess(newMemoryProvider(memoryDefects{}).formatServer(&memoryFormats{}))
 
-	report, err := conformance.Check(c.Context(), memoryConfig(target, "formats"))
+	report, err := conformance.Check(c.Context(), formatConfig(target))
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(report.Err(), qt.IsNil)
 	c.Assert(statuses(report)["migrations.formats"], qt.Equals, conformance.Passed)
+	c.Assert(statuses(report)["calls.encode-notes"], qt.Equals, conformance.Passed)
+	c.Assert(statuses(report)["calls.encode-vacuum"], qt.Equals, conformance.Passed)
 }
 
-// Each row breaks the memory engine's format in one way, which the format
-// check alone finds.
+// Each row breaks the memory engine's format in one way. The format check
+// finds what a file of no units shows, and the configured call what a file
+// of one unit shows.
 func TestCheck_MigrationFormats_FailurePath(t *testing.T) {
 	for _, test := range []struct {
 		name    string
 		defects formatDefects
+		failed  []string
 		want    string
 	}{
-		{"a body that depends on more than its request", formatDefects{encodeCounts: true}, "a second call returned another reply to the same request"},
-		{"a split that holds a unit the file does not", formatDefects{splitInvents: true}, "the split of an encoded body holds 1 units, and the request 0"},
-		{"a refusal of a file of no units", formatDefects{refuseEmpty: true}, "EncodeMigration refused a file of no units"},
+		{"a body that depends on more than its request", formatDefects{encodeCounts: true}, []string{"calls.encode-notes", "migrations.formats"},
+			"a second call returned another reply to the same request"},
+		{"a split that holds a unit the file does not", formatDefects{splitInvents: true}, []string{"calls.encode-notes", "migrations.formats"},
+			"the request encodes 0 units and the split of its body holds 1 unit"},
+		{"a split that drops the units of the file", formatDefects{splitDrops: true}, []string{"calls.encode-notes"},
+			"the request encodes 1 unit and the split of its body holds 0 units"},
+		{"a refusal of a file of no units", formatDefects{refuseEmpty: true}, []string{"migrations.formats"}, "EncodeMigration refused a file of no units"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			target := conformance.InProcess(newMemoryProvider(memoryDefects{}).formatServer(&memoryFormats{defects: test.defects}))
 
-			report, err := conformance.Check(c.Context(), memoryConfig(target, "formats"))
+			report, err := conformance.Check(c.Context(), formatConfig(target))
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(failed(report), qt.DeepEquals, []string{"migrations.formats"}, qt.Commentf("%v", report.Err()))
+			c.Assert(failed(report), qt.DeepEquals, test.failed, qt.Commentf("%v", report.Err()))
 			c.Assert(fmt.Sprint(report.Err()), qt.Contains, test.want)
 		})
 	}
