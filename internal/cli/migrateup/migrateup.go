@@ -704,7 +704,7 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 	if err != nil {
 		return fmt.Errorf("error loading migration lint policy: %w", err)
 	}
-	lintPolicy = settings.gatePolicy(lintPolicy)
+	lintPolicy = settings.gatePolicy(lintPolicy).WithMigrationFormats(migrator.MigrationFormatsOf(conn))
 	// Before the first migration, because it says which server the gate about
 	// to run planned against.
 	emitLintPolicyVersionNote(emit, lintPolicy)

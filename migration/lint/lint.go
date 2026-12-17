@@ -334,6 +334,15 @@ type Options struct {
 	// DirFormat selects the migration filename/parser rules used by file-form
 	// linting. Empty uses auto detection.
 	DirFormat migrationfile.DirFormat
+	// MigrationFormats are the native migration formats, such as
+	// "docfix.json", that the engine the directory runs on declares. Lint
+	// reads SQL alone, so under [CompatibilityProfileNative] it refuses a
+	// directory that holds a selected migration of one of them, naming the
+	// files. A migration of any other format other than SQL, and a top-level
+	// name that comes close to a migration file's name, refuse the directory
+	// whatever the selection, as a run refuses it. The zero value declares
+	// none, so every migration of a native format is refused.
+	MigrationFormats []string
 	// AtlasRevisionTable says the run records versions in the Atlas revision
 	// table, which keeps any version an Atlas file spells. The zero value is
 	// Ptah's revision table, which records numbers: a run over it refuses a

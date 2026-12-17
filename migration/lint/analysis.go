@@ -48,35 +48,53 @@ var errNoSQLMigrationFiles = errors.New("no *.sql migration files found")
 // cannot afford that reading, because its verb runs in a repository's CI
 // before the first migration exists (stokaro/ptah#1241, adjacent to item 7).
 //
-// The native profile also refuses a directory that holds a migration of a
-// native format, or a name that comes close to one, beside its SQL or alone:
-// lint reads SQL and cannot judge such a file, and a run refuses the directory
-// unless its engine declares the format, so passing it would report a
-// directory lint never read in full. The Atlas surface reads the SQL files the
-// community binary reads and is left as it is.
+// The native profile also refuses a directory that holds a migration file of a
+// native format, or a name that comes close to one, beside its SQL or alone,
+// as [Options.MigrationFormats] says: lint reads SQL and cannot judge such a
+// file, and a run refuses the directory unless its engine declares the
+// format, so passing it would report a directory lint never read in full. The
+// Atlas surface reads the SQL files the community binary reads and is left as
+// it is.
 func loadAnalyzableSources(
 	fsys fs.FS,
 	format migrationfile.DirFormat,
-	profile CompatibilityProfile,
+	opts Options,
 ) (sqlSources, []string, error) {
-	if profile != CompatibilityProfileAtlas {
-		native, err := migrationfile.Reading{Format: format}.NativeFileNames(fsys)
-		if err != nil {
+	if opts.Compatibility != CompatibilityProfileAtlas {
+		if err := refuseNativeFiles(fsys, format, opts); err != nil {
 			return nil, nil, err
-		}
-		if len(native) != 0 {
-			return nil, nil, fmt.Errorf("lint reads SQL migrations and cannot judge a migration file of a native format, "+
-				"or a name that comes close to one: %s", strings.Join(native, ", "))
 		}
 	}
 	sources, names, err := loadSQLSources(fsys)
 	if err == nil {
 		return sources, names, nil
 	}
-	if profile == CompatibilityProfileAtlas && errors.Is(err, errNoSQLMigrationFiles) {
+	if opts.Compatibility == CompatibilityProfileAtlas && errors.Is(err, errNoSQLMigrationFiles) {
 		return make(sqlSources), nil, nil
 	}
 	return nil, nil, err
+}
+
+// refuseNativeFiles refuses the files of fsys lint cannot judge and must not
+// pass: a selected migration of a format the engine declares, and, whatever
+// the selection, a migration of any other format other than SQL and a
+// top-level name that comes close to a migration file's name, which a run
+// refuses.
+func refuseNativeFiles(fsys fs.FS, format migrationfile.DirFormat, opts Options) error {
+	native, err := migrationfile.Reading{Format: format, MigrationFormats: opts.MigrationFormats}.NativeFileNames(fsys)
+	if err != nil {
+		return err
+	}
+	native = slices.DeleteFunc(native, func(name string) bool {
+		file, err := migrationfile.ParseNativeFileName(path.Base(name))
+		return err == nil && slices.Contains(opts.MigrationFormats, file.MigrationFormat) &&
+			!selectionIncludes(opts.Selection, name, file.Version, file.RevisionVersion(), true, nil)
+	})
+	if len(native) == 0 {
+		return nil
+	}
+	return fmt.Errorf("lint reads SQL migrations and cannot judge a migration file of a native format, "+
+		"or a name that comes close to one: %s", strings.Join(native, ", "))
 }
 
 // CompatibilityProfile selects command-surface-specific lint semantics.
@@ -659,7 +677,7 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 	if err != nil {
 		return Analysis{}, err
 	}
-	sources, names, err := loadAnalyzableSources(snapshot, dirFormat, opts.Compatibility)
+	sources, names, err := loadAnalyzableSources(snapshot, dirFormat, opts)
 	if err != nil {
 		return Analysis{}, err
 	}

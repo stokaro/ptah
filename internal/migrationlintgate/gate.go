@@ -107,6 +107,9 @@ type Policy struct {
 	// dirFormat is the format the apply reads the directory in, which decides
 	// whether an R__<identity>.sql file is a repeatable migration.
 	dirFormat migrationfile.DirFormat
+	// migrationFormats are the native migration formats the apply's engine
+	// declares; see [lint.Options.MigrationFormats].
+	migrationFormats []string
 	// atlasRevisionTable says the apply records versions in the Atlas revision
 	// table; see [lint.Options.AtlasRevisionTable].
 	atlasRevisionTable bool
@@ -383,6 +386,7 @@ func (p Policy) options(pathPrefix string) lint.Options {
 		Complexity:         p.complexity,
 		TransactionOwner:   p.transactionOwner,
 		DirFormat:          p.dirFormat,
+		MigrationFormats:   p.migrationFormats,
 		AtlasRevisionTable: p.atlasRevisionTable,
 	}
 }
@@ -402,6 +406,16 @@ func (p Policy) WithAtlasRevisionTable() Policy {
 // repeatable migration the apply runs for a file it never selects.
 func (p Policy) WithDirFormat(format migrationfile.DirFormat) Policy {
 	p.dirFormat = format
+	return p
+}
+
+// WithMigrationFormats returns the policy for an apply whose engine declares
+// the native migration formats formats. The gate's rules read SQL, so it
+// refuses a pending migration of a native format by name; a migration of a
+// declared format that is not pending is the engine's own history, which the
+// gate leaves alone, as the apply does.
+func (p Policy) WithMigrationFormats(formats []string) Policy {
+	p.migrationFormats = slices.Clone(formats)
 	return p
 }
 
