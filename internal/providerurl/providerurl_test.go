@@ -97,7 +97,8 @@ func TestProvided(t *testing.T) {
 		{"a registered scheme", "explicit", "fixture:///tmp/x.db", "fixture", true},
 		{"a built-in scheme", "lazy", "sqlite:///tmp/x.db", "", false},
 		{"a path with no scheme", "lazy", "/tmp/x.db", "", false},
-		{"a URL that does not parse", "lazy", "fixture://%zz", "", false},
+		{"a host list net/url refuses, read by its scheme", "lazy", "fixture://a:1,[::1]:2/?path=%2Ftmp%2Fx", "fixture", true},
+		{"an escape net/url refuses, read by its scheme", "explicit", "fixture://%zz", "fixture", true},
 		{"a registered scheme with no selection", "none", "fixture:///tmp/x.db", "", false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
