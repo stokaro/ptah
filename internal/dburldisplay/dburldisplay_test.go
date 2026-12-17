@@ -1199,8 +1199,6 @@ func TestRedactError_KeepsAnErrorWithNothingToHide(t *testing.T) {
 	c.Assert(dburldisplay.RedactError("postgres://app:Pa55wordX9@localhost/shop", nil), qt.IsNil)
 }
 
-// The value of a flag whose name holds a secret word is no secret, so an error
-// that says the same word elsewhere keeps it.
 // A host list with no credentials hides nothing, so an error that names a
 // file beside the store keeps its path.
 func TestRedactError_KeepsAnErrorBesideAHostList(t *testing.T) {
@@ -1212,6 +1210,8 @@ func TestRedactError_KeepsAnErrorBesideAHostList(t *testing.T) {
 	c.Assert(got, qt.Equals, err)
 }
 
+// The value of a flag whose name holds a secret word is no secret, so an error
+// that says the same word elsewhere keeps it.
 func TestRedactError_KeepsTheValueOfAFlag(t *testing.T) {
 	c := qt.New(t)
 	err := fmtError(`column "active" default false is not a boolean`)
