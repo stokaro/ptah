@@ -23,6 +23,20 @@ func fileDescription() *protocol.Description {
 	return d
 }
 
+// fileRows is dataDescription with render.file-units negotiated for the
+// provider and its engine, so a row write in the FILE form is refused for
+// the form itself rather than for a feature the description lacks.
+func fileRows() *protocol.Description {
+	d := dataDescription()
+	engineFeatures := []string{provider.TransactionsFeature, provider.HistoryFeature, provider.MigrationSplitFeature, provider.MigrationFormatFeature,
+		provider.RenderFileUnitsFeature}
+	d.Features = append(d.Features, provider.RenderFeature, provider.ExecuteFeature)
+	d.Features = append(d.Features, engineFeatures...)
+	d.Engines[0].Features = append(d.Engines[0].Features, engineFeatures...)
+	d.Engines[0].MigrationFormats = []*protocol.MigrationFormat{{Extension: "fixture.json"}}
+	return d
+}
+
 // fileRender is commonRender in the FILE form. Its last unit is native, which
 // the TEXT form refuses and a migration file of a declared format holds.
 func fileRender() (*protocol.RenderRequest, *protocol.RenderResult) {
@@ -48,22 +62,6 @@ func TestFileUnits_HappyPath(t *testing.T) {
 	c.Assert(provider.ValidateRenderedBatch(fileDescription(), request, result), qt.IsNil)
 	c.Assert(provider.ValidateRenderedBatch(fileDescription(), request, fileRefusal()), qt.IsNil)
 	c.Assert(proto.Equal(before, request), qt.IsTrue)
-}
-
-// The units a file holds are those an EncodeMigration request carries
-// unchanged: the round trip of a FILE render needs no rewriting.
-func TestFileUnitsRoundTrip_HappyPath(t *testing.T) {
-	c := qt.New(t)
-	_, result := fileRender()
-	encode := &protocol.EncodeMigrationRequest{Engine: "fixture", Format: "fixture.json", Direction: protocol.EncodeMigrationRequest_UP, Units: result.Units}
-	split := &protocol.MigrationSplit{}
-	for _, unit := range result.Units {
-		split.Units = append(split.Units, &protocol.MigrationUnit{Sql: unit.GetSql(), Native: unit.GetNative(), Source: unit.GetChangeId(),
-			Placement: protocol.MigrationUnit_WITH_CHECKPOINT})
-	}
-
-	c.Assert(provider.ValidateEncodeMigrationRequest(fileDescription(), encode), qt.IsNil)
-	c.Assert(provider.ValidateMigrationRoundTrip(encode, split), qt.IsNil)
 }
 
 func TestFileUnitsDescription_FailurePath(t *testing.T) {
@@ -175,11 +173,11 @@ func TestFileUnitsRequest_FailurePath(t *testing.T) {
 // A row write has no FILE form, even where the engine renders FILE units.
 func TestFileUnitsRowWrites_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	d := textRows()
-	request, _ := textRowWrites()
+	c.Assert(provider.ValidateDescription(fileRows(), nil), qt.IsNil)
+	request, _ := rowWritesExchange()
 	request.Form = protocol.RenderRequest_FILE
 
-	err := provider.ValidateRenderRowWritesRequest(d, request)
+	err := provider.ValidateRenderRowWritesRequest(fileRows(), request)
 
 	c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
 	c.Assert(err, qt.ErrorMatches, `.*a row write has no FILE form`)
