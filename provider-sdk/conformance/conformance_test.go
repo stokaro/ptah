@@ -92,6 +92,7 @@ func conforming() map[string]conformance.Status {
 		"database-context.credentials": conformance.NotApplicable,
 		"models.recorded":              conformance.NotApplicable,
 		"migrations.formats":           conformance.NotApplicable,
+		"migrations.file-units":        conformance.NotApplicable,
 		"calls.render-create":          conformance.Passed,
 		"calls.render-index":           conformance.Passed,
 		"live.open":                    conformance.Passed,

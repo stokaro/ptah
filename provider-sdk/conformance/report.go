@@ -27,8 +27,9 @@ type Result struct {
 	ID string `json:"id"`
 	// Status is the outcome.
 	Status Status `json:"status"`
-	// Detail says what failed, or why the check does not apply. It never
-	// quotes the live address or the canary.
+	// Detail says what failed, why the check does not apply, or what a
+	// passed check could not exercise. It never quotes the live address or
+	// the canary.
 	Detail string `json:"detail,omitempty"`
 }
 

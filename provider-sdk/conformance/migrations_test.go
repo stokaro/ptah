@@ -30,6 +30,9 @@ type formatDefects struct {
 	splitDrops bool
 	// refuseEmpty refuses a file of no units.
 	refuseEmpty bool
+	// stripBinding writes a unit bound to its planned table without the
+	// binding, where a correct encoder refuses the unit.
+	stripBinding bool
 }
 
 // memoryFile is the memory engine's own migration file: the units of one
@@ -42,7 +45,8 @@ type memoryFile struct {
 
 // memoryFormats splits and encodes the memory engine's files, and keeps no
 // revision history: a history call is refused. A VACUUM runs outside a
-// migration file, so a file that holds one is refused.
+// migration file, so a file that holds one is refused, and so is a unit bound
+// to the table it was planned against, which the FILE form leaves out.
 type memoryFormats struct {
 	defects  formatDefects
 	encoding atomic.Int64
@@ -56,12 +60,19 @@ func (f *memoryFormats) EncodeMigration(_ context.Context, request *protocol.Enc
 		if strings.HasPrefix(unit.GetSql(), "VACUUM") {
 			return &protocol.EncodedMigration{Refusal: &protocol.MigrationEncodeRefusal{ChangeId: unit.GetChangeId(), Reason: "a VACUUM runs outside a migration file"}}, nil
 		}
+		if strings.Contains(unit.GetSql(), memoryBinding) && !f.defects.stripBinding {
+			return &protocol.EncodedMigration{Refusal: &protocol.MigrationEncodeRefusal{ChangeId: unit.GetChangeId(),
+				Reason: "the unit is bound to the table it was planned against"}}, nil
+		}
 	}
 	file := memoryFile{Direction: request.GetDirection().String(), Units: make([]json.RawMessage, 0)}
 	if f.defects.encodeCounts {
 		file.Encoded = f.encoding.Add(1)
 	}
 	for _, unit := range request.GetUnits() {
+		if f.defects.stripBinding {
+			unit = &protocol.Unit{ChangeId: unit.GetChangeId(), Body: &protocol.Unit_Sql{Sql: strings.TrimSuffix(unit.GetSql(), memoryBinding)}}
+		}
 		encoded, err := protojson.Marshal(unit)
 		if err != nil {
 			return nil, err

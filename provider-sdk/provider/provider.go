@@ -65,7 +65,11 @@ type Inspector interface {
 
 // Renderer renders the complete input batch without connecting to a database.
 // Every input change has exactly one unit in the same order. Unsupported
-// changes refuse the whole batch and expose no executable prefix.
+// changes refuse the whole batch and expose no executable prefix. The
+// request's form names the units the host needs, and the SDK's server passes
+// it to Render unchanged: ANY, TEXT under TextUnitsFeature, or FILE under
+// RenderFileUnitsFeature, whose units bind no identity of the planned
+// database's objects.
 type Renderer interface {
 	Render(context.Context, *protocol.RenderRequest) (*protocol.RenderResult, error)
 }
@@ -200,7 +204,7 @@ func validateEngineAdditions(description *protocol.Description, engine *protocol
 		validateSQLStatementFactsFeature, validateQueryLexical, validateConnectionCapabilitySource, validateOmissionCounts,
 		validateViewQueryContextEngine, validateDeclaredFacetsFeature, validateSQLUndeclaredFeature, validateRemovalBlockersFeature, validateNotDescribedFeature,
 		validateCurrentContextFeature, validateSecurityAdvisorySnapshot, validateReplayTrustFeature, validateRepeatableRecordFeature,
-		validateReservedRepeatableRecordFeature, validateRounding, validateHCLNumbersEngine, validateMigrationFormatEngine,
+		validateReservedRepeatableRecordFeature, validateRounding, validateHCLNumbersEngine, validateMigrationFormatEngine, validateFileUnitsEngine,
 	} {
 		if err := check(description, engine); err != nil {
 			return err
@@ -297,7 +301,8 @@ func validateSourceAndUnitAdditions(features []string) error {
 			return fmt.Errorf("%w: %s requires source decoding", ErrProtocol, feature)
 		}
 	}
-	for _, check := range []func([]string) error{validateMigrationSplitFeatures, validateMigrationFormatFeatures, validateHCLNumbersFeatures} {
+	for _, check := range []func([]string) error{validateMigrationSplitFeatures, validateMigrationFormatFeatures, validateHCLNumbersFeatures,
+		validateFileUnitsFeatures} {
 		if err := check(features); err != nil {
 			return err
 		}
@@ -391,18 +396,24 @@ func ValidateSchema(value *protocol.Schema) error {
 }
 
 // ValidateRender checks completeness and input provenance. The result has no
-// valid executable prefix when this function returns an error.
+// valid executable prefix when this function returns an error. A refusal is
+// valid only in the TEXT form, with NO_TEXT_FORM, and in the FILE form, with
+// NO_FILE_FORM.
 func ValidateRender(request *protocol.RenderRequest, result *protocol.RenderResult) error {
+	requested := func(id string) bool {
+		return slices.ContainsFunc(request.GetChanges(), func(change *protocol.Change) bool { return change.GetId() == id })
+	}
 	if result.GetRefusal() != nil && request.GetForm() == protocol.RenderRequest_TEXT {
-		return validateTextRefusal(result, func(id string) bool {
-			return slices.ContainsFunc(request.GetChanges(), func(change *protocol.Change) bool { return change.GetId() == id })
-		})
+		return validateTextRefusal(result, requested)
+	}
+	if result.GetRefusal() != nil && request.GetForm() == protocol.RenderRequest_FILE {
+		return validateFileRefusal(result, requested)
 	}
 	if request == nil || result == nil || !result.GetComplete() || len(result.GetUnits()) != len(request.GetChanges()) {
 		return fmt.Errorf("%w: incomplete render", ErrProtocol)
 	}
 	if result.GetRefusal() != nil {
-		return fmt.Errorf("%w: a schema render refuses only in the TEXT form", ErrProtocol)
+		return fmt.Errorf("%w: a schema render refuses only in the TEXT and FILE forms", ErrProtocol)
 	}
 	if err := validateTextUnits(request.GetForm(), result.GetUnits()); err != nil {
 		return err

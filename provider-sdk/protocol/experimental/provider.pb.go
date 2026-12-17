@@ -1482,11 +1482,20 @@ func (NativeOperation_Role) EnumDescriptor() ([]byte, []int) {
 // The units a host needs. TEXT asks for SQL text units only: portable
 // statements the same provider's Execute accepts read back from a file.
 // Sent only when both sides list render.text-units. Contract 25.3.
+//
+// FILE asks for the units a migration file of a format the engine declares
+// holds: each unit's preconditions hold on any database at the plan's
+// version, with no binding to the identities of the planned database's
+// objects, such as a collection's UUID. A unit is SQL or native, and
+// EncodeMigration writes it unchanged. A change without such a unit
+// refuses the batch with the reason NO_FILE_FORM. Sent only by Render, and
+// only when both sides list render.file-units. Contract 26.9.
 type RenderRequest_Form int32
 
 const (
 	RenderRequest_ANY  RenderRequest_Form = 0
 	RenderRequest_TEXT RenderRequest_Form = 1
+	RenderRequest_FILE RenderRequest_Form = 2
 )
 
 // Enum value maps for RenderRequest_Form.
@@ -1494,10 +1503,12 @@ var (
 	RenderRequest_Form_name = map[int32]string{
 		0: "ANY",
 		1: "TEXT",
+		2: "FILE",
 	}
 	RenderRequest_Form_value = map[string]int32{
 		"ANY":  0,
 		"TEXT": 1,
+		"FILE": 2,
 	}
 )
 
@@ -3665,7 +3676,9 @@ func (RowWrite_Mode) EnumDescriptor() ([]byte, []int) {
 }
 
 // NO_TEXT_FORM refuses, in the TEXT form, a change or a write the engine
-// performs only through a native call. Contract 25.3.
+// performs only through a native call. Contract 25.3. NO_FILE_FORM refuses,
+// in the FILE form, a change whose unit holds only on the planned database,
+// such as one that needs an object's identity. Contract 26.9.
 type RenderRefusal_Reason int32
 
 const (
@@ -3673,6 +3686,7 @@ const (
 	RenderRefusal_UNSUPPORTED_MODE   RenderRefusal_Reason = 1
 	RenderRefusal_UNSUPPORTED_VALUE  RenderRefusal_Reason = 2
 	RenderRefusal_NO_TEXT_FORM       RenderRefusal_Reason = 3
+	RenderRefusal_NO_FILE_FORM       RenderRefusal_Reason = 4
 )
 
 // Enum value maps for RenderRefusal_Reason.
@@ -3682,12 +3696,14 @@ var (
 		1: "UNSUPPORTED_MODE",
 		2: "UNSUPPORTED_VALUE",
 		3: "NO_TEXT_FORM",
+		4: "NO_FILE_FORM",
 	}
 	RenderRefusal_Reason_value = map[string]int32{
 		"REASON_UNSPECIFIED": 0,
 		"UNSUPPORTED_MODE":   1,
 		"UNSUPPORTED_VALUE":  2,
 		"NO_TEXT_FORM":       3,
+		"NO_FILE_FORM":       4,
 	}
 )
 
@@ -10334,8 +10350,9 @@ type RenderResult struct {
 	Complete bool                   `protobuf:"varint,1,opt,name=complete,proto3" json:"complete,omitempty"`
 	Units    []*Unit                `protobuf:"bytes,2,rep,name=units,proto3" json:"units,omitempty"`
 	// Set by RenderRowWrites when it refuses the batch, and by Render only in the
-	// TEXT form with the reason NO_TEXT_FORM: complete is false and there is no
-	// unit. Contract 25.1; Render's use is contract 25.3.
+	// TEXT form with the reason NO_TEXT_FORM or in the FILE form with the reason
+	// NO_FILE_FORM: complete is false and there is no unit. Contract 25.1;
+	// Render's use is contract 25.3, and its FILE use contract 26.9.
 	Refusal *RenderRefusal `protobuf:"bytes,3,opt,name=refusal,proto3" json:"refusal,omitempty"`
 	// What a complete Render left out of its units: each declared property or
 	// object the engine has no statement for, which the units go on without.
@@ -29692,7 +29709,8 @@ type RenderRowWritesRequest struct {
 	Capabilities   map[string]bool        `protobuf:"bytes,2,rep,name=capabilities,proto3" json:"capabilities,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	TargetFeatures []string               `protobuf:"bytes,3,rep,name=target_features,json=targetFeatures,proto3" json:"target_features,omitempty"`
 	Writes         []*RowWrite            `protobuf:"bytes,4,rep,name=writes,proto3" json:"writes,omitempty"`
-	// Sent only when both sides list render.text-units. Contract 25.3.
+	// Sent only when both sides list render.text-units. Contract 25.3. A row
+	// write has no FILE form.
 	Form          RenderRequest_Form `protobuf:"varint,5,opt,name=form,proto3,enum=ptah.provider.experimental.RenderRequest_Form" json:"form,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -36344,7 +36362,10 @@ func (x *EncodeMigrationRequest) GetUnits() []*Unit {
 }
 
 // EncodedMigration is the file's body, or a refusal. SplitMigration of the
-// body, in the same format, returns the request's units in order.
+// body, in the same format, returns the request's units in order. The owner
+// writes each unit as the request holds it and never rewrites one; it
+// refuses a unit it cannot write back unchanged, such as one bound to an
+// object's identity, which the FILE form of Render leaves out.
 type EncodedMigration struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The complete file, UTF-8 text the host writes byte for byte. Empty
@@ -39008,7 +39029,7 @@ const file_protocol_experimental_provider_proto_rawDesc = "" +
 	"\x04Role\x12\x14\n" +
 	"\x10ROLE_UNSPECIFIED\x10\x00\x12\r\n" +
 	"\tSTATEMENT\x10\x01\x12\x0f\n" +
-	"\vALTER_TABLE\x10\x02\"\x8f\x03\n" +
+	"\vALTER_TABLE\x10\x02\"\x99\x03\n" +
 	"\rRenderRequest\x12\x16\n" +
 	"\x06engine\x18\x01 \x01(\tR\x06engine\x12<\n" +
 	"\achanges\x18\x02 \x03(\v2\".ptah.provider.experimental.ChangeR\achanges\x12'\n" +
@@ -39017,10 +39038,11 @@ const file_protocol_experimental_provider_proto_rawDesc = "" +
 	"\x04form\x18\x05 \x01(\x0e2..ptah.provider.experimental.RenderRequest.FormR\x04form\x1a?\n" +
 	"\x11CapabilitiesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01\"\x19\n" +
+	"\x05value\x18\x02 \x01(\bR\x05value:\x028\x01\"#\n" +
 	"\x04Form\x12\a\n" +
 	"\x03ANY\x10\x00\x12\b\n" +
-	"\x04TEXT\x10\x01\"\x7f\n" +
+	"\x04TEXT\x10\x01\x12\b\n" +
+	"\x04FILE\x10\x02\"\x7f\n" +
 	"\x04Unit\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12\x12\n" +
 	"\x03sql\x18\x02 \x01(\tH\x00R\x03sql\x12>\n" +
@@ -40985,16 +41007,17 @@ const file_protocol_experimental_provider_proto_rawDesc = "" +
 	"\n" +
 	"\x06UPSERT\x10\x02\x12\x11\n" +
 	"\rUPDATE_BY_KEY\x10\x03\x12\x11\n" +
-	"\rDELETE_BY_KEY\x10\x04\"\xf1\x01\n" +
+	"\rDELETE_BY_KEY\x10\x04\"\x83\x02\n" +
 	"\rRenderRefusal\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12H\n" +
 	"\x06reason\x18\x02 \x01(\x0e20.ptah.provider.experimental.RenderRefusal.ReasonR\x06reason\x12\x18\n" +
-	"\amessage\x18\x03 \x01(\tR\amessage\"_\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\"q\n" +
 	"\x06Reason\x12\x16\n" +
 	"\x12REASON_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10UNSUPPORTED_MODE\x10\x01\x12\x15\n" +
 	"\x11UNSUPPORTED_VALUE\x10\x02\x12\x10\n" +
-	"\fNO_TEXT_FORM\x10\x03\"N\n" +
+	"\fNO_TEXT_FORM\x10\x03\x12\x10\n" +
+	"\fNO_FILE_FORM\x10\x04\"N\n" +
 	"\x15ListSeedTablesRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x16\n" +

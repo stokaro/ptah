@@ -1156,9 +1156,18 @@ message RenderRequest {
   // The units a host needs. TEXT asks for SQL text units only: portable
   // statements the same provider's Execute accepts read back from a file.
   // Sent only when both sides list render.text-units. Contract 25.3.
+  //
+  // FILE asks for the units a migration file of a format the engine declares
+  // holds: each unit's preconditions hold on any database at the plan's
+  // version, with no binding to the identities of the planned database's
+  // objects, such as a collection's UUID. A unit is SQL or native, and
+  // EncodeMigration writes it unchanged. A change without such a unit
+  // refuses the batch with the reason NO_FILE_FORM. Sent only by Render, and
+  // only when both sides list render.file-units. Contract 26.9.
   enum Form {
     ANY = 0;
     TEXT = 1;
+    FILE = 2;
   }
   string engine = 1;
   repeated Change changes = 2;
@@ -1178,8 +1187,9 @@ message RenderResult {
   bool complete = 1;
   repeated Unit units = 2;
   // Set by RenderRowWrites when it refuses the batch, and by Render only in the
-  // TEXT form with the reason NO_TEXT_FORM: complete is false and there is no
-  // unit. Contract 25.1; Render's use is contract 25.3.
+  // TEXT form with the reason NO_TEXT_FORM or in the FILE form with the reason
+  // NO_FILE_FORM: complete is false and there is no unit. Contract 25.1;
+  // Render's use is contract 25.3, and its FILE use contract 26.9.
   RenderRefusal refusal = 3;
   // What a complete Render left out of its units: each declared property or
   // object the engine has no statement for, which the units go on without.
@@ -3957,7 +3967,8 @@ message RenderRowWritesRequest {
   map<string, bool> capabilities = 2;
   repeated string target_features = 3;
   repeated RowWrite writes = 4;
-  // Sent only when both sides list render.text-units. Contract 25.3.
+  // Sent only when both sides list render.text-units. Contract 25.3. A row
+  // write has no FILE form.
   RenderRequest.Form form = 5;
 }
 // RowWrite is one row operation. UPSERT is a mode of the operation, not a
@@ -3979,8 +3990,10 @@ message RowWrite {
 // line that names no value.
 message RenderRefusal {
   // NO_TEXT_FORM refuses, in the TEXT form, a change or a write the engine
-  // performs only through a native call. Contract 25.3.
-  enum Reason { REASON_UNSPECIFIED = 0; UNSUPPORTED_MODE = 1; UNSUPPORTED_VALUE = 2; NO_TEXT_FORM = 3; }
+  // performs only through a native call. Contract 25.3. NO_FILE_FORM refuses,
+  // in the FILE form, a change whose unit holds only on the planned database,
+  // such as one that needs an object's identity. Contract 26.9.
+  enum Reason { REASON_UNSPECIFIED = 0; UNSUPPORTED_MODE = 1; UNSUPPORTED_VALUE = 2; NO_TEXT_FORM = 3; NO_FILE_FORM = 4; }
   string change_id = 1;
   Reason reason = 2;
   string message = 3;
@@ -5002,7 +5015,10 @@ message EncodeMigrationRequest {
   repeated Unit units = 5;
 }
 // EncodedMigration is the file's body, or a refusal. SplitMigration of the
-// body, in the same format, returns the request's units in order.
+// body, in the same format, returns the request's units in order. The owner
+// writes each unit as the request holds it and never rewrites one; it
+// refuses a unit it cannot write back unchanged, such as one bound to an
+// object's identity, which the FILE form of Render leaves out.
 message EncodedMigration {
   // The complete file, UTF-8 text the host writes byte for byte. Empty
   // exactly with a refusal.

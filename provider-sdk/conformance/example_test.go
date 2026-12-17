@@ -38,7 +38,7 @@ func ExampleInProcess() {
 	}
 	fmt.Println(len(report.Failures()), "of", len(report.Results), "checks failed")
 	// Output:
-	// 0 of 31 checks failed
+	// 0 of 32 checks failed
 }
 
 // ExampleExecutable checks a provider executable offline, started as a host

@@ -134,22 +134,30 @@ type migrationUnit struct {
 // would change.
 const fileFormat = migrationFormat + "/1"
 
-// EncodeMigration writes the units as a file of the engine's format. It
-// refuses a unit it cannot write so that the split of the file returns it
-// unchanged: SQL, another model, and a payload not in its canonical form.
+// EncodeMigration writes the units as a file of the engine's format, each as
+// the request holds it. It refuses a unit it cannot write so that the split of
+// the file returns it unchanged: SQL, another model, and a payload not in its
+// canonical form. It also refuses a unit bound to a collection instance, which
+// a file applied to another database must not hold, rather than write it
+// without the UUID: the FILE form of Render leaves the UUID out.
 func (o *documentOwner) EncodeMigration(_ context.Context, request *protocol.EncodeMigrationRequest) (*protocol.EncodedMigration, error) {
 	file := migrationFile{Format: fileFormat, Direction: "up", Description: request.GetDescription(), Units: []json.RawMessage{}}
 	if request.GetDirection() == protocol.EncodeMigrationRequest_DOWN {
 		file.Direction = "down"
 	}
+	refuse := func(unit *protocol.Unit, reason string) *protocol.EncodedMigration {
+		return &protocol.EncodedMigration{Refusal: &protocol.MigrationEncodeRefusal{ChangeId: unit.GetChangeId(), Reason: reason}}
+	}
 	for _, unit := range request.GetUnits() {
 		op, err := operationOf(unit)
 		if err != nil {
-			return &protocol.EncodedMigration{Refusal: &protocol.MigrationEncodeRefusal{ChangeId: unit.GetChangeId(), Reason: err.Error()}}, nil
+			return refuse(unit, err.Error()), nil
 		}
 		if !bytes.Equal(op.value.canonical(), unit.GetNative().GetPayload()) {
-			return &protocol.EncodedMigration{Refusal: &protocol.MigrationEncodeRefusal{ChangeId: unit.GetChangeId(),
-				Reason: "the unit's payload is not in its canonical form"}}, nil
+			return refuse(unit, "the unit's payload is not in its canonical form"), nil
+		}
+		if op.value.UUID != "" {
+			return refuse(unit, "the unit is bound to the collection instance it was planned against; render it in the FILE form"), nil
 		}
 		encoded, err := json.Marshal(migrationUnit{Schema: op.owner.GetSchema(), Name: op.owner.GetName(), Operation: op.value.canonical()})
 		if err != nil {
