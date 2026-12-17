@@ -171,6 +171,21 @@ func refuseUnclaimedFiles(unclaimed []string, reading Reading) error {
 	return refusal.refuse(unclaimed, describeFormats(unclaimed))
 }
 
+// RefuseAtlasNativeFiles returns the refusal [Discover] returns for fsys read
+// in the Atlas format when it holds a file with the shape of a migration in a
+// native format, such as 0000000001_init.up.docfix.json, and nil when it holds
+// none. It is for a reader of an Atlas-format directory that does not discover
+// its files, such as the computation of atlas.sum, which hashes the .sql files
+// alone: without it such a reader covers a directory whose native files no
+// run reads.
+func RefuseAtlasNativeFiles(fsys fs.FS) error {
+	_, candidates, _, err := walkSQLFiles(fsys)
+	if err != nil {
+		return err
+	}
+	return refuseAtlasNativeFiles(candidates)
+}
+
 // refuseAtlasNativeFiles refuses native candidates in a directory read in the
 // Atlas format or governed by atlas.sum: Atlas runs SQL files only, and
 // atlas.sum covers nothing else.

@@ -8,6 +8,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/migratesum"
+	"ptah.run/migration/migrationfile"
 )
 
 // TestCompute_CoversNativeFilesByteForByte covers a file of a native migration
@@ -36,4 +37,35 @@ func TestCompute_CoversNativeFilesByteForByte(t *testing.T) {
 	c.Assert(changedErr, qt.IsNil)
 	c.Assert(changedSum.Entries[1].Hash, qt.Not(qt.Equals), sum.Entries[1].Hash)
 	c.Assert(changedSum.DirHash, qt.Not(qt.Equals), sum.DirHash)
+}
+
+// TestComputeWithFormat_FailurePath refuses a native file in a directory
+// atlas.sum hashes, which covers the .sql files alone, rather than write a sum
+// that leaves the file out.
+func TestComputeWithFormat_FailurePath(t *testing.T) {
+	t.Run("atlas format", func(t *testing.T) {
+		c := qt.New(t)
+		dir := fixture(map[string]string{
+			"20260101000000_init.sql":        "CREATE TABLE t (id int);\n",
+			"0000000002_more.up.docfix.json": `{"op":"create"}` + "\n",
+		})
+
+		sum, err := migratesum.ComputeWithFormat(dir, migrationfile.DirFormatAtlas)
+
+		c.Assert(err, qt.ErrorMatches, `(?s)migration file of a format that is not SQL in an Atlas-format directory: `+
+			`0000000002_more\.up\.docfix\.json \(format "docfix\.json"\)\..*`)
+		c.Assert(sum, qt.IsNil)
+	})
+	t.Run("directory atlas.sum governs", func(t *testing.T) {
+		c := qt.New(t)
+		dir := fixture(map[string]string{
+			"atlas.sum":                      "h1:x\n",
+			"0000000002_more.up.docfix.json": `{"op":"create"}` + "\n",
+		})
+
+		sum, err := migratesum.ComputeWithFormat(dir, migrationfile.DirFormatAuto)
+
+		c.Assert(err, qt.ErrorMatches, `(?s)migration file of a format that is not SQL in an Atlas-format directory: .*`)
+		c.Assert(sum, qt.IsNil)
+	})
 }

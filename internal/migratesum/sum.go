@@ -84,6 +84,11 @@ func ComputeWithFormat(fsys fs.FS, format migrationfile.DirFormat) (*SumFile, er
 		return nil, err
 	}
 	if useAtlasHash {
+		// atlas.sum hashes the .sql files alone, so a native file it would
+		// leave out refuses the directory, as a run of it does.
+		if err := migrationfile.RefuseAtlasNativeFiles(fsys); err != nil {
+			return nil, err
+		}
 		return computeAtlas(fsys)
 	}
 
