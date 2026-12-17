@@ -252,7 +252,11 @@ func (o *documentOwner) Inspect(ctx context.Context, request *protocol.InspectRe
 }
 
 // Render turns each native operation into a native unit: the operation's
-// value, which carries its preconditions.
+// value, which carries its preconditions. A unit of the ANY form keeps the
+// UUID the operation expects, so it applies only to the collection instance
+// it was planned against. A unit of the FILE form, which a migration file
+// holds, leaves the UUID out: it applies to the collection of its schema and
+// name on any database at the plan's version.
 func (o *documentOwner) Render(_ context.Context, request *protocol.RenderRequest) (*protocol.RenderResult, error) {
 	result := &protocol.RenderResult{Complete: true}
 	for _, change := range request.GetChanges() {
@@ -260,10 +264,16 @@ func (o *documentOwner) Render(_ context.Context, request *protocol.RenderReques
 		if operation == nil || operation.GetRole() != protocol.NativeOperation_STATEMENT {
 			return nil, errors.New("the engine renders native collection operations only")
 		}
-		if _, err := decodePayload(protocol.ValueInput_OPERATION, operation.GetValue().GetValue().GetPayload()); err != nil {
+		value, err := decodePayload(protocol.ValueInput_OPERATION, operation.GetValue().GetValue().GetPayload())
+		if err != nil {
 			return nil, err
 		}
-		result.Units = append(result.Units, &protocol.Unit{ChangeId: change.GetId(), Body: &protocol.Unit_Native{Native: proto.CloneOf(operation.GetValue().GetValue())}})
+		native := proto.CloneOf(operation.GetValue().GetValue())
+		if request.GetForm() == protocol.RenderRequest_FILE {
+			value.UUID = ""
+			native.Payload = value.canonical()
+		}
+		result.Units = append(result.Units, &protocol.Unit{ChangeId: change.GetId(), Body: &protocol.Unit_Native{Native: native}})
 	}
 	return result, nil
 }
