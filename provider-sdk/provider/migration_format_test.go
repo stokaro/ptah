@@ -54,11 +54,11 @@ func formatEncoding() (*protocol.Description, *protocol.EncodeMigrationRequest, 
 }
 
 func TestMigrationFormatDescription_HappyPath(t *testing.T) {
-	for _, extension := range []string{"fixture.json", "json", "mongodb.v2.json", "x1"} {
+	for _, extension := range []string{"fixture.json", "json", "mongodb.v2.json", "x1", "hcl.json"} {
 		t.Run(extension, func(t *testing.T) {
 			c := qt.New(t)
 			d := formatDescription()
-			d.Engines[0].MigrationFormats = []*protocol.MigrationFormat{{Extension: extension}, {Extension: "yaml"}}
+			d.Engines[0].MigrationFormats = []*protocol.MigrationFormat{{Extension: extension}, {Extension: "bson"}}
 
 			c.Assert(provider.ValidateDescription(d, nil), qt.IsNil)
 		})
@@ -66,7 +66,7 @@ func TestMigrationFormatDescription_HappyPath(t *testing.T) {
 }
 
 func TestMigrationFormatDescription_FailurePath(t *testing.T) {
-	invalid := "an extension is lower-case letters and digits in dotted segments, not the SQL form's, and declared once"
+	invalid := "an extension is lower-case letters and digits in dotted segments, names no direction, ends in none of sql, yaml, yml and hcl, and is declared once"
 	for _, test := range []struct {
 		name   string
 		want   string
@@ -74,6 +74,9 @@ func TestMigrationFormatDescription_FailurePath(t *testing.T) {
 	}{
 		{"the SQL form's extension", invalid, func(d *protocol.Description) { d.Engines[0].MigrationFormats[0].Extension = "sql" }},
 		{"an extension that ends in the SQL form's", invalid, func(d *protocol.Description) { d.Engines[0].MigrationFormats[0].Extension = "fixture.sql" }},
+		{"an extension that ends in yaml", invalid, func(d *protocol.Description) { d.Engines[0].MigrationFormats[0].Extension = "fixture.yaml" }},
+		{"the yml extension", invalid, func(d *protocol.Description) { d.Engines[0].MigrationFormats[0].Extension = "yml" }},
+		{"an extension that ends in hcl", invalid, func(d *protocol.Description) { d.Engines[0].MigrationFormats[0].Extension = "test.hcl" }},
 		{"an upper-case letter", invalid, func(d *protocol.Description) { d.Engines[0].MigrationFormats[0].Extension = "fixture.JSON" }},
 		{"an empty segment", invalid, func(d *protocol.Description) { d.Engines[0].MigrationFormats[0].Extension = "fixture..json" }},
 		{"a leading dot", invalid, func(d *protocol.Description) { d.Engines[0].MigrationFormats[0].Extension = ".json" }},
@@ -177,7 +180,7 @@ func TestMigrationFormatSplitRequest_FailurePath(t *testing.T) {
 		want   string
 	}{
 		{"a format the engine does not declare", func(d *protocol.Description, r *protocol.SplitMigrationRequest) *protocol.Description {
-			r.Format = "fixture.yaml"
+			r.Format = "fixture.bson"
 			return d
 		}, "the engine declares no such format"},
 		{"the SQL form's extension", func(d *protocol.Description, r *protocol.SplitMigrationRequest) *protocol.Description {
@@ -298,7 +301,7 @@ func TestEncodeMigrationRequest_FailurePath(t *testing.T) {
 			return d
 		}, "value engine is not owned by this provider"},
 		{"a format the engine does not declare", func(d *protocol.Description, r *protocol.EncodeMigrationRequest) *protocol.Description {
-			r.Format = "fixture.yaml"
+			r.Format = "fixture.bson"
 			return d
 		}, "the engine declares no such format"},
 		{"the SQL form", func(d *protocol.Description, r *protocol.EncodeMigrationRequest) *protocol.Description {

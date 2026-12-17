@@ -37,15 +37,18 @@ func migrationFormatError(reason string) error {
 }
 
 // validMigrationExtension accepts segments of lower-case ASCII letters and
-// digits joined by single dots, other than the SQL form's extension, any
-// extension that ends in it, and one with a segment that names a direction:
-// the direction is the only ".up." or ".down." of a file name, and a file of
-// the format never reads as a SQL file.
+// digits joined by single dots. No segment names a direction, so the
+// direction is the only ".up." or ".down." of a file name. The last segment
+// is none of those the host reads in a migration directory for itself: sql
+// for the SQL form, yaml and yml for migration tests, and hcl for Atlas tests
+// and schema files. Another reader of the directory then never takes a file
+// of the format for its own.
 func validMigrationExtension(extension string) bool {
-	if extension == "sql" || strings.HasSuffix(extension, ".sql") {
+	segments := strings.Split(extension, ".")
+	if slices.Contains([]string{"sql", "yaml", "yml", "hcl"}, segments[len(segments)-1]) {
 		return false
 	}
-	for segment := range strings.SplitSeq(extension, ".") {
+	for _, segment := range segments {
 		if segment == "" || segment == "up" || segment == "down" ||
 			strings.ContainsFunc(segment, func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') }) {
 			return false
@@ -79,7 +82,7 @@ func validateMigrationFormatEngine(description *protocol.Description, engine *pr
 		if !validMigrationExtension(format.GetExtension()) || slices.ContainsFunc(formats[:i], func(other *protocol.MigrationFormat) bool {
 			return other.GetExtension() == format.GetExtension()
 		}) {
-			return migrationFormatError("an extension is lower-case letters and digits in dotted segments, not the SQL form's, and declared once")
+			return migrationFormatError("an extension is lower-case letters and digits in dotted segments, names no direction, ends in none of sql, yaml, yml and hcl, and is declared once")
 		}
 	}
 	return nil
