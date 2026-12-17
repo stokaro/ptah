@@ -1563,6 +1563,9 @@ func lockedDestructiveLintHook(
 	return func(ctx context.Context, plan migrator.MigrationPlan) error {
 		pending := pendingWork(plan)
 		result, err := migrationlintgate.AnalyzePending(ctx, runtime, fsys, pending, policy, pathPrefix)
+		if native := (*migrationlintgate.NativeMigrationsError)(nil); errors.As(err, &native) {
+			return fmt.Errorf("%w; review them and rerun with --allow-destructive", err)
+		}
 		if err != nil {
 			return fmt.Errorf("error checking pending migration safety: %w", err)
 		}
