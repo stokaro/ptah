@@ -33,16 +33,41 @@ var profiledServers = []struct {
 }
 
 // waitForObserverSample is a statement that returns only after the profile
-// observer completed a lock sample it started after this statement began. A
-// lock the session holds when the statement starts is therefore in at least
-// one sample, whatever the machine's timing: the test waits on the server's
-// own record of the observer, not on a clock. It fails after a minute.
-var waitForObserverSample = waitFor("a profile observer sample", `EXISTS (
-	SELECT 1 FROM pg_stat_activity
-	WHERE application_name = 'ptah-profile-observer'
-		AND datname = current_database()
-		AND state = 'idle'
-		AND query_start > started)`)
+// observer read pg_locks in a statement it started after this statement
+// began, and finished that read. A lock the session holds when the statement
+// starts is therefore in at least one sample, whatever the machine's timing:
+// the test waits on the server's own record of the observer, not on a clock.
+// It fails after a minute.
+//
+// An idle observer is not a finished sample. A sample runs several
+// statements and only one of them reads pg_locks, so an observer idle
+// between the others has not read the locks yet. An observer idle showing
+// the pg_locks text is not one either: the first time pgx runs a statement on
+// a session it prepares it in a round trip of its own, and between the two
+// the session is idle showing a statement it has not executed. The read is
+// finished once the observer has started a statement after it that reads
+// something else.
+const waitForObserverSample = `DO $$
+DECLARE
+	started timestamptz := clock_timestamp();
+	read_started timestamptz;
+BEGIN
+	LOOP
+		PERFORM pg_stat_clear_snapshot();
+		IF read_started IS NULL THEN
+			SELECT max(query_start) INTO read_started FROM pg_stat_activity
+			WHERE application_name = 'ptah-profile-observer' AND datname = current_database()
+				AND query LIKE '%pg_locks%' AND query_start > started;
+		END IF;
+		EXIT WHEN read_started IS NOT NULL AND EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE application_name = 'ptah-profile-observer' AND datname = current_database()
+				AND query NOT LIKE '%pg_locks%' AND query_start > read_started);
+		IF clock_timestamp() > started + interval '60 seconds' THEN
+			RAISE EXCEPTION 'waited 60 seconds for a profile observer sample';
+		END IF;
+		PERFORM pg_sleep(0.005);
+	END LOOP;
+END $$`
 
 // preparedTable is the preparation every rewrite case shares: a table with
 // rows, made by a deterministic generator.
@@ -218,8 +243,8 @@ func rewrittenReasons(rewrites dbtest.RewriteProfile) []string {
 //
 // The test synchronizes on the server: the case waits until pg_locks shows the
 // blocker's lock, the blocker waits until pg_locks shows the waiter and the
-// observer has completed a sample started after that, and only then releases.
-// Nothing waits on a clock.
+// observer has finished a read of pg_locks started after that, and only then
+// releases. Nothing waits on a clock.
 func TestProfile_ABlockedStatementIsObservedWaiting(t *testing.T) {
 	for _, server := range profiledServers {
 		t.Run(server.name, func(t *testing.T) {
@@ -261,10 +286,11 @@ func TestProfile_ABlockedStatementIsObservedWaiting(t *testing.T) {
 // waiting step carries, locks the table there, and releases the lock once the
 // observer has sampled the statement waiting for it.
 //
-// It reads the server clock once it sees the waiting lock, and waits for an
-// observer sample that started after that. The waiting lock stays while this
-// transaction holds its own, so that sample saw it. pg_locks.waitstart would
-// say when the wait began, and it exists from PostgreSQL 14 only.
+// Once it sees the waiting lock, it runs waitForObserverSample in the
+// transaction that holds its own lock. The waiting lock stays while that
+// transaction is open, so the pg_locks read the statement waits for saw the
+// waiter, and saw this session block it. pg_locks.waitstart would say when
+// the wait began, and it exists from PostgreSQL 14 only.
 func holdLockUntilObservedWaiting(ctx context.Context, serverURL, marker string, pid chan<- int) error {
 	server, err := dbschema.ConnectToDatabase(ctx, serverURL)
 	if err != nil {
@@ -311,21 +337,8 @@ func holdLockUntilObservedWaiting(ctx context.Context, serverURL, marker string,
 	}); err != nil {
 		return err
 	}
-	var seen time.Time
-	if err := tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&seen); err != nil {
-		return fmt.Errorf("read the server clock: %w", err)
-	}
-	if err := pollUntil(ctx, "an observer sample of the wait", func() (bool, error) {
-		var observed bool
-		if _, err := tx.ExecContext(ctx, "SELECT pg_stat_clear_snapshot()"); err != nil {
-			return false, err
-		}
-		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE application_name = 'ptah-profile-observer' AND datname = current_database()
-				AND state = 'idle' AND query_start > $1)`, seen).Scan(&observed)
-		return observed, err
-	}); err != nil {
-		return err
+	if _, err := tx.ExecContext(ctx, waitForObserverSample); err != nil {
+		return fmt.Errorf("wait for an observer sample of the wait: %w", err)
 	}
 	return tx.Commit()
 }
