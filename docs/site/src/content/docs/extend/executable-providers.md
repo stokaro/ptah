@@ -1461,11 +1461,24 @@ ptah.sum
 
 [`ptah migrations generate`](../../versioned/generate/#migration-files-in-the-engines-own-format)
 asks the provider to write each file, and `--migration-format` names the
-format when the engine declares several. `migrations up` and `down` send each
-file to the provider with its format, and the provider splits it into the
-units its engine runs; the units run as the units of a SQL body do, and the
-revision, its partial hashes and its failure records read each unit's own
-text in the file. `ptah.sum` hashes the files byte for byte.
+format when the engine declares several.
+
+A file applies to any database at its version. A provider whose planned units
+bind the objects of the database they were planned against, such as a
+collection's UUID, lists `render.file-units`. `generate` then renders the
+file's units in the `FILE` form, which leaves the binding out, and sends the
+provider those units to write. A change the provider cannot render that way
+refuses with `NO_FILE_FORM`, and `generate` names the change and writes no
+file. The provider's encoder writes each unit as it receives it, so it
+refuses a unit that still carries a binding rather than drop it. Such a
+provider sets its minimum contract to 26.9, because a host of an earlier
+contract sends no `FILE` form.
+
+`migrations up` and `down` send each file to the provider with its format,
+and the provider splits it into the units its engine runs; the units run as
+the units of a SQL body do, and the revision, its partial hashes and its
+failure records read each unit's own text in the file. `ptah.sum` hashes the
+files byte for byte.
 
 A down file of the engine's format states that its migration has no
 rollback by holding no units, as the file `generate` writes for a plan with no

@@ -188,6 +188,7 @@ These features carry the provider's own models and its part of a plan.
 | `engine.rounding` | — | [Rounding conditions](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#rounding-conditions) | — |
 | `engine.rounding-readings` | — | [Rounding conditions](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#rounding-conditions) | — |
 | `render.text-units` | — | [Text units](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#text-units) | 0034 |
+| `render.file-units` | — | [File units](https://github.com/stokaro/ptah/blob/provider-sdk/v0.53.0/provider-sdk/README.md#file-units) | 0126 |
 | `render.omissions` | — | [Render omissions](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#render-omissions) | 0110 |
 | `schema.declarations` | `Declarations` | [Authored declaration planning](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#authored-declaration-planning) | 0041 |
 | `schema.validate` | `SchemaValidator` | [Offline schema validation](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#offline-schema-validation) | — |
