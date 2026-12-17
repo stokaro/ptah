@@ -105,8 +105,9 @@ type documentOwner struct {
 // newDocumentOwner serves the engine in the shape the environment selects;
 // see the package comment.
 func newDocumentOwner() *documentOwner {
-	return &documentOwner{sessions: make(map[string]*session), selected: os.Getenv(unselectedVariable) == "",
-		fileUnits: os.Getenv(noFileUnitsVariable) == ""}
+	_, unselected := os.LookupEnv(unselectedVariable)
+	_, noFileUnits := os.LookupEnv(noFileUnitsVariable)
+	return &documentOwner{sessions: make(map[string]*session), selected: !unselected, fileUnits: !noFileUnits}
 }
 
 // errAddress is the refusal of an address of another shape.

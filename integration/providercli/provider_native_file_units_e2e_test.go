@@ -52,12 +52,13 @@ func TestDocfixMigrationFile_HappyPath_AnotherStore(t *testing.T) {
 
 // TestDocfixMigrationFile_HappyPath_WithoutFileUnits generates a migration
 // with a provider that lists no render.file-units, as one of contract 26.8
-// does. The host renders the file's units in the ANY form, and the file
-// carries the instance the plan read, so it applies to the store it was
-// planned against.
+// does; the fixture reads the variable that selects it by presence, so the
+// empty value selects it too. The host renders the file's units in the ANY
+// form, and the file carries the instance the plan read, so it applies to the
+// store it was planned against.
 func TestDocfixMigrationFile_HappyPath_WithoutFileUnits(t *testing.T) {
 	c := qt.New(t)
-	planned := newDocfixCLI(c, "FIXTURE_NO_FILE_UNITS=1")
+	planned := newDocfixCLI(c, "FIXTURE_NO_FILE_UNITS=")
 
 	dir, up := docfixMigrationFile(c, planned)
 	planned.success(c, "migrations", "up", "--db-url", planned.address(""), "--migrations-dir", dir, "--allow-destructive")

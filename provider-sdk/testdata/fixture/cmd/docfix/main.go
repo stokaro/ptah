@@ -81,11 +81,11 @@ const (
 	// writes as white space alone, which the SDK's validator accepts, so a
 	// test can watch the host refuse such a file.
 	blankDescription = "blank"
-	// unselectedVariable, set to any value, starts the engine with no scope
-	// selection.
+	// unselectedVariable, set to any value, the empty one included, starts
+	// the engine with no scope selection.
 	unselectedVariable = "FIXTURE_UNSELECTED"
-	// noFileUnitsVariable, set to any value, starts the provider without
-	// render.file-units.
+	// noFileUnitsVariable, set to any value, the empty one included, starts
+	// the provider without render.file-units.
 	noFileUnitsVariable = "FIXTURE_NO_FILE_UNITS"
 	// pinnedName is a collection whose change the engine writes only against
 	// the instance it was planned for: a FILE render of it refuses with
