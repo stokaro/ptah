@@ -140,10 +140,7 @@ func newSQLServerRevokeAllServer(c *qt.C, held string) revokeAllServer {
 	user := role + "_u"
 	execRevokeAllSetup(c, admin, role, user,
 		"CREATE LOGIN [{user}] WITH PASSWORD = '"+sqlServerMemberPassword+"', CHECK_POLICY = OFF")
-	c.Cleanup(func() {
-		_, dropErr := admin.ExecContext(context.Background(), "DROP LOGIN ["+user+"]")
-		c.Check(dropErr, qt.IsNil)
-	})
+	c.Cleanup(func() { dropSQLServerLogin(c, admin, user) })
 	databaseURL, db := newSQLServerMigrationDatabase(c, c.Context(), adminURL, "")
 	execRevokeAllSetup(c, db, role, user,
 		"CREATE TABLE dbo.t1 (id INT PRIMARY KEY, name NVARCHAR(50))",
