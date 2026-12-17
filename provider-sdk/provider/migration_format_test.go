@@ -403,6 +403,8 @@ func TestMigrationRoundTrip_FailurePath(t *testing.T) {
 			*r = protocol.MigrationSplit{Refusal: &protocol.SplitRefusal{Reason: "no"}}
 		}, "the split refused the body its provider encoded"},
 		{"a unit too few", func(r *protocol.MigrationSplit) { r.Units = r.Units[:1] }, "the split of an encoded body holds 1 units, and the request 2"},
+		{"a unit too many", func(r *protocol.MigrationSplit) { r.Units = append(r.Units, proto.CloneOf(r.Units[0])) },
+			"the split of an encoded body holds 3 units, and the request 2"},
 		{"the units in another order", func(r *protocol.MigrationSplit) { r.Units[0], r.Units[1] = r.Units[1], r.Units[0] },
 			"unit 1 of the split of an encoded body differs from the unit it encodes"},
 		{"another SQL text", func(r *protocol.MigrationSplit) { r.Units[0].Sql = "INSERT INTO users VALUES (2)" },
