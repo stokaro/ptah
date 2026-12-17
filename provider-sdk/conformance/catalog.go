@@ -30,6 +30,7 @@ const (
 	checkContextCredential = "database-context.credentials"
 	checkModels            = "models.recorded"
 	checkMigrationFormats  = "migrations.formats"
+	checkFileUnits         = "migrations.file-units"
 	checkCalls             = "calls"
 	checkOpen              = "live.open"
 	checkClose             = "live.close"
@@ -66,6 +67,8 @@ func Checks() []CheckInfo {
 		{ID: checkContextCredential, Summary: "Resolving the database context of the credential address returns nothing that quotes the canary."},
 		{ID: checkModels, Summary: "Every recorded model identity still reads, as a model the provider describes or as a predecessor one names."},
 		{ID: checkMigrationFormats, Summary: "Each declared migration format encodes a file of no units, in each direction, to the same valid body each time, and the split of that body holds no unit."},
+		{ID: checkFileUnits, Summary: "Each configured Render call, sent in the FILE form to an engine that lists render.file-units, answers within the contract, " +
+			"and its units encode in each declared format and direction and split back unchanged, or the render refuses a change by name."},
 		{ID: checkCalls, Summary: "An offline call answers within the contract: a reply the SDK's validator accepts under every host profile and the same reply each time, " +
 			"or the refusal the call expects. An encoded migration body splits back into the units it encodes."},
 		{ID: checkOpen, Summary: "Opening the address returns a valid session under every host profile.", Live: true},

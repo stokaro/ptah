@@ -83,7 +83,7 @@ uncommitted `go.work` file, and build with `GOWORK=off` before you push.
 The contract between a host and a provider has a version, major.minor.
 `provider.Revision` is the major, sent as `revision` in both directions of
 `Describe`. `provider.ContractMinor` is the minor this SDK speaks. This SDK
-speaks contract 26.8. Each released SDK speaks one contract:
+speaks contract 26.9. Each released SDK speaks one contract:
 
 | SDK release | Contract |
 | --- | --- |
@@ -283,8 +283,8 @@ does not oblige a peer to use it.
   `query.lexical-dollars`, `source.sql-statements`,
   `schema.index-storage-parameters`, `query.lexical-identifier-escapes`,
   `engine.rounding`, `engine.rounding-readings`,
-  `database.address-base-directory`, `source.hcl-numbers` and
-  `units.migration-format`. The
+  `database.address-base-directory`, `source.hcl-numbers`,
+  `units.migration-format` and `render.file-units`. The
   embedding store's calls, `PrepareCommonObjects`, `ReverseChanges` and
   `ReportValues` are new, and each
   comes with an addition to `Engine`, so a host lists the feature to receive
@@ -338,7 +338,7 @@ this SDK, and a host of this SDK against a provider of contract 25.0.
 | `Open` | A session handle for the requested engine, identifier rules, and established server capabilities. Credentials belong in this request, never in process arguments. |
 | `Close` | Release one session. Repeated closes succeed. |
 | `Inspect` | A complete snapshot with explicit dispositions for observed fields. Incomplete state is an error, never an empty database. |
-| `Render` | One executable unit for every input change, in input order, or, in the `TEXT` form, a refusal of a change without a text form. A refused batch exposes no executable prefix. |
+| `Render` | One executable unit for every input change, in input order, or, in the `TEXT` or `FILE` form, a refusal of a change without a unit of that form. A refused batch exposes no executable prefix. |
 | `AnalyzeSQL` | Complete owner-defined statement boundaries, tokens, and explicit safety dispositions. Unsupported syntax refuses the whole batch. |
 | `DecodeSource` | Complete offline interpretation of captured extension fragments, frozen model scope, and original source traces. Under `source.sql-table-clauses` a fragment may be a claimed clause of a SQL document. |
 | `EncodeSource` | Offline: every value written once by claimed syntax parts, with no position, or reported as one loss. |
@@ -1003,6 +1003,14 @@ The offline part needs no database. It checks:
   encodes in each direction to a body the SDK's validator accepts, the same
   body each time and from a second process, and that the split of that body
   holds no unit (`migrations.formats`);
+- with `Config.Calls`, for each `Render` call that is not refused and whose
+  engine lists `render.file-units`, that the call sent again in the `FILE`
+  form answers as a configured call must, and that its units encode in each
+  format the engine declares, in each direction, and split back unchanged. A
+  refusal to encode one of them fails the check, since a file holds every
+  unit the `FILE` form renders. A render that refuses a change by name passes,
+  and when every one refuses, the result's detail says that no file was
+  encoded (`migrations.file-units`);
 - with `Config.Models`, that every desired and observed model identity an
   earlier release described, as `ModelIdentities` returns them, is still a
   model the provider describes or a predecessor one names;
@@ -2083,8 +2091,13 @@ mode, not a word of one dialect: an engine without one refuses it. Rendering is
 deterministic, so a saved plan and a migration file cannot disagree about a
 row. A native unit must name the write's table as its owner; text units are
 the owner's promise. Execution uses `Execute` and the transaction service as
-for any other unit. A migration file accepts text units only, which a host asks
-for with the `TEXT` form (see [Text units](#text-units)).
+for any other unit.
+
+A migration file in the SQL form accepts text units only, which a host asks for
+with the `TEXT` form (see [Text units](#text-units)). A file of a format the
+engine declares holds native units too (see
+[Migration formats](#migration-formats)). `RenderRowWritesRequest.form` has no
+`FILE` form.
 
 The seed service acts on live sessions. The host discovers files, computes the
 checksum, selects them by environment and applies the protected-table check
@@ -2760,11 +2773,14 @@ or `RenderRowWritesRequest.form` set to `TEXT`. Every unit of the reply is then
 from a file, with no envelope and no session state. A change the engine performs
 only through a native call refuses the whole batch with `RenderResult.refusal`,
 the reason `NO_TEXT_FORM`, a change of the request and one line of text, and no
-unit. `Render` sets a refusal only in the `TEXT` form.
+unit. `Render` sets a refusal only in the `TEXT` form, with `NO_TEXT_FORM`,
+and in the `FILE` form, with `NO_FILE_FORM` (see [File units](#file-units)).
 
 `render.text-units` is a two-way feature. The provider lists it, and so does
 each engine whose changes it can write as text. Without it the host sends the
-`ANY` form, which is the behavior of earlier minors.
+`ANY` form, which is the behavior of earlier minors. A migration file of a
+format the engine declares takes the units of the `FILE` form instead (see
+[File units](#file-units)); SQL text units stay under `TEXT`.
 
 ### Render omissions
 
@@ -4376,7 +4392,10 @@ the server version it was planned against, travels inside the native payload.
 The provider rechecks it when `Execute` runs the unit, and a precondition that
 no longer holds refuses the unit: `NOT_APPLIED` when it is the first unit of the
 request, and `PARTIAL` with the units before it otherwise. The contract has no
-separate precondition field.
+separate precondition field. A unit of a migration file binds no identity of
+the planned database's objects, since the file applies to any database at its
+version: the host renders a file's units in the `FILE` form, which
+[File units](#file-units) describes.
 
 Both transport boundaries refuse an encoding request without an engine, for a
 format the engine does not declare, without a direction, with a description of
@@ -4388,6 +4407,53 @@ with check assertions for a declared format; and a split unit with both `sql`
 and `native`, with `native` in the SQL form, or with an invalid envelope.
 `Server.Validate` refuses the feature without `Server.MigrationEncoder`, and the
 encoder without the feature.
+
+## File units
+
+[ADR 0126](../docs/adr/0126-an-engine-without-sql-owns-its-migration-files.md)
+defines `render.file-units`. A unit planned for `schema apply` or a saved plan
+may bind the objects of the planned database: a MongoDB unit that expects a
+collection's UUID is refused when the collection was dropped and created
+again, which is what such a plan needs. A versioned migration file applies to
+any database at its version, so its units name objects by name and expected
+definition and bind no identity. The `FILE` form of `RenderRequest.form` asks
+for those units: each unit's preconditions hold on any database at the plan's
+version, and a unit is SQL or native, as a file of a declared format holds it.
+A change the engine cannot write that way refuses the batch with
+`RenderResult.refusal`, the reason `NO_FILE_FORM`, the change's ID and one line
+of text, and no unit. `RenderRowWritesRequest.form` has no `FILE` form.
+
+The feature is two-way. A provider lists it beside `schema.render` and
+`units.migration-format`, and so does each engine whose migration formats hold
+its units; an engine that lists it lists `units.migration-format` too. A host
+that does not list both `units.migration-format` and `units.migration-split`
+receives neither the formats nor this feature. A host sends the `FILE` form
+only where it renders units for a migration file, and only when both sides
+list the feature; everywhere else it renders in the `ANY` form. A host of an
+earlier contract sends no `FILE` form and encodes the units of the `ANY` form,
+so a provider whose encoder refuses bound units sets its minimum contract to
+26.9.
+
+Each side keeps the [round trip](#migration-formats) exact:
+
+- `EncodeMigration` writes each unit as the request holds it and never
+  rewrites one. A unit the format cannot hold unchanged is a refusal that
+  names it.
+- A provider whose units bind object identities lists `render.file-units`, and
+  its encoder may refuse a unit that carries such a binding, naming it, rather
+  than write the unit without the binding.
+- The host renders a file's units in the `FILE` form, and sends
+  `EncodeMigration` the units that form returns.
+
+Both transport boundaries refuse the `FILE` form when the negotiated
+description does not list the feature for the provider and the request's
+engine, and a row write in the `FILE` form. They refuse a refusal in the `FILE`
+form with another reason than `NO_FILE_FORM`, beside units, in a complete
+reply, naming a change the request does not hold or without one line of text,
+and `NO_FILE_FORM` in any other form. `ValidateDescription` refuses the
+feature without `schema.render` or `units.migration-format`, and an engine
+that lists it without the provider's feature or its own
+`units.migration-format`.
 
 ## SQL scanning
 

@@ -27,8 +27,11 @@ type MigrationEncoder interface {
 	// EncodeMigration returns the complete body of one file of a format the
 	// engine declares, holding the request's units in order, or a refusal. A
 	// SplitMigration of the body in the same format returns units equal to
-	// the request's, in order; see [ValidateMigrationRoundTrip]. It runs
-	// nothing.
+	// the request's, in order; see [ValidateMigrationRoundTrip]. It never
+	// rewrites a unit: it refuses one it cannot write back unchanged, such
+	// as a unit bound to the identity of an object of the planned database,
+	// and names it. The FILE form of Render (RenderFileUnitsFeature) renders
+	// the units a file holds. It runs nothing.
 	EncodeMigration(context.Context, *protocol.EncodeMigrationRequest) (*protocol.EncodedMigration, error)
 }
 
@@ -90,12 +93,15 @@ func validateMigrationFormatEngine(description *protocol.Description, engine *pr
 
 // negotiateMigrationFormats removes the feature and every engine's formats
 // unless the host lists both MigrationFormatFeature and MigrationSplitFeature:
-// a format is read only through a split.
+// a format is read only through a split. RenderFileUnitsFeature goes with
+// them, since its units are written only in a declared format.
 func negotiateMigrationFormats(description *protocol.Description, hostFeatures []string) {
 	if slices.Contains(hostFeatures, MigrationFormatFeature) && slices.Contains(hostFeatures, MigrationSplitFeature) {
 		return
 	}
-	unlisted := func(feature string) bool { return feature == MigrationFormatFeature }
+	unlisted := func(feature string) bool {
+		return feature == MigrationFormatFeature || feature == RenderFileUnitsFeature
+	}
 	description.Features = slices.DeleteFunc(description.Features, unlisted)
 	for _, engine := range description.GetEngines() {
 		engine.Features = slices.DeleteFunc(engine.Features, unlisted)

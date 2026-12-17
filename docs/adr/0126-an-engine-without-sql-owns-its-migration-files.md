@@ -2,7 +2,7 @@
 
 Status: Proposed
 
-Contract: 26.8
+Contract: 26.8, 26.9
 
 Deciders: Ptah maintainers
 
@@ -177,3 +177,93 @@ precondition field.
 - **A host-side encoder that joins unit sources.** A planned unit has no
   source until it is written, and only the provider knows how its units
   combine into one file.
+
+## Units rendered for a migration file
+
+Contract: 26.9
+
+### Context
+
+A provider plans a change with the preconditions the planned database gives
+it. MongoDB binds a unit to a collection's UUID, and that is right for
+`schema apply` and a saved plan: both must be refused when the collection was
+dropped and created again since the plan was made. A versioned migration file
+applies to any database at its version, so its units check an object by its
+name and its expected definition, never by an identity the source database
+gave it.
+
+Nothing in a render request says the units are for a file. A provider that
+binds identities could only remove the binding inside `EncodeMigration`, and
+then the split of the body differs from the units the request carries, which
+is what `provider.ValidateMigrationRoundTrip` refuses.
+
+### Decision
+
+`RenderRequest.Form` gains `FILE`. It asks for the units a migration file of a
+format the engine declares holds: each unit's preconditions hold on any
+database at the plan's version, with no binding to the identities of the
+planned database's objects. A unit of the form is SQL or native, as a unit of
+a declared format is. SQL text units for the SQL form stay under `TEXT`, and
+`RenderRowWritesRequest.form` has no `FILE` form.
+
+`FILE` is a new value of an existing enum, so it is negotiated under the
+two-way feature `render.file-units`. The provider lists it beside
+`schema.render` and `units.migration-format`, and so does each engine whose
+formats hold its units; such an engine lists `units.migration-format` too. A
+host that does not list both `units.migration-format` and
+`units.migration-split` receives neither the formats nor the feature. The host
+sends `FILE` only when both sides list the feature, and only where it renders
+units for a migration file: `migrations generate`, in the host change that
+follows. Every other render keeps the `ANY` form.
+
+A provider that lists the feature renders `FILE` units, or refuses the batch
+with a `RenderRefusal` of the reason `NO_FILE_FORM` that names the change it
+cannot make portable, on one line, with no unit. The validators on both
+transport boundaries hold the reply to that shape, as they hold a `TEXT`
+refusal to `NO_TEXT_FORM`.
+
+The round-trip law does not change. These obligations keep it exact:
+
+- `EncodeMigration` never rewrites a unit. It writes each unit as the request
+  holds it, or refuses one it cannot write back unchanged and names it.
+- A provider that binds units to object identities lists `render.file-units`.
+  Its encoder may refuse a unit that carries such a binding, and names it,
+  rather than write the unit without the binding.
+- The host renders the units of a migration file with `FILE`, and sends
+  `EncodeMigration` the units that form returns.
+
+The conformance check `migrations.file-units` holds a provider to them: for
+each configured `Render` call whose engine lists the feature, it renders the
+call again in the `FILE` form, requires a reply that passes the validator and
+is the same each time, and encodes the units in each declared format and
+direction and splits them back. An encoder that refuses a `FILE` unit fails
+the check, and so does a split that differs from the encoded units. A render
+that refuses a change by name passes. The test provider
+`provider-sdk/integration/testdata/sdk-native-only` binds a resize or a drop
+to a collection's UUID in the `ANY` form, leaves the UUID out in the `FILE`
+form, and refuses to encode a unit that carries one.
+
+### Consequences
+
+- A file written from `FILE` units applies to every database at its version,
+  and a plan for `schema apply` keeps the bindings that refuse a recreated
+  object.
+- A host of contract 26.8 sends no `FILE` form and encodes the units of the
+  `ANY` form, which an encoder that refuses bound units refuses. A provider
+  that needs the form to write its files sets its minimum contract to 26.9.
+  Pre-v1, so no compatibility is owed.
+- The host change that follows lists the feature and sends `FILE` from
+  `migrations generate` when the provider lists it.
+
+### Alternatives considered
+
+- **Remove the binding inside `EncodeMigration`.** It needs no new field, but
+  the body no longer splits into the units the request carried, so the law
+  fails and nothing can tell a lossy encoder from a correct one.
+- **Weaken the law to compare a portable projection.** The host cannot compute
+  a projection of a native payload, so the law would become whatever the
+  provider says, and the conformance suite could not check it.
+- **Reuse `TEXT`.** `TEXT` asks for SQL statements; an engine without SQL has
+  none, and an engine with SQL needs its text form for the SQL form.
+- **A render call of its own for files.** It would repeat the request, its
+  validation and its negotiation to carry one value the form already carries.

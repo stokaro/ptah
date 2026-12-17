@@ -84,7 +84,13 @@ func nativeChange(value *protocol.NormalizedValue) *protocol.Change {
 // renderCollections renders operations into the units Execute runs.
 func renderCollections(c *qt.C, client *transport.Client, values ...*protocol.NormalizedValue) []*protocol.Unit {
 	c.Helper()
-	request := &protocol.RenderRequest{Engine: documentEngine}
+	return renderForm(c, client, protocol.RenderRequest_ANY, values...)
+}
+
+// renderForm renders operations in form.
+func renderForm(c *qt.C, client *transport.Client, form protocol.RenderRequest_Form, values ...*protocol.NormalizedValue) []*protocol.Unit {
+	c.Helper()
+	request := &protocol.RenderRequest{Engine: documentEngine, Form: form}
 	for _, value := range values {
 		request.Changes = append(request.Changes, nativeChange(value))
 	}
@@ -126,6 +132,7 @@ func TestNativeOnlyEngineDescription(t *testing.T) {
 	c.Assert(description.GetFeatures(), qt.Not(qt.Contains), provider.ColumnsFeature)
 	c.Assert(engine.GetFeatures(), qt.Contains, provider.HCLNumbersFeature)
 	c.Assert(engine.GetFeatures(), qt.Contains, provider.MigrationFormatFeature)
+	c.Assert(engine.GetFeatures(), qt.Contains, provider.RenderFileUnitsFeature)
 	c.Assert(engine.GetMigrationFormats(), qt.HasLen, 1)
 	c.Assert(engine.GetMigrationFormats()[0].GetExtension(), qt.Equals, "fixture.json")
 	c.Assert(engine.GetHclSource().GetBlocks(), qt.HasLen, 1)
@@ -282,6 +289,97 @@ func TestNativeOnlyEngineMigrationFiles_FailurePath(t *testing.T) {
 	c.Assert(split.GetRefusal().GetReason(), qt.Equals, "the document engine reads fixture.json files only")
 }
 
+// boundOperations are a resize and a drop of items planned against the
+// collection instance uuid.
+func boundOperations(c *qt.C, client *transport.Client, uuid string) []*protocol.NormalizedValue {
+	c.Helper()
+	return []*protocol.NormalizedValue{
+		collectionOperation(c, client, "resize", "items", `{"op":"resize","capacity":20,"uuid":"`+uuid+`"}`),
+		collectionOperation(c, client, "drop", "items", `{"op":"drop","uuid":"`+uuid+`"}`),
+	}
+}
+
+// createItems creates the collection items in a new store, and returns the
+// session and the UUID the store gave the collection.
+func createItems(c *qt.C, client *transport.Client) (*protocol.Session, string) {
+	c.Helper()
+	session, err := client.Open(c.Context(), &protocol.OpenRequest{Engine: documentEngine, Address: documentAddress(c)})
+	c.Assert(err, qt.IsNil)
+	create := renderCollections(c, client, collectionOperation(c, client, "create", "items", `{"op":"create","capacity":10}`))
+	created, err := client.Execute(c.Context(), &protocol.ExecuteRequest{SessionId: session.GetId(), RequestId: "create", Units: create})
+	c.Assert(err, qt.IsNil)
+	c.Assert(created.GetOutcome(), qt.Equals, protocol.Execution_APPLIED)
+	return session, inspectCollections(c, client, session)["items"].UUID
+}
+
+// The FILE form renders the units without the UUID the ANY form keeps, and
+// those units encode and split back unchanged.
+func TestNativeOnlyEngineRendersFileUnits(t *testing.T) {
+	c := qt.New(t)
+	client := start(c, documentOptions(c, provider.TwoWayFeatures()))
+	operations := boundOperations(c, client, "planned-instance")
+
+	bound := renderForm(c, client, protocol.RenderRequest_ANY, operations...)
+	file := renderForm(c, client, protocol.RenderRequest_FILE, operations...)
+	request := &protocol.EncodeMigrationRequest{Engine: documentEngine, Format: "fixture.json", Direction: protocol.EncodeMigrationRequest_UP,
+		Description: "drop items", Units: file}
+	encoded, err := client.EncodeMigration(c.Context(), request)
+	c.Assert(err, qt.IsNil)
+	split, err := client.SplitMigration(c.Context(), &protocol.SplitMigrationRequest{Engine: documentEngine, Format: "fixture.json", Body: encoded.GetBody()})
+	c.Assert(err, qt.IsNil)
+
+	c.Assert(string(bound[0].GetNative().GetPayload()), qt.Equals, `{"op":"resize","capacity":20,"uuid":"planned-instance"}`)
+	c.Assert(string(bound[1].GetNative().GetPayload()), qt.Equals, `{"op":"drop","uuid":"planned-instance"}`)
+	c.Assert(string(file[0].GetNative().GetPayload()), qt.Equals, `{"op":"resize","capacity":20}`)
+	c.Assert(string(file[1].GetNative().GetPayload()), qt.Equals, `{"op":"drop"}`)
+	c.Assert(encoded.GetRefusal(), qt.IsNil)
+	c.Assert(provider.ValidateMigrationRoundTrip(request, split), qt.IsNil)
+}
+
+// A unit of the ANY form applies only to the instance it was planned
+// against. The same change, rendered in the FILE form and read back from its
+// file, applies to the collection of that name in another store too.
+func TestNativeOnlyEngineFileUnitsApplyToAnotherDatabase(t *testing.T) {
+	c := qt.New(t)
+	client := start(c, documentOptions(c, provider.TwoWayFeatures()))
+	_, planned := createItems(c, client)
+	other, _ := createItems(c, client)
+	resize := boundOperations(c, client, planned)[:1]
+	encoded, err := client.EncodeMigration(c.Context(), &protocol.EncodeMigrationRequest{Engine: documentEngine, Format: "fixture.json",
+		Direction: protocol.EncodeMigrationRequest_UP, Units: renderForm(c, client, protocol.RenderRequest_FILE, resize...)})
+	c.Assert(err, qt.IsNil)
+	split, err := client.SplitMigration(c.Context(), &protocol.SplitMigrationRequest{Engine: documentEngine, Format: "fixture.json", Body: encoded.GetBody()})
+	c.Assert(err, qt.IsNil)
+	fromFile := []*protocol.Unit{{ChangeId: "resize", Body: &protocol.Unit_Native{Native: split.GetUnits()[0].GetNative()}}}
+
+	refused, err := client.Execute(c.Context(), &protocol.ExecuteRequest{SessionId: other.GetId(), RequestId: "bound",
+		Units: renderForm(c, client, protocol.RenderRequest_ANY, resize...)})
+	var executionError *provider.ExecutionError
+	c.Assert(err, qt.ErrorAs, &executionError)
+	c.Assert(refused.GetOutcome(), qt.Equals, protocol.Execution_NOT_APPLIED)
+	applied, err := client.Execute(c.Context(), &protocol.ExecuteRequest{SessionId: other.GetId(), RequestId: "file", Units: fromFile})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(applied.GetOutcome(), qt.Equals, protocol.Execution_APPLIED)
+	c.Assert(inspectCollections(c, client, other)["items"].Capacity, qt.Equals, int64(20))
+}
+
+// The encoder refuses a unit bound to a collection instance, and names it,
+// rather than write the unit without its UUID.
+func TestNativeOnlyEngineMigrationFilesRefuseABoundUnit(t *testing.T) {
+	c := qt.New(t)
+	client := start(c, documentOptions(c, provider.TwoWayFeatures()))
+	bound := renderForm(c, client, protocol.RenderRequest_ANY, boundOperations(c, client, "planned-instance")...)
+
+	encoded, err := client.EncodeMigration(c.Context(), &protocol.EncodeMigrationRequest{Engine: documentEngine, Format: "fixture.json",
+		Direction: protocol.EncodeMigrationRequest_UP, Units: bound})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(encoded.GetBody(), qt.Equals, "")
+	c.Assert(encoded.GetRefusal().GetChangeId(), qt.Equals, "resize")
+	c.Assert(encoded.GetRefusal().GetReason(), qt.Equals, "the unit is bound to the collection instance it was planned against; render it in the FILE form")
+}
+
 // The file names a collection by its schema and name alone, so a unit whose
 // owner carries more is refused rather than written without it.
 func TestNativeOnlyEngineMigrationFilesRefuseAWiderOwner(t *testing.T) {
@@ -311,8 +409,9 @@ func TestNativeOnlyEngineMigrationFilesRefuseAWiderOwner(t *testing.T) {
 }
 
 // A host that does not list source.hcl-numbers and units.migration-format
-// receives no NUMBER claim and no migration format, and the client refuses
-// EncodeMigration before it reaches the provider.
+// receives no NUMBER claim, no migration format and no FILE form, and the
+// client refuses EncodeMigration and a FILE render before they reach the
+// provider.
 func TestNativeOnlyEngineWithoutTheHostsFeatures(t *testing.T) {
 	c := qt.New(t)
 	features := slices.DeleteFunc(provider.TwoWayFeatures(), func(feature string) bool {
@@ -329,18 +428,25 @@ func TestNativeOnlyEngineWithoutTheHostsFeatures(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
 	c.Assert(err, qt.ErrorMatches, `.*the feature was not negotiated`)
 	c.Assert(encoded, qt.IsNil)
+	c.Assert(engine.GetFeatures(), qt.Not(qt.Contains), provider.RenderFileUnitsFeature)
+	rendered, err := client.Render(c.Context(), &protocol.RenderRequest{Engine: documentEngine, Form: protocol.RenderRequest_FILE})
+	c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
+	c.Assert(err, qt.ErrorMatches, `.*render\.file-units was not negotiated`)
+	c.Assert(rendered, qt.IsNil)
 }
 
 // documentConformance checks the program offline and against a store file:
-// a decoded HCL number and an encoded file as offline calls, a collection
-// created and dropped as the live change, and a drop that expects another
-// instance as the refused unit.
+// a decoded HCL number, a render of units bound to a collection instance,
+// which the suite also renders in the FILE form and writes as a file, and an
+// encoded file as offline calls, a collection created and dropped as the live
+// change, and a drop that expects another instance as the refused unit.
 func documentConformance(c *qt.C) conformance.Config {
 	c.Helper()
 	options := documentOptions(c, provider.TwoWayFeatures())
 	client := start(c, options)
 	create := collectionOperation(c, client, "create", "conformance", `{"op":"create","capacity":5}`)
 	drop := collectionOperation(c, client, "drop", "conformance", `{"op":"drop"}`)
+	resize := collectionOperation(c, client, "resize", "conformance", `{"op":"resize","capacity":6,"uuid":"planned-instance"}`)
 	stale := renderCollections(c, client, collectionOperation(c, client, "stale", "conformance", `{"op":"drop","uuid":"another-instance"}`))
 	return conformance.Config{
 		Target:           conformance.Executable(options.Executable, options.SHA256),
@@ -348,6 +454,7 @@ func documentConformance(c *qt.C) conformance.Config {
 		RequiredFeatures: fixtureRequiredFeatures(),
 		Calls: []conformance.Call{
 			{Name: "decode-number", Request: collectionDocument(c, client, "1e3")},
+			{Name: "render-bound", Request: &protocol.RenderRequest{Engine: documentEngine, Changes: []*protocol.Change{nativeChange(create), nativeChange(resize)}}},
 			{Name: "encode-create", Request: &protocol.EncodeMigrationRequest{Engine: documentEngine, Format: "fixture.json",
 				Direction: protocol.EncodeMigrationRequest_UP, Description: "create", Units: renderCollections(c, client, create)}},
 		},
@@ -371,7 +478,8 @@ func TestConformanceOfTheNativeOnlyProvider(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(report.Err(), qt.IsNil)
 	outcomes := statuses(report)
-	for _, id := range []string{"migrations.formats", "calls.decode-number", "calls.encode-create", "live.changes.collection", "live.refused", "live.transactions"} {
+	for _, id := range []string{"migrations.formats", "migrations.file-units", "calls.decode-number", "calls.render-bound", "calls.encode-create",
+		"live.changes.collection", "live.refused", "live.transactions"} {
 		c.Assert(outcomes[id], qt.Equals, conformance.Passed, qt.Commentf("%s", id))
 	}
 }

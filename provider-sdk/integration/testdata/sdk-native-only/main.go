@@ -3,8 +3,10 @@
 // describes no table and lists no sql.analyze. It reads collections from HCL
 // with a number attribute, inspects and renders them as native values,
 // executes native units, and keeps its versioned migrations in a format of its
-// own, fixture.json. The store is a JSON file at the address's path, so two
-// processes read one database.
+// own, fixture.json. A unit binds the collection instance it was planned
+// against by its UUID; the FILE form renders units without it, which a file
+// holds. The store is a JSON file at the address's path, so two processes read
+// one database.
 package main
 
 import (
@@ -67,7 +69,7 @@ func identifierRules() *protocol.IdentifierRules {
 
 func description() *protocol.Description {
 	engineFeatures := []string{provider.HCLSourceFeature, provider.HCLNumbersFeature, provider.TransactionsFeature, provider.HistoryFeature,
-		provider.MigrationSplitFeature, provider.MigrationFormatFeature}
+		provider.MigrationSplitFeature, provider.MigrationFormatFeature, provider.RenderFileUnitsFeature}
 	features := append([]string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature, provider.NormalizeValuesFeature,
 		provider.DecodeSourceFeature}, engineFeatures...)
 	return &protocol.Description{Revision: provider.Revision, ProviderId: providerID, Version: "1.0.0", SemanticIdentity: "document-1", Features: features,

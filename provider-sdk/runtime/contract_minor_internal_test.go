@@ -326,7 +326,7 @@ func TestTextUnitsConformance_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `.*incomplete render`)
 	peer.canned = &protocol.RenderResult{Complete: true, Refusal: refusal, Units: []*protocol.Unit{{ChangeId: "view", Body: &protocol.Unit_Sql{Sql: "STATEMENT view;"}}}}
 	_, err = client.Render(c.Context(), request)
-	c.Assert(err, qt.ErrorMatches, `.*a schema render refuses only in the TEXT form`)
+	c.Assert(err, qt.ErrorMatches, `.*a schema render refuses only in the TEXT and FILE forms`)
 }
 
 func minorEncode() *protocol.EncodeSourceRequest {
