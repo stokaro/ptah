@@ -33,8 +33,8 @@ func warningLines(stderr string) []string {
 // the record leaves the export without a word.
 func TestProviderInspectHCL_ReportsARecordItCannotCarry_HappyPath(t *testing.T) {
 	// The object is named by its database, which the path quotes again.
-	const object, quoted = `example\.org/fixture/legacy \[database=".+database\.db"; namespace=\[\]\] audit`,
-		`example\.org/fixture/legacy \[database=\\".+database\.db\\"; namespace=\[\]\] audit`
+	const object, quoted = `example\.org/fixture/legacy \[database=".+database\.db"\] audit`,
+		`example\.org/fixture/legacy \[database=\\".+database\.db\\"\] audit`
 	for _, test := range []struct {
 		name        string
 		environment []string

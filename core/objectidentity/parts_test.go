@@ -102,3 +102,29 @@ func TestPartsJSONRefusesInvalidShapeWithoutChangingValue(t *testing.T) {
 		})
 	}
 }
+
+// Path labels the database and the namespace path of an identity, each where
+// it is present and neither where it is absent, so an object a provider names
+// by its path alone carries no empty database.
+func TestIDPathLabelsThePartsPresent(t *testing.T) {
+	app := objectidentity.Part{Source: "app", Normalized: "app"}
+	for _, test := range []struct {
+		name      string
+		database  objectidentity.Part
+		namespace objectidentity.Parts
+		want      string
+	}{
+		{name: "a database and a path", database: app, namespace: identityParts("users"), want: `[database="app"; namespace=["users"]] email_1`},
+		{name: "a path alone", namespace: identityParts("users"), want: `[namespace=["users"]] email_1`},
+		{name: "a database alone", database: app, want: `[database="app"] email_1`},
+		{name: "neither", want: `email_1`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			id := objectidentity.ID{Kind: "example.org/index", Database: test.database, Namespace: test.namespace,
+				Name: objectidentity.Part{Source: "email_1", Normalized: "email_1"}}
+			c.Assert(id.Path(), qt.Equals, test.want)
+			c.Assert(id.String(), qt.Equals, "example.org/index "+test.want)
+		})
+	}
+}

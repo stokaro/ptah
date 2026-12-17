@@ -1557,7 +1557,10 @@ plan as text, the confirmation output shows each operation as that statement,
 the one a migration file holds; the apply still runs the native operation.
 Otherwise it shows the operation's kind, subject, and captured impact and
 access assessments. A conflicting transaction requirement refuses the whole
-plan before any operation runs.
+plan before any operation runs. The subject shows the database and the
+namespace path the object's identity has, and leaves out one it does not have:
+an index a provider names by its collection alone reads
+`[namespace=["users"]] email_1`.
 
 Ptah sends every planning service it calls each table of the plan with its
 captured state. A service that plans no table's settings can set `tables` to
