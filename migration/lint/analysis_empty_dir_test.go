@@ -50,6 +50,23 @@ func TestAnalyzeFS_EmptyDirectoryFailurePathOnNativeProfile(t *testing.T) {
 	c.Assert(analysis.Files(), qt.HasLen, 0)
 }
 
+// A directory of migrations in a native format holds nothing lint reads, and
+// the refusal names the files rather than calling the directory empty.
+func TestAnalyzeFS_NativeOnlyDirectoryFailurePath(t *testing.T) {
+	c := qt.New(t)
+	fsys := fixture(map[string]string{
+		"0000000001_init.up.docfix.json":   "{}\n",
+		"0000000001_init.down.docfix.json": "{}\n",
+		"README.md":                        "not a migration\n",
+	})
+
+	analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), fsys, lint.Options{})
+
+	c.Assert(err, qt.ErrorMatches, `no \*\.sql migration files found: lint reads SQL migrations, and the directory holds `+
+		`migrations of a native format only: 0000000001_init\.down\.docfix\.json, 0000000001_init\.up\.docfix\.json`)
+	c.Assert(analysis.Files(), qt.HasLen, 0)
+}
+
 // A directory that is NOT empty still reaches the analyzer on the Atlas
 // profile, so the relaxation above cannot be widened into "the Atlas profile
 // never fails".

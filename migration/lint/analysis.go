@@ -58,7 +58,29 @@ func loadAnalyzableSources(
 	if profile == CompatibilityProfileAtlas && errors.Is(err, errNoSQLMigrationFiles) {
 		return make(sqlSources), nil, nil
 	}
+	if errors.Is(err, errNoSQLMigrationFiles) {
+		if native := nativeMigrationNames(fsys); len(native) != 0 {
+			return nil, nil, fmt.Errorf("%w: lint reads SQL migrations, and the directory holds migrations of a native format only: %s",
+				err, strings.Join(native, ", "))
+		}
+	}
 	return nil, nil, err
+}
+
+// nativeMigrationNames returns the files of fsys with the shape of a
+// migration in a native format, sorted, by the predicate discovery reads.
+func nativeMigrationNames(fsys fs.FS) []string {
+	var names []string
+	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr == nil && !d.IsDir() {
+			if _, err := migrationfile.ParseNativeFileName(path.Base(p)); err == nil {
+				names = append(names, p)
+			}
+		}
+		return nil
+	})
+	sort.Strings(names)
+	return names
 }
 
 // CompatibilityProfile selects command-surface-specific lint semantics.
@@ -1082,6 +1104,12 @@ func splitFiles(ctx context.Context, runtime lintext.Runtime, dialect string, fi
 		return splitOutcome{files: split, declined: annotated.Declined}, nil
 	}
 	result, err := runtime.SplitStatements(ctx, lintext.SplitRequest{Target: dialect, Sources: sources})
+	// The rules of dialect resolved before the split, so the target is
+	// registered, and an unsupported dialect here is a target that splits no
+	// SQL: an engine whose changes are not statements.
+	if errors.Is(err, ptaherr.ErrUnsupportedDialect) {
+		return splitOutcome{}, fmt.Errorf("lint reads SQL statements, and the %s engine splits none: %w", dialect, err)
+	}
 	if err != nil {
 		return splitOutcome{}, fmt.Errorf("split the statements for %s: %w", dialect, err)
 	}
