@@ -245,6 +245,34 @@ func classifyNativeFiles(candidates []string, reading Reading) nativeClassificat
 	return classified
 }
 
+// NativeFileNames returns the files of fsys, sorted, that the reading reads as
+// migrations of a native format or refuses for their names: every file of a
+// native format, declared or not, and every top-level name that comes close to
+// a migration file's name and that no grammar reads. In a directory Atlas
+// governs it returns the native files at the top level alone, which is all
+// Atlas reads. A leftover copy and a test document are never among them.
+//
+// It is for a reader of SQL alone, such as lint, which cannot judge these
+// files and refuses the directory by their names rather than pass it. It
+// returns the walk's error, and no names, for a directory it cannot read.
+func (r Reading) NativeFileNames(fsys fs.FS) ([]string, error) {
+	format, err := normalizeDirFormat(r.Format)
+	if err != nil {
+		return nil, err
+	}
+	walk, err := walkSQLFiles(fsys)
+	if err != nil {
+		return nil, err
+	}
+	classified := classifyNativeFiles(walk.nativeCandidates, r)
+	names := classified.topLevelParsed()
+	if !walk.atlasGoverned(format) {
+		names = append(slices.Clone(classified.parsed), classified.nearMisses...)
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
 // topLevelParsed returns the parsed files at the top level of the directory,
 // the only ones an Atlas-format directory reads.
 func (c nativeClassification) topLevelParsed() []string {

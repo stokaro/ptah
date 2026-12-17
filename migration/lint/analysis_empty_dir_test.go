@@ -50,21 +50,44 @@ func TestAnalyzeFS_EmptyDirectoryFailurePathOnNativeProfile(t *testing.T) {
 	c.Assert(analysis.Files(), qt.HasLen, 0)
 }
 
-// A directory of migrations in a native format holds nothing lint reads, and
-// the refusal names the files rather than calling the directory empty.
-func TestAnalyzeFS_NativeOnlyDirectoryFailurePath(t *testing.T) {
-	c := qt.New(t)
-	fsys := fixture(map[string]string{
-		"0000000001_init.up.docfix.json":   "{}\n",
-		"0000000001_init.down.docfix.json": "{}\n",
-		"README.md":                        "not a migration\n",
-	})
+// TestAnalyzeFS_NativeFilesFailurePath refuses a directory that holds a
+// migration of a native format, or a name that comes close to one, by their
+// names, alone or beside SQL migrations: lint reads SQL and cannot judge them,
+// and a run of a SQL engine refuses the directory for them. A leftover copy of
+// a SQL migration is no such file.
+func TestAnalyzeFS_NativeFilesFailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{name: "native files alone", files: map[string]string{
+			"0000000001_init.up.docfix.json":   "{}\n",
+			"0000000001_init.down.docfix.json": "{}\n",
+			"README.md":                        "not a migration\n",
+		}, want: `0000000001_init\.down\.docfix\.json, 0000000001_init\.up\.docfix\.json`},
+		{name: "a native file beside SQL", files: map[string]string{
+			"0000000001_init.up.sql":         "CREATE TABLE t (id int);\n",
+			"0000000001_init.down.sql":       "DROP TABLE t;\n",
+			"0000000001_init.up.sql.orig":    "CREATE TABLE t (id bigint);\n",
+			"0000000002_seed.up.docfix.json": "{}\n",
+		}, want: `0000000002_seed\.up\.docfix\.json`},
+		{name: "a near miss beside SQL", files: map[string]string{
+			"0000000001_init.up.sql":   "CREATE TABLE t (id int);\n",
+			"0000000001_init.down.sql": "DROP TABLE t;\n",
+			"1_users.UP.json":          "{}\n",
+		}, want: `1_users\.UP\.json`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
 
-	analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), fsys, lint.Options{})
+			analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), fixture(test.files), lint.Options{})
 
-	c.Assert(err, qt.ErrorMatches, `no \*\.sql migration files found: lint reads SQL migrations, and the directory holds `+
-		`migrations of a native format only: 0000000001_init\.down\.docfix\.json, 0000000001_init\.up\.docfix\.json`)
-	c.Assert(analysis.Files(), qt.HasLen, 0)
+			c.Assert(err, qt.ErrorMatches, `lint reads SQL migrations and cannot judge a migration file of a native format, `+
+				`or a name that comes close to one: `+test.want)
+			c.Assert(analysis.Files(), qt.HasLen, 0)
+		})
+	}
 }
 
 // A directory that is NOT empty still reaches the analyzer on the Atlas

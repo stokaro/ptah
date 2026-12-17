@@ -383,3 +383,40 @@ func TestReadingDiscover_FailurePath_RefusesTwoFormatsInOneMigration(t *testing.
 		c.Assert(files, qt.IsNil)
 	})
 }
+
+// TestReadingNativeFileNames names the files a reading reads as native
+// migrations or refuses for their names, sorted: in a Ptah-format directory
+// every native file and every top-level near miss, and in an Atlas-format one
+// the native files at its top level alone. Leftover copies, test documents and
+// files that are no migration are never named.
+func TestReadingNativeFileNames(t *testing.T) {
+	fsys := fstest.MapFS{
+		"0000000001_init.up.sql":                mapFile("SELECT 1;"),
+		"0000000001_init.up.sql.orig":           mapFile("SELECT 2;"),
+		"0000000002_more.up.docfix.json":        mapFile("{}"),
+		"seed/0000000003_users.up.csv":          mapFile("id\n"),
+		"0000000004_b.UP.docfix.json":           mapFile("{}"),
+		"templates/0000000005_c.UP.docfix.json": mapFile("{}"),
+		"0000000006_case.up.yaml":               mapFile("cases: []"),
+		"README.md":                             mapFile("notes"),
+	}
+	for _, test := range []struct {
+		name    string
+		reading migrationfile.Reading
+		want    []string
+	}{
+		{name: "the Ptah format", reading: migrationfile.Reading{Format: migrationfile.DirFormatPtah},
+			want: []string{"0000000002_more.up.docfix.json", "0000000004_b.UP.docfix.json", "seed/0000000003_users.up.csv"}},
+		{name: "the Atlas format", reading: migrationfile.Reading{Format: migrationfile.DirFormatAtlas},
+			want: []string{"0000000002_more.up.docfix.json"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			names, err := test.reading.NativeFileNames(fsys)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(names, qt.DeepEquals, test.want)
+		})
+	}
+}

@@ -47,10 +47,28 @@ var errNoSQLMigrationFiles = errors.New("no *.sql migration files found")
 // nothing to analyze reports success for work never done. The Atlas surface
 // cannot afford that reading, because its verb runs in a repository's CI
 // before the first migration exists (stokaro/ptah#1241, adjacent to item 7).
+//
+// The native profile also refuses a directory that holds a migration of a
+// native format, or a name that comes close to one, beside its SQL or alone:
+// lint reads SQL and cannot judge such a file, and a run refuses the directory
+// unless its engine declares the format, so passing it would report a
+// directory lint never read in full. The Atlas surface reads the SQL files the
+// community binary reads and is left as it is.
 func loadAnalyzableSources(
 	fsys fs.FS,
+	format migrationfile.DirFormat,
 	profile CompatibilityProfile,
 ) (sqlSources, []string, error) {
+	if profile != CompatibilityProfileAtlas {
+		native, err := migrationfile.Reading{Format: format}.NativeFileNames(fsys)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(native) != 0 {
+			return nil, nil, fmt.Errorf("lint reads SQL migrations and cannot judge a migration file of a native format, "+
+				"or a name that comes close to one: %s", strings.Join(native, ", "))
+		}
+	}
 	sources, names, err := loadSQLSources(fsys)
 	if err == nil {
 		return sources, names, nil
@@ -58,29 +76,7 @@ func loadAnalyzableSources(
 	if profile == CompatibilityProfileAtlas && errors.Is(err, errNoSQLMigrationFiles) {
 		return make(sqlSources), nil, nil
 	}
-	if errors.Is(err, errNoSQLMigrationFiles) {
-		if native := nativeMigrationNames(fsys); len(native) != 0 {
-			return nil, nil, fmt.Errorf("%w: lint reads SQL migrations, and the directory holds migrations of a native format only: %s",
-				err, strings.Join(native, ", "))
-		}
-	}
 	return nil, nil, err
-}
-
-// nativeMigrationNames returns the files of fsys with the shape of a
-// migration in a native format, sorted, by the predicate discovery reads.
-func nativeMigrationNames(fsys fs.FS) []string {
-	var names []string
-	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr == nil && !d.IsDir() {
-			if _, err := migrationfile.ParseNativeFileName(path.Base(p)); err == nil {
-				names = append(names, p)
-			}
-		}
-		return nil
-	})
-	sort.Strings(names)
-	return names
 }
 
 // CompatibilityProfile selects command-surface-specific lint semantics.
@@ -663,7 +659,7 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 	if err != nil {
 		return Analysis{}, err
 	}
-	sources, names, err := loadAnalyzableSources(snapshot, opts.Compatibility)
+	sources, names, err := loadAnalyzableSources(snapshot, dirFormat, opts.Compatibility)
 	if err != nil {
 		return Analysis{}, err
 	}
