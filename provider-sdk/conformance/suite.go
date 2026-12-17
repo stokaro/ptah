@@ -395,6 +395,7 @@ func (r *run) checkAll(ctx context.Context) {
 	r.contextCredential(ctx)
 	r.models()
 	r.migrationFormats(ctx)
+	r.fileUnits(ctx)
 	r.calls(ctx)
 	r.live(ctx)
 	r.mu.Lock()

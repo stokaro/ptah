@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 
+	"google.golang.org/protobuf/proto"
+
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
 )
@@ -81,6 +83,93 @@ func (r *run) splitBack(ctx context.Context, request *protocol.EncodeMigrationRe
 		return []string{err.Error()}
 	}
 	return nil
+}
+
+// fileUnits checks the FILE form of each configured Render call that is not
+// refused and whose engine lists render.file-units, under a host that lists
+// every two-way feature. The call, sent again in the FILE form, must answer
+// within the contract as a configured call does. Its units, encoded in each
+// format the engine declares and in each direction, must encode and split
+// back unchanged: a migration file holds every unit the FILE form renders,
+// so a refusal to encode one fails. A render that refuses a change by name
+// leaves nothing to encode.
+func (r *run) fileUnits(ctx context.Context) {
+	var failures []string
+	checked := false
+	for _, call := range r.config.Calls {
+		render, isRender := call.Request.(*protocol.RenderRequest)
+		engine := fileUnitsEngine(r.all.description, render.GetEngine())
+		if !isRender || call.Refused || engine == nil {
+			continue
+		}
+		checked = true
+		failures = append(failures, prefixed("the FILE form of call "+call.Name, r.fileCall(ctx, engine, render))...)
+	}
+	if !checked {
+		r.add(checkFileUnits, NotApplicable, "no configured Render call names an engine that lists "+provider.RenderFileUnitsFeature)
+		return
+	}
+	r.result(checkFileUnits, failures)
+}
+
+// fileUnitsEngine returns the engine named id when the description lists
+// render.file-units for the provider and for it, and nil otherwise.
+func fileUnitsEngine(description *protocol.Description, id string) *protocol.Engine {
+	if !slices.Contains(description.GetFeatures(), provider.RenderFileUnitsFeature) {
+		return nil
+	}
+	for _, engine := range description.GetEngines() {
+		if engine.GetId() == id && slices.Contains(engine.GetFeatures(), provider.RenderFileUnitsFeature) {
+			return engine
+		}
+	}
+	return nil
+}
+
+// fileCall renders a configured Render call in the FILE form and writes its
+// units in each declared format and direction.
+func (r *run) fileCall(ctx context.Context, engine *protocol.Engine, render *protocol.RenderRequest) []string {
+	request := proto.CloneOf(render)
+	request.Form = protocol.RenderRequest_FILE
+	entry := offlineRPCFor(request)
+	failures := r.answered(ctx, entry, request, false, r.all, r.second)
+	if r.none != nil {
+		failures = append(failures, r.narrowed(ctx, entry, request, false, r.none)...)
+	}
+	if len(failures) != 0 {
+		return failures
+	}
+	rendered, err := invoke(ctx, r, r.all, "Render", r.all.client.Render, request)
+	if err != nil {
+		return []string{"Render refused the request: " + errorText(err)}
+	}
+	if rendered.GetRefusal() != nil {
+		return nil
+	}
+	for _, format := range engine.GetMigrationFormats() {
+		for _, direction := range []protocol.EncodeMigrationRequest_Direction{protocol.EncodeMigrationRequest_UP, protocol.EncodeMigrationRequest_DOWN} {
+			encode := &protocol.EncodeMigrationRequest{Engine: engine.GetId(), Format: format.GetExtension(), Direction: direction, Description: "conformance",
+				Units: rendered.GetUnits()}
+			failures = append(failures, r.fileEncoding(ctx, encode)...)
+		}
+	}
+	return failures
+}
+
+// fileEncoding encodes the units of a FILE render and splits the body back.
+func (r *run) fileEncoding(ctx context.Context, encode *protocol.EncodeMigrationRequest) []string {
+	where := fmt.Sprintf("the %s file of format %s", encode.GetDirection(), encode.GetFormat())
+	encoded, err := invoke(ctx, r, r.all, "EncodeMigration", r.all.client.EncodeMigration, encode)
+	if err != nil {
+		return []string{where + ": EncodeMigration refused the request: " + errorText(err)}
+	}
+	if err := provider.ValidateEncodedMigration(r.all.description, encode, encoded); err != nil {
+		return []string{where + ": the reply fails the SDK's validator: " + err.Error()}
+	}
+	if refusal := encoded.GetRefusal(); refusal != nil {
+		return []string{fmt.Sprintf("%s: EncodeMigration refused the FILE units, at unit %q: %s", where, refusal.GetChangeId(), refusal.GetReason())}
+	}
+	return prefixed(where, r.splitBack(ctx, encode, encoded.GetBody()))
 }
 
 // prefixed puts where before each failure.
