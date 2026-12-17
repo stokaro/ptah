@@ -23,9 +23,53 @@ func TestRecovery(t *testing.T) {
 		name            string
 		dialect         string
 		ownTransactions bool
+		nativeFormat    string
 		revision        migrator.MigrationRevision
 		want            string
 	}{
+		{
+			name:         "a unit of a native format was in flight",
+			dialect:      "docfix",
+			nativeFormat: "docfix.json",
+			revision: migrator.MigrationRevision{
+				Version: 2,
+				Applied: 1,
+				Total:   3,
+				Error:   "statement execution outcome is unknown after process interruption",
+			},
+			want: "Whether unit 2 of 3 took effect is unknown, and nothing after it ran. The provider checks a unit " +
+				"of this migration again before it runs it, so run 'ptah migrations repair --version 2 --resume-from 2': " +
+				"the provider finishes the unit or refuses it and says why.",
+		},
+		{
+			name:         "the provider could not tell whether a unit of a native format took effect",
+			dialect:      "docfix",
+			nativeFormat: "docfix.json",
+			revision: migrator.MigrationRevision{
+				Version: 2,
+				Applied: 0,
+				Total:   3,
+				Error:   "the provider cannot tell whether the unit took effect: the store stopped answering",
+			},
+			want: "Whether unit 1 of 3 took effect is unknown, and nothing after it ran. The provider checks a unit " +
+				"of this migration again before it runs it, so run 'ptah migrations repair --version 2 --resume-from 1': " +
+				"the provider finishes the unit or refuses it and says why.",
+		},
+		{
+			name:         "a down unit of a native format was in flight",
+			dialect:      "docfix",
+			nativeFormat: "docfix.json",
+			revision: migrator.MigrationRevision{
+				Version:   2,
+				Applied:   1,
+				Total:     2,
+				Direction: migrator.MigrationDirectionDown,
+				Error:     "statement execution outcome is unknown after process interruption",
+			},
+			want: "Whether down unit 2 of 2 took effect is unknown, and nothing after it ran. The provider checks a " +
+				"unit of this migration again before it runs it, so run 'ptah migrations repair --version 2 " +
+				"--resume-from 2' to finish the rollback: the provider finishes the unit or refuses it and says why.",
+		},
 		{
 			name:    "the provider could not tell whether a SQL statement took effect",
 			dialect: "postgres",
@@ -312,6 +356,7 @@ func TestRecovery(t *testing.T) {
 				Revision:        &test.revision,
 				Dialect:         test.dialect,
 				OwnTransactions: test.ownTransactions,
+				NativeFormat:    test.nativeFormat,
 			})
 
 			c.Assert(got, qt.Equals, test.want)

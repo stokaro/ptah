@@ -41,7 +41,7 @@ func (m *Migrator) repairRolledBackMigration(
 		return m.repairRolledBackMigrationWithoutResume(ctx, migration, revision, opts, own)
 	}
 	return m.withNoTransactionSession(ctx, func(scoped *Migrator) error {
-		if err := refuseUnknownStatementOutcomeResume(migration, revision); err != nil {
+		if err := refuseUnknownStatementOutcomeResume(migration, revision, opts.ResumeFrom); err != nil {
 			return err
 		}
 		if err := refuseRollbackResumeOverChangedFile(
@@ -181,6 +181,15 @@ func rollbackRepairNeedsDirectionError(
 			"migration %d stopped while rolling back and the rollback of its transaction left some statements in place "+
 				"and undid others; inspect the database, then rerun with "+endings,
 			migration.versionText(),
+		)
+	}
+	if resumesUnknownUnit(migration, revision) {
+		return fmt.Errorf(
+			"migration %d stopped while rolling back, and whether down unit %d took effect is unknown; rerun with "+
+				"--resume-from %d to have the provider check the unit again and finish the rollback, or with "+endings,
+			migration.versionText(),
+			revision.Applied+1,
+			revision.Applied+1,
 		)
 	}
 	if inFlightOutcomeUnknown(revision.Error) {

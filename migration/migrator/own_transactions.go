@@ -160,6 +160,20 @@ func (m *Migrator) RevisionBodyStatements(revision MigrationRevision) (count int
 	return m.migrationStatementCount(migration.body(repairMigrationDirection(&revision))), true
 }
 
+// RevisionBodyFormat returns the native migration format the migration of the
+// dirty revision is written in, such as "docfix.json", or "" for SQL and when
+// the migrator holds no migration of the revision's version. A unit of a
+// native format whose outcome is unknown is resumed from, because its provider
+// checks the unit again before it runs it; a SQL statement is reconciled by
+// hand.
+func (m *Migrator) RevisionBodyFormat(revision MigrationRevision) string {
+	migration := m.migrationByVersion(revision.Version)
+	if migration == nil {
+		return ""
+	}
+	return migration.nativeFormat
+}
+
 // runnerReadsOwnTransactions reports whether the body of direction would run
 // with transactions of its own if its directory were loaded with
 // [WithOwnTransactions]: the reading [Migration.bodyOwnTransactions] makes

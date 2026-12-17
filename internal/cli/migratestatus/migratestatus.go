@@ -531,6 +531,7 @@ func outputHuman(emit cliobs.Emitter, status *migrator.MigrationStatus, conn *db
 			OwnTransactions:            mig.RevisionBodyOpensOwnTransactions(*status.DirtyRevision),
 			FileStatements:             dirtyhint.FileStatements(mig, *status.DirtyRevision),
 			FailedStatementRunsSeveral: mig.RevisionFailedStatementRunsSeveral(*status.DirtyRevision),
+			NativeFormat:               mig.RevisionBodyFormat(*status.DirtyRevision),
 			Selection:                  source.reading.Selection(),
 		}))
 		return nil

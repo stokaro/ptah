@@ -1761,6 +1761,9 @@ func (m *Migrator) planUpRetry(ctx context.Context, migration *Migration) (upRet
 			m.versionText(migration.Version),
 		)
 	}
+	if err := m.refuseAutomaticUnitRerun(ctx, migration, *revision); err != nil {
+		return upRetryPlan{}, err
+	}
 	resumeFrom, err := resumeStatementFor(
 		*revision, m.migrationStatementCount(migration.body(MigrationDirectionUp)), m.repairRunner(*revision), m.recoverySelection(),
 		clisurface.From(ctx),
@@ -3891,6 +3894,9 @@ func (m *Migrator) repairUpMigration(
 		return &RepairNothingAppliedError{Version: migration.Version, versionLabel: m.versionText(migration.Version).label}
 	}
 	if revision != nil && revision.Dirty && revision.Applied < revision.Total && !opts.Force {
+		if resumesUnknownUnit(migration, revision) {
+			return unknownUnitRepairError(migration, revision)
+		}
 		if revision.StatementOutcomeUnknown() {
 			return fmt.Errorf(
 				"migration %d has an unknown statement outcome; repair without --resume-from would record unverified SQL as applied without running it: inspect the database and rerun with --force only after reconciling the migration yourself",
@@ -3963,7 +3969,7 @@ func (m *Migrator) resumeUpMigrationFrom(
 	revision *MigrationRevision,
 	opts RepairMigrationOptions,
 ) error {
-	if err := refuseUnknownStatementOutcomeResume(migration, revision); err != nil {
+	if err := refuseUnknownStatementOutcomeResume(migration, revision, opts.ResumeFrom); err != nil {
 		return err
 	}
 	if err := m.refuseUpResumeOverRecordedRollback(migration, revision, opts); err != nil {
@@ -3980,10 +3986,14 @@ func (m *Migrator) resumeUpMigrationFrom(
 // refuseUnknownStatementOutcomeResume refuses a --resume-from over a revision
 // whose last statement was interrupted before its outcome could be recorded.
 // Resuming would either repeat SQL that already committed or skip SQL that
-// never ran, and the row cannot say which.
-func refuseUnknownStatementOutcomeResume(migration *Migration, revision *MigrationRevision) error {
+// never ran, and the row cannot say which. A unit of a native format is the
+// exception, resumed from itself; see [resumesUnknownUnit].
+func refuseUnknownStatementOutcomeResume(migration *Migration, revision *MigrationRevision, resumeFrom int) error {
 	if revision == nil || !revision.StatementOutcomeUnknown() {
 		return nil
+	}
+	if resumesUnknownUnit(migration, revision) {
+		return refuseResumeAwayFromUnknownUnit(migration, revision, resumeFrom)
 	}
 	if revision.RollbackLeftUnknown() {
 		return fmt.Errorf(
