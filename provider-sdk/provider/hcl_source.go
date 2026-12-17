@@ -294,14 +294,14 @@ func validateHCLContent(claim *protocol.HCLSourceBlock, fragment *protocol.Sourc
 		if mapping == nil {
 			return sourceError("HCL attribute claim content must be a mapping")
 		}
-		return hclMappingWithin(mapping, hclAttributeNames(claim.GetAttributes()))
+		return hclMappingWithin(mapping, claim.GetAttributes())
 	}
 	// A claim's type is an identifier, so content that is no block differs.
 	block := fragment.GetBlock()
 	if block.GetType() != claim.GetType() {
 		return sourceError("HCL block claim content must be a block of its type")
 	}
-	if err := hclMappingWithin(block.GetAttributes(), hclAttributeNames(claim.GetAttributes())); err != nil {
+	if err := hclMappingWithin(block.GetAttributes(), claim.GetAttributes()); err != nil {
 		return err
 	}
 	for _, child := range block.GetChildren() {
@@ -309,20 +309,23 @@ func validateHCLContent(claim *protocol.HCLSourceBlock, fragment *protocol.Sourc
 		if index < 0 || len(child.GetChildren()) != 0 {
 			return sourceError("HCL child block is outside its claim")
 		}
-		if err := hclMappingWithin(child.GetAttributes(), hclAttributeNames(claim.GetChildren()[index].GetAttributes())); err != nil {
+		if err := hclMappingWithin(child.GetAttributes(), claim.GetChildren()[index].GetAttributes()); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func hclMappingWithin(mapping *protocol.SourceMapping, names []string) error {
+// hclMappingWithin requires a mapping to hold only attributes the claim
+// names, and a number for each NUMBER attribute.
+func hclMappingWithin(mapping *protocol.SourceMapping, attributes []*protocol.HCLSourceAttribute) error {
+	names := hclAttributeNames(attributes)
 	for _, entry := range mapping.GetEntries() {
 		if !slices.Contains(names, entry.GetKey()) {
 			return sourceError("HCL attribute is outside its claim")
 		}
 	}
-	return nil
+	return hclNumberValues(mapping, attributes)
 }
 
 // validateHCLBinding requires what each site attaches to: nothing at the top

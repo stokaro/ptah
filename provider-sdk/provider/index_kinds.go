@@ -148,18 +148,32 @@ func validateIndexKindFragments(description *protocol.Description, engine string
 		if err := validateIndexKindInherited(claim, fragment.GetInheritedAttributes()); err != nil {
 			return err
 		}
-		mapping := fragment.GetValue().GetMapping()
-		if mapping == nil {
-			return sourceError("index-kind fragment content must be a mapping")
-		}
-		attributes := indexDeclarationAttributes(declaring, document.GetFormat())
-		for _, entry := range mapping.GetEntries() {
-			if !slices.Contains(attributes, entry.GetKey()) {
-				return sourceError("index-kind fragment attribute is not one the engine claims on the index declaration")
-			}
+		if err := validateIndexKindContent(declaring, document.GetFormat(), fragment); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// validateIndexKindContent requires the content of an index-kind fragment to
+// be a mapping of attributes the engine claims on the format's index
+// declaration, and in an HCL document each NUMBER attribute to carry a
+// number.
+func validateIndexKindContent(engine *protocol.Engine, format protocol.SourceDocument_Format, fragment *protocol.SourceFragment) error {
+	mapping := fragment.GetValue().GetMapping()
+	if mapping == nil {
+		return sourceError("index-kind fragment content must be a mapping")
+	}
+	attributes := indexDeclarationAttributes(engine, format)
+	for _, entry := range mapping.GetEntries() {
+		if !slices.Contains(attributes, entry.GetKey()) {
+			return sourceError("index-kind fragment attribute is not one the engine claims on the index declaration")
+		}
+	}
+	if format != protocol.SourceDocument_HCL {
+		return nil
+	}
+	return hclNumberValues(mapping, indexDeclarationHCLAttributes(engine))
 }
 
 // validateIndexKindBinding requires a table binding of the document and an
@@ -256,10 +270,19 @@ func indexDeclarationAttributes(engine *protocol.Engine, format protocol.SourceD
 			}
 		}
 	case protocol.SourceDocument_HCL:
-		for _, block := range engine.GetHclSource().GetBlocks() {
-			if block.GetSite() == protocol.HCLSourceBlock_INDEX_ATTRIBUTES {
-				attributes = append(attributes, hclAttributeNames(block.GetAttributes())...)
-			}
+		attributes = hclAttributeNames(indexDeclarationHCLAttributes(engine))
+	}
+	return attributes
+}
+
+// indexDeclarationHCLAttributes returns the attributes of an engine's
+// INDEX_ATTRIBUTES HCL claims, whose kinds an index-kind fragment of an HCL
+// document is read with.
+func indexDeclarationHCLAttributes(engine *protocol.Engine) []*protocol.HCLSourceAttribute {
+	var attributes []*protocol.HCLSourceAttribute
+	for _, block := range engine.GetHclSource().GetBlocks() {
+		if block.GetSite() == protocol.HCLSourceBlock_INDEX_ATTRIBUTES {
+			attributes = append(attributes, block.GetAttributes()...)
 		}
 	}
 	return attributes

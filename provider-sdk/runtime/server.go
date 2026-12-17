@@ -91,6 +91,7 @@ type Server struct {
 	Statements       provider.StatementRunner
 	ExecutionInputs  provider.ExecutionInputDescriber
 	MigrationSplits  provider.MigrationSplitter
+	MigrationEncoder provider.MigrationEncoder
 	ChangeReverser   provider.ChangeReverser
 	ValueReporter    provider.ValueReporter
 	SQLScanner       provider.SQLScanner
@@ -145,6 +146,7 @@ func (s Server) Validate() error {
 		{provider.StatementsFeature, !nilService(s.Statements)},
 		{provider.SensitiveInputsFeature, !nilService(s.ExecutionInputs)},
 		{provider.MigrationSplitFeature, !nilService(s.MigrationSplits)},
+		{provider.MigrationFormatFeature, !nilService(s.MigrationEncoder)},
 		{provider.ReverseChangesFeature, !nilService(s.ChangeReverser)},
 		{provider.ReportCountsFeature, !nilService(s.ValueReporter)},
 		{provider.ScanSQLFeature, !nilService(s.SQLScanner)},

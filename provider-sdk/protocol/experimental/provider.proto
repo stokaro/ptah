@@ -113,6 +113,8 @@ service Provider {
   // Contract 25.33. A host calls it only for an engine that lists
   // schema.view-query-equivalence.
   rpc CompareViewQueries(CompareViewQueriesRequest) returns (ComparedViewQueries);
+  // Contract 26.8. Used only when both sides list units.migration-format.
+  rpc EncodeMigration(EncodeMigrationRequest) returns (EncodedMigration);
 }
 
 message Empty {}
@@ -256,6 +258,26 @@ message Engine {
   // where the request to round was made, and refuses it otherwise. Contract
   // 26.5.
   EngineRounding rounding = 31;
+  // The formats of the engine's own versioned migration files, beside the
+  // SQL form, which a request names with the empty format. Non-empty exactly
+  // when the engine lists units.migration-format, and sent only to a host
+  // that lists both units.migration-format and units.migration-split.
+  // Contract 26.8.
+  repeated MigrationFormat migration_formats = 32;
+}
+// MigrationFormat is a format of versioned migration files the engine's
+// provider writes with EncodeMigration and splits with SplitMigration. The
+// file's bytes are the provider's; the host writes them, hashes them and
+// sends them back without reading them. Contract 26.8, under
+// units.migration-format.
+message MigrationFormat {
+  // The file-name suffix after ".up." or ".down.", such as "mongodb.json":
+  // segments of lower-case ASCII letters and digits joined by single dots,
+  // none of them "up" or "down", so a file name states its direction once.
+  // The last segment is none of "sql", "yaml", "yml" and "hcl", which the
+  // host reads in a migration directory for itself: the SQL form, migration
+  // tests, and Atlas tests and schema files. An engine declares it once.
+  string extension = 1;
 }
 // EnumColumns is how an engine builds a column a source declares as an enum:
 // one typed ENUM with its values, such as a Go field with enum="a,b,c", or one
@@ -448,6 +470,10 @@ message HCLSourceAttribute {
     REFERENCES = 6;
     SQL = 7;
     TYPE_NAME = 8;
+    // A number. The host sends the evaluated value as SourceValue.number, the
+    // exact decimal text of the HCL number. Null reads as if the attribute
+    // were absent. Contract 26.8, under source.hcl-numbers.
+    NUMBER = 9;
   }
   string name = 1;
   Kind kind = 2;
@@ -4896,8 +4922,13 @@ message SplitMigrationRequest {
   string engine = 1;
   // One body in one direction, directives included.
   string body = 2;
-  // The migration's check assertions, in file order. None runs.
+  // The migration's check assertions, in file order. None runs. Empty for a
+  // body of a declared format, which carries its own assertions as units.
   repeated string assertions = 3;
+  // The extension of the file's format, one the engine declares in
+  // Engine.migration_formats. Empty is the SQL form. Contract 26.8, sent only
+  // when both sides list units.migration-format.
+  string format = 4;
 }
 // MigrationSplit is the units the engine runs, or a refusal, and a verdict
 // for each assertion.
@@ -4908,13 +4939,14 @@ message MigrationSplit {
   // One per request assertion, in request order, with a refusal too.
   repeated AssertionVerdict assertions = 3;
 }
-// MigrationUnit is one execution unit of a body.
+// MigrationUnit is one execution unit of a body. A unit of the SQL form sets
+// sql; a unit of a declared format sets exactly one of sql and native.
 message MigrationUnit {
   // Execute's Unit.sql, with every definition and setting it needs carried
   // in from earlier statements.
   string sql = 1;
-  // The unit's own statements as written. Partial hashes and failure
-  // records read it.
+  // The unit's own statements as written, or for a declared format the
+  // unit's own text in the file. Partial hashes and failure records read it.
   string source = 2;
   enum Placement {
     PLACEMENT_UNSPECIFIED = 0;
@@ -4926,6 +4958,10 @@ message MigrationUnit {
     OUTSIDE = 2;
   }
   Placement placement = 3;
+  // Execute's Unit.native: the unit as the engine's own operation, with every
+  // precondition it rechecks when it runs inside its payload. Set only for a
+  // body of a declared format. Contract 26.8, under units.migration-format.
+  Envelope native = 4;
 }
 // SplitRefusal names the text the engine cannot run as units.
 message SplitRefusal {
@@ -4940,6 +4976,45 @@ message SplitRefusal {
 message AssertionVerdict {
   bool read_only = 1;
   // Set exactly when read_only is false. One line.
+  string reason = 2;
+}
+// EncodeMigrationRequest asks the owner for the complete body of one
+// versioned migration file of a format its engine declares: the units of one
+// direction of a plan, in run order. It reads no session and no database.
+// Contract 26.8, under units.migration-format.
+message EncodeMigrationRequest {
+  enum Direction {
+    DIRECTION_UNSPECIFIED = 0;
+    // The file that applies the plan.
+    UP = 1;
+    // The file that reverts it.
+    DOWN = 2;
+  }
+  string engine = 1;
+  // The extension of a format the engine declares.
+  string format = 2;
+  Direction direction = 3;
+  // The migration's description, as its file name carries it, such as
+  // "create_users". One line, or empty.
+  string description = 4;
+  // In run order, each with its own change ID. Empty encodes a file that
+  // runs nothing.
+  repeated Unit units = 5;
+}
+// EncodedMigration is the file's body, or a refusal. SplitMigration of the
+// body, in the same format, returns the request's units in order.
+message EncodedMigration {
+  // The complete file, UTF-8 text the host writes byte for byte. Empty
+  // exactly with a refusal.
+  string body = 1;
+  MigrationEncodeRefusal refusal = 2;
+}
+// MigrationEncodeRefusal names what the format cannot hold.
+message MigrationEncodeRefusal {
+  // The change ID of the refused unit, or empty when the refusal is of the
+  // request as a whole.
+  string change_id = 1;
+  // One line. It quotes nothing from the units.
   string reason = 2;
 }
 

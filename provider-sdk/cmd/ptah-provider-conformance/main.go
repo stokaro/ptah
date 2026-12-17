@@ -77,8 +77,8 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	set.StringVar(&o.executable, "executable", "", "the provider executable")
 	set.StringVar(&o.digest, "sha256", "", "the executable's SHA-256 digest; computed from the file when empty")
 	set.StringVar(&o.providerID, "provider-id", "", "the provider identity the executable must describe")
-	set.StringVar(&o.require, "require", strings.Join([]string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature, provider.AnalyzeSQLFeature}, ","),
-		"the features the host requires of every provider, comma-separated; Ptah requires these")
+	set.StringVar(&o.require, "require", strings.Join([]string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature}, ","),
+		"the features the host requires of every provider, comma-separated; a provider whose engines run SQL adds "+provider.AnalyzeSQLFeature)
 	set.StringVar(&o.engine, "engine", "", "the engine of the live part; empty selects the provider's only engine")
 	set.StringVar(&o.fixtures, "fixtures", "", "a JSON file of calls, recorded model identities and live changes")
 	set.Var(&o.environment, "env", "an environment entry NAME=value for the provider; may repeat")

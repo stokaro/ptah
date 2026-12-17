@@ -200,7 +200,7 @@ func validateEngineAdditions(description *protocol.Description, engine *protocol
 		validateSQLStatementFactsFeature, validateQueryLexical, validateConnectionCapabilitySource, validateOmissionCounts,
 		validateViewQueryContextEngine, validateDeclaredFacetsFeature, validateSQLUndeclaredFeature, validateRemovalBlockersFeature, validateNotDescribedFeature,
 		validateCurrentContextFeature, validateSecurityAdvisorySnapshot, validateReplayTrustFeature, validateRepeatableRecordFeature,
-		validateReservedRepeatableRecordFeature, validateRounding,
+		validateReservedRepeatableRecordFeature, validateRounding, validateHCLNumbersEngine, validateMigrationFormatEngine,
 	} {
 		if err := check(description, engine); err != nil {
 			return err
@@ -286,12 +286,23 @@ func validateContractAdditions(value *protocol.Description) error {
 	if slices.Contains(features, TypedArgumentsFeature) && !slices.Contains(features, StatementsFeature) {
 		return fmt.Errorf("%w: %s requires %s", ErrProtocol, TypedArgumentsFeature, StatementsFeature)
 	}
+	return validateSourceAndUnitAdditions(features)
+}
+
+// validateSourceAndUnitAdditions checks the additions to source decoding and
+// to migration units, each against the feature it extends.
+func validateSourceAndUnitAdditions(features []string) error {
 	for _, feature := range []string{EntryKeysFeature, HCLSourceFeature, EncodeSourceFeature} {
 		if slices.Contains(features, feature) && !slices.Contains(features, DecodeSourceFeature) {
 			return fmt.Errorf("%w: %s requires source decoding", ErrProtocol, feature)
 		}
 	}
-	return validateMigrationSplitFeatures(features)
+	for _, check := range []func([]string) error{validateMigrationSplitFeatures, validateMigrationFormatFeatures, validateHCLNumbersFeatures} {
+		if err := check(features); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ValidateIdentifierRules refuses missing or unknown comparison facts. The
@@ -436,16 +447,26 @@ func ValidateUnit(unit *protocol.Unit) error {
 			return fmt.Errorf("%w: empty SQL unit", ErrProtocol)
 		}
 	case *protocol.Unit_Native:
-		if body != nil && body.Native.GetContext() != nil {
-			if err := ValidateDatabaseContext(body.Native.GetContext()); err != nil {
-				return err
-			}
-		}
-		if body == nil || body.Native.GetProviderId() == "" || body.Native.GetKind() == "" || body.Native.GetSchemaVersion() == 0 || body.Native.GetEncoding() == "" {
+		if body == nil {
 			return fmt.Errorf("%w: invalid native unit envelope", ErrProtocol)
 		}
+		return validateNativeBody(body.Native)
 	default:
 		return fmt.Errorf("%w: missing unit body", ErrProtocol)
+	}
+	return nil
+}
+
+// validateNativeBody refuses a native unit body without its provider, kind,
+// schema version or encoding, or with an invalid database context.
+func validateNativeBody(native *protocol.Envelope) error {
+	if native.GetContext() != nil {
+		if err := ValidateDatabaseContext(native.GetContext()); err != nil {
+			return err
+		}
+	}
+	if native.GetProviderId() == "" || native.GetKind() == "" || native.GetSchemaVersion() == 0 || native.GetEncoding() == "" {
+		return fmt.Errorf("%w: invalid native unit envelope", ErrProtocol)
 	}
 	return nil
 }

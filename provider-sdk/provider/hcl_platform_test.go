@@ -184,6 +184,21 @@ func TestHCLPlatformClaimsAreTwoWay(t *testing.T) {
 	c.Assert(provider.ValidateDescription(listed, nil), qt.IsNil)
 }
 
+// A platform group extends HCL claims, so a host that lists the feature
+// without source.hcl negotiates neither, and receives a description the SDK
+// accepts.
+func TestHCLPlatformClaimsNeedTheHostsHCLClaims(t *testing.T) {
+	c := qt.New(t)
+	d, _, _ := hclPlatformExchange()
+
+	negotiated := provider.NegotiatedDescription(d, []string{provider.DecodeSourceFeature, provider.HCLPlatformFeature})
+
+	c.Assert(provider.ValidateDescription(negotiated, nil), qt.IsNil)
+	c.Assert(negotiated.Features, qt.Not(qt.Contains), provider.HCLPlatformFeature)
+	c.Assert(negotiated.Engines[0].Features, qt.Not(qt.Contains), provider.HCLPlatformFeature)
+	c.Assert(negotiated.Engines[0].HclSource, qt.IsNil)
+}
+
 // hclPlatformEncodeExchange writes the value of the platform model under the
 // table's platform claim and reports, in a loss of the same value, the part
 // of it the group cannot spell.

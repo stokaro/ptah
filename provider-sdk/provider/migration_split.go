@@ -36,7 +36,10 @@ func transactionAbortError(reason string) error {
 
 // ValidateSplitMigrationRequest refuses a request without an engine or a
 // body, one the negotiated description does not list MigrationSplitFeature
-// for, and one for an engine that does not declare it.
+// for, and one for an engine that does not declare it. A request that names a
+// format needs one the negotiated description declares for the engine (see
+// MigrationFormatFeature), and carries no check assertion: such a body holds
+// its assertions as units.
 func ValidateSplitMigrationRequest(description *protocol.Description, request *protocol.SplitMigrationRequest) error {
 	if request.GetEngine() == "" {
 		return migrationSplitError("the request names no engine")
@@ -54,11 +57,22 @@ func ValidateSplitMigrationRequest(description *protocol.Description, request *p
 	if !slices.Contains(engine.GetFeatures(), MigrationSplitFeature) {
 		return migrationSplitError("the engine does not split migrations")
 	}
+	if request.GetFormat() == "" {
+		return nil
+	}
+	if !declaresMigrationFormat(description, engine, request.GetFormat()) {
+		return migrationSplitError("the engine declares no such format")
+	}
+	if len(request.GetAssertions()) != 0 {
+		return migrationSplitError("a body of a declared format carries no check assertion")
+	}
 	return nil
 }
 
 // ValidateMigrationSplit checks a reply against its request. Each unit
-// carries the text to execute, its own source and a known placement. A
+// carries the text to execute, its own source and a known placement. A unit
+// of a declared format carries a native body in place of the text, valid as
+// Execute's unit would be; a unit of the SQL form carries none. A
 // refusal comes with no unit, names a byte range inside the body and gives
 // its reason on one line. There is one verdict per assertion of the request;
 // a verdict that is not read-only gives its reason on one line, and a
@@ -79,7 +93,7 @@ func ValidateMigrationSplitReply(description *protocol.Description, request *pro
 		return migrationSplitError("the reply is missing")
 	}
 	for _, unit := range result.GetUnits() {
-		if err := validateMigrationUnit(unit); err != nil {
+		if err := validateMigrationUnit(description, request, unit); err != nil {
 			return err
 		}
 	}
@@ -100,8 +114,21 @@ func ValidateMigrationSplitReply(description *protocol.Description, request *pro
 	return nil
 }
 
-func validateMigrationUnit(unit *protocol.MigrationUnit) error {
-	if strings.TrimSpace(unit.GetSql()) == "" {
+func validateMigrationUnit(description *protocol.Description, request *protocol.SplitMigrationRequest, unit *protocol.MigrationUnit) error {
+	if native := unit.GetNative(); native != nil {
+		if request.GetFormat() == "" {
+			return migrationSplitError("a unit of the SQL form carries no native body")
+		}
+		if unit.GetSql() != "" {
+			return migrationSplitError("a unit carries text or a native body, not both")
+		}
+		if err := validateNativeBody(native); err != nil {
+			return err
+		}
+		if err := validateUnitContexts(description, request.GetEngine(), []*protocol.Unit{{Body: &protocol.Unit_Native{Native: native}}}); err != nil {
+			return err
+		}
+	} else if strings.TrimSpace(unit.GetSql()) == "" {
 		return migrationSplitError("a unit carries no text to execute")
 	}
 	if strings.TrimSpace(unit.GetSource()) == "" {
