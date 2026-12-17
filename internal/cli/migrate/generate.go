@@ -68,6 +68,7 @@ const (
 	generateQualifierFlag        = "qualifier"
 	generateExcludeFlag          = "exclude"
 	generateIncludeFlag          = "include"
+	generateMigrationFormatFlag  = "migration-format"
 )
 
 func NewMigrateGenerateCommand() *cobra.Command {
@@ -113,7 +114,15 @@ which migrations up evaluates on the database the file runs on. Removing a
 time zone or offset is likewise refused while the column holds a non-NULL
 value, with a check of kind time-zone-loss in each affected direction.
 --allow-value-rounding writes the file without reading the rows, and with a
-note in place of each check; it permits both rounding and time-zone loss.`,
+note in place of each check; it permits both rounding and time-zone loss.
+
+An engine whose provider declares a native migration format, such as the JSON
+commands of a document database, has its files written by the provider in
+that format, byte for byte: NNNNNNNNNN_name.up.<format> and
+NNNNNNNNNN_name.down.<format>. --migration-format names the format when the
+engine declares several. Such a file holds only what the provider writes, so
+--check-destructive, --report, --shadow-db and --qualifier are refused with it,
+and a unit the provider cannot write stops the run with its reason.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return destructiveRefusal(migrateGenerateCommand(cmd, args))
 		},
@@ -132,6 +141,9 @@ note in place of each check; it permits both rounding and time-zone loss.`,
 	flags.String(generateDevURLFlag, "", "Disposable dev database URL the migration directory is replayed on with --replay; it is reset destructively")
 	flags.String(generateDirFormatFlag, string(migrationfile.DirFormatAuto), "Migration directory format used by --replay: auto, ptah, or atlas")
 	flags.String(generateQualifierFlag, "", "Qualify every object in the generated statements with a custom schema qualifier (single-schema plans only)")
+	flags.String(generateMigrationFormatFlag, "",
+		"Native migration format the provider writes the files in, such as mongodb.json; needed only when the engine declares several. "+
+			"Empty writes the engine's one format, or SQL for an engine that declares none")
 	flags.Bool(generateCheckDestructiveFlag, false, "Fail when generated migration SQL contains destructive statements")
 	flags.Bool(generateAllowDestructiveFlag, false, "Allow destructive statements when --check-destructive is set")
 	flags.String(generateReportFormatFlag, "", `Safety report format next to the migration files: "", html, or json`)
@@ -708,6 +720,10 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	migrationFormat, err := cmd.Flags().GetString(generateMigrationFormatFlag)
+	if err != nil {
+		return err
+	}
 	schemasValue, err := cmd.Flags().GetString(dbcli.SchemasFlagName)
 	if err != nil {
 		return err
@@ -833,6 +849,7 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 		ShadowMigrationsEngine: shadowMigrationsEngine,
 		PriorMigrationsFS:      priorMigrations,
 		SchemaQualifier:        qualifierValue,
+		MigrationFormat:        migrationFormat,
 		DiffPolicy:             diffPolicy,
 		Diagnostics:            cmd.ErrOrStderr(),
 	}

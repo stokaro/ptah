@@ -195,6 +195,18 @@ type GenerateMigrationOptions struct {
 	// plan (with a comment in its place), so it never trips the CheckDestructive
 	// gate.
 	DiffPolicy DiffPolicy
+	// MigrationFormat names the native migration format the files are
+	// written in, such as "docfix.json", for an engine whose provider
+	// declares migration formats; see [migrator.MigrationFormatsOf]. Empty
+	// writes the engine's format when it declares exactly one, and SQL when
+	// it declares none. An engine that declares several needs one named, and
+	// a format the engine does not declare is refused. A file of a native
+	// format is written by the provider, byte for byte, from the units the
+	// plan renders, so it carries no comment, directive, safety check or
+	// qualifier: CheckDestructive, ReportFormat, ShadowDatabaseURL and
+	// SchemaQualifier, and a column change whose check reads the rows, are
+	// refused with it.
+	MigrationFormat string
 	// SchemaQualifier, when non-empty, rewrites every object named by the
 	// generated up and down statements to this custom schema qualifier, so the
 	// files can be applied to a schema other than the one they were planned
@@ -491,18 +503,17 @@ func PlanMigration(ctx context.Context, opts GenerateMigrationOptions) (*Migrati
 		return nil, err
 	}
 
-	specs, assessments, err := planMigrationFiles(ctx, conn, diff, desired, dbSchema, version, opts, qualifier)
+	format, err := opts.nativeFormat(conn)
 	if err != nil {
 		return nil, err
 	}
-	if len(specs) == 0 {
-		return nil, nil
+	var specs []generatedMigrationSpec
+	if format != "" {
+		specs, err = planNativeMigrationFiles(ctx, conn, diff, desired, dbSchema, version, opts, format)
+	} else {
+		specs, err = planSQLMigrationFiles(ctx, conn, diff, desired, dbSchema, version, opts, qualifier)
 	}
-	if err := checkDestructiveAllowed(opts, assessments); err != nil {
-		return nil, err
-	}
-
-	if err := verifyPlannedShadowMigration(ctx, opts, conn, info, diff, specs, desired); err != nil {
+	if err != nil || len(specs) == 0 {
 		return nil, err
 	}
 
@@ -516,6 +527,32 @@ func PlanMigration(ctx context.Context, opts GenerateMigrationOptions) (*Migrati
 		reportFormat:                 opts.ReportFormat,
 		specs:                        specs,
 	}, nil
+}
+
+// planSQLMigrationFiles plans the SQL files of a migration, checks them
+// against the destructive-statement policy and verifies them on the shadow
+// database when the options name one.
+func planSQLMigrationFiles(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	diff *difftypes.SchemaDiff,
+	desired *schemamodel.Database,
+	dbSchema *catalog.Database,
+	version int64,
+	opts GenerateMigrationOptions,
+	qualifier atlasmigrate.Qualifier,
+) ([]generatedMigrationSpec, error) {
+	specs, assessments, err := planMigrationFiles(ctx, conn, diff, desired, dbSchema, version, opts, qualifier)
+	if err != nil || len(specs) == 0 {
+		return nil, err
+	}
+	if err := checkDestructiveAllowed(opts, assessments); err != nil {
+		return nil, err
+	}
+	if err := verifyPlannedShadowMigration(ctx, opts, conn, conn.Info(), diff, specs, desired); err != nil {
+		return nil, err
+	}
+	return specs, nil
 }
 
 // compareForPlan compares desired with the database a migration is planned

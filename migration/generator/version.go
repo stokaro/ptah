@@ -61,10 +61,15 @@ func nextAvailablePtahVersion(names []string, version int64, migrationName strin
 	}
 }
 
+// latestPtahVersionIn is the newest version a migration file of names
+// spells, in SQL or in any native migration format.
 func latestPtahVersionIn(names []string) int64 {
 	var latest int64
 	for _, name := range names {
 		migrationFile, err := migrationfile.ParseFileName(name)
+		if err != nil {
+			migrationFile, err = migrationfile.ParseNativeFileName(name)
+		}
 		if err != nil {
 			continue
 		}
