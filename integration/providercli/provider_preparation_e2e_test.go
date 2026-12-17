@@ -48,7 +48,9 @@ func TestProviderPreparesCapturedTablesIndependently(t *testing.T) {
 	c.Assert(result.Tables[0].ResolvedFacets[0].Values.TargetScope(comparisonFacet), qt.HasLen, 0)
 	c.Assert(request.Tables[0].Desired.Fields, qt.DeepEquals, before.Tables[0].Desired.Fields)
 	// Preparation does not silently opt into identity CREATE prediction.
-	_, err = runtime.ProjectTableCreations(c.Context(), schemaprojection.TableCreationRequest{Target: "fixture"})
+	_, err = runtime.ProjectTableCreations(c.Context(), schemaprojection.TableCreationRequest{Target: "fixture", Identifiers: rules,
+		Tables: []schemaprojection.TableCreationInput{{Subject: subject, Declaration: request.Tables[0].Desired}},
+	})
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	invalid := request.Tables[0].Clone()
 	invalid.Subject = objectidentity.NewBuilder(rules).Table("invalid")
