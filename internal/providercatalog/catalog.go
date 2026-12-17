@@ -40,7 +40,7 @@ var entries = []Entry{
 		SetupURL: "https://docs.ptah.run/edge/extend/providers/duckdb/",
 	},
 	{
-		EngineID: "mongodb", DisplayName: "MongoDB", Aliases: make([]string, 0), URLSchemes: []string{"mongodb", "mongodb+srv"},
+		EngineID: "mongodb", DisplayName: "MongoDB", Aliases: []string{"mongodb+srv"}, URLSchemes: []string{"mongodb", "mongodb+srv"},
 		ProviderID: "github.com/stokaro/ptah-mongodb-plugin", RepositoryURL: "https://github.com/stokaro/ptah-mongodb-plugin",
 		SetupURL: "https://docs.ptah.run/edge/extend/providers/mongodb/",
 	},

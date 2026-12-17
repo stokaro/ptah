@@ -52,7 +52,7 @@ func TestLazyListsWhatItServesWithoutStartingAnything(t *testing.T) {
 		"mongodb": "mongodb", "mongodb+srv": "mongodb",
 		"spanner": "spanner", "cloudspanner": "spanner", "google-spanner": "spanner", "ydb": "ydb", "ydbs": "ydb"})
 	c.Assert(lazy.DevEngines(), qt.DeepEquals, []string{"cloudspanner", "duckdb", "fix", "fixture", "google-spanner", "google_spanner", "mongodb",
-		"spanner", "ydb", "ydbs"})
+		"mongodb+srv", "spanner", "ydb", "ydbs"})
 }
 
 func TestLazyNativeRegistration_HappyPath(t *testing.T) {

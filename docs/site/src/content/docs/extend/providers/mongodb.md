@@ -74,7 +74,7 @@ When you have a compatible MongoDB provider artifact, verify its publisher and
 checksum before authorizing it. Create an explicit manifest using the
 [executable-provider procedure](../../executable-providers/#select-the-executable).
 Set `provider_id` to `github.com/stokaro/ptah-mongodb-plugin` and declare the canonical engine
-`mongodb`. The provider declares no aliases.
+`mongodb` with the alias `mongodb+srv`, the scheme of an address that names a DNS seed list.
 
 ## Verify the installation
 
