@@ -134,14 +134,11 @@ async function renderMermaid(browser, source, output, theme, title, description)
   const page = await browser.newPage({ viewport, colorScheme: theme });
   await page.setContent('<main id="diagram"></main>');
   await page.addScriptTag({ path: join(siteRoot, 'node_modules', 'mermaid', 'dist', 'mermaid.min.js') });
-  const svg = await page.evaluate(async ({ diagram, colorScheme, heading, detail }) => {
+  const { svg, warnings } = await page.evaluate(async ({ diagram, colorScheme, heading, detail }) => {
     window.mermaid.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
       theme: colorScheme === 'dark' ? 'dark' : 'default',
-      look: 'classic',
-      layout: 'dagre',
-      handDrawnSeed: 20260830,
       er: { useMaxWidth: false },
     });
     const rendered = await window.mermaid.render('ptahSchemaDiagram', diagram);
@@ -149,10 +146,17 @@ async function renderMermaid(browser, source, output, theme, title, description)
     const root = document.querySelector('#diagram svg');
     root.setAttribute('role', 'img');
     root.setAttribute('aria-labelledby', 'ptah-viz-title ptah-viz-description');
-    root.removeAttribute('style');
     root.setAttribute('width', '100%');
     root.setAttribute('height', 'auto');
     const namespace = 'http://www.w3.org/2000/svg';
+    // The root's style attribute declares the color variables every shape
+    // reads. It moves into a style element as a rule on the root's id, because
+    // Astro reads an imported SVG's size only from a root tag that ends within
+    // the file's first kilobyte, and the attribute is longer.
+    const styleNode = document.createElementNS(namespace, 'style');
+    styleNode.textContent = `#${CSS.escape(root.id)}{${root.getAttribute('style')}}`;
+    root.removeAttribute('style');
+    root.prepend(styleNode);
     const titleNode = document.createElementNS(namespace, 'title');
     titleNode.id = 'ptah-viz-title';
     titleNode.textContent = heading;
@@ -161,8 +165,11 @@ async function renderMermaid(browser, source, output, theme, title, description)
     descriptionNode.textContent = detail;
     root.prepend(descriptionNode);
     root.prepend(titleNode);
-    return root.outerHTML;
+    return { svg: root.outerHTML, warnings: rendered.warnings.map(({ code, message }) => `${code}: ${message}`) };
   }, { diagram: source, colorScheme: theme, heading: title, detail: description });
+  // A warning means Mermaid ignored or dropped part of the configuration, and
+  // the file would be written without it.
+  if (warnings.length > 0) throw new Error(`${output}: Mermaid warned:\n${warnings.join('\n')}`);
   writeFileSync(output, `${svg}\n`);
   await page.close();
 }
