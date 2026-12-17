@@ -4335,8 +4335,8 @@ suffix after `.up.` or `.down.`, such as `mongodb.json` in
 `000001_create_users.up.mongodb.json`. It is segments of lower-case ASCII
 letters and digits joined by single dots, never `sql`, never ending in `.sql`,
 with no segment `up` or `down`, and an engine declares it once. The format's
-version, if it has one, lives in the file; the host compares and hashes the
-bytes and never reads them.
+version, if it has one, lives in the file; the host hashes the bytes and leaves
+their syntax to the provider.
 
 `EncodeMigration` writes one file. The request names the engine, a declared
 format and a direction, `UP` or `DOWN`, and carries the migration's description
@@ -4364,8 +4364,10 @@ suite for a file of no units.
 
 A precondition of a unit, such as the identifier of the object it changes or
 the server version it was planned against, travels inside the native payload.
-The provider rechecks it when `Execute` runs the unit and answers `NOT_APPLIED`
-when it no longer holds. The contract has no separate precondition field.
+The provider rechecks it when `Execute` runs the unit, and a precondition that
+no longer holds refuses the unit: `NOT_APPLIED` when it is the first unit of the
+request, and `PARTIAL` with the units before it otherwise. The contract has no
+separate precondition field.
 
 Both transport boundaries refuse an encoding request without an engine, for a
 format the engine does not declare, without a direction, with a description of
