@@ -137,7 +137,7 @@ Lines whose container tag does not name the line, so which patch it resolves to 
 - `sqlserver` 15.0, pinned as `mcr.microsoft.com/mssql/server:2019-latest`.
 - `oracle` 23, pinned as `gvenzl/oracle-free:slim`.
 - `oracle` 19, pinned as `container-registry.oracle.com/database/enterprise:19.3.0.0`.
-- `cockroachdb` 26.4, pinned as `cockroachdb/cockroach:v26.4.2`.
+- `cockroachdb` 26.4, pinned as `cockroachdb/cockroach:v26.4.3`.
 - `oracle` 21, pinned as `gvenzl/oracle-xe:21-slim`.
 <!-- END GENERATED VERSION MATRIX -->
 
