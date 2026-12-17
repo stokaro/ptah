@@ -68,7 +68,8 @@ provider by file-name extension, as in `1785255954_add_users.up.mongodb.json`.
 the units the engine runs. A migration-shaped file in a format the engine does
 not declare refuses the directory by name, as does a near miss such as
 `1785255954_add_users.UP.mongodb.json`; a leftover copy such as
-`1785255954_add_users.up.sql.orig` is ignored.
+`1785255954_add_users.up.sql.orig` is ignored. A SQL engine refuses
+`1_seed.up.csv` too.
 [Migrations in the engine's own format](../../extend/executable-providers/#migrations-in-the-engines-own-format)
 gives the full rules, and how lint and the data-safety gate treat such a file.
 

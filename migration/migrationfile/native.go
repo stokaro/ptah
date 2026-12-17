@@ -336,17 +336,21 @@ func (c nativeClassification) topLevelParsed() []string {
 }
 
 // refuseNearMisses refuses the top-level files that come close to the name of
-// a migration file and that no grammar reads, naming each.
+// a migration file and that no grammar reads, naming each. The remedy names
+// the formats the reading declares; a reading that declares none and reads no
+// other format is an engine's that reads SQL alone, so the remedy names a SQL
+// file.
 func refuseNearMisses(nearMisses []string, reading Reading) error {
 	if len(nearMisses) == 0 {
 		return nil
 	}
+	sqlOnly := !reading.AnyMigrationFormat && len(reading.MigrationFormats) == 0
 	format := "a format the engine declares"
-	switch len(reading.MigrationFormats) {
-	case 0:
-	case 1:
+	switch {
+	case reading.AnyMigrationFormat:
+	case len(reading.MigrationFormats) == 1:
 		format = "the format " + quotedList(reading.MigrationFormats)
-	default:
+	case len(reading.MigrationFormats) > 1:
 		format = "one of the formats " + quotedList(reading.MigrationFormats)
 	}
 	refusal := unreadRefusal{
@@ -355,6 +359,11 @@ func refuseNearMisses(nearMisses []string, reading Reading) error {
 				"so it refuses the directory rather than leave %s unapplied", w.files, list, w.these)
 		},
 		remedy: func(w filesWording) string {
+			if sqlOnly {
+				return fmt.Sprintf("the engine reads SQL migrations only, so name %s NNNNNNNNNN_<name>.up.sql or "+
+					"NNNNNNNNNN_<name>.down.sql, with a ten-digit version, a name, and .up and .down in lower case, or move %s "+
+					"out of the directory", w.each, w.them)
+			}
 			return fmt.Sprintf("name %s NNNNNNNNNN_<name>.up.<format> or NNNNNNNNNN_<name>.down.<format>, with a ten-digit "+
 				"version, a name, .up and .down in lower case, and %s, or move %s out of the directory", w.each, format, w.them)
 		},

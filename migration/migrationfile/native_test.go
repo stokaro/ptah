@@ -208,8 +208,6 @@ func TestReadingDiscover_FailurePath_RefusesANearMiss(t *testing.T) {
 			file: "0000000002_b.Up.docfix.bson", wantFormat: `one of the formats "docfix\.json", "docfix\.bson"`},
 		{name: "a direction in upper case, any format", reading: migrationfile.Reading{AnyMigrationFormat: true},
 			file: "0000000002_b.Down.docfix.json", wantFormat: "a format the engine declares"},
-		{name: "a SQL engine", reading: migrationfile.Reading{Format: migrationfile.DirFormatPtah}, file: "1_create_users.up.json",
-			wantFormat: "a format the engine declares"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -227,6 +225,22 @@ func TestReadingDiscover_FailurePath_RefusesANearMiss(t *testing.T) {
 			c.Assert(files, qt.IsNil)
 		})
 	}
+}
+
+// TestReadingDiscover_FailurePath_RefusesANearMissOfASQLEngine refuses a near
+// miss in the reading of an engine that declares no format, and names a SQL
+// file in the remedy, since that engine reads SQL migrations only.
+func TestReadingDiscover_FailurePath_RefusesANearMissOfASQLEngine(t *testing.T) {
+	c := qt.New(t)
+	fsys := fstest.MapFS{"0000000001_init.up.sql": mapFile("SELECT 1;"), "1_seed.up.csv": mapFile("id\n")}
+
+	files, err := migrationfile.Reading{Format: migrationfile.DirFormatPtah}.Discover(fsys)
+
+	c.Assert(err, qt.ErrorMatches, `migration file no migration grammar reads: 1_seed\.up\.csv\. Ptah reads a migration directory `+
+		`whole, so it refuses the directory rather than leave this file unapplied; the engine reads SQL migrations only, so `+
+		`name it NNNNNNNNNN_<name>\.up\.sql or NNNNNNNNNN_<name>\.down\.sql, with a ten-digit version, a name, and \.up and `+
+		`\.down in lower case, or move it out of the directory`)
+	c.Assert(files, qt.IsNil)
 }
 
 // TestReadingDiscover_FailurePath_RefusesANearMissBesideItsFormat refuses a
