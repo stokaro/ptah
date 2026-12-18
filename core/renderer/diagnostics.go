@@ -46,6 +46,8 @@ func (e *BatchRefusalError) Error() string {
 }
 
 // Unwrap provides typed causes and input-node provenance for local consumers.
+// A cause that names an input node reads as the refusal of its diagnostic
+// alone: the declaration it refuses, then the message.
 func (e *BatchRefusalError) Unwrap() error {
 	if e == nil {
 		return nil
@@ -54,7 +56,7 @@ func (e *BatchRefusalError) Unwrap() error {
 	for _, diagnostic := range e.Diagnostics {
 		failure := (schemavalidation.Result{Complete: true, Diagnostics: []schemavalidation.Diagnostic{diagnostic.Problem}}).Err(e.Target)
 		if diagnostic.Input != nil && *diagnostic.Input >= 0 && *diagnostic.Input < len(e.nodes) {
-			failure = &ptaherr.RenderError{Dialect: e.Target, Node: e.nodes[*diagnostic.Input], Err: failure, Message: diagnostic.Problem.Message}
+			failure = &ptaherr.RenderError{Dialect: e.Target, Node: e.nodes[*diagnostic.Input], Err: failure, Message: failure.Error()}
 		}
 		failures = append(failures, failure)
 	}

@@ -31,13 +31,14 @@ func TestRenderCompletedRefusalPreservesDataAndInputProvenance(t *testing.T) {
 	var rendering *ptaherr.RenderError
 	c.Assert(err, qt.ErrorAs, &rendering)
 	c.Assert(rendering.Node, qt.Equals, second)
+	c.Assert(rendering.Error(), qt.Equals, `table "items": storage is unavailable`)
 	var capability *ptaherr.CapabilityError
 	c.Assert(err, qt.ErrorAs, &capability)
 	c.Assert(capability.Feature, qt.Equals, "storage")
 	*diagnostics[0].Input = 0
 	diagnostics[0].Problem.Message = "changed"
 	c.Assert(*refused.Diagnostics[0].Input, qt.Equals, 1)
-	c.Assert(refused.Error(), qt.Equals, "storage is unavailable")
+	c.Assert(refused.Error(), qt.Equals, `table "items": storage is unavailable`)
 }
 
 func TestRenderRefusalCrossesADataBoundary(t *testing.T) {
@@ -53,7 +54,7 @@ func TestRenderRefusalCrossesADataBoundary(t *testing.T) {
 	result, err := renderer.Render(t.Context(), service, renderer.Request{Target: "custom", Nodes: []ast.Node{ast.NewRawSQL("unused")}})
 	c.Assert(result, qt.DeepEquals, renderer.Result{})
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
-	c.Assert(err, qt.ErrorMatches, "invalid column")
+	c.Assert(err, qt.ErrorMatches, `column "items\.id": invalid column`)
 }
 
 func TestRenderRequiresCompletionForAnEmptyBatch(t *testing.T) {
