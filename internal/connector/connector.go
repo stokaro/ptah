@@ -283,8 +283,37 @@ func RequireDriver(db *sql.DB, dialect string, drivers ...string) error {
 	}
 	return fmt.Errorf(
 		"the pool's database/sql driver is %s, and Ptah reads %s through the driver registered as %s: open the pool with that driver",
-		used, dialect, quotedList(drivers),
+		qualifiedTypeName(used), dialect, quotedList(drivers),
 	)
+}
+
+// OpenedAs reports whether db's driver is the driver value database/sql
+// registers under name. A package may register one driver type under two
+// names that behave differently, which [RequireDriver]'s comparison of types
+// cannot tell apart.
+func OpenedAs(db *sql.DB, name string) (bool, error) {
+	registered, err := registeredDriver(name)
+	if err != nil {
+		return false, err
+	}
+	return db.Driver() == registered, nil
+}
+
+// qualifiedTypeName names a driver type with its package path, so two drivers
+// whose packages share a name, such as modernc.org/sqlite and
+// github.com/glebarez/go-sqlite, read differently.
+func qualifiedTypeName(t reflect.Type) string {
+	if t == nil {
+		return "nil"
+	}
+	base, prefix := t, ""
+	if t.Kind() == reflect.Pointer {
+		base, prefix = t.Elem(), "*"
+	}
+	if base.PkgPath() == "" || base.Name() == "" {
+		return t.String()
+	}
+	return prefix + base.PkgPath() + "." + base.Name()
 }
 
 // registeredDriver is the driver database/sql registers under name. sql.Open

@@ -112,7 +112,7 @@ func (r *callerPoolRun) open(c *qt.C, dsn string, limit int) *sql.DB {
 }
 
 // migrations creates and fills the run's table, then changes a setting of
-// the session the run pinned.
+// the session the run pinned, on the way up and on the way down.
 func (r *callerPoolRun) migrations(extra string) fstest.MapFS {
 	return fstest.MapFS{
 		"0000000001_widgets.up.sql": {Data: fmt.Appendf(nil,
@@ -120,7 +120,7 @@ func (r *callerPoolRun) migrations(extra string) fstest.MapFS {
 			r.table, extra)},
 		"0000000001_widgets.down.sql": {Data: fmt.Appendf(nil, "DROP TABLE %s;\n", r.table)},
 		"0000000002_setting.up.sql":   {Data: []byte(r.engine.setting + "\n")},
-		"0000000002_setting.down.sql": {Data: []byte("SELECT 1;\n")},
+		"0000000002_setting.down.sql": {Data: []byte(r.engine.setting + "\n")},
 	}
 }
 
@@ -189,6 +189,60 @@ func TestConnectWithPool_HappyPathLive(t *testing.T) {
 			c.Assert(run.settings(c, 3), qt.DeepEquals, fresh)
 		})
 	}
+}
+
+// A setting a migration changes stays on the session the run pinned, whatever
+// the run's direction and transaction mode, and that session is discarded, so
+// none of the pool's connections carries the setting afterwards.
+func TestConnectWithPool_HappyPathLive_SettingsStayInTheRun(t *testing.T) {
+	tests := []struct {
+		name string
+		mode migrator.MigrationTxMode
+	}{
+		{name: "a transaction for each file", mode: migrator.MigrationTxModeFile},
+		{name: "no transaction", mode: migrator.MigrationTxModeNone},
+	}
+	for _, engine := range callerPoolEngines {
+		for _, tt := range tests {
+			t.Run(engine.name+"/down in "+tt.name, func(t *testing.T) {
+				c := qt.New(t)
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+				defer cancel()
+				run := newCallerPoolRun(c, engine, 3)
+				fresh := run.settings(c, 3)
+				m := run.migrator(c, run.pool, "").WithTransactionMode(tt.mode)
+				c.Assert(m.MigrateUp(ctx), qt.IsNil)
+
+				err := m.MigrateDown(ctx)
+
+				c.Assert(err, qt.IsNil)
+				applied, err := m.GetAppliedMigrations(ctx)
+				c.Assert(err, qt.IsNil)
+				c.Assert(applied, qt.DeepEquals, []int64{1})
+				c.Assert(run.settings(c, 3), qt.DeepEquals, fresh)
+			})
+		}
+	}
+}
+
+// PostgreSQL runs a whole up run in one transaction, and a plain SET in it
+// outlives the commit. The MySQL family commits each DDL statement on its own,
+// so it has no such run.
+func TestConnectWithPool_HappyPathLive_OneTransactionKeepsItsSettings(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	run := newCallerPoolRun(c, callerPoolEngines[0], 3)
+	fresh := run.settings(c, 3)
+	m := run.migrator(c, run.pool, "").WithTransactionMode(migrator.MigrationTxModeAll)
+
+	err := m.MigrateUp(ctx)
+
+	c.Assert(err, qt.IsNil)
+	applied, err := m.GetAppliedMigrations(ctx)
+	c.Assert(err, qt.IsNil)
+	c.Assert(applied, qt.DeepEquals, []int64{1, 2})
+	c.Assert(run.settings(c, 3), qt.DeepEquals, fresh)
 }
 
 // Closing the connection leaves the caller's pool open.
@@ -272,6 +326,56 @@ func TestConnectWithPool_FailurePathLive_ThePoolIsTooSmall(t *testing.T) {
 
 				c.Assert(err, qt.ErrorMatches, tt.wantErr)
 				c.Assert(run.rows(c), qt.Equals, -1)
+			})
+		}
+	}
+}
+
+// A down run holds as many connections as an up run: the run's session, the
+// history's, and the lock's where it runs under the migration lock. A file run
+// without a transaction pins its session as one in a transaction does.
+func TestConnectWithPool_FailurePathLive_ThePoolIsTooSmallToRollBack(t *testing.T) {
+	tests := []struct {
+		name    string
+		limit   int
+		locked  bool
+		wantErr string
+	}{
+		{
+			name:   "two connections under the migration lock",
+			limit:  2,
+			locked: true,
+			wantErr: `cannot run the migrations: the pool's open-connection limit is 2, and this run holds 3 connections at once: ` +
+				`the migration lock's session, the session the migrations run on and one for the revision history; ` +
+				`raise the limit to at least 3 with SetMaxOpenConns`,
+		},
+		{
+			name:  "one connection without the migration lock",
+			limit: 1,
+			wantErr: `cannot run the migrations: the pool's open-connection limit is 1, and this run holds 2 connections at once: ` +
+				`the session the migrations run on and one for the revision history; ` +
+				`raise the limit to at least 2 with SetMaxOpenConns`,
+		},
+	}
+	for _, engine := range callerPoolEngines {
+		for _, tt := range tests {
+			t.Run(engine.name+"/"+tt.name, func(t *testing.T) {
+				c := qt.New(t)
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+				defer cancel()
+				run := newCallerPoolRun(c, engine, 3)
+				m := run.migrator(c, run.pool, "").WithTransactionMode(migrator.MigrationTxModeNone)
+				c.Assert(m.MigrateUp(ctx), qt.IsNil)
+				run.pool.SetMaxOpenConns(tt.limit)
+				down := map[bool]*migrator.Migrator{true: m, false: m.WithoutMigrationLock()}[tt.locked]
+
+				err := down.MigrateDown(ctx)
+
+				c.Assert(err, qt.ErrorMatches, tt.wantErr)
+				run.pool.SetMaxOpenConns(3)
+				applied, err := m.GetAppliedMigrations(ctx)
+				c.Assert(err, qt.IsNil)
+				c.Assert(applied, qt.DeepEquals, []int64{1, 2})
 			})
 		}
 	}

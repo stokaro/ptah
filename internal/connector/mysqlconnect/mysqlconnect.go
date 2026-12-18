@@ -184,8 +184,9 @@ func (Service) Describe(
 	// The database the URL names. None is a whole-server connection, which
 	// only dbschema.ConnectToServer opens: the session selects no database,
 	// and the empty schema is what every realm question reads it by. A
-	// borrowed pool has no URL, and its session says which database it
-	// selected.
+	// borrowed pool has no URL, and a session of it says which database it
+	// selected, in the server's spelling; that one read stands for every
+	// session of the pool.
 	info.Schema = strings.TrimPrefix(request.Parsed.Path, "/")
 	if request.Borrowed {
 		selected, err := sessionDatabase(ctx, opened)
@@ -196,7 +197,7 @@ func (Service) Describe(
 	}
 	info.WholeServer = info.Schema == ""
 	if !info.WholeServer {
-		selected, err := selectedDatabase(ctx, opened)
+		selected, err := serverSpelling(ctx, opened, request, info.Schema)
 		if err != nil {
 			return info, err
 		}
@@ -220,6 +221,16 @@ func (Service) Describe(
 	// the same place.
 	info.IdentifierSemantics.DefaultSchema = info.Schema
 	return info, nil
+}
+
+// serverSpelling is the server's name for the database a connection
+// selects: what a session of a borrowed pool answered, which is already the
+// server's, and otherwise what the server answers for the one the URL names.
+func serverSpelling(ctx context.Context, opened *connector.Pool, request connector.Request, name string) (string, error) {
+	if request.Borrowed {
+		return name, nil
+	}
+	return selectedDatabase(ctx, opened)
 }
 
 // selectedDatabase is the name the server gives the database the session

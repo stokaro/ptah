@@ -535,12 +535,16 @@ func Acquire(
 // HoldsPoolSession reports whether a lock taken on conn holds a session of
 // conn's pool until it is released, which leaves the work the lock guards
 // one connection fewer to draw on. A provider's lock, a lock a session of the
-// lock service's own holds, and a dialect that takes no lock hold none.
+// lock service's own holds, a PGlite server's file lock, and a dialect that
+// takes no lock hold none.
 func HoldsPoolSession(conn Connection) bool {
 	if isNil(conn) {
 		return false
 	}
 	if _, native, _ := nativeLockService(conn); native {
+		return false
+	}
+	if pgliteServer(conn.Info()) {
 		return false
 	}
 	services := servicesOf(platform.NormalizeDialect(conn.Info().Dialect))
@@ -659,9 +663,16 @@ func (q sqlConnQueryer) QueryRowContext(ctx context.Context, query string, args 
 // advisory lock is reentrant across them and cannot serialize two Ptah runs.
 // A non-local PGlite endpoint is refused because a local file cannot protect
 // clients running on another host.
+//
+// A connection with no URL, such as one over a pool its caller opened, names
+// no endpoint, so it is refused as well.
 func acquirePGliteLock(ctx context.Context, conn pgliteIdentityQueryer, info catalog.ServerInfo, name string, timeout time.Duration) (*Lock, bool, error) {
-	if !strings.Contains(info.Version, "(PGlite ") {
+	if !pgliteServer(info) {
 		return nil, false, nil
+	}
+	if info.URL == "" {
+		return nil, true, errors.New("a PGlite server's migration lock is a file lock on the host its endpoint names, " +
+			"and this connection has no URL to name one: connect with a database URL, or run without the migration lock")
 	}
 	parsed, err := url.Parse(info.URL)
 	if err != nil {
@@ -684,6 +695,12 @@ func acquirePGliteLock(ctx context.Context, conn pgliteIdentityQueryer, info cat
 		return nil, true, fmt.Errorf("acquire local PGlite lock: %w", err)
 	}
 	return &Lock{name: name, dialect: info.Dialect, release: func(context.Context) error { return fileLock.Release() }}, true, nil
+}
+
+// pgliteServer reports whether info describes a PGlite server, which answers
+// the PostgreSQL protocol with its own version suffix.
+func pgliteServer(info catalog.ServerInfo) bool {
+	return strings.Contains(info.Version, "(PGlite ")
 }
 
 // isNil reports whether conn is nil or holds a nil pointer, such as a nil

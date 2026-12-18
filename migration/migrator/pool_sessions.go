@@ -19,7 +19,7 @@ import (
 // own sessions. A pool a caller hands to dbschema.ConnectWithPool keeps its
 // owner's limit. Measured on PostgreSQL 18 and MySQL 8.4: an up run under the
 // migration lock waited forever on a pool of two connections and finished on
-// three, and a down run under the lock finished on two.
+// three.
 func (m *Migrator) refusePoolTooSmall(holders []string) error {
 	limit := m.conn.PoolLimit()
 	if limit == 0 || limit >= len(holders) {
@@ -52,15 +52,32 @@ func (m *Migrator) lockSessionHolders() []string {
 	return holders
 }
 
-// runSessionHolders names the sessions an up run holds once it pins the
-// session its migrations run on: that session, the one its history goes
-// through, and the migration lock's, where the run holds a lock that keeps a
-// session of this pool.
+// runSessionHolders names the sessions a run holds once it pins the session
+// its migrations run on: that session, the one its history goes through, and
+// the migration lock's, where the run holds a lock that keeps a session of this
+// pool.
 func (m *Migrator) runSessionHolders(ctx context.Context) []string {
-	holders := []string{"the session the migrations run on", "one for the revision history"}
+	return m.withLockHolder(ctx, "the session the migrations run on", "one for the revision history")
+}
+
+// bodySessionHolders names the sessions work outside a run's session holds once
+// it pins a session for one migration body, as a repair does: that session,
+// the one the history goes through unless the engine keeps the history on the
+// pinned session (see migratorext.Services.PinnedMetadata), and the migration
+// lock's.
+func (m *Migrator) bodySessionHolders(ctx context.Context) []string {
+	if m.services().PinnedMetadata {
+		return m.withLockHolder(ctx, "the session the migration runs on")
+	}
+	return m.withLockHolder(ctx, "the session the migration runs on", "one for the revision history")
+}
+
+// withLockHolder puts the migration lock's session in front of holders where
+// ctx carries a lock that keeps a session of this connection's pool.
+func (m *Migrator) withLockHolder(ctx context.Context, holders ...string) []string {
 	holder, locked := ctx.Value(migrationLockHolderKey{}).(migrationLockHolder)
 	if locked && holder.conn.SharesPool(m.conn) && dblock.HoldsPoolSession(holder.conn) {
-		holders = append([]string{"the migration lock's session"}, holders...)
+		return append([]string{"the migration lock's session"}, holders...)
 	}
 	return holders
 }

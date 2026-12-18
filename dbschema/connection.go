@@ -78,22 +78,28 @@ func ConnectToServer(ctx context.Context, dbURL string) (*DatabaseConnection, er
 //
 // db must be opened through the database/sql driver Ptah uses for that engine:
 // pgx's stdlib driver (registered as "pgx") for PostgreSQL, CockroachDB and
-// YugabyteDB, go-sql-driver/mysql for MySQL and MariaDB, go-mssqldb for SQL
-// Server, clickhouse-go for ClickHouse, go-ora for Oracle, and modernc's
-// driver or the libsql driver for SQLite. The engine's reader and writer
-// classify that driver's errors, so a pool of another driver is refused before
-// anything runs on it.
+// YugabyteDB, go-sql-driver/mysql for MySQL and MariaDB, go-mssqldb under the
+// name "sqlserver" for SQL Server, clickhouse-go for ClickHouse, go-ora for
+// Oracle, and modernc's driver or the libsql driver for SQLite. The engine's
+// reader and writer classify that driver's errors, so a pool of another
+// driver, or of a wrapper that registers a driver of its own around it, is
+// refused before anything runs on it. go-mssqldb's second name, "mssql",
+// rewrites placeholders in statement text, and is refused as well.
 //
-// What a URL would select is read from the pool's sessions instead: the schema
-// unqualified names resolve in, such as the one PostgreSQL's search_path
-// resolves to, and on MySQL and MariaDB the selected database, which a pool
-// selecting none is refused for. [DatabaseConnection.Info] carries no URL.
+// What a URL would select is read from a session of the pool instead, and
+// stands for every session of it: the schema unqualified names resolve in,
+// such as the one PostgreSQL's search_path resolves to, and on MySQL and
+// MariaDB the selected database, which a pool selecting none is refused for.
+// [DatabaseConnection.Info] carries no URL, so what Ptah reads from one is at
+// its default: a PGlite server's migration lock, a file lock keyed on the
+// URL's host, is refused, and MySQL-family revision times the server returns
+// as text are read in UTC.
 //
 // The connection borrows db. [DatabaseConnection.Close] leaves it open, and
 // Ptah changes none of its settings; the caller closes db when it is done with
-// it. A session Ptah pins, such as the one a migration run executes on, is
-// discarded when Ptah is done with it, so a setting a migration changes, such
-// as search_path, does not reach the caller's next query. A local SQLite
+// it. A migration run, up or down, executes its migrations on a session it
+// pins and discards when it ends, so a setting a migration changes, such as
+// search_path, does not reach the caller's next query. A local SQLite
 // database with no file, such as an in-memory one, lives in its connection, so
 // that session is returned to the pool instead.
 //

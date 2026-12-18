@@ -108,7 +108,7 @@ func TestConnectWithPool_FailurePath(t *testing.T) {
 
 		conn, err := dbschema.ConnectWithPool(context.Background(), pool, "postgresql")
 
-		c.Assert(err, qt.ErrorMatches, `the pool's database/sql driver is \*sqlite\.Driver, and Ptah reads postgres `+
+		c.Assert(err, qt.ErrorMatches, `the pool's database/sql driver is \*modernc\.org/sqlite\.Driver, and Ptah reads postgres `+
 			`through the driver registered as "pgx": open the pool with that driver`)
 		c.Assert(conn, qt.IsNil)
 	})
@@ -120,8 +120,33 @@ func TestConnectWithPool_FailurePath(t *testing.T) {
 
 		conn, err := dbschema.ConnectWithPool(context.Background(), pool, "sqlite")
 
-		c.Assert(err, qt.ErrorMatches, `the pool's database/sql driver is \*stdlib\.Driver, and Ptah reads sqlite `+
+		c.Assert(err, qt.ErrorMatches, `the pool's database/sql driver is \*github\.com/jackc/pgx/v5/stdlib\.Driver, and Ptah reads sqlite `+
 			`through the driver registered as "sqlite" or "libsql": open the pool with that driver`)
+		c.Assert(conn, qt.IsNil)
+	})
+	t.Run("a SQL Server pool opened under the name that rewrites statement text", func(t *testing.T) {
+		c := qt.New(t)
+		pool, err := sql.Open("mssql", "sqlserver://127.0.0.1:1")
+		c.Assert(err, qt.IsNil)
+		c.Cleanup(func() { c.Check(pool.Close(), qt.IsNil) })
+
+		conn, err := dbschema.ConnectWithPool(context.Background(), pool, "sqlserver")
+
+		c.Assert(err, qt.ErrorMatches, `the pool was opened under the driver name "mssql", which rewrites \? and \$n `+
+			`in statement text into parameters: open it under "sqlserver"`)
+		c.Assert(conn, qt.IsNil)
+	})
+	// The control for the row above: a pool opened under "sqlserver" passes the
+	// driver check and reaches the ping, which nothing answers.
+	t.Run("a SQL Server pool no server answers", func(t *testing.T) {
+		c := qt.New(t)
+		pool, err := sql.Open("sqlserver", "sqlserver://127.0.0.1:1?dial+timeout=2")
+		c.Assert(err, qt.IsNil)
+		c.Cleanup(func() { c.Check(pool.Close(), qt.IsNil) })
+
+		conn, err := dbschema.ConnectWithPool(context.Background(), pool, "sqlserver")
+
+		c.Assert(err, qt.ErrorMatches, `(?s)failed to ping database: .*`)
 		c.Assert(conn, qt.IsNil)
 	})
 }

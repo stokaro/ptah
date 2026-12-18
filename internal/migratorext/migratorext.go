@@ -219,7 +219,7 @@ type Services struct {
 	// session it pins, qualified against the connection's schema, where a
 	// database may have a single physical connection.
 	PinnedMetadata bool
-	// PoolSessions runs the migrations of an up run on the connection pool's
+	// PoolSessions runs the migrations of a run on the connection pool's
 	// sessions, each migration that needs a session of its own pinning one,
 	// rather than every body on one session the run pins and discards
 	// afterwards. An in-memory database's pool holds its only connection,

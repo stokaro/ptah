@@ -2781,15 +2781,24 @@ func (m *Migrator) migrateDownToLocked(ctx context.Context, targetVersion int64,
 	// is bound as a parameter via the dialect-native placeholder.
 	deleteSQL := sqlutil.Rebind(m.conn.Info().Dialect, m.deleteMigrationSQL())
 
+	// The bodies run on one session the run pins and discards afterwards, as
+	// an up run's do: a setting a down file changes holds for the files after
+	// it, and reaches no later run and no other caller of the pool.
 	var checksDeferred []int64
-	for _, migration := range migrationsToRollback {
-		deferred, err := m.rollbackMigration(ctx, migration, deleteSQL)
-		if err != nil {
-			return err
+	err = m.withRunSession(ctx, func(run *Migrator) error {
+		for _, migration := range migrationsToRollback {
+			deferred, err := run.rollbackMigration(ctx, migration, deleteSQL)
+			if err != nil {
+				return err
+			}
+			if deferred {
+				checksDeferred = append(checksDeferred, migration.Version)
+			}
 		}
-		if deferred {
-			checksDeferred = append(checksDeferred, migration.Version)
-		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	m.reportDeferredDownChecks(checksDeferred)
 	if reconcileChecksums {
@@ -3209,9 +3218,13 @@ func (m *Migrator) applyUpMigrationsInSingleTransaction(ctx context.Context, mig
 	if len(migrations) == 0 {
 		return nil, nil
 	}
-	// What a rollback leaves can depend on what the server says of the session,
-	// and only a pinned session can be asked.
-	if m.services().RollbackSurvivors != nil && m.runSession == nil && !m.conn.Writer().IsDryRun() {
+	// The batch runs on a session the run pins and discards afterwards, so a
+	// setting a migration changes, which outlives the transaction's commit,
+	// reaches no other caller of the pool. What a rollback leaves can depend on
+	// what the server says of the session, and only a pinned session can be
+	// asked. An engine that keeps the pool's sessions runs the batch on them;
+	// see migratorext.Services.PoolSessions.
+	if m.runSession == nil && !m.conn.Writer().IsDryRun() && !m.services().PoolSessions {
 		var checksDeferred []int64
 		err := m.withRunSession(ctx, func(run *Migrator) error {
 			var err error
