@@ -35,21 +35,21 @@ installation. What MongoDB does in Ptah is the provider's to document; see
 
 ## Support level
 
-The provider is written in pure Go. Its releases need provider contract 26.9
-or a later 26.x; `ptah providers check` reports the contract each side speaks
-and refuses a provider the running Ptah cannot serve. The provider's tests run against MongoDB 8.0 and 9.0,
-each as a standalone server and as a replica set.
+The provider is experimental and written in pure Go. Its releases need
+provider contract 26.9 or a later 26.x; `ptah providers check` refuses a
+provider the running Ptah cannot serve. The provider's tests run against
+MongoDB 8.0 and 9.0, each as a standalone server and as a replica set.
 
-It is not certified for Amazon DocumentDB, the MongoDB API of Azure Cosmos DB,
-or FerretDB. It refuses to change a database through `mongos` or on a shard
-member.
+The provider changes nothing through `mongos`, on a shard or config-server
+member, on FerretDB, or at an address whose host names belong to Amazon
+DocumentDB or Azure Cosmos DB. It still inspects them.
 
 ## Check availability
 
 The official provider ID is `github.com/stokaro/ptah-mongodb-plugin`. Its designated repository
 is [stokaro/ptah-mongodb-plugin](https://github.com/stokaro/ptah-mongodb-plugin).
-The catalog recognizes `mongodb` as the engine name, and `mongodb://` and
-`mongodb+srv://` as its URL schemes.
+The catalog recognizes `mongodb` as the engine name, with the alias
+`mongodb+srv`, and `mongodb://` and `mongodb+srv://` as its URL schemes.
 
 The provider is optional and installed separately from Ptah. Install the newest
 release this Ptah can run with `ptah providers install mongodb`, or a chosen
@@ -152,11 +152,13 @@ mongodb_index "email_1" {
 }
 ```
 
-Then plan, apply and read back the `app` database of a server you can reach:
+Then plan, apply and read back the `app` database of a server you can reach.
+MongoDB runs no transaction around a schema change, so each planned operation
+is its own unit and `ptah schema apply` needs `--tx-mode none`:
 
 ```console
-ptah schema apply --db-url mongodb://localhost:27017/app --schema-file schema.hcl --dry-run
-ptah schema apply --db-url mongodb://localhost:27017/app --schema-file schema.hcl --auto-approve
+ptah schema apply --db-url mongodb://localhost:27017/app --schema-file schema.hcl --tx-mode none --dry-run
+ptah schema apply --db-url mongodb://localhost:27017/app --schema-file schema.hcl --tx-mode none --auto-approve
 ptah schema inspect --db-url mongodb://localhost:27017/app
 ```
 
