@@ -18,7 +18,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.34.1
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.1
 	github.com/aws/aws-sdk-go-v2/service/ssm v1.86.1
-	github.com/aws/smithy-go v1.31.1
+	github.com/aws/smithy-go v1.31.2
 	github.com/bufbuild/protocompile v0.14.1
 	github.com/frankban/quicktest v1.14.6
 	github.com/go-extras/go-kit v1.2.0
@@ -149,7 +149,7 @@ require (
 	github.com/googleapis/enterprise-certificate-proxy v0.3.26 // indirect
 	github.com/googleapis/gax-go/v2 v2.27.1 // indirect
 	github.com/gorilla/css v1.0.1 // indirect
-	github.com/grpc-ecosystem/grpc-gateway/v2 v2.34.0 // indirect
+	github.com/grpc-ecosystem/grpc-gateway/v2 v2.35.0 // indirect
 	github.com/hashicorp/go-hclog v1.6.3 // indirect
 	github.com/hashicorp/go-plugin v1.8.0 // indirect
 	github.com/hashicorp/yamux v0.1.2 // indirect
@@ -200,7 +200,7 @@ require (
 	go.opentelemetry.io/otel/log v1.48.0 // indirect
 	go.opentelemetry.io/otel/metric v1.48.0 // indirect
 	go.opentelemetry.io/otel/sdk/metric v1.48.0 // indirect
-	golang.org/x/exp v0.0.0-20261216152054-b7a3c825e62f // indirect
+	golang.org/x/exp v0.0.0-20261217223541-e6460879a3b2 // indirect
 	golang.org/x/image v0.49.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/telemetry v0.0.0-20261217152927-47859753eba0 // indirect
