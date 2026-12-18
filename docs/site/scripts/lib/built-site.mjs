@@ -1,7 +1,7 @@
 import { createServer, request as httpRequest } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const mimeTypes = {
@@ -88,11 +88,12 @@ export function startBuiltSite(distRoot, base = detectBase(distRoot), route = un
 // any file the user running the check can read.
 export function siteFile(distRoot, url) {
   const root = resolve(distRoot);
-  let filePath = join(root, url);
-  const inside = relative(root, filePath);
-  if (inside === '..' || inside.startsWith('..' + sep) || isAbsolute(inside)) return undefined;
-  if (existsSync(filePath) && statSync(filePath).isDirectory()) filePath = join(filePath, 'index.html');
-  return existsSync(filePath) && statSync(filePath).isFile() ? filePath : undefined;
+  for (const candidate of [join(root, url), join(root, url, 'index.html')]) {
+    const filePath = resolve(candidate);
+    if (!filePath.startsWith(root + sep)) continue;
+    if (existsSync(filePath) && statSync(filePath).isFile()) return filePath;
+  }
+  return undefined;
 }
 
 // mimeType is the content type the server above gives a path.
