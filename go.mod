@@ -60,7 +60,7 @@ require (
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0
 	oras.land/oras-go/v2 v2.7.1
-	ptah.run/provider-sdk v0.51.0
+	ptah.run/provider-sdk v0.53.0
 	ptah.run/sqlsyntax v0.2.0
 )
 

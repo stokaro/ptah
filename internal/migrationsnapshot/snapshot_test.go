@@ -79,6 +79,13 @@ func TestCapture_IncludesOnlyMigrationInputs(t *testing.T) {
 		"atlas.sum":       {Data: []byte("h1:test\n")},
 		"nested/2.SQL":    {Data: []byte("SELECT 2;\n")},
 		"ptah.sum":        {Data: []byte("h1:test\n")},
+		// A file that may be a migration other than SQL is an input whatever
+		// its format, a near miss included: discovery reads it or refuses it.
+		"0000000003_init.up.docfix.json": {Data: []byte("{}\n")},
+		"0000000003_init.down.other.bin": {Data: []byte("{}\n")},
+		"0000000004_init.UP.docfix.json": {Data: []byte("{}\n")},
+		// A migration test beside the migrations is no migration.
+		"0000000003_init.up.test.yaml": {Data: []byte("cases: []\n")},
 	}
 
 	snapshot, err := migrationsnapshot.Capture(source)
@@ -87,12 +94,17 @@ func TestCapture_IncludesOnlyMigrationInputs(t *testing.T) {
 	c.Assert(fstest.TestFS(
 		snapshot,
 		".ptah-lint.yaml",
+		"0000000003_init.down.other.bin",
+		"0000000004_init.UP.docfix.json",
+		"0000000003_init.up.docfix.json",
 		"1.sql",
 		"atlas.sum",
 		"nested/2.SQL",
 		"ptah.sum",
 	), qt.IsNil)
 	_, err = fs.Stat(snapshot, "README.md")
+	c.Assert(err, qt.ErrorIs, fs.ErrNotExist)
+	_, err = fs.Stat(snapshot, "0000000003_init.up.test.yaml")
 	c.Assert(err, qt.ErrorIs, fs.ErrNotExist)
 }
 

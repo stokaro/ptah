@@ -643,6 +643,32 @@ func loadPlacedDesiredApplySchema(
 	return placedDesired{database: desired, naming: naming, unqualified: unqualified}, nil
 }
 
+// baselineCurrentState is the read state with what a rehearsal baseline left
+// in it taken out: the environment the declaration names, and the starting
+// point a rehearsal returns to.
+//
+// Only a database a rehearsal returns to a starting point reads the
+// declaration as a database. An engine whose provider converts observed
+// values to desired ones only refuses that conversion, so a plan against any
+// other database must not ask for it.
+func baselineCurrentState(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	opts ApplyOptions,
+	read *catalog.Database,
+	desired *schemamodel.Database,
+) (*catalog.Database, error) {
+	current := opts.baseline.WithoutEnvironment(read, devclean.DeclaredEnvironment(desired))
+	if opts.baseline.StartingPoint() == nil {
+		return current, nil
+	}
+	declared, err := goschematodb.ToDBSchema(ctx, desired, conn.Info().Dialect, opts.Runtime)
+	if err != nil {
+		return nil, err
+	}
+	return opts.baseline.WithoutStartingPoint(ctx, current, declared, defaultSchemaOf(conn.Info()), opts.Runtime.Selections())
+}
+
 func computeApplyPlan(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -682,12 +708,7 @@ func computeApplyPlan(
 	if err != nil {
 		return applyComputation{}, err
 	}
-	current := opts.baseline.WithoutEnvironment(read.current, devclean.DeclaredEnvironment(desired))
-	declared, err := goschematodb.ToDBSchema(ctx, desired, conn.Info().Dialect, opts.Runtime)
-	if err != nil {
-		return applyComputation{}, err
-	}
-	current, err = opts.baseline.WithoutStartingPoint(ctx, current, declared, defaultSchemaOf(conn.Info()), opts.Runtime.Selections())
+	current, err := baselineCurrentState(ctx, conn, opts, read.current, desired)
 	if err != nil {
 		return applyComputation{}, err
 	}
@@ -890,6 +911,7 @@ func reviewApplyDiff(
 	ReportUnmanagedRoleMemberships(opts.Diagnostics, diff.UnmanagedRoleMemberships)
 	ReportUnmanagedDenies(opts.Diagnostics, diff.UnmanagedDenies)
 	ReportUnmanagedFeatures(opts.Diagnostics, diff.UnmanagedFeatures)
+	ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
 	return nil
 }
 
@@ -1936,6 +1958,20 @@ func ReportUnmanagedFeatures(diagnostics io.Writer, objects []schemaext.Unmanage
 	for _, object := range objects {
 		_, _ = fmt.Fprintln(diagnostics, "UNMANAGED: "+object.Note())
 	}
+}
+
+// ReportUnvalidated writes one line when a comparison took the desired state
+// without its engine's check of the declaration as a whole, because the
+// engine of target offers no schema validation service; see
+// [difftypes.SchemaDiff.UnvalidatedTarget]. An empty target writes nothing.
+// The line keeps a plan from reading as checked by the engine when only each
+// declared value was.
+func ReportUnvalidated(diagnostics io.Writer, target string) {
+	if diagnostics == nil || target == "" {
+		return
+	}
+	_, _ = fmt.Fprintf(diagnostics, "warning: the %s engine offers no schema validation, so nothing checked the declaration "+
+		"as a whole before planning; the engine refuses an object it cannot hold only when the plan runs\n", target)
 }
 
 // ReportUnmanagedRoleMemberships writes one line for each membership between

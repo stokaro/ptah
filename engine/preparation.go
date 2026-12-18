@@ -18,7 +18,10 @@ import (
 // runtime validates model registrations, clones both directions, and refuses
 // missing services, incomplete replies, identity changes, stronger knowledge,
 // and the kind of an index a table does not declare.
-// Provider errors and cancellation expose no partial prepared result.
+// Provider errors and cancellation expose no partial prepared result. A batch
+// of no table is prepared complete without a service, so a target whose
+// engine has no table, such as a document store, prepares a schema of its
+// native objects.
 func (r *Runtime) PrepareTables(ctx context.Context, request schemapreparation.Request) (schemapreparation.Result, error) {
 	if err := schemaext.RequireRuntime(ctx, r); err != nil {
 		return schemapreparation.Result{}, err
@@ -26,6 +29,9 @@ func (r *Runtime) PrepareTables(ctx context.Context, request schemapreparation.R
 	selected, found := r.lookup(request.Target)
 	if !found {
 		return schemapreparation.Result{}, fmt.Errorf("%w: %q", ptaherr.ErrUnsupportedDialect, request.Target)
+	}
+	if len(request.Tables) == 0 {
+		return schemapreparation.Result{Complete: true}, nil
 	}
 	if selected.preparation == nil {
 		return schemapreparation.Result{}, fmt.Errorf("%w: target %q has no table preparation service", ptaherr.ErrUnsupportedFeature, selected.name)

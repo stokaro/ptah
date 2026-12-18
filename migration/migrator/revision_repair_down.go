@@ -41,11 +41,11 @@ func (m *Migrator) repairRolledBackMigration(
 		return m.repairRolledBackMigrationWithoutResume(ctx, migration, revision, opts, own)
 	}
 	return m.withNoTransactionSession(ctx, func(scoped *Migrator) error {
-		if err := refuseUnknownStatementOutcomeResume(migration, revision); err != nil {
+		if err := refuseUnknownStatementOutcomeResume(migration, revision, opts.ResumeFrom); err != nil {
 			return err
 		}
 		if err := refuseRollbackResumeOverChangedFile(
-			*revision, scoped.migrationStatementCount(migration.DownSQL), scoped.repairRunner(*revision),
+			*revision, scoped.migrationStatementCount(migration.body(MigrationDirectionDown)), scoped.repairRunner(*revision),
 			scoped.recoverySelection(),
 		); err != nil {
 			return err
@@ -106,7 +106,7 @@ func (m *Migrator) repairRolledBackMigrationWithoutResume(
 	}
 	if !opts.Force && rollbackChangedSchema(revision) {
 		return rollbackRepairNeedsDirectionError(
-			migration, revision, own, m.migrationStatementCount(migration.DownSQL), m.repairRunner(*revision),
+			migration, revision, own, m.migrationStatementCount(migration.body(MigrationDirectionDown)), m.repairRunner(*revision),
 			m.recoverySelection(),
 		)
 	}
@@ -183,7 +183,16 @@ func rollbackRepairNeedsDirectionError(
 			migration.versionText(),
 		)
 	}
-	if revision.Error == unknownStatementOutcomeError {
+	if resumesUnknownUnit(migration, revision) {
+		return fmt.Errorf(
+			"migration %d stopped while rolling back, and whether down unit %d took effect is unknown; rerun with "+
+				"--resume-from %d to have the provider check the unit again and finish the rollback, or with "+endings,
+			migration.versionText(),
+			revision.Applied+1,
+			revision.Applied+1,
+		)
+	}
+	if inFlightOutcomeUnknown(revision.Error) {
 		return fmt.Errorf(
 			"migration %d stopped while rolling back and the outcome of %q is unknown after an interruption; "+
 				"inspect the database, then rerun with "+endings,
@@ -260,8 +269,8 @@ func (m *Migrator) refuseUpResumeOverRecordedRollback(
 	if opts.Force || revision == nil || !revision.Dirty || revision.Total <= 0 {
 		return nil
 	}
-	upCount := m.migrationStatementCount(migration.UpSQL)
-	downCount := m.migrationStatementCount(migration.DownSQL)
+	upCount := m.migrationStatementCount(migration.body(MigrationDirectionUp))
+	downCount := m.migrationStatementCount(migration.body(MigrationDirectionDown))
 	if revision.Total == upCount || revision.Total != downCount {
 		return nil
 	}

@@ -107,7 +107,8 @@ func TestLintFS_SplitsAnUnnamedTargetItself(t *testing.T) {
 }
 
 // A run that names a target its runtime holds no splitter for is refused,
-// rather than split some other way.
+// rather than split some other way, and the refusal says why: the engine
+// splits no SQL, as an engine whose changes are not statements does.
 func TestLintFS_OwnerSplit_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	without := must.Must(engine.New(engine.Provider{ID: "example.org/postgres", Targets: []engine.Target{{Name: "postgres"}}}))
@@ -115,7 +116,7 @@ func TestLintFS_OwnerSplit_FailurePath(t *testing.T) {
 	findings, err := lint.LintFS(c.Context(), without, fixture(dropMigration()), lint.Options{Dialect: "postgres"})
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedDialect)
-	c.Assert(err, qt.ErrorMatches, `split the statements for postgres: .*no statement splitter for target "postgres"`)
+	c.Assert(err, qt.ErrorMatches, `lint reads SQL statements, and the postgres engine splits none: .*no statement splitter for target "postgres"`)
 	c.Assert(findings, qt.IsNil)
 }
 

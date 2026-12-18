@@ -93,7 +93,6 @@ Ptah starts a provider only when it offers these services, and every provider ha
 | `schema.inspect` | `Inspector` | [Observed model coverage](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#observed-model-coverage) | — |
 | `schema.render` | `Renderer` | [Service contract](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#service-contract) | — |
 | `units.execute` | `Executor` | [Execution uncertainty](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#execution-uncertainty) | — |
-| `sql.analyze` | `SQLAnalyzer` | [SQL analysis](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#sql-analysis) | — |
 
 ### Sessions, execution and locks
 
@@ -111,6 +110,7 @@ Transactions, revision storage, the migration log, the record of repeatable migr
 | `sessions.typed-arguments` | — | [Typed arguments](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#typed-arguments) | 0058 |
 | `units.statement-timeout` | — | [Execution uncertainty](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#execution-uncertainty) | — |
 | `units.migration-split` | `MigrationSplits` | [Migration splits](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#migration-splits) | 0055 |
+| `units.migration-format` | `MigrationEncoder` | [Migration formats](https://github.com/stokaro/ptah/blob/provider-sdk/v0.52.0/provider-sdk/README.md#migration-formats) | 0126 |
 | `units.sensitive-inputs` | `ExecutionInputs` | [Sensitive execution inputs](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#sensitive-execution-inputs) | 0043 |
 | `errors.reasons` | — | [Error reasons](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#error-reasons) | 0059, 0061 |
 
@@ -188,6 +188,7 @@ These features carry the provider's own models and its part of a plan.
 | `engine.rounding` | — | [Rounding conditions](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#rounding-conditions) | — |
 | `engine.rounding-readings` | — | [Rounding conditions](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#rounding-conditions) | — |
 | `render.text-units` | — | [Text units](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#text-units) | 0034 |
+| `render.file-units` | — | [File units](https://github.com/stokaro/ptah/blob/provider-sdk/v0.53.0/provider-sdk/README.md#file-units) | 0126 |
 | `render.omissions` | — | [Render omissions](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#render-omissions) | 0110 |
 | `schema.declarations` | `Declarations` | [Authored declaration planning](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#authored-declaration-planning) | 0041 |
 | `schema.validate` | `SchemaValidator` | [Offline schema validation](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#offline-schema-validation) | — |
@@ -203,6 +204,7 @@ These features let a provider read and write its part of a YAML, HCL, Go or SQL 
 | `source.encode-groups`, `source.limits` | — | [Source encoding](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#source-encoding) | 0040 |
 | `source.entry-keys`, `source.hcl` | — | [YAML entry keys and HCL claims](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#yaml-entry-keys-and-hcl-claims) | 0036 |
 | `source.hcl-platform` | — | [HCL platform groups](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#hcl-platform-groups) | 0072 |
+| `source.hcl-numbers` | — | [HCL numbers](https://github.com/stokaro/ptah/blob/provider-sdk/v0.52.0/provider-sdk/README.md#hcl-numbers) | 0126 |
 | `source.index-kinds` | — | [Index kinds](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#index-kinds) | 0074 |
 | `source.go-placements` | — | [Go placements](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#go-placements) | 0077 |
 | `schema.read-sql` | `SQLSchemaReader` | [SQL schema documents](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#sql-schema-documents) | 0027 |
@@ -241,7 +243,7 @@ The release lines an engine declares, `Engine.release_lines`, need no feature:
 
 ### Data, lint and embeddings
 
-These features serve declared rows and seeds, migration lint, and `ptah inference`.
+These features serve declared rows and seeds, migration lint, and `ptah inference`. Lint and the data-safety gate of `ptah migrations up` read an engine's SQL through `sql.analyze` or the engine's lint service; an engine with neither, such as one without SQL, is refused by lint.
 
 | Feature | Service | README section | ADR |
 | --- | --- | --- | --- |
@@ -250,6 +252,7 @@ These features serve declared rows and seeds, migration lint, and `ptah inferenc
 | `data.render-writes` | `RowWriter` | [Rows, row writes and seeds](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#rows-row-writes-and-seeds) | 0028 |
 | `data.seeds` | `Seeds` | [Rows, row writes and seeds](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#rows-row-writes-and-seeds) | 0028 |
 | `schema.reserved-seeds` | — | [Reserved seed ledger](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#reserved-seed-ledger) | 0095 |
+| `sql.analyze` | `SQLAnalyzer` | [SQL analysis](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#sql-analysis) | — |
 | `lint.migrations` | `Linter` | [Migration lint](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#migration-lint) | — |
 | `lint.statement-facts` | — | [Statement facts for SQL lint](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#statement-facts-for-sql-lint) | — |
 | `lint.transaction-owner` | — | [Transaction owner of a lint check](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#transaction-owner-of-a-lint-check) | 0073 |

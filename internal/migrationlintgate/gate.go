@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
+	"strings"
 
 	"ptah.run/core/lintext"
 	"ptah.run/core/platform/capability"
@@ -106,6 +107,9 @@ type Policy struct {
 	// dirFormat is the format the apply reads the directory in, which decides
 	// whether an R__<identity>.sql file is a repeatable migration.
 	dirFormat migrationfile.DirFormat
+	// migrationFormats are the native migration formats the apply's engine
+	// declares; see [lint.Options.MigrationFormats].
+	migrationFormats []string
 	// atlasRevisionTable says the apply records versions in the Atlas revision
 	// table; see [lint.Options.AtlasRevisionTable].
 	atlasRevisionTable bool
@@ -300,6 +304,9 @@ func AnalyzePending(
 	policy Policy,
 	pathPrefix string,
 ) (Result, error) {
+	if err := refuseNativePending(fsys, pending.Versions, policy.dirFormat); err != nil {
+		return Result{}, err
+	}
 	options := policy.options(pathPrefix)
 	options.GeneratedAtStart = pending.GeneratedAtStart
 	options.ConstraintsAtStart = pending.ConstraintsAtStart
@@ -324,6 +331,43 @@ func AnalyzePending(
 	return Result{Findings: blocking, AddBackVersions: analysis.AddBackVersions(), AddedBack: analysis.AddedBack()}, nil
 }
 
+// NativeMigrationsError refuses pending migrations of a native format. The
+// gate's rules read SQL, and a native file is the engine's own operations,
+// so the gate cannot say whether such a migration destroys data. It refuses
+// the file by name rather than let it run unjudged.
+type NativeMigrationsError struct {
+	// Files are the pending up files of a native format, in version order.
+	Files []migrationfile.File
+}
+
+// Error names each file and its format.
+func (e *NativeMigrationsError) Error() string {
+	names := make([]string, len(e.Files))
+	for i, file := range e.Files {
+		names[i] = fmt.Sprintf("%s (format %q)", file.Path, file.MigrationFormat)
+	}
+	return "the data-safety gate reads SQL migrations and cannot judge a migration of a native format: " + strings.Join(names, ", ")
+}
+
+// refuseNativePending returns a [NativeMigrationsError] for the up files of
+// a native format among the pending versions. It reads the names alone.
+func refuseNativePending(fsys fs.FS, versions []int64, format migrationfile.DirFormat) error {
+	files, err := migrationfile.Reading{Format: format, AnyMigrationFormat: true}.Discover(fsys)
+	if err != nil {
+		return err
+	}
+	var native []migrationfile.File
+	for _, file := range files {
+		if file.MigrationFormat != "" && file.Direction == "up" && slices.Contains(versions, file.Version) {
+			native = append(native, file)
+		}
+	}
+	if len(native) == 0 {
+		return nil
+	}
+	return &NativeMigrationsError{Files: native}
+}
+
 // gatesOn reports whether a rule is one the policy blocks on, by name or by
 // category.
 func (p Policy) gatesOn(rule string) bool {
@@ -342,6 +386,7 @@ func (p Policy) options(pathPrefix string) lint.Options {
 		Complexity:         p.complexity,
 		TransactionOwner:   p.transactionOwner,
 		DirFormat:          p.dirFormat,
+		MigrationFormats:   p.migrationFormats,
 		AtlasRevisionTable: p.atlasRevisionTable,
 	}
 }
@@ -361,6 +406,16 @@ func (p Policy) WithAtlasRevisionTable() Policy {
 // repeatable migration the apply runs for a file it never selects.
 func (p Policy) WithDirFormat(format migrationfile.DirFormat) Policy {
 	p.dirFormat = format
+	return p
+}
+
+// WithMigrationFormats returns the policy for an apply whose engine declares
+// the native migration formats formats. The gate's rules read SQL, so it
+// refuses a pending migration of a native format by name; a migration of a
+// declared format that is not pending is the engine's own history, which the
+// gate leaves alone, as the apply does.
+func (p Policy) WithMigrationFormats(formats []string) Policy {
+	p.migrationFormats = slices.Clone(formats)
 	return p
 }
 

@@ -18,6 +18,8 @@ func TestCatalogRecognizesExplicitSelectors(t *testing.T) {
 		{"duckdb://file.db", "duckdb"}, {"docker://duckdb/latest", "duckdb"},
 		{"cloudspanner", "spanner"}, {"spanner://user:secret@host/db", "spanner"},
 		{"docker://spanner/emulator", "spanner"}, {"github.com/stokaro/ptah-spanner-plugin", "spanner"},
+		{"ydbs://a:2135,[::1]:2135/local", "ydb"}, {"spanner://host:%zz/db", "spanner"},
+		{"postgres://a:1,b:2/spanner", ""}, {"1ydb://a:1,b:2/local", ""}, {"yd b://a:1,b:2/local", ""},
 		{"postgres://host/spanner", ""}, {"file://ydb/schema.sql", ""},
 		{"CREATE TABLE ydb (id INT)", ""}, {"unknown", ""}, {"duckdb.sql", ""},
 	} {

@@ -15,7 +15,10 @@ import (
 // The runtime validates declarations and returned models, preserves ownership,
 // and isolates both directions. Missing services wrap ErrUnsupportedFeature;
 // malformed batches wrap schemaprojection.ErrInvalid. Provider errors and
-// cancellation publish no partial prediction. No database is consulted.
+// cancellation publish no partial prediction. No database is consulted. A
+// batch of no table predicts nothing and needs no service, so a target whose
+// engine has no table, such as a document store, prepares a schema of its
+// native objects.
 func (r *Runtime) ProjectTableCreations(ctx context.Context, request schemaprojection.TableCreationRequest) (schemaprojection.TableCreationResult, error) {
 	if err := schemaext.RequireRuntime(ctx, r); err != nil {
 		return schemaprojection.TableCreationResult{}, err
@@ -23,6 +26,9 @@ func (r *Runtime) ProjectTableCreations(ctx context.Context, request schemaproje
 	selected, found := r.lookup(request.Target)
 	if !found {
 		return schemaprojection.TableCreationResult{}, fmt.Errorf("%w: %q", ptaherr.ErrUnsupportedDialect, request.Target)
+	}
+	if len(request.Tables) == 0 {
+		return schemaprojection.TableCreationResult{Complete: true}, nil
 	}
 	if selected.creations == nil {
 		return schemaprojection.TableCreationResult{}, fmt.Errorf("%w: target %q has no table creation projection service", ptaherr.ErrUnsupportedFeature, selected.name)

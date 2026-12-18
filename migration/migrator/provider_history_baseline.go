@@ -43,7 +43,7 @@ func (m *Migrator) writeProviderBaseline(ctx context.Context, store dbschema.His
 }
 
 func (m *Migrator) providerBaselineRecord(migration *Migration) dbschema.HistoryRecord {
-	total := m.migrationStatementCount(migration.UpSQL)
+	total := m.migrationStatementCount(migration.body(MigrationDirectionUp))
 	record := dbschema.HistoryRecord{Version: m.persistedRevisionIdentity(migration), Description: migration.Description,
 		State: migrationStateApplied, Direction: string(MigrationDirectionUp), Applied: total, Total: total,
 		AppliedAt: time.Now().UTC(), Checksum: migrationRevisionHash(migration)}

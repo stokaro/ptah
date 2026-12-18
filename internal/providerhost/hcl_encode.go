@@ -473,9 +473,10 @@ func hclEncodedAttributes(shapes []*protocol.HCLSourceAttribute, mapping *protoc
 }
 
 // hclEncodedValue is the value the writer writes for an attribute the claim
-// reads as kind: text as a quoted string, a whole number for a text attribute
-// bare, SQL in an sql() call, a bool bare, and references as references. The
-// reader reads a bare number back as its text.
+// reads as kind: text as a quoted string, a number for a number attribute and a
+// whole number for a text attribute bare, SQL in an sql() call, a bool bare,
+// and references as references. The reader reads a bare number back as a
+// number attribute's number and as a text attribute's text.
 func hclEncodedValue(kind hclext.Kind, value *protocol.SourceValue) (hclext.Value, error) {
 	switch content := value.GetValue().(type) {
 	case *protocol.SourceValue_Text:
@@ -483,7 +484,7 @@ func hclEncodedValue(kind hclext.Kind, value *protocol.SourceValue) (hclext.Valu
 			return hclext.Value{Kind: hclext.String, Text: content.Text}, nil
 		}
 	case *protocol.SourceValue_Number:
-		if kind == hclext.Text && content.Number != "" && strings.Trim(content.Number, "0123456789") == "" {
+		if kind == hclext.Number || (kind == hclext.Text && content.Number != "" && strings.Trim(content.Number, "0123456789") == "") {
 			return hclext.Value{Kind: hclext.Number, Text: content.Number}, nil
 		}
 	case *protocol.SourceValue_Sql:

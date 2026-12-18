@@ -74,8 +74,10 @@ func (r *Runtime) registerPlanning(owner string, declaration Planning) error {
 	}
 	declaration.Kinds = slices.Clone(declaration.Kinds)
 	declaration.ParentKinds = slices.Clone(declaration.ParentKinds)
+	// The assessed kinds keep the order the provider declared: a provider
+	// compares the kinds a request assigns with its declaration, and the
+	// order is as deterministic as the declaration is.
 	declaration.ContextKinds = slices.Clone(declaration.ContextKinds)
-	slices.Sort(declaration.ContextKinds)
 	declaration.OperationKinds = slices.Clone(declaration.OperationKinds)
 	r.planningServices = append(r.planningServices, ownedPlanning{owner, declaration})
 	return nil
@@ -119,6 +121,21 @@ func (r *Runtime) registerObjectPlanning(owner, target string, kinds []schemaext
 		r.objectPlanning[key] = len(r.planningServices)
 	}
 	return nil
+}
+
+// PlansChange reports whether a planning service on target plans changes of
+// kind, so that the service, rather than the host, writes the operations a
+// change of the kind needs, a replacement of its object included. An alias of
+// a target answers as the target does. It is false for an unknown target, for
+// a kind no service on target plans, for a nil runtime, and for the zero
+// Runtime, which registers no service.
+func (r *Runtime) PlansChange(target string, kind schemaext.Kind) bool {
+	selected, found := r.lookup(target)
+	if !found {
+		return false
+	}
+	_, planned := r.planning[conversionKey{target: selected.name, kind: kind}]
+	return planned
 }
 
 // PlanFeatures validates the complete request before dispatching one batch per

@@ -20,7 +20,8 @@ func hclEngine() *protocol.Engine {
 		HclSource: &protocol.HCLSourceDeclaration{HeaderKinds: []string{"node"}, Blocks: []*protocol.HCLSourceBlock{
 			{Site: protocol.HCLSourceBlock_TOP_LEVEL, Type: "node", Naming: protocol.HCLSourceBlock_SCHEMA_AND_NAME, Selector: "node", Models: models,
 				Attributes: []*protocol.HCLSourceAttribute{{Name: "seconds", Kind: protocol.HCLSourceAttribute_TEXT}, {Name: "on", Kind: protocol.HCLSourceAttribute_REFERENCE, Refers: "table"},
-					{Name: "tags", Kind: protocol.HCLSourceAttribute_TEXT_LIST}, {Name: "enabled", Kind: protocol.HCLSourceAttribute_BOOL}, {Name: "check", Kind: protocol.HCLSourceAttribute_SQL}},
+					{Name: "tags", Kind: protocol.HCLSourceAttribute_TEXT_LIST}, {Name: "enabled", Kind: protocol.HCLSourceAttribute_BOOL}, {Name: "check", Kind: protocol.HCLSourceAttribute_SQL},
+					{Name: "size", Kind: protocol.HCLSourceAttribute_NUMBER}},
 				Children: []*protocol.HCLSourceChild{{Type: "part", Attributes: text}}},
 			{Site: protocol.HCLSourceBlock_IN_TABLE, Type: "retention", Selector: "retention", Models: models, Attributes: text},
 			{Site: protocol.HCLSourceBlock_INDEX_ATTRIBUTES, Type: "index", Selector: "index", Models: models, Attributes: text, Inherited: []string{"type"}},
@@ -32,7 +33,8 @@ func hclRange(start, end int) hclext.Range {
 }
 
 // TestHCL_HappyPath sends each claim as its site needs: a top-level block with
-// its labels, children and every value kind, a block in a table bound to the
+// its labels, children and every value kind, a number as its exact decimal
+// text among them, a block in a table bound to the
 // table, and index attributes bound to the table with the index as the
 // subject and its type inherited, and the header entries of the engine's
 // kinds as limits.
@@ -42,6 +44,7 @@ func TestHCL_HappyPath(t *testing.T) {
 		{Block: "node", Schema: "app", Name: "n1", Range: hclRange(0, 40), Attributes: map[string]hclext.Value{
 			"seconds": {Kind: hclext.Text, Text: "5"}, "on": {Kind: hclext.Ref, Reference: &hclext.Reference{Kind: "table", Schema: "app", Name: "items"}},
 			"tags": {Kind: hclext.TextList, Texts: []string{"a", "b"}}, "enabled": {Kind: hclext.Bool, Bool: true}, "check": {Kind: hclext.SQL, Text: "x > 0"},
+			"size": {Kind: hclext.Number, Text: "-2.5"},
 		}, Children: []hclext.ClaimChild{{Type: "part", Name: "p1", Range: hclRange(20, 30), Attributes: map[string]hclext.Value{"seconds": {Kind: hclext.Text, Text: "1"}}}}},
 		{Block: "retention", Range: hclRange(50, 60), Table: &hclext.Table{Schema: "app", Name: "items"}, Attributes: map[string]hclext.Value{"seconds": {Kind: hclext.Text, Text: "9"}}},
 		{Block: "index", Name: "by_id", Range: hclRange(70, 90), Index: &hclext.Index{Table: "app.items", Type: "BTREE"}},
@@ -59,15 +62,16 @@ func TestHCL_HappyPath(t *testing.T) {
 	top := document.GetFragments()[0].GetBlock()
 	c.Assert(top.GetLabels()[0].GetValue(), qt.Equals, "app")
 	c.Assert(top.GetLabels()[1].GetValue(), qt.Equals, "n1")
-	keys := make([]string, 0, 5)
+	keys := make([]string, 0, 6)
 	for _, entry := range top.GetAttributes().GetEntries() {
 		keys = append(keys, entry.GetKey())
 	}
-	c.Assert(keys, qt.DeepEquals, []string{"seconds", "on", "tags", "enabled", "check"})
+	c.Assert(keys, qt.DeepEquals, []string{"seconds", "on", "tags", "enabled", "check", "size"})
 	c.Assert(top.GetAttributes().GetEntries()[1].GetValue().GetReference(), qt.CmpEquals(protocmp.Transform()), &protocol.Reference{Engine: "example", Kind: "table", Schema: "app", Name: "items"})
 	c.Assert(top.GetAttributes().GetEntries()[2].GetValue().GetSequence().GetValues(), qt.HasLen, 2)
 	c.Assert(top.GetAttributes().GetEntries()[3].GetValue().GetBoolean(), qt.IsTrue)
 	c.Assert(top.GetAttributes().GetEntries()[4].GetValue().GetSql(), qt.Equals, "x > 0")
+	c.Assert(top.GetAttributes().GetEntries()[5].GetValue().GetNumber(), qt.Equals, "-2.5")
 	c.Assert(top.GetChildren()[0].GetLabels()[0].GetValue(), qt.Equals, "p1")
 	c.Assert(top.GetChildren()[0].GetSpan().GetStart().GetByteOffset(), qt.Equals, uint64(20))
 	c.Assert(document.GetFragments()[0].GetBindingId(), qt.Equals, "")

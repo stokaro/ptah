@@ -146,7 +146,10 @@ The fields carry the provider's identity and its promises:
 - `Identifiers` says how the engine compares names. Ptah never infers it.
 
 Feature names select services. Ptah starts a provider only when it lists
-`schema.inspect`, `schema.render`, `units.execute` and `sql.analyze`. The
+`schema.inspect`, `schema.render` and `units.execute`. `sql.analyze` lets
+`ptah migrations lint` and the data-safety gate of `ptah migrations up` read
+the engine's SQL; an engine without SQL leaves it out, and lint then refuses
+the engine by name. The
 engine's `schema.common-table-identity.v1` asks Ptah to plan the engine's
 tables and columns with its common planner, so the provider renders each
 change rather than planning it. `sessions.locks` offers the lock that

@@ -131,7 +131,7 @@ func (s *session) dispatchUnits(ctx context.Context, transactionID string, prepa
 		err = abortedError(err)
 	}
 	if outcome, ok := errors.AsType[*provider.ExecutionError](err); ok {
-		return &dbschema.UnitExecutionError{Err: nativeOutcomeError(err), Applied: int(outcome.Applied), Total: len(prepared.units)}
+		return &dbschema.UnitExecutionError{Err: nativeOutcomeError(err), Applied: int(outcome.Applied), Total: len(prepared.units), Reason: outcome.Reason}
 	}
 	return nativeOutcomeError(err)
 }

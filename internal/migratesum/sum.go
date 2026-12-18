@@ -60,13 +60,19 @@ type SumFile struct {
 // migrator recognizes (NNNNNNNNNN_description.(up|down).sql, including the
 // .checkpoint. variant, and repeatable R__<identity>.sql files), so the
 // checksum covers exactly what `ptah migrations up` and `ptah migrations down`
-// execute. The ptah.sum file itself and any non-migration file are excluded.
+// execute. A file of a native migration format, such as
+// NNNNNNNNNN_description.up.docfix.json, is covered byte for byte whichever
+// engine declares the format, so hashing a directory needs no engine; running
+// it needs one that declares the format. The ptah.sum file itself and any
+// non-migration file are excluded.
 func Compute(fsys fs.FS) (*SumFile, error) {
 	return ComputeWithFormat(fsys, migrationfile.DirFormatAuto)
 }
 
 // ComputeWithFormat walks fsys and builds the sum over every migration file
-// recognized by the selected directory format.
+// recognized by the selected directory format, native formats included as
+// [Compute] includes them. A directory atlas.sum governs is hashed as Atlas
+// hashes it, over its top-level .sql files.
 func ComputeWithFormat(fsys fs.FS, format migrationfile.DirFormat) (*SumFile, error) {
 	normalized, err := migrationfile.ParseDirFormat(string(format))
 	if err != nil {
@@ -78,10 +84,16 @@ func ComputeWithFormat(fsys fs.FS, format migrationfile.DirFormat) (*SumFile, er
 		return nil, err
 	}
 	if useAtlasHash {
+		// atlas.sum hashes the .sql files alone, so a native file it would
+		// leave out refuses the directory, as a run of it does.
+		if err := migrationfile.RefuseAtlasNativeFiles(fsys); err != nil {
+			return nil, err
+		}
 		return computeAtlas(fsys)
 	}
 
-	files, err := migrationfile.Discover(fsys, normalized)
+	reading := migrationfile.Reading{Format: normalized, AnyMigrationFormat: true}
+	files, err := reading.Discover(fsys)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +101,7 @@ func ComputeWithFormat(fsys fs.FS, format migrationfile.DirFormat) (*SumFile, er
 	// so the sum covers it too: an edit that has not been hashed is refused
 	// before it runs. The entry hashes the file's bytes, which is also the
 	// digest the migrator records for it.
-	repeatables, err := migrationfile.DiscoverRepeatables(fsys, normalized)
+	repeatables, err := reading.DiscoverRepeatables(fsys)
 	if err != nil {
 		return nil, err
 	}

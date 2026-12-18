@@ -38,9 +38,10 @@ engine reaches a database:
 The SDK requires no SQL of an engine. `conformance.Config.RequiredFeatures`
 and the default `-require` of `ptah-provider-conformance` list
 `schema.inspect`, `schema.render` and `units.execute`. A provider that lists
-`sql.analyze` is checked as before, wherever it lists it. The host's own
-requirement of `sql.analyze` changes in the host change that follows
-(stokaro/ptah#4205).
+`sql.analyze` is checked as before, wherever it lists it. The host requires
+no `sql.analyze` either: an engine with neither it nor `lint.migrations`
+registers no statement splitter, and `migrations lint` refuses such an engine
+by name (stokaro/ptah#4205).
 
 The SDK's validators accept an engine with no table and no SQL. The proof is a
 provider program in `provider-sdk/integration/testdata/sdk-native-only`: one
@@ -137,20 +138,46 @@ refusal: `NOT_APPLIED` when it is the first unit, and `PARTIAL` with the units
 before it otherwise, as for any refused unit. The contract adds no
 precondition field.
 
+### A unit of unknown outcome is run again
+
+Because the provider rechecks a unit's preconditions at `Execute`, a native
+unit whose outcome is unknown can be sent again. The run that lost the answer
+keeps the revision dirty, with the provider's reason when the result gave
+one. `ptah migrations repair --resume-from N`, where N is the unit in doubt,
+sends that unit again. The provider either continues it, from a checkpoint
+of its own such as a resumable backfill, or refuses it as `NOT_APPLIED` with
+its reason, and the host reports that refusal. A resume from another unit is
+refused: an earlier one reruns a unit the revision records committed, and a
+later one skips the unit in doubt.
+
+This places an obligation on the provider: it refuses a rerun that could
+repeat an effect. A unit whose second run would insert a document twice, for
+example, carries a precondition that the first run makes false, or a
+checkpoint that the second run reads.
+
+A SQL statement carries no such check, so a SQL revision of unknown outcome
+keeps its refusal: the operator reconciles the database and records the
+result. `ptah migrations up --allow-dirty` resumes neither kind; for a native
+revision it names the repair.
+
 ## Consequences
 
 - A provider of an engine without SQL passes the conformance suite with the
   default requirements, and its description, reads, renders and units pass the
   SDK's validators on both transport boundaries.
-- The host change that follows lists `source.hcl-numbers` and
-  `units.migration-format`, reads HCL numbers, discovers files of each declared
-  extension, writes them through `EncodeMigration` and runs them through
-  `SplitMigration`. It also stops requiring `sql.analyze` of an engine that
-  has no SQL.
+- The host lists `source.hcl-numbers` and `units.migration-format`, reads HCL
+  numbers, discovers files of each declared extension, writes them through
+  `EncodeMigration` and runs them through `SplitMigration`. It requires no
+  `sql.analyze` of an engine that has no SQL. It runs only native units from
+  a file of a declared format: a split that returns a unit of SQL refuses the
+  file before its first unit runs, naming the unit.
 - A host built on an SDK older than contract 26.8 lists neither feature, so it
   receives no `NUMBER` claim and no migration format, and a provider that
   needs them sets its minimum contract to 26.8. Pre-v1, so no compatibility is
   owed.
+- An interrupted native migration resumes through the provider. A provider
+  that cannot tell whether a rerun repeats an effect refuses the rerun, and
+  the operator reconciles the database by hand, as for SQL.
 - Each provider owns the syntax of its files and keeps it stable: the bytes
   are hashed, so a provider that writes the same units differently changes
   the hash of every file it writes afterwards.
@@ -213,8 +240,8 @@ formats hold its units; such an engine lists `units.migration-format` too. A
 host that does not list both `units.migration-format` and
 `units.migration-split` receives neither the formats nor the feature. The host
 sends `FILE` only when both sides list the feature, and only where it renders
-units for a migration file: `migrations generate`, in the host change that
-follows. Every other render keeps the `ANY` form.
+units for a migration file: `migrations generate`. Every other render keeps
+the `ANY` form.
 
 A provider that lists the feature renders `FILE` units, or refuses the batch
 with a `RenderRefusal` of the reason `NO_FILE_FORM` that names the change it
@@ -252,8 +279,9 @@ form, and refuses to encode a unit that carries one.
   `ANY` form, which an encoder that refuses bound units refuses. A provider
   that needs the form to write its files sets its minimum contract to 26.9.
   Pre-v1, so no compatibility is owed.
-- The host change that follows lists the feature and sends `FILE` from
-  `migrations generate` when the provider lists it.
+- The host lists the feature and sends `FILE` from `migrations generate` when
+  the provider and the engine list it. A `NO_FILE_FORM` refusal stops the
+  generation, names the change and writes no file.
 
 ### Alternatives considered
 

@@ -20,12 +20,22 @@ import (
 // Result retains lowered contributions and explicit common-step rewrites.
 // The caller must apply the rewrites while scheduling the complete graph.
 // Phases holds the phase of every contributed step whose owner asked for one
-// other than [featureplan.PhaseDefault]; it is nil when none did. A caller
-// that merges two results merges their phases too.
+// other than [featureplan.PhaseDefault]; it is nil when none did.
+// Replacements holds every planned change that replaces its subject, which
+// [Graph.ScheduleSteps] reads to order the replacement's halves. A caller that
+// merges two results merges their phases and replacements too.
 type Result struct {
 	Contributions []plangraph.Contribution[[]ast.Node]
 	Rewrites      []plangraph.Rewrite
 	Phases        map[plangraph.StepID]featureplan.Phase
+	Replacements  []Replacement
+}
+
+// Replacement is a planned change whose owner replaces its subject
+// ([schemaext.ReplacesOwner]), and the steps the owner planned for it.
+type Replacement struct {
+	Subject objectidentity.ID
+	Steps   []plangraph.StepID
 }
 
 // Plan dispatches one contextual batch and converts complete operation replies
@@ -89,7 +99,20 @@ func Plan(ctx context.Context, runtime featureplan.Runtime, request featureplan.
 	for i, rewrite := range result.Rewrites {
 		rewrites[i] = rewrite.Clone()
 	}
-	return Result{Contributions: contributions, Rewrites: rewrites, Phases: phases}, nil
+	return Result{Contributions: contributions, Rewrites: rewrites, Phases: phases, Replacements: replacementsOf(request, result)}, nil
+}
+
+// replacementsOf pairs each change of request that replaces its subject with
+// the steps result planned for it. A complete result has one plan per change,
+// in the order of the changes.
+func replacementsOf(request featureplan.Request, result featureplan.Result) []Replacement {
+	var replacements []Replacement
+	for i, change := range request.Changes {
+		if i < len(result.Changes) && schemaext.ReplacesOwner(change.Value) {
+			replacements = append(replacements, Replacement{Subject: change.Subject, Steps: slices.Clone(result.Changes[i].Steps)})
+		}
+	}
+	return replacements
 }
 
 func validateNames(request featureplan.Request, names map[objectidentity.Key]string) error {

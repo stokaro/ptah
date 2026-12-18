@@ -17,13 +17,27 @@ type ChangeValue interface {
 }
 
 // OwnerReplacement is implemented by a change value whose owner cannot apply it
-// while the common object the value is attached to survives. A host that
-// receives a change reporting true must replace that common object, dropping
-// and recreating it with its effective declaration, or refuse the change; it
-// must never plan the change as if the object could keep its state. A value
-// that does not implement the interface, or reports false, is applied in place
-// by its owner. The answer belongs to the change itself, so it survives
-// serialization and holds in the reverse direction as well.
+// while the object the value is attached to survives. A host that receives a
+// change reporting true never plans the change as if the object could keep its
+// state. It answers in one of these ways:
+//
+//   - it replaces that common object, dropping and recreating it with its
+//     effective declaration;
+//   - for a native object below no table, it hands the change to the planning
+//     service of the owner that plans the change's kind;
+//   - or it refuses the change.
+//
+// An owner that plans the replacement plans either a drop and a creation of
+// the subject, the drop ordered first, or one step that alters the subject in
+// place of both. The host refuses a plan that creates the subject before it
+// drops it. The owner also plans the creation again of every object its drop
+// removes with the subject, such as an object it names below the subject's
+// namespace path, or refuses the change: the host cannot see such an object
+// as part of the subject.
+//
+// A value that does not implement the interface, or reports false, is applied
+// in place by its owner. The answer belongs to the change itself, so it
+// survives serialization and holds in the reverse direction as well.
 type OwnerReplacement interface {
 	ChangeValue
 	// ReplacesOwner reports whether applying the change requires replacing the

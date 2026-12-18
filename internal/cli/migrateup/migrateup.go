@@ -436,7 +436,7 @@ func refuseToVersionNoFileSpells(fsys fs.FS, format migrationfile.DirFormat, val
 	if _, err := strconv.ParseInt(value, 10, 64); err == nil {
 		return nil
 	}
-	files, err := migrationfile.Discover(fsys, format)
+	files, err := migrationfile.Reading{Format: format, AnyMigrationFormat: true}.Discover(fsys)
 	if err != nil || slices.ContainsFunc(files, func(file migrationfile.File) bool { return file.Version <= 0 || file.Repeatable }) {
 		return nil
 	}
@@ -704,7 +704,7 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 	if err != nil {
 		return fmt.Errorf("error loading migration lint policy: %w", err)
 	}
-	lintPolicy = settings.gatePolicy(lintPolicy)
+	lintPolicy = settings.gatePolicy(lintPolicy).WithMigrationFormats(migrator.MigrationFormatsOf(conn))
 	// Before the first migration, because it says which server the gate about
 	// to run planned against.
 	emitLintPolicyVersionNote(emit, lintPolicy)
@@ -1563,6 +1563,9 @@ func lockedDestructiveLintHook(
 	return func(ctx context.Context, plan migrator.MigrationPlan) error {
 		pending := pendingWork(plan)
 		result, err := migrationlintgate.AnalyzePending(ctx, runtime, fsys, pending, policy, pathPrefix)
+		if native := (*migrationlintgate.NativeMigrationsError)(nil); errors.As(err, &native) {
+			return fmt.Errorf("%w; review them and rerun with --allow-destructive", err)
+		}
 		if err != nil {
 			return fmt.Errorf("error checking pending migration safety: %w", err)
 		}

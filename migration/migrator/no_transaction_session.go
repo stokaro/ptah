@@ -115,7 +115,9 @@ func (m *Migrator) restoreSessionPrefix(
 	run ownTransactionRun,
 ) error {
 	m.startPostgresIndexObservation()
-	if resumeFrom <= 1 {
+	// A unit of a native migration format sets no session state the host
+	// could replay; its provider keeps what a unit needs in the unit.
+	if resumeFrom <= 1 || migration.nativeFormat != "" {
 		return nil
 	}
 	executionConn := m.noTransactionConnection()
@@ -337,11 +339,11 @@ func (m *Migrator) RevisionFailedStatementRunsSeveral(revision MigrationRevision
 	if err != nil || mode != MigrationTxModeNone {
 		return false
 	}
-	body := migrationSQLForDirection(migration, direction)
-	if m.migrationStatementCount(body) != revision.Total {
+	body := migration.body(direction)
+	if body.Format != "" || m.migrationStatementCount(body) != revision.Total {
 		return false
 	}
-	return m.failedStatementRunsSeveral(body, revision.Applied+1)
+	return m.failedStatementRunsSeveral(body.Text, revision.Applied+1)
 }
 
 // refusePartlyCommittedRerun refuses a retry that would run again the
@@ -366,7 +368,7 @@ func (m *Migrator) refusePartlyCommittedRerun(
 	return &partlyCommittedResumeError{
 		version:   m.VersionLabel(migration.Version),
 		statement: plan.resumeFrom,
-		total:     m.migrationStatementCount(migration.UpSQL),
+		total:     m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		selection: m.recoverySelection(),
 		surface:   clisurface.From(ctx),
 	}

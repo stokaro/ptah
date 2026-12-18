@@ -95,7 +95,9 @@ func (o *Options) Resolve(ctx context.Context, notice io.Writer) (Directory, err
 	if err != nil {
 		return Directory{}, err
 	}
-	files, err := migrationfile.Discover(source.FileSystem, source.DirFormat)
+	// Listing and showing read files, never run them, so a file of any native
+	// migration format is listed as the engine that runs it will read it.
+	files, err := migrationfile.Reading{Format: source.DirFormat, AnyMigrationFormat: true}.Discover(source.FileSystem)
 	if err != nil {
 		return Directory{}, err
 	}

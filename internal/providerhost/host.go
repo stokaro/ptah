@@ -223,6 +223,11 @@ var hostFeatures = []string{
 	// blocks, read by the frontend and decoded by the provider; see
 	// Host.hclExtensions.
 	provider.HCLSourceFeature,
+	// An attribute a provider's HCL claim reads as a number reaches it as the
+	// exact decimal text of the evaluated number, and a value of any other
+	// kind is refused at the attribute; see atlashcl's optionalNumber and
+	// providersource.HCL.
+	provider.HCLNumbersFeature,
 	// A provider's claim of a table's platform group of its engine, whose
 	// models an HCL document describes only for a table that writes the
 	// group, and the loss of a value such a group writes in part; see
@@ -370,6 +375,17 @@ var hostFeatures = []string{
 	// it into, and runs a unit again that the engine aborted for a
 	// conflict; see session.SplitMigration and session.BeginUnitTransaction.
 	provider.MigrationSplitFeature,
+	// A versioned migration file may be written in a native format the
+	// engine declares: discovery reads files of the declared extensions, the
+	// migrator runs the native units their split returns, and
+	// `migrations generate` writes them through EncodeMigration; see
+	// session.MigrationFormats, session.ExecuteNative and
+	// session.EncodeMigration.
+	provider.MigrationFormatFeature,
+	// `migrations generate` renders the units of a native migration file in
+	// the FILE form, which binds no identity of the planned database, and
+	// encodes those units; see target.Render.
+	provider.RenderFileUnitsFeature,
 	// An operator statement's arguments reach the provider with the types
 	// their caller bound them at; see statementConn.CheckNamedValue.
 	provider.TypedArgumentsFeature,
@@ -471,7 +487,7 @@ func Start(ctx context.Context, spec Spec) (*Host, error) {
 		Args:             slices.Clone(spec.Args),
 		WorkingDirectory: spec.WorkingDirectory,
 		Environment:      slices.Clone(spec.Environment),
-		RequiredFeatures: []string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature, provider.AnalyzeSQLFeature},
+		RequiredFeatures: []string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature},
 		HostFeatures:     slices.Clone(hostFeatures),
 		StartupTimeout:   StartupTimeout,
 	})

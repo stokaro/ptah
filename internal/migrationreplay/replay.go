@@ -355,6 +355,9 @@ func replayOnLockedConnection(
 			migrator.WithAtlasTemplateData(atlasTemplateData),
 			migrator.WithAtlasRevisionVersions(revisionVersions),
 			migrator.WithStatementValidator(guard),
+			// A file of the engine's native format is read, so the
+			// validator refuses it by name: replay checks SQL statements.
+			migrator.WithMigrationFormats(migrator.MigrationFormatsOf(replayConn)...),
 		}
 		if hooks.ownTransactions {
 			options = append(options, migrator.WithOwnTransactions())

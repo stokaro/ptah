@@ -129,11 +129,17 @@ func (p *RegisteredMigrationProvider) maybeSortLocked() {
 // It scans the filesystem for migration files following the naming convention and
 // automatically creates Migration instances from the SQL files.
 type FSMigrationProvider struct {
-	mu                     sync.Mutex
-	fsys                   fs.FS
-	migrations             []*Migration
-	hooks                  statementExecutionHooks
-	format                 migrationfile.DirFormat
+	mu         sync.Mutex
+	fsys       fs.FS
+	migrations []*Migration
+	hooks      statementExecutionHooks
+	format     migrationfile.DirFormat
+	// migrationFormats are the native migration formats the directory is
+	// read with; see [WithMigrationFormats].
+	migrationFormats []string
+	// anyMigrationFormat reads a file of any native migration format; see
+	// [WithAnyMigrationFormat].
+	anyMigrationFormat     bool
 	atlasTemplateData      any
 	atlasRevisionVersions  map[int64]string
 	atlasRevisionChecksums map[int64]string
@@ -209,6 +215,44 @@ func WithMigrationDirFormat(format migrationfile.DirFormat) FSProviderOption {
 	return func(p *FSMigrationProvider) {
 		p.format = format
 	}
+}
+
+// WithMigrationFormats reads files of the native migration formats an
+// engine declares, such as "docfix.json" in 0000000001_init.up.docfix.json,
+// as migrations. Without it a Ptah-format directory holds SQL migrations
+// only, and a file whose name has the shape of a migration in any other
+// format is refused by name, never skipped; see [migrationfile.Reading]. An
+// Atlas-format directory refuses such a file whatever the formats.
+// [MigrationFormatsOf] returns the formats a connection's engine declares.
+func WithMigrationFormats(formats ...string) FSProviderOption {
+	return func(p *FSMigrationProvider) {
+		p.migrationFormats = slices.Clone(formats)
+	}
+}
+
+// WithAnyMigrationFormat reads a file of any native migration format as a
+// migration, for a reader that resolves versions or lists the directory
+// before it knows the engine. It runs nothing: a run reads the directory
+// again with the formats of the engine it connected to, and a provider
+// asked to split a format its engine does not declare refuses it.
+func WithAnyMigrationFormat() FSProviderOption {
+	return func(p *FSMigrationProvider) {
+		p.anyMigrationFormat = true
+	}
+}
+
+// MigrationFormatsOf returns the native migration formats the engine conn
+// serves declares, in its order: none for a nil connection, for a SQL
+// engine, and for a provider engine that declares none.
+func MigrationFormatsOf(conn *dbschema.DatabaseConnection) []string {
+	if conn == nil {
+		return nil
+	}
+	declares, ok := conn.SchemaWriter().(interface{ MigrationFormats() []string })
+	if !ok {
+		return nil
+	}
+	return declares.MigrationFormats()
 }
 
 // WithAtlasTemplateData supplies the data object used to render Atlas SQL
@@ -328,10 +372,15 @@ func NewFSMigrationProvider(fsys fs.FS, opts ...FSProviderOption) (*FSMigrationP
 	return p, nil
 }
 
+// reading is how the provider reads the directory's files.
+func (p *FSMigrationProvider) reading() migrationfile.Reading {
+	return migrationfile.Reading{Format: p.format, MigrationFormats: p.migrationFormats, AnyMigrationFormat: p.anyMigrationFormat}
+}
+
 // discoverVersioned reads the directory's versioned files.
 func (p *FSMigrationProvider) discoverVersioned() ([]migrationfile.File, error) {
 	if !p.atlasRepeatables {
-		return migrationfile.Discover(p.fsys, p.format)
+		return p.reading().Discover(p.fsys)
 	}
 	if err := p.refuseAtlasRepeatablesFormat(); err != nil {
 		return nil, err
@@ -343,7 +392,7 @@ func (p *FSMigrationProvider) discoverVersioned() ([]migrationfile.File, error) 
 // discoverRepeatableFiles reads the directory's repeatable files.
 func (p *FSMigrationProvider) discoverRepeatableFiles() ([]migrationfile.RepeatableFile, error) {
 	if !p.atlasRepeatables {
-		return migrationfile.DiscoverRepeatables(p.fsys, p.format)
+		return p.reading().DiscoverRepeatables(p.fsys)
 	}
 	_, repeatables, err := migrationfile.DiscoverAtlasRepeatables(p.fsys)
 	return repeatables, err
@@ -478,6 +527,12 @@ func (p *FSMigrationProvider) loadPtah(files []migrationfile.File) error {
 		if migration.IsCheckpoint != migrationFile.IsCheckpoint {
 			return fmt.Errorf("migration version %d mixes checkpoint and non-checkpoint files", migrationFile.Version)
 		}
+		if migrationFile.MigrationFormat != "" {
+			if err := p.loadNative(migration, migrationFile); err != nil {
+				return err
+			}
+			continue
+		}
 		switch migrationFile.Direction {
 		case "up":
 			up, err := migrationFuncFromSQLFilenameWithMetadata(migrationFile.Path, p.fsys, p.hooks, nil)
@@ -513,6 +568,28 @@ func (p *FSMigrationProvider) loadPtah(files []migrationfile.File) error {
 
 	sortMigrations(p.migrations)
 
+	return nil
+}
+
+// loadNative loads one file of a native migration format into migration.
+// Discovery refuses a version whose files are written in more than one
+// format, so both halves of a migration share the format.
+func (p *FSMigrationProvider) loadNative(migration *Migration, migrationFile migrationfile.File) error {
+	half, body, err := nativeMigrationFile(p.fsys, migrationFile.Path, migrationFile.MigrationFormat, p.hooks)
+	if err != nil {
+		return fmt.Errorf("failed to load %s migration %s: %w", migrationFile.Direction, migrationFile.Path, err)
+	}
+	migration.nativeFormat = migrationFile.MigrationFormat
+	switch migrationFile.Direction {
+	case "up":
+		setMigrationUp(migration, half)
+		migration.nativeUp = body
+	case "down":
+		setMigrationDown(migration, half)
+		migration.nativeDown = body
+	default:
+		return fmt.Errorf("invalid migration direction: %s", migrationFile.Direction)
+	}
 	return nil
 }
 

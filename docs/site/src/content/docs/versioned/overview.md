@@ -20,8 +20,10 @@ sourceMode: source-neutral
 
 Use versioned migrations when a database change must be reviewed before it runs,
 replayed across environments, and visible in deployment history. Each change
-becomes an ordered pair of SQL files that Ptah hashes, validates, applies, and
-records in the database.
+becomes an ordered pair of files that Ptah hashes, validates, applies, and
+records in the database. The files are SQL, or, for an engine without SQL,
+the format its provider declares; see
+[the migration directory](../../concepts/migration-directory/).
 
 You may write those files yourself or let Ptah derive them from a desired
 schema. That choice changes only how the files originate; the review and

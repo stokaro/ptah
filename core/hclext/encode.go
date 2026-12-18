@@ -2,6 +2,7 @@ package hclext
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -745,7 +746,8 @@ func checkUnlabeled(extension Extension, block EncodedBlock) error {
 }
 
 // writable reports whether the writer can write value: a string, a bool,
-// decimal digits, SQL text, a table or local column reference, or a list of
+// decimal digits or a number in JSON number syntax, SQL text, a table or local
+// column reference, or a list of
 // local columns, roles, tables and names of no kind. A top-level block may
 // also write a reference to its owner's own block type; see
 // [ownBlockReference]. The writer quotes any SQL text inside its sql() call. A
@@ -756,7 +758,7 @@ func writable(value Value) bool {
 	case String, TextList, Bool, SQL:
 		return true
 	case Number:
-		return value.Text != "" && strings.TrimFunc(value.Text, func(r rune) bool { return r >= '0' && r <= '9' }) == ""
+		return value.Text != "" && (strings.TrimFunc(value.Text, func(r rune) bool { return r >= '0' && r <= '9' }) == "" || jsonNumber(value.Text))
 	case Ref:
 		return value.Reference != nil && value.Reference.Name != "" && (value.Reference.Kind == "table" || ((value.Reference.Kind == "column" || value.Reference.Kind == "role") && value.Reference.Schema == ""))
 	case Refs:
@@ -767,4 +769,11 @@ func writable(value Value) bool {
 	default:
 		return false
 	}
+}
+
+// jsonNumber reports whether text is one number in JSON number syntax, which
+// HCL reads as the same number: an optional minus, an integer part without a
+// leading zero, and an optional fraction and exponent.
+func jsonNumber(text string) bool {
+	return text != "" && (text[0] == '-' || ('0' <= text[0] && text[0] <= '9')) && strings.TrimSpace(text) == text && json.Valid([]byte(text))
 }

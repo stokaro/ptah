@@ -14,6 +14,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/connector"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/urlname"
 )
@@ -21,16 +22,22 @@ import (
 // Provided returns the target an executable provider serves for rawURL under
 // ctx, and whether one does: the engine a docker URL names when a provider
 // provisions that engine's dev databases, or the target the URL's scheme is
-// registered to. The scheme is compared lower-cased.
+// registered to. The scheme is compared lower-cased. A `scheme://` address
+// is matched by its scheme as text, since the provider that owns the scheme
+// parses the rest, such as a seed list net/url refuses.
 func Provided(ctx context.Context, rawURL string) (string, bool) {
 	if engine, owned := devdocker.ExternalEngine(ctx, rawURL); owned {
 		return engine, true
 	}
-	parsed, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || parsed.Scheme == "" {
-		return "", false
+	scheme, written := connector.URLScheme(strings.TrimSpace(rawURL))
+	if !written {
+		parsed, err := url.Parse(strings.TrimSpace(rawURL))
+		if err != nil || parsed.Scheme == "" {
+			return "", false
+		}
+		scheme = strings.ToLower(parsed.Scheme)
 	}
-	target, served := dbschema.NativeSources(ctx)[strings.ToLower(parsed.Scheme)]
+	target, served := dbschema.NativeSources(ctx)[scheme]
 	return target, served
 }
 

@@ -348,6 +348,9 @@ declared one with "comparison requires one captured target profile".
 An inspected catalog retains the opened session's database binding, including
 a selected dev realm, even when the selected scope is empty. Comparison and
 planning receive that binding so they can resolve absolute object references.
+A native object the read reports in no database is an object of that
+database: the rollback `migrations generate` plans reads its earlier state from
+the regions that name the session's database.
 
 With negotiated `database.context` and `values.context`, the selected provider
 resolves the target address without opening a database. Its receipt separates
@@ -366,6 +369,10 @@ Neither the captured context nor the digest contains the connection address.
 typed diagnostics. It requires neither SQL rendering nor a database session.
 The host rejects declaration families it cannot transport completely; a valid
 declaration does not establish that its migration can be planned or applied.
+An engine without `schema.validate` still plans: `ptah schema plan`, `schema
+apply`, `schema compare`, `schema diff` and `migrations generate` compare
+without that check and say so in one `warning:` line on stderr. The engine then refuses an object it
+cannot hold only when the plan runs.
 
 `schema.declarations` gives `ptah schema render` an offline creation path for
 provider-owned objects. The host validates the whole schema, sends complete
@@ -1351,7 +1358,7 @@ the provider, the engine and the feature. With
 storage, as it reports the migration history, so no plan drops it; see
 [Repeatable migrations through a provider](../../versioned/repeatable/#through-a-provider).
 
-Given a reviewed SQL migration directory, apply it and read its recorded state:
+Given a reviewed migration directory, apply it and read its recorded state:
 
 ```bash
 ptah migrations up --provider-config providers.json \
@@ -1438,6 +1445,108 @@ ptah migrations tag release --provider-config providers.json \
 Use the same provider manifest when [rolling back migrations](../../versioned/rollback/)
 or [maintaining revision metadata](../../versioned/maintain-history/).
 
+### Migrations in the engine's own format
+
+An engine without SQL, such as a document database, writes its versioned
+migrations in a format of its own. A provider that lists
+`units.migration-format` declares each format of an engine by its file-name
+extension, such as `mongodb.json`, and the engine's migrations are pairs of
+files under it:
+
+```text
+1797502368_add_users.up.mongodb.json
+1797502368_add_users.down.mongodb.json
+ptah.sum
+```
+
+[`ptah migrations generate`](../../versioned/generate/#migration-files-in-the-engines-own-format)
+asks the provider to write each file, and `--migration-format` names the
+format when the engine declares several.
+
+A file applies to any database at its version. A provider whose planned units
+bind the objects of the database they were planned against, such as a
+collection's UUID, lists `render.file-units`. `generate` then renders the
+file's units in the `FILE` form, which leaves the binding out, and sends the
+provider those units to write. A change the provider cannot render that way
+refuses with `NO_FILE_FORM`, and `generate` names the change and writes no
+file. The provider's encoder writes each unit as it receives it, so it
+refuses a unit that still carries a binding rather than drop it. Such a
+provider sets its minimum contract to 26.9, because a host of an earlier
+contract sends no `FILE` form.
+
+`migrations up` and `down` send each file to the provider with its format,
+and the provider splits it into the units its engine runs; the units run as
+the units of a SQL body do, and the revision, its partial hashes and its
+failure records read each unit's own text in the file. `ptah.sum` hashes the
+files byte for byte. The contract lets a unit of such a file carry SQL, but
+Ptah runs only native units from it: a split that returns a unit of SQL
+refuses the file before its first unit runs, and the refusal names the unit.
+
+A down file of the engine's format states that its migration has no
+rollback by holding no units, as the file `generate` writes for a plan with no
+reverse change does; `migrations down` runs nothing for it and moves the
+version. An empty down file, or one of white space alone, is refused as a file
+nobody wrote, as a SQL down file with no statements is.
+
+Ptah reads the directory's other files by these rules:
+
+- A migration-shaped file of a format the engine does not declare refuses the
+  directory, and the refusal names the file and the formats the engine
+  declares.
+- So does a name at the top level of the directory that comes close to a
+  migration file's name and that no grammar reads, such as
+  `1797502368_add_users.UP.mongodb.json`, `1797502368_add_users.mongodb.json`
+  or `179750236_add_users.up.mongodb.json`.
+- A leftover copy is ignored: a name ending in `~`, or one that extends the
+  format or `sql` with a further segment, such as
+  `1797502368_add_users.up.mongodb.json.orig`, unless the engine declares that
+  exact extension.
+- An Atlas-format directory refuses a file of a native format at its top
+  level, the only level Atlas reads.
+
+A command that reads the directory without an engine, such as
+`ptah migrations hash` or `validate`, takes the format of every other
+migration-shaped file of the directory as declared. So it ignores the same
+copies and refuses the same near misses as a run, and `ptah.sum` still holds
+after a copy appears. It cannot tell a copy whose directory holds no file of
+the format it extends from a file of its own format, and covers it as one. An
+engine whose formats extend one another, such as `json` and `json.gz`, is
+refused for every directory, because those commands would take its `json.gz`
+files for copies.
+
+The SQL readers refuse the format by name rather than read it as SQL.
+`ptah migrations lint` refuses an engine that has neither `sql.analyze` nor
+`lint.migrations`, because nothing splits its statements, and refuses a
+directory that holds a file of a native format, or a near miss of one, by
+their names, whatever else it holds. The data-safety
+gate of `migrations up` cannot judge a pending migration of the engine's own
+format, so it names the file and the run needs `--allow-destructive`:
+
+```text illustration
+the data-safety gate reads SQL migrations and cannot judge a migration of a native format: 1797502368_add_users.up.mongodb.json (format "mongodb.json"); review them and rerun with --allow-destructive
+```
+
+A unit of the engine's format carries its preconditions, and the provider
+checks them again each time it runs the unit. So when a run loses the outcome
+of a unit, the unit is run again rather than reconciled by hand. The revision
+stays dirty, and `migrations status` shows the provider's reason and the
+command that resumes from the unit in doubt:
+
+```text illustration
+Error: the provider cannot tell whether the unit took effect: the server stopped answering during the backfill of users
+Whether unit 2 of 3 took effect is unknown, and nothing after it ran. The provider checks a unit of this migration again before it runs it, so run 'ptah migrations repair --version 1797502368 --resume-from 2': the provider finishes the unit or refuses it and says why.
+```
+
+The repair sends unit 2 again. The provider continues it, for example from a
+checkpoint of its backfill, and the rest of the file runs; or it refuses the
+unit as not applied, because its precondition no longer holds, and the repair
+reports the provider's reason. When the answer is lost again, the revision
+stays of unknown outcome, with the new reason. A provider refuses any rerun
+that could repeat an effect. The repair refuses a resume from another unit, and
+`migrations up --allow-dirty` resumes no migration of unknown outcome: for one
+of the engine's format it names the repair. A SQL statement of unknown outcome
+is still reconciled by hand, as [Apply](../../versioned/apply/) describes.
+
 ## Apply native operations
 
 A provider can return native operations alongside SQL when its declared models
@@ -1448,7 +1557,27 @@ plan as text, the confirmation output shows each operation as that statement,
 the one a migration file holds; the apply still runs the native operation.
 Otherwise it shows the operation's kind, subject, and captured impact and
 access assessments. A conflicting transaction requirement refuses the whole
-plan before any operation runs.
+plan before any operation runs. The subject shows the database and the
+namespace path the object's identity has, and leaves out one it does not have:
+an index a provider names by its collection alone reads
+`[namespace=["users"]] email_1`.
+
+A change the object cannot take in place carries `replaces_owner`. Ptah
+refuses it on a table, an index of a table (the host's `index` kind), and a
+native object below a table. A native object that stands below no table is
+replaced by the provider whose planning service plans the change's kind. The
+service plans a drop and a creation, both in the `DEPENDENT` phase, with a
+dependency from the drop to the creation, or one step that alters the object in
+place of both. Ptah refuses the two steps unordered, and refuses them when the
+creation is ordered first. The drop is a step like any other, so its
+destructive impact needs the same approval.
+
+The drop also removes what the engine keeps inside the object. Ptah cannot
+see that: an index a provider names by its collection reads as an object of
+its own, so the collection looks like an object that contains nothing. The
+provider that replaces a container plans the creation again of every object
+its drop removes, reading them through the kinds its planning service assesses
+under `planning.object-context`, or refuses the change.
 
 Ptah sends every planning service it calls each table of the plan with its
 captured state. A service that plans no table's settings can set `tables` to
@@ -1691,6 +1820,18 @@ values, never HCL text, with the index's `type` or `ops` where an index claim
 inherits them. A value belongs to what its block is about: the index, the
 table, the routine or the view. A top-level block's value is a setting of the
 table it names.
+
+`source.hcl-numbers` lets a claimed attribute hold an HCL number. Ptah
+evaluates the attribute and sends the provider the number's decimal text, so
+`1e3` arrives as `1000`. HCL evaluates a number at 512 bits of precision, far
+more than a double holds: a literal of up to 154 significant digits arrives
+exactly, and a longer one arrives rounded. A null value reads as an absent
+attribute. Any other value is refused at its position in the file before the
+provider sees it:
+
+```text illustration
+parse HCL schema at /work/schema.hcl:2,3-11: collection attribute "capacity" must be a number
+```
 
 For a document whose header holds a `ptah:not-described` entry
 of a kind the engine lists in `header_kinds`, the provider also states what the

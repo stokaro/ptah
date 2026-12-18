@@ -268,7 +268,11 @@ func TestProviderCheckpointReportsAKindTheProviderCannotRead_FailurePath(t *test
 // written to.
 func describeCheckpoint(c *qt.C, text string, environment ...string) (described, diagnostics string, code int, path string) {
 	c.Helper()
-	path = filepath.Join(c.TempDir(), "checkpoint.sql")
+	// The command names the file by its resolved path, and on macOS the
+	// temporary directory sits behind the /var symlink.
+	checkpointDir, err := filepath.EvalSymlinks(c.TempDir())
+	c.Assert(err, qt.IsNil)
+	path = filepath.Join(checkpointDir, "checkpoint.sql")
 	c.Assert(os.WriteFile(path, []byte(text), 0o600), qt.IsNil)
 	dir := c.TempDir()
 	spec := devdbSpec(c, dir)

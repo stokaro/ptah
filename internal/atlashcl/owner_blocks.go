@@ -438,7 +438,8 @@ func directOwnerReference(attribute hclext.Attribute) bool {
 }
 
 // ownerValue reads one attribute as its kind: a [hclext.String] through
-// stringAttr, a [hclext.Bool] through optionalBoolPtr, a [hclext.Refs]
+// stringAttr, a [hclext.Bool] through optionalBoolPtr, a [hclext.Number]
+// through optionalNumber, a [hclext.Refs]
 // through referenceList, a [hclext.TypeName] through typeAttrString, as a
 // column's type is read, a [hclext.SQL] as the SQL of an sql() call or else
 // as Text, and a [hclext.Text] through exprString. label names the block in a
@@ -465,6 +466,12 @@ func (p *parser) ownerValue(block *hclsyntax.Block, label string, attribute hcle
 			return hclext.Value{}, false, err
 		}
 		return hclext.Value{Kind: attribute.Kind, Bool: *value}, true, nil
+	case hclext.Number:
+		text, present, err := p.optionalNumber(block, attribute.Name, label)
+		if err != nil || !present {
+			return hclext.Value{}, false, err
+		}
+		return hclext.Value{Kind: attribute.Kind, Text: text}, true, nil
 	case hclext.Refs:
 		references, err := p.referenceList(block, attr, attribute.Refers)
 		return hclext.Value{Kind: attribute.Kind, References: references}, err == nil, err
@@ -907,4 +914,26 @@ func (p *parser) claimOwnerKey(block *hclsyntax.Block, table *schemamodel.Table,
 	}
 	p.ownerClaims = append(p.ownerClaims, claim)
 	return nil
+}
+
+// optionalNumber reads a [hclext.Number] attribute: the exact decimal text of
+// the number it evaluates to, in JSON number syntax, and false for an absent
+// attribute or a null. Any other value, an infinity included, is refused at the
+// attribute, since no decimal text writes it.
+func (p *parser) optionalNumber(block *hclsyntax.Block, name, label string) (string, bool, error) {
+	attr := block.Body.Attributes[name]
+	if attr == nil {
+		return "", false, nil
+	}
+	value, diags := attr.Expr.Value(p.ctx)
+	if diags.HasErrors() {
+		return "", false, p.evaluationFailed(diags)
+	}
+	if value.IsKnown() && value.IsNull() {
+		return "", false, nil
+	}
+	if !value.IsKnown() || value.Type() != cty.Number || value.AsBigFloat().IsInf() {
+		return "", false, p.attributeError(attr, "%s attribute %q must be a number", label, name)
+	}
+	return value.AsBigFloat().Text('f', -1), true, nil
 }

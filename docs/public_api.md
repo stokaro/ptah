@@ -1088,15 +1088,25 @@ refuses them. Use
 `Runtime.Render` applies the same check. Providers may work in process without
 serialization. `engine/builtin.New` selects the bundled implementations.
 
-`Request.Form` says which units the caller can use. `renderer.FormAny`, the zero
-value, takes SQL text and native operations, as a plan that runs through the
-owner that rendered it does. `renderer.FormText` takes SQL text only, for output
-a later run reads back as text; an owner refuses a change it performs only
-through a native call with an error wrapping `renderer.ErrNativeSQL`, and
-`renderer.Render` refuses a text reply that holds a native fragment the same
-way. The SQL functions of `migration/planner`, `migration/safety`'s rendered
-assessment and the migration file writers render in `FormText`;
-`planner.GenerateSchemaDiffRenderedPlan` renders in `FormAny`.
+`Request.Form` says which units the caller can use:
+
+- `renderer.FormAny`, the zero value, takes SQL text and native operations, as
+  a plan that runs through the owner that rendered it does.
+- `renderer.FormText` takes SQL text only, for output a later run reads back
+  as text. An owner refuses a change it performs only through a native call
+  with an error wrapping `renderer.ErrNativeSQL`, and `renderer.Render`
+  refuses a text reply that holds a native fragment the same way.
+- `renderer.FormFile` takes the units of a migration file written in a format
+  the engine declares: units whose preconditions hold on any database at the
+  file's version, binding no identity of the planned database's objects. An
+  owner refuses a change it cannot write that way with an error wrapping
+  `renderer.ErrNoFileForm`, and an owner whose units bind no such identity
+  renders it as `FormAny`.
+
+The SQL functions of `migration/planner`,
+`migration/safety`'s rendered assessment and the SQL migration file writers
+render in `FormText`; the writer of a native migration file renders in
+`FormFile`; `planner.GenerateSchemaDiffRenderedPlan` renders in `FormAny`.
 
 A completed AST refusal sets `Complete` and returns `Diagnostics`, with no
 fragments or omissions. Each diagnostic may identify its request node with a
@@ -1599,8 +1609,19 @@ refused.
 `ChangeValue` implementations that also implement `OwnerReplacement` report
 whether applying them requires replacing the common owner; `ReplacesOwner`
 answers false for a value that does not. The migration comparator honors it
-for materialized views, which it can replace, and refuses it for tables and
-indexes with `ptaherr.ErrUnsupportedFeature`.
+for materialized views and routines, which it can replace, and for a native
+object that stands below no table where a planning service of the target plans
+the change's kind (`Runtime.PlansChange`), because that service writes the
+replacement. It refuses it with `ptaherr.ErrUnsupportedFeature` on a table, an
+index of a table (the host's `index` kind), and a native object below a table.
+
+A planning service that replaces a native object plans a drop and a creation of
+the subject, the drop ordered first, or one step that alters the subject in
+place of both; a schedule that creates the subject before it drops it is
+refused with `ptaherr.ErrInvalidSchemaDiff`. The service also plans the
+creation again of every object its drop removes with the subject, such as an
+index it names by its collection, or refuses the change: the host sees such an
+object as one standing on its own, not as part of the subject.
 
 A `ChangeValue` that also implements `StateRemoval` says whether applying it
 takes state away from the database: it drops an object, or turns off a
@@ -6280,7 +6301,8 @@ references. A transaction that dispatched a failed execution cannot commit;
 rollback remains available.
 
 `dbschema.UnitExecutionError` records `Applied` and `Total` for a dispatched
-batch. The prefix is acknowledged inside the selected transaction and does not
+batch, and `Reason`, the provider's own reason for the outcome when it gave
+one. The prefix is acknowledged inside the selected transaction and does not
 prove commit. `Unwrap` retains cancellation and `ptaherr.ErrOutcomeUnknown`.
 Unconfirmed operations may have taken effect. Neither this error nor a
 confirmed prefix authorizes replay.

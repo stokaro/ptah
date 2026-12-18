@@ -523,6 +523,11 @@ func selectIndexRefOccurrences(
 // reason the duplicate-name case shows: a name collision the renderer reports
 // is not an identifier question, and asking only the identifier half let a
 // rollback be written against a schema that cannot be rendered.
+//
+// An engine that offers no validation service has only the identifier half.
+// The forward comparison has already reported that nothing checks the
+// declaration as a whole, which covers the rollback too; see
+// [difftypes.SchemaDiff.UnvalidatedTarget].
 func validateRollbackTarget(
 	ctx context.Context,
 	service schemavalidation.Service,
@@ -562,6 +567,9 @@ func validateRollbackTarget(
 	result, err := schemavalidation.Validate(ctx, service, schemavalidation.Request{
 		Target: dialect, Capabilities: caps, Schema: prepared, Identifiers: reverseDiff.EffectiveIdentifierSemantics(dialect),
 	})
+	if errors.Is(err, schemavalidation.ErrNoService) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

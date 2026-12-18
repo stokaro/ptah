@@ -141,6 +141,26 @@ func TestPlanningRejectsMalformedObjectReceipts(t *testing.T) {
 	}
 }
 
+// TestPlanningKeepsTheDeclaredContextKindOrder registers the assessed kinds
+// out of their sorted order. The service receives them in the order its
+// provider declared them: an SDK provider compares the request's kinds with
+// its declaration and refuses a changed assignment.
+func TestPlanningKeepsTheDeclaredContextKindOrder(t *testing.T) {
+	c := qt.New(t)
+	var received featureplan.Request
+	p := objectPlanningProvider(planningFunc(func(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
+		received = request
+		return plannedObjects(ctx, request)
+	}))
+	p.Planning[0].ContextKinds = []schemaext.Kind{conversionSecond, conversionFirst}
+
+	result, err := mustRuntime(c, p).PlanFeatures(t.Context(), objectPlanningRequest(c))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Complete, qt.IsTrue)
+	c.Assert(received.ContextKinds, qt.DeepEquals, []schemaext.Kind{conversionSecond, conversionFirst})
+}
+
 func TestPlanningRejectsReorderedObjectReceipts(t *testing.T) {
 	c := qt.New(t)
 	p := objectPlanningProvider(planningFunc(func(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {

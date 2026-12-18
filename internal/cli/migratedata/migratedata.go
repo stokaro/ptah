@@ -223,7 +223,9 @@ func latestMigrationVersion(migrationsDir string) (int64, error) {
 		return 0, fmt.Errorf("%q exists and is not a directory", migrationsDir)
 	}
 
-	files, err := migrationfile.Discover(os.DirFS(migrationsDir), migrationfile.DirFormatPtah)
+	// The next version is above every migration of the directory, a file of
+	// any native migration format included.
+	files, err := migrationfile.Reading{Format: migrationfile.DirFormatPtah, AnyMigrationFormat: true}.Discover(os.DirFS(migrationsDir))
 	if err != nil {
 		return 0, fmt.Errorf("failed to scan migrations directory: %w", err)
 	}

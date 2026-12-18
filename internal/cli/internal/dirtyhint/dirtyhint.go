@@ -40,6 +40,11 @@ type Revision struct {
 	// ([migrator.Migrator.RevisionFailedStatementRunsSeveral]). Neither
 	// running it again nor resuming after it is right on its own.
 	FailedStatementRunsSeveral bool
+	// NativeFormat is the native migration format the revision's migration is
+	// written in ([migrator.Migrator.RevisionBodyFormat]), or empty for SQL.
+	// Its provider checks a unit again before it runs it, so a unit of
+	// unknown outcome is resumed from rather than reconciled by hand.
+	NativeFormat string
 	// Selection is what [repaircommand.SelectionFor] returns for the inputs
 	// the migrator that read the revision was built from. Every command the
 	// hint names carries it, so it reads the same directory and revision
@@ -91,6 +96,9 @@ func recovery(dirty Revision) string {
 	revision := dirty.Revision
 	if revision.RollbackLeftUnknown() {
 		return rollbackLeftUnknownHint(dirty)
+	}
+	if revision.StatementOutcomeUnknown() && dirty.NativeFormat != "" {
+		return unknownUnitHint(dirty)
 	}
 	if revision.StatementOutcomeUnknown() {
 		return unknownStatementOutcomeHint(dirty)
@@ -402,6 +410,32 @@ func rollbackLeftUnknownHint(dirty Revision) string {
 			"others. Inspect the database and apply what is missing, then run %s "+
 			"to record the migration applied -- rerunning it could repeat a statement that stayed.",
 		dirty.reconciled(),
+	)
+}
+
+// unknownUnitHint is the recovery of a native migration whose unit is of
+// unknown outcome: the resume from that unit, which the provider checks again
+// before it runs it, and either finishes or refuses with its reason.
+func unknownUnitHint(dirty Revision) string {
+	revision := dirty.Revision
+	resume := dirty.repair(fmt.Sprintf(" --resume-from %d", revision.Applied+1))
+	if revision.Direction == migrator.MigrationDirectionDown {
+		return fmt.Sprintf(
+			"Whether down unit %d of %d took effect is unknown, and nothing after it ran. The provider checks a "+
+				"unit of this migration again before it runs it, so run %s to finish the rollback: the provider "+
+				"finishes the unit or refuses it and says why.",
+			revision.Applied+1,
+			revision.Total,
+			resume,
+		)
+	}
+	return fmt.Sprintf(
+		"Whether unit %d of %d took effect is unknown, and nothing after it ran. The provider checks a unit of "+
+			"this migration again before it runs it, so run %s: the provider finishes the unit or refuses it and "+
+			"says why.",
+		revision.Applied+1,
+		revision.Total,
+		resume,
 	)
 }
 

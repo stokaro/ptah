@@ -254,7 +254,7 @@ func (t *stepTrace) Finished(stmt stmttrace.Statement, err error) {
 	defer t.mu.Unlock()
 	profile := StatementProfile{
 		Label: label, File: stmt.File, Index: stmt.Index, Total: stmt.Total,
-		Statement: stmt.SQL, ElapsedNS: int64(time.Since(t.started)),
+		Statement: stmt.Text, ElapsedNS: int64(time.Since(t.started)),
 	}
 	if err != nil {
 		profile.Error = err.Error()

@@ -388,7 +388,7 @@ func atlasStoredChecksumsMatchProjectionCohort(
 			continue
 		}
 		stored := normalizeAtlasRevisionHash(revision.Checksum)
-		if stored == migrationChecksum(migration.UpSQL) {
+		if stored == migrationChecksum(migration.body(MigrationDirectionUp).Text) {
 			continue
 		}
 		current, currentOK := currentProjection[migration.RevisionVersion()]
@@ -556,7 +556,7 @@ func (m *Migrator) planAppliedMigrationChecksumReconciliation(
 			continue
 		}
 		stored := normalizeAtlasRevisionHash(revision.Checksum)
-		if stored == migrationChecksum(migration.UpSQL) {
+		if stored == migrationChecksum(migration.body(MigrationDirectionUp).Text) {
 			continue
 		}
 		desired, ok := projection[migration.RevisionVersion()]

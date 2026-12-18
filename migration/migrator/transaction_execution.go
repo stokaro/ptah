@@ -29,7 +29,7 @@ func (m *Migrator) runTransactionalMigration(ctx context.Context, migration *Mig
 	scoped := *m
 	sqlText := migrationSQLForDirection(migration, run.direction)
 	fail := func(err error, prefix string) error {
-		return m.failMigrationWithDirtyStateWithMode(ctx, migration, startedAt, err, sqlText, prefix, MigrationTxModeFile, run.direction)
+		return m.failMigrationWithDirtyStateWithMode(ctx, migration, startedAt, err, prefix, MigrationTxModeFile, run.direction)
 	}
 	// Preconditions read committed state before this transaction starts. They
 	// must not query the pool while a single-connection transaction owns it.
@@ -76,7 +76,7 @@ func (m *Migrator) runTransactionalMigration(ctx context.Context, migration *Mig
 	// session then reads the same as one the server ended before a schema
 	// statement.
 	evidence := m.rollbackEvidence(ctx, body, nil, sqlText, bodyFinished)
-	if err := m.commitMigrationTransaction(tx, sqlText); err != nil {
+	if err := m.commitMigrationTransaction(tx, migration.body(run.direction)); err != nil {
 		failure := migrationFailureAfterCommit(migration.Version, err, tx)
 		return fail(m.withRollbackSurvivors(ctx, failure, evidence), fmt.Sprintf("failed to commit transaction for migration %d", m.versionText(migration.Version)))
 	}

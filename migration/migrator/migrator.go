@@ -22,6 +22,7 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
 	"ptah.run/internal/clisurface"
+	"ptah.run/internal/migrationsplit"
 	"ptah.run/internal/migratorext"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rundiag"
@@ -359,9 +360,13 @@ type Migrator struct {
 // NewFSMigrator creates a new migrator that loads migrations from a filesystem.
 // It scans the provided filesystem for migration files following the naming convention
 // NNNNNNNNNN_description.up.sql and NNNNNNNNNN_description.down.sql and automatically
-// registers them with the migrator. Returns an error if the filesystem cannot be scanned
-// or if any migrations are incomplete (missing up or down files).
+// registers them with the migrator. Files of the native migration formats conn's
+// engine declares are read too, as [WithMigrationFormats] with [MigrationFormatsOf]
+// reads them, unless opts names the formats itself. Returns an error if the
+// filesystem cannot be scanned or if any migrations are incomplete (missing up or
+// down files).
 func NewFSMigrator(conn *dbschema.DatabaseConnection, fsys fs.FS, opts ...FSProviderOption) (*Migrator, error) {
+	opts = append([]FSProviderOption{WithMigrationFormats(MigrationFormatsOf(conn)...)}, opts...)
 	provider, err := NewFSMigrationProvider(fsys, opts...)
 	if err != nil {
 		return nil, err
@@ -3292,7 +3297,7 @@ func (m *Migrator) applyUpMigrationsInSingleTransaction(ctx context.Context, mig
 	// other failed commit does not: the history says nothing of them otherwise.
 	lastCtx := withMigrationResume(ctx, plans[lastKey].resumeFrom)
 	evidence := m.batchRollbackEvidence(lastCtx, body, migrations[:len(migrations)-1], plans, last, nil, bodyFinished)
-	if err := m.commitMigrationTransaction(tx, last.UpSQL); err != nil {
+	if err := m.commitMigrationTransaction(tx, last.body(MigrationDirectionUp)); err != nil {
 		commitFailure := fmt.Errorf("failed to commit tx-mode all transaction: %w", err)
 		failure := error(newFailedMigrationError(last, commitFailure))
 		if m.batchLeftStatements(ctx, evidence) {
@@ -3531,7 +3536,7 @@ func (m *Migrator) applyUpMigrationObserved(
 	txMode = own.mode
 	plan, err := m.planUpRetry(ctx, migration)
 	if err != nil {
-		return false, own.describeUnknownOutcome(err, migration, m.migrationStatementCount(migration.UpSQL))
+		return false, own.describeUnknownOutcome(err, migration, m.migrationStatementCount(migration.body(MigrationDirectionUp)))
 	}
 	if err := m.refusePartlyCommittedRerun(ctx, migration, txMode, own, plan); err != nil {
 		return false, err
@@ -3690,7 +3695,6 @@ func (m *Migrator) recordRolledBackBatchFailure(
 		migration,
 		startedAt,
 		failure,
-		migration.UpSQL,
 		"",
 		MigrationTxModeAll,
 		MigrationDirectionUp,
@@ -3815,11 +3819,11 @@ func (m *Migrator) withTransactionalMigrationSession(
 // error and does not turn a possibly committed transaction into a rolled-back
 // one: some SQL writers return nil when asked to roll back a closed handle.
 //
-// sqlText is the body whose statements the run document counts beside a failed
+// body is the body whose statements the run document counts beside a failed
 // commit.
-func (m *Migrator) commitMigrationTransaction(tx catalog.SchemaTransaction, sqlText string) error {
+func (m *Migrator) commitMigrationTransaction(tx catalog.SchemaTransaction, body migrationsplit.Body) error {
 	if err := tx.Commit(); err != nil {
-		return errors.Join(&failedCommitError{statements: m.migrationStatementCount(sqlText), err: err}, tx.Rollback())
+		return errors.Join(&failedCommitError{statements: m.migrationStatementCount(body), err: err}, tx.Rollback())
 	}
 	return nil
 }
@@ -3949,7 +3953,6 @@ func (m *Migrator) applyUpMigrationNoTransactionOnSession(
 			migration,
 			startedAt,
 			err,
-			migration.UpSQL,
 			fmt.Sprintf("failed to apply migration %d", m.versionText(migration.Version)),
 			MigrationTxModeNone,
 			MigrationDirectionUp,
@@ -3959,13 +3962,12 @@ func (m *Migrator) applyUpMigrationNoTransactionOnSession(
 	if err := m.restoreTimeouts(ctx, migration.Version, restoreTimeouts); err != nil {
 		// Every statement committed before the session's timeouts could not
 		// be put back, so a retry has none of them to run again.
-		committed := &committedProgressFailure{err: err, applied: m.migrationStatementCount(migration.UpSQL)}
+		committed := &committedProgressFailure{err: err, applied: m.migrationStatementCount(migration.body(MigrationDirectionUp))}
 		return m.failMigrationWithDirtyStateWithMode(
 			ctx,
 			migration,
 			startedAt,
 			committed,
-			migration.UpSQL,
 			"",
 			MigrationTxModeNone,
 			MigrationDirectionUp,
@@ -3977,7 +3979,6 @@ func (m *Migrator) applyUpMigrationNoTransactionOnSession(
 			migration,
 			startedAt,
 			completedMigrationIndexObservationError(migration, m.connectionDialect(), MigrationDirectionUp, err),
-			migration.UpSQL,
 			fmt.Sprintf("failed to verify migration %d", m.versionText(migration.Version)),
 			MigrationTxModeNone,
 			MigrationDirectionUp,
@@ -4211,14 +4212,13 @@ func (m *Migrator) rollbackMigrationNoTransactionOnSession(
 			migration,
 			startedAt,
 			err,
-			migration.DownSQL,
 			fmt.Sprintf("failed to revert migration %d", m.versionText(migration.Version)),
 			MigrationTxModeNone,
 		)
 		return m.restoreTimeoutsAfterFailure(ctx, migration.Version, restoreTimeouts, failure)
 	}
 	if err := m.restoreTimeouts(ctx, migration.Version, restoreTimeouts); err != nil {
-		return m.failRollbackWithDirtyStateWithMode(ctx, migration, startedAt, err, migration.DownSQL, "", MigrationTxModeNone)
+		return m.failRollbackWithDirtyStateWithMode(ctx, migration, startedAt, err, "", MigrationTxModeNone)
 	}
 	if err := m.refuseRollbackCompletionOverUnsafeIndexOn(ctx, executionConn, migration); err != nil {
 		return m.failRollbackWithDirtyStateWithMode(
@@ -4226,7 +4226,6 @@ func (m *Migrator) rollbackMigrationNoTransactionOnSession(
 			migration,
 			startedAt,
 			completedMigrationIndexObservationError(migration, m.connectionDialect(), MigrationDirectionDown, err),
-			migration.DownSQL,
 			fmt.Sprintf("failed to verify rollback of migration %d", m.versionText(migration.Version)),
 			MigrationTxModeNone,
 		)
@@ -4248,7 +4247,6 @@ func (m *Migrator) failRollbackWithDirtyStateWithMode(
 	migration *Migration,
 	startedAt time.Time,
 	failure error,
-	sqlText,
 	prefix string,
 	txMode MigrationTxMode,
 ) error {
@@ -4257,7 +4255,6 @@ func (m *Migrator) failRollbackWithDirtyStateWithMode(
 		migration,
 		startedAt,
 		failure,
-		sqlText,
 		prefix,
 		txMode,
 		MigrationDirectionDown,
@@ -4300,12 +4297,11 @@ func (m *Migrator) failMigrationWithDirtyStateWithMode(
 	migration *Migration,
 	startedAt time.Time,
 	failure error,
-	sqlText,
 	prefix string,
 	txMode MigrationTxMode,
 	direction MigrationDirection,
 ) error {
-	revisionErr := m.failMigrationRevisionWithMode(ctx, migration, startedAt, failure, sqlText, txMode, direction)
+	revisionErr := m.failMigrationRevisionWithMode(ctx, migration, startedAt, failure, txMode, direction)
 	failure = newFailedMigrationError(migration, failure)
 	if revisionErr != nil {
 		if prefix == "" {
@@ -4574,14 +4570,38 @@ func migrationsToRollback(migrationsByVersion map[int64]*Migration, applied []in
 	return rollbackMigrations, nil
 }
 
+// refuseEmptyNativeRollbacks refuses the first migration of a native format
+// whose down file is empty, or holds white space alone: that is a file nobody
+// wrote. A down file of a native format states that the migration has no
+// rollback by holding something its provider splits into no units, as a file
+// `ptah migrations generate` writes for a plan with no reverse change does.
+//
+// It runs before the provider is asked to split the down files, whose answer
+// to an empty body is about the format rather than the missing rollback. A
+// file the provider cannot split is refused by that answer, before anything
+// changes.
+func (m *Migrator) refuseEmptyNativeRollbacks(migrations []*Migration) error {
+	for _, migration := range migrations {
+		if migration.nativeFormat == "" || migration.downSQLFunc == nil || strings.TrimSpace(migration.nativeDown) != "" {
+			continue
+		}
+		return &EmptyRollbackError{
+			Version: migration.Version, Description: migration.Description, Path: migration.downSourcePath,
+			versionLabel: m.versionText(migration.Version).label, format: migration.nativeFormat,
+		}
+	}
+	return nil
+}
+
 // refuseEmptyRollback refuses a down body of SQL that holds no statements and does
 // not say so on purpose, and one that says so and holds statements. A down written
-// as a Go function has no SQL to read and answers for itself.
+// as a Go function has no SQL to read and answers for itself, and a down file of
+// a native format is judged by [Migrator.refuseEmptyNativeRollbacks].
 func (m *Migrator) refuseEmptyRollback(migration *Migration) error {
-	if migration.downSQLFunc == nil {
+	if migration.downSQLFunc == nil || migration.nativeFormat != "" {
 		return nil
 	}
-	statements := m.migrationStatementCount(migration.DownSQL)
+	statements := m.migrationStatementCount(migration.body(MigrationDirectionDown))
 	declared, err := migrationfile.DeclaresEmptyRollback(migration.DownSQL, m.connectionDialect())
 	if err != nil {
 		return fmt.Errorf("migration %d: %w", m.versionText(migration.Version), err)
@@ -4603,6 +4623,9 @@ func (m *Migrator) refuseEmptyRollback(migration *Migration) error {
 
 func (m *Migrator) validateDownMigrations(ctx context.Context, migrations []*Migration) error {
 	if err := m.reportMisplacedDirectives(migrations, MigrationDirectionDown); err != nil {
+		return err
+	}
+	if err := m.refuseEmptyNativeRollbacks(migrations); err != nil {
 		return err
 	}
 	if err := m.refuseUnsplittableMigrations(ctx, migrations, MigrationDirectionDown); err != nil {

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"ptah.run/internal/migrationsplit"
 )
 
 // partialHashPrefix is the tag Atlas puts on every digest it records, the same
@@ -40,8 +42,8 @@ const nativeDirtyChecksumPrefix = "partial:"
 // A null is returned for anything that is not a partial application, which is
 // what that binary writes: nothing applied has no prefix to record, and a clean
 // success has nothing to resume.
-func (m *Migrator) atlasPartialHashes(sqlText string, applied, total int) any {
-	hashes, ok := atlasPartialHashValues(sqlText, m.grammar(), applied, total)
+func (m *Migrator) atlasPartialHashes(body migrationsplit.Body, applied, total int) any {
+	hashes, ok := atlasPartialHashValues(body, m.grammar(), applied, total)
 	if !ok {
 		return m.atlasNullJSONValue()
 	}
@@ -53,15 +55,15 @@ func (m *Migrator) atlasPartialHashes(sqlText string, applied, total int) any {
 // Ptah-owned dirty down row keeps its cumulative prefix even when the whole
 // down body committed and a later safety check prevented finalization.
 func (m *Migrator) atlasDirtyPartialHashes(
-	sqlText string,
+	body migrationsplit.Body,
 	direction MigrationDirection,
 	applied,
 	total int,
 ) any {
 	if direction == MigrationDirectionUp {
-		return m.atlasPartialHashes(sqlText, applied, total)
+		return m.atlasPartialHashes(body, applied, total)
 	}
-	hashes, ok := cumulativePartialHashValues(sqlText, m.grammar(), applied)
+	hashes, ok := cumulativePartialHashValues(body, m.grammar(), applied)
 	if !ok {
 		return m.atlasNullJSONValue()
 	}
@@ -81,22 +83,22 @@ func (m *Migrator) atlasPartialHashesJSON(hashes []string) any {
 
 // atlasPartialHashValues computes the cumulative digests, reporting false when
 // the run is not a partial application or the statements cannot be recovered.
-func atlasPartialHashValues(sqlText string, grammar bodyGrammar, applied, total int) ([]string, bool) {
+func atlasPartialHashValues(body migrationsplit.Body, grammar bodyGrammar, applied, total int) ([]string, bool) {
 	if applied <= 0 || applied >= total {
 		return nil, false
 	}
-	return cumulativePartialHashValues(sqlText, grammar, applied)
+	return cumulativePartialHashValues(body, grammar, applied)
 }
 
 // cumulativePartialHashValues computes the digest chain through applied,
 // including the whole body when applied equals total. Atlas writes null for a
 // clean full application, but native dirty rows need the full-prefix form when
 // statement execution finished and a later safety check blocked completion.
-func cumulativePartialHashValues(sqlText string, grammar bodyGrammar, applied int) ([]string, bool) {
+func cumulativePartialHashValues(body migrationsplit.Body, grammar bodyGrammar, applied int) ([]string, bool) {
 	if applied <= 0 {
 		return nil, false
 	}
-	statements := grammar.sourceStatements(sqlText)
+	statements := grammar.sourceStatements(body)
 	if len(statements) < applied {
 		// The executor counted more statements than the source split finds.
 		// Recording a prefix shorter than the one that ran would tell a resume
@@ -113,8 +115,8 @@ func cumulativePartialHashValues(sqlText string, grammar bodyGrammar, applied in
 	return hashes, true
 }
 
-func nativeDirtyChecksum(sqlText string, grammar bodyGrammar, applied int, fallback string) string {
-	hashes, ok := cumulativePartialHashValues(sqlText, grammar, applied)
+func nativeDirtyChecksum(body migrationsplit.Body, grammar bodyGrammar, applied int, fallback string) string {
+	hashes, ok := cumulativePartialHashValues(body, grammar, applied)
 	if !ok {
 		return fallback
 	}

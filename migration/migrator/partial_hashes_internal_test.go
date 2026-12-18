@@ -11,6 +11,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/migrationsplit"
 )
 
 // TestAtlasPartialHashValues pins the `partial_hashes` column against the
@@ -115,7 +116,7 @@ func TestAtlasPartialHashValues(t *testing.T) {
 			t.Parallel()
 			c := qt.New(t)
 
-			got, ok := atlasPartialHashValues(test.sql, grammarForDialect("sqlite"), test.applied, test.total)
+			got, ok := atlasPartialHashValues(migrationsplit.SQL(test.sql), grammarForDialect("sqlite"), test.applied, test.total)
 
 			c.Assert(ok, qt.Equals, test.wantOK)
 			c.Assert(got, qt.DeepEquals, test.want)

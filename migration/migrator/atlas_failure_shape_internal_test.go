@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/migrationsplit"
 )
 
 // TestAtlasFailureError pins what the Atlas revision table's `error` column
@@ -181,7 +183,7 @@ func TestAtlasFailureStatement(t *testing.T) {
 			c := qt.New(t)
 
 			c.Assert(
-				atlasFailureStatement(test.sql, grammarForDialect("sqlite"), test.failedIndex, test.stmt),
+				atlasFailureStatement(migrationsplit.SQL(test.sql), grammarForDialect("sqlite"), test.failedIndex, test.stmt),
 				qt.Equals,
 				test.want,
 			)
@@ -242,7 +244,7 @@ func TestAtlasFailureStatement_RecordsWhatTheFileWrote(t *testing.T) {
 			c := qt.New(t)
 
 			c.Assert(
-				atlasFailureStatement(test.sql, grammarForDialect(test.dialect), test.failedIndex, test.stmt),
+				atlasFailureStatement(migrationsplit.SQL(test.sql), grammarForDialect(test.dialect), test.failedIndex, test.stmt),
 				qt.Equals,
 				test.want,
 			)

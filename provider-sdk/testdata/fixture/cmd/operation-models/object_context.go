@@ -13,17 +13,27 @@ import (
 
 const contextObjectKind = "example.org/fixture/dependent-object"
 
+// annotationKind is a second assessed kind, declared after contextObjectKind
+// although it sorts before it, so a host that reorders the declared kinds
+// sends an assignment the SDK refuses as changed. No value of it is
+// declared or read.
+const annotationKind = "example.org/fixture/annotation"
+
 func configureObjectContext(description *protocol.Description) {
 	description.MinContract = provider.Contract()
 	description.Features = append(description.Features, provider.PlanningObjectContextFeature, provider.PlanningLifecycleFeature, provider.TextUnitsFeature)
 	engine := description.Engines[0]
 	engine.Features = append(engine.Features, provider.PlanningObjectContextFeature, provider.PlanningLifecycleFeature, provider.TextUnitsFeature)
-	for _, representation := range []protocol.ValueInput_Representation{protocol.ValueInput_DESIRED, protocol.ValueInput_OBSERVED} {
-		model := proto.CloneOf(engine.ValueModels[len(engine.ValueModels)-1])
-		model.Kind, model.Representation = contextObjectKind, representation
-		engine.ValueModels = append(engine.ValueModels, model)
+	template := engine.ValueModels[len(engine.ValueModels)-1]
+	for _, kind := range []string{contextObjectKind, annotationKind} {
+		for _, representation := range []protocol.ValueInput_Representation{protocol.ValueInput_DESIRED, protocol.ValueInput_OBSERVED} {
+			model := proto.CloneOf(template)
+			model.Kind, model.Representation = kind, representation
+			engine.ValueModels = append(engine.ValueModels, model)
+		}
 	}
-	engine.Planning = append(engine.Planning, &protocol.ModelPlanning{Id: "object-context", ContextKinds: []string{contextObjectKind}, OperationKinds: []string{operationKind}})
+	engine.Planning = append(engine.Planning, &protocol.ModelPlanning{Id: "object-context", ContextKinds: []string{contextObjectKind, annotationKind},
+		OperationKinds: []string{operationKind}})
 }
 
 func normalizeContextObject(input *protocol.ValueInput) (*protocol.NormalizedValue, error) {

@@ -35,7 +35,10 @@ import (
 type generatedMigrationSpec struct {
 	Version int64
 	Name    string
-	UpSQL   string
+	// Native holds the files of a migration of a native migration format,
+	// which the provider wrote; UpSQL and DownSQL are empty then.
+	Native nativeBodies
+	UpSQL  string
 	// UpTriggers is the end of UpSQL that creates triggers, when the options
 	// asked for them last ([generatedMigrationSpecOptions.TriggersLast]), and
 	// empty otherwise or when the plan creates none.
@@ -43,6 +46,26 @@ type generatedMigrationSpec struct {
 	DownSQL       string
 	Assessments   []safety.StatementAssessment
 	NoTransaction bool
+}
+
+// nativeBodies are the up and down files of a migration of a native
+// migration format, and zero for a migration written in SQL.
+type nativeBodies struct {
+	format, up, down string
+}
+
+// files returns spec's up and down files, each a name and its contents.
+func (spec generatedMigrationSpec) files() (up, down atlasmigrate.PublicationArtifact) {
+	if spec.Native.format != "" {
+		up.Name = migrationfile.NativeFileName(spec.Version, spec.Name, "up", spec.Native.format)
+		down.Name = migrationfile.NativeFileName(spec.Version, spec.Name, "down", spec.Native.format)
+		up.Contents, down.Contents = []byte(spec.Native.up), []byte(spec.Native.down)
+		return up, down
+	}
+	up.Name = migrationfile.FileName(spec.Version, spec.Name, "up")
+	down.Name = migrationfile.FileName(spec.Version, spec.Name, "down")
+	up.Contents, down.Contents = []byte(spec.UpSQL), []byte(spec.DownSQL)
+	return up, down
 }
 
 func planGeneratedMigrationSpecs(

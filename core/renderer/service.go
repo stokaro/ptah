@@ -33,6 +33,15 @@ const (
 	// fragment. A service whose every fragment is SQL text renders this form
 	// as it renders [FormAny].
 	FormText
+	// FormFile takes the units of a versioned migration file written in a
+	// format the engine declares: SQL text or native operations whose
+	// preconditions hold on any database at the file's version, so a unit
+	// names an object by its name and expected definition and never binds
+	// an identity of the planned database's objects. An owner that cannot
+	// make a change that way refuses the batch with an error wrapping
+	// [ErrNoFileForm] and returns no fragment. A service whose units bind no
+	// such identity renders this form as it renders [FormAny].
+	FormFile
 )
 
 // Request describes an offline rendering batch for one target. Capabilities

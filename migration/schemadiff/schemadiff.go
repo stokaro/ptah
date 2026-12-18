@@ -248,7 +248,8 @@ func compareReportingUndecidedAdditions(
 		caps,
 	)
 
-	if err := attachFeatureChanges(diff, desired, database, comparisonChanges(featureResult), opts.Dialect, identifierSemantics, outlivingKinds(runtime, opts.Dialect)); err != nil {
+	if err := attachFeatureChanges(diff, desired, database, comparisonChanges(featureResult), opts.Dialect, identifierSemantics, outlivingKinds(runtime, opts.Dialect),
+		plannedChanges(runtime, opts.Dialect)); err != nil {
 		return nil, Diagnostics{}, err
 	}
 	diff.SkippedFeatures = featureResult.Skipped
@@ -704,6 +705,11 @@ func validateKeysIntoComparedSchemas(desired *schemamodel.Database, database *ca
 
 // ValidateDesiredSchema refuses a desired schema this target cannot be planned
 // against, before anything is compared.
+//
+// A target whose engine offers no validation service returns an error
+// wrapping [schemavalidation.ErrNoService] once the identifier checks pass.
+// A caller that goes on without the engine's check says so; the comparison
+// entry points record it in [difftypes.SchemaDiff.UnvalidatedTarget].
 //
 // Identifier validation and selected target validation need the whole
 // declaration rather than a set of changes. Identifier validation checks an

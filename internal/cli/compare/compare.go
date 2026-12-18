@@ -569,4 +569,5 @@ func reportSkipped(errOut io.Writer, diff *difftypes.SchemaDiff) {
 	atlasschema.ReportUnmanagedRoleMemberships(errOut, diff.UnmanagedRoleMemberships)
 	atlasschema.ReportUnmanagedDenies(errOut, diff.UnmanagedDenies)
 	atlasschema.ReportUnmanagedFeatures(errOut, diff.UnmanagedFeatures)
+	atlasschema.ReportUnvalidated(errOut, diff.UnvalidatedTarget)
 }

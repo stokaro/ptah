@@ -87,6 +87,8 @@ speaks contract 26.9. Each released SDK speaks one contract:
 
 | SDK release | Contract |
 | --- | --- |
+| `provider-sdk/v0.53.0` | 26.9 |
+| `provider-sdk/v0.52.0` | 26.8 |
 | `provider-sdk/v0.51.0` | 26.7 |
 | `provider-sdk/v0.50.1` | 26.6 |
 | `provider-sdk/v0.50.0` | 26.6 |
@@ -537,7 +539,13 @@ late acquisition. Closing the session releases its locks and fences later calls.
 
 `CheckLock` asks the provider to establish current ownership, including the
 freshness of any lease. An earlier `ACQUIRED` receipt is not proof that a later
-statement remains protected. Providers must check the locks guarding a session
+statement remains protected. While a migration runs, the host calls
+`CheckLock` every second on the session that holds the lock, which is the
+session `Execute` runs on, and counts the lock as lost when a call gets no
+answer within 10 seconds. A provider must therefore answer `CheckLock` while
+an `Execute` of the same session is still running: one that serializes every
+call of a session loses its lock during any unit that runs longer than 10
+seconds, such as a backfill. Providers must check the locks guarding a session
 before execution, history writes, and transaction commits. Lost or uncertain
 ownership fences further work on that session; cleanup remains available.
 A lock loss during execution does not prove that the database rolled back.
@@ -902,11 +910,14 @@ planning.
 
 ## SQL analysis
 
-`AnalyzeSQL` is the `SQLAnalyzer` service under `sql.analyze`. The host Ptah
-ships requires it of every provider it starts. The SDK does not: the
-conformance suite leaves it out of the features it requires by default, and an
-engine without SQL ([ADR 0126](../docs/adr/0126-an-engine-without-sql-owns-its-migration-files.md))
-has no statement to analyze. The reply states the owner's statement
+`AnalyzeSQL` is the `SQLAnalyzer` service under `sql.analyze`. Neither the
+host Ptah ships nor the SDK requires it: the conformance suite leaves it out of
+the features it requires by default, and an engine without SQL
+([ADR 0126](../docs/adr/0126-an-engine-without-sql-owns-its-migration-files.md))
+has no statement to analyze. The host reads an engine's SQL through it, or
+through the engine's lint service, for `ptah migrations lint` and the
+data-safety gate; an engine with neither has no statement splitter, and lint
+refuses it by name. The reply states the owner's statement
 boundaries and tokens and a safety disposition for each statement. Unsupported
 syntax refuses the whole batch.
 
@@ -1518,6 +1529,26 @@ facts must be reconstructed from the complete payload when it is decoded;
 persisted metadata cannot stand in for owner validation. Planning and execution
 of native changes require their own services and are not supplied by comparison.
 
+`replaces_owner` says that the object cannot take the change in place. The host
+refuses it on a table, an index of a table (the host's `index` kind), and a
+native object below a table, and replaces a materialized view or a routine for
+it. A native object that stands below no table is replaced by the provider
+whose planning service plans the change's kind: the service plans the drop and
+the creation as two steps, both in the `DEPENDENT` phase, with a dependency
+from the drop to the creation, or one step that alters the object in place of
+both. The host refuses the two steps unordered, and refuses them when the
+creation is ordered before the drop. Their effects reach the approval gate as
+any other step's do.
+
+The drop removes what the engine keeps inside the object, and the host does not
+know what that is. A provider that names a contained object by a namespace
+path, as a MongoDB provider names an index by its collection, makes the
+container look to the host like an object that contains nothing. So the
+provider that replaces a container plans the creation again of every object
+its drop removes, reading them through its context kinds
+([native object assessment](#native-object-assessment)), or refuses the
+change.
+
 ## Desired and observed conversion
 
 The optional `values.convert` service uses a `ValueConverter` alongside
@@ -1677,6 +1708,13 @@ identities. Subject-kind limits and exact empty paths keep these coordinate
 spaces separate. A column path becomes its parent table; unknown parent regions
 remain unknown after this mapping. Unbound, foreign, or renamed databases and
 inconsistent common identifier normalization cause refusal.
+
+A read may report a native object under an identity that names no database, as
+a declaration names it, while its coverage regions name the session's
+database. The host reads such an object as one of the session's database. When
+`migrations generate` plans a rollback, a region that names the session's
+database therefore decides whether the object's state before the change is
+known.
 
 A filtered inspection returns one `scope_bindings` entry per requested selector,
 in request order. Each entry maps that selector to structured owner namespaces.
@@ -4396,6 +4434,16 @@ separate precondition field. A unit of a migration file binds no identity of
 the planned database's objects, since the file applies to any database at its
 version: the host renders a file's units in the `FILE` form, which
 [File units](#file-units) describes.
+
+The host relies on that check after a run loses the outcome of a unit. The
+revision stays dirty, with the reason of the `UNKNOWN` result when the
+provider gave one, and `ptah migrations repair --resume-from N`, where N is the
+unit in doubt, sends the unit again. The provider continues it, from a
+checkpoint of its own, or refuses it as `NOT_APPLIED` and gives its reason,
+which the host reports. A provider must refuse a rerun that could repeat an
+effect: a unit whose second run would repeat a write carries a precondition
+that its first run makes false, or a checkpoint its second run reads. A SQL
+unit of unknown outcome is not run again; the operator reconciles it.
 
 Both transport boundaries refuse an encoding request without an engine, for a
 format the engine does not declare, without a direction, with a description of

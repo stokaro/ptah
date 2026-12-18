@@ -131,6 +131,10 @@ The entries are written without them, the run warns once, and the run document
 leaves `migration_log.run_reference` out rather than report a reference the log
 does not hold.
 
+An engine whose provider does not list `sessions.migration-metadata` keeps no
+migration log. A run writes no entry, says once that the engine keeps none, and
+reports no lost entries; `ptah migrations log` refuses and names the engine.
+
 ## A log an older release created
 
 Ptah v0.26.0 and earlier created the log without `run_reference` and

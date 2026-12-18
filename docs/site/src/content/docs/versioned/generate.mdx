@@ -380,6 +380,51 @@ as `REPORT: ...`; unlike `plan --report json`, it does not write the JSON to
 standard output. HTML reports follow the same rule with a `.safety.html`
 suffix.
 
+### Migration files in the engine's own format
+
+An engine without SQL, such as a document database, can declare migration
+formats of its own through its [provider](../../extend/executable-providers/).
+For such an engine `generate` asks the provider to write each direction of
+the plan in the engine's format, and writes the bytes it returns under the
+format's extension:
+
+```text illustration
+UP:   .../migrations/1797502368_add_users.up.mongodb.json
+DOWN: .../migrations/1797502368_add_users.down.mongodb.json
+```
+
+An engine that declares one format gets it without a flag. When the engine
+declares more than one, `--migration-format` names the one to write, and a
+run without it is refused with the formats the engine declares. A change the
+format cannot hold stops the run before any file is written, with the reason
+the provider gives:
+
+```text illustration
+the provider cannot write unit 1 of the up migration in format "mongodb.json": <the provider's reason>
+```
+
+A file applies to any database at its version, so its units name each object
+by its name and expected definition. A plan for `schema apply` may bind the
+objects of the database it read instead, as a MongoDB unit that expects a
+collection's UUID does. When the provider and the engine list
+`render.file-units`, `generate` asks the provider for the units of a file,
+which bind no such identity, and a change the provider cannot write that way
+stops the run before any file is written:
+
+```text illustration
+unsupported feature: the change cannot be written into a migration file: the mongodb provider refuses the change of <kind> app.users: <the provider's reason>
+```
+
+A plan with no reverse change gets a down file that holds no units, which
+states that the migration has no rollback: `migrations down` runs nothing for
+it and moves the version. A provider that writes a file as white space alone
+stops the run, because a rollback refuses such a down file as one nobody
+wrote.
+
+Such a file holds only what the provider writes, so `--check-destructive`,
+`--report`, `--shadow-db` and `--qualifier` are refused with it: each one
+reads or rewrites SQL statements.
+
 ### Review the HTML safety report
 
 The deterministic fixture starts with a SQLite table that has a legacy column,

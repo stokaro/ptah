@@ -2,6 +2,7 @@ package schemadiff
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -16,6 +17,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemapreparation"
 	"ptah.run/core/schemaprojection"
+	"ptah.run/core/schemavalidation"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlitevirtual"
@@ -264,7 +266,8 @@ func compareWithDatabaseInfoReportingUndecidedAdditions(
 	if err != nil {
 		return nil, Diagnostics{}, err
 	}
-	if err := ValidateDesiredSchema(ctx, runtime, withoutKeysIntoTablesOutOfScope(desired, database, info), info); err != nil {
+	unvalidated, err := validateDesiredUnlessUnoffered(ctx, runtime, withoutKeysIntoTablesOutOfScope(desired, database, info), info, selected.Name())
+	if err != nil {
 		return nil, Diagnostics{}, err
 	}
 	if err := ValidateRolePasswordComparison(desired, database, selected); err != nil {
@@ -306,7 +309,29 @@ func compareWithDatabaseInfoReportingUndecidedAdditions(
 	if platform.NamesFoldBySetting(info.Dialect) {
 		diff.NameFolding = info.NameFolding
 	}
+	diff.UnvalidatedTarget = unvalidated
 	return diff, undecided, nil
+}
+
+// validateDesiredUnlessUnoffered runs [ValidateDesiredSchema] and returns
+// target, the name of the target the comparison plans for, when the target's
+// engine offers no validation service, and "" when the validation ran. A
+// comparison goes on without one: such an engine has checked each declared
+// value against its model, and refuses an object it cannot hold when the plan
+// runs. The diff names the target so that the command reports the check that
+// did not run.
+func validateDesiredUnlessUnoffered(
+	ctx context.Context,
+	runtime schemavalidation.Runtime,
+	desired *schemamodel.Database,
+	info catalog.ServerInfo,
+	target string,
+) (string, error) {
+	err := ValidateDesiredSchema(ctx, runtime, desired, info)
+	if errors.Is(err, schemavalidation.ErrNoService) {
+		return target, nil
+	}
+	return "", err
 }
 
 // recordDefiners settles what a diff of a database read says about definers.

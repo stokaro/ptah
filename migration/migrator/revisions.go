@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/dblock"
 	"ptah.run/internal/ddltx"
 	"ptah.run/internal/execoutcome"
+	"ptah.run/internal/migrationsplit"
 	"ptah.run/internal/repaircommand"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/revisiontext"
@@ -43,6 +44,11 @@ const (
 	revisionWriteTimeout         = 10 * time.Second
 	atlasIdentityCollationBlock  = 200
 	unknownStatementOutcomeError = "statement execution outcome is unknown after process interruption"
+	// providerUnknownOutcomePrefix begins the error of a row whose unit the
+	// provider answered with an unknown outcome and a reason; the reason
+	// follows it. It replaces the in-flight mark and says the same thing,
+	// with the provider's reason.
+	providerUnknownOutcomePrefix = "the provider cannot tell whether the unit took effect: "
 )
 
 // MigrationRevision records one row from the migration metadata table.
@@ -161,7 +167,15 @@ func (r MigrationRevision) RollbackLeftUnknown() bool {
 // unknownOutcomeRecorded reports whether a row's error says the row cannot tell
 // how far the migration got, in either of the two ways it can say so.
 func unknownOutcomeRecorded(recorded string) bool {
-	return recorded == unknownStatementOutcomeError || recorded == rollbackLeftUnknownError
+	return inFlightOutcomeUnknown(recorded) || recorded == rollbackLeftUnknownError
+}
+
+// inFlightOutcomeUnknown reports whether a row's error says one statement or
+// unit was in flight and nobody knows whether it took effect: the mark the
+// migrator writes before it runs one, or the provider's reason that replaced
+// the mark when the provider answered with an unknown outcome.
+func inFlightOutcomeUnknown(recorded string) bool {
+	return recorded == unknownStatementOutcomeError || strings.HasPrefix(recorded, providerUnknownOutcomePrefix)
 }
 
 // DirtyMigrationError reports that a previous migration run left a dirty row.
@@ -351,7 +365,7 @@ func migrationChecksum(sqlText string) string {
 // verifying.
 func migrationRevisionHash(migration *Migration) string {
 	if migration.Checksum == "" {
-		return migrationChecksum(migration.UpSQL)
+		return migrationChecksum(migration.body(MigrationDirectionUp).Text)
 	}
 	return normalizeAtlasRevisionHash(migration.Checksum)
 }
@@ -374,7 +388,7 @@ func revisionChecksumMatches(stored string, migration *Migration) bool {
 		stored == normalizeAtlasRevisionHash(migration.sourceRevisionHash) {
 		return true
 	}
-	return migration.Checksum != "" && stored == migrationChecksum(migration.UpSQL)
+	return migration.Checksum != "" && stored == migrationChecksum(migration.body(MigrationDirectionUp).Text)
 }
 
 func normalizeAtlasRevisionHash(hash string) string {
@@ -389,11 +403,18 @@ func migrationStatementCountForDialect(sqlText, dialect string) int {
 	return len(splitSQLStatementsForDialect(sqlText, dialect))
 }
 
-func (m *Migrator) migrationStatementCount(sqlText string) int {
+// migrationStatementCount is the number of units, or statements, body runs
+// as on the migrator's connection. Without a connection a SQL body counts its
+// statements as written, and a body of a native format, which only its
+// provider can split, counts none.
+func (m *Migrator) migrationStatementCount(body migrationsplit.Body) int {
 	if m.conn == nil {
-		return migrationStatementCount(sqlText)
+		if body.Format != "" {
+			return 0
+		}
+		return migrationStatementCount(body.Text)
 	}
-	return m.grammar().count(sqlText)
+	return m.grammar().count(body)
 }
 
 // migrationProgress is what a failed execution reports about how far it got.
@@ -1740,8 +1761,11 @@ func (m *Migrator) planUpRetry(ctx context.Context, migration *Migration) (upRet
 			m.versionText(migration.Version),
 		)
 	}
+	if err := m.refuseAutomaticUnitRerun(ctx, migration, *revision); err != nil {
+		return upRetryPlan{}, err
+	}
 	resumeFrom, err := resumeStatementFor(
-		*revision, m.migrationStatementCount(migration.UpSQL), m.repairRunner(*revision), m.recoverySelection(),
+		*revision, m.migrationStatementCount(migration.body(MigrationDirectionUp)), m.repairRunner(*revision), m.recoverySelection(),
 		clisurface.From(ctx),
 	)
 	if err != nil {
@@ -1792,7 +1816,7 @@ func resumeStatementFor(
 			version: revision.VersionLabel(), runner: runner, selection: selection, surface: surface,
 		}
 	}
-	if revision.Error == unknownStatementOutcomeError {
+	if inFlightOutcomeUnknown(revision.Error) {
 		return 0, &unknownOutcomeError{
 			version: revision.VersionLabel(), statement: revision.Applied + 1, runner: runner, selection: selection,
 			surface: surface,
@@ -1876,8 +1900,7 @@ func (m *Migrator) verifyCommittedPrefix(
 	if revision.Applied <= 0 {
 		return nil
 	}
-	sqlText := migrationSQLForDirection(migration, direction)
-	hashes, ok := cumulativePartialHashValues(sqlText, m.grammar(), revision.Applied)
+	hashes, ok := cumulativePartialHashValues(migration.body(direction), m.grammar(), revision.Applied)
 	if !ok {
 		return committedPrefixVerificationError(revision, operation, "the current file cannot be split into the recorded committed prefix")
 	}
@@ -1932,7 +1955,7 @@ func nativeFullChecksumMatches(stored string, migration *Migration, direction Mi
 		return false
 	}
 	if direction == MigrationDirectionDown {
-		return stored == migrationChecksum(migration.DownSQL)
+		return stored == migrationChecksum(migration.body(MigrationDirectionDown).Text)
 	}
 	return revisionChecksumMatches(stored, migration)
 }
@@ -2017,7 +2040,7 @@ func (m *Migrator) restartMigrationRevisionOn(
 		nativeRevisionTimestamp(startedAt),
 		migrationStatePending,
 		alreadyApplied,
-		m.migrationStatementCount(migration.UpSQL),
+		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		0,
 		m.dirtyRevisionChecksum(migration, MigrationDirectionUp, alreadyApplied),
 		migration.Version,
@@ -2155,11 +2178,11 @@ func (m *Migrator) restartAtlasMigrationRevisionOn(
 		migration.atlasFilenameDescription(),
 		migration.revisionType().sqlArg(),
 		alreadyApplied,
-		m.migrationStatementCount(migration.UpSQL),
+		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		m.atlasRevisionTimestamp(startedAt),
 		int64(0),
 		migrationRevisionHash(migration),
-		m.atlasPartialHashes(migration.UpSQL, alreadyApplied, m.migrationStatementCount(migration.UpSQL)),
+		m.atlasPartialHashes(migration.body(MigrationDirectionUp), alreadyApplied, m.migrationStatementCount(migration.body(MigrationDirectionUp))),
 		migration.atlasOperatorVersion(),
 		migration.RevisionVersion(),
 	}
@@ -2267,7 +2290,7 @@ func (m *Migrator) beginNativeMigrationRevisionOn(
 		nativeRevisionTimestamp(startedAt),
 		migrationStatePending,
 		0,
-		m.migrationStatementCount(migration.UpSQL),
+		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		m.nullableText(""),
 		m.nullableText(""),
 		0,
@@ -2290,7 +2313,7 @@ func (m *Migrator) beginAtlasMigrationRevisionOn(
 		migration.atlasFilenameDescription(),
 		migration.revisionType().sqlArg(),
 		0,
-		m.migrationStatementCount(migration.UpSQL),
+		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		m.atlasRevisionTimestamp(startedAt),
 		int64(0),
 		"",
@@ -2326,8 +2349,8 @@ func (m *Migrator) completeMigrationRevisionOn(
 		conn,
 		query,
 		migrationStateApplied,
-		m.migrationStatementCount(migration.UpSQL),
-		m.migrationStatementCount(migration.UpSQL),
+		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
+		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		time.Since(startedAt).Milliseconds(),
 		nativeRevisionTimestamp(time.Now()),
 		migrationRevisionHash(migration),
@@ -2342,7 +2365,7 @@ func (m *Migrator) completeAtlasMigrationRevisionOn(
 	startedAt time.Time,
 ) error {
 	query := sqlutil.Rebind(m.conn.Info().Dialect, m.completeMigrationSQL())
-	total := m.migrationStatementCount(migration.UpSQL)
+	total := m.migrationStatementCount(migration.body(MigrationDirectionUp))
 	return executeSQLOn(
 		ctx,
 		conn,
@@ -2397,12 +2420,11 @@ func (m *Migrator) checkpointMigrationRevisionStatement(
 ) (string, []any) {
 	query := sqlutil.Rebind(m.conn.Info().Dialect, m.checkpointMigrationSQL())
 	if m.revisionTableFormat.isAtlas() {
-		sqlText := migrationSQLForDirection(migration, direction)
 		return query, []any{
 			event.Index,
 			event.Total,
 			time.Since(startedAt).Nanoseconds(),
-			m.atlasDirtyPartialHashes(sqlText, direction, event.Index, event.Total),
+			m.atlasDirtyPartialHashes(migration.body(direction), direction, event.Index, event.Total),
 			atlasOperatorVersionForMigration(migration, direction),
 			migration.RevisionVersion(),
 		}
@@ -2446,7 +2468,6 @@ func (m *Migrator) markMigrationStatementInFlightOn(
 	query := sqlutil.Rebind(m.conn.Info().Dialect, m.failMigrationSQL())
 	statement := revisiontext.ValidUTF8(event.Statement)
 	if m.revisionTableFormat.isAtlas() {
-		sqlText := migrationSQLForDirection(migration, direction)
 		return executeSQLOn(
 			ctx,
 			conn,
@@ -2456,7 +2477,7 @@ func (m *Migrator) markMigrationStatementInFlightOn(
 			time.Since(startedAt).Nanoseconds(),
 			unknownStatementOutcomeError,
 			statement,
-			m.atlasDirtyPartialHashes(sqlText, direction, event.Index-1, event.Total),
+			m.atlasDirtyPartialHashes(migration.body(direction), direction, event.Index-1, event.Total),
 			atlasOperatorVersionForMigration(migration, direction),
 			migration.RevisionVersion(),
 		)
@@ -2523,9 +2544,9 @@ func (m *Migrator) beginRollbackRevision(
 		query,
 		encodeRevisionState(migrationStatePending, MigrationDirectionDown),
 		0,
-		m.migrationStatementCount(migration.DownSQL),
+		m.migrationStatementCount(migration.body(MigrationDirectionDown)),
 		0,
-		migrationChecksum(migration.DownSQL),
+		migrationChecksum(migration.body(MigrationDirectionDown).Text),
 		migration.Version,
 	)
 }
@@ -2544,7 +2565,7 @@ func (m *Migrator) beginAtlasRollbackRevision(
 		m.conn,
 		query,
 		0,
-		m.migrationStatementCount(migration.DownSQL),
+		m.migrationStatementCount(migration.body(MigrationDirectionDown)),
 		m.atlasRevisionTimestamp(startedAt),
 		int64(0),
 		m.atlasNullJSONValue(),
@@ -2558,7 +2579,6 @@ func (m *Migrator) failMigrationRevisionWithMode(
 	migration *Migration,
 	startedAt time.Time,
 	failure error,
-	sqlText string,
 	txMode MigrationTxMode,
 	direction MigrationDirection,
 ) error {
@@ -2576,7 +2596,7 @@ func (m *Migrator) failMigrationRevisionWithMode(
 	// so replacing that marker with an ordinary failure would make the next retry
 	// replay SQL whose outcome is unknowable.
 	if preservesUnknownStatementOutcome(ctx, failure, txMode) {
-		return nil
+		return m.recordProviderUnknownReason(ctx, migration, failure)
 	}
 	recordCtx, cancelRecord := durableRevisionWriteContext(ctx)
 	defer cancelRecord()
@@ -2586,7 +2606,7 @@ func (m *Migrator) failMigrationRevisionWithMode(
 	progress := migrationExecutionProgress(failure, m.conn.Info().Dialect, txMode)
 	applied, total, stmt, failedIndex := progress.Applied, progress.Total, progress.Statement, progress.FailedIndex
 	if total == 0 {
-		total = m.migrationStatementCount(sqlText)
+		total = m.migrationStatementCount(migration.body(direction))
 	}
 	// The per-statement progress recorder reports its own count, which the
 	// rollback correction inside migrationExecutionProgress never sees.
@@ -2616,7 +2636,7 @@ func (m *Migrator) failMigrationRevisionWithMode(
 		migration:   migration,
 		startedAt:   startedAt,
 		failure:     failure,
-		sqlText:     sqlText,
+		body:        migration.body(direction),
 		direction:   direction,
 		total:       total,
 		statement:   stmt,
@@ -2635,7 +2655,7 @@ type failedRevision struct {
 	migration   *Migration
 	startedAt   time.Time
 	failure     error
-	sqlText     string
+	body        migrationsplit.Body
 	direction   MigrationDirection
 	total       int
 	statement   string
@@ -2652,8 +2672,8 @@ func (m *Migrator) failedRevisionStatement(failed failedRevision, applied int) (
 			failed.total,
 			time.Since(failed.startedAt).Nanoseconds(),
 			failed.errorText(atlasFailureError),
-			atlasFailureStatement(failed.sqlText, m.grammar(), failed.failedIndex, failed.statement),
-			m.atlasDirtyPartialHashes(failed.sqlText, failed.direction, applied, failed.total),
+			atlasFailureStatement(failed.body, m.grammar(), failed.failedIndex, failed.statement),
+			m.atlasDirtyPartialHashes(failed.body, failed.direction, applied, failed.total),
 			atlasOperatorVersionForMigration(failed.migration, failed.direction),
 			failed.migration.RevisionVersion(),
 		}
@@ -2972,8 +2992,8 @@ func (m *Migrator) writeBaselineMigrationRows(ctx context.Context, conn *dbschem
 			migration.Description,
 			nativeRevisionTimestamp(time.Now()),
 			migrationStateApplied,
-			m.migrationStatementCount(migration.UpSQL),
-			m.migrationStatementCount(migration.UpSQL),
+			m.migrationStatementCount(migration.body(MigrationDirectionUp)),
+			m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 			0,
 			migrationRevisionHash(migration),
 		); err != nil {
@@ -3677,7 +3697,7 @@ func (m *Migrator) writePtahSetRevisionRows(
 			}
 			continue
 		}
-		total := m.migrationStatementCount(migration.UpSQL)
+		total := m.migrationStatementCount(migration.body(MigrationDirectionUp))
 		if _, err := tx.ExecContext(
 			ctx,
 			insertSQL,
@@ -3874,6 +3894,9 @@ func (m *Migrator) repairUpMigration(
 		return &RepairNothingAppliedError{Version: migration.Version, versionLabel: m.versionText(migration.Version).label}
 	}
 	if revision != nil && revision.Dirty && revision.Applied < revision.Total && !opts.Force {
+		if resumesUnknownUnit(migration, revision) {
+			return unknownUnitRepairError(migration, revision)
+		}
 		if revision.StatementOutcomeUnknown() {
 			return fmt.Errorf(
 				"migration %d has an unknown statement outcome; repair without --resume-from would record unverified SQL as applied without running it: inspect the database and rerun with --force only after reconciling the migration yourself",
@@ -3946,7 +3969,7 @@ func (m *Migrator) resumeUpMigrationFrom(
 	revision *MigrationRevision,
 	opts RepairMigrationOptions,
 ) error {
-	if err := refuseUnknownStatementOutcomeResume(migration, revision); err != nil {
+	if err := refuseUnknownStatementOutcomeResume(migration, revision, opts.ResumeFrom); err != nil {
 		return err
 	}
 	if err := m.refuseUpResumeOverRecordedRollback(migration, revision, opts); err != nil {
@@ -3963,10 +3986,14 @@ func (m *Migrator) resumeUpMigrationFrom(
 // refuseUnknownStatementOutcomeResume refuses a --resume-from over a revision
 // whose last statement was interrupted before its outcome could be recorded.
 // Resuming would either repeat SQL that already committed or skip SQL that
-// never ran, and the row cannot say which.
-func refuseUnknownStatementOutcomeResume(migration *Migration, revision *MigrationRevision) error {
+// never ran, and the row cannot say which. A unit of a native format is the
+// exception, resumed from itself; see [resumesUnknownUnit].
+func refuseUnknownStatementOutcomeResume(migration *Migration, revision *MigrationRevision, resumeFrom int) error {
 	if revision == nil || !revision.StatementOutcomeUnknown() {
 		return nil
+	}
+	if resumesUnknownUnit(migration, revision) {
+		return refuseResumeAwayFromUnknownUnit(migration, revision, resumeFrom)
 	}
 	if revision.RollbackLeftUnknown() {
 		return fmt.Errorf(
@@ -4016,9 +4043,8 @@ func (m *Migrator) resumeMigrationDirectionOnSession(
 	if err := m.refuseWhatTheValidatorRefuses(migration, direction, ownTransactionRun{}); err != nil {
 		return err
 	}
-	sqlText := migrationSQLForDirection(migration, direction)
 	executionConn := m.noTransactionConnection()
-	statements := splitSQLStatementsForConnection(executionConn, sqlText)
+	statements := grammarFor(executionConn).statements(migration.body(direction))
 	if resumeFrom < 1 || resumeFrom > len(statements) {
 		return fmt.Errorf("resume-from must be between 1 and %d", len(statements))
 	}
@@ -4064,7 +4090,7 @@ func (m *Migrator) resumeStatementsOnSession(
 		if err := migrationLockLost(ctx); err != nil {
 			return err
 		}
-		if !m.conn.Writer().IsDryRun() && m.grammar().commitsWithCheckpoint(migrationSQLForDirection(migration, direction), event.Index) {
+		if !m.conn.Writer().IsDryRun() && m.grammar().commitsWithCheckpoint(migration.body(direction), event.Index) {
 			if err := m.commitDataQuery(ctx, migration, startedAt, event, direction); err != nil {
 				return m.failResumedMigrationDirection(ctx, migration, startedAt, err, event, direction)
 			}
@@ -4073,17 +4099,40 @@ func (m *Migrator) resumeStatementsOnSession(
 		if err := m.markMigrationStatementInFlight(ctx, migration, startedAt, event, direction); err != nil {
 			return fmt.Errorf("failed to record resumed %s %d at statement %d: %w", operation, m.versionText(migration.Version), event.Index, err)
 		}
-		if err := executeSQLOn(ctx, executionConn, stmt); err != nil {
-			return m.failResumedMigrationDirection(ctx, migration, startedAt, err, event, direction)
+		if err := m.executeResumedStatement(ctx, executionConn, migration, direction, event); err != nil {
+			return m.failResumedMigrationDirection(ctx, migration, startedAt, markedResumeFailure(ctx, err), event, direction)
 		}
 		if err := m.checkpointMigrationRevision(ctx, migration, startedAt, event, direction); err != nil {
 			return fmt.Errorf("failed to record resumed %s %d at statement %d: %w", operation, m.versionText(migration.Version), event.Index, err)
+		}
+		if migration.nativeFormat != "" {
+			continue
 		}
 		if err := m.observePostgresIndexStatement(ctx, executionConn, stmt); err != nil {
 			return fmt.Errorf("failed to observe resumed %s %d at statement %d: %w", operation, m.versionText(migration.Version), event.Index, err)
 		}
 	}
 	return nil
+}
+
+// executeResumedStatement runs event's statement of a resumed body, or, for a
+// body of a native migration format, the unit the provider split at its
+// position.
+func (m *Migrator) executeResumedStatement(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	migration *Migration,
+	direction MigrationDirection,
+	event StatementEvent,
+) error {
+	if migration.nativeFormat == "" {
+		return executeSQLOn(ctx, conn, event.Statement)
+	}
+	units, err := grammarFor(conn).split(migration.body(direction))
+	if err != nil {
+		return err
+	}
+	return executeNativeOn(ctx, conn, units[event.Index-1].native)
 }
 
 func (m *Migrator) failResumedMigrationDirection(
@@ -4095,13 +4144,16 @@ func (m *Migrator) failResumedMigrationDirection(
 	direction MigrationDirection,
 ) error {
 	execErr := sentStatementError(fmt.Errorf("failed to execute SQL statement: %w", failure), event.Statement, event.Index, event.Total)
+	if migration.nativeFormat != "" {
+		execErr = sentStatementError(fmt.Errorf("failed to execute migration unit: %w", failure), event.Statement, event.Index, event.Total)
+		execErr.unit = true
+	}
 	if direction == MigrationDirectionDown {
 		return m.failRollbackWithDirtyStateWithMode(
 			ctx,
 			migration,
 			startedAt,
 			execErr,
-			migration.DownSQL,
 			fmt.Sprintf("failed to resume rollback of migration %d", m.versionText(migration.Version)),
 			MigrationTxModeNone,
 		)
@@ -4111,7 +4163,6 @@ func (m *Migrator) failResumedMigrationDirection(
 		migration,
 		startedAt,
 		execErr,
-		migration.UpSQL,
 		fmt.Sprintf("failed to resume migration %d", m.versionText(migration.Version)),
 		MigrationTxModeNone,
 		MigrationDirectionUp,
@@ -4130,12 +4181,12 @@ func (m *Migrator) dirtyRevisionChecksum(
 	direction MigrationDirection,
 	applied int,
 ) string {
-	sqlText := migrationSQLForDirection(migration, direction)
+	body := migration.body(direction)
 	fallback := migrationRevisionHash(migration)
 	if direction == MigrationDirectionDown {
-		fallback = migrationChecksum(sqlText)
+		fallback = migrationChecksum(body.Text)
 	}
-	return nativeDirtyChecksum(sqlText, m.grammar(), applied, fallback)
+	return nativeDirtyChecksum(body, m.grammar(), applied, fallback)
 }
 
 func atlasOperatorVersionForMigration(migration *Migration, direction MigrationDirection) string {
@@ -4183,8 +4234,8 @@ func (m *Migrator) forceAppliedMigration(ctx context.Context, migration *Migrati
 		migration.Description,
 		nativeRevisionTimestamp(time.Now()),
 		migrationStateApplied,
-		m.migrationStatementCount(migration.UpSQL),
-		m.migrationStatementCount(migration.UpSQL),
+		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
+		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		0,
 		migrationRevisionHash(migration),
 	)
@@ -4192,7 +4243,7 @@ func (m *Migrator) forceAppliedMigration(ctx context.Context, migration *Migrati
 
 func (m *Migrator) forceAppliedAtlasMigration(ctx context.Context, migration *Migration) error {
 	query := sqlutil.Rebind(m.conn.Info().Dialect, m.forceAppliedMigrationSQL())
-	total := m.migrationStatementCount(migration.UpSQL)
+	total := m.migrationStatementCount(migration.body(MigrationDirectionUp))
 	return executeSQLOn(
 		ctx,
 		m.conn,
@@ -4284,8 +4335,8 @@ func (m *Migrator) forceAppliedMigrationClickHouse(ctx context.Context, migratio
 		migration.Description,
 		nativeRevisionTimestamp(time.Now()),
 		migrationStateApplied,
-		m.migrationStatementCount(migration.UpSQL),
-		m.migrationStatementCount(migration.UpSQL),
+		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
+		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		0,
 		migrationRevisionHash(migration),
 		migration.Version,
@@ -4294,7 +4345,7 @@ func (m *Migrator) forceAppliedMigrationClickHouse(ctx context.Context, migratio
 
 func (m *Migrator) forceAppliedAtlasMigrationClickHouse(ctx context.Context, migration *Migration) error {
 	query := sqlutil.Rebind(m.conn.Info().Dialect, m.forceAppliedAtlasUpdateSQL())
-	total := m.migrationStatementCount(migration.UpSQL)
+	total := m.migrationStatementCount(migration.body(MigrationDirectionUp))
 	return executeSQLOn(
 		ctx,
 		m.conn,

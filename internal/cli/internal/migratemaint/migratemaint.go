@@ -141,7 +141,8 @@ func (o *Options) Guard(ctx context.Context, w io.Writer, version int64, format 
 	if err != nil {
 		return fmt.Errorf("error reading applied migrations: %w", err)
 	}
-	appliedVersions, err := appliedFileVersions(o.MigrationsDir, format, applied)
+	reading := migrationfile.Reading{Format: format, MigrationFormats: migrator.MigrationFormatsOf(conn)}
+	appliedVersions, err := appliedFileVersions(o.MigrationsDir, reading, applied)
 	if err != nil {
 		return err
 	}
@@ -152,9 +153,10 @@ func (o *Options) Guard(ctx context.Context, w io.Writer, version int64, format 
 // order keys. The migrator reports order keys, which are positions in an Atlas
 // directory whose files run under their positions, and --version names the
 // number a file spells: 2 names 2_x.sql, which runs under 3 after 00_x.sql and
-// 1_x.sql, never the file that runs under 2.
-func appliedFileVersions(dir string, format migrationfile.DirFormat, applied []int64) ([]int64, error) {
-	files, err := migrationfile.Discover(os.DirFS(dir), format)
+// 1_x.sql, never the file that runs under 2. The directory is read as the
+// migrator read it, with the migration formats of the guarded engine.
+func appliedFileVersions(dir string, reading migrationfile.Reading, applied []int64) ([]int64, error) {
+	files, err := reading.Discover(os.DirFS(dir))
 	if err != nil {
 		return nil, fmt.Errorf("error reading migrations: %w", err)
 	}

@@ -240,8 +240,11 @@ func (id ID) SameNamespace(other ID) bool {
 // double quotes, with each double quote inside doubled, so two identities whose
 // components differ never render as the same text: the name `pw` in the schema
 // `ext` is `ext.pw`, and the name `ext.pw` with no schema is `"ext.pw"`
-// (stokaro/ptah#4276). Database and namespace paths, when present, have
-// explicit labels before the qualified name. String is for people; [ID.Key] is the comparison form.
+// (stokaro/ptah#4276). A database and a namespace path, each where present,
+// have explicit labels before the qualified name, and one that is absent has
+// none: an object a provider names by its path alone renders as
+// `[namespace=["users"]] email_1`. String is for people; [ID.Key] is the
+// comparison form.
 func (id ID) String() string {
 	return string(id.Kind) + " " + id.Path()
 }
@@ -258,12 +261,19 @@ func (id ID) Path() string {
 	}
 	parts = append(parts, displayComponent(id.Name.Source))
 	rendered := strings.Join(parts, ".")
-	if !id.Database.Empty() || !id.Namespace.IsZero() {
+	labels := make([]string, 0, 2)
+	if !id.Database.Empty() {
+		labels = append(labels, "database="+strconv.Quote(id.Database.Source))
+	}
+	if !id.Namespace.IsZero() {
 		path := make([]string, 0)
 		for _, component := range id.Namespace.Values() {
 			path = append(path, strconv.Quote(component.Source))
 		}
-		rendered = "[database=" + strconv.Quote(id.Database.Source) + "; namespace=[" + strings.Join(path, ", ") + "]] " + rendered
+		labels = append(labels, "namespace=["+strings.Join(path, ", ")+"]")
+	}
+	if len(labels) > 0 {
+		rendered = "[" + strings.Join(labels, "; ") + "] " + rendered
 	}
 	if !id.Signature.IsZero() {
 		rendered += "(" + id.SignatureText() + ")"
