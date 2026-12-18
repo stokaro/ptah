@@ -84,7 +84,11 @@ from one stays at its default. A PGlite server's migration lock is a file lock
 keyed on the host its URL names, so a locked run on PGlite is refused: connect
 with a URL there. A MySQL-family server returns revision times as text unless
 the pool sets `parseTime=true`, and Ptah reads that text in UTC; a pool whose
-`loc` names another zone sets `parseTime=true` as well.
+`loc` names another zone sets `parseTime=true` as well. On the PostgreSQL
+family, a migrator that keeps Atlas's revision table keeps it in the
+connection's schema, where a URL that pins no `search_path` places it in the
+`atlas_schema_revisions` schema. Name the schema with `WithMigrationsTable`
+when the application and a command-line run share one history.
 
 ## What stays the application's
 

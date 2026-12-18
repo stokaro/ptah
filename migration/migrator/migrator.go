@@ -2777,15 +2777,16 @@ func (m *Migrator) migrateDownToLocked(ctx context.Context, targetVersion int64,
 
 	m.logger.Info("Migrating down", "targetVersion", m.logVersion(targetVersion), "currentVersion", m.logVersion(currentVersion), "totalMigrations", len(m.migrationProvider.Migrations()))
 
-	// Rebind once: template + dialect are loop-invariant. Migration version
-	// is bound as a parameter via the dialect-native placeholder.
-	deleteSQL := sqlutil.Rebind(m.conn.Info().Dialect, m.deleteMigrationSQL())
-
 	// The bodies run on one session the run pins and discards afterwards, as
 	// an up run's do: a setting a down file changes holds for the files after
 	// it, and reaches no later run and no other caller of the pool.
 	var checksDeferred []int64
 	err = m.withRunSession(ctx, func(run *Migrator) error {
+		// Built from the run's migrator, which names the schema the history
+		// lives in, so a file that moves name resolution, such as MySQL's USE,
+		// cannot send the next file's delete to another database's table.
+		// Rebound once: the version is bound as a parameter.
+		deleteSQL := sqlutil.Rebind(run.conn.Info().Dialect, run.deleteMigrationSQL())
 		for _, migration := range migrationsToRollback {
 			deferred, err := run.rollbackMigration(ctx, migration, deleteSQL)
 			if err != nil {

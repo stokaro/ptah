@@ -92,8 +92,10 @@ func ConnectToServer(ctx context.Context, dbURL string) (*DatabaseConnection, er
 // MariaDB the selected database, which a pool selecting none is refused for.
 // [DatabaseConnection.Info] carries no URL, so what Ptah reads from one is at
 // its default: a PGlite server's migration lock, a file lock keyed on the
-// URL's host, is refused, and MySQL-family revision times the server returns
-// as text are read in UTC.
+// URL's host, is refused; MySQL-family revision times the server returns as
+// text are read in UTC; and on the PostgreSQL family a migrator that keeps
+// Atlas's revision table keeps it in the connection's schema, where a URL that
+// pins no search_path places it in the atlas_schema_revisions schema.
 //
 // The connection borrows db. [DatabaseConnection.Close] leaves it open, and
 // Ptah changes none of its settings; the caller closes db when it is done with
