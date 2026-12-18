@@ -378,7 +378,7 @@ export function transformPage({ provider, source, file, pages }) {
       const targetRoute = `/${target.replace(/\/?$/, '/')}`.replace(/^\/\/$/, '/');
       return `${relativeRoute(route, targetRoute)}${fragment === undefined ? '' : `#${fragment}`}`;
     }
-    const selfDocs = new RegExp(`^https://github\\.com/${provider.repository.replace(/\./g, '\\.')}/(?:blob|tree)/[^/]+/docs/[^#?]*\\.md(?:[#?]|$)`);
+    const selfDocs = new RegExp(`^https://github\\.com/${provider.repository.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}/(?:blob|tree)/[^/]+/docs/[^#?]*\\.md(?:[#?]|$)`);
     if (selfDocs.test(destination)) {
       refuse(line, `${destination} sends a site reader to GitHub for a page the site publishes; link the file relatively`);
       return destination;

@@ -453,6 +453,7 @@ jobs:
           npm run check:links:selftest
           npm run check:links
           npm run check:docroutes:selftest
+          npm run check:built-site:selftest
           npm run check:redirects:selftest
           npm run check:redirects
           npm run check:route-retirement:selftest
