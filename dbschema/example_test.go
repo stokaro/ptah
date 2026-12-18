@@ -6,10 +6,12 @@ import (
 	"database/sql"
 	"fmt"
 	"slices"
+	"testing/fstest"
 
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/dbschema"
+	"ptah.run/migration/migrator"
 )
 
 // ExampleConnectToDatabase is the loop every embedder starts with: open a
@@ -32,6 +34,60 @@ func ExampleConnectToDatabase() {
 
 	// Output:
 	// dialect=sqlite schema=main
+}
+
+// ExampleConnectWithPool runs embedded migrations through a pool the program
+// already holds, such as the one behind its ORM: with GORM, gormDB.DB()
+// returns it. Ptah borrows the pool, so closing the connection leaves it open,
+// and the program goes on querying it. The pool is opened through the driver
+// Ptah uses for the engine, modernc's SQLite driver here, and an in-memory
+// SQLite database lives in one connection, so the pool keeps one.
+func ExampleConnectWithPool() {
+	ctx := context.Background()
+	pool, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		fmt.Println("open:", err)
+		return
+	}
+	defer pool.Close()
+	pool.SetMaxOpenConns(1)
+
+	conn, err := dbschema.ConnectWithPool(ctx, pool, "sqlite")
+	if err != nil {
+		fmt.Println("connect:", err)
+		return
+	}
+	migrations := fstest.MapFS{
+		"0000000001_create_users.up.sql": &fstest.MapFile{
+			Data: []byte("CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL);\n" +
+				"INSERT INTO users (email) VALUES ('ada@example.com');\n"),
+		},
+		"0000000001_create_users.down.sql": &fstest.MapFile{Data: []byte("DROP TABLE users;\n")},
+	}
+	m, err := migrator.NewFSMigrator(conn, migrations)
+	if err != nil {
+		fmt.Println("new migrator:", err)
+		return
+	}
+	if err := m.MigrateUp(ctx); err != nil {
+		fmt.Println("migrate up:", err)
+		return
+	}
+	pending := must.Must(m.GetPendingMigrations(ctx))
+	if err := conn.Close(); err != nil {
+		fmt.Println("close:", err)
+		return
+	}
+
+	var email string
+	if err := pool.QueryRowContext(ctx, "SELECT email FROM users").Scan(&email); err != nil {
+		fmt.Println("query:", err)
+		return
+	}
+	fmt.Printf("pending=%d email=%s\n", len(pending), email)
+
+	// Output:
+	// pending=0 email=ada@example.com
 }
 
 // ExampleReadSchemaWithSchemasContext reads the live schema into the catalog

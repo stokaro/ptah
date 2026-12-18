@@ -432,6 +432,23 @@ jobs:
           install-mode: none
           working-directory: examples/minimal-provider
 
+      # The module replaces ptah.run with this checkout, whose dependencies
+      # move without it (Renovate leaves examples/ alone), so the linter may
+      # add what go.mod lacks rather than refuse to load the packages.
+      - name: Golint (gorm shared-pool example)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          args: --timeout=30m --modules-download-mode=mod
+          install-mode: none
+          working-directory: examples/gorm-shared-pool
+
+      - name: Golint (gorm shared-pool example, tagged contour)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          args: --timeout=30m --modules-download-mode=mod --build-tags=integration,observability
+          install-mode: none
+          working-directory: examples/gorm-shared-pool
+
       - name: Golint (documentation source fixture)
         uses: golangci/golangci-lint-action@v9
         with:
@@ -688,6 +705,25 @@ jobs:
           install-mode: none
           skip-cache: true
           working-directory: examples/minimal-provider
+
+      # The module replaces ptah.run with this checkout, whose dependencies
+      # move without it (Renovate leaves examples/ alone), so the linter may
+      # add what go.mod lacks rather than refuse to load the packages.
+      - name: Golint (gorm shared-pool example)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          args: --timeout=30m --modules-download-mode=mod
+          install-mode: none
+          skip-cache: true
+          working-directory: examples/gorm-shared-pool
+
+      - name: Golint (gorm shared-pool example, tagged contour)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          args: --timeout=30m --modules-download-mode=mod --build-tags=integration,observability
+          install-mode: none
+          skip-cache: true
+          working-directory: examples/gorm-shared-pool
 
       - name: Golint (documentation source fixture)
         uses: golangci/golangci-lint-action@v9

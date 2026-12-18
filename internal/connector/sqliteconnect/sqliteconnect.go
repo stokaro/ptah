@@ -33,6 +33,30 @@ type Service struct {
 	connector.Base
 }
 
+// libSQLDriver is the database/sql name the libsql driver registers.
+const libSQLDriver = "libsql"
+
+// Adopt accepts a pool opened through the dialect's own driver or through the
+// libsql driver. A local pool whose main database has no file, an in-memory or
+// a temporary one, is reported as one session, as Open reports it: each
+// connection holds a database of its own there, so a session Ptah pinned is
+// returned to the pool rather than discarded with the database in it.
+func (Service) Adopt(ctx context.Context, db *sql.DB, request connector.Request) (*connector.Pool, error) {
+	pool, err := connector.AdoptPool(ctx, db, request.Dialect.Name, request.Dialect.Driver, libSQLDriver)
+	if err != nil {
+		return nil, err
+	}
+	if connector.RequireDriver(db, request.Dialect.Name, libSQLDriver) == nil {
+		return pool, nil
+	}
+	var file string
+	if err := db.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&file); err != nil {
+		return nil, fmt.Errorf("failed to read where the SQLite main database is stored: %w", err)
+	}
+	pool.SingleSession = file == ""
+	return pool, nil
+}
+
 // Open opens a libsql:// or libsql+ws:// URL on the libsql driver and every
 // other SQLite URL on the dialect's own. An in-memory database has no
 // existence apart from its connection, so its pool keeps one: every caller
@@ -75,9 +99,9 @@ func (Service) Open(ctx context.Context, request connector.Request) (*connector.
 func libSQLDriverConfig(dbURL string) (driverName, dataSourceName string, remote bool) {
 	switch {
 	case strings.HasPrefix(strings.ToLower(dbURL), "libsql+ws://"):
-		return "libsql", "ws://" + dbURL[len("libsql+ws://"):], true
+		return libSQLDriver, "ws://" + dbURL[len("libsql+ws://"):], true
 	case strings.HasPrefix(strings.ToLower(dbURL), "libsql://"):
-		return "libsql", dbURL, true
+		return libSQLDriver, dbURL, true
 	}
 	return "", "", false
 }

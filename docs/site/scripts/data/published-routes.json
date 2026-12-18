@@ -42,6 +42,7 @@
   "/examples/go-model/",
   "/examples/schema-viz/",
   "/examples/yaml-schema/",
+  "/extend/application-pool/",
   "/extend/components/",
   "/extend/editor-and-shell/",
   "/extend/executable-providers/",

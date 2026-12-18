@@ -19,9 +19,12 @@ package connector
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"net/url"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"ptah.run/catalog"
@@ -42,6 +45,11 @@ type Request struct {
 	// dialect, and the path names the database. A MySQL-family DSN that is not
 	// a URL arrives here as one.
 	Parsed *url.URL
+	// Borrowed marks a request for a pool the caller opened and keeps, which
+	// [Service.Adopt] verifies. No URL was written: URL is empty and Parsed
+	// carries the scheme alone, so what a URL would select, such as the
+	// database, is read from the pool's session.
+	Borrowed bool
 }
 
 // Pool is an open, verified connection pool and what its engine keeps beside
@@ -80,6 +88,11 @@ type Service interface {
 	// Open opens the pool for request and verifies it with a ping. The pool
 	// is closed again on every error.
 	Open(ctx context.Context, request Request) (*Pool, error)
+	// Adopt verifies db, a pool the caller opened and keeps, for a borrowed
+	// request: its driver is one this engine reads results and errors from,
+	// and the server answers a ping. It never closes db and changes none of
+	// its settings.
+	Adopt(ctx context.Context, db *sql.DB, request Request) (*Pool, error)
 	// Describe completes info, which carries the dialect, the URLs and the
 	// dialect's offline identifier semantics, with what the server reports:
 	// its version, the dialect its banner names, the schema the connection
@@ -229,6 +242,102 @@ func (Base) Open(ctx context.Context, request Request) (*Pool, error) {
 		return nil, err
 	}
 	return &Pool{DB: db}, nil
+}
+
+// Adopt accepts a pool opened through the dialect's driver; see [AdoptPool].
+func (Base) Adopt(ctx context.Context, db *sql.DB, request Request) (*Pool, error) {
+	return AdoptPool(ctx, db, request.Dialect.Name, request.Dialect.Driver)
+}
+
+// AdoptPool verifies db, a pool the caller opened and keeps, as a pool of
+// dialect: its driver is the one database/sql registers under one of
+// drivers, and the server answers a ping. It never closes db.
+//
+// The driver is compared because an engine's reader and writer classify the
+// errors and decode the values of the driver they are written against: a
+// PostgreSQL pool opened through lib/pq returns *pq.Error, which carries none
+// of the SQLSTATE handling written for pgx, so a lock timeout or a
+// permission refusal would be reported as an unknown failure.
+func AdoptPool(ctx context.Context, db *sql.DB, dialect string, drivers ...string) (*Pool, error) {
+	if err := RequireDriver(db, dialect, drivers...); err != nil {
+		return nil, err
+	}
+	if err := db.PingContext(ctx); err != nil {
+		return nil, fmt.Errorf("failed to ping database: %w", err)
+	}
+	return &Pool{DB: db}, nil
+}
+
+// RequireDriver refuses db unless its driver is the one database/sql
+// registers under one of drivers, the names dialect connects through.
+func RequireDriver(db *sql.DB, dialect string, drivers ...string) error {
+	used := reflect.TypeOf(db.Driver())
+	for _, name := range drivers {
+		registered, err := registeredDriver(name)
+		if err != nil {
+			return err
+		}
+		if reflect.TypeOf(registered) == used {
+			return nil
+		}
+	}
+	return fmt.Errorf(
+		"the pool's database/sql driver is %s, and Ptah reads %s through the driver registered as %s: open the pool with that driver",
+		qualifiedTypeName(used), dialect, quotedList(drivers),
+	)
+}
+
+// OpenedAs reports whether db's driver is the driver value database/sql
+// registers under name. A package may register one driver type under two
+// names that behave differently, which [RequireDriver]'s comparison of types
+// cannot tell apart.
+func OpenedAs(db *sql.DB, name string) (bool, error) {
+	registered, err := registeredDriver(name)
+	if err != nil {
+		return false, err
+	}
+	return db.Driver() == registered, nil
+}
+
+// qualifiedTypeName names a driver type with its package path, so two drivers
+// whose packages share a name, such as modernc.org/sqlite and
+// github.com/glebarez/go-sqlite, read differently.
+func qualifiedTypeName(t reflect.Type) string {
+	if t == nil {
+		return "nil"
+	}
+	base, prefix := t, ""
+	if t.Kind() == reflect.Pointer {
+		base, prefix = t.Elem(), "*"
+	}
+	if base.PkgPath() == "" || base.Name() == "" {
+		return t.String()
+	}
+	return prefix + base.PkgPath() + "." + base.Name()
+}
+
+// registeredDriver is the driver database/sql registers under name. sql.Open
+// dials nothing, and every driver Ptah registers accepts an empty data source
+// there, so the pool it returns serves only to reach the driver.
+func registeredDriver(name string) (driver.Driver, error) {
+	db, err := sql.Open(name, "")
+	if err != nil {
+		return nil, fmt.Errorf("failed to look up the %q database/sql driver: %w", name, err)
+	}
+	defer db.Close()
+	return db.Driver(), nil
+}
+
+// quotedList names drivers for a sentence: "a", "a" or "b".
+func quotedList(names []string) string {
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = strconv.Quote(name)
+	}
+	if len(quoted) < 2 {
+		return strings.Join(quoted, "")
+	}
+	return strings.Join(quoted[:len(quoted)-1], ", ") + " or " + quoted[len(quoted)-1]
 }
 
 // Describe adds nothing to info.

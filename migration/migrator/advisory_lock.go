@@ -123,6 +123,9 @@ func (m *Migrator) withMigrationLock(ctx context.Context, operation string, fn f
 	if err := m.refuseForeignLockTable(ctx); err != nil {
 		return fmt.Errorf("failed to acquire migration lock for %s: %w", operation, err)
 	}
+	if err := m.refusePoolTooSmall(m.lockSessionHolders()); err != nil {
+		return fmt.Errorf("cannot run %s: %w", operation, err)
+	}
 	startedAt := time.Now()
 	observer := m.migrationObserver()
 	lockCtx, span := observer.StartSpan(ctx, "ptah.lock.acquire",
