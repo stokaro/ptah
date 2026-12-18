@@ -7,6 +7,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
+
 	"ptah.run/core/hclext"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
@@ -141,7 +145,7 @@ func (r *renderer) writeOwnerBlock(block hclext.EncodedBlock, schema string) {
 	if block.Table != nil {
 		r.linef("  %s {", block.Type)
 		for _, attribute := range block.Attributes {
-			r.rawAttr(2, attribute.Name, r.ownerValue(attribute.Value))
+			r.ownerAttr(2, attribute.Name, attribute.Value)
 		}
 		r.writeOwnerChildren(block.Children, 2)
 		r.line("  }")
@@ -160,7 +164,7 @@ func (r *renderer) writeOwnerBlock(block hclext.EncodedBlock, schema string) {
 		r.stringAttr(1, "dialect", block.Dialect)
 	}
 	for _, attribute := range block.Attributes {
-		r.rawAttr(1, attribute.Name, r.ownerValue(attribute.Value))
+		r.ownerAttr(1, attribute.Name, attribute.Value)
 	}
 	r.writeOwnerChildren(block.Children, 1)
 	r.line("}")
@@ -253,6 +257,79 @@ func (r *renderer) ownerValue(value hclext.Value) string {
 	}
 }
 
+// ownerAttr writes one encoded attribute at indent. Text that spans lines is
+// written as a flush heredoc when one reads back to the same text, so a
+// document a provider writes on several lines, such as a JSON validator, stays
+// readable; a quoted string escapes every newline and quote of it. Any other
+// value is written as [renderer.ownerValue] writes it.
+func (r *renderer) ownerAttr(indent int, name string, value hclext.Value) {
+	if value.Kind == hclext.String || value.Kind == hclext.Text {
+		if heredoc, ok := heredocValue(indent, value.Text); ok {
+			r.rawAttr(indent, name, heredoc)
+			return
+		}
+	}
+	r.rawAttr(indent, name, r.ownerValue(value))
+}
+
+// heredocValue spells text as a flush heredoc for an attribute at indent,
+// with its lines one level deeper and template sequences escaped. It reports
+// false for text that does not span lines, and for text the heredoc would not
+// read back unchanged, such as text without a final newline or with lines the
+// reader's indentation rule would shorten.
+func heredocValue(indent int, text string) (string, bool) {
+	body, multiline := strings.CutSuffix(text, "\n")
+	if !multiline || !strings.Contains(body, "\n") {
+		return "", false
+	}
+	body = strings.NewReplacer("${", "$${", "%{", "%%{").Replace(body)
+	delimiter := heredocDelimiter(body)
+	inner := strings.Repeat("  ", indent+1)
+	var b strings.Builder
+	b.WriteString("<<-" + delimiter + "\n")
+	for line := range strings.SplitSeq(body, "\n") {
+		if line != "" {
+			b.WriteString(inner + line)
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString(strings.Repeat("  ", indent) + delimiter)
+	if !readsBackAs(b.String(), text) {
+		return "", false
+	}
+	return b.String(), true
+}
+
+// heredocDelimiter is EOT, or EOT and a number when a line of body would
+// close a heredoc that EOT opens.
+func heredocDelimiter(body string) string {
+	lines := strings.Split(body, "\n")
+	for n := 0; ; n++ {
+		delimiter := "EOT"
+		if n > 0 {
+			delimiter += strconv.Itoa(n)
+		}
+		if !slices.ContainsFunc(lines, func(line string) bool { return strings.TrimSpace(line) == delimiter }) {
+			return delimiter
+		}
+	}
+}
+
+// readsBackAs reports whether value, written as an attribute's expression,
+// evaluates to text.
+func readsBackAs(value, text string) bool {
+	file, diagnostics := hclsyntax.ParseConfig([]byte("v = "+value+"\n"), "heredoc.hcl", hcl.InitialPos)
+	if diagnostics.HasErrors() {
+		return false
+	}
+	attribute, ok := file.Body.(*hclsyntax.Body).Attributes["v"]
+	if !ok {
+		return false
+	}
+	got, diagnostics := attribute.Expr.Value(nil)
+	return !diagnostics.HasErrors() && got.Type() == cty.String && got.IsKnown() && !got.IsNull() && got.AsString() == text
+}
+
 // writeOwnerChildren preserves child order at either supported nesting depth.
 func (r *renderer) writeOwnerChildren(children []hclext.EncodedChild, depth int) {
 	indent := strings.Repeat("  ", depth)
@@ -263,7 +340,7 @@ func (r *renderer) writeOwnerChildren(children []hclext.EncodedChild, depth int)
 		}
 		r.linef("%s%s%s {", indent, child.Type, label)
 		for _, attribute := range child.Attributes {
-			r.rawAttr(depth+1, attribute.Name, r.ownerValue(attribute.Value))
+			r.ownerAttr(depth+1, attribute.Name, attribute.Value)
 		}
 		r.line(indent + "}")
 	}
