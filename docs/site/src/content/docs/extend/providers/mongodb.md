@@ -171,6 +171,21 @@ hold schema operations and bounded document operations.
 What MongoDB does in Ptah is the provider's to document: which declarations
 describe collections, indexes and views, which operations a plan writes, which
 changes MongoDB cannot make and the provider refuses, and how a migration file
-is written. The provider's
-[README](https://github.com/stokaro/ptah-mongodb-plugin#readme) is that
-reference.
+is written. The pages below live in the provider's repository and are published
+here with the release of the provider this documentation describes. They start
+from these questions:
+
+| Question | Provider page |
+| --- | --- |
+| How do I install the provider, connect and apply a first schema? | [Get started with the MongoDB provider](getting-started/) |
+| How does an address reach MongoDB, which privileges does each workflow need, and where do the lock and the history live? | [Using the MongoDB provider with Ptah](usage/) |
+| Which blocks declare collections, indexes and views, and which objects does a schema own? | [Declaring MongoDB objects](declarations/) |
+| How does a plan rate its operations, and what do `NOT_APPLIED`, `PARTIAL` and `UNKNOWN` mean for a rerun? | [Migrations on MongoDB](migrations/) |
+| Which units read and write documents in a migration file, and what bounds a write? | [MongoDB document operations](document-operations/) |
+| How do I bring an existing database under Ptah? | [Adopt an existing MongoDB database](adopt-an-existing-database/) |
+| How do I generate, extend and run a first migration file? | [Write a first MongoDB migration](first-migration/) |
+| How do I change a field of the documents a collection already holds? | [Change a field with expand, backfill and contract](expand-backfill-contract/) |
+| What can go wrong when an index changes? | [Change MongoDB indexes safely](index-changes/) |
+| How do I finish a migration unit that stopped with an unknown outcome? | [Recover a stopped MongoDB migration](recover-a-stopped-migration/) |
+| Which feature areas, changes and servers does the provider refuse? | [What the MongoDB provider refuses](limitations/) |
+| How many commands does each workflow send to the server? | [MongoDB commands per workflow](performance/) |
