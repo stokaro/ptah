@@ -532,6 +532,21 @@ func Acquire(
 	return AcquireInSchema(ctx, conn, name, "", timeout)
 }
 
+// HoldsPoolSession reports whether a lock taken on conn holds a session of
+// conn's pool until it is released, which leaves the work the lock guards
+// one connection fewer to draw on. A provider's lock, a lock a session of the
+// lock service's own holds, and a dialect that takes no lock hold none.
+func HoldsPoolSession(conn Connection) bool {
+	if isNil(conn) {
+		return false
+	}
+	if _, native, _ := nativeLockService(conn); native {
+		return false
+	}
+	services := servicesOf(platform.NormalizeDialect(conn.Info().Dialect))
+	return services.Session != nil
+}
+
 // AcquireInSchema is [Acquire] for a caller whose state lives in a schema of
 // its own choosing, such as a migrator whose revision table sits in a schema
 // the caller configured. A lock that keeps a table, which Oracle's does, keeps

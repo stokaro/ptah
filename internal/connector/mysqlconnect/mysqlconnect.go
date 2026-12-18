@@ -183,8 +183,17 @@ func (Service) Describe(
 
 	// The database the URL names. None is a whole-server connection, which
 	// only dbschema.ConnectToServer opens: the session selects no database,
-	// and the empty schema is what every realm question reads it by.
+	// and the empty schema is what every realm question reads it by. A
+	// borrowed pool has no URL, and its session says which database it
+	// selected.
 	info.Schema = strings.TrimPrefix(request.Parsed.Path, "/")
+	if request.Borrowed {
+		selected, err := sessionDatabase(ctx, opened)
+		if err != nil {
+			return info, err
+		}
+		info.Schema = selected
+	}
 	info.WholeServer = info.Schema == ""
 	if !info.WholeServer {
 		selected, err := selectedDatabase(ctx, opened)
@@ -221,12 +230,22 @@ func (Service) Describe(
 // description by a name no object carries, and a comparison reports each view
 // and grant twice, missing under one name and extra under the other.
 func selectedDatabase(ctx context.Context, opened *connector.Pool) (string, error) {
+	selected, err := sessionDatabase(ctx, opened)
+	if err != nil {
+		return "", err
+	}
+	if selected == "" {
+		return "", errors.New("the MySQL/MariaDB session selected no database although the URL names one")
+	}
+	return selected, nil
+}
+
+// sessionDatabase is the database a session of the pool selected, or empty
+// when it selected none.
+func sessionDatabase(ctx context.Context, opened *connector.Pool) (string, error) {
 	var selected sql.NullString
 	if err := opened.DB.QueryRowContext(ctx, "SELECT DATABASE()").Scan(&selected); err != nil {
 		return "", fmt.Errorf("failed to read the selected MySQL/MariaDB database: %w", err)
-	}
-	if !selected.Valid || selected.String == "" {
-		return "", errors.New("the MySQL/MariaDB session selected no database although the URL names one")
 	}
 	return selected.String, nil
 }

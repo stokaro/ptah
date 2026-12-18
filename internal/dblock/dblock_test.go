@@ -18,6 +18,33 @@ import (
 	"ptah.run/internal/dbschema/dbtest"
 )
 
+// A lock that a database session holds keeps a session of the caller's pool
+// until it is released. CockroachDB, ClickHouse and SQLite take no lock.
+func TestHoldsPoolSession(t *testing.T) {
+	tests := []struct {
+		dialect string
+		want    bool
+	}{
+		{dialect: "postgres", want: true},
+		{dialect: "postgresql", want: true},
+		{dialect: "yugabytedb", want: true},
+		{dialect: "mysql", want: true},
+		{dialect: "mariadb", want: true},
+		{dialect: "sqlserver", want: true},
+		{dialect: "oracle", want: true},
+		{dialect: "cockroachdb", want: false},
+		{dialect: "clickhouse", want: false},
+		{dialect: "sqlite", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.dialect, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(dblock.HoldsPoolSession(connection{dialect: tt.dialect}), qt.Equals, tt.want)
+		})
+	}
+}
+
 func TestSupported(t *testing.T) {
 	tests := []struct {
 		name    string

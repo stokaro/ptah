@@ -2,6 +2,7 @@ package migrator
 
 import (
 	"context"
+	"fmt"
 
 	"ptah.run/dbschema"
 )
@@ -46,6 +47,9 @@ func (m *Migrator) withRunSession(ctx context.Context, use func(*Migrator) error
 	// keeps to its own connection.
 	if locked := migrationLockSession(ctx); locked != nil && locked == m.conn {
 		return use(m.inRunSession(locked))
+	}
+	if err := m.refusePoolTooSmall(m.runSessionHolders(ctx)); err != nil {
+		return fmt.Errorf("cannot run the migrations: %w", err)
 	}
 	return m.conn.WithSessionOrCurrent(ctx, func(session *dbschema.DatabaseConnection) error {
 		return use(m.inRunSession(session))
