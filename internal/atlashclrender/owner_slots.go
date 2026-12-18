@@ -336,7 +336,7 @@ func placeSlotAttribute(slot hclext.Slot, name string) error {
 func (r *renderer) slotOthers(indent int, slot ownerSlot, kind hclext.SlotKind) {
 	for _, attribute := range slot.ordered {
 		if !slices.Contains(slotPositions[kind], attribute.Name) {
-			r.rawAttr(indent, attribute.Name, r.ownerValue(attribute.Value))
+			r.ownerAttr(indent, attribute.Name, attribute.Value)
 		}
 	}
 }
@@ -344,7 +344,7 @@ func (r *renderer) slotOthers(indent int, slot ownerSlot, kind hclext.SlotKind) 
 // slotAttr writes the attribute name an owner gave the block, if one did.
 func (r *renderer) slotAttr(indent int, slot ownerSlot, name string) {
 	if value, found := slot.attributes[name]; found {
-		r.rawAttr(indent, name, r.ownerValue(value))
+		r.ownerAttr(indent, name, value)
 	}
 }
 
