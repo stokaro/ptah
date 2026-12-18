@@ -10,8 +10,9 @@ pending migration.
 ## Prerequisites
 
 - The Go toolchain declared in the repository's `go.mod`.
-- A Ptah checkout. The module replaces `ptah.run` with that checkout, so it
-  builds against the code beside it.
+- Network access, or a module cache, for the module's dependencies. The
+  module requires a pinned version of `ptah.run` rather than the code beside
+  it, so a dependency update elsewhere in the repository leaves it as it is.
 - An empty PostgreSQL database. GORM's PostgreSQL driver opens its pool through
   pgx, the driver Ptah reads PostgreSQL with.
 
@@ -20,11 +21,8 @@ pending migration.
 From this directory, with the address of the empty database:
 
 ```bash
-DATABASE_URL='postgres://postgres:secret@localhost:5432/app?sslmode=disable' go run -mod=mod .
+DATABASE_URL='postgres://postgres:secret@localhost:5432/app?sslmode=disable' go run .
 ```
-
-`-mod=mod` lets Go add a dependency the Ptah checkout gained since this
-module's `go.mod` was written.
 
 ## Expected result
 
