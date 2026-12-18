@@ -425,7 +425,8 @@ func TestPlanDeclarations_FailurePath(t *testing.T) {
 	}
 }
 
-// TestPlanPolicies_RefusesARebuild pins the refusal of a table rebuild.
+// TestPlanPolicies_RefusesARebuild pins the refusal of a table rebuild. The
+// message names no table, so the error puts the table before it.
 func TestPlanPolicies_RefusesARebuild(t *testing.T) {
 	c := qt.New(t)
 	request := planning()
@@ -436,6 +437,9 @@ func TestPlanPolicies_RefusesARebuild(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(result.Diagnostics, qt.HasLen, 1)
 	c.Assert(result.Diagnostics[0].Problem.Message, qt.Equals, `Ptah has no plan for a table's row-security state through parent action "rebuild-table"`)
+	c.Assert(result.Diagnostics[0].Problem.Object, qt.Equals, "app.orders")
+	c.Assert(result.Err(request).Error(), qt.Equals,
+		`ptah.run/pgpolicy/policy "app.orders": Ptah has no plan for a table's row-security state through parent action "rebuild-table"`)
 	c.Assert(result.Contributions, qt.HasLen, 0)
 }
 

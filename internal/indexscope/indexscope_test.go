@@ -764,7 +764,8 @@ func BenchmarkValidateDeclared_LargeDuplicateNameSchema(b *testing.B) {
 
 // TestValidate_MalformedIndexChangeInPlaceRejected refuses a rename or an
 // index comment that names no index or no table, which a plan could not act
-// on.
+// on. The message names a position, so a reference that has a name is named
+// before it.
 func TestValidate_MalformedIndexChangeInPlaceRejected(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -780,6 +781,9 @@ func TestValidate_MalformedIndexChangeInPlaceRejected(t *testing.T) {
 		{name: "a comment on no index",
 			diff:    &difftypes.SchemaDiff{IndexCommentsChanged: []difftypes.IndexCommentChange{{TableName: "t", Desired: "x"}}},
 			wantErr: `invalid schema diff: commented index reference at position 0 requires a name and owning table`},
+		{name: "a rename of an index on no table",
+			diff:    &difftypes.SchemaDiff{IndexesRenamed: []difftypes.IndexRename{{From: "idx_a", To: "idx_b"}}},
+			wantErr: `index "idx_a": invalid schema diff: renamed index reference at position 0 requires a name and owning table`},
 	}
 
 	for _, test := range tests {

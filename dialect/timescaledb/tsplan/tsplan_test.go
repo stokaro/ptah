@@ -94,6 +94,7 @@ func TestPlanDeclarations_RefusesARelationThatTakesItsName(t *testing.T) {
 			c.Assert(result.Contributions, qt.HasLen, 0)
 			c.Assert(result.Diagnostics, qt.HasLen, 1)
 			c.Assert(result.Diagnostics[0].Problem.Kind, qt.Equals, string(tsschema.ContinuousAggregateKind))
+			c.Assert(result.Diagnostics[0].Problem.Object, qt.Equals, "hourly")
 			c.Assert(result.Diagnostics[0].Problem.Message, qt.Matches, `a declared relation takes the name hourly, which a TimescaleDB continuous aggregate holds as a relation.*`)
 		})
 	}

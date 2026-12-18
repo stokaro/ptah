@@ -571,7 +571,7 @@ func assessParent(index int, table featureplan.Table, kinds []schemaext.Kind) ([
 	}[table.Action]
 	if strategies == nil {
 		return nil, &featureplan.Diagnostic{Parent: new(index), Problem: schemavalidation.Diagnostic{
-			Code: schemavalidation.UnsupportedFeature, Kind: string(pgpolicy.PolicyKind), Object: table.Subject.String(),
+			Code: schemavalidation.UnsupportedFeature, Kind: string(pgpolicy.PolicyKind), Object: table.Subject.Path(),
 			Feature: "row-level security", Message: fmt.Sprintf("Ptah has no plan for a table's row-security state through parent action %q", table.Action),
 		}}
 	}

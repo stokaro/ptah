@@ -296,8 +296,9 @@ func refuseCreation(target string, caps capability.Capabilities, changes []*plan
 			}
 		}
 		if first != nil {
-			return first, schemavalidation.Diagnostic{Code: schemavalidation.UnsupportedFeature, Object: TargetOf(first.subject).QualifiedName(),
-				Feature: usertypescope.Statement(kind.key), Message: usertypescope.Refusal(target, kind.key, first.subject.Name.Source)}
+			name := TargetOf(first.subject).QualifiedName()
+			return first, schemavalidation.Diagnostic{Code: schemavalidation.UnsupportedFeature, Object: name,
+				Feature: usertypescope.Statement(kind.key), Message: usertypescope.Refusal(target, kind.key, name)}
 		}
 	}
 	return nil, schemavalidation.Diagnostic{}
