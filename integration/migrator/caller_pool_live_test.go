@@ -35,13 +35,11 @@ type callerPoolEngine struct {
 	setting string
 	// read reads that setting back.
 	read string
-	// create and drop make and remove a namespace, a schema or a database;
-	// move sends the session's name resolution to it, and where reads where
-	// it resolves. Each takes the namespace's name.
-	create string
-	drop   string
-	move   string
-	where  string
+	// move sends the session's name resolution to information_schema, a
+	// namespace every user may enter and no run keeps its history in, and
+	// where reads where it resolves.
+	move  string
+	where string
 	// sleep holds the session for a second.
 	sleep string
 }
@@ -54,9 +52,7 @@ var callerPoolEngines = []callerPoolEngine{
 		dialect: "postgres",
 		setting: "SET search_path TO ptah_pool_probe;",
 		read:    "SHOW search_path",
-		create:  "CREATE SCHEMA %s",
-		drop:    "DROP SCHEMA IF EXISTS %s CASCADE",
-		move:    "SET search_path TO %s;",
+		move:    "SET search_path TO information_schema;",
 		where:   "SHOW search_path",
 		sleep:   "SELECT pg_sleep(1);",
 	},
@@ -67,9 +63,7 @@ var callerPoolEngines = []callerPoolEngine{
 		dialect: "mysql",
 		setting: "SET @ptah_pool_probe = 'set by a migration';",
 		read:    "SELECT COALESCE(@ptah_pool_probe, '')",
-		create:  "CREATE DATABASE %s",
-		drop:    "DROP DATABASE IF EXISTS %s",
-		move:    "USE %s;",
+		move:    "USE information_schema;",
 		where:   "SELECT COALESCE(DATABASE(), '')",
 		sleep:   "DO SLEEP(1);",
 	},
@@ -80,9 +74,7 @@ var callerPoolEngines = []callerPoolEngine{
 		dialect: "mariadb",
 		setting: "SET @ptah_pool_probe = 'set by a migration';",
 		read:    "SELECT COALESCE(@ptah_pool_probe, '')",
-		create:  "CREATE DATABASE %s",
-		drop:    "DROP DATABASE IF EXISTS %s",
-		move:    "USE %s;",
+		move:    "USE information_schema;",
 		where:   "SELECT COALESCE(DATABASE(), '')",
 		sleep:   "DO SLEEP(1);",
 	},
@@ -96,8 +88,6 @@ type callerPoolRun struct {
 	pool           *sql.DB
 	table          string
 	migrationTable string
-	// elsewhere is the namespace the engine's move sends name resolution to.
-	elsewhere string
 }
 
 // newCallerPoolRun opens a pool limited to limit connections, which keeps
@@ -110,18 +100,14 @@ func newCallerPoolRun(c *qt.C, engine callerPoolEngine, limit int) *callerPoolRu
 		dsn:            dbtarget.DriverDSN(c, engine.engine),
 		table:          "pool_widgets_" + suffix,
 		migrationTable: "schema_migrations_pool_" + suffix,
-		elsewhere:      "ptah_pool_elsewhere_" + suffix,
 	}
 	run.pool = run.open(c, run.dsn, limit)
-	_, err := run.pool.ExecContext(context.Background(), fmt.Sprintf(engine.create, run.elsewhere))
-	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() {
 		ctx := context.Background()
 		_, _ = run.pool.ExecContext(ctx, "DROP TABLE IF EXISTS "+run.table)
 		for _, statement := range dropRevisionTableStatements(run.migrationTable) {
 			_, _ = run.pool.ExecContext(ctx, statement)
 		}
-		_, _ = run.pool.ExecContext(ctx, fmt.Sprintf(engine.drop, run.elsewhere))
 	})
 	return run
 }
@@ -273,7 +259,7 @@ func TestConnectWithPool_HappyPathLive_TheHistoryStaysWhereItIs(t *testing.T) {
 			defer cancel()
 			run := newCallerPoolRun(c, engine, 3)
 			fresh := run.readEach(c, 3, engine.where)
-			move := "-- atlas:txmode none\n" + fmt.Sprintf(engine.move, run.elsewhere) + "\n"
+			move := "-- atlas:txmode none\n" + engine.move + "\n"
 			conn, err := dbschema.ConnectWithPool(ctx, run.pool, engine.dialect)
 			c.Assert(err, qt.IsNil)
 			m, err := migrator.NewFSMigrator(conn, fstest.MapFS{
