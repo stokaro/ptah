@@ -1174,16 +1174,14 @@ jobs:
       - name: Execute supported examples
         run: scripts/check-examples.sh
       # The expected lines are the README's, so the page and the run cannot
-      # disagree. -mod=mod lets the module take a dependency the checkout it
-      # replaces ptah.run with gained since its go.mod was written: Renovate
-      # leaves examples/ alone.
+      # disagree.
       - name: Run the GORM shared-pool example
         working-directory: examples/gorm-shared-pool
         env:
           DATABASE_URL: postgres://ptah_user:ptah_password@127.0.0.1:5432/gorm_shared_pool?sslmode=disable
           GOWORK: "off"
         run: |
-          go run -mod=mod . > "$RUNNER_TEMP/gorm-shared-pool.txt"
+          go run . > "$RUNNER_TEMP/gorm-shared-pool.txt"
           awk '/^## Expected result/ { section = 1 } section && /^```text/ { block = 1; next } block && /^```/ { exit } block { print }' \
             README.md > "$RUNNER_TEMP/gorm-shared-pool.expected"
           test -s "$RUNNER_TEMP/gorm-shared-pool.expected"
