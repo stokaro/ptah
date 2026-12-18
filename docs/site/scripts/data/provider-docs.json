@@ -10,7 +10,7 @@
       "engine": "mongodb",
       "name": "MongoDB",
       "repository": "stokaro/ptah-mongodb-plugin",
-      "release": "v0.1.0"
+      "release": "v0.1.1"
     },
     {
       "engine": "spanner",
