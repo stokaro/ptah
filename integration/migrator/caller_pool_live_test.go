@@ -11,8 +11,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	mysqldriver "github.com/go-sql-driver/mysql"
 	qt "github.com/frankban/quicktest"
+	mysqldriver "github.com/go-sql-driver/mysql"
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/dbtarget"
@@ -138,14 +138,18 @@ func (r *callerPoolRun) migrator(c *qt.C, pool *sql.DB, extra string) *migrator.
 func (r *callerPoolRun) settings(c *qt.C, count int) []string {
 	c.Helper()
 	ctx := context.Background()
+	sessions := make([]*sql.Conn, 0, count)
 	values := make([]string, 0, count)
 	for range count {
 		session, err := r.pool.Conn(ctx)
 		c.Assert(err, qt.IsNil)
-		defer func() { c.Check(session.Close(), qt.IsNil) }()
+		sessions = append(sessions, session)
 		var value string
 		c.Assert(session.QueryRowContext(ctx, r.engine.read).Scan(&value), qt.IsNil)
 		values = append(values, value)
+	}
+	for _, session := range sessions {
+		c.Assert(session.Close(), qt.IsNil)
 	}
 	return values
 }

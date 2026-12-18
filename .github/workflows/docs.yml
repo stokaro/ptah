@@ -1149,6 +1149,23 @@ jobs:
       ( github.event_name == 'push' && github.ref == 'refs/heads/master' )
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The GORM shared-pool example migrates a PostgreSQL database through the
+    # pool GORM opened, so it needs a server; every other example runs offline
+    # in check-examples.sh.
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_DB: gorm_shared_pool
+          POSTGRES_USER: ptah_user
+          POSTGRES_PASSWORD: ptah_password
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -p 5432 -U ptah_user -d gorm_shared_pool"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+        ports:
+          - 5432:5432
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -1156,6 +1173,21 @@ jobs:
           go-version-file: go.mod
       - name: Execute supported examples
         run: scripts/check-examples.sh
+      # The expected lines are the README's, so the page and the run cannot
+      # disagree. -mod=mod lets the module take a dependency the checkout it
+      # replaces ptah.run with gained since its go.mod was written: Renovate
+      # leaves examples/ alone.
+      - name: Run the GORM shared-pool example
+        working-directory: examples/gorm-shared-pool
+        env:
+          DATABASE_URL: postgres://ptah_user:ptah_password@127.0.0.1:5432/gorm_shared_pool?sslmode=disable
+          GOWORK: "off"
+        run: |
+          go run -mod=mod . > "$RUNNER_TEMP/gorm-shared-pool.txt"
+          awk '/^## Expected result/ { section = 1 } section && /^```text/ { block = 1; next } block && /^```/ { exit } block { print }' \
+            README.md > "$RUNNER_TEMP/gorm-shared-pool.expected"
+          test -s "$RUNNER_TEMP/gorm-shared-pool.expected"
+          diff -u "$RUNNER_TEMP/gorm-shared-pool.expected" "$RUNNER_TEMP/gorm-shared-pool.txt"
 
   quickstart-acceptance:
     needs: changes

@@ -310,6 +310,7 @@ export const sidebar = [
         items: [
           { slug: 'extend/public-api' },
           { slug: 'extend/components' },
+          { slug: 'extend/application-pool' },
           { slug: 'extend/query-builder' },
         ],
       },

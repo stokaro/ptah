@@ -555,12 +555,12 @@ if err != nil {
 defer dbschema.CloseAndWarn(conn)
 
 m := migrator.NewMigrator(conn, provider)
-status, err := m.Status()
+pending, err := m.GetPendingMigrations(ctx)
 if err != nil {
 	return err
 }
-fmt.Printf("pending: %d\n", len(status.PendingMigrations))
-return m.Up(ctx)
+fmt.Printf("pending: %d\n", len(pending))
+return m.MigrateUp(ctx)
 ```
 
 The migrator owns revision-table metadata. Use dry-run and explicit transaction
@@ -569,6 +569,10 @@ behavior.
 
 A runnable embedded-migrator example with migration fixtures lives in
 [`examples/migrator`](https://github.com/stokaro/ptah/tree/master/examples/migrator).
+
+To run the migrations on a pool the application already holds, such as the
+one behind its ORM, connect with `dbschema.ConnectWithPool`; see
+[Migrate through the application's pool](../application-pool/).
 
 ### Build a CI gate
 
