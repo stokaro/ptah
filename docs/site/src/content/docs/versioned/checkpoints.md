@@ -74,6 +74,10 @@ the connection's user read it. The parts differ by engine:
   describe. A kind the provider did not inspect or could not resolve is a part
   whatever its provenance, `derived-from-target` included, because the
   provider did not look at a kind the engine can hold.
+- The provider's own storage is not a part: the revision tables and the lock
+  object the replay writes on the shadow database. The provider's read reports
+  their names as reserved storage, on each object kind the name could hold,
+  and the checkpoint leaves them out of the file.
 - A kind the provider cannot read, recorded with reason `unsupported` and
   provenance `derived-from-target`, is not a part. The record says the engine
   can hold such objects, not that the database holds one, as the Spanner

@@ -40,6 +40,11 @@ var entries = []Entry{
 		SetupURL: "https://docs.ptah.run/edge/extend/providers/duckdb/",
 	},
 	{
+		EngineID: "mongodb", DisplayName: "MongoDB", Aliases: []string{"mongodb+srv"}, URLSchemes: []string{"mongodb", "mongodb+srv"},
+		ProviderID: "github.com/stokaro/ptah-mongodb-plugin", RepositoryURL: "https://github.com/stokaro/ptah-mongodb-plugin",
+		SetupURL: "https://docs.ptah.run/edge/extend/providers/mongodb/",
+	},
+	{
 		EngineID: "spanner", DisplayName: "Spanner", Aliases: []string{"cloudspanner", "google-spanner", "google_spanner"},
 		URLSchemes: []string{"spanner", "cloudspanner", "google-spanner"}, ServerBannerTokens: []string{"spanner"},
 		ProviderID: "github.com/stokaro/ptah-spanner-plugin", RepositoryURL: "https://github.com/stokaro/ptah-spanner-plugin",

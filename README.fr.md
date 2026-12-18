@@ -144,6 +144,25 @@ réseau sont hors du périmètre de ce fournisseur. Consultez le
 [guide du fournisseur DuckDB](https://docs.ptah.run/edge/extend/providers/duckdb/)
 pour la configuration, les opérations prises en charge et les limites.
 
+## MongoDB
+
+Ptah prend en charge MongoDB grâce au
+[plugin MongoDB](https://github.com/stokaro/ptah-mongodb-plugin) officiel.
+Installez-le séparément de Ptah :
+
+```bash
+ptah providers install mongodb
+```
+
+Utilisez une URL `mongodb://` ou `mongodb+srv://` dont le chemin nomme la base
+cible. Le fournisseur inspecte les collections, les validateurs, les index et
+les vues. Vous les déclarez en HCL, et le fournisseur planifie et applique les
+changements sous forme d'opérations MongoDB natives, sans SQL. Il exécute aussi
+des migrations versionnées. Il est testé avec MongoDB 8.0 et 9.0, en serveur autonome et en
+replica set. Consultez le
+[guide du fournisseur MongoDB](https://docs.ptah.run/edge/extend/providers/mongodb/)
+pour la configuration et les limites.
+
 ## Essayer Ptah avec SQLite
 
 Enregistrez ce schéma souhaité dans `schema.sql` :

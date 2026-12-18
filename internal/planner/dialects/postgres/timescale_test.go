@@ -153,17 +153,20 @@ func TestPlanner_RefusesWhatTimescaleDBCannotUndo(t *testing.T) {
 		{
 			name: "the declaration stops naming it",
 			diff: &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{hypertableChange("readings", current, nil)}},
-			want: `(?s).*readings is a hypertable and the desired schema does not declare one; TimescaleDB has no statement that turns a hypertable back into an ordinary table.*`,
+			want: `readings is a hypertable and the desired schema does not declare one; TimescaleDB has no statement that turns a hypertable back ` +
+				`into an ordinary table, so this needs an explicit migration that drops and recreates it`,
 		},
 		{
 			name: "the declaration moves the dimension",
 			diff: &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{hypertableChange("readings", current, &tsschema.DesiredHypertable{Column: "recorded_at"})}},
-			want: `(?s).*hypertable readings is partitioned on "time" and the desired schema declares "recorded_at"; TimescaleDB has no statement that repartitions an existing hypertable.*`,
+			want: `hypertable readings is partitioned on "time" and the desired schema declares "recorded_at"; TimescaleDB has no statement that ` +
+				`repartitions an existing hypertable, so this needs an explicit migration`,
 		},
 		{
 			name: "the declaration changes the interval",
 			diff: &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{hypertableChange("readings", current, &tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 day"})}},
-			want: `(?s).*hypertable readings has chunk interval "7 days" and the desired schema declares "1 day".*`,
+			want: `hypertable readings has chunk interval "7 days" and the desired schema declares "1 day"; Ptah does not plan a change to an ` +
+				`existing hypertable's partitioning, so this needs an explicit migration`,
 		},
 		{
 			// A continuous aggregate holds its name as a relation, so a plan that
@@ -176,7 +179,9 @@ func TestPlanner_RefusesWhatTimescaleDBCannotUndo(t *testing.T) {
 					Views: []schemamodel.View{{Name: "hourly", Body: "SELECT 1"}},
 				},
 			},
-			want: `(?s).*a declared relation takes the name hourly, which a TimescaleDB continuous aggregate holds as a relation.*`,
+			want: `a declared relation takes the name hourly, which a TimescaleDB continuous aggregate holds as a relation, so the plan would ` +
+				`create a relation the name already belongs to; declare it as a continuous aggregate instead, rename the relation, or drop the ` +
+				`aggregate with DROP MATERIALIZED VIEW in a migration of its own`,
 		},
 	}
 
@@ -187,7 +192,7 @@ func TestPlanner_RefusesWhatTimescaleDBCannotUndo(t *testing.T) {
 			nodes, err := postgres.New().GenerateMigrationAST(context.Background(), must.Must(builtin.New()), test.diff)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(err.Error(), qt.Equals, test.want)
 			c.Assert(nodes, qt.IsNil)
 		})
 	}

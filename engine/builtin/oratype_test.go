@@ -78,8 +78,8 @@ func TestOracleTypeRefusals(t *testing.T) {
 		want   string
 	}{
 		{name: "Oracle 21", target: platform.Oracle, caps: capability.Oracle21(),
-			want: `(?s).*oracle: CREATE DOMAIN email_d: this target does not create it, and a column declared with the type would be ` +
-				`left naming something the server has no definition of; scope the declaration to the dialects that host it.*`},
+			want: `oracle: CREATE DOMAIN email_d: this target does not create it, and a column declared with the type would be ` +
+				`left naming something the server has no definition of; scope the declaration to the dialects that host it`},
 		{name: "PostgreSQL", target: platform.Postgres, caps: capability.Postgres18(), want: offTarget("postgres")},
 		{name: "MySQL", target: platform.MySQL, caps: capability.MySQL84(), want: offTarget("mysql")},
 	}
@@ -90,7 +90,7 @@ func TestOracleTypeRefusals(t *testing.T) {
 			statements, err := builtin.GetOrderedCreateStatementsWithCapabilities(oracleTypesWithTable(), test.target, test.caps)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(err.Error(), qt.Equals, test.want)
 			c.Assert(statements, qt.IsNil)
 		})
 	}

@@ -14,6 +14,7 @@ sourceOfTruth:
   - github:stokaro/ptah-ydb-plugin
   - github:stokaro/ptah-duckdb-plugin
   - github:stokaro/ptah-spanner-plugin
+  - github:stokaro/ptah-mongodb-plugin
   - github:stokaro/homebrew-ptah
   - github:stokaro/ptah-action
   - github:stokaro/ptah.run
@@ -59,8 +60,8 @@ explains how a provider is installed and selected.
 ## What each repository does
 
 Every public repository is listed here, and each row names what its owner says
-about its maturity. YDB, Spanner, and DuckDB publish separate provider releases;
-their capabilities and limits are documented with each provider.
+about its maturity. YDB, Spanner, DuckDB, and MongoDB publish separate provider
+releases; their capabilities and limits are documented with each provider.
 
 <EcosystemText view="repositories" />
 
@@ -103,3 +104,4 @@ publishes its own compatibility statement, so this page lists no version numbers
 - To manage databases from Kubernetes, read
   [Kubernetes operator](../../operate/kubernetes-operator/).
 - To work with a local DuckDB file, [install the DuckDB provider](../../extend/providers/duckdb/).
+- To manage MongoDB collections and indexes, [install the MongoDB provider](../../extend/providers/mongodb/).

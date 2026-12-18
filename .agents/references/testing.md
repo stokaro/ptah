@@ -88,9 +88,9 @@ in the same change.
 CI proves the provider contract only on `provider-sdk/testdata/fixture`
 (`testutils.BuildFixtureProvider`, `provider-sdk/integration`,
 `integration/providercli`), and a change to what a provider receives is
-tested there. The end-to-end, live and parity tests of DuckDB, Spanner and YDB
-run in their plugin repositories against current Ptah and never join
-`go-integration-tests.yml` (ADR 0031).
+tested there. The end-to-end, live and parity tests of DuckDB, MongoDB,
+Spanner and YDB run in their plugin repositories against current Ptah and
+never join `go-integration-tests.yml` (ADR 0031).
 
 ### Every fix carries a regression test
 

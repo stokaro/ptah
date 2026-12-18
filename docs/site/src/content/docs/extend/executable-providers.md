@@ -374,6 +374,14 @@ apply`, `schema compare`, `schema diff` and `migrations generate` compare
 without that check and say so in one `warning:` line on stderr. The engine then refuses an object it
 cannot hold only when the plan runs.
 
+A diagnostic names the declaration it refuses in its kind and object, and its
+message states the reason. A plan or an apply that a diagnostic stops prints
+the kind, the object and the message, as `table "items": <message>`, which is
+how `ptah schema validate` names them too. A message that holds the object
+exactly, in the same case and as a whole word, is printed as the provider wrote
+it: `the table items has no key` stands alone, and `line_items has no key`
+does not name `items`.
+
 `schema.declarations` gives `ptah schema render` an offline creation path for
 provider-owned objects. The host validates the whole schema, sends complete
 captured tables to their creation planners, and asks declaration planners for
@@ -2142,7 +2150,8 @@ URLs and saved plans do not select a provider: pass `--provider-engine` with
 every unregistered URL scheme, including schemes with embedded drivers.
 
 The official catalog recognizes [YDB](../providers/ydb/),
-[DuckDB](../providers/duckdb/), and [Spanner](../providers/spanner/). These entries
+[DuckDB](../providers/duckdb/), [Spanner](../providers/spanner/), and
+[MongoDB](../providers/mongodb/). These entries
 state provider ownership and the GitHub repository whose releases
 `providers install` reads. Official extraction remains part of
 [issue #4204](https://github.com/stokaro/ptah/issues/4204).

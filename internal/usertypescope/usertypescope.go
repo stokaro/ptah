@@ -29,8 +29,11 @@ var statements = map[capability.Capability]string{
 func Statement(key capability.Capability) string { return statements[key] }
 
 // Refusal is the reason a target refuses to create the user type name of the
-// kind key gates. Every owner that plans the types refuses with it, so the
-// refusal reads the same whichever owner reached it.
+// kind key gates. name is the type's qualified name, schema.name where the
+// declaration wrote a schema, and the owner puts the same text in the
+// diagnostic's object, so an error that prints both names the type once.
+// Every owner that plans the types refuses with it, so the refusal reads the
+// same whichever owner reached it.
 func Refusal(dialect string, key capability.Capability, name string) string {
 	return fmt.Sprintf("%s: %s %s: this target does not create it, and a column declared with the type "+
 		"would be left naming something the server has no definition of; "+

@@ -62,8 +62,8 @@ func TestDeclaredTypeRefusals(t *testing.T) {
 		target string
 		want   string
 	}{
-		{name: "CockroachDB", target: platform.CockroachDB, want: `(?s).*cockroachdb: CREATE DOMAIN email: this target does not create it, and a column ` +
-			`declared with the type would be left naming something the server has no definition of; scope the declaration to the dialects that host it.*`},
+		{name: "CockroachDB", target: platform.CockroachDB, want: `cockroachdb: CREATE DOMAIN app.email: this target does not create it, and a column ` +
+			`declared with the type would be left naming something the server has no definition of; scope the declaration to the dialects that host it`},
 		{name: "MySQL", target: platform.MySQL, want: strings.Replace(scope, "%s", "mysql", 1)},
 		{name: "SQLite", target: platform.SQLite, want: strings.Replace(scope, "%s", "sqlite", 1)},
 		{name: "SQL Server", target: platform.SQLServer, want: strings.Replace(scope, "%s", "sqlserver", 1)},
@@ -75,7 +75,7 @@ func TestDeclaredTypeRefusals(t *testing.T) {
 			statements, err := builtin.GetOrderedCreateStatements(usersWithEmail(), test.target)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(err.Error(), qt.Equals, test.want)
 			c.Assert(statements, qt.IsNil)
 		})
 	}

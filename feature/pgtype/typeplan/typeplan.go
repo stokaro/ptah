@@ -405,7 +405,7 @@ func refuse(target string, caps capability.Capabilities, changes []*change) (*ch
 		}
 		if first != nil {
 			return first, schemavalidation.Diagnostic{Code: schemavalidation.UnsupportedFeature, Object: first.name,
-				Feature: usertypescope.Statement(kind.key), Message: usertypescope.Refusal(target, kind.key, first.subject.Name.Source)}
+				Feature: usertypescope.Statement(kind.key), Message: usertypescope.Refusal(target, kind.key, first.name)}
 		}
 	}
 	return nil, schemavalidation.Diagnostic{}

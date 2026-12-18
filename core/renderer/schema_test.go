@@ -96,7 +96,7 @@ func TestRenderSchemaReturnsTypedRefusalWithoutSQL(t *testing.T) {
 	var refusal *renderer.SchemaRefusalError
 	c.Assert(err, qt.ErrorAs, &refusal)
 	diagnostics[0].Message = "changed"
-	c.Assert(refusal.Error(), qt.Equals, "mode is unavailable")
+	c.Assert(refusal.Error(), qt.Equals, `table "items": mode is unavailable`)
 	c.Assert(refusal.Diagnostics[0].Object, qt.Equals, "items")
 }
 

@@ -329,7 +329,7 @@ func dependencies(semantics identifier.Semantics, common []featureplan.CommonSte
 		subject := tsschema.ContinuousAggregateRefWith(semantics, tsschema.AuthoredSchema(step.plan.Subject), step.plan.Subject.Name.Source)
 		for _, other := range common {
 			if occupies(other, subject) {
-				return nil, refusal(step.input, tsdiff.ContinuousAggregateKind, step.plan.Subject.String(),
+				return nil, refusal(step.input, tsdiff.ContinuousAggregateKind, tsschema.QualifiedName(step.plan.Subject),
 					"a declared relation takes the name %s, which a TimescaleDB continuous aggregate holds as a relation, "+
 						"so the plan would create a relation the name already belongs to; declare it as a continuous aggregate "+
 						"instead, rename the relation, or drop the aggregate with DROP MATERIALIZED VIEW in a migration of its own",

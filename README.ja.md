@@ -136,6 +136,23 @@ ptah providers install duckdb
 設定方法、対応操作、制限は
 [DuckDB プロバイダーガイド](https://docs.ptah.run/edge/extend/providers/duckdb/)を参照してください。
 
+## MongoDB
+
+Ptah は公式の
+[MongoDB プラグイン](https://github.com/stokaro/ptah-mongodb-plugin)を通じて
+MongoDB をサポートします。Ptah とは別にインストールします。
+
+```bash
+ptah providers install mongodb
+```
+
+パスで対象データベースを指定した `mongodb://` または `mongodb+srv://` URL を使います。
+プロバイダーはコレクション、バリデーター、インデックス、ビューを調査します。
+これらを HCL で宣言すると、プロバイダーは変更を SQL ではなくネイティブの MongoDB 操作として計画・適用します。
+バージョン管理されたマイグレーションも実行します。MongoDB 8.0 と 9.0 で、
+スタンドアロンとレプリカセットの両方の構成でテストされています。設定方法と制限は
+[MongoDB プロバイダーガイド](https://docs.ptah.run/edge/extend/providers/mongodb/)を参照してください。
+
 ## SQLite で Ptah を試す
 
 次の目標スキーマを `schema.sql` として保存します。

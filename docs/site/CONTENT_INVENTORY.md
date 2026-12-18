@@ -222,9 +222,9 @@ routes remain in the redirect ledger even when later work moves them.
 ## Executable provider installation guidance
 
 The executable-provider workflow owns manifest trust, selection, and diagnostic
-codes. Engine-specific setup pages answer catalog errors for YDB, DuckDB, and
-Spanner. They link to the shared procedure instead of copying it. Each page
-separates the reserved official identity and distribution policy from available
+codes. Engine-specific setup pages answer catalog errors for YDB, DuckDB,
+Spanner, and MongoDB. They link to the shared procedure instead of copying it.
+Each page separates the reserved official identity and distribution policy from available
 release artifacts. The experimental fixture is not evidence of engine support.
 
 ## Provider-owned pages

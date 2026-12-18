@@ -213,7 +213,10 @@ statements. `Result.SQL()` joins fragments without adding separators.
 
 Completed validation diagnostics become `schemavalidation.RefusalError` through
 `Result.Err`. The error retains a snapshot of the report and exposes its schema
-and capability causes through `errors.Is` and `errors.As`. A service error or
+and capability causes through `errors.Is` and `errors.As`. Its text names the
+declaration each diagnostic refuses, as `table "items": <message>`, unless the
+message holds the object exactly, in the same case and as a whole word. A
+service error or
 invalid completion receipt supplies no completed refusal. Common declaration
 checks before comparison use `schemadiff.RefusalError` with the original cause.
 The schema census discards its measurement when any selected service fails,

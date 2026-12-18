@@ -62,6 +62,8 @@ func TestPlanTypes_Receipts(t *testing.T) {
 // TestPlanTypes_RefusesWhatTheTargetCannotCreate pins the refusal of a type
 // the target cannot create, which names the lexicographically first of its
 // kind and the scope that keeps the declaration to the targets that host it.
+// The message spells the type as the diagnostic's object does, schema
+// included, so the error names it once.
 // A column declared with the type would otherwise name something the server
 // has no definition of (stokaro/ptah#1717).
 func TestPlanTypes_RefusesWhatTheTargetCannotCreate(t *testing.T) {
@@ -95,6 +97,12 @@ func TestPlanTypes_RefusesWhatTheTargetCannotCreate(t *testing.T) {
 			want: schemavalidation.Diagnostic{Code: schemavalidation.UnsupportedFeature, Kind: string(pgtype.CompositeChangeKind), Object: "addr",
 				Feature: "CREATE TYPE ... AS (...)", Message: "yugabytedb: CREATE TYPE ... AS (...) addr: this target does not create it, and a column " +
 					"declared with the type would be left naming something the server has no definition of; scope the declaration to the dialects that host it"}},
+		{name: "a domain in a schema", target: "cockroachdb", without: []capability.Capability{capability.DomainTypes},
+			changes: []schemaext.ChangeRecord{{Subject: pgtype.Ref(pgtype.DomainKind, "app", "email"),
+				Value: &pgtype.DomainChange{After: &pgtype.DesiredDomain{BaseType: "text"}}}},
+			want: schemavalidation.Diagnostic{Code: schemavalidation.UnsupportedFeature, Kind: string(pgtype.DomainChangeKind), Object: "app.email",
+				Feature: "CREATE DOMAIN", Message: "cockroachdb: CREATE DOMAIN app.email: this target does not create it, and a column declared with the type " +
+					"would be left naming something the server has no definition of; scope the declaration to the dialects that host it"}},
 		{name: "a range type", target: "cockroachdb", without: []capability.Capability{capability.RangeTypes},
 			changes: []schemaext.ChangeRecord{domain("email"), span}, index: 1,
 			want: schemavalidation.Diagnostic{Code: schemavalidation.UnsupportedFeature, Kind: string(pgtype.RangeChangeKind), Object: "span",
@@ -115,6 +123,7 @@ func TestPlanTypes_RefusesWhatTheTargetCannotCreate(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(result.Diagnostics, qt.DeepEquals, []featureplan.Diagnostic{{Problem: test.want, Change: new(test.index)}})
 			c.Assert(result.Err(request), qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(result.Err(request).Error(), qt.Equals, test.want.Message)
 			c.Assert(result.Contributions, qt.HasLen, 0)
 		})
 	}

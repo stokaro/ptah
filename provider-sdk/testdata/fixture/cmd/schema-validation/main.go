@@ -1,4 +1,8 @@
 // Package main exercises schema validation through an independent provider.
+// It refuses a table named "invalid" the way a provider whose validation runs
+// its table creation rules does: the diagnostic names the table in its object,
+// and its message is the reason alone. It serves session locks, so a schema
+// apply reaches the comparison that runs the validation.
 package main
 
 import (
@@ -6,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 
 	"example.com/ptah-fixture-provider/backend"
 
@@ -15,12 +20,18 @@ import (
 )
 
 func main() {
+	if path := os.Getenv("PTAH_FIXTURE_PID_FILE"); path != "" {
+		if err := os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil { // #nosec G703 -- the host selects this fixture PID file in its private test directory
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
 	description := backend.Description()
 	description.SemanticIdentity += "-schema-validation"
-	description.Features = append(description.Features, provider.ValidateSchemaFeature)
+	description.Features = append(description.Features, provider.ValidateSchemaFeature, provider.LocksFeature)
 	engine := description.Engines[0]
 	engine.Features = slices.DeleteFunc(engine.Features, func(feature string) bool { return feature == provider.CommonTableIdentityFeature })
-	engine.Features = append(engine.Features, provider.ValidateSchemaFeature)
+	engine.Features = append(engine.Features, provider.ValidateSchemaFeature, provider.LocksFeature)
 	owner := &validator{Provider: &backend.Provider{}}
 	if err := runtime.Serve(runtime.Server{
 		Description:     description,
@@ -33,6 +44,7 @@ func main() {
 		SourceDecoder:   owner,
 		ValueConverter:  owner,
 		SchemaValidator: owner,
+		Locks:           owner,
 	}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

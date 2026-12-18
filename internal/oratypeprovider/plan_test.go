@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/featureplan"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/feature/oratype"
@@ -153,6 +154,25 @@ func TestPlanTypes_RefusesADomainOracle21CannotCreate(t *testing.T) {
 	c.Assert(result.Diagnostics[0].Problem.Code, qt.Equals, schemavalidation.UnsupportedFeature)
 	c.Assert(result.Diagnostics[0].Problem.Kind, qt.Equals, string(oratype.DomainChangeKind))
 	c.Assert(result.Diagnostics[0].Problem.Message, qt.Matches, `oracle: CREATE DOMAIN m_d: this target does not create it, .*`)
+}
+
+// TestPlanTypes_RefusesADomainInASchemaOnce pins the spelling of a refused
+// domain whose declaration names a schema: the message and the diagnostic's
+// object both write schema.name, so the error names the domain once.
+func TestPlanTypes_RefusesADomainInASchemaOnce(t *testing.T) {
+	c := qt.New(t)
+	request := planning(schemaext.ChangeRecord{Subject: oratype.Ref(oratype.DomainKind, "app", "m_d"),
+		Value: &oratype.DomainChange{After: &oratype.DesiredDomain{BaseType: "NUMBER"}}})
+	request.Capabilities = capability.Oracle21()
+
+	result, err := oratype.PlanService{}.PlanFeatures(t.Context(), request)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Diagnostics, qt.HasLen, 1)
+	c.Assert(result.Diagnostics[0].Problem.Object, qt.Equals, "app.m_d")
+	c.Assert(result.Err(request), qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(result.Err(request).Error(), qt.Equals, "oracle: CREATE DOMAIN app.m_d: this target does not create it, and a column declared "+
+		"with the type would be left naming something the server has no definition of; scope the declaration to the dialects that host it")
 }
 
 // TestPlanDeclarations_CreatesATypeAnotherNamesFirst pins a whole-schema

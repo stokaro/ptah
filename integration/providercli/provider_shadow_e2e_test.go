@@ -3,10 +3,15 @@
 package providercli_test
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/dbschema"
+	"ptah.run/internal/providerhost"
+	"ptah.run/internal/readscope"
 )
 
 // The shadow replays run on a database the provider provisions or names: the
@@ -105,4 +110,76 @@ func TestProviderVerifiesARollbackOnItsShadowDatabase_FailurePath(t *testing.T) 
 			c.Assert(tables(c, f.databasePath), qt.Contains, "records")
 		})
 	}
+}
+
+// reservingStorageSpec is the dev database fixture, provisioning into dir,
+// whose provider reserves its revision storage on the engine's observed model
+// as well as on tables. A read records at the storage's name that no value of
+// the model can be there, as the YDB provider records its history tables and
+// its lock node on each of its native kinds.
+func reservingStorageSpec(c *qt.C, dir string) providerhost.Spec {
+	c.Helper()
+	spec := devdbSpec(c, dir)
+	spec.Environment = append(spec.Environment, "FIXTURE_HISTORY_RESERVATION=models")
+	return spec
+}
+
+// A checkpoint replays the directory on the shadow database of a provider that
+// reserves its revision storage on a native kind, and declares the schema the
+// migrations built. The replay writes that storage, and the read records at
+// its name that no object of the kind can be there. The record describes the
+// provider's storage, not a part of the database the read could not
+// establish, so the snapshot takes it. A snapshot that refused the record
+// would refuse every checkpoint of such an engine.
+func TestProviderCheckpointsAReplayWhoseStorageReservesANativeKind_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	dir := c.TempDir()
+	f := devCLI{providerCLI: newProviderCLI(c, reservingStorageSpec(c, dir)), dir: dir}
+
+	out, diagnostics, code := executeProviderCLI(c.Context(), []string{
+		"migrations", "checkpoint", "--provider-config", f.manifestPath, "--shadow-db", "docker://fixture/1",
+		"--migrations-dir", hashedMigrations(c), "--dry-run",
+	})
+
+	f.assertStopped(c)
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+	c.Assert(out, qt.Contains, "\nCREATE TABLE \"records\" (\"id\" INTEGER);\n")
+	c.Assert(out, qt.Contains, "\nDROP TABLE \"records\";\n")
+	c.Assert(out, qt.Not(qt.Contains), "schema_migrations")
+}
+
+// A snapshot read of a database that holds the revision storage carries the
+// record the checkpoint above takes: the provider reserves the storage's name
+// on the model's kind, and the read records there that no value of the model
+// can be. The read passes as a snapshot.
+func TestProviderSnapshotReadOfStorageReservedOnANativeKind_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	spec := reservingStorageSpec(c, c.TempDir())
+	f := newProviderCLI(c, spec)
+	runProviderMigration(c, f, "up", "--migrations-dir", hashedMigrations(c))
+	host, err := providerhost.Start(c.Context(), spec)
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(host.Close)
+	ctx, err := dbschema.WithNativeConnections(c.Context(), host.Connections())
+	c.Assert(err, qt.IsNil)
+	connection, err := dbschema.ConnectToDatabase(ctx, f.address)
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { c.Check(connection.Close(), qt.IsNil) })
+
+	observed, err := dbschema.ReadSchemaWithSchemasContext(readscope.Snapshot(ctx), connection, nil)
+
+	c.Assert(err, qt.IsNil)
+	var reserved, recorded []string
+	for _, name := range observed.ReservedNames {
+		reserved = append(reserved, fmt.Sprintf("%s %s", name.Identity.Kind, name.Identity.Name.Source))
+	}
+	for _, record := range observed.FeatureCoverage.SubjectRecords() {
+		recorded = append(recorded, fmt.Sprintf("%s %s: %s (%s)", record.Kind, record.Subject.Name.Source, record.Knowledge.State, record.Knowledge.Reason))
+	}
+	c.Assert(reserved, qt.DeepEquals, []string{"table schema_migrations", "example.org/fixture/retention schema_migrations"})
+	c.Assert(recorded, qt.DeepEquals, []string{
+		"example.org/fixture/retention schema_migrations: unrepresentable (the name holds the fixture's revision storage)",
+	})
+	c.Assert(observed.Tables, qt.HasLen, 1)
+	c.Assert(observed.Tables[0].Name, qt.Equals, "records")
 }

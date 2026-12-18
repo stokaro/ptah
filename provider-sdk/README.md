@@ -2074,7 +2074,11 @@ attached fields, indexes, constraints, and triggers.
 
 The result distinguishes completed semantic refusals from failure to perform the
 check. Diagnostics use `INVALID_SCHEMA`, `UNSUPPORTED_FEATURE`, or
-`OMITTED_DECLARATION`, with a kind and message. Malformed replies, cancellation,
+`OMITTED_DECLARATION`, with a kind and message. A diagnostic names the
+declaration it refuses in `object`, and the message states the reason: a host
+error prints them as `table "items": <message>`. A message that holds the
+object exactly, in the same case and as a whole word, is printed alone.
+Malformed replies, cancellation,
 and RPC errors discard all diagnostics. Empty schemas still require a completed
 reply. Validation does not authorize execution or establish object existence.
 

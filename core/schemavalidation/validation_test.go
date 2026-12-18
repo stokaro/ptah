@@ -150,3 +150,95 @@ func TestValidationDiagnosticsRetainTypedRefusals(t *testing.T) {
 	c.Assert((schemavalidation.Result{}).Err("custom"), qt.ErrorIs, schemavalidation.ErrInvalidResult)
 	c.Assert((schemavalidation.Result{}).Err("custom"), qt.Not(qt.ErrorAs), &refusal)
 }
+
+// A refusal names the declaration it refuses. A provider puts the table in the
+// diagnostic's object and writes the reason alone, and the error puts the two
+// together; a message that names its object already is left as it is.
+func TestRefusalErrorNamesTheRefusedDeclaration_FailurePath(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		diagnostic schemavalidation.Diagnostic
+		sentinel   error
+		want       string
+	}{
+		{
+			name: "a provider's reason names no table",
+			diagnostic: schemavalidation.Diagnostic{Code: schemavalidation.UnsupportedFeature, Kind: "table", Object: "app/items",
+				Message: "YDB table creation does not support ptah.provider.experimental.DeclaredTable.constraints"},
+			sentinel: ptaherr.ErrUnsupportedFeature,
+			want:     `table "app/items": YDB table creation does not support ptah.provider.experimental.DeclaredTable.constraints`,
+		},
+		{
+			name:       "an invalid declaration",
+			diagnostic: schemavalidation.Diagnostic{Code: schemavalidation.InvalidSchema, Kind: "table", Object: "items", Message: "declares no column"},
+			sentinel:   ptaherr.ErrInvalidSchemaDiff,
+			want:       `table "items": declares no column`,
+		},
+		{
+			name:       "an object inside a longer word",
+			diagnostic: schemavalidation.Diagnostic{Code: schemavalidation.InvalidSchema, Kind: "table", Object: "t", Message: "the engine has no table settings"},
+			sentinel:   ptaherr.ErrInvalidSchemaDiff,
+			want:       `table "t": the engine has no table settings`,
+		},
+		{
+			name:       "an object at the end of a longer name",
+			diagnostic: schemavalidation.Diagnostic{Code: schemavalidation.UnsupportedFeature, Kind: "table", Object: "items", Message: "line_items has no key"},
+			sentinel:   ptaherr.ErrUnsupportedFeature,
+			want:       `table "items": line_items has no key`,
+		},
+		{
+			name:       "an object spelled in another case",
+			diagnostic: schemavalidation.Diagnostic{Code: schemavalidation.InvalidSchema, Kind: "table", Object: "Orders", Message: "orders has no key"},
+			sentinel:   ptaherr.ErrInvalidSchemaDiff,
+			want:       `table "Orders": orders has no key`,
+		},
+		{
+			name:       "an object that stands alone after a longer word",
+			diagnostic: schemavalidation.Diagnostic{Code: schemavalidation.InvalidSchema, Kind: "table", Object: "t", Message: "the table t has no key"},
+			sentinel:   ptaherr.ErrInvalidSchemaDiff,
+			want:       "the table t has no key",
+		},
+		{
+			name: "a message that names its object",
+			diagnostic: schemavalidation.Diagnostic{Code: schemavalidation.UnsupportedFeature, Kind: "ptah.run/postgres/policy", Object: "public.orders.newest",
+				Message: "PostgreSQL policy public.orders.newest cannot be planned on mysql"},
+			sentinel: ptaherr.ErrUnsupportedFeature,
+			want:     "PostgreSQL policy public.orders.newest cannot be planned on mysql",
+		},
+		{
+			name:       "a message that quotes its object",
+			diagnostic: schemavalidation.Diagnostic{Code: schemavalidation.InvalidSchema, Kind: "extension", Object: "pgcrypto", Message: `cannot drop extension "pgcrypto"`},
+			sentinel:   ptaherr.ErrInvalidSchemaDiff,
+			want:       `cannot drop extension "pgcrypto"`,
+		},
+		{
+			name:       "a diagnostic of the whole schema",
+			diagnostic: schemavalidation.Diagnostic{Code: schemavalidation.InvalidSchema, Kind: "schema", Message: "the schema names two tables items"},
+			sentinel:   ptaherr.ErrInvalidSchemaDiff,
+			want:       "the schema names two tables items",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := (schemavalidation.Result{Complete: true, Diagnostics: []schemavalidation.Diagnostic{tc.diagnostic}}).Err("custom")
+
+			c.Assert(err, qt.ErrorIs, tc.sentinel)
+			c.Assert(err.Error(), qt.Equals, tc.want)
+		})
+	}
+}
+
+// The diagnostics of a refusal are joined by newlines, and each names its own
+// declaration.
+func TestRefusalErrorNamesEachRefusedDeclaration_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	result := schemavalidation.Result{Complete: true, Diagnostics: []schemavalidation.Diagnostic{
+		{Code: schemavalidation.UnsupportedFeature, Kind: "table", Object: "first", Message: "the engine cannot create it"},
+		{Code: schemavalidation.InvalidSchema, Kind: "view", Object: "second", Message: "reads no table"},
+	}}
+
+	err := result.Err("custom")
+
+	c.Assert(err.Error(), qt.Equals, "table \"first\": the engine cannot create it\nview \"second\": reads no table")
+}
