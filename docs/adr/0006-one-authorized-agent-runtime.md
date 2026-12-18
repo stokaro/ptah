@@ -122,12 +122,12 @@ whose source is also invalid and requiring the policy error to win.
 operator configured, and omitting the name selects the only one when a process
 has exactly one.
 
-A target carries an immutable identity (a digest over its name and URL), a
-non-secret display string, the connection URL, and an `agentpolicy.DatabaseClass`
-the operator set. Nothing infers a class from a URL, a host, a database name or
-a label: a target called `production` on a host called `prod` is
-`ClassUnclassified` until an operator says otherwise, and `ClassUnclassified` is
-denied by the builtin table.
+A target carries an immutable identity (a digest over its name and its URL
+without the password or secret parameters), a non-secret display string, the
+connection URL, and an `agentpolicy.DatabaseClass` the operator set. Nothing
+infers a class from a URL, a host, a database name or a label: a target called
+`production` on a host called `prod` is `ClassUnclassified` until an operator
+says otherwise, and `ClassUnclassified` is denied by the builtin table.
 
 `ClassEphemeral` remains for a database Ptah created and owns.
 
@@ -135,8 +135,10 @@ denied by the builtin table.
 
 The broker's session-grant key is the policy cell plus the target identity.
 "Allow for this session" on one dev database does not authorize the next one,
-and repointing a name at a different URL changes the identity, so a grant made
-before the change does not survive it.
+and repointing a name at a different host, user or database changes the
+identity, so a grant made before the change does not survive it. A new password
+alone does not: the identity reaches the audit record, so nothing derived from
+a credential goes into it.
 
 The prompt is composed by Ptah from the target's name, class and sanitized
 display. The URL never appears in a prompt, an audit record, a discovery

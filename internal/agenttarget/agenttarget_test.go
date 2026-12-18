@@ -96,3 +96,78 @@ func TestTargetDisplay_WithholdsTheCredential(t *testing.T) {
 		})
 	}
 }
+
+// TestTargetID_LeavesOutTheCredential holds the identity to the URL without
+// its password. The identity is written to the audit record, and a digest over
+// the password would let a reader of the record test guesses at it, so two
+// URLs that differ only by the password give one identity.
+func TestTargetID_LeavesOutTheCredential(t *testing.T) {
+	tests := []struct {
+		name    string
+		url     string
+		rotated string
+	}{
+		// #nosec G101 -- fixture URLs with made-up passwords, not credentials
+		{
+			name:    "PostgreSQL URL",
+			url:     "postgres://app:first-secret@db.internal/shop?sslmode=disable",
+			rotated: "postgres://app:second-secret@db.internal/shop?sslmode=disable",
+		},
+		{
+			name:    "MySQL driver form",
+			url:     "mariadb://app:first-secret@tcp(db.internal:3307)/shop",
+			rotated: "mariadb://app:second-secret@tcp(db.internal:3307)/shop",
+		},
+		{
+			name:    "SQL Server password parameter",
+			url:     "sqlserver://app@db.internal:1433?database=shop&password=first-secret",
+			rotated: "sqlserver://app@db.internal:1433?database=shop&password=second-secret",
+		},
+		{
+			name:    "libpq keyword/value string",
+			url:     "host=db.internal user=app password=first-secret dbname=shop",
+			rotated: "host=db.internal user=app password=second-secret dbname=shop",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			first, err := agenttarget.New(agenttarget.Config{Name: "live", URL: test.url, Class: agentpolicy.ClassDev})
+			c.Assert(err, qt.IsNil)
+			second, err := agenttarget.New(agenttarget.Config{Name: "live", URL: test.rotated, Class: agentpolicy.ClassDev})
+			c.Assert(err, qt.IsNil)
+
+			c.Assert(second.ID(), qt.Equals, first.ID())
+		})
+	}
+}
+
+// TestTargetID_FollowsTheDatabase is the control for the test above: what the
+// URL says apart from the credential still takes part in the identity, so a
+// name repointed at another host, user or database is another target.
+func TestTargetID_FollowsTheDatabase(t *testing.T) {
+	const url = "postgres://app@db.internal/shop"
+	tests := []struct {
+		name  string
+		other string
+	}{
+		{name: "another host", other: "postgres://app@db.other/shop"},
+		{name: "another user", other: "postgres://admin@db.internal/shop"},
+		{name: "another database", other: "postgres://app@db.internal/books"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			first, err := agenttarget.New(agenttarget.Config{Name: "live", URL: url, Class: agentpolicy.ClassDev})
+			c.Assert(err, qt.IsNil)
+			second, err := agenttarget.New(agenttarget.Config{Name: "live", URL: test.other, Class: agentpolicy.ClassDev})
+			c.Assert(err, qt.IsNil)
+
+			c.Assert(second.ID(), qt.Not(qt.Equals), first.ID())
+		})
+	}
+}
