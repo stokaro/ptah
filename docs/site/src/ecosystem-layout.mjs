@@ -64,8 +64,8 @@ export const wideLayout = {
     'api-reconciled-by-operator': { route: ['kubernetes-api:right', 'ptah-operator:left'], label: [244, 396] },
     'operator-runs-ptah': { route: ['ptah-operator:top', 'ptah:bottom:-13'], label: [367, 343] },
     'ptah-starts-ydb': { route: ['ptah:bottom:80', { y: 556 }, { x: 66 }, 'ptah-ydb-plugin:top:-40'], label: [270, 556], wrap: 40 },
-    'ptah-starts-duckdb': { route: ['ptah:bottom:87', { y: 584 }, { x: 293 }, 'ptah-duckdb-plugin:top'], label: [380, 584], wrap: 24 },
+    'ptah-starts-duckdb': { route: ['ptah:bottom:87', { y: 584 }, { x: 293 }, 'ptah-duckdb-plugin:top'], label: [375, 584], wrap: 40 },
     'ptah-starts-spanner': { route: ['ptah:bottom:93', 'ptah-spanner-plugin:top:-7'], label: [485, 530], wrap: 18, align: 'start' },
-    'ptah-starts-mongodb': { route: ['ptah:bottom:99', { y: 446 }, { x: 667 }, 'ptah-mongodb-plugin:top'], label: [570, 446], wrap: 24 },
+    'ptah-starts-mongodb': { route: ['ptah:bottom:99', { y: 446 }, { x: 667 }, 'ptah-mongodb-plugin:top'], label: [573, 446], wrap: 40 },
   },
 };

@@ -223,7 +223,7 @@ export const components = [
       'The executable provider for MongoDB. It lets Ptah inspect collections, validators, indexes and views, plan and apply the ones an HCL schema declares as native MongoDB operations, and run versioned migrations. Ptah has no MongoDB implementation of its own.',
     whenNeeded: 'You work with MongoDB. Install it with `ptah providers install mongodb`; no Ptah installation channel includes it.',
     statusNote:
-      'Publishes releases and is under development. Its tests run against MongoDB 8.0 and 9.0, standalone and as a replica set. It is not certified for DocumentDB, the MongoDB API of Cosmos DB, or FerretDB.',
+      'Publishes releases and is under development. Its tests run against MongoDB 8.0 and 9.0, standalone and as a replica set. It changes nothing through mongos, on a shard or config-server member, on FerretDB, or at a DocumentDB or Cosmos DB address.',
     links: [
       { label: 'Repository', href: 'https://github.com/stokaro/ptah-mongodb-plugin' },
       { label: 'Configure the MongoDB provider', doc: 'extend/providers/mongodb/' },
@@ -352,9 +352,9 @@ export const relationships = [
   { id: 'api-reconciled-by-operator', from: 'kubernetes-api', to: 'ptah-operator', kind: 'runs', label: 'Reconciled by' },
   { id: 'operator-runs-ptah', from: 'ptah-operator', to: 'ptah', kind: 'runs', label: 'Runs executor Jobs' },
   { id: 'ptah-starts-ydb', from: 'ptah', to: 'ptah-ydb-plugin', kind: 'runs', state: 'experimental', label: 'Starts the provider' },
-  { id: 'ptah-starts-duckdb', from: 'ptah', to: 'ptah-duckdb-plugin', kind: 'runs', state: 'experimental', label: 'Starts the provider when installed' },
-  { id: 'ptah-starts-spanner', from: 'ptah', to: 'ptah-spanner-plugin', kind: 'runs', state: 'experimental', label: 'Starts the provider when installed' },
-  { id: 'ptah-starts-mongodb', from: 'ptah', to: 'ptah-mongodb-plugin', kind: 'runs', state: 'experimental', label: 'Starts the provider when installed' },
+  { id: 'ptah-starts-duckdb', from: 'ptah', to: 'ptah-duckdb-plugin', kind: 'runs', state: 'experimental', label: 'Starts the provider' },
+  { id: 'ptah-starts-spanner', from: 'ptah', to: 'ptah-spanner-plugin', kind: 'runs', state: 'experimental', label: 'Starts the provider' },
+  { id: 'ptah-starts-mongodb', from: 'ptah', to: 'ptah-mongodb-plugin', kind: 'runs', state: 'experimental', label: 'Starts the provider' },
   { id: 'homebrew-installs-ptah', from: 'homebrew-ptah', to: 'ptah', kind: 'installs', label: 'Installs release and edge builds' },
   { id: 'site-installs-ptah', from: 'ptah-run', to: 'ptah', kind: 'installs', label: 'Serves the installers' },
   { id: 'action-runs-ptah', from: 'ptah-action', to: 'ptah', kind: 'runs', label: 'Runs on pull requests' },
