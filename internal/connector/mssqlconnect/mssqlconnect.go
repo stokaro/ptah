@@ -29,6 +29,28 @@ type Service struct {
 	connector.Base
 }
 
+// legacyDriverName is the second name go-mssqldb registers its driver type
+// under, with statement-text processing.
+const legacyDriverName = "mssql"
+
+// Adopt borrows a pool opened under the driver name "sqlserver". go-mssqldb
+// registers the same driver type a second time as "mssql", and a pool opened
+// under that name rewrites ? and $n in statement text into parameters, so a
+// migration that writes a money literal such as $1.00 would run as other SQL.
+func (Service) Adopt(ctx context.Context, db *sql.DB, request connector.Request) (*connector.Pool, error) {
+	legacy, err := connector.OpenedAs(db, legacyDriverName)
+	if err != nil {
+		return nil, err
+	}
+	if legacy {
+		return nil, fmt.Errorf(
+			"the pool was opened under the driver name %q, which rewrites ? and $n in statement text into parameters: open it under %q",
+			legacyDriverName, request.Dialect.Driver,
+		)
+	}
+	return connector.AdoptPool(ctx, db, request.Dialect.Name, request.Dialect.Driver)
+}
+
 // Open opens the pool through go-mssqldb.
 func (Service) Open(ctx context.Context, request connector.Request) (*connector.Pool, error) {
 	db, err := connector.OpenDB(request.Dialect.Driver, convertSQLServerURL(request.URL))

@@ -66,6 +66,83 @@ func ConnectToServer(ctx context.Context, dbURL string) (*DatabaseConnection, er
 	return connect(ctx, dbURL, ServerScope)
 }
 
+// ConnectWithPool returns a connection that works through db, a pool the
+// caller opened and keeps, as a pool of dialect. It is how a program that
+// already holds a pool, such as the one behind its ORM, runs migrations on it
+// rather than opening a second one from a URL.
+//
+// dialect is any spelling [platform.NormalizeDialect] resolves, such as
+// "postgres" or "postgresql". It must name an engine Ptah reaches through
+// database/sql; one Ptah reaches through its own SDK or through a provider,
+// such as YDB, is refused, because Ptah opens that connection itself.
+//
+// db must be opened through the database/sql driver Ptah uses for that engine:
+// pgx's stdlib driver (registered as "pgx") for PostgreSQL, CockroachDB and
+// YugabyteDB, go-sql-driver/mysql for MySQL and MariaDB, go-mssqldb under the
+// name "sqlserver" for SQL Server, clickhouse-go for ClickHouse, go-ora for
+// Oracle, and modernc's driver or the libsql driver for SQLite. The engine's
+// reader and writer classify that driver's errors, so a pool of another
+// driver, or of a wrapper that registers a driver of its own around it, is
+// refused before anything runs on it. go-mssqldb's second name, "mssql",
+// rewrites placeholders in statement text, and is refused as well.
+//
+// What a URL would select is read from a session of the pool instead, and
+// stands for every session of it: the schema unqualified names resolve in,
+// such as the one PostgreSQL's search_path resolves to, and on MySQL and
+// MariaDB the selected database, which a pool selecting none is refused for.
+// [DatabaseConnection.Info] carries no URL, so what Ptah reads from one is at
+// its default: a PGlite server's migration lock, a file lock keyed on the
+// URL's host, is refused; MySQL-family revision times the server returns as
+// text are read in UTC; and on the PostgreSQL family a migrator that keeps
+// Atlas's revision table keeps it in the connection's schema, where a URL that
+// pins no search_path places it in the atlas_schema_revisions schema.
+//
+// The connection borrows db. [DatabaseConnection.Close] leaves it open, and
+// Ptah changes none of its settings; the caller closes db when it is done with
+// it. A migration run, up or down, executes its migrations on a session it
+// pins and discards when it ends, so a setting a migration changes, such as
+// search_path, does not reach the caller's next query. A local SQLite
+// database with no file, such as an in-memory one, lives in its connection, so
+// that session is returned to the pool instead.
+//
+// The provided context governs the ping and the metadata queries, as it does
+// for [ConnectToDatabase], and does not affect the lifetime of the returned
+// connection.
+func ConnectWithPool(ctx context.Context, db *sql.DB, dialect string) (*DatabaseConnection, error) {
+	if db == nil {
+		return nil, errors.New("no pool to connect with: db is nil")
+	}
+	described, known := platform.Lookup(platform.NormalizeDialect(dialect))
+	if !known {
+		return nil, fmt.Errorf("unsupported dialect %q", dialect)
+	}
+	if err := connectgate.Check(ctx, described.Name); err != nil {
+		return nil, err
+	}
+	service, connects := services().Lookup(described.Name)
+	if !connects || described.Driver == "" {
+		return nil, fmt.Errorf(
+			"%s is not reached through a database/sql pool: Ptah opens its own connection to it, "+
+				"so connect with a database URL instead", described.Name)
+	}
+	request := connector.Request{Dialect: described, Parsed: &url.URL{Scheme: described.Name}, Borrowed: true}
+	pool, err := service.Adopt(ctx, db, request)
+	if err != nil {
+		return nil, err
+	}
+	info, resolution, err := getDatabaseInfoWithCapabilities(ctx, service, pool, request)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get database info: %w", err)
+	}
+	if info.WholeServer {
+		return nil, fmt.Errorf("the pool's sessions select no %s database: open the pool with a database selected", described.Name)
+	}
+	reportCapabilityResolution(info, resolution)
+	connection := assemble(service, pool, info)
+	connection.borrowed = true
+	return connection, nil
+}
+
 // admitted is the request a URL connects with, and the service of its
 // dialect, once the caller's context and scope both accept it. A surface that
 // refuses a dialect refuses it through the context, for every path a URL can
@@ -158,7 +235,12 @@ func open(ctx context.Context, dbURL string, scope ConnectionScope) (*DatabaseCo
 		return nil, fmt.Errorf("failed to get database info: %w", err)
 	}
 	reportCapabilityResolution(info, resolution)
+	return assemble(service, pool, info), nil
+}
 
+// assemble is the connection over pool, which service opened or adopted and
+// info describes.
+func assemble(service connector.Service, pool *connector.Pool, info catalog.ServerInfo) *DatabaseConnection {
 	factoriesFor := func(info catalog.ServerInfo) (schemaReaderFactory, schemaWriterFactory) {
 		newReader := func(runner sqlrunner.Runner) catalog.SchemaReader {
 			return service.NewReader(pool, info, runner)
@@ -182,7 +264,7 @@ func open(ctx context.Context, dbURL string, scope ConnectionScope) (*DatabaseCo
 		service:       service,
 		singleSession: pool.SingleSession,
 		benignClose:   pool.BenignClose,
-	}, nil
+	}
 }
 
 // parseDatabaseURL parses a database URL into the form the rest of the
@@ -317,6 +399,9 @@ type DatabaseConnection struct {
 	// one connection, such as an in-memory SQLite database: a session taken
 	// from it is returned to the pool rather than discarded.
 	singleSession bool
+	// borrowed marks a pool the caller opened and keeps, which
+	// [ConnectWithPool] connected through: Close leaves it open.
+	borrowed bool
 	// benignClose reports an error closing the pool returns that is not a
 	// failure, such as the libsql WebSocket teardown. Nil means none is.
 	benignClose func(error) bool
@@ -519,6 +604,18 @@ func (dc *DatabaseConnection) SingleSession() bool {
 		return false
 	}
 	return dc.singleSession
+}
+
+// PoolLimit is the most connections the pool behind dc opens at once, as
+// database/sql's DB.SetMaxOpenConns set it, and 0 when nothing limits it or dc
+// holds no database/sql pool. The pools Ptah opens set no limit, except for an
+// in-memory SQLite database, which lives in its one connection; a pool
+// [ConnectWithPool] borrows keeps the limit its owner set.
+func (dc *DatabaseConnection) PoolLimit() int {
+	if dc == nil || dc.db == nil {
+		return 0
+	}
+	return dc.db.Stats().MaxOpenConnections
 }
 
 // SharesPool reports whether dc and other draw their sessions from one pool:
@@ -986,10 +1083,12 @@ func (dc *DatabaseConnection) Conn(ctx context.Context) (*sql.Conn, error) {
 // A session-scoped connection copy -- the *DatabaseConnection a session
 // method such as [DatabaseConnection.WithSession] hands its callback -- does
 // not own the pool, so Close on it is a no-op returning nil: the session's
-// lifecycle belongs to the method that pinned it. A connection holding no
-// database is a no-op too, so Close composes with defer on every path.
+// lifecycle belongs to the method that pinned it. A connection
+// [ConnectWithPool] made over the caller's pool does not own that pool either,
+// and Close leaves it open. A connection holding no database is a no-op too,
+// so Close composes with defer on every path.
 func (dc *DatabaseConnection) Close() error {
-	if dc.pinned {
+	if dc.pinned || dc.borrowed {
 		return nil
 	}
 	if dc.native != nil {

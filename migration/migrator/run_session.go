@@ -2,12 +2,14 @@ package migrator
 
 import (
 	"context"
+	"fmt"
 
 	"ptah.run/dbschema"
 )
 
-// withRunSession runs use with a migrator whose up run executes every
-// migration body on one pinned session, which is discarded when use returns.
+// withRunSession runs use with a migrator whose run executes every migration
+// body on one pinned session, which is discarded when use returns. Up and down
+// runs both take it.
 //
 // A session setting, a temporary object or a prepared statement one migration
 // leaves therefore holds for the migrations after it in the same run, and for
@@ -18,8 +20,9 @@ import (
 // search_path` lands in the default one (stokaro/ptah#5034).
 //
 // Revision bookkeeping that runs on that session, as a transactional
-// migration's does, is qualified with the schema the connection keeps the
-// migrator's tables in, so a setting a migration leaves cannot move it.
+// migration's does on the way up and on the way down, is qualified with the
+// schema the connection keeps the migrator's tables in, so a setting a
+// migration leaves cannot move it.
 //
 // A dry run executes nothing. An engine whose services ask for the pool's
 // sessions keeps them (see migratorext.Services.PoolSessions): SQLite, where a
@@ -47,12 +50,15 @@ func (m *Migrator) withRunSession(ctx context.Context, use func(*Migrator) error
 	if locked := migrationLockSession(ctx); locked != nil && locked == m.conn {
 		return use(m.inRunSession(locked))
 	}
+	if err := m.refusePoolTooSmall(m.runSessionHolders(ctx)); err != nil {
+		return fmt.Errorf("cannot run the migrations: %w", err)
+	}
 	return m.conn.WithSessionOrCurrent(ctx, func(session *dbschema.DatabaseConnection) error {
 		return use(m.inRunSession(session))
 	})
 }
 
-// inRunSession returns a copy of the migrator whose up run executes every
+// inRunSession returns a copy of the migrator whose run executes every
 // migration body on session.
 func (m *Migrator) inRunSession(session *dbschema.DatabaseConnection) *Migrator {
 	scoped := *m
@@ -87,6 +93,9 @@ func resetSessionSettings(ctx context.Context, executor any) error {
 func (m *Migrator) withBodySession(ctx context.Context, use func(*dbschema.DatabaseConnection) error) error {
 	if m.runSession != nil {
 		return use(m.runSession)
+	}
+	if err := m.refusePoolTooSmall(m.bodySessionHolders(ctx)); err != nil {
+		return fmt.Errorf("cannot run the migration: %w", err)
 	}
 	return m.conn.WithSession(ctx, use)
 }

@@ -60,6 +60,13 @@ grep -qF 'SQLAlchemy==2.0.50' examples/orm-loaders/sqlalchemy/requirements.txt
 	env GOCACHE="$example_gocache" GOWORK=off go test -mod=readonly ./...
 )
 
+# The shared-pool example needs PostgreSQL to run; the docs workflow runs it
+# against a service. Here it builds and vets.
+(
+	cd examples/gorm-shared-pool
+	env GOCACHE="$example_gocache" GOWORK=off go vet -mod=readonly ./...
+)
+
 # The minimal provider example. The commands are the README's own: the first
 # bash block of its Run, Verify and Cleanup sections runs, in that order and in
 # one shell as a reader runs them, in a copy of the example with this tree's

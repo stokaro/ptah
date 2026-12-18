@@ -18,6 +18,57 @@ import (
 	"ptah.run/internal/dbschema/dbtest"
 )
 
+// A lock that a database session holds keeps a session of the caller's pool
+// until it is released. CockroachDB, ClickHouse and SQLite take no lock.
+func TestHoldsPoolSession(t *testing.T) {
+	tests := []struct {
+		name    string
+		dialect string
+		version string
+		want    bool
+	}{
+		{name: "postgres", dialect: "postgres", want: true},
+		{name: "postgresql", dialect: "postgresql", want: true},
+		{name: "yugabytedb", dialect: "yugabytedb", want: true},
+		{name: "mysql", dialect: "mysql", want: true},
+		{name: "mariadb", dialect: "mariadb", want: true},
+		{name: "sqlserver", dialect: "sqlserver", want: true},
+		{name: "oracle", dialect: "oracle", want: true},
+		{name: "cockroachdb", dialect: "cockroachdb", want: false},
+		{name: "clickhouse", dialect: "clickhouse", want: false},
+		{name: "sqlite", dialect: "sqlite", want: false},
+		// PGlite's lock is a file lock, taken after the session that identified
+		// the server went back to the pool.
+		{name: "postgres served by PGlite", dialect: "postgres", version: "PostgreSQL 17.5 (PGlite 0.3.0)", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			conn := connection{dialect: tt.dialect, version: tt.version}
+			c.Assert(dblock.HoldsPoolSession(conn), qt.Equals, tt.want)
+		})
+	}
+}
+
+// A connection over a pool its caller opened has no URL, so it names no
+// endpoint a PGlite file lock could be keyed on.
+func TestAcquire_FailurePath_PGliteWithoutURL(t *testing.T) {
+	c := qt.New(t)
+	server := &advisoryServer{answers: []bool{true}}
+	conn := connection{
+		DB:      dbtest.Open(c, server.answer).SQL,
+		dialect: "postgres",
+		version: "PostgreSQL 17.5 (PGlite 0.3.0)",
+	}
+
+	lock, err := dblock.Acquire(c.Context(), conn, "ptah", time.Second)
+	c.Assert(err, qt.ErrorMatches, `a PGlite server's migration lock is a file lock on the host its endpoint names, `+
+		`and this connection has no URL to name one: connect with a database URL, or run without the migration lock`)
+	c.Assert(lock, qt.IsNil)
+	c.Assert(server.attempts.Load(), qt.Equals, int64(0))
+}
+
 func TestSupported(t *testing.T) {
 	tests := []struct {
 		name    string

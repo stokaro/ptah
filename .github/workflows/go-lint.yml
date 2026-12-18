@@ -432,6 +432,20 @@ jobs:
           install-mode: none
           working-directory: examples/minimal-provider
 
+      - name: Golint (gorm shared-pool example)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          args: --timeout=30m
+          install-mode: none
+          working-directory: examples/gorm-shared-pool
+
+      - name: Golint (gorm shared-pool example, tagged contour)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          args: --timeout=30m --build-tags=integration,observability
+          install-mode: none
+          working-directory: examples/gorm-shared-pool
+
       - name: Golint (documentation source fixture)
         uses: golangci/golangci-lint-action@v9
         with:
@@ -688,6 +702,22 @@ jobs:
           install-mode: none
           skip-cache: true
           working-directory: examples/minimal-provider
+
+      - name: Golint (gorm shared-pool example)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          args: --timeout=30m
+          install-mode: none
+          skip-cache: true
+          working-directory: examples/gorm-shared-pool
+
+      - name: Golint (gorm shared-pool example, tagged contour)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          args: --timeout=30m --build-tags=integration,observability
+          install-mode: none
+          skip-cache: true
+          working-directory: examples/gorm-shared-pool
 
       - name: Golint (documentation source fixture)
         uses: golangci/golangci-lint-action@v9
