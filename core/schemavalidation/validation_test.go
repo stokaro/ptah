@@ -187,6 +187,18 @@ func TestRefusalErrorNamesTheRefusedDeclaration_FailurePath(t *testing.T) {
 			want:       `table "items": line_items has no key`,
 		},
 		{
+			name:       "an object spelled in another case",
+			diagnostic: schemavalidation.Diagnostic{Code: schemavalidation.InvalidSchema, Kind: "table", Object: "Orders", Message: "orders has no key"},
+			sentinel:   ptaherr.ErrInvalidSchemaDiff,
+			want:       `table "Orders": orders has no key`,
+		},
+		{
+			name:       "an object that stands alone after a longer word",
+			diagnostic: schemavalidation.Diagnostic{Code: schemavalidation.InvalidSchema, Kind: "table", Object: "t", Message: "the table t has no key"},
+			sentinel:   ptaherr.ErrInvalidSchemaDiff,
+			want:       "the table t has no key",
+		},
+		{
 			name: "a message that names its object",
 			diagnostic: schemavalidation.Diagnostic{Code: schemavalidation.UnsupportedFeature, Kind: "ptah.run/postgres/policy", Object: "public.orders.newest",
 				Message: "PostgreSQL policy public.orders.newest cannot be planned on mysql"},

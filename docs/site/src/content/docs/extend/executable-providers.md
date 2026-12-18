@@ -376,9 +376,11 @@ cannot hold only when the plan runs.
 
 A diagnostic names the declaration it refuses in its kind and object, and its
 message states the reason. A plan or an apply that a diagnostic stops prints
-the three together, as `table "items": <message>`, which is how `ptah schema
-validate` names them too. A message that names its object already is printed
-as the provider wrote it.
+the kind, the object and the message, as `table "items": <message>`, which is
+how `ptah schema validate` names them too. A message that holds the object
+exactly, in the same case and as a whole word, is printed as the provider wrote
+it: `the table items has no key` stands alone, and `line_items has no key`
+does not name `items`.
 
 `schema.declarations` gives `ptah schema render` an offline creation path for
 provider-owned objects. The host validates the whole schema, sends complete

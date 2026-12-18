@@ -119,10 +119,13 @@ func (e *RefusalError) Target() string { return e.target }
 // Diagnostics returns an independent copy in the provider's report order.
 func (e *RefusalError) Diagnostics() []Diagnostic { return slices.Clone(e.diagnostics) }
 
-// Error reports the completed schema diagnostics, joined by newlines. Each
-// names the declaration it refuses, as `table "items": <message>`, when the
-// diagnostic has an object its message does not name. The zero value has no
-// diagnostics and reports only that validation refused the schema.
+// Error reports the completed schema diagnostics, joined by newlines. A
+// diagnostic with an object reads `table "items": <message>`, its kind and
+// object before the message, unless the message holds the object exactly as
+// written, same case, as a whole word: no letter, digit or underscore touches
+// it on either side. A diagnostic with no object reads as its message. The
+// zero value has no diagnostics and reports only that validation refused the
+// schema.
 func (e *RefusalError) Error() string {
 	if err := e.Unwrap(); err != nil {
 		return err.Error()
@@ -152,10 +155,11 @@ func (e *RefusalError) Unwrap() error {
 // line is the diagnostic as an error states it: the message, after the kind
 // and the object it refuses, as `schema validate` names them. A provider puts
 // the declaration a refusal is about in Object and writes the reason alone, so
-// without the name an error says what is refused and not where. A message that
-// names its object already, as most built-in ones do, stands as it is, and a
-// diagnostic of the whole schema has no object to name. [Result.Validate] has
-// held the diagnostic to a kind.
+// without the name an error says what is refused and not where. A message
+// that holds its object as a whole word, as most built-in ones do, stands as
+// it is, so an owner whose message names the object puts the same spelling in
+// Object. A diagnostic of the whole schema has no object to name.
+// [Result.Validate] has held the diagnostic to a kind.
 func (d Diagnostic) line() string {
 	if d.Object == "" || namesObject(d.Message, d.Object) {
 		return d.Message
