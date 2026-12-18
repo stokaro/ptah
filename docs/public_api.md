@@ -1185,6 +1185,8 @@ classify invalid schemas, unsupported features, and omitted declarations.
 `Result.Err(target)` returns `schemavalidation.RefusalError` for a nonempty
 completed report. Its accessors retain an independent diagnostic snapshot;
 `errors.Is` and `errors.As` still expose the schema and capability causes.
+Its text names the declaration each diagnostic refuses, as
+`table "items": <message>`, unless the message names its object already.
 An absent completion receipt or malformed diagnostic returns `ErrInvalidResult`
 without a refusal receipt. A service failure remains an error, even when it wraps
 a schema or capability sentinel. The runtime checks selected model codecs before dispatch.

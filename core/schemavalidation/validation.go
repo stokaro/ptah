@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
@@ -117,7 +119,9 @@ func (e *RefusalError) Target() string { return e.target }
 // Diagnostics returns an independent copy in the provider's report order.
 func (e *RefusalError) Diagnostics() []Diagnostic { return slices.Clone(e.diagnostics) }
 
-// Error reports the completed schema diagnostics. The zero value has no
+// Error reports the completed schema diagnostics, joined by newlines. Each
+// names the declaration it refuses, as `table "items": <message>`, when the
+// diagnostic has an object its message does not name. The zero value has no
 // diagnostics and reports only that validation refused the schema.
 func (e *RefusalError) Error() string {
 	if err := e.Unwrap(); err != nil {
@@ -127,21 +131,63 @@ func (e *RefusalError) Error() string {
 }
 
 // Unwrap retains the schema and capability error identities for errors.Is and
-// errors.As. The zero value unwraps to nil.
+// errors.As. Each error's text is what [RefusalError.Error] reports for its
+// diagnostic. The zero value unwraps to nil.
 func (e *RefusalError) Unwrap() error {
 	failures := make([]error, 0, len(e.diagnostics))
 	for _, diagnostic := range e.diagnostics {
 		if diagnostic.Code == UnsupportedFeature {
 			failures = append(failures, &ptaherr.CapabilityError{
-				Dialect: e.target, Feature: diagnostic.Feature, Err: ptaherr.ErrUnsupportedFeature, Message: diagnostic.Message,
+				Dialect: e.target, Feature: diagnostic.Feature, Err: ptaherr.ErrUnsupportedFeature, Message: diagnostic.line(),
 			})
 			continue
 		}
 		failures = append(failures, &ptaherr.RenderError{
-			Dialect: e.target, Err: ptaherr.ErrInvalidSchemaDiff, Message: diagnostic.Message,
+			Dialect: e.target, Err: ptaherr.ErrInvalidSchemaDiff, Message: diagnostic.line(),
 		})
 	}
 	return errors.Join(failures...)
+}
+
+// line is the diagnostic as an error states it: the message, after the kind
+// and the object it refuses, as `schema validate` names them. A provider puts
+// the declaration a refusal is about in Object and writes the reason alone, so
+// without the name an error says what is refused and not where. A message that
+// names its object already, as most built-in ones do, stands as it is, and a
+// diagnostic of the whole schema has no object to name. [Result.Validate] has
+// held the diagnostic to a kind.
+func (d Diagnostic) line() string {
+	if d.Object == "" || namesObject(d.Message, d.Object) {
+		return d.Message
+	}
+	return fmt.Sprintf("%s %q: %s", d.Kind, d.Object, d.Message)
+}
+
+// namesObject reports whether message holds object as a whole word: an
+// occurrence with no letter, digit or underscore next to it on either side. A
+// name that is part of a longer word, such as the table "t" in "table", does
+// not name the object.
+func namesObject(message, object string) bool {
+	for from := 0; from < len(message); {
+		at := strings.Index(message[from:], object)
+		if at < 0 {
+			return false
+		}
+		start, end := from+at, from+at+len(object)
+		before, _ := utf8.DecodeLastRuneInString(message[:start])
+		after, _ := utf8.DecodeRuneInString(message[end:])
+		if !wordRune(before) && !wordRune(after) {
+			return true
+		}
+		from = start + 1
+	}
+	return false
+}
+
+// wordRune reports whether r continues a word. utf8.RuneError, which the
+// decoders return at either end of the message, does not.
+func wordRune(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
 // Service validates a whole schema in one contextual batch. Ordinary schema
