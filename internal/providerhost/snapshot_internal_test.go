@@ -6,9 +6,11 @@ package providerhost
 // its environment names, and TestProviderNotDescribedKindSnapshotRead_HappyPath
 // and TestProviderNotDescribedKindSnapshotRead_FailurePath drive it through
 // that path; a table the provider does not describe is reached there too, by
-// TestProviderUnreadTablesSnapshotRead_FailurePath. The unresolved records,
-// the unrepresentable common kind and the unrepresentable subject are reached
-// only here.
+// TestProviderUnreadTablesSnapshotRead_FailurePath. The devdb fixture sends an
+// unrepresentable subject at the name of the storage it reserves, and
+// TestProviderSnapshotReadOfStorageReservedOnANativeKind_HappyPath drives it.
+// The unresolved records, the unrepresentable common kind and an
+// unrepresentable subject at any other name are reached only here.
 
 import (
 	"testing"
@@ -104,6 +106,40 @@ func TestSnapshotRefusalNamesASubjectTheProviderDidNotInspect_FailurePath(t *tes
 	c.Assert(err, qt.ErrorIs, readscope.ErrSnapshotIncomplete)
 	c.Assert(err, qt.ErrorMatches, `ydb: a snapshot of the database would leave out what the read could not establish: `+
 		`the example.org/fixture/table-changefeeds of table app.unreadable \(the changefeeds could not be described\)`)
+}
+
+// A read written as a snapshot takes the record a provider makes at a name it
+// reserves for its own storage, on each native kind the reservation conflicts
+// with, and still refuses a subject of that kind it could not represent at any
+// other name. The reserved name holds the provider's storage, which the
+// replay created and no schema file declares.
+func TestSnapshotRefusalPassesTheRecordAtReservedStorage_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	const kind schemaext.Kind = "example.org/fixture/coordination-node"
+	model := schemaext.CodecIdentity{Owner: "example.org/fixture", Kind: kind,
+		Representation: schemaext.Observed, Version: 1, Definition: "sha256:fixture"}
+	node := func(name string) objectidentity.ID {
+		return objectidentity.ID{Kind: objectidentity.Kind(kind), Database: objectidentity.Part{Source: "/local", Normalized: "/local"},
+			Name: objectidentity.Part{Source: name, Normalized: name}}
+	}
+	known, err := schemaext.NewCoverage(schemaext.Observed, []schemaext.KindCoverage{{Model: model,
+		Knowledge: schemaext.GlobalKnowledge(schemaext.Knowledge{State: schemaext.Complete})}}, []schemaext.SubjectCoverage{
+		{Kind: kind, Subject: node("ptah_locks"),
+			Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "Name is occupied by provider-owned operational storage"}},
+		{Kind: kind, Subject: node("legacy"),
+			Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "a node format Ptah does not model"}},
+	})
+	c.Assert(err, qt.IsNil)
+	read := &catalog.Database{FeatureCoverage: known, ReservedNames: []catalog.ReservedName{
+		{ProviderID: "example.org/fixture", Engine: "ydb", Purpose: "lock", Identity: node("ptah_locks")},
+	}}
+
+	err = snapshotRefusal("ydb", read, &protocol.Schema{})
+
+	c.Assert(err, qt.ErrorIs, readscope.ErrSnapshotIncomplete)
+	c.Assert(err, qt.ErrorMatches, `ydb: a snapshot of the database would leave out what the read could not establish: `+
+		`the example.org/fixture/coordination-node of example.org/fixture/coordination-node \[database="/local"\] legacy `+
+		`\(a node format Ptah does not model\)`)
 }
 
 // A read written as a snapshot refuses what the provider found and does not

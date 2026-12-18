@@ -14,7 +14,9 @@
 // unsupported, and the provenance FIXTURE_NOT_DESCRIBED_PROVENANCE names, or
 // derived-from-target. FIXTURE_NOT_DESCRIBED_READS=none declares the kind and
 // records it on no read, so what a document says about the kind comes from the
-// document alone.
+// document alone. FIXTURE_HISTORY_RESERVATION=models reserves the revision
+// storage on the engine's observed models as well as on tables, as the YDB
+// provider reserves its storage on each of its native kinds.
 package main
 
 import (
@@ -70,6 +72,9 @@ func main() {
 		if os.Getenv("FIXTURE_NOT_DESCRIBED_READS") != "none" {
 			owner.NotDescribed = records
 		}
+	}
+	if os.Getenv("FIXTURE_HISTORY_RESERVATION") == "models" {
+		owner.ReservedModels = devdb.ObservedModels(description)
 	}
 	if os.Getenv("FIXTURE_RELEASE_LINES") == "linked" {
 		description.Features = append(description.Features, provider.LinkedReleaseLinesFeature)

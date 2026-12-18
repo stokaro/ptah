@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/coverage"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/reservedstorage"
 	"ptah.run/internal/unreadkinds"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 )
@@ -25,7 +26,15 @@ import (
 //     memberships of a server that refuses to list its principals;
 //   - a subject whose coverage the provider reported as uninspected or
 //     unrepresentable, as the ClickHouse reader refuses a view storage Ptah
-//     does not model;
+//     does not model. A subject at a name the read reserves for the
+//     provider's own storage is not a part. The contract asks for an
+//     unrepresentable record there on every native kind the reservation
+//     conflicts with, as the YDB provider records its history tables and its
+//     lock node on each of its kinds. The record describes that storage, which
+//     the replay itself created and which no schema file declares, so
+//     refusing it would refuse every checkpoint of such an engine.
+//     [reservedstorage.WithoutSubjects] selects those records, as it does
+//     where the read becomes the schema a checkpoint renders;
 //   - a table the provider found and does not describe
 //     ([catalog.Database.UnreadTables]);
 //   - a not-described record the provider sent, unless its reason is
@@ -63,7 +72,11 @@ func snapshotRefusal(engine string, result *catalog.Database, snapshot *protocol
 		parts = append(parts, readscope.UnreadPart{Part: "the " + strings.ReplaceAll(string(kind), "_", " ") + " objects",
 			Reason: providerReason(entry.GetKnowledge().GetReason())})
 	}
-	for _, record := range result.FeatureCoverage.SubjectRecords() {
+	subjects, err := reservedstorage.WithoutSubjects(result.FeatureCoverage, result.ReservedNames)
+	if err != nil {
+		return err
+	}
+	for _, record := range subjects.SubjectRecords() {
 		if record.Knowledge.State != schemaext.Uninspected && record.Knowledge.State != schemaext.Unrepresentable {
 			continue
 		}

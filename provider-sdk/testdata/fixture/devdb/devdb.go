@@ -40,6 +40,13 @@ type Provider struct {
 	// it does not model. The description declares their kinds
 	// ([DeclareNotDescribed]).
 	NotDescribed []*protocol.SchemaCoverageLimit
+	// ReservedModels are observed models of the engine whose kinds the
+	// reservation of the revision storage conflicts with besides tables, as
+	// the YDB provider reserves its history tables and its lock node on each
+	// of its native kinds. A read enrolls each model as complete and records
+	// at the storage's name that no value of the model can be there, as the
+	// contract asks of a reservation of a native kind.
+	ReservedModels []*protocol.ValueModel
 
 	mu     sync.Mutex
 	next   int
@@ -104,18 +111,31 @@ func releaseLines() []*protocol.ReleaseLine {
 
 // Inspect reports the revision storage the provider keeps as reserved, as the
 // contract asks of a provider's own history, so a run that reads a replayed
-// database back sees the schema the migrations built and nothing else.
+// database back sees the schema the migrations built and nothing else. The
+// reservation conflicts with the kinds of [Provider.ReservedModels] too.
 func (p *Provider) Inspect(ctx context.Context, request *protocol.InspectRequest) (*protocol.Schema, error) {
 	snapshot, err := p.TransactionalProvider.Inspect(ctx, request)
 	if err != nil {
 		return nil, err
 	}
+	for _, model := range p.ReservedModels {
+		snapshot.Coverage.Kinds = append(snapshot.Coverage.Kinds, &protocol.ModelKindCoverage{Model: proto.CloneOf(model),
+			Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_COMPLETE}})
+	}
 	snapshot.Tables = slices.DeleteFunc(snapshot.Tables, func(table *protocol.Table) bool {
 		if !backend.HistoryStorage(table) {
 			return false
 		}
-		snapshot.ReservedObjects = append(snapshot.ReservedObjects, &protocol.ReservedObject{Object: proto.CloneOf(table.GetIdentity()),
-			NormalizedObject: proto.CloneOf(table.GetNormalizedIdentity()), Purpose: protocol.ReservedObject_HISTORY, ConflictKinds: []string{"table"}})
+		reservation := &protocol.ReservedObject{Object: proto.CloneOf(table.GetIdentity()),
+			NormalizedObject: proto.CloneOf(table.GetNormalizedIdentity()), Purpose: protocol.ReservedObject_HISTORY, ConflictKinds: []string{"table"}}
+		for _, model := range p.ReservedModels {
+			reservation.ConflictKinds = append(reservation.ConflictKinds, model.GetKind())
+			subject, normalized := proto.CloneOf(table.GetIdentity()), proto.CloneOf(table.GetNormalizedIdentity())
+			subject.Kind, normalized.Kind = model.GetKind(), model.GetKind()
+			snapshot.Coverage.Subjects = append(snapshot.Coverage.Subjects, &protocol.ModelSubjectCoverage{Kind: model.GetKind(), Subject: subject,
+				NormalizedSubject: normalized, Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_UNREPRESENTABLE, Reason: ReservedReason}})
+		}
+		snapshot.ReservedObjects = append(snapshot.ReservedObjects, reservation)
 		return true
 	})
 	if p.sendsNotDescribed(ctx) {
@@ -125,6 +145,22 @@ func (p *Provider) Inspect(ctx context.Context, request *protocol.InspectRequest
 		}
 	}
 	return snapshot, nil
+}
+
+// ReservedReason is the reason a read gives at the name of the revision
+// storage for each kind of [Provider.ReservedModels].
+const ReservedReason = "the name holds the fixture's revision storage"
+
+// ObservedModels returns the observed models the first engine of description
+// declares, the ones a reservation may conflict with.
+func ObservedModels(description *protocol.Description) []*protocol.ValueModel {
+	var models []*protocol.ValueModel
+	for _, model := range description.GetEngines()[0].GetValueModels() {
+		if model.GetRepresentation() == protocol.ValueInput_OBSERVED {
+			models = append(models, proto.CloneOf(model))
+		}
+	}
+	return models
 }
 
 // DeclareNotDescribed declares on description, and on its first engine, the
