@@ -132,7 +132,10 @@ const SQLSecurity = mysqlviewsecurity.Name
 // for it. A view a statement creates belongs to the role that runs the
 // statement until an ALTER VIEW ... OWNER TO gives it another owner, and a
 // consumer reads the plan's statements for that. It is left out where the
-// catalog reports no owner for the view.
+// catalog reports no owner for the view. An owner whose role an exclude
+// selector matches is recorded as any other: the selector leaves the role out
+// of the description, and the role still owns the view
+// ([ptah.run/catalog.Database.ObjectOwnersOutOfScope]).
 const Owner = "owner"
 
 // Property is one property of an object, with the value it holds before the
@@ -331,7 +334,7 @@ func newViewStates(target Target) *viewStates {
 	if target.Current == nil {
 		return states
 	}
-	owners := objectowner.ObservedOwners(target.Current.ObjectOwners)
+	owners := objectowner.ObservedOwners(objectowner.Held(target.Current))
 	for _, view := range target.Current.Views {
 		schema := view.Schema
 		if schema == "" {

@@ -33,6 +33,7 @@ import (
 	"ptah.run/internal/backslashmode"
 	"ptah.run/internal/devreach"
 	"ptah.run/internal/errorkind"
+	"ptah.run/internal/objectowner"
 	"ptah.run/internal/planeffect"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
@@ -1288,8 +1289,15 @@ func SchemaFingerprint(ctx context.Context, schema *catalog.Database, runtime sc
 // planSourceFingerprint is the fingerprint a saved plan records and
 // [VerifyPlanTarget] recomputes: current with server-wide roles and role
 // memberships narrowed to the ones this plan depends on (see
-// [rolegraph.ForPlan] and [rolegraph.ForPlanRoles]), and without the names a
-// provider reserved for its own storage ([reservedstorage.Without]).
+// [rolegraph.ForPlan] and [rolegraph.ForPlanRoles]), with the owners of the
+// objects whose owning role an exclude selector took out
+// ([objectowner.Held]), and without the names a provider reserved for its own
+// storage ([reservedstorage.Without]).
+//
+// The owners are counted because a plan that drops a view and creates it again
+// gives it back to the owner it read, whichever role that is, and nothing
+// serializes the owners of an excluded role. Left out, a plan made while one
+// role owned the view would give it to that role after another took it over.
 //
 // The reserved names are left out because the apply creates one of them
 // before it verifies the plan: an executable provider's lock holds an object
@@ -1324,6 +1332,7 @@ func planSourceFingerprint(ctx context.Context,
 	roleScope := target.Roles.OutOfScope
 	scoped.RoleMemberships = rolegraph.ForPlan(current, bodies, roleScope, info.Capabilities)
 	scoped.Roles = rolegraph.ForPlanRoles(current, bodies, roleScope, info.Capabilities)
+	scoped.ObjectOwners = objectowner.Held(unreserved)
 	fingerprint, err := SchemaFingerprint(ctx, &scoped, runtime)
 	if err != nil {
 		return "", err

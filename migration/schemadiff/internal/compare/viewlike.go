@@ -171,20 +171,19 @@ func materializedViewFamilyFor(
 }
 
 // heldOwners are the owners a read reported for its views and materialized
-// views. An object a read reports without a schema is in defaultSchema, and
-// two role names are one role as dialect compares role names.
+// views, a role an exclude selector took out of the description included. An
+// object a read reports without a schema is in defaultSchema, and two role
+// names are one role as dialect compares role names.
 type heldOwners struct {
 	observed      objectowner.Observed
 	defaultSchema string
 	dialect       string
 }
 
-// heldOwnersOf indexes the owners database reports, nil for none.
+// heldOwnersOf indexes the owners database reports ([objectowner.Held]), none
+// for a nil database.
 func heldOwnersOf(database *catalog.Database, defaultSchema, dialect string) heldOwners {
-	if database == nil {
-		return heldOwners{defaultSchema: defaultSchema, dialect: dialect}
-	}
-	return heldOwners{observed: objectowner.ObservedOwners(database.ObjectOwners), defaultSchema: defaultSchema, dialect: dialect}
+	return heldOwners{observed: objectowner.ObservedOwners(objectowner.Held(database)), defaultSchema: defaultSchema, dialect: dialect}
 }
 
 // compare records in changes the owner change of an object of kind in schema
@@ -212,7 +211,10 @@ func (h heldOwners) compare(changes map[string]string, kind objectowner.Kind, sc
 // CurrentOwners is the owner database reports for each view and materialized
 // view of a kind whose owner target manages ([objectowner.Manages]), in the
 // order it reports them, for [difftypes.SchemaDiff.CurrentOwners]. An object
-// of the schema the read names objects in is qualified by it.
+// of the schema the read names objects in is qualified by it. An object whose
+// owning role an exclude selector took out of the description is one of them
+// ([objectowner.Held]): the selector leaves the role unmanaged, and a plan
+// that creates the object again still gives it back to that role.
 //
 // Only a target that manages an owner has a plan that gives one back, so the
 // owners of any other target stay out of the diff. On a provider target they
@@ -224,7 +226,7 @@ func CurrentOwners(database *catalog.Database, target string) []difftypes.OwnerR
 	}
 	managed := slices.DeleteFunc(objectowner.Kinds(), func(kind objectowner.Kind) bool { return !objectowner.Manages(target, kind) })
 	var owners []difftypes.OwnerRef
-	for _, row := range database.ObjectOwners {
+	for _, row := range objectowner.Held(database) {
 		kind, ok := objectowner.KindOfCatalog(row.Kind)
 		if !ok || row.Owner == "" || !slices.Contains(managed, kind) {
 			continue

@@ -150,6 +150,17 @@ func clonedCollectionRows() []clonedCollectionRow {
 			},
 		},
 		{
+			// An earlier filter took the owning role out. The row leaves with
+			// its object, so a selector that names the object is asked here,
+			// and the object is a name no other row uses.
+			field: "ObjectOwnersOutOfScope", present: "departed_owners_view", absent: "nosuch_departed_owners_view",
+			seed: func(s *catalog.Database) {
+				s.ObjectOwnersOutOfScope = append(s.ObjectOwnersOutOfScope, catalog.ObjectOwner{
+					Kind: "view", Name: "departed_owners_view", Owner: "departed_role",
+				})
+			},
+		},
+		{
 			// A membership names no object of its own; both of its ends are
 			// roles, so the `role` selector is what answers it. The seeded
 			// role name is one no other row uses, so this row's selector can

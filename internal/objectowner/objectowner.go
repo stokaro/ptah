@@ -142,9 +142,26 @@ type observedKey struct {
 	schema, name string
 }
 
+// Held is every ownership row database reports for an object it holds:
+// [catalog.Database.ObjectOwners], then
+// [catalog.Database.ObjectOwnersOutOfScope], the rows whose owning role an
+// exclude selector took out of the description. Nil for a nil database.
+//
+// The comparison, the planner and a plan's effects read an object's owner
+// here, never in ObjectOwners alone. Excluding a role keeps Ptah from
+// managing the role, and the objects it owns are still its own: a plan that
+// read ObjectOwners alone would create such an object again with no owner to
+// give it back to, and the role applying the plan would own it.
+func Held(database *catalog.Database) []catalog.ObjectOwner {
+	if database == nil {
+		return nil
+	}
+	return slices.Concat(database.ObjectOwners, database.ObjectOwnersOutOfScope)
+}
+
 // ObservedOwners indexes the owners a read reported for the kinds this package
-// knows, from [catalog.Database.ObjectOwners]. A row the read reported twice
-// keeps the first owner, and a row of another kind is left out.
+// knows, from the rows [Held] returns. A row the read reported twice keeps the
+// first owner, and a row of another kind is left out.
 func ObservedOwners(owners []catalog.ObjectOwner) Observed {
 	index := Observed{owners: make(map[observedKey]string)}
 	for _, row := range owners {
