@@ -18,13 +18,16 @@ import (
 // server_version_num is version, and the roles rv_b and rv_a, unsorted, as
 // the ones app lacks the privilege on. It records the privilege each role read asked
 // about, and answers the relation named "public"."v" as owned by rv_a in
-// schema public, where rv_a holds CREATE and no other role does, and no other
-// relation.
+// schema public, where rv_a holds CREATE and no other role does, the relation
+// "feed" as a table rv_b owns there, and no other relation. It answers the
+// publication "feed" as owned by rv_a, and no other publication, and records
+// each relation and each publication it is asked about.
 type ownerTransferServer struct {
 	version   int64
 	superuser bool
 	asked     []string
 	looked    [][2]string
+	published []string
 }
 
 func (s *ownerTransferServer) open(c *qt.C, dialect string) *postgres.PostgreSQLWriter {
@@ -40,10 +43,18 @@ func (s *ownerTransferServer) open(c *qt.C, dialect string) *postgres.PostgreSQL
 			written, role := args[0].Value.(string), args[1].Value.(string)
 			s.looked = append(s.looked, [2]string{written, role})
 			columns := []string{"owner", "schema", "creates"}
-			if written == `"public"."v"` {
-				return dbtest.QueryResult{Columns: columns, Rows: [][]driver.Value{{"rv_a", "public", role == "rv_a"}}}, nil
+			relations := map[string][]driver.Value{`"public"."v"`: {"rv_a", "public", role == "rv_a"}, `"feed"`: {"rv_b", "public", false}}
+			if relation, held := relations[written]; held {
+				return dbtest.QueryResult{Columns: columns, Rows: [][]driver.Value{relation}}, nil
 			}
 			return dbtest.QueryResult{Columns: columns}, nil
+		case strings.Contains(query, "pg_publication"):
+			written := args[0].Value.(string)
+			s.published = append(s.published, written)
+			if written == `"feed"` {
+				return dbtest.QueryResult{Columns: []string{"owner"}, Rows: [][]driver.Value{{"rv_a"}}}, nil
+			}
+			return dbtest.QueryResult{Columns: []string{"owner"}}, nil
 		}
 		return dbtest.QueryResult{}, nil
 	})
@@ -97,32 +108,46 @@ func TestOwnerTransfers_HappyPath(t *testing.T) {
 	}
 }
 
-// TestRelation_HappyPath pins the lookup of what the server holds of one
-// relation: the name goes to the server as the statement writes it, with the
-// role the statement names, and the answer is the owner, the schema, and
-// whether that role holds CREATE there. A relation the server does not hold
-// answers nothing rather than an error.
+// TestRelation_HappyPath pins the lookup of what the server holds of the
+// object one statement names: the name goes to the server as the statement
+// writes it, and for a relation, with the role the statement names, the
+// answer is the owner, the schema, and whether that role holds CREATE there.
+// A publication is read from pg_publication, never as the table of the same
+// name, and answers its owner and no schema. On CockroachDB, where Ptah does
+// not model publications, a publication asks nothing. An object the server
+// does not hold answers nothing rather than an error.
 func TestRelation_HappyPath(t *testing.T) {
 	tests := []struct {
-		name, written, role string
-		want                objectowner.Relation
+		name, dialect, kind, written, role string
+		want                               objectowner.Relation
+		looked                             [][2]string
+		published                          []string
 	}{
-		{name: "a role that may own an object there", written: `"public"."v"`, role: "rv_a",
-			want: objectowner.Relation{Owner: "rv_a", Schema: "public", Creates: true}},
-		{name: "a role that may not", written: `"public"."v"`, role: "rv_b",
-			want: objectowner.Relation{Owner: "rv_a", Schema: "public"}},
-		{name: "a relation the server does not hold", written: `"public"."new_view"`, role: "rv_a"},
+		{name: "a role that may own an object there", dialect: "postgres", kind: "VIEW", written: `"public"."v"`, role: "rv_a",
+			want: objectowner.Relation{Owner: "rv_a", Schema: "public", Creates: true}, looked: [][2]string{{`"public"."v"`, "rv_a"}}},
+		{name: "a role that may not", dialect: "postgres", kind: "VIEW", written: `"public"."v"`, role: "rv_b",
+			want: objectowner.Relation{Owner: "rv_a", Schema: "public"}, looked: [][2]string{{`"public"."v"`, "rv_b"}}},
+		{name: "a relation the server does not hold", dialect: "postgres", kind: "VIEW", written: `"public"."new_view"`, role: "rv_a",
+			looked: [][2]string{{`"public"."new_view"`, "rv_a"}}},
+		{name: "a table that shares a publication's name", dialect: "postgres", kind: "TABLE", written: `"feed"`, role: "rv_a",
+			want: objectowner.Relation{Owner: "rv_b", Schema: "public"}, looked: [][2]string{{`"feed"`, "rv_a"}}},
+		{name: "a publication beside a table of the same name", dialect: "postgres", kind: "PUBLICATION", written: `"feed"`, role: "rv_b",
+			want: objectowner.Relation{Owner: "rv_a"}, published: []string{`"feed"`}},
+		{name: "a publication the server does not hold", dialect: "postgres", kind: "PUBLICATION", written: `"news"`, role: "rv_a",
+			published: []string{`"news"`}},
+		{name: "a publication on CockroachDB", dialect: "cockroachdb", kind: "PUBLICATION", written: `"feed"`, role: "rv_a"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			server := &ownerTransferServer{}
 
-			got, err := server.open(c, "postgres").Relation(c.Context(), test.written, test.role)
+			got, err := server.open(c, test.dialect).Relation(c.Context(), test.kind, test.written, test.role)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.DeepEquals, test.want)
-			c.Assert(server.looked, qt.DeepEquals, [][2]string{{test.written, test.role}})
+			c.Assert(server.looked, qt.DeepEquals, test.looked)
+			c.Assert(server.published, qt.DeepEquals, test.published)
 		})
 	}
 }

@@ -362,9 +362,6 @@ func compareReportingUndecidedAdditions(
 	// And what it found granted on routines, which the comparison does not
 	// read, for a plan that replaces a routine whose DROP takes them.
 	diff.CurrentRoutinePrivileges = database.RoutinePrivileges.Clone()
-	// And which of the roles it describes are superusers, for a plan that
-	// creates a publication again and gives it back to its owner.
-	diff.CurrentSuperuser = compare.CurrentSuperuser(database, opts.Dialect)
 
 	// Comments on the objects that take theirs through a statement of its
 	// own, compared only where the target stores and reports them.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"ptah.run/core/platform"
 	"ptah.run/internal/objectowner"
@@ -102,22 +103,37 @@ func (w *PostgreSQLWriter) HeldRoles(ctx context.Context, role, privilege string
 	return held, nil
 }
 
-// Relation returns what the server holds of the table, view or materialized
-// view a statement names as written: its owner, its schema, and whether role
-// holds CREATE on that schema, which ALTER ... OWNER TO requires of the new
-// owner on PostgreSQL and on CockroachDB. The server reads the name as it
-// reads it in the statement, quotes, folding and search_path included. The
-// owner is empty where no such relation exists.
-func (w *PostgreSQLWriter) Relation(ctx context.Context, written, role string) (objectowner.Relation, error) {
+// Relation returns what the server holds of the object of kind, as ALTER
+// spells it, that a statement names as written. For a table, view or
+// materialized view that is its owner, its schema, and whether role holds
+// CREATE on that schema, which ALTER ... OWNER TO requires of the new owner on
+// PostgreSQL and on CockroachDB; the server reads the name as it reads it in
+// the statement, quotes, folding and search_path included. A publication is
+// not a relation, and a table may share its name, so it is read from
+// pg_publication, with the name parsed as the server parses an identifier: its
+// owner, and no schema. A publication on a server other than PostgreSQL, where
+// Ptah does not model publications, answers nothing. The owner is empty where
+// no such object exists.
+func (w *PostgreSQLWriter) Relation(ctx context.Context, kind, written, role string) (objectowner.Relation, error) {
 	if w.db == nil {
 		return objectowner.Relation{}, fmt.Errorf("no database connection")
 	}
 	var relation objectowner.Relation
-	err := w.db.QueryRowContext(ctx, `SELECT pg_catalog.pg_get_userbyid(c.relowner), n.nspname,
-			pg_catalog.has_schema_privilege($2::text, c.relnamespace, 'CREATE')
-		FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-		WHERE c.oid = to_regclass($1::text)`, written, role,
-	).Scan(&relation.Owner, &relation.Schema, &relation.Creates)
+	var err error
+	switch {
+	case strings.EqualFold(kind, "PUBLICATION") && w.dialect != platform.Postgres:
+		return objectowner.Relation{}, nil
+	case strings.EqualFold(kind, "PUBLICATION"):
+		err = w.db.QueryRowContext(ctx, `SELECT pg_catalog.pg_get_userbyid(p.pubowner) FROM pg_catalog.pg_publication p
+			WHERE p.pubname = (SELECT name[1] FROM pg_catalog.parse_ident($1::text) AS name WHERE cardinality(name) = 1)`, written,
+		).Scan(&relation.Owner)
+	default:
+		err = w.db.QueryRowContext(ctx, `SELECT pg_catalog.pg_get_userbyid(c.relowner), n.nspname,
+				pg_catalog.has_schema_privilege($2::text, c.relnamespace, 'CREATE')
+			FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+			WHERE c.oid = to_regclass($1::text)`, written, role,
+		).Scan(&relation.Owner, &relation.Schema, &relation.Creates)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return objectowner.Relation{}, nil
 	}

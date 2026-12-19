@@ -1729,10 +1729,16 @@ func (s *exclusionState) filterRoles(roles, outOfScope []catalog.Role) (kept, ro
 // plan that drops the object and creates it again gives it back to that role.
 // A row an earlier filter moved there stays while its object does, and its
 // role is asked, as a role out of scope is.
+//
+// An object leaves with its schema, as the objects themselves do. A schema's
+// own row has no schema of its own and is answered by its name alone.
 func (s *exclusionState) filterObjectOwners(
 	owners, outOfScope []catalog.ObjectOwner,
 ) (kept, ownerOutOfScope []catalog.ObjectOwner) {
 	objectKept := func(owner catalog.ObjectOwner) bool {
+		if owner.Schema != "" && s.schemaExcluded(owner.Schema) {
+			return false
+		}
 		return !s.matches(owner.Kind, qualifiedNameCandidates(owner.Schema, owner.Name)...)
 	}
 	for _, owner := range outOfScope {

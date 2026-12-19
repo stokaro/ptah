@@ -2117,6 +2117,11 @@ the server answers as the statement runs: PostgreSQL refuses it with SQLSTATE
 42501, the plan rolls back, and Ptah reports the code with the statement.
 YugabyteDB is not asked, and answers the same way.
 
+An `ALTER PUBLICATION ... OWNER TO` is asked only about the connected role. A
+publication belongs to the database, not to a schema, so its new owner needs
+`CREATE` on the database, and the server checks that as the statement runs. A
+table with the same name as the publication does not change the answer.
+
 Under `--json` the refusals Ptah issues before it sends a statement, and the
 refusal of a role the server does not hold, are `outcome: refused` with their
 own codes: `missing-owner-role`, `owner-transfer` or `owner-schema-privilege`.
@@ -2142,9 +2147,8 @@ writes gives each view the owner it had before the migration.
 An exclude selector that matches the owner role, such as
 `--exclude '*[type=role]'` or `roles = false` in the `schema.mode` block of an
 `atlas.hcl` environment, keeps Ptah from creating, altering or dropping the
-role. The view is still the role's, so
-the plan gives it back the same way, the rollback does too, and a declared
-owner the role already is plans no change.
+role. The view is still the role's, so the plan gives it back the same way, the
+rollback does too, and a declared owner the role already is plans no change.
 
 A rehearsal on a dev database runs the same plan, so the dev server needs the
 roles the plan names, and a role belongs to a server rather than to a database.
@@ -3373,10 +3377,11 @@ A rebuilt publication keeps its owner. `CREATE PUBLICATION` gives the
 publication to the role that applies the plan, so where the desired schema
 names no owner, the plan gives it back to the owner the read reported with
 `ALTER PUBLICATION ... OWNER TO`. A publication the applying role owns needs no
-such statement. An exclude selector that matches the owner role, such as
-`--exclude 'replicator[type=role]'`, keeps Ptah from managing the role, and the
-publication still goes back to it. The rollback that `ptah migrations generate`
-writes gives the publication back to the same owner.
+such statement. The owner is read from the publication itself, so no selector
+changes it: with `--exclude 'replicator[type=role]'` Ptah does not manage the
+role, and the publication still goes back to it. The rollback that
+`ptah migrations generate` writes gives the publication back to the same owner.
+PostgreSQL decides whether the statement may run, by the rules below.
 
 A publication belongs to the database, not to a schema. Ptah reads
 publications only when the read covers every schema the database holds. A read
@@ -3406,14 +3411,6 @@ cannot give one of those an owner that is not a superuser. The server refuses
 such a statement, and when the apply runs in a transaction, the refusal rolls
 it back. Ptah creates no subscription and no replication slot. YugabyteDB and
 CockroachDB publications are not modeled.
-
-The owner of a `FOR ALL TABLES` or `TABLES IN SCHEMA` publication must be a
-superuser. When a rebuild creates such a publication and the read reports that
-its owner is not a superuser, Ptah refuses the plan before any statement runs
-and names the publication and the owner. A role the same plan makes a superuser
-counts as one. Declare an owner that is a superuser, or make the role one. When
-the read does not say whether the owner is a superuser, the plan gives the
-publication back and the server decides.
 
 A dev database replays a desired schema that declares a publication, which
 creates the publication there. The dev database cleanup drops each publication

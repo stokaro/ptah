@@ -129,9 +129,14 @@ type Database struct {
 	// read it in ObjectOwners: a plan that drops such an object and creates
 	// it again gives it back to this owner, as it does to any other.
 	//
-	// Like RolesOutOfScope it names roles from outside the description, so it
-	// is never serialized and never rendered. A filter keeps the rows an
-	// earlier filter recorded here, and drops a row whose object it takes out.
+	// Like RolesOutOfScope it names roles from outside the description, so
+	// JSON and the rendered schema leave it out. Three readers take it in:
+	// the comparison, which gives the plan and its reversal the owner of each
+	// view and materialized view; the plan's recorded effects, for the owner
+	// in before_plan; and the fingerprint of a saved plan, so a plan saved
+	// while one role owned an object does not match a database where another
+	// role took it over. A filter keeps the rows an earlier filter recorded
+	// here, and drops a row whose object it takes out.
 	ObjectOwnersOutOfScope []ObjectOwner `json:"-"`
 
 	// RoleMemberships are the role-in-role edges the server reports: who

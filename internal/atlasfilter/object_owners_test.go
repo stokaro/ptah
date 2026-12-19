@@ -98,6 +98,48 @@ func TestScopeDatabase_KeepsTheOwnerOfAnExcludedRole_HappyPath(t *testing.T) {
 	}
 }
 
+// TestScopeDatabase_DropsTheOwnerOfAnObjectInAnExcludedSchema_HappyPath reads a
+// view in the schema audit beside ownedViews and excludes that schema. The
+// view leaves with its schema, so its ownership row leaves both lists, whether
+// its owner role is excluded too or not: a row kept out of scope would give
+// the comparison an owner for a view the description no longer holds. The
+// rows of the objects in public are filtered as without the schema selector.
+func TestScopeDatabase_DropsTheOwnerOfAnObjectInAnExcludedSchema_HappyPath(t *testing.T) {
+	auditOwner := catalog.ObjectOwner{Kind: "view", Schema: "audit", Name: "trail", Owner: "reporting"}
+	tests := []struct {
+		name       string
+		exclude    []string
+		owners     []catalog.ObjectOwner
+		outOfScope []catalog.ObjectOwner
+	}{
+		{
+			name:    "the schema",
+			exclude: []string{"audit[type=schema]"},
+			owners:  []catalog.ObjectOwner{recentOwner, draftsOwner, totalsOwner},
+		},
+		{
+			name:    "the schema and the owning role",
+			exclude: []string{"audit[type=schema]", "reporting[type=role]"},
+			owners:  []catalog.ObjectOwner{draftsOwner}, outOfScope: []catalog.ObjectOwner{recentOwner, totalsOwner},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			read := ownedViews()
+			read.Schemas = append(read.Schemas, catalog.Schema{Name: "audit"})
+			read.Views = append(read.Views, catalog.View{Schema: "audit", Name: "trail"})
+			read.ObjectOwners = append(read.ObjectOwners, auditOwner)
+
+			got := excludeOwned(c, read, test.exclude...)
+
+			c.Assert(got.Views, qt.HasLen, 2)
+			c.Assert(got.ObjectOwners, qt.DeepEquals, test.owners)
+			c.Assert(got.ObjectOwnersOutOfScope, qt.DeepEquals, test.outOfScope)
+		})
+	}
+}
+
 // TestScopeDatabase_KeepsWhatAnEarlierFilterMovedOutOfScope_HappyPath filters
 // a read an exclusion of reporting already narrowed. The rows it moved out of
 // scope stay while their objects do, after the rows this filter moves, and

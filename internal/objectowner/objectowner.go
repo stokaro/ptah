@@ -270,14 +270,17 @@ func (t Transfers) Refuses(dialect, role string) bool {
 	return t.Privilege != "" && slices.ContainsFunc(t.Refused, func(refused string) bool { return SameRole(dialect, refused, role) })
 }
 
-// Relation is what a server holds of the relation one ownership statement
-// names, asked before a plan runs.
+// Relation is what a server holds of the relation, or the publication, one
+// ownership statement names, asked before a plan runs.
 type Relation struct {
-	// Owner is the role that owns the relation now, as the server stores its
-	// name. It is empty where the server holds no such relation, and the
-	// other fields then say nothing.
+	// Owner is the role that owns the object now, as the server stores its
+	// name. It is empty where the server holds no such object, and the other
+	// fields then say nothing.
 	Owner string
-	// Schema is the schema the relation is in.
+	// Schema is the schema the relation is in. It is empty for a publication,
+	// which belongs to the database: the CREATE privilege its new owner needs
+	// is on the database, which this does not ask about, and the server checks
+	// it as the statement runs.
 	Schema string
 	// Creates reports that the role the statement names holds CREATE on
 	// Schema, which the server requires of a new owner unless the connection

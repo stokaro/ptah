@@ -207,9 +207,6 @@ func (p commonPlanner) commonObjectSteps(diff *difftypes.SchemaDiff) (commonObje
 	// the account the read ran as, which every comparison against a database
 	// records; the host's definer rules read it, and a provider plans its own
 	// statements, so refusing it would refuse every plan made from a read.
-	// CurrentSuperuser is what the read reported of each role: only a
-	// built-in engine name carries it, for the host's rule on the owner of a
-	// rebuilt publication, and a provider plans its own statements.
 	// UnmanagedOwnerPrivileges, UnmanagedRoleMemberships, UnmanagedDenies,
 	// UnmanagedFeatures and UnvalidatedTarget are diagnostics a report prints
 	// beside its result: Ptah plans nothing for them on any target, so
@@ -217,7 +214,7 @@ func (p commonPlanner) commonObjectSteps(diff *difftypes.SchemaDiff) (commonObje
 	fields := []string{"TablePreparation", "IdentifierSemantics", "TablesAdded", "TablesRemoved", "TablesModified",
 		"DeclaredTables", "DeclaredSchemas", "HeldSchemas", "DeclaredForeignKeys", "DeclaredConstraintHosts", "ObservedConstraintHosts",
 		"DeclaredTableDependencies", "Features", "FeatureChanges", "CurrentDatabasePath", "CurrentNotDescribed", "CurrentOutOfScope", "Matched", "FeatureCounts",
-		"ConnectedAccount", "CurrentSuperuser", "UnmanagedOwnerPrivileges", "UnmanagedRoleMemberships", "UnmanagedDenies", "UnmanagedFeatures", "UnvalidatedTarget"}
+		"ConnectedAccount", "UnmanagedOwnerPrivileges", "UnmanagedRoleMemberships", "UnmanagedDenies", "UnmanagedFeatures", "UnvalidatedTarget"}
 	if p.commonObjects {
 		fields = append(fields, commonObjectFields...)
 	}

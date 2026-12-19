@@ -1535,21 +1535,6 @@ type SchemaDiff struct {
 	//
 	// A reversal runs against the same database and carries the same owners.
 	CurrentOwners []OwnerRef `json:"-"`
-	// CurrentSuperuser says, for each role the read of the database describes,
-	// whether the role is a superuser, keyed by the name the server stores. A
-	// role the read does not name, or names without reading its attributes,
-	// has no entry: nothing says what it is. A role an exclude selector
-	// matches keeps its entry, since the selector leaves the role unmanaged
-	// and the role is still what it is. A comparison with no read leaves it
-	// nil, and so does one whose target does not manage the owner of a
-	// publication, since no plan for that target reads it.
-	//
-	// A plan that drops a publication, creates it again and gives it back to
-	// the owner it had reads it: PostgreSQL requires the owner of a
-	// publication FOR ALL TABLES or FOR TABLES IN SCHEMA to be a superuser. A
-	// reversal runs against the same database and carries the same entries.
-	// Like CurrentOwners it is planning context and not on the wire.
-	CurrentSuperuser map[string]bool `json:"-"`
 	// ConnectedAccount is the account the read of the database ran as,
 	// [ptah.run/catalog.Database.CurrentAccount]: on the MySQL family
 	// CURRENT_USER(), user@host. The database-aware comparison entry points of
