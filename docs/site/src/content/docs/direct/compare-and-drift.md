@@ -208,12 +208,6 @@ observation does not establish that a withheld operation is safe.
 Unmodeled objects appear under `not_compared`; see
 [Drift findings](../../reference/drift-findings/#kinds-of-object).
 
-An exclude selector that matches no object on either side leaves nothing out.
-The check warns on standard error and goes on, and the JSON report lists the
-selector in `unmatched_exclude`, as written and in the order the warning names
-it. The field is absent when every selector matched. It changes neither
-`drift`, `failed` nor the exit status.
-
 The JSON report carries common-object limits in `undecided.common` and feature limits in
 `undecided.features`, with `drift` false and `failed` set by the threshold.
 Feature limits retain a structured subject and the provider's reason; they can

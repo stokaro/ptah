@@ -430,9 +430,18 @@ column holds the table's rows.
 
 | Flag | What it does | When it selects nothing |
 | --- | --- | --- |
-| `--exclude` | Subtracts from both sides | A warning on standard error, and nothing else changes |
+| `--exclude` | Subtracts from both sides | A warning on standard error, and the selector in `unmatched_exclude` of the JSON report; the comparison and the exit status do not change |
 | `--include` | Keeps only what it selects on both sides | Refused with exit `2` |
 | `--schemas` | Limits the database read and selects both sides: an object outside the named schemas leaves both sides | An empty result alone is not refused |
+
+A program that reads JSON output finds the exclude selectors that matched
+nothing in the document rather than on standard error. `unmatched_exclude`
+lists them as written, in the order the warning names them, in the documents of
+`schema drift --format json` and `schema plan --json`. The run document of
+`migrations up --check-drift --json` lists them in
+`drift_check.unmatched_exclude`, and `migrations drift --json` in
+`check.unmatched_exclude`. The field is absent when every selector matched.
+`schema compare` prints no JSON document.
 
 A MySQL or MariaDB URL that names one database accepts only that database's
 exact URL spelling in `--schemas`. A conflicting list is refused before

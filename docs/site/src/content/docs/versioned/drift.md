@@ -90,17 +90,18 @@ manage, such as a table another tool owns. It takes the selectors
 list of `ptah.yaml`, or of the `atlas.hcl` env. An `atlas.hcl`
 `check "migrate_apply"` block whose `drift` block sets its own `exclude` list
 replaces the env's list, for this report as for `ptah migrations up`, so the
-report and the check before an apply leave out the same objects. A selector
-that matches nothing in the database or in the replayed history is a warning
-on standard error, and the report goes on. The JSON report lists it in
-`check.unmatched_exclude`. Over the targets of an env the warning comes once,
-after the last target, for a selector that matched nothing on any target, since
-one that matched on a target took effect there. Each target's `check` lists the
-selectors that matched nothing on that target.
+report and the check before an apply leave out the same objects.
 
 ```console
 ptah migrations drift --db-url "$DATABASE_URL" --migrations-dir ./migrations --shadow-db "$SHADOW_URL" --exclude audit_log
 ```
+
+A selector that matches nothing in the database or in the replayed history is a
+warning on standard error, and the report goes on. The JSON report lists it in
+`check.unmatched_exclude`. Over the targets of an env the warning comes once,
+after the last target, for a selector that matched nothing on any target, since
+one that matched on a target took effect there. Each target's `check` lists the
+selectors that matched nothing on that target.
 
 ## Read the JSON report
 

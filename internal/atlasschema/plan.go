@@ -395,9 +395,9 @@ func PreparePlanFileReportingUndecided(
 	reportPlanDevURLProvisionsNothing(opts.Diagnostics, opts.DevURL)
 
 	computation, err := computeApplyPlan(ctx, conn, ApplyOptions{
-		Runtime:         opts.Runtime,
-		ToURLs:          opts.ToURLs,
-		ToSources:       opts.ToSources,
+		Runtime:          opts.Runtime,
+		ToURLs:           opts.ToURLs,
+		ToSources:        opts.ToSources,
 		Exclude:          opts.Exclude,
 		ExcludeSources:   opts.ExcludeSources,
 		UnmatchedExclude: opts.UnmatchedExclude,
