@@ -315,6 +315,14 @@ type PlanReport struct {
 	// shown to match. A caller that decides "in sync" from the outcome reads
 	// this field too.
 	Undecided schemadiff.Diagnostics `json:"undecided,omitzero"`
+	// UnmatchedExclude are the exclude selectors that matched no object in the
+	// database or in the desired schema, as written, in the order the warning
+	// on standard error names them. Such a selector left nothing out of the
+	// plan, so the plan may change an object it was written for. It is absent
+	// when every selector matched, when there was none, and when the run
+	// stopped before it applied them. It is independent of the outcome: a
+	// refused plan lists the selectors too when it refused after applying them.
+	UnmatchedExclude []string `json:"unmatched_exclude,omitempty"`
 	// Refusal is present when Outcome is refused.
 	Refusal *Refusal `json:"refusal,omitempty"`
 	// Error is the run's error, present when Outcome is refused or failed:
@@ -340,6 +348,10 @@ type PlanEvidence struct {
 	// Undecided are the declared objects the comparison withheld, from
 	// [PreparePlanFileReportingUndecided].
 	Undecided schemadiff.Diagnostics
+	// UnmatchedExclude are the exclude selectors that matched nothing, as
+	// [PlanFileOptions.UnmatchedExclude] received them. A run that refused
+	// or failed after applying the selection carries them too.
+	UnmatchedExclude []string
 	// Err is the run's error, and nil when it returned cleanly.
 	Err error
 }
@@ -347,9 +359,10 @@ type PlanEvidence struct {
 // NewPlanReport classifies one plan run from its evidence.
 func NewPlanReport(evidence PlanEvidence) PlanReport {
 	report := PlanReport{
-		ContractVersion: PlanReportContractVersion,
-		Command:         PlanReportCommand,
-		Undecided:       evidence.Undecided.Clone(),
+		ContractVersion:  PlanReportContractVersion,
+		Command:          PlanReportCommand,
+		Undecided:        evidence.Undecided.Clone(),
+		UnmatchedExclude: slices.Clone(evidence.UnmatchedExclude),
 	}
 	if evidence.Err != nil {
 		report.Error = errorkind.NewReport(evidence.Err)

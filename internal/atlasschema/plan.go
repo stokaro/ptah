@@ -252,6 +252,10 @@ type PlanFileOptions struct {
 	// diagnostic about one that matched nothing; see
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
 	ExcludeSources atlasfilter.ExcludeSources
+	// UnmatchedExclude receives the Exclude selectors that matched nothing on
+	// either side; see [ApplyOptions.UnmatchedExclude]. A plan that refuses
+	// after the selection has called it already.
+	UnmatchedExclude func(selectors []string)
 	// Schemas restricts both comparison sides to the named schemas, as
 	// [ApplyOptions.Schemas] does, and outranks the connection URL's scope.
 	// The plan records the selection in [PlanFile.Schemas].
@@ -391,14 +395,15 @@ func PreparePlanFileReportingUndecided(
 	reportPlanDevURLProvisionsNothing(opts.Diagnostics, opts.DevURL)
 
 	computation, err := computeApplyPlan(ctx, conn, ApplyOptions{
-		Runtime:         opts.Runtime,
-		ToURLs:          opts.ToURLs,
-		ToSources:       opts.ToSources,
-		Exclude:         opts.Exclude,
-		ExcludeSources:  opts.ExcludeSources,
-		Schemas:         opts.Schemas,
-		Policy:          opts.Policy,
-		ProtectedTables: opts.ProtectedTables,
+		Runtime:          opts.Runtime,
+		ToURLs:           opts.ToURLs,
+		ToSources:        opts.ToSources,
+		Exclude:          opts.Exclude,
+		ExcludeSources:   opts.ExcludeSources,
+		UnmatchedExclude: opts.UnmatchedExclude,
+		Schemas:          opts.Schemas,
+		Policy:           opts.Policy,
+		ProtectedTables:  opts.ProtectedTables,
 		// Carried so the dev URL's schema decides which schema an unqualified
 		// desired-state file is loaded into, which is what `schema apply` does
 		// with the same value. A literal that drops it leaves the flag accepted,

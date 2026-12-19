@@ -90,15 +90,18 @@ manage, such as a table another tool owns. It takes the selectors
 list of `ptah.yaml`, or of the `atlas.hcl` env. An `atlas.hcl`
 `check "migrate_apply"` block whose `drift` block sets its own `exclude` list
 replaces the env's list, for this report as for `ptah migrations up`, so the
-report and the check before an apply leave out the same objects. A selector
-that matches nothing in the database or in the replayed history is a warning
-on standard error, and the report goes on. Over the targets of an env the
-warning comes once, after the last target, for a selector that matched nothing
-on any target, since one that matched on a target took effect there.
+report and the check before an apply leave out the same objects.
 
 ```console
 ptah migrations drift --db-url "$DATABASE_URL" --migrations-dir ./migrations --shadow-db "$SHADOW_URL" --exclude audit_log
 ```
+
+A selector that matches nothing in the database or in the replayed history is a
+warning on standard error, and the report goes on. The JSON report lists it in
+`check.unmatched_exclude`. Over the targets of an env the warning comes once,
+after the last target, for a selector that matched nothing on any target, since
+one that matched on a target took effect there. Each target's `check` lists the
+selectors that matched nothing on that target.
 
 ## Read the JSON report
 
@@ -106,7 +109,7 @@ ptah migrations drift --db-url "$DATABASE_URL" --migrations-dir ./migrations --s
 
 | Field | What it holds |
 | --- | --- |
-| `check` | The result, in the shape the run document of `migrations up --check-drift` carries in `drift_check`: `outcome` is `clean`, `drifted` or `unable`, `replayed` lists the versions replayed, and `findings` lists the differences. |
+| `check` | The result, in the shape the run document of `migrations up --check-drift` carries in `drift_check`: `outcome` is `clean`, `drifted` or `unable`, `replayed` lists the versions replayed, `findings` lists the differences, and `unmatched_exclude` the exclude selectors that matched nothing. |
 | `revision_table` | The table the history was read from, quoted and qualified as the engine names it. |
 | `current_version`, `pending` | Where the database stands. |
 | `diff`, `statements` | The change that brings the database back, and the statements that make it. Present only on drift. |

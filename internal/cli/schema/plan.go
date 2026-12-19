@@ -174,7 +174,9 @@ func runSchemaPlan(cmd *cobra.Command, opts schemaPlanOptions) error {
 // only under --dry-run without --json, where it is the command's output.
 //
 // It returns the evidence a --json run reports, and the error the command
-// fails with. The evidence carries no plan when the error is not nil.
+// fails with. The evidence carries no plan when the error is not nil, and
+// carries the exclude selectors that matched nothing once the selection was
+// applied, whatever the error.
 func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (atlasschema.PlanEvidence, error) {
 	if err := sqlitevirtual.ValidateExplicitURLToggle(opts.dbURL); err != nil {
 		return atlasschema.PlanEvidence{}, err
@@ -297,6 +299,9 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 	if err != nil {
 		return atlasschema.PlanEvidence{}, err
 	}
+	// The selectors that matched nothing are reported on a refusal too, which
+	// can come after the selection was applied.
+	var unmatched []string
 	plan, undecided, err := atlasschema.PreparePlanFileReportingUndecided(cmd.Context(), conn, atlasschema.PlanFileOptions{
 		Runtime:          runtime,
 		ProjectRoots:     schemaroot.Of(opts.rootDirs),
@@ -308,6 +313,7 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 		Desired:          desired,
 		Exclude:          opts.exclude,
 		ExcludeSources:   opts.excludeSources,
+		UnmatchedExclude: func(selectors []string) { unmatched = selectors },
 		Schemas:          schemas,
 		Policy:           policy,
 		ProtectedTables:  opts.protectedTables,
@@ -316,18 +322,19 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 		// `schema apply --plan` runs; see [schemascope.UndescribedRemovals].
 		WarnUndescribedSchemas: true,
 	})
+	failed := atlasschema.PlanEvidence{UnmatchedExclude: unmatched}
 	if err != nil {
-		return atlasschema.PlanEvidence{}, err
+		return failed, err
 	}
 	if !plan.HasChanges() && len(plan.Annotations) == 0 {
 		printNothingPlanned(human, undecided, 0)
-		return atlasschema.PlanEvidence{Plan: &plan, Undecided: undecided}, nil
+		return atlasschema.PlanEvidence{Plan: &plan, Undecided: undecided, UnmatchedExclude: unmatched}, nil
 	}
 	document, err := atlasschema.MarshalPlanFile(plan)
 	if err != nil {
-		return atlasschema.PlanEvidence{}, err
+		return failed, err
 	}
-	evidence := atlasschema.PlanEvidence{Plan: &plan, Document: document, Undecided: undecided}
+	evidence := atlasschema.PlanEvidence{Plan: &plan, Document: document, Undecided: undecided, UnmatchedExclude: unmatched}
 	if opts.dryRun {
 		// Under --json the report carries the document, and printing it a
 		// second time would put two JSON values on one stream.
@@ -335,7 +342,7 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 			return evidence, nil
 		}
 		if _, err := cmd.OutOrStdout().Write(document); err != nil {
-			return atlasschema.PlanEvidence{}, fmt.Errorf("write plan preview: %w", err)
+			return failed, fmt.Errorf("write plan preview: %w", err)
 		}
 		return evidence, nil
 	}
@@ -346,7 +353,7 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 		path = plan.Name + atlasschema.PlanFileSuffix
 	}
 	if err := os.WriteFile(path, document, 0o644); err != nil { // #nosec G306 -- plan files are meant to be reviewed and shared, 0644 like migration files
-		return atlasschema.PlanEvidence{}, fmt.Errorf("write plan file: %w", err)
+		return failed, fmt.Errorf("write plan file: %w", err)
 	}
 	fmt.Fprintf(human, "Plan saved to file://%s\n", path)
 	evidence.Path = path

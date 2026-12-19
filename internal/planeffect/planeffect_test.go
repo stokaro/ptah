@@ -769,6 +769,100 @@ func TestDescribe_BeforePlan(t *testing.T) {
 	}
 }
 
+// ownedBy is on with its catalog reporting owners.
+func ownedBy(on planeffect.Target, owners ...catalog.ObjectOwner) planeffect.Target {
+	on.Current.ObjectOwners = owners
+	return on
+}
+
+// TestDescribe_BeforePlanOwner pins the owner each effect records for its view
+// before the plan. A view whose security_invoker is off reads with its owner's
+// rights, and a view the plan makes again belongs to whoever runs the plan, so
+// a reviewer compares the owner it held with that role. Only before_plan
+// records it: the statements are not followed for it.
+func TestDescribe_BeforePlanOwner(t *testing.T) {
+	definer := view("order_totals")
+	held := func(owner ...planeffect.HeldProperty) *planeffect.Held {
+		return &planeffect.Held{Exists: true, Properties: append(owner,
+			planeffect.HeldProperty{Name: "security_barrier", Value: false},
+			planeffect.HeldProperty{Name: "security_invoker", Value: false},
+		)}
+	}
+	reporting := planeffect.HeldProperty{Name: planeffect.Owner, Value: "reporting"}
+	create := &ast.CreateViewNode{Name: "order_totals", Body: "SELECT 2"}
+	tests := []struct {
+		name   string
+		target planeffect.Target
+		nodes  []ast.Node
+		units  []int
+		want   [][]planeffect.Effect
+	}{
+		{
+			name: "a view the plan drops and creates again",
+			target: ownedBy(target(definer),
+				catalog.ObjectOwner{Kind: "view", Schema: "public", Name: "order_totals", Owner: "reporting"}),
+			nodes: []ast.Node{ast.NewDropView("order_totals"), create},
+			units: []int{0, 1},
+			want: [][]planeffect.Effect{
+				{{
+					Version: planeffect.Version, Object: orderTotals, Action: planeffect.ActionDrop,
+					Properties: security(dropped(false), dropped(false)), BeforePlan: held(reporting),
+				}},
+				{{
+					Version: planeffect.Version, Object: orderTotals, Action: planeffect.ActionCreate,
+					Properties: security(created(false), created(false)), BeforePlan: held(reporting),
+				}},
+			},
+		},
+		{
+			name: "an owner row without a schema names a view of the default schema",
+			target: ownedBy(target(definer),
+				catalog.ObjectOwner{Kind: "view", Name: "order_totals", Owner: "reporting"}),
+			nodes: []ast.Node{&ast.CreateViewNode{Name: "order_totals", Body: "SELECT 2", Replace: true}},
+			units: []int{0},
+			want: [][]planeffect.Effect{{{
+				Version: planeffect.Version, Object: orderTotals, Action: planeffect.ActionReplace,
+				Properties: security(kept(false), kept(false)), BeforePlan: held(reporting),
+			}}},
+		},
+		{
+			name: "the owner of another kind of object or of another view",
+			target: ownedBy(target(definer),
+				catalog.ObjectOwner{Kind: "table", Schema: "public", Name: "order_totals", Owner: "reporting"},
+				catalog.ObjectOwner{Kind: "materialized view", Schema: "public", Name: "order_totals", Owner: "reporting"},
+				catalog.ObjectOwner{Kind: "view", Schema: "audit", Name: "order_totals", Owner: "reporting"},
+				catalog.ObjectOwner{Kind: "view", Schema: "public", Name: "order_ids", Owner: "reporting"},
+			),
+			nodes: []ast.Node{&ast.CreateViewNode{Name: "order_totals", Body: "SELECT 2", Replace: true}},
+			units: []int{0},
+			want: [][]planeffect.Effect{{{
+				Version: planeffect.Version, Object: orderTotals, Action: planeffect.ActionReplace,
+				Properties: security(kept(false), kept(false)), BeforePlan: held(),
+			}}},
+		},
+		{
+			name: "a new view has no owner before the plan",
+			target: ownedBy(target(),
+				catalog.ObjectOwner{Kind: "view", Schema: "public", Name: "order_totals", Owner: "reporting"}),
+			nodes: []ast.Node{create},
+			units: []int{0},
+			want: [][]planeffect.Effect{{{
+				Version: planeffect.Version, Object: orderTotals, Action: planeffect.ActionCreate,
+				Properties: security(created(false), created(false)), BeforePlan: &planeffect.Held{},
+			}}},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := planeffect.Describe(test.target, test.nodes, test.units)
+
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // TestEffect_JSONBeforePlan pins the shape of before_plan: exists is always
 // written, because false is what says a view is new, and a view that did not
 // exist lists no properties.
@@ -784,6 +878,13 @@ func TestEffect_JSONBeforePlan(t *testing.T) {
 				{Name: "security_invoker", Value: true},
 			}},
 			want: `"before_plan":{"exists":true,"properties":[{"name":"security_invoker","value":true}]}}`,
+		},
+		{
+			name: "a view's owner, a string beside the options",
+			beforePlan: &planeffect.Held{Exists: true, Properties: []planeffect.HeldProperty{
+				{Name: planeffect.Owner, Value: "reporting"}, {Name: "security_invoker", Value: false},
+			}},
+			want: `"before_plan":{"exists":true,"properties":[{"name":"owner","value":"reporting"},{"name":"security_invoker","value":false}]}}`,
 		},
 		{name: "a new view", beforePlan: &planeffect.Held{}, want: `"before_plan":{"exists":false}}`},
 	}

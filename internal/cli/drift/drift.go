@@ -189,6 +189,13 @@ type driftReport struct {
 	// this drift without reading any.
 	ManagedData *datamigrate.Summary  `json:"managed_data,omitempty"`
 	Diff        *difftypes.SchemaDiff `json:"diff,omitempty"`
+	// UnmatchedExclude are the exclude selectors that matched no object on
+	// either side, as written, in the order the warning on standard error names
+	// them. Such a selector left nothing out of the comparison, so an object
+	// it was written for is compared, and its differences are findings. It is
+	// absent when every selector matched and when there was none. Drift and
+	// Failed say nothing about it, and the exit code does not move.
+	UnmatchedExclude []string `json:"unmatched_exclude,omitempty"`
 	// Error is what the text and workflow formats print for a run that
 	// failed. The JSON format prints [errorkind.Failure] for that run instead
 	// of a report.
@@ -352,6 +359,7 @@ func assessDrift(
 		NotCompared:      result.NotCompared(),
 		ManagedData:      driftedManagedData(result.DataDrift),
 		Diff:             result.Diff,
+		UnmatchedExclude: result.UnmatchedExclude,
 	}
 }
 

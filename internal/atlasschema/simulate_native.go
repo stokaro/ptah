@@ -123,6 +123,7 @@ func (p ApplyRuntimePlan) planOnDev(
 	// The target's planning already reported what these write, and the
 	// operator reads it once.
 	options.Diagnostics = io.Discard
+	options.UnmatchedExclude = nil
 	options.WarnUndescribedSchemas = false
 	options.baseline = baseline
 	options.withoutData = true

@@ -485,7 +485,10 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 
 	metadataTables := revisiontable.Configured(string(set.revisionFormat), opts.migrationsTable)
 	selection := atlasschema.LiveSelection{Exclude: exclude, ExcludeSources: excludeSources, Diagnostics: cmd.ErrOrStderr()}
+	// Over the targets of an env the run warns once, after the last target,
+	// for the selectors no target matched.
 	if r.unmatched != nil {
+		selection.Diagnostics = nil
 		selection.Unmatched = r.unmatched.record(excludeSources)
 	}
 	check := driftgate.New(driftgate.Options{

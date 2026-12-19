@@ -170,6 +170,13 @@ type ApplyOptions struct {
 	// protected nothing means the plan is free to change the object the user
 	// wrote it for.
 	RefuseUnmatchedExclude bool
+	// UnmatchedExclude, when set, receives the Exclude selectors that named
+	// nothing in either state, in the order the notice or the refusal names
+	// them ([atlasfilter.ExcludeSources.Ordered]), once the selection is
+	// applied and before the refusal RefuseUnmatchedExclude asks for. A run
+	// that stops before it applies the selection never calls it. The notice and
+	// the refusal are unchanged.
+	UnmatchedExclude func(selectors []string)
 	// ValidateDesiredSchema applies a caller-selected desired-schema policy
 	// after loading and before planning. Nil accepts every modeled object.
 	ValidateDesiredSchema func(*schemamodel.Database) error
@@ -986,6 +993,9 @@ func selectApplyStates(
 	// say so instead.
 	unmatched := atlasfilter.UnmatchedAcrossStates(currentReports.Exclude, desiredReports.Exclude)
 	stored := atlasfilter.StoredSpellings(currentReports.Exclude, desiredReports.Exclude)
+	if opts.UnmatchedExclude != nil {
+		opts.UnmatchedExclude(opts.ExcludeSources.Ordered(unmatched))
+	}
 	if opts.RefuseUnmatchedExclude {
 		if err := refuseUnmatchedExclude(unmatched, opts.ExcludeSources, stored); err != nil {
 			return nil, nil, err
