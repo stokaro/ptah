@@ -408,11 +408,13 @@ reconciling SQL, and a table's declared reference rows leave with it. Any other
 difference is still reported.
 
 An excluded role is left as the database holds it, and so is what it owns. A
-view or a materialized view whose owner role a selector leaves out keeps that
-owner: a plan that drops the view and creates it again gives it back to the
-role, and the plan's `before_plan` names the role;
+view, a materialized view or a publication whose owner role a selector leaves
+out keeps that owner: a plan that drops the object and creates it again gives
+it back to the role. For a view the plan's `before_plan` names the role.
 [PostgreSQL](../../databases/postgresql/#view-and-materialized-view-owners)
-gives the rule.
+gives the rule for views, and
+[logical replication publications](../../databases/postgresql/#logical-replication-publications)
+follow it.
 
 A drop that would remove an object the selection leaves out is not planned. A
 table the desired schema does not declare stays while it holds an excluded

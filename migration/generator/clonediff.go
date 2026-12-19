@@ -4,6 +4,7 @@ package generator
 // forward diff a caller still holds has to be a different object.
 
 import (
+	"maps"
 	"slices"
 
 	"ptah.run/core/difftypes"
@@ -60,6 +61,7 @@ func cloneSchemaDiff(diff *difftypes.SchemaDiff) *difftypes.SchemaDiff {
 	clone.CurrentPartialRevokes = slices.Clone(diff.CurrentPartialRevokes)
 	clone.CurrentRoutinePrivileges = diff.CurrentRoutinePrivileges.Clone()
 	clone.CurrentOwners = slices.Clone(diff.CurrentOwners)
+	clone.CurrentSuperuser = maps.Clone(diff.CurrentSuperuser)
 	clone.DeclaredIndexes = slices.Clone(diff.DeclaredIndexes)
 	clone.DeclaredTriggers = slices.Clone(diff.DeclaredTriggers)
 	clone.RoutinesKept = slices.Clone(diff.RoutinesKept)

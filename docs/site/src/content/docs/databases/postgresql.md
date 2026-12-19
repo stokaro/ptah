@@ -3369,6 +3369,15 @@ publication. The plan rates that step as behavioral.
 Every table is written with `ONLY`, so an inheritance child does not join a
 publication that did not name it.
 
+A rebuilt publication keeps its owner. `CREATE PUBLICATION` gives the
+publication to the role that applies the plan, so where the desired schema
+names no owner, the plan gives it back to the owner the read reported with
+`ALTER PUBLICATION ... OWNER TO`. A publication the applying role owns needs no
+such statement. An exclude selector that matches the owner role, such as
+`--exclude 'replicator[type=role]'`, keeps Ptah from managing the role, and the
+publication still goes back to it. The rollback that `ptah migrations generate`
+writes gives the publication back to the same owner.
+
 A publication belongs to the database, not to a schema. Ptah reads
 publications only when the read covers every schema the database holds. A read
 narrowed by `--schemas`, or by a URL that pins `search_path`, reports none and
@@ -3397,6 +3406,14 @@ cannot give one of those an owner that is not a superuser. The server refuses
 such a statement, and when the apply runs in a transaction, the refusal rolls
 it back. Ptah creates no subscription and no replication slot. YugabyteDB and
 CockroachDB publications are not modeled.
+
+The owner of a `FOR ALL TABLES` or `TABLES IN SCHEMA` publication must be a
+superuser. When a rebuild creates such a publication and the read reports that
+its owner is not a superuser, Ptah refuses the plan before any statement runs
+and names the publication and the owner. A role the same plan makes a superuser
+counts as one. Declare an owner that is a superuser, or make the role one. When
+the read does not say whether the owner is a superuser, the plan gives the
+publication back and the server decides.
 
 A dev database replays a desired schema that declares a publication, which
 creates the publication there. The dev database cleanup drops each publication

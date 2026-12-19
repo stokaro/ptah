@@ -68,7 +68,11 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 		return nil, err
 	}
 	semantics := diff.EffectiveIdentifierSemantics(target)
-	request := featureplan.Request{Target: target, Identifiers: semantics, Capabilities: p.capabilities(), Changes: slices.Clone(diff.FeatureChanges),
+	changes, err := keepPublicationOwners(diff, diff.FeatureChanges)
+	if err != nil {
+		return nil, err
+	}
+	request := featureplan.Request{Target: target, Identifiers: semantics, Capabilities: p.capabilities(), Changes: changes,
 		DatabasePath: diff.CurrentDatabasePath,
 		Types:        p.typeContext(diff),
 		Policy:       featureplan.Policy{Statements: statements}}

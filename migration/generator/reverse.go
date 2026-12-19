@@ -4,6 +4,7 @@ package generator
 // family shares. The families themselves are in the reverse_*.go files.
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -356,6 +357,9 @@ func reverseSchemaDiffWithPrior(
 	reversed.CurrentRoutinePrivileges = diff.CurrentRoutinePrivileges
 	// The same database's owners, as the forward change leaves them.
 	reversed.CurrentOwners = ownersAfter(diff, semantics)
+	// The same roles, for a rollback that creates a publication again and
+	// gives it back to an owner it does not name.
+	reversed.CurrentSuperuser = maps.Clone(diff.CurrentSuperuser)
 	reversed.DeclaredViewLikes = withReversedOwners(reversed.DeclaredViewLikes,
 		reversed.ViewsModified, reversed.MaterializedViewsModified, semantics)
 	return reversed
