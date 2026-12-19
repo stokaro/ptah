@@ -1698,19 +1698,18 @@ func (s *exclusionState) filterRoles(roles []catalog.Role) []catalog.Role {
 	})
 }
 
-// filterObjectOwners drops an ownership row whose owner or whose object is
-// excluded.
+// filterObjectOwners drops an ownership row whose object is excluded.
 //
-// An ownership row names both ends a selector can reach: the role that owns
-// and the object owned. Keeping a row for an excluded object would say who owns
-// something this description no longer contains (stokaro/ptah#1950).
+// Keeping a row for an excluded object would say who owns something this
+// description no longer contains (stokaro/ptah#1950). Excluding the owning
+// role keeps the row: the role's own definition is removed, but the objects
+// it holds stay in the description, and the row is what lets a rebuild hand a
+// view back to its owner and records the owner the plan found
+// (stokaro/ptah#7597).
 func (s *exclusionState) filterObjectOwners(
 	owners []catalog.ObjectOwner,
 ) []catalog.ObjectOwner {
 	return keep(owners, func(owner catalog.ObjectOwner) bool {
-		if s.matches("role", owner.Owner) {
-			return false
-		}
 		return !s.matches(owner.Kind, qualifiedNameCandidates(owner.Schema, owner.Name)...)
 	})
 }
