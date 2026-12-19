@@ -370,7 +370,7 @@ func (h *hiddenText) format(dbURL string) string {
 		if password, hasPassword := parsedURL.User.Password(); hasPassword {
 			h.hidePassword(password)
 			h.name(parsedURL.User.Username())
-			return formatURLWithRedactedUserPassword(parsedURL)
+			return formatURLWithRedactedUserinfo(parsedURL)
 		}
 	}
 
@@ -679,7 +679,7 @@ func assignmentValueEnd(text string) int {
 	return len(text)
 }
 
-func formatURLWithRedactedUserPassword(parsedURL *url.URL) string {
+func formatURLWithRedactedUserinfo(parsedURL *url.URL) string {
 	displayURL := *parsedURL
 	username := displayURL.User.Username()
 	displayURL.User = nil

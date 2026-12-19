@@ -14,11 +14,12 @@
 // Requires Playwright's chromium. A contributor without it is told what to
 // install and the check skips; in CI it fails instead, because a green check
 // that measured nothing is worse than a red one.
-import { createServer } from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, extname, join, relative, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { detectBase, startBuiltSite } from './lib/built-site.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const siteRoot = join(scriptDir, '..');
@@ -155,23 +156,6 @@ const denseTableAllowlist = new Map([
   ],
 ]);
 
-const mimeTypes = {
-  '.html': 'text/html; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.ico': 'image/x-icon',
-  '.xml': 'application/xml; charset=utf-8',
-  '.txt': 'text/plain; charset=utf-8',
-  '.pagefind': 'application/octet-stream',
-};
-
 function toPosix(value) {
   return value.split(sep).join('/');
 }
@@ -201,38 +185,6 @@ function htmlRoutes(distRoot) {
   };
   walk(distRoot);
   return routes;
-}
-
-// detectBase reads the base path the site was built with. Astro prefixes every
-// asset URL with it, so a server that ignores it 404s every stylesheet and
-// silently measures unstyled pages - which look fine to an overflow check
-// because none of the layout that causes overflow has been applied.
-function detectBase(distRoot) {
-  const home = join(distRoot, 'index.html');
-  if (!existsSync(home)) return '';
-  const match = readFileSync(home, 'utf8').match(/(?:href|src)="([^"]*)\/_astro\//);
-  return match ? match[1] : '';
-}
-
-function startServer(distRoot, base) {
-  const server = createServer((request, response) => {
-    let url = decodeURIComponent((request.url ?? '/').split('?')[0]);
-    if (base && url.startsWith(base)) url = url.slice(base.length) || '/';
-    let filePath = join(distRoot, url);
-    if (existsSync(filePath) && statSync(filePath).isDirectory()) {
-      filePath = join(filePath, 'index.html');
-    }
-    if (!existsSync(filePath) || !statSync(filePath).isFile()) {
-      response.writeHead(404);
-      response.end('not found');
-      return;
-    }
-    response.writeHead(200, { 'content-type': mimeTypes[extname(filePath)] ?? 'application/octet-stream' });
-    response.end(readFileSync(filePath));
-  });
-  return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
-  });
 }
 
 // measure runs in the page. It reports the document's own horizontal overflow
@@ -1393,7 +1345,7 @@ async function main() {
         const watcher = watchStylesheets(page);
 
         // Correct base: the stylesheet resolves, so the guard stays quiet.
-        const good = await startServer(distRoot, detected);
+        const good = await startBuiltSite(distRoot, detected);
         watcher.reset();
         await page.goto(`http://127.0.0.1:${good.port}${detected}/`, { waitUntil: 'load' });
         if (watcher.failures().length > 0) {
@@ -1403,7 +1355,7 @@ async function main() {
 
         // Wrong base, which is the defect this guard exists for: the stylesheet
         // 404s and the page renders unstyled.
-        const bad = await startServer(distRoot, '');
+        const bad = await startBuiltSite(distRoot, '');
         watcher.reset();
         await page.goto(`http://127.0.0.1:${bad.port}/`, { waitUntil: 'load' });
         if (watcher.failures().length === 0) {
@@ -1446,7 +1398,7 @@ async function main() {
 
   const routes = htmlRoutes(distRoot);
   const base = detectBase(distRoot);
-  const { server, port } = await startServer(distRoot, base);
+  const { server, port } = await startBuiltSite(distRoot, base);
   let browser;
   try {
     browser = await chromium.launch();

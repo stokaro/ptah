@@ -91,8 +91,8 @@ function withoutFrontmatter(source) {
 function visibleWordCount(source) {
   const text = withoutFrontmatter(source)
     .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/<script\b[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script\b[\s\S]*?<\/script\b[^>]*>/gi, ' ')
+    .replace(/<style\b[\s\S]*?<\/style\b[^>]*>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -409,6 +409,10 @@ function selftest() {
   assert(resolveInternalRoute('/direct/apply/', '../overview/') === '/direct/overview/', 'resolves a sibling route');
   assert(resolveInternalRoute('/', './start/install/') === '/start/install/', 'resolves from the site root');
   assert(visibleWordCount('---\ntitle: Test\n---\nOne **two** [three](./x/).') === 3, 'counts visible prose');
+  // An HTML parser ends a script or a style at `</script >` and at
+  // `</script foo>` too, so the count does: the code inside is not prose.
+  assert(visibleWordCount('One <script>let a = 1;</script >two') === 2, 'skips a script whose end tag has a space');
+  assert(visibleWordCount('One <style>p { color: red; }</style foo>two') === 2, 'skips a style whose end tag has an attribute');
   assert(
     metadataProblems({
       type: 'status', audience: ['operator'], readerQuestion: 'What is measured?', goal: 'Read the evidence.',

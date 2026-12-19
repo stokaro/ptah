@@ -72,7 +72,7 @@ function withoutFrontmatter(source) {
 export function analyze(pages, { providerRepositories = declaredProviders().map((provider) => provider.repository) } = {}) {
   const providerPage = providerRepositories.map((repository) => ({
     repository,
-    pattern: new RegExp(`github\\.com/${repository.replace(/\./g, '\\.')}/(?:blob|tree)/[^/\\s)]+/docs/[^\\s)#]*\\.md\\b`),
+    pattern: new RegExp(`github\\.com/${repository.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}/(?:blob|tree)/[^/\\s)]+/docs/[^\\s)#]*\\.md\\b`),
   }));
   if (pages.length === 0) {
     return ['no documentation pages were scanned; a gate that read nothing reports the same success as one that found nothing'];

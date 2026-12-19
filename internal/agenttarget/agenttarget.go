@@ -99,7 +99,9 @@ func New(cfg Config) (*Target, error) {
 //
 // It covers the name and the URL, so that repointing a name at a different
 // database is a different target: an approval granted for the old one does not
-// carry to the new one, which is the property a session grant needs.
+// carry to the new one, which is the property a session grant needs. The URL
+// counts without its password and secret parameters, so two targets that
+// differ only by a credential share an identity.
 func (t *Target) ID() string { return t.id }
 
 // Name is the identity a caller selects by.
@@ -188,8 +190,12 @@ func (s *Set) Names() []string {
 }
 
 // identify is the immutable identity of a name pointed at a URL.
+//
+// It digests the URL as [dburldisplay.Format] shows it. The identity is
+// written to the audit record, and a fast digest over the password would let
+// anyone who reads the record test guesses at the password offline.
 func identify(name, connectionURL string) string {
-	sum := sha256.Sum256([]byte(name + "\x00" + connectionURL))
+	sum := sha256.Sum256([]byte(name + "\x00" + dburldisplay.Format(connectionURL)))
 	return "target:" + hex.EncodeToString(sum[:])[:16]
 }
 

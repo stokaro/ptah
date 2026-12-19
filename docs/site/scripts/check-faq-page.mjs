@@ -18,53 +18,15 @@
 // install; with CI=1 it fails instead, because a green check that measured
 // nothing is worse than a red one.
 
-import { createServer } from 'node:http';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, extname, join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { questionTags, tagLabels } from '../src/faq-tags.mjs';
+import { detectBase, startBuiltSite } from './lib/built-site.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const siteRoot = join(scriptDir, '..');
-
-const mimeTypes = {
-  '.html': 'text/html; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.json': 'application/json',
-  '.svg': 'image/svg+xml',
-  '.woff2': 'font/woff2',
-  '.png': 'image/png',
-  '.ico': 'image/x-icon',
-};
-
-function detectBase(distRoot) {
-  const home = join(distRoot, 'index.html');
-  if (!existsSync(home)) return '';
-  const match = readFileSync(home, 'utf8').match(/(?:href|src)="([^"]*)\/_astro\//);
-  return match ? match[1] : '';
-}
-
-function startServer(distRoot, base) {
-  const server = createServer((request, response) => {
-    let url = decodeURIComponent((request.url ?? '/').split('?')[0]);
-    if (base && url.startsWith(base)) url = url.slice(base.length) || '/';
-    let filePath = join(distRoot, url);
-    if (existsSync(filePath) && statSync(filePath).isDirectory()) filePath = join(filePath, 'index.html');
-    if (!existsSync(filePath) || !statSync(filePath).isFile()) {
-      response.writeHead(404);
-      response.end('not found');
-      return;
-    }
-    response.writeHead(200, { 'content-type': mimeTypes[extname(filePath)] ?? 'application/octet-stream' });
-    response.end(readFileSync(filePath));
-  });
-  return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
-  });
-}
 
 // What the rail owes the data: one button per tag a question carries, under the
 // label the data gives it, counting the questions behind it. Computed here
@@ -528,7 +490,7 @@ async function main() {
 
   const expected = expectedRail({ questionTags, tagLabels });
   const base = detectBase(distRoot);
-  const { server, port } = await startServer(distRoot, base);
+  const { server, port } = await startBuiltSite(distRoot, base);
   const origin = `http://127.0.0.1:${port}${base}/`;
   const browser = await chromium.launch();
   const problems = [];
