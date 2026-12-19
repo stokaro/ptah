@@ -245,6 +245,98 @@ func TestSchemaPlanJSONReportsAProtectedTableRefusal(t *testing.T) {
 	c.Assert(decodeOneDocument[atlasschema.PlanReport](c, control).Outcome, qt.Equals, atlasschema.PlanOutcomeChanges)
 }
 
+// TestSchemaPlanJSONListsTheExcludeSelectorsThatMatchedNothing reads
+// unmatched_exclude beside the warning it repeats. A program that parses the
+// document reads no standard error, so the list is the only place it learns
+// that a selector left nothing out.
+func TestSchemaPlanJSONListsTheExcludeSelectorsThatMatchedNothing(t *testing.T) {
+	tests := []struct {
+		name    string
+		synced  bool
+		exclude []string
+		outcome atlasschema.PlanOutcome
+		want    []string
+		warning string
+	}{
+		{
+			name:    "a plan with changes",
+			exclude: []string{"--exclude", "users", "--exclude", "nosuch", "--exclude", "absent"},
+			outcome: atlasschema.PlanOutcomeChanges,
+			want:    []string{"nosuch", "absent"},
+			warning: `Warning: the --exclude selection matched no objects: "nosuch", "absent".`,
+		},
+		{
+			name:    "a synced schema",
+			synced:  true,
+			exclude: []string{"--exclude", "nosuch"},
+			outcome: atlasschema.PlanOutcomeNoChanges,
+			want:    []string{"nosuch"},
+			warning: `Warning: the --exclude selection matched no objects: "nosuch".`,
+		},
+		{
+			name:    "selectors that all match",
+			exclude: []string{"--exclude", "users"},
+			outcome: atlasschema.PlanOutcomeChanges,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := newPlanFixture(c)
+			schemaFiles := map[bool]string{
+				false: f.schemaPath,
+				true:  writeSchemaSQLFile(c, f.dir, "synced.sql", "CREATE TABLE users (id INTEGER PRIMARY KEY);\n"),
+			}
+
+			stdout, stderr, err := runSchemaStreams(append([]string{"plan",
+				"--db-url", f.dbURL, "--schema-file", schemaFiles[test.synced], "--dry-run", "--json",
+			}, test.exclude...)...)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
+			report := decodeOneDocument[atlasschema.PlanReport](c, stdout)
+			c.Assert(report.Outcome, qt.Equals, test.outcome)
+			c.Assert(report.UnmatchedExclude, qt.DeepEquals, test.want)
+			c.Assert(warningLines(stderr), qt.DeepEquals, nonEmpty(test.warning))
+		})
+	}
+}
+
+// TestSchemaPlanJSONRefusedPlanListsTheExcludeSelectorsThatMatchedNothing holds
+// the list on a plan refused after the selection was applied: the refusal is
+// what the reader acts on, and the selector that matched nothing may be why.
+func TestSchemaPlanJSONRefusedPlanListsTheExcludeSelectorsThatMatchedNothing(t *testing.T) {
+	c := qt.New(t)
+	f := newRowsFixture(c)
+
+	stdout, stderr, err := runSchemaStreams("plan", "--db-url", f.dbURL, "--root-dir", f.entities,
+		"--dry-run", "--json", "--protected-table", "regions", "--exclude", "nosuch")
+
+	c.Assert(err, qt.ErrorMatches, `refusing to change protected table\(s\) regions: .*`)
+	report := decodeOneDocument[atlasschema.PlanReport](c, stdout)
+	c.Assert(report.Outcome, qt.Equals, atlasschema.PlanOutcomeRefused)
+	c.Assert(report.UnmatchedExclude, qt.DeepEquals, []string{"nosuch"})
+	c.Assert(stderr, qt.Contains, `Warning: the --exclude selection matched no objects: "nosuch".`)
+}
+
+// warningLines are the lines of stderr that begin with Warning:.
+func warningLines(stderr string) []string {
+	var lines []string
+	for line := range strings.Lines(stderr) {
+		if strings.HasPrefix(line, "Warning:") {
+			lines = append(lines, strings.TrimSuffix(line, "\n"))
+		}
+	}
+	return lines
+}
+
+// nonEmpty is line as a list, and no list for an empty line.
+func nonEmpty(line string) []string {
+	if line == "" {
+		return nil
+	}
+	return []string{line}
+}
+
 func TestSchemaPlanJSONReportsAFailure(t *testing.T) {
 	c := qt.New(t)
 	f := newPlanFixture(c)

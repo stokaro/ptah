@@ -532,6 +532,7 @@ Against a database whose password the URL gets wrong, the plan reports:
 | `plan_path` | Where `--save` or `--output` wrote the file |
 | `plan` | The plan file itself, with each statement's `sql`, `severity`, `reason` and [`effects`](../../reference/statement-effects/), the plan-level `destructive` flag, and the `name` and fingerprints that identify it |
 | `undecided` | The declared objects the comparison could not check; see [Undecided objects](#undecided-objects) |
+| `unmatched_exclude` | The exclude selectors that matched no object on either side, as written and in the order the warning on standard error names them. Such a selector left nothing out of the plan. A `refused` plan lists them too when the refusal came after the selection |
 | `command` | `schema plan` |
 | `refusal` | Why planning refused; see below |
 | `error` | The failure, for `refused` and `failed`: `message`, printed on standard error, and `kind` when the target database could not be opened or the account cannot see what the command reads there |

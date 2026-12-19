@@ -520,6 +520,13 @@ A selector the command line adds is named as `--exclude`'s, and one that
 warns and goes on, and names a selector it adds as `--drift-exclude`'s or by
 `PTAH_DRIFT_EXCLUDE`. `schema serve` does not report it.
 
+A program that reads a JSON document finds the same selectors there, in the
+order the warning names them: `unmatched_exclude` in the documents of
+`schema plan --json` and `schema drift --format json`, and
+`drift_check.unmatched_exclude` in the run document of
+`migrations up --check-drift --json`. `migrations drift --json` lists them in
+`check.unmatched_exclude`. The field is absent when every selector matched.
+
 The verbs that compare nothing do not apply the list: `schema render`,
 `schema validate`, `migrations lint`, `migrations status`, and
 `migrations up` and `migrations down` without `--check-drift` or `--plan`,

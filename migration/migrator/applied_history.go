@@ -302,6 +302,12 @@ type DriftCheck struct {
 	// Findings are the differences a drifted check found, or the objects an
 	// unable check could not compare. Each names an object, never a row.
 	Findings []DriftFinding `json:"findings,omitempty"`
+	// UnmatchedExclude are the exclude selectors that matched no object in the
+	// database or in the replayed history, as written, in the order the run's
+	// warning about them names them. Such a selector left nothing out of the
+	// comparison. It is absent when every selector matched, when the check had
+	// none, and when the check stopped before it compared.
+	UnmatchedExclude []string `json:"unmatched_exclude,omitempty"`
 }
 
 // DriftFinding is one difference between the target and its replayed history.

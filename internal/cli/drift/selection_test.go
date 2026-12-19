@@ -169,8 +169,10 @@ func TestRunDrift_ARealDifferenceBesideAnExcludedTableIsReported(t *testing.T) {
 }
 
 // TestRunDrift_AnExcludeThatMatchesNothingWarnsAndDecidesNothing covers the typo
-// in a selector: the report and the exit code are what they would be without it,
-// and standard error says the selector protected nothing.
+// in a selector: the comparison and the exit code are what they would be
+// without it, standard error says the selector protected nothing, and the
+// report lists it in unmatched_exclude for a reader that does not read
+// standard error.
 func TestRunDrift_AnExcludeThatMatchesNothingWarnsAndDecidesNothing(t *testing.T) {
 	c := qt.New(t)
 	url, schemaFile := selectionFixture(c, selectionDeclared+selectionHistoryTables, selectionDeclared)
@@ -179,9 +181,35 @@ func TestRunDrift_AnExcludeThatMatchesNothingWarnsAndDecidesNothing(t *testing.T
 	code, stdout, stderr := runDriftCommand(c, "--db-url", url, "--schema-file", schemaFile, "--format", "json",
 		"--exclude", "databasechangelogs")
 
+	got := decodeReportFields(c, stdout)
 	c.Assert(code, qt.Equals, 1)
-	c.Assert(stdout, qt.Equals, without)
+	c.Assert([]byte(got["unmatched_exclude"]), qt.JSONEquals, []string{"databasechangelogs"})
+	delete(got, "unmatched_exclude")
+	c.Assert(got, qt.DeepEquals, decodeReportFields(c, without))
 	c.Assert(stderr, qt.Equals, "Warning: the --exclude selection matched no objects: \"databasechangelogs\".\n")
+}
+
+// TestRunDrift_SelectorsThatAllMatchListNone holds unmatched_exclude out of a
+// report whose selectors each left something out.
+func TestRunDrift_SelectorsThatAllMatchListNone(t *testing.T) {
+	c := qt.New(t)
+	url, schemaFile := selectionFixture(c, selectionDeclared+selectionHistoryTables, selectionDeclared)
+
+	code, stdout, stderr := runDriftCommand(c, "--db-url", url, "--schema-file", schemaFile, "--format", "json",
+		"--exclude", "databasechangelog", "--exclude", "databasechangeloglock")
+
+	c.Assert(code, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))
+	c.Assert(decodeReportFields(c, stdout)["unmatched_exclude"], qt.IsNil)
+	c.Assert(stderr, qt.Equals, "")
+}
+
+// decodeReportFields holds the output to one JSON object and returns its
+// fields as the report wrote them.
+func decodeReportFields(c *qt.C, stdout string) map[string]json.RawMessage {
+	c.Helper()
+	var fields map[string]json.RawMessage
+	c.Assert(json.Unmarshal([]byte(stdout), &fields), qt.IsNil, qt.Commentf("stdout:\n%s", stdout))
+	return fields
 }
 
 // TestRunDrift_ARefusedSelectionIsAFailureDocument covers each refusal under

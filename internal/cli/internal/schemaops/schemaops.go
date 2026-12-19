@@ -129,6 +129,10 @@ type CompareResult struct {
 	// with no tables is a comparison that ran and found the declared rows in
 	// place, which is a different answer from one that never ran.
 	DataDrift *datamigrate.Summary
+	// UnmatchedExclude are the Exclude selectors that matched nothing on
+	// either side, in the order the warning on Diagnostics names them, and nil
+	// when every selector matched.
+	UnmatchedExclude []string
 }
 
 // NotCompared returns what the read recorded of a kind the comparison does not
@@ -255,6 +259,10 @@ func Compare(ctx context.Context, opts CompareOptions) (*CompareResult, error) {
 	// a table both flags name is not a selector that matched nothing.
 	info := conn.Info()
 	selection.Names = conn
+	var unmatched []string
+	selection.Unmatched = func(report atlasfilter.ExcludeReport) {
+		unmatched = opts.ExcludeSources.Ordered(report.Unmatched)
+	}
 	dbSchema, desired, err = selection.Apply(ctx, opts.Runtime, info, dbSchema, desired)
 	if err != nil {
 		return nil, err
@@ -307,6 +315,8 @@ func Compare(ctx context.Context, opts CompareOptions) (*CompareResult, error) {
 		Undecided:   undecided,
 		Undescribed: undescribed,
 		DataDrift:   dataDrift,
+
+		UnmatchedExclude: unmatched,
 	}, nil
 }
 

@@ -87,31 +87,37 @@ func stderrWarnings(stderr string) []string {
 // either side of the comparison draws the warning `schema drift` gives, naming
 // where it was written; one that leaves drift_scratch out draws none. Each run
 // leaves drift_scratch out, so the check is clean, the document on standard
-// output parses, and the pending migration runs.
+// output parses, and the pending migration runs. The document's drift_check
+// lists the selectors the warning names, in its order, and lists none when
+// every selector matched.
 func TestMigrateUpCheckDriftExcludeUnmatchedE2E_HappyPath(t *testing.T) {
 	tests := []struct {
-		name    string
-		project string
-		env     []string
-		args    []string
-		want    []string
+		name      string
+		project   string
+		env       []string
+		args      []string
+		want      []string
+		unmatched []string
 	}{
 		{
-			name:    "an unmatched --drift-exclude",
-			project: "exclude: [drift_scratch]\n",
-			args:    []string{"--drift-exclude", "nosuch_flag"},
-			want:    []string{`Warning: the --drift-exclude selection matched no objects: "nosuch_flag".`},
+			name:      "an unmatched --drift-exclude",
+			project:   "exclude: [drift_scratch]\n",
+			args:      []string{"--drift-exclude", "nosuch_flag"},
+			want:      []string{`Warning: the --drift-exclude selection matched no objects: "nosuch_flag".`},
+			unmatched: []string{"nosuch_flag"},
 		},
 		{
-			name:    "an unmatched PTAH_DRIFT_EXCLUDE",
-			project: "exclude: [drift_scratch]\n",
-			env:     []string{"PTAH_DRIFT_EXCLUDE=nosuch_env"},
-			want:    []string{`Warning: the exclude selection from PTAH_DRIFT_EXCLUDE matched no objects: "nosuch_env".`},
+			name:      "an unmatched PTAH_DRIFT_EXCLUDE",
+			project:   "exclude: [drift_scratch]\n",
+			env:       []string{"PTAH_DRIFT_EXCLUDE=nosuch_env"},
+			want:      []string{`Warning: the exclude selection from PTAH_DRIFT_EXCLUDE matched no objects: "nosuch_env".`},
+			unmatched: []string{"nosuch_env"},
 		},
 		{
-			name:    "an unmatched project file exclude",
-			project: "exclude: [drift_scratch, nosuch_file]\n",
-			want:    []string{`Warning: the exclude selection from ptah.yaml matched no objects: "nosuch_file".`},
+			name:      "an unmatched project file exclude",
+			project:   "exclude: [drift_scratch, nosuch_file]\n",
+			want:      []string{`Warning: the exclude selection from ptah.yaml matched no objects: "nosuch_file".`},
+			unmatched: []string{"nosuch_file"},
 		},
 		{
 			name:    "an unmatched project file exclude and an unmatched --drift-exclude",
@@ -119,6 +125,7 @@ func TestMigrateUpCheckDriftExcludeUnmatchedE2E_HappyPath(t *testing.T) {
 			args:    []string{"--drift-exclude", "drift_scratch", "--drift-exclude", "nosuch_flag"},
 			want: []string{`Warning: the exclude selection from ptah.yaml matched no objects: "nosuch_file"; ` +
 				`the --drift-exclude selection matched no objects: "nosuch_flag".`},
+			unmatched: []string{"nosuch_file", "nosuch_flag"},
 		},
 		{
 			name:    "a matching project file exclude",
@@ -141,6 +148,7 @@ func TestMigrateUpCheckDriftExcludeUnmatchedE2E_HappyPath(t *testing.T) {
 			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
 			c.Assert(stderrWarnings(got.Stderr), qt.DeepEquals, test.want, historyComment(got))
 			c.Assert(result.DriftCheck.Outcome, qt.Equals, migrator.DriftClean)
+			c.Assert(result.DriftCheck.UnmatchedExclude, qt.DeepEquals, test.unmatched)
 			c.Assert(result.Applied, qt.DeepEquals, []int64{2})
 			c.Assert(run.appliedVersion(c), qt.Equals, 2)
 		})
@@ -151,7 +159,7 @@ func TestMigrateUpCheckDriftExcludeUnmatchedE2E_HappyPath(t *testing.T) {
 // warning exists for: the selector meant to leave drift_scratch out is
 // mistyped, so it protects nothing, the table is drift and nothing runs. The
 // warning names the selector that protected nothing next to the drift it let
-// through.
+// through, and the document's drift_check lists it beside the finding.
 func TestMigrateUpCheckDriftExcludeUnmatchedE2E_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -186,6 +194,7 @@ func TestMigrateUpCheckDriftExcludeUnmatchedE2E_FailurePath(t *testing.T) {
 			c.Assert(result.DriftCheck.Findings, qt.DeepEquals, []migrator.DriftFinding{{
 				Kind: "extra_table", Object: "drift_scratch", Table: "drift_scratch", Message: "extra table drift_scratch",
 			}})
+			c.Assert(result.DriftCheck.UnmatchedExclude, qt.DeepEquals, []string{"drift_scrach"})
 			c.Assert(result.Applied, qt.HasLen, 0)
 			c.Assert(run.appliedVersion(c), qt.Equals, 1)
 		})

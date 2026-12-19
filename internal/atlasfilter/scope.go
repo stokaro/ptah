@@ -425,20 +425,12 @@ type UnmatchedExcludeError struct {
 }
 
 // Error names the selectors grouped by their source, in the order each source
-// first appears among Selectors.
+// first appears among Selectors: the order [ExcludeSources.Ordered] returns.
 func (e *UnmatchedExcludeError) Error() string {
-	var selections []string
-	grouped := make(map[string][]string)
-	for _, selector := range e.Selectors {
-		selection := e.Sources.selection(selector)
-		if _, seen := grouped[selection]; !seen {
-			selections = append(selections, selection)
-		}
-		grouped[selection] = append(grouped[selection], selector)
-	}
-	parts := make([]string, 0, len(selections))
-	for _, selection := range selections {
-		parts = append(parts, selection+" matched no "+cmp.Or(e.Among, "objects")+": "+e.quoteSelectors(grouped[selection]))
+	groups := e.Sources.groups(e.Selectors)
+	parts := make([]string, 0, len(groups))
+	for _, group := range groups {
+		parts = append(parts, group.selection+" matched no "+cmp.Or(e.Among, "objects")+": "+e.quoteSelectors(group.selectors))
 	}
 	return strings.Join(parts, "; ")
 }
@@ -490,6 +482,45 @@ func (s ExcludeSources) Add(source string, values ...string) {
 			s[selector] = source
 		}
 	}
+}
+
+// Ordered returns selectors in the order a message about them names them:
+// grouped by the source s maps each one to, the groups in the order each
+// source first appears among selectors, and each group in the order of
+// selectors. [UnmatchedExcludeError.Error] quotes them in this order, so a
+// document that lists them beside that warning lists them as the warning reads.
+// It returns nil for no selectors.
+func (s ExcludeSources) Ordered(selectors []string) []string {
+	var ordered []string
+	for _, group := range s.groups(selectors) {
+		ordered = append(ordered, group.selectors...)
+	}
+	return ordered
+}
+
+// sourceGroup is the selectors one source contributed, under the phrase that
+// names the source.
+type sourceGroup struct {
+	selection string
+	selectors []string
+}
+
+// groups splits selectors by source, the groups in the order each source
+// first appears among selectors.
+func (s ExcludeSources) groups(selectors []string) []sourceGroup {
+	var groups []sourceGroup
+	index := make(map[string]int)
+	for _, selector := range selectors {
+		selection := s.selection(selector)
+		at, seen := index[selection]
+		if !seen {
+			at = len(groups)
+			index[selection] = at
+			groups = append(groups, sourceGroup{selection: selection})
+		}
+		groups[at].selectors = append(groups[at].selectors, selector)
+	}
+	return groups
 }
 
 // selection is the phrase that names the source of selector: the flag's own

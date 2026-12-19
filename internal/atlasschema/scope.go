@@ -43,10 +43,14 @@ type LiveSelection struct {
 	// nothing on either side. Nil writes no warning.
 	Diagnostics io.Writer
 	// Unmatched, when set, receives the Exclude selectors that matched nothing
-	// on either side, in place of the warning on Diagnostics. A run over
-	// several targets collects one report per target and warns once, for the
-	// selectors no target matched, since a selector that matched on one
-	// target took effect ([atlasfilter.UnmatchedAcrossStates]).
+	// on either side, once the selection is applied, whether or not
+	// Diagnostics is set. A command lists them in the document it prints, in
+	// the order the warning names them ([atlasfilter.ExcludeSources.Ordered]).
+	// A run over several targets leaves Diagnostics nil, collects one report
+	// per target and warns once, for the selectors no target matched, since a
+	// selector that matched on one target took effect
+	// ([atlasfilter.UnmatchedAcrossStates]). A selection with no selector
+	// never calls it.
 	Unmatched func(atlasfilter.ExcludeReport)
 	// Names is the connection to the target, which answers how its catalog
 	// compares the names the selectors meet, on a target whose catalog
@@ -159,9 +163,8 @@ func (s LiveSelection) applyCounted(
 	}
 	if s.Unmatched != nil {
 		s.Unmatched(unmatched)
-	} else {
-		reportUnmatchedExclude(s.Diagnostics, unmatched.Unmatched, s.ExcludeSources, unmatched.Stored)
 	}
+	reportUnmatchedExclude(s.Diagnostics, unmatched.Unmatched, s.ExcludeSources, unmatched.Stored)
 	if emptySelection(scoped.currentErr) && emptySelection(scoped.desiredErr) && on.empty == refuseEmpty {
 		return nil, nil, scoped.currentErr
 	}

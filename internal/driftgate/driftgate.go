@@ -31,6 +31,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/engine"
+	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/backslashmode"
 	"ptah.run/internal/planstyle"
@@ -225,6 +226,9 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 	}
 
 	info := c.opts.Conn.Info()
+	// The selectors that matched nothing join the check whatever it finds, so
+	// a drifted or an undecided check says which exclusion left nothing out.
+	var unmatched []string
 	result, err := shadow.VerifyApplied(c.opts.Selection.ReadContext(ctx, c.opts.Runtime.Selections()), shadow.AppliedVerifyOptions{
 		Runtime:           c.opts.Runtime,
 		ShadowDatabaseURL: c.opts.ShadowURL,
@@ -234,11 +238,12 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 		Dialect:           info.Dialect,
 		Capabilities:      info.Capabilities,
 		MetadataTables:    c.opts.MetadataTables,
-		Scope:             c.scope(),
+		Scope:             c.scope(&unmatched),
 		ConnectTimeout:    c.opts.ConnectTimeout,
 		Trust:             c.opts.Trust,
 		MigrationsEngine:  c.opts.MigrationsEngine,
 	})
+	check.UnmatchedExclude = unmatched
 	if err != nil {
 		check.Outcome, check.Stage, check.Reason, check.Message = migrator.DriftUnable, "shadow", "verification_error", err.Error()
 		if verification, ok := errors.AsType[*shadow.VerificationError](err); ok {
@@ -287,8 +292,10 @@ func Reconcile(ctx context.Context, runtime *engine.Runtime, info catalog.Server
 
 // scope applies the selection to both sides of the comparison, the way
 // `schema diff --exclude` does, and warns about a selector that matched
-// nothing on either side.
-func (c *Check) scope() func(
+// nothing on either side. It stores those selectors in unmatched, in the order
+// the warning names them, and still hands the report to the selection's own
+// [atlasschema.LiveSelection.Unmatched].
+func (c *Check) scope(unmatched *[]string) func(
 	context.Context, *catalog.Database, *schemamodel.Database,
 ) (*catalog.Database, *schemamodel.Database, error) {
 	if len(c.opts.Selection.Exclude) == 0 {
@@ -297,6 +304,13 @@ func (c *Check) scope() func(
 	info := c.opts.Conn.Info()
 	selection := c.opts.Selection
 	selection.Names = c.opts.Conn
+	forward := selection.Unmatched
+	selection.Unmatched = func(report atlasfilter.ExcludeReport) {
+		*unmatched = selection.ExcludeSources.Ordered(report.Unmatched)
+		if forward != nil {
+			forward(report)
+		}
+	}
 	return func(ctx context.Context, target *catalog.Database, replayed *schemamodel.Database) (*catalog.Database, *schemamodel.Database, error) {
 		return selection.Apply(ctx, c.opts.Runtime, info, target, replayed)
 	}

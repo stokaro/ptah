@@ -469,12 +469,15 @@ objects out of the check too, and `--drift-exclude` adds to it.
 
 A selector that matches no object in the database or in the replayed history
 protects nothing, so a mistyped name leaves its table in the check. The check
-warns on standard error, naming where the selector was written, and goes on;
-the `--json` document on standard output is unchanged:
+warns on standard error, naming where the selector was written, and goes on:
 
 ```text
 Warning: the --drift-exclude selection matched no objects: "audit_log".
 ```
+
+With `--json`, `drift_check.unmatched_exclude` lists the same selectors, as
+written and in the order the warning names them. The outcome and the exit
+status do not change.
 
 The lock keeps a cooperating runner from moving the history between the check
 and the apply; DDL from a session that does not take it can still land after
@@ -485,7 +488,8 @@ lock, since a dry run takes none, and changes nothing on the target.
 With `--json`, the run document carries the result in `drift_check`. Its
 `outcome` is `clean`, `drifted` or `unable`; `replayed` lists the versions the
 check replayed, `replayed_repeatables` the identities of the repeatable
-migrations it replayed after them, `findings` the differences, and an `unable`
+migrations it replayed after them, `findings` the differences,
+`unmatched_exclude` the exclude selectors that matched nothing, and an `unable`
 check names its `stage` and `reason`:
 
 ```json

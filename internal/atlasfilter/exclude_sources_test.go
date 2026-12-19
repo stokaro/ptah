@@ -101,3 +101,58 @@ func TestReportUnmatched_NamesTheSourceOfEachSelector(t *testing.T) {
 
 	c.Assert(out.String(), qt.Equals, "Warning: the exclude selection from ptah.yaml matched no objects: \"nothing_here\".\n")
 }
+
+// TestExcludeSources_Ordered holds the order a document lists the selectors
+// that matched nothing in to the order the warning names them, so a reader of
+// both reads one list. The warning groups the selectors by source, so a
+// selector written after one of another source moves up to its group.
+func TestExcludeSources_Ordered(t *testing.T) {
+	tests := []struct {
+		name      string
+		sources   []sourcedValues
+		selectors []string
+		want      []string
+	}{
+		{
+			name: "each source in the order it first appears",
+			sources: []sourcedValues{
+				{source: "config/atlas.hcl", values: []string{"from_file", "other_file"}},
+				{source: "--exclude", values: []string{"from_flag"}},
+			},
+			selectors: []string{"from_file", "from_flag", "other_file"},
+			want:      []string{"from_file", "other_file", "from_flag"},
+		},
+		{
+			name:      "a selector no source names joins the --exclude selectors",
+			sources:   []sourcedValues{{source: "ptah.yaml", values: []string{"listed"}}},
+			selectors: []string{"unlisted", "listed", "also_unlisted"},
+			want:      []string{"unlisted", "also_unlisted", "listed"},
+		},
+		{
+			name:      "one source keeps the order of the selectors",
+			sources:   []sourcedValues{{source: "PTAH_EXCLUDE", values: []string{"second, first"}}},
+			selectors: []string{"second", "first"},
+			want:      []string{"second", "first"},
+		},
+		{
+			name:      "no selectors",
+			sources:   []sourcedValues{{source: "ptah.yaml", values: []string{"listed"}}},
+			selectors: nil,
+			want:      nil,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			sources := atlasfilter.ExcludeSources{}
+			for _, source := range test.sources {
+				sources.Add(source.source, source.values...)
+			}
+
+			got := sources.Ordered(test.selectors)
+
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
