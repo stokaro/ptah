@@ -102,3 +102,41 @@ func TestSchemaApplyKeepsAnOwnerAnExcludeSelectorMatchesE2E(t *testing.T) {
 		})
 	}
 }
+
+// excludedOwnerDockerDevURL is the dev database the rehearsal below runs on: a
+// server Ptah starts, which holds none of the target's roles until the
+// rehearsal gives it the ones the plan names.
+const excludedOwnerDockerDevURL = "docker://postgres/16-alpine/ptahexcludedowner"
+
+// TestSchemaApplyRehearsesTheOwnerAnExcludeSelectorMatchesE2E applies the same
+// rebuild with an exclude selector that matches {other}, after a rehearsal on a
+// dev database Ptah starts. The plan gives my_docs and "Doc Totals" back to
+// {other}, so the rehearsal needs {other} on the dev server: the selector
+// keeps Ptah from managing the role and leaves it a role of the target, which
+// the dev server is given as it is given any other role the plan names.
+// Without it the rehearsal fails on a role the dev server does not hold, and
+// the plan is not applied.
+func TestSchemaApplyRehearsesTheOwnerAnExcludeSelectorMatchesE2E(t *testing.T) {
+	c := qt.New(t)
+	engine := viewOwnerEngines[0]
+	applier := newViewOwnerApplier(c, engine)
+	target := newViewOwnerTarget(c, engine, applier.statements(slices.Concat(viewOwnerApplierGrants, excludedOwnerHeld))...)
+	held := target.owners(c)
+	objects := target.objectIDs(c)
+	schema := filepath.Join(c.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(schema, []byte(target.expand(excludedOwnerSchema)), 0o600), qt.IsNil)
+
+	applied := runPtahIn(c, "schema", "apply", "--db-url", applier.url(c, target), "--schema-file", schema,
+		"--exclude", target.expand("{other}[type=role]"), "--dev-url", excludedOwnerDockerDevURL, "--auto-approve", "--json")
+
+	assertRunExited(c, applied, 0)
+	var apply beforePlanDocument
+	c.Assert(json.Unmarshal([]byte(applied.Stdout), &apply), qt.IsNil, qt.Commentf("%s", applied.Stdout))
+	c.Assert(apply.Outcome, qt.Equals, "applied")
+	c.Assert(held, qt.DeepEquals, target.ownersWant("Doc Totals={other}", "my_docs={other}"))
+	rebuilt := target.objectIDs(c)
+	c.Assert(rebuilt, qt.HasLen, 2)
+	c.Assert(rebuilt[0], qt.Not(qt.Equals), objects[0])
+	c.Assert(rebuilt[1], qt.Not(qt.Equals), objects[1])
+	c.Assert(target.owners(c), qt.DeepEquals, held, qt.Commentf("%s", applied.Stdout))
+}

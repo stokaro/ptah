@@ -110,7 +110,7 @@ type Database struct {
 	// They are observations, never declarations. A comparison reads the
 	// owner of a view or a materialized view here only where the desired
 	// schema declares one for it, and a plan that drops and creates such an
-	// object again reads here the owner to give it back, and in
+	// object again reads the owner to give it back here and in
 	// ObjectOwnersOutOfScope. Nothing turns a row into a declared owner or a
 	// declared role: an inspect writes no owner, and treating ownership as
 	// part of the description is what made an inspect describe the
@@ -213,8 +213,10 @@ type Database struct {
 	RoutinePrivileges RoutinePrivileges `json:"-"`
 
 	// RolesOutOfScope lists roles that exist on the server but that this
-	// description deliberately does not define, because nothing in the
-	// schemas being read refers to them.
+	// description deliberately does not define: nothing in the schemas being
+	// read refers to them, or a selection took them out. An exclude selector
+	// that matches a role, and an include selection that leaves one out, move
+	// it from Roles to here.
 	//
 	// PostgreSQL roles belong to the cluster rather than to one database, so
 	// "the reader did not describe this role" and "this role does not exist"

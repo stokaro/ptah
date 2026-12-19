@@ -259,7 +259,7 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 	filtered.Functions = s.filterFunctions(filtered.Functions)
 	filtered.Triggers = s.filterTriggers(filtered.Triggers)
 	filtered.RLSPolicies = s.filterRLSPolicies(filtered.RLSPolicies)
-	filtered.Roles = s.filterRoles(filtered.Roles)
+	filtered.Roles, filtered.RolesOutOfScope = s.filterRoles(filtered.Roles, filtered.RolesOutOfScope)
 	filtered.RoleMemberships = s.filterRoleMemberships(filtered.RoleMemberships)
 	filtered.WideAccess = s.filterWideAccess(filtered.WideAccess)
 	filtered.WideGrants = s.filterWideGrants(filtered.WideGrants)
@@ -1692,10 +1692,27 @@ func (s *exclusionState) filterRLSPolicies(policies []catalog.RLSPolicy) []catal
 	})
 }
 
-func (s *exclusionState) filterRoles(roles []catalog.Role) []catalog.Role {
-	return keep(roles, func(role catalog.Role) bool {
-		return !s.matches("role", role.Name)
+// filterRoles drops an excluded role from the description and records it in
+// outOfScope: kept is the roles that stay, and rolesOutOfScope outOfScope and
+// the roles an exclusion took out.
+//
+// Excluding a role keeps Ptah from creating, altering or dropping it, and the
+// server still holds it. [catalog.Database.Roles] and
+// [catalog.Database.RolesOutOfScope] together answer whether a role exists,
+// so a role leaves the first for the second rather than leaving both: a plan
+// gives a view back to the role that owns it, an excluded one included (see
+// [exclusionState.filterObjectOwners]), and a rehearsal on a dev server the
+// run starts gives that server each role of the target the plan names.
+func (s *exclusionState) filterRoles(roles, outOfScope []catalog.Role) (kept, rolesOutOfScope []catalog.Role) {
+	rolesOutOfScope = outOfScope
+	kept = keep(roles, func(role catalog.Role) bool {
+		excluded := s.matches("role", role.Name)
+		if excluded {
+			rolesOutOfScope = append(rolesOutOfScope, role)
+		}
+		return !excluded
 	})
+	return kept, rolesOutOfScope
 }
 
 // filterObjectOwners drops an ownership row whose object is excluded, and

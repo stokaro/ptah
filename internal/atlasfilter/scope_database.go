@@ -116,11 +116,15 @@ func (s *scopeSelection) projectDatabaseTopLevel(
 	out.Grants = keep(db.Grants, func(grant catalog.Grant) bool {
 		return s.databaseGrantSelected(out, keptTables, columnSequences, grant)
 	})
+	// A role the selection leaves out is still on the server, so it moves to
+	// RolesOutOfScope; see [exclusionState.filterRoles].
 	out.Roles = keep(db.Roles, func(role catalog.Role) bool {
-		if s.selectedNames(typeList("role"), role.Name) {
-			return true
+		kept := s.selectedNames(typeList("role"), role.Name) ||
+			slices.Contains(featureRoles, role.Name) || databaseGrantRoleReferenced(out.Grants, role.Name)
+		if !kept {
+			out.RolesOutOfScope = append(out.RolesOutOfScope, role)
 		}
-		return slices.Contains(featureRoles, role.Name) || databaseGrantRoleReferenced(out.Grants, role.Name)
+		return kept
 	})
 }
 

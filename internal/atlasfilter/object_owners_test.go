@@ -46,9 +46,9 @@ func excludeOwned(c *qt.C, held *catalog.Database, exclude ...string) *catalog.D
 
 // TestScopeDatabase_KeepsTheOwnerOfAnExcludedRole_HappyPath excludes roles and
 // views from ownedViews. A row whose role a selector matches leaves
-// ObjectOwners for ObjectOwnersOutOfScope, and the role leaves Roles. A row
-// whose object a selector matches leaves both lists, as the object leaves the
-// description.
+// ObjectOwners for ObjectOwnersOutOfScope, and the role leaves Roles for
+// RolesOutOfScope, since the server still holds it. A row whose object a
+// selector matches leaves both lists, as the object leaves the description.
 func TestScopeDatabase_KeepsTheOwnerOfAnExcludedRole_HappyPath(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -56,24 +56,26 @@ func TestScopeDatabase_KeepsTheOwnerOfAnExcludedRole_HappyPath(t *testing.T) {
 		owners     []catalog.ObjectOwner
 		outOfScope []catalog.ObjectOwner
 		roles      []catalog.Role
+		// rolesOutOfScope are the roles the selection took out.
+		rolesOutOfScope []catalog.Role
 	}{
 		{
 			name:    "the owning role by name",
 			exclude: []string{"reporting[type=role]"},
 			owners:  []catalog.ObjectOwner{draftsOwner}, outOfScope: []catalog.ObjectOwner{recentOwner, totalsOwner},
-			roles: []catalog.Role{{Name: "app"}},
+			roles: []catalog.Role{{Name: "app"}}, rolesOutOfScope: []catalog.Role{{Name: "reporting"}},
 		},
 		{
 			name:    "every role",
 			exclude: []string{"*[type=role]"},
-			owners:  []catalog.ObjectOwner{}, outOfScope: []catalog.ObjectOwner{recentOwner, draftsOwner, totalsOwner},
-			roles: []catalog.Role{},
+			owners:  make([]catalog.ObjectOwner, 0), outOfScope: []catalog.ObjectOwner{recentOwner, draftsOwner, totalsOwner},
+			roles: make([]catalog.Role, 0), rolesOutOfScope: []catalog.Role{{Name: "reporting"}, {Name: "app"}},
 		},
 		{
 			name:    "the owning role and a view it owns",
 			exclude: []string{"reporting[type=role]", "recent"},
 			owners:  []catalog.ObjectOwner{draftsOwner}, outOfScope: []catalog.ObjectOwner{totalsOwner},
-			roles: []catalog.Role{{Name: "app"}},
+			roles: []catalog.Role{{Name: "app"}}, rolesOutOfScope: []catalog.Role{{Name: "reporting"}},
 		},
 		{
 			name:    "a view alone",
@@ -91,6 +93,7 @@ func TestScopeDatabase_KeepsTheOwnerOfAnExcludedRole_HappyPath(t *testing.T) {
 			c.Assert(got.ObjectOwners, qt.DeepEquals, test.owners)
 			c.Assert(got.ObjectOwnersOutOfScope, qt.DeepEquals, test.outOfScope)
 			c.Assert(got.Roles, qt.DeepEquals, test.roles)
+			c.Assert(got.RolesOutOfScope, qt.DeepEquals, test.rolesOutOfScope)
 		})
 	}
 }
@@ -109,7 +112,7 @@ func TestScopeDatabase_KeepsWhatAnEarlierFilterMovedOutOfScope_HappyPath(t *test
 		{
 			name:    "another role",
 			exclude: []string{"app[type=role]"},
-			owners:  []catalog.ObjectOwner{}, outOfScope: []catalog.ObjectOwner{recentOwner, totalsOwner, draftsOwner},
+			owners:  make([]catalog.ObjectOwner, 0), outOfScope: []catalog.ObjectOwner{recentOwner, totalsOwner, draftsOwner},
 		},
 		{
 			name:    "a view the excluded role owns",
@@ -133,18 +136,21 @@ func TestScopeDatabase_KeepsWhatAnEarlierFilterMovedOutOfScope_HappyPath(t *test
 
 // TestScopeDatabaseReport_AsksTheRoleOfAnOwnerOutOfScope_HappyPath filters a
 // read an exclusion of reporting already narrowed, with the same selector. The
-// role is no longer in the description, and the rows naming it are out of
-// scope; the selector still names a role the database holds, so the report
-// does not call it unmatched, as it does not for a role out of scope.
+// read lists reporting in neither role list, as a PostgreSQL read leaves out
+// the bootstrap superuser, so only the rows naming it say the database holds
+// it. They are out of scope after the first filter, and the selector still
+// names a role the database holds, so the report does not call it unmatched.
 func TestScopeDatabaseReport_AsksTheRoleOfAnOwnerOutOfScope_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	narrowed := excludeOwned(c, ownedViews(), "reporting[type=role]")
+	read := ownedViews()
+	read.Roles = []catalog.Role{{Name: "app"}}
+	narrowed := excludeOwned(c, read, "reporting[type=role]")
 
 	_, report, err := atlasfilter.ScopeDatabaseReport(narrowed, atlasfilter.Scope{
 		Selections: ownerSelections(), Dialect: platform.Postgres, DefaultSchema: "public", Exclude: []string{"reporting[type=role]"},
 	})
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(narrowed.Roles, qt.DeepEquals, []catalog.Role{{Name: "app"}})
+	c.Assert(narrowed.RolesOutOfScope, qt.IsNil)
 	c.Assert(report.Unmatched, qt.IsNil)
 }

@@ -25,6 +25,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/devseed"
@@ -355,6 +356,47 @@ func TestSeedBaseline_CreatesARoleTheStatementsNameOnAServerTheRunOwns(t *testin
 			c.Assert(err, qt.IsNil)
 			c.Assert(executor.executed, qt.DeepEquals, test.wantSent)
 			c.Assert(added, qt.DeepEquals, test.wantAdded)
+		})
+	}
+}
+
+// TestSeedBaseline_CreatesAnOwnerRoleASelectionLeavesOut writes the role a
+// plan gives a view back to on a server the run owns, when a selection took
+// that role out of the compared state: an exclude selector that matches it, or
+// an include selector that names something else. The selection keeps Ptah from
+// managing the role, and the target still holds it, so the rehearsal needs it
+// as it needs a role the read left out of scope (stokaro/ptah#7597).
+func TestSeedBaseline_CreatesAnOwnerRoleASelectionLeavesOut(t *testing.T) {
+	tests := []struct {
+		name             string
+		exclude, include []string
+	}{
+		{name: "an exclude selector that names the role", exclude: []string{"reporting[type=role]"}},
+		{name: "an exclude selector for every role", exclude: []string{"*[type=role]"}},
+		{name: "an include selector for the table", include: []string{"tasks"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			read := &catalog.Database{
+				Tables: []catalog.Table{{Name: "tasks"}},
+				Roles:  []catalog.Role{{Name: "reporting"}},
+			}
+			current := must.Must(atlasfilter.ScopeDatabase(read, atlasfilter.Scope{
+				Selections: must.Must(builtin.New()).Selections(), Dialect: "postgres", DefaultSchema: "public",
+				Exclude: test.exclude, Include: test.include,
+			}))
+			executor := &recordingExecutor{}
+			outside := rehearsalOutside{
+				target:   targetHolding(&catalog.Database{}),
+				executed: []string{`ALTER VIEW "public"."tasks_report" OWNER TO "reporting"`},
+			}
+
+			added, err := seedBaseline(c.Context(), ownedDevOf(c, executor, []string{"postgres"}), current, nil, outside, roleRender)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(executor.executed, qt.DeepEquals, []string{"CREATE ROLE reporting", "CREATE TABLE tasks (id integer)"})
+			c.Assert(added, qt.DeepEquals, []devseed.Object{{Kind: "role", Name: "reporting"}})
 		})
 	}
 }
