@@ -130,3 +130,21 @@ func TestScopeDatabase_KeepsWhatAnEarlierFilterMovedOutOfScope_HappyPath(t *test
 		})
 	}
 }
+
+// TestScopeDatabaseReport_AsksTheRoleOfAnOwnerOutOfScope_HappyPath filters a
+// read an exclusion of reporting already narrowed, with the same selector. The
+// role is no longer in the description, and the rows naming it are out of
+// scope; the selector still names a role the database holds, so the report
+// does not call it unmatched, as it does not for a role out of scope.
+func TestScopeDatabaseReport_AsksTheRoleOfAnOwnerOutOfScope_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	narrowed := excludeOwned(c, ownedViews(), "reporting[type=role]")
+
+	_, report, err := atlasfilter.ScopeDatabaseReport(narrowed, atlasfilter.Scope{
+		Selections: ownerSelections(), Dialect: platform.Postgres, DefaultSchema: "public", Exclude: []string{"reporting[type=role]"},
+	})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(narrowed.Roles, qt.DeepEquals, []catalog.Role{{Name: "app"}})
+	c.Assert(report.Unmatched, qt.IsNil)
+}

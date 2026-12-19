@@ -2139,6 +2139,13 @@ role's privileges as before. A check that has only the SQL text, such as
 gives the reason of a change of owner. The rollback `ptah migrations generate`
 writes gives each view the owner it had before the migration.
 
+An exclude selector that matches the owner role, such as
+`--exclude '*[type=role]'` or `roles = false` in the `schema.mode` block of an
+`atlas.hcl` environment, keeps Ptah from creating, altering or dropping the
+role. The view is still the role's, so
+the plan gives it back the same way, the rollback does too, and a declared
+owner the role already is plans no change.
+
 A rehearsal on a dev database runs the same plan, so the dev server needs the
 roles the plan names, and a role belongs to a server rather than to a database.
 A `docker://` dev database starts with the target's roles the plan names, so a

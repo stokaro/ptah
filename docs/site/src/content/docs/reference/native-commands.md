@@ -407,6 +407,13 @@ An excluded object leaves the exit code, the findings, the inventory and the
 reconciling SQL, and a table's declared reference rows leave with it. Any other
 difference is still reported.
 
+An excluded role is left as the database holds it, and so is what it owns. A
+view or a materialized view whose owner role a selector leaves out keeps that
+owner: a plan that drops the view and creates it again gives it back to the
+role, and the plan's `before_plan` names the role;
+[PostgreSQL](../../databases/postgresql/#view-and-materialized-view-owners)
+gives the rule.
+
 A drop that would remove an object the selection leaves out is not planned. A
 table the desired schema does not declare stays while it holds an excluded
 column, index, constraint or trigger, and a MySQL or MariaDB database stays
