@@ -377,7 +377,7 @@ jobs:
       # holds it, tar fails with "Text file busy" and the job has to run again
       # from the start.
       - name: Golint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m
           version: v2.16.0
@@ -390,7 +390,7 @@ jobs:
       # scripts/check-go-module-lint-coverage.sh fails when a tag the tree uses
       # is missing from these arguments.
       - name: Golint (tagged contour)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m --build-tags=integration,observability
           install-mode: none
@@ -405,98 +405,98 @@ jobs:
       # Every nested module is checked in both contours, including modules
       # whose current source does not contain an opt-in build tag.
       - name: Golint (gorm example)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m
           install-mode: none
           working-directory: examples/orm-loaders/gorm
 
       - name: Golint (gorm example, tagged contour)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m --build-tags=integration,observability
           install-mode: none
           working-directory: examples/orm-loaders/gorm
 
       - name: Golint (minimal provider example)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m
           install-mode: none
           working-directory: examples/minimal-provider
 
       - name: Golint (minimal provider example, tagged contour)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m --build-tags=integration,observability
           install-mode: none
           working-directory: examples/minimal-provider
 
       - name: Golint (gorm shared-pool example)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m
           install-mode: none
           working-directory: examples/gorm-shared-pool
 
       - name: Golint (gorm shared-pool example, tagged contour)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m --build-tags=integration,observability
           install-mode: none
           working-directory: examples/gorm-shared-pool
 
       - name: Golint (documentation source fixture)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m
           install-mode: none
           working-directory: docs/site/fixtures/source-equivalence
 
       - name: Golint (documentation source fixture, tagged contour)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m --build-tags=integration,observability
           install-mode: none
           working-directory: docs/site/fixtures/source-equivalence
 
       - name: Golint (provider SDK)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m
           install-mode: none
           working-directory: provider-sdk
 
       - name: Golint (provider SDK, tagged contour)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m --build-tags=integration,observability
           install-mode: none
           working-directory: provider-sdk
 
       - name: Golint (independent provider fixture)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m
           install-mode: none
           working-directory: provider-sdk/testdata/fixture
 
       - name: Golint (independent provider fixture, tagged contour)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m --build-tags=integration,observability
           install-mode: none
           working-directory: provider-sdk/testdata/fixture
 
       - name: Golint (SQL syntax module)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m
           install-mode: none
           working-directory: sqlsyntax
 
       - name: Golint (SQL syntax module, tagged contour)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m --build-tags=integration,observability
           install-mode: none
@@ -644,7 +644,7 @@ jobs:
       # Golint step runs that binary with install-mode: none, as in the Ubuntu
       # job.
       - name: Golint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m
           version: v2.16.0
@@ -656,7 +656,7 @@ jobs:
       # a tagged file is outside the default build. This run reads the tagged
       # files as Windows compiles them, which neither Ubuntu run can.
       - name: Golint (tagged contour)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m --build-tags=integration,observability
           install-mode: none
@@ -672,7 +672,7 @@ jobs:
       # Every nested module is checked in both contours, including modules
       # whose current source does not contain an opt-in build tag.
       - name: Golint (gorm example)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m
           install-mode: none
@@ -680,7 +680,7 @@ jobs:
           working-directory: examples/orm-loaders/gorm
 
       - name: Golint (gorm example, tagged contour)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m --build-tags=integration,observability
           install-mode: none
@@ -688,7 +688,7 @@ jobs:
           working-directory: examples/orm-loaders/gorm
 
       - name: Golint (minimal provider example)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m
           install-mode: none
@@ -696,7 +696,7 @@ jobs:
           working-directory: examples/minimal-provider
 
       - name: Golint (minimal provider example, tagged contour)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m --build-tags=integration,observability
           install-mode: none
@@ -704,7 +704,7 @@ jobs:
           working-directory: examples/minimal-provider
 
       - name: Golint (gorm shared-pool example)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m
           install-mode: none
@@ -712,7 +712,7 @@ jobs:
           working-directory: examples/gorm-shared-pool
 
       - name: Golint (gorm shared-pool example, tagged contour)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m --build-tags=integration,observability
           install-mode: none
@@ -720,7 +720,7 @@ jobs:
           working-directory: examples/gorm-shared-pool
 
       - name: Golint (documentation source fixture)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m
           install-mode: none
@@ -728,7 +728,7 @@ jobs:
           working-directory: docs/site/fixtures/source-equivalence
 
       - name: Golint (documentation source fixture, tagged contour)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m --build-tags=integration,observability
           install-mode: none
@@ -736,7 +736,7 @@ jobs:
           working-directory: docs/site/fixtures/source-equivalence
 
       - name: Golint (provider SDK)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m
           install-mode: none
@@ -744,7 +744,7 @@ jobs:
           working-directory: provider-sdk
 
       - name: Golint (provider SDK, tagged contour)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m --build-tags=integration,observability
           install-mode: none
@@ -752,7 +752,7 @@ jobs:
           working-directory: provider-sdk
 
       - name: Golint (independent provider fixture)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m
           install-mode: none
@@ -760,7 +760,7 @@ jobs:
           working-directory: provider-sdk/testdata/fixture
 
       - name: Golint (independent provider fixture, tagged contour)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m --build-tags=integration,observability
           install-mode: none
@@ -768,7 +768,7 @@ jobs:
           working-directory: provider-sdk/testdata/fixture
 
       - name: Golint (SQL syntax module)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m
           install-mode: none
@@ -776,7 +776,7 @@ jobs:
           working-directory: sqlsyntax
 
       - name: Golint (SQL syntax module, tagged contour)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           args: --timeout=30m --build-tags=integration,observability
           install-mode: none
