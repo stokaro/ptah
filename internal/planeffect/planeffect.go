@@ -11,9 +11,10 @@
 //
 // It describes the views of a target that keeps view options, and their
 // security options, and the views of a target whose views run with their
-// definer's or their invoker's privileges, and that mode. A statement it does
-// not cover carries no effect, which says nothing about what the statement
-// changes.
+// definer's or their invoker's privileges, and that mode. What a view held when
+// the plan started includes its owner, where the read reports one. A statement
+// it does not cover carries no effect, which says nothing about what the
+// statement changes.
 package planeffect
 
 import (
@@ -25,6 +26,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/mysqlviewsecurity"
+	"ptah.run/internal/objectowner"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/viewoptions"
 )
@@ -66,8 +68,9 @@ type Held struct {
 	// exclusions, so a view outside them reads as absent.
 	Exists bool `json:"exists"`
 	// Properties are the values the object held then of the properties the
-	// effect reports, sorted by name. It is empty when the object did not
-	// exist then. A property it does not list is not described.
+	// effect reports, and of [Owner] where the catalog reports it, sorted by
+	// name. It is empty when the object did not exist then. A property it
+	// does not list is not described.
 	Properties []HeldProperty `json:"properties,omitempty"`
 }
 
@@ -118,6 +121,19 @@ const (
 // privileges the view runs with: its SQL SECURITY mode. A refused plan names
 // the mode by the same name.
 const SQLSecurity = mysqlviewsecurity.Name
+
+// Owner names the property of a view that says which role owns it, as the
+// catalog the plan read reports it, such as PostgreSQL's pg_class.relowner.
+// Its value is a string, the role's name as the server stores it. A view whose
+// security_invoker is off reads its tables with its owner's privileges, so
+// the owner decides what a reader of such a view sees.
+//
+// Only [Effect.BeforePlan] records it, since the statements are not followed
+// for it. A view a statement creates belongs to the role that runs the
+// statement until an ALTER VIEW ... OWNER TO gives it another owner, and a
+// consumer reads the plan's statements for that. It is left out where the
+// catalog reports no owner for the view.
+const Owner = "owner"
 
 // Property is one property of an object, with the value it holds before the
 // statement runs and after.
@@ -254,11 +270,15 @@ type viewHeld struct {
 	// spells it. Empty from the catalog is a mode it did not report; empty in
 	// a statement is the server's default.
 	security string
+	// owner is the role that owns the view, as the catalog reports it, and
+	// empty where it reports none. Only what the view held when the plan
+	// started carries it; see [Owner].
+	owner string
 }
 
 // clone is a copy of held that shares nothing with it.
 func (h viewHeld) clone() viewHeld {
-	return viewHeld{options: slices.Clone(h.options), security: h.security}
+	return viewHeld{options: slices.Clone(h.options), security: h.security, owner: h.owner}
 }
 
 // viewStates is every view the plan reaches, as the statements followed so
@@ -281,12 +301,15 @@ type viewStates struct {
 type viewPropertyReader struct {
 	name  string
 	value func(viewHeld) (any, bool)
+	// heldOnly reports that only [Effect.BeforePlan] records the property: no
+	// statement's value of it is followed.
+	heldOnly bool
 }
 
 // viewProperties are the properties a view of target is described by, sorted
 // by name.
 func viewProperties(target Target) []viewPropertyReader {
-	var readers []viewPropertyReader
+	readers := []viewPropertyReader{{name: Owner, value: viewOwner, heldOnly: true}}
 	if target.ViewOptions {
 		for _, name := range viewoptions.SecurityOptions() {
 			readers = append(readers, viewPropertyReader{name: name, value: securityOption(name)})
@@ -308,12 +331,14 @@ func newViewStates(target Target) *viewStates {
 	if target.Current == nil {
 		return states
 	}
+	owners := objectowner.ObservedOwners(target.Current.ObjectOwners)
 	for _, view := range target.Current.Views {
 		schema := view.Schema
 		if schema == "" {
 			schema = target.DefaultSchema
 		}
-		held := viewHeld{options: slices.Clone(view.Options), security: view.Security}
+		owner, _ := owners.Owner(objectowner.View, view.Schema, view.Name, target.DefaultSchema)
+		held := viewHeld{options: slices.Clone(view.Options), security: view.Security, owner: owner}
 		start := held.clone()
 		states.views = append(states.views, viewState{
 			name:     view.QualifiedName(),
@@ -547,9 +572,10 @@ func (s *viewStates) effect(view *viewState, action Action, before, after *viewH
 		effect.BeforePlan = &Held{Exists: view.start != nil}
 	}
 	for _, reader := range s.properties {
-		property, ok := viewProperty(reader.name, before, after, reader.value)
-		if ok {
-			effect.Properties = append(effect.Properties, property)
+		if !reader.heldOnly {
+			if property, ok := viewProperty(reader.name, before, after, reader.value); ok {
+				effect.Properties = append(effect.Properties, property)
+			}
 		}
 		if view.start == nil {
 			continue
@@ -593,6 +619,12 @@ func securityOption(name string) func(viewHeld) (any, bool) {
 		on, ok := viewoptions.SecurityOn(held.options, name)
 		return on, ok
 	}
+}
+
+// viewOwner reads the role that owns a view, as a string. ok is false where
+// the catalog reported no owner.
+func viewOwner(held viewHeld) (any, bool) {
+	return held.owner, held.owner != ""
 }
 
 // sqlSecurity reads a view's SQL SECURITY mode, as the string the catalog

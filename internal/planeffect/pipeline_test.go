@@ -398,3 +398,40 @@ func TestDescribe_RebuildGivingTheViewAnOwner(t *testing.T) {
 		})
 	}
 }
+
+// TestDescribe_PostgreSQLPlanRecordsTheOwnerTheViewHeld plans a column lost from
+// a view that reads with its owner's rights and belongs to another role, as
+// the PostgreSQL planner writes it. The schema declares no owner, and the
+// planner gives the view back the owner the read found. The drop and the
+// create record that owner as the view held it before the plan, and the OWNER
+// TO, which changes no option, records no effect.
+func TestDescribe_PostgreSQLPlanRecordsTheOwnerTheViewHeld(t *testing.T) {
+	c := qt.New(t)
+	held := orderTotalsView("security_invoker=false", "SELECT id, total FROM orders") +
+		"ALTER VIEW order_totals OWNER TO reporting;\n"
+	declared := orderTotalsView("security_invoker=false", "SELECT id FROM orders")
+	beforePlan := &planeffect.Held{Exists: true, Properties: []planeffect.HeldProperty{
+		{Name: planeffect.Owner, Value: "reporting"},
+		{Name: "security_barrier", Value: false},
+		{Name: "security_invoker", Value: false},
+	}}
+
+	statements, got := planPostgres(c, held, declared)
+
+	c.Assert(statements, qt.DeepEquals, []string{
+		`DROP VIEW IF EXISTS "order_totals" CASCADE`,
+		"CREATE VIEW \"order_totals\" WITH (security_invoker=false) AS\nSELECT id FROM orders",
+		`ALTER VIEW "order_totals" OWNER TO "reporting"`,
+	})
+	c.Assert(got, qt.DeepEquals, [][]planeffect.Effect{
+		{{
+			Version: planeffect.Version, Object: orderTotals, Action: planeffect.ActionDrop,
+			Properties: security(dropped(false), dropped(false)), BeforePlan: beforePlan,
+		}},
+		{{
+			Version: planeffect.Version, Object: orderTotals, Action: planeffect.ActionCreate,
+			Properties: security(created(false), created(false)), BeforePlan: beforePlan,
+		}},
+		nil,
+	})
+}

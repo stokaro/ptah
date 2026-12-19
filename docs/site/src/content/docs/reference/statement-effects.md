@@ -15,6 +15,7 @@ searchAliases:
   - "plan effects"
   - "security_invoker in a plan"
   - "sql_security in a plan"
+  - "view owner in a plan"
 overlaps: []
 disposition: keep
 ---
@@ -133,7 +134,7 @@ nothing then says whether the object existed.
 | Field | Meaning |
 | --- | --- |
 | `exists` | Whether the object was in the catalog the plan read when it started. That catalog is the one the plan compares with, after the read scope and the exclusions, so a view outside them reads as absent. It is always written when `before_plan` is |
-| `properties` | The value each property held then, as `name` and `value`, sorted by `name`. It is absent when the object did not exist |
+| `properties` | The value each property held then, as `name` and `value`, sorted by `name`. Beside the properties the effect reports, it lists the view's `owner` where the catalog reports one; see [The owner of a view](#the-owner-of-a-view). It is absent when the object did not exist |
 
 A `create` has no `before`, because no view of its name exists when it runs.
 `before_plan` says whether the plan makes the view again or makes a new one.
@@ -147,6 +148,47 @@ rights change. A `create` with `exists` set to `false` makes a new view.
 A property that `before_plan` does not list is not described, as in
 `properties`. `before_plan` is absent from an effect that a Ptah without the
 field wrote, which is not the same as `exists: false`.
+
+### The owner of a view
+
+`owner` is the role that owned the view when the plan started. Its value is a
+string, the role's name as the server stores it: `pg_class.relowner` on
+PostgreSQL. A view whose `security_invoker` is `false` reads its tables with
+its owner's privileges, so the owner decides what a reader of the view sees.
+A view that a statement creates belongs to the role that runs the statement,
+unless a later `ALTER VIEW ... OWNER TO` gives it another owner. Compare
+`owner` with that role to see whether a view the plan makes again reads with
+other privileges.
+
+A view the plan drops and creates again, owned by `reporting`, records this on
+both effects:
+
+```json
+"before_plan": {
+  "exists": true,
+  "properties": [
+    {
+      "name": "owner",
+      "value": "reporting"
+    },
+    {
+      "name": "security_barrier",
+      "value": false
+    },
+    {
+      "name": "security_invoker",
+      "value": false
+    }
+  ]
+}
+```
+
+Only `before_plan` records `owner`. `properties` does not list it, because
+Ptah does not follow the statements for it; read the plan's
+`ALTER VIEW ... OWNER TO` statements for the owner the view ends with. `owner`
+is absent where the catalog the plan read reports no owner for the view: on
+MySQL and MariaDB, and on a target that does not expose `role_management`, as
+[capabilities](../capabilities/) lists.
 
 ## What Ptah describes
 

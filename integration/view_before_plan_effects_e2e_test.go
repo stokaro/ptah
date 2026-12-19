@@ -3,10 +3,13 @@
 package integration_test
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -36,10 +39,12 @@ type beforePlanUnit struct {
 			After *bool  `json:"after"`
 		} `json:"properties"`
 		BeforePlan *struct {
-			Exists     bool `json:"exists"`
+			Exists bool `json:"exists"`
+			// Properties hold a value of the type the property's name
+			// gives: a bool for security_invoker, a string for owner.
 			Properties []struct {
 				Name  string `json:"name"`
-				Value bool   `json:"value"`
+				Value any    `json:"value"`
 			} `json:"properties"`
 		} `json:"before_plan"`
 	} `json:"effects"`
@@ -74,7 +79,7 @@ func createdViews(units []beforePlanUnit) map[string]recreatedView {
 			view := recreatedView{Name: effect.Object.Name, ExistedBefore: effect.BeforePlan.Exists}
 			for _, property := range effect.BeforePlan.Properties {
 				if property.Name == "security_invoker" {
-					view.InvokerBefore = property.Value
+					view.InvokerBefore, _ = property.Value.(bool)
 				}
 			}
 			for _, property := range effect.Properties {
@@ -154,4 +159,72 @@ func heldInvokers(c *qt.C, target viewSecurityTarget) map[string]bool {
 	}
 	c.Assert(rows.Err(), qt.IsNil)
 	return held
+}
+
+// TestRecreatedViewRecordsTheOwnerItHeldBeforeThePlanE2E plans a lost column on
+// a view that reads with its owner's rights and belongs to a role other than
+// the one that plans. PostgreSQL takes the drop for a lost column, so the plan
+// drops the view and creates it again. The drop and the create each record, in
+// before_plan, the owner pg_class.relowner held for the view when the plan
+// started, which is what a reviewer compares with the role that will create
+// it (stokaro/ptah#7594).
+func TestRecreatedViewRecordsTheOwnerItHeldBeforeThePlanE2E(t *testing.T) {
+	c := qt.New(t)
+	target := newViewSecurityTarget(c, viewSecurityEngine{name: "postgresql", engine: dbtarget.PostgreSQL}, "")
+	owner := fmt.Sprintf("ptah_view_owner_%d", time.Now().UnixNano())
+	execPostgresFamilySQL(c, c.Context(), target.url, "CREATE ROLE "+owner)
+	c.Cleanup(func() {
+		// The role owns the view in this database alone, so dropping what it
+		// owns there frees it to be dropped.
+		for _, statement := range []string{"DROP OWNED BY " + owner, "DROP ROLE " + owner} {
+			_, err := target.db.ExecContext(context.Background(), statement)
+			c.Assert(err, qt.IsNil)
+		}
+	})
+	execPostgresFamilySQL(c, c.Context(), target.url, "ALTER VIEW my_docs OWNER TO "+owner)
+	held := viewOwner(c, target)
+
+	planned := runPtahIn(c, "schema", "plan", "--db-url", target.url,
+		"--schema-file", target.schemaFile(c, viewSecurityNarrow, ""), "--dry-run", "--json")
+
+	assertRunExited(c, planned, 0)
+	var report struct {
+		Plan struct {
+			Statements []beforePlanUnit `json:"statements"`
+		} `json:"plan"`
+	}
+	c.Assert(json.Unmarshal([]byte(planned.Stdout), &report), qt.IsNil, qt.Commentf("%s", planned.Stdout))
+	c.Assert(held, qt.Equals, owner)
+	c.Assert(heldOwners(report.Plan.Statements), qt.DeepEquals, map[string]any{
+		"drop my_docs":   held,
+		"create my_docs": held,
+	}, qt.Commentf("%s", planned.Stdout))
+}
+
+// viewOwner reads back the role pg_class.relowner names for the view my_docs.
+func viewOwner(c *qt.C, target viewSecurityTarget) string {
+	c.Helper()
+	var owner string
+	c.Assert(target.db.QueryRowContext(c.Context(),
+		`SELECT pg_get_userbyid(relowner) FROM pg_class WHERE relname = 'my_docs' AND relkind = 'v'`).Scan(&owner), qt.IsNil)
+	return owner
+}
+
+// heldOwners reads the owner each view effect of the units records in
+// before_plan, by its action and view.
+func heldOwners(units []beforePlanUnit) map[string]any {
+	owners := make(map[string]any)
+	for _, unit := range units {
+		for _, effect := range unit.Effects {
+			if effect.Object.Kind != "view" || effect.BeforePlan == nil {
+				continue
+			}
+			for _, property := range effect.BeforePlan.Properties {
+				if property.Name == "owner" {
+					owners[effect.Action+" "+effect.Object.Name] = property.Value
+				}
+			}
+		}
+	}
+	return owners
 }
