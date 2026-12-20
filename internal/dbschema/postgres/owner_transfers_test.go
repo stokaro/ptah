@@ -110,12 +110,12 @@ func TestOwnerTransfers_HappyPath(t *testing.T) {
 
 // TestRelation_HappyPath pins the lookup of what the server holds of the
 // object one statement names: the name goes to the server as the statement
-// writes it, and for a relation, with the role the statement names, the
-// answer is the owner, the schema, and whether that role holds CREATE there.
-// A publication is read from pg_publication, never as the table of the same
-// name, and answers its owner and no schema. On CockroachDB, where Ptah does
-// not model publications, a publication asks nothing. An object the server
-// does not hold answers nothing rather than an error.
+// writes it, and for a view or a materialized view, with the role the
+// statement names, the answer is the owner, the schema, and whether that role
+// holds CREATE there. A publication is read from pg_publication, never as the
+// table of the same name, and answers its owner and no schema. An object of
+// any other kind asks nothing, and an object the server does not hold answers
+// nothing rather than an error.
 func TestRelation_HappyPath(t *testing.T) {
 	tests := []struct {
 		name, dialect, kind, written, role string
@@ -129,13 +129,13 @@ func TestRelation_HappyPath(t *testing.T) {
 			want: objectowner.Relation{Owner: "rv_a", Schema: "public"}, looked: [][2]string{{`"public"."v"`, "rv_b"}}},
 		{name: "a relation the server does not hold", dialect: "postgres", kind: "VIEW", written: `"public"."new_view"`, role: "rv_a",
 			looked: [][2]string{{`"public"."new_view"`, "rv_a"}}},
-		{name: "a table that shares a publication's name", dialect: "postgres", kind: "TABLE", written: `"feed"`, role: "rv_a",
-			want: objectowner.Relation{Owner: "rv_b", Schema: "public"}, looked: [][2]string{{`"feed"`, "rv_a"}}},
+		{name: "a materialized view", dialect: "postgres", kind: "MATERIALIZED VIEW", written: `"public"."v"`, role: "rv_a",
+			want: objectowner.Relation{Owner: "rv_a", Schema: "public", Creates: true}, looked: [][2]string{{`"public"."v"`, "rv_a"}}},
+		{name: "a table", dialect: "postgres", kind: "TABLE", written: `"feed"`, role: "rv_a"},
 		{name: "a publication beside a table of the same name", dialect: "postgres", kind: "PUBLICATION", written: `"feed"`, role: "rv_b",
 			want: objectowner.Relation{Owner: "rv_a"}, published: []string{`"feed"`}},
 		{name: "a publication the server does not hold", dialect: "postgres", kind: "PUBLICATION", written: `"news"`, role: "rv_a",
 			published: []string{`"news"`}},
-		{name: "a publication on CockroachDB", dialect: "cockroachdb", kind: "PUBLICATION", written: `"feed"`, role: "rv_a"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
