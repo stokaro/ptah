@@ -1737,31 +1737,31 @@ func (s *exclusionState) filterRoles(roles, outOfScope []catalog.Role) (kept, ro
 // type takes its row with it. The row may be all the read holds of its
 // object, so it also leaves with its schema and where a selector names the
 // object in the object filter's own terms -- the selector type
-// `materialized_view`, a schema's quoted name -- and a selector is only called
-// empty by a filter that asked it. A row of another kind is matched by its
-// kind and name, and leaves with its schema; with no schema it is answered by
-// its name alone, as an empty schema would otherwise read as the default one.
+// `materialized_view`, a schema's quoted name. The selectors are asked first,
+// whatever else takes the row out, as the object filters ask them, since a
+// selector is only called empty by a filter that asked it. A row of another
+// kind is matched by its kind and name, and leaves with its schema; with no
+// schema it is answered by its name alone, as an empty schema would otherwise
+// read as the default one.
 func (s *exclusionState) filterObjectOwners(
 	owners, outOfScope []catalog.ObjectOwner,
 ) (kept, ownerOutOfScope []catalog.ObjectOwner) {
 	objectKept := func(owner catalog.ObjectOwner) bool {
 		// selector is the type a selector names the object by.
 		selector := strings.ReplaceAll(strings.ToLower(owner.Kind), " ", "_")
-		var recorded bool
 		switch strings.ToUpper(owner.Kind) {
 		case descriptor.OwnerKindSchema:
-			return !s.schemaExcluded(owner.Name) && !s.matches(selector, schemaNameCandidates(owner.Name)...)
+			named := s.matches(selector, schemaNameCandidates(owner.Name)...)
+			return !named && !s.schemaExcluded(owner.Name)
 		case descriptor.OwnerKindTable, descriptor.OwnerKindView, descriptor.OwnerKindMaterializedView:
-			recorded = s.tableExcluded(owner.Schema, owner.Name)
+			named := s.matches(selector, s.nameCandidates(owner.Schema, owner.Name)...)
+			return !named && !s.tableExcluded(owner.Schema, owner.Name) && !s.schemaExcluded(owner.Schema)
 		case descriptor.OwnerKindSequence:
-			recorded = s.sequenceExcluded(owner.Schema, owner.Name)
-		default:
-			if owner.Schema != "" && s.schemaExcluded(owner.Schema) {
-				return false
-			}
-			return !s.matches(owner.Kind, qualifiedNameCandidates(owner.Schema, owner.Name)...)
+			named := s.matches(selector, s.nameCandidates(owner.Schema, owner.Name)...)
+			return !named && !s.sequenceExcluded(owner.Schema, owner.Name) && !s.schemaExcluded(owner.Schema)
 		}
-		return !recorded && !s.schemaExcluded(owner.Schema) && !s.matches(selector, s.nameCandidates(owner.Schema, owner.Name)...)
+		named := s.matches(owner.Kind, qualifiedNameCandidates(owner.Schema, owner.Name)...)
+		return !named && (owner.Schema == "" || !s.schemaExcluded(owner.Schema))
 	}
 	for _, owner := range outOfScope {
 		s.matches("role", owner.Owner)

@@ -63,14 +63,14 @@ func (s *scopeSelection) projectDatabase(db *catalog.Database) (*catalog.Databas
 	out.UnmodeledObjects = keep(db.UnmodeledObjects, func(object catalog.UnmodeledObject) bool {
 		return s.unmodeledKept(keptTables, object)
 	})
-	s.projectDatabaseTopLevel(db, out, keptTables, features.roles)
+	columnSequences := s.projectDatabaseTopLevel(db, out, keptTables, features.roles)
 	s.projectDatabaseSupport(db, out)
 	extensionSchemas, err := s.projectExtensions(&out.FeatureObjects, &out.FeatureCoverage)
 	if err != nil {
 		return nil, err
 	}
 	out.Schemas = s.keepDatabaseSchemas(db, out, slices.Concat(extensionSchemas, features.schemas))
-	out.ObjectOwners, out.ObjectOwnersOutOfScope = s.projectObjectOwners(db, out, keptTables)
+	out.ObjectOwners, out.ObjectOwnersOutOfScope = s.projectObjectOwners(db, out, keptTables, columnSequences)
 	protectSchemaContents(db, db, out, s.def, s.containerPatterns, catalog.SelectionNotIncluded)
 	protectBoundTables(db, out, s.def, s.containerPatterns)
 	if len(s.selectors) > 0 {
@@ -86,12 +86,13 @@ func (s *scopeSelection) projectDatabase(db *catalog.Database) (*catalog.Databas
 // projectDatabaseTopLevel selects independently includable top-level database
 // resources and their riding grants and roles. Extensions are projected after
 // support objects, when the selection knows whether a non-extension resource
-// matched.
+// matched. It returns the sequences that are part of a column and survive the
+// selection; see [scopeSelection.databaseColumnSequences].
 func (s *scopeSelection) projectDatabaseTopLevel(
 	db, out *catalog.Database,
 	keptTables map[tableIdentity]struct{},
 	featureRoles []string,
-) {
+) map[tableIdentity]struct{} {
 	out.Views = keep(db.Views, func(view catalog.View) bool {
 		return s.selected(typeList("view"), view.Schema, view.Name)
 	})
@@ -128,6 +129,7 @@ func (s *scopeSelection) projectDatabaseTopLevel(
 		}
 		return kept
 	})
+	return columnSequences
 }
 
 // projectDatabaseSupport retains the enums kept columns reference through a
@@ -145,25 +147,31 @@ func (s *scopeSelection) projectDatabaseSupport(db, out *catalog.Database) {
 // the rows of db.ObjectOwners that stay, and ownerOutOfScope the rows of
 // db.ObjectOwnersOutOfScope whose object stays, then the rows whose role left.
 // A row of a schema, table, view, materialized view or sequence reads what the
-// projection kept of that kind. A row of another kind stays with its schema
-// and, under include selectors, where one names it, without counting as a
-// match: an ownership row selects nothing to compare.
+// projection kept of that kind: a view the read holds no definition of
+// included, and a sequence that is part of a kept column, which a PostgreSQL
+// read lists under the column rather than among the sequences
+// (columnSequences). A row of another kind stays with its schema and, under
+// include selectors, where one names it, without counting as a match: an
+// ownership row selects nothing to compare.
 func (s *scopeSelection) projectObjectOwners(
-	db, out *catalog.Database, keptTables map[tableIdentity]struct{},
+	db, out *catalog.Database, keptTables, columnSequences map[tableIdentity]struct{},
 ) (kept, ownerOutOfScope []catalog.ObjectOwner) {
 	objectKept := func(owner catalog.ObjectOwner) bool {
-		key := s.tableIdentity(owner.Schema, owner.Name)
 		switch strings.ToUpper(owner.Kind) {
 		case descriptor.OwnerKindSchema:
 			return slices.ContainsFunc(out.Schemas, func(schema catalog.Schema) bool { return schema.Name == owner.Name })
 		case descriptor.OwnerKindTable:
 			return s.tableKept(keptTables, owner.Schema, owner.Name)
 		case descriptor.OwnerKindView, descriptor.OwnerKindMaterializedView:
-			return s.viewKept(out, owner.Schema, owner.Name)
+			key := s.tableIdentity(owner.Schema, owner.Name)
+			return s.viewKept(out, owner.Schema, owner.Name) ||
+				slices.ContainsFunc(out.UnreadViews, func(view catalog.UnreadView) bool { return s.tableIdentity(view.Schema, view.Name) == key })
 		case descriptor.OwnerKindSequence:
-			return slices.ContainsFunc(out.Sequences, func(sequence catalog.Sequence) bool {
-				return s.tableIdentity(sequence.Schema, sequence.Name) == key
-			})
+			key := s.sequenceIdentity(owner.Schema, owner.Name)
+			return s.columnSequenceKept(columnSequences, owner.Schema, owner.Name) ||
+				slices.ContainsFunc(out.Sequences, func(sequence catalog.Sequence) bool {
+					return s.sequenceIdentity(sequence.Schema, sequence.Name) == key
+				})
 		}
 		return s.unmodeledKept(keptTables, catalog.UnmodeledObject{Kind: owner.Kind, Schema: owner.Schema, Name: owner.Name})
 	}

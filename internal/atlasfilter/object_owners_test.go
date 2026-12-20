@@ -203,7 +203,8 @@ func TestScopeDatabase_DropsTheOwnerOfATableAndItsSequence_HappyPath(t *testing.
 // reads ownership rows whose objects the read lists nowhere else: the
 // materialized view totals, a view in the schema Audit, and the schema Quoted.
 // A selector that names such an object in the object filter's terms takes the
-// row out, and the report does not call the selector empty.
+// row out, and the report does not call the selector empty, even where an
+// exclusion of the object's schema takes the row out too.
 func TestScopeDatabaseReport_DropsTheOwnerOfAnObjectOnlyItsRowNames_HappyPath(t *testing.T) {
 	ghostOwner := catalog.ObjectOwner{Kind: "view", Schema: "Audit", Name: "ghost", Owner: "app"}
 	quotedOwner := catalog.ObjectOwner{Kind: "schema", Name: "Quoted", Owner: "app"}
@@ -225,6 +226,11 @@ func TestScopeDatabaseReport_DropsTheOwnerOfAnObjectOnlyItsRowNames_HappyPath(t 
 		{
 			name:    "a view in an excluded schema",
 			exclude: []string{"Audit[type=schema]"},
+			owners:  []catalog.ObjectOwner{recentOwner, draftsOwner, totalsOwner, quotedOwner},
+		},
+		{
+			name:    "a view in an excluded schema, named too",
+			exclude: []string{"Audit[type=schema]", "Audit.ghost[type=view]"},
 			owners:  []catalog.ObjectOwner{recentOwner, draftsOwner, totalsOwner, quotedOwner},
 		},
 	}
@@ -306,13 +312,15 @@ func TestScopeDatabaseReport_AsksTheRoleOfAnOwnerOutOfScope_HappyPath(t *testing
 
 // TestScopeDatabase_IncludeKeepsTheOwnersOfTheObjectsItKeeps_HappyPath reads
 // ownedViews with the owner of totals already out of scope, beside the schema
-// Audit and a view in it, a table and the sequence its column owns, the
-// schemas' own ownership rows, and the row of a publication, which has no
-// schema. An include selection keeps the row of an object it keeps and drops
-// the row of one it leaves out, as an exclusion does. A row whose role the
-// selection leaves out moves out of scope, after the rows an earlier filter
-// moved there, and a row with no schema stays where no include selector
-// narrows the selection.
+// Audit and a view in it, a view the read holds no definition of, a table and
+// the sequence its column owns, which a PostgreSQL read lists under the column
+// and not among the sequences, a sequence of its own, the schemas' own
+// ownership rows, and the row of a publication, which has no schema. An
+// include selection keeps the row of an object it keeps and drops the row of
+// one it leaves out, as an exclusion does. A row whose role the selection
+// leaves out moves out of scope, after the rows an earlier filter moved there,
+// and a row with no schema stays where no include selector narrows the
+// selection.
 func TestScopeDatabase_IncludeKeepsTheOwnersOfTheObjectsItKeeps_HappyPath(t *testing.T) {
 	publicOwner := catalog.ObjectOwner{Kind: "schema", Name: "public", Owner: "app"}
 	auditOwner := catalog.ObjectOwner{Kind: "schema", Name: "Audit", Owner: "app"}
@@ -320,6 +328,8 @@ func TestScopeDatabase_IncludeKeepsTheOwnersOfTheObjectsItKeeps_HappyPath(t *tes
 	ordersOwner := catalog.ObjectOwner{Kind: "table", Schema: "public", Name: "orders", Owner: "app"}
 	sequenceOwner := catalog.ObjectOwner{Kind: "sequence", Schema: "public", Name: "orders_id_seq", Owner: "app"}
 	feedOwner := catalog.ObjectOwner{Kind: "publication", Name: "feed", Owner: "app"}
+	staleOwner := catalog.ObjectOwner{Kind: "view", Schema: "public", Name: "stale", Owner: "reporting"}
+	invoiceOwner := catalog.ObjectOwner{Kind: "sequence", Schema: "public", Name: "invoice_seq", Owner: "app"}
 	tests := []struct {
 		name       string
 		schemas    []string
@@ -343,6 +353,16 @@ func TestScopeDatabase_IncludeKeepsTheOwnersOfTheObjectsItKeeps_HappyPath(t *tes
 			owners:  []catalog.ObjectOwner{auditOwner}, outOfScope: []catalog.ObjectOwner{trailOwner},
 		},
 		{
+			name:    "a view the read holds no definition of",
+			include: []string{"stale", "reporting[type=role]"},
+			owners:  []catalog.ObjectOwner{staleOwner},
+		},
+		{
+			name:    "a sequence",
+			include: []string{"invoice_seq", "app[type=role]"},
+			owners:  []catalog.ObjectOwner{publicOwner, invoiceOwner},
+		},
+		{
 			name:    "a materialized view whose owner is out of scope",
 			include: []string{"totals", "reporting[type=role]"},
 			owners:  make([]catalog.ObjectOwner, 0), outOfScope: []catalog.ObjectOwner{totalsOwner, publicOwner},
@@ -359,9 +379,12 @@ func TestScopeDatabase_IncludeKeepsTheOwnersOfTheObjectsItKeeps_HappyPath(t *tes
 			read := ownedViews()
 			read.Schemas = append(read.Schemas, catalog.Schema{Name: "Audit"})
 			read.Views = append(read.Views, catalog.View{Schema: "Audit", Name: "trail"})
-			read.Tables = []catalog.Table{{Schema: "public", Name: "orders", Type: "BASE TABLE", Columns: []catalog.Column{{Name: "id"}}}}
-			read.Sequences = []catalog.Sequence{{Schema: "public", Name: "orders_id_seq", OwnedBy: "public.orders.id"}}
-			read.ObjectOwners = []catalog.ObjectOwner{recentOwner, draftsOwner, publicOwner, auditOwner, trailOwner, ordersOwner, sequenceOwner, feedOwner}
+			read.UnreadViews = []catalog.UnreadView{{Schema: "public", Name: "stale"}}
+			read.Tables = []catalog.Table{{Schema: "public", Name: "orders", Type: "BASE TABLE", Columns: []catalog.Column{{Name: "id", OwnedSequence: "orders_id_seq"}}}}
+			read.Sequences = []catalog.Sequence{{Schema: "public", Name: "invoice_seq"}}
+			read.ObjectOwners = []catalog.ObjectOwner{
+				recentOwner, draftsOwner, publicOwner, auditOwner, trailOwner, ordersOwner, sequenceOwner, feedOwner, staleOwner, invoiceOwner,
+			}
 			read.ObjectOwnersOutOfScope = []catalog.ObjectOwner{totalsOwner}
 
 			got := must.Must(atlasfilter.ScopeDatabase(read, atlasfilter.Scope{
