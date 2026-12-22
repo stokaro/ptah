@@ -775,6 +775,13 @@ func ownedBy(on planeffect.Target, owners ...catalog.ObjectOwner) planeffect.Tar
 	return on
 }
 
+// ownedOutOfScope is on with its catalog reporting owners whose role an
+// exclude selector took out of the description.
+func ownedOutOfScope(on planeffect.Target, owners ...catalog.ObjectOwner) planeffect.Target {
+	on.Current.ObjectOwnersOutOfScope = owners
+	return on
+}
+
 // TestDescribe_BeforePlanOwner pins the owner each effect records for its view
 // before the plan. A view whose security_invoker is off reads with its owner's
 // rights, and a view the plan makes again belongs to whoever runs the plan, so
@@ -800,6 +807,25 @@ func TestDescribe_BeforePlanOwner(t *testing.T) {
 		{
 			name: "a view the plan drops and creates again",
 			target: ownedBy(target(definer),
+				catalog.ObjectOwner{Kind: "view", Schema: "public", Name: "order_totals", Owner: "reporting"}),
+			nodes: []ast.Node{ast.NewDropView("order_totals"), create},
+			units: []int{0, 1},
+			want: [][]planeffect.Effect{
+				{{
+					Version: planeffect.Version, Object: orderTotals, Action: planeffect.ActionDrop,
+					Properties: security(dropped(false), dropped(false)), BeforePlan: held(reporting),
+				}},
+				{{
+					Version: planeffect.Version, Object: orderTotals, Action: planeffect.ActionCreate,
+					Properties: security(created(false), created(false)), BeforePlan: held(reporting),
+				}},
+			},
+		},
+		{
+			// The selector leaves the role out of the description, and the
+			// role still owns the view (stokaro/ptah#7597).
+			name: "an owner whose role an exclude selector matches",
+			target: ownedOutOfScope(target(definer),
 				catalog.ObjectOwner{Kind: "view", Schema: "public", Name: "order_totals", Owner: "reporting"}),
 			nodes: []ast.Node{ast.NewDropView("order_totals"), create},
 			units: []int{0, 1},

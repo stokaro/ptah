@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/tableref"
 )
@@ -62,13 +63,14 @@ func (s *scopeSelection) projectDatabase(db *catalog.Database) (*catalog.Databas
 	out.UnmodeledObjects = keep(db.UnmodeledObjects, func(object catalog.UnmodeledObject) bool {
 		return s.unmodeledKept(keptTables, object)
 	})
-	s.projectDatabaseTopLevel(db, out, keptTables, features.roles)
+	columnSequences := s.projectDatabaseTopLevel(db, out, keptTables, features.roles)
 	s.projectDatabaseSupport(db, out)
 	extensionSchemas, err := s.projectExtensions(&out.FeatureObjects, &out.FeatureCoverage)
 	if err != nil {
 		return nil, err
 	}
 	out.Schemas = s.keepDatabaseSchemas(db, out, slices.Concat(extensionSchemas, features.schemas))
+	out.ObjectOwners, out.ObjectOwnersOutOfScope = s.projectObjectOwners(db, out, keptTables, columnSequences)
 	protectSchemaContents(db, db, out, s.def, s.containerPatterns, catalog.SelectionNotIncluded)
 	protectBoundTables(db, out, s.def, s.containerPatterns)
 	if len(s.selectors) > 0 {
@@ -84,12 +86,13 @@ func (s *scopeSelection) projectDatabase(db *catalog.Database) (*catalog.Databas
 // projectDatabaseTopLevel selects independently includable top-level database
 // resources and their riding grants and roles. Extensions are projected after
 // support objects, when the selection knows whether a non-extension resource
-// matched.
+// matched. It returns the sequences that are part of a column and survive the
+// selection; see [scopeSelection.databaseColumnSequences].
 func (s *scopeSelection) projectDatabaseTopLevel(
 	db, out *catalog.Database,
 	keptTables map[tableIdentity]struct{},
 	featureRoles []string,
-) {
+) map[tableIdentity]struct{} {
 	out.Views = keep(db.Views, func(view catalog.View) bool {
 		return s.selected(typeList("view"), view.Schema, view.Name)
 	})
@@ -116,12 +119,17 @@ func (s *scopeSelection) projectDatabaseTopLevel(
 	out.Grants = keep(db.Grants, func(grant catalog.Grant) bool {
 		return s.databaseGrantSelected(out, keptTables, columnSequences, grant)
 	})
+	// A role the selection leaves out is still on the server, so it moves to
+	// RolesOutOfScope; see [exclusionState.filterRoles].
 	out.Roles = keep(db.Roles, func(role catalog.Role) bool {
-		if s.selectedNames(typeList("role"), role.Name) {
-			return true
+		kept := s.selectedNames(typeList("role"), role.Name) ||
+			slices.Contains(featureRoles, role.Name) || databaseGrantRoleReferenced(out.Grants, role.Name)
+		if !kept {
+			out.RolesOutOfScope = append(out.RolesOutOfScope, role)
 		}
-		return slices.Contains(featureRoles, role.Name) || databaseGrantRoleReferenced(out.Grants, role.Name)
+		return kept
 	})
+	return columnSequences
 }
 
 // projectDatabaseSupport retains the enums kept columns reference through a
@@ -131,6 +139,62 @@ func (s *scopeSelection) projectDatabaseSupport(db, out *catalog.Database) {
 	referenced := databaseColumnTypeSet(out.Tables)
 	out.Enums = keepEnumObjects(s, db.Enums, referenced,
 		func(e catalog.Enum) (string, string) { return e.Schema, e.Name })
+}
+
+// projectObjectOwners keeps the ownership rows of the objects the projection
+// keeps, and moves a row whose role the projection left out to the rows out of
+// scope, as [exclusionState.filterObjectOwners] does for an exclusion: kept is
+// the rows of db.ObjectOwners that stay, and ownerOutOfScope the rows of
+// db.ObjectOwnersOutOfScope whose object stays, then the rows whose role left.
+// A row of a schema, table, view, materialized view or sequence reads what the
+// projection kept of that kind: a view the read holds no definition of
+// included, and a sequence that is part of a kept column, which a PostgreSQL
+// read lists under the column rather than among the sequences
+// (columnSequences). A row of another kind stays with its schema and, under
+// include selectors, where one names it, without counting as a match: an
+// ownership row selects nothing to compare.
+func (s *scopeSelection) projectObjectOwners(
+	db, out *catalog.Database, keptTables, columnSequences map[tableIdentity]struct{},
+) (kept, ownerOutOfScope []catalog.ObjectOwner) {
+	objectKept := func(owner catalog.ObjectOwner) bool {
+		switch strings.ToUpper(owner.Kind) {
+		case descriptor.OwnerKindSchema:
+			return slices.ContainsFunc(out.Schemas, func(schema catalog.Schema) bool { return schema.Name == owner.Name })
+		case descriptor.OwnerKindTable:
+			return s.tableKept(keptTables, owner.Schema, owner.Name)
+		case descriptor.OwnerKindView, descriptor.OwnerKindMaterializedView:
+			key := s.tableIdentity(owner.Schema, owner.Name)
+			return s.viewKept(out, owner.Schema, owner.Name) ||
+				slices.ContainsFunc(out.UnreadViews, func(view catalog.UnreadView) bool { return s.tableIdentity(view.Schema, view.Name) == key })
+		case descriptor.OwnerKindSequence:
+			key := s.sequenceIdentity(owner.Schema, owner.Name)
+			return s.columnSequenceKept(columnSequences, owner.Schema, owner.Name) ||
+				slices.ContainsFunc(out.Sequences, func(sequence catalog.Sequence) bool {
+					return s.sequenceIdentity(sequence.Schema, sequence.Name) == key
+				})
+		}
+		return s.unmodeledKept(keptTables, catalog.UnmodeledObject{Kind: owner.Kind, Schema: owner.Schema, Name: owner.Name})
+	}
+	left := make(map[string]bool)
+	for _, role := range db.Roles {
+		left[role.Name] = !slices.ContainsFunc(out.Roles, func(kept catalog.Role) bool { return kept.Name == role.Name })
+	}
+	for _, owner := range db.ObjectOwnersOutOfScope {
+		if objectKept(owner) {
+			ownerOutOfScope = append(ownerOutOfScope, owner)
+		}
+	}
+	kept = make([]catalog.ObjectOwner, 0, len(db.ObjectOwners))
+	for _, owner := range db.ObjectOwners {
+		switch {
+		case !objectKept(owner):
+		case left[owner.Owner]:
+			ownerOutOfScope = append(ownerOutOfScope, owner)
+		default:
+			kept = append(kept, owner)
+		}
+	}
+	return kept, ownerOutOfScope
 }
 
 // databaseGrantSelected mirrors generatedGrantSelected for introspected

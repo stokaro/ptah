@@ -159,12 +159,12 @@ type serverRoleLister interface {
 
 // ownerTransferChecker is a writer that can ask its server, before a plan
 // runs, which roles its connection may not give an object to, which roles a
-// role holds the privilege that requires, and what it holds of a relation: its
-// owner, and whether a role may own an object in its schema.
+// role holds the privilege that requires, and what it holds of the object of a
+// kind: its owner, and whether a role may own an object in its schema.
 type ownerTransferChecker interface {
 	OwnerTransfers(context.Context) (objectowner.Transfers, error)
 	HeldRoles(ctx context.Context, role, privilege string) ([]string, error)
-	Relation(ctx context.Context, written, role string) (objectowner.Relation, error)
+	Relation(ctx context.Context, kind, written, role string) (objectowner.Relation, error)
 }
 
 // plannedOwner is one ownership statement of a plan: the statement, the kind
@@ -242,7 +242,9 @@ func refuseMissingRoles(dialect string, held []string, owners []plannedOwner) er
 // privilege on it, unless a statement before it is opaque; see
 // [objectowner.Transfers.Gains]. The schema of an object the server does not hold yet is not
 // asked about: the server refuses that owner as the statement runs, and the
-// plan rolls back with nothing the server held dropped.
+// plan rolls back with nothing the server held dropped. Nor is a publication,
+// which has no schema: the server checks the CREATE its new owner needs on
+// the database as the statement runs.
 func refuseOwnerTransfers(ctx context.Context, dialect string, checker ownerTransferChecker, owners []plannedOwner) error {
 	answer, err := checker.OwnerTransfers(ctx)
 	if err != nil || answer.Privilege == "" {
@@ -265,7 +267,7 @@ func refuseOwnerTransfers(ctx context.Context, dialect string, checker ownerTran
 		if !refused && answer.SchemaExempt {
 			continue
 		}
-		relation, err := checker.Relation(ctx, owner.name, owner.role)
+		relation, err := checker.Relation(ctx, owner.kind, owner.name, owner.role)
 		if err != nil {
 			return err
 		}
@@ -274,7 +276,7 @@ func refuseOwnerTransfers(ctx context.Context, dialect string, checker ownerTran
 		case refused:
 			return &OwnerTransferError{Statement: owner.statement, Kind: owner.kind, Role: owner.role,
 				Connected: answer.Connected, Privilege: answer.Privilege, Holds: holds}
-		case relation.Owner != "" && !relation.Creates:
+		case relation.Owner != "" && relation.Schema != "" && !relation.Creates:
 			return &OwnerSchemaError{Statement: owner.statement, Kind: owner.kind, Role: owner.role, Schema: relation.Schema, Holds: holds}
 		}
 	}

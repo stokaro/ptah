@@ -160,6 +160,11 @@ unless a later `ALTER VIEW ... OWNER TO` gives it another owner. Compare
 `owner` with that role to see whether a view the plan makes again reads with
 other privileges.
 
+An exclude selector that matches the owner role keeps the role out of what the
+plan manages, and leaves the view the role's. `owner` names that role, and a
+plan that makes the view again gives it back to that role, as it does for any
+other owner.
+
 A view the plan drops and creates again, owned by `reporting`, records this on
 both effects:
 

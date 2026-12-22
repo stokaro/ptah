@@ -57,3 +57,29 @@ func TestCurrentOwners_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// TestCurrentOwners_AnOwnerAnExcludeSelectorMatches_HappyPath carries the
+// owners of a read an exclude selector narrowed. The selector took the role
+// reporting out of the description, which moved the rows naming it to
+// ObjectOwnersOutOfScope, and the role still owns those objects: a plan that
+// drops one and creates it again gives it back to reporting, as it would
+// without the selector.
+func TestCurrentOwners_AnOwnerAnExcludeSelectorMatches_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	read := &catalog.Database{
+		ObjectOwners: []catalog.ObjectOwner{{Kind: "view", Schema: "public", Name: "recent", Owner: "app"}},
+		ObjectOwnersOutOfScope: []catalog.ObjectOwner{
+			{Kind: "materialized view", Schema: "public", Name: "totals", Owner: "reporting"},
+			{Kind: "view", Schema: "public", Name: "drafts", Owner: "reporting"},
+			{Kind: "table", Schema: "public", Name: "items", Owner: "reporting"},
+		},
+	}
+
+	got := compare.CurrentOwners(read, platform.Postgres)
+
+	c.Assert(got, qt.DeepEquals, []difftypes.OwnerRef{
+		{Kind: "VIEW", Name: "public.recent", Owner: "app"},
+		{Kind: "MATERIALIZED VIEW", Name: "public.totals", Owner: "reporting"},
+		{Kind: "VIEW", Name: "public.drafts", Owner: "reporting"},
+	})
+}

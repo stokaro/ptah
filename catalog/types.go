@@ -110,12 +110,34 @@ type Database struct {
 	// They are observations, never declarations. A comparison reads the
 	// owner of a view or a materialized view here only where the desired
 	// schema declares one for it, and a plan that drops and creates such an
-	// object again reads here the owner to give it back. Nothing turns a row
-	// into a declared owner or a declared role: an inspect writes no owner,
-	// and treating ownership as part of the description is what made an
-	// inspect describe the connecting superuser and plan a CREATE ROLE for it
-	// (stokaro/ptah#1950).
+	// object again reads the owner to give it back here and in
+	// ObjectOwnersOutOfScope. Nothing turns a row into a declared owner or a
+	// declared role: an inspect writes no owner, and treating ownership as
+	// part of the description is what made an inspect describe the
+	// connecting superuser and plan a CREATE ROLE for it (stokaro/ptah#1950).
 	ObjectOwners []ObjectOwner `json:"object_owners,omitempty"`
+
+	// ObjectOwnersOutOfScope are the ownership rows of objects this
+	// description holds whose owning role a selection took out of it. An
+	// exclude selector that matches a role moves the rows that name it from
+	// ObjectOwners to here, so ObjectOwners names no role the description
+	// does not define, and the objects the role owns stay in the description.
+	//
+	// Excluding a role keeps Ptah from creating, altering or dropping the
+	// role. It does not let what the role owns change hands. A comparison and
+	// a plan read the owner of a view or a materialized view here as they
+	// read it in ObjectOwners: a plan that drops such an object and creates
+	// it again gives it back to this owner, as it does to any other.
+	//
+	// Like RolesOutOfScope it names roles from outside the description, so
+	// JSON and the rendered schema leave it out. Three readers take it in:
+	// the comparison, which gives the plan and its reversal the owner of each
+	// view and materialized view; the plan's recorded effects, for the owner
+	// in before_plan; and the fingerprint of a saved plan, so a plan saved
+	// while one role owned an object does not match a database where another
+	// role took it over. A filter keeps the rows an earlier filter recorded
+	// here, and drops a row whose object it takes out.
+	ObjectOwnersOutOfScope []ObjectOwner `json:"-"`
 
 	// RoleMemberships are the role-in-role edges the server reports: who
 	// inherits whose privileges. An endpoint may be outside the managed roles.
@@ -196,8 +218,10 @@ type Database struct {
 	RoutinePrivileges RoutinePrivileges `json:"-"`
 
 	// RolesOutOfScope lists roles that exist on the server but that this
-	// description deliberately does not define, because nothing in the
-	// schemas being read refers to them.
+	// description deliberately does not define: nothing in the schemas being
+	// read refers to them, or a selection took them out. An exclude selector
+	// that matches a role, and an include selection that leaves one out, move
+	// it from Roles to here.
 	//
 	// PostgreSQL roles belong to the cluster rather than to one database, so
 	// "the reader did not describe this role" and "this role does not exist"
