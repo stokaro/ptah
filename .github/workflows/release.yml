@@ -81,7 +81,7 @@ jobs:
         uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
-          version: v2.20.6
+          version: v2.20.7
           args: check
 
       - name: Check the macOS binary handoff with fixtures
@@ -111,7 +111,7 @@ jobs:
         uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
-          version: v2.20.6
+          version: v2.20.7
           args: release --snapshot --clean --skip=sign
         env:
           GORELEASER_CURRENT_TAG: ${{ steps.release-tag.outputs.tag }}
@@ -207,7 +207,7 @@ jobs:
         uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
-          version: v2.20.6
+          version: v2.20.7
           args: build --single-target --clean --skip=post-hooks
         env:
           GOOS: darwin
@@ -221,7 +221,7 @@ jobs:
         uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
-          version: v2.20.6
+          version: v2.20.7
           args: build --single-target --clean --skip=post-hooks
         env:
           GOOS: darwin
@@ -438,7 +438,7 @@ jobs:
         uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
-          version: v2.20.6
+          version: v2.20.7
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
