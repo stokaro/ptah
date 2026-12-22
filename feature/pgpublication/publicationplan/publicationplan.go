@@ -47,6 +47,12 @@ import (
 // declaration of publish_generated_columns = none on such a target writes
 // nothing: the server publishes no generated column. The owner a declaration
 // names is checked as every declared owner is (see package objectowner).
+//
+// A change gives the publication the owner it names
+// ([pgpublication.Change.Owner]) after the publication's other steps. For a
+// rebuild that is the declared owner, or the owner the publication had where
+// the host gives it back, since CREATE PUBLICATION gives the publication to
+// the role that runs it.
 type Service struct{}
 
 // PlanFeatures returns one receipt per change in input order, or a completed
@@ -233,7 +239,11 @@ func (p planner) operations(publication string, change *pgpublication.Change) []
 	} else {
 		operations = append(operations, alterations(publication, change)...)
 	}
-	if change.Owner != "" || (change.Before == nil && desired.Owner != "") {
+	// The change names the owner it gives a surviving publication: the
+	// declared one, or the one a rebuild gives back where none is declared.
+	if change.Owner != "" {
+		operations = append(operations, &pgpublication.Operation{Name: publication, Action: pgpublication.SetOwner, Owner: change.Owner})
+	} else if change.Before == nil && desired.Owner != "" {
 		operations = append(operations, &pgpublication.Operation{Name: publication, Action: pgpublication.SetOwner, Owner: desired.Owner})
 	}
 	return operations

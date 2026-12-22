@@ -472,6 +472,32 @@ func TestClickHouseWorkloadMigrationsRoundTripE2E(t *testing.T) {
 	c.Assert(catalogReadBack(c, url, reads), qt.DeepEquals, [][]string{{p + "root: CREATE WORKLOAD " + p + "root"}, {}})
 }
 
+// TestClickHouseWorkloadEntitiesE2E_LeavesOutWhatTheServerCreates reads a
+// server that holds a root workload with an empty name and a workload named
+// default, both of which it created by itself. An inspection writes neither,
+// and an apply of a schema that states no entity is synced and prints no
+// UNMANAGED line for them: nobody declared them, and the server refuses to run
+// the statement its catalog describes the root with.
+func TestClickHouseWorkloadEntitiesE2E_LeavesOutWhatTheServerCreates(t *testing.T) {
+	c := qt.New(t)
+	url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouseDropLimit), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	c.Assert(catalogReadBack(c, url, []string{"SELECT name FROM system.workloads WHERE source = 'implicit' ORDER BY name"}),
+		qt.DeepEquals, [][]string{{"", "default"}})
+	rebuildExec(c, connectDevDialect(c, url), "CREATE TABLE kept (id UInt64) ENGINE = MergeTree ORDER BY id")
+	file := filepath.Join(c.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(file, []byte("CREATE TABLE kept (id UInt64) ENGINE = MergeTree ORDER BY id;\n"), 0o600), qt.IsNil)
+
+	inspected := runPtahIn(c, "schema", "inspect", "--db-url", url, "--format", "sql")
+	applied := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", file, "--auto-approve")
+
+	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("%s", inspected.Stderr))
+	c.Assert(inspected.Stdout, qt.Contains, "kept")
+	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "WORKLOAD")
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("%s", applied.Stderr))
+	c.Assert(applied.Stdout, qt.Contains, "Schema is synced, no changes to be made.")
+	c.Assert(applied.Stdout+applied.Stderr, qt.Not(qt.Contains), "UNMANAGED")
+}
+
 // TestApplyClickHouseWorkloadEntitiesE2E_RefusesAnUnsupportedForm declares a
 // CPU resource, a form Ptah does not model: the run refuses it by name and
 // the server gains no entity.

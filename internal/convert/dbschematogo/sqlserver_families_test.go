@@ -114,6 +114,7 @@ var convertedFamilies = map[string]string{
 var unconvertedFamilies = map[string]string{
 	"ReservedNames":             "operational storage occupies names but must not become a managed declaration",
 	"ObjectOwners":              "ownership is read for diagnostics; no declaration carries it",
+	"ObjectOwnersOutOfScope":    "owners whose role a selector took out of the read, which only a comparison and a plan read",
 	"RoleMemberships":           "read for the role graph rather than as a declarable object",
 	"WideAccess":                "read for the security analysis's reach rules rather than as a declarable object",
 	"WideGrants":                "read to refuse a table revoke a wider grant keeps, rather than as a declarable object",

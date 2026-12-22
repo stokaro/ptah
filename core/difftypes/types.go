@@ -1526,7 +1526,9 @@ type SchemaDiff struct {
 	// off the wire. A view without a declared owner is unmanaged, and nothing
 	// plans a change of its owner; a plan that drops such a view and creates it
 	// again reads its owner here, because the CREATE gives the view to the
-	// role that runs it. A comparison with no read leaves it empty, and so
+	// role that runs it. An owner whose role an exclude selector matches is
+	// here too: the selector leaves the role unmanaged and does not move what
+	// the role owns. A comparison with no read leaves it empty, and so
 	// does one whose target does not manage the owner of that kind of object
 	// ([ptah.run/core/platform/descriptor.StatementForms.ManagedOwners]),
 	// since no plan for that target gives an owner back.

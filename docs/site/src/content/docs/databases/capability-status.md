@@ -13,9 +13,9 @@ sourceOfTruth:
 generated: true
 generator: internal/cmd/capmatrix
 editSource: internal/capabilityprobe/cells.go
-lastVerified: "2026-12-08"
+lastVerified: "2026-12-22"
 evidence:
-  - "https://github.com/stokaro/ptah/actions/runs/48119192443"
+  - "https://github.com/stokaro/ptah/actions/runs/51178610133"
 searchAliases:
   - database capability status
   - which database versions pass
@@ -31,11 +31,11 @@ What the tier 2 capability matrix measured, one row per declared
 release line, in the run named below. Regenerate it with `capmatrix status`
 over that run's cell results.
 
-- Measured: 2026-12-08T17:30:56Z
-- Commit: `69e7af81fa40b267fa48b8baa687e693dd331ce5`
-- Run: [48119192443](https://github.com/stokaro/ptah/actions/runs/48119192443)
-- Declared release lines: 37. Runnable cells: 31. Results received: 31.
-- 31 passed, 0 capability disagreements, 0 suite failures, 0 missing.
+- Measured: 2026-12-22T21:48:49Z
+- Commit: `961296b6d2639679b564dcbe84e1bf53a459ccb3`
+- Run: [51178610133](https://github.com/stokaro/ptah/actions/runs/51178610133)
+- Declared release lines: 38. Runnable cells: 32. Results received: 32.
+- 32 passed, 0 capability disagreements, 0 suite failures, 0 missing.
 
 | Cell | Engine | Line | Verdict |
 | --- | --- | --- | --- |
@@ -52,6 +52,7 @@ over that run's cell results.
 | `mariadb-11-8` | mariadb | 11.8 | PASS |
 | `mariadb-11-4` | mariadb | 11.4 | PASS |
 | `mariadb-10-11` | mariadb | 10.11 | PASS |
+| `clickhouse-26-12` | clickhouse | 26.12 | PASS |
 | `clickhouse-26-11` | clickhouse | 26.11 | PASS |
 | `clickhouse-26-10` | clickhouse | 26.10 | PASS |
 | `clickhouse-26-9` | clickhouse | 26.9 | PASS |

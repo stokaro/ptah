@@ -48,6 +48,9 @@ import (
 // sees fewer than both catalogs, or is refused one, leaves the entities not
 // inspected, and a declared entity is undecided rather than planned; see
 // [leaveWorkloadEntitiesUninspected].
+//
+// The read leaves out what the server creates by itself; see
+// [Reader.declaredWorkloadRows].
 func (r *Reader) readWorkloadEntityState(ctx context.Context, schema *catalog.Database) error {
 	server := capability.ResolveServerVersion(platform.ClickHouse, r.version)
 	if !server.Recognized {
@@ -65,10 +68,14 @@ func (r *Reader) readWorkloadEntityState(ctx context.Context, schema *catalog.Da
 		return leaveWorkloadEntitiesUninspected(schema, fmt.Sprintf("the account sees %d of system.resources and "+
 			"system.workloads in system.tables, which lists a system table only to an account granted it", tables))
 	}
+	declared, err := r.declaredWorkloadRows(ctx)
+	if err != nil {
+		return err
+	}
 	var objects []schemaext.Object
 	var unread []schemaext.SubjectCoverage
 	for _, catalogTable := range []string{"system.resources", "system.workloads"} {
-		read, refused, err := r.readWorkloadCatalog(ctx, catalogTable)
+		read, refused, err := r.readWorkloadCatalog(ctx, catalogTable, declared)
 		if err != nil {
 			return err
 		}
@@ -110,12 +117,43 @@ func (r *Reader) readWorkloadEntityState(ctx context.Context, schema *catalog.Da
 	return combineWorkloadCoverage(schema, schemaext.Knowledge{State: schemaext.Complete}, unread)
 }
 
+// declaredWorkloadRows returns the condition that selects, from either
+// workload entity catalog, the rows somebody declared.
+//
+// ClickHouse 26.12 holds entities nobody declared and marks them implicit in
+// the source column of both catalogs. Measured on 26.12.4: system.workloads
+// always has a root workload with an empty name, which no statement can name,
+// and the server settings implicit_default_workload,
+// workloads_respect_server_cpu_limit and workloads_respect_server_memory_limit
+// add the workload default and the resources __server_cpu__ and
+// __server_memory__. Their create_query describes them and cannot be executed,
+// and CREATE WORKLOAD default succeeds beside the implicit one. So an implicit
+// entity is no part of a schema.
+//
+// The condition names source only where both catalogs show it. The question
+// goes to system.columns rather than to the server's version, because the
+// server lists a column there only to an account that may read it: on 26.12.4
+// an account granted SELECT on name and create_query alone does not see source
+// and gets code 497 for naming it. That account still sees the root workload,
+// so the condition always leaves out an empty name.
+func (r *Reader) declaredWorkloadRows(ctx context.Context) (string, error) {
+	var sources uint64
+	if err := r.db.QueryRowContext(ctx, `SELECT count() FROM system.columns `+
+		`WHERE database = 'system' AND table IN ('resources', 'workloads') AND name = 'source'`).Scan(&sources); err != nil {
+		return "", fmt.Errorf("clickhouse: look up the source of workload entities: %w", err)
+	}
+	if sources < 2 {
+		return "name != ''", nil
+	}
+	return "name != '' AND source != 'implicit'", nil
+}
+
 type workloadRow struct{ name, createQuery string }
 
-// readWorkloadCatalog reads every row of one catalog. refused reports an
-// account that may not read it.
-func (r *Reader) readWorkloadCatalog(ctx context.Context, table string) (rows []workloadRow, refused bool, err error) {
-	result, err := r.db.QueryContext(ctx, "SELECT name, create_query FROM "+table+" ORDER BY name")
+// readWorkloadCatalog reads the rows of one catalog that the condition
+// selects. refused reports an account that may not read it.
+func (r *Reader) readWorkloadCatalog(ctx context.Context, table, condition string) (rows []workloadRow, refused bool, err error) {
+	result, err := r.db.QueryContext(ctx, "SELECT name, create_query FROM "+table+" WHERE "+condition+" ORDER BY name")
 	if err != nil {
 		if isAccessDenied(err) {
 			return nil, true, nil

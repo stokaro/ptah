@@ -663,13 +663,14 @@ func TestResolveServerVersionReportsSaturation(t *testing.T) {
 		// literal here reads as though it were the MySQL rows' answer and a
 		// blind replace when one of them moves corrupts the other
 		// (stokaro/ptah#2802).
-		{"clickhouse between the two steps, on no declared line", "clickhouse", "25.3.1.100", capability.ClickHouse2411(), false, false, capabilityline.ClickHouse2611},
-		{"clickhouse on a measured line below the newest", "clickhouse", capabilityline.ClickHouse267 + ".3.19", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2611},
-		{"clickhouse on a nearer measured line below the newest", "clickhouse", capabilityline.ClickHouse268 + ".2.7", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2611},
-		{"clickhouse two measured lines below the newest", "clickhouse", capabilityline.ClickHouse269 + ".1.1629", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2611},
-		{"clickhouse on the line below the newest", "clickhouse", capabilityline.ClickHouse2610 + ".3.7", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2611},
-		{"clickhouse on its newest measured line", "clickhouse", capabilityline.ClickHouse2611 + ".1.2942", capability.ClickHouse2611(), true, false, capabilityline.ClickHouse2611},
-		{"clickhouse past the newest measured line", "clickhouse", "27.1.1.1", capability.ClickHouse2611(), false, true, capabilityline.ClickHouse2611},
+		{"clickhouse between the two steps, on no declared line", "clickhouse", "25.3.1.100", capability.ClickHouse2411(), false, false, capabilityline.ClickHouse2612},
+		{"clickhouse on a measured line below the newest", "clickhouse", capabilityline.ClickHouse267 + ".3.19", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2612},
+		{"clickhouse on a nearer measured line below the newest", "clickhouse", capabilityline.ClickHouse268 + ".2.7", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2612},
+		{"clickhouse three measured lines below the newest", "clickhouse", capabilityline.ClickHouse269 + ".1.1629", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2612},
+		{"clickhouse two measured lines below the newest", "clickhouse", capabilityline.ClickHouse2610 + ".3.7", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2612},
+		{"clickhouse on the line below the newest", "clickhouse", capabilityline.ClickHouse2611 + ".1.2942", capability.ClickHouse2611(), true, false, capabilityline.ClickHouse2612},
+		{"clickhouse on its newest measured line", "clickhouse", capabilityline.ClickHouse2612 + ".4.14", capability.ClickHouse2611(), true, false, capabilityline.ClickHouse2612},
+		{"clickhouse past the newest measured line", "clickhouse", "27.1.1.1", capability.ClickHouse2611(), false, true, capabilityline.ClickHouse2612},
 		// SQLite has a ladder of two steps, the rename at 3.25 and ALTER
 		// COLUMN ... NOT NULL at 3.53. It reports VersionSpecific because a
 		// version DID select an arm, and no newest measured line because the

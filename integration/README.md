@@ -128,12 +128,14 @@ view, live/window view, dictionary, or `Buffer`, `Distributed`, or `Merge`
 table. Use a dedicated ClickHouse development server without unrelated
 dependency-capable objects.
 
-The cleanup drop tests need two more ClickHouse servers, 26.11 and 24.10,
+The cleanup drop tests need two more ClickHouse servers, 26.12 and 24.10,
 named by `CLICKHOUSE_DROP_LIMIT_TEST_URL` and
 `CLICKHOUSE_24_10_DROP_LIMIT_TEST_URL`, whose configuration sets
 `max_table_size_to_drop` and `max_partition_size_to_drop` to 1. A limit in the
 server's configuration reaches every session, so no other test may share
-these servers. The integration workflow copies a `config.d` file into each
+these servers, except the test of the workload entities a server creates by
+itself: the same file sets `implicit_default_workload` to 1, which 26.12 reads
+and 24.10 ignores. The integration workflow copies a `config.d` file into each
 with `docker cp`, runs `SYSTEM RELOAD CONFIG` and reads both values back from
 `system.server_settings`; a local server takes the same file the same way.
 

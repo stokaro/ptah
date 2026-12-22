@@ -26,6 +26,12 @@ import (
 // publish_generated_columns differs, and Owner is the declared owner when it
 // differs from the one the publication has, or when a rebuild gives the
 // publication to the role that creates it again.
+//
+// The comparison sets Owner only from a declaration. A host that plans a
+// rebuild of a publication whose owner no declaration names may set it to
+// Before.Owner, so the plan gives the publication back to the owner it had
+// rather than leave it with the role that creates it again: Ptah's PostgreSQL
+// planner does, unless that owner is the role the plan connects as.
 type Change struct {
 	Before      *ObservedPublication `json:"before"`
 	After       *DesiredPublication  `json:"after"`

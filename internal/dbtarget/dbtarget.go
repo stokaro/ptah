@@ -278,7 +278,7 @@ const (
 	// ClickHouse. The profile setting makes a Replicated database refuse a
 	// table of any other engine family, as a managed cluster does.
 	ClickHouseKeeper
-	// ClickHouseDropLimit is a ClickHouse 26.11 server whose configuration
+	// ClickHouseDropLimit is a ClickHouse 26.12 server whose configuration
 	// sets max_table_size_to_drop and max_partition_size_to_drop to 1 byte,
 	// reached with an account that may create and drop databases.
 	//
@@ -289,6 +289,10 @@ const (
 	// server it refuses the drop of every table holding a row, the drops a
 	// test runs to clean up after itself included, and no statement of a
 	// session can set it.
+	//
+	// The same configuration turns on implicit_default_workload, another
+	// setting no session can change, so the server holds a workload named
+	// default that nobody declared.
 	ClickHouseDropLimit
 	// ClickHouse2410DropLimit is ClickHouseDropLimit on a ClickHouse 24.10
 	// server, the oldest release line Ptah certifies. It is an engine of its

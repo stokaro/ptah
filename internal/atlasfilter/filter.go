@@ -259,11 +259,11 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 	filtered.Functions = s.filterFunctions(filtered.Functions)
 	filtered.Triggers = s.filterTriggers(filtered.Triggers)
 	filtered.RLSPolicies = s.filterRLSPolicies(filtered.RLSPolicies)
-	filtered.Roles = s.filterRoles(filtered.Roles)
+	filtered.Roles, filtered.RolesOutOfScope = s.filterRoles(filtered.Roles, filtered.RolesOutOfScope)
 	filtered.RoleMemberships = s.filterRoleMemberships(filtered.RoleMemberships)
 	filtered.WideAccess = s.filterWideAccess(filtered.WideAccess)
 	filtered.WideGrants = s.filterWideGrants(filtered.WideGrants)
-	filtered.ObjectOwners = s.filterObjectOwners(filtered.ObjectOwners)
+	filtered.ObjectOwners, filtered.ObjectOwnersOutOfScope = s.filterObjectOwners(filtered.ObjectOwners, filtered.ObjectOwnersOutOfScope)
 	filtered.Grants = s.filterGrants(filtered.Grants, excludedObjects(schema.FeatureObjects, filtered.FeatureObjects))
 	s.noteReservedNames(filtered.ReservedNames)
 	s.noteUnreadTables(filtered.UnreadTables)
@@ -1692,27 +1692,95 @@ func (s *exclusionState) filterRLSPolicies(policies []catalog.RLSPolicy) []catal
 	})
 }
 
-func (s *exclusionState) filterRoles(roles []catalog.Role) []catalog.Role {
-	return keep(roles, func(role catalog.Role) bool {
-		return !s.matches("role", role.Name)
+// filterRoles drops an excluded role from the description and records it in
+// outOfScope: kept is the roles that stay, and rolesOutOfScope outOfScope and
+// the roles an exclusion took out.
+//
+// Excluding a role keeps Ptah from creating, altering or dropping it, and the
+// server still holds it. [catalog.Database.Roles] and
+// [catalog.Database.RolesOutOfScope] together answer whether a role exists,
+// so a role leaves the first for the second rather than leaving both: a plan
+// gives a view back to the role that owns it, an excluded one included (see
+// [exclusionState.filterObjectOwners]), and a rehearsal on a dev server the
+// run starts gives that server each role of the target the plan names.
+func (s *exclusionState) filterRoles(roles, outOfScope []catalog.Role) (kept, rolesOutOfScope []catalog.Role) {
+	rolesOutOfScope = outOfScope
+	kept = keep(roles, func(role catalog.Role) bool {
+		excluded := s.matches("role", role.Name)
+		if excluded {
+			rolesOutOfScope = append(rolesOutOfScope, role)
+		}
+		return !excluded
 	})
+	return kept, rolesOutOfScope
 }
 
-// filterObjectOwners drops an ownership row whose owner or whose object is
-// excluded.
+// filterObjectOwners drops an ownership row whose object is excluded, and
+// moves one whose owner is excluded out of the description: kept is the rows
+// of owners that stay, and ownerOutOfScope the rows of outOfScope and of
+// owners whose role an exclusion took out and whose object stays.
 //
 // An ownership row names both ends a selector can reach: the role that owns
 // and the object owned. Keeping a row for an excluded object would say who owns
-// something this description no longer contains (stokaro/ptah#1950).
+// something this description no longer contains, and keeping one for an
+// excluded role in the description would name a role it does not define
+// (stokaro/ptah#1950). The object of that second row stays, and the role still
+// owns it, so the row moves to [catalog.Database.ObjectOwnersOutOfScope]: a
+// plan that drops the object and creates it again gives it back to that role.
+// A row an earlier filter moved there stays while its object does, and its
+// role is asked, as a role out of scope is.
+//
+// A row of a schema, table, view, materialized view or sequence leaves where
+// the filter of that kind took its object out, for whatever reason: those
+// filters ran first and recorded what they took out, so the row reads the
+// record, and a sequence that left with its table or a table taken out by its
+// type takes its row with it. The row may be all the read holds of its
+// object, so it also leaves with its schema and where a selector names the
+// object in the object filter's own terms -- the selector type
+// `materialized_view`, a schema's quoted name. The selectors are asked first,
+// whatever else takes the row out, as the object filters ask them, since a
+// selector is only called empty by a filter that asked it. A row of another
+// kind is matched by its kind and name, and leaves with its schema; with no
+// schema it is answered by its name alone, as an empty schema would otherwise
+// read as the default one.
 func (s *exclusionState) filterObjectOwners(
-	owners []catalog.ObjectOwner,
-) []catalog.ObjectOwner {
-	return keep(owners, func(owner catalog.ObjectOwner) bool {
-		if s.matches("role", owner.Owner) {
-			return false
+	owners, outOfScope []catalog.ObjectOwner,
+) (kept, ownerOutOfScope []catalog.ObjectOwner) {
+	objectKept := func(owner catalog.ObjectOwner) bool {
+		// selector is the type a selector names the object by.
+		selector := strings.ReplaceAll(strings.ToLower(owner.Kind), " ", "_")
+		switch strings.ToUpper(owner.Kind) {
+		case descriptor.OwnerKindSchema:
+			named := s.matches(selector, schemaNameCandidates(owner.Name)...)
+			return !named && !s.schemaExcluded(owner.Name)
+		case descriptor.OwnerKindTable, descriptor.OwnerKindView, descriptor.OwnerKindMaterializedView:
+			named := s.matches(selector, s.nameCandidates(owner.Schema, owner.Name)...)
+			return !named && !s.tableExcluded(owner.Schema, owner.Name) && !s.schemaExcluded(owner.Schema)
+		case descriptor.OwnerKindSequence:
+			named := s.matches(selector, s.nameCandidates(owner.Schema, owner.Name)...)
+			return !named && !s.sequenceExcluded(owner.Schema, owner.Name) && !s.schemaExcluded(owner.Schema)
 		}
-		return !s.matches(owner.Kind, qualifiedNameCandidates(owner.Schema, owner.Name)...)
-	})
+		named := s.matches(owner.Kind, qualifiedNameCandidates(owner.Schema, owner.Name)...)
+		return !named && (owner.Schema == "" || !s.schemaExcluded(owner.Schema))
+	}
+	for _, owner := range outOfScope {
+		s.matches("role", owner.Owner)
+		if objectKept(owner) {
+			ownerOutOfScope = append(ownerOutOfScope, owner)
+		}
+	}
+	kept = make([]catalog.ObjectOwner, 0, len(owners))
+	for _, owner := range owners {
+		roleExcluded := s.matches("role", owner.Owner)
+		switch {
+		case !objectKept(owner):
+		case roleExcluded:
+			ownerOutOfScope = append(ownerOutOfScope, owner)
+		default:
+			kept = append(kept, owner)
+		}
+	}
+	return kept, ownerOutOfScope
 }
 
 // filterRoleMemberships drops an edge whose either end is excluded.
@@ -2606,6 +2674,9 @@ func cloneDatabase(schema *catalog.Database) *catalog.Database {
 		WideAccess:      slices.Clone(schema.WideAccess),
 		WideGrants:      slices.Clone(schema.WideGrants),
 		ObjectOwners:    cloneObjectOwners(schema.ObjectOwners),
+		// The role an earlier filter took out still owns these objects; see
+		// [exclusionState.filterObjectOwners].
+		ObjectOwnersOutOfScope: cloneObjectOwners(schema.ObjectOwnersOutOfScope),
 		// The DROP that replaces a routine takes every privilege on it, an
 		// excluded role's too, so a filter keeps all of them.
 		RoutinePrivileges: schema.RoutinePrivileges.Clone(),

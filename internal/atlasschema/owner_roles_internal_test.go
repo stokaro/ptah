@@ -28,7 +28,7 @@ func (fakeOwnerChecker) HeldRoles(_ context.Context, role, _ string) ([]string, 
 	return map[string][]string{"rv_a": {"rv_a"}}[role], nil
 }
 
-func (fakeOwnerChecker) Relation(_ context.Context, _, _ string) (objectowner.Relation, error) {
+func (fakeOwnerChecker) Relation(_ context.Context, _, _, _ string) (objectowner.Relation, error) {
 	return objectowner.Relation{}, nil
 }
 
@@ -79,6 +79,59 @@ func TestRefuseOwnerTransfers_FailurePath(t *testing.T) {
 			c.Assert(refusal.Role, qt.Equals, "rv_a")
 		})
 	}
+}
+
+// heldObjectChecker answers that app may give an object to any role, and that
+// the server holds the object of each kind it is asked about in a schema where
+// no role holds CREATE, except a publication, which has no schema. It records
+// the kind of each object it is asked about.
+type heldObjectChecker struct{ kinds *[]string }
+
+func (heldObjectChecker) OwnerTransfers(context.Context) (objectowner.Transfers, error) {
+	return objectowner.Transfers{Connected: "app", Privilege: "SET", Refused: make([]string, 0)}, nil
+}
+
+func (heldObjectChecker) HeldRoles(_ context.Context, _, _ string) ([]string, error) {
+	return nil, nil
+}
+
+func (h heldObjectChecker) Relation(_ context.Context, kind, _, _ string) (objectowner.Relation, error) {
+	*h.kinds = append(*h.kinds, kind)
+	if kind == "PUBLICATION" {
+		return objectowner.Relation{Owner: "rv_b"}, nil
+	}
+	return objectowner.Relation{Owner: "rv_b", Schema: "public"}, nil
+}
+
+// TestRefuseOwnerTransfers_LeavesAPublicationsDatabaseToTheServer_HappyPath
+// pins that a publication's owner is asked about as a publication, and that a
+// new owner of one is not refused for the CREATE privilege on a schema: a
+// publication has none, and the server checks CREATE on the database.
+func TestRefuseOwnerTransfers_LeavesAPublicationsDatabaseToTheServer_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	var kinds []string
+
+	err := refuseOwnerTransfers(c.Context(), "postgres", heldObjectChecker{kinds: &kinds},
+		plannedOwners("postgres", []string{`ALTER PUBLICATION "feed" OWNER TO "rv_a"`}))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(kinds, qt.DeepEquals, []string{"PUBLICATION"})
+}
+
+// TestRefuseOwnerTransfers_RefusesAViewsSchema_FailurePath is the control for
+// the publication: a view the server holds, in a schema where the new owner
+// holds no CREATE, is refused.
+func TestRefuseOwnerTransfers_RefusesAViewsSchema_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	var kinds []string
+
+	err := refuseOwnerTransfers(c.Context(), "postgres", heldObjectChecker{kinds: &kinds},
+		plannedOwners("postgres", []string{`ALTER VIEW "feed" OWNER TO "rv_a"`}))
+
+	var refusal *OwnerSchemaError
+	c.Assert(err, qt.ErrorAs, &refusal)
+	c.Assert(refusal.Schema, qt.Equals, "public")
+	c.Assert(kinds, qt.DeepEquals, []string{"VIEW"})
 }
 
 // TestRefuseMissingRoles_HappyPath pins the roles an ownership statement may
