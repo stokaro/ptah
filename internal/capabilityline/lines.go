@@ -57,15 +57,20 @@ const (
 	// Measured on 26.10.3.7 against ClickHouse2411: 149 rows, 99 agreements, 0
 	// disagreements, and the cell's floor of 99 met.
 	ClickHouse2610 = "26.10"
-	// ClickHouse2611 is the newest measured ClickHouse release line.
+	// ClickHouse2611 is the measured ClickHouse 26.11 release line.
 	//
 	// Measured on 26.11.1.2942 against ClickHouse2411: 159 rows, 103
 	// agreements, 0 disagreements, and the cell's floor of 103 met.
+	ClickHouse2611 = "26.11"
+	// ClickHouse2612 is the newest measured ClickHouse release line.
+	//
+	// Measured on 26.12.4.14 against ClickHouse2611: 167 rows, 107 agreements,
+	// 0 disagreements, and the cell's floor of 107 met.
 	// Declaring the line without this constant is what the probe refuses: a
 	// server past the newest measured line resolves as saturated, without this
 	// line's measurement behind its answer, and the probe exits non-zero rather
 	// than papering over the gap.
-	ClickHouse2611 = "26.11"
+	ClickHouse2612 = "26.12"
 	// YugabyteDB2024 is the measured YugabyteDB 2024 LTS release line, and the
 	// only one below the PostgreSQL 11 to 15 engine swap.
 	YugabyteDB2024 = "2024.2"
@@ -101,7 +106,7 @@ func YugabyteDBMeasured() []string {
 // ClickHouseMeasured returns every ClickHouse release line with direct matrix
 // evidence.
 func ClickHouseMeasured() []string {
-	return []string{ClickHouse24, ClickHouse25, ClickHouse263, ClickHouse267, ClickHouse268, ClickHouse269, ClickHouse2610, ClickHouse2611}
+	return []string{ClickHouse24, ClickHouse25, ClickHouse263, ClickHouse267, ClickHouse268, ClickHouse269, ClickHouse2610, ClickHouse2611, ClickHouse2612}
 }
 
 // MySQLMeasured returns every MySQL release line with direct matrix evidence.

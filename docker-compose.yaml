@@ -73,7 +73,9 @@ services:
     volumes:
       - clickhouse_data:/var/lib/clickhouse
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8123/ping"]
+      # The image holds the ClickHouse binary and no shell or wget, so the check
+      # asks the server through its own client.
+      test: ["CMD", "clickhouse-client", "--user", "ptah_user", "--password", "ptah_password", "--query", "SELECT 1"]
       interval: 5s
       timeout: 5s
       retries: 10

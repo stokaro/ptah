@@ -467,7 +467,7 @@ var Cells = []Cell{
 	// null-safe comparison in a table's stored expressions, and 26.11 the
 	// first that keeps a quoted not quoted in a stored definition. 24.10
 	// receives ClickHouse24, 25.8 ClickHouse2411, every line from 26.3 to
-	// 26.10 ClickHouse2510, and 26.11 ClickHouse2611.
+	// 26.10 ClickHouse2510, and 26.11 and 26.12 ClickHouse2611.
 	//
 	// The vendor states a duration rather than a date (docs: three latest
 	// stable releases are supported; LTS releases are supported for a year
@@ -478,22 +478,31 @@ var Cells = []Cell{
 	// the rule is a rolling window, a line leaves support when three newer
 	// stable lines exist rather than on any date this comment could name.
 	//
-	// 26.11 is newer than that reading and is the line the integration workflow
-	// starts. 26.10, 26.9 and 26.8 keep their cells and the probe fan-out runs
-	// them. 26.7 keeps its cell as best-effort, and is the line the ClickHouse
+	// 26.12 is newer than that reading and is the line the integration workflow
+	// starts. 26.11, 26.10, 26.9 and 26.8 keep their cells and the probe fan-out
+	// runs them. 26.7 keeps its cell as best-effort, and is the line the ClickHouse
 	// dialect's behavior is recorded against --
 	// engine/builtin/internal/dialects/clickhouse pins statement-level findings
 	// to a live 26.7.3.19 throughout.
 	{
+		Dialect: platform.ClickHouse, Line: "26.12",
+		Preset: capability.ClickHouse2611, PresetName: "ClickHouse2611",
+		Refinement: RefinedByVersion, Support: capability.Certified, Image: "clickhouse/clickhouse-server:26.12",
+		Note: "certified because .github/workflows/go-integration-tests.yml starts this server, which " +
+			"is what the level asserts. Measured on 26.12.4.14 against ClickHouse2611: 167 rows, 107 " +
+			"agreements, 0 disagreements, and this cell's floor of 107 met, which is what says the arm " +
+			"the ClickHouse ladder gives every line from 26.11 is right for 26.12 rather than assumed. " +
+			"capabilityline names 26.12 as the newest measured line on the strength of that measurement",
+	},
+	{
 		Dialect: platform.ClickHouse, Line: "26.11",
 		Preset: capability.ClickHouse2611, PresetName: "ClickHouse2611",
 		Refinement: RefinedByVersion, Support: capability.Certified, Image: "clickhouse/clickhouse-server:26.11",
-		Note: "certified because .github/workflows/go-integration-tests.yml starts this server, which " +
-			"is what the level asserts. Measured on 26.11.9.22 against ClickHouse2611: 166 rows, 107 " +
-			"agreements, 0 disagreements, and this cell's floor of 107 met. ClickHouse2611 differs from " +
-			"ClickHouse2510 in stored_quoted_not alone: 26.11.9 keeps `not` quoted in a sorting key it reads " +
-			"back, where 26.10.23 stores the bare word and fails SHOW CREATE TABLE. capabilityline names " +
-			"26.11 as the newest measured line on the strength of those measurements",
+		Note: "certified because the probe fan-out runs this line. Measured on 26.11.9.22 against " +
+			"ClickHouse2611: 166 rows, 107 agreements, 0 disagreements, and this cell's floor of 107 met. " +
+			"ClickHouse2611 differs from ClickHouse2510 in stored_quoted_not alone: 26.11.9 keeps `not` " +
+			"quoted in a sorting key it reads back, where 26.10.23 stores the bare word and fails SHOW " +
+			"CREATE TABLE",
 	},
 	{
 		Dialect: platform.ClickHouse, Line: "26.10",
@@ -527,7 +536,7 @@ var Cells = []Cell{
 		Preset: capability.ClickHouse2510, PresetName: "ClickHouse2510",
 		Refinement: RefinedByVersion, Support: capability.BestEffort, Image: "clickhouse/clickhouse-server:26.7",
 		Unprobed: "upstream support ended on 2026-10-24 (endoflife.date/clickhouse)",
-		Note: "upstream support ended 2026-10-24, and the integration suite starts 26.11 and 24.10 " +
+		Note: "upstream support ended 2026-10-24, and the integration suite starts 26.12 and 24.10 " +
 			"rather than this line, so it declares best-effort and no probe job is spent on it. The " +
 			"preset stands on the last live measurement, taken on 26.7.38.18 by probe run 41297894105: " +
 			"147 rows, 97 agreements, 0 disagreements, and the cell's floor of 97 met against " +

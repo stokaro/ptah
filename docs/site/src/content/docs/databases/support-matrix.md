@@ -92,6 +92,7 @@ the declared set cannot say one thing here and another in a workflow file.
 | `mariadb` | 11.8 | certified | `MariaDB1011` | yes |
 | `mariadb` | 11.4 | certified | `MariaDB1011` | yes |
 | `mariadb` | 10.11 | certified | `MariaDB1011` | yes |
+| `clickhouse` | 26.12 | certified | `ClickHouse2611` | yes |
 | `clickhouse` | 26.11 | certified | `ClickHouse2611` | yes |
 | `clickhouse` | 26.10 | certified | `ClickHouse2510` | yes |
 | `clickhouse` | 26.9 | certified | `ClickHouse2510` | yes |
@@ -117,9 +118,9 @@ the declared set cannot say one thing here and another in a workflow file.
 | `oracle` | 21 | best-effort | `Oracle21` | no |
 | `yugabytedb` | 2024.2 | best-effort | `YugabyteDB24` | no |
 
-Declared release lines: 37. Probed on every pull request: 31.
+Declared release lines: 38. Probed on every pull request: 32.
 
-Support levels across the 37 declared lines: 29 certified, 2 legacy-tested, 6 best-effort.
+Support levels across the 38 declared lines: 30 certified, 2 legacy-tested, 6 best-effort.
 
 Lines that are declared and not probed, and why:
 

@@ -450,6 +450,10 @@ jobs:
         ports:
           - 3318:3306
 
+      # No --health-cmd here: from 26.12 the default ClickHouse image is built
+      # from scratch and holds no shell, and Docker runs that command through
+      # one. The step that waits for the databases polls /ping instead, with a
+      # deadline.
       clickhouse:
         image: clickhouse/clickhouse-server:26.12
         env:
@@ -457,11 +461,6 @@ jobs:
           CLICKHOUSE_USER: ptah_user
           CLICKHOUSE_PASSWORD: ptah_password
           CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
-        options: >-
-          --health-cmd "wget --no-verbose --tries=1 --spider http://localhost:8123/ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 10
         ports:
           - 8123:8123
           - 9000:9000
@@ -504,6 +503,9 @@ jobs:
       # servers out of it would take an image expression, which the readers
       # of the pinned images here (renovate.json and the capability cells
       # test) do not read.
+      #
+      # The 26.12 server has no --health-cmd, for the reason given at the
+      # clickhouse service.
       clickhouse-drop-limit:
         image: clickhouse/clickhouse-server:26.12
         env:
@@ -511,11 +513,6 @@ jobs:
           CLICKHOUSE_USER: ptah_user
           CLICKHOUSE_PASSWORD: ptah_password
           CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
-        options: >-
-          --health-cmd "wget --no-verbose --tries=1 --spider http://localhost:8123/ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 10
         ports:
           - 8126:8123
           - 9003:9000
@@ -900,13 +897,6 @@ jobs:
             echo "The server on port $port is ready!"
           done
 
-          echo "Waiting for ClickHouse..."
-          until curl --silent --fail http://127.0.0.1:8123/ping; do
-            echo "ClickHouse is unavailable - sleeping"
-            sleep 2
-          done
-          echo "ClickHouse is ready!"
-
           echo "Waiting for legacy ClickHouse..."
           until curl --silent --fail http://127.0.0.1:8124/ping; do
             echo "Legacy ClickHouse is unavailable - sleeping"
@@ -921,23 +911,25 @@ jobs:
           done
           echo "ClickHouse with Keeper is ready!"
 
-          # The drop-limit servers get a deadline of their own: a server that
-          # never answers fails here, naming itself, rather than at the job
-          # timeout. Each probe ends after 5 seconds, so a server that accepts
-          # the connection and never replies cannot hold one probe past it.
-          for server in 8126:26.11 8127:24.10; do
+          # These servers get a deadline of their own: a server that never
+          # answers fails here, naming itself, rather than at the job timeout.
+          # The 26.12 ones run without a health check, so nothing before this
+          # step has waited for them. Each probe ends after 5 seconds, so a
+          # server that accepts the connection and never replies cannot hold
+          # one probe past it. 8126 and 8127 are the drop-limit servers.
+          for server in 8123:26.12 8126:26.12 8127:24.10; do
             port=${server%%:*} line=${server#*:}
-            echo "Waiting for the drop-limit ClickHouse $line server on port $port..."
+            echo "Waiting for the ClickHouse $line server on port $port..."
             deadline=$((SECONDS + 180))
             until curl --silent --fail --max-time 5 "http://127.0.0.1:$port/ping"; do
               if [ "$SECONDS" -ge "$deadline" ]; then
-                echo "::error::the drop-limit ClickHouse $line server on port $port did not answer /ping within 180 seconds"
+                echo "::error::the ClickHouse $line server on port $port did not answer /ping within 180 seconds"
                 exit 1
               fi
-              echo "The drop-limit ClickHouse $line server on port $port is unavailable - sleeping"
+              echo "The ClickHouse $line server on port $port is unavailable - sleeping"
               sleep 2
             done
-            echo "The drop-limit ClickHouse $line server on port $port is ready!"
+            echo "The ClickHouse $line server on port $port is ready!"
           done
 
           echo "Waiting for CockroachDB..."
@@ -1014,7 +1006,7 @@ jobs:
       # neither gate is active, and this step leaves it alone.
       # The drop limits of the two drop-limit ClickHouse servers: a
       # configuration file copied into each, and SYSTEM RELOAD CONFIG, which
-      # applies both settings to a running server on 24.10 and 26.11. The
+      # applies both settings to a running server on 24.10 and 26.12. The
       # step reads the values back, since a server that kept its default
       # would pass every test that asks for it and measure nothing.
       - name: Limit the size of a dropped table on the drop-limit ClickHouse servers

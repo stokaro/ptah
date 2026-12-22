@@ -128,7 +128,7 @@ view, live/window view, dictionary, or `Buffer`, `Distributed`, or `Merge`
 table. Use a dedicated ClickHouse development server without unrelated
 dependency-capable objects.
 
-The cleanup drop tests need two more ClickHouse servers, 26.11 and 24.10,
+The cleanup drop tests need two more ClickHouse servers, 26.12 and 24.10,
 named by `CLICKHOUSE_DROP_LIMIT_TEST_URL` and
 `CLICKHOUSE_24_10_DROP_LIMIT_TEST_URL`, whose configuration sets
 `max_table_size_to_drop` and `max_partition_size_to_drop` to 1. A limit in the
