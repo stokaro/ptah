@@ -289,6 +289,10 @@ const (
 	// server it refuses the drop of every table holding a row, the drops a
 	// test runs to clean up after itself included, and no statement of a
 	// session can set it.
+	//
+	// The same configuration turns on implicit_default_workload, another
+	// setting no session can change, so the server holds a workload named
+	// default that nobody declared.
 	ClickHouseDropLimit
 	// ClickHouse2410DropLimit is ClickHouseDropLimit on a ClickHouse 24.10
 	// server, the oldest release line Ptah certifies. It is an engine of its

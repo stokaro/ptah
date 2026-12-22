@@ -1009,6 +1009,10 @@ jobs:
       # applies both settings to a running server on 24.10 and 26.12. The
       # step reads the values back, since a server that kept its default
       # would pass every test that asks for it and measure nothing.
+      #
+      # implicit_default_workload makes the 26.12 server hold a workload named
+      # default that nobody declared. 24.10 does not know the setting and
+      # ignores it. The test that needs the workload reads it back itself.
       - name: Limit the size of a dropped table on the drop-limit ClickHouse servers
         run: |
           config="$RUNNER_TEMP/clickhouse-drop-limit.xml"
@@ -1016,6 +1020,7 @@ jobs:
           <clickhouse>
             <max_table_size_to_drop>1</max_table_size_to_drop>
             <max_partition_size_to_drop>1</max_partition_size_to_drop>
+            <implicit_default_workload>1</implicit_default_workload>
           </clickhouse>
           XML
           for container in "${{ job.services['clickhouse-drop-limit'].id }}" "${{ job.services['clickhouse-legacy-drop-limit'].id }}"; do

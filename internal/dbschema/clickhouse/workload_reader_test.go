@@ -20,10 +20,12 @@ import (
 )
 
 // workloadCatalogs is what a server answers about its workload entities: how
-// many of the two catalogs system.tables lists to the account, and the rows of
-// each catalog, or the error a read of either returns.
+// many of the two catalogs system.tables lists to the account, how many source
+// columns of them system.columns lists, and the rows of each catalog, or the
+// error a read of either returns.
 type workloadCatalogs struct {
 	listed    uint64
+	sources   uint64
 	resources [][]driver.Value
 	workloads [][]driver.Value
 	refusal   error
@@ -39,6 +41,9 @@ func answerWorkloadCatalogs(server workloadCatalogs, sent *[]string) dbtest.Quer
 		case strings.Contains(query, "name IN ('resources', 'workloads')"):
 			*sent = append(*sent, query)
 			return dbtest.QueryResult{Columns: []string{"count()"}, Rows: [][]driver.Value{{server.listed}}}, nil
+		case strings.Contains(query, "FROM system.columns") && strings.Contains(query, "name = 'source'"):
+			*sent = append(*sent, query)
+			return dbtest.QueryResult{Columns: []string{"count()"}, Rows: [][]driver.Value{{server.sources}}}, nil
 		case strings.Contains(query, "FROM system.resources"), strings.Contains(query, "FROM system.workloads"):
 			*sent = append(*sent, query)
 			if server.refusal != nil {
@@ -131,9 +136,9 @@ func TestReaderReadSchema_AsksTheLadderAboutTheServerNotThePlannedCapabilities(t
 		caps     capability.Capabilities
 		wantSent int
 	}{
-		{name: "26.11 server, 24.10 plan", version: "26.11.9.22", caps: capability.ClickHouse24(), wantSent: 3},
+		{name: "26.11 server, 24.10 plan", version: "26.11.9.22", caps: capability.ClickHouse24(), wantSent: 4},
 		{name: "24.10 server, 26.11 plan", version: "24.10.4.191", caps: capability.ClickHouse2611(), wantSent: 0},
-		{name: "server newer than the newest measured line", version: "27.3.1.1", caps: capability.ClickHouse2611(), wantSent: 3},
+		{name: "server newer than the newest measured line", version: "27.3.1.1", caps: capability.ClickHouse2611(), wantSent: 4},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -160,7 +165,7 @@ func TestReaderReadSchema_ReadsWorkloadEntities(t *testing.T) {
 		workloads: [][]driver.Value{{"all", "CREATE WORKLOAD `all`"}},
 	})
 
-	c.Assert(read.sent, qt.HasLen, 3)
+	c.Assert(read.sent, qt.HasLen, 4)
 	all, err := read.objects.All()
 	c.Assert(err, qt.IsNil)
 	c.Assert(all, qt.HasLen, 2)
@@ -169,6 +174,36 @@ func TestReaderReadSchema_ReadsWorkloadEntities(t *testing.T) {
 	c.Assert(read.known.Lookup(chschema.WorkloadEntityKind, chschema.WorkloadEntityRef("team")), qt.DeepEquals,
 		schemaext.Knowledge{State: schemaext.Complete})
 	c.Assert(read.notDescribed.IsZero(), qt.IsTrue)
+}
+
+// TestReaderReadSchema_AsksForDeclaredWorkloadEntities reads servers whose
+// catalogs have the source column and servers whose catalogs do not, or do not
+// show it to the account. Every read leaves out the root workload with an empty
+// name, and names the source only where both catalogs show it, since a server
+// refuses a column it does not have or does not grant.
+func TestReaderReadSchema_AsksForDeclaredWorkloadEntities(t *testing.T) {
+	tests := []struct {
+		name    string
+		sources uint64
+		want    string
+	}{
+		{name: "no source", sources: 0, want: "name != ''"},
+		{name: "source of one catalog", sources: 1, want: "name != ''"},
+		{name: "source of both catalogs", sources: 2, want: "name != '' AND source != 'implicit'"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			read := readWorkloadEntities(c, "26.12.4.14", capability.ClickHouse2611(), workloadCatalogs{listed: 2, sources: test.sources})
+
+			c.Assert(read.sent, qt.HasLen, 4)
+			c.Assert(read.sent[2:], qt.DeepEquals, []string{
+				"SELECT name, create_query FROM system.resources WHERE " + test.want + " ORDER BY name",
+				"SELECT name, create_query FROM system.workloads WHERE " + test.want + " ORDER BY name",
+			})
+		})
+	}
 }
 
 // TestReaderReadSchema_LeavesWorkloadEntitiesUninspectedForARestrictedAccount

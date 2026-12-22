@@ -3316,6 +3316,13 @@ first and each workload after its parent, and names in a comment every entity
 it cannot describe. A workload whose settings name such an entity is written
 too, so the output holds a reference it does not declare.
 
+ClickHouse 26.12 creates some entities by itself and marks them `implicit` in
+the `source` column of both tables: a root workload with an empty name, and,
+under some server settings, a workload named `default` and the resources
+`__server_cpu__` and `__server_memory__`. They are not part of a schema, so
+Ptah leaves them out. You can still declare a workload named `default`; the
+plan creates it.
+
 ### Release lines, privileges and scope
 
 Workload entities arrive in ClickHouse 24.11, which the capability
