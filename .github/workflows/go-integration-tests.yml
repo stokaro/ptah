@@ -451,7 +451,7 @@ jobs:
           - 3318:3306
 
       clickhouse:
-        image: clickhouse/clickhouse-server:26.11
+        image: clickhouse/clickhouse-server:26.12
         env:
           CLICKHOUSE_DB: ptah_test
           CLICKHOUSE_USER: ptah_user
@@ -505,7 +505,7 @@ jobs:
       # of the pinned images here (renovate.json and the capability cells
       # test) do not read.
       clickhouse-drop-limit:
-        image: clickhouse/clickhouse-server:26.11
+        image: clickhouse/clickhouse-server:26.12
         env:
           CLICKHOUSE_DB: ptah_test
           CLICKHOUSE_USER: ptah_user
@@ -852,7 +852,7 @@ jobs:
             --volume "$config/replicated-only.xml:/etc/clickhouse-server/users.d/replicated-only.xml:ro" \
             --publish 8125:8123 \
             --publish 9002:9000 \
-            clickhouse/clickhouse-server:26.11
+            clickhouse/clickhouse-server:26.12
 
       - name: Wait for databases to be ready
         run: |
