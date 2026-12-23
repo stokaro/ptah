@@ -6,14 +6,20 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
-	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlservername"
 	"ptah.run/internal/tableref"
 	"ptah.run/migration/internal/generatedschema"
 )
+
+// hashNamed reports whether the server names an unnamed constraint with a hash
+// ([descriptor.ConstraintNamingServerHash]).
+var hashNamed = descriptortable.New(func(described descriptor.Dialect) bool {
+	return described.ConstraintNaming == descriptor.ConstraintNamingServerHash
+})
 
 // Hosted is a constraint or a trigger as a shared namespace reads it
 // ([ptah.run/core/platform/descriptor.ObjectNamespace]): its own name, which
@@ -123,8 +129,7 @@ func DeclaredConstraints(desired *schemamodel.Database, dialect string) []Hosted
 // the server chose ([schemamodel.Table.PrimaryKeyServerNamed]), which the
 // render writes with none.
 func TableConstraints(host string, table schemamodel.Table, fields []schemamodel.Field, constraints []schemamodel.Constraint, dialect string) []Hosted {
-	described, _ := platform.Lookup(dialect)
-	writesNames := described.ConstraintNaming == descriptor.ConstraintNamingServerHash
+	writesNames := hashNamed.Get(dialect)
 	var hosted []Hosted
 	named := func(name string) {
 		if name != "" {
@@ -164,8 +169,7 @@ func TableConstraints(host string, table schemamodel.Table, fields []schemamodel
 // away is unnamed, so the names a comparison resolves include these. Another
 // server lists none, and so does a nil database.
 func HeldDerivedConstraintNames(database *catalog.Database, dialect string) []string {
-	described, _ := platform.Lookup(dialect)
-	if database == nil || described.ConstraintNaming != descriptor.ConstraintNamingServerHash {
+	if database == nil || !hashNamed.Get(dialect) {
 		return nil
 	}
 	var names []string

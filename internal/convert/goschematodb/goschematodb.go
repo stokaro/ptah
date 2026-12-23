@@ -34,10 +34,15 @@ import (
 	"ptah.run/internal/tableref"
 )
 
-// typeAttributes are the attributes each dialect's comparison reads apart from
-// a declared type ([descriptor.Comparison.TypeAttributes]).
-var typeAttributes = descriptortable.New(func(described descriptor.Dialect) descriptor.TypeAttributes {
-	return described.Comparison.TypeAttributes
+// columnReading is what a dialect's descriptor says of reading a declared type
+// apart from its attributes ([schemaprep.WithTypeAttributes]).
+type columnReading struct {
+	attributes descriptor.TypeAttributes
+	collations descriptor.CollationNames
+}
+
+var columnReadings = descriptortable.New(func(described descriptor.Dialect) columnReading {
+	return columnReading{attributes: described.Comparison.TypeAttributes, collations: described.Columns.CollationNames}
 })
 
 // ToDBSchema converts Ptah's desired-schema IR into the DB schema shape used by
@@ -140,7 +145,7 @@ func toDBSchemasOn(ctx context.Context, dbs []*schemamodel.Database, dialect str
 	lowered := make([]*schemamodel.Database, len(declared))
 	parts := make([]features.Part, len(declared))
 	for i := range declared {
-		db, out, err := describeDatabase(ctx, declared[i], prepared[i], dialect, runtime)
+		db, out, err := describeDatabase(ctx, declared[i], prepared[i], dialect, runtime, facts)
 		if err != nil {
 			return nil, err
 		}
@@ -169,17 +174,22 @@ func toDBSchemasOn(ctx context.Context, dbs []*schemamodel.Database, dialect str
 // it the way the target's reader would, every feature value still in its
 // desired representation. It returns the lowered database, whose feature values
 // the caller converts into the description's facet slots.
-func describeDatabase(ctx context.Context, db *schemamodel.Database, prepared []schemaprojection.TableCreation, dialect string, runtime Runtime) (*schemamodel.Database, *catalog.Database, error) {
+func describeDatabase(ctx context.Context, db *schemamodel.Database, prepared []schemaprojection.TableCreation, dialect string, runtime Runtime, facts ServerFacts) (*schemamodel.Database, *catalog.Database, error) {
 	// The target holds the values a field overrides for it, not the declared
 	// ones, and it reports a type apart from the attributes the type's text
-	// carries. The comparison reads the desired side the same way. No server
-	// answers which collation a character set has, so a type that names one
-	// alone stays whole, on both sides of a comparison of two documents.
+	// carries. The comparison reads the desired side the same way, by the same
+	// server facts.
 	effective := *db
 	effective.Fields = slices.Clone(schemaprep.FieldsWithOverrides(db.Fields, dialect))
-	attributes := typeAttributes.Get(dialect)
+	reading := columnReadings.Get(dialect)
+	if facts.CharsetAliases != nil {
+		reading.collations.CharsetAliases = facts.CharsetAliases
+	}
+	collationOf := func(charset, collation string) string {
+		return schemaprep.CharsetCollation(charset, collation, reading.collations, facts.CharsetDefaultCollations)
+	}
 	for i, field := range effective.Fields {
-		effective.Fields[i] = schemaprep.WithTypeAttributes(field, dialect, attributes, func(string) string { return "" })
+		effective.Fields[i] = schemaprep.WithTypeAttributes(field, dialect, reading.attributes, collationOf)
 	}
 	db = &effective
 	// A document converted to stand for a database holds what the target's

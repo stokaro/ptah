@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
+	"ptah.run/internal/chreplayprofile"
 	"ptah.run/internal/devclean"
 )
 
@@ -39,11 +40,26 @@ func TestRefuseUnconfinedRoles_FailurePath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			err := devclean.RefuseUnconfinedRoles(test.info, test.roles)
+			err := devclean.RefuseUnconfinedRoles(c.Context(), test.info, test.roles)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(err, qt.ErrorIs, devclean.ErrUnconfinedRoles)
 		})
 	}
+}
+
+// TestRefuseUnconfinedRoles_FailurePath_KeptProfile pins the remedy of a run
+// that keeps a setting of its user's profile: it is refused on a server it owns
+// and when it trusts its SQL, so the refusal names neither.
+func TestRefuseUnconfinedRoles_FailurePath_KeptProfile(t *testing.T) {
+	c := qt.New(t)
+	ctx, err := chreplayprofile.With(c.Context(), []string{"http_send_timeout"}, nil)
+	c.Assert(err, qt.IsNil)
+	info := catalog.ServerInfo{Dialect: platform.ClickHouse, URL: "clickhouse://dev@roles-kept:9000/app_dev"}
+
+	err = devclean.RefuseUnconfinedRoles(ctx, info, []string{"reader"})
+
+	c.Assert(err, qt.ErrorIs, devclean.ErrUnconfinedRoles)
+	c.Assert(err, qt.ErrorMatches, `the desired schema declares role "reader", .* outlives the run's cleanup; create it on the dev server before the run`)
 }
 
 // TestRefuseUnconfinedRoles_HappyPath_NoRole pins that a desired state that
@@ -51,7 +67,7 @@ func TestRefuseUnconfinedRoles_FailurePath(t *testing.T) {
 func TestRefuseUnconfinedRoles_HappyPath_NoRole(t *testing.T) {
 	c := qt.New(t)
 	info := catalog.ServerInfo{Dialect: platform.Postgres, URL: "postgres://dev@roles-none:5432/app_dev"}
-	c.Assert(devclean.RefuseUnconfinedRoles(info, nil), qt.IsNil)
+	c.Assert(devclean.RefuseUnconfinedRoles(c.Context(), info, nil), qt.IsNil)
 }
 
 // TestRefuseUnconfinedRoles_HappyPath_OwnedServer pins a server the run owns:
@@ -60,7 +76,7 @@ func TestRefuseUnconfinedRoles_HappyPath_OwnedServer(t *testing.T) {
 	c := qt.New(t)
 	info := catalog.ServerInfo{Dialect: platform.Postgres, URL: "postgres://dev@roles-declared:5432/app_dev"}
 	declareDisposable(c, info.URL)
-	c.Assert(devclean.RefuseUnconfinedRoles(info, []string{"rebase_admin"}), qt.IsNil)
+	c.Assert(devclean.RefuseUnconfinedRoles(c.Context(), info, []string{"rebase_admin"}), qt.IsNil)
 }
 
 // TestRefuseUnconfinedRoles_HappyPath_TrustedSQL pins a server whose SQL the
@@ -70,6 +86,6 @@ func TestRefuseUnconfinedRoles_HappyPath_TrustedSQL(t *testing.T) {
 	c := qt.New(t)
 	info := catalog.ServerInfo{Dialect: platform.Postgres, URL: "postgres://dev@roles-trusted:5432/app_dev"}
 	trustReplaySQL(c, info.URL)
-	c.Assert(devclean.RefuseUnconfinedRoles(info, []string{"rebase_admin"}), qt.IsNil)
+	c.Assert(devclean.RefuseUnconfinedRoles(c.Context(), info, []string{"rebase_admin"}), qt.IsNil)
 	c.Assert(devclean.DevReplayRealm(info), qt.Equals, devclean.ReplayRealmDatabase)
 }

@@ -10,10 +10,17 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/mysqlcollation"
 	"ptah.run/internal/mysqlenum"
 	"ptah.run/internal/schemaprep"
 )
+
+// removesTrailingSpaces reports whether the server removes the trailing spaces
+// of an ENUM value it stores.
+var removesTrailingSpaces = descriptortable.New(func(described descriptor.Dialect) bool {
+	return described.InlineEnum.TrailingSpacesRemoved
+})
 
 // validateDeclaredColumns refuses a column declaration whose meaning no target
 // receives.
@@ -120,8 +127,7 @@ func validateUndeclaredEnum(dialect string, database *schemamodel.Database, fiel
 // validation of a schema runs it and the render does not: a read verb renders
 // what a server holds, and a binary column holding 'ok ' is one of those.
 func validateEnumTrailingSpaces(dialect string, database schemamodel.Database) error {
-	described, _ := platform.Lookup(dialect)
-	if !described.InlineEnum.TrailingSpacesRemoved {
+	if !removesTrailingSpaces.Get(dialect) {
 		return nil
 	}
 	for _, field := range database.Fields {
@@ -168,10 +174,10 @@ func validateEnumTrailingSpaces(dialect string, database schemamodel.Database) e
 // The columns are read first, so a value a column states is reported on its
 // column rather than on the enum a reader generated for it.
 func validateEnumDuplicates(dialect string, database schemamodel.Database) error {
-	described, _ := platform.Lookup(dialect)
+	trimmed := removesTrailingSpaces.Get(dialect)
 	for _, field := range database.Fields {
 		stored := enumValueAsWritten
-		if described.InlineEnum.TrailingSpacesRemoved {
+		if trimmed {
 			var table schemamodel.Table
 			if owner := tableByStructName(database.Tables, field.StructName); owner != nil {
 				table = *owner

@@ -5,7 +5,6 @@ import (
 	"slices"
 
 	"ptah.run/catalog"
-	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -24,7 +23,7 @@ func ValidateRolePasswordComparison(
 	if err := selected.Validate(); err != nil {
 		return err
 	}
-	if described, _ := platform.Lookup(selected.Name()); !described.Comparison.RolePasswords || desired == nil || database == nil {
+	if !comparisons.Get(selected.Name()).RolePasswords || desired == nil || database == nil {
 		return nil
 	}
 	desired, err := schemamodel.ScopeToTarget(desired, selected)

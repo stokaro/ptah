@@ -545,6 +545,12 @@ func columnsWithDesiredDomains(
 	desiredDomains map[string]domainIdentity,
 	ctx columnContext,
 ) difftypes.ColumnDiff {
+	// The catalog reports a type apart from its attributes, and a plan writes a
+	// change of either from the field the diff carries.
+	genCol = schemaprep.WithTypeAttributes(genCol, dialect, comparisonOf(dialect).TypeAttributes, func(charset, collation string) string {
+		names := collationNamesOn(columnFactsOf(dialect).CollationNames, ctx.charsetAliases)
+		return schemaprep.CharsetCollation(charset, collation, names, ctx.charsetDefaults)
+	})
 	colDiff := difftypes.ColumnDiff{
 		ColumnName:    genCol.Name,
 		Desired:       genCol.Clone(),
@@ -556,12 +562,6 @@ func columnsWithDesiredDomains(
 			genCol.NotNullConstraintName, dbCol.NotNullConstraintName,
 			generatedNotNullName(dialect, ctx.table, genCol.Name)),
 	}
-	// The diff carries the declaration as it stands, which is what a plan
-	// writes, and the catalog reports a type apart from its attributes.
-	genCol = schemaprep.WithTypeAttributes(genCol, dialect, comparisonOf(dialect).TypeAttributes, func(charset string) string {
-		return charsetCollation(charset, heldCollation(dbCol),
-			collationNamesOn(columnFactsOf(dialect).CollationNames, ctx.charsetAliases), ctx.charsetDefaults)
-	})
 
 	// A live generated column whose declaration states no generation is left
 	// uncompared, unless the target's plan makes such a column ordinary
@@ -819,22 +819,6 @@ func collationCharset(collation string, names descriptor.CollationNames, known m
 		return ""
 	}
 	return charset
-}
-
-// charsetCollation is the collation a column declared with charset and no
-// collation is compared with: held where it belongs to that character set, since
-// the server picks the collation and a session setting can change its choice, and
-// the character set's default collation otherwise. It is empty where known names
-// no such character set.
-func charsetCollation(charset, held string, names descriptor.CollationNames, known map[string]string) string {
-	stored := strings.ToLower(charset)
-	if alias, aliased := names.CharsetAliases[stored]; aliased {
-		stored = alias
-	}
-	if collationCharset(held, names, known) == stored {
-		return held
-	}
-	return known[stored]
 }
 
 // collationNamesOn is names with the character set aliases the read reports,

@@ -24,6 +24,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/descriptortable"
 )
 
 // Kind is a kind of object a declaration may name the owner of, spelled as
@@ -57,9 +58,14 @@ func (k Kind) Label() string {
 // its descriptor lists the kind among its managed owner kinds. A target no
 // descriptor describes manages none.
 func Manages(target string, kind Kind) bool {
-	described, ok := platform.Lookup(target)
-	return ok && slices.Contains(described.Grammar.Forms.ManagedOwners, string(kind))
+	return slices.Contains(managedOwners.Get(target), string(kind))
 }
+
+// managedOwners is the descriptor's list of the kinds whose owners a target
+// reconciles.
+var managedOwners = descriptortable.New(func(described descriptor.Dialect) []string {
+	return described.Grammar.Forms.ManagedOwners
+})
 
 // ErrInvalidOwner is the error of a declared owner no role can be: see
 // [ValidateRole].

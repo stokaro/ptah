@@ -11,21 +11,24 @@ import (
 )
 
 // WithTypeAttributes returns field with the column attributes its type text
-// carries moved out of the type, so a comparison reads the type and each
-// attribute as a catalog reports them. A field whose type carries none is
-// returned as it is.
+// carries moved out of the type, as a field that declares each of them in an
+// attribute of its own. A field whose type carries none is returned as it is.
 //
 // The renderer writes a declared type as it stands, and MySQL reads
 // `platform.mysql.type="INT AUTO_INCREMENT"` as a type and an attribute. The
 // catalog reports the two apart, so compared as one word the type differs from
-// the column it built on every run, and a plan modifies the column each time.
+// the column it built on every run, and a plan modifies the column each time. A
+// change of the column is planned from the answer too: planned from the type
+// text, a changed identity reads as one the declaration does not have, and the
+// plan drops it.
 //
 // attributes says which attributes the engine has ([descriptor.TypeAttributes]).
-// AUTO_INCREMENT and IDENTITY set [schemamodel.Field.AutoInc], GENERATED ... AS
-// IDENTITY the identity generation, NOT NULL and NULL the nullability, and
-// COLLATE the collation of a field that names none. A CHARACTER SET without a
-// COLLATE gives the column a collation too: collationOf answers which one the
-// column is compared with, and "" where the caller cannot tell.
+// AUTO_INCREMENT and IDENTITY set [schemamodel.Field.AutoInc] and NOT NULL,
+// which the server gives such a column, GENERATED ... AS IDENTITY the identity
+// generation and its options, NOT NULL and NULL the nullability, and COLLATE the
+// collation of a field that names none. A CHARACTER SET is a collation too:
+// collationOf answers the one a column of that character set has, declared with
+// collation or with none where that is empty, and "" where it cannot tell.
 //
 // A type is read apart only as a whole. With one word behind it that is none of
 // these, such as DEFAULT or CHECK, the field is returned as it is: what is left
@@ -34,12 +37,11 @@ import (
 //
 // The overrides of a field read apart are left out of the answer: they are
 // applied already, and applying the type again would bring its attributes back.
-// The answer is for comparing only. What a plan writes is the declared text.
 func WithTypeAttributes(
 	field schemamodel.Field,
 	dialect string,
 	attributes descriptor.TypeAttributes,
-	collationOf func(charset string) string,
+	collationOf func(charset, collation string) string,
 ) schemamodel.Field {
 	words := typeWords(field.Type, dialect)
 	start := attributesStart(words)
@@ -57,8 +59,8 @@ func WithTypeAttributes(
 		}
 		rest = rest[length:]
 	}
-	if charset != "" && read.Collate == "" {
-		read.Collate = collationOf(charset)
+	if charset != "" {
+		read.Collate = collationOf(charset, read.Collate)
 		if read.Collate == "" {
 			return field
 		}
@@ -66,25 +68,65 @@ func WithTypeAttributes(
 	return read
 }
 
-// typeWords returns the tokens of a type text outside any parentheses, so the
-// seed of an IDENTITY and the options of a sequence are left out. A text
+// CharsetCollation is the collation a column declared with charset has: the
+// character set's default where collation is empty, and collation otherwise, with
+// the character set in front of a name that leaves it out, as MariaDB's
+// uca1400_ai_ci does. defaults are the default collations of the character sets
+// the server has, keyed as [catalog.Database.CharsetDefaultCollations] is, and
+// the answer is empty for a character set they do not name.
+func CharsetCollation(charset, collation string, names descriptor.CollationNames, defaults map[string]string) string {
+	stored := storedCharset(charset, names)
+	byDefault, known := defaults[stored]
+	if !known || collation == "" {
+		return byDefault
+	}
+	prefix, _, _ := strings.Cut(collation, "_")
+	if _, named := defaults[storedCharset(prefix, names)]; named {
+		return collation
+	}
+	return stored + "_" + collation
+}
+
+// storedCharset is the name the server stores charset under, in lower case.
+func storedCharset(charset string, names descriptor.CollationNames) string {
+	charset = strings.ToLower(charset)
+	if stored, aliased := names.CharsetAliases[charset]; aliased {
+		return stored
+	}
+	return charset
+}
+
+// typeWord is a word of a type text outside any parentheses.
+type typeWord struct {
+	lexer.Token
+	// arguments is the text between the parentheses that follow the word.
+	arguments string
+}
+
+// typeWords returns the words of a type text outside any parentheses. A text
 // of one word has no attributes and answers nil.
-func typeWords(typeText, dialect string) []lexer.Token {
+func typeWords(typeText, dialect string) []typeWord {
 	if !strings.ContainsAny(strings.TrimSpace(typeText), " \t\r\n") {
 		return nil
 	}
-	var words []lexer.Token
-	depth := 0
+	var words []typeWord
+	depth, opened := 0, 0
 	scan := lexer.NewLexerWithOptions(typeText, dialectlexer.Options(dialect))
 	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
 		switch {
 		case token.Type == lexer.TokenWhitespace || token.Type == lexer.TokenComment:
 		case token.MatchOperatorValue("("):
+			if depth == 0 {
+				opened = token.End
+			}
 			depth++
 		case token.MatchOperatorValue(")"):
 			depth--
+			if depth == 0 && len(words) > 0 {
+				words[len(words)-1].arguments = strings.TrimSpace(typeText[opened:token.Start])
+			}
 		case depth == 0:
-			words = append(words, token)
+			words = append(words, typeWord{Token: token})
 		}
 	}
 	return words
@@ -100,7 +142,7 @@ var attributeWords = []string{
 // attributesStart answers where the attributes of a type start in words, and
 // -1 where it carries none. The first word is the type's name whatever it
 // spells, and so is a word behind a dot.
-func attributesStart(words []lexer.Token) int {
+func attributesStart(words []typeWord) int {
 	for i := 1; i < len(words); i++ {
 		if words[i-1].MatchOperatorValue(".") {
 			continue
@@ -116,17 +158,19 @@ func attributesStart(words []lexer.Token) int {
 // charset, and answers how many words it took, 0 for one that is not in
 // attributes. text is the type text the words were read from.
 func takeTypeAttribute(
-	field *schemamodel.Field, charset *string, text string, words []lexer.Token, attributes descriptor.TypeAttributes,
+	field *schemamodel.Field, charset *string, text string, words []typeWord, attributes descriptor.TypeAttributes,
 ) int {
 	switch {
 	case attributes.AutoIncrement && startsWith(words, "AUTO_INCREMENT"), attributes.Identity && startsWith(words, "IDENTITY"):
-		field.AutoInc = true
+		field.AutoInc, field.Nullable = true, false
+		seed, increment, _ := strings.Cut(words[0].arguments, ",")
+		field.IdentityStart, field.IdentityIncrement = strings.TrimSpace(seed), strings.TrimSpace(increment)
 		return 1
 	case attributes.GeneratedIdentity && startsWith(words, "GENERATED", "ALWAYS", "AS", "IDENTITY"):
-		field.IdentityGeneration = "ALWAYS"
+		field.IdentityGeneration, field.IdentityOptions = "ALWAYS", words[3].arguments
 		return 4
 	case attributes.GeneratedIdentity && startsWith(words, "GENERATED", "BY", "DEFAULT", "AS", "IDENTITY"):
-		field.IdentityGeneration = "BY DEFAULT"
+		field.IdentityGeneration, field.IdentityOptions = "BY DEFAULT", words[4].arguments
 		return 5
 	case attributes.Nullability && startsWith(words, "NOT", "NULL"):
 		field.Nullable = false
@@ -145,7 +189,7 @@ func takeTypeAttribute(
 
 // takeCharacterSet writes the name behind CHARACTER SET or CHARSET on charset,
 // and answers how many words the clause takes, 0 where it names none.
-func takeCharacterSet(charset *string, text string, words []lexer.Token) int {
+func takeCharacterSet(charset *string, text string, words []typeWord) int {
 	name := 1
 	if startsWith(words, "CHARACTER", "SET") {
 		name = 2
@@ -160,7 +204,7 @@ func takeCharacterSet(charset *string, text string, words []lexer.Token) int {
 // takeCollation writes the name behind COLLATE, qualified or not, on a field
 // that declares no collation, and answers how many words the clause takes, 0
 // where it names none.
-func takeCollation(field *schemamodel.Field, text string, words []lexer.Token) int {
+func takeCollation(field *schemamodel.Field, text string, words []typeWord) int {
 	if len(words) < 2 {
 		return 0
 	}
@@ -176,7 +220,7 @@ func takeCollation(field *schemamodel.Field, text string, words []lexer.Token) i
 
 // startsWith reports whether words start with the given names, each compared
 // ignoring ASCII case.
-func startsWith(words []lexer.Token, names ...string) bool {
+func startsWith(words []typeWord, names ...string) bool {
 	if len(words) < len(names) {
 		return false
 	}

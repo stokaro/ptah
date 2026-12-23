@@ -9,10 +9,11 @@ import (
 	"strconv"
 	"strings"
 
-	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/tableref"
 )
 
@@ -73,14 +74,19 @@ type Scope struct {
 // the dialect's fixed one, which is the session's unless the connection
 // names another.
 func ScopeOf(dialect, defaultSchema string) Scope {
-	described, _ := platform.Lookup(dialect)
 	offline := identifier.ForDialect(dialect)
 	return Scope{
 		DefaultSchema:   cmp.Or(defaultSchema, offline.DefaultSchema),
-		BareInSession:   described.Schemas.BareReferenceInSessionSchema,
+		BareInSession:   bareInSession.Get(dialect),
 		CaseInsensitive: caseInsensitiveCatalog(offline),
 	}
 }
+
+// bareInSession is the descriptor's BareReferenceInSessionSchema of each
+// dialect.
+var bareInSession = descriptortable.New(func(described descriptor.Dialect) bool {
+	return described.Schemas.BareReferenceInSessionSchema
+})
 
 // SessionScopeOf is [ScopeOf] for the session semantics a connection
 // reported, its search path and catalog collation included.

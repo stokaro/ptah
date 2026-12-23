@@ -6,10 +6,10 @@ import (
 	"strings"
 	"unicode"
 
-	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableref"
 )
@@ -73,11 +73,12 @@ func ValidateCheckNamesWithinTables(database *schemamodel.Database, dialect stri
 // checkNameRules is what the descriptor of dialect states about CHECK names, and
 // the zero value for a dialect with no descriptor.
 func checkNameRules(dialect string) descriptor.CheckNames {
-	if found, ok := platform.Lookup(dialect); ok {
-		return found.CheckNames
-	}
-	return descriptor.CheckNames{}
+	return checkNameRulesOf.Get(dialect)
 }
+
+var checkNameRulesOf = descriptortable.New(func(described descriptor.Dialect) descriptor.CheckNames {
+	return described.CheckNames
+})
 
 // validateCheckNames refuses two CHECKs of database whose names collide within
 // the scope they are checked in. rules word the refusal, and their scope is

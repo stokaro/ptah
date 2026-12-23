@@ -78,3 +78,32 @@ func TestToDBSchemaOn_HoldsTheStoredTypes(t *testing.T) {
 		})
 	}
 }
+
+// TestToDBSchemaOn_ReadsACharacterSetInAType converts a column whose type names
+// the character set utf8. The server says which one that is, and so which
+// collation the column has.
+func TestToDBSchemaOn_ReadsACharacterSetInAType(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		facts goschematodb.ServerFacts
+		want  string
+	}{
+		{name: "the descriptor", want: "utf8mb3_uca1400_ai_ci"},
+		{name: "a session whose utf8 is utf8mb4", want: "utf8mb4_uca1400_ai_ci",
+			facts: goschematodb.ServerFacts{CharsetAliases: map[string]string{"utf8": "utf8mb4"}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			declared := utf8mb4Table()
+			declared.Fields[0].Type = "varchar(20) CHARACTER SET utf8"
+
+			converted, err := goschematodb.ToDBSchemaOn(c.Context(), declared, "mariadb", must.Must(builtin.New()), test.facts)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(converted.Tables, qt.HasLen, 1)
+			c.Assert(converted.Tables[0].Columns, qt.HasLen, 1)
+			c.Assert(converted.Tables[0].Columns[0].EffectiveCollate, qt.Equals, test.want)
+			c.Assert(converted.Tables[0].Columns[0].RawType(), qt.Equals, "varchar(20)")
+		})
+	}
+}

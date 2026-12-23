@@ -75,7 +75,9 @@ space-separated `key="value"` attributes.
   built-in dialect except ClickHouse and Oracle, for `COLLATE` on MySQL, MariaDB,
   PostgreSQL, SQL Server and SQLite, for `AUTO_INCREMENT` and `CHARACTER SET` on
   MySQL and MariaDB, for `IDENTITY` on SQL Server, and for `GENERATED ... AS
-  IDENTITY` on PostgreSQL and CockroachDB. A type with anything else behind it,
+  IDENTITY` on PostgreSQL and CockroachDB. A changed attribute is planned as a
+  change of that attribute. A `CHARACTER SET` without `COLLATE` stands for the
+  default collation of that character set. A type with anything else behind it,
   such as `DEFAULT` or `CHECK`, is compared as its whole text, so every later run
   plans a change of the column. Give those their own attribute, as
   `platform.postgres.default` does.
