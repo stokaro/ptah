@@ -479,9 +479,9 @@ var Cells = []Cell{
 	// stable lines exist rather than on any date this comment could name.
 	//
 	// 26.12 is newer than that reading and is the line the integration workflow
-	// starts. 26.11, 26.10, 26.9 and 26.8 keep their cells and the probe fan-out
-	// runs them. 26.7 keeps its cell as best-effort, and is the line the ClickHouse
-	// dialect's behavior is recorded against --
+	// starts. 26.11, 26.10 and 26.8 keep their cells and the probe fan-out runs
+	// them. 26.9 and 26.7 keep their cells as best-effort, and 26.7 is the line the
+	// ClickHouse dialect's behavior is recorded against --
 	// engine/builtin/internal/dialects/clickhouse pins statement-level findings
 	// to a live 26.7.3.19 throughout.
 	{
@@ -518,10 +518,12 @@ var Cells = []Cell{
 		Preset: capability.ClickHouse2510, PresetName: "ClickHouse2510",
 		Refinement: RefinedByVersion, Support: capability.BestEffort, Image: "clickhouse/clickhouse-server:26.9",
 		Unprobed: "upstream support ended on 2026-12-19 (endoflife.date/clickhouse)",
-		Note: "certified because the probe fan-out runs this line. Measured on 26.9.1.1629 against " +
-			"ClickHouse2411: 58 rows, 35 agreements, 0 disagreements, and this cell's floor of 35 met. " +
-			"ClickHouse2510 differs from that preset in stored_null_safe_comparison alone, which the " +
-			"probe asks this line by creating a table that stores <=> and inserting a row",
+		Note: "upstream support ended 2026-12-19, and the integration suite starts 26.12 and 24.10 " +
+			"rather than this line, so it declares best-effort and no probe job is spent on it. The " +
+			"preset stands on the last live measurement, taken on 26.9.59.12 by probe run 51178610133: " +
+			"167 rows, 107 agreements, 0 disagreements, and the cell's floor of 107 met against " +
+			"ClickHouse2510. A server on this line is operated exactly as any other, and what it loses " +
+			"is the guarantee -- nothing here measures it against the code as that moves",
 	},
 	{
 		Dialect: platform.ClickHouse, Line: "26.8",
