@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -53,10 +54,11 @@ func TestApplyConvergesOnAPlatformFieldOverrideE2E(t *testing.T) {
 				`name="u" type="INTEGER" platform.sqlite.type="INT AUTO_INCREMENT"`,
 				`name="v" type="TEXT" not_null="true" platform.sqlite.type="TEXT COLLATE NOCASE"`,
 				`name="w" type="TEXT" platform.sqlite.type="VARCHAR(20) COLLATE NOCASE NOT NULL"`,
+				`name="x" type="VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"`,
 			},
 			insert: "INSERT INTO t (id, o, k, v, w) VALUES (1, 1, 2, 'v', 'w')",
 			read:   "SELECT name || ' ' || type || ' ' || coalesce(dflt_value, '-') FROM pragma_table_info('t')",
-			want:   []string{"d INTEGER 2", "id INTEGER -", "k INTEGER -", "o INTEGER -", "u INT AUTO_INCREMENT -", "v TEXT -", "w TEXT -"},
+			want:   []string{"d INTEGER 2", "id INTEGER -", "k INTEGER -", "o INTEGER -", "u INT AUTO_INCREMENT -", "v TEXT -", "w TEXT -", "x TEXT -"},
 		},
 		{
 			name: "sqlserver",
@@ -125,10 +127,12 @@ func TestApplyConvergesOnAPlatformFieldOverrideE2E(t *testing.T) {
 			name:     "mariadb",
 			database: createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.MariaDBAdmin), "DROP DATABASE IF EXISTS %s", renameInPath),
 			table:    `name="t"`,
-			fields:   attributedMySQLFields,
-			insert:   "INSERT INTO t (b, l) VALUES ('b', 'l')",
+			fields:   append(slices.Clone(attributedMySQLFields), `name="j" type="TEXT" platform.mariadb.type="JSON NOT NULL"`),
+			insert:   "INSERT INTO t (b, l, j) VALUES ('b', 'l', '{}')",
 			read:     attributedMySQLColumns,
-			want:     []string{"b varchar(20) utf8mb4_bin YES ", "id int(11) - NO auto_increment", "l varchar(30) ascii_general_ci NO "},
+			want: []string{
+				"b varchar(20) utf8mb4_bin YES ", "id int(11) - NO auto_increment", "j longtext utf8mb4_bin NO ", "l varchar(30) ascii_general_ci NO ",
+			},
 		},
 		{
 			name:     "clickhouse",
@@ -316,11 +320,11 @@ func TestApplyChangesAColumnToTheTypeItsTextBuildsSQLServerE2E(t *testing.T) {
 	}
 }
 
-// TestApplyKeepsTheTypeOfASerialMySQLE2E applies MySQL's own SERIAL, a BIGINT
-// UNSIGNED, with an attribute behind it a second time. A bare SERIAL is written
-// as an INT, and planned by the bare name, the second run narrows the column
-// with exit code 0.
-func TestApplyKeepsTheTypeOfASerialMySQLE2E(t *testing.T) {
+// TestApplyReadsASerialMySQLE2E changes an integer column to MySQL's own SERIAL,
+// a BIGINT UNSIGNED with a UNIQUE key of its own. The portable SERIAL is an INT:
+// compared as one, the change is missed, or a second run narrows the column. A
+// column compared without its key loses the key on every run.
+func TestApplyReadsASerialMySQLE2E(t *testing.T) {
 	tests := []struct {
 		name   string
 		engine dbtarget.Engine
@@ -333,15 +337,23 @@ func TestApplyKeepsTheTypeOfASerialMySQLE2E(t *testing.T) {
 			c := qt.New(t)
 			database := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s", renameInPath)
 
-			first, second := appliedTwice(c, database, annotatedEntityDirectory(c, `name="t"`,
-				`name="id" type="BIGINT" primary="true" platform.`+test.name+`.type="SERIAL NOT NULL"`))
+			entities := func(typ string) string {
+				return annotatedEntityDirectory(c, `name="t"`, `name="id" type="BIGINT" primary="true" not_null="true"`,
+					`name="v" type="BIGINT" platform.`+test.name+`.type="`+typ+`"`)
+			}
+			_, settled := appliedTwice(c, database, entities("INT NOT NULL"))
 
-			c.Assert(first.ExitCode, qt.Equals, 0, historyComment(first))
-			c.Assert(second.ExitCode, qt.Equals, 0, historyComment(second))
+			changed, again := appliedTwice(c, database, entities("SERIAL"))
+			attributed, _ := appliedTwice(c, database, entities("SERIAL NOT NULL"))
+
+			c.Assert(settled.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(settled))
+			c.Assert(changed.ExitCode, qt.Equals, 0, historyComment(changed))
+			c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(again))
+			c.Assert(attributed.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(attributed))
 			c.Assert(catalogReadBack(c, database, []string{
-				"SELECT concat(data_type, ' ', if(locate('unsigned', column_type), 'unsigned', 'signed'), ' ', extra) " +
-					"FROM information_schema.columns WHERE table_schema = database() AND table_name = 't'",
-			}), qt.DeepEquals, [][]string{{"bigint unsigned auto_increment"}})
+				"SELECT concat(data_type, ' ', if(locate('unsigned', column_type), 'unsigned', 'signed'), ' ', extra, ' ', column_key) " +
+					"FROM information_schema.columns WHERE table_schema = database() AND table_name = 't' AND column_name = 'v'",
+			}), qt.DeepEquals, [][]string{{"bigint unsigned auto_increment UNI"}})
 		})
 	}
 }

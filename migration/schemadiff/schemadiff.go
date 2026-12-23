@@ -931,7 +931,7 @@ func targetComparisonInputs(
 	if err != nil {
 		return targetInputs{}, err
 	}
-	desired = withFieldOverrides(desired, selected.Name())
+	desired = withComparedFields(desired, database, selected.Name())
 	rules, err := runtime.ComparisonRules(selected.Name())
 	if err != nil {
 		return targetInputs{}, err
@@ -964,15 +964,21 @@ func targetComparisonInputs(
 	return inputs, nil
 }
 
-// withFieldOverrides returns desired with each field holding the values it
-// overrides for dialect, which are the ones the renderer writes and the server
-// holds.
-func withFieldOverrides(desired *schemamodel.Database, dialect string) *schemamodel.Database {
+// withComparedFields returns desired with each field as the catalog reports the
+// column it builds ([schemaprep.ComparedFields]), by the character sets a read
+// of database reports. Every part of a comparison reads the one answer: a type
+// read apart in the comparison of a column alone left the CHECK of a JSON NOT
+// NULL column and the UNIQUE key of a SERIAL one to be dropped.
+func withComparedFields(desired *schemamodel.Database, database *catalog.Database, dialect string) *schemamodel.Database {
 	if desired == nil {
 		return nil
 	}
+	var aliases, defaults map[string]string
+	if database != nil {
+		aliases, defaults = database.CharsetAliases, database.CharsetDefaultCollations
+	}
 	effective := *desired
-	effective.Fields = schemaprep.FieldsWithOverrides(desired.Fields, dialect)
+	effective.Fields = schemaprep.ComparedFields(desired.Fields, dialect, aliases, defaults)
 	return &effective
 }
 

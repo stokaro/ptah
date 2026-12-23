@@ -91,7 +91,7 @@ func ResolveIdentifierSemantics(
 	if err != nil {
 		return identifier.Semantics{}, err
 	}
-	return resolveComparisonIdentifiers(ctx, resolver, withFieldOverrides(desired, target.Name()), database, target)
+	return resolveComparisonIdentifiers(ctx, resolver, withComparedFields(desired, database, target.Name()), database, target)
 }
 
 // noResolver reports whether resolver is nil or holds a nil pointer, such as
@@ -167,7 +167,7 @@ func CompareWithDatabaseReportingUndecidedAdditions(
 	}
 	// Before anything is asked of the server: it spells a CHECK and a default
 	// from the declaration it is shown, and its answer decides the comparison.
-	desired = withFieldOverrides(desired, target.Name())
+	desired = withComparedFields(desired, database, target.Name())
 	semantics, err := resolveComparisonIdentifiers(ctx, conn, desired, database, target)
 	if err != nil {
 		return nil, Diagnostics{}, fmt.Errorf("compare schemas: %w", err)

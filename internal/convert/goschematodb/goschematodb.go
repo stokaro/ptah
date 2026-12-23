@@ -15,7 +15,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
-	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -26,24 +25,12 @@ import (
 	"ptah.run/internal/columnsequence"
 	"ptah.run/internal/convert/features"
 	"ptah.run/internal/defaultlit"
-	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlitekey"
 	"ptah.run/internal/tableref"
 )
-
-// columnReading is what a dialect's descriptor says of reading a declared type
-// apart from its attributes ([schemaprep.WithTypeAttributes]).
-type columnReading struct {
-	attributes descriptor.TypeAttributes
-	collations descriptor.CollationNames
-}
-
-var columnReadings = descriptortable.New(func(described descriptor.Dialect) columnReading {
-	return columnReading{attributes: described.Comparison.TypeAttributes, collations: described.Columns.CollationNames}
-})
 
 // ToDBSchema converts Ptah's desired-schema IR into the DB schema shape used by
 // schema comparison. It is intended for comparisons where the current side is
@@ -180,17 +167,7 @@ func describeDatabase(ctx context.Context, db *schemamodel.Database, prepared []
 	// carries. The comparison reads the desired side the same way, by the same
 	// server facts.
 	effective := *db
-	effective.Fields = slices.Clone(schemaprep.FieldsWithOverrides(db.Fields, dialect))
-	reading := columnReadings.Get(dialect)
-	if facts.CharsetAliases != nil {
-		reading.collations.CharsetAliases = facts.CharsetAliases
-	}
-	collationOf := func(charset, collation string) string {
-		return schemaprep.CharsetCollation(charset, collation, reading.collations, facts.CharsetDefaultCollations)
-	}
-	for i, field := range effective.Fields {
-		effective.Fields[i] = schemaprep.WithTypeAttributes(field, dialect, reading.attributes, collationOf)
-	}
+	effective.Fields = schemaprep.ComparedFields(db.Fields, dialect, facts.CharsetAliases, facts.CharsetDefaultCollations)
 	db = &effective
 	// A document converted to stand for a database holds what the target's
 	// reader would report, such as the unique index YDB holds for a UNIQUE
@@ -393,8 +370,9 @@ func toDBColumn(field schemamodel.Field, ordinal int, literalAsRead func(columnT
 		// a catalog would report, and the comparison reads it so rather than
 		// as a portable name to map. Without it, a comparison of two SQL
 		// Server files under ptah-compat mapped the current side's varchar(20)
-		// to nvarchar(20) and planned nothing for a change to nvarchar(20).
-		TypeIsDeclaredText: field.TypeIsDeclaredText,
+		// to nvarchar(20) and planned nothing for a change to nvarchar(20). A type
+		// written as raw SQL is in the engine's words too.
+		TypeIsDeclaredText: field.TypeIsDeclaredText || field.TypeRawSQL,
 		IsNullable:         nullable,
 		// A description's own name for the NOT NULL, so a comparison between
 		// two descriptions sees it the way it sees one read from a catalog.

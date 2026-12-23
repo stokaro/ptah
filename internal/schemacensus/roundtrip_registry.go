@@ -288,8 +288,8 @@ var roundTripGaps = []Unreached{
 		Reason:     gapComparison,
 	},
 	{Field: "schemamodel.Field.IdentityStart", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapComparison},
-	{Field: "schemamodel.Field.TypeIsDeclaredText", Dialects: []string{"clickhouse", "sqlite", "sqlserver"}, Directions: nil, Reason: gapComparison},
-	{Field: "schemamodel.Field.TypeRawSQL", Dialects: []string{"clickhouse", "sqlserver"}, Directions: nil, Reason: gapToCatalog},
+	{Field: "schemamodel.Field.TypeIsDeclaredText", Dialects: []string{"clickhouse", "sqlite"}, Directions: nil, Reason: gapComparison},
+	{Field: "schemamodel.Field.TypeRawSQL", Dialects: []string{"clickhouse"}, Directions: nil, Reason: gapToCatalog},
 	{Field: "schemamodel.Function.Dialects", Dialects: []string{"clickhouse", "sqlite"}, Directions: nil, Reason: gapToCatalog},
 	{Field: "schemamodel.Function.Dialects", Dialects: []string{"oracle"}, Directions: []Direction{ToCatalog}, Reason: gapToCatalog},
 	{

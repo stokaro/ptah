@@ -527,4 +527,8 @@ type TypeAttributes struct {
 	Collation bool `json:"collation,omitempty"`
 	// Nullability is NOT NULL and NULL.
 	Nullability bool `json:"nullability,omitempty"`
+	// Serial is the integer type of a column the engine's own SERIAL builds,
+	// which is NOT NULL, UNIQUE and AUTO_INCREMENT too: BIGINT UNSIGNED on
+	// MySQL. Empty is an engine whose SERIAL is another column, or none.
+	Serial string `json:"serial,omitempty"`
 }

@@ -79,7 +79,7 @@ func withOverrides(field schemamodel.Field, targetPlatform string) schemamodel.F
 		if value != field.Type {
 			field.TypeRawSQL, field.TypeIsDeclaredText = false, false
 		}
-		field.Type = value
+		field.Type = withWrittenAttributes(value, targetPlatform)
 		field.TypeIsDeclaredText = field.TypeIsDeclaredText || NamesOwnType(targetPlatform, value)
 	}
 	if value, found := overrides["check"]; found {

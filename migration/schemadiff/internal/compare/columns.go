@@ -545,12 +545,6 @@ func columnsWithDesiredDomains(
 	desiredDomains map[string]domainIdentity,
 	ctx columnContext,
 ) difftypes.ColumnDiff {
-	// The catalog reports a type apart from its attributes, and a plan writes a
-	// change of either from the field the diff carries.
-	genCol = schemaprep.WithTypeAttributes(genCol, dialect, comparisonOf(dialect).TypeAttributes, func(charset, collation string) string {
-		names := collationNamesOn(columnFactsOf(dialect).CollationNames, ctx.charsetAliases)
-		return schemaprep.CharsetCollation(charset, collation, names, ctx.charsetDefaults)
-	})
 	colDiff := difftypes.ColumnDiff{
 		ColumnName:    genCol.Name,
 		Desired:       genCol.Clone(),
@@ -1942,11 +1936,11 @@ func portableColumnTypeChange(genCol schemamodel.Field, dbCol catalog.Column, db
 	// the declared word: a portable timestamp writes a DATETIME2, and the
 	// catalog names a rowversion TIMESTAMP (stokaro/ptah#7504).
 	written := strings.TrimSpace(renderedDeclaredType(genCol, dialect))
-	if strings.EqualFold(written, current) {
-		return ""
-	}
 	if !dbCol.TypeIsDeclaredText {
 		current = strings.TrimSpace(sqlservertype.Map(current))
+	}
+	if strings.EqualFold(written, current) {
+		return ""
 	}
 	// Each side compares by the name the catalog reports for a type with a
 	// second name: rowversion is TIMESTAMP, sysname NVARCHAR(128) and dec

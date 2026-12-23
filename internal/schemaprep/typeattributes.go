@@ -8,7 +8,33 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/normalize"
 )
+
+// ComparedFields returns fields the way the catalog of dialect reports the
+// columns they build: with the values each one overrides for dialect
+// ([FieldsWithOverrides]), and with the attributes a type text carries apart
+// from the type ([WithTypeAttributes]).
+//
+// aliases and defaults are the character set aliases and the default collations
+// a read of the server reports, as [catalog.Database] holds them. A nil aliases
+// selects those of the dialect's descriptor. Without defaults a CHARACTER SET
+// stays in its type.
+func ComparedFields(fields []schemamodel.Field, dialect string, aliases, defaults map[string]string) []schemamodel.Field {
+	described := describe(dialect)
+	names := described.collationNames
+	if aliases != nil {
+		names.CharsetAliases = aliases
+	}
+	collationOf := func(charset, collation string) string {
+		return CharsetCollation(charset, collation, names, defaults)
+	}
+	compared := slices.Clone(FieldsWithOverrides(fields, dialect))
+	for i, field := range compared {
+		compared[i] = WithTypeAttributes(field, dialect, described.typeAttributes, collationOf)
+	}
+	return compared
+}
 
 // WithTypeAttributes returns field with the column attributes its type text
 // carries moved out of the type, as a field that declares each of them in an
@@ -42,16 +68,25 @@ import (
 // NVARCHAR(MAX), and writes the same name with an attribute behind it as it
 // stands, so such a type is marked as declared text. A name with arguments is
 // replaced either way, as SQL Server's VARCHAR(20) becomes NVARCHAR(20).
+//
+// The SERIAL of an engine that has the word itself is a type and three
+// attributes too ([descriptor.TypeAttributes.Serial]).
 func WithTypeAttributes(
 	field schemamodel.Field,
 	dialect string,
 	attributes descriptor.TypeAttributes,
 	collationOf func(charset, collation string) string,
 ) schemamodel.Field {
+	if writesTypeAlone(field, dialect) {
+		return field
+	}
 	words := typeWords(field.Type, dialect)
 	start := attributesStart(words)
 	if start < 0 {
-		return field
+		if SerialWritesAutoIncrement(field, dialect) {
+			return field
+		}
+		return withServerSerial(field, attributes)
 	}
 	read := field
 	read.Type = strings.TrimSpace(field.Type[:words[start].Start])
@@ -73,13 +108,51 @@ func WithTypeAttributes(
 	if !strings.Contains(read.Type, "(") {
 		read.TypeIsDeclaredText = true
 	}
-	return read
+	return withServerSerial(read, attributes)
 }
 
-// BehindArguments returns what a type text says behind the argument list of the
+// withServerSerial returns field as the column the engine's own SERIAL builds,
+// and field as it is where it declares another type or the engine has none. A
+// primary key column takes no UNIQUE key beside its PRIMARY KEY: MySQL would hold
+// two keys of one column, and MariaDB builds the one.
+func withServerSerial(field schemamodel.Field, attributes descriptor.TypeAttributes) schemamodel.Field {
+	if attributes.Serial == "" || !strings.EqualFold(strings.TrimSpace(field.Type), "SERIAL") {
+		return field
+	}
+	field.Type, field.TypeIsDeclaredText, field.Overrides = attributes.Serial, true, nil
+	field.AutoInc, field.Unique, field.Nullable = true, !field.Primary, false
+	return field
+}
+
+// writesTypeAlone reports whether the renderer writes field's type as another
+// one and drops what the text says behind it, as SQLite's does with the
+// VARCHAR(20) CHARACTER SET utf8mb4 of a declaration shared with MySQL: the
+// column is a plain TEXT. The attributes of a type named for the engine are
+// kept ([withWrittenAttributes]).
+func writesTypeAlone(field schemamodel.Field, dialect string) bool {
+	return describe(dialect).typeAffinity && !field.TypeIsDeclaredText && !field.TypeRawSQL &&
+		normalize.SQLiteColumnType(field.Type) != field.Type
+}
+
+// withWrittenAttributes returns a type named for dialect so that the renderer
+// writes all of it. SQLite's renderer writes VARCHAR(20) COLLATE NOCASE as TEXT
+// alone, and TEXT COLLATE NOCASE as it stands.
+func withWrittenAttributes(typeText, dialect string) string {
+	if !describe(dialect).typeAffinity {
+		return typeText
+	}
+	behind := behindArguments(typeText, dialect)
+	written := normalize.SQLiteColumnType(typeText)
+	if behind == "" || written == typeText {
+		return typeText
+	}
+	return strings.ToUpper(written) + " " + behind
+}
+
+// behindArguments returns what a type text says behind the argument list of the
 // type, such as the NOT NULL of VARCHAR(20) NOT NULL, and "" for a type with no
 // arguments or with nothing behind them.
-func BehindArguments(typeText, dialect string) string {
+func behindArguments(typeText, dialect string) string {
 	depth := 0
 	scan := lexer.NewLexerWithOptions(typeText, dialectlexer.Options(dialect))
 	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
@@ -247,6 +320,9 @@ func takeCollation(field *schemamodel.Field, text string, words []typeWord) int 
 	}
 	if field.Collate == "" {
 		field.Collate = strings.Trim(text[words[1].Start:words[end].End], "'`")
+		if words[1].Type == lexer.TokenString {
+			field.Collate = strings.Trim(field.Collate, `"`)
+		}
 	}
 	return end + 1
 }

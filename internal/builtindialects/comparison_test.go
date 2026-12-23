@@ -42,7 +42,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 		DefaultGeneratedKind:           "VIRTUAL",
 		ServerDatabases:                true,
 		QualifiedSequenceReads:         true,
-		TypeAttributes:                 descriptor.TypeAttributes{AutoIncrement: true, CharacterSet: true, Collation: true, Nullability: true},
+		TypeAttributes:                 descriptor.TypeAttributes{AutoIncrement: true, CharacterSet: true, Collation: true, Nullability: true, Serial: "BIGINT UNSIGNED"},
 	}
 	mariaDB := mysqlFamily
 	mariaDB.ColumnCheckDropByModify = true

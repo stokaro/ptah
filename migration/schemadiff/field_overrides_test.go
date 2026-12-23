@@ -15,14 +15,10 @@ import (
 	"ptah.run/migration/schemadiff"
 )
 
-// overriddenFieldDiffs compares the column v, declared in Go with attributes,
-// with a table whose column v is held, and returns the column changes. A nil
-// held compares the declaration with itself, as a diff of two sources does.
-func overriddenFieldDiffs(c *qt.C, dialect, attributes string, held *catalog.Column) []difftypes.ColumnDiff {
+// overriddenField is a table whose column v is declared in Go with attributes.
+func overriddenField(c *qt.C, attributes string) *schemamodel.Database {
 	c.Helper()
-	runtime := builtintest.Runtime()
-	read := func() *schemamodel.Database {
-		database, err := goschema.ParseSource(builtintest.Annotations(), "entities.go", `package entities
+	database, err := goschema.ParseSource(builtintest.Annotations(), "entities.go", `package entities
 
 //ptah:schema:table name="t"
 type T struct {
@@ -32,10 +28,17 @@ type T struct {
 	V string
 }
 `)
-		c.Assert(err, qt.IsNil)
-		return &database
-	}
-	current, err := goschematodb.ToDBSchema(c.Context(), read(), dialect, runtime)
+	c.Assert(err, qt.IsNil)
+	return &database
+}
+
+// overriddenFieldDiffs compares the column v, declared in Go with attributes,
+// with a table whose column v is held, and returns the column changes. A nil
+// held compares the declaration with itself, as a diff of two sources does.
+func overriddenFieldDiffs(c *qt.C, dialect, attributes string, held *catalog.Column) []difftypes.ColumnDiff {
+	c.Helper()
+	runtime := builtintest.Runtime()
+	current, err := goschematodb.ToDBSchema(c.Context(), overriddenField(c, attributes), dialect, runtime)
 	c.Assert(err, qt.IsNil)
 	c.Assert(current.Tables, qt.HasLen, 1)
 	for i := range current.Tables[0].Columns {
@@ -45,7 +48,7 @@ type T struct {
 			*column = *held
 		}
 	}
-	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), read(), current, catalog.ServerInfo{Dialect: dialect}, nil, runtime)
+	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), overriddenField(c, attributes), current, catalog.ServerInfo{Dialect: dialect}, nil, runtime)
 	c.Assert(err, qt.IsNil)
 	var columns []difftypes.ColumnDiff
 	for _, table := range diff.TablesModified {
@@ -174,6 +177,21 @@ func TestCompare_ReadsTheValuesAFieldOverrides(t *testing.T) {
 			want:       make(map[string]string),
 		},
 		{
+			name: "MySQL holds the column of its own SERIAL", dialect: "mysql", attributes: `type="BIGINT" platform.mysql.type="SERIAL"`,
+			held: &catalog.Column{Name: "v", DataType: "bigint", ColumnType: "bigint unsigned", IsNullable: "NO", IsAutoIncrement: true, IsUnique: true},
+			want: make(map[string]string),
+		},
+		{
+			name: "MySQL holds an integer under its own SERIAL", dialect: "mysql", attributes: `type="BIGINT" platform.mysql.type="SERIAL NOT NULL"`,
+			held: &catalog.Column{Name: "v", DataType: "int", ColumnType: "int", IsNullable: "NO"},
+			want: map[string]string{"type": "integer -> integer unsigned", "auto_increment": "false -> true"},
+		},
+		{
+			name: "SQLite holds a text shared with MySQL", dialect: "sqlite", attributes: `type="VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"`,
+			held: &catalog.Column{Name: "v", DataType: "TEXT", ColumnType: "TEXT", TypeIsDeclaredText: true, IsNullable: "NO"},
+			want: make(map[string]string),
+		},
+		{
 			name: "a source compared with itself", dialect: "clickhouse", attributes: `type="JSON" platform.clickhouse.type="JSON"`,
 			want: make(map[string]string),
 		},
@@ -184,6 +202,57 @@ func TestCompare_ReadsTheValuesAFieldOverrides(t *testing.T) {
 			c.Assert(overriddenFieldChanges(c, test.dialect, test.attributes, test.held), qt.DeepEquals, test.want)
 		})
 	}
+}
+
+// TestCompare_ReadsATypeApartOnBothSides compares two sources whose column v is
+// declared with an attribute behind the type. The CHECK MariaDB gives a JSON
+// column, and the UNIQUE key of MySQL's SERIAL, are declared by the type on each
+// side: read on one alone, the plan drops them.
+func TestCompare_ReadsATypeApartOnBothSides(t *testing.T) {
+	tests := []struct {
+		dialect    string
+		attributes string
+	}{
+		{"mariadb", `type="JSON" platform.mariadb.type="JSON NOT NULL"`},
+		{"mysql", `type="BIGINT" platform.mysql.type="SERIAL"`},
+		{"mysql", `type="BIGINT" platform.mysql.type="SERIAL NOT NULL"`},
+		{"sqlserver", `type="BIGINT" platform.sqlserver.type="TEXT NOT NULL"`},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect+" "+test.attributes, func(t *testing.T) {
+			c := qt.New(t)
+			runtime := builtintest.Runtime()
+			current, err := goschematodb.ToDBSchema(c.Context(), overriddenField(c, test.attributes), test.dialect, runtime)
+			c.Assert(err, qt.IsNil)
+
+			diff, err := schemadiff.CompareWithDatabaseInfo(
+				c.Context(), overriddenField(c, test.attributes), current, catalog.ServerInfo{Dialect: test.dialect}, nil, runtime,
+			)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("%+v", diff))
+		})
+	}
+}
+
+// TestCompare_TellsASQLServerTypeFromThePortableOneOfItsName compares a source
+// that declares a portable TEXT, an NVARCHAR(MAX) on SQL Server, with one that
+// names SQL Server's own.
+func TestCompare_TellsASQLServerTypeFromThePortableOneOfItsName(t *testing.T) {
+	c := qt.New(t)
+	runtime := builtintest.Runtime()
+	current, err := goschematodb.ToDBSchema(c.Context(), overriddenField(c, `type="TEXT"`), "sqlserver", runtime)
+	c.Assert(err, qt.IsNil)
+
+	diff, err := schemadiff.CompareWithDatabaseInfo(
+		c.Context(), overriddenField(c, `type="TEXT" platform.sqlserver.type="TEXT NOT NULL"`), current,
+		catalog.ServerInfo{Dialect: "sqlserver"}, nil, runtime,
+	)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.TablesModified, qt.HasLen, 1)
+	c.Assert(diff.TablesModified[0].ColumnsModified, qt.HasLen, 1)
+	c.Assert(diff.TablesModified[0].ColumnsModified[0].Changes, qt.DeepEquals, map[string]string{"type": "varchar -> text"})
 }
 
 // TestCompare_HandsThePlanTheAttributesOfAType compares a column whose type

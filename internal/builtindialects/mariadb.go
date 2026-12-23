@@ -360,7 +360,7 @@ func mariaDB() descriptor.Dialect {
 // reads; see [descriptor.Comparison].
 func mariaDBComparison() descriptor.Comparison {
 	return descriptor.Comparison{
-		TypeAttributes:                 descriptor.TypeAttributes{AutoIncrement: true, CharacterSet: true, Collation: true, Nullability: true},
+		TypeAttributes:                 descriptor.TypeAttributes{AutoIncrement: true, CharacterSet: true, Collation: true, Nullability: true, Serial: "BIGINT UNSIGNED"},
 		ColumnCheckDropByModify:        true,
 		TimePrecision:                  descriptor.TimePrecision{Compared: true},
 		BareTypes:                      descriptor.BareTypes{Stated: true, DecimalPrecision: 10, FloatBits: 24, RealBits: 53, LobTiers: true},
