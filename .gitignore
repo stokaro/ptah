@@ -91,3 +91,8 @@ internal/cli/atlas/dev
 # build, 31 MB of darwin/arm64, reached a commit. The tests build each program
 # into a temporary directory, so nothing needs the file.
 /provider-sdk/testdata/fixture/namespaces
+
+# The GORM example built in its own directory. `go build` there writes
+# `gorm-shared-pool` beside go.mod, and one such build, 71 MB of darwin/arm64,
+# reached master. The workflows use `go run .`, so nothing needs the file.
+/examples/gorm-shared-pool/gorm-shared-pool
