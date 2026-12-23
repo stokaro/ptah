@@ -16,6 +16,7 @@ import (
 	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/normalize"
 	"ptah.run/internal/renderdiag"
+	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/triggerdef"
 )
@@ -764,7 +765,9 @@ func renderColumn(column *ast.ColumnNode, caps capability.Capabilities) (string,
 // change nothing an application can observe (stokaro/ptah#2040).
 //
 // A declaration a person wrote still goes through the canonical spelling
-// below, which is what gives a Go or HCL schema one type per affinity.
+// below, which is what gives a Go or HCL schema one type per affinity. What it
+// says behind the type's arguments stays: `VARCHAR(20) COLLATE NOCASE` is a TEXT
+// column of that collation.
 func mapColumnType(column *ast.ColumnNode) string {
 	// TypeRawSQL counts as the same fact here. A document writes a type the
 	// catalog stored as `sql("BOOLEAN")`, and the parser records that as a raw
@@ -774,15 +777,19 @@ func mapColumnType(column *ast.ColumnNode) string {
 	if (column.TypeIsDeclaredText || column.TypeRawSQL) && strings.TrimSpace(column.Type) != "" {
 		return column.Type
 	}
-	upper := strings.ToUpper(strings.TrimSpace(column.Type))
-	base := upper
-	if idx := strings.Index(base, "("); idx >= 0 {
-		base = strings.TrimSpace(base[:idx])
+	name, _, _ := strings.Cut(strings.ToUpper(column.Type), "(")
+	canonical := canonicalType(strings.TrimSpace(name))
+	if canonical == "" {
+		return column.Type
 	}
-	switch base {
-	case "BOOLEAN", "BOOL":
-		return "INTEGER"
-	case "SERIAL", "BIGSERIAL", "SMALLSERIAL", "AUTO_INCREMENT":
+	return strings.TrimSpace(canonical + " " + schemaprep.BehindArguments(column.Type, DialectName))
+}
+
+// canonicalType is the one type a schema's portable names of an affinity are
+// written as, and "" for a name that is written as it stands.
+func canonicalType(name string) string {
+	switch name {
+	case "BOOLEAN", "BOOL", "SERIAL", "BIGSERIAL", "SMALLSERIAL", "AUTO_INCREMENT":
 		return "INTEGER"
 	case "VARCHAR", "CHARACTER VARYING", "CHAR", "CHARACTER", "TEXT", "CITEXT", "ENUM":
 		return "TEXT"
@@ -791,7 +798,7 @@ func mapColumnType(column *ast.ColumnNode) string {
 	case "DOUBLE PRECISION":
 		return "REAL"
 	default:
-		return column.Type
+		return ""
 	}
 }
 

@@ -42,6 +42,9 @@ func TestRender_ATypeTheCatalogStoredIsWrittenAsItStands(t *testing.T) {
 			name: "a varchar somebody declared", columnType: "VARCHAR(80)", want: `"c" TEXT`,
 		},
 		{
+			name: "a varchar declared with attributes", columnType: "VARCHAR(80) COLLATE NOCASE NOT NULL", want: `"c" TEXT COLLATE NOCASE NOT NULL`,
+		},
+		{
 			name: "a boolean somebody declared", columnType: "BOOLEAN", want: `"c" INTEGER`,
 		},
 		{

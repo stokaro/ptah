@@ -52,10 +52,11 @@ func TestApplyConvergesOnAPlatformFieldOverrideE2E(t *testing.T) {
 				`name="k" type="INTEGER" not_null="true" check="k > 0" platform.sqlite.check="k > 1"`,
 				`name="u" type="INTEGER" platform.sqlite.type="INT AUTO_INCREMENT"`,
 				`name="v" type="TEXT" not_null="true" platform.sqlite.type="TEXT COLLATE NOCASE"`,
+				`name="w" type="TEXT" platform.sqlite.type="VARCHAR(20) COLLATE NOCASE NOT NULL"`,
 			},
-			insert: "INSERT INTO t (id, o, k, v) VALUES (1, 1, 2, 'v')",
+			insert: "INSERT INTO t (id, o, k, v, w) VALUES (1, 1, 2, 'v', 'w')",
 			read:   "SELECT name || ' ' || type || ' ' || coalesce(dflt_value, '-') FROM pragma_table_info('t')",
-			want:   []string{"d INTEGER 2", "id INTEGER -", "k INTEGER -", "o INTEGER -", "u INT AUTO_INCREMENT -", "v TEXT -"},
+			want:   []string{"d INTEGER 2", "id INTEGER -", "k INTEGER -", "o INTEGER -", "u INT AUTO_INCREMENT -", "v TEXT -", "w TEXT -"},
 		},
 		{
 			name: "sqlserver",
@@ -275,6 +276,106 @@ func TestApplyPlansAChangedIdentityInATypeE2E(t *testing.T) {
 			c.Assert(catalogReadBack(c, database, []string{
 				"SELECT identity_generation || ' ' || identity_start FROM information_schema.columns WHERE table_name = 't' AND column_name = 'v'",
 			}), qt.DeepEquals, [][]string{{test.want}})
+		})
+	}
+}
+
+// TestApplyChangesAColumnToTheTypeItsTextBuildsSQLServerE2E changes the
+// attribute behind a type and keeps the type. The column ends as the one a new
+// table gets from the same declaration. A bare TEXT is an NVARCHAR(MAX) on SQL
+// Server, and planned by the bare name, the change converts the column with exit
+// code 0.
+func TestApplyChangesAColumnToTheTypeItsTextBuildsSQLServerE2E(t *testing.T) {
+	tests := []struct {
+		typ  string
+		want string
+	}{
+		{"TEXT", "text 1"},
+		{"VARCHAR(20)", "nvarchar 1"},
+	}
+	for _, test := range tests {
+		t.Run(test.typ, func(t *testing.T) {
+			c := qt.New(t)
+			database := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.SQLServer),
+				"ALTER DATABASE %[1]s SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE %[1]s", replaceSQLServerDatabase)
+			entities := func(nullability string) string {
+				return annotatedEntityDirectory(c, `name="t"`, `name="id" type="BIGINT" primary="true" not_null="true"`,
+					`name="v" type="BIGINT" platform.sqlserver.type="`+test.typ+" "+nullability+`"`)
+			}
+			_, settled := appliedTwice(c, database, entities("NOT NULL"))
+
+			changed, again := appliedTwice(c, database, entities("NULL"))
+
+			c.Assert(settled.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(settled))
+			c.Assert(changed.ExitCode, qt.Equals, 0, historyComment(changed))
+			c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(again))
+			c.Assert(catalogReadBack(c, database, []string{
+				"SELECT CONCAT(TYPE_NAME(user_type_id), ' ', is_nullable) FROM sys.columns WHERE object_id = OBJECT_ID('t') AND name = 'v'",
+			}), qt.DeepEquals, [][]string{{test.want}})
+		})
+	}
+}
+
+// TestApplyKeepsTheTypeOfASerialMySQLE2E applies MySQL's own SERIAL, a BIGINT
+// UNSIGNED, with an attribute behind it a second time. A bare SERIAL is written
+// as an INT, and planned by the bare name, the second run narrows the column
+// with exit code 0.
+func TestApplyKeepsTheTypeOfASerialMySQLE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{"mysql", dbtarget.MySQLAdmin},
+		{"mariadb", dbtarget.MariaDBAdmin},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s", renameInPath)
+
+			first, second := appliedTwice(c, database, annotatedEntityDirectory(c, `name="t"`,
+				`name="id" type="BIGINT" primary="true" platform.`+test.name+`.type="SERIAL NOT NULL"`))
+
+			c.Assert(first.ExitCode, qt.Equals, 0, historyComment(first))
+			c.Assert(second.ExitCode, qt.Equals, 0, historyComment(second))
+			c.Assert(catalogReadBack(c, database, []string{
+				"SELECT concat(data_type, ' ', if(locate('unsigned', column_type), 'unsigned', 'signed'), ' ', extra) " +
+					"FROM information_schema.columns WHERE table_schema = database() AND table_name = 't'",
+			}), qt.DeepEquals, [][]string{{"bigint unsigned auto_increment"}})
+		})
+	}
+}
+
+// TestApplyLeavesAContradictingCollationToTheServerE2E declares a collation of
+// another character set than the one its type names. MySQL and MariaDB refuse
+// the pair, so the plan has to write both: the collation alone converts the
+// column to its own character set with exit code 0.
+func TestApplyLeavesAContradictingCollationToTheServerE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{"mysql", dbtarget.MySQLAdmin},
+		{"mariadb", dbtarget.MariaDBAdmin},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s", renameInPath)
+			entities := func(collation string) string {
+				return annotatedEntityDirectory(c, `name="t"`, `name="id" type="BIGINT" primary="true" not_null="true"`,
+					`name="v" type="TEXT" platform.`+test.name+`.type="VARCHAR(20) CHARACTER SET 'latin1' COLLATE `+collation+`"`)
+			}
+			_, settled := appliedTwice(c, database, entities("latin1_bin"))
+
+			refused, _ := appliedTwice(c, database, entities("utf8mb4_bin"))
+
+			c.Assert(settled.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(settled))
+			c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0, historyComment(refused))
+			c.Assert(refused.Stderr, qt.Contains, "1253", historyComment(refused))
+			c.Assert(catalogReadBack(c, database, []string{
+				"SELECT collation_name FROM information_schema.columns WHERE table_schema = database() AND table_name = 't' AND column_name = 'v'",
+			}), qt.DeepEquals, [][]string{{"latin1_bin"}})
 		})
 	}
 }

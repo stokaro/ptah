@@ -37,6 +37,11 @@ import (
 //
 // The overrides of a field read apart are left out of the answer: they are
 // applied already, and applying the type again would bring its attributes back.
+// The type is the one the whole text builds. A target replaces a name that
+// stands alone, as MySQL's SERIAL becomes INT and SQL Server's TEXT becomes
+// NVARCHAR(MAX), and writes the same name with an attribute behind it as it
+// stands, so such a type is marked as declared text. A name with arguments is
+// replaced either way, as SQL Server's VARCHAR(20) becomes NVARCHAR(20).
 func WithTypeAttributes(
 	field schemamodel.Field,
 	dialect string,
@@ -65,15 +70,38 @@ func WithTypeAttributes(
 			return field
 		}
 	}
+	if !strings.Contains(read.Type, "(") {
+		read.TypeIsDeclaredText = true
+	}
 	return read
+}
+
+// BehindArguments returns what a type text says behind the argument list of the
+// type, such as the NOT NULL of VARCHAR(20) NOT NULL, and "" for a type with no
+// arguments or with nothing behind them.
+func BehindArguments(typeText, dialect string) string {
+	depth := 0
+	scan := lexer.NewLexerWithOptions(typeText, dialectlexer.Options(dialect))
+	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
+		switch {
+		case token.MatchOperatorValue("("):
+			depth++
+		case token.MatchOperatorValue(")") && depth == 1:
+			return strings.TrimSpace(typeText[token.End:])
+		case token.MatchOperatorValue(")"):
+			depth--
+		}
+	}
+	return ""
 }
 
 // CharsetCollation is the collation a column declared with charset has: the
 // character set's default where collation is empty, and collation otherwise, with
 // the character set in front of a name that leaves it out, as MariaDB's
 // uca1400_ai_ci does. defaults are the default collations of the character sets
-// the server has, keyed as [catalog.Database.CharsetDefaultCollations] is, and
-// the answer is empty for a character set they do not name.
+// the server has, keyed as [catalog.Database.CharsetDefaultCollations] is. The
+// answer is empty for a character set they do not name, and for a collation of
+// another character set, which the server refuses beside charset.
 func CharsetCollation(charset, collation string, names descriptor.CollationNames, defaults map[string]string) string {
 	stored := storedCharset(charset, names)
 	byDefault, known := defaults[stored]
@@ -81,10 +109,14 @@ func CharsetCollation(charset, collation string, names descriptor.CollationNames
 		return byDefault
 	}
 	prefix, _, _ := strings.Cut(collation, "_")
-	if _, named := defaults[storedCharset(prefix, names)]; named {
+	switch _, named := defaults[storedCharset(prefix, names)]; {
+	case !named:
+		return stored + "_" + collation
+	case storedCharset(prefix, names) != stored:
+		return ""
+	default:
 		return collation
 	}
-	return stored + "_" + collation
 }
 
 // storedCharset is the name the server stores charset under, in lower case.
@@ -188,7 +220,8 @@ func takeTypeAttribute(
 }
 
 // takeCharacterSet writes the name behind CHARACTER SET or CHARSET on charset,
-// and answers how many words the clause takes, 0 where it names none.
+// without the quotes MySQL takes around it, and answers how many words the
+// clause takes, 0 where it names none.
 func takeCharacterSet(charset *string, text string, words []typeWord) int {
 	name := 1
 	if startsWith(words, "CHARACTER", "SET") {
@@ -197,13 +230,13 @@ func takeCharacterSet(charset *string, text string, words []typeWord) int {
 	if name >= len(words) {
 		return 0
 	}
-	*charset = text[words[name].Start:words[name].End]
+	*charset = strings.Trim(text[words[name].Start:words[name].End], "'\"`")
 	return name + 1
 }
 
 // takeCollation writes the name behind COLLATE, qualified or not, on a field
-// that declares no collation, and answers how many words the clause takes, 0
-// where it names none.
+// that declares no collation, without the quotes of a string, and answers how
+// many words the clause takes, 0 where it names none.
 func takeCollation(field *schemamodel.Field, text string, words []typeWord) int {
 	if len(words) < 2 {
 		return 0
@@ -213,7 +246,7 @@ func takeCollation(field *schemamodel.Field, text string, words []typeWord) int 
 		end += 2
 	}
 	if field.Collate == "" {
-		field.Collate = text[words[1].Start:words[end].End]
+		field.Collate = strings.Trim(text[words[1].Start:words[end].End], "'`")
 	}
 	return end + 1
 }

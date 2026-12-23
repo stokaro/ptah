@@ -77,7 +77,10 @@ space-separated `key="value"` attributes.
   MySQL and MariaDB, for `IDENTITY` on SQL Server, and for `GENERATED ... AS
   IDENTITY` on PostgreSQL and CockroachDB. A changed attribute is planned as a
   change of that attribute. A `CHARACTER SET` without `COLLATE` stands for the
-  default collation of that character set. A type with anything else behind it,
+  default collation of that character set. MySQL and MariaDB refuse a `COLLATE`
+  that belongs to another character set. A type name with arguments is still the
+  portable one, so `VARCHAR(20) NOT NULL` is an `NVARCHAR(20)` column on SQL
+  Server and a `TEXT` column on SQLite. A type with anything else behind it,
   such as `DEFAULT` or `CHECK`, is compared as its whole text, so every later run
   plans a change of the column. Give those their own attribute, as
   `platform.postgres.default` does.
