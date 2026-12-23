@@ -448,6 +448,14 @@ func TestDBDropAllDryRunListsAViewStorageFirstE2E(t *testing.T) {
 // the database ends empty. 26.11 leaves no such table. Without the ranking
 // the dry run does not list the table, and the cleanup fails at DROP VIEW and
 // leaves the view, its storage, the table and src.
+//
+// The view is created EMPTY and refreshed twice. The exchange leaves the
+// storage the refresh replaced, so only a refresh over filled storage leaves a
+// table with rows. Without EMPTY, CREATE schedules a refresh of its own, and a
+// SYSTEM REFRESH VIEW that arrives before that one starts is merged into it:
+// one refresh runs, over empty storage. Measured on 24.10 with eight parallel
+// clients, that left no table with rows in 14 of 1200 runs; this order left one
+// in all 1200.
 func TestDBDropAllDropsALeftoverRefreshTableFirstE2E(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -474,16 +482,19 @@ func TestDBDropAllDropsALeftoverRefreshTableFirstE2E(t *testing.T) {
 			for _, statement := range []string{
 				"CREATE TABLE src (x UInt64) ENGINE = MergeTree ORDER BY x",
 				"INSERT INTO src VALUES (1), (2)",
-				"CREATE MATERIALIZED VIEW mvr REFRESH EVERY 1 HOUR ENGINE = MergeTree ORDER BY x AS SELECT x FROM src",
-				"SYSTEM REFRESH VIEW mvr",
+				"CREATE MATERIALIZED VIEW mvr REFRESH EVERY 1 HOUR ENGINE = MergeTree ORDER BY x EMPTY AS SELECT x FROM src",
 			} {
 				_, err := conn.ExecContext(c.Context(), statement)
 				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
 			}
-			// A failed refresh is the state under test, so the server's
-			// report of it is logged rather than asserted.
-			_, waited := conn.ExecContext(c.Context(), "SYSTEM WAIT VIEW mvr")
-			c.Logf("SYSTEM WAIT VIEW mvr: %v", waited)
+			for range 2 {
+				_, err := conn.ExecContext(c.Context(), "SYSTEM REFRESH VIEW mvr")
+				c.Assert(err, qt.IsNil)
+				// A failed refresh is the state under test, so the server's
+				// report of it is logged rather than asserted.
+				_, waited := conn.ExecContext(c.Context(), "SYSTEM WAIT VIEW mvr")
+				c.Logf("SYSTEM WAIT VIEW mvr: %v", waited)
+			}
 			_, err := conn.ExecContext(c.Context(), "SYSTEM STOP VIEW mvr")
 			c.Assert(err, qt.IsNil)
 			c.Assert(catalogReadBack(c, target, []string{
