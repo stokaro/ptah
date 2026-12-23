@@ -516,7 +516,8 @@ var Cells = []Cell{
 	{
 		Dialect: platform.ClickHouse, Line: "26.9",
 		Preset: capability.ClickHouse2510, PresetName: "ClickHouse2510",
-		Refinement: RefinedByVersion, Support: capability.Certified, Image: "clickhouse/clickhouse-server:26.9",
+		Refinement: RefinedByVersion, Support: capability.BestEffort, Image: "clickhouse/clickhouse-server:26.9",
+		Unprobed: "upstream support ended on 2026-12-19 (endoflife.date/clickhouse)",
 		Note: "certified because the probe fan-out runs this line. Measured on 26.9.1.1629 against " +
 			"ClickHouse2411: 58 rows, 35 agreements, 0 disagreements, and this cell's floor of 35 met. " +
 			"ClickHouse2510 differs from that preset in stored_null_safe_comparison alone, which the " +

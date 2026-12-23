@@ -34,8 +34,8 @@ over that run's cell results.
 - Measured: 2026-12-22T21:48:49Z
 - Commit: `961296b6d2639679b564dcbe84e1bf53a459ccb3`
 - Run: [51178610133](https://github.com/stokaro/ptah/actions/runs/51178610133)
-- Declared release lines: 38. Runnable cells: 32. Results received: 32.
-- 32 passed, 0 capability disagreements, 0 suite failures, 0 missing.
+- Declared release lines: 38. Runnable cells: 31. Results received: 31.
+- 31 passed, 0 capability disagreements, 0 suite failures, 0 missing.
 
 | Cell | Engine | Line | Verdict |
 | --- | --- | --- | --- |
@@ -55,7 +55,6 @@ over that run's cell results.
 | `clickhouse-26-12` | clickhouse | 26.12 | PASS |
 | `clickhouse-26-11` | clickhouse | 26.11 | PASS |
 | `clickhouse-26-10` | clickhouse | 26.10 | PASS |
-| `clickhouse-26-9` | clickhouse | 26.9 | PASS |
 | `clickhouse-26-8` | clickhouse | 26.8 | PASS |
 | `clickhouse-26-3` | clickhouse | 26.3 | PASS |
 | `clickhouse-24-10` | clickhouse | 24.10 | PASS |
@@ -76,6 +75,7 @@ over that run's cell results.
 
 - `postgres-14` (postgres 14) — upstream support ended on 2026-11-12 (endoflife.date/postgresql)
 - `mysql-26-7` (mysql 26.7) — upstream support ended on 2026-10-20 (endoflife.date/mysql)
+- `clickhouse-26-9` (clickhouse 26.9) — upstream support ended on 2026-12-19 (endoflife.date/clickhouse)
 - `clickhouse-26-7` (clickhouse 26.7) — upstream support ended on 2026-10-24 (endoflife.date/clickhouse)
 - `clickhouse-25-8` (clickhouse 25.8) — upstream support ended on 2026-08-29 (endoflife.date/clickhouse)
 - `oracle-21` (oracle 21) — an Oracle Innovation Release, not a long-term release, with no extended support (stokaro/ptah#6600)
