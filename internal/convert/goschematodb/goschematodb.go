@@ -163,9 +163,13 @@ func toDBSchemasOn(ctx context.Context, dbs []*schemamodel.Database, dialect str
 // the caller converts into the description's facet slots.
 func describeDatabase(ctx context.Context, db *schemamodel.Database, prepared []schemaprojection.TableCreation, dialect string, runtime Runtime) (*schemamodel.Database, *catalog.Database, error) {
 	// The target holds the values a field overrides for it, not the declared
-	// ones, and the comparison reads the desired side the same way.
+	// ones, and it reports a type apart from the attributes the type's text
+	// carries. The comparison reads the desired side the same way.
 	effective := *db
-	effective.Fields = schemaprep.FieldsWithOverrides(db.Fields, dialect)
+	effective.Fields = slices.Clone(schemaprep.FieldsWithOverrides(db.Fields, dialect))
+	for i, field := range effective.Fields {
+		effective.Fields[i] = schemaprep.WithTypeAttributes(field, dialect)
+	}
 	db = &effective
 	// A document converted to stand for a database holds what the target's
 	// reader would report, such as the unique index YDB holds for a UNIQUE

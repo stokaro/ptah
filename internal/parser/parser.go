@@ -304,6 +304,17 @@ func (p *Parser) Parse() (*ast.StatementList, error) {
 	return p.ParseContext(context.Background())
 }
 
+// CheckGrammar reads the document's statements and returns the refusal of the
+// first one the grammar does not take. It does not hand the spans the owners'
+// patterns claim to the owners, which may need what other documents declare to
+// read them, so a nil error does not promise that [Parser.ParseContext]
+// succeeds. An error means that it does not. A parser reads its document once,
+// with this method or that one.
+func (p *Parser) CheckGrammar() error {
+	_, err := p.parseStatements()
+	return err
+}
+
 // parseStatements reads the document's statements, recording the spans the
 // owners' patterns claim.
 //

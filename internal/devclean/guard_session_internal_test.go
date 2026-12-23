@@ -1,11 +1,12 @@
 package devclean
 
-// White-box testing required: validateSession runs only inside
-// NewDevReplayGuardFor, which needs a live connection, and the cases under
-// test are a session read that fails, which no live server can be made to do
-// on demand, and the guard the session read returns, which only the guard
-// field shows apart from the statements a server would refuse. These give the
-// guard a session guard that answers as the test says.
+// White-box testing required: validateSession and keepProfileRemedies run only
+// inside NewDevReplayGuardFor and NewShadowReplayGuardFor, which need a live
+// connection. The cases under test are a session read that fails, which no live
+// server can be made to do on demand, the guard the session read returns, which
+// only the guard field shows apart from the statements a server would refuse,
+// and the remedy a refusal ends with. The first two give the guard a session
+// guard that answers as the test says.
 
 import (
 	"context"
@@ -14,6 +15,9 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/catalog"
+	"ptah.run/core/platform"
+	"ptah.run/internal/chreplayprofile"
 	"ptah.run/internal/devclean/replay"
 )
 
@@ -85,4 +89,30 @@ func TestReplayGuard_ValidateSession_FailurePathUnreadableSessionNamesNoTrust(t 
 
 	c.Assert(err, qt.ErrorIs, errSessionUnreadable)
 	c.Assert(err, qt.ErrorMatches, `connection reset`)
+}
+
+// A run that keeps settings of its user's profile is refused when it trusts its
+// SQL, so its refusals do not advise that.
+func TestReplayGuard_ValidateStatement_FailurePathKeptProfileNamesNoTrust(t *testing.T) {
+	const refusal = `clickhouse migration replay rejects CREATE ROLE because its effects cannot be confined to the disposable database realm`
+	tests := []struct {
+		name string
+		kept []string
+		want string
+	}{
+		{"no setting kept", nil, refusal + `; if you trust this SQL .*`},
+		{"a setting kept", []string{"http_send_timeout"}, refusal},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, err := chreplayprofile.With(c.Context(), test.kept, nil)
+			c.Assert(err, qt.IsNil)
+			guard := NewDevReplayGuard(catalog.ServerInfo{Dialect: platform.ClickHouse, Schema: "ptah_dev", URL: "clickhouse://localhost:9000/ptah_dev"})
+
+			guard.keepProfileRemedies(ctx)
+
+			c.Assert(guard.ValidateStatement("CREATE ROLE reader"), qt.ErrorMatches, test.want)
+		})
+	}
 }

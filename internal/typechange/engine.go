@@ -38,6 +38,9 @@ type Engine struct {
 	// NumberTimeTypes are the temporal type names a number converts to
 	// ([descriptor.Comparison.NumberTimeTypes]).
 	NumberTimeTypes []string
+	// LossyJSON reports an engine whose JSON type drops values of the document
+	// it parses ([descriptor.Comparison.LossyJSON]).
+	LossyJSON bool
 	// Undescribed reports an engine no dialect descriptor describes, such as an
 	// executable provider's. Nothing states what its bare types hold, so a bare
 	// decimal a column holds is read as one that may hold any fraction, and a
@@ -66,6 +69,7 @@ func EngineOf(comparison descriptor.Comparison) Engine {
 		BitStoresBoolean: comparison.BitStoresBoolean, CodePageText: comparison.CodePageText,
 		ConvertsTimeToNumber: comparison.ConvertsTimeToNumber,
 		ConvertsNumberToTime: comparison.ConvertsNumberToTime, NumberTimeTypes: strings.Fields(comparison.NumberTimeTypes),
+		LossyJSON: comparison.LossyJSON,
 	}
 }
 

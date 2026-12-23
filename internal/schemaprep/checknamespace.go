@@ -64,6 +64,7 @@ func NamesBesideChecks(database *schemamodel.Database, schema, dialect string) [
 		}
 	}
 	tableSchemas := make(map[string]string, len(database.Tables))
+	fields := FieldsByStruct(database.Fields)
 	for _, table := range database.Tables {
 		tableSchemas[table.QualifiedName()] = table.Schema
 		if !in(table.Name, table.Schema) {
@@ -75,7 +76,7 @@ func NamesBesideChecks(database *schemamodel.Database, schema, dialect string) [
 		for name := range declaredConstraintNames(table, database.Constraints) {
 			names = append(names, name)
 		}
-		names = append(names, declaredMemberNames(table, database.Fields)...)
+		names = append(names, declaredMemberNames(table, fields[table.StructName])...)
 	}
 	for _, view := range database.Views {
 		add(namespace.Views, view.Name, "")
@@ -95,6 +96,17 @@ func NamesBesideChecks(database *schemamodel.Database, schema, dialect string) [
 		}
 	}
 	return append(names, FeatureNamesBesideChecks(database.FeatureObjects, schema, dialect)...)
+}
+
+// FieldsByStruct groups fields by the struct each belongs to, in their order,
+// for a caller that reads the columns of one table after another: a scan of
+// every field for each table grows with the square of the schema.
+func FieldsByStruct(fields []schemamodel.Field) map[string][]schemamodel.Field {
+	grouped := make(map[string][]schemamodel.Field)
+	for _, field := range fields {
+		grouped[field.StructName] = append(grouped[field.StructName], field)
+	}
+	return grouped
 }
 
 // HeldFeatureObjects is the [HeldNamesBesideChecks] of a database that holds

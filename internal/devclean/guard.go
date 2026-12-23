@@ -9,6 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/dbschema"
+	"ptah.run/internal/chreplayprofile"
 	"ptah.run/internal/devclean/replay"
 	"ptah.run/internal/devclean/replayguards"
 	"ptah.run/internal/devdocker"
@@ -220,7 +221,19 @@ func guardFor(ctx context.Context, conn *dbschema.DatabaseConnection, guard *Rep
 	if owner, ok := conn.SchemaWriter().(replayGuardOwner); ok {
 		guard.guard = owner.ReplayGuard()
 	}
+	guard.keepProfileRemedies(ctx)
 	return guard.forSession(ctx, conn)
+}
+
+// keepProfileRemedies takes the trust remedy out of the guard's refusals for a
+// run that keeps settings of its user's profile ([chreplayprofile.Flag]). Such
+// a run is refused when it trusts its SQL, so the advice would lead from one
+// refusal to another. The server remedies stay: no refusal of the ClickHouse
+// guard ends with one.
+func (g *ReplayGuard) keepProfileRemedies(ctx context.Context) {
+	if !chreplayprofile.FromContext(ctx).Empty() {
+		g.trustRemedy = ""
+	}
 }
 
 // forSession returns a copy of the guard that validates the statements a run

@@ -556,6 +556,9 @@ func columnsWithDesiredDomains(
 			genCol.NotNullConstraintName, dbCol.NotNullConstraintName,
 			generatedNotNullName(dialect, ctx.table, genCol.Name)),
 	}
+	// The diff carries the declaration as it stands, which is what a plan
+	// writes, and the catalog reports a type apart from its attributes.
+	genCol = schemaprep.WithTypeAttributes(genCol, dialect)
 
 	// A live generated column whose declaration states no generation is left
 	// uncompared, unless the target's plan makes such a column ordinary

@@ -15,7 +15,8 @@ import (
 // them: the server stores INT as Int32, Decimal32(2) as Decimal(9, 2), Boolean
 // as Bool, a bare DateTime64 as DateTime64(3), Enum('a', 'b') as
 // Enum8('a' = 1, 'b' = 2), and `Map(String,UInt64)` with a space after the
-// comma. The arguments of JSON are written by [canonicalJSON]. A width is never
+// comma. A bare Time64, which 24.10 lacks, is Time64(3) on 26.12.4. The
+// arguments of JSON are written by [canonicalJSON]. A width is never
 // folded: Int32 and Int64, Enum8 and Enum16, and Decimal(9, 2) and
 // Decimal(18, 2) stay apart. Whitespace is dropped except between two words,
 // and quoted text is compared by its value, so 'it”s' and 'it\'s' are one
@@ -100,6 +101,8 @@ const (
 type token struct {
 	kind tokenKind
 	text string
+	// quoted marks a word written as a quoted name, which is never a keyword.
+	quoted bool
 	// end is where the token ends in the scanned text, and 0 for a token a
 	// rewrite made.
 	end int
@@ -158,20 +161,21 @@ func nameToken(name string) token {
 	if name == "" {
 		return token{kind: identToken}
 	}
-	return word(name)
+	return token{kind: wordToken, text: name, quoted: true}
 }
 
 // scanQuoted reads the quoted text starting at t[start], whose first byte is
-// the quote, taking both escapes ClickHouse accepts for that quote inside: a
-// backslash and a doubled quote.
+// the quote, taking both escapes ClickHouse accepts inside it: a doubled quote
+// and a backslash sequence ([unescape]).
 func scanQuoted(t string, start int) (value string, next int) {
 	quote := t[start]
 	var b strings.Builder
 	for i := start + 1; i < len(t); i++ {
 		switch {
 		case t[i] == '\\' && i+1 < len(t):
-			b.WriteByte(t[i+1])
-			i++
+			decoded, length := unescape(t[i+1:])
+			b.WriteString(decoded)
+			i += length
 		case t[i] == quote && i+1 < len(t) && t[i+1] == quote:
 			b.WriteByte(quote)
 			i++
@@ -182,6 +186,34 @@ func scanQuoted(t string, start int) (value string, next int) {
 		}
 	}
 	return b.String(), len(t)
+}
+
+// escapes are the bytes ClickHouse reads a backslash and a letter as.
+var escapes = map[byte]string{
+	'a': "\a", 'b': "\b", 'e': "\x1b", 'f': "\f", 'n': "\n", 'r': "\r", 't': "\t", 'v': "\v", '0': "\x00", 'N': "",
+}
+
+// unescape reads the escape sequence whose backslash stands in front of rest,
+// which is not empty, and answers the text it stands for and how many bytes of
+// rest it takes. A character that has no escape keeps its backslash, so the
+// regular expression 'a\.b' is the four characters a\.b, and the server prints
+// it as 'a\\.b'. Measured on 24.10.4 and 26.12.4, which agree on every one here.
+func unescape(rest string) (text string, length int) {
+	switch ch := rest[0]; ch {
+	case '\\', '\'', '"', '`', '/', '=':
+		return string(ch), 1
+	case 'x':
+		if len(rest) > 2 {
+			if value, err := strconv.ParseUint(rest[1:3], 16, 8); err == nil {
+				return string([]byte{byte(value)}), 3
+			}
+		}
+	default:
+		if text, known := escapes[ch]; known {
+			return text, 1
+		}
+	}
+	return `\` + rest[:1], 1
 }
 
 func isWordStart(ch byte) bool {
@@ -313,8 +345,8 @@ func rewrite(tokens []token, i int) (out []token, last int) {
 	switch {
 	case tok.text == "DateTime32":
 		return []token{word("DateTime")}, i
-	case tok.text == "DateTime64" && !hasArgs:
-		return parenthesized("DateTime64", number("3")), i
+	case (tok.text == "DateTime64" || tok.text == "Time64") && !hasArgs:
+		return parenthesized(tok.text, number("3")), i
 	case tok.text == "Time" && hasArgs:
 		return []token{word("Time64")}, i
 	case tok.text == "Decimal" && !hasArgs:

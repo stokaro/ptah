@@ -155,6 +155,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			NullableTypes:               true,
 			ConvertsTimeToNumber:        true,
 			ConvertsNumberToTime:        true,
+			LossyJSON:                   true,
 			PrimaryKeyNullable:          true,
 			PrimaryKeyUnnamed:           true,
 			OperatorPrecedence:          "clickhouse-operators",

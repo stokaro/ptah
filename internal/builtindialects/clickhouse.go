@@ -289,6 +289,9 @@ func clickHouse() descriptor.Dialect {
 			// 1970 under DateTime and cuts the fraction, so 1.5 reads back 1.
 			ConvertsTimeToNumber: true,
 			ConvertsNumberToTime: true,
+			// Measured on 26.12.4, MODIFY COLUMN to JSON stores the text
+			// {"b":1,"a":null} as {"b":1}, and JSON to JSON(SKIP b) drops b.
+			LossyJSON: true,
 			// A key does not make a column NOT NULL by itself. Measured on
 			// 26.3, a sorting key accepts a Nullable column inside an
 			// expression whose result is not Nullable, such as

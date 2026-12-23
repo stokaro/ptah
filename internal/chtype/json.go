@@ -119,7 +119,7 @@ func (a *jsonArguments) take(argument []token) bool {
 		a.parameters[first.text] = argument[2].text
 		return true
 	}
-	if first.kind == wordToken && strings.EqualFold(first.text, "SKIP") {
+	if first.kind == wordToken && !first.quoted && strings.EqualFold(first.text, "SKIP") {
 		return a.takeSkipped(argument[1:])
 	}
 	path, length, ok := jsonPath(argument)
@@ -183,4 +183,50 @@ func splitArguments(tokens []token) [][]token {
 		}
 	}
 	return append(arguments, tokens[start:])
+}
+
+// IsJSON reports whether t is ClickHouse's JSON type, with or without
+// arguments, and not a type that holds one.
+func IsJSON(t string) bool {
+	tokens := scan(t)
+	bare := len(tokens) == 1 && tokens[0].kind == wordToken && strings.EqualFold(tokens[0].text, "JSON")
+	return bare || isWrapper(tokens, "JSON")
+}
+
+// NarrowsJSON reports whether a column of the JSON type held loses or converts
+// a value when its type becomes the JSON type declared: declared skips a path
+// or a pattern that held does not, or gives a path a type that held does not
+// give it. Measured on 26.12.4, {"b":1} is {} under JSON(SKIP b), and
+// {"b":"1"} under JSON(b String). The limits max_dynamic_paths and
+// max_dynamic_types change how a document is stored and not what it holds. It
+// is false where either type is not JSON, and true where either has an argument
+// this package does not recognize, so a caller asks about two types that differ.
+func NarrowsJSON(held, declared string) bool {
+	if !IsJSON(held) || !IsJSON(declared) {
+		return false
+	}
+	old, heldOK := jsonArgumentsOf(held)
+	updated, declaredOK := jsonArgumentsOf(declared)
+	if !heldOK || !declaredOK {
+		return true
+	}
+	added := func(from, to []string) bool {
+		return slices.ContainsFunc(to, func(argument string) bool { return !slices.Contains(from, argument) })
+	}
+	retyped := slices.ContainsFunc(updated.typed, func(typed typedPath) bool {
+		return !slices.ContainsFunc(old.typed, func(other typedPath) bool {
+			return other.path == typed.path && join(other.content) == join(typed.content)
+		})
+	})
+	return retyped || added(old.skipped, updated.skipped) || added(old.regexps, updated.regexps)
+}
+
+// jsonArgumentsOf reads the arguments of t, a JSON type, and answers false for
+// one this package does not recognize.
+func jsonArgumentsOf(t string) (jsonArguments, bool) {
+	tokens := scan(t)
+	if len(tokens) == 1 {
+		return jsonArguments{}, true
+	}
+	return parseJSONArguments(tokens[2 : len(tokens)-1])
 }

@@ -1294,8 +1294,11 @@ from, so give that server's dialect to a command that reads them without a
 database. The refusal names each dialect that reads the source:
 
 ```text
-error: error parsing schema file: read SQL schema file schema/t.sql:3:14: unsupported column attribute: EPHEMERAL; no dialect is set, and the source reads with --dialect clickhouse
+error: error parsing schema file: read SQL schema file /work/schema/t.sql:3:14: unsupported column attribute: EPHEMERAL; no dialect is set, and the source reads with --dialect clickhouse
 ```
+
+`ptah viz` and `ptah schema lineage` read a file as PostgreSQL when you give no
+dialect, and their refusal says so.
 
 ## Use it
 

@@ -3,6 +3,8 @@ package typechange
 import (
 	"slices"
 	"strings"
+
+	"ptah.run/internal/chtype"
 )
 
 // Conversion is what converting a column from held to declared does to its
@@ -17,7 +19,9 @@ import (
 // element of a composite: a type that holds numbers or times, MySQL's YEAR, or
 // a BIT that holds a boolean. The server parses each value, and the digits it
 // rounds or cuts are in the text, which no type of the column states
-// ([Engine.UnreadReason]).
+// ([Engine.UnreadReason]). So is text under a JSON type that drops values of
+// the document it parses, and a JSON type under one that skips or converts
+// more of its paths ([Engine.LossyJSON]).
 // MySQL's FLOAT(M,D), DOUBLE(M,D) and REAL(M,D) are read where they are held,
 // as the float the server stores, and are unread where declared, except under
 // one stored the same way that keeps every value.
@@ -43,7 +47,7 @@ func (e Engine) Conversion(builtIns []string, held, declared string) (loss Loss,
 		held = storedFloat(held)
 	}
 	heldOwn, declaredOwn := ownType(builtIns, held), ownType(builtIns, declared)
-	parsed := heldOwn && declaredOwn && e.parsesText(held, declared)
+	parsed := heldOwn && declaredOwn && (e.parsesText(held, declared) || e.losesDocument(held, declared))
 	read := heldOwn && declaredOwn && e.readsHeld(held) && e.Reads(declared) && !convertsUnread(held, declared) && !parsed &&
 		!e.unreadTimeAndFraction(held, declared)
 	if read {
@@ -87,6 +91,29 @@ func (e Engine) parsesText(held, declared string) bool {
 		return false
 	}
 	return e.parsesInto(declared)
+}
+
+// losesDocument reports a text under a JSON type that keeps the document it
+// parses without the keys whose value is null, or a JSON type under one whose
+// arguments skip or convert a path the first keeps ([Engine.LossyJSON]), alone
+// or as an element the server converts, as [Engine.parsesText] reads them.
+func (e Engine) losesDocument(held, declared string) bool {
+	if !e.LossyJSON {
+		return false
+	}
+	element, heldArray := unwrappedType(held)
+	declaredElement, declaredArray := unwrappedType(declared)
+	if pairing, composite := compositePairs(element, declaredElement); composite && pairing.paired && heldArray == declaredArray {
+		return slices.ContainsFunc(pairing.pairs, func(pair memberPair) bool { return e.losesDocument(pair.old, pair.updated) })
+	}
+	if !chtype.IsJSON(declaredElement) {
+		return false
+	}
+	if chtype.IsJSON(element) {
+		return chtype.NarrowsJSON(element, declaredElement)
+	}
+	kind := parseSpec(element).kind
+	return kind == "string" || kind == "binary"
 }
 
 // parsesInto reports a type the server parses text into and keeps only what

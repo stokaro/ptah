@@ -1,12 +1,15 @@
 package schemaload_test
 
 import (
+	"bytes"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/rundiag"
 	"ptah.run/internal/schemaload"
 )
 
@@ -21,15 +24,18 @@ const (
 func TestLoadNamesTheDialectThatReadsTheSource_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	single := writeSchemaFiles(c, c.TempDir(), [][2]string{{"t.sql", clickHouseColumns}})
+	const unset = "no dialect is set"
 	tests := []struct {
-		name string
-		opts schemaload.Options
+		name   string
+		opts   schemaload.Options
+		readAs string
 	}{
-		{"one file", schemaload.Options{SchemaFiles: single}},
+		{"one file", schemaload.Options{SchemaFiles: single}, unset},
 		{"two files", schemaload.Options{SchemaFiles: writeSchemaFiles(c, c.TempDir(), [][2]string{
-			{"u.sql", "CREATE TABLE u (a String) ENGINE = MergeTree ORDER BY a;\n"}, {"t.sql", clickHouseColumns}})}},
-		{"a directory", schemaload.Options{SchemaFiles: []string{filepath.Dir(single[0])}}},
-		{"an assumed dialect", schemaload.Options{SchemaFiles: single, Dialect: "postgres", DialectAssumed: true}},
+			{"u.sql", "CREATE TABLE u (a String) ENGINE = MergeTree ORDER BY a;\n"}, {"t.sql", clickHouseColumns}})}, unset},
+		{"a directory", schemaload.Options{SchemaFiles: []string{filepath.Dir(single[0])}}, unset},
+		{"an assumed dialect", schemaload.Options{SchemaFiles: single, Dialect: "postgres", DialectAssumed: true},
+			"it was read as postgres, the default"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -39,7 +45,7 @@ func TestLoadNamesTheDialectThatReadsTheSource_FailurePath(t *testing.T) {
 			_, err := schemaload.LoadContext(t.Context(), test.opts)
 
 			c.Assert(err, qt.ErrorMatches, `error parsing schema file: .*unsupported column attribute: EPHEMERAL`+
-				`; no dialect is set, and the source reads with --dialect clickhouse`)
+				`; `+test.readAs+`, and the source reads with --dialect clickhouse`)
 		})
 	}
 }
@@ -67,4 +73,26 @@ func TestLoadNamesNoDialect_FailurePath(t *testing.T) {
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})
 	}
+}
+
+// The reads that look for a dialect are nobody's request, so what their readers
+// say is not reported: PostgreSQL cuts the name of this table to 63 bytes, and
+// its reader says so when it is the one asked.
+func TestLoadReportsNothingOfTheDialectsItTries_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	files := writeSchemaFiles(c, c.TempDir(), [][2]string{
+		{"a.sql", "CREATE TABLE " + strings.Repeat("a", 70) + " (id INT);\n"},
+		{"t.sql", "CREATE TABLE t (id INT, EXCLUDE USING gist (id WITH =));\n"},
+	})
+	report := rundiag.New(rundiag.Options{Stream: new(bytes.Buffer)})
+	ctx := rundiag.With(t.Context(), report)
+
+	_, err := schemaload.LoadContext(ctx, schemaload.Options{SchemaFiles: files, Owners: builtintest.Runtime()})
+	tried := report.Drain()
+	_, asked := schemaload.LoadContext(ctx, schemaload.Options{SchemaFiles: files, Owners: builtintest.Runtime(), Dialect: "postgres"})
+
+	c.Assert(err, qt.ErrorMatches, `.*, and the source reads with --dialect postgres`)
+	c.Assert(tried, qt.HasLen, 0)
+	c.Assert(asked, qt.IsNil)
+	c.Assert(report.Drain(), qt.HasLen, 1)
 }

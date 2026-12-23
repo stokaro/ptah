@@ -86,7 +86,6 @@ func TestSessionGuardValidateSession_FailurePathRetainedSettingWiderScope(t *tes
 		scope replay.Scope
 	}{
 		{"a server the run owns", replay.Scope{Database: "ptah_dev", Server: true}},
-		{"every database of the server", replay.Scope{Databases: true}},
 		{"trusted SQL", replay.Scope{Database: "ptah_dev", TrustedSQL: true}},
 	}
 	for _, test := range scopes {

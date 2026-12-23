@@ -69,7 +69,9 @@ space-separated `key="value"` attributes.
   attribute for one dialect, for example
   `platform.mysql.type="JSON" platform.mariadb.type="LONGTEXT"`.
   Rendering, comparison and planning for that dialect all read the overridden
-  value.
+  value. A type may carry its engine's column attributes, as
+  `platform.mysql.type="INT AUTO_INCREMENT"` does: it is written as it stands,
+  and compared as the type and the attribute.
   For index settings owned by a provider, these pairs declare source properties.
   A selected provider decodes its keys into typed settings and refuses competing
   common and scoped declarations of the same property.

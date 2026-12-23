@@ -13,13 +13,14 @@ import (
 // under a dialect the operator did not choose: none, or a default of the
 // command's own.
 var readingDialectCommands = []struct {
-	name string
-	args []string
+	name   string
+	args   []string
+	readAs string
 }{
-	{"schema render", []string{"schema", "render"}},
-	{"schema export", []string{"schema", "export", "--to", "dbml"}},
-	{"schema lineage", []string{"schema", "lineage"}},
-	{"viz", []string{"viz"}},
+	{"schema render", []string{"schema", "render"}, "no dialect is set"},
+	{"schema export", []string{"schema", "export", "--to", "dbml"}, "no dialect is set"},
+	{"schema lineage", []string{"schema", "lineage"}, "it was read as postgres, the default"},
+	{"viz", []string{"viz"}, "it was read as postgres, the default"},
 }
 
 // TestACommandNamesTheDialectThatReadsItsSchemaFile gives each command a table
@@ -40,7 +41,7 @@ func TestACommandNamesTheDialectThatReadsItsSchemaFile(t *testing.T) {
 
 			c.Assert(err, qt.IsNotNil)
 			c.Assert(stderr+err.Error(), qt.Contains,
-				"unsupported column attribute: EPHEMERAL; no dialect is set, and the source reads with --dialect clickhouse")
+				"unsupported column attribute: EPHEMERAL; "+test.readAs+", and the source reads with --dialect clickhouse")
 			c.Assert(readErr, qt.IsNil, qt.Commentf("%s", readErrors))
 		})
 	}

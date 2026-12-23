@@ -101,34 +101,53 @@ func TestAnExportKeepsClickHouseOwnTypesE2E(t *testing.T) {
 	}
 }
 
-// TestAChangeToTheClickHouseJSONTypeKeepsTheRowsE2E declares JSON over a String
-// column that holds a document. The plan changes the column's type in place,
-// the server parses the stored text, and the next apply plans nothing. The test
-// has no 24.10 row: that line refuses the change with "The change of data type
-// String of column `body` to JSON is not supported".
-func TestAChangeToTheClickHouseJSONTypeKeepsTheRowsE2E(t *testing.T) {
-	c := qt.New(t)
-	database := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), limitedDropDatabase, renameInPath)
-	conn := connectDevDialect(c, database)
-	for _, statement := range []string{
-		"CREATE TABLE ev (id UInt64, body String) ENGINE = MergeTree ORDER BY id",
-		`INSERT INTO ev VALUES (1, '{"a":7}')`,
-	} {
-		_, err := conn.ExecContext(c.Context(), statement)
-		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+// TestAChangeToTheClickHouseJSONTypeAsksBeforeItDropsAValueE2E changes a column
+// that holds a document to a JSON type that does not keep all of it. The server
+// converts the rows and reports success, so the plan is refused while the table
+// holds a row, and runs once the operator accepts the loss. The test has no
+// 24.10 row: that line refuses the change with "The change of data type String
+// of column `body` to JSON is not supported".
+func TestAChangeToTheClickHouseJSONTypeAsksBeforeItDropsAValueE2E(t *testing.T) {
+	tests := []struct {
+		name     string
+		held     string
+		declared string
+		want     string
+	}{
+		{"text loses its null values", "String", "JSON", `{"b":7}`},
+		{"a document loses a path the type skips", "JSON", "JSON(SKIP b)", `{}`},
+		{"a document has a path converted", "JSON", "JSON(b String)", `{"b":"7"}`},
 	}
-	file := filepath.Join(c.TempDir(), "schema.sql")
-	c.Assert(os.WriteFile(file, []byte("CREATE TABLE ev (id UInt64, body JSON) ENGINE = MergeTree ORDER BY id;\n"), 0o600), qt.IsNil)
-	apply := []string{"schema", "apply", "--auto-approve", "--db-url", database, "--schema-file", file}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), limitedDropDatabase, renameInPath)
+			conn := connectDevDialect(c, database)
+			for _, statement := range []string{
+				"CREATE TABLE ev (id UInt64, body " + test.held + ") ENGINE = MergeTree ORDER BY id",
+				`INSERT INTO ev VALUES (1, '{"b":7,"a":null}')`,
+			} {
+				_, err := conn.ExecContext(c.Context(), statement)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+			}
+			file := filepath.Join(c.TempDir(), "schema.sql")
+			c.Assert(os.WriteFile(file, []byte("CREATE TABLE ev (id UInt64, body "+test.declared+") ENGINE = MergeTree ORDER BY id;\n"), 0o600), qt.IsNil)
+			apply := []string{"schema", "apply", "--auto-approve", "--db-url", database, "--schema-file", file}
 
-	applied := runPtahIn(c, apply...)
-	again := runPtahIn(c, apply...)
+			refused := runPtahIn(c, apply...)
+			held := catalogReadBack(c, database, []string{ownTypeTypesQuery})
+			applied := runPtahIn(c, append(apply, "--allow-value-rounding")...)
+			again := runPtahIn(c, apply...)
 
-	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
-	c.Assert(applied.Stdout, qt.Contains, "ALTER TABLE `ev` MODIFY COLUMN `body` JSON;")
-	c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(again))
-	c.Assert(catalogReadBack(c, database, []string{ownTypeTypesQuery, "SELECT toString(body.a) FROM ev"}),
-		qt.DeepEquals, [][]string{{"body JSON", "id UInt64"}, {"7"}})
+			c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0, historyComment(refused))
+			c.Assert(refused.Stderr, qt.Contains, "the server stores the JSON document it parses without its null values", historyComment(refused))
+			c.Assert(held, qt.DeepEquals, [][]string{{"body " + test.held, "id UInt64"}})
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(applied.Stdout, qt.Contains, "ALTER TABLE `ev` MODIFY COLUMN `body` "+test.declared+";")
+			c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(again))
+			c.Assert(catalogReadBack(c, database, []string{"SELECT toString(body) FROM ev"}), qt.DeepEquals, [][]string{{test.want}})
+		})
+	}
 }
 
 // TestAnAnnotatedJSONFieldOnClickHouseE2E holds the two readings of JSON in a

@@ -171,11 +171,10 @@ func refuseChangedSettings(ctx context.Context, session replay.Session, scope re
 		return nil, err
 	}
 	profile := chreplayprofile.FromContext(ctx)
-	confined := !scope.Server && !scope.Databases && !scope.TrustedSQL
+	confined := !scope.Server && !scope.TrustedSQL
 	if !profile.Empty() && !confined {
 		return nil, &replay.SessionRefusal{Reason: "--" + chreplayprofile.Flag + " keeps a setting only for a replay " +
-			"the guard confines to one database: name the database in the dev URL, and neither trust the SQL nor " +
-			"declare the server disposable"}
+			"the guard confines to one database: neither trust the SQL nor declare the server disposable"}
 	}
 	var refused, names, retained []string
 	for _, setting := range settings {

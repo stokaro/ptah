@@ -1244,11 +1244,13 @@ These rules apply:
   such as `join_use_nulls`, which changes the types a statement creates.
 - The value must come from the profile. A name that the dev or shadow URL also
   sets in its query string is refused.
-- The replay must be confined to one database. The flag is refused with
-  `--trust-replay-sql`, on a server declared disposable, and with a URL that
-  names no database.
+- The replay must be confined to one database, so the flag is refused with
+  `--trust-replay-sql` and on a server declared disposable. A URL that names no
+  database reaches ClickHouse's `default`, and the replay is confined to that.
 - The replay still checks the `SET` and `SETTINGS` clauses of the history.
-- A run that uses no dev or shadow database refuses the flag.
+- A run without a dev or shadow URL refuses the flag. A run that has one and
+  replays nothing on it, such as `schema diff` between two live databases,
+  accepts the flag, and it has no effect.
 
 The flag has no environment variable, and `ptah-compat` does not take it.
 
@@ -1607,10 +1609,16 @@ difference.
   URL: `?allow_experimental_json_type=1`. A dev or shadow URL cannot carry it,
   because a replay runs under the server's defaults, so start a migration that
   creates such a column with `SET allow_experimental_json_type = 1;`.
-- ClickHouse 24.10 has no `Time`: it stores a column declared `Time` as `Int64`,
-  and refuses `Time64`.
+- ClickHouse 24.10 has no `Time` of its own. It stores a column declared `Time` as
+  `Int64`, so each later plan changes the column again, and it refuses `Time64`.
+  Declare `Int64` for that release.
 - A `String` column declared `JSON` is changed in place, and the server parses each
-  stored document. ClickHouse 24.10 refuses that change with code 36.
+  stored document. The documents lose their null values, so while a row holds one
+  Ptah refuses the change unless you pass `--allow-value-rounding`. ClickHouse
+  24.10 refuses the change itself, with code 36.
+- A `JSON` column declared with a new `SKIP` path or a new typed path is refused the
+  same way. The server drops the skipped path from the stored documents and converts
+  the typed one. A change of `max_dynamic_paths` or `max_dynamic_types` keeps them.
 
 ## Storage changes
 

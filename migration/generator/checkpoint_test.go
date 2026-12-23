@@ -89,6 +89,40 @@ func TestGenerateCheckpointFromShadow_EmptyDirectoryErrors(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `.*no migrations found.*`)
 }
 
+// A setting is kept only from the profile of a ClickHouse shadow user, so every
+// other choice is refused before anything connects: the shadow URLs here name
+// a port nothing listens on.
+func TestGenerateCheckpointFromShadow_RefusesASettingItCannotKeep(t *testing.T) {
+	tests := []struct {
+		name    string
+		shadow  string
+		keep    string
+		wantErr string
+	}{
+		{"a setting that changes the replay", "clickhouse://127.0.0.1:1/dev", "join_use_nulls",
+			`checkpoint generation failed: --retain-clickhouse-profile-setting cannot retain "join_use_nulls"`},
+		{"a value from the URL", "clickhouse://127.0.0.1:1/dev?http_send_timeout=5", "http_send_timeout",
+			`checkpoint generation failed: --retain-clickhouse-profile-setting requires "http_send_timeout" to come from the settings profile; .*`},
+		{"another engine", "postgres://127.0.0.1:1/dev", "http_send_timeout",
+			`checkpoint generation failed: --retain-clickhouse-profile-setting requires the URL of a ClickHouse dev or shadow database`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			up, down, err := generator.GenerateCheckpointFromShadow(t.Context(), generator.CheckpointFromShadowOptions{
+				Runtime:                         must.Must(builtin.New()),
+				ShadowDatabaseURL:               test.shadow,
+				MigrationsDir:                   t.TempDir(),
+				RetainClickHouseProfileSettings: []string{test.keep},
+			})
+
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(up+down, qt.Equals, "")
+		})
+	}
+}
+
 func TestWriteCheckpointFilesWithOptions_RefusesChangedAuthorizedHistory(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()

@@ -341,6 +341,13 @@ type Comparison struct {
 	// type. SQL Server converts a number to datetime and smalldatetime only.
 	// It is one string so the comparison stays a comparable value.
 	NumberTimeTypes string `json:"number_time_types,omitempty"`
+	// LossyJSON reports that the engine's JSON type keeps the document it
+	// parses from a text without the keys whose value is null, and that its
+	// arguments can skip or convert a path of the document. An ALTER of a text
+	// column to JSON, or of a JSON column to one with other arguments, then
+	// loses values without an error, and no condition counts the rows that
+	// lose one, so a plan refuses it unless the request to round was made.
+	LossyJSON bool `json:"lossy_json,omitempty"`
 	// CatalogTypeNames reports that the catalog names the string and byte
 	// types STRING and BYTES, as internal/cockroachtype spells them, and an
 	// unsized INT resolves to the width the session's default_int_size gives.
