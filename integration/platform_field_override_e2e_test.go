@@ -392,6 +392,32 @@ func TestApplyLeavesAContradictingCollationToTheServerE2E(t *testing.T) {
 	}
 }
 
+// TestApplyMakesAColumnWithADefaultNotNullSQLiteE2E makes a column that holds a
+// null NOT NULL. SQLite's table is rebuilt, and the copy puts the default in
+// place of the null: a bare x is the string 'x' and not the name of a column.
+func TestApplyMakesAColumnWithADefaultNotNullSQLiteE2E(t *testing.T) {
+	for _, attribute := range []string{`default="x"`, `platform.sqlite.default="x"`} {
+		t.Run(attribute, func(t *testing.T) {
+			c := qt.New(t)
+			database := "sqlite://" + filepath.ToSlash(filepath.Join(c.TempDir(), "target.db"))
+			entities := func(nullability string) string {
+				return annotatedEntityDirectory(c, `name="t"`, `name="id" type="INTEGER" primary="true" not_null="true"`,
+					`name="v" type="TEXT" `+nullability+attribute)
+			}
+			_, settled := appliedTwice(c, database, entities(""))
+			_, err := connectDevDialect(c, database).ExecContext(c.Context(), "INSERT INTO t (id, v) VALUES (1, NULL), (2, 'kept')")
+			c.Assert(err, qt.IsNil)
+
+			changed, again := appliedTwice(c, database, entities(`not_null="true" `))
+
+			c.Assert(settled.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(settled))
+			c.Assert(changed.ExitCode, qt.Equals, 0, historyComment(changed))
+			c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(again))
+			c.Assert(catalogReadBack(c, database, []string{"SELECT v FROM t ORDER BY id"}), qt.DeepEquals, [][]string{{"kept", "x"}})
+		})
+	}
+}
+
 // TestApplyKeepsWhatATypeDeclaresBehindItE2E applies twice a type that carries
 // an attribute the comparison does not read apart from it. The second plan is
 // not empty, since the type is compared with its whole text, but it takes

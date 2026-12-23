@@ -130,8 +130,22 @@ func withServerSerial(field schemamodel.Field, attributes descriptor.TypeAttribu
 // column is a plain TEXT. The attributes of a type named for the engine are
 // kept ([withWrittenAttributes]).
 func writesTypeAlone(field schemamodel.Field, dialect string) bool {
-	return describe(dialect).typeAffinity && !field.TypeIsDeclaredText && !field.TypeRawSQL &&
-		normalize.SQLiteColumnType(field.Type) != field.Type
+	return describe(dialect).typeAffinity && WrittenSQLiteType(field) != field.Type
+}
+
+// WrittenSQLiteType is the type SQLite's renderer writes for a field, which is
+// the side of a comparison the affinity is taken from.
+//
+// A type the catalog stored verbatim is written as it stands; anything else
+// goes through the canonical spelling. A type written as raw SQL counts as
+// verbatim, for the reason the SQLite renderer gives: a document carries a
+// catalog's type as `sql("BOOLEAN")`, and a comparison that did not read it so
+// would ask about a type the renderer is not going to write.
+func WrittenSQLiteType(field schemamodel.Field) string {
+	if field.TypeIsDeclaredText || field.TypeRawSQL {
+		return field.Type
+	}
+	return normalize.SQLiteColumnType(field.Type)
 }
 
 // withWrittenAttributes returns a type named for dialect so that the renderer

@@ -738,7 +738,7 @@ func renderColumn(column *ast.ColumnNode, caps capability.Capabilities) (string,
 	switch {
 	case column.Default == nil:
 	case column.Default.HasLiteral():
-		parts = append(parts, "DEFAULT", renderDefaultLiteral(column))
+		parts = append(parts, "DEFAULT", defaultlit.ForAffinity(normalize.SQLiteAffinity(mapColumnType(column)), column.Default.Value))
 	case column.Default.Expression != "":
 		parts = append(parts, "DEFAULT", sqliteDefaultExpression(column.Default.Expression))
 	}
@@ -827,58 +827,6 @@ func isHexadecimalLiteral(value string) bool {
 		digits = lower[2 : len(lower)-1]
 	}
 	return (integer && digits != "" || !integer && len(digits)%2 == 0) && strings.Trim(digits, "0123456789abcdef") == ""
-}
-
-// renderDefaultLiteral writes a default in the form the column's own affinity
-// takes.
-//
-// Quoting everything hides most of its own damage, because SQLite converts on
-// the way in: a numeric-looking string on an INTEGER-affinity column becomes a
-// number, so `DEFAULT '7'` stores 7. `true` is not numeric-looking, so
-// `DEFAULT 'true'` stores the TEXT "true" on a column meant to hold 1.
-// Measured by inserting a row into two databases built from one HCL document,
-// one by the pinned Atlas community binary and one through ptah-compat:
-//
-//	pinned binary   active = 1        typeof = integer
-//	ptah-compat     active = 'true'   typeof = text
-//
-// so `WHERE active = 1` matched a row in the first and none in the second
-// (stokaro/ptah#2092). This is stokaro/ptah#2073 for the SQLite renderer.
-func renderDefaultLiteral(column *ast.ColumnNode) string {
-	value := strings.TrimSpace(column.Default.Value)
-	if strings.HasPrefix(value, "'") && strings.HasSuffix(value, "'") {
-		return value
-	}
-	if literal, bare := bareSQLiteDefault(column, value); bare {
-		return literal
-	}
-	return escapeStringLiteral(column.Default.Value)
-}
-
-// bareSQLiteDefault answers with the unquoted spelling of a default whose
-// column takes one, and reports whether the column does.
-//
-// The decision is the column's AFFINITY rather than its declared name, because
-// affinity is what SQLite converts by: `BOOLEAN`, `INT` and `NUMERIC` all store
-// a number and all reach here under different spellings. A TEXT or BLOB
-// affinity keeps the quotes, which is where the characters ARE the value.
-//
-// A boolean literal becomes 1 or 0 rather than the keyword. SQLite has
-// understood `true` since 3.23, and the numbers are what the column holds
-// either way -- writing them keeps the DDL readable by an older SQLite than
-// Ptah otherwise requires.
-func bareSQLiteDefault(column *ast.ColumnNode, value string) (string, bool) {
-	switch normalize.SQLiteAffinity(mapColumnType(column)) {
-	case "TEXT", "BLOB":
-		return "", false
-	}
-	switch strings.ToLower(value) {
-	case "true":
-		return "1", true
-	case "false":
-		return "0", true
-	}
-	return value, defaultlit.IsPlainNumber(value)
 }
 
 func renderConstraint(constraint *ast.ConstraintNode) (string, error) {
@@ -978,10 +926,6 @@ func renderIndexParts(parts []ast.IndexPart) []string {
 		rendered = append(rendered, spec)
 	}
 	return rendered
-}
-
-func escapeStringLiteral(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
 func escapeIdentifier(identifier string) string {
