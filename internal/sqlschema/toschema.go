@@ -153,7 +153,8 @@ func fieldFromColumn(column *ast.ColumnNode, structName, sourcePlatform string) 
 
 	// A read that takes the engine's own type names marks each type so
 	// ([EngineTypeNames]); written as a portable name, a SQL Server file's
-	// varchar(20) becomes NVARCHAR(20) (stokaro/ptah#7372).
+	// varchar(20) becomes NVARCHAR(20) (stokaro/ptah#7372), and a ClickHouse
+	// file's JSON a String ([takeOwnTypeNames]).
 	field.TypeIsDeclaredText = column.TypeIsDeclaredText && strings.TrimSpace(column.Type) != ""
 
 	// PostgreSQL identity columns are implicitly NOT NULL, even when the SQL

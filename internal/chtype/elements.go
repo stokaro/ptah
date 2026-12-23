@@ -79,7 +79,7 @@ func typeArguments(t string) (family string, arguments []string, ok bool) {
 				arguments = append(arguments, strings.TrimSpace(t[start:i]))
 				start = i + 1
 			}
-		case '\'':
+		case '\'', '`', '"':
 			_, next := scanQuoted(t, i)
 			i = next - 1
 		}
@@ -92,8 +92,7 @@ func typeArguments(t string) (family string, arguments []string, ok bool) {
 func tupleElement(argument string) (name, typ string) {
 	tokens := scan(argument)
 	if len(tokens) > 1 && (tokens[0].kind == wordToken || tokens[0].kind == identToken) && (tokens[1].kind == wordToken || tokens[1].kind == identToken) {
-		rest := strings.TrimPrefix(strings.TrimSpace(argument), tokens[0].text)
-		return strings.Trim(tokens[0].text, "`\""), strings.TrimSpace(rest)
+		return tokens[0].text, strings.TrimSpace(argument[tokens[0].end:])
 	}
 	return "", argument
 }

@@ -1539,6 +1539,45 @@ answer rather than from the declaration's text:
   position.** A table sorted by a column named `settings` or `ttl` is read as
   what it is; the clause is only recognized where a clause can start.
 
+### JSON and Time columns
+
+`JSON` and `Time` are ClickHouse types and portable names at once, so the source
+decides which one a column has:
+
+| Source | `JSON` | `Time` |
+| --- | --- | --- |
+| A SQL schema file read for ClickHouse | ClickHouse's `JSON` | ClickHouse's `Time` |
+| `platform.clickhouse.type` in Go or YAML, `sql("...")` in HCL | ClickHouse's `JSON` | ClickHouse's `Time` |
+| The portable `type` in Go, YAML or HCL, and a DBML column | `String` | refused |
+
+The portable `JSON` is a `String` because every supported release has one and it
+keeps a document as it was written. ClickHouse's `JSON` stores each path in a
+column of its own, so it drops the order of the keys and every key whose value is
+null. The render says how to name the server's type:
+
+```text
+-- CLICKHOUSE: column "body" mapped JSON → String; set platform.clickhouse.type=JSON for ClickHouse's own JSON type
+```
+
+```go
+//ptah:schema:field name="body" type="JSON" platform.clickhouse.type="JSON(max_dynamic_paths = 8)"
+```
+
+`ptah schema inspect` and `ptah introspect` write a live `JSON` or `Time` column in
+the form that names the server's type. The arguments of `JSON(...)` are compared as
+the server stores them, so their order and a limit at its default value make no
+difference.
+
+- ClickHouse 24.10 creates a `JSON` column only in a session that allows it, and
+  refuses the statement with code 44 otherwise. Add the setting to the database
+  URL: `?allow_experimental_json_type=1`. A dev or shadow URL cannot carry it,
+  because a replay runs under the server's defaults, so start a migration that
+  creates such a column with `SET allow_experimental_json_type = 1;`.
+- ClickHouse 24.10 has no `Time`: it stores a column declared `Time` as `Int64`,
+  and refuses `Time64`.
+- A `String` column declared `JSON` is changed in place, and the server parses each
+  stored document. ClickHouse 24.10 refuses that change with code 36.
+
 ## Storage changes
 
 Ptah changes the storage clauses of an existing MergeTree table in place where

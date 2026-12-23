@@ -19,7 +19,9 @@ import (
 // built-in type. The rows are keyed by the constants those switches compared
 // with, so a descriptor that drifts from the switch it replaced fails here by
 // name. NonUniqueIndexMethods replaced no switch; its rows are the access
-// methods each server was measured refusing a unique index with.
+// methods each server was measured refusing a unique index with. Neither did
+// OwnTypeNames; its row is the names internal/chtype maps to another type or
+// refuses.
 func TestDescriptors_PreparationAgreesWithTheRetiredSwitches(t *testing.T) {
 	mysqlFamily := descriptor.Preparation{
 		Enums:                   descriptor.EnumColumnType,
@@ -43,7 +45,7 @@ func TestDescriptors_PreparationAgreesWithTheRetiredSwitches(t *testing.T) {
 			ForeignKeyNamesFoldCase: true,
 			JSONHeldAsText:          true,
 		},
-		platform.ClickHouse: {Enums: descriptor.EnumNumbered},
+		platform.ClickHouse: {Enums: descriptor.EnumNumbered, OwnTypeNames: []string{"JSON", "Time"}},
 		platform.SQLite:     {Enums: descriptor.EnumCheck, EnumCheckType: "TEXT"},
 		platform.SQLServer: {
 			Enums:                   descriptor.EnumCheck,

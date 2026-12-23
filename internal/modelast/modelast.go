@@ -80,13 +80,14 @@ var descriptors = descriptortable.New(func(described descriptor.Dialect) descrip
 // typeRawSQLSurvives reports whether the column type is still the one the
 // schema author wrote with Atlas HCL's sql() escape hatch.
 //
-// A platform override or an inlined enum model replaces the type with a
-// spelling the author never wrote, and the sql() call that produced the
-// original no longer describes it. Carrying the marker across such a rewrite
-// would make a writer emit `sql("<the override>")`, attributing the escape
-// hatch to text that never went through it.
-func typeRawSQLSurvives(field schemamodel.Field, declaredType string) bool {
-	return field.TypeRawSQL && field.Type == declaredType
+// An inlined enum model replaces the type with a spelling the author never
+// wrote, and the sql() call that produced the original does not describe it.
+// Carrying the marker across such a rewrite would make a writer emit
+// `sql("<the enum type>")`, attributing the escape hatch to text that never
+// went through it. effectiveType is the type after the platform override,
+// which clears the marker itself ([schemaprep.EffectiveFieldForPlatform]).
+func typeRawSQLSurvives(field schemamodel.Field, effectiveType string) bool {
+	return field.TypeRawSQL && field.Type == effectiveType
 }
 
 // declaredEnum returns the enum the schema declares under the name fieldType,
@@ -287,26 +288,27 @@ func applyInlineEnumModel(field schemamodel.Field, values []string, targetPlatfo
 // The returned node contains all the attributes specified in the input field, with platform-specific
 // overrides applied when a matching platform is specified.
 // typeIsDeclaredTextSurvives reports whether the column still carries the type
-// a catalog stored verbatim.
+// a catalog stored verbatim, or one its source named for this target.
 //
-// A platform override or an enum substitution replaces the type with one
-// somebody chose for this target, and the fact is about the ORIGINAL: once the
-// spelling has been replaced there is nothing verbatim left to protect, and a
-// renderer that skipped canonicalization would write the substituted type
-// unchanged. It is the rule [typeRawSQLSurvives] applies for the same reason.
-func typeIsDeclaredTextSurvives(field schemamodel.Field, declaredType string) bool {
-	return field.TypeIsDeclaredText && field.Type == declaredType
+// An enum substitution replaces the type with one built for this target, and
+// the fact is about the ORIGINAL: once the spelling has been replaced there is
+// nothing verbatim left to protect, and a renderer that skipped
+// canonicalization would write the substituted type unchanged. It is the rule
+// [typeRawSQLSurvives] applies for the same reason.
+func typeIsDeclaredTextSurvives(field schemamodel.Field, effectiveType string) bool {
+	return field.TypeIsDeclaredText && field.Type == effectiveType
 }
 
 func FromField(field schemamodel.Field, enums []schemamodel.Enum, targetPlatform string) *ast.ColumnNode {
 	declaredType := field.Type
 	field = schemaprep.EffectiveFieldForPlatform(field, targetPlatform)
+	effectiveType := field.Type
 	field = handleEnumTypes(field, enums, targetPlatform)
 
 	column := ast.NewColumn(field.Name, field.Type)
 	column.Facets = field.Facets
-	column.TypeRawSQL = typeRawSQLSurvives(field, declaredType)
-	column.TypeIsDeclaredText = typeIsDeclaredTextSurvives(field, declaredType)
+	column.TypeRawSQL = typeRawSQLSurvives(field, effectiveType)
+	column.TypeIsDeclaredText = typeIsDeclaredTextSurvives(field, effectiveType)
 	column.EnumType = declaredEnum(strings.TrimSuffix(strings.TrimSpace(declaredType), "[]"), enums) != nil
 
 	// Set nullable - only override default if explicitly set to false
@@ -407,13 +409,14 @@ func FromFieldWithoutForeignKeys(field schemamodel.Field, enums []schemamodel.En
 	// Apply platform-specific overrides if available
 	declaredType := field.Type
 	field = schemaprep.EffectiveFieldForPlatform(field, targetPlatform)
+	effectiveType := field.Type
 	field = handleEnumTypes(field, enums, targetPlatform)
 
 	// Create column with basic properties
 	column := ast.NewColumn(field.Name, field.Type)
 	column.Facets = field.Facets
-	column.TypeRawSQL = typeRawSQLSurvives(field, declaredType)
-	column.TypeIsDeclaredText = typeIsDeclaredTextSurvives(field, declaredType)
+	column.TypeRawSQL = typeRawSQLSurvives(field, effectiveType)
+	column.TypeIsDeclaredText = typeIsDeclaredTextSurvives(field, effectiveType)
 	column.EnumType = declaredEnum(strings.TrimSuffix(strings.TrimSpace(declaredType), "[]"), enums) != nil
 
 	// Set nullable (default is true, so only set if false)

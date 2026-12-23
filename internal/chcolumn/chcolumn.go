@@ -61,7 +61,7 @@ func withNotice(col *ast.ColumnNode, mapping chtype.Mapping) Mapping {
 	result := Mapping{Type: mapping.Type}
 	switch {
 	case mapping.JSON:
-		result.Notice = fmt.Sprintf("mapped JSON → %s; override via platform.clickhouse.type=JSON if you want experimental native JSON", result.Type)
+		result.Notice = fmt.Sprintf("mapped JSON → %s; set platform.clickhouse.type=JSON for ClickHouse's own JSON type", result.Type)
 	case mapping.Unrecognized:
 		result.Notice = fmt.Sprintf("unrecognized SQL type %q passed through verbatim; verify it is a native ClickHouse type", col.Type)
 	}
@@ -94,9 +94,10 @@ func withNotice(col *ast.ColumnNode, mapping chtype.Mapping) Mapping {
 // one.
 //
 // A bare DATETIME is untouched by this and still becomes DateTime64(3). That is
-// the portable case, and it stays portable. What #2142 still asks for beyond
-// this is the other half -- `schema inspect` marking the types that came from
-// ClickHouse's own catalog, so a replay carries the fact this honors.
+// the portable case, and it stays portable. A type named for ClickHouse in a
+// place other than sql() carries the mark too, where the portable map would
+// change it: a JSON column of a ClickHouse schema file, or one that
+// platform.clickhouse.type names (schemaprep.NamesOwnType).
 func columnType(col *ast.ColumnNode) (chtype.Mapping, error) {
 	if (col.TypeIsDeclaredText || col.TypeRawSQL) && strings.TrimSpace(col.Type) != "" {
 		return chtype.Mapping{Type: strings.TrimSpace(col.Type)}, nil

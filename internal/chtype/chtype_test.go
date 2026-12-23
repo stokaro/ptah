@@ -32,6 +32,9 @@ func TestMap_HappyPath(t *testing.T) {
 		{name: "native bare Decimal", declared: "Decimal", want: chtype.Mapping{Type: "Decimal"}},
 		{name: "native wrapper", declared: " Nullable(INT) ", want: chtype.Mapping{Type: "Nullable(INT)"}},
 		{name: "native composite", declared: "LowCardinality(String)", want: chtype.Mapping{Type: "LowCardinality(String)"}},
+		{name: "a JSON type with arguments", declared: "json(a UInt32)", want: chtype.Mapping{Type: "json(a UInt32)"}},
+		{name: "native 512-bit decimal", declared: "Decimal512(3)", want: chtype.Mapping{Type: "Decimal512(3)"}},
+		{name: "native time with fractions", declared: "Time64(3)", want: chtype.Mapping{Type: "Time64(3)"}},
 		{name: "unknown spelling", declared: "GEOGRAPHY", want: chtype.Mapping{Type: "GEOGRAPHY", Unrecognized: true}},
 	}
 
@@ -53,7 +56,7 @@ func TestMap_FailurePath(t *testing.T) {
 	}{
 		{name: "empty", declared: " ", wantErr: `clickhouse: column type is empty`},
 		{name: "serial", declared: "BIGSERIAL", wantErr: `clickhouse: BIGSERIAL has no auto-increment equivalent.*`},
-		{name: "time", declared: "TIME", wantErr: `clickhouse: TIME has no direct equivalent.*`},
+		{name: "time", declared: "TIME", wantErr: `clickhouse: TIME has no equivalent on every ClickHouse release Ptah supports; name the type .*`},
 	}
 
 	for _, tt := range tests {

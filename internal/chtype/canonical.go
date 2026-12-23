@@ -15,23 +15,31 @@ import (
 // them: the server stores INT as Int32, Decimal32(2) as Decimal(9, 2), Boolean
 // as Bool, a bare DateTime64 as DateTime64(3), Enum('a', 'b') as
 // Enum8('a' = 1, 'b' = 2), and `Map(String,UInt64)` with a space after the
-// comma. A width is never folded: Int32 and Int64, Enum8 and Enum16, and
-// Decimal(9, 2) and Decimal(18, 2) stay apart. Whitespace is dropped except
-// between two words, and quoted text is compared by its value, so 'it”s' and
-// 'it\'s' are one label.
+// comma. The arguments of JSON are written by [canonicalJSON]. A width is never
+// folded: Int32 and Int64, Enum8 and Enum16, and Decimal(9, 2) and
+// Decimal(18, 2) stay apart. Whitespace is dropped except between two words,
+// and quoted text is compared by its value, so 'it”s' and 'it\'s' are one
+// label, and a quoted name that needs no quotes is the bare name.
 //
 // The result is a comparison key, not a type to write: a tuple element named
 // date reads as Date on both sides, which keeps the two sides equal and is not
 // what the server would print.
 func Canonical(t string) string {
-	tokens := resolveAliases(scan(t))
+	return join(canonicalTokens(scan(t)))
+}
+
+// canonicalTokens is [Canonical] over a scanned type. Its result is its own
+// canonical form, so a type inside the arguments of JSON may pass through it
+// twice.
+func canonicalTokens(tokens []token) []token {
+	tokens = resolveAliases(resolveJSON(tokens))
 	var out []token
 	for i := 0; i < len(tokens); i++ {
 		rewritten, next := rewrite(tokens, i)
 		out = append(out, rewritten...)
 		i = next
 	}
-	return join(out)
+	return out
 }
 
 // AdmitsNull reports whether a column of type t can hold NULL: the type is
@@ -85,13 +93,16 @@ const (
 	wordToken tokenKind = iota
 	numberToken
 	stringToken // single-quoted; text holds the value with the quotes removed
-	identToken  // backquoted or double-quoted; text holds it as written
+	identToken  // a quoted name that needs its quotes; text holds the name
 	punctToken
 )
 
 type token struct {
 	kind tokenKind
 	text string
+	// end is where the token ends in the scanned text, and 0 for a token a
+	// rewrite made.
+	end int
 }
 
 func (t token) is(punct string) bool {
@@ -112,18 +123,16 @@ func scan(t string) []token {
 			tokens = append(tokens, token{kind: stringToken, text: value})
 			i = next
 		case ch == '`' || ch == '"':
-			end := strings.IndexByte(t[i+1:], ch)
-			if end < 0 {
-				end = len(t) - i - 1
-			}
-			tokens = append(tokens, token{kind: identToken, text: t[i : i+end+2]})
-			i += end + 2
+			name, next := scanQuoted(t, i)
+			tokens = append(tokens, nameToken(name))
+			i = next
+			tokens[len(tokens)-1].end = i
 		case isWordStart(ch):
 			start := i
 			for i < len(t) && (isWordStart(t[i]) || isDigit(t[i])) {
 				i++
 			}
-			tokens = append(tokens, token{kind: wordToken, text: t[start:i]})
+			tokens = append(tokens, token{kind: wordToken, text: t[start:i], end: i})
 		case isDigit(ch):
 			start := i
 			for i < len(t) && (isDigit(t[i]) || t[i] == '.') {
@@ -138,20 +147,35 @@ func scan(t string) []token {
 	return tokens
 }
 
-// scanQuoted reads the single-quoted string starting at t[start], taking both
-// escapes ClickHouse accepts for a quote inside one: a backslash and a doubled
-// quote.
+// nameToken is the token of a quoted name: the bare word where the name is one,
+// since the server prints `a` as a, and a quoted name otherwise.
+func nameToken(name string) token {
+	for i := range len(name) {
+		if !isWordStart(name[i]) && (i == 0 || !isDigit(name[i])) {
+			return token{kind: identToken, text: name}
+		}
+	}
+	if name == "" {
+		return token{kind: identToken}
+	}
+	return word(name)
+}
+
+// scanQuoted reads the quoted text starting at t[start], whose first byte is
+// the quote, taking both escapes ClickHouse accepts for that quote inside: a
+// backslash and a doubled quote.
 func scanQuoted(t string, start int) (value string, next int) {
+	quote := t[start]
 	var b strings.Builder
 	for i := start + 1; i < len(t); i++ {
 		switch {
 		case t[i] == '\\' && i+1 < len(t):
 			b.WriteByte(t[i+1])
 			i++
-		case t[i] == '\'' && i+1 < len(t) && t[i+1] == '\'':
-			b.WriteByte('\'')
+		case t[i] == quote && i+1 < len(t) && t[i+1] == quote:
+			b.WriteByte(quote)
 			i++
-		case t[i] == '\'':
+		case t[i] == quote:
 			return b.String(), i + 1
 		default:
 			b.WriteByte(t[i])
@@ -171,7 +195,7 @@ func isDigit(ch byte) bool {
 // aliases are ClickHouse's own type aliases, as system.data_type_families
 // lists them on 24.10.4 and 26.9.8 (alias_to). Every one is case-insensitive.
 // TIME and GEOMETRY are left out: 24.10 reads them as aliases of Int64 and
-// String, and 26.9 as types of their own.
+// String, and 26.3 and later as types of their own.
 var aliases = map[string]string{
 	"BOOL": "Bool", "BOOLEAN": "Bool",
 	"TIMESTAMP": "DateTime",
@@ -210,12 +234,15 @@ func Aliases() map[string]string {
 
 // caseInsensitiveFamilies are the type families ClickHouse reads in any case
 // (system.data_type_families.case_insensitive), keyed by their upper-case
-// spelling. Time and Time64 are left out for the reason aliases gives.
+// spelling. A line may lack one: 24.10 has no Time64 and no Decimal512, reads
+// JSON in upper case alone, and stores a column declared Time as Int64, which
+// stays apart from Time here.
 var caseInsensitiveFamilies = map[string]string{
 	"BOOL": "Bool", "DATE": "Date", "DATE32": "Date32", "DATETIME": "DateTime",
 	"DATETIME32": "DateTime32", "DATETIME64": "DateTime64", "DECIMAL": "Decimal",
 	"DECIMAL32": "Decimal32", "DECIMAL64": "Decimal64", "DECIMAL128": "Decimal128",
-	"DECIMAL256": "Decimal256", "ENUM": "Enum", "JSON": "JSON",
+	"DECIMAL256": "Decimal256", "DECIMAL512": "Decimal512", "ENUM": "Enum", "JSON": "JSON",
+	"TIME": "Time", "TIME64": "Time64",
 }
 
 // longestAlias is the most words an alias spans.
@@ -272,7 +299,7 @@ func resolveWord(tokens []token, start int) (resolved string, span int, alias bo
 
 // decimalPrecision is the precision ClickHouse stores a DecimalN(S) with.
 var decimalPrecision = map[string]string{
-	"Decimal32": "9", "Decimal64": "18", "Decimal128": "38", "Decimal256": "76",
+	"Decimal32": "9", "Decimal64": "18", "Decimal128": "38", "Decimal256": "76", "Decimal512": "153",
 }
 
 // rewrite returns the canonical tokens for the type family at tokens[i] and
@@ -288,6 +315,8 @@ func rewrite(tokens []token, i int) (out []token, last int) {
 		return []token{word("DateTime")}, i
 	case tok.text == "DateTime64" && !hasArgs:
 		return parenthesized("DateTime64", number("3")), i
+	case tok.text == "Time" && hasArgs:
+		return []token{word("Time64")}, i
 	case tok.text == "Decimal" && !hasArgs:
 		return parenthesized("Decimal", number("10"), punct(","), number("0")), i
 	case tok.text == "Decimal" && hasSingleNumber(tokens, i+1):
@@ -425,6 +454,10 @@ func join(tokens []token) string {
 			b.WriteByte('\'')
 			b.WriteString(strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(tok.text))
 			b.WriteByte('\'')
+		case identToken:
+			b.WriteByte('`')
+			b.WriteString(strings.NewReplacer(`\`, `\\`, "`", "\\`").Replace(tok.text))
+			b.WriteByte('`')
 		default:
 			b.WriteString(tok.text)
 		}

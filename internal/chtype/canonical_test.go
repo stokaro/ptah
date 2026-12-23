@@ -104,6 +104,75 @@ func TestCanonical_ASpellingAgreesWithTheTypeTheServerStores(t *testing.T) {
 		{written: "Nullable(DateTime64)", stored: "Nullable(DateTime64(3))"},
 		{written: "Nullable(Decimal32(2))", stored: "Nullable(Decimal(9, 2))"},
 		{written: "LowCardinality(Nullable(TEXT))", stored: "LowCardinality(Nullable(String))"},
+		{written: "Tuple(`a` INT, `a b` Int8, `date` Date)", stored: "Tuple(a Int32, `a b` Int8, date Date)"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.written, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(chtype.Canonical(tt.written), qt.Equals, chtype.Canonical(tt.stored))
+		})
+	}
+}
+
+// Each row is a JSON type and the type the server stored for it, read back from
+// system.columns on 24.10.4, 26.3.83 and 26.12.4, which answered every row
+// alike.
+func TestCanonical_AJSONTypeAgreesWithTheTypeTheServerStores(t *testing.T) {
+	tests := []struct {
+		written string
+		stored  string
+	}{
+		{written: "JSON()", stored: "JSON"},
+		{written: "JSON(max_dynamic_paths = 1024, max_dynamic_types=32)", stored: "JSON"},
+		{written: "JSON(max_dynamic_paths=0)", stored: "JSON(max_dynamic_paths=0)"},
+		{
+			written: "JSON(SKIP a.c, a.b UInt32, max_dynamic_paths = 16, `b`.c String, c Array(INT), max_dynamic_types = 4, SKIP REGEXP 'x', SKIP `z z`.q)",
+			stored:  "JSON(max_dynamic_types=4, max_dynamic_paths=16, `a.b` UInt32, `b.c` String, c Array(Int32), SKIP `a.c`, SKIP `z z.q`, SKIP REGEXP 'x')",
+		},
+		{written: "JSON(skip a.b, a.c Int)", stored: "JSON(`a.c` Int32, SKIP `a.b`)"},
+		{written: "JSON(skip regexp 'x')", stored: "JSON(SKIP REGEXP 'x')"},
+		{written: "JSON(SKIP REGEXP 'it''s')", stored: `JSON(SKIP REGEXP 'it\'s')`},
+		{written: "JSON(SKIP a, SKIP a)", stored: "JSON(SKIP a)"},
+		{written: "JSON(skip UInt32)", stored: "JSON(SKIP UInt32)"},
+		{written: "JSON(`a`.`b` String)", stored: "JSON(`a.b` String)"},
+		{written: `JSON("a".b String)`, stored: "JSON(`a.b` String)"},
+		{written: "JSON(a.b[] String)", stored: "JSON(`a.b.:\\`Array(JSON)\\`` String)"},
+		{written: "JSON(`a\\`b` String)", stored: "JSON(`a\\`b` String)"},
+		{written: "JSON(time UInt32, date String)", stored: "JSON(date String, time UInt32)"},
+		{written: "JSON(a.b String, `a b` String, a_b String)", stored: "JSON(`a b` String, `a.b` String, a_b String)"},
+		{written: "JSON(regexp String)", stored: "JSON(regexp String)"},
+		{written: "JSON(max_dynamic_paths String)", stored: "JSON(max_dynamic_paths String)"},
+		{written: "JSON(a DOUBLE PRECISION, b BIGINT UNSIGNED)", stored: "JSON(a Float64, b UInt64)"},
+		{written: "JSON(a Enum('x', 'y'))", stored: "JSON(a Enum8('x' = 1, 'y' = 2))"},
+		{written: "JSON(a Tuple(x INT, y JSON(z INT, SKIP w)))", stored: "JSON(a Tuple(x Int32, y JSON(z Int32, SKIP w)))"},
+		{written: "JSON(a Array(JSON(SKIP w, z INT)))", stored: "JSON(a Array(JSON(z Int32, SKIP w)))"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.written, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(chtype.Canonical(tt.written), qt.Equals, chtype.Canonical(tt.stored))
+		})
+	}
+}
+
+// Each row is a spelling and the type 26.12.4 stored for it. 26.3.83 agrees
+// where it has the type; 24.10.4 stores Time as Int64, refuses Time64, and
+// reads JSON in upper case alone.
+func TestCanonical_ASpellingAgreesWithTheTypeANewerServerStores(t *testing.T) {
+	tests := []struct {
+		written string
+		stored  string
+	}{
+		{written: "json", stored: "JSON"},
+		{written: "Array(json)", stored: "Array(JSON)"},
+		{written: "TIME", stored: "Time"},
+		{written: "Array(time)", stored: "Array(Time)"},
+		{written: "Time(3)", stored: "Time64(3)"},
+		{written: "TIME64(3)", stored: "Time64(3)"},
+		{written: "Decimal512(3)", stored: "Decimal(153, 3)"},
+		{written: "DECIMAL512(3)", stored: "Decimal(153, 3)"},
 	}
 
 	for _, tt := range tests {
@@ -147,6 +216,15 @@ func TestCanonical_DifferentTypesStayApart(t *testing.T) {
 		{name: "array element width", a: "Array(Int32)", b: "Array(Int64)"},
 		{name: "map value width", a: "Map(String, Int32)", b: "Map(String, Int64)"},
 		{name: "tuple element name", a: "Tuple(a Int32)", b: "Tuple(b Int32)"},
+		{name: "a JSON parameter", a: "JSON", b: "JSON(max_dynamic_paths = 16)"},
+		{name: "a JSON path's type", a: "JSON(a Int32)", b: "JSON(a Int64)"},
+		{name: "a JSON path's name", a: "JSON(a.b Int32)", b: "JSON(a.B Int32)"},
+		{name: "a JSON path against the array it holds", a: "JSON(a String)", b: "JSON(a[] String)"},
+		{name: "a skipped JSON path against a typed one", a: "JSON(SKIP a)", b: "JSON(a String)"},
+		{name: "a skipped JSON path against a pattern", a: "JSON(SKIP a)", b: "JSON(SKIP REGEXP 'a')"},
+		{name: "JSON against the String a portable JSON becomes", a: "JSON", b: "String"},
+		{name: "Time against the Int64 an old server stores", a: "Time", b: "Int64"},
+		{name: "a time of day with fractions", a: "Time", b: "Time64(3)"},
 	}
 
 	for _, tt := range tests {
@@ -172,6 +250,9 @@ func TestCanonical_Spelling(t *testing.T) {
 		{written: "Enum()", want: "Enum()"},
 		{written: "Enum8('a' = x)", want: "Enum8('a'=x)"},
 		{written: "Decimal(9, 2)", want: "Decimal(9,2)"},
+		{written: "JSON(a.b UInt32, SKIP c)", want: "JSON(`a.b` UInt32,SKIP `c`)"},
+		{written: "JSON(a)", want: "JSON(a)"},
+		{written: "JSON(a String,)", want: "JSON(a String,)"},
 	}
 
 	for _, tt := range tests {

@@ -1,6 +1,7 @@
 package sqlschema_test
 
 import (
+	"fmt"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -9,6 +10,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlext"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/sqlschema"
 )
 
@@ -168,6 +170,36 @@ func TestRead_SQLServerNotNullByDefault_HappyPath(t *testing.T) {
 				got = append(got, nullability{Name: field.Name, Nullable: field.Nullable})
 			}
 			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestReadWith_OwnTypeNames_HappyPath reads a ClickHouse document: JSON and
+// Time are types of ClickHouse's own there under both readings of a type name,
+// in a table, an added column and a restated one, while every other name keeps
+// the portable reading. Without the mark a file exported from a database plans
+// to rewrite its JSON columns as String (stokaro/ptah#7605).
+func TestReadWith_OwnTypeNames_HappyPath(t *testing.T) {
+	for _, typeNames := range []sqlschema.TypeNames{sqlschema.PortableTypeNames, sqlschema.EngineTypeNames} {
+		t.Run(fmt.Sprint(typeNames), func(t *testing.T) {
+			c := qt.New(t)
+			const document = "CREATE TABLE t (id UInt64, a JSON, b json(max_dynamic_paths = 4, `x.y` UInt32), c JSONB, d DATETIME, e Time) " +
+				"ENGINE = MergeTree ORDER BY id;\n" +
+				"ALTER TABLE t ADD COLUMN f JSON;\n"
+
+			database, _, err := sqlschema.ReadWith(c.Context(), []byte(document), platform.ClickHouse, nil,
+				sqlschema.Options{Owners: builtintest.Runtime().SQL(), TypeNames: typeNames})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(declaredTexts(database), qt.DeepEquals, []declaredText{
+				{Name: "id", Type: "UInt64"},
+				{Name: "a", Type: "JSON", TypeIsDeclaredText: true},
+				{Name: "b", Type: "json(max_dynamic_paths = 4, `x.y` UInt32)", TypeIsDeclaredText: true},
+				{Name: "c", Type: "JSONB"},
+				{Name: "d", Type: "DATETIME"},
+				{Name: "e", Type: "Time", TypeIsDeclaredText: true},
+				{Name: "f", Type: "JSON", TypeIsDeclaredText: true},
+			})
 		})
 	}
 }

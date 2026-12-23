@@ -134,6 +134,10 @@ warning: DBML cannot express views (2); the export leaves them out
 warning: DBML cannot express triggers (1); the export leaves them out
 ```
 
+A ClickHouse `JSON` or `Time` column is counted in such a warning too. DBML
+writes the type under its portable name, which a ClickHouse reader takes as
+[another type](../../databases/clickhouse/#json-and-time-columns).
+
 The warnings go to standard error, so redirecting the document to a file keeps
 the document clean. `ptah schema inspect --format dbml` reports the same way,
 for what the database holds and DBML cannot write, a key's EXCLUDE or

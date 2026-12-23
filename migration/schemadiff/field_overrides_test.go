@@ -1,0 +1,117 @@
+package schemadiff_test
+
+import (
+	"maps"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/catalog"
+	"ptah.run/core/goschema"
+	"ptah.run/core/schemamodel"
+	"ptah.run/internal/builtintest"
+	"ptah.run/internal/convert/goschematodb"
+	"ptah.run/migration/schemadiff"
+)
+
+// overriddenFieldChanges compares the column v, declared in Go with attributes,
+// with a table whose column v is held, and returns the changes of the column by
+// what they change. A nil held compares the declaration with itself, as a diff
+// of two sources does.
+func overriddenFieldChanges(c *qt.C, dialect, attributes string, held *catalog.Column) map[string]string {
+	c.Helper()
+	runtime := builtintest.Runtime()
+	read := func() *schemamodel.Database {
+		database, err := goschema.ParseSource(builtintest.Annotations(), "entities.go", `package entities
+
+//ptah:schema:table name="t"
+type T struct {
+	//ptah:schema:field name="id" type="BIGINT" primary="true" not_null="true"
+	ID int64
+	//ptah:schema:field name="v" not_null="true" `+attributes+`
+	V string
+}
+`)
+		c.Assert(err, qt.IsNil)
+		return &database
+	}
+	current, err := goschematodb.ToDBSchema(c.Context(), read(), dialect, runtime)
+	c.Assert(err, qt.IsNil)
+	c.Assert(current.Tables, qt.HasLen, 1)
+	for i := range current.Tables[0].Columns {
+		column := &current.Tables[0].Columns[i]
+		if held != nil && column.Name == held.Name {
+			held.OrdinalPosition = column.OrdinalPosition
+			*column = *held
+		}
+	}
+	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), read(), current, catalog.ServerInfo{Dialect: dialect}, nil, runtime)
+	c.Assert(err, qt.IsNil)
+	changes := make(map[string]string)
+	for _, table := range diff.TablesModified {
+		for _, column := range table.ColumnsModified {
+			maps.Copy(changes, column.Changes)
+		}
+	}
+	return changes
+}
+
+// TestCompare_ReadsTheValuesAFieldOverrides compares a column by the values its
+// platform overrides give it, which are the ones the renderer writes. Compared
+// by the declared ones, the column a declaration just created plans a change on
+// every run.
+func TestCompare_ReadsTheValuesAFieldOverrides(t *testing.T) {
+	tests := []struct {
+		name       string
+		dialect    string
+		attributes string
+		held       *catalog.Column
+		want       map[string]string
+	}{
+		{
+			name: "the overridden type is held", dialect: "sqlite", attributes: `type="TEXT" platform.sqlite.type="INTEGER"`,
+			held: &catalog.Column{Name: "v", DataType: "INTEGER", ColumnType: "INTEGER", TypeIsDeclaredText: true, IsNullable: "NO"},
+			want: make(map[string]string),
+		},
+		{
+			name: "the declared type is held", dialect: "sqlite", attributes: `type="TEXT" platform.sqlite.type="INTEGER"`,
+			held: &catalog.Column{Name: "v", DataType: "TEXT", ColumnType: "TEXT", TypeIsDeclaredText: true, IsNullable: "NO"},
+			want: map[string]string{"type": "TEXT -> INTEGER"},
+		},
+		{
+			name: "another engine's override", dialect: "sqlite", attributes: `type="TEXT" platform.mysql.type="INTEGER"`,
+			held: &catalog.Column{Name: "v", DataType: "TEXT", ColumnType: "TEXT", TypeIsDeclaredText: true, IsNullable: "NO"},
+			want: make(map[string]string),
+		},
+		{
+			name: "the overridden default is held", dialect: "postgres", attributes: `type="INTEGER" default="1" platform.postgres.default="2"`,
+			held: &catalog.Column{Name: "v", DataType: "integer", ColumnDefault: new("2"), IsNullable: "NO"},
+			want: make(map[string]string),
+		},
+		{
+			name: "ClickHouse holds the JSON the override names", dialect: "clickhouse", attributes: `type="JSON" platform.clickhouse.type="JSON"`,
+			held: &catalog.Column{Name: "v", DataType: "JSON", ColumnType: "JSON", TypeIsDeclaredText: true, IsNullable: "NO"},
+			want: make(map[string]string),
+		},
+		{
+			name: "ClickHouse holds a String under the same override", dialect: "clickhouse", attributes: `type="JSON" platform.clickhouse.type="JSON"`,
+			held: &catalog.Column{Name: "v", DataType: "String", ColumnType: "String", TypeIsDeclaredText: true, IsNullable: "NO"},
+			want: map[string]string{"type": "String -> JSON"},
+		},
+		{
+			name: "a portable JSON is a String", dialect: "clickhouse", attributes: `type="JSON"`,
+			held: &catalog.Column{Name: "v", DataType: "String", ColumnType: "String", TypeIsDeclaredText: true, IsNullable: "NO"},
+			want: make(map[string]string),
+		},
+		{
+			name: "a source compared with itself", dialect: "clickhouse", attributes: `type="JSON" platform.clickhouse.type="JSON"`,
+			want: make(map[string]string),
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(overriddenFieldChanges(c, test.dialect, test.attributes, test.held), qt.DeepEquals, test.want)
+		})
+	}
+}

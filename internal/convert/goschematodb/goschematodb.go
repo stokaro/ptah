@@ -162,6 +162,11 @@ func toDBSchemasOn(ctx context.Context, dbs []*schemamodel.Database, dialect str
 // desired representation. It returns the lowered database, whose feature values
 // the caller converts into the description's facet slots.
 func describeDatabase(ctx context.Context, db *schemamodel.Database, prepared []schemaprojection.TableCreation, dialect string, runtime Runtime) (*schemamodel.Database, *catalog.Database, error) {
+	// The target holds the values a field overrides for it, not the declared
+	// ones, and the comparison reads the desired side the same way.
+	effective := *db
+	effective.Fields = schemaprep.FieldsWithOverrides(db.Fields, dialect)
+	db = &effective
 	// A document converted to stand for a database holds what the target's
 	// reader would report, such as the unique index YDB holds for a UNIQUE
 	// constraint. No database is read, so nothing is adopted from one.

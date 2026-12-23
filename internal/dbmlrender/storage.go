@@ -1,6 +1,12 @@
 package dbmlrender
 
-import "ptah.run/internal/schemaexportloss"
+import (
+	"strings"
+
+	"ptah.run/core/schemamodel"
+	"ptah.run/internal/schemaexportloss"
+	"ptah.run/internal/schemaprep"
+)
 
 // omittedStorage reports properties missing from the tables DBML writes. Use
 // the renderer's selection and ownership rules so an excluded table adds no
@@ -11,6 +17,9 @@ func (b *builder) omittedStorage() []string {
 		schemaexportloss.CountTableStorage(counts, table)
 		for _, field := range b.fieldsOf(table) {
 			schemaexportloss.CountColumnIdentity(counts, field)
+			if b.losesOwnType(field) {
+				counts["the engine's own types under a portable name"]++
+			}
 		}
 		for _, index := range b.db.Indexes {
 			if index.StructName == table.StructName {
@@ -19,4 +28,12 @@ func (b *builder) omittedStorage() []string {
 		}
 	}
 	return schemaexportloss.Descriptions(counts)
+}
+
+// losesOwnType reports whether field has a type of the target's own under a
+// name DBML reads as a portable one, such as ClickHouse's JSON, which comes
+// back as a String. A type with arguments keeps its meaning, since no portable
+// type of that name takes any.
+func (b *builder) losesOwnType(field schemamodel.Field) bool {
+	return field.TypeIsDeclaredText && !strings.Contains(field.Type, "(") && schemaprep.NamesOwnType(b.opts.Target, field.Type)
 }

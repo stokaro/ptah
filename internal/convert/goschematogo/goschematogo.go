@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"go/format"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,6 +16,7 @@ import (
 	"unicode"
 
 	annotationext "ptah.run/core/annotation"
+	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemaproperties"
@@ -505,7 +507,30 @@ func (ctx *renderContext) writeTable(w *sourceWriter, table schemamodel.Table) {
 func (ctx *renderContext) fieldDirectiveAttrs(field schemamodel.Field, table annotationext.Table) []attr {
 	slot := annotationext.Slot{Directive: fieldDirective, Table: table, Name: field.Name}
 	attrs := append(fieldAttrs(field), ctx.ownerAttrs(slot, annotationext.WithOwnAttributes)...)
-	return append(attrs, propertyAttrs(field.Overrides)...)
+	return append(attrs, propertyAttrs(ctx.fieldProperties(field))...)
+}
+
+// fieldProperties are the platform properties of field, with the type among
+// them where the type attribute alone would lose it. That attribute is a
+// portable name, so a type the source names for its engine under a portable
+// name ([schemaprep.NamesOwnType]) needs platform.<dialect>.type too: without
+// it, the JSON column a ClickHouse database holds is read back as a String.
+func (ctx *renderContext) fieldProperties(field schemamodel.Field) map[string]map[string]string {
+	dialect := platform.NormalizeDialect(ctx.opts.Dialect)
+	if !field.TypeIsDeclaredText || !schemaprep.NamesOwnType(dialect, field.Type) {
+		return field.Overrides
+	}
+	own, _ := schemaprep.PlatformOverrideGroup(field.Overrides, dialect)
+	if _, typed := own["type"]; typed {
+		return field.Overrides
+	}
+	properties := make(map[string]map[string]string, len(field.Overrides)+1)
+	maps.Copy(properties, field.Overrides)
+	named := make(map[string]string, len(own)+1)
+	maps.Copy(named, own)
+	named["type"] = field.Type
+	properties[dialect] = named
+	return properties
 }
 
 // indexDirectiveAttrs are the attributes of an index's directive.

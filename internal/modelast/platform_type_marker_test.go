@@ -5,6 +5,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/ast"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/modelast"
 )
@@ -88,4 +89,34 @@ func TestFromField_TheMarkerSurvivesWithTheType(t *testing.T) {
 
 	c.Assert(raw.TypeRawSQL, qt.IsTrue)
 	c.Assert(native.TypeIsDeclaredText, qt.IsTrue)
+}
+
+// A type override that names a type of the target's own under a portable name
+// reaches the renderer with the marker, and one that names a portable type does
+// not. Without the marker the renderer maps ClickHouse's JSON to String, the
+// type the override was written to avoid (stokaro/ptah#7605).
+func TestFromField_ATypeOverrideCarriesTheMarkerOfItsOwnType(t *testing.T) {
+	tests := []struct {
+		name     string
+		override string
+		want     bool
+	}{
+		{name: "a type of ClickHouse's own", override: "JSON", want: true},
+		{name: "a portable type", override: "TEXT", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			field := schemamodel.Field{
+				Name: "c", Type: "JSONB", Overrides: map[string]map[string]string{"clickhouse": {"type": tt.override}},
+			}
+
+			for _, column := range []*ast.ColumnNode{
+				modelast.FromField(field, nil, "clickhouse"), modelast.FromFieldWithoutForeignKeys(field, nil, "clickhouse"),
+			} {
+				c.Assert(column.Type, qt.Equals, tt.override)
+				c.Assert(column.TypeIsDeclaredText, qt.Equals, tt.want)
+			}
+		})
+	}
 }

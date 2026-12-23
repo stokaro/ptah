@@ -68,6 +68,8 @@ space-separated `key="value"` attributes.
   `platform.<dialect>.<attribute>="..."` pairs that override the base
   attribute for one dialect, for example
   `platform.mysql.type="JSON" platform.mariadb.type="LONGTEXT"`.
+  Rendering, comparison and planning for that dialect all read the overridden
+  value.
   For index settings owned by a provider, these pairs declare source properties.
   A selected provider decodes its keys into typed settings and refuses competing
   common and scoped declarations of the same property.

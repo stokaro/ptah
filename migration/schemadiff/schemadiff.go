@@ -926,6 +926,7 @@ func targetComparisonInputs(
 	if err != nil {
 		return targetInputs{}, err
 	}
+	desired = withFieldOverrides(desired, selected.Name())
 	rules, err := runtime.ComparisonRules(selected.Name())
 	if err != nil {
 		return targetInputs{}, err
@@ -956,6 +957,18 @@ func targetComparisonInputs(
 		}
 	}
 	return inputs, nil
+}
+
+// withFieldOverrides returns desired with each field holding the values it
+// overrides for dialect, which are the ones the renderer writes and the server
+// holds.
+func withFieldOverrides(desired *schemamodel.Database, dialect string) *schemamodel.Database {
+	if desired == nil {
+		return nil
+	}
+	effective := *desired
+	effective.Fields = schemaprep.FieldsWithOverrides(desired.Fields, dialect)
+	return &effective
 }
 
 // restoreAuthored puts the declared values of views, materialized views,
