@@ -1616,9 +1616,15 @@ difference.
   stored document. The documents lose their null values, so while a row holds one
   Ptah refuses the change unless you pass `--allow-value-rounding`. ClickHouse
   24.10 refuses the change itself, with code 36.
+  A column of any other type declared `JSON`, such as a `Map` or a `Dynamic`, is
+  refused the same way.
 - A `JSON` column declared with a new `SKIP` path or a new typed path is refused the
   same way. The server drops the skipped path from the stored documents and converts
-  the typed one. A change of `max_dynamic_paths` or `max_dynamic_types` keeps them.
+  the typed one. So is one that takes away the type of a path, unless the type is an
+  integer of up to 64 bits, a float, `Bool`, `String`, `Date`, `UUID` or `IPv4`: the
+  server reads the value again, and cuts the digits of a long `Decimal`. A path whose
+  integer type gets wider keeps its values, and so does a change of
+  `max_dynamic_paths` or `max_dynamic_types`.
 
 ## Storage changes
 

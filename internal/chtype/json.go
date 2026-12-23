@@ -2,6 +2,7 @@ package chtype
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -194,15 +195,20 @@ func IsJSON(t string) bool {
 }
 
 // NarrowsJSON reports whether a column of the JSON type held loses or converts
-// a value when its type becomes the JSON type declared: declared skips a path
-// or a pattern that held does not, or gives a path a type that held does not
-// give it. Measured on 26.12.4, {"b":1} is {} under JSON(SKIP b), and
-// {"b":"1"} under JSON(b String). The limits max_dynamic_paths and
-// max_dynamic_types change how a document is stored and not what it holds. It
-// is false where either type is not JSON, and true where either has an argument
-// this package does not recognize, so a caller asks about two types that differ.
+// a value when its type becomes the JSON type declared. Measured on 26.12.4,
+// {"b":1} is {} under JSON(SKIP b) and {"b":"1"} under JSON(b String), and a
+// path whose type the declaration drops is read again as the JSON it prints, so
+// 1.01234567890123456789 of JSON(b Decimal(38, 20)) is 1.0123456789012346 under
+// JSON, and a null of JSON(b Nullable(Int64)) is gone.
+//
+// A path keeps its values under its own type, under an integer that holds every
+// value of its own, and under no type where its type is one of [untypedJSON].
+// The limits max_dynamic_paths and max_dynamic_types change how a document is
+// stored and not what it holds. The answer is false where either type is not
+// JSON, and true for two different types one of which has an argument this
+// package does not recognize.
 func NarrowsJSON(held, declared string) bool {
-	if !IsJSON(held) || !IsJSON(declared) {
+	if !IsJSON(held) || !IsJSON(declared) || Canonical(held) == Canonical(declared) {
 		return false
 	}
 	old, heldOK := jsonArgumentsOf(held)
@@ -210,15 +216,67 @@ func NarrowsJSON(held, declared string) bool {
 	if !heldOK || !declaredOK {
 		return true
 	}
-	added := func(from, to []string) bool {
-		return slices.ContainsFunc(to, func(argument string) bool { return !slices.Contains(from, argument) })
-	}
-	retyped := slices.ContainsFunc(updated.typed, func(typed typedPath) bool {
-		return !slices.ContainsFunc(old.typed, func(other typedPath) bool {
-			return other.path == typed.path && join(other.content) == join(typed.content)
-		})
+	converts := slices.ContainsFunc(updated.typed, func(typed typedPath) bool {
+		content, found := old.typeOf(typed.path)
+		return !found || content != join(typed.content) && !widensInteger(content, join(typed.content))
 	})
-	return retyped || added(old.skipped, updated.skipped) || added(old.regexps, updated.regexps)
+	untypes := slices.ContainsFunc(old.typed, func(typed typedPath) bool {
+		_, found := updated.typeOf(typed.path)
+		return !found && !untypedJSON[join(typed.content)]
+	})
+	skips := slices.ContainsFunc(updated.skipped, func(path string) bool { return !old.skips(path) }) ||
+		slices.ContainsFunc(updated.regexps, func(regexp string) bool { return !slices.Contains(old.regexps, regexp) })
+	return converts || untypes || skips
+}
+
+// untypedJSON are the types whose values a path keeps when the declaration
+// drops its type. Measured on 26.12.4 at the largest UInt64, at a String of a
+// date and time, and at each other type here. A DateTime64(3) is not one: it
+// comes back with nine digits of fraction.
+var untypedJSON = map[string]bool{
+	"Bool": true, "String": true, "UUID": true, "IPv4": true, "Date": true, "Float32": true, "Float64": true,
+	"Int8": true, "Int16": true, "Int32": true, "Int64": true,
+	"UInt8": true, "UInt16": true, "UInt32": true, "UInt64": true,
+}
+
+// widensInteger reports whether the integer type declared holds every value of
+// the integer type held: more bits of the same sign, or of a signed type for an
+// unsigned one.
+func widensInteger(held, declared string) bool {
+	heldBits, heldUnsigned, heldOK := integerType(held)
+	declaredBits, declaredUnsigned, declaredOK := integerType(declared)
+	return heldOK && declaredOK && declaredBits > heldBits && (heldUnsigned || !declaredUnsigned)
+}
+
+// integerType reads the canonical name of an integer type.
+func integerType(name string) (bits int, unsigned, ok bool) {
+	digits, unsigned := strings.CutPrefix(name, "UInt")
+	if !unsigned {
+		digits, ok = strings.CutPrefix(name, "Int")
+		if !ok {
+			return 0, false, false
+		}
+	}
+	bits, err := strconv.Atoi(digits)
+	return bits, unsigned, err == nil
+}
+
+// typeOf answers the canonical type the arguments give path.
+func (a *jsonArguments) typeOf(path string) (content string, found bool) {
+	for _, typed := range a.typed {
+		if typed.path == path {
+			return join(typed.content), true
+		}
+	}
+	return "", false
+}
+
+// skips reports whether a SKIP of the arguments leaves path out: SKIP a leaves
+// out a and every path inside it, such as a.b.
+func (a *jsonArguments) skips(path string) bool {
+	return slices.ContainsFunc(a.skipped, func(skipped string) bool {
+		return path == skipped || strings.HasPrefix(path, skipped+".")
+	})
 }
 
 // jsonArgumentsOf reads the arguments of t, a JSON type, and answers false for

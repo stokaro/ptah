@@ -94,14 +94,20 @@ func TestReplayGuard_ValidateSession_FailurePathUnreadableSessionNamesNoTrust(t 
 // A run that keeps settings of its user's profile is refused when it trusts its
 // SQL, so its refusals do not advise that.
 func TestReplayGuard_ValidateStatement_FailurePathKeptProfileNamesNoTrust(t *testing.T) {
-	const refusal = `clickhouse migration replay rejects CREATE ROLE because its effects cannot be confined to the disposable database realm`
+	const (
+		role = `clickhouse migration replay rejects CREATE ROLE because its effects cannot be confined to the disposable database realm`
+		read = `clickhouse migration replay rejects url table function because .*; read from a table of the dev database instead`
+	)
 	tests := []struct {
-		name string
-		kept []string
-		want string
+		name      string
+		kept      []string
+		statement string
+		want      string
 	}{
-		{"no setting kept", nil, refusal + `; if you trust this SQL .*`},
-		{"a setting kept", []string{"http_send_timeout"}, refusal},
+		{"no setting kept", nil, "CREATE ROLE reader", role + `; if you trust this SQL .*`},
+		{"a setting kept", []string{"http_send_timeout"}, "CREATE ROLE reader", role},
+		{"no setting kept, a rewrite advised", nil, "SELECT * FROM url('http://h/x')", read + `, or replay on a run that trusts its SQL; if you trust this SQL .*`},
+		{"a setting kept, a rewrite advised", []string{"http_send_timeout"}, "SELECT * FROM url('http://h/x')", read},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -112,7 +118,7 @@ func TestReplayGuard_ValidateStatement_FailurePathKeptProfileNamesNoTrust(t *tes
 
 			guard.keepProfileRemedies(ctx)
 
-			c.Assert(guard.ValidateStatement("CREATE ROLE reader"), qt.ErrorMatches, test.want)
+			c.Assert(guard.ValidateStatement(test.statement), qt.ErrorMatches, test.want)
 		})
 	}
 }

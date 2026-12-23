@@ -341,6 +341,7 @@ func refuseOtherDatabaseObject(tokens []lexer.Token, database string) error {
 		Reason: "the replay reads it on the dev server, and an object of another database can reach outside the " +
 			"server as a table function does: a URL, S3, MySQL or Distributed table, or a dictionary with an " +
 			"external source",
-		Remedy: "read from objects of the dev database, or replay on a run that trusts its SQL",
+		Remedy:      "read from objects of the dev database",
+		TrustRemedy: ", or replay on a run that trusts its SQL",
 	}
 }

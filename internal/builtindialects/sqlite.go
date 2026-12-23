@@ -140,6 +140,7 @@ func sqlite() descriptor.Dialect {
 		// refer to, and stores no comment on a table or a column. A foreign
 		// key may list its parent key's columns in any order.
 		Comparison: descriptor.Comparison{
+			TypeAttributes:                 descriptor.TypeAttributes{Collation: true, Nullability: true},
 			ForeignKeyMatchesKeyInAnyOrder: true,
 			VerbatimTableNames:             true,
 			InternalIndexPrefix:            "sqlite_autoindex_",

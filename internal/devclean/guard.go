@@ -35,6 +35,10 @@ type ReplayGuard struct {
 	// trustRemedy ends a refusal that trust would lift, when trustSQL is not
 	// set; see [NewDevReplayGuard].
 	trustRemedy string
+	// keepsProfile is set for a run that keeps settings of its user's profile,
+	// which is refused when it trusts its SQL; see
+	// [ReplayGuard.keepProfileRemedies].
+	keepsProfile bool
 	// guard is the replay guard of the connection's dialect, and nil for a
 	// dialect no engine guards.
 	guard replay.Guard
@@ -233,6 +237,7 @@ func guardFor(ctx context.Context, conn *dbschema.DatabaseConnection, guard *Rep
 func (g *ReplayGuard) keepProfileRemedies(ctx context.Context) {
 	if !chreplayprofile.FromContext(ctx).Empty() {
 		g.trustRemedy = ""
+		g.keepsProfile = true
 	}
 }
 
@@ -401,9 +406,12 @@ func (g *ReplayGuard) ValidateStatement(stmt string) error {
 	if err == nil {
 		return nil
 	}
-	if unsafe, ok := errors.AsType[*replay.Refusal](err); ok && g.baseline {
+	if unsafe, ok := errors.AsType[*replay.Refusal](err); ok && (g.baseline || g.keepsProfile) {
 		refusal := *unsafe
-		refusal.Baseline = true
+		refusal.Baseline = refusal.Baseline || g.baseline
+		if g.keepsProfile {
+			refusal.TrustRemedy = ""
+		}
 		err = &refusal
 	}
 	return g.withRemedy(stmt, err)

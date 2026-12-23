@@ -240,6 +240,10 @@ type Refusal struct {
 	// Remedy says how the author can rewrite the statement so that the guard
 	// accepts it, and is empty where the guard has nothing to suggest.
 	Remedy string
+	// TrustRemedy continues Remedy with the way out that a run which trusts its
+	// SQL has, separator included. A guard leaves it out for a run that cannot
+	// trust its SQL.
+	TrustRemedy string
 	// Reason says why the guard refuses the statement. Empty, the reason is
 	// that its effects cannot be confined to the dev database realm.
 	Reason string
@@ -260,5 +264,5 @@ func (e *Refusal) Error() string {
 	if e.Remedy == "" {
 		return refusal
 	}
-	return refusal + "; " + e.Remedy
+	return refusal + "; " + e.Remedy + e.TrustRemedy
 }

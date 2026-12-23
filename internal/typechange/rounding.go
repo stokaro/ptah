@@ -318,8 +318,8 @@ const (
 	timeAndFraction = "a time and a float or a decimal, which no condition the provider states can read back"
 	parsedText      = "the server parses text into a number or a time and rounds or cuts the digits the new type " +
 		"does not keep, which no type of the column states"
-	parsedDocument = "the server stores the JSON document it parses without its null values, and without the " +
-		"paths the type's arguments skip"
+	parsedDocument = "the server stores a JSON document without its null values, and without the paths the type's " +
+		"arguments skip"
 	noUnreadReason = ""
 )
 

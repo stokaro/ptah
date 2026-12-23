@@ -197,7 +197,10 @@ var escapes = map[byte]string{
 // which is not empty, and answers the text it stands for and how many bytes of
 // rest it takes. A character that has no escape keeps its backslash, so the
 // regular expression 'a\.b' is the four characters a\.b, and the server prints
-// it as 'a\\.b'. Measured on 24.10.4 and 26.12.4, which agree on every one here.
+// it as 'a\\.b', except a control character, which stands for itself. Measured
+// on 24.10.4 and 26.12.4, which agree on every one here. They read \x without
+// two hexadecimal digits behind it as a byte that differs between them, so that
+// one stays as written.
 func unescape(rest string) (text string, length int) {
 	switch ch := rest[0]; ch {
 	case '\\', '\'', '"', '`', '/', '=':
@@ -211,6 +214,9 @@ func unescape(rest string) (text string, length int) {
 	default:
 		if text, known := escapes[ch]; known {
 			return text, 1
+		}
+		if ch < ' ' {
+			return string(ch), 1
 		}
 	}
 	return `\` + rest[:1], 1

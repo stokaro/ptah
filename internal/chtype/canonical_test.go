@@ -135,6 +135,7 @@ func TestCanonical_AJSONTypeAgreesWithTheTypeTheServerStores(t *testing.T) {
 		},
 		{written: "JSON(skip a.b, a.c Int)", stored: "JSON(`a.c` Int32, SKIP `a.b`)"},
 		{written: "JSON(skip regexp 'x')", stored: "JSON(SKIP REGEXP 'x')"},
+		{written: "Enum8('x\\\ty' = 1)", stored: "Enum8('x\ty' = 1)"},
 		{written: `JSON(SKIP REGEXP 'meta\.\d+')`, stored: `JSON(SKIP REGEXP 'meta\\.\\d+')`},
 		{written: "JSON(`SKIP` INT)", stored: "JSON(`SKIP` Int32)"},
 		{written: "JSON(SKIP REGEXP 'it''s')", stored: `JSON(SKIP REGEXP 'it\'s')`},

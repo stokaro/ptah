@@ -195,6 +195,7 @@ func cockroachDB() descriptor.Dialect {
 		// public.items` is stored as `SELECT public.items.id, ... FROM
 		// f1.public.items;` (stokaro/ptah#4058).
 		Comparison: descriptor.Comparison{
+			TypeAttributes: descriptor.TypeAttributes{GeneratedIdentity: true, Nullability: true},
 			// A bare name folds to lower case and a quoted one keeps its case,
 			// as on PostgreSQL.
 			QuotedNamesKeepCase: true,

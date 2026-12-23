@@ -15,6 +15,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -25,12 +26,19 @@ import (
 	"ptah.run/internal/columnsequence"
 	"ptah.run/internal/convert/features"
 	"ptah.run/internal/defaultlit"
+	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlitekey"
 	"ptah.run/internal/tableref"
 )
+
+// typeAttributes are the attributes each dialect's comparison reads apart from
+// a declared type ([descriptor.Comparison.TypeAttributes]).
+var typeAttributes = descriptortable.New(func(described descriptor.Dialect) descriptor.TypeAttributes {
+	return described.Comparison.TypeAttributes
+})
 
 // ToDBSchema converts Ptah's desired-schema IR into the DB schema shape used by
 // schema comparison. It is intended for comparisons where the current side is
@@ -164,11 +172,14 @@ func toDBSchemasOn(ctx context.Context, dbs []*schemamodel.Database, dialect str
 func describeDatabase(ctx context.Context, db *schemamodel.Database, prepared []schemaprojection.TableCreation, dialect string, runtime Runtime) (*schemamodel.Database, *catalog.Database, error) {
 	// The target holds the values a field overrides for it, not the declared
 	// ones, and it reports a type apart from the attributes the type's text
-	// carries. The comparison reads the desired side the same way.
+	// carries. The comparison reads the desired side the same way. No server
+	// answers which collation a character set has, so a type that names one
+	// alone stays whole, on both sides of a comparison of two documents.
 	effective := *db
 	effective.Fields = slices.Clone(schemaprep.FieldsWithOverrides(db.Fields, dialect))
+	attributes := typeAttributes.Get(dialect)
 	for i, field := range effective.Fields {
-		effective.Fields[i] = schemaprep.WithTypeAttributes(field, dialect)
+		effective.Fields[i] = schemaprep.WithTypeAttributes(field, dialect, attributes, func(string) string { return "" })
 	}
 	db = &effective
 	// A document converted to stand for a database holds what the target's

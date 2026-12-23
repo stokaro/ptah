@@ -69,9 +69,16 @@ space-separated `key="value"` attributes.
   attribute for one dialect, for example
   `platform.mysql.type="JSON" platform.mariadb.type="LONGTEXT"`.
   Rendering, comparison and planning for that dialect all read the overridden
-  value. A type may carry its engine's column attributes, as
-  `platform.mysql.type="INT AUTO_INCREMENT"` does: it is written as it stands,
-  and compared as the type and the attribute.
+  value. A type may carry column attributes, as
+  `platform.mysql.type="INT AUTO_INCREMENT"` does. It is written as it stands,
+  and compared as the type and the attribute for `NOT NULL` and `NULL` on every
+  built-in dialect except ClickHouse and Oracle, for `COLLATE` on MySQL, MariaDB,
+  PostgreSQL, SQL Server and SQLite, for `AUTO_INCREMENT` and `CHARACTER SET` on
+  MySQL and MariaDB, for `IDENTITY` on SQL Server, and for `GENERATED ... AS
+  IDENTITY` on PostgreSQL and CockroachDB. A type with anything else behind it,
+  such as `DEFAULT` or `CHECK`, is compared as its whole text, so every later run
+  plans a change of the column. Give those their own attribute, as
+  `platform.postgres.default` does.
   For index settings owned by a provider, these pairs declare source properties.
   A selected provider decodes its keys into typed settings and refuses competing
   common and scoped declarations of the same property.

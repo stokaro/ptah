@@ -42,6 +42,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 		DefaultGeneratedKind:           "VIRTUAL",
 		ServerDatabases:                true,
 		QualifiedSequenceReads:         true,
+		TypeAttributes:                 descriptor.TypeAttributes{AutoIncrement: true, CharacterSet: true, Collation: true, Nullability: true},
 	}
 	mariaDB := mysqlFamily
 	mariaDB.ColumnCheckDropByModify = true
@@ -70,8 +71,10 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			QualifiedTypeNames:             true,
 			DefaultGeneratedKind:           "STORED",
 			ProbesSQLStandardBodies:        true,
+			TypeAttributes:                 descriptor.TypeAttributes{GeneratedIdentity: true, Collation: true, Nullability: true},
 		},
 		"cockroachdb": {
+			TypeAttributes:                 descriptor.TypeAttributes{GeneratedIdentity: true, Nullability: true},
 			QuotedNamesKeepCase:            true,
 			OperatorPrecedence:             "postgres-operators",
 			DeclaredSchemas:                true,
@@ -98,6 +101,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			DefaultGeneratedKind:           "STORED",
 		},
 		"yugabytedb": {
+			TypeAttributes:       descriptor.TypeAttributes{Nullability: true},
 			QuotedNamesKeepCase:  true,
 			OperatorPrecedence:   "postgres-operators",
 			DeclaredSchemas:      true,
@@ -113,6 +117,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 		"mysql":   mysqlFamily,
 		"mariadb": mariaDB,
 		"sqlite": {
+			TypeAttributes:                 descriptor.TypeAttributes{Collation: true, Nullability: true},
 			ForeignKeyMatchesKeyInAnyOrder: true,
 			VerbatimTableNames:             true,
 			InternalIndexPrefix:            "sqlite_autoindex_",
@@ -125,6 +130,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			CollatedKeysRespelled:          true,
 		},
 		"sqlserver": {
+			TypeAttributes:                 descriptor.TypeAttributes{Identity: true, Collation: true, Nullability: true},
 			ForeignKeysOutside:             true,
 			TimePrecision:                  descriptor.TimePrecision{Compared: true, Default: 7},
 			TemporalDefaultFunctions:       true,

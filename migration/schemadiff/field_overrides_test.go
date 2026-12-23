@@ -100,8 +100,23 @@ func TestCompare_ReadsTheValuesAFieldOverrides(t *testing.T) {
 		},
 		{
 			name: "MariaDB holds the column of a character set", dialect: "mariadb", attributes: `type="TEXT" platform.mariadb.type="VARCHAR(30) CHARACTER SET ascii"`,
-			held: &catalog.Column{Name: "v", DataType: "varchar", ColumnType: "varchar(30)", CharacterMaxLength: new(30), IsNullable: "NO"},
+			held: &catalog.Column{Name: "v", DataType: "varchar", ColumnType: "varchar(30)", CharacterMaxLength: new(30), IsNullable: "NO", EffectiveCollate: "ascii_general_ci"},
 			want: make(map[string]string),
+		},
+		{
+			name: "another collation of the character set", dialect: "mysql", attributes: `type="TEXT" platform.mysql.type="VARCHAR(30) CHARACTER SET ascii"`,
+			held: &catalog.Column{Name: "v", DataType: "varchar", ColumnType: "varchar(30)", CharacterMaxLength: new(30), IsNullable: "NO", EffectiveCollate: "ascii_bin"},
+			want: make(map[string]string),
+		},
+		{
+			name: "another character set is held", dialect: "mysql", attributes: `type="TEXT" platform.mysql.type="VARCHAR(30) CHARACTER SET latin1"`,
+			held: &catalog.Column{Name: "v", DataType: "varchar", ColumnType: "varchar(30)", CharacterMaxLength: new(30), IsNullable: "NO", EffectiveCollate: "ascii_general_ci"},
+			want: map[string]string{"collation": "ascii_general_ci -> latin1_swedish_ci"},
+		},
+		{
+			name: "a type with a default behind it", dialect: "postgres", attributes: `type="INTEGER" platform.postgres.type="INTEGER DEFAULT 5"`,
+			held: &catalog.Column{Name: "v", DataType: "integer", ColumnDefault: new("5"), IsNullable: "NO"},
+			want: map[string]string{"default_expr": "5 -> ", "type": "integer -> integer default 5"},
 		},
 		{
 			name: "SQL Server holds an identity", dialect: "sqlserver", attributes: `type="SERIAL" platform.sqlserver.type="INT IDENTITY(1,1)"`,

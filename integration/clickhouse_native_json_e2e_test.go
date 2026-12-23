@@ -117,6 +117,9 @@ func TestAChangeToTheClickHouseJSONTypeAsksBeforeItDropsAValueE2E(t *testing.T) 
 		{"text loses its null values", "String", "JSON", `{"b":7}`},
 		{"a document loses a path the type skips", "JSON", "JSON(SKIP b)", `{}`},
 		{"a document has a path converted", "JSON", "JSON(b String)", `{"b":"7"}`},
+		{"a skipped path in another case", "JSON(SKIP B)", "JSON(SKIP b)", `{}`},
+		{"a path loses the type that held its null", "JSON(a Nullable(Int64))", "JSON", `{"b":7}`},
+		{"a dynamic value loses its null values", "Dynamic", "JSON", `{"b":7}`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -140,7 +143,7 @@ func TestAChangeToTheClickHouseJSONTypeAsksBeforeItDropsAValueE2E(t *testing.T) 
 			again := runPtahIn(c, apply...)
 
 			c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0, historyComment(refused))
-			c.Assert(refused.Stderr, qt.Contains, "the server stores the JSON document it parses without its null values", historyComment(refused))
+			c.Assert(refused.Stderr, qt.Contains, "the server stores a JSON document without its null values", historyComment(refused))
 			c.Assert(held, qt.DeepEquals, [][]string{{"body " + test.held, "id UInt64"}})
 			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 			c.Assert(applied.Stdout, qt.Contains, "ALTER TABLE `ev` MODIFY COLUMN `body` "+test.declared+";")
