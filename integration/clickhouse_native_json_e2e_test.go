@@ -5,6 +5,7 @@ package integration_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -46,25 +47,17 @@ var clickHouseOwnTypeSources = []struct {
 	},
 }
 
-// exportedClickHouseSchema writes the schema of the database at source in
-// format, and returns the arguments that make it a command's desired state.
-func exportedClickHouseSchema(c *qt.C, source, format string) []string {
-	c.Helper()
-	file := filepath.Join(c.TempDir(), "schema."+format)
-	exported := runPtahIn(c, "schema", "inspect", "--db-url", source, "--format", format)
-	c.Assert(exported.ExitCode, qt.Equals, 0, historyComment(exported))
-	c.Assert(os.WriteFile(file, []byte(exported.Stdout), 0o600), qt.IsNil)
-	return []string{"--schema-file", file}
-}
-
-// exportedClickHouseEntities writes the schema of the database at source as Go
-// entities, and returns the arguments that make them a command's desired state.
-func exportedClickHouseEntities(c *qt.C, source, _ string) []string {
-	c.Helper()
-	dir := c.TempDir()
-	exported := runPtahIn(c, "introspect", "--db-url", source, "--out", filepath.Join(dir, "entities.go"), "--package", "entities")
-	c.Assert(exported.ExitCode, qt.Equals, 0, historyComment(exported))
-	return []string{"--root-dir", dir}
+// clickHouseSchemaExports are the exports of a live schema that a command reads
+// back as its desired state. {dir} is a new directory, and what the export
+// writes to standard output is stored there as stdout.hcl.
+var clickHouseSchemaExports = []struct {
+	name    string
+	export  []string
+	desired []string
+}{
+	{"sql", []string{"schema", "inspect", "--format", "sql", "--out-dir", "{dir}"}, []string{"--schema-file", "{dir}/main.sql"}},
+	{"hcl", []string{"schema", "inspect", "--format", "hcl"}, []string{"--schema-file", "{dir}/stdout.hcl"}},
+	{"go", []string{"introspect", "--package", "entities", "--out", "{dir}"}, []string{"--root-dir", "{dir}"}},
 }
 
 // TestAnExportKeepsClickHouseOwnTypesE2E exports a table whose columns have
@@ -73,34 +66,31 @@ func exportedClickHouseEntities(c *qt.C, source, _ string) []string {
 // table is gone. Read as the portable JSON, each export maps the column to
 // String, and a plan from it rewrites the column's rows as text.
 func TestAnExportKeepsClickHouseOwnTypesE2E(t *testing.T) {
-	formats := []struct {
-		format string
-		export func(c *qt.C, source, format string) []string
-	}{
-		{"sql", exportedClickHouseSchema},
-		{"hcl", exportedClickHouseSchema},
-		{"go", exportedClickHouseEntities},
-	}
 	for _, test := range clickHouseOwnTypeSources {
-		for _, form := range formats {
-			t.Run(test.name+"/"+form.format, func(t *testing.T) {
+		for _, form := range clickHouseSchemaExports {
+			t.Run(test.name+"/"+form.name, func(t *testing.T) {
 				c := qt.New(t)
 				database := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), limitedDropDatabase, renameInPath) + test.query
 				conn := connectDevDialect(c, database)
 				_, err := conn.ExecContext(c.Context(), test.create)
 				c.Assert(err, qt.IsNil)
-				desired := form.export(c, database, form.format)
+				dir := c.TempDir()
+				names := strings.NewReplacer("{dir}", filepath.ToSlash(dir))
+				desired := replacedArgs(names, form.desired)
 				apply := append([]string{"schema", "apply", "--auto-approve", "--db-url", database}, desired...)
 
+				export := runPtahIn(c, append(replacedArgs(names, form.export), "--db-url", database)...)
+				c.Assert(export.ExitCode, qt.Equals, 0, historyComment(export))
+				c.Assert(os.WriteFile(filepath.Join(dir, "stdout.hcl"), []byte(export.Stdout), 0o600), qt.IsNil)
 				drift := runPtahIn(c, append([]string{"schema", "drift", "--db-url", database}, desired...)...)
-				exported := catalogReadBack(c, database, []string{ownTypeTypesQuery})
+				before := catalogReadBack(c, database, []string{ownTypeTypesQuery})
 				_, err = conn.ExecContext(c.Context(), "DROP TABLE ev SYNC")
 				c.Assert(err, qt.IsNil)
 				applied := runPtahIn(c, apply...)
 				again := runPtahIn(c, apply...)
 
 				c.Assert(drift.ExitCode, qt.Equals, 0, historyComment(drift))
-				c.Assert(exported, qt.DeepEquals, [][]string{test.want})
+				c.Assert(before, qt.DeepEquals, [][]string{test.want})
 				c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 				c.Assert(applied.Stdout, qt.Contains, "`ev` (\n", historyComment(applied))
 				c.Assert(again.ExitCode, qt.Equals, 0, historyComment(again))

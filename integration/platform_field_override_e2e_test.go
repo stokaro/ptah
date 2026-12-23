@@ -17,20 +17,19 @@ import (
 // values without the override, every later apply plans the same change again,
 // which on SQLite rebuilds the table.
 func TestApplyConvergesOnAPlatformFieldOverrideE2E(t *testing.T) {
+	c := qt.New(t)
 	tests := []struct {
 		name     string
-		database func(c *qt.C) string
+		database string
 		table    string
 		fields   []string
 		read     string
 		want     []string
 	}{
 		{
-			name: "sqlite",
-			database: func(c *qt.C) string {
-				return "sqlite://" + filepath.ToSlash(filepath.Join(c.TempDir(), "target.db"))
-			},
-			table: `name="t"`,
+			name:     "sqlite",
+			database: "sqlite://" + filepath.ToSlash(filepath.Join(c.TempDir(), "target.db")),
+			table:    `name="t"`,
 			fields: []string{
 				`name="id" type="INTEGER" primary="true" not_null="true"`,
 				`name="o" type="TEXT" not_null="true" platform.sqlite.type="INTEGER"`,
@@ -41,11 +40,9 @@ func TestApplyConvergesOnAPlatformFieldOverrideE2E(t *testing.T) {
 			want: []string{"d INTEGER 2", "id INTEGER -", "k INTEGER -", "o INTEGER -"},
 		},
 		{
-			name: "postgres",
-			database: func(c *qt.C) string {
-				return createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.PostgreSQL), "DROP DATABASE IF EXISTS %s WITH (FORCE)", renameInPath)
-			},
-			table: `name="t"`,
+			name:     "postgres",
+			database: createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.PostgreSQL), "DROP DATABASE IF EXISTS %s WITH (FORCE)", renameInPath),
+			table:    `name="t"`,
 			fields: []string{
 				`name="id" type="BIGINT" primary="true" not_null="true"`,
 				`name="o" type="TEXT" not_null="true" platform.postgres.type="BIGINT"`,
@@ -59,11 +56,9 @@ func TestApplyConvergesOnAPlatformFieldOverrideE2E(t *testing.T) {
 			want: []string{"d integer 2 -", "id bigint - -", "n text - own", "o bigint - -"},
 		},
 		{
-			name: "clickhouse",
-			database: func(c *qt.C) string {
-				return createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), limitedDropDatabase, renameInPath)
-			},
-			table: `name="t" platform.clickhouse.order_by="id"`,
+			name:     "clickhouse",
+			database: createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), limitedDropDatabase, renameInPath),
+			table:    `name="t" platform.clickhouse.order_by="id"`,
 			fields: []string{
 				`name="id" type="BIGINT" primary="true" not_null="true"`,
 				`name="o" type="TEXT" not_null="true" platform.clickhouse.type="UInt32"`,
@@ -78,14 +73,13 @@ func TestApplyConvergesOnAPlatformFieldOverrideE2E(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			database := test.database(c)
 
-			applied, again := appliedTwice(c, database, annotatedEntityDirectory(c, test.table, test.fields...))
+			applied, again := appliedTwice(c, test.database, annotatedEntityDirectory(c, test.table, test.fields...))
 
 			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 			c.Assert(again.ExitCode, qt.Equals, 0, historyComment(again))
 			c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(again))
-			c.Assert(catalogReadBack(c, database, []string{test.read}), qt.DeepEquals, [][]string{test.want})
+			c.Assert(catalogReadBack(c, test.database, []string{test.read}), qt.DeepEquals, [][]string{test.want})
 		})
 	}
 }
