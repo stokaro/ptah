@@ -990,7 +990,6 @@ nightly, from the workflow's Run button, or when somebody comments
 | `clickhouse` | 26.12 | certified | `ClickHouse2611` | version-ladder | `clickhouse/clickhouse-server:26.12` | yes | yes |
 | `clickhouse` | 26.11 | certified | `ClickHouse2611` | version-ladder | `clickhouse/clickhouse-server:26.11` | yes | yes |
 | `clickhouse` | 26.10 | certified | `ClickHouse2510` | version-ladder | `clickhouse/clickhouse-server:26.10` | yes | yes |
-| `clickhouse` | 26.9 | certified | `ClickHouse2510` | version-ladder | `clickhouse/clickhouse-server:26.9` | yes | yes |
 | `clickhouse` | 26.8 | certified | `ClickHouse2510` | version-ladder | `clickhouse/clickhouse-server:26.8` | yes | yes |
 | `clickhouse` | 26.3 | certified | `ClickHouse2510` | version-ladder | `clickhouse/clickhouse-server:26.3` | yes | yes |
 | `clickhouse` | 24.10 | legacy-tested | `ClickHouse24` | version-ladder | `clickhouse/clickhouse-server:24.10` | yes | yes |
@@ -1008,6 +1007,7 @@ nightly, from the workflow's Run button, or when somebody comments
 | `sqlite` | 3 | certified | `SQLite3` | version-ladder | none | n/a | yes |
 | `postgres` | 14 | best-effort | `Postgres14` | version-ladder | `postgres:14` | yes | no: upstream support ended on 2026-11-12 (endoflife.date/postgresql) |
 | `mysql` | 26.7 | best-effort | `MySQL84` | version-ladder | `mysql:26.7` | yes | no: upstream support ended on 2026-10-20 (endoflife.date/mysql) |
+| `clickhouse` | 26.9 | best-effort | `ClickHouse2510` | version-ladder | `clickhouse/clickhouse-server:26.9` | yes | no: upstream support ended on 2026-12-19 (endoflife.date/clickhouse) |
 | `clickhouse` | 26.7 | best-effort | `ClickHouse2510` | version-ladder | `clickhouse/clickhouse-server:26.7` | yes | no: upstream support ended on 2026-10-24 (endoflife.date/clickhouse) |
 | `clickhouse` | 25.8 | best-effort | `ClickHouse2411` | version-ladder | `clickhouse/clickhouse-server:25.8` | yes | no: upstream support ended on 2026-08-29 (endoflife.date/clickhouse) |
 | `oracle` | 21 | best-effort | `Oracle21` | version-ladder | `gvenzl/oracle-xe:21-slim` | no | no: an Oracle Innovation Release, not a long-term release, with no extended support (stokaro/ptah#6600) |
