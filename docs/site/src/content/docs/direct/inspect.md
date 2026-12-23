@@ -368,6 +368,14 @@ stream — one file per object by default, or grouped with `--split schema` /
 ptah schema inspect --db-url "sqlite://$PWD/app.db" --format sql --out-dir ./schema
 ```
 
+A command that takes a database URL, such as `schema drift`, reads these files
+in the dialect of that database. Give the dialect to a command that connects to
+none:
+
+```bash
+ptah schema render --schema-file ./schema/main.sql --dialect sqlite
+```
+
 When the SQL export has no statements, every split mode writes a single
 `main.sql`. It carries the same coverage directives as the SQL output on
 standard output. The file is empty when there are no directives.

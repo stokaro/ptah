@@ -1288,6 +1288,15 @@ and `"PUBLIC"` is the `PUBLIC` keyword.
 dialect's rules, which is what lets one file mixing conventions be read at all.
 Name the dialect when the file belongs to one engine.
 
+A clause that only one engine has is refused without its dialect. The files
+`ptah schema inspect --format sql` writes are in the SQL of the server they came
+from, so give that server's dialect to a command that reads them without a
+database. The refusal names each dialect that reads the source:
+
+```text
+error: error parsing schema file: read SQL schema file schema/t.sql:3:14: unsupported column attribute: EPHEMERAL; no dialect is set, and the source reads with --dialect clickhouse
+```
+
 ## Use it
 
 Everything a desired schema is for is the same for every source and lives on

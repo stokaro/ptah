@@ -134,6 +134,7 @@ func runSchemaLineage(cmd *cobra.Command, opts schemaLineageOptions) error {
 		ProjectEnv:      schemaSourceEnv,
 		EnvSelectorFlag: dbcli.SchemaSourceEnvSelectorFlag(cmd),
 		Dialect:         opts.dialect,
+		DialectAssumed:  !cmd.Flags().Changed(lineageDialectFlag),
 		PlainHTTP:       opts.plainHTTP,
 		Vars:            declaredVars,
 	})
