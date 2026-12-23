@@ -94,7 +94,7 @@ type options struct {
 	dirFormat            string
 	atlasEnv             string
 	shadowDB             string
-	trustReplaySQL       bool
+	replay               dbcli.ReplayFlags
 	exclude              []string
 	jsonOutput           bool
 	plainHTTP            bool
@@ -171,7 +171,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 		"Disposable database the applied history is replayed on (required, or the project's dev_url); "+
 			"it must be empty and distinct from the target, and it is emptied again afterwards. "+
 			"A docker:// URL starts a container for the run")
-	dbcli.RegisterShadowTrustReplaySQLFlag(flags, &opts.trustReplaySQL)
+	dbcli.RegisterShadowReplayFlags(flags, &opts.replay)
 	flags.StringArrayVar(&opts.exclude, excludeFlag, nil,
 		"Schema objects the comparison leaves out, written as schema diff --exclude takes them (repeatable)")
 	flags.BoolVar(&opts.jsonOutput, jsonFlag, false,
@@ -290,7 +290,9 @@ func noteUnacquiredLockName(w io.Writer, name migratelock.Name, conn *dbschema.D
 }
 
 func runDrift(cmd *cobra.Command, raw options, out *report) error {
-	dbcli.TrustReplaySQL(cmd, raw.trustReplaySQL)
+	if err := raw.replay.Attach(cmd); err != nil {
+		return err
+	}
 	integrityPolicy, err := migrationintegrity.Resolve()
 	if err != nil {
 		return err

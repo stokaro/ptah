@@ -1936,11 +1936,11 @@ func portableColumnTypeChange(genCol schemamodel.Field, dbCol catalog.Column, db
 	// the declared word: a portable timestamp writes a DATETIME2, and the
 	// catalog names a rowversion TIMESTAMP (stokaro/ptah#7504).
 	written := strings.TrimSpace(renderedDeclaredType(genCol, dialect))
-	if strings.EqualFold(written, current) {
-		return ""
-	}
 	if !dbCol.TypeIsDeclaredText {
 		current = strings.TrimSpace(sqlservertype.Map(current))
+	}
+	if strings.EqualFold(written, current) {
+		return ""
 	}
 	// Each side compares by the name the catalog reports for a type with a
 	// second name: rowversion is TIMESTAMP, sysname NVARCHAR(128) and dec
@@ -2327,7 +2327,7 @@ func normalizeColumnTypesForDialect(
 		// BOOLEAN produces an INTEGER column, so its affinity is INTEGER and
 		// not the NUMERIC that `BOOLEAN` would give. A type a catalog stored
 		// verbatim is written as it stands and keeps its own affinity.
-		return normalize.SQLiteAffinity(renderedSQLiteType(genCol)),
+		return normalize.SQLiteAffinity(schemaprep.WrittenSQLiteType(genCol)),
 			normalize.SQLiteAffinity(dbType)
 	case comparison.MapsDeclaredTypes:
 		// Oracle has no counterpart for most declared type names, so the
@@ -2452,23 +2452,6 @@ func clickHouseMappedType(declared string) string {
 		return declared
 	}
 	return mapping.Type
-}
-
-// renderedSQLiteType is the type SQLite's renderer would write for a
-// declaration, which is the side of the comparison the affinity is taken from.
-//
-// A type the catalog stored verbatim is written as it stands; anything else
-// goes through the canonical spelling, which is the rule that existed before
-// affinities were compared at all.
-func renderedSQLiteType(genCol schemamodel.Field) string {
-	// TypeRawSQL counts as the same fact, for the reason the SQLite renderer
-	// gives: a document carries a catalog's type as `sql("BOOLEAN")`, and both
-	// sides have to read that as the declaration or the comparison would ask
-	// about a type the renderer is not going to write.
-	if genCol.TypeIsDeclaredText || genCol.TypeRawSQL {
-		return genCol.Type
-	}
-	return normalize.SQLiteColumnType(genCol.Type)
 }
 
 // shouldReportSizedTypeChange reports a within-category change that the type

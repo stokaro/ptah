@@ -165,7 +165,7 @@ and a unit the provider cannot write stops the run with its reason.`,
 	dbcli.RefuseEmptyListEnv(flags, generateExcludeFlag, dbcli.OmittedExclude)
 	dbcli.RefuseEmptyListEnv(flags, generateIncludeFlag, dbcli.OmittedInclude)
 	dbcli.RegisterExternalSchemaOptInFlag(flags)
-	dbcli.RegisterTrustReplaySQLFlag(flags, new(bool))
+	dbcli.RegisterReplayFlags(flags, new(dbcli.ReplayFlags))
 	dbcli.RegisterMigrationsTableFlag(flags, new(string))
 	dbcli.RegisterRevisionTableFormatFlag(flags, new(string))
 	dbcli.RegisterShadowMigrationsEngineFlag(flags, new(string))
@@ -560,11 +560,13 @@ type generateVariables struct {
 	// devServerDisposable is what [devdocker.DisposableServerDeclared]
 	// resolved; only a --replay run reads it, for the dev database.
 	devServerDisposable bool
+	// replay is what the replay guard is asked for the databases of the run.
+	replay dbcli.ReplayFlags
 }
 
 // resolveGenerateVariables resolves them, and attaches to cmd's context the
-// answer --trust-replay-sql parsed, which its PTAH_TRUST_REPLAY_SQL binding has
-// already validated.
+// answers the replay flags parsed. The PTAH_TRUST_REPLAY_SQL binding of
+// --trust-replay-sql has already validated that variable.
 func resolveGenerateVariables(cmd *cobra.Command) (generateVariables, error) {
 	integrity, err := migrationintegrity.Resolve()
 	if err != nil {
@@ -574,12 +576,14 @@ func resolveGenerateVariables(cmd *cobra.Command) (generateVariables, error) {
 	if err != nil {
 		return generateVariables{}, err
 	}
-	trustReplaySQL, err := cmd.Flags().GetBool(dbcli.TrustReplaySQLFlagName)
+	replay, err := dbcli.ReplayFlagsOf(cmd)
 	if err != nil {
 		return generateVariables{}, err
 	}
-	dbcli.TrustReplaySQL(cmd, trustReplaySQL)
-	return generateVariables{integrity: integrity, devServerDisposable: disposable}, nil
+	if err := replay.Attach(cmd); err != nil {
+		return generateVariables{}, err
+	}
+	return generateVariables{integrity: integrity, devServerDisposable: disposable, replay: replay}, nil
 }
 
 // generateDatabases are the dev and shadow URLs a generate connects with.
@@ -766,6 +770,9 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if err := validateGenerateMode(cmd, projectCfg, devURL, dbURL); err != nil {
+		return err
+	}
+	if err := variables.replay.RequireDatabase(generateShadowDBFlag+" or --"+generateDevURLFlag, devURL, shadowDB); err != nil {
 		return err
 	}
 

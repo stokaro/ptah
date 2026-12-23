@@ -21,8 +21,10 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemavalidation"
+	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/modelast"
+	"ptah.run/internal/normalize"
 	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/planner/guards"
 	"ptah.run/internal/planner/schemaprecondition"
@@ -923,9 +925,13 @@ func rebuildSelectExpression(field schemamodel.Field) string {
 	return "IFNULL(" + quoted + ", " + backfill + ") AS " + quoted
 }
 
+// rebuildBackfillValue is the default the new table gives field, written as its
+// DEFAULT clause writes it, and "" where the column has none. A bare x is the
+// string 'x': copied as declared, SQLite reads it as the name of a column.
 func rebuildBackfillValue(field schemamodel.Field) string {
-	if value := strings.TrimSpace(field.Default); value != "" && !isNullLiteral(value) {
-		return value
+	field = schemaprep.EffectiveFieldForPlatform(field, DialectName)
+	if value := field.Default; (field.DefaultSet || strings.TrimSpace(value) != "") && !isNullLiteral(value) {
+		return defaultlit.ForAffinity(normalize.SQLiteAffinity(schemaprep.WrittenSQLiteType(field)), value)
 	}
 	if value := strings.TrimSpace(field.DefaultExpr); value != "" && !isNullLiteral(value) {
 		return value

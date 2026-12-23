@@ -170,6 +170,54 @@ func Typed(columnType, value string, quote func(string) string) string {
 	return quote(value)
 }
 
+// ForAffinity returns value in the form a SQLite column of affinity takes: a
+// value already written as a literal as it is, a number or a boolean bare on a
+// column that stores numbers, and any other value in quotes.
+//
+// Quoting everything hides most of its own damage, because SQLite converts on
+// the way in: a numeric-looking string on an INTEGER-affinity column becomes a
+// number, so `DEFAULT '7'` stores 7. `true` is not numeric-looking, so
+// `DEFAULT 'true'` stores the TEXT "true" on a column meant to hold 1.
+// Measured by inserting a row into two databases built from one HCL document,
+// one by the pinned Atlas community binary and one through ptah-compat:
+//
+//	pinned binary   active = 1        typeof = integer
+//	ptah-compat     active = 'true'   typeof = text
+//
+// so `WHERE active = 1` matched a row in the first and none in the second
+// (stokaro/ptah#2092). This is stokaro/ptah#2073 for the SQLite renderer.
+//
+// The decision is the column's AFFINITY rather than its declared name, because
+// affinity is what SQLite converts by: `BOOLEAN`, `INT` and `NUMERIC` all store
+// a number and all reach here under different spellings. A TEXT or BLOB
+// affinity keeps the quotes, which is where the characters ARE the value.
+//
+// A boolean literal becomes 1 or 0 rather than the keyword. SQLite has
+// understood `true` since 3.23, and the numbers are what the column holds
+// either way -- writing them keeps the DDL readable by an older SQLite than
+// Ptah otherwise requires.
+//
+// The renderer asks it of a DEFAULT clause and the planner of the value a table
+// rebuild copies in place of a null, so both write one default one way.
+func ForAffinity(affinity, value string) string {
+	trimmed := strings.TrimSpace(value)
+	if strings.HasPrefix(trimmed, "'") && strings.HasSuffix(trimmed, "'") {
+		return trimmed
+	}
+	if affinity != "TEXT" && affinity != "BLOB" {
+		switch strings.ToLower(trimmed) {
+		case "true":
+			return "1"
+		case "false":
+			return "0"
+		}
+		if IsPlainNumber(trimmed) {
+			return trimmed
+		}
+	}
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+}
+
 // bareLiteral answers with the unquoted spelling of a default whose column
 // type takes one, and reports whether the type does.
 //

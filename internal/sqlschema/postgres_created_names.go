@@ -207,8 +207,13 @@ func nameCreatedConstraints(
 // TABLE declares on the table, on a server whose own names differ by database. A name the
 // statement writes is taken wherever the statement writes it.
 func nameConstraintsForTheServer(database, base *schemamodel.Database, table schemamodel.Table, created createdRange, sourcePlatform string) {
-	names := statementNames(database, base, table, created)
 	constraints := database.Constraints[created.constraints:]
+	// The names below are read from every table read so far, which a table
+	// with nothing to name does not pay for.
+	if !slices.ContainsFunc(constraints, func(constraint schemamodel.Constraint) bool { return constraint.Name == "" }) {
+		return
+	}
+	names := statementNames(database, base, table, created)
 	for i := range constraints {
 		names.constraints.Claim(constraints[i].Name)
 		names.relations.Claim(constraints[i].Name)

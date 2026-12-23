@@ -578,6 +578,12 @@ as another is read as the type the server stores: MySQL and MariaDB store `BOOLE
 `BOOL` as `TINYINT`, so text declared `BOOLEAN` counts every value, and a decimal
 declared `BOOLEAN` is read as a decimal under an integer, since `1.50` reads `2`.
 
+ClickHouse's `JSON` keeps a document without its null values, so a column of another
+type declared `JSON` counts every value too: the `String` `{"a":null,"b":1}` reads
+`{"b":1}`. So does a `JSON` column whose new declaration skips a path or gives a path
+another type, since the server drops or converts that path in every stored document.
+See [JSON and Time columns](../../databases/clickhouse/#json-and-time-columns).
+
 A domain whose base type neither the database nor the declared schema holds, such as
 one in a schema the apply does not read, counts the same way. So does a domain named
 without its schema where the search path cannot say which one the server finds: the

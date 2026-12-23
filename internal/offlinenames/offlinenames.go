@@ -10,8 +10,9 @@
 package offlinenames
 
 import (
-	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/internal/descriptortable"
 )
 
 // Unanswered reports whether semantics leave every name to a catalog nobody
@@ -49,6 +50,11 @@ func IgnoresCatalog(semantics identifier.Semantics, dialect string) bool {
 // it too, so a role name a check would refuse is a name the server was asked
 // about.
 func RolesByCatalog(dialect string) bool {
-	described, _ := platform.Lookup(dialect)
-	return Unanswered(identifier.ForDialect(dialect)) && described.Names.Roles == ""
+	return Unanswered(identifier.ForDialect(dialect)) && !roleNamesRuled.Get(dialect)
 }
+
+// roleNamesRuled reports whether the descriptor states a rule of its own for a
+// role name.
+var roleNamesRuled = descriptortable.New(func(described descriptor.Dialect) bool {
+	return described.Names.Roles != ""
+})

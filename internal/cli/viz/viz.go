@@ -128,6 +128,7 @@ func run(cmd *cobra.Command, opts options) error {
 		ProjectEnv:      schemaSourceEnv,
 		EnvSelectorFlag: dbcli.SchemaSourceEnvSelectorFlag(cmd),
 		Dialect:         opts.dialect,
+		DialectAssumed:  !cmd.Flags().Changed(dialectFlag),
 		PlainHTTP:       opts.plainHTTP,
 		Vars:            declaredVars,
 	})

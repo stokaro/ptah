@@ -6,15 +6,22 @@ import (
 	"slices"
 	"strings"
 
-	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/descriptortable"
 )
 
 // ErrSecondKeyOverColumns is the refusal of a table that declares two primary
 // or unique keys over one ordered column list, on a server that holds one
 // ([descriptor.Dialect.SecondKeyRefusal]).
 var ErrSecondKeyOverColumns = errors.New("two keys claim the same columns")
+
+// secondKeyRefusals is the error each server answers to a second key over one
+// column list, empty where it takes one.
+var secondKeyRefusals = descriptortable.New(func(described descriptor.Dialect) string {
+	return described.SecondKeyRefusal
+})
 
 // ValidateKeyColumnLists refuses a database in which a table declares two
 // primary or unique keys over one ordered column list, where the server of
@@ -24,8 +31,8 @@ var ErrSecondKeyOverColumns = errors.New("two keys claim the same columns")
 // error the server answers. A dialect whose server takes a second key, and a
 // nil database, pass.
 func ValidateKeyColumnLists(database *schemamodel.Database, dialect string) error {
-	described, found := platform.Lookup(dialect)
-	if database == nil || !found || described.SecondKeyRefusal == "" {
+	refusal := secondKeyRefusals.Get(dialect)
+	if database == nil || refusal == "" {
 		return nil
 	}
 	semantics := identifier.ForDialect(dialect)
@@ -39,7 +46,7 @@ func ValidateKeyColumnLists(database *schemamodel.Database, dialect string) erro
 			list := strings.Join(columns, "\x00")
 			if first, taken := held[list]; taken {
 				return fmt.Errorf("%w: table %q declares %s and %s, both over (%s): %s",
-					ErrSecondKeyOverColumns, table.Name, first, key.label, strings.Join(key.columns, ", "), described.SecondKeyRefusal)
+					ErrSecondKeyOverColumns, table.Name, first, key.label, strings.Join(key.columns, ", "), refusal)
 			}
 			held[list] = key.label
 		}

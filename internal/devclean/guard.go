@@ -9,6 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/dbschema"
+	"ptah.run/internal/chreplayprofile"
 	"ptah.run/internal/devclean/replay"
 	"ptah.run/internal/devclean/replayguards"
 	"ptah.run/internal/devdocker"
@@ -34,6 +35,10 @@ type ReplayGuard struct {
 	// trustRemedy ends a refusal that trust would lift, when trustSQL is not
 	// set; see [NewDevReplayGuard].
 	trustRemedy string
+	// keepsProfile is set for a run that keeps settings of its user's profile,
+	// which is refused when it trusts its SQL; see
+	// [ReplayGuard.keepProfileRemedies].
+	keepsProfile bool
 	// guard is the replay guard of the connection's dialect, and nil for a
 	// dialect no engine guards.
 	guard replay.Guard
@@ -220,7 +225,20 @@ func guardFor(ctx context.Context, conn *dbschema.DatabaseConnection, guard *Rep
 	if owner, ok := conn.SchemaWriter().(replayGuardOwner); ok {
 		guard.guard = owner.ReplayGuard()
 	}
+	guard.keepProfileRemedies(ctx)
 	return guard.forSession(ctx, conn)
+}
+
+// keepProfileRemedies takes the trust remedy out of the guard's refusals for a
+// run that keeps settings of its user's profile ([chreplayprofile.Flag]). Such
+// a run is refused when it trusts its SQL, so the advice would lead from one
+// refusal to another. The server remedies stay: no refusal of the ClickHouse
+// guard ends with one.
+func (g *ReplayGuard) keepProfileRemedies(ctx context.Context) {
+	if !chreplayprofile.FromContext(ctx).Empty() {
+		g.trustRemedy = ""
+		g.keepsProfile = true
+	}
 }
 
 // forSession returns a copy of the guard that validates the statements a run
@@ -388,9 +406,12 @@ func (g *ReplayGuard) ValidateStatement(stmt string) error {
 	if err == nil {
 		return nil
 	}
-	if unsafe, ok := errors.AsType[*replay.Refusal](err); ok && g.baseline {
+	if unsafe, ok := errors.AsType[*replay.Refusal](err); ok && (g.baseline || g.keepsProfile) {
 		refusal := *unsafe
-		refusal.Baseline = true
+		refusal.Baseline = refusal.Baseline || g.baseline
+		if g.keepsProfile {
+			refusal.TrustRemedy = ""
+		}
 		err = &refusal
 	}
 	return g.withRemedy(stmt, err)

@@ -91,6 +91,10 @@ type Options struct {
 	Commands []schemasource.Command
 	// Dialect is an optional dialect hint used when parsing SQL schema files.
 	Dialect string
+	// DialectAssumed reports that Dialect is the command's own default, which
+	// the operator did not choose. A SQL source it cannot read is then refused
+	// with the dialects that can, as under an empty Dialect.
+	DialectAssumed bool
 	// NameFolding is how the target compares database and table names, as a
 	// connection read it; see [schemafile.Options.NameFolding].
 	NameFolding catalog.NameFolding
@@ -384,7 +388,9 @@ func (o Options) loadSchemaFiles(ctx context.Context, paths []string) ([]*schema
 		sqlSources = append(sqlSources, schemafile.Source{URL: path})
 	}
 	if sqlAt >= 0 {
-		db, err := schemafile.LoadSources(ctx, sqlSources, o.schemaFileOptions())
+		db, err := o.loadSQL(ctx, func(ctx context.Context, opts schemafile.Options) (*schemamodel.Database, error) {
+			return schemafile.LoadSources(ctx, sqlSources, opts)
+		})
 		if errors.Is(err, sqlext.ErrUndeclared) && len(otherNames) > 0 {
 			err = fmt.Errorf("%w; a %s SQL file changes only what the SQL files of the same load declare, not what %s declares",
 				err, o.Dialect, strings.Join(otherNames, ", "))
@@ -671,7 +677,19 @@ func (o Options) loadSchemaFile(ctx context.Context, schemaFile string) (*schema
 	// destination through that identical guard. absPath is a display and
 	// extension-check convenience above; it must not become the value the guard
 	// judges.
-	result, err := schemafile.LoadPath(ctx, schemaFile, o.schemaFileOptions())
+	read := func(ctx context.Context, opts schemafile.Options) (*schemamodel.Database, error) {
+		return schemafile.LoadPath(ctx, schemaFile, opts)
+	}
+	isSQL, err := isSQLSource(schemaFile)
+	if err != nil {
+		return nil, fmt.Errorf("error parsing schema file: %w", err)
+	}
+	var result *schemamodel.Database
+	if isSQL {
+		result, err = o.loadSQL(ctx, read)
+	} else {
+		result, err = read(ctx, o.schemaFileOptions())
+	}
 	if err != nil {
 		return nil, fmt.Errorf("error parsing schema file: %w", err)
 	}

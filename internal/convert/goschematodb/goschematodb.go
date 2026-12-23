@@ -132,7 +132,7 @@ func toDBSchemasOn(ctx context.Context, dbs []*schemamodel.Database, dialect str
 	lowered := make([]*schemamodel.Database, len(declared))
 	parts := make([]features.Part, len(declared))
 	for i := range declared {
-		db, out, err := describeDatabase(ctx, declared[i], prepared[i], dialect, runtime)
+		db, out, err := describeDatabase(ctx, declared[i], prepared[i], dialect, runtime, facts)
 		if err != nil {
 			return nil, err
 		}
@@ -161,7 +161,14 @@ func toDBSchemasOn(ctx context.Context, dbs []*schemamodel.Database, dialect str
 // it the way the target's reader would, every feature value still in its
 // desired representation. It returns the lowered database, whose feature values
 // the caller converts into the description's facet slots.
-func describeDatabase(ctx context.Context, db *schemamodel.Database, prepared []schemaprojection.TableCreation, dialect string, runtime Runtime) (*schemamodel.Database, *catalog.Database, error) {
+func describeDatabase(ctx context.Context, db *schemamodel.Database, prepared []schemaprojection.TableCreation, dialect string, runtime Runtime, facts ServerFacts) (*schemamodel.Database, *catalog.Database, error) {
+	// The target holds the values a field overrides for it, not the declared
+	// ones, and it reports a type apart from the attributes the type's text
+	// carries. The comparison reads the desired side the same way, by the same
+	// server facts.
+	effective := *db
+	effective.Fields = schemaprep.ComparedFields(db.Fields, dialect, facts.CharsetAliases, facts.CharsetDefaultCollations)
+	db = &effective
 	// A document converted to stand for a database holds what the target's
 	// reader would report, such as the unique index YDB holds for a UNIQUE
 	// constraint. No database is read, so nothing is adopted from one.
@@ -363,8 +370,9 @@ func toDBColumn(field schemamodel.Field, ordinal int, literalAsRead func(columnT
 		// a catalog would report, and the comparison reads it so rather than
 		// as a portable name to map. Without it, a comparison of two SQL
 		// Server files under ptah-compat mapped the current side's varchar(20)
-		// to nvarchar(20) and planned nothing for a change to nvarchar(20).
-		TypeIsDeclaredText: field.TypeIsDeclaredText,
+		// to nvarchar(20) and planned nothing for a change to nvarchar(20). A type
+		// written as raw SQL is in the engine's words too.
+		TypeIsDeclaredText: field.TypeIsDeclaredText || field.TypeRawSQL,
 		IsNullable:         nullable,
 		// A description's own name for the NOT NULL, so a comparison between
 		// two descriptions sees it the way it sees one read from a catalog.

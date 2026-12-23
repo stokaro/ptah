@@ -5,12 +5,13 @@ import (
 	"strings"
 
 	"ptah.run/core/objectidentity"
-	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/defaultlit"
+	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/tableref"
 )
 
@@ -89,12 +90,12 @@ func validateRelativeTimeDomainDefaults(dialect string, database *schemamodel.Da
 // relativeTimeLiterals returns the relative time literals the dialect's
 // descriptor names, or none for a dialect it does not know.
 func relativeTimeLiterals(dialect string) []string {
-	described, ok := platform.Lookup(dialect)
-	if !ok {
-		return nil
-	}
-	return described.Grammar.Columns.RelativeTimeLiterals
+	return relativeTimeLiteralsOf.Get(dialect)
 }
+
+var relativeTimeLiteralsOf = descriptortable.New(func(described descriptor.Dialect) []string {
+	return described.Grammar.Columns.RelativeTimeLiterals
+})
 
 // sqlLiteral writes a literal default as SQL: as it is where it already reads
 // as a SQL literal, and quoted as a string otherwise.

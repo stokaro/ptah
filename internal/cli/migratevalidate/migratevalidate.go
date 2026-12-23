@@ -52,21 +52,15 @@ var (
 // bytes match the sum they carry" — with no spelling that does not also execute
 // or roll back migrations.
 func NewMigrateValidateCommand() *cobra.Command {
-	var trusted bool
-	src := &source{
-		registryBacked: true,
-		trustReplaySQL: func(cmd *cobra.Command) error {
-			dbcli.TrustReplaySQL(cmd, trusted)
-			return nil
-		},
-	}
+	src := &source{registryBacked: true}
+	src.attachReplay = func(cmd *cobra.Command) error { return src.replay.Attach(cmd) }
 	cmd := newMigrateValidateCommand(
 		src,
 		runNativeValidate,
 		"Local directory, or an oci://, s3://, gs:// or azureblob:// reference containing migration files",
 	)
 	dbcli.RegisterPlainHTTPFlag(cmd.Flags(), &src.plainHTTP)
-	dbcli.RegisterTrustReplaySQLFlag(cmd.Flags(), &trusted)
+	dbcli.RegisterReplayFlags(cmd.Flags(), &src.replay)
 	cmd.Flags().StringVar(&src.txModeFlag, txModeFlag, string(migrator.MigrationTxModeFile),
 		"Transaction mode of the migrations up run the --dev-url replay answers for: file, all, or none. "+
 			"The replay refuses and runs each file as that run does")
@@ -105,7 +99,7 @@ const (
 // validation replays a file a transaction refuses without one, and this verb
 // answers as it does.
 func NewAtlasMigrateValidateCommand() *cobra.Command {
-	src := &source{trustReplaySQL: dbcli.TrustReplaySQLDeclared}
+	src := &source{attachReplay: dbcli.TrustReplaySQLDeclared}
 	return newMigrateValidateCommand(src, runAtlasValidate, "Directory containing migration files")
 }
 
@@ -123,10 +117,13 @@ type source struct {
 	// devServerDisposable is what [devdocker.DisposableServerDeclared]
 	// resolved for this run.
 	devServerDisposable bool
-	// trustReplaySQL resolves whether the run trusts the SQL it replays on
+	// attachReplay resolves whether the run trusts the SQL it replays on
 	// --dev-url: the native verb reads --trust-replay-sql, and the
 	// compatibility verb, which takes no flag for it, PTAH_TRUST_REPLAY_SQL.
-	trustReplaySQL func(*cobra.Command) error
+	attachReplay func(*cobra.Command) error
+	// replay is what the native verb's replay flags parsed. The compatibility
+	// verb takes none of them.
+	replay dbcli.ReplayFlags
 	// txModeFlag is the native verb's --tx-mode as written, and txMode what it
 	// resolved to, with migration.tx_mode in the project config under it. The
 	// compatibility verb takes no such flag and leaves txMode empty, which
@@ -208,7 +205,7 @@ Run it in CI to guarantee already-committed migrations are never changed.`,
 				return cmdutil.Fail(cmd, err)
 			}
 			src.devServerDisposable = disposable
-			if err := src.trustReplaySQL(cmd); err != nil {
+			if err := src.attachReplay(cmd); err != nil {
 				return cmdutil.Fail(cmd, err)
 			}
 			return run(cmd, src)
@@ -258,6 +255,9 @@ func resolveRunSettings(cmd *cobra.Command, src *source) error {
 	src.dir = dbcli.EffectiveString(cmd, dirFlag, src.dir, projectCfg.StringValue(projectconfig.StringMigrationDir))
 	src.dirFormat = dbcli.EffectiveString(cmd, dirFormatFlag, src.dirFormat, projectCfg.StringValue(projectconfig.StringMigrationFormat))
 	src.devURL = dbcli.EffectiveString(cmd, devURLFlag, src.devURL, projectCfg.StringValue(projectconfig.StringDevURL))
+	if err := src.replay.RequireDatabase(devURLFlag, src.devURL); err != nil {
+		return err
+	}
 	txMode, err := migrateflags.ParseMigrationTxMode(dbcli.EffectiveString(
 		cmd, txModeFlag, src.txModeFlag, projectCfg.StringValue(projectconfig.StringMigrationTxMode)))
 	if err != nil {

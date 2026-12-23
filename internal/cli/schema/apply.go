@@ -100,9 +100,9 @@ type schemaApplyOptions struct {
 	// devServerDisposable is what [devdocker.DisposableServerDeclared]
 	// resolved for this run.
 	devServerDisposable bool
-	// trustReplaySQL is --trust-replay-sql: the run trusts the SQL it loads,
+	// replay is what the replay guard is asked for the SQL the run loads,
 	// replays and rehearses on the dev database.
-	trustReplaySQL bool
+	replay dbcli.ReplayFlags
 	// desiredFor loads the desired schema from --root-dir and --schema-file
 	// again, bound to another database; see
 	// [atlasschema.ApplyRuntimeOptions.DesiredFor].
@@ -281,7 +281,7 @@ cannot be combined with --edit.`,
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	dbcli.RegisterConfigFlag(flags, &opts.configPath)
 	dbcli.RegisterEnvFlag(flags, &opts.envName)
-	dbcli.RegisterTrustReplaySQLFlag(flags, &opts.trustReplaySQL)
+	dbcli.RegisterReplayFlags(flags, &opts.replay)
 	dbcli.RegisterActorFlag(flags, &opts.actor, applyLogName)
 	dbcli.RegisterActorOriginFlag(flags, &opts.actorOrigin, applyLogName)
 	dbcli.RegisterRunReferenceFlag(flags, &opts.runReference, applyLogName)
@@ -507,7 +507,9 @@ func applySchema(
 		return "", err
 	}
 	opts.devServerDisposable = devServerDisposable
-	dbcli.TrustReplaySQL(cmd, opts.trustReplaySQL)
+	if err := opts.replay.Attach(cmd); err != nil {
+		return "", err
+	}
 	opts.runtime, err = engineruntime.Resolve(cmd.Context())
 	if err != nil {
 		return "", err
@@ -542,6 +544,9 @@ func applySchema(
 		opts.devURL,
 		projectCfg.StringValue(projectconfig.StringDevURL),
 	)
+	if err := opts.replay.RequireDatabase(applyDevURLFlag, opts.devURL); err != nil {
+		return "", err
+	}
 	if strings.TrimSpace(opts.dbURL) == "" {
 		return "", dbcli.MissingProjectValue(projectCfg, fmt.Errorf("database URL is required"))
 	}

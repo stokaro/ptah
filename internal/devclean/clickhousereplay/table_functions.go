@@ -151,6 +151,7 @@ func refuseExternalTableFunction(tokens []lexer.Token) error {
 		Operation: name + " table function",
 		Reason: "it reads or writes through the dev server to a place outside it, a URL, an object store, a file, " +
 			"a program or another server, while the history replays",
-		Remedy: "read from a table of the dev database instead, or replay on a run that trusts its SQL",
+		Remedy:      "read from a table of the dev database instead",
+		TrustRemedy: ", or replay on a run that trusts its SQL",
 	}
 }

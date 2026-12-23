@@ -71,6 +71,32 @@ func TestRender_ATypeWithSpacesReadsBack(t *testing.T) {
 	c.Assert(parsed.Fields[0].Nullable, qt.IsFalse)
 }
 
+// TestRender_AComposedTypeReadsBack writes a type whose arguments hold a type
+// or quoted text as one quoted name. Written bare, the first closing
+// parenthesis ends the type and the rest of the line is a syntax error, and
+// the quotes of a time zone are lost.
+func TestRender_AComposedTypeReadsBack(t *testing.T) {
+	for _, declared := range []string{
+		"LowCardinality(Nullable(String))", "DateTime('UTC')", "JSON(`a.b` UInt32)", "Decimal(10,2)", "Array(String)",
+	} {
+		t.Run(declared, func(t *testing.T) {
+			c := qt.New(t)
+			db := &schemamodel.Database{
+				Tables: []schemamodel.Table{{StructName: "Event", Name: "events"}},
+				Fields: []schemamodel.Field{{StructName: "Event", Name: "v", Type: declared}},
+			}
+
+			result, err := renderDBML(c, db, dbmlrender.Options{})
+			c.Assert(err, qt.IsNil)
+			parsed, err := dbmlparse.Parse(result.DBML, dbmlparse.Options{})
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", result.DBML))
+			c.Assert(parsed.Fields, qt.HasLen, 1)
+			c.Assert(parsed.Fields[0].Type, qt.Equals, declared)
+		})
+	}
+}
+
 // TestRender_IsByteDeterministic is the canonical-output contract.
 //
 // Two renders of one schema have to be the same bytes, and the schema is fed in

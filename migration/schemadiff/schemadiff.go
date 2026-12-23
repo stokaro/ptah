@@ -865,24 +865,29 @@ type selectionRuntime interface {
 // kind of dialect, as its descriptor states it. A dialect no descriptor claims,
 // such as the empty one of a comparison of two files, states no list.
 func targetAllPrivileges(dialect string) descriptor.AllPrivileges {
-	target, _ := platform.Lookup(dialect)
-	return target.AllPrivileges
+	return allPrivileges.Get(dialect)
 }
+
+var allPrivileges = descriptortable.New(func(described descriptor.Dialect) descriptor.AllPrivileges {
+	return described.AllPrivileges
+})
 
 // routineNamesFold reports whether dialect compares a routine name without
 // case; see [descriptor.Comparison.RoutineNamesFold].
 func routineNamesFold(dialect string) bool {
-	target, _ := platform.Lookup(dialect)
-	return target.Comparison.RoutineNamesFold
+	return comparisons.Get(dialect).RoutineNamesFold
 }
 
 // routineKindsApart reports whether dialect holds a function and a procedure
 // of one name as two routines, which its grants name by kind and name alone;
 // see [descriptor.StatementGrammar.RoutineGrantsByName].
 func routineKindsApart(dialect string) bool {
-	target, _ := platform.Lookup(dialect)
-	return target.Grammar.Statements.RoutineGrantsByName
+	return routineGrantsByName.Get(dialect)
 }
+
+var routineGrantsByName = descriptortable.New(func(described descriptor.Dialect) bool {
+	return described.Grammar.Statements.RoutineGrantsByName
+})
 
 // grantObjectNames reads the owner's object a grant names through the
 // selections of runtime, and names none for a runtime without them.
@@ -926,6 +931,7 @@ func targetComparisonInputs(
 	if err != nil {
 		return targetInputs{}, err
 	}
+	desired = withComparedFields(desired, database, selected.Name())
 	rules, err := runtime.ComparisonRules(selected.Name())
 	if err != nil {
 		return targetInputs{}, err
@@ -956,6 +962,24 @@ func targetComparisonInputs(
 		}
 	}
 	return inputs, nil
+}
+
+// withComparedFields returns desired with each field as the catalog reports the
+// column it builds ([schemaprep.ComparedFields]), by the character sets a read
+// of database reports. Every part of a comparison reads the one answer: a type
+// read apart in the comparison of a column alone left the CHECK of a JSON NOT
+// NULL column and the UNIQUE key of a SERIAL one to be dropped.
+func withComparedFields(desired *schemamodel.Database, database *catalog.Database, dialect string) *schemamodel.Database {
+	if desired == nil {
+		return nil
+	}
+	var aliases, defaults map[string]string
+	if database != nil {
+		aliases, defaults = database.CharsetAliases, database.CharsetDefaultCollations
+	}
+	effective := *desired
+	effective.Fields = schemaprep.ComparedFields(desired.Fields, dialect, aliases, defaults)
+	return &effective
 }
 
 // restoreAuthored puts the declared values of views, materialized views,

@@ -723,6 +723,7 @@ Read the columns as follows.
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
+| `--retain-clickhouse-profile-setting` | `stringSlice` | `[]` | — | — |
 | `--revision-format` | `string` | `ptah` | `PTAH_REVISION_FORMAT` | — |
 | `--root-dir` | `string` | `./` | `PTAH_ROOT_DIR` | — |
 | `--schemas` | `string` | — | `PTAH_SCHEMAS` | — |
@@ -753,7 +754,7 @@ Read the columns as follows.
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
 | `--qualifier` | `string` | — | `PTAH_QUALIFIER` | — |
-| `--retain-clickhouse-profile-setting` | `stringArray` | `[]` | — | — |
+| `--retain-clickhouse-profile-setting` | `stringSlice` | `[]` | — | — |
 | `--schemas` | `string` | — | `PTAH_SCHEMAS` | — |
 | `--shadow-db` | `string` | — | `PTAH_SHADOW_DB` | — |
 | `--trust-replay-sql` | `bool` | `false` | `PTAH_TRUST_REPLAY_SQL` | — |
@@ -837,6 +838,7 @@ Read the columns as follows.
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
+| `--retain-clickhouse-profile-setting` | `stringSlice` | `[]` | — | — |
 | `--revision-format` | `string` | `ptah` | `PTAH_REVISION_FORMAT` | — |
 | `--run-reference` | `string` | — | `PTAH_RUN_REFERENCE` | — |
 | `--runner` | `string` | `ptah` | `PTAH_RUNNER` | — |
@@ -878,6 +880,7 @@ Read the columns as follows.
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
+| `--retain-clickhouse-profile-setting` | `stringSlice` | `[]` | — | — |
 | `--revision-format` | `string` | `ptah` | `PTAH_REVISION_FORMAT` | — |
 | `--shadow-db` | `string` | — | `PTAH_SHADOW_DB` | — |
 | `--trust-replay-sql` | `bool` | `false` | `PTAH_TRUST_REPLAY_SQL` | — |
@@ -944,6 +947,7 @@ Read the columns as follows.
 | `--recreate-moved-tables` | `bool` | `false` | — | — |
 | `--replay` | `bool` | `false` | `PTAH_REPLAY` | — |
 | `--report` | `string` | — | `PTAH_REPORT` | — |
+| `--retain-clickhouse-profile-setting` | `stringSlice` | `[]` | — | — |
 | `--revision-format` | `string` | `ptah` | `PTAH_REVISION_FORMAT` | — |
 | `--root-dir` | `stringArray` | `[]` | `PTAH_ROOT_DIR` | — |
 | `--rotate-secret` | `stringArray` | `[]` | — | — |
@@ -1017,6 +1021,7 @@ Read the columns as follows.
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
+| `--retain-clickhouse-profile-setting` | `stringSlice` | `[]` | — | — |
 | `--revision-format` | `string` | `ptah` | `PTAH_REVISION_FORMAT` | — |
 | `--runner` | `string` | `ptah` | `PTAH_RUNNER` | — |
 | `--server-version` | `string` | — | `PTAH_SERVER_VERSION` | — |
@@ -1427,6 +1432,7 @@ Read the columns as follows.
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
+| `--retain-clickhouse-profile-setting` | `stringSlice` | `[]` | — | — |
 | `--revision-format` | `string` | `ptah` | `PTAH_REVISION_FORMAT` | — |
 | `--run-reference` | `string` | — | `PTAH_RUN_REFERENCE` | — |
 | `--runner` | `string` | `ptah` | `PTAH_RUNNER` | — |
@@ -1460,6 +1466,7 @@ Read the columns as follows.
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
+| `--retain-clickhouse-profile-setting` | `stringSlice` | `[]` | — | — |
 | `--runner` | `string` | `ptah` | `PTAH_RUNNER` | — |
 | `--trust-replay-sql` | `bool` | `false` | `PTAH_TRUST_REPLAY_SQL` | — |
 | `--tx-mode` | `string` | `file` | `PTAH_TX_MODE` | — |
@@ -1703,6 +1710,7 @@ Read the columns as follows.
 | `--provider-exchanges` | `string` | — | — | — |
 | `--recreate-moved-tables` | `bool` | `false` | — | — |
 | `--require-approval` | `bool` | `false` | `PTAH_REQUIRE_APPROVAL` | — |
+| `--retain-clickhouse-profile-setting` | `stringSlice` | `[]` | — | — |
 | `--root-dir` | `stringArray` | `[]` | `PTAH_ROOT_DIR` | — |
 | `--rotate-secret` | `stringArray` | `[]` | — | — |
 | `--run-reference` | `string` | — | `PTAH_RUN_REFERENCE` | — |
@@ -1780,6 +1788,7 @@ Read the columns as follows.
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
 | `--recreate-moved-tables` | `bool` | `false` | — | — |
+| `--retain-clickhouse-profile-setting` | `stringSlice` | `[]` | — | — |
 | `--rotate-secret` | `stringArray` | `[]` | — | — |
 | `--schemas` | `string` | — | `PTAH_SCHEMAS` | — |
 | `--server-version` | `string` | — | `PTAH_SERVER_VERSION` | — |
@@ -1888,6 +1897,7 @@ Read the columns as follows.
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
+| `--retain-clickhouse-profile-setting` | `stringSlice` | `[]` | — | — |
 | `--schema-file` | `stringArray` | `[]` | `PTAH_SCHEMA_FILE` | — |
 | `--schemas` | `string` | — | `PTAH_SCHEMAS` | — |
 | `--split` | `string` | — | `PTAH_SPLIT` | — |

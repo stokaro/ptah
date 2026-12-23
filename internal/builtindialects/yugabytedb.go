@@ -169,6 +169,7 @@ func yugabyteDB() descriptor.Dialect {
 		Rounding: postgresRounding,
 		// Comparison: what comparing a declaration with a catalog reads.
 		Comparison: descriptor.Comparison{
+			TypeAttributes: descriptor.TypeAttributes{Nullability: true},
 			// A bare name folds to lower case and a quoted one keeps its case,
 			// as on PostgreSQL.
 			QuotedNamesKeepCase: true,

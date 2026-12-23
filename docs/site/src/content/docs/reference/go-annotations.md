@@ -68,6 +68,25 @@ space-separated `key="value"` attributes.
   `platform.<dialect>.<attribute>="..."` pairs that override the base
   attribute for one dialect, for example
   `platform.mysql.type="JSON" platform.mariadb.type="LONGTEXT"`.
+  Rendering, comparison and planning for that dialect all read the overridden
+  value. A type may carry column attributes, as
+  `platform.mysql.type="INT AUTO_INCREMENT"` does. The column is built from the
+  whole text, and compared as the type and the attribute for `NOT NULL` and `NULL` on every
+  built-in dialect except ClickHouse and Oracle, for `COLLATE` on MySQL, MariaDB,
+  PostgreSQL, SQL Server and SQLite, for `AUTO_INCREMENT` and `CHARACTER SET` on
+  MySQL and MariaDB, for `IDENTITY` on SQL Server, and for `GENERATED ... AS
+  IDENTITY` on PostgreSQL and CockroachDB. A changed attribute is planned as a
+  change of that attribute. A `CHARACTER SET` without `COLLATE` stands for the
+  default collation of that character set. MySQL and MariaDB refuse a `COLLATE`
+  that belongs to another character set. The seed of an `IDENTITY` and the options
+  of `AS IDENTITY` are written with a new column and are not compared. A type name
+  with arguments is still the portable one, so `VARCHAR(20) NOT NULL` is an
+  `NVARCHAR(20)` column on SQL Server and a `TEXT` column on SQLite. `SERIAL` as
+  the type of a MySQL or MariaDB override is the server's own, a `BIGINT UNSIGNED
+  NOT NULL AUTO_INCREMENT UNIQUE`. A type with anything else behind it,
+  such as `DEFAULT` or `CHECK`, is compared as its whole text, so every later run
+  plans a change of the column. Give those their own attribute, as
+  `platform.postgres.default` does.
   For index settings owned by a provider, these pairs declare source properties.
   A selected provider decodes its keys into typed settings and refuses competing
   common and scoped declarations of the same property.

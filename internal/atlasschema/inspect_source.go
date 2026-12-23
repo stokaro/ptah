@@ -807,7 +807,7 @@ func devMaterializableSchema(ctx context.Context,
 		desired.Roles,
 		slices.Concat(devSchema.Roles, devSchema.RolesOutOfScope),
 	)
-	if err := devclean.RefuseUnconfinedRoles(devConn.Info(), roleNames(create)); err != nil {
+	if err := devclean.RefuseUnconfinedRoles(ctx, devConn.Info(), roleNames(create)); err != nil {
 		return nil, fmt.Errorf("materialize schema on dev database: %w", err)
 	}
 	if len(alreadyOnServer) == 0 {

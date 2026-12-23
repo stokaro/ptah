@@ -17,8 +17,8 @@ import (
 type Mapping struct {
 	// Type is the ClickHouse type expression the renderer writes.
 	Type string
-	// JSON is set when the declaration was JSON or JSONB, which ClickHouse
-	// stores as a String.
+	// JSON is set when the declaration was the portable JSON or JSONB, which
+	// the renderer writes as String.
 	JSON bool
 	// Unrecognized is set when the declaration named no known SQL type and does
 	// not look like a native ClickHouse one, so it was passed through verbatim.
@@ -91,12 +91,21 @@ func Map(t string) (Mapping, error) {
 	case "TIMESTAMP", "DATETIME", "TIMESTAMP WITHOUT TIME ZONE":
 		return Mapping{Type: "DateTime64(3)"}, nil
 	case "TIME":
-		// ClickHouse has no plain TIME type; surface this rather than silently
-		// pick something lossy.
-		return Mapping{}, fmt.Errorf("clickhouse: TIME has no direct equivalent; map to String or DateTime64 explicitly via platform.clickhouse.type")
+		// 24.10 stores a column declared TIME as Int64, and has no type for a
+		// time of day; surface this rather than silently pick something lossy.
+		return Mapping{}, fmt.Errorf("clickhouse: TIME has no equivalent on every ClickHouse release Ptah supports; " +
+			"name the type to use in platform.clickhouse.type, such as Time, String or DateTime64(3)")
 	case "JSON", "JSONB":
-		// Treat JSON as a String; ClickHouse's native JSON type is still
-		// experimental. Users who want it can override via platform.clickhouse.type.
+		// A JSON type with arguments is ClickHouse's own: no other engine
+		// takes any, and String would lose them.
+		if base == "JSON" && params != "" {
+			return Mapping{Type: strings.TrimSpace(t)}, nil
+		}
+		// The portable JSON is a String, which holds a document as it was
+		// written. ClickHouse's JSON does not: it drops the order of the keys
+		// and stores each path in a column of its own. A source that names
+		// ClickHouse's type never reaches this map; see
+		// descriptor.Preparation.OwnTypeNames.
 		return Mapping{Type: "String", JSON: true}, nil
 	}
 
@@ -137,17 +146,17 @@ func looksNative(t string) bool {
 // where ClickHouse makes Decimal(10, 0). The portable spellings INT8, DATETIME
 // and DECIMAL keep their mapping.
 //
-// JSON is left out on purpose: the map writes a declared JSON as String, and
-// ClickHouse's own JSON type is opted into through platform.clickhouse.type.
-// Time and Time64 are left out because 24.10 reads TIME as an alias of Int64
-// and 26.9 as a type of its own, and the map refuses TIME on every line.
+// JSON and Time are left out on purpose, because each is a portable name too:
+// the map writes a declared JSON as String and refuses TIME. The ClickHouse
+// descriptor lists both in Preparation.OwnTypeNames, so a ClickHouse SQL file
+// and platform.clickhouse.type name ClickHouse's own type with them.
 var nativeFamilies = map[string]bool{
 	"AggregateFunction": true, "Array": true, "BFloat16": true, "Bool": true,
 	"Date": true, "Date32": true, "DateTime": true, "DateTime32": true, "DateTime64": true,
-	"Decimal": true, "Decimal32": true, "Decimal64": true, "Decimal128": true, "Decimal256": true,
+	"Decimal": true, "Decimal32": true, "Decimal64": true, "Decimal128": true, "Decimal256": true, "Decimal512": true,
 	"Dynamic": true, "Enum": true, "Enum8": true, "Enum16": true, "FixedString": true,
 	"Float32": true, "Float64": true, "Geometry": true,
-	"Int8": true, "Int16": true, "Int32": true, "Int64": true, "Int128": true, "Int256": true,
+	"Int8": true, "Int16": true, "Int32": true, "Int64": true, "Int128": true, "Int256": true, "Int512": true,
 	"IntervalDay": true, "IntervalHour": true, "IntervalMicrosecond": true,
 	"IntervalMillisecond": true, "IntervalMinute": true, "IntervalMonth": true,
 	"IntervalNanosecond": true, "IntervalQuarter": true, "IntervalSecond": true,
@@ -155,9 +164,9 @@ var nativeFamilies = map[string]bool{
 	"LineString": true, "LowCardinality": true, "Map": true, "MultiLineString": true,
 	"MultiPoint": true, "MultiPolygon": true, "Nested": true, "Nothing": true,
 	"Nullable": true, "Object": true, "Point": true, "Polygon": true, "QBit": true,
-	"Ring": true, "SimpleAggregateFunction": true, "String": true, "Tuple": true,
+	"Ring": true, "SimpleAggregateFunction": true, "String": true, "Time64": true, "Tuple": true,
 	"UInt8": true, "UInt16": true, "UInt32": true, "UInt64": true, "UInt128": true,
-	"UInt256": true, "UUID": true, "Variant": true,
+	"UInt256": true, "UInt512": true, "UUID": true, "Variant": true,
 }
 
 // familyName is the type name before its parameter list, as written.

@@ -108,7 +108,7 @@ migration nobody asked for.
 
 ### Compared fields a change of which plans nothing
 
-60 known gaps: a conversion or the comparison drops each one on the dialects named.
+58 known gaps: a conversion or the comparison drops each one on the dialects named.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -129,16 +129,14 @@ migration nobody asked for.
 | `schemamodel.Constraint.Facets` | `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Constraint.UsingMethod` | `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Database.Schemas` | `clickhouse`, `mariadb`, `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.EmbeddedField.Overrides` | `mysql` | both | goschematodb drops it: the catalog is the same with and without it |
 | `schemamodel.EmbeddedField.Type` | `sqlite` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Field.Facets` | `mariadb`, `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Field.GeneratedExpression` | `oracle` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Field.IdentityIncrement` | `sqlserver` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Field.IdentityOptions` | `cockroachdb`, `oracle`, `postgres`, `yugabytedb` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Field.IdentityStart` | `sqlserver` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Field.Overrides` | `mysql` | both | goschematodb drops it: the catalog is the same with and without it |
-| `schemamodel.Field.TypeIsDeclaredText` | `clickhouse`, `sqlite`, `sqlserver` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Field.TypeRawSQL` | `clickhouse`, `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
+| `schemamodel.Field.TypeIsDeclaredText` | `clickhouse`, `sqlite` | both | both conversions carry it, and the comparison plans nothing when it changes |
+| `schemamodel.Field.TypeRawSQL` | `clickhouse` | both | goschematodb drops it: the catalog is the same with and without it |
 | `schemamodel.Function.Dialects` | `clickhouse`, `sqlite` | both | goschematodb drops it: the catalog is the same with and without it |
 | `schemamodel.Function.Dialects` | `oracle` | to-catalog | goschematodb drops it: the catalog is the same with and without it |
 | `schemamodel.Function.Dialects` | `cockroachdb`, `mariadb`, `mysql`, `postgres`, `sqlserver`, `yugabytedb` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |

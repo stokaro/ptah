@@ -9,16 +9,23 @@ import (
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/objectidentity"
-	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/offlinenames"
 	"ptah.run/internal/tableref"
 	"ptah.run/migration/internal/generatedschema"
 )
+
+// sharedNamespaces is the [descriptor.Comparison.SharedObjectNamespace] of each
+// dialect.
+var sharedNamespaces = descriptortable.New(func(described descriptor.Dialect) descriptor.ObjectNamespace {
+	return described.Comparison.SharedObjectNamespace
+})
 
 // ValidateCoverage rejects catalog-resolved snapshots that omit a candidate.
 func ValidateCoverage(
@@ -355,8 +362,7 @@ func (k kindedName) phrase() string {
 //
 // [descriptor.Comparison.SharedObjectNamespace]: ptah.run/core/platform/descriptor.Comparison
 func validateSharedNamespace(desired *schemamodel.Database, dialect string, semantics identifier.Semantics) error {
-	described, _ := platform.Lookup(dialect)
-	namespace := described.Comparison.SharedObjectNamespace
+	namespace := sharedNamespaces.Get(dialect)
 	rules := semantics
 	semantics = indexscope.ConflictSemantics(semantics)
 	var objects []kindedName

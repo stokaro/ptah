@@ -21,7 +21,7 @@ func TestType_HappyPath(t *testing.T) {
 		{name: "a type that admits NULL", column: ast.ColumnNode{Name: "s", Type: "LowCardinality(Nullable(String))", Nullable: true}, want: chcolumn.Mapping{Type: "LowCardinality(Nullable(String))"}},
 		{name: "declared text", column: ast.ColumnNode{Name: "d", Type: " DateTime ", TypeIsDeclaredText: true}, want: chcolumn.Mapping{Type: "DateTime"}},
 		{name: "JSON", column: ast.ColumnNode{Name: "j", Type: "JSONB", Nullable: true}, want: chcolumn.Mapping{
-			Type: "Nullable(String)", Notice: "mapped JSON → Nullable(String); override via platform.clickhouse.type=JSON if you want experimental native JSON",
+			Type: "Nullable(String)", Notice: "mapped JSON → Nullable(String); set platform.clickhouse.type=JSON for ClickHouse's own JSON type",
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -50,7 +50,7 @@ func TestKeyType(t *testing.T) {
 	}{
 		{name: "nullable", column: ast.ColumnNode{Name: "n", Type: "INTEGER", Nullable: true}, want: chcolumn.Mapping{Type: "Int32"}},
 		{name: "JSON", column: ast.ColumnNode{Name: "j", Type: "JSON", Nullable: true}, want: chcolumn.Mapping{
-			Type: "String", Notice: "mapped JSON → String; override via platform.clickhouse.type=JSON if you want experimental native JSON",
+			Type: "String", Notice: "mapped JSON → String; set platform.clickhouse.type=JSON for ClickHouse's own JSON type",
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

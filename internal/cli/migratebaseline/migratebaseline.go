@@ -56,7 +56,7 @@ type options struct {
 	force               bool
 	dryRun              bool
 	shadowDB            string
-	trustReplaySQL      bool
+	replay              dbcli.ReplayFlags
 	rootDir             string
 	dirFormat           string
 	atlasEnv            string
@@ -111,7 +111,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.BoolVar(&opts.force, forceFlag, false, "Proceed despite existing migration metadata or verification drift")
 	flags.BoolVar(&opts.dryRun, dryRunFlag, false, "Show the metadata rows that would be inserted without writing them")
 	flags.StringVar(&opts.shadowDB, shadowDBFlag, "", "Disposable shadow database URL used to verify baselined migrations reproduce the target schema")
-	dbcli.RegisterShadowTrustReplaySQLFlag(flags, &opts.trustReplaySQL)
+	dbcli.RegisterShadowReplayFlags(flags, &opts.replay)
 	flags.StringVar(&opts.rootDir, rootDirFlag, "./", "Directory of the Ptah-annotated Go entities the target is compared with when --shadow-db is not set; "+
 		"a run whose entities declare no object is refused")
 	flags.StringVar(&opts.dirFormat, dirFormatFlag, string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
@@ -134,8 +134,14 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 }
 
 func migrateBaselineCommand(cmd *cobra.Command, _ []string, opts *options) error {
-	// First, because it attaches trust to the context every later step reads.
-	dbcli.TrustReplaySQL(cmd, opts.trustReplaySQL)
+	// First, because it attaches the replay answers to the context every later
+	// step reads.
+	if err := opts.replay.Attach(cmd); err != nil {
+		return err
+	}
+	if err := opts.replay.RequireDatabase(shadowDBFlag, opts.shadowDB); err != nil {
+		return err
+	}
 	ctx := cmd.Context()
 	integrityPolicy, err := migrationintegrity.Resolve()
 	if err != nil {

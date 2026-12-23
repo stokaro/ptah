@@ -3,14 +3,18 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
 	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
 
+	"ptah.run/engine/builtin"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
+	"ptah.run/migration/generator"
 )
 
 func TestClickHouseCheckpointRetainsSelectedProfileSettings_HappyPath(t *testing.T) {
@@ -30,7 +34,7 @@ func TestClickHouseCheckpointRetainsSelectedProfileSettings_HappyPath(t *testing
 	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
 		slices.Concat(args, []string{"--shadow-db", account}, flag)...)
 	c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
-	c.Assert(got.Stderr, qt.Contains, `ClickHouse checkpoint retained profile settings: http_send_timeout = "180"`)
+	c.Assert(got.Stderr, qt.Contains, `warning: the ClickHouse replay keeps settings of its user's profile: http_send_timeout = "180"`)
 	c.Assert(got.Stdout, qt.Contains, "ADD INDEX `s_bf`")
 
 	override := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
@@ -50,6 +54,50 @@ func TestClickHouseCheckpointRetainsSelectedProfileSettings_HappyPath(t *testing
 	c.Assert(catalogReadBack(c, adminURL, []string{
 		"SELECT name FROM system.tables WHERE database = '" + database + "'",
 	}), qt.DeepEquals, [][]string{{}})
+}
+
+// A replay that keeps a setting refuses a statement it cannot confine without
+// advising trust, which the same run would refuse. Without the flag, and on a
+// user with no settings of its own, the refusal gives that advice.
+func TestAKeptProfileSettingLeavesTheTrustAdviceOutE2E(t *testing.T) {
+	c := qt.New(t)
+	adminURL := dbtarget.URL(c, dbtarget.ClickHouse)
+	shadow := createdDevDialectDatabase(c, adminURL, limitedDropDatabase, renameInPath)
+	account := profileUser(c, adminURL, shadow, "http_send_timeout = 180 READONLY")
+	args := []string{"migrations", "checkpoint", "--dry-run", "--migrations-dir", writeStepDirectory(c, [][]string{{"CREATE ROLE ptah_unconfined"}})}
+
+	advised := runPtahIn(c, append(args, "--shadow-db", shadow)...)
+	kept := runPtahIn(c, append(args, "--shadow-db", account, "--retain-clickhouse-profile-setting", "http_send_timeout")...)
+
+	c.Assert(advised.Stderr, qt.Contains, "rejects CREATE ROLE", historyComment(advised))
+	c.Assert(advised.Stderr, qt.Contains, "PTAH_TRUST_REPLAY_SQL=1", historyComment(advised))
+	c.Assert(kept.Stderr, qt.Contains, "rejects CREATE ROLE", historyComment(kept))
+	c.Assert(kept.Stderr, qt.Not(qt.Contains), "PTAH_TRUST_REPLAY_SQL", historyComment(kept))
+}
+
+// An embedder keeps a setting of the shadow user's profile with an option of the
+// generator, and Diagnostics says which value the replay ran under.
+func TestGenerateCheckpointFromShadowKeepsAProfileSettingE2E(t *testing.T) {
+	c := qt.New(t)
+	adminURL := dbtarget.URL(c, dbtarget.ClickHouse)
+	shadow := createdDevDialectDatabase(c, adminURL, limitedDropDatabase, renameInPath)
+	var diagnostics bytes.Buffer
+	options := generator.CheckpointFromShadowOptions{
+		Runtime:           must.Must(builtin.New()),
+		ShadowDatabaseURL: profileUser(c, adminURL, shadow, "http_send_timeout = 180 READONLY"),
+		MigrationsDir:     writeStepDirectory(c, [][]string{{indexedTable}}),
+		Diagnostics:       &diagnostics,
+	}
+
+	_, _, refused := generator.GenerateCheckpointFromShadow(c.Context(), options)
+	options.RetainClickHouseProfileSettings = []string{"http_send_timeout"}
+	up, _, err := generator.GenerateCheckpointFromShadow(c.Context(), options)
+
+	c.Assert(refused, qt.ErrorMatches, `(?s).*http_send_timeout = "180".*`)
+	c.Assert(refused.Error(), qt.Not(qt.Contains), "--retain-clickhouse-profile-setting")
+	c.Assert(err, qt.IsNil)
+	c.Assert(up, qt.Contains, "ADD INDEX `s_bf`")
+	c.Assert(diagnostics.String(), qt.Contains, `warning: the ClickHouse replay keeps settings of its user's profile: http_send_timeout = "180"`)
 }
 
 func TestClickHouseCheckpointWithholdsUnreadAccessCatalog_HappyPath(t *testing.T) {

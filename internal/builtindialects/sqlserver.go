@@ -276,6 +276,7 @@ END`,
 		// A UNIQUE constraint and a unique index are separate objects, so
 		// neither backs the other.
 		Comparison: descriptor.Comparison{
+			TypeAttributes: descriptor.TypeAttributes{Identity: true, Collation: true, Nullability: true},
 			// Measured on SQL Server 2025: dbo.u (t_id int REFERENCES
 			// app.t (id)) is accepted, and sys.foreign_keys reads it back
 			// into app.t. A read of dbo alone holds the key and not app.t.

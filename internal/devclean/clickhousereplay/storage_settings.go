@@ -165,7 +165,8 @@ func refuseExternalStorageSetting(tokens []lexer.Token) error {
 		Remedy: "name a disk or a storage policy the server's configuration declares, or leave the setting out; " +
 			"a column of the same name is read as the setting unless a comparison other than =, an arithmetic " +
 			"operator, ||, a subscript, a cast, ? or one of AND, BETWEEN, FROM, GLOBAL, ILIKE, IN, IS, LIKE, " +
-			"NOT and OR follows it, and replays on a run that trusts its SQL",
+			"NOT and OR follows it",
+		TrustRemedy: ", and replays on a run that trusts its SQL",
 	}
 }
 

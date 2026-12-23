@@ -24,6 +24,14 @@ type Preparation struct {
 	// TypeSubstitutions maps a bare declared type, matched without regard to
 	// letter case, to the type the engine writes in its place. Keys are uppercase.
 	TypeSubstitutions map[string]string `json:"type_substitutions,omitempty"`
+	// OwnTypeNames are the type names a portable declaration uses for another
+	// type, or for none, while the engine has a type of its own under them. A
+	// place that names a type for this engine, which is a SQL schema file read
+	// for it or a platform type override, means the engine's own type, so the
+	// type is written as it stands. A name is matched without its arguments
+	// and without regard to letter case. ClickHouse lists JSON, which a
+	// portable declaration stores as String there.
+	OwnTypeNames []string `json:"own_type_names,omitempty"`
 	// ForeignKeyNamespace is where a foreign key name has to be unique: the
 	// whole database, the table's schema, or, empty, the table alone.
 	ForeignKeyNamespace Namespace `json:"foreign_key_namespace,omitempty"`

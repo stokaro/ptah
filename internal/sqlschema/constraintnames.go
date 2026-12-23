@@ -456,11 +456,12 @@ func claimColumnCheckNames(names pgnamespace.Names, databases []*schemamodel.Dat
 		if database == nil {
 			continue
 		}
+		fields := schemaprep.FieldsByStruct(database.Fields)
 		for _, table := range database.Tables {
 			if table.Schema != schema {
 				continue
 			}
-			for _, name := range schemaprep.ColumnCheckNames(table, database.Fields, database.Constraints, sourcePlatform) {
+			for _, name := range schemaprep.ColumnCheckNames(table, fields[table.StructName], database.Constraints, sourcePlatform) {
 				names.Claim(name)
 			}
 		}

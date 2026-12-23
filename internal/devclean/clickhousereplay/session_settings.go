@@ -161,22 +161,32 @@ var hiddenValueSettings = map[string]bool{"limit": true, "offset": true, "page":
 // see. The refusal names every refused setting, in the order the server lists
 // them, with its value where [changedSetting.printed] prints it. Otherwise it
 // returns the overflow modes that cut the session's limits ([cutModes]).
+//
+// A replay confined to one database keeps the settings the operator chose
+// from the profile ([chreplayprofile]), and its refusal names the flag that
+// keeps the ones it can. Every other replay refuses that choice.
 func refuseChangedSettings(ctx context.Context, session replay.Session, scope replay.Scope) (map[string][]string, error) {
 	settings, err := readChangedSettings(ctx, session)
 	if err != nil {
 		return nil, err
 	}
 	profile := chreplayprofile.FromContext(ctx)
-	var refused, retained []string
+	confined := !scope.Server && !scope.TrustedSQL
+	if !profile.Empty() && !confined {
+		return nil, &replay.SessionRefusal{Reason: "--" + chreplayprofile.Flag + " keeps a setting only for a replay " +
+			"the guard confines to one database: neither trust the SQL nor declare the server disposable"}
+	}
+	var refused, names, retained []string
 	for _, setting := range settings {
 		atDefault := setting.value == setting.defaultValue && !hiddenValueSettings[setting.name]
 		if atDefault || sessionSettingAllowed(setting, scope) {
 			continue
 		}
-		if !scope.Server && !scope.Databases && !scope.TrustedSQL && profile.Contains(setting.name) {
+		if profile.Contains(setting.name) {
 			retained = append(retained, setting.printed())
 			continue
 		}
+		names = append(names, setting.name)
 		if hiddenValueSettings[setting.name] {
 			refused = append(refused, setting.name+" (the server lists it and hides its value from this read)")
 			continue
@@ -187,12 +197,16 @@ func refuseChangedSettings(ctx context.Context, session replay.Session, scope re
 		profile.Report(retained)
 		return cutModes(settings), nil
 	}
-	return nil, &replay.SessionRefusal{Reason: "the dev session changes settings from the server's defaults, which the " +
+	reason := "the dev session changes settings from the server's defaults, which the " +
 		"dev URL's query string or a settings profile of the connection's user sets, not the history, and the " +
 		"clickhouse replay guard runs a history only under the server's defaults, apart from settings that bound " +
 		"or report the work: " + strings.Join(refused, ", ") + "; remove each from the URL, or give the dev " +
 		"connection a user whose settings profile leaves it at the server's default; a history that needs one " +
-		"sets it with SET or SETTINGS"}
+		"sets it with SET or SETTINGS"
+	if remedy := profile.Remedy(names); confined && remedy != "" {
+		reason += "; where the profile sets it and is not yours to change, replay under the profile's value with " + remedy
+	}
+	return nil, &replay.SessionRefusal{Reason: reason}
 }
 
 // dropSizesProbe is the statement that asks the dev session whether Ptah's

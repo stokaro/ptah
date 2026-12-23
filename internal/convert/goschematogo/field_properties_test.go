@@ -176,3 +176,60 @@ func TestRender_WritesFieldPropertiesTheReaderDoesNotDerive(t *testing.T) {
 		})
 	}
 }
+
+// TestRender_WritesATypeOfTheEnginesOwnAsAPlatformType exports a ClickHouse
+// column of the JSON type, as a database read or a SQL file marks it: the type
+// attribute alone is the portable JSON, which ClickHouse stores as a String, so
+// platform.clickhouse.type names the type too. A property the source states
+// for the same target stays beside it, and a stated type stays as it is
+// (stokaro/ptah#7605).
+func TestRender_WritesATypeOfTheEnginesOwnAsAPlatformType(t *testing.T) {
+	tests := []struct {
+		name  string
+		field schemamodel.Field
+		want  string
+	}{
+		{
+			name:  "read from ClickHouse",
+			field: schemamodel.Field{Type: "JSON", TypeIsDeclaredText: true},
+			want:  `type="JSON" not_null="true" platform.clickhouse.type="JSON"` + "\n",
+		},
+		{
+			name: "beside another property",
+			field: schemamodel.Field{
+				Type: "JSON", TypeIsDeclaredText: true, Overrides: map[string]map[string]string{"clickhouse": {"comment": "x"}},
+			},
+			want: `type="JSON" not_null="true" platform.clickhouse.comment="x" platform.clickhouse.type="JSON"` + "\n",
+		},
+		{
+			name: "a stated type",
+			field: schemamodel.Field{
+				Type: "JSON", TypeIsDeclaredText: true, Overrides: map[string]map[string]string{"clickhouse": {"type": "JSON(a UInt32)"}},
+			},
+			want: `type="JSON" not_null="true" platform.clickhouse.type="JSON(a UInt32)"` + "\n",
+		},
+		{
+			name:  "the portable JSON",
+			field: schemamodel.Field{Type: "JSON"},
+			want:  `type="JSON" not_null="true"` + "\n",
+		},
+		{
+			name:  "a type the portable map keeps",
+			field: schemamodel.Field{Type: "Int8", TypeIsDeclaredText: true},
+			want:  `type="Int8" not_null="true"` + "\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			test.field.StructName, test.field.FieldName, test.field.Name = "Doc", "Body", "body"
+			db := &schemamodel.Database{Tables: []schemamodel.Table{{StructName: "Doc", Name: "docs"}}, Fields: []schemamodel.Field{test.field}}
+
+			files, err := goschematogo.Render(c.Context(), db,
+				goschematogo.Options{Annotations: builtintest.Annotations(), Dialect: "clickhouse", Runtime: builtintest.Runtime(), SingleFile: true})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(files[0].Data), qt.Contains, test.want)
+		})
+	}
+}

@@ -1163,3 +1163,50 @@ func TestPlannerInlineConstraintsComeFromTheCreation(t *testing.T) {
 func sqliteTableFacets(strict, withoutRowID bool) schemaext.Facets {
 	return must.Must(schemaext.NewFacets(&sqlitetable.DesiredTable{Options: sqlitetable.Options{Strict: strict, WithoutRowID: withoutRowID}}))
 }
+
+// TestPlannerBackfillsANullWithTheDefaultOfTheNewTable makes a column NOT NULL
+// and gives it a default. The copy writes the default the DEFAULT clause of the
+// new table writes: a bare x is the string 'x', and SQLite reads it as the name
+// of a column.
+func TestPlannerBackfillsANullWithTheDefaultOfTheNewTable(t *testing.T) {
+	tests := []struct {
+		name  string
+		field schemamodel.Field
+		// want is the value that stands for a null, and clause the DEFAULT of the
+		// new table, which encloses an expression.
+		want, clause string
+	}{
+		{"a word", schemamodel.Field{Type: "TEXT", Default: "x"}, `'x'`, `'x'`},
+		{"a literal", schemamodel.Field{Type: "TEXT", Default: "'x'"}, `'x'`, `'x'`},
+		{"a word with a quote", schemamodel.Field{Type: "VARCHAR(20)", Default: "it's"}, `'it''s'`, `'it''s'`},
+		{"an empty string", schemamodel.Field{Type: "TEXT", DefaultSet: true}, `''`, `''`},
+		{"a number in a text", schemamodel.Field{Type: "TEXT", Default: "5"}, `'5'`, `'5'`},
+		{"a number in an enum, which SQLite holds as a text", schemamodel.Field{Type: "ENUM('1','2')", Default: "1"}, `'1'`, `'1'`},
+		{"a number", schemamodel.Field{Type: "INTEGER", Default: "5"}, `5`, `5`},
+		{"a boolean", schemamodel.Field{Type: "BOOLEAN", Default: "true"}, `1`, `1`},
+		{"an expression", schemamodel.Field{Type: "TEXT", DefaultExpr: "datetime('now')"}, `datetime('now')`, `(datetime('now'))`},
+		{
+			"an override", schemamodel.Field{Type: "INTEGER", Default: "5", Overrides: map[string]map[string]string{"sqlite": {"type": "TEXT", "default": "x"}}},
+			`'x'`, `'x'`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			test.field.Name, test.field.StructName = "name", "User"
+			diff := &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
+				TableName:       "users",
+				ColumnsModified: []difftypes.ColumnDiff{{ColumnName: "name", Changes: map[string]string{"nullable": "true -> false"}}},
+			}}}
+
+			sql, err := planner.GenerateSchemaDiffSQL(
+				context.Background(), must.Must(builtin.New()),
+				withDeclaredTable(diff, usersRebuildSchema(usersNameField(test.field), nil)), platform.SQLite,
+			)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Contains, "NOT NULL DEFAULT "+test.clause)
+			c.Assert(sql, qt.Contains, `SELECT "id", IFNULL("name", `+test.want+`) AS "name" FROM "users";`)
+		})
+	}
+}

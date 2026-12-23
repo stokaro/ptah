@@ -457,11 +457,13 @@ func GenerateCheckpointFromShadow(ctx context.Context, opts CheckpointFromShadow
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return "", "", err
 	}
-	if opts.Trust.Trusted && len(opts.RetainClickHouseProfileSettings) != 0 {
-		return "", "", fmt.Errorf("--%s requires a checkpoint that confines replay to the shadow database", chreplayprofile.Flag)
+	if len(opts.RetainClickHouseProfileSettings) != 0 {
+		ctx, err = chreplayprofile.With(ctx, opts.RetainClickHouseProfileSettings, opts.Diagnostics)
+		if err != nil {
+			return "", "", fmt.Errorf("checkpoint generation failed: %w", err)
+		}
 	}
-	ctx, err = chreplayprofile.WithSelection(ctx, opts.ShadowDatabaseURL, opts.RetainClickHouseProfileSettings, opts.Diagnostics)
-	if err != nil {
+	if err := chreplayprofile.CheckURL(ctx, opts.ShadowDatabaseURL); err != nil {
 		return "", "", fmt.Errorf("checkpoint generation failed: %w", err)
 	}
 	dialect := opts.Dialect
@@ -498,9 +500,6 @@ func checkpointTrust(trust shadow.ReplayTrust) devclean.ShadowTrust {
 func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.DatabaseConnection, opts CheckpointFromShadowOptions) (upSQL, downSQL string, err error) {
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return "", "", err
-	}
-	if len(opts.RetainClickHouseProfileSettings) > 0 && devclean.DevReplayRealm(shadowConn.Info()) != devclean.ReplayRealmDatabase {
-		return "", "", fmt.Errorf("--%s requires a checkpoint that confines replay to the shadow database", chreplayprofile.Flag)
 	}
 	if opts.Dialect != "" && !shadowdb.SameDialect(opts.Dialect, shadowConn.Info().Dialect) {
 		return "", "", fmt.Errorf(

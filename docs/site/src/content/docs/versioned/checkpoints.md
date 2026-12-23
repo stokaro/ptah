@@ -128,28 +128,25 @@ a routine, which the server does not record in `mysql.procs_priv`.
 | `--schemas` | Comma-separated schemas to introspect. |
 | `--dir-format` | Checkpoint convention: `ptah` (default) or `atlas`. `auto` is refused. |
 | `--data-table` | Reference table whose rows the checkpoint carries, as `table` or `schema.table`. Repeatable. |
-| `--retain-clickhouse-profile-setting` | Keep one supported setting from the ClickHouse shadow user's settings profile. Repeatable. |
+| `--retain-clickhouse-profile-setting` | Keep supported settings from the ClickHouse shadow user's settings profile. Comma-separated, repeatable. |
 | `--dry-run` | Print the checkpoint SQL instead of writing files. |
 
 ## Managed ClickHouse
 
 If the provider fixes the shadow user's settings profile, name each supported
-setting that the checkpoint may keep at its effective value. Keep those names
-out of the shadow URL's query string. Stderr lists the settings retained and
-their effective values using the same redaction as other session diagnostics.
+setting that the checkpoint may keep at its effective value:
 
 ```bash
 ptah migrations checkpoint --migrations-dir ./migrations \
   --shadow-db "$SHADOW_DB_URL" \
-  --retain-clickhouse-profile-setting http_send_timeout \
-  --retain-clickhouse-profile-setting http_receive_timeout \
+  --retain-clickhouse-profile-setting http_send_timeout,http_receive_timeout \
   --dry-run
 ```
 
-The option applies to a replay that confines writes to the shadow database.
-The statement guard still checks the history's `SET` and `SETTINGS` clauses.
+Every command that replays a history takes the flag. For its rules, see
+[A settings profile you cannot change](../../databases/clickhouse/#a-settings-profile-you-cannot-change).
 
-If that replay's account cannot read roles, grants, role memberships, or row
+If the shadow account cannot read roles, grants, role memberships, or row
 policies, the checkpoint writes `ptah:not-described` directives for the
 inaccessible kinds and names them on stderr. Those directives preserve the
 distinction between an inaccessible catalog and an empty catalog. If row

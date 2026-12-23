@@ -1168,11 +1168,10 @@ password:
 Error: checkpoint generation failed: the dev session changes settings from the server's defaults, which the dev URL's query string or a settings profile of the connection's user sets, not the history, and the clickhouse replay guard runs a history only under the server's defaults, apart from settings that bound or report the work: flatten_nested = "0", session_timezone (value withheld); remove each from the URL, or give the dev connection a user whose settings profile leaves it at the server's default; a history that needs one sets it with SET or SETTINGS
 ```
 
-On a managed server, the default settings profile may change a setting outside
-these families. A native checkpoint can retain selected supported values from
-that profile with the repeatable `--retain-clickhouse-profile-setting` flag.
-See [Managed ClickHouse checkpoints](../../versioned/checkpoints/#managed-clickhouse).
-If you control the dev user's profile, you can also set the value back to the
+On a managed server, the provider's settings profile can change a setting outside
+these families for every user; see
+[A settings profile you cannot change](#a-settings-profile-you-cannot-change).
+If you control the dev user's profile, you can set the value back to the
 server's built-in default. The server lists the setting as changed with the
 default value, and the replay reads it as unchanged.
 Measured on 26.11:
@@ -1217,6 +1216,43 @@ Some settings change the read itself, and the replay names them where it can:
   limit, `max_memory_usage_for_user` for the user's, and the server's own
   `max_server_memory_usage`, set in its configuration, for the total, which no
   setting of the URL or the profile raises.
+
+### A settings profile you cannot change
+
+A managed ClickHouse gives each user a settings profile, often with `READONLY`
+values, so the replay refuses the session and you cannot set the values back.
+Name the settings that the replay may keep, and it runs under the profile's
+values, as production does:
+
+```bash
+ptah migrations drift --db-url "$DATABASE_URL" --shadow-db "$SHADOW_DB_URL" \
+  --retain-clickhouse-profile-setting http_send_timeout,http_receive_timeout
+```
+
+The refusal ends with the flag and the names it accepts, ready to paste. The
+flag takes several names separated by commas, and you can repeat it. Every
+native command that replays SQL on a dev or shadow database takes it; they are
+the commands listed in
+[SQL you trust](../../concepts/database-urls-and-dev-databases/#sql-you-trust).
+Stderr lists the settings a run kept and their values, with the values withheld
+that the refusal withholds.
+
+These rules apply:
+
+- The flag accepts settings that tune execution, connections and the operations
+  the replay already checks. It refuses any other name before the run connects,
+  such as `join_use_nulls`, which changes the types a statement creates.
+- The value must come from the profile. A name that the dev or shadow URL also
+  sets in its query string is refused.
+- The replay must be confined to one database, so the flag is refused with
+  `--trust-replay-sql` and on a server declared disposable. A URL that names no
+  database reaches ClickHouse's `default`, and the replay is confined to that.
+- The replay still checks the `SET` and `SETTINGS` clauses of the history.
+- A run without a dev or shadow URL refuses the flag. A run that has one and
+  replays nothing on it, such as `schema diff` between two live databases,
+  accepts the flag, and it has no effect.
+
+The flag has no environment variable, and `ptah-compat` does not take it.
 
 ### Characters between tokens
 
@@ -1538,6 +1574,57 @@ answer rather than from the declaration's text:
 - **A clause keyword is a legal column name, and the two are told apart by
   position.** A table sorted by a column named `settings` or `ttl` is read as
   what it is; the clause is only recognized where a clause can start.
+
+### JSON and Time columns
+
+`JSON` and `Time` are ClickHouse types and portable names at once, so the source
+decides which one a column has:
+
+| Source | `JSON` | `Time` |
+| --- | --- | --- |
+| A SQL schema file read for ClickHouse | ClickHouse's `JSON` | ClickHouse's `Time` |
+| `platform.clickhouse.type` in Go or YAML, `sql("...")` in HCL | ClickHouse's `JSON` | ClickHouse's `Time` |
+| The portable `type` in Go, YAML or HCL, and a DBML column | `String` | refused |
+
+The portable `JSON` is a `String` because every supported release has one and it
+keeps a document as it was written. ClickHouse's `JSON` stores each path in a
+column of its own, so it drops the order of the keys and every key whose value is
+null. The render says how to name the server's type:
+
+```text
+-- CLICKHOUSE: column "body" mapped JSON → String; set platform.clickhouse.type=JSON for ClickHouse's own JSON type
+```
+
+```go
+//ptah:schema:field name="body" type="JSON" platform.clickhouse.type="JSON(max_dynamic_paths = 8)"
+```
+
+`ptah schema inspect` and `ptah introspect` write a live `JSON` or `Time` column in
+the form that names the server's type. The arguments of `JSON(...)` are compared as
+the server stores them, so their order and a limit at its default value make no
+difference.
+
+- ClickHouse 24.10 creates a `JSON` column only in a session that allows it, and
+  refuses the statement with code 44 otherwise. Add the setting to the database
+  URL: `?allow_experimental_json_type=1`. A dev or shadow URL cannot carry it,
+  because a replay runs under the server's defaults, so start a migration that
+  creates such a column with `SET allow_experimental_json_type = 1;`.
+- ClickHouse 24.10 has no `Time` of its own. It stores a column declared `Time` as
+  `Int64`, so each later plan changes the column again, and it refuses `Time64`.
+  Declare `Int64` for that release.
+- A `String` column declared `JSON` is changed in place, and the server parses each
+  stored document. The documents lose their null values, so while a row holds one
+  Ptah refuses the change unless you pass `--allow-value-rounding`. ClickHouse
+  24.10 refuses the change itself, with code 36.
+  A column of any other type declared `JSON`, such as a `Map` or a `Dynamic`, is
+  refused the same way.
+- A `JSON` column declared with a new `SKIP` path or a new typed path is refused the
+  same way. The server drops the skipped path from the stored documents and converts
+  the typed one. So is one that takes away the type of a path, unless the type is an
+  integer of up to 64 bits, a float, `Bool`, `String`, `Date`, `UUID` or `IPv4`: the
+  server reads the value again, and cuts the digits of a long `Decimal`. A path whose
+  integer type gets wider keeps its values, and so does a change of
+  `max_dynamic_paths` or `max_dynamic_types`.
 
 ## Storage changes
 

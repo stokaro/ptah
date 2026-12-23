@@ -9,8 +9,51 @@ import (
 	"ptah.run/core/schemamodel"
 )
 
+// NamesOwnType reports whether typeName is one of the names under which
+// targetPlatform has a type of its own while a portable declaration means
+// another type by it, or none; see [descriptor.Preparation.OwnTypeNames]. The
+// arguments of the type are not part of the name.
+//
+// The caller asks it only for a type that was named for targetPlatform: a
+// column of a SQL file read for it, a platform type override, or a type read
+// from its catalog. The type then stands as written, which
+// [schemamodel.Field.TypeIsDeclaredText] says.
+func NamesOwnType(targetPlatform, typeName string) bool {
+	name, _, _ := strings.Cut(typeName, "(")
+	name = strings.TrimSpace(name)
+	return slices.ContainsFunc(describe(targetPlatform).preparation.OwnTypeNames, func(own string) bool {
+		return strings.EqualFold(own, name)
+	})
+}
+
+// FieldsWithOverrides returns fields with the values each one overrides for
+// targetPlatform in place of the declared ones, and fields itself where none
+// overrides anything. The type map is not applied, so a type no override
+// replaces is still the declared one.
+//
+// A comparison reads the desired side through it: the renderer writes the
+// overridden values ([EffectiveFieldForPlatform]), so those are what the
+// server holds. Compared by the declared ones, a TEXT column overridden to
+// INTEGER plans the same change on every run.
+func FieldsWithOverrides(fields []schemamodel.Field, targetPlatform string) []schemamodel.Field {
+	if !slices.ContainsFunc(fields, func(field schemamodel.Field) bool {
+		_, found := PlatformOverrideGroup(field.Overrides, targetPlatform)
+		return found
+	}) {
+		return fields
+	}
+	effective := make([]schemamodel.Field, len(fields))
+	for i, field := range fields {
+		effective[i] = withOverrides(field, targetPlatform)
+	}
+	return effective
+}
+
 // EffectiveFieldForPlatform returns the field after applying the target's
-// declared platform overrides and portable type mapping.
+// declared platform overrides and portable type mapping. A type override
+// replaces the declared type and what was said about its text: it is kept
+// verbatim ([schemamodel.Field.TypeIsDeclaredText]) only where [NamesOwnType]
+// says the target has the type under that name.
 func EffectiveFieldForPlatform(field schemamodel.Field, targetPlatform string) schemamodel.Field {
 	// A serial type is an auto-increment integer on the targets that write it
 	// as a plain one, so the column takes their auto-increment clause with
@@ -19,57 +62,45 @@ func EffectiveFieldForPlatform(field schemamodel.Field, targetPlatform string) s
 	if SerialWritesAutoIncrement(field, targetPlatform) {
 		field.AutoInc = true
 	}
-	fieldType := platformFieldType(field, targetPlatform)
-	checkConstraint := field.Check
-	checkName := field.CheckName
-	comment := field.Comment
-	collate := field.Collate
-	defaultValue := field.Default
-	defaultSet := field.DefaultSet
-	defaultExpr := field.DefaultExpr
+	field.Type = platformFieldType(field, targetPlatform)
+	return withOverrides(field, targetPlatform)
+}
 
-	if targetPlatform == "" || field.Overrides == nil {
-		return fieldWithPlatformValues(
-			field, fieldType, checkConstraint, checkName, comment,
-			collate, defaultValue, defaultSet, defaultExpr,
-		)
+// withOverrides returns field with the values it overrides for targetPlatform.
+func withOverrides(field schemamodel.Field, targetPlatform string) schemamodel.Field {
+	if targetPlatform == "" {
+		return field
 	}
 	overrides, ok := PlatformOverrideGroup(field.Overrides, targetPlatform)
 	if !ok {
-		return fieldWithPlatformValues(
-			field, fieldType, checkConstraint, checkName, comment,
-			collate, defaultValue, defaultSet, defaultExpr,
-		)
+		return field
 	}
 	if value, found := overrides["type"]; found {
-		fieldType = value
+		if value != field.Type {
+			field.TypeRawSQL, field.TypeIsDeclaredText = false, false
+		}
+		field.Type = withWrittenAttributes(value, targetPlatform)
+		field.TypeIsDeclaredText = field.TypeIsDeclaredText || NamesOwnType(targetPlatform, value)
 	}
 	if value, found := overrides["check"]; found {
-		checkConstraint = value
+		field.Check = value
 	}
 	if value, found := overrides["check_name"]; found {
-		checkName = value
+		field.CheckName = value
 	}
 	if value, found := overrides["comment"]; found {
-		comment = value
+		field.Comment = value
 	}
 	if value, found := overrides["collate"]; found {
-		collate = value
+		field.Collate = value
 	}
 	if value, found := overrides["default"]; found {
-		defaultValue = value
-		defaultSet = true
-		defaultExpr = ""
+		field.Default, field.DefaultSet, field.DefaultExpr = value, true, ""
 	}
 	if value, found := overrides["default_expr"]; found {
-		defaultExpr = value
-		defaultValue = ""
-		defaultSet = false
+		field.DefaultExpr, field.Default, field.DefaultSet = value, "", false
 	}
-	return fieldWithPlatformValues(
-		field, fieldType, checkConstraint, checkName, comment,
-		collate, defaultValue, defaultSet, defaultExpr,
-	)
+	return field
 }
 
 // PlatformOverrideGroup returns the deterministic override group for a target
@@ -163,24 +194,6 @@ func SerialWritesAutoIncrement(field schemamodel.Field, targetPlatform string) b
 	overrides, _ := PlatformOverrideGroup(field.Overrides, targetPlatform)
 	_, typed := overrides["type"]
 	return !typed
-}
-
-func fieldWithPlatformValues(
-	field schemamodel.Field,
-	fieldType, checkConstraint, checkName, comment, collate,
-	defaultValue string,
-	defaultSet bool,
-	defaultExpr string,
-) schemamodel.Field {
-	field.Type = fieldType
-	field.Check = checkConstraint
-	field.CheckName = checkName
-	field.Comment = comment
-	field.Collate = collate
-	field.Default = defaultValue
-	field.DefaultSet = defaultSet
-	field.DefaultExpr = defaultExpr
-	return field
 }
 
 // DeclaresIndexesInCreateTable reports whether a target writes a new table's

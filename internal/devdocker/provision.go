@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"ptah.run/internal/chreplayprofile"
 	"ptah.run/internal/replaytrust"
 )
 
@@ -556,7 +557,14 @@ func ResolvedPerRun(ctx context.Context, rawURL string) bool {
 // handed back, in every form above, is recorded for [replaytrust.Trusted]
 // until the release runs. Trust changes nothing about which server the run
 // owns, so [RunOwned] answers as it would without it.
+//
+// Where ctx carries ClickHouse profile settings the replay keeps
+// ([chreplayprofile.With]), a URL that does not fit them is refused before
+// anything is provisioned ([chreplayprofile.CheckURL]).
 func Resolve(ctx context.Context, rawURL string, opts Options) (string, func(), error) {
+	if err := chreplayprofile.CheckURL(ctx, rawURL); err != nil {
+		return "", func() {}, err
+	}
 	resolved, release, err := resolve(ctx, rawURL, opts)
 	if err != nil || !replaytrust.From(ctx) {
 		return resolved, release, err

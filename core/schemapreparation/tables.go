@@ -14,14 +14,15 @@ import (
 	"strings"
 
 	"ptah.run/core/objectidentity"
-	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemaproperties"
+	"ptah.run/internal/descriptortable"
 )
 
 // ErrInvalid identifies an incomplete or malformed preparation exchange.
@@ -259,14 +260,20 @@ func Accept(request Request, result Result) (Capture, error) {
 	if !result.Complete || len(request.Tables) != len(result.Tables) {
 		return Capture{}, fmt.Errorf("%w: preparation did not complete the captured batch", ErrInvalid)
 	}
-	target, _ := platform.Lookup(request.Target)
+	databaseDefault := databaseDefaultCollations.Get(request.Target)
 	for i, table := range request.Tables {
-		if err := samePreparedTable(table, result.Tables[i], request.Identifiers, target.Columns.CollationNames.DatabaseDefault); err != nil {
+		if err := samePreparedTable(table, result.Tables[i], request.Identifiers, databaseDefault); err != nil {
 			return Capture{}, err
 		}
 	}
 	return (Capture{Source: request.Tables, Prepared: result.Tables}).Clone(), nil
 }
+
+// databaseDefaultCollations is the name under which each dialect stores the
+// collation a column takes from its database.
+var databaseDefaultCollations = descriptortable.New(func(described descriptor.Dialect) string {
+	return described.Columns.CollationNames.DatabaseDefault
+})
 
 func samePreparedTable(before, after Table, semantics identifier.Semantics, databaseDefault string) error {
 	if err := acceptResolvedFacets(before, after.ResolvedFacets, semantics); err != nil {

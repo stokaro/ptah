@@ -318,6 +318,8 @@ const (
 	timeAndFraction = "a time and a float or a decimal, which no condition the provider states can read back"
 	parsedText      = "the server parses text into a number or a time and rounds or cuts the digits the new type " +
 		"does not keep, which no type of the column states"
+	parsedDocument = "the server stores a JSON document without its null values, and without the paths the type's " +
+		"arguments skip"
 	noUnreadReason = ""
 )
 
@@ -330,15 +332,18 @@ func convertsUnread(oldType, newType string) bool {
 // UnreadReason names why [Engine.Conversion] answers a conversion from held to
 // declared unread, where the reason is the shape of the two types: ClickHouse
 // Tuples whose elements do not pair, a signed integer under UInt256, a MySQL
-// float of digits declared, or text or bytes under a type that holds numbers
-// or times. It is empty for any other conversion, such as one from or to a
-// type the dialect does not know.
+// float of digits declared, text or bytes under a type that holds numbers or
+// times, or a value under a JSON type that drops part of it. It is empty for any other
+// conversion, such as one from or to a type the dialect does not know.
 func (e Engine) UnreadReason(held, declared string) string {
 	if reason := unreadShape(held, declared); reason != noUnreadReason {
 		return reason
 	}
 	if _, digits := digitFloatOf(declared); digits && !digitFloatHolds(held, declared) {
 		return declaredDigits
+	}
+	if e.losesDocument(held, declared) {
+		return parsedDocument
 	}
 	if e.parsesText(held, declared) {
 		return parsedText

@@ -61,9 +61,9 @@ type schemaInspectOptions struct {
 	connectTimeout string
 	configPath     string
 	envName        string
-	// trustReplaySQL is --trust-replay-sql: the run trusts the SQL it loads
-	// on the dev database.
-	trustReplaySQL bool
+	// replay is what the replay guard is asked for the SQL the run loads on
+	// the dev database.
+	replay dbcli.ReplayFlags
 }
 
 func newSchemaInspectCommand() *cobra.Command {
@@ -121,14 +121,16 @@ inspected output never references an object it omitted.`,
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	dbcli.RegisterConfigFlag(flags, &opts.configPath)
 	dbcli.RegisterEnvFlag(flags, &opts.envName)
-	dbcli.RegisterTrustReplaySQLFlag(flags, &opts.trustReplaySQL)
+	dbcli.RegisterReplayFlags(flags, &opts.replay)
 	cmd.MarkFlagsMutuallyExclusive(inspectDBURLFlag, inspectSchemaFileFlag, inspectMigrationsDirFlag)
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.NoPositionalArgs)
 	return cmd
 }
 
 func runSchemaInspect(cmd *cobra.Command, opts schemaInspectOptions) error {
-	dbcli.TrustReplaySQL(cmd, opts.trustReplaySQL)
+	if err := opts.replay.Attach(cmd); err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	// Resolved before the project file is read, so a malformed declaration
 	// fails every inspect and not only one that replays a migration directory.
 	devServerDisposable, err := devdocker.DisposableServerDeclared()
@@ -162,6 +164,9 @@ func runSchemaInspect(cmd *cobra.Command, opts schemaInspectOptions) error {
 		opts.devURL,
 		projectCfg.StringValue(projectconfig.StringDevURL),
 	))
+	if err := opts.replay.RequireDatabase(inspectDevURLFlag, opts.devURL); err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 
 	// An oci:// --schema-file is resolved here, into a real local file, before
 	// anything classifies the value. See materializeOCISchemaFile for why the

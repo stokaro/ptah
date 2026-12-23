@@ -1,11 +1,13 @@
 package devclean
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/internal/chreplayprofile"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/replaytrust"
 )
@@ -29,9 +31,13 @@ var ErrUnconfinedRoles = errors.New("a role belongs to the server, not to the de
 // other server nothing would drop it, so the refusal comes before the dev
 // database is reset or written, and it names each role and the remedies.
 //
+// A run that keeps settings of its user's profile ([chreplayprofile.Flag]) may
+// neither trust the SQL nor own the server, so ctx decides which remedy the
+// refusal names: for such a run, to create the role by hand.
+//
 // A role the server already holds is not passed here: it is left as the
 // server has it, and creating nothing changes nothing.
-func RefuseUnconfinedRoles(info catalog.ServerInfo, roles []string) error {
+func RefuseUnconfinedRoles(ctx context.Context, info catalog.ServerInfo, roles []string) error {
 	if len(roles) == 0 || DevReplayRealm(info).ownsServer() || replaytrust.Trusted(info.URL) {
 		return nil
 	}
@@ -43,7 +49,11 @@ func RefuseUnconfinedRoles(info catalog.ServerInfo, roles []string) error {
 	if len(roles) > 1 {
 		noun, pronoun = "roles", "them"
 	}
+	remedy := devdocker.OwnedServerRemedy + "; " + replaytrust.Remedy
+	if !chreplayprofile.FromContext(ctx).Empty() {
+		remedy = "create " + pronoun + " on the dev server before the run"
+	}
 	return fmt.Errorf("the desired schema declares %s %s, which the dev server does not hold, and creating %s there "+
-		"cannot be confined to the dev database realm: %w; %s; %s",
-		noun, strings.Join(quoted, ", "), pronoun, ErrUnconfinedRoles, devdocker.OwnedServerRemedy, replaytrust.Remedy)
+		"cannot be confined to the dev database realm: %w; %s",
+		noun, strings.Join(quoted, ", "), pronoun, ErrUnconfinedRoles, remedy)
 }

@@ -20,6 +20,11 @@ type described struct {
 	groupedTupleRefusal, operatorPrecedence string
 	// objectNamespace is what [NamesBesideChecks] reads.
 	objectNamespace descriptor.ObjectNamespace
+	// typeAttributes, collationNames and typeAffinity are what
+	// [ComparedFields] reads.
+	typeAttributes descriptor.TypeAttributes
+	collationNames descriptor.CollationNames
+	typeAffinity   bool
 }
 
 // describedDialects caches what [describe] found. A spelling keeps the answer
@@ -54,6 +59,10 @@ func describe(dialect string) described {
 		groupedTupleRefusal: found.Grammar.Columns.GroupedTupleRefusal,
 		operatorPrecedence:  found.Comparison.OperatorPrecedence,
 		objectNamespace:     found.Comparison.SharedObjectNamespace,
+
+		typeAttributes: found.Comparison.TypeAttributes,
+		collationNames: found.Columns.CollationNames,
+		typeAffinity:   found.Comparison.TypeAffinity,
 	}
 	describedDialects.Store(dialect, answer)
 	return answer
