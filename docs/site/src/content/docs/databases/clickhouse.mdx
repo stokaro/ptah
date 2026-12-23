@@ -1168,11 +1168,10 @@ password:
 Error: checkpoint generation failed: the dev session changes settings from the server's defaults, which the dev URL's query string or a settings profile of the connection's user sets, not the history, and the clickhouse replay guard runs a history only under the server's defaults, apart from settings that bound or report the work: flatten_nested = "0", session_timezone (value withheld); remove each from the URL, or give the dev connection a user whose settings profile leaves it at the server's default; a history that needs one sets it with SET or SETTINGS
 ```
 
-On a managed server, the default settings profile may change a setting outside
-these families. A native checkpoint can retain selected supported values from
-that profile with the repeatable `--retain-clickhouse-profile-setting` flag.
-See [Managed ClickHouse checkpoints](../../versioned/checkpoints/#managed-clickhouse).
-If you control the dev user's profile, you can also set the value back to the
+On a managed server, the provider's settings profile can change a setting outside
+these families for every user; see
+[A settings profile you cannot change](#a-settings-profile-you-cannot-change).
+If you control the dev user's profile, you can set the value back to the
 server's built-in default. The server lists the setting as changed with the
 default value, and the replay reads it as unchanged.
 Measured on 26.11:
@@ -1217,6 +1216,41 @@ Some settings change the read itself, and the replay names them where it can:
   limit, `max_memory_usage_for_user` for the user's, and the server's own
   `max_server_memory_usage`, set in its configuration, for the total, which no
   setting of the URL or the profile raises.
+
+### A settings profile you cannot change
+
+A managed ClickHouse gives each user a settings profile, often with `READONLY`
+values, so the replay refuses the session and you cannot set the values back.
+Name the settings that the replay may keep, and it runs under the profile's
+values, as production does:
+
+```bash
+ptah migrations drift --db-url "$DATABASE_URL" --shadow-db "$SHADOW_DB_URL" \
+  --retain-clickhouse-profile-setting http_send_timeout,http_receive_timeout
+```
+
+The refusal ends with the flag and the names it accepts, ready to paste. The
+flag takes several names separated by commas, and you can repeat it. Every
+native command that replays SQL on a dev or shadow database takes it; they are
+the commands listed in
+[SQL you trust](../../concepts/database-urls-and-dev-databases/#sql-you-trust).
+Stderr lists the settings a run kept and their values, with the values withheld
+that the refusal withholds.
+
+These rules apply:
+
+- The flag accepts settings that tune execution, connections and the operations
+  the replay already checks. It refuses any other name before the run connects,
+  such as `join_use_nulls`, which changes the types a statement creates.
+- The value must come from the profile. A name that the dev or shadow URL also
+  sets in its query string is refused.
+- The replay must be confined to one database. The flag is refused with
+  `--trust-replay-sql`, on a server declared disposable, and with a URL that
+  names no database.
+- The replay still checks the `SET` and `SETTINGS` clauses of the history.
+- A run that uses no dev or shadow database refuses the flag.
+
+The flag has no environment variable, and `ptah-compat` does not take it.
 
 ### Characters between tokens
 

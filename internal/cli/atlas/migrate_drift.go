@@ -277,10 +277,11 @@ func atlasMigrateDriftVerb() atlasVerb {
 		prefixArgs:            []string{"--" + dbcli.RevisionTableFormatFlagName, "atlas", "--dir-format", atlasDirFormatDefault},
 		finishNativeArgs:      atlasMigrateDriftNativeArgs,
 		refuseProjectSettings: refuseUnreadDriftSettings,
-		// --trust-replay-sql is refused beside them, but its environment
-		// binding stays live on the target: this surface trusts replayed SQL
-		// through PTAH_TRUST_REPLAY_SQL alone.
-		nativeOnlyFlags: append(slices.Clone(atlasDriftNativeOnlyFlags), dbcli.TrustReplaySQLFlagName),
+		// The flags of the replay are refused beside them, but the environment
+		// binding of --trust-replay-sql stays live on the target: this surface
+		// trusts replayed SQL through PTAH_TRUST_REPLAY_SQL alone.
+		nativeOnlyFlags: append(slices.Clone(atlasDriftNativeOnlyFlags),
+			dbcli.TrustReplaySQLFlagName, dbcli.RetainClickHouseProfileFlagName),
 		flags: atlasTargetEnvDisabled(atlasDriftNativeOnlyFlags, []atlasargs.Flag{
 			atlasargs.NativeString("url", "u", "URL of the database to check", "db-url"),
 			atlasargs.NativeString("dev-url", "",

@@ -51,9 +51,9 @@ type schemaDiffOptions struct {
 	connectTimeout string
 	configPath     string
 	envName        string
-	// trustReplaySQL is --trust-replay-sql: the run trusts the SQL it loads
-	// or replays on the dev database.
-	trustReplaySQL bool
+	// replay is what the replay guard is asked for the SQL the run loads or
+	// replays on the dev database.
+	replay dbcli.ReplayFlags
 }
 
 func newSchemaDiffCommand() *cobra.Command {
@@ -124,7 +124,7 @@ refused.`,
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	dbcli.RegisterConfigFlag(flags, &opts.configPath)
 	dbcli.RegisterEnvFlag(flags, &opts.envName)
-	dbcli.RegisterTrustReplaySQLFlag(flags, &opts.trustReplaySQL)
+	dbcli.RegisterReplayFlags(flags, &opts.replay)
 	tablerebuild.Register(cmd)
 	movedtables.Register(cmd)
 	checkscan.Register(cmd)
@@ -134,7 +134,9 @@ refused.`,
 }
 
 func runSchemaDiff(cmd *cobra.Command, opts schemaDiffOptions) error {
-	dbcli.TrustReplaySQL(cmd, opts.trustReplaySQL)
+	if err := opts.replay.Attach(cmd); err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	// Resolved before the project file is read, so a malformed declaration
 	// fails every diff and not only one that replays a migration directory.
 	devServerDisposable, err := devdocker.DisposableServerDeclared()
@@ -151,6 +153,9 @@ func runSchemaDiff(cmd *cobra.Command, opts schemaDiffOptions) error {
 		opts.devURL,
 		projectCfg.StringValue(projectconfig.StringDevURL),
 	)
+	if err := opts.replay.RequireDatabase(diffDevURLFlag, opts.devURL); err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	policy, err := nativeDiffPolicy(cmd, projectCfg)
 	if err != nil {
 		return err

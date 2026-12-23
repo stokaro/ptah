@@ -99,14 +99,15 @@ func prepareDriftCheck(
 }
 
 // validateDriftFlags refuses a drift setting that would be silently ignored:
-// a shadow database, an exclusion or trust in the replayed SQL typed without
-// --check-drift, and the check without a shadow database to replay into. shadowURL is the resolved
-// value, which a project's dev_url may supply. declared is the drift check the
+// a shadow database, an exclusion or a flag of the replay typed without
+// --check-drift, and the check without a shadow database to replay into.
+// replayTyped names that flag, or is empty. shadowURL is the resolved value,
+// which a project's dev_url may supply. declared is the drift check the
 // atlas.hcl env declares, named in the refusal when it is what asked for the
 // check.
 func validateDriftFlags(
-	checkDrift, shadowTyped, excludeTyped, trustTyped bool,
-	shadowURL string,
+	checkDrift, shadowTyped, excludeTyped bool,
+	replayTyped, shadowURL string,
 	declared *projectconfig.PreApplyDrift,
 ) error {
 	switch {
@@ -120,9 +121,9 @@ func validateDriftFlags(
 		return fmt.Errorf("--%s is used only by --%s", shadowDBFlag, checkDriftFlag)
 	case !checkDrift && excludeTyped:
 		return fmt.Errorf("--%s is used only by --%s", driftExcludeFlag, checkDriftFlag)
-	case !checkDrift && trustTyped:
+	case !checkDrift && replayTyped != "":
 		return fmt.Errorf("--%s is used only by --%s: no other step of the run replays SQL",
-			dbcli.TrustReplaySQLFlagName, checkDriftFlag)
+			replayTyped, checkDriftFlag)
 	}
 	return nil
 }

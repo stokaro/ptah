@@ -82,7 +82,7 @@ type options struct {
 	migrationsDir        string
 	target               string
 	shadowDB             string
-	trustReplaySQL       bool
+	replay               dbcli.ReplayFlags
 	toTag                string
 	limit                uint64
 	skipChecks           bool
@@ -168,7 +168,9 @@ before running down migrations in production.`,
 				Direction:     migrator.MigrationDirectionDown,
 				ServerDetails: migraterun.NewServerDetails(cmd.Context(), opts.serverDetails),
 			}
-			dbcli.TrustReplaySQL(cmd, opts.trustReplaySQL)
+			if err := opts.replay.Attach(cmd); err != nil {
+				return document.FailBeforeRun(err, opts.dryRun)
+			}
 			if err := migrateDownCommand(cmd, &opts, document); err != nil {
 				return document.FailBeforeRun(err, opts.dryRun)
 			}
@@ -191,7 +193,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.target, targetFlag, "",
 		"Version to roll back to; 0 rolls back every applied migration (this, --"+toTagFlag+" or --"+limitFlag+" is required)")
 	flags.StringVar(&opts.shadowDB, shadowDBFlag, "", "Ephemeral shadow database URL where the rollback plan is replayed and verified before touching the target")
-	dbcli.RegisterShadowTrustReplaySQLFlag(flags, &opts.trustReplaySQL)
+	dbcli.RegisterShadowReplayFlags(flags, &opts.replay)
 	flags.StringVar(&opts.toTag, toTagFlag, "",
 		"Migration tag to roll back to, resolved against the tags recorded by `migrations tag`")
 	flags.Uint64Var(&opts.limit, limitFlag, 0,
@@ -285,9 +287,9 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 	opts.shadowDB = effectiveString(shadowDBFlag, opts.shadowDB, projectconfig.StringDevURL)
 	// Only a run with a shadow database replays SQL: the verification of the
 	// down files, and the rollback --plan derives.
-	if strings.TrimSpace(opts.shadowDB) == "" && dbcli.TrustReplaySQLTyped(cmd, opts.trustReplaySQL) {
+	if typed := opts.replay.Typed(cmd); strings.TrimSpace(opts.shadowDB) == "" && typed != "" {
 		return opts, fmt.Errorf("--%s is used only with --%s: a rollback without a shadow database replays no SQL",
-			dbcli.TrustReplaySQLFlagName, shadowDBFlag)
+			typed, shadowDBFlag)
 	}
 	opts.dirFormat = effectiveString(dirFormatFlag, opts.dirFormat, projectconfig.StringMigrationFormat)
 	opts.atlasEnv = effectiveString(atlasEnvFlag, opts.atlasEnv, projectconfig.StringEnvName)

@@ -30,7 +30,7 @@ func TestClickHouseCheckpointRetainsSelectedProfileSettings_HappyPath(t *testing
 	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
 		slices.Concat(args, []string{"--shadow-db", account}, flag)...)
 	c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
-	c.Assert(got.Stderr, qt.Contains, `ClickHouse checkpoint retained profile settings: http_send_timeout = "180"`)
+	c.Assert(got.Stderr, qt.Contains, `warning: the ClickHouse replay keeps settings of its user's profile: http_send_timeout = "180"`)
 	c.Assert(got.Stdout, qt.Contains, "ADD INDEX `s_bf`")
 
 	override := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},

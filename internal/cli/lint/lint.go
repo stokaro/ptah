@@ -40,6 +40,7 @@ const (
 	failOnError = migrationlintreport.FailOnError
 
 	latestFlag    = "latest"
+	devURLFlag    = "dev-url"
 	gitBaseFlag   = "git-base"
 	gitDirFlag    = "git-dir"
 	attachFlag    = "attach"
@@ -71,7 +72,7 @@ func NewLintCommand() *cobra.Command {
 	var latest uint
 	var attach bool
 	var plainHTTP bool
-	var trustReplaySQL bool
+	var replay dbcli.ReplayFlags
 	var advisorySource string
 
 	cmd := &cobra.Command{
@@ -91,7 +92,9 @@ Rules can be disabled by name or category via --disable or .ptah-lint.yaml.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			dbcli.TrustReplaySQL(cmd, trustReplaySQL)
+			if err := replay.Attach(cmd); err != nil {
+				return writeError(cmd.ErrOrStderr(), format, failOn, err.Error())
+			}
 			return runLint(cmd, runOptions{
 				dir:            dir,
 				dirFormat:      dirFormat,
@@ -112,6 +115,7 @@ Rules can be disabled by name or category via --disable or .ptah-lint.yaml.`,
 				plainHTTP:      plainHTTP,
 				advisorySource: advisorySource,
 				positional:     args,
+				replay:         replay,
 			})
 		},
 	}
@@ -128,7 +132,7 @@ Rules can be disabled by name or category via --disable or .ptah-lint.yaml.`,
 	cmd.Flags().StringVar(&atlasEnv, "atlas-env", "", "Value exposed as .Env when rendering Atlas SQL template migrations")
 	dbcli.RegisterEnvFlag(cmd.Flags(), &envName)
 	dbcli.RegisterAtlasProjectInternalFlags(cmd.Flags())
-	cmd.Flags().StringVar(&devURL, "dev-url", "", "Dev database URL used to clean and replay migrations and infer the lint dialect")
+	cmd.Flags().StringVar(&devURL, devURLFlag, "", "Dev database URL used to clean and replay migrations and infer the lint dialect")
 	cmd.Flags().StringVar(&gitBase, gitBaseFlag, "", "Run analysis against the base Git branch")
 	cmd.Flags().StringVar(&gitDir, gitDirFlag, ".", "Repository working directory for --git-base")
 	cmd.Flags().StringArrayVar(&disabled, "disable", nil, "Disable rules by Ptah rule name or category, for example destructive/drop-table or locking (repeatable)")
@@ -136,7 +140,7 @@ Rules can be disabled by name or category via --disable or .ptah-lint.yaml.`,
 	cmd.Flags().UintVar(&latest, latestFlag, 0, "Lint only the latest N migration versions")
 	cmd.Flags().BoolVar(&attach, attachFlag, false, "Attach the canonical JSON lint report to an OCI migration artifact")
 	dbcli.RegisterPlainHTTPFlag(cmd.Flags(), &plainHTTP)
-	dbcli.RegisterTrustReplaySQLFlag(cmd.Flags(), &trustReplaySQL)
+	dbcli.RegisterReplayFlags(cmd.Flags(), &replay)
 	cmd.Flags().StringVar(&advisorySource, advisorySourceFlag, advisorysource.Repository,
 		"Where the reviewed advisory snapshots that the extensions a migration installs on the dev database are matched against come from: "+
 			"repository, the files at "+advisorysource.DefaultLocation+", fetched over HTTPS by engine file name only; "+
@@ -166,6 +170,7 @@ type runOptions struct {
 	plainHTTP      bool
 	advisorySource string
 	positional     []string
+	replay         dbcli.ReplayFlags
 }
 
 func runLint(cmd *cobra.Command, opts runOptions) error {
@@ -227,6 +232,10 @@ func runLint(cmd *cobra.Command, opts runOptions) error {
 	// knows its dialect and the run lints with the provider's rules.
 	reportOpts.Runtime, err = engineruntime.Serving(cmd.Context(), runtime, migrationlintreport.PolicyDialect(reportOpts, projectCfg))
 	if err != nil {
+		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, err.Error())
+	}
+	devURL := dbcli.EffectiveString(cmd, devURLFlag, opts.devURL, projectCfg.StringValue(projectconfig.StringDevURL))
+	if err := opts.replay.RequireDatabase(devURLFlag, devURL); err != nil {
 		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, err.Error())
 	}
 	reportOpts.DevServerDisposable = devServerDisposable
@@ -413,7 +422,7 @@ func reportOptions(cmd *cobra.Command, opts runOptions) migrationlintreport.Opti
 			Dialect:       cmd.Flags().Changed("dialect"),
 			ServerVersion: cmd.Flags().Changed(serverversion.FlagName),
 			AtlasEnv:      cmd.Flags().Changed("atlas-env"),
-			DevURL:        cmd.Flags().Changed("dev-url"),
+			DevURL:        cmd.Flags().Changed(devURLFlag),
 			GitBase:       cmd.Flags().Changed(gitBaseFlag),
 			GitDir:        cmd.Flags().Changed(gitDirFlag),
 			Latest:        cmd.Flags().Changed(latestFlag),
