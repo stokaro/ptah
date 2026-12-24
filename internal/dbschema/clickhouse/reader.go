@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 
 	"ptah.run/catalog"
@@ -132,10 +133,11 @@ func (r *Reader) unmodeledObjects(ctx context.Context, schema *catalog.Database)
 	if err != nil {
 		return nil, err
 	}
-	described, err := r.viewStorageTables(ctx, dbName)
+	storage, err := r.viewStorageTables(ctx, dbName)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read the storage of materialized views: %w", err)
 	}
+	described := make(map[string]bool, len(schema.Tables)+len(schema.Views)+len(schema.MatViews))
 	for _, table := range schema.Tables {
 		described[table.Name] = true
 	}
@@ -150,18 +152,30 @@ func (r *Reader) unmodeledObjects(ctx context.Context, schema *catalog.Database)
 		return nil, fmt.Errorf("clickhouse: list the objects of the database: %w", err)
 	}
 	defer rows.Close()
-	var parts []unreadPart
+	var names []string
+	engines := make(map[string]string)
 	for rows.Next() {
 		var name, engine string
 		if err := rows.Scan(&name, &engine); err != nil {
 			return nil, fmt.Errorf("clickhouse: list the objects of the database: %w", err)
 		}
 		if !described[name] && !revisiontable.IsNative(name) {
-			parts = append(parts, unmodeledPart(name, engine))
+			names = append(names, name)
+			engines[name] = engine
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("clickhouse: list the objects of the database: %w", err)
+	}
+	storage, err = r.withRefreshesInto(ctx, dbName, storage, names)
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse: %w", err)
+	}
+	var parts []unreadPart
+	for _, name := range names {
+		if !storage.has(name) {
+			parts = append(parts, unmodeledPart(name, engines[name]))
+		}
 	}
 	return parts, nil
 }
@@ -177,7 +191,8 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	if err != nil {
 		return nil, err
 	}
-	tables, constraints, err := r.readTables(ctx, dbName, storage)
+	server := r.serverDefaults(ctx)
+	tables, constraints, err := r.readTables(ctx, dbName, storage, server)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read tables: %w", err)
 	}
@@ -189,7 +204,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read views: %w", err)
 	}
-	matViews, viewLimits, err := r.readMaterializedViews(ctx, dbName)
+	matViews, viewLimits, err := r.readMaterializedViews(ctx, dbName, storage, server)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read materialized views: %w", err)
 	}
@@ -342,8 +357,29 @@ func (r *Reader) readRowPolicyState(ctx context.Context, dbName string, schema *
 	return err
 }
 
+// viewTables is what a read knows of the tables the server keeps for the
+// materialized views of a database.
+type viewTables struct {
+	// owned holds the tables the database had when the read listed them.
+	owned map[string]bool
+	// refreshed recognizes the tables a refresh of each view writes, which the
+	// read meets or not depending on when it looks.
+	refreshed []refreshTables
+	// created names, for each view, the table the server created for its rows,
+	// whatever that table is called by now.
+	created map[string]string
+	// rows holds, for each view that keeps its own rows, the stored statement
+	// of the table that holds them ([viewStorageRead.rowStatements]).
+	rows map[string]string
+}
+
+// has reports whether the server keeps the table name for a materialized view.
+func (t viewTables) has(name string) bool {
+	return t.owned[name] || slices.ContainsFunc(t.refreshed, func(refresh refreshTables) bool { return refresh.has(name) })
+}
+
 // viewStorageTables names the tables of dbName the server keeps for its
-// materialized views: the storage of each view that owns one, and the table a
+// materialized views: the storage of each view that owns one, and the tables a
 // refresh of each view writes. The table read and the index read leave them
 // out.
 //
@@ -371,18 +407,21 @@ func (r *Reader) readRowPolicyState(ctx context.Context, dbName string, schema *
 // new name. Subtracted by name, each is missing from the read, a plan creates
 // a table that exists, and a plan never removes one the declaration dropped.
 //
-// A refreshable view adds one more table while a refresh runs. The refresh
-// writes into ".tmp.inner_id.<the view's uuid>" and then exchanges it with the
-// view's target. The view's storage and a TO target both get this table.
+// A refreshable view adds tables while a refresh runs. The refresh writes
+// into ".tmp.inner_id.<the view's uuid>" and then exchanges it with the view's
+// target. The view's storage and a TO target both get this table.
 // Measured on 26.9.21.9 and 24.10.4.191, the table is a MergeTree table with
 // its own UUID. A refresh that succeeds removes it; measured on 24.10 under a
 // server drop limit, a refresh that fails leaves it holding rows until the
 // view is dropped, and the cleanup drops it with the view
-// ([viewStorageOwners]). A read that meets it reports a table nobody
+// ([viewStorageOwners]). The server creates it with CREATE OR REPLACE, which
+// writes a table of a third name first: measured on 24.10, 26.3 and 26.12, a
+// read during a refresh lists `_tmp_replace_<hash>_<random>` with the engine
+// of the view's storage. A read that meets either table reports one nobody
 // declared, and a read that catches it while it is being created refuses its
-// empty engine. So the set holds that name too, derived from the view's UUID. A database that gives the view no UUID needs
-// no such name: both servers refuse a refreshable view in an Ordinary database
-// unless it is APPEND, and an APPEND refresh inserts into the target directly.
+// empty engine. The read of the tables runs after this one, so it recognizes
+// them by what the view's UUID derives rather than by a name listed here
+// ([refreshTablesOf]).
 //
 // A session that may not set [storageUUIDSettings] reads without it, and the
 // storage of each view is then the table under the name the server gave it.
@@ -390,10 +429,10 @@ func (r *Reader) readRowPolicyState(ctx context.Context, dbName string, schema *
 // and it warns, naming each view whose storage it knows only by that name
 // ([viewStorageRead.nameOnlyViews]); the cleanup refuses there instead
 // ([viewStorageRead.cleanupOwners]).
-func (r *Reader) viewStorageTables(ctx context.Context, dbName string) (map[string]bool, error) {
+func (r *Reader) viewStorageTables(ctx context.Context, dbName string) (viewTables, error) {
 	read, err := readViewStorageObjects(ctx, r.db, dbName)
 	if err != nil {
-		return nil, err
+		return viewTables{}, err
 	}
 	if views := read.nameOnlyViews(); len(views) > 0 {
 		slog.Warn("clickhouse: the session refused show_table_uuid_in_table_create_query_if_not_nil, so the read takes "+
@@ -401,16 +440,69 @@ func (r *Reader) viewStorageTables(ctx context.Context, dbName string) (map[stri
 			"another table, and a storage renamed away is read as a table",
 			"database", dbName, "views", views, "error", read.refused)
 	}
-	tables := make(map[string]bool)
+	tables := viewTables{owned: make(map[string]bool), created: make(map[string]string), rows: read.rowStatements()}
 	for table := range viewStorageOwners(read.objects) {
-		tables[table] = true
+		tables.owned[table] = true
 	}
 	for _, object := range read.objects {
-		if object.engine == "MaterializedView" && object.uuid != zeroUUID {
-			tables[refreshTablePrefix+object.uuid] = true
+		if refresh, writes := refreshTablesOf(object); writes {
+			tables.refreshed = append(tables.refreshed, refresh)
+		}
+		if object.engine == "MaterializedView" {
+			tables.created[object.name] = createdStorage(object)
 		}
 	}
 	return tables, nil
+}
+
+// withRefreshesInto returns storage with the tables that views of other
+// databases write in dbName, for a listing of dbName that names a table a
+// refresh could have written and storage does not account for. Any other
+// listing needs no answer about other databases, and costs no query.
+func (r *Reader) withRefreshesInto(ctx context.Context, dbName string, storage viewTables, listed []string) (viewTables, error) {
+	if !slices.ContainsFunc(listed, func(name string) bool { return refreshTableName(name) && !storage.has(name) }) {
+		return storage, nil
+	}
+	incoming, err := r.refreshesInto(ctx, dbName)
+	if err != nil {
+		return viewTables{}, err
+	}
+	storage.refreshed = slices.Concat(storage.refreshed, incoming)
+	return storage, nil
+}
+
+// refreshesInto returns the tables of dbName that a refresh of a view in
+// another database writes. A refreshable view with a TO target in dbName
+// writes them beside the target, so a read of dbName meets tables no view of
+// it accounts for. Their names carry the UUID of the view alone, so every
+// refreshable view of the server is listed, whatever its target.
+//
+// A session that may not read system.view_refreshes, or a server without it,
+// lists none, and such a table is then read like any other.
+func (r *Reader) refreshesInto(ctx context.Context, dbName string) ([]refreshTables, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT toString(uuid)
+		FROM system.view_refreshes
+		WHERE database != ?
+	`, dbName)
+	if isAccessDenied(err) || isUnknownTable(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the refreshable views of the other databases: %w", err)
+	}
+	defer rows.Close()
+	var tables []refreshTables
+	for rows.Next() {
+		var view string
+		if err := rows.Scan(&view); err != nil {
+			return nil, err
+		}
+		if view != zeroUUID {
+			tables = append(tables, refreshTablesIn(dbName, view))
+		}
+	}
+	return tables, rows.Err()
 }
 
 // refreshTablePrefix and the UUID of a refreshable materialized view name the
@@ -431,7 +523,13 @@ func (r *Reader) resolveDatabaseName(ctx context.Context) (string, error) {
 // readTables reads the tables of dbName but those in storage
 // ([Reader.viewStorageTables]), and the CHECK constraints their CREATE TABLE
 // statements list.
-func (r *Reader) readTables(ctx context.Context, dbName string, storage map[string]bool) ([]catalog.Table, []catalog.Constraint, error) {
+//
+// The server facts are read after the table rows are closed. The reader may
+// run on one connection, and a query sent on it while rows are open waits
+// forever once the driver refuses it: database/sql closes the connection and
+// waits for the open rows to release it. Measured on 26.11: a read of
+// system.server_settings inside the loop over the rows hung one apply in three.
+func (r *Reader) readTables(ctx context.Context, dbName string, storage viewTables, server serverDefaults) ([]catalog.Table, []catalog.Constraint, error) {
 	columnsByTable, err := r.readColumnsByTable(ctx, dbName)
 	if err != nil {
 		return nil, nil, fmt.Errorf("clickhouse: read columns: %w", err)
@@ -440,17 +538,6 @@ func (r *Reader) readTables(ctx context.Context, dbName string, storage map[stri
 	if err != nil {
 		return nil, nil, err
 	}
-	// The server facts are read after the table rows are closed. The reader
-	// may run on one connection, and a query sent on it while rows are open
-	// waits forever once the driver refuses it: database/sql closes the
-	// connection and waits for the open rows to release it. Measured on 26.11:
-	// a read of system.server_settings inside the loop over the rows hung one
-	// apply in three.
-	server := serverDefaults{
-		nullableKey: sync.OnceValues(func() (bool, error) { return r.serverAllowsNullableKey(ctx) }),
-		replicas:    sync.OnceValues(func() (chschema.ReplicaDefaults, error) { return r.serverReplicaDefaults(ctx) }),
-	}
-
 	var tables []catalog.Table
 	var constraints []catalog.Constraint
 	for _, row := range listed {
@@ -494,7 +581,7 @@ const readTableEnginesPredicate = `
 
 // listTables reads the tables of dbName whose engine stores rows, leaving out
 // the tables in storage.
-func (r *Reader) listTables(ctx context.Context, dbName string, storage map[string]bool) ([]tableRow, error) {
+func (r *Reader) listTables(ctx context.Context, dbName string, storage viewTables) ([]tableRow, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT name, comment, sorting_key, primary_key,
 		       engine_full, partition_key, sampling_key, create_table_query
@@ -511,6 +598,7 @@ func (r *Reader) listTables(ctx context.Context, dbName string, storage map[stri
 	defer rows.Close()
 
 	var listed []tableRow
+	var names []string
 	for rows.Next() {
 		var row tableRow
 		if err := rows.Scan(
@@ -519,15 +607,25 @@ func (r *Reader) listTables(ctx context.Context, dbName string, storage map[stri
 		); err != nil {
 			return nil, err
 		}
-		if storage[row.name] {
-			continue
-		}
 		listed = append(listed, row)
+		names = append(names, row.name)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return listed, nil
+	storage, err = r.withRefreshesInto(ctx, dbName, storage, names)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(listed, func(row tableRow) bool { return storage.has(row.name) }), nil
+}
+
+// serverDefaults returns the server facts of one read under ctx.
+func (r *Reader) serverDefaults(ctx context.Context) serverDefaults {
+	return serverDefaults{
+		nullableKey: sync.OnceValues(func() (bool, error) { return r.serverAllowsNullableKey(ctx) }),
+		replicas:    sync.OnceValues(func() (chschema.ReplicaDefaults, error) { return r.serverReplicaDefaults(ctx) }),
+	}
 }
 
 // serverReplicaDefaults reads the server's default_replica_path and
@@ -630,21 +728,25 @@ func (r *Reader) readViews(ctx context.Context, dbName string) ([]catalog.View, 
 // goes on.
 //
 // A view created with `TO <target table>` gets the target as the ClickHouse
-// owner's observation. A view the server stores any other way but the one
-// Ptah creates, `ENGINE = MergeTree ORDER BY tuple()`, gets a view storage
-// limit that names the stored clause; see viewStorages.
-func (r *Reader) readMaterializedViews(ctx context.Context, dbName string) ([]catalog.MaterializedView, []schemaext.SubjectCoverage, error) {
-	views, statements, err := r.readMaterializedViewRows(ctx, dbName)
+// owner's observation, and a view that states an engine gets that engine and
+// its clauses. A view with the default storage, `ENGINE = MergeTree ORDER BY
+// tuple()`, gets neither, and a view whose clause could not be read gets a
+// limit that says so; see viewStorages.
+func (r *Reader) readMaterializedViews(ctx context.Context, dbName string, tables viewTables, server serverDefaults) ([]catalog.MaterializedView, []schemaext.SubjectCoverage, error) {
+	views, stored, err := r.readMaterializedViewRows(ctx, dbName)
 	if err != nil || len(views) == 0 {
 		return views, nil, err
 	}
-	targets, limits := viewStorages(dbName, views, statements)
-	for i, target := range targets {
-		if target == nil {
+	storages, limits, err := r.viewStorages(ctx, dbName, views, stored, tables, server)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i, storage := range storages {
+		if storage == nil {
 			continue
 		}
-		if views[i].Facets, err = observedViewTarget(target); err != nil {
-			return nil, nil, fmt.Errorf("target of %s: %w", views[i].Name, err)
+		if views[i].Facets, err = observedViewStorage(storage); err != nil {
+			return nil, nil, fmt.Errorf("storage of %s: %w", views[i].Name, err)
 		}
 	}
 	refreshable, err := r.readRefreshableViews(ctx, dbName)
@@ -662,7 +764,7 @@ func (r *Reader) readMaterializedViews(ctx context.Context, dbName string) ([]ca
 		if !refreshable[views[i].Name] {
 			continue
 		}
-		schedule := chrefresh.ParseCreateQuery(statements[i])
+		schedule := chrefresh.ParseCreateQuery(stored[i].statement)
 		if schedule == nil {
 			limits = append(limits, refreshLimits(views[i:i+1], schemaext.Knowledge{State: schemaext.Unrepresentable,
 				Reason: "the refresh clause of the stored CREATE statement could not be read"})...)
@@ -719,8 +821,8 @@ func cutQualifier(written string) (qualifier, name string, found bool) {
 }
 
 // readMaterializedViewRows lists the materialized views of dbName with the
-// statement each was stored as, in the same order.
-func (r *Reader) readMaterializedViewRows(ctx context.Context, dbName string) ([]catalog.MaterializedView, []string, error) {
+// statement and the query each was stored as, in the same order.
+func (r *Reader) readMaterializedViewRows(ctx context.Context, dbName string) ([]catalog.MaterializedView, []storedView, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT name, as_select, comment, create_table_query
 		FROM system.tables
@@ -735,24 +837,24 @@ func (r *Reader) readMaterializedViewRows(ctx context.Context, dbName string) ([
 	defer rows.Close()
 
 	var views []catalog.MaterializedView
-	var statements []string
+	var stored []storedView
 	for rows.Next() {
 		var view catalog.MaterializedView
 		var statement string
 		if err := rows.Scan(&view.Name, &view.Body, &view.Comment, &statement); err != nil {
 			return nil, nil, err
 		}
+		stored = append(stored, storedView{statement: statement, query: view.Body})
 		view.Body, err = sqlqualifier.LocalViewBody(view.Body, "clickhouse", dbName, chcolumn.UnquoteIdentifier)
 		if err != nil {
 			return nil, nil, fmt.Errorf("materialized view %q: %w", view.Name, err)
 		}
 		views = append(views, view)
-		statements = append(statements, statement)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
-	return views, statements, nil
+	return views, stored, nil
 }
 
 func (r *Reader) readColumnsByTable(ctx context.Context, dbName string) (map[string][]catalog.Column, error) {
@@ -855,7 +957,7 @@ func (r *Reader) readColumnsByTable(ctx context.Context, dbName string) (map[str
 // 26.11, system.tables lists a system table only to an account holding a
 // privilege on it, so an account whose grants name only its own database
 // sees no system.data_skipping_indices there.
-func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string, storage map[string]bool) ([]catalog.Index, schemaext.Knowledge, error) {
+func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string, storage viewTables) ([]catalog.Index, schemaext.Knowledge, error) {
 	// system.data_skipping_indices exposes `granularity` as UInt64, and the
 	// owner's model keeps the whole range.
 	// type_full preserves parameters such as the set size or Bloom-filter
@@ -886,6 +988,7 @@ func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string, storage
 	defer rows.Close()
 
 	var indexes []catalog.Index
+	var tables []string
 	for rows.Next() {
 		var (
 			table, name, expr, idxType string
@@ -894,9 +997,10 @@ func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string, storage
 		if err := rows.Scan(&table, &name, &expr, &idxType, &granularity); err != nil {
 			return nil, schemaext.Knowledge{}, err
 		}
-		if storage[table] {
+		if storage.has(table) {
 			continue
 		}
+		tables = append(tables, table)
 		settings, err := observedIndexSettings(idxType, granularity)
 		if err != nil {
 			return nil, schemaext.Knowledge{}, fmt.Errorf("index %s on %s: %w", name, table, err)
@@ -918,6 +1022,11 @@ func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string, storage
 	if err := rows.Err(); err != nil {
 		return nil, schemaext.Knowledge{}, err
 	}
+	storage, err = r.withRefreshesInto(ctx, dbName, storage, tables)
+	if err != nil {
+		return nil, schemaext.Knowledge{}, err
+	}
+	indexes = slices.DeleteFunc(indexes, func(index catalog.Index) bool { return storage.has(index.TableName) })
 	return indexes, schemaext.Knowledge{State: schemaext.Complete}, nil
 }
 

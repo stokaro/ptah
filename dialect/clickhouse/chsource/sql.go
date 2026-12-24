@@ -1,6 +1,7 @@
 package chsource
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strconv"
@@ -12,8 +13,10 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlext"
 	"ptah.run/dialect/clickhouse/chast"
+	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
+	"ptah.run/internal/chengine"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 )
@@ -45,8 +48,8 @@ const (
 // It reads what a materialized view states between its name and AS: the
 // refresh schedule, through the grammar the Go source uses, so a SQL file and
 // an annotation declare the same schedule the same way; the storage clause,
-// which may be only the one the renderer writes, because no other engine of a
-// view is modeled; and a TO clause, the table the view sends its rows to.
+// the engine and clauses of the table the view keeps its rows in; and a TO
+// clause, the table the view sends its rows to.
 //
 // It reads CREATE RESOURCE and CREATE WORKLOAD as the declaration of a
 // workload entity, which belongs to the server rather than to the database;
@@ -104,11 +107,9 @@ func columnStatedCoverage() (schemaext.Coverage, error) {
 	if err != nil {
 		return schemaext.Coverage{}, err
 	}
-	// A document makes no claim about a view's storage. Inspect writes a view
-	// whose storage the read could not describe with Ptah's clause, so a claim
-	// would let a replacement recreate such a view with that clause. Without
-	// one, a replacement of it is refused, and a view written without TO keeps
-	// the target the database holds.
+	// A document makes no claim about a view's storage, so a view written
+	// without ENGINE and without TO keeps the storage the database holds. An
+	// HCL document has no way to state either.
 	return owned.Combine(columns)
 }
 
@@ -190,25 +191,30 @@ func readClaim(target string, claim sqlext.Claim) (sqlext.Value, error) {
 		}
 		return sqlext.Value{Facets: facets}, nil
 	case sqlStorage:
-		if err := tokens.viewStorage(claim.Subject); err != nil {
+		inner, err := tokens.viewStorage(claim.Subject)
+		if err != nil {
 			return sqlext.Value{}, err
 		}
-		return sqlext.Value{}, nil
+		return viewStorageValue(&chschema.DesiredViewStorage{Inner: &inner})
 	case sqlTarget:
 		target, err := tokens.viewTarget(claim.Subject)
 		if err != nil {
 			return sqlext.Value{}, err
 		}
-		facets, err := schemaext.NewFacets(&chschema.DesiredViewStorage{ViewTarget: target})
-		if err != nil {
-			return sqlext.Value{}, err
-		}
-		return sqlext.Value{Facets: facets}, nil
+		return viewStorageValue(&chschema.DesiredViewStorage{ViewTarget: target})
 	case sqlProjection:
 		return sqlext.Value{}, tokens.projection(claim.Subject)
 	default:
 		return sqlext.Value{}, fmt.Errorf("%w: ClickHouse SQL pattern %q", schemaext.ErrInvalidValue, claim.Pattern)
 	}
+}
+
+func viewStorageValue(storage *chschema.DesiredViewStorage) (sqlext.Value, error) {
+	facets, err := schemaext.NewFacets(storage)
+	if err != nil {
+		return sqlext.Value{}, err
+	}
+	return sqlext.Value{Facets: facets}, nil
 }
 
 // sqlTokens is a claim's text as the frontend's lexer reads it for the
@@ -408,30 +414,47 @@ func (t *sqlTokens) skippingIndex() (*chast.AddSkippingIndex, error) {
 	return operation, nil
 }
 
-// viewStorage is the storage clause the ClickHouse renderer writes for every
-// materialized view, as the tokens a read of it yields. A view's storage is
-// not modeled, so this is the only one a schema file may state: reading
-// another as this one would create the view with a storage it did not ask
-// for.
-var viewStorage = []string{"ENGINE", "=", "MergeTree", "ORDER", "BY", "tuple", "(", ")"}
-
-// viewStorage refuses a storage clause other than the one the renderer
-// writes: keywords in either case, the engine and function names as
-// ClickHouse spells them.
-func (t *sqlTokens) viewStorage(view string) error {
-	var storage []string
-	for _, token := range t.tokens {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			storage = append(storage, token.Value)
+// viewStorage reads the storage clause of a materialized view, `ENGINE [=]
+// <engine>` and the clauses after it, into the storage of the table the view
+// keeps its rows in. It holds the clause to what a table's has to be: a
+// MergeTree engine needs a sorting key, and a key stated once stands for both
+// the sorting key and the primary key there, which is how the server stores it.
+// Another engine has the keys it states: EmbeddedRocksDB takes PRIMARY KEY and
+// no ORDER BY.
+//
+// The default storage is a value like any other. Read as no statement, a file
+// that says `ORDER BY tuple()` would adopt whatever storage the database holds,
+// and a comparison would report the two synchronized.
+func (t *sqlTokens) viewStorage(view string) (chschema.InnerStorage, error) {
+	t.next() // ENGINE
+	t.skipWhitespace()
+	first := t.current()
+	at := t.position(first)
+	if first.MatchOperatorValue("=") {
+		t.next()
+	}
+	refuse := func(err error) (chschema.InnerStorage, error) {
+		return chschema.InnerStorage{}, ptaherr.At(at, fmt.Errorf("%w: materialized view %s: %w", ptaherr.ErrUnsupportedFeature, view, err))
+	}
+	clauses, err := chengine.Written(t.rest())
+	if err != nil {
+		return refuse(err)
+	}
+	if chresolve.IsMergeTree(clauses.Engine) {
+		clauses.OrderBy = cmp.Or(clauses.OrderBy, clauses.PrimaryKey)
+		clauses.PrimaryKey = cmp.Or(clauses.PrimaryKey, clauses.OrderBy)
+		if clauses.OrderBy == "" {
+			return refuse(fmt.Errorf("ENGINE = %s requires ORDER BY; write ORDER BY tuple() for a view with no sorting key", clauses.Engine))
 		}
 	}
-	if !sameViewStorage(storage) {
-		return fmt.Errorf(
-			"%w: materialized view %s: storage %q is not modeled; a ClickHouse schema file may state only %q, the storage Ptah creates a materialized view with",
-			ptaherr.ErrUnsupportedFeature, view, strings.Join(storage, " "), strings.Join(viewStorage, " "),
-		)
+	inner := chschema.InnerStorage{
+		Engine: clauses.Engine, OrderBy: clauses.OrderBy, PrimaryKey: clauses.PrimaryKey, PartitionBy: clauses.PartitionBy,
+		SampleBy: clauses.SampleBy, TTL: clauses.TTL, Settings: clauses.Settings,
 	}
-	return nil
+	if err := chschema.ValidateInnerStorage(&inner); err != nil {
+		return refuse(err)
+	}
+	return inner, nil
 }
 
 // viewTarget reads a TO clause, `TO [database.]table`, into the table the
@@ -472,24 +495,4 @@ func unquoteName(identifier string) string {
 		return unquoted
 	}
 	return identifier
-}
-
-func sameViewStorage(storage []string) bool {
-	if len(storage) != len(viewStorage) {
-		return false
-	}
-	for i, token := range storage {
-		want := viewStorage[i]
-		switch want {
-		case "ENGINE", "ORDER", "BY":
-			if !strings.EqualFold(token, want) {
-				return false
-			}
-		default:
-			if token != want {
-				return false
-			}
-		}
-	}
-	return true
 }

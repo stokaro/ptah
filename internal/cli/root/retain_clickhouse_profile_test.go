@@ -52,7 +52,7 @@ func TestEveryReplayingCommandRetainsAClickHouseProfileSetting(t *testing.T) {
 	}
 }
 
-// A name the replay cannot keep, a flag with no name, and names beside trust
+// A blank name, a flag with no name, and names beside trust
 // are refused by every command of the family before it does any work: none of
 // these invocations names a database or a directory that exists.
 func TestEveryReplayingCommandRefusesARetainedSetting_FailurePath(t *testing.T) {
@@ -61,8 +61,10 @@ func TestEveryReplayingCommandRefusesARetainedSetting_FailurePath(t *testing.T) 
 		flags []string
 		want  string
 	}{
-		{"a setting that changes the replay", []string{"--retain-clickhouse-profile-setting", "http_send_timeout,join_use_nulls"},
-			`--retain-clickhouse-profile-setting cannot retain "join_use_nulls"`},
+		{"a blank name", []string{"--retain-clickhouse-profile-setting", "http_send_timeout,"},
+			"--retain-clickhouse-profile-setting takes the name of a ClickHouse setting"},
+		{"auto beside trust", []string{"--retain-clickhouse-profile-setting", "auto", "--trust-replay-sql"},
+			"--retain-clickhouse-profile-setting and --trust-replay-sql exclude each other"},
 		{"no name", []string{"--retain-clickhouse-profile-setting="},
 			"--retain-clickhouse-profile-setting takes the name of a ClickHouse setting"},
 		{"beside trust", []string{"--retain-clickhouse-profile-setting", "http_send_timeout", "--trust-replay-sql"},

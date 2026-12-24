@@ -2,7 +2,6 @@ package chsql
 
 import (
 	"slices"
-	"strings"
 
 	"ptah.run/core/platform"
 	"ptah.run/internal/dialectlexer"
@@ -101,11 +100,8 @@ func splitList(text string, tokens []lexer.Token) []listItem {
 // and b, and `tuple()` holds none.
 func keyItems(key string) []listItem {
 	tokens := significant(key)
-	for enclosesKey(values(tokens)) {
-		tokens = tokens[1 : len(tokens)-1]
-	}
-	if len(tokens) == 3 && strings.EqualFold(tokens[0].Value, "tuple") && tokens[1].Value == "(" && tokens[2].Value == ")" {
-		return nil
+	for grouping := keyGrouping(values(tokens)); grouping > 0; grouping = keyGrouping(values(tokens)) {
+		tokens = tokens[grouping : len(tokens)-1]
 	}
 	return splitList(key, tokens)
 }

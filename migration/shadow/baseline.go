@@ -247,7 +247,7 @@ func validateBaselineTargetIdentifierSemantics(
 	opts BaselineVerifyOptions,
 ) (*catalog.Database, error) {
 	targetSchema, err := readTargetSchema(ctx, shadowConn, targetRead{
-		conn: opts.TargetConn, runtime: opts.Runtime, compare: opts.CompareOptions, dialect: opts.Dialect, schemas: opts.Schemas,
+		conn: opts.TargetConn, runtime: opts.Runtime, dialect: opts.Dialect, schemas: opts.Schemas,
 	})
 	if err != nil {
 		return nil, wrapBaselineError(err)
@@ -259,7 +259,6 @@ func validateBaselineTargetIdentifierSemantics(
 type targetRead struct {
 	conn    *dbschema.DatabaseConnection
 	runtime schemadiff.DatabaseRuntime
-	compare *config.CompareOptions
 	dialect string
 	schemas []string
 }
@@ -267,6 +266,10 @@ type targetRead struct {
 // readTargetSchema reads the target and refuses a shadow database whose
 // identifier semantics differ from the target's catalog: a comparison between
 // the two would then report names that only fold differently.
+//
+// It asks the target only how it compares the names the target holds. What the
+// read could not describe is no obstacle to that question: the comparison with
+// the replay reports it, for the objects the replay created.
 func readTargetSchema(
 	ctx context.Context,
 	shadowConn *dbschema.DatabaseConnection,
@@ -280,14 +283,7 @@ func readTargetSchema(
 	if err != nil {
 		return nil, newVerificationError("target-introspect", "conversion_error", "convert target schema", err)
 	}
-	targetDiff, err := schemadiff.CompareWithDatabase(
-		ctx,
-		target.conn,
-		targetGenerated,
-		targetSchema,
-		target.compare,
-		target.runtime,
-	)
+	semantics, err := schemadiff.ResolveIdentifierSemantics(ctx, target.conn, targetGenerated, targetSchema, target.runtime)
 	if err != nil {
 		return nil, newVerificationError(
 			"identifier-semantics-check",
@@ -296,12 +292,7 @@ func readTargetSchema(
 			err,
 		)
 	}
-	identifierSemanticsMatch, err := identifierSemanticsAgree(
-		ctx,
-		shadowConn,
-		target.dialect,
-		*targetDiff.IdentifierSemantics,
-	)
+	identifierSemanticsMatch, err := identifierSemanticsAgree(ctx, shadowConn, target.dialect, semantics)
 	if err != nil {
 		return nil, newVerificationError(
 			"identifier-semantics-check",

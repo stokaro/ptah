@@ -60,7 +60,9 @@ func expressionTokens(expression string) []string {
 func SameExpression(a, b string) bool { return slices.Equal(expressionTokens(a), expressionTokens(b)) }
 
 // SameKey also accepts catalog key lists without their outer tuple grouping,
-// and compares the expressions of two lists that differ in tokens as
+// written as parentheses or as a call of tuple, which is how the server stores
+// a key that gives a direction: `(id DESC, name)` as `tuple(id DESC, name)`. It
+// compares the expressions of two lists that differ in tokens as
 // [precedence.Canonical] reads them, so a key written with CASE, ::, CAST AS
 // or IS NOT DISTINCT FROM equals the spelling ClickHouse stores for it.
 func SameKey(a, b string) bool {
@@ -75,13 +77,24 @@ func keyTokens(expression string) []string {
 	tokens := expressionTokens(expression)
 	// system.tables may omit the outer tuple parentheses on a key list. Strip
 	// only a balanced pair enclosing the entire expression, never inner groups.
-	for enclosesKey(tokens) {
-		tokens = tokens[1 : len(tokens)-1]
-	}
-	if len(tokens) == 3 && strings.EqualFold(tokens[0], "tuple") && tokens[1] == "(" && tokens[2] == ")" {
-		return nil
+	for grouping := keyGrouping(tokens); grouping > 0; grouping = keyGrouping(tokens) {
+		tokens = tokens[grouping : len(tokens)-1]
 	}
 	return tokens
+}
+
+// keyGrouping returns how many tokens open the group that holds the whole key:
+// one for a parenthesis, two for a call of tuple, and none for a key that is
+// not one group.
+func keyGrouping(tokens []string) int {
+	switch {
+	case enclosesKey(tokens):
+		return 1
+	case len(tokens) > 0 && strings.EqualFold(tokens[0], "tuple") && enclosesKey(tokens[1:]):
+		return 2
+	default:
+		return 0
+	}
 }
 
 func enclosesKey(tokens []string) bool {

@@ -98,9 +98,16 @@ func migratedTarget(c *qt.C, history [][]string) string {
 // drop with SYNC removes that node; a table at a fixed path leaves its parent
 // nodes behind when dropped, so a name that is not a UUID says nothing about
 // the replay and is not read.
+//
+// A refreshable view leaves two kinds of node behind without Ptah, measured on
+// 24.10, 26.3 and 26.12, and neither is read: an empty one, with no replica
+// under it, and that of the table a refresh replaced, which the server drops
+// as `.tmp.inner_id.<uuid>` after database_atomic_delay_before_drop_table_sec.
+// The cleanup drops a view's table under its other name, `.inner_id.<uuid>`.
 const leakedReplicaPaths = "SELECT toString(count()) FROM system.zookeeper WHERE path = '/clickhouse/tables' " +
-	"AND match(name, '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') " +
-	"AND name NOT IN (SELECT toString(uuid) FROM system.tables)"
+	"AND numChildren > 0 AND match(name, '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') " +
+	"AND name NOT IN (SELECT toString(uuid) FROM system.tables) " +
+	"AND name NOT IN (SELECT toString(uuid) FROM system.dropped_tables WHERE startsWith(table, '.tmp.inner_id.'))"
 
 // heldTables lists the tables of the URL's database, with their engines.
 const heldTables = "SELECT name || ' ' || engine FROM system.tables WHERE database = currentDatabase()"
@@ -360,6 +367,26 @@ func TestBaselineShadowRefusesANamedReplicaPathE2E(t *testing.T) {
 			}},
 			engine:  "ReplicatedMergeTree",
 			wantErr: `(?s).*clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/ptah_named/events" does not contain \{uuid\}.*`,
+		},
+		{
+			name: "materialized view's own table names the production path",
+			history: [][]string{{
+				"CREATE TABLE src (w DateTime, n UInt64) ENGINE = ReplicatedMergeTree ORDER BY w",
+				"CREATE MATERIALIZED VIEW mv (w DateTime, n UInt64) ENGINE = " +
+					"ReplicatedMergeTree('/clickhouse/tables/ptah_named/prod_events', 'r2') ORDER BY w AS SELECT w, n FROM src",
+			}},
+			engine:  "ReplicatedMergeTree",
+			wantErr: `(?s).*clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/ptah_named/prod_events" does not contain \{uuid\}.*`,
+		},
+		{
+			name: "materialized view names the UUID its table's path expands to",
+			history: [][]string{{
+				"CREATE TABLE src (w DateTime, n UInt64) ENGINE = ReplicatedMergeTree ORDER BY w",
+				"CREATE MATERIALIZED VIEW mv TO INNER UUID '5fdc6cd4-6a3c-4d6b-9b7e-0a1f0e7d1c11' (w DateTime, n UInt64) " +
+					"ENGINE = ReplicatedMergeTree ORDER BY w AS SELECT w, n FROM src",
+			}},
+			engine:  "ReplicatedMergeTree",
+			wantErr: `(?s).*clickhouse migration replay rejects REPLICATEDMERGETREE table engine because the statement names the UUID of the table.*`,
 		},
 		{
 			name:    "revision table engine computes the path",

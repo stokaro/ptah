@@ -30,14 +30,17 @@ import (
 //   - the UUID is fresh: a Replicated database gives every table it creates a
 //     new one, and on an Atomic database the replay gives the statement one
 //     ([sessionGuard.Rewrite]), since the server refuses {uuid} there unless
-//     the statement names the UUID;
+//     the statement names the UUID. The inner table of a materialized view
+//     gets a new one from the server in both, and the server expands {uuid}
+//     to it. Measured on 24.10, 26.3 and 26.12: the same statement, run
+//     again after its view was dropped or replaced, registers another path;
 //   - the statement names no UUID of its own, which would be the UUID of the
-//     table the same statement created wherever it ran before.
+//     table the same statement created wherever it ran before. A view names
+//     its inner table's with TO INNER UUID.
 //
 // Everything else stays refused: a path written without {uuid} or computed
-// from an expression, the inner table of a materialized or window view, whose
-// UUID the replay does not assign, any other database engine, and a bare engine on a server
-// whose setting could not be read.
+// from an expression, the tables of a window view, any other database engine,
+// and a bare engine on a server whose setting could not be read.
 
 // keeperPlacement is what the replay session says about where a bare
 // Replicated MergeTree engine places a table: the engine of the session's
@@ -183,6 +186,28 @@ func readCreatedObject(tokens []lexer.Token) (createdObject, bool) {
 	return createdObject{kind: kind, afterName: afterName}, true
 }
 
+// ownUUID reports that the statement names a UUID for a table it creates: its
+// own after the name, or a view's inner table's in TO INNER UUID. UUID is read
+// as that clause only in front of a string literal, where no sorting key can
+// place a column of that name.
+func (o createdObject) ownUUID(tokens []lexer.Token) bool {
+	depth := 0
+	for index := o.afterName; index < len(tokens)-1; index++ {
+		switch {
+		case tokens[index].MatchOperatorValue("("):
+			depth++
+		case tokens[index].MatchOperatorValue(")"):
+			depth = max(depth-1, 0)
+		case depth > 0:
+		case beginsQuery(tokens, index):
+			return false
+		case clickHouseKeywordSequenceAt(tokens, index, "UUID") && tokens[index+1].Type == lexer.TokenString:
+			return true
+		}
+	}
+	return false
+}
+
 // view reports that the object is a view, whose engine clauses give its inner
 // tables their engines.
 func (o createdObject) view() bool {
@@ -196,11 +221,12 @@ func (o createdObject) replicatedTable(tokens []lexer.Token, engineIndex int) re
 	return replicatedTable{
 		engine:      replay.NormalizedIdentifier(tokens[engineIndex]),
 		view:        o.view(),
+		windowView:  o.kind == "WINDOW",
 		engineIndex: engineIndex,
 		namesPath:   engineNamesPath(tokens, engineIndex),
 		path:        path,
 		pathLiteral: pathLiteral,
-		ownUUID:     clickHouseKeywordSequenceAt(tokens, o.afterName, "UUID"),
+		ownUUID:     o.ownUUID(tokens),
 		insertAt:    tokens[o.afterName-1].End,
 	}
 }
@@ -214,6 +240,9 @@ type replicatedTable struct {
 	// view reports that the statement creates a view, a materialized view or
 	// a window view, whose inner table takes the engine.
 	view bool
+	// windowView reports a window view, which creates a table for each of its
+	// engine clauses.
+	windowView bool
 	// engineIndex is the index of the engine's name.
 	engineIndex int
 	// namesPath reports that the engine's arguments begin with its replica
@@ -223,7 +252,8 @@ type replicatedTable struct {
 	// and pathLiteral reports that it is.
 	path        string
 	pathLiteral bool
-	// ownUUID reports that the statement names the table's UUID.
+	// ownUUID reports that the statement names a UUID for a table it
+	// creates; see [createdObject.ownUUID].
 	ownUUID bool
 	// insertAt is the byte offset after the table's name, where a UUID clause
 	// goes.
@@ -295,7 +325,7 @@ func topLevelEngineNameIndexes(tokens []lexer.Token, start int) []int {
 		case tokens[index].MatchOperatorValue(")"):
 			depth = max(depth-1, 0)
 		case depth > 0:
-		case clickHouseKeywordSequenceAt(tokens, index, "SELECT"):
+		case beginsQuery(tokens, index):
 			return indexes
 		case clickHouseKeywordSequenceAt(tokens, index, "ENGINE") && !followsKeyColumnList(tokens, index):
 			name := index + 1
@@ -308,6 +338,15 @@ func topLevelEngineNameIndexes(tokens []lexer.Token, start int) []int {
 		}
 	}
 	return indexes
+}
+
+// beginsQuery reports a SELECT at index that begins the statement's query: one
+// that follows AS, or the last parenthesis of a WITH clause. Anywhere else the
+// word is a name, such as a view of a DEPENDS ON list, which a statement can
+// state in front of its engine: a scan that ended there would miss the engine.
+func beginsQuery(tokens []lexer.Token, index int) bool {
+	return index > 0 && clickHouseKeywordSequenceAt(tokens, index, "SELECT") &&
+		(clickHouseKeywordSequenceAt(tokens, index-1, "AS") || tokens[index-1].MatchOperatorValue(")"))
 }
 
 // followsKeyColumnList reports a token at index that follows BY, KEY or a
@@ -378,10 +417,10 @@ func unconfinedReplicatedReason(table replicatedTable, placement keeperPlacement
 		return fmt.Sprintf("its replica path %q does not contain %s, and a table registered under the same path "+
 			"in any database joins that table's replica set; write the engine without arguments, "+
 			"so the server derives the path from the table's UUID", table.path, uuidMacro)
-	case table.view:
-		return "a view's inner table takes a replica path from a UUID the replay does not assign"
+	case table.windowView:
+		return "a window view's table takes a replica path from a UUID the replay does not assign"
 	case table.ownUUID:
-		return "the statement names the table's UUID, which the replica path is derived from, " +
+		return "the statement names the UUID of the table, which the replica path is derived from, " +
 			"so the replayed table would register under the path of the table the same statement created before"
 	case !placement.read:
 		return placement.unreadReason()

@@ -1,5 +1,5 @@
 // Package chconvert projects ClickHouse storage settings, refresh schedules,
-// materialized view targets, row policies and workload entities between
+// materialized view storage, row policies and workload entities between
 // desired and observed representations. Target
 // default resolution belongs to preparation.
 package chconvert
@@ -15,7 +15,7 @@ import (
 )
 
 // Service preserves observed table, skipping-index, refresh-schedule,
-// view-target and row-policy properties when reconstructing a declaration. Projection to observed state requires fully explicit intent;
+// view-storage and row-policy properties when reconstructing a declaration. Projection to observed state requires fully explicit intent;
 // unresolved settings cannot become claims about an inspected database.
 type Service struct{}
 
@@ -110,7 +110,7 @@ func convertSettings(from schemaext.Representation, value schemaext.Value) (sche
 		}
 		return v.Desired(), nil
 	case *chschema.ObservedViewStorage:
-		return v.Desired()
+		return chsql.DeclaredViewStorage(v)
 	case *chschema.ObservedColumn:
 		if err := chschema.ValidateObservedColumn(v); err != nil {
 			return nil, err

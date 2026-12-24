@@ -92,29 +92,16 @@ func TestRead_ClickHouseMaterializedViewWithoutRefresh(t *testing.T) {
 	}
 }
 
-// TestRead_ClickHouseMaterializedViewRefresh_FailurePath pins the refusals: a
-// schedule the owner's grammar rejects, and a storage clause other than the
-// one Ptah creates a view with, which a read would otherwise replace in
-// silence.
+// TestRead_ClickHouseMaterializedViewRefresh_FailurePath refuses a schedule
+// the owner's grammar rejects.
 func TestRead_ClickHouseMaterializedViewRefresh_FailurePath(t *testing.T) {
-	t.Run("schedule with SETTINGS", func(t *testing.T) {
-		c := qt.New(t)
-		database, _, err := readWithOwners([]byte(
-			"CREATE MATERIALIZED VIEW hourly REFRESH EVERY 1 HOUR SETTINGS refresh_retries = 2 AS SELECT count() AS c FROM src;",
-		), platform.ClickHouse)
-		c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
-		c.Assert(err, qt.ErrorMatches, `(?s)materialized view hourly: REFRESH: .*`)
-		c.Assert(database.MaterializedViews, qt.HasLen, 0)
-	})
-	t.Run("another storage", func(t *testing.T) {
-		c := qt.New(t)
-		database, _, err := readWithOwners([]byte(
-			"CREATE MATERIALIZED VIEW hourly ENGINE = ReplacingMergeTree ORDER BY c AS SELECT count() AS c FROM src;",
-		), platform.ClickHouse)
-		c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-		c.Assert(err, qt.ErrorMatches, `(?s).*materialized view hourly: storage "ENGINE = ReplacingMergeTree ORDER BY c" is not modeled.*`)
-		c.Assert(database.MaterializedViews, qt.HasLen, 0)
-	})
+	c := qt.New(t)
+	database, _, err := readWithOwners([]byte(
+		"CREATE MATERIALIZED VIEW hourly REFRESH EVERY 1 HOUR SETTINGS refresh_retries = 2 AS SELECT count() AS c FROM src;",
+	), platform.ClickHouse)
+	c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
+	c.Assert(err, qt.ErrorMatches, `(?s)materialized view hourly: REFRESH: .*`)
+	c.Assert(database.MaterializedViews, qt.HasLen, 0)
 }
 
 // TestRead_ClickHouseRenderedMaterializedViewReadsBack holds the reader's
@@ -132,18 +119,17 @@ func TestRead_ClickHouseRenderedMaterializedViewReadsBack(t *testing.T) {
 	c.Assert(refresh.Clause(), qt.Equals, "EVERY 2 HOUR RANDOMIZE FOR 10 MINUTE")
 }
 
-// readClickHouseTarget reads one materialized view from a ClickHouse schema
-// file and returns the table it sends its rows to, nil when it keeps them in
-// a table of its own.
-func readClickHouseTarget(c *qt.C, sql string) *chschema.DesiredViewStorage {
+// readClickHouseStorage reads one materialized view from a ClickHouse schema
+// file and returns the storage it states, nil when it states none.
+func readClickHouseStorage(c *qt.C, sql string) *chschema.DesiredViewStorage {
 	c.Helper()
 	database, _, err := readWithOwners([]byte(sql), platform.ClickHouse)
 	c.Assert(err, qt.IsNil)
 	c.Assert(database.MaterializedViews, qt.HasLen, 1)
 	c.Assert(database.MaterializedViews[0].Body, qt.Equals, "SELECT count() AS c FROM src")
-	target, _, err := schemaext.FacetAs[*chschema.DesiredViewStorage](database.MaterializedViews[0].Facets, chschema.ViewStorageKind)
+	storage, _, err := schemaext.FacetAs[*chschema.DesiredViewStorage](database.MaterializedViews[0].Facets, chschema.ViewStorageKind)
 	c.Assert(err, qt.IsNil)
-	return target
+	return storage
 }
 
 // TestRead_ClickHouseMaterializedViewTarget_HappyPath reads TO the way the
@@ -181,19 +167,103 @@ func TestRead_ClickHouseMaterializedViewTarget_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := readClickHouseTarget(c, test.sql)
+			got := readClickHouseStorage(c, test.sql)
 
 			c.Assert(got, qt.DeepEquals, &chschema.DesiredViewStorage{ViewTarget: test.want})
 		})
 	}
 }
 
-// TestRead_ClickHouseMaterializedViewWithoutTarget is the control: a view
-// without TO keeps its rows in a table of its own and declares no target.
-func TestRead_ClickHouseMaterializedViewWithoutTarget(t *testing.T) {
+// TestRead_ClickHouseMaterializedViewInnerStorage_HappyPath reads ENGINE and
+// the clauses after it as the storage of the table the view keeps its rows in,
+// a key stated once for both keys, as the server stores it. The storage Ptah
+// gives a view by default is a statement like any other: read as none, the file
+// would agree with whatever storage a database holds.
+func TestRead_ClickHouseMaterializedViewInnerStorage_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		sql  string
+		want chschema.InnerStorage
+	}{
+		{
+			name: "the default storage",
+			sql:  "CREATE MATERIALIZED VIEW mv ENGINE = MergeTree ORDER BY tuple() AS SELECT count() AS c FROM src;",
+			want: chschema.DefaultInnerStorage(),
+		},
+		{
+			name: "every clause, lower case and in another order",
+			sql: "CREATE MATERIALIZED VIEW mv engine = ReplacingMergeTree(ver) order by (c, d) primary key c partition by toYYYYMM(d) " +
+				"sample by c ttl d + INTERVAL 1 DAY settings index_granularity = 4096 AS SELECT count() AS c FROM src;",
+			want: chschema.InnerStorage{
+				Engine: "ReplacingMergeTree(ver)", OrderBy: "(c, d)", PrimaryKey: "c", PartitionBy: "toYYYYMM(d)",
+				SampleBy: "c", TTL: "d + INTERVAL 1 DAY", Settings: "index_granularity = 4096",
+			},
+		},
+		{
+			name: "a primary key alone, after a refresh schedule",
+			sql:  "CREATE MATERIALIZED VIEW mv REFRESH EVERY 1 HOUR ENGINE ReplicatedMergeTree() PRIMARY KEY c AS SELECT count() AS c FROM src;",
+			want: chschema.InnerStorage{Engine: "ReplicatedMergeTree", OrderBy: "c", PrimaryKey: "c"},
+		},
+		{
+			name: "an engine with no key",
+			sql:  "CREATE MATERIALIZED VIEW mv ENGINE = Memory AS SELECT count() AS c FROM src;",
+			want: chschema.InnerStorage{Engine: "Memory"},
+		},
+		{
+			name: "an engine outside the MergeTree family with a primary key alone",
+			sql:  "CREATE MATERIALIZED VIEW mv ENGINE = EmbeddedRocksDB PRIMARY KEY c AS SELECT count() AS c FROM src;",
+			want: chschema.InnerStorage{Engine: "EmbeddedRocksDB", PrimaryKey: "c"},
+		},
+		{
+			name: "functions and columns named like the clauses of a statement",
+			sql:  "CREATE MATERIALIZED VIEW mv ENGINE = MergeTree ORDER BY c TTL d WHERE empty(name) AND settings = 1 AS SELECT count() AS c FROM src;",
+			want: chschema.InnerStorage{Engine: "MergeTree", OrderBy: "c", PrimaryKey: "c", TTL: "d WHERE empty(name) AND settings = 1"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := readClickHouseStorage(c, test.sql)
+
+			c.Assert(got, qt.DeepEquals, &chschema.DesiredViewStorage{Inner: &test.want})
+		})
+	}
+}
+
+// TestRead_ClickHouseMaterializedViewInnerStorage_FailurePath refuses a
+// storage clause the server refuses, and the clauses of a view Ptah does not
+// model, rather than read the view without them.
+func TestRead_ClickHouseMaterializedViewInnerStorage_FailurePath(t *testing.T) {
+	tests := []struct {
+		name, clause, wantErr string
+	}{
+		{"a MergeTree engine without a key", "ENGINE = MergeTree", `ENGINE = MergeTree requires ORDER BY; .*`},
+		{"POPULATE", "ENGINE = MergeTree ORDER BY c POPULATE", `ClickHouse storage clause: "POPULATE" does not belong after it.*`},
+		{"a clause twice", "ENGINE = MergeTree ORDER BY c ORDER BY c", `ClickHouse storage clause: "ORDER BY c" does not belong after it.*`},
+		{"a second engine", "ENGINE = MergeTree ORDER BY c ENGINE = Log", `ClickHouse storage clause: "ENGINE = Log" does not belong after it.*`},
+		{"no engine", "ENGINE =", `ClickHouse storage clause: it names no engine.*`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			database, _, err := readWithOwners([]byte("CREATE MATERIALIZED VIEW mv "+test.clause+" AS SELECT count() AS c FROM src;"), platform.ClickHouse)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, `(?s).*materialized view mv: `+test.wantErr)
+			c.Assert(database.MaterializedViews, qt.HasLen, 0)
+		})
+	}
+}
+
+// TestRead_ClickHouseMaterializedViewWithoutStorage is the control: a view
+// with neither ENGINE nor TO states no storage, so a comparison leaves the
+// storage a database holds alone.
+func TestRead_ClickHouseMaterializedViewWithoutStorage(t *testing.T) {
 	c := qt.New(t)
 
-	got := readClickHouseTarget(c, "CREATE MATERIALIZED VIEW mv ENGINE = MergeTree ORDER BY tuple() AS SELECT count() AS c FROM src;")
+	got := readClickHouseStorage(c, "CREATE MATERIALIZED VIEW mv AS SELECT count() AS c FROM src;")
 
 	c.Assert(got, qt.IsNil)
 }

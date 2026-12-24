@@ -136,13 +136,13 @@ func TestClickHouseChangedViewTargetIsUndecidedE2E(t *testing.T) {
 	c.Assert(plan.Stdout, qt.Not(qt.Contains), "routed")
 }
 
-// A file that writes the view without TO makes no claim about its storage, the
-// way inspect writes a view whose storage it could not describe, so a changed
-// query creates the view again with the target the database holds.
+// A file that writes the view with neither TO nor ENGINE makes no claim about
+// its storage, so a changed query creates the view again with the target the
+// database holds.
 func TestClickHouseViewWithoutTargetKeepsTheHeldTargetE2E(t *testing.T) {
 	c := qt.New(t)
 	url, _ := clickHouseRoutedView(c)
-	schema := clickHouseRoutedViewFile(c, "ENGINE = MergeTree ORDER BY tuple()", "SELECT c + 1 AS c FROM src")
+	schema := clickHouseRoutedViewFile(c, "", "SELECT c + 1 AS c FROM src")
 
 	plan := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", url, "--schema-file", schema, "--dry-run")
 

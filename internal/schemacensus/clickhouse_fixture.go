@@ -89,11 +89,25 @@ func refreshedViewFixture(schedule chschema.Schedule) schemamodel.Database {
 // measures each one. It records the coverage a SQL document records, which
 // states every view's storage.
 func matViewTargetFixture() schemamodel.Database {
+	return storedViewFixture(chschema.DesiredViewStorage{ViewTarget: chschema.ViewTarget{Schema: "archive", Table: "t"}})
+}
+
+// matViewStorageFixture declares a materialized view that states every clause
+// of the table it keeps its rows in, a primary key other than the sorting key
+// among them, so the census measures each one.
+func matViewStorageFixture() schemamodel.Database {
+	return storedViewFixture(chschema.DesiredViewStorage{Inner: &chschema.InnerStorage{
+		Engine: "ReplacingMergeTree", OrderBy: "(id, day)", PrimaryKey: "id", PartitionBy: "toYYYYMM(day)",
+		SampleBy: "id", TTL: "day + toIntervalDay(1)", Settings: "index_granularity = 4096",
+	}})
+}
+
+// storedViewFixture declares one materialized view with storage.
+func storedViewFixture(storage chschema.DesiredViewStorage) schemamodel.Database {
 	db := oneTable("T", schemamodel.Table{Name: "t"})
 	db.MaterializedViews = []schemamodel.MaterializedView{{
 		StructName: "MV", Name: "daily", Body: "SELECT id FROM t",
-		Facets: must.Must(must.Must(schemaext.NewFacets(&chschema.DesiredViewStorage{ViewTarget: chschema.ViewTarget{Schema: "archive", Table: "t"}})).
-			WithTargetScope(chschema.ViewStorageKind, "clickhouse")),
+		Facets: must.Must(must.Must(schemaext.NewFacets(&storage)).WithTargetScope(chschema.ViewStorageKind, "clickhouse")),
 	}}
 	db.FeatureCoverage = must.Must(chschema.ViewStorageCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
 	return db

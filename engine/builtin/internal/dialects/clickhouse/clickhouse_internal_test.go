@@ -21,6 +21,8 @@ func TestSplitColumns_DirectReturnValues(t *testing.T) {
 		{"two bare columns", "id, created_at", []string{"id", "created_at"}},
 		{"outer-wrapped list is unwrapped", "(id, created_at)", []string{"id", "created_at"}},
 		{"function call kept intact", "tuple(a, b), c", []string{"tuple(a, b)", "c"}},
+		{"a tuple call that is the whole key", "tuple(a, b DESC)", []string{"a", "b DESC"}},
+		{"a function named like tuple", "tupleElement(a, 1)", []string{"tupleElement(a, 1)"}},
 		{"intDiv inner comma not a split", "intDiv(ts, 86400), user_id", []string{"intDiv(ts, 86400)", "user_id"}},
 		{"toYYYYMM expression", "toYYYYMM(ts), id", []string{"toYYYYMM(ts)", "id"}},
 		{"cityHash64 expression", "cityHash64(user_id), event_time", []string{"cityHash64(user_id)", "event_time"}},

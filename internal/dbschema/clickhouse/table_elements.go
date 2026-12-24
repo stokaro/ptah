@@ -9,6 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
+	"ptah.run/internal/chengine"
 	"ptah.run/internal/lexer"
 )
 
@@ -55,7 +56,7 @@ var errTableElements = errors.New("cannot read the elements of the CREATE TABLE 
 // TTL, unquoted, would read as a clause, and a rebuild would refuse the column
 // rather than lose one.
 func parseTableElements(createQuery string) (tableElements, error) {
-	tokens := engineFullTokens(createQuery)
+	tokens := chengine.Tokens(createQuery)
 	start := slices.IndexFunc(tokens, func(token lexer.Token) bool { return token.MatchOperatorValue("(") })
 	if start < 0 {
 		return tableElements{}, fmt.Errorf("%w: it has no element list", errTableElements)

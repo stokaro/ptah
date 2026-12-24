@@ -13,47 +13,18 @@ import (
 	"ptah.run/internal/clirun"
 )
 
-// Removing a view also asks the generator to restore it in the down file.
-// Storage that the read cannot describe must not become default storage in
-// that file, even when the forward operation is an intentional removal.
-func TestClickHouseRemovedUnknownViewStorageRefusesMigrationFilesE2E(t *testing.T) {
-	c := qt.New(t)
-	url, _ := clickHouseViewStorageFixture(c)
-	conn := connectDevDialect(c, url)
-	rebuildExec(c, conn, "INSERT INTO src VALUES (1, 17)")
-	stored := materializedStorageStatement(c, conn, "keyed")
-	schema := inspectedWithoutMaterializedView(c, url, "keyed")
-	migrations := filepath.Join(c.TempDir(), "migrations")
-	c.Assert(os.MkdirAll(migrations, 0o755), qt.IsNil)
-
-	generated := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "generate",
-		"--db-url", url, "--schema-file", schema, "--migrations-dir", migrations, "--name", "remove_view",
-	)
-
-	c.Assert(generated.ExitCode, qt.Not(qt.Equals), 0,
-		qt.Commentf("stdout:\n%s\nstderr:\n%s", generated.Stdout, generated.Stderr),
-	)
-	c.Assert(generated.Stderr, qt.Contains, "cannot plan the rollback of removing materialized view")
-	c.Assert(generated.Stderr, qt.Contains, "ptah.run/clickhouse/view-storage")
-	files, err := filepath.Glob(filepath.Join(migrations, "*.sql"))
-	c.Assert(err, qt.IsNil)
-	c.Assert(files, qt.HasLen, 0)
-	c.Assert(materializedStorageStatement(c, conn, "keyed"), qt.Equals, stored)
-	c.Assert(materializedStorageRows(c, conn, "keyed"), qt.Equals, uint64(17))
-	rebuildExec(c, conn, "INSERT INTO src VALUES (2, 23)")
-	c.Assert(materializedStorageRows(c, conn, "keyed"), qt.Equals, uint64(40))
-}
-
-// A view whose storage the model carries can still be removed and recreated.
-// Unknown storage on retained siblings does not prevent that migration. A
-// view that sends its rows to a table comes back with TO and the same table,
-// which kept the rows the view sent it before the removal.
-func TestClickHouseRemovedKnownViewStorageRunsBothDirectionsE2E(t *testing.T) {
+// Removing a view also asks the generator to restore it in the down file. A
+// view that keeps its rows in a table of its own comes back with that table's
+// engine and key, and without the rows the removal dropped. A view that sends
+// its rows to a table comes back with TO and the same table, which kept the
+// rows the view sent it before the removal.
+func TestClickHouseRemovedViewStorageRunsBothDirectionsE2E(t *testing.T) {
 	tests := []struct {
 		view, created string
 		restoredRows  uint64
 	}{
 		{view: "plain", created: "CREATE MATERIALIZED VIEW `plain` ENGINE = MergeTree ORDER BY tuple() AS", restoredRows: 0},
+		{view: "keyed", created: "CREATE MATERIALIZED VIEW `keyed` ENGINE = MergeTree ORDER BY c SETTINGS index_granularity = 8192 AS", restoredRows: 0},
 		{view: "routed", created: "CREATE MATERIALIZED VIEW `routed` TO `dst` AS", restoredRows: 17},
 	}
 	for _, test := range tests {
@@ -93,7 +64,6 @@ func TestClickHouseRemovedKnownViewStorageRunsBothDirectionsE2E(t *testing.T) {
 			c.Assert(materializedStorageRows(c, conn, test.view), qt.Equals, test.restoredRows)
 			rebuildExec(c, conn, "INSERT INTO src VALUES (2, 23)")
 			c.Assert(materializedStorageRows(c, conn, test.view), qt.Equals, test.restoredRows+23)
-			c.Assert(materializedStorageRows(c, conn, "keyed"), qt.Equals, uint64(40))
 		})
 	}
 }

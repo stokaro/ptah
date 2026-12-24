@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/objectidentity"
@@ -17,10 +18,12 @@ import (
 
 // storedViews are the statements system.tables.create_table_query holds for
 // materialized views of each storage shape, as 24.10 and 26.9 store them, and
-// what the read knows of each view's storage.
+// what the read knows of each view's storage. rows is what the statement of the
+// table that holds the view's rows says after its name, for a view with a
+// storage of its own.
 var storedViews = []struct {
-	name, statement string
-	want            schemaext.Knowledge
+	name, statement, rows string
+	want                  schemaext.Knowledge
 }{
 	{name: "plain", want: schemaext.Knowledge{State: schemaext.Complete},
 		statement: "CREATE MATERIALIZED VIEW analytics.plain (`c` UInt64) ENGINE = MergeTree ORDER BY tuple() SETTINGS index_granularity = 8192 AS SELECT c FROM analytics.src"},
@@ -31,27 +34,58 @@ var storedViews = []struct {
 		statement: "CREATE MATERIALIZED VIEW analytics.refreshed REFRESH EVERY 1 HOUR (`c` UInt64) ENGINE = MergeTree ORDER BY tuple() SETTINGS index_granularity = 8192 AS SELECT c FROM analytics.src"},
 	{name: "no_settings", want: schemaext.Knowledge{State: schemaext.Complete},
 		statement: "CREATE MATERIALIZED VIEW analytics.no_settings (`c` UInt64) ENGINE = MergeTree ORDER BY tuple() AS SELECT c FROM analytics.src"},
-	{name: "keyed", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
-		Reason: "the view stores its rows with ENGINE = MergeTree ORDER BY c SETTINGS index_granularity = 8192, which Ptah does not model"},
-		statement: "CREATE MATERIALIZED VIEW analytics.keyed (`c` UInt64) ENGINE = MergeTree ORDER BY c SETTINGS index_granularity = 8192 AS SELECT c FROM analytics.src"},
-	{name: "summed", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
-		Reason: "the view stores its rows with ENGINE = SummingMergeTree PARTITION BY c % 10 ORDER BY c SETTINGS index_granularity = 1024, which Ptah does not model"},
+	{name: "keyed", want: schemaext.Knowledge{State: schemaext.Complete},
+		statement: "CREATE MATERIALIZED VIEW analytics.keyed (`c` UInt64) ENGINE = MergeTree ORDER BY c SETTINGS index_granularity = 8192 AS SELECT c FROM analytics.src",
+		rows:      "(`c` UInt64) ENGINE = MergeTree ORDER BY c SETTINGS index_granularity = 8192"},
+	{name: "summed", want: schemaext.Knowledge{State: schemaext.Complete},
 		statement: "CREATE MATERIALIZED VIEW analytics.summed (`c` UInt64, `n` UInt64) ENGINE = SummingMergeTree PARTITION BY c % 10 ORDER BY c " +
-			"SETTINGS index_granularity = 1024 AS SELECT c, count() AS n FROM analytics.src GROUP BY c"},
-	{name: "granular", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
-		Reason: "the view stores its rows with ENGINE = MergeTree ORDER BY tuple() SETTINGS index_granularity = 1024, which Ptah does not model"},
-		statement: "CREATE MATERIALIZED VIEW analytics.granular (`c` UInt64) ENGINE = MergeTree ORDER BY tuple() SETTINGS index_granularity = 1024 AS SELECT c FROM analytics.src"},
-	{name: "expiring", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
-		Reason: "the view stores its rows with ENGINE = MergeTree ORDER BY tuple() TTL toDateTime(c) + toIntervalDay(1) SETTINGS index_granularity = 8192, which Ptah does not model"},
+			"SETTINGS index_granularity = 1024 AS SELECT c, count() AS n FROM analytics.src GROUP BY c",
+		rows: "(`c` UInt64, `n` UInt64) ENGINE = SummingMergeTree PARTITION BY c % 10 ORDER BY c SETTINGS index_granularity = 1024"},
+	{name: "granular", want: schemaext.Knowledge{State: schemaext.Complete},
+		statement: "CREATE MATERIALIZED VIEW analytics.granular (`c` UInt64) ENGINE = MergeTree ORDER BY tuple() SETTINGS index_granularity = 1024 AS SELECT c FROM analytics.src",
+		rows:      "(`c` UInt64) ENGINE = MergeTree ORDER BY tuple() SETTINGS index_granularity = 1024"},
+	{name: "expiring", want: schemaext.Knowledge{State: schemaext.Complete},
 		statement: "CREATE MATERIALIZED VIEW analytics.expiring (`c` UInt64) ENGINE = MergeTree ORDER BY tuple() TTL toDateTime(c) + toIntervalDay(1) " +
-			"SETTINGS index_granularity = 8192 AS SELECT c FROM analytics.src"},
+			"SETTINGS index_granularity = 8192 AS SELECT c FROM analytics.src",
+		rows: "(`c` UInt64) ENGINE = MergeTree ORDER BY tuple() TTL toDateTime(c) + toIntervalDay(1) SETTINGS index_granularity = 8192"},
+	{name: "sampled", want: schemaext.Knowledge{State: schemaext.Complete},
+		statement: "CREATE MATERIALIZED VIEW analytics.sampled (`c` UInt64, `v` UInt64) ENGINE = ReplacingMergeTree(v) PRIMARY KEY c ORDER BY (c, v) SAMPLE BY c " +
+			"SETTINGS index_granularity = 8192 AS SELECT c, 1 AS v FROM analytics.src",
+		rows: "(`c` UInt64, `v` UInt64) ENGINE = ReplacingMergeTree(v) PRIMARY KEY c ORDER BY (c, v) SAMPLE BY c SETTINGS index_granularity = 8192"},
+	{name: "in_memory", want: schemaext.Knowledge{State: schemaext.Complete},
+		statement: "CREATE MATERIALIZED VIEW analytics.in_memory (`c` UInt64) ENGINE = Memory AS SELECT c FROM analytics.src",
+		rows:      "(`c` UInt64) ENGINE = Memory"},
 	// A column named like a clause keyword is part of the sorting key, not
 	// the start of a COMMENT clause.
-	{name: "by_comment", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
-		Reason: "the view stores its rows with ENGINE = MergeTree ORDER BY comment, which Ptah does not model"},
-		statement: "CREATE MATERIALIZED VIEW analytics.by_comment (`comment` String) ENGINE = MergeTree ORDER BY comment AS SELECT comment FROM analytics.src"},
+	{name: "by_comment", want: schemaext.Knowledge{State: schemaext.Complete},
+		statement: "CREATE MATERIALIZED VIEW analytics.by_comment (`comment` String) ENGINE = MergeTree ORDER BY comment AS SELECT comment FROM analytics.src",
+		rows:      "(`comment` String) ENGINE = MergeTree ORDER BY comment"},
+	// ALTER TABLE on the table that holds the rows changes its statement and
+	// leaves the view's as it was, measured on 24.10 and 26.12.
+	{name: "altered", want: schemaext.Knowledge{State: schemaext.Complete},
+		statement: "CREATE MATERIALIZED VIEW analytics.altered (`c` UInt64) ENGINE = MergeTree ORDER BY tuple() SETTINGS index_granularity = 8192 AS SELECT c FROM analytics.src",
+		rows:      "(`c` UInt64) ENGINE = MergeTree ORDER BY tuple() TTL toDateTime(c) + toIntervalDay(30) SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1"},
+	{name: "widened", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
+		Reason: "the table that holds the view's rows has other columns than the view states"},
+		statement: "CREATE MATERIALIZED VIEW analytics.widened (`c` UInt64) ENGINE = MergeTree ORDER BY c AS SELECT c FROM analytics.src",
+		rows:      "(`c` UInt64, `extra` String) ENGINE = MergeTree ORDER BY c"},
+	{name: "typed", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
+		Reason: "the view's column list states `n` SimpleAggregateFunction(sum, UInt64), which its query does not give and Ptah does not model"},
+		statement: "CREATE MATERIALIZED VIEW analytics.typed (`c` UInt64, `n` SimpleAggregateFunction(sum, UInt64)) ENGINE = AggregatingMergeTree ORDER BY c AS SELECT c, count() AS n FROM analytics.src GROUP BY c",
+		rows:      "(`c` UInt64, `n` SimpleAggregateFunction(sum, UInt64)) ENGINE = AggregatingMergeTree ORDER BY c"},
+	{name: "indexed", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
+		Reason: "the view's column list states INDEX i c TYPE minmax GRANULARITY 1, which its query does not give and Ptah does not model"},
+		statement: "CREATE MATERIALIZED VIEW analytics.indexed (`c` UInt64, INDEX i c TYPE minmax GRANULARITY 1) ENGINE = MergeTree ORDER BY c AS SELECT c FROM analytics.src",
+		rows:      "(`c` UInt64, INDEX i c TYPE minmax GRANULARITY 1) ENGINE = MergeTree ORDER BY c"},
+	{name: "orphaned", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
+		Reason: "the columns the view's query gives could not be read, so the view may state others: Unknown table expression identifier 'analytics.gone'"},
+		statement: "CREATE MATERIALIZED VIEW analytics.orphaned (`c` UInt64) ENGINE = MergeTree ORDER BY c AS SELECT c FROM analytics.gone",
+		rows:      "(`c` UInt64) ENGINE = MergeTree ORDER BY c"},
+	{name: "moved", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
+		Reason: "the view was created with ENGINE = MergeTree ORDER BY c, and the read did not find the table that holds its rows, whose storage may have changed"},
+		statement: "CREATE MATERIALIZED VIEW analytics.moved (`c` UInt64) ENGINE = MergeTree ORDER BY c AS SELECT c FROM analytics.src"},
 	// A view that sends its rows to a table is described: the target is the
-	// owner's observation, which TestReadSchemaReadsTheViewTarget reads.
+	// owner's observation, which TestReadSchemaReadsTheViewStorage reads.
 	{name: "routed", want: schemaext.Knowledge{State: schemaext.Complete},
 		statement: "CREATE MATERIALIZED VIEW analytics.routed TO analytics.dst (`c` UInt64) AS SELECT c FROM analytics.src"},
 	{name: "routed_away", want: schemaext.Knowledge{State: schemaext.Complete},
@@ -72,20 +106,63 @@ var storedViews = []struct {
 		statement: "CREATE MATERIALIZED VIEW analytics.unreadable AS SELECT c FROM analytics.src"},
 }
 
+// givenColumns are the columns the server answers DESCRIBE with, for each query
+// of storedViews it can resolve.
+var givenColumns = map[string][][]driver.Value{
+	"SELECT c FROM analytics.src":                          {{"c", "UInt64"}},
+	"SELECT c, 1 AS v FROM analytics.src":                  {{"c", "UInt64"}, {"v", "UInt64"}},
+	"SELECT c, count() AS n FROM analytics.src GROUP BY c": {{"c", "UInt64"}, {"n", "UInt64"}},
+	"SELECT comment FROM analytics.src":                    {{"comment", "String"}},
+	"SELECT k FROM analytics.src":                          {{"k", "UInt64"}},
+}
+
+// describedQuery answers DESCRIBE of a query as the server does: with the
+// query's columns, or with an exception where a table it reads is gone.
+func describedQuery(query string) (dbtest.QueryResult, bool, error) {
+	described, found := strings.CutPrefix(query, "DESCRIBE TABLE (")
+	if !found {
+		return dbtest.QueryResult{}, false, nil
+	}
+	columns, known := givenColumns[strings.TrimSuffix(described, "\n)")]
+	if !known {
+		return dbtest.QueryResult{}, true, &clickhousedriver.Exception{Code: 60, Message: "Unknown table expression identifier 'analytics.gone'"}
+	}
+	return dbtest.QueryResult{Columns: []string{"name", "type"}, Rows: columns}, true, nil
+}
+
 func storedViewsQuery(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	if result, answered, err := describedQuery(query); answered {
+		return result, err
+	}
+	if strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil") {
+		var objects []catalogRow
+		for _, view := range storedViews {
+			objects = append(objects, withUUID(cleanupRow(view.name, "MaterializedView", view.statement), "u-"+view.name))
+			if view.rows != "" {
+				name := ".inner_id.u-" + view.name
+				objects = append(objects, withUUID(cleanupRow(name, "MergeTree", "CREATE TABLE analytics.`"+name+"` "+view.rows), "t-"+view.name))
+			}
+		}
+		return storageQuery("analytics", objects...).result, nil
+	}
 	if strings.Contains(query, "engine = 'MaterializedView'") && !strings.Contains(query, "engine LIKE '%MergeTree'") {
 		result := dbtest.QueryResult{Columns: []string{"name", "as_select", "comment", "create_table_query"}}
 		for _, view := range storedViews {
-			result.Rows = append(result.Rows, []driver.Value{view.name, "SELECT c FROM analytics.src", "", view.statement})
+			_, body, _ := strings.Cut(view.statement, " AS SELECT ")
+			result.Rows = append(result.Rows, []driver.Value{view.name, "SELECT " + body, "", view.statement})
 		}
 		return result, nil
 	}
 	return clickHouseViewReaderQuery(query, args)
 }
 
-// A materialized view stored any way but the one Ptah creates it with is
-// recorded as a view whose storage the read could not describe, with the
-// clause the server stores, so nothing reads it as Ptah's storage.
+// A materialized view whose storage clause the read cannot take apart is
+// recorded as a view whose storage it could not describe, with the reason, so
+// nothing reads it as the default storage. So is a view whose columns its query
+// does not give: a view created again from the description would store other
+// rows. Every other view is described: the
+// value it carries, or its absence for the default storage, is what the server
+// stores.
 func TestReadSchemaRecordsUndescribedViewStorage(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.OpenOneConnection(t, storedViewsQuery)
@@ -103,14 +180,19 @@ func TestReadSchemaRecordsUndescribedViewStorage(t *testing.T) {
 	}
 }
 
-// TestReadSchemaReadsTheViewTarget reads the table a view created with TO
+// TestReadSchemaReadsTheViewStorage reads the table a view created with TO
 // sends its rows to as the owner's observation. A target in the view's own
 // database is read without the database, so a description of the view names
 // the table wherever it is applied; a target in another database keeps it.
 // Measured on 26.11: CREATE MATERIALIZED VIEW mv TO dst AS SELECT id FROM
 // src is stored as `CREATE MATERIALIZED VIEW db.mv TO db.dst (`id` Int32) AS
 // SELECT id FROM db.src`.
-func TestReadSchemaReadsTheViewTarget(t *testing.T) {
+//
+// A view that keeps its rows in a table of its own carries the clause the
+// server stores for that table now, with the sorting key as the primary key
+// where the clause names none, and a view with the default storage carries
+// nothing.
+func TestReadSchemaReadsTheViewStorage(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.OpenOneConnection(t, storedViewsQuery)
 	observed, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
@@ -129,7 +211,37 @@ func TestReadSchemaReadsTheViewTarget(t *testing.T) {
 		{view: "routed_to_as", want: &chschema.ObservedViewStorage{ViewTarget: chschema.ViewTarget{Schema: "as", Table: "dst"}}},
 		{view: "routed_to_quoted_as", want: &chschema.ObservedViewStorage{ViewTarget: chschema.ViewTarget{Schema: "as", Table: "dst"}}},
 		{view: "plain"},
-		{view: "keyed"},
+		{view: "described"},
+		{view: "no_settings"},
+		{view: "unreadable"},
+		{view: "widened"},
+		{view: "typed"},
+		{view: "indexed"},
+		{view: "orphaned"},
+		{view: "moved"},
+		{view: "altered", want: &chschema.ObservedViewStorage{Inner: &chschema.InnerStorage{
+			Engine: "MergeTree", OrderBy: "tuple()", PrimaryKey: "tuple()", TTL: "toDateTime(c) + toIntervalDay(30)",
+			Settings: "index_granularity = 8192, ttl_only_drop_parts = 1",
+		}}},
+		{view: "keyed", want: &chschema.ObservedViewStorage{Inner: &chschema.InnerStorage{
+			Engine: "MergeTree", OrderBy: "c", PrimaryKey: "c", Settings: "index_granularity = 8192",
+		}}},
+		{view: "summed", want: &chschema.ObservedViewStorage{Inner: &chschema.InnerStorage{
+			Engine: "SummingMergeTree", PartitionBy: "c % 10", OrderBy: "c", PrimaryKey: "c", Settings: "index_granularity = 1024",
+		}}},
+		{view: "granular", want: &chschema.ObservedViewStorage{Inner: &chschema.InnerStorage{
+			Engine: "MergeTree", OrderBy: "tuple()", PrimaryKey: "tuple()", Settings: "index_granularity = 1024",
+		}}},
+		{view: "expiring", want: &chschema.ObservedViewStorage{Inner: &chschema.InnerStorage{
+			Engine: "MergeTree", OrderBy: "tuple()", PrimaryKey: "tuple()", TTL: "toDateTime(c) + toIntervalDay(1)", Settings: "index_granularity = 8192",
+		}}},
+		{view: "by_comment", want: &chschema.ObservedViewStorage{Inner: &chschema.InnerStorage{
+			Engine: "MergeTree", OrderBy: "comment", PrimaryKey: "comment",
+		}}},
+		{view: "sampled", want: &chschema.ObservedViewStorage{Inner: &chschema.InnerStorage{
+			Engine: "ReplacingMergeTree(v)", OrderBy: "(c, v)", PrimaryKey: "c", SampleBy: "c", Settings: "index_granularity = 8192",
+		}}},
+		{view: "in_memory", want: &chschema.ObservedViewStorage{Inner: &chschema.InnerStorage{Engine: "Memory"}}},
 	}
 	for _, test := range tests {
 		t.Run(test.view, func(t *testing.T) {
@@ -139,6 +251,77 @@ func TestReadSchemaReadsTheViewTarget(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// replicatedViewQuery answers the reader of database analytics for one
+// materialized view whose storage is a Replicated engine at path, as the
+// server stores it with Keeper, on a server whose default_replica_path is
+// serverPath.
+func replicatedViewQuery(path, serverPath string) dbtest.QueryHandler {
+	rows := "(`k` UInt64) ENGINE = ReplicatedReplacingMergeTree('" + path + "', '{replica}', k) ORDER BY k SETTINGS index_granularity = 8192"
+	statement := "CREATE MATERIALIZED VIEW analytics.latest " + rows + " AS SELECT k FROM analytics.src"
+	return func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+		if result, answered, err := describedQuery(query); answered {
+			return result, err
+		}
+		switch {
+		case strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil"):
+			return storageQuery("analytics", withUUID(cleanupRow("latest", "MaterializedView", statement), "u1"),
+				withUUID(cleanupRow(".inner_id.u1", "ReplicatedReplacingMergeTree", "CREATE TABLE analytics.`.inner_id.u1` "+rows), "t1")).result, nil
+		case strings.Contains(query, "FROM system.server_settings"):
+			return dbtest.QueryResult{Columns: []string{"name", "value"}, Rows: [][]driver.Value{
+				{"default_replica_path", serverPath}, {"default_replica_name", "{replica}"},
+			}}, nil
+		case strings.Contains(query, "engine = 'MaterializedView'") && !strings.Contains(query, "engine LIKE '%MergeTree'"):
+			return dbtest.QueryResult{Columns: []string{"name", "as_select", "comment", "create_table_query"}, Rows: [][]driver.Value{
+				{"latest", "SELECT k FROM analytics.src", "", statement},
+			}}, nil
+		}
+		return clickHouseViewReaderQuery(query, args)
+	}
+}
+
+// TestReadSchemaReadsTheReplicaDefaultsOfAViewStorage records, beside a
+// Replicated engine, the Keeper path the server gives the view's inner table,
+// so a declaration of the bare engine compares equal to it. Measured on 24.10
+// and 26.12, a server whose default path names {database} and {table} fills
+// them in from the inner table, ".inner_id.<the view's UUID>", not from the
+// view.
+func TestReadSchemaReadsTheReplicaDefaultsOfAViewStorage(t *testing.T) {
+	tests := []struct {
+		name, path, serverPath, want string
+	}{
+		{
+			name: "the path Ptah's servers ship with",
+			path: "/clickhouse/tables/{uuid}/{shard}", serverPath: "/clickhouse/tables/{uuid}/{shard}",
+			want: "/clickhouse/tables/{uuid}/{shard}",
+		},
+		{
+			name: "a path that names the database and the table",
+			path: "/clickhouse/tables/analytics/.inner_id.u1/{shard}", serverPath: "/clickhouse/tables/{database}/{table}/{shard}",
+			want: "/clickhouse/tables/analytics/.inner_id.u1/{shard}",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := dbtest.OpenOneConnection(t, replicatedViewQuery(test.path, test.serverPath))
+
+			observed, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(observed.MatViews, qt.HasLen, 1)
+			got, _, err := schemaext.FacetAs[*chschema.ObservedViewStorage](observed.MatViews[0].Facets, chschema.ViewStorageKind)
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, &chschema.ObservedViewStorage{
+				Inner: &chschema.InnerStorage{
+					Engine:  "ReplicatedReplacingMergeTree('" + test.path + "', '{replica}', k)",
+					OrderBy: "k", PrimaryKey: "k", Settings: "index_granularity = 8192",
+				},
+				ReplicaDefaults: chschema.ReplicaDefaults{Path: test.want, Name: "{replica}"},
+			})
 		})
 	}
 }

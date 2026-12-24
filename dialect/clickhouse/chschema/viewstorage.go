@@ -8,18 +8,16 @@ import (
 	"ptah.run/core/schemaext"
 )
 
-// ViewStorageKind identifies where a materialized view keeps its rows: the
-// engine and clauses of the inner table the view stores them in, or the table
-// a `TO` clause sends them to. It is a setting of the common materialized
+// ViewStorageKind identifies where a materialized view keeps its rows: in an
+// inner table of its own, whose engine and clauses the view states, or in the
+// table a `TO` clause sends them to. It is a setting of the common materialized
 // view.
 //
-// Ptah creates a materialized view either with `ENGINE = MergeTree ORDER BY
-// tuple()` or with `TO <table>`. A view stored the first way carries no value
-// of the kind; a view that sends its rows to a table carries the table, as a
-// [DesiredViewStorage] or an [ObservedViewStorage]. A view a read saw stored
-// any other way is an unrepresentable subject of the kind, whose reason names
-// the clause the server stores, so nothing can read such a view as stored the
-// way Ptah stores it.
+// A [DesiredViewStorage] or an [ObservedViewStorage] holds one of the two. A
+// view that carries no value of the kind keeps its rows in an inner table with
+// `ENGINE = MergeTree ORDER BY tuple()`, the storage Ptah creates a view with
+// when nothing states another. A read that could not tell a view's storage
+// records the view as an unrepresentable subject of the kind.
 const ViewStorageKind schemaext.Kind = "ptah.run/clickhouse/view-storage"
 
 // ViewTarget is the table a materialized view sends its rows to with `TO`.
@@ -28,7 +26,7 @@ const ViewStorageKind schemaext.Kind = "ptah.run/clickhouse/view-storage"
 // whichever database the description is applied to.
 type ViewTarget struct {
 	Schema string `json:"schema,omitempty"`
-	Table  string `json:"table"`
+	Table  string `json:"table,omitempty"`
 }
 
 // Clause returns the TO clause that names the target, each part in
@@ -54,16 +52,80 @@ func quoteViewTargetPart(part string) string {
 	return "`" + strings.ReplaceAll(part, "`", "``") + "`"
 }
 
-// DesiredViewStorage is a declared materialized view that sends its rows to
-// another table.
-type DesiredViewStorage struct {
-	ViewTarget
+// InnerStorage is the storage of the inner table a materialized view keeps its
+// rows in, as the view's CREATE statement states it. It is complete: an empty
+// optional clause is one the view does not have, and PrimaryKey holds the
+// sorting key where the statement names no primary key of its own, as
+// system.tables reports a table's. Engine includes its arguments, and every
+// expression keeps its spelling.
+type InnerStorage struct {
+	Engine      string `json:"engine"`
+	OrderBy     string `json:"order_by,omitempty"`
+	PrimaryKey  string `json:"primary_key,omitempty"`
+	PartitionBy string `json:"partition_by,omitempty"`
+	SampleBy    string `json:"sample_by,omitempty"`
+	TTL         string `json:"ttl,omitempty"`
+	Settings    string `json:"settings,omitempty"`
 }
 
-// ObservedViewStorage is a read materialized view that sends its rows to
-// another table.
+// DefaultInnerStorage is the storage of a materialized view that carries no
+// value of [ViewStorageKind]: MergeTree with no sorting key.
+func DefaultInnerStorage() InnerStorage {
+	return InnerStorage{Engine: "MergeTree", OrderBy: "tuple()", PrimaryKey: "tuple()"}
+}
+
+// Table returns the storage as the observation of a table with it, so the
+// rules that compare the storage of two tables compare that of two views.
+func (s InnerStorage) Table() *ObservedTable {
+	return &ObservedTable{
+		Engine: s.Engine, OrderBy: s.OrderBy, PrimaryKey: s.PrimaryKey, PartitionBy: s.PartitionBy,
+		SampleBy: s.SampleBy, TTL: s.TTL, Settings: s.Settings,
+	}
+}
+
+// Clause returns the storage clause of a CREATE MATERIALIZED VIEW: the engine
+// and every clause the storage has, in the order the server writes them. A
+// primary key spelled like the sorting key is left to the sorting key.
+func (s InnerStorage) Clause() string {
+	var clause strings.Builder
+	clause.WriteString("ENGINE = " + s.Engine)
+	for _, part := range []struct{ keyword, body string }{
+		{"PARTITION BY", s.PartitionBy}, {"PRIMARY KEY", s.statedPrimaryKey()}, {"ORDER BY", s.OrderBy},
+		{"SAMPLE BY", s.SampleBy}, {"TTL", s.TTL}, {"SETTINGS", s.Settings},
+	} {
+		if part.body != "" {
+			clause.WriteString(" " + part.keyword + " " + part.body)
+		}
+	}
+	return clause.String()
+}
+
+func (s InnerStorage) statedPrimaryKey() string {
+	if s.PrimaryKey == s.OrderBy {
+		return ""
+	}
+	return s.PrimaryKey
+}
+
+// DesiredViewStorage is the declared storage of a materialized view: the table
+// it sends its rows to, or the storage of its inner table when Inner is set.
+type DesiredViewStorage struct {
+	ViewTarget
+	Inner *InnerStorage `json:"inner,omitempty"`
+}
+
+// ObservedViewStorage is the storage a read found a materialized view with:
+// the table it sends its rows to, or the storage of its inner table when Inner
+// is set.
+//
+// ReplicaDefaults is a server fact rather than a clause: the Keeper path and
+// replica name the server gives the inner table of a Replicated MergeTree
+// engine declared without them, as [ObservedTable.ReplicaDefaults] records
+// them for a table. Its zero value means the read reported none.
 type ObservedViewStorage struct {
 	ViewTarget
+	Inner           *InnerStorage   `json:"inner,omitempty"`
+	ReplicaDefaults ReplicaDefaults `json:"replica_defaults,omitzero"`
 }
 
 // Kind returns the owned view storage model identity.
@@ -72,13 +134,39 @@ func (*DesiredViewStorage) Kind() schemaext.Kind { return ViewStorageKind }
 // Kind returns the owned view storage model identity.
 func (*ObservedViewStorage) Kind() schemaext.Kind { return ViewStorageKind }
 
+// OwnerReplacementLoss reports the rows of a view declared to keep them in a
+// table of its own, as [ObservedViewStorage.OwnerReplacementLoss] does.
+func (v *DesiredViewStorage) OwnerReplacementLoss() string {
+	if v == nil {
+		return ""
+	}
+	return innerRowsLoss(v.Inner)
+}
+
+// OwnerReplacementLoss reports the rows of a view that keeps them in a table of
+// its own: dropping the view drops the table, and a view created again holds
+// only the rows inserted after it. A view with a TO target loses none, and a
+// view with [DefaultInnerStorage] carries no value to answer for it.
+func (v *ObservedViewStorage) OwnerReplacementLoss() string {
+	if v == nil {
+		return ""
+	}
+	return innerRowsLoss(v.Inner)
+}
+
+func innerRowsLoss(inner *InnerStorage) string {
+	if inner == nil {
+		return ""
+	}
+	return "keeps its rows in a table of its own, stored with " + inner.Clause() + ", and a replacement would drop them"
+}
+
 // Clone returns an independent value. A nil receiver remains typed nil.
 func (v *DesiredViewStorage) Clone() schemaext.Value {
 	if v == nil {
 		return (*DesiredViewStorage)(nil)
 	}
-	clone := *v
-	return &clone
+	return &DesiredViewStorage{ViewTarget: v.ViewTarget, Inner: cloneInner(v.Inner)}
 }
 
 // Clone returns an independent value. A nil receiver remains typed nil.
@@ -86,54 +174,101 @@ func (v *ObservedViewStorage) Clone() schemaext.Value {
 	if v == nil {
 		return (*ObservedViewStorage)(nil)
 	}
-	clone := *v
-	return &clone
+	return &ObservedViewStorage{ViewTarget: v.ViewTarget, Inner: cloneInner(v.Inner), ReplicaDefaults: v.ReplicaDefaults}
+}
+
+func cloneInner(inner *InnerStorage) *InnerStorage {
+	if inner == nil {
+		return nil
+	}
+	return new(*inner)
 }
 
 // Equal reports whether other is a value of the same model naming the same
-// table.
+// table or stating the same storage, without normalizing SQL expressions.
 func (v *DesiredViewStorage) Equal(other schemaext.Value) bool {
 	w, ok := other.(*DesiredViewStorage)
-	return ok && (v == nil) == (w == nil) && (v == nil || v.ViewTarget == w.ViewTarget)
+	if !ok || v == nil || w == nil {
+		return ok && v == nil && w == nil
+	}
+	return v.ViewTarget == w.ViewTarget && equalInner(v.Inner, w.Inner)
 }
 
 // Equal reports whether other is a value of the same model naming the same
-// table.
+// table or stating the same storage, without normalizing SQL expressions.
 func (v *ObservedViewStorage) Equal(other schemaext.Value) bool {
 	w, ok := other.(*ObservedViewStorage)
-	return ok && (v == nil) == (w == nil) && (v == nil || v.ViewTarget == w.ViewTarget)
+	if !ok || v == nil || w == nil {
+		return ok && v == nil && w == nil
+	}
+	return v.ViewTarget == w.ViewTarget && equalInner(v.Inner, w.Inner) && v.ReplicaDefaults == w.ReplicaDefaults
+}
+
+func equalInner(a, b *InnerStorage) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // Observed returns the observation a database created from the declaration
 // reports. An invalid declaration returns a schemaext.InvalidModelError.
 func (v *DesiredViewStorage) Observed() (*ObservedViewStorage, error) {
-	if err := viewTargetModelError(schemaext.Desired, ValidateViewTarget(v.target())); err != nil {
+	if err := ValidateDesiredViewStorage(v); err != nil {
 		return nil, err
 	}
-	return &ObservedViewStorage{ViewTarget: v.ViewTarget}, nil
+	return &ObservedViewStorage{ViewTarget: v.ViewTarget, Inner: cloneInner(v.Inner)}, nil
 }
 
 // Desired returns the declaration that creates the view again with the same
-// target. An invalid observation returns a schemaext.InvalidModelError.
+// storage, the engine with the arguments the server reported. ReplicaDefaults,
+// a server fact, has no desired counterpart. An invalid observation returns a
+// schemaext.InvalidModelError.
 func (v *ObservedViewStorage) Desired() (*DesiredViewStorage, error) {
-	if err := viewTargetModelError(schemaext.Observed, ValidateViewTarget(v.target())); err != nil {
+	if err := ValidateObservedViewStorage(v); err != nil {
 		return nil, err
 	}
-	return &DesiredViewStorage{ViewTarget: v.ViewTarget}, nil
+	return &DesiredViewStorage{ViewTarget: v.ViewTarget, Inner: cloneInner(v.Inner)}, nil
 }
 
-func (v *DesiredViewStorage) target() *ViewTarget {
+// ValidateDesiredViewStorage requires a target or the storage of an inner
+// table, and not both. Invalid values return a schemaext.InvalidModelError
+// wrapping schemaext.ErrInvalidValue.
+func ValidateDesiredViewStorage(v *DesiredViewStorage) error {
 	if v == nil {
-		return nil
+		return viewStorageModelError(schemaext.Desired, errNilViewStorage)
 	}
-	return &v.ViewTarget
+	return viewStorageModelError(schemaext.Desired, validateViewStorage(v.ViewTarget, v.Inner))
 }
 
-func (v *ObservedViewStorage) target() *ViewTarget {
+// ValidateObservedViewStorage requires a target or the storage of an inner
+// table, and not both. Invalid values return a schemaext.InvalidModelError
+// wrapping schemaext.ErrInvalidValue.
+func ValidateObservedViewStorage(v *ObservedViewStorage) error {
 	if v == nil {
-		return nil
+		return viewStorageModelError(schemaext.Observed, errNilViewStorage)
 	}
-	return &v.ViewTarget
+	if err := validateViewStorage(v.ViewTarget, v.Inner); err != nil {
+		return viewStorageModelError(schemaext.Observed, err)
+	}
+	for _, text := range []string{v.ReplicaDefaults.Path, v.ReplicaDefaults.Name} {
+		if err := validateSetting(Setting{State: Explicit, Value: text}); err != nil {
+			return viewStorageModelError(schemaext.Observed, fmt.Errorf("ClickHouse replica_defaults: %w", err))
+		}
+	}
+	return nil
+}
+
+var errNilViewStorage = fmt.Errorf("%w: nil ClickHouse materialized view storage", schemaext.ErrInvalidValue)
+
+func validateViewStorage(target ViewTarget, inner *InnerStorage) error {
+	if inner == nil {
+		return ValidateViewTarget(&target)
+	}
+	if target != (ViewTarget{}) {
+		return fmt.Errorf("%w: a ClickHouse materialized view keeps its rows in a table of its own or sends them to another, not both", schemaext.ErrInvalidValue)
+	}
+	return ValidateInnerStorage(inner)
 }
 
 // ValidateViewTarget requires a table name, and refuses a part that holds a
@@ -148,67 +283,116 @@ func ValidateViewTarget(target *ViewTarget) error {
 	return nil
 }
 
-func viewTargetModelError(representation schemaext.Representation, err error) error {
+// ValidateInnerStorage requires an engine and representable text. It parses no
+// SQL and makes no claim about server support. Invalid values wrap
+// schemaext.ErrInvalidValue.
+func ValidateInnerStorage(inner *InnerStorage) error {
+	if inner == nil {
+		return errNilViewStorage
+	}
+	return validateDesired(inner.Table().Desired())
+}
+
+func viewStorageModelError(representation schemaext.Representation, err error) error {
 	if err == nil {
 		return nil
 	}
 	return &schemaext.InvalidModelError{Kind: ViewStorageKind, Representation: representation, Message: err.Error()}
 }
 
-// viewStorageDefinition describes both representations of a view's target.
-const viewStorageDefinition = `{"$id":"ptah.run/clickhouse/view-storage/v2","values":{"type":"object","additionalProperties":false,` +
-	`"required":["table"],"properties":{"schema":{"type":"string"},"table":{"type":"string","minLength":1}}},` +
+// viewStorageDefinition describes both representations of a view's storage.
+const viewStorageDefinition = `{"$id":"ptah.run/clickhouse/view-storage/v3","values":{"oneOf":[` +
+	`{"type":"object","additionalProperties":false,"required":["table"],` +
+	`"properties":{"schema":{"type":"string"},"table":{"type":"string","minLength":1}}},` +
+	`{"type":"object","additionalProperties":false,"required":["inner"],"properties":{` +
+	`"inner":{"type":"object","additionalProperties":false,"required":["engine"],"properties":{` +
+	`"engine":{"type":"string","minLength":1},"order_by":{"type":"string"},"primary_key":{"type":"string"},` +
+	`"partition_by":{"type":"string"},"sample_by":{"type":"string"},"ttl":{"type":"string"},"settings":{"type":"string"}}},` +
+	`"replica_defaults":{"type":"object","additionalProperties":false,"required":["path","name"],` +
+	`"properties":{"path":{"type":"string"},"name":{"type":"string"}},"description":"observed only"}}}]},` +
 	`"absent":"a materialized view stored with ENGINE = MergeTree ORDER BY tuple()"}`
 
 // ViewStorageCodecs returns the versioned codecs for a materialized view's
-// target in both representations.
+// storage in both representations.
 func ViewStorageCodecs() []schemaext.Codec {
 	return []schemaext.Codec{
 		valueCodec(&DesiredViewStorage{}, schemaext.Desired, json.RawMessage(viewStorageDefinition),
-			decodeViewStorage(func(target ViewTarget) schemaext.Payload { return &DesiredViewStorage{ViewTarget: target} }),
+			decodeDesiredViewStorage,
 			func(payload schemaext.Payload) error {
 				v, ok := payload.(*DesiredViewStorage)
 				if !ok {
-					return fmt.Errorf("%w: expected a desired ClickHouse view target, got %T", schemaext.ErrInvalidValue, payload)
+					return fmt.Errorf("%w: expected a desired ClickHouse view storage, got %T", schemaext.ErrInvalidValue, payload)
 				}
-				_, err := v.Observed()
-				return err
+				return ValidateDesiredViewStorage(v)
 			}),
 		valueCodec(&ObservedViewStorage{}, schemaext.Observed, json.RawMessage(viewStorageDefinition),
-			decodeViewStorage(func(target ViewTarget) schemaext.Payload { return &ObservedViewStorage{ViewTarget: target} }),
+			decodeObservedViewStorage,
 			func(payload schemaext.Payload) error {
 				v, ok := payload.(*ObservedViewStorage)
 				if !ok {
-					return fmt.Errorf("%w: expected an observed ClickHouse view target, got %T", schemaext.ErrInvalidValue, payload)
+					return fmt.Errorf("%w: expected an observed ClickHouse view storage, got %T", schemaext.ErrInvalidValue, payload)
 				}
-				_, err := v.Desired()
-				return err
+				return ValidateObservedViewStorage(v)
 			}),
 	}
 }
 
-func decodeViewStorage(build func(ViewTarget) schemaext.Payload) func(json.RawMessage) (schemaext.Payload, error) {
-	return func(data json.RawMessage) (schemaext.Payload, error) {
-		if _, err := wireObject(data, "view target", []string{"schema", "table"}, []string{"table"}); err != nil {
-			return nil, err
-		}
-		target, err := schemaext.DecodeJSON[ViewTarget](data)
-		if err != nil {
-			return nil, err
-		}
-		if err := ValidateViewTarget(&target); err != nil {
-			return nil, err
-		}
-		return build(target), nil
+func decodeDesiredViewStorage(data json.RawMessage) (schemaext.Payload, error) {
+	if _, err := viewStorageObject(data); err != nil {
+		return nil, err
 	}
+	v, err := schemaext.DecodeJSON[*DesiredViewStorage](data)
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateDesiredViewStorage(v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+func decodeObservedViewStorage(data json.RawMessage) (schemaext.Payload, error) {
+	fields, err := viewStorageObject(data, replicaDefaultsProperty)
+	if err != nil {
+		return nil, err
+	}
+	if defaults, found := fields[replicaDefaultsProperty]; found {
+		replica := []string{"path", "name"}
+		if _, err := wireObject(defaults, "replica defaults", replica, replica); err != nil {
+			return nil, err
+		}
+	}
+	v, err := schemaext.DecodeJSON[*ObservedViewStorage](data)
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateObservedViewStorage(v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// viewStorageObject checks the property names of a view storage and of its
+// inner storage; extra names what one representation alone may hold.
+func viewStorageObject(data json.RawMessage, extra ...string) (map[string]json.RawMessage, error) {
+	fields, err := wireObject(data, "view storage", append([]string{"schema", "table", "inner"}, extra...), nil)
+	if err != nil {
+		return nil, err
+	}
+	if inner, found := fields["inner"]; found {
+		if _, err := wireObject(inner, "view storage", tablePropertyNames(), []string{"engine"}); err != nil {
+			return nil, err
+		}
+	}
+	return fields, nil
 }
 
 // ViewStorageCoverage records knowledge of materialized view storage for one
 // representation: the whole kind, and any subject that departs from it. A
 // source that states every view's storage claims it complete, so a view it
-// declares without a target keeps its rows in a table of its own. A source
-// that makes no claim leaves a view it declares without a target with the
-// target the database holds.
+// declares without a value has [DefaultInnerStorage]. A source that makes no
+// claim leaves a view it declares without a value with the storage the
+// database holds.
 func ViewStorageCoverage(representation schemaext.Representation, knowledge schemaext.Knowledge, subjects []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
 	owned := make([]schemaext.OwnedCodec, 0, 2)
 	for _, codec := range ViewStorageCodecs() {

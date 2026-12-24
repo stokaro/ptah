@@ -81,3 +81,76 @@ func TestRenderSQL_ClickHouseMaterializedViewTarget_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `(?s)desired model "ptah.run/clickhouse/view-storage": invalid feature value: a ClickHouse materialized view target requires a table`)
 	c.Assert(sql, qt.Equals, "")
 }
+
+// TestRenderSQL_ClickHouseMaterializedViewInnerStorage_HappyPath creates a view
+// with the storage it states, its clauses in the order the server stores them
+// and a primary key only where it is not the sorting key. A view that states
+// none is created with the default.
+func TestRenderSQL_ClickHouseMaterializedViewInnerStorage_HappyPath(t *testing.T) {
+	tests := []struct {
+		name   string
+		facets schemaext.Facets
+		want   string
+	}{
+		{"no storage stated", schemaext.Facets{}, "ENGINE = MergeTree ORDER BY tuple()"},
+		{
+			"a replicated engine",
+			targetFacets(&chschema.DesiredViewStorage{Inner: &chschema.InnerStorage{Engine: "ReplicatedMergeTree", OrderBy: "c", PrimaryKey: "c"}}),
+			"ENGINE = ReplicatedMergeTree ORDER BY c",
+		},
+		{
+			"every clause, after a refresh schedule",
+			targetFacets(
+				&chschema.DesiredRefresh{Schedule: chschema.Schedule{Mode: "EVERY", Interval: "1 HOUR"}},
+				&chschema.DesiredViewStorage{Inner: &chschema.InnerStorage{
+					Engine: "ReplacingMergeTree(ver)", OrderBy: "(c, d)", PrimaryKey: "c", PartitionBy: "toYYYYMM(d)",
+					SampleBy: "c", TTL: "d + toIntervalDay(1)", Settings: "index_granularity = 4096",
+				}},
+			),
+			"REFRESH EVERY 1 HOUR ENGINE = ReplacingMergeTree(ver) PARTITION BY toYYYYMM(d) PRIMARY KEY c ORDER BY (c, d) " +
+				"SAMPLE BY c TTL d + toIntervalDay(1) SETTINGS index_granularity = 4096",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			node := ast.NewCreateMaterializedView("mv").SetBody("SELECT count() AS c FROM src")
+			node.Facets = test.facets
+
+			sql, err := builtin.RenderSQL(platform.ClickHouse, node)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Equals, "CREATE MATERIALIZED VIEW `mv` "+test.want+" AS\nSELECT count() AS c FROM src\n;\n")
+		})
+	}
+}
+
+// TestRenderSQL_ClickHouseMaterializedViewInnerStorage_FailurePath refuses for
+// a view's own table what the renderer refuses for a table, and names the view.
+func TestRenderSQL_ClickHouseMaterializedViewInnerStorage_FailurePath(t *testing.T) {
+	tests := []struct {
+		name  string
+		inner chschema.InnerStorage
+		want  string
+	}{
+		{"a MySQL engine", chschema.InnerStorage{Engine: "InnoDB"}, `(?s).*materialized view "mv" declares engine "InnoDB", which names a MySQL-family storage engine.*`},
+		{"no sorting key", chschema.InnerStorage{Engine: "MergeTree"}, `(?s).*materialized view "mv" uses engine MergeTree which requires ORDER BY.*`},
+		{
+			"a primary key that is no prefix of the sorting key",
+			chschema.InnerStorage{Engine: "MergeTree", OrderBy: "(c, d)", PrimaryKey: "d"},
+			`(?s).*materialized view "mv" PRIMARY KEY must be a prefix of ORDER BY.*`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			node := ast.NewCreateMaterializedView("mv").SetBody("SELECT count() AS c FROM src")
+			node.Facets = targetFacets(&chschema.DesiredViewStorage{Inner: &test.inner})
+
+			sql, err := builtin.RenderSQL(platform.ClickHouse, node)
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(sql, qt.Equals, "")
+		})
+	}
+}

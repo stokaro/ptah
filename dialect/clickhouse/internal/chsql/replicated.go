@@ -6,12 +6,13 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 )
 
 // SameEngine compares the engine of current storage with a declared engine.
-// Two spellings compare by [SameExpression], and one more pair is the same
+// Two spellings compare by [engineTokens], and one more pair is the same
 // engine: a Replicated MergeTree engine declared without its Keeper path and
 // replica name, and the table's engine that names them, where the two are
 // current's [chschema.ReplicaDefaults] and every other argument agrees. The
@@ -23,7 +24,7 @@ import (
 // against a table whose path or replica is not the server's default. Without
 // replica defaults on current the engines compare by tokens alone.
 func SameEngine(current *chschema.ObservedTable, declared string) bool {
-	if SameExpression(current.Engine, declared) {
+	if slices.Equal(engineTokens(current.Engine), engineTokens(declared)) {
 		return true
 	}
 	defaults := current.ReplicaDefaults
@@ -40,6 +41,34 @@ func SameEngine(current *chschema.ObservedTable, declared string) bool {
 	}
 	return held.name == want.name && held.path == defaults.Path && held.replica == defaults.Name &&
 		slices.EqualFunc(held.arguments, want.arguments, slices.Equal[[]string])
+}
+
+// engineTokens returns the tokens of an engine without the quotes of its name
+// and the parentheses around an argument that is one expression. Measured on
+// 26.12, the server stores `ENGINE = Null` as "`Null`", and 24.10 stores
+// SummingMergeTree((v)) as SummingMergeTree(v), which 26.12 keeps as written.
+func engineTokens(engine string) []string {
+	tokens := expressionTokens(engine)
+	if len(tokens) == 0 {
+		return nil
+	}
+	if name, ok := chcolumn.UnquoteIdentifier(tokens[0]); ok {
+		tokens[0] = name
+	}
+	if len(tokens) < 3 || !enclosesKey(tokens[1:]) {
+		return tokens
+	}
+	result := []string{tokens[0], "("}
+	for i, argument := range splitArguments(tokens[2 : len(tokens)-1]) {
+		if i > 0 {
+			result = append(result, ",")
+		}
+		for enclosesKey(argument) && len(splitArguments(argument[1:len(argument)-1])) == 1 {
+			argument = argument[1 : len(argument)-1]
+		}
+		result = append(result, argument...)
+	}
+	return append(result, ")")
 }
 
 // DeclaredEngine is the engine a declaration of current's table writes: the

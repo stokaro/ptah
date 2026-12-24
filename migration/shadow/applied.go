@@ -155,7 +155,7 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 		return AppliedResult{}, wrapAppliedError(err)
 	}
 	targetSchema, verr := readTargetSchema(ctx, shadowConn, targetRead{
-		conn: opts.TargetConn, runtime: opts.Runtime, compare: opts.CompareOptions, dialect: opts.Dialect, schemas: opts.Schemas,
+		conn: opts.TargetConn, runtime: opts.Runtime, dialect: opts.Dialect, schemas: opts.Schemas,
 	})
 	if verr != nil {
 		return AppliedResult{}, wrapAppliedError(verr)
