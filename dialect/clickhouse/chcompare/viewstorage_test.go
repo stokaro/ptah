@@ -587,6 +587,7 @@ func TestViewStorageComparisonReportsAnotherColumnClause(t *testing.T) {
 		{"the case of a column in a value", "k String DEFAULT toString(date)", "`k` String DEFAULT toString(Date)"},
 		{"a comment", "k UInt64 COMMENT 'a'", "`k` UInt64 COMMENT 'b'"},
 		{"a TTL", "k UInt64, d DateTime TTL d + INTERVAL 2 DAY", "`k` UInt64, `d` DateTime TTL d + toIntervalDay(1)"},
+		{"a value that names a column like a clause", "ttl DateTime, d DateTime DEFAULT ttl + 1 TTL d + INTERVAL 1 DAY", "`ttl` DateTime, `d` DateTime DEFAULT ttl + 2 TTL d + toIntervalDay(1)"},
 		{"nullability", "k String", "`k` Nullable(String)"},
 		{"no index", "k UInt64", "`k` UInt64, INDEX i k TYPE minmax GRANULARITY 1"},
 		{"the granularity of an index", "k UInt64, INDEX i k TYPE minmax", "`k` UInt64, INDEX i k TYPE minmax GRANULARITY 2"},
