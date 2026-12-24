@@ -208,11 +208,6 @@ func ValidateRowPolicy(v *RowPolicy) error {
 	return nil
 }
 
-// changeShape is the change object's keys: each is required, and an operand
-// is null where the policy is absent.
-var changeShape = schemaext.ObjectShape{Name: "ClickHouse row policy change",
-	Allowed: []string{"before", "after", "access"}, Required: []string{"before", "after", "access"}, Nullable: []string{"before", "after"}}
-
 // RowPolicyCodecs returns the versioned row-policy change codec. Each operand
 // takes the strict row policy wire form for its representation, checked by
 // that model's codec, and null where the policy is absent; a change with null
@@ -226,20 +221,24 @@ func RowPolicyCodecs() []schemaext.Codec {
 			`"before":"observed row policy, or null for a policy that does not exist yet",`+
 			`"after":"desired row policy, or null for a policy the change drops",`+
 			`"constraint":"at least one side is non-null; access is required"}`, chschema.RowPolicyWireDefinition(), schemaext.AccessEffectSchema())),
-		Shape:    rowPolicyChangeShape,
+		Shape: func(data json.RawMessage) error {
+			return operandsShape(data, "ClickHouse row policy change", chschema.RowPolicyCodecs())
+		},
 		Validate: ValidateRowPolicy,
 		Clone:    (*RowPolicy).Copy,
 	}.Codec()}
 }
 
-// rowPolicyChangeShape checks the change's keys and decodes each operand
-// through its model's codec, which holds it to the strict wire form.
-func rowPolicyChangeShape(data json.RawMessage) error {
-	fields, err := schemaext.DecodeObject(data, changeShape)
+// operandsShape checks the keys of the change name calls, each of which is
+// required, and decodes each operand through its model's codec, which holds it
+// to the strict wire form. An operand is null where the change has none.
+func operandsShape(data json.RawMessage, name string, codecs []schemaext.Codec) error {
+	keys := []string{"before", "after", "access"}
+	fields, err := schemaext.DecodeObject(data, schemaext.ObjectShape{Name: name, Allowed: keys, Required: keys, Nullable: keys[:2]})
 	if err != nil {
 		return err
 	}
-	for _, codec := range chschema.RowPolicyCodecs() {
+	for _, codec := range codecs {
 		key := "after"
 		if codec.Representation == schemaext.Observed {
 			key = "before"

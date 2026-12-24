@@ -60,7 +60,7 @@ func Codecs() []schemaext.Codec {
 			}
 			return value, nil
 		},
-	}, indexCodec(), dropIndexCodec(), refreshCodec(), columnStorageCodec(), rowPolicyCodec(), rowPolicyCommandCodec(), workloadEntityCodec()}
+	}, indexCodec(), dropIndexCodec(), refreshCodec(), viewSecurityCodec(), viewSecurityProbeCodec(), columnStorageCodec(), rowPolicyCodec(), rowPolicyCommandCodec(), workloadEntityCodec()}
 }
 
 func storageValue(payload schemaext.Payload) (*AlterStorage, error) {

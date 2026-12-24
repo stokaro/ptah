@@ -1376,6 +1376,12 @@ carries the object and facet counts together, a schema diff carries them in
 `SchemaDiff.FeatureCounts`, and `safety.Inventory` reports each counted kind
 under its change kind.
 
+A comparison returns each explicit declaration as the source made it. The one
+exception is `schemaext.CompletedDeclaration`: an owner whose declaration leaves
+a part open, such as a ClickHouse security clause that names no account, may
+return it with that part filled in from the current state. A plan that writes
+the object again then keeps what the source did not decide.
+
 Before table preparation, comparison binds table and index coverage claims to the
 same identifier semantics and default database as their common owners. Explicit schemas
 remain explicit. Binding preserves source knowledge, refuses identity collisions,
@@ -2455,6 +2461,43 @@ neither does an inner table with the default storage, whatever its columns.
 `chconvert.Service` projects the storage in both directions, and
 `chreport.ViewStorageService` and `ViewStorageDefinitions()` supply the counts
 and the omission label.
+
+`chschema.ViewSecurityKind` names whose rights a view runs with, on a plain view
+and on a materialized view. `chschema.DesiredViewSecurity` and
+`chschema.ObservedViewSecurity` hold a `chschema.ViewSecurity`: a `Mode`, which
+is `SecurityDefiner`, `SecurityInvoker` or `SecurityNone`, and the `Definer` it
+names, which may be empty. `ViewSecurity.Clause` writes the clause with the
+account quoted. `ObservedViewSecurity.OwnAccount` marks a definer that is the
+account of the read, in a database the run built itself; `Desired` leaves that
+name out. A view without a value has no clause. `chschema.ViewSecurityCodecs()`
+encodes both representations, and `chschema.ViewSecurityCoverage` records
+knowledge of the kind. The reader claims the kind for every view it returns, and
+a clause it cannot read becomes an unrepresentable subject.
+
+`chcompare.ViewSecurityService` compares the mode, and the definer where the
+declaration names one in the `DEFINER` mode. A declaration that names none takes
+the held definer, which `DesiredViewSecurity.CompletesDeclaration` allows. A view
+without a value adopts the clause the database holds, also from a view of the
+other kind under its name, on a desired side whose coverage of the kind is not
+complete. With complete coverage, a plain view loses the clause. A materialized
+view adopts it and is undecided, since no ALTER takes the clause away.
+`chdiff.ViewSecurity` carries an observed `Before` and a desired `After`, where
+nil is a view without a clause, and an access assessment that
+`chdiff.NewViewSecurity` makes.
+
+`chplan.ViewSecurityService` plans a change of either view as
+`chast.ModifyViewSecurity` inside the ALTER envelope that names the view, and
+contributes nothing for a view the host writes again. A plain view that loses the
+clause gets `INVOKER`, which is how a view without one runs. The service refuses
+`INVOKER` on a materialized view. `chast.ProbeViewSecurity` asks the server for
+the rights a clause needs: it creates a view named `ProbeViewSecurityName` with
+the clause and drops it. The planner puts one ahead of the first `DROP` for each
+clause of a view that the plan creates again.
+`chreverse.ViewSecurityService` restores the prior clause. For
+a materialized view that had none, it returns a reversal without a change and
+states the limitation. `chconvert.Service` projects the clause in both
+directions, and `chreport.ViewSecurityService` and `ViewSecurityDefinitions()`
+supply the count and the omission label.
 
 Rendering a desired schema whose coverage marks a table, index or materialized
 view setting unrepresentable or uninspected lowers the object without it and
@@ -3888,11 +3931,12 @@ refuses missing editors, changed identities or scopes, malformed results and
 provider failures. A canceled call returns no objects. An editor changes typed
 values; it does not resolve the shared SQL statement grammar.
 
-A `ViewClause`, a `TablePrefix` between CREATE and TABLE, a `TableOption`
-after a CREATE TABLE's column list, a
-`ColumnOption` among a column's constraints, an `IndexOption` after a key's
-parts and a `RoutineOption` carry facets alone, and no index or operation.
-Every facet a value carries is of one of the extension's `Facets` kinds.
+A `ViewClause` between a materialized view's name and AS, a `PlainViewClause`
+at the same place in a CREATE VIEW, a `TablePrefix` between CREATE and TABLE,
+a `TableOption` after a CREATE TABLE's column list, a `ColumnOption` among a
+column's constraints, an `IndexOption` after a key's parts and a
+`RoutineOption` carry facets alone, and no index or operation. Every facet a
+value carries is of one of the extension's `Facets` kinds.
 
 A `RoutineOption` is one option of the `WITH` list of a T-SQL CREATE FUNCTION
 or CREATE PROCEDURE, between the signature and the AS that opens the body. The

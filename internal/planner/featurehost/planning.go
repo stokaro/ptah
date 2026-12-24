@@ -120,17 +120,18 @@ func validateNames(request featureplan.Request, names map[objectidentity.Key]str
 	for _, table := range request.Tables {
 		captured[table.Subject.Key()] = table
 	}
-	views := make(map[objectidentity.Key]bool)
+	views := make(map[objectidentity.Key]objectidentity.Kind)
 	for _, change := range request.Changes {
-		if change.Subject.Kind == objectidentity.KindMatView {
-			views[change.Subject.Key()] = true
+		if change.Subject.Kind == objectidentity.KindView || change.Subject.Kind == objectidentity.KindMatView {
+			views[change.Subject.Key()] = change.Subject.Kind
 		}
 	}
 	builder := objectidentity.NewBuilder(request.Identifiers)
 	for key, name := range names {
 		parent, found := captured[key]
 		table := found && matchesTableName(builder, parent, name)
-		view := views[key] && builder.SchemaScoped(objectidentity.KindMatView, name).Key() == key
+		kind, changed := views[key]
+		view := changed && builder.SchemaScoped(kind, name).Key() == key
 		if name == "" || !table && !view {
 			return fmt.Errorf("%w: feature table name disagrees with its captured identity", schemaext.ErrInvalidValue)
 		}

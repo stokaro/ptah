@@ -13,12 +13,12 @@ import (
 	"ptah.run/core/schemaext"
 )
 
-// viewPlanningRequest changes a setting attached to a materialized view. A
-// view has no table capture, so the change is what makes it a parent an ALTER
-// operation may name.
-func viewPlanningRequest() (featureplan.Request, objectidentity.ID) {
+// viewPlanningRequest changes a setting attached to a view of kind. A view has
+// no table capture, so the change is what makes it a parent an ALTER operation
+// may name.
+func viewPlanningRequest(kind objectidentity.Kind) (featureplan.Request, objectidentity.ID) {
 	request := planningRequest()
-	view := objectidentity.NewBuilder(request.Identifiers).SchemaScopedParts(objectidentity.KindMatView, "", "totals")
+	view := objectidentity.NewBuilder(request.Identifiers).SchemaScopedParts(kind, "", "totals")
 	request.Changes = []schemaext.ChangeRecord{{Subject: view, Value: &reversalChange{ID: conversionFirst, Number: 3}}}
 	return request, view
 }
@@ -46,14 +46,18 @@ func viewPlanned(parent objectidentity.ID) planningFunc {
 // is the only object such an operation can sit under: the view has no table
 // capture of its own.
 func TestPlanningAcceptsAnAlterUnderAChangedView(t *testing.T) {
-	c := qt.New(t)
-	request, view := viewPlanningRequest()
+	for _, kind := range []objectidentity.Kind{objectidentity.KindView, objectidentity.KindMatView} {
+		t.Run(string(kind), func(t *testing.T) {
+			c := qt.New(t)
+			request, view := viewPlanningRequest(kind)
 
-	result, err := mustRuntime(c, planningProvider(viewPlanned(view))).PlanFeatures(t.Context(), request)
+			result, err := mustRuntime(c, planningProvider(viewPlanned(view))).PlanFeatures(t.Context(), request)
 
-	c.Assert(err, qt.IsNil)
-	c.Assert(result.Contributions, qt.HasLen, 1)
-	c.Assert(result.Contributions[0].Steps[0].Payload.Parent, qt.Equals, view)
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Contributions, qt.HasLen, 1)
+			c.Assert(result.Contributions[0].Steps[0].Payload.Parent, qt.Equals, view)
+		})
+	}
 }
 
 // The view must be one the request changes. Naming another view, or a view
@@ -79,7 +83,7 @@ func TestPlanningRefusesAnAlterUnderAnUnchangedView(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			request, _ := viewPlanningRequest()
+			request, _ := viewPlanningRequest(objectidentity.KindMatView)
 
 			result, err := mustRuntime(c, planningProvider(viewPlanned(test.parent(request)))).PlanFeatures(t.Context(), request)
 

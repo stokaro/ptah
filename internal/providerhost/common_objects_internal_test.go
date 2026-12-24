@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
 	"google.golang.org/protobuf/testing/protocmp"
 
 	"ptah.run/catalog"
@@ -17,6 +18,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/rolepassword"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
@@ -165,6 +167,11 @@ func TestCommonObjectChange_FailurePath(t *testing.T) {
 		{name: "a view with PostgreSQL options", target: commonObjectTarget(everyCommonKind...),
 			node:    &ast.CreateViewNode{Name: "recent", Body: "SELECT 1", Options: []string{"security_invoker=true"}},
 			wantErr: `.*the options security_invoker=true of view "recent"`},
+		{name: "a view with an owner's setting", target: commonObjectTarget(everyCommonKind...),
+			node: &ast.CreateViewNode{Name: "recent", Body: "SELECT 1", Facets: must.Must(schemaext.NewFacets(
+				&chschema.DesiredViewSecurity{ViewSecurity: chschema.ViewSecurity{Mode: chschema.SecurityNone}},
+			))},
+			wantErr: `.*settings of view "recent"`},
 		{name: "a view with a LOCAL check option", target: commonObjectTarget(everyCommonKind...),
 			node:    &ast.CreateViewNode{Name: "recent", Body: "SELECT 1", WithCheck: true, LocalCheck: true},
 			wantErr: `.*WITH LOCAL CHECK OPTION of view "recent"`},

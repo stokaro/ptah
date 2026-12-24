@@ -198,8 +198,10 @@ func reverseSchemaDiffWithPrior(
 		// body it will be replacing as well, and THAT is a side rather than a
 		// change, so it is exchanged for the up migration's target body -- the
 		// state the database is actually in when the rollback runs.
-		ViewsAdded:    diff.ViewsRemoved, // Views to remove become views to add
-		ViewsRemoved:  diff.ViewsAdded,   // Views to add become views to remove
+		// Views to remove become views to add, each with the settings the
+		// pre-change database held it with.
+		ViewsAdded:    withPriorSettings(diff.ViewsRemoved, prior, semantics),
+		ViewsRemoved:  diff.ViewsAdded, // Views to add become views to remove
 		ViewsModified: reverseViewDiffs(diff.ViewsModified, schema, prior, semantics),
 
 		// Contextful reversal converts declarations and applies owner-provided

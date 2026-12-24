@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -131,6 +132,112 @@ func TestFacetComparisonRefusesLostDeclarationsAndIncompleteReplies(t *testing.T
 			c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
 			c.Assert(result.Complete, qt.IsFalse)
 			c.Assert(result.Changes, qt.HasLen, 0)
+		})
+	}
+}
+
+// comparedDesired runs a comparison of request that returns values for the first
+// desired record in place of the declared ones.
+func comparedDesired(c *qt.C, request schemaext.FacetComparisonRequest, values ...schemaext.Value) (schemaext.FacetComparisonResult, error) {
+	c.Helper()
+	runtime := mustRuntime(c, facetProvider(facetComparisonFunc(func(_ context.Context, captured schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
+		captured.Desired.Records[0].Values = must.Must(schemaext.NewFacets(values...))
+		return schemaext.FacetComparisonResult{Complete: true, Desired: captured.Desired}, nil
+	})))
+	return runtime.CompareFacets(c.Context(), request)
+}
+
+// A declaration may leave a part of its value to the database. The comparison
+// fills that part in, and the value itself says that it still is what the
+// source declares.
+func TestFacetComparisonMayCompleteADeclaration(t *testing.T) {
+	c := qt.New(t)
+	request := facetRequest()
+	open, second := &conversionValue{ID: conversionFirst, Number: openNumber}, &conversionValue{ID: conversionSecond, Number: 2}
+	completed := &conversionValue{ID: conversionFirst, Number: 7}
+	request.Desired.Records[0].Values = must.Must(schemaext.NewFacets(open, second))
+
+	result, err := comparedDesired(c, request, completed, second)
+
+	c.Assert(err, qt.IsNil)
+	got, found, err := result.Desired.Records[0].Values.Get(conversionFirst)
+	c.Assert(err, qt.IsNil)
+	c.Assert(found, qt.IsTrue)
+	c.Assert(got, qt.DeepEquals, schemaext.Value(completed))
+}
+
+// A part the source states is not open, so a comparison may not replace it.
+func TestFacetComparisonRefusesAnotherValueForADeclaration(t *testing.T) {
+	c := qt.New(t)
+
+	result, err := comparedDesired(c, facetRequest(), &conversionValue{ID: conversionFirst, Number: 7}, &conversionValue{ID: conversionSecond, Number: 2})
+
+	c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
+	c.Assert(err, qt.ErrorMatches, ".*discarded an explicit declaration.*")
+	c.Assert(result.Complete, qt.IsFalse)
+}
+
+// viewKindRequest declares a view of kind that states nothing and that the
+// database does not hold. The database holds a view of heldKind under heldName
+// with a value.
+func viewKindRequest(kind, heldKind objectidentity.Kind, heldName string) schemaext.FacetComparisonRequest {
+	builder := objectidentity.NewBuilder(identifier.ForDialect("postgres"))
+	declared, held := builder.SchemaScopedParts(kind, "", "totals"), builder.SchemaScopedParts(heldKind, "", heldName)
+	return schemaext.FacetComparisonRequest{
+		Target: "alternate", Owners: []schemaext.ParentState{{Subject: declared, Desired: true}, {Subject: held, Current: true}},
+		Desired: schemaext.FacetState{Records: []schemaext.FacetRecord{{Subject: declared}}},
+		Current: schemaext.FacetState{Records: []schemaext.FacetRecord{{Subject: held, Values: must.Must(schemaext.NewFacets(&conversionValue{ID: conversionFirst, Number: 7}))}}},
+	}
+}
+
+func viewKindRuntime(c *qt.C) *engine.Runtime {
+	c.Helper()
+	provider := facetProvider(facetComparisonFunc(func(_ context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
+		declared := slices.IndexFunc(request.Owners, func(owner schemaext.ParentState) bool { return owner.Desired })
+		values := must.Must(schemaext.NewFacets(&conversionValue{ID: conversionFirst, Number: 7}))
+		return schemaext.FacetComparisonResult{Complete: true, Desired: schemaext.FacetState{Records: []schemaext.FacetRecord{{Subject: request.Owners[declared].Subject, Values: values}}}}, nil
+	}))
+	provider.FacetComparisons[0].OwnerKinds = []objectidentity.Kind{objectidentity.KindView, objectidentity.KindMatView, objectidentity.KindTable}
+	return mustRuntime(c, provider)
+}
+
+// A plain view that becomes a materialized one under its name is dropped and
+// created, so a comparison may carry the held setting over, in both directions.
+func TestFacetComparisonMayKeepTheValueOfAViewThatChangesItsKind(t *testing.T) {
+	for _, test := range []struct{ kind, held objectidentity.Kind }{
+		{objectidentity.KindView, objectidentity.KindMatView},
+		{objectidentity.KindMatView, objectidentity.KindView},
+	} {
+		t.Run(string(test.kind), func(t *testing.T) {
+			c := qt.New(t)
+
+			result, err := viewKindRuntime(c).CompareFacets(t.Context(), viewKindRequest(test.kind, test.held, "totals"))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Desired.Records, qt.HasLen, 1)
+			c.Assert(result.Desired.Records[0].Values.Kinds(), qt.DeepEquals, []schemaext.Kind{conversionFirst})
+		})
+	}
+}
+
+// Only a view under the same name lends its value. A view of another name and a
+// table do not become the declared view.
+func TestFacetComparisonRefusesTheValueOfAnotherObject(t *testing.T) {
+	for _, test := range []struct {
+		name, held string
+		kind       objectidentity.Kind
+	}{
+		{name: "another name", held: "other", kind: objectidentity.KindView},
+		{name: "a table", held: "totals", kind: objectidentity.KindTable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			result, err := viewKindRuntime(c).CompareFacets(t.Context(), viewKindRequest(objectidentity.KindMatView, test.kind, test.held))
+
+			c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
+			c.Assert(err, qt.ErrorMatches, ".*invented an unrelated value.*")
+			c.Assert(result.Complete, qt.IsFalse)
 		})
 	}
 }

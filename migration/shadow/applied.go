@@ -96,9 +96,9 @@ type AppliedResult struct {
 	// missing_* kind is something the history created that the target lacks;
 	// extra_* is something the target holds that no applied migration created.
 	Drift []Mismatch `json:"drift,omitempty"`
-	// Undecided is every object the replay created that the target read could
-	// not describe, so the comparison could not say whether the target holds
-	// it.
+	// Undecided is every object the replay created that the comparison could not
+	// decide on: the target read could not describe it, or the target differs
+	// in a setting that no statement changes in place. The message says which.
 	Undecided []Mismatch `json:"undecided,omitempty"`
 	// Diff is the change that brings the target to the schema its applied
 	// history produces, which Drift itemizes. It is nil when Drift is empty.

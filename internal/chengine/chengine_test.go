@@ -378,3 +378,55 @@ func TestWritten_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// Security finds the clause where it stands and nowhere else. A column, a table
+// or a view may be called definer, sql or as, and the server stores such a name
+// without quotes, so a word read out of place would cut the storage clause in
+// front of it, or take a part of the query for the clause.
+func TestSecurity(t *testing.T) {
+	tests := []struct {
+		name string
+		sql  string
+		want string
+	}{
+		{name: "a plain view", sql: "CREATE VIEW v (`id` UInt64) DEFINER = bob SQL SECURITY DEFINER AS SELECT id FROM t", want: "DEFINER = bob"},
+		{name: "the mode alone", sql: "CREATE VIEW v SQL SECURITY NONE AS SELECT 1", want: "SQL SECURITY"},
+		{name: "after the storage", sql: "CREATE MATERIALIZED VIEW v ENGINE = MergeTree ORDER BY definer DEFINER = bob SQL SECURITY DEFINER AS SELECT 1", want: "DEFINER = bob"},
+		{name: "after a key that ends in a call", sql: "ENGINE = MergeTree ORDER BY f(sql) SQL SECURITY NONE AS SELECT 1", want: "SQL SECURITY"},
+		{name: "a view of a database named as", sql: "CREATE VIEW as.v DEFINER = bob SQL SECURITY DEFINER AS SELECT 1", want: "DEFINER = bob"},
+		{name: "after a target named definer", sql: "CREATE MATERIALIZED VIEW v TO db.definer DEFINER = bob SQL SECURITY DEFINER AS SELECT 1", want: "DEFINER = bob"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			tokens := chengine.Tokens(test.sql)
+
+			at := chengine.Security(tokens)
+
+			c.Assert(at, qt.Not(qt.Equals), -1)
+			c.Assert(test.sql[tokens[at].Start:][:len(test.want)], qt.Equals, test.want)
+		})
+	}
+}
+
+func TestSecurity_FindsNoClause(t *testing.T) {
+	tests := []struct {
+		name string
+		sql  string
+	}{
+		{name: "no clause", sql: "CREATE VIEW v AS SELECT id FROM t"},
+		{name: "a query that compares a column named definer", sql: "CREATE VIEW v AS SELECT id FROM t WHERE definer = 1"},
+		{name: "a query that gives a column named definer", sql: "CREATE VIEW v AS SELECT definer = 1 FROM t"},
+		{name: "a query with the words in a string", sql: "CREATE VIEW v AS SELECT ' DEFINER = bob SQL SECURITY NONE '"},
+		{name: "a key named definer", sql: "ENGINE = MergeTree ORDER BY definer SETTINGS index_granularity = 1 AS SELECT 1"},
+		{name: "a column named definer", sql: "CREATE VIEW v (`id` UInt64, definer UInt8) AS SELECT 1"},
+		{name: "a view of a database named definer", sql: "CREATE VIEW definer.v AS SELECT 1"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(chengine.Security(chengine.Tokens(test.sql)), qt.Equals, -1)
+		})
+	}
+}

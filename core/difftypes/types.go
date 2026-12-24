@@ -2778,6 +2778,12 @@ type ViewDiff struct {
 	ViewName string            `json:"view_name"`
 	Changes  map[string]string `json:"changes"`
 
+	// FeatureChanges carries owner-defined changes to settings attached to
+	// this view, in the order the comparison reported them. Desired carries
+	// the settings the view is to have, so a planner that writes the view
+	// again writes them with it.
+	FeatureChanges []schemaext.ChangeRecord `json:"feature_changes,omitzero"`
+
 	// Desired is the view this change should leave behind, which is what a
 	// `CREATE OR REPLACE VIEW` is written from.
 	//
@@ -2921,8 +2927,12 @@ func inPlaceChange(key string) bool {
 // KeepsDefinition reports whether every change this entry holds is made in
 // place, so the view keeps its definition, what depends on it and its
 // privileges: its options, its owner, or both. An entry with no change keeps
-// it too.
+// it too. The owner of an attached setting changes it in place, unless the
+// change reports [schemaext.OwnerReplacement].
 func (d ViewDiff) KeepsDefinition() bool {
+	if slices.ContainsFunc(d.FeatureChanges, func(change schemaext.ChangeRecord) bool { return schemaext.ReplacesOwner(change.Value) }) {
+		return false
+	}
 	for key := range d.Changes {
 		if !inPlaceChange(key) {
 			return false

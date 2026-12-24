@@ -407,11 +407,13 @@ func objectNamePart(tokens []lexer.Token, i int) bool {
 }
 
 // viewClauseEnd returns the index of the first token after a storage clause
-// that begins at start: the AS before the query, or a DEFINER, SQL SECURITY or
-// COMMENT clause, outside parentheses. A TO target also ends at the column
-// list the server writes after it. A statement with none of them has no query,
-// which a stored view always has, so the scan stops at the last token.
+// that begins at start: the AS before the query, the security clause
+// ([chengine.Security]) or a COMMENT clause, outside parentheses. A TO target
+// also ends at the column list the server writes after it. A statement with
+// none of them has no query, which a stored view always has, so the scan stops
+// at the last token.
 func viewClauseEnd(tokens []lexer.Token, start int, target bool) int {
+	security := chengine.Security(tokens)
 	depth := 0
 	for i := start; i < len(tokens); i++ {
 		token := tokens[i]
@@ -423,10 +425,10 @@ func viewClauseEnd(tokens []lexer.Token, start int, target bool) int {
 			depth++
 		case token.MatchOperatorValue(")"):
 			depth--
+		case i == security:
+			return i
 		case depth != 0, objectNamePart(tokens, i):
 		case token.MatchIdentifierValue("AS"),
-			token.MatchIdentifierValue("DEFINER") && next(func(t lexer.Token) bool { return t.MatchOperatorValue("=") }),
-			token.MatchIdentifierValue("SQL") && next(func(t lexer.Token) bool { return t.MatchIdentifierValue("SECURITY") }),
 			token.MatchIdentifierValue("COMMENT") && next(func(t lexer.Token) bool { return t.Type == lexer.TokenString }):
 			return i
 		}

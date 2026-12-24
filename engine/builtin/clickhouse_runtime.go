@@ -19,8 +19,8 @@ import (
 )
 
 // registerClickHouseServices assembles the ClickHouse owner. Table storage,
-// skipping-index settings, materialized view refresh schedules and row
-// policies register their comparison, planning, reversal and reporting
+// skipping-index settings, materialized view refresh schedules, view security
+// and row policies register their comparison, planning, reversal and reporting
 // services together, so no stage can accept a model another stage would
 // refuse or ignore. A materialized view's storage holds no value, so it
 // registers only its codecs and the comparison that reports what a read could
@@ -43,12 +43,14 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 	provider.Codecs = append(provider.Codecs, chschema.IndexCodecs()...)
 	provider.Codecs = append(provider.Codecs, chschema.RefreshCodecs()...)
 	provider.Codecs = append(provider.Codecs, chschema.ViewStorageCodecs()...)
+	provider.Codecs = append(provider.Codecs, chschema.ViewSecurityCodecs()...)
 	provider.Codecs = append(provider.Codecs, chschema.RowPolicyCodecs()...)
 	provider.Codecs = append(provider.Codecs, chschema.WorkloadEntityCodecs()...)
 	provider.Codecs = append(provider.Codecs, chschema.ColumnCodecs()...)
 	provider.Codecs = append(provider.Codecs, chdiff.Codecs()...)
 	provider.Codecs = append(provider.Codecs, chdiff.IndexCodecs()...)
 	provider.Codecs = append(provider.Codecs, chdiff.RefreshCodecs()...)
+	provider.Codecs = append(provider.Codecs, chdiff.ViewSecurityCodecs()...)
 	provider.Codecs = append(provider.Codecs, chdiff.RowPolicyCodecs()...)
 	provider.Codecs = append(provider.Codecs, chdiff.WorkloadEntityCodecs()...)
 	provider.Codecs = append(provider.Codecs, chdiff.ColumnCodecs()...)
@@ -60,7 +62,7 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 	provider.Conversions = []engine.Conversion{{Target: name,
 		Kinds: []schemaext.Kind{
 			chschema.TableKind, chschema.IndexKind, chschema.RefreshKind, chschema.ViewStorageKind, chschema.RowPolicyKind, chschema.ColumnKind,
-			chschema.WorkloadEntityKind,
+			chschema.WorkloadEntityKind, chschema.ViewSecurityKind,
 		}, Service: chconvert.Service{}}}
 	// A description that does not describe policies, such as an export of a
 	// read whose account may not read system.row_policies, describes none of
@@ -98,6 +100,10 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 			Kinds: []schemaext.Kind{chschema.ViewStorageKind}, Service: chcompare.ViewStorageService{},
 		},
 		{
+			Target: name, OwnerKinds: []objectidentity.Kind{objectidentity.KindView, objectidentity.KindMatView},
+			Kinds: []schemaext.Kind{chschema.ViewSecurityKind}, ChangeKinds: []schemaext.Kind{chdiff.ViewSecurityKind}, Service: chcompare.ViewSecurityService{},
+		},
+		{
 			Target: name, OwnerKinds: []objectidentity.Kind{objectidentity.KindColumn},
 			Kinds: []schemaext.Kind{chschema.ColumnKind}, ChangeKinds: []schemaext.Kind{chdiff.ColumnKind}, Service: chcompare.ColumnService{},
 		},
@@ -114,6 +120,10 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 		{
 			Target: name, Kinds: []schemaext.Kind{chdiff.RefreshKind},
 			OperationKinds: []schemaext.Kind{chast.ModifyRefreshKind}, Service: chplan.RefreshService{},
+		},
+		{
+			Target: name, Kinds: []schemaext.Kind{chdiff.ViewSecurityKind},
+			OperationKinds: []schemaext.Kind{chast.ModifyViewSecurityKind}, Service: chplan.ViewSecurityService{},
 		},
 		{
 			Target: name, Kinds: []schemaext.Kind{chdiff.ColumnKind}, ParentKinds: []schemaext.Kind{chschema.ColumnKind},
@@ -135,6 +145,7 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 		{Target: name, Kinds: []schemaext.Kind{chdiff.TableKind}, Service: chreverse.Service{}},
 		{Target: name, Kinds: []schemaext.Kind{chdiff.IndexKind}, Service: chreverse.IndexService{}},
 		{Target: name, Kinds: []schemaext.Kind{chdiff.RefreshKind}, Service: chreverse.RefreshService{}},
+		{Target: name, Kinds: []schemaext.Kind{chdiff.ViewSecurityKind}, Service: chreverse.ViewSecurityService{}},
 		{Target: name, Kinds: []schemaext.Kind{chdiff.ColumnKind}, Service: chreverse.ColumnService{}},
 		{Target: name, Kinds: []schemaext.Kind{chdiff.RowPolicyKind}, Service: chreverse.RowPolicyService{}},
 		{Target: name, Kinds: []schemaext.Kind{chdiff.WorkloadEntityKind}, Service: chreverse.WorkloadEntityService{}},
@@ -145,6 +156,7 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 			engine.Reporting{Representation: representation, Definitions: chreport.IndexDefinitions(), Service: chreport.IndexService{}},
 			engine.Reporting{Representation: representation, Definitions: chreport.RefreshDefinitions(), Service: chreport.RefreshService{}},
 			engine.Reporting{Representation: representation, Definitions: chreport.ViewStorageDefinitions(), Service: chreport.ViewStorageService{}},
+			engine.Reporting{Representation: representation, Definitions: chreport.ViewSecurityDefinitions(), Service: chreport.ViewSecurityService{}},
 			engine.Reporting{Representation: representation, Definitions: chreport.ColumnDefinitions(), Service: chreport.ColumnService{}},
 			engine.Reporting{Representation: representation, Definitions: chreport.RowPolicyDefinitions(), Service: chreport.RowPolicyService{}},
 			engine.Reporting{Representation: representation, Definitions: chreport.WorkloadEntityDefinitions(), Service: chreport.WorkloadEntityService{}},

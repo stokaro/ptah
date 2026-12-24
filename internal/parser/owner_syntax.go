@@ -223,15 +223,17 @@ func (p *Parser) ownerSelection() sqlext.Selection {
 // ownerSpan consumes the span a pattern claimed and returns its source text
 // and offset. A span ends at a top-level stop of the pattern, at the end the
 // site gives every span, or at the end of the document. The pattern's own
-// opening word is never a stop.
+// opening word is never a stop, and neither is a word behind a dot, which is
+// part of a name: DEPENDS ON db.definer, or TO db.as.
 func (p *Parser) ownerSpan(site sqlext.Site, pattern sqlext.Pattern) (string, int) {
 	p.skipWhitespace()
 	start := p.current.Start
 	end := start
 	depth := 0
 	opening := len(pattern.Words)
+	qualified := false
 	for p.current.Type != lexer.TokenEOF {
-		if depth == 0 && opening == 0 && (p.endsOwnerSpan(site) || p.isOwnerStop(pattern.Stops) || p.opensNextOption(site)) {
+		if depth == 0 && opening == 0 && !qualified && (p.endsOwnerSpan(site) || p.isOwnerStop(pattern.Stops) || p.opensNextOption(site)) {
 			break
 		}
 		if p.current.MatchOperatorValue("(") {
@@ -245,8 +247,9 @@ func (p *Parser) ownerSpan(site sqlext.Site, pattern sqlext.Pattern) (string, in
 				break
 			}
 		}
-		if p.current.Type != lexer.TokenWhitespace && p.current.Type != lexer.TokenComment && opening > 0 {
-			opening--
+		if p.current.Type != lexer.TokenWhitespace && p.current.Type != lexer.TokenComment {
+			qualified = p.current.MatchOperatorValue(".")
+			opening = max(opening-1, 0)
 		}
 		end = p.current.End
 		p.advance()
@@ -277,7 +280,7 @@ func (p *Parser) endsOwnerSpan(site sqlext.Site) bool {
 		return p.current.MatchOperatorValue(",")
 	case sqlext.TablePrefix:
 		return p.current.MatchIdentifierValue("TABLE")
-	case sqlext.ViewClause:
+	case sqlext.ViewClause, sqlext.PlainViewClause:
 		return p.current.MatchIdentifierValue("AS")
 	default:
 		return false
@@ -557,17 +560,18 @@ func (p *Parser) claimOwnerIndexOption(name, prefix string) bool {
 	return true
 }
 
-// claimOwnerViewClauses claims every owner's clause between a materialized
-// view's name and AS. The facets they read are the view's.
-func (p *Parser) claimOwnerViewClauses(view *ast.CreateMaterializedViewNode) {
+// claimOwnerViewClauses claims every owner's clause at site, between a view's
+// name and AS. The facets they read are merged into facets, those of the view;
+// kind is what an error calls the view.
+func (p *Parser) claimOwnerViewClauses(site sqlext.Site, kind, name string, facets *schemaext.Facets) {
 	for {
 		p.skipWhitespace()
-		claimed := p.claimOwnerSyntax(sqlext.ViewClause, view.Name, func(value sqlext.Value) error {
-			merged, err := view.Facets.Merge(value.Facets)
+		claimed := p.claimOwnerSyntax(site, name, func(value sqlext.Value) error {
+			merged, err := facets.Merge(value.Facets)
 			if err != nil {
-				return fmt.Errorf("materialized view %s: %w", view.Name, err)
+				return fmt.Errorf("%s %s: %w", kind, name, err)
 			}
-			view.Facets = merged
+			*facets = merged
 			return nil
 		})
 		if !claimed {

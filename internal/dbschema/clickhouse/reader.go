@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
+	"ptah.run/dialect/clickhouse/chast"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chkey"
@@ -200,7 +201,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read indexes: %w", err)
 	}
-	views, err := r.readViews(ctx, dbName)
+	views, securityLimits, err := r.readViews(ctx, dbName)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read views: %w", err)
 	}
@@ -221,7 +222,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		Views:       views,
 		MatViews:    matViews,
 	}, revisiontable.IsNative)
-	schema.FeatureCoverage, err = observedCoverage(schema.Tables, indexKnowledge, viewLimits)
+	schema.FeatureCoverage, err = observedCoverage(schema.Tables, indexKnowledge, append(viewLimits, securityLimits...))
 	if err != nil {
 		return nil, err
 	}
@@ -673,9 +674,29 @@ func (r *Reader) serverAllowsNullableKey(ctx context.Context) (bool, error) {
 	return chkey.AllowsNullableKey("allow_nullable_key = " + value), nil
 }
 
-func (r *Reader) readViews(ctx context.Context, dbName string) ([]catalog.View, error) {
+// readViews reads the plain views of one database. It returns the views whose
+// security clause it cannot describe beside them; see viewSecurities.
+func (r *Reader) readViews(ctx context.Context, dbName string) ([]catalog.View, []schemaext.SubjectCoverage, error) {
+	views, statements, err := r.readViewRows(ctx, dbName)
+	if err != nil || len(views) == 0 {
+		return views, nil, err
+	}
+	limits, err := r.readViewSecurity(ctx, views, statements)
+	if err != nil {
+		return nil, nil, err
+	}
+	return views, limits, nil
+}
+
+// readViewRows lists the plain views of dbName with the statement each was
+// stored as, in the same order. It leaves out the view a plan makes to ask the
+// server a question ([chast.ProbeViewSecurity]), which only an interrupted plan
+// leaves behind, as the read leaves out Ptah's revision tables. The next plan
+// that asks drops it, so a comparison must not plan a second DROP. A snapshot
+// refuses a database that holds one ([Reader.unmodeledObjects]).
+func (r *Reader) readViewRows(ctx context.Context, dbName string) ([]catalog.View, []string, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT name, as_select, comment
+		SELECT name, as_select, comment, create_table_query
 		FROM system.tables
 		WHERE database = ?
 		  AND is_temporary = 0
@@ -683,26 +704,32 @@ func (r *Reader) readViews(ctx context.Context, dbName string) ([]catalog.View, 
 		ORDER BY name
 	`, dbName)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
 	var views []catalog.View
+	var statements []string
 	for rows.Next() {
 		view := catalog.View{CheckOption: "NONE"}
-		if err := rows.Scan(&view.Name, &view.Body, &view.Comment); err != nil {
-			return nil, err
+		var statement string
+		if err := rows.Scan(&view.Name, &view.Body, &view.Comment, &statement); err != nil {
+			return nil, nil, err
+		}
+		if view.Name == chast.ProbeViewSecurityName {
+			continue
 		}
 		view.Body, err = sqlqualifier.LocalViewBody(view.Body, "clickhouse", dbName, chcolumn.UnquoteIdentifier)
 		if err != nil {
-			return nil, fmt.Errorf("view %q: %w", view.Name, err)
+			return nil, nil, fmt.Errorf("view %q: %w", view.Name, err)
 		}
 		views = append(views, view)
+		statements = append(statements, statement)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return views, nil
+	return views, statements, nil
 }
 
 // readMaterializedViews reads the materialized views of one database.
@@ -731,7 +758,8 @@ func (r *Reader) readViews(ctx context.Context, dbName string) ([]catalog.View, 
 // owner's observation, and a view that states an engine gets that engine and
 // its clauses. A view with the default storage, `ENGINE = MergeTree ORDER BY
 // tuple()`, gets neither, and a view whose clause could not be read gets a
-// limit that says so; see viewStorages.
+// limit that says so; see viewStorages. Whose rights the view runs with is an
+// observation too; see viewSecurities.
 func (r *Reader) readMaterializedViews(ctx context.Context, dbName string, tables viewTables, server serverDefaults) ([]catalog.MaterializedView, []schemaext.SubjectCoverage, error) {
 	views, stored, err := r.readMaterializedViewRows(ctx, dbName)
 	if err != nil || len(views) == 0 {
@@ -749,6 +777,11 @@ func (r *Reader) readMaterializedViews(ctx context.Context, dbName string, table
 			return nil, nil, fmt.Errorf("storage of %s: %w", views[i].Name, err)
 		}
 	}
+	securityLimits, err := r.readMaterializedViewSecurity(ctx, views, stored)
+	if err != nil {
+		return nil, nil, err
+	}
+	limits = append(limits, securityLimits...)
 	refreshable, err := r.readRefreshableViews(ctx, dbName)
 	if err != nil {
 		if !isAccessDenied(err) && !isUnknownTable(err) {
@@ -843,6 +876,9 @@ func (r *Reader) readMaterializedViewRows(ctx context.Context, dbName string) ([
 		var statement string
 		if err := rows.Scan(&view.Name, &view.Body, &view.Comment, &statement); err != nil {
 			return nil, nil, err
+		}
+		if view.Name == chast.ProbeViewSecurityName {
+			continue
 		}
 		stored = append(stored, storedView{statement: statement, query: view.Body})
 		view.Body, err = sqlqualifier.LocalViewBody(view.Body, "clickhouse", dbName, chcolumn.UnquoteIdentifier)

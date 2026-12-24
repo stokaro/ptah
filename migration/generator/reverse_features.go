@@ -27,6 +27,9 @@ func reverseFeatureChanges(ctx context.Context, forward, reverse *difftypes.Sche
 	for _, table := range forward.TablesModified {
 		changes = append(changes, table.FeatureChanges...)
 	}
+	for _, view := range forward.ViewsModified {
+		changes = append(changes, view.FeatureChanges...)
+	}
 	for _, view := range forward.MaterializedViewsModified {
 		changes = append(changes, view.FeatureChanges...)
 	}
@@ -71,17 +74,16 @@ func reverseFeatureChanges(ctx context.Context, forward, reverse *difftypes.Sche
 		projected[semantics.QualifiedTableIdentityKey(table.TableName)] = current
 		offset += count
 	}
-	// A materialized view's attached settings need no projected capture: the
-	// reverse entry already carries the prior declaration, and each reversed
-	// change states whether undoing it replaces the view.
-	for i, view := range forward.MaterializedViewsModified {
+	// A view's attached settings need no projected capture: the reverse entry
+	// already carries the prior declaration, which a plain view is written
+	// again from, and each reversed change of a materialized view states
+	// whether undoing it replaces the view.
+	for i, view := range forward.ViewsModified {
 		count := len(view.FeatureChanges)
-		reverse.MaterializedViewsModified[i].FeatureChanges = reversedRecords(recovery[offset : offset+count])
-		if view.Replaces() {
-			accountForViewReplacement(recovery[offset : offset+count])
-		}
+		reverse.ViewsModified[i].FeatureChanges = reversedRecords(recovery[offset : offset+count])
 		offset += count
 	}
+	offset = reverseMaterializedViewSettings(forward, reverse, recovery, offset)
 	// A routine's attached settings need no projected capture either: the
 	// reverse entry carries the prior declaration, settings included, and the
 	// reverse plan replaces the routine with it.
@@ -111,6 +113,32 @@ func reverseFeatureChanges(ctx context.Context, forward, reverse *difftypes.Sche
 		return nil, err
 	}
 	return recovery, nil
+}
+
+// reverseMaterializedViewSettings gives each reverse entry of a materialized
+// view its reversed changes, which begin at offset in recovery, and returns
+// the offset after them.
+//
+// A view the forward plan keeps can have changes with no way back in place:
+// their reversals carry no change, and their limitations say what stays. When
+// nothing else is left to undo, the entry goes, because an entry without a
+// change replaces the view and discards the rows the forward plan kept.
+func reverseMaterializedViewSettings(forward, reverse *difftypes.SchemaDiff, recovery []schemaext.Reversal, offset int) int {
+	kept := make([]difftypes.MaterializedViewDiff, 0, len(reverse.MaterializedViewsModified))
+	for i, view := range forward.MaterializedViewsModified {
+		results := recovery[offset : offset+len(view.FeatureChanges)]
+		offset += len(view.FeatureChanges)
+		entry := reverse.MaterializedViewsModified[i]
+		entry.FeatureChanges = reversedRecords(results)
+		if view.Replaces() {
+			accountForViewReplacement(results)
+		} else if len(entry.Changes) == 0 && len(entry.FeatureChanges) == 0 {
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	reverse.MaterializedViewsModified = kept
+	return offset
 }
 
 // modelLabeler is a runtime that names an owner's model the way the owner's
@@ -246,11 +274,17 @@ const replacedViewLimitation = "Replacing a materialized view restores its defin
 // the lost rows are a limitation (stokaro/ptah#4278).
 //
 // A change that itself replaces the view is left as its owner described it:
-// the owner's reversal already says so and names what it cannot recover.
+// the owner's reversal already says so and names what it cannot recover. A
+// reversal that carries no change is one the owner cannot make in place. The
+// replacement makes it, because the captured definition is without the
+// setting, so what the owner said stays behind does not.
 func accountForViewReplacement(results []schemaext.Reversal) {
 	for i := range results {
 		if schemaext.ReplacesOwner(results[i].Change.Value) {
 			continue
+		}
+		if results[i].Change.Value == nil {
+			results[i].Limitations = nil
 		}
 		results[i].Strategy = "replace the materialized view with its captured definition and settings"
 		if !slices.Contains(results[i].Limitations, replacedViewLimitation) {

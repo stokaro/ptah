@@ -1327,6 +1327,9 @@ func FromView(view schemamodel.View) *ast.CreateViewNode {
 	viewNode.Attributes = view.Attributes
 	viewNode.Options = slices.Clone(view.Options)
 	viewNode.Owner = view.Owner
+	// Facets keep immutable value ownership, so the node holds the same
+	// collection; the selected renderer interprets or refuses it.
+	viewNode.Facets = view.Facets
 	return viewNode
 }
 

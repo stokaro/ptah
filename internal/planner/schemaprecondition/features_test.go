@@ -40,7 +40,7 @@ func TestPlannerWithoutFeatureHandlersRefusesEveryExtensionLocation(t *testing.T
 }
 
 // A planner that dispatches table and standalone changes still refuses the
-// settings of a materialized view it has no owner for.
+// settings of a view or a materialized view it has no owner for.
 func TestPlannerWithoutViewHandlersRefusesViewSettingsOnly(t *testing.T) {
 	change := schemaext.ChangeRecord{Subject: objectidentity.ID{
 		Kind: objectidentity.KindMatView, Name: objectidentity.Part{Source: "daily", Normalized: "daily"},
@@ -56,11 +56,15 @@ func TestPlannerWithoutViewHandlersRefusesViewSettingsOnly(t *testing.T) {
 		{name: "view setting", diff: &difftypes.SchemaDiff{MaterializedViewsModified: []difftypes.MaterializedViewDiff{{
 			ViewName: "daily", FeatureChanges: []schemaext.ChangeRecord{change},
 		}}}, want: ptaherr.ErrUnsupportedFeature},
+		{name: "plain view without settings", diff: &difftypes.SchemaDiff{ViewsModified: []difftypes.ViewDiff{{ViewName: "daily"}}}},
+		{name: "plain view setting", diff: &difftypes.SchemaDiff{ViewsModified: []difftypes.ViewDiff{{
+			ViewName: "daily", FeatureChanges: []schemaext.ChangeRecord{change},
+		}}}, want: ptaherr.ErrUnsupportedFeature},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(schemaprecondition.RefuseMaterializedViewFeatureChanges("ydb", test.diff), qt.ErrorIs, test.want)
+			c.Assert(schemaprecondition.RefuseViewFeatureChanges("ydb", test.diff), qt.ErrorIs, test.want)
 		})
 	}
 }

@@ -140,6 +140,8 @@ func subjectPart(record schemaext.SubjectCoverage) string {
 		return "the storage of materialized view " + record.Subject.Path()
 	case chschema.RefreshKind:
 		return "the refresh schedule of materialized view " + record.Subject.Path()
+	case chschema.ViewSecurityKind:
+		return "the security clause of view " + record.Subject.Path()
 	case chschema.WorkloadEntityKind:
 		return "the workload entity " + record.Subject.Path()
 	}

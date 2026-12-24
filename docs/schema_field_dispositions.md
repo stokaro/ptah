@@ -79,12 +79,12 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-584 fields are reachable from the desired schema, and each one carries
+587 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 477 | reaches rendered SQL on at least one target |
+| `ddl` | 480 | reaches rendered SQL on at least one target |
 | `comparison` | 40 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 16 | computed from other fields rather than authored |
@@ -312,6 +312,7 @@ migration nobody asked for.
 | `chschema.DesiredTable.SampleBy` | `ddl` | — |
 | `chschema.DesiredTable.Settings` | `ddl` | — |
 | `chschema.DesiredTable.TTL` | `ddl` | — |
+| `chschema.DesiredViewSecurity.ViewSecurity` | `ddl` | — |
 | `chschema.DesiredViewStorage.Inner` | `ddl` | — |
 | `chschema.DesiredViewStorage.ViewTarget` | `ddl` | — |
 | `chschema.DesiredWorkloadEntity.WorkloadEntity` | `ddl` | — |
@@ -339,6 +340,8 @@ migration nobody asked for.
 | `chschema.Schedule.Randomize` | `ddl` | — |
 | `chschema.Setting.State` | `ddl` | — |
 | `chschema.Setting.Value` | `ddl` | — |
+| `chschema.ViewSecurity.Definer` | `ddl` | — |
+| `chschema.ViewSecurity.Mode` | `ddl` | — |
 | `chschema.ViewTarget.Schema` | `ddl` | — |
 | `chschema.ViewTarget.Table` | `ddl` | — |
 | `chschema.Workload.Parent` | `ddl` | — |

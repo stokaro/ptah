@@ -463,6 +463,12 @@ undescribing source leaves unmanaged; `chdiff.Refresh` replaces the view when a
 schedule or its `APPEND` is gained or lost. `chplan.RefreshService` plans any
 other change as `chast.ModifyRefresh` in the ALTER envelope naming the view.
 
+`chschema.DesiredViewSecurity` and `ObservedViewSecurity` hold whose rights a
+view runs with: the mode of `SQL SECURITY` and the account `DEFINER` names.
+`chcompare.ViewSecurityService` adopts the clause of the database where the
+source makes no claim. `chplan.ViewSecurityService` changes a view with
+`chast.ModifyViewSecurity`, which keeps the rows of a materialized one.
+
 `chschema.DesiredRowPolicy` and `ObservedRowPolicy` hold a ClickHouse row
 policy as a feature object named by database, table and policy through
 `RowPolicyRef`: the SELECT filter, permissive or restrictive composition, and

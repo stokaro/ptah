@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/sqlext"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/rolepassword"
 )
@@ -901,7 +902,7 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewNode,
 	p.skipWhitespace()
 	node := ast.NewCreateMaterializedView(name)
 	node.IfNotExists = ifNotExists
-	p.claimOwnerViewClauses(node)
+	p.claimOwnerViewClauses(sqlext.ViewClause, "materialized view", name, &node.Facets)
 	if node.Options, err = p.parseRelationOptions("materialized view"); err != nil {
 		return nil, err
 	}

@@ -61,6 +61,9 @@ ptah_schema_clickhouse_index_settings{dialect="sqlite"} 0
 # HELP ptah_schema_clickhouse_table_settings Tables with captured ClickHouse storage settings.
 # TYPE ptah_schema_clickhouse_table_settings gauge
 ptah_schema_clickhouse_table_settings{dialect="sqlite"} 0
+# HELP ptah_schema_clickhouse_views_with_sql_security Views and materialized views that state DEFINER or SQL SECURITY.
+# TYPE ptah_schema_clickhouse_views_with_sql_security gauge
+ptah_schema_clickhouse_views_with_sql_security{dialect="sqlite"} 0
 # HELP ptah_schema_clickhouse_materialized_view_engines Materialized views that state an engine for the rows they keep.
 # TYPE ptah_schema_clickhouse_materialized_view_engines gauge
 ptah_schema_clickhouse_materialized_view_engines{dialect="sqlite"} 0

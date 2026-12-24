@@ -108,12 +108,19 @@ func retainFacetDeclarations(request schemaext.FacetComparisonRequest, result sc
 			if err != nil {
 				return err
 			}
-			if !found || !before.Equal(after) {
+			if !found || !before.Equal(after) && !completesDeclaration(after, before) {
 				return fmt.Errorf("%w: facet comparison discarded an explicit declaration for %s/%q", schemaext.ErrInvalidValue, original.Subject, kind)
 			}
 		}
 	}
 	return nil
+}
+
+// completesDeclaration reports whether value is declared with the parts its
+// owner says the source leaves open filled in.
+func completesDeclaration(value, declared schemaext.Value) bool {
+	completed, ok := value.(schemaext.CompletedDeclaration)
+	return ok && completed.CompletesDeclaration(declared)
 }
 
 func facetDesired(request schemaext.FacetComparisonRequest, result schemaext.FacetState) error {
@@ -159,13 +166,30 @@ func facetValues(state schemaext.FacetState, subject objectidentity.ID) schemaex
 	return schemaext.Facets{}
 }
 
+// facetHasSource reports whether a comparison may return a value of kind for
+// subject: where either side has one, where the source defaults it, and where
+// the desired view takes the name of a held view of the other kind that has
+// one, because a plan drops that view to create it.
 func facetHasSource(request schemaext.FacetComparisonRequest, kind schemaext.Kind, subject objectidentity.ID) bool {
 	if !request.Includes(kind, subject) {
 		return false
 	}
 	return slices.Contains(facetValues(request.Desired, subject).Kinds(), kind) ||
 		slices.Contains(facetValues(request.Current, subject).Kinds(), kind) ||
+		slices.Contains(facetValues(request.Current, otherViewKind(subject)).Kinds(), kind) ||
 		request.Desired.Coverage.Lookup(kind, subject).State == schemaext.Defaulted
+}
+
+// otherViewKind is the identity of a materialized view under the name of the
+// plain view subject, or the reverse. Another subject is returned as it is.
+func otherViewKind(subject objectidentity.ID) objectidentity.ID {
+	switch subject.Kind {
+	case objectidentity.KindView:
+		subject.Kind = objectidentity.KindMatView
+	case objectidentity.KindMatView:
+		subject.Kind = objectidentity.KindView
+	}
+	return subject
 }
 
 func facetCanChange(request schemaext.FacetComparisonRequest, kind schemaext.Kind, subject objectidentity.ID) bool {

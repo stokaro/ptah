@@ -147,6 +147,22 @@ func reverseMaterializedViewDiffs(
 	return reversed
 }
 
+// withPriorSettings are the removed plain views with the attached settings the
+// pre-change database held, such as the account a ClickHouse view runs as. A
+// removal carries the view without settings an owner would have to convert; the
+// converted pre-change schema has them. Without them, the rollback creates a
+// view that reads its tables with other rights. The entry keeps everything else
+// it carries, and a view that schema does not hold keeps the whole entry.
+func withPriorSettings(removed difftypes.ViewChanges, prior *schemamodel.Database, semantics identifier.Semantics) difftypes.ViewChanges {
+	restored := slices.Clone(removed)
+	for i, view := range restored {
+		if held := priorView(prior, view.Name, semantics); held.Name != "" {
+			restored[i].Facets = held.Facets
+		}
+	}
+	return restored
+}
+
 // priorMaterializedViews are the removed views as the pre-change database held
 // them. A removal carries the view in the shape the database reported it,
 // without settings an owner would have to convert; the converted pre-change

@@ -1985,9 +1985,9 @@ func (p *Planner) refuseUnplannedChanges(diff *difftypes.SchemaDiff) error {
 	if err := schemaprecondition.RefuseDatabaseChanges(DialectName, diff); err != nil {
 		return err
 	}
-	// No owner on this family plans a setting attached to a materialized view,
-	// and scheduleFeatures dispatches only standalone and table changes.
-	if err := schemaprecondition.RefuseMaterializedViewFeatureChanges(p.targetDialect(), diff); err != nil {
+	// No owner on this family plans a setting attached to a view or a
+	// materialized view, and scheduleFeatures dispatches only standalone and table changes.
+	if err := schemaprecondition.RefuseViewFeatureChanges(p.targetDialect(), diff); err != nil {
 		return err
 	}
 	if err := p.refuseIndexChangesInPlace(diff); err != nil {

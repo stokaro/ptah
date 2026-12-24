@@ -10,26 +10,74 @@ import (
 )
 
 // ValidateMaterializedViewFacets checks the materialized view values this
-// renderer consumes: a refresh schedule and the view's storage. An empty
-// collection is valid. Any other active kind wraps ErrUnsupportedFeature; an
-// observation or a malformed value wraps schemaext.ErrInvalidValue. Target
-// selection happens before this call.
+// renderer consumes: a refresh schedule, the view's storage and whose rights
+// the view runs with. An empty collection is valid. Any other active kind
+// wraps ErrUnsupportedFeature, and so does SQL SECURITY INVOKER, which
+// ClickHouse refuses on a materialized view; an observation or a malformed
+// value wraps schemaext.ErrInvalidValue. Target selection happens before this
+// call.
 func ValidateMaterializedViewFacets(facets schemaext.Facets) error {
 	if _, err := declaredRefresh(facets); err != nil {
 		return err
 	}
-	_, err := declaredViewStorage(facets)
+	if _, err := declaredViewStorage(facets); err != nil {
+		return err
+	}
+	security, err := declaredViewSecurity(facets)
+	if err != nil {
+		return err
+	}
+	if security != nil && security.Mode == chschema.SecurityInvoker {
+		return fmt.Errorf("%w: ClickHouse does not run a materialized view with SQL SECURITY INVOKER; declare DEFINER or NONE", ptaherr.ErrUnsupportedFeature)
+	}
+	return nil
+}
+
+// ValidateViewFacets is [ValidateMaterializedViewFacets] for a plain view, of
+// which this renderer consumes one value: whose rights the view runs with.
+func ValidateViewFacets(facets schemaext.Facets) error {
+	for _, kind := range facets.Kinds() {
+		if kind != chschema.ViewSecurityKind {
+			return fmt.Errorf("%w: ClickHouse view facet %q is not supported", ptaherr.ErrUnsupportedFeature, kind)
+		}
+	}
+	_, err := declaredViewSecurity(facets)
 	return err
 }
 
 // refuseUnknownViewFacets refuses a facet kind the renderer does not write.
 func refuseUnknownViewFacets(facets schemaext.Facets) error {
 	for _, kind := range facets.Kinds() {
-		if kind != chschema.RefreshKind && kind != chschema.ViewStorageKind {
+		if kind != chschema.RefreshKind && kind != chschema.ViewStorageKind && kind != chschema.ViewSecurityKind {
 			return fmt.Errorf("%w: ClickHouse materialized view facet %q is not supported", ptaherr.ErrUnsupportedFeature, kind)
 		}
 	}
 	return nil
+}
+
+// declaredViewSecurity returns the security clause a view declares, or nil when
+// it declares none.
+func declaredViewSecurity(facets schemaext.Facets) (*chschema.DesiredViewSecurity, error) {
+	value, _, err := schemaext.FacetAs[*chschema.DesiredViewSecurity](facets, chschema.ViewSecurityKind)
+	if err != nil || value == nil {
+		return nil, err
+	}
+	if err := chschema.ValidateDesiredViewSecurity(value); err != nil {
+		return nil, err
+	}
+	return value, nil
+}
+
+// viewSecurityClause is the security clause of a view, with a space after it,
+// and "" for a view that declares none. It stands last in front of AS: measured
+// on 24.10, 26.3 and 26.12, ClickHouse refuses it in front of a column list and
+// of a storage clause.
+func viewSecurityClause(facets schemaext.Facets) (string, error) {
+	security, err := declaredViewSecurity(facets)
+	if err != nil || security == nil {
+		return "", err
+	}
+	return security.Clause() + " ", nil
 }
 
 // declaredViewStorage returns the storage the view declares, or nil when it

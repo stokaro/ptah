@@ -201,6 +201,9 @@ func alternates() map[string][]any {
 		// Another mode is valid only without an OFFSET; the AFTER fixture
 		// changes to EVERY.
 		"chschema.Schedule.Mode": {"EVERY"},
+		// A mode is one of three keywords, and INVOKER is refused on a
+		// materialized view.
+		"chschema.ViewSecurity.Mode": {"NONE"},
 		// A key layout facet requires a valid keyword. Change NONCLUSTERED
 		// to CLUSTERED to measure an explicit layout change in both directions.
 		"mssqlkey.Clustering.Layout": {mssqlkey.Clustered},

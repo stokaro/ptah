@@ -41,12 +41,14 @@ func TestClassifySchemaDiffKeepsUnknownFeatureRisk(t *testing.T) {
 		diff := &difftypes.SchemaDiff{
 			FeatureChanges:            []schemaext.ChangeRecord{record},
 			TablesModified:            []difftypes.TableDiff{{FeatureChanges: []schemaext.ChangeRecord{record}}},
+			ViewsModified:             []difftypes.ViewDiff{{FeatureChanges: []schemaext.ChangeRecord{record}}},
 			MaterializedViewsModified: []difftypes.MaterializedViewDiff{{FeatureChanges: []schemaext.ChangeRecord{record}}},
 		}
 		findings := safety.ClassifySchemaDiff(diff)
 		c.Assert(findings, qt.DeepEquals, []safety.Finding{
-			{Category: "feature_changes:" + string(value.Kind()), Count: 3, Severity: safety.Destructive},
+			{Category: "feature_changes:" + string(value.Kind()), Count: 4, Severity: safety.Destructive},
 			{Category: "materialized_views_modified", Count: 1, Severity: safety.Warning},
+			{Category: "views_modified", Count: 1, Severity: safety.Warning},
 		})
 	}
 }

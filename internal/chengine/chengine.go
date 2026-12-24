@@ -240,12 +240,61 @@ func afterStorage(tokens []lexer.Token, open int) bool {
 		return open != ttlClause
 	case first.MatchIdentifierValue("COMMENT"):
 		return next(func(token lexer.Token) bool { return token.Type == lexer.TokenString })
+	}
+	return opensSecurity(tokens)
+}
+
+// opensSecurity reports whether tokens, which stand where an operand has ended,
+// open the clause that says whose rights a view runs with: `DEFINER [=]
+// <account>` or `SQL SECURITY <mode>`.
+func opensSecurity(tokens []lexer.Token) bool {
+	if len(tokens) < 2 {
+		return false
+	}
+	following := tokens[1]
+	switch first := tokens[0]; {
 	case first.MatchIdentifierValue("DEFINER"):
-		return next(func(token lexer.Token) bool { return token.MatchOperatorValue("=") })
+		return following.MatchOperatorValue("=") || following.Type == lexer.TokenIdentifier || following.Type == lexer.TokenString
 	case first.MatchIdentifierValue("SQL"):
-		return next(func(token lexer.Token) bool { return token.MatchIdentifierValue("SECURITY") })
+		return following.MatchIdentifierValue("SECURITY")
 	}
 	return false
+}
+
+// Security returns the position of the token that opens the clause that says
+// whose rights a view runs with, among tokens, which are those of the view's
+// CREATE statement or of a part of it. It returns -1 for a statement without
+// the clause, which is one that reaches the AS in front of the query first.
+//
+// A column, a table and a view may be called definer, sql and as, and the
+// server stores such a name without quotes: `ENGINE = MergeTree ORDER BY
+// definer DEFINER = bob`. So a word opens the clause, or the query, only where
+// an operand has ended, as a clause of the storage does ([Stored]), and only
+// where no dot follows it.
+func Security(tokens []lexer.Token) int {
+	var parentheses nesting
+	operandExpected := false
+	for i, token := range tokens {
+		if token.Type == lexer.TokenOperator {
+			operandExpected = !parentheses.read(token)
+			continue
+		}
+		if operandExpected {
+			operandExpected = opensOperand(tokens[i:])
+			continue
+		}
+		operandExpected = isWord(token, operandWords)
+		if parentheses.depth != 0 || i+1 < len(tokens) && tokens[i+1].MatchOperatorValue(".") {
+			continue
+		}
+		if token.MatchIdentifierValue("AS") {
+			return -1
+		}
+		if opensSecurity(tokens[i:]) {
+			return i
+		}
+	}
+	return -1
 }
 
 // strayOperand reports whether token is an operand that follows previous, the

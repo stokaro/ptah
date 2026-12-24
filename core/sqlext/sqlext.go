@@ -55,6 +55,10 @@ const (
 	// the view's name and AS. A span ends at a top-level AS or at the end of
 	// the statement. Its [Value] carries the owner's facets of the view.
 	ViewClause Site = "view-clause"
+	// PlainViewClause is a clause of a CREATE VIEW statement between the
+	// view's column list and AS. A span ends at a top-level AS or at the end
+	// of the statement. Its [Value] carries the owner's facets of the view.
+	PlainViewClause Site = "plain-view-clause"
 	// TablePrefix is an owned modifier between CREATE and TABLE. A span ends
 	// before TABLE or the next owner's prefix. Its Value carries facets of the
 	// table, and its Claim.Subject names the table after the frontend reads it.

@@ -22,7 +22,7 @@ import (
 // together. Otherwise an unread storage clause or refresh schedule disappears
 // before the replacement checks whether it would lose that setting.
 func TestMaterializedViewCoverageKeepsLocalLimits(t *testing.T) {
-	for _, kind := range []schemaext.Kind{chschema.RefreshKind, chschema.ViewStorageKind} {
+	for _, kind := range []schemaext.Kind{chschema.RefreshKind, chschema.ViewStorageKind, chschema.ViewSecurityKind} {
 		for _, schema := range []string{"", "analytics"} {
 			t.Run(string(kind)+"/"+schema, func(t *testing.T) {
 				c := qt.New(t)
@@ -47,6 +47,29 @@ func TestMaterializedViewCoverageKeepsLocalLimits(t *testing.T) {
 				c.Assert(current.FeatureCoverage.SubjectRecords()[0].Subject, qt.Equals, subject)
 			})
 		}
+	}
+}
+
+// The same binding for a plain view, whose CREATE OR REPLACE would drop a clause
+// the read could not describe.
+func TestPlainViewCoverageKeepsLocalLimits(t *testing.T) {
+	for _, schema := range []string{"", "analytics"} {
+		t.Run("schema "+schema, func(t *testing.T) {
+			c := qt.New(t)
+			subject := objectidentity.NewBuilder(identifier.ForDialect("clickhouse")).SchemaScopedParts(objectidentity.KindView, schema, "recent")
+			unread := schemaext.SubjectCoverage{Kind: chschema.ViewSecurityKind, Subject: subject, Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "unreadable"}}
+			current := &catalog.Database{
+				Views:           []catalog.View{{Schema: schema, Name: "recent", Body: "SELECT 1 AS c"}},
+				FeatureCoverage: must.Must(chschema.ViewSecurityCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, []schemaext.SubjectCoverage{unread})),
+			}
+			desired := &schemamodel.Database{Views: []schemamodel.View{{Name: "recent", Body: "SELECT 2 AS c"}}}
+
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, current, liveOptions(), must.Must(builtin.New()))
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, `.*view recent is replaced, and its ".*" could not be read \(unreadable\).*`)
+			c.Assert(diff, qt.IsNil)
+		})
 	}
 }
 

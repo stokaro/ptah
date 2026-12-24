@@ -120,20 +120,30 @@ func validateRemovedChildren(current schemacapture.TableObservation, parent obje
 	return nil
 }
 
-func restoredSubject(ref objectidentity.ID, parents map[objectidentity.Key]objectidentity.ID) bool {
-	if _, found := parents[ref.Key()]; found {
-		return true
+// restoredSubject reports whether ref is one of parents, the removed tables, or
+// an object below one. A read names a table of the connection's database
+// without the database, and parents are bound to it, so ref is bound before it
+// is looked up: a claim left under the unbound name stands beside the captured
+// one, and the two are one identity once the coverage is bound.
+func restoredSubject(ref objectidentity.ID, parents map[objectidentity.Key]objectidentity.ID, dialect string, semantics identifier.Semantics) bool {
+	table := ref.Parent
+	if ref.Kind == objectidentity.KindTable {
+		table = ref.Name
 	}
-	parent := objectidentity.ID{Kind: objectidentity.KindTable, Database: ref.Database, Namespace: ref.Namespace, Catalog: ref.Catalog, Schema: ref.Schema, Name: ref.Parent}
+	if table.Empty() {
+		return false
+	}
+	parent := tableidentity.Subject(ref.Schema.Authored(), table.Source, dialect, semantics)
+	parent.Database, parent.Namespace, parent.Catalog = ref.Database, ref.Namespace, ref.Catalog
 	_, found := parents[parent.Key()]
-	return !ref.Parent.Empty() && found
+	return found
 }
 
 func restoreTableFeatures(
 	objects schemaext.Objects, coverage schemaext.Coverage, removals difftypes.TableRemovals,
 	parents map[objectidentity.Key]objectidentity.ID, attached func(schemaext.Kind) bool, dialect string, semantics identifier.Semantics,
 ) (schemaext.Objects, schemaext.Coverage, error) {
-	keep := func(ref objectidentity.ID) bool { return !restoredSubject(ref, parents) }
+	keep := func(ref objectidentity.ID) bool { return !restoredSubject(ref, parents, dialect, semantics) }
 	objects = objects.Select(keep)
 	for _, removal := range removals {
 		var err error
@@ -181,7 +191,7 @@ func restoreTableCoverage(
 			kinds[kind] = record
 		}
 	}
-	subjects := source.SelectSubjects(func(ref objectidentity.ID) bool { return !restoredSubject(ref, parents) }).SubjectRecords()
+	subjects := source.SelectSubjects(func(ref objectidentity.ID) bool { return !restoredSubject(ref, parents, dialect, semantics) }).SubjectRecords()
 	for _, removal := range removals {
 		parent := tableidentity.Subject(removal.Current.Table.Schema, removal.Current.Table.Name, dialect, semantics)
 		for kind := range kinds {

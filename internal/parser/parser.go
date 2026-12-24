@@ -2463,6 +2463,8 @@ func (p *Parser) parseCreateViewNode() (*ast.CreateViewNode, error) {
 	if err != nil {
 		return nil, err
 	}
+	view := ast.NewCreateView(viewName)
+	p.claimOwnerViewClauses(sqlext.PlainViewClause, "view", viewName, &view.Facets)
 	security := ""
 	if p.current.MatchIdentifierValue("SQL") && p.nextIsWord("SECURITY") {
 		if p.target.known {
@@ -2503,7 +2505,7 @@ func (p *Parser) parseCreateViewNode() (*ast.CreateViewNode, error) {
 		return nil, fmt.Errorf("view %s: %w", viewName, err)
 	}
 
-	view := ast.NewCreateView(viewName).SetBody(body).SetWithCheck(check != viewCheckNone)
+	view.SetBody(body).SetWithCheck(check != viewCheckNone)
 	view.IfNotExists = ifNotExists
 	view.LocalCheck = check == viewCheckLocal
 	view.Options = options

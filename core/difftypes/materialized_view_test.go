@@ -21,6 +21,34 @@ type plainSetting struct{}
 func (*plainSetting) Kind() schemaext.Kind               { return "example.org/plain-setting" }
 func (*plainSetting) CloneChange() schemaext.ChangeValue { return &plainSetting{} }
 
+// A plain view keeps its definition through its options, its owner and the
+// attached settings their owner applies in place.
+func TestViewDiffKeepsDefinition(t *testing.T) {
+	subject := objectidentity.ID{Kind: objectidentity.KindView, Name: objectidentity.Part{Source: "daily", Normalized: "daily"}}
+	inPlace := schemaext.ChangeRecord{Subject: subject, Value: &viewSetting{}}
+	replacing := schemaext.ChangeRecord{Subject: subject, Value: &viewSetting{Replace: true}}
+	options, body := map[string]string{difftypes.OptionsChange: "a -> b"}, map[string]string{"body": "a -> b"}
+	tests := []struct {
+		name       string
+		diff       difftypes.ViewDiff
+		want, only bool
+	}{
+		{name: "an entry with no recorded change", diff: difftypes.ViewDiff{ViewName: "daily"}, want: true},
+		{name: "a setting applied in place", diff: difftypes.ViewDiff{FeatureChanges: []schemaext.ChangeRecord{inPlace}}, want: true},
+		{name: "one setting that replaces the view", diff: difftypes.ViewDiff{FeatureChanges: []schemaext.ChangeRecord{inPlace, replacing}}},
+		{name: "options and a setting applied in place", diff: difftypes.ViewDiff{Changes: options, FeatureChanges: []schemaext.ChangeRecord{inPlace}}, want: true, only: true},
+		{name: "options and a setting that replaces the view", diff: difftypes.ViewDiff{Changes: options, FeatureChanges: []schemaext.ChangeRecord{replacing}}},
+		{name: "a definition and a setting applied in place", diff: difftypes.ViewDiff{Changes: body, FeatureChanges: []schemaext.ChangeRecord{inPlace}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(test.diff.KeepsDefinition(), qt.Equals, test.want)
+			c.Assert(test.diff.OptionsOnly(), qt.Equals, test.only)
+		})
+	}
+}
+
 // Every modification replaces the view except one whose only changes are its
 // options and attached settings their owner applies in place.
 func TestMaterializedViewDiffReplaces(t *testing.T) {

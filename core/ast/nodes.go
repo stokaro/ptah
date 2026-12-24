@@ -1815,6 +1815,10 @@ type CreateViewNode struct {
 	// it to tell a restored owner from a change of owner; the statement the
 	// renderer writes is the same.
 	OwnerRestored bool
+	// Facets carries settings interpreted by the selected feature owner, such
+	// as whose rights a ClickHouse view runs with. A renderer that does not
+	// interpret an active kind refuses the node.
+	Facets schemaext.Facets
 }
 
 // NewCreateView starts a CREATE VIEW for a named view.
