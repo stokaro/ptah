@@ -84,7 +84,7 @@ func Render(requestContext context.Context, db *schemamodel.Database, opts Optio
 	if err := validateIndexIncludeColumns(db.Indexes); err != nil {
 		return nil, err
 	}
-	if err := validateMaterializedViewFacets(db.MaterializedViews, opts.Annotations); err != nil {
+	if err := validateViewFacets(db, opts.Annotations); err != nil {
 		return nil, err
 	}
 	// The key annotations have no attribute for a deferral (stokaro/ptah#3824).

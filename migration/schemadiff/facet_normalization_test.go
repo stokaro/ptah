@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemavalidation"
+	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgpolicy"
@@ -87,6 +88,34 @@ func TestLiveComparisonNormalizesFacetsBeforeValidation(t *testing.T) {
 	original, _, err := schemaext.FacetAs[*pgpolicy.DesiredTableState](desired.Tables[0].Facets, pgpolicy.TableStateKind)
 	c.Assert(err, qt.IsNil)
 	c.Assert(original.Enabled, qt.IsFalse)
+}
+
+// A normalized setting of a view goes into a copy of the schema: the caller
+// still holds what the source declares.
+func TestLiveComparisonNormalizesTheViewsOfACopy(t *testing.T) {
+	c := qt.New(t)
+	stated := func(mode string) schemaext.Facets {
+		return must.Must(schemaext.NewFacets(&chschema.DesiredViewSecurity{ViewSecurity: chschema.ViewSecurity{Mode: mode}}))
+	}
+	desired := &schemamodel.Database{
+		Views:             []schemamodel.View{{Name: "v", Body: "SELECT 1", Facets: stated(chschema.SecurityDefiner)}},
+		MaterializedViews: []schemamodel.MaterializedView{{Name: "mv", Body: "SELECT 1", Facets: stated(chschema.SecurityDefiner)}},
+	}
+	stop := errors.New("stop at validation")
+	runtime := &facetProbeRuntime{SchemaRuntime: must.Must(builtin.New()), stop: stop, normalize: func(_ context.Context, request schemaext.FacetNormalizationRequest) (schemaext.FacetNormalizationResult, error) {
+		for i := range request.Desired.Records {
+			request.Desired.Records[i].Values = stated(chschema.SecurityNone)
+		}
+		return schemaext.FacetNormalizationResult{Complete: true, Desired: request.Desired}, nil
+	}}
+
+	_, err := schemadiff.CompareWithDatabase(t.Context(), facetProbeConnection{schema: "app"}, desired, &catalog.Database{}, nil, runtime)
+
+	c.Assert(err, qt.ErrorIs, stop)
+	c.Assert(runtime.validated.Views[0].Facets.Equal(stated(chschema.SecurityNone)), qt.IsTrue)
+	c.Assert(runtime.validated.MaterializedViews[0].Facets.Equal(stated(chschema.SecurityNone)), qt.IsTrue)
+	c.Assert(desired.Views[0].Facets.Equal(stated(chschema.SecurityDefiner)), qt.IsTrue)
+	c.Assert(desired.MaterializedViews[0].Facets.Equal(stated(chschema.SecurityDefiner)), qt.IsTrue)
 }
 
 // TestLiveComparisonKeepsFeatureObjectsUnbound pins that facet normalization

@@ -114,7 +114,7 @@ selectors that matched nothing on that target.
 | `current_version`, `pending` | Where the database stands. |
 | `diff`, `statements` | The change that brings the database back, and the statements that make it. Present only on drift. |
 | `plan_error` | Replaces `statements` when the change could not be planned; the drift still stands. |
-| `undecided` | The objects the database read could not describe. Present only when there are some. |
+| `undecided` | The objects the comparison could not decide on, each with the reason. Present only when there are some. |
 | `warnings` | What to know before acting on the report; see [below](#a-history-the-report-cannot-find). Present only when there are some. |
 
 A change the plan leaves out is a warning on standard error, as
@@ -355,9 +355,12 @@ the `stage` and `reason` it stopped at and exits with status 2, when:
 - the shadow database cannot be used: it is the target under another name, it
   is not empty, or the replay of the applied migrations fails on it;
 - the database read cannot describe an object the applied migrations create,
-  so whether the database holds it is unknown.
+  so whether the database holds it is unknown;
+- the database holds an object with a setting that no statement changes in
+  place, such as the `SQL SECURITY` clause of a ClickHouse materialized view that
+  no applied migration states.
 
-Drift found beside an object the read could not describe is still drift, and
+Drift found beside an object the report cannot decide on is still drift, and
 the report exits with status 1. It lists the object it could not decide on,
 and the statements do not cover that object.
 

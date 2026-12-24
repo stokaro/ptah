@@ -137,6 +137,9 @@ func ClassifySchemaDiff(diff *difftypes.SchemaDiff) []Finding {
 	// A feature owner's changes are classified by what the owner reports,
 	// under its change kind; see [featureCategories].
 	appendFeatureFindings(&findings, diff.FeatureChanges)
+	for _, view := range diff.ViewsModified {
+		appendFeatureFindings(&findings, view.FeatureChanges)
+	}
 	for _, view := range diff.MaterializedViewsModified {
 		appendViewFeatureFindings(&findings, view)
 	}

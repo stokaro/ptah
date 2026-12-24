@@ -2763,9 +2763,10 @@ SELECT count() AS c FROM events;
 
 A SQL file names the target after the view name, after the refresh schedule
 when the view has one. A table of another database is written
-`TO archive.event_totals`. Nothing else may follow the table: a column list is
-not modeled beside `TO` and is refused, and so is a storage clause. Go annotations, YAML
-and HCL cannot name a target.
+`TO archive.event_totals`. Only the
+[clause that says whose rights the view runs with](#whose-rights-a-view-runs-with)
+may follow the table: a column list is not modeled beside `TO` and is refused,
+and so is a storage clause. Go annotations, YAML and HCL cannot name a target.
 
 The read takes the target from `system.tables.create_table_query`.
 `schema inspect --format sql` and `ptah db read` write it back, without the
@@ -2881,6 +2882,94 @@ An export to HCL leaves the storage out and says so on stderr:
 ```text
 warning: feature.ptah.run/clickhouse/view-storage: feature facet ptah.run/clickhouse/view-storage is not represented in HCL
 ```
+
+### Whose rights a view runs with
+
+`DEFINER = <account> SQL SECURITY <mode>` says whose rights a view uses to read
+its tables. A SQL file states the clause directly before `AS`, after the target
+or the storage of a materialized view:
+
+```sql
+CREATE VIEW open_events DEFINER = reporting SQL SECURITY DEFINER AS
+SELECT id FROM events WHERE open;
+CREATE MATERIALIZED VIEW event_stats TO event_totals DEFINER = reporting SQL SECURITY DEFINER AS
+SELECT count() AS c FROM events;
+```
+
+| Mode | The view reads its tables with |
+| --- | --- |
+| `DEFINER` | the rights of the account that `DEFINER` names |
+| `INVOKER` | the rights of the account that reads the view; ClickHouse refuses this mode on a materialized view |
+| `NONE` | no check of rights |
+
+A plain view without the clause runs as `INVOKER` does. A materialized view
+without it runs with the rights of the account that inserts into its source. No
+mode states that behavior.
+
+`DEFINER = reporting` alone means the `DEFINER` mode. A clause that names no
+account, or names `CURRENT_USER`, takes the account that runs the statement.
+Any definer in the database then satisfies the file, and a changed query keeps
+it. Write an account that was created for one host as
+`` `reporting@10.0.0.1` ``.
+
+The read takes the clause from `system.tables.create_table_query`.
+`schema inspect --format sql`, `ptah db read` and a checkpoint write it back.
+What a view without the clause means depends on where the desired schema comes
+from:
+
+- A file that leaves the clause out makes no claim about it. The view keeps the
+  clause the database holds, also when a changed query creates it again. Go
+  annotations, YAML and HCL cannot state the clause, so they work the same way.
+  To take the clause off a plain view, state `SQL SECURITY INVOKER`.
+- When the desired schema is another database, a plain view gets
+  `SQL SECURITY INVOKER` in place of a clause that the other database does not
+  have. For a materialized view that difference is reported undecided, because
+  no `ALTER` takes the clause away. The view keeps it, also when a changed query
+  creates the view again.
+
+A changed clause is an `ALTER`. A view keeps its comment, and a materialized view
+keeps its rows:
+
+```sql
+ALTER TABLE `event_stats` MODIFY SQL SECURITY NONE;
+```
+
+A rollback gives each view the clause it had. A plain view that had none gets
+`SQL SECURITY INVOKER`. A materialized view that had none keeps the new clause,
+and the down file says so.
+
+ClickHouse asks for the `SET DEFINER` privilege on the account that a clause
+names, and for `ALLOW SQL SECURITY NONE` for that mode. An account needs them to
+create a view, to change its clause, and to create it again with the clause it
+already has. Without them, a view that a plan drops cannot be created again. A
+plan that drops a view to create it again therefore asks the server first. Ahead
+of the first `DROP`, it creates and drops an empty view with each clause that it
+needs:
+
+```sql
+CREATE VIEW IF NOT EXISTS `_ptah_view_security_probe` DEFINER = `reporting` SQL SECURITY DEFINER AS SELECT 1 AS probe;
+DROP VIEW IF EXISTS `_ptah_view_security_probe`;
+```
+
+If the server refuses the account, the plan stops there, and every view keeps
+its rows. The account needs the right to create and drop views in the database,
+not only under the names of the views that the plan replaces.
+
+To create a refreshable view without `APPEND`, ClickHouse 26.3 and 26.12 also
+check that the definer itself may read, write, create and drop tables in the
+database. For such a view the plan creates a refreshable one, with `EMPTY`, so
+nothing runs. The check does not cover a view that writes `TO` a table, or one
+with a replicated engine that states its path: grant those rights to the definer
+before you apply the plan.
+
+A server stores the name of the account that ran the statement in a clause that
+names none. A replay of the migrations runs under the account of the shadow or
+dev connection, so Ptah takes that name for no name. A history that names the
+same account itself loses the name too: use another account for that connection.
+
+An export to HCL leaves the clause out. A warning on stderr says that the
+document lacks details, and `PTAH_LOG_LEVEL=debug` lists them. An export to Go
+annotations refuses a view that has the clause.
 
 ## Roles and grants
 

@@ -398,8 +398,9 @@ func preparePostgresTableFacets(dialect string, projected schemaext.Facets) (sch
 }
 
 // prepareMaterializedViewFacets projects a materialized view's facets onto the
-// target. ClickHouse interprets a refresh schedule; any other active value, and
-// every value on another target, is refused rather than rendered without it.
+// target. ClickHouse interprets a refresh schedule, the view's storage and whose
+// rights it runs with; any other active value, and every value on another
+// target, is refused rather than rendered without it.
 func prepareMaterializedViewFacets(dialect string, facets schemaext.Facets) (schemaext.Facets, error) {
 	projected, err := projectFacets(dialect, facets)
 	if err != nil {
@@ -409,6 +410,23 @@ func prepareMaterializedViewFacets(dialect string, facets schemaext.Facets) (sch
 		return refuseActiveFacets(dialect, projected)
 	}
 	if err := clickhouse.ValidateMaterializedViewFacets(projected); err != nil {
+		return schemaext.Facets{}, err
+	}
+	return projected, nil
+}
+
+// prepareViewFacets projects a plain view's facets onto the target. ClickHouse
+// interprets whose rights the view runs with; any other active value, and every
+// value on another target, is refused rather than rendered without it.
+func prepareViewFacets(dialect string, facets schemaext.Facets) (schemaext.Facets, error) {
+	projected, err := projectFacets(dialect, facets)
+	if err != nil {
+		return schemaext.Facets{}, err
+	}
+	if platform.NormalizeDialect(dialect) != platform.ClickHouse {
+		return refuseActiveFacets(dialect, projected)
+	}
+	if err := clickhouse.ValidateViewFacets(projected); err != nil {
 		return schemaext.Facets{}, err
 	}
 	return projected, nil
@@ -465,7 +483,7 @@ func prepareRoleFacets(dialect string, facets schemaext.Facets) (schemaext.Facet
 
 func validateDeclaredFacets(dialect string, database *schemamodel.Database) error {
 	owners := make(map[*schemaext.Facets]func(string, schemaext.Facets) (schemaext.Facets, error),
-		len(database.Tables)+len(database.Indexes)+len(database.MaterializedViews))
+		len(database.Tables)+len(database.Indexes)+len(database.Views)+len(database.MaterializedViews))
 	for i := range database.Tables {
 		owners[&database.Tables[i].Facets] = prepareTableFacets
 		owners[&database.Tables[i].PrimaryKeyFacets] = prepareConstraintFacets
@@ -475,6 +493,9 @@ func validateDeclaredFacets(dialect string, database *schemamodel.Database) erro
 	}
 	for i := range database.Indexes {
 		owners[&database.Indexes[i].Facets] = prepareIndexFacets
+	}
+	for i := range database.Views {
+		owners[&database.Views[i].Facets] = prepareViewFacets
 	}
 	for i := range database.MaterializedViews {
 		owners[&database.MaterializedViews[i].Facets] = prepareMaterializedViewFacets

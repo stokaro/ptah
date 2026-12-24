@@ -121,15 +121,15 @@ func validatePlannedChanges(inputs []schemaext.ChangeRecord, changes []featurepl
 }
 
 // planningParents are the objects an ALTER operation of a planning reply may
-// name: every captured table, and every materialized view whose attached
-// settings the request changes.
+// name: every captured table, and every plain or materialized view whose
+// attached settings the request changes.
 func planningParents(request featureplan.Request) []objectidentity.ID {
 	parents := make([]objectidentity.ID, 0, len(request.Tables))
 	for _, table := range request.Tables {
 		parents = append(parents, table.Subject)
 	}
 	for _, change := range request.Changes {
-		if change.Subject.Kind == objectidentity.KindMatView && !slices.Contains(parents, change.Subject) {
+		if (change.Subject.Kind == objectidentity.KindView || change.Subject.Kind == objectidentity.KindMatView) && !slices.Contains(parents, change.Subject) {
 			parents = append(parents, change.Subject)
 		}
 	}
@@ -157,7 +157,7 @@ func (r *Runtime) snapshotPlannedOperation(ctx context.Context, kinds []schemaex
 			return featureplan.Operation{}, fmt.Errorf("%w: standalone operation carries an ALTER parent", schemaext.ErrInvalidValue)
 		}
 	case ast.AlterExtension:
-		if (operation.Parent.Kind != objectidentity.KindTable && operation.Parent.Kind != objectidentity.KindMatView) || !slices.Contains(parents, operation.Parent) {
+		if !slices.Contains(parents, operation.Parent) {
 			return featureplan.Operation{}, fmt.Errorf("%w: operation has no captured parent", schemaext.ErrInvalidValue)
 		}
 	default:

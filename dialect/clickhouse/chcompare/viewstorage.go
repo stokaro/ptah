@@ -73,7 +73,7 @@ func (ViewStorageService) CompareFacets(ctx context.Context, request schemaext.F
 		if !owner.Desired || !owner.Current || !request.Includes(chschema.ViewStorageKind, owner.Subject) {
 			continue
 		}
-		if undecided, found := undescribedStorage(request, owner.Subject); found {
+		if undecided, found := undescribed(request, chschema.ViewStorageKind, owner.Subject, "the ClickHouse materialized view's storage"); found {
 			result.Undecided = append(result.Undecided, undecided)
 			continue
 		}
@@ -193,6 +193,12 @@ func adoptViewStorage(result *schemaext.FacetComparisonResult, subject objectide
 	if err != nil {
 		return err
 	}
+	return adoptFacet(result, subject, declared)
+}
+
+// adoptFacet records declared as the declaration of subject, which its source
+// leaves unmanaged.
+func adoptFacet(result *schemaext.FacetComparisonResult, subject objectidentity.ID, declared schemaext.Value) error {
 	adopted, err := values(result.Desired, subject).With(declared)
 	if err != nil {
 		return err
@@ -207,18 +213,18 @@ func adoptViewStorage(result *schemaext.FacetComparisonResult, subject objectide
 	return nil
 }
 
-// undescribedStorage is the undecided change for a view whose storage the
-// read, or else the desired source, could not describe.
-func undescribedStorage(request schemaext.FacetComparisonRequest, subject objectidentity.ID) (schemaext.UndecidedChange, bool) {
+// undescribed is the undecided change for a view whose value of kind the read,
+// or else the desired source, could not describe. described names the value.
+func undescribed(request schemaext.FacetComparisonRequest, kind schemaext.Kind, subject objectidentity.ID, described string) (schemaext.UndecidedChange, bool) {
 	for _, side := range []struct {
 		coverage schemaext.Coverage
 		name     string
 	}{{request.Current.Coverage, "the read"}, {request.Desired.Coverage, "the desired source"}} {
-		knowledge, found := side.coverage.SubjectKnowledge(chschema.ViewStorageKind, subject)
+		knowledge, found := side.coverage.SubjectKnowledge(kind, subject)
 		if found && (knowledge.State == schemaext.Unrepresentable || knowledge.State == schemaext.Uninspected) {
 			return schemaext.UndecidedChange{
-				Kind: chschema.ViewStorageKind, Subject: subject,
-				Reason: side.name + " could not describe the ClickHouse materialized view's storage: " + knowledge.Reason,
+				Kind: kind, Subject: subject,
+				Reason: side.name + " could not describe " + described + ": " + knowledge.Reason,
 			}, true
 		}
 	}

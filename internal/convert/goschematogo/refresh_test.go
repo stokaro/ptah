@@ -55,6 +55,22 @@ func TestRenderRefusesAMaterializedViewSettingItCannotWrite_FailurePath(t *testi
 	c.Assert(files, qt.IsNil)
 }
 
+// The view annotation has no attribute for an owner's setting, so an export
+// that left one out would give the view other rights without a word.
+func TestRenderRefusesAPlainViewSetting_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	security := &chschema.DesiredViewSecurity{ViewSecurity: chschema.ViewSecurity{Mode: chschema.SecurityNone}}
+	db := &schemamodel.Database{Views: []schemamodel.View{{
+		Name: "recent", Body: "SELECT 1", Facets: must.Must(schemaext.NewFacets(security)),
+	}}}
+
+	files, err := goschematogo.Render(c.Context(), db, goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: true})
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err, qt.ErrorMatches, `.*: view "recent" carries setting "ptah.run/clickhouse/view-security", which a Go annotation cannot represent`)
+	c.Assert(files, qt.IsNil)
+}
+
 // A schedule the read could not capture cannot be written: a Go source states
 // every view's schedule, so the view would come out plain and applying the
 // export would remove the schedule. The export is refused and names the view

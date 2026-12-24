@@ -747,9 +747,8 @@ type Document struct {
 	// document of `migrations up --check-drift` reports it.
 	Check migrator.DriftCheck `json:"check"`
 	// Undecided are the objects the applied migrations create that the
-	// database read could not describe, reported beside the drift a check
-	// found. Whether the database holds them is unknown, and the statements
-	// do not cover them. A check that found nothing else carries them in
+	// comparison could not decide on, reported beside the drift a check found.
+	// Each message says why, and the statements do not cover them. A check that found nothing else carries them in
 	// Check.Findings instead, as one that could not decide.
 	Undecided []migrator.DriftFinding `json:"undecided,omitempty"`
 	// Warnings say what a person must know before acting on the report, such
@@ -999,8 +998,8 @@ func writeUndecided(b *strings.Builder, undecided []migrator.DriftFinding) {
 	if len(undecided) == 0 {
 		return
 	}
-	b.WriteString("\nThe database read could not describe these objects the applied migrations create, " +
-		"so whether the database holds them is unknown, and the statements below do not cover them:\n")
+	b.WriteString("\nThe comparison could not decide on these objects the applied migrations create, " +
+		"and the statements below do not cover them:\n")
 	for _, finding := range undecided {
 		fmt.Fprintf(b, "  - %s\n", finding.Message)
 	}

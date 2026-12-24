@@ -473,6 +473,11 @@ func reverseCoverageDiff() *difftypes.SchemaDiff {
 		// common-field fixture cannot invent a valid owner payload.
 		diff.TablesModified[i].FeatureChanges = nil
 	}
+	for i := range diff.ViewsModified {
+		// The same for the settings attached to a view, whose real control is
+		// the ClickHouse security clause.
+		diff.ViewsModified[i].FeatureChanges = nil
+	}
 	for i := range diff.MaterializedViewsModified {
 		// The same for the settings attached to a materialized view, whose
 		// real control is the ClickHouse refresh schedule.

@@ -51,6 +51,9 @@ func (t *target) relationOperation(node ast.Node) (*protocol.CommonObjectChange,
 	engine := t.engine.GetId()
 	switch typed := node.(type) {
 	case *ast.CreateViewNode:
+		if !typed.Facets.IsZero() {
+			return nil, nil, unsupported(fmt.Sprintf("settings of view %q", typed.Name))
+		}
 		if typed.Security != "" {
 			return nil, nil, unsupported(fmt.Sprintf("SQL SECURITY %s of view %q", typed.Security, typed.Name))
 		}

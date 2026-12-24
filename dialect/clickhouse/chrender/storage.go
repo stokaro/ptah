@@ -26,9 +26,11 @@ func Handlers() []renderer.ExtensionHandler {
 		renderer.TypedHandler(&chast.AddSkippingIndex{}, ast.AlterExtension, validateIndex, renderIndex),
 		renderer.TypedHandler(&chast.DropSkippingIndex{}, ast.AlterExtension, validateDropIndex, renderDropIndex),
 		renderer.TypedHandler(&chast.ModifyRefresh{}, ast.AlterExtension, validateRefresh, renderRefresh),
+		renderer.TypedHandler(&chast.ModifyViewSecurity{}, ast.AlterExtension, validateViewSecurity, renderViewSecurity),
 		renderer.TypedHandler(&chast.ModifyColumnStorage{}, ast.AlterExtension, validateColumnStorage, renderColumnStorage),
 		renderer.TypedHandler(&chast.RowPolicy{}, ast.StatementExtension, validateRowPolicy, renderRowPolicy),
 		renderer.TypedHandler(&chast.RowPolicyCommand{}, ast.StatementExtension, validateRowPolicyCommand, renderRowPolicyCommand),
+		renderer.TypedHandler(&chast.ProbeViewSecurity{}, ast.StatementExtension, validateViewSecurityProbe, renderViewSecurityProbe),
 		renderer.TypedHandler(&chast.WorkloadEntity{}, ast.StatementExtension, validateWorkloadEntity, renderWorkloadEntity),
 	}
 }

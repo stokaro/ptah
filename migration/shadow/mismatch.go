@@ -175,7 +175,9 @@ func collectViewMismatches(diff *difftypes.SchemaDiff) []Mismatch {
 		"view_mismatch",
 		"view",
 		func(value difftypes.ViewDiff) string { return value.ViewName },
-		func(value difftypes.ViewDiff) map[string]string { return value.Changes },
+		func(value difftypes.ViewDiff) map[string]string {
+			return withFeatureChanges(value.Changes, value.FeatureChanges)
+		},
 	)...)
 	mismatches = append(mismatches, namedMismatches(diff.MaterializedViewsAdded.Names(), "missing_materialized_view", "missing materialized view")...)
 	mismatches = append(mismatches, namedMismatches(diff.MaterializedViewsRemoved.Names(), "extra_materialized_view", "extra materialized view")...)

@@ -16,9 +16,9 @@ func BindCoverage(coverage schemaext.Coverage, selected schemaext.TargetSelectio
 	return (coverageBinder{selected: selected, semantics: semantics}).bind(coverage)
 }
 
-// BindComparisonCoverage also resolves index, materialized-view and routine
-// claims. Their explicit identities and namespace limits use the same mode
-// selection and builders.
+// BindComparisonCoverage also resolves index, view, materialized-view and
+// routine claims. Their explicit identities and namespace limits use the same
+// mode selection and builders.
 func BindComparisonCoverage(coverage schemaext.Coverage, selected schemaext.TargetSelection, semantics identifier.Semantics) (schemaext.Coverage, error) {
 	return (coverageBinder{selected: selected, semantics: semantics, comparison: true}).bind(coverage)
 }
@@ -50,7 +50,7 @@ func (b coverageBinder) mode(kind objectidentity.Kind) coverageBinding {
 			return indexCoverage
 		}
 		return unchangedCoverage
-	case objectidentity.KindMatView, objectidentity.KindFunction, objectidentity.KindProcedure:
+	case objectidentity.KindView, objectidentity.KindMatView, objectidentity.KindFunction, objectidentity.KindProcedure:
 		if b.comparison {
 			return schemaCoverage
 		}

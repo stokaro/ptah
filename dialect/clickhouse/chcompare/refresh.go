@@ -140,18 +140,7 @@ func adoptRefresh(result *schemaext.FacetComparisonResult, subject objectidentit
 	if current == nil {
 		return nil
 	}
-	adopted, err := values(result.Desired, subject).With(current.Desired())
-	if err != nil {
-		return err
-	}
-	for i := range result.Desired.Records {
-		if result.Desired.Records[i].Subject.Key() == subject.Key() {
-			result.Desired.Records[i].Values = adopted
-			return nil
-		}
-	}
-	result.Desired.Records = append(result.Desired.Records, schemaext.FacetRecord{Subject: subject, Values: adopted})
-	return nil
+	return adoptFacet(result, subject, current.Desired())
 }
 
 func refreshValues(request schemaext.FacetComparisonRequest, subject objectidentity.ID) (*chschema.DesiredRefresh, *chschema.ObservedRefresh, error) {

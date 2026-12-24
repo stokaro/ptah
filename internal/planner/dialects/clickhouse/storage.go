@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
+	"ptah.run/dialect/clickhouse/chast"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/internal/planner/featurehost"
 	"ptah.run/internal/tableref"
@@ -22,9 +23,11 @@ import (
 // can order their operations around them and see what the host already does
 // to an object they own settings of.
 //
-// drops holds the drops of the materialized views the plan replaces: they run
-// after before and ahead of the column and feature steps, and the views are
-// recreated in after.
+// drops holds the probes of [viewSecurityProbes] and the drops of the
+// materialized views the plan replaces: they run after before and ahead of the
+// column and feature steps, and the views are recreated in after. The feature
+// steps that change the security clause of a view in place run between before
+// and drops; see [securitySteps].
 //
 // rebuilds are the tables the plan creates again. Each is one step, after the
 // materialized-view drops and ahead of every feature step that names a table,
@@ -106,13 +109,15 @@ func (p *Planner) scheduleStorage(ctx context.Context, runtime featureplan.Runti
 		return nil, err
 	}
 	first, last := plangraph.StepID{Owner: common.Owner, Name: "before-storage"}, plangraph.StepID{Owner: common.Owner, Name: "after-storage"}
-	materializedViewChanges(&request, names, diff)
+	viewChanges(&request, names, diff)
 	drops := plangraph.StepID{Owner: common.Owner, Name: "materialized-view-replacements"}
 	dropEffects, createEffects := replacementEffects(builder, phases.drops)
 	if len(dropEffects) > 0 {
-		steps = append(steps,
-			featureplan.CommonStep{ID: drops, Effects: slices.Clone(dropEffects)},
-			featureplan.CommonStep{ID: last, Effects: slices.Clone(createEffects)})
+		steps = append(steps, featureplan.CommonStep{ID: drops, Effects: slices.Clone(dropEffects)})
+	}
+	createEffects = append(createEffects, rewrittenViewEffects(phases.after, request.Changes, builder)...)
+	if len(createEffects) > 0 {
+		steps = append(steps, featureplan.CommonStep{ID: last, Effects: slices.Clone(createEffects)})
 	}
 	var middle []plangraph.StepID
 	for _, step := range common.Steps {
@@ -131,12 +136,13 @@ func (p *Planner) scheduleStorage(ctx context.Context, runtime featureplan.Runti
 		return nil, err
 	}
 	tableBound, detached := featureSteps(features.Contributions, diff.FeatureChanges)
+	security, tableBound := securitySteps(features.Contributions, tableBound)
 	middle = append(middle, tableBound...)
 	// These surrounding phases retain their order. Their footprints remain
 	// unknown until each object family contributes its own graph metadata;
-	// the one known so far is the replacement of a materialized view, whose
+	// the ones known so far are the replacement of a materialized view, whose
 	// drop runs ahead of every column and feature step and whose recreation
-	// is in the phase after them.
+	// is in the phase after them, and a plain view written again there.
 	final := plangraph.StepID{Owner: common.Owner, Name: "after-indexes"}
 	common.Steps = append(common.Steps,
 		plangraph.Step[[]ast.Node]{ID: first, Payload: phases.before},
@@ -144,9 +150,8 @@ func (p *Planner) scheduleStorage(ctx context.Context, runtime featureplan.Runti
 		plangraph.Step[[]ast.Node]{ID: last, Payload: phases.after, Effects: createEffects},
 		plangraph.Step[[]ast.Node]{ID: final, Payload: phases.last})
 	common.Dependencies = append(common.Dependencies, plangraph.Dependency{Before: first, After: drops}, plangraph.Dependency{Before: drops, After: last})
-	for _, id := range middle {
-		common.Dependencies = append(common.Dependencies, plangraph.Dependency{Before: drops, After: id}, plangraph.Dependency{Before: id, After: last})
-	}
+	common.Dependencies = append(common.Dependencies, between(first, security, drops)...)
+	common.Dependencies = append(common.Dependencies, between(drops, middle, last)...)
 	removed := make(map[objectidentity.Key]bool, len(diff.TablesRemoved))
 	for _, removal := range diff.TablesRemoved {
 		removed[tableID(builder, removal.Name).Key()] = true
@@ -185,11 +190,56 @@ func (p *Planner) scheduleStorage(ctx context.Context, runtime featureplan.Runti
 	return nodes, nil
 }
 
+// between orders each of steps after before and ahead of after.
+func between(before plangraph.StepID, steps []plangraph.StepID, after plangraph.StepID) []plangraph.Dependency {
+	dependencies := make([]plangraph.Dependency, 0, 2*len(steps))
+	for _, id := range steps {
+		dependencies = append(dependencies, plangraph.Dependency{Before: before, After: id}, plangraph.Dependency{Before: id, After: after})
+	}
+	return dependencies
+}
+
 // detachedStep is a feature step that changes an object detached from its
 // table, with the tables the step reads: the table the object names.
 type detachedStep struct {
 	id    plangraph.StepID
 	reads []objectidentity.Key
+}
+
+// securitySteps splits steps into the ones that change the security clause of a
+// view in place and the rest. The server can refuse such a clause, and the plan
+// has no transaction to undo what ran before it, so these steps run ahead of
+// the first drop of a view the plan replaces, as the probes of
+// [viewSecurityProbes] do. They read nothing the plan changes.
+func securitySteps(contributions []plangraph.Contribution[[]ast.Node], steps []plangraph.StepID) (security, rest []plangraph.StepID) {
+	changes := make(map[plangraph.StepID]bool)
+	for _, contribution := range contributions {
+		for _, step := range contribution.Steps {
+			changes[step.ID] = len(step.Payload) > 0 && !slices.ContainsFunc(step.Payload, func(node ast.Node) bool { return !changesViewSecurity(node) })
+		}
+	}
+	for _, id := range steps {
+		if changes[id] {
+			security = append(security, id)
+			continue
+		}
+		rest = append(rest, id)
+	}
+	return security, rest
+}
+
+// changesViewSecurity reports whether node is an ALTER that changes the
+// security clause of a view and nothing else.
+func changesViewSecurity(node ast.Node) bool {
+	alter, ok := node.(*ast.AlterTableNode)
+	return ok && len(alter.Operations) > 0 && !slices.ContainsFunc(alter.Operations, func(operation ast.AlterOperation) bool {
+		extension, ok := operation.(*ast.ExtensionAlterOperation)
+		if !ok {
+			return true
+		}
+		_, security := extension.Payload.(*chast.ModifyViewSecurity)
+		return !security
+	})
 }
 
 // featureSteps splits the steps of the feature contributions into the ones
@@ -376,11 +426,18 @@ func defaultOnly(column difftypes.ColumnDiff) bool {
 	return true
 }
 
-// materializedViewChanges adds the attached-setting changes of materialized
-// views to the request and binds each view's name for the operations its
-// owner contributes. Whether the common plan replaces a view, its owner learns
-// from the effects of the steps that drop and recreate it.
-func materializedViewChanges(request *featureplan.Request, names map[objectidentity.Key]string, diff *difftypes.SchemaDiff) {
+// viewChanges adds the attached-setting changes of views and materialized
+// views to the request, and binds the name of each view for the operations its
+// owner contributes. Whether the common plan writes a view again, its owner
+// learns from the effects of the steps that drop and create it.
+func viewChanges(request *featureplan.Request, names map[objectidentity.Key]string, diff *difftypes.SchemaDiff) {
+	for _, view := range diff.ViewsModified {
+		if len(view.FeatureChanges) == 0 {
+			continue
+		}
+		request.Changes = append(request.Changes, view.FeatureChanges...)
+		names[view.FeatureChanges[0].Subject.Key()] = view.ViewName
+	}
 	for _, view := range diff.MaterializedViewsModified {
 		if len(view.FeatureChanges) == 0 {
 			continue
@@ -405,6 +462,27 @@ func replacementEffects(builder objectidentity.Builder, drops []ast.Node) (dropE
 		createEffects = append(createEffects, plangraph.Effect{Subject: subject, Action: plangraph.Create})
 	}
 	return dropEffects, createEffects
+}
+
+// rewrittenViewEffects are the effects of the statements in nodes that write a
+// plain view again, for the views changes names: each creates its view as the
+// declaration states it.
+func rewrittenViewEffects(nodes []ast.Node, changes []schemaext.ChangeRecord, builder objectidentity.Builder) []plangraph.Effect {
+	changed := make(map[objectidentity.Key]bool)
+	for _, change := range changes {
+		changed[change.Subject.Key()] = change.Subject.Kind == objectidentity.KindView
+	}
+	var effects []plangraph.Effect
+	for _, node := range nodes {
+		create, ok := node.(*ast.CreateViewNode)
+		if !ok {
+			continue
+		}
+		if subject := builder.SchemaScoped(objectidentity.KindView, create.Name); changed[subject.Key()] {
+			effects = append(effects, plangraph.Effect{Subject: subject, Action: plangraph.Create})
+		}
+	}
+	return effects
 }
 
 // withoutRebuiltChanges drops the changes of a table's own storage and of its

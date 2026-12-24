@@ -47,11 +47,13 @@ func clickHouseViewReaderQuery(
 		}}, nil
 	case strings.Contains(query, "engine = 'View'"):
 		return dbtest.QueryResult{
-			Columns: []string{"name", "as_select", "comment"},
+			Columns: []string{"name", "as_select", "comment", "create_table_query"},
 			Rows: [][]driver.Value{{
 				"active_users",
 				"SELECT id, name FROM analytics.users WHERE active = true",
 				"Current active users",
+				"CREATE VIEW analytics.active_users (`id` UInt64, `name` String) COMMENT 'Current active users' " +
+					"AS SELECT id, name FROM analytics.users WHERE active = true",
 			}},
 		}, nil
 	// The read of which table holds each materialized view's rows. The view

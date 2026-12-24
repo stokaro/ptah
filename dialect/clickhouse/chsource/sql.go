@@ -18,6 +18,7 @@ import (
 	"ptah.run/dialect/clickhouse/internal/chsql"
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chengine"
+	"ptah.run/internal/chviewsecurity"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 )
@@ -31,6 +32,11 @@ const (
 	sqlTarget           = "target"
 	sqlViewColumns      = "view-columns"
 	sqlProjection       = "projection"
+
+	sqlViewDefiner       = "view-definer"
+	sqlViewSecurity      = "view-security"
+	sqlPlainViewDefiner  = "plain-view-definer"
+	sqlPlainViewSecurity = "plain-view-security"
 )
 
 // SQL is the owner's contribution to the SQL frontend.
@@ -53,6 +59,10 @@ const (
 // the engine and clauses of the table the view keeps its rows in; and a TO
 // clause, the table the view sends its rows to.
 //
+// It reads the `DEFINER = <account> SQL SECURITY <mode>` clause of a view and of
+// a materialized view, which stands last in front of AS. An account that the
+// document does not name, or names as CURRENT_USER, is left to the server.
+//
 // It reads CREATE RESOURCE and CREATE WORKLOAD as the declaration of a
 // workload entity, which belongs to the server rather than to the database;
 // see [chschema.WorkloadEntityKind].
@@ -68,7 +78,7 @@ func SQL() sqlext.Extension {
 	return sqlext.Extension{
 		Owner:   chschema.Owner,
 		Targets: []string{platform.ClickHouse},
-		Facets:  []schemaext.Kind{chschema.RefreshKind, chschema.ViewStorageKind, chschema.ColumnKind},
+		Facets:  []schemaext.Kind{chschema.RefreshKind, chschema.ViewStorageKind, chschema.ViewSecurityKind, chschema.ColumnKind},
 		Kinds:   []schemaext.Kind{chschema.RowPolicyKind, chschema.WorkloadEntityKind},
 		Patterns: []sqlext.Pattern{
 			{Name: sqlCreateResource, Site: sqlext.Statement, Words: []string{"CREATE", "RESOURCE"}, Targeted: true},
@@ -84,6 +94,10 @@ func SQL() sqlext.Extension {
 			{Name: sqlStorage, Site: sqlext.ViewClause, Words: []string{"ENGINE"}, Targeted: true},
 			{Name: sqlTarget, Site: sqlext.ViewClause, Words: []string{"TO"}, Targeted: true},
 			{Name: sqlViewColumns, Site: sqlext.ViewClause, Words: []string{"("}, Targeted: true},
+			{Name: sqlViewDefiner, Site: sqlext.ViewClause, Words: []string{"DEFINER"}, Targeted: true},
+			{Name: sqlViewSecurity, Site: sqlext.ViewClause, Words: []string{"SQL", "SECURITY"}, Targeted: true},
+			{Name: sqlPlainViewDefiner, Site: sqlext.PlainViewClause, Words: []string{"DEFINER"}, Targeted: true},
+			{Name: sqlPlainViewSecurity, Site: sqlext.PlainViewClause, Words: []string{"SQL", "SECURITY"}, Targeted: true},
 			columnPatterns()[0], columnPatterns()[1],
 		},
 		Parser:   sqlParser{},
@@ -110,9 +124,11 @@ func columnStatedCoverage() (schemaext.Coverage, error) {
 	if err != nil {
 		return schemaext.Coverage{}, err
 	}
-	// A document makes no claim about a view's storage, so a view written
-	// without ENGINE and without TO keeps the storage the database holds. An
-	// HCL document has no way to state either.
+	// A document makes no claim about a view's storage or security, so a view
+	// written without ENGINE and without TO keeps the storage the database
+	// holds, and one written without DEFINER and without SQL SECURITY keeps the
+	// clause the database holds. An HCL document has no way to state any of
+	// them.
 	return owned.Combine(columns)
 }
 
@@ -143,6 +159,8 @@ func (sqlParser) ParseSQL(ctx context.Context, request sqlext.Request) (sqlext.R
 			value, err = readRowPolicy(claim, known)
 		case claim.Pattern == sqlCreateResource, claim.Pattern == sqlCreateWorkload:
 			value, err = readWorkloadEntity(claim)
+		case claim.Site == sqlext.ViewClause, claim.Site == sqlext.PlainViewClause:
+			value, err = readViewClaim(request.Target, claim)
 		default:
 			value, err = readClaim(request.Target, claim)
 		}
@@ -155,6 +173,40 @@ func (sqlParser) ParseSQL(ctx context.Context, request sqlext.Request) (sqlext.R
 		return sqlext.Result{}, err
 	}
 	return sqlext.Result{Values: values}, nil
+}
+
+// readViewClaim reads a clause of a view and the security clause after it. The
+// frontend ends a claim at AS, so the security clause is part of the claim of
+// the clause in front of it.
+func readViewClaim(target string, claim sqlext.Claim) (sqlext.Value, error) {
+	view := "view"
+	if claim.Site == sqlext.ViewClause {
+		view = "materialized view"
+	}
+	clause, security, err := chviewsecurity.Split(claim.Text)
+	if err != nil {
+		return sqlext.Value{}, ptaherr.At(claim.Offset, fmt.Errorf("%w: %s %s: %w", ptaherr.ErrUnsupportedFeature, view, claim.Subject, err))
+	}
+	var value sqlext.Value
+	if strings.TrimSpace(clause) != "" {
+		claim.Text = clause
+		if value, err = readClaim(target, claim); err != nil {
+			return sqlext.Value{}, err
+		}
+	}
+	if security == nil {
+		return value, nil
+	}
+	if claim.Site == sqlext.ViewClause && security.Mode == chschema.SecurityInvoker {
+		return sqlext.Value{}, ptaherr.At(claim.Offset, fmt.Errorf("%w: materialized view %s: ClickHouse refuses SQL SECURITY INVOKER on a materialized view; state DEFINER or NONE",
+			ptaherr.ErrUnsupportedFeature, claim.Subject))
+	}
+	facets, err := schemaext.NewFacets(&chschema.DesiredViewSecurity{ViewSecurity: *security})
+	if err != nil {
+		return sqlext.Value{}, err
+	}
+	value.Facets, err = value.Facets.Merge(facets)
+	return value, err
 }
 
 func readClaim(target string, claim sqlext.Claim) (sqlext.Value, error) {

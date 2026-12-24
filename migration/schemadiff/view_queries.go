@@ -31,7 +31,7 @@ type viewLikeComparison struct {
 
 // compareViewLikes compares the views and the materialized views of both
 // sides, their queries by the rule [decideViewQueries] returns, and attaches
-// the changes of materialized views the feature comparison reported.
+// the changes of their attached settings the feature comparison reported.
 func compareViewLikes(ctx context.Context, comparison viewLikeComparison) error {
 	views, err := decideViewQueries(ctx, comparison.rules, comparison.desired, comparison.database, comparison.opts.Dialect, comparison.semantics, comparison.caps)
 	if err != nil {
@@ -43,6 +43,9 @@ func compareViewLikes(ctx context.Context, comparison viewLikeComparison) error 
 	compare.MaterializedViewsWithSemantics(comparison.desired, comparison.database, comparison.diff, comparison.opts.Dialect, comparison.semantics,
 		comparison.opts.ViewBodies, session, views)
 	comparison.diff.CurrentOwners = compare.CurrentOwners(comparison.database, comparison.opts.Dialect)
+	if err := attachViewChanges(comparison.diff, comparison.desired, comparison.database, comparison.changes, comparison.semantics); err != nil {
+		return err
+	}
 	return attachMaterializedViewChanges(comparison.diff, comparison.desired, comparison.database, comparison.changes, comparison.semantics)
 }
 

@@ -202,6 +202,8 @@ func TestSet_Parse_RefusesAValueItsSiteDoesNotTake(t *testing.T) {
 			wantErr: `invalid feature value: SQL parser of example.org/a answered its table-option claim "gadget" with an index or an operation, which the site does not take`},
 		{name: "an index at a view clause", site: sqlext.ViewClause, value: sqlext.Value{Index: &sqlext.Index{Name: "i", Expression: "a"}},
 			wantErr: `invalid feature value: SQL parser of example.org/a answered its view-clause claim "gadget" with an index or an operation, which the site does not take`},
+		{name: "an index at a plain view clause", site: sqlext.PlainViewClause, value: sqlext.Value{Index: &sqlext.Index{Name: "i", Expression: "a"}},
+			wantErr: `invalid feature value: SQL parser of example.org/a answered its plain-view-clause claim "gadget" with an index or an operation, which the site does not take`},
 		{name: "a table at a table option", site: sqlext.TableOption, value: sqlext.Value{Table: &sqlext.TableDeclaration{Name: "t"}},
 			wantErr: `invalid feature value: SQL parser of example.org/a answered its table-option claim "gadget" with a statement's value`},
 		{name: "an index at a column option", site: sqlext.ColumnOption, value: sqlext.Value{Index: &sqlext.Index{Name: "i", Expression: "a"}},

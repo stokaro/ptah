@@ -1,7 +1,7 @@
 // Package chconvert projects ClickHouse storage settings, refresh schedules,
-// materialized view storage, row policies and workload entities between
-// desired and observed representations. Target
-// default resolution belongs to preparation.
+// materialized view storage, view security, row policies and workload entities
+// between desired and observed representations. Target default resolution
+// belongs to preparation.
 package chconvert
 
 import (
@@ -15,7 +15,8 @@ import (
 )
 
 // Service preserves observed table, skipping-index, refresh-schedule,
-// view-storage and row-policy properties when reconstructing a declaration. Projection to observed state requires fully explicit intent;
+// view-storage, view-security and row-policy properties when reconstructing a
+// declaration. Projection to observed state requires fully explicit intent;
 // unresolved settings cannot become claims about an inspected database.
 type Service struct{}
 
@@ -68,26 +69,36 @@ func convertValue(from schemaext.Representation, value schemaext.Value) (schemae
 
 func convertSettings(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
 	if from == schemaext.Desired {
-		switch v := value.(type) {
-		case *chschema.DesiredTable:
-			return v.Observed()
-		case *chschema.DesiredIndex:
-			return v.Observed()
-		case *chschema.DesiredRefresh:
-			return v.Observed()
-		case *chschema.DesiredRowPolicy:
-			return v.Observed()
-		case *chschema.DesiredViewStorage:
-			return v.Observed()
-		case *chschema.DesiredColumn:
-			if err := chschema.ValidateDesiredColumn(v); err != nil {
-				return nil, err
-			}
-			return v.Observed(), nil
-		default:
-			return nil, fmt.Errorf("%w: expected desired ClickHouse storage settings, got %T", schemaext.ErrInvalidValue, value)
-		}
+		return observedSettings(value)
 	}
+	return desiredSettings(value)
+}
+
+func observedSettings(value schemaext.Value) (schemaext.Value, error) {
+	switch v := value.(type) {
+	case *chschema.DesiredTable:
+		return v.Observed()
+	case *chschema.DesiredIndex:
+		return v.Observed()
+	case *chschema.DesiredRefresh:
+		return v.Observed()
+	case *chschema.DesiredRowPolicy:
+		return v.Observed()
+	case *chschema.DesiredViewStorage:
+		return v.Observed()
+	case *chschema.DesiredViewSecurity:
+		return v.Observed()
+	case *chschema.DesiredColumn:
+		if err := chschema.ValidateDesiredColumn(v); err != nil {
+			return nil, err
+		}
+		return v.Observed(), nil
+	default:
+		return nil, fmt.Errorf("%w: expected desired ClickHouse storage settings, got %T", schemaext.ErrInvalidValue, value)
+	}
+}
+
+func desiredSettings(value schemaext.Value) (schemaext.Value, error) {
 	switch v := value.(type) {
 	case *chschema.ObservedTable:
 		if err := chschema.ValidateObserved(v); err != nil {
@@ -111,6 +122,11 @@ func convertSettings(from schemaext.Representation, value schemaext.Value) (sche
 		return v.Desired(), nil
 	case *chschema.ObservedViewStorage:
 		return chsql.DeclaredViewStorage(v)
+	case *chschema.ObservedViewSecurity:
+		if err := chschema.ValidateObservedViewSecurity(v); err != nil {
+			return nil, err
+		}
+		return v.Desired(), nil
 	case *chschema.ObservedColumn:
 		if err := chschema.ValidateObservedColumn(v); err != nil {
 			return nil, err

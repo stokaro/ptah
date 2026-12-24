@@ -157,16 +157,24 @@ func (ctx *renderContext) ownerAttrs(slot annotationext.Slot, position annotatio
 	return ctx.ownerAttributes[ownerSlot{slot: slot, position: position}]
 }
 
-// validateMaterializedViewFacets refuses a materialized view setting no
-// selected owner writes. The matview directive carries only the attributes an
-// owner adds to it, such as a ClickHouse refresh schedule, and the owner
-// writes, or refuses, the settings of its models.
-func validateMaterializedViewFacets(views []schemamodel.MaterializedView, owners annotationext.Set) error {
-	for _, view := range views {
+// validateViewFacets refuses a setting of a view or a materialized view that no
+// annotation writes. The view directive carries no owner's attributes. The
+// matview directive carries the ones an owner adds to it, such as a ClickHouse
+// refresh schedule, and the owner writes, or refuses, the settings of its
+// models.
+func validateViewFacets(db *schemamodel.Database, owners annotationext.Set) error {
+	refusal := func(view, name string, kind schemaext.Kind) error {
+		return fmt.Errorf("%w: %s %q carries setting %q, which a Go annotation cannot represent", ptaherr.ErrUnsupportedFeature, view, name, kind)
+	}
+	for _, view := range db.Views {
+		for _, kind := range view.Facets.DeclaredKinds() {
+			return refusal("view", view.Name, kind)
+		}
+	}
+	for _, view := range db.MaterializedViews {
 		for _, kind := range view.Facets.DeclaredKinds() {
 			if !owners.Encodes(kind) {
-				return fmt.Errorf("%w: materialized view %q carries setting %q, which a Go annotation cannot represent",
-					ptaherr.ErrUnsupportedFeature, view.Name, kind)
+				return refusal("materialized view", view.Name, kind)
 			}
 		}
 	}

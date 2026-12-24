@@ -19,14 +19,14 @@ import (
 // validateFeatureLowering accounts for feature state before the first node is
 // visited. Table facets and named children travel on their CREATE TABLE, index
 // facets on their index node, the facets of a constraint and of a primary key
-// declared on its table on their constraint node, and materialized view facets
-// on their CREATE MATERIALIZED VIEW, where the selected renderer consumes or
-// refuses them. Other placements need a selected owner lowering service;
+// declared on its table on their constraint node, and the facets of a view or a
+// materialized view on their CREATE statement, where the selected renderer
+// consumes or refuses them. Other placements need a selected owner lowering service;
 // dropping them would leave a successful AST that no downstream renderer can
 // refuse.
 //
-// A setting attached to a table, index or materialized view that the source
-// could not capture, such as a refresh schedule whose stored clause a reader
+// A setting attached to a table, index, view or materialized view that the
+// source could not capture, such as a refresh schedule whose stored clause a reader
 // could not read, does not stop the lowering: the object is still lowered, and
 // the returned notes say what its statement does not carry. An object the
 // source could not describe and so does not declare, such as a CockroachDB
@@ -62,6 +62,10 @@ func validateFacetLowering(database *schemamodel.Database, dialect string) error
 		if ref, valid := tableref.Parse(owner); valid {
 			owners[&database.Indexes[i].Facets] = builder.IndexParts(ref.Schema, ref.Name, database.Indexes[i].Name)
 		}
+	}
+	for i := range database.Views {
+		view := &database.Views[i]
+		owners[&view.Facets] = builder.SchemaScoped(objectidentity.KindView, view.Name)
 	}
 	for i := range database.MaterializedViews {
 		view := &database.MaterializedViews[i]
@@ -166,12 +170,12 @@ func validateLoweringCoverage(coverage schemaext.Coverage, objects schemaext.Obj
 	return notes, nil
 }
 
-// uncapturedSetting is the note for a table, index or materialized view whose
-// attached setting the source could not capture, or nil for any other
+// uncapturedSetting is the note for a table, index, view or materialized view
+// whose attached setting the source could not capture, or nil for any other
 // record.
 func uncapturedSetting(record schemaext.SubjectCoverage) ast.Node {
 	switch record.Subject.Kind {
-	case objectidentity.KindTable, objectidentity.KindIndex, objectidentity.KindMatView:
+	case objectidentity.KindTable, objectidentity.KindIndex, objectidentity.KindView, objectidentity.KindMatView:
 	default:
 		return nil
 	}

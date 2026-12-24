@@ -139,7 +139,7 @@ func (p *Planner) revokesAsGrantor() bool { return p.targetDialect() == platform
 // materialized view, which no dialect of this planner has a window for.
 func (p *Planner) refuseUnhostedFeatureChanges(diff *difftypes.SchemaDiff) error {
 	if p.hostsFeatures() {
-		return schemaprecondition.RefuseMaterializedViewFeatureChanges(p.targetDialect(), diff)
+		return schemaprecondition.RefuseViewFeatureChanges(p.targetDialect(), diff)
 	}
 	return schemaprecondition.RefuseFeatureChanges(p.targetDialect(), diff)
 }

@@ -64,9 +64,10 @@ and the reason, and, where the server refused the read, the grant that lets
 the connection's user read it. The parts differ by engine:
 
 - On ClickHouse the check covers skipping indexes, refresh schedules,
-  workload entities, access catalogs, materialized view storage, and
-  unmodeled objects. A replay confined to the shadow database can withhold
-  the access catalog as described in [Managed ClickHouse](#managed-clickhouse).
+  workload entities, access catalogs, materialized view storage, the
+  security clause of views, and unmodeled objects. A replay confined to the
+  shadow database can withhold the access catalog as described in
+  [Managed ClickHouse](#managed-clickhouse).
 - On an engine a provider serves, a part is one the provider did not describe
   for any reason but the read's scope: one it did not inspect, cannot read or
   could not resolve, such as the YDB roles and memberships of a server that

@@ -272,11 +272,12 @@ func validatePatterns(extension Extension) error {
 }
 
 // FacetSite reports whether a value at site carries the owner's facets of its
-// subject and nothing else: [ViewClause], [TablePrefix], [TableOption],
-// [ColumnOption], [IndexOption], [ReferenceOption] and [RoutineOption].
+// subject and nothing else: [ViewClause], [PlainViewClause], [TablePrefix],
+// [TableOption], [ColumnOption], [IndexOption], [KeyModifier],
+// [ReferenceOption] and [RoutineOption].
 func FacetSite(site Site) bool {
 	switch site {
-	case ViewClause, TablePrefix, TableOption, ColumnOption, IndexOption, KeyModifier, ReferenceOption, RoutineOption:
+	case ViewClause, PlainViewClause, TablePrefix, TableOption, ColumnOption, IndexOption, KeyModifier, ReferenceOption, RoutineOption:
 		return true
 	default:
 		return false
@@ -285,7 +286,7 @@ func FacetSite(site Site) bool {
 
 func knownSite(site Site) bool {
 	switch site {
-	case TableElement, AlterOperation, ViewClause, TablePrefix, TableOption, ColumnOption, IndexOption, KeyModifier, ReferenceOption, RoutineOption, Statement:
+	case TableElement, AlterOperation, ViewClause, PlainViewClause, TablePrefix, TableOption, ColumnOption, IndexOption, KeyModifier, ReferenceOption, RoutineOption, Statement:
 		return true
 	default:
 		return false

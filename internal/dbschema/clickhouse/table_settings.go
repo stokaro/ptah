@@ -141,7 +141,7 @@ func observedViewStorage(storage *chschema.ObservedViewStorage) (schemaext.Facet
 // built on every read.
 var storageRegistry = sync.OnceValues(func() (schemaext.Registry, error) {
 	var codecs []schemaext.OwnedCodec
-	for _, codec := range slices.Concat(chschema.Codecs(), chschema.IndexCodecs(), chschema.RefreshCodecs(), chschema.ViewStorageCodecs(), chschema.ColumnCodecs()) {
+	for _, codec := range slices.Concat(chschema.Codecs(), chschema.IndexCodecs(), chschema.RefreshCodecs(), chschema.ViewStorageCodecs(), chschema.ViewSecurityCodecs(), chschema.ColumnCodecs()) {
 		codecs = append(codecs, schemaext.OwnedCodec{Owner: "ptah.run/clickhouse", Codec: codec})
 	}
 	return schemaext.NewRegistry(codecs...)
@@ -151,7 +151,8 @@ var storageRegistry = sync.OnceValues(func() (schemaext.Registry, error) {
 // Only returned, retained tables establish complete settings observations.
 // Index knowledge applies to the whole database; readSkippingIndexes says why.
 // Refresh schedules and storage are known for every materialized view the read
-// returns, except the ones viewLimits names.
+// returns, and the security clause for every view, except the ones viewLimits
+// names.
 func observedCoverage(tables []catalog.Table, index schemaext.Knowledge, viewLimits []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
 	registry, err := storageRegistry()
 	if err != nil {
@@ -167,11 +168,12 @@ func observedCoverage(tables []catalog.Table, index schemaext.Knowledge, viewLim
 	}
 	subjects = append(subjects, viewLimits...)
 	knowledge := map[schemaext.Kind]schemaext.Knowledge{
-		chschema.TableKind:       {State: schemaext.Uninspected, Reason: "only returned tables have inspected ClickHouse settings"},
-		chschema.IndexKind:       index,
-		chschema.RefreshKind:     {State: schemaext.Complete},
-		chschema.ViewStorageKind: {State: schemaext.Complete},
-		chschema.ColumnKind:      {State: schemaext.Complete},
+		chschema.TableKind:        {State: schemaext.Uninspected, Reason: "only returned tables have inspected ClickHouse settings"},
+		chschema.IndexKind:        index,
+		chschema.RefreshKind:      {State: schemaext.Complete},
+		chschema.ViewStorageKind:  {State: schemaext.Complete},
+		chschema.ViewSecurityKind: {State: schemaext.Complete},
+		chschema.ColumnKind:       {State: schemaext.Complete},
 	}
 	var kinds []schemaext.KindCoverage
 	for _, model := range registry.Definitions() {

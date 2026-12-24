@@ -29,10 +29,10 @@ type facetOwnerSlot struct {
 // no owner identity, and the capture refuses it rather than let it disappear.
 // Index owners are resolved through the common table/materialized-view rules;
 // the identifier snapshot decides whether their namespace includes the table.
-// A materialized view is named the way the view comparison pairs it: a
+// A view, plain or materialized, is named the way the view comparison pairs it: a
 // schema-scoped identity, read from the declaration's possibly qualified name.
 func declaredFacetSlots(db *schemamodel.Database, target string, semantics identifier.Semantics) ([]facetOwnerSlot, error) {
-	slots := make([]facetOwnerSlot, 0, 2*len(db.Tables)+len(db.Fields)+len(db.Indexes)+len(db.MaterializedViews))
+	slots := make([]facetOwnerSlot, 0, 2*len(db.Tables)+len(db.Fields)+len(db.Indexes)+len(db.Views)+len(db.MaterializedViews))
 	tables := make(map[string]objectidentity.ID, len(db.Tables))
 	for i := range db.Tables {
 		table := &db.Tables[i]
@@ -74,9 +74,13 @@ func declaredFacetSlots(db *schemamodel.Database, target string, semantics ident
 		subject := objectidentity.NewBuilder(semantics).IndexParts(owner.Schema, owner.Name, index.Name)
 		slots = append(slots, facetOwnerSlot{subject, &index.Facets})
 	}
+	for _, i := range standingPlainViews(db.Views, semantics) {
+		view := &db.Views[i]
+		slots = append(slots, facetOwnerSlot{declaredViewSubject(objectidentity.KindView, view.Name, semantics), &view.Facets})
+	}
 	for _, i := range standingMaterializedViews(db.MaterializedViews, semantics) {
 		view := &db.MaterializedViews[i]
-		slots = append(slots, facetOwnerSlot{declaredMaterializedViewSubject(view.Name, semantics), &view.Facets})
+		slots = append(slots, facetOwnerSlot{declaredViewSubject(objectidentity.KindMatView, view.Name, semantics), &view.Facets})
 	}
 	builder := objectidentity.NewBuilder(semantics)
 	for i := range db.Functions {
@@ -141,33 +145,41 @@ func columnSubject(table objectidentity.ID, column string, semantics identifier.
 	return subject
 }
 
-// standingMaterializedViews returns the positions of the declarations that
-// stand, in declaration order: of two declarations of one view, such as
+// standingViews returns the positions of the declarations of views of kind
+// that stand, in declaration order: of two declarations of one view, such as
 // `daily` and `analytics.daily` where analytics is the default schema, the
 // last one stands, as it does for the view's body in the common comparison.
-func standingMaterializedViews(views []schemamodel.MaterializedView, semantics identifier.Semantics) []int {
+func standingViews[V any](views []V, kind objectidentity.Kind, name func(V) string, semantics identifier.Semantics) []int {
 	last := make(map[objectidentity.Key]int, len(views))
 	for i, view := range views {
-		last[declaredMaterializedViewSubject(view.Name, semantics).Key()] = i
+		last[declaredViewSubject(kind, name(view), semantics).Key()] = i
 	}
 	standing := make([]int, 0, len(last))
 	for i, view := range views {
-		if last[declaredMaterializedViewSubject(view.Name, semantics).Key()] == i {
+		if last[declaredViewSubject(kind, name(view), semantics).Key()] == i {
 			standing = append(standing, i)
 		}
 	}
 	return standing
 }
 
-// declaredMaterializedViewSubject is the identity of a declared materialized
-// view, whose name may carry its schema. A name whose own text contains a dot
-// is not mistaken for a qualified one.
-func declaredMaterializedViewSubject(name string, semantics identifier.Semantics) objectidentity.ID {
-	return objectidentity.NewBuilder(semantics).SchemaScoped(objectidentity.KindMatView, name)
+func standingPlainViews(views []schemamodel.View, semantics identifier.Semantics) []int {
+	return standingViews(views, objectidentity.KindView, func(view schemamodel.View) string { return view.Name }, semantics)
+}
+
+func standingMaterializedViews(views []schemamodel.MaterializedView, semantics identifier.Semantics) []int {
+	return standingViews(views, objectidentity.KindMatView, func(view schemamodel.MaterializedView) string { return view.Name }, semantics)
+}
+
+// declaredViewSubject is the identity of a declared view of kind, plain or
+// materialized, whose name may carry its schema. A name whose own text
+// contains a dot is not mistaken for a qualified one.
+func declaredViewSubject(kind objectidentity.Kind, name string, semantics identifier.Semantics) objectidentity.ID {
+	return objectidentity.NewBuilder(semantics).SchemaScoped(kind, name)
 }
 
 func observedFacetSlots(db *catalog.Database, target string, semantics identifier.Semantics) []facetOwnerSlot {
-	slots := make([]facetOwnerSlot, 0, len(db.Tables)+len(db.Indexes)+len(db.MatViews))
+	slots := make([]facetOwnerSlot, 0, len(db.Tables)+len(db.Indexes)+len(db.Views)+len(db.MatViews))
 	keys := make(map[objectidentity.Key]bool)
 	for i := range db.Tables {
 		table := &db.Tables[i]
@@ -206,9 +218,13 @@ func observedFacetSlots(db *catalog.Database, target string, semantics identifie
 		}
 		slots = append(slots, facetOwnerSlot{subject, &index.Facets})
 	}
+	for i := range db.Views {
+		view := &db.Views[i]
+		slots = append(slots, facetOwnerSlot{builder.SchemaScopedParts(objectidentity.KindView, view.Schema, view.Name), &view.Facets})
+	}
 	for i := range db.MatViews {
 		view := &db.MatViews[i]
-		subject := objectidentity.NewBuilder(semantics).SchemaScopedParts(objectidentity.KindMatView, view.Schema, view.Name)
+		subject := builder.SchemaScopedParts(objectidentity.KindMatView, view.Schema, view.Name)
 		slots = append(slots, facetOwnerSlot{subject, &view.Facets})
 	}
 	for i := range db.Functions {

@@ -39,6 +39,19 @@ type ComposableDeclaration interface {
 	ComposeDeclaration(Value) (Value, error)
 }
 
+// CompletedDeclaration is an owner's rule for a declaration that leaves a part
+// open, such as a security clause that names no account. A comparison may
+// return the declaration with the open part filled in from the current state,
+// so that a plan that writes the object again keeps what the source did not
+// decide. CompletesDeclaration reports whether the receiver is declared with
+// nothing but such parts filled in. A value that does not implement it, or
+// answers false, may not replace a declaration: a comparison that returns
+// another one is refused.
+type CompletedDeclaration interface {
+	Value
+	CompletesDeclaration(declared Value) bool
+}
+
 // Guarded is an owner's statement that its object was declared under the
 // statement's "may already exist" clause, as CREATE EXTENSION IF NOT EXISTS
 // declares one. A SQL schema document runs its statements in order, and a

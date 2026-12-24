@@ -35,6 +35,17 @@ func (v *conversionValue) Clone() schemaext.Value {
 	return &conversionValue{ID: v.ID, Number: v.Number, Needs: v.Needs, NeedsError: v.NeedsError}
 }
 
+// openNumber is the number of a declaration that leaves its number to the
+// database.
+const openNumber = -1
+
+// CompletesDeclaration reports whether v is declared with its open number
+// filled in.
+func (v *conversionValue) CompletesDeclaration(declared schemaext.Value) bool {
+	open, ok := declared.(*conversionValue)
+	return ok && open.ID == v.ID && open.Number == openNumber
+}
+
 // Requires names the extensions Needs lists under the common extension kind,
 // and nothing for a value that lists none.
 func (v *conversionValue) Requires() ([]objectidentity.ID, error) {

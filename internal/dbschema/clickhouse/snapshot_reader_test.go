@@ -173,6 +173,12 @@ func TestSnapshotReadRefusesWhatPtahDoesNotModel_FailurePath(t *testing.T) {
 				`the storage of materialized view user_counts \(the storage clause of the stored CREATE statement could not be read\)`,
 		},
 		{
+			name:    "the security clause of a view",
+			handler: securedViewsQuery("SQL SECURITY OWNER "),
+			wantErr: `clickhouse: a snapshot of the database would leave out what the read could not establish: ` +
+				`the security clause of view user_counts \(.* mode "OWNER" .*\) and the security clause of view active_users \(.*\)`,
+		},
+		{
 			name:    "a dictionary and an object of an engine the read leaves out",
 			handler: unmodeledObjectsQuery,
 			wantErr: `clickhouse: a snapshot of the database would leave out what the read could not establish: ` +

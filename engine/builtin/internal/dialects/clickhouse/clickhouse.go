@@ -1567,7 +1567,11 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 	if node.Comment != "" {
 		r.w.WriteLinef("-- %s", node.Comment)
 	}
-	r.w.WriteLinef("%s %s AS", statement, quoteTable(node.Name))
+	security, err := viewSecurityClause(node.Facets)
+	if err != nil {
+		return fmt.Errorf("clickhouse: view %q: %w", node.Name, err)
+	}
+	r.w.WriteLinef("%s %s %sAS", statement, quoteTable(node.Name), security)
 	r.w.WriteLine(strings.TrimSpace(node.Body))
 	r.w.WriteLine(";")
 	return nil
@@ -1665,11 +1669,16 @@ func (r *Renderer) renderCreateMaterializedView(node *ast.CreateMaterializedView
 	if err != nil {
 		return err
 	}
+	security, err := viewSecurityClause(node.Facets)
+	if err != nil {
+		return fmt.Errorf("clickhouse: materialized view %q: %w", node.Name, err)
+	}
 	r.w.WriteLinef(
-		"CREATE MATERIALIZED VIEW %s %s%s AS",
+		"CREATE MATERIALIZED VIEW %s %s%s %sAS",
 		quoteTable(node.Name),
 		refresh,
 		storage,
+		security,
 	)
 	r.w.WriteLine(strings.TrimSpace(node.Body))
 	r.w.WriteLine(";")

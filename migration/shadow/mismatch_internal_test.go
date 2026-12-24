@@ -168,6 +168,28 @@ func TestCollectMismatches_DescribesAViewsOwnerChange(t *testing.T) {
 	c.Assert(got[0].Changes, qt.DeepEquals, map[string]string{"ptah.run/clickhouse/refresh-change": "EVERY 1 HOUR -> EVERY 2 HOUR"})
 }
 
+// A plain view that differs only in an owner's setting says which one. Without
+// the detail the mismatch names the view and nothing it differs in.
+func TestCollectMismatches_DescribesAPlainViewsOwnerChange(t *testing.T) {
+	c := qt.New(t)
+	security := schemaext.ChangeRecord{
+		Subject: objectidentity.NewBuilder(identifier.ForDialect("clickhouse")).SchemaScopedParts(objectidentity.KindView, "", "recent"),
+		Value: chdiff.NewViewSecurity(objectidentity.KindView,
+			&chschema.ObservedViewSecurity{ViewSecurity: chschema.ViewSecurity{Mode: chschema.SecurityNone}},
+			&chschema.DesiredViewSecurity{ViewSecurity: chschema.ViewSecurity{Mode: chschema.SecurityInvoker}},
+		),
+	}
+	diff := &difftypes.SchemaDiff{ViewsModified: []difftypes.ViewDiff{
+		{ViewName: "recent", Changes: make(map[string]string), FeatureChanges: []schemaext.ChangeRecord{security}},
+	}}
+
+	got := collectMismatches(diff)
+
+	c.Assert(got, qt.HasLen, 1)
+	c.Assert(got[0].Message, qt.Equals, "view mismatch recent: ptah.run/clickhouse/view-security-change SQL SECURITY NONE -> SQL SECURITY INVOKER")
+	c.Assert(got[0].Changes, qt.DeepEquals, map[string]string{"ptah.run/clickhouse/view-security-change": "SQL SECURITY NONE -> SQL SECURITY INVOKER"})
+}
+
 // describedChange is an owner change that says what changed.
 type describedChange struct{}
 

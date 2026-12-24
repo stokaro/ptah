@@ -69,7 +69,8 @@ type FacetChange struct {
 }
 
 // FacetComparisonResult is a completed comparison of one owner's models. It
-// retains explicit declarations and knowledge limits. Parent creation/removal
+// retains explicit declarations and knowledge limits; a declaration may be
+// completed as [CompletedDeclaration] permits. Parent creation/removal
 // owns its attached settings; Changes describes only surviving common objects.
 //
 // Counts says how many objects the owner's settings stand for under each

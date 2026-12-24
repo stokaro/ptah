@@ -102,6 +102,7 @@ func toView(node *ast.CreateViewNode, sourcePlatform string) (schemamodel.View, 
 		return schemamodel.View{}, fmt.Errorf("view %s: %w", node.Name, err)
 	}
 	return schemamodel.View{
+		Facets:     node.Facets,
 		Name:       normalizeSQLTableReference(sourcePlatform, node.Name),
 		Body:       strings.TrimSpace(node.Body),
 		WithCheck:  node.WithCheck,

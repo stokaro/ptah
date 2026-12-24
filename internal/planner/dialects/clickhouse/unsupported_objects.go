@@ -58,7 +58,9 @@ func reportUnsupportedObjectsBeforeTables(result []ast.Node, diff *difftypes.Sch
 // The drops of the materialized views the plan replaces come back apart, as
 // replacementDrops: they are a phase of their own, ahead of the column and
 // feature steps, so a view is gone before anything it reads changes and is
-// recreated after.
+// recreated after. The phase begins with the probes of [viewSecurityProbes],
+// also where a view of the other kind takes a dropped view's name and the drop
+// itself is among the later objects.
 func planObjectsAfterTables(
 	result []ast.Node,
 	diff *difftypes.SchemaDiff,
@@ -182,34 +184,16 @@ func reportViewLikes(
 		objects = append(objects, object)
 		nodes[identityOf(object)] = node
 	}
-	// The view a modification leaves behind travels WITH it, in the direction
-	// being planned (stokaro/ptah#2315). #2411 converted the other three
-	// planners and left this one looking the name back up, so a ClickHouse
-	// rollback still rendered from whichever schema it was handed rather than
-	// from the change.
 	for _, view := range diff.ViewsModified {
-		declared := view.Desired
-		// A target whose capability set declines views renders identity only,
-		// and identity is the diff's own name -- so it needs no declaration,
-		// which is what TestGenerateMigrationAST_DisabledViewsNeedNoDesiredDeclaration
-		// pins. The refusal below is for the case where a statement WOULD be
-		// written.
-		if declared.Name == "" {
-			if caps.Has(capability.Views) {
-				// A REFUSAL rather than a skip, which is what the name lookup
-				// did here: this planner reported a modification it could not
-				// resolve instead of planning past it. The other three
-				// planners skip, because a failed lookup is what they did.
-				return nil, nil, fmt.Errorf(
-					"%w: ClickHouse view %q named by diff carries no declaration",
-					ptaherr.ErrInvalidSchemaDiff,
-					view.ViewName,
-				)
-			}
-			declared.Name = view.ViewName
+		// A view whose only changes are attached settings keeps its comment
+		// and its columns: the owner changes the settings in place.
+		if len(view.Changes) == 0 && len(view.FeatureChanges) > 0 && view.KeepsDefinition() {
+			continue
 		}
-		object, node := clickHouseViewChangeFor(declared, caps)
-		node.SetReplace()
+		object, node, err := clickHouseRewrittenView(view, caps)
+		if err != nil {
+			return nil, nil, err
+		}
 		objects = append(objects, object)
 		nodes[identityOf(object)] = node
 	}
@@ -233,6 +217,18 @@ func reportViewLikes(
 		replacementDrops = appendMaterializedViewReplacementDrop(replacementDrops, view.ViewName, caps)
 		objects = append(objects, object)
 		nodes[identityOf(object)] = node
+	}
+
+	if len(replacementDrops)+len(replaced) > 0 {
+		planned := make([]ast.Node, 0, len(objects))
+		for _, object := range objects {
+			planned = append(planned, nodes[identityOf(object)])
+		}
+		probes, err := viewSecurityProbes(planned, semantics)
+		if err != nil {
+			return nil, nil, err
+		}
+		replacementDrops = append(probes, replacementDrops...)
 	}
 
 	restores, err := rowPolicyRestores(diff, replaced, semantics)
@@ -372,6 +368,34 @@ func appendMaterializedViewReplacementDrop(
 		return result
 	}
 	return append(result, ast.NewDropMaterializedView(name).SetIfExists())
+}
+
+// clickHouseRewrittenView is the CREATE OR REPLACE VIEW of a changed plain view.
+//
+// The view a modification leaves behind travels WITH it, in the direction being
+// planned (stokaro/ptah#2315). Looked up by name instead, a rollback renders
+// from whichever schema it was handed rather than from the change.
+//
+// A target whose capability set declines views renders identity only, and
+// identity is the diff's own name -- so it needs no declaration, which is what
+// TestGenerateMigrationAST_DisabledViewsNeedNoDesiredDeclaration pins. Where a
+// statement WOULD be written, a change without a declaration is refused rather
+// than skipped, so the plan does not leave out a change it was given.
+func clickHouseRewrittenView(view difftypes.ViewDiff, caps capability.Capabilities) (deporder.ViewLike, *ast.CreateViewNode, error) {
+	declared := view.Desired
+	if declared.Name == "" {
+		if caps.Has(capability.Views) {
+			return deporder.ViewLike{}, nil, fmt.Errorf(
+				"%w: ClickHouse view %q named by diff carries no declaration",
+				ptaherr.ErrInvalidSchemaDiff,
+				view.ViewName,
+			)
+		}
+		declared.Name = view.ViewName
+	}
+	object, node := clickHouseViewChangeFor(declared, caps)
+	node.SetReplace()
+	return object, node, nil
 }
 
 // clickHouseViewChangeFor is clickHouseViewChange for a change that carries the

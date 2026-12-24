@@ -135,9 +135,9 @@ type Result struct {
 	// applied history produces, which Check.Findings itemize. It is nil unless
 	// Check.Outcome is [migrator.DriftDrifted].
 	Diff *difftypes.SchemaDiff
-	// Undecided are the objects the applied history creates that the target
-	// read could not describe, when the check found drift as well: the drift
-	// decides the outcome, and Diff does not cover these. A check that found
+	// Undecided are the objects the applied history creates that the check could
+	// not decide on, when it found drift as well: the drift decides the
+	// outcome, and Diff does not cover these. A check that found
 	// no drift reports them in Check.Findings, as one that could not decide.
 	Undecided []migrator.DriftFinding
 }
@@ -265,10 +265,8 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 	case len(result.Undecided) > 0:
 		check.Outcome, check.Stage, check.Reason = migrator.DriftUnable, "schema-match", "incomplete_coverage"
 		check.Findings = findings(result.Undecided)
-		check.Message = fmt.Sprintf("the database read could not describe %d %s the applied migrations create, "+
-			"so whether the database holds %s is unknown; first: %s",
-			len(result.Undecided), plural(len(result.Undecided), "object", "objects"),
-			plural(len(result.Undecided), "it", "them"), result.Undecided[0].Message)
+		check.Message = fmt.Sprintf("the comparison could not decide on %d %s the applied migrations create; first: %s",
+			len(result.Undecided), plural(len(result.Undecided), "object", "objects"), result.Undecided[0].Message)
 		return Result{Check: check}, false, &UnavailableError{Check: check}
 	default:
 		check.Outcome = migrator.DriftClean

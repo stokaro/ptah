@@ -408,6 +408,8 @@ func prepareNode(
 		return prepareColumnNode(dialect, caps, "", typed)
 	case *ast.IndexNode:
 		return prepareIndexNode(dialect, caps, typed)
+	case *ast.CreateViewNode:
+		return prepareCreateViewNode(dialect, typed)
 	case *ast.CreateMaterializedViewNode:
 		return prepareCreateMaterializedViewNode(dialect, typed)
 	case *ast.CreateRoleNode:
@@ -559,6 +561,23 @@ func prepareCreateRoleNode(dialect string, caps capability.Capabilities, node *a
 		return node, nil
 	}
 	facets, err := prepareRoleFacets(dialect, node.Facets)
+	if err != nil {
+		return nil, err
+	}
+	cloned := *node
+	cloned.Facets = facets
+	return &cloned, nil
+}
+
+func prepareCreateViewNode(dialect string, node *ast.CreateViewNode) (*ast.CreateViewNode, error) {
+	if node == nil {
+		return nil, &ptaherr.RenderError{
+			Dialect: dialect,
+			Err:     ptaherr.ErrInvalidSchemaDiff,
+			Message: "view node is nil",
+		}
+	}
+	facets, err := prepareViewFacets(dialect, node.Facets)
 	if err != nil {
 		return nil, err
 	}

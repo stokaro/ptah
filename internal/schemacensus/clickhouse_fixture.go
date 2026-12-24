@@ -103,6 +103,28 @@ func matViewStorageFixture() schemamodel.Database {
 	}})
 }
 
+// viewDefinerFixture declares a plain view that runs with the rights of a named
+// account.
+func viewDefinerFixture() schemamodel.Database {
+	db := oneTable("T", schemamodel.Table{Name: "t"})
+	db.Views = []schemamodel.View{{StructName: "V", Name: "daily", Body: "SELECT id FROM t", Facets: definerFacets()}}
+	db.FeatureCoverage = must.Must(chschema.ViewSecurityCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
+	return db
+}
+
+// matViewDefinerFixture is [viewDefinerFixture] for a materialized view.
+func matViewDefinerFixture() schemamodel.Database {
+	db := oneTable("T", schemamodel.Table{Name: "t"})
+	db.MaterializedViews = []schemamodel.MaterializedView{{StructName: "MV", Name: "daily", Body: "SELECT id FROM t", Facets: definerFacets()}}
+	db.FeatureCoverage = must.Must(chschema.ViewSecurityCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
+	return db
+}
+
+func definerFacets() schemaext.Facets {
+	security := &chschema.DesiredViewSecurity{ViewSecurity: chschema.ViewSecurity{Mode: chschema.SecurityDefiner, Definer: "reporting"}}
+	return must.Must(must.Must(schemaext.NewFacets(security)).WithTargetScope(chschema.ViewSecurityKind, "clickhouse"))
+}
+
 // storedViewFixture declares one materialized view with storage.
 func storedViewFixture(storage chschema.DesiredViewStorage) schemamodel.Database {
 	db := oneTable("T", schemamodel.Table{Name: "t"})

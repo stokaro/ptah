@@ -32,6 +32,8 @@ var extensionOwners = map[schemaext.Kind][]string{
 	"ptah.run/clickhouse/drop-skipping-index":                 {"clickhouse/alter-table"},
 	"ptah.run/clickhouse/modify-column-storage":               {"clickhouse/alter-table"},
 	"ptah.run/clickhouse/modify-refresh":                      {"clickhouse/alter-table"},
+	"ptah.run/clickhouse/modify-view-security":                {"clickhouse/alter-table"},
+	"ptah.run/clickhouse/probe-view-security":                 {"clickhouse/statement"},
 	"ptah.run/clickhouse/row-policy-command":                  {"clickhouse/statement"},
 	"ptah.run/clickhouse/row-policy-operation":                {"clickhouse/statement"},
 	"ptah.run/clickhouse/workload-entity-operation":           {"clickhouse/statement"},

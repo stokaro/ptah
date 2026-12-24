@@ -377,6 +377,14 @@ func standsInTheWay(dependent schemaext.ColumnTypeDependent, own string, retyped
 	return false
 }
 
+// joinsLaterEntry reports whether the entry a change of subject joins does not
+// exist yet: a view's exists once the view comparison has run, and a routine's
+// once the routine comparison has. See attachViewChanges,
+// attachMaterializedViewChanges and attachRoutineChanges.
+func joinsLaterEntry(subject objectidentity.ID) bool {
+	return subject.Kind == objectidentity.KindView || subject.Kind == objectidentity.KindMatView || isRoutineSubject(subject)
+}
+
 func attachFeatureChanges(diff *difftypes.SchemaDiff, desired *schemamodel.Database, current *catalog.Database, changes []schemaext.ChangeRecord,
 	target string, semantics identifier.Semantics, outlives, plans func(schemaext.Kind) bool) error {
 	changes, err := withColumnDependentsRebuilt(changes, diff, semantics)
@@ -401,10 +409,7 @@ func attachFeatureChanges(diff *difftypes.SchemaDiff, desired *schemamodel.Datab
 		observedTables[ref.Key()] = observed
 	}
 	for _, change := range changes {
-		// A materialized view's changes join its entry once the view
-		// comparison has run, and a routine's once the routine comparison
-		// has; see attachMaterializedViewChanges and attachRoutineChanges.
-		if change.Subject.Kind == objectidentity.KindMatView || isRoutineSubject(change.Subject) {
+		if joinsLaterEntry(change.Subject) {
 			continue
 		}
 		if err := refuseHostReplacement(change, plans); err != nil {
@@ -496,6 +501,53 @@ func constraintHostDeclarations(desired *schemamodel.Database, diff *difftypes.S
 	return difftypes.ConstraintHostDeclarationsOf(desired, diff.ConstraintsAdded, hosts, semantics)
 }
 
+// attachViewChanges attaches the feature changes of plain views to their
+// entries, and gives a view whose definition did not change an entry of its
+// own, carrying its effective declaration. A changed view is written again
+// from that declaration, so one whose attached setting the read could not
+// capture is refused, as a replaced materialized view is; see
+// [refuseUnreadViewSetting].
+func attachViewChanges(diff *difftypes.SchemaDiff, desired *schemamodel.Database, current *catalog.Database, changes []schemaext.ChangeRecord, semantics identifier.Semantics) error {
+	declarations := make(map[objectidentity.Key]schemamodel.View, len(desired.Views))
+	for _, i := range standingPlainViews(desired.Views, semantics) {
+		declarations[declaredViewSubject(objectidentity.KindView, desired.Views[i].Name, semantics).Key()] = desired.Views[i]
+	}
+	positions := make(map[objectidentity.Key]int, len(diff.ViewsModified))
+	for i, view := range diff.ViewsModified {
+		positions[declaredViewSubject(objectidentity.KindView, view.ViewName, semantics).Key()] = i
+	}
+	for _, change := range changes {
+		if change.Subject.Kind != objectidentity.KindView {
+			continue
+		}
+		key := change.Subject.Key()
+		position, found := positions[key]
+		if !found {
+			declaration, exists := declarations[key]
+			if !exists {
+				return fmt.Errorf("%w: feature change has no desired view %s", ptaherr.ErrInvalidSchemaDiff, change.Subject)
+			}
+			position = len(diff.ViewsModified)
+			positions[key] = position
+			diff.ViewsModified = append(diff.ViewsModified, difftypes.ViewDiff{
+				ViewName: declaration.Name, Changes: make(map[string]string), Desired: declaration,
+			})
+		}
+		diff.ViewsModified[position].FeatureChanges = append(diff.ViewsModified[position].FeatureChanges, change)
+	}
+	slices.SortStableFunc(diff.ViewsModified, func(a, b difftypes.ViewDiff) int { return strings.Compare(a.ViewName, b.ViewName) })
+	for _, view := range diff.ViewsModified {
+		if view.KeepsDefinition() {
+			continue
+		}
+		subject := declaredViewSubject(objectidentity.KindView, view.ViewName, semantics)
+		if err := refuseUnreadViewSetting(subject, view.ViewName, view.Desired.Facets, desired, current); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // attachMaterializedViewChanges attaches the feature changes of materialized
 // views to their entries. It runs after the view comparison, so a view whose
 // definition also changed holds both in one entry. A replacement that would
@@ -535,7 +587,7 @@ func refuseLossyViewReplacements(diff *difftypes.SchemaDiff, desired *schemamode
 		if !view.Replaces() {
 			continue
 		}
-		subject := declaredMaterializedViewSubject(view.ViewName, semantics)
+		subject := declaredViewSubject(objectidentity.KindMatView, view.ViewName, semantics)
 		loss, err := viewReplacementLoss(current, subject, semantics)
 		if err != nil {
 			return err
@@ -544,20 +596,31 @@ func refuseLossyViewReplacements(diff *difftypes.SchemaDiff, desired *schemamode
 			return &RefusalError{cause: fmt.Errorf("%w: materialized view %s %s; "+
 				"leave the view's definition unchanged, or write a migration that drops the view, creates it again and fills it", ptaherr.ErrUnsupportedFeature, view.ViewName, loss)}
 		}
-		for _, record := range viewcapture.UnreadSettings(current.FeatureCoverage, subject) {
-			declared, found, err := view.Desired.Facets.Get(record.Kind)
-			if err != nil {
-				return err
-			}
-			if _, holdsRows := declared.(schemaext.LossyOwnerReplacement); found && !holdsRows {
-				continue
-			}
-			if desired.FeatureCoverage.Lookup(record.Kind, subject).State == schemaext.Complete {
-				continue
-			}
-			return &RefusalError{cause: fmt.Errorf("%w: materialized view %s is replaced, and its %q could not be read (%s), so the replacement would recreate it without that setting; "+
-				"leave the view's definition unchanged, or declare the setting where a source can state it", ptaherr.ErrUnsupportedFeature, view.ViewName, record.Kind, record.Knowledge.Reason)}
+		if err := refuseUnreadViewSetting(subject, view.ViewName, view.Desired.Facets, desired, current); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// refuseUnreadViewSetting refuses to replace the view subject, which the diff
+// calls name, while the read says it holds a setting it could not capture that
+// facets, its declaration, does not state and the desired side does not say is
+// absent.
+func refuseUnreadViewSetting(subject objectidentity.ID, name string, facets schemaext.Facets, desired *schemamodel.Database, current *catalog.Database) error {
+	for _, record := range viewcapture.UnreadSettings(current.FeatureCoverage, subject) {
+		declared, found, err := facets.Get(record.Kind)
+		if err != nil {
+			return err
+		}
+		if _, holdsRows := declared.(schemaext.LossyOwnerReplacement); found && !holdsRows {
+			continue
+		}
+		if desired.FeatureCoverage.Lookup(record.Kind, subject).State == schemaext.Complete {
+			continue
+		}
+		return &RefusalError{cause: fmt.Errorf("%w: %s %s is replaced, and its %q could not be read (%s), so the replacement would recreate it without that setting; "+
+			"leave the view's definition unchanged, or declare the setting where a source can state it", ptaherr.ErrUnsupportedFeature, subject.Kind, name, record.Kind, record.Knowledge.Reason)}
 	}
 	return nil
 }
@@ -602,10 +665,10 @@ func newMaterializedViewChanges(diff *difftypes.SchemaDiff, desired *schemamodel
 	}
 	for _, i := range standingMaterializedViews(desired.MaterializedViews, semantics) {
 		view := desired.MaterializedViews[i]
-		views.declarations[declaredMaterializedViewSubject(view.Name, semantics).Key()] = view
+		views.declarations[declaredViewSubject(objectidentity.KindMatView, view.Name, semantics).Key()] = view
 	}
 	for i, view := range diff.MaterializedViewsModified {
-		views.positions[declaredMaterializedViewSubject(view.ViewName, semantics).Key()] = i
+		views.positions[declaredViewSubject(objectidentity.KindMatView, view.ViewName, semantics).Key()] = i
 	}
 	return views
 }

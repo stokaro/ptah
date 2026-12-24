@@ -81,6 +81,16 @@ func clickhouseRefreshFixture() extensionFixture {
 	return extensionFixture{payload: &chast.ModifyRefresh{Schedule: chschema.Schedule{Mode: "EVERY", Interval: "1 HOUR"}}, wantSQL: "ALTER TABLE `items` MODIFY REFRESH EVERY 1 HOUR;\n"}
 }
 
+func clickhouseViewSecurityFixture() extensionFixture {
+	return extensionFixture{payload: &chast.ModifyViewSecurity{Security: chschema.ViewSecurity{Mode: chschema.SecurityDefiner, Definer: "bob"}}, wantSQL: "ALTER TABLE `items` MODIFY DEFINER = `bob` SQL SECURITY DEFINER;\n"}
+}
+
+func clickhouseViewSecurityProbeFixture() extensionFixture {
+	return extensionFixture{payload: &chast.ProbeViewSecurity{Database: "app", Security: chschema.ViewSecurity{Mode: chschema.SecurityNone}},
+		wantSQL: "CREATE VIEW IF NOT EXISTS `app`.`_ptah_view_security_probe` SQL SECURITY NONE AS SELECT 1 AS probe;\n" +
+			"DROP VIEW IF EXISTS `app`.`_ptah_view_security_probe`;\n"}
+}
+
 // clickhouseColumnStorageFixture sets a codec and a TTL, and names the type
 // the TTL statement needs.
 func clickhouseColumnStorageFixture() extensionFixture {
@@ -147,7 +157,7 @@ func partitionMoveFixture() extensionFixture {
 }
 
 func allExtensionFixtures() []extensionFixture {
-	return []extensionFixture{exclusionFixture(), {payload: &pgtable.ReplaceDeleteColumns{Name: "fk_parent", Columns: []string{"parent_id"}, ForeignTable: "parents", ForeignColumns: []string{"id"}, OnDelete: "SET NULL", DeleteColumns: []string{"parent_id"}}}, {payload: &pgtable.AlterPersistence{Change: pgtable.PersistenceChange{After: &pgtable.DesiredPersistence{Unlogged: true}}}}, partitionMoveFixture(), mysqlReplaceIndexFixture(), mysqlAddPartitionFixture(), clickhouseTTLFixture(), clickhouseIndexFixture(), clickhouseDropIndexFixture(), clickhouseRefreshFixture(), clickhouseColumnStorageFixture(), clickhouseRowPolicyFixture(), clickhouseRowPolicyCommandFixture(), clickhouseWorkloadEntityFixture(), cockroachDBRowTTLFixture(),
+	return []extensionFixture{exclusionFixture(), {payload: &pgtable.ReplaceDeleteColumns{Name: "fk_parent", Columns: []string{"parent_id"}, ForeignTable: "parents", ForeignColumns: []string{"id"}, OnDelete: "SET NULL", DeleteColumns: []string{"parent_id"}}}, {payload: &pgtable.AlterPersistence{Change: pgtable.PersistenceChange{After: &pgtable.DesiredPersistence{Unlogged: true}}}}, partitionMoveFixture(), mysqlReplaceIndexFixture(), mysqlAddPartitionFixture(), clickhouseTTLFixture(), clickhouseIndexFixture(), clickhouseDropIndexFixture(), clickhouseRefreshFixture(), clickhouseViewSecurityFixture(), clickhouseViewSecurityProbeFixture(), clickhouseColumnStorageFixture(), clickhouseRowPolicyFixture(), clickhouseRowPolicyCommandFixture(), clickhouseWorkloadEntityFixture(), cockroachDBRowTTLFixture(),
 		hypertableFixture(), continuousAggregateFixture(), policyFixture(), policyCommentFixture(), tableStateFixture(), securityPolicyFixture(), extendedPropertyFixture(), synonymFixture(),
 		defaultPrivilegeFixture(), pgExtensionFixture(), pgExtensionCommentFixture(), pgPublicationFixture(), pgTypeCreateDomainFixture(), pgTypeAlterDomainFixture(), pgTypeCreateCompositeFixture(),
 		pgTypeAlterCompositeFixture(), pgTypeCreateRangeFixture(), pgTypeDropFixture(), pgTypeCommentFixture(),
