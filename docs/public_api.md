@@ -1747,7 +1747,9 @@ refuse unknown kinds, changed definitions, and incompatible versions without
 partial results. Wire identity uses the provider, semantic kind, representation,
 version, and definition hash; Go package names are absent. A codec registration
 does not establish target support. `Clone`, `Encode`, and `Canonical` remain
-pure local operations. `Codec.Decode` is local too.
+pure local operations. `Codec.Decode` is local too. `Canonical` leaves out what
+depends on the account that captured the value, and `Registry.Fingerprint`
+leaves out a value whose canonical form is JSON null.
 
 An external owner instead
 registers `Provider.ModelDecoder`, or one shared `OwnedCodec.BatchDecoder`
@@ -2422,32 +2424,37 @@ tuple()`. `ViewTarget.Schema` is empty for a table in the view's own database.
 
 `ObservedViewStorage.ReplicaDefaults` records the server's Keeper path and
 replica name for the inner table of a `Replicated*MergeTree` engine, and
-`ObservedViewStorage.StoredColumns` the column list the server stores for the
-view, whether or not the query gives those columns.
-`ObservedViewStorage.ColumnsUnread` is the server's answer where it did not say
-which columns the query gives; `Inner.Columns` then holds the stored list.
-`chschema.ViewStorageCodecs()` encodes both representations, and refuses a value
-with neither storage or with both; `chschema.ViewStorageCoverage` records
-knowledge of the kind.
+`ObservedViewStorage.StoredColumns` the column list of that table, whether or
+not the query gives those columns. `ObservedViewStorage.ColumnsUnread` is the
+server's answer where it did not say which columns the query gives;
+`Inner.Columns` then holds the stored list. Both depend on what the reading
+account may do, so the canonical form of the observation leaves them out, and a
+schema fingerprint is the same for every account. `chschema.ViewStorageCodecs()`
+encodes both representations, and refuses a value with neither storage or with
+both; `chschema.ViewStorageCoverage` records knowledge of the kind.
 
 The reader claims the kind for every view it returns, and attaches a value to
 each view whose storage is not the default or whose columns are not the ones its
 query gives. It reads an inner storage from the table that holds the rows. A
-view whose stored clause it could not read becomes an unrepresentable subject,
-and so does a view whose rows are in a table with other columns. The ClickHouse
-renderer writes the declared clause between the view's name and `AS`.
+view whose stored clause it could not read becomes an unrepresentable subject.
+The ClickHouse renderer writes the declared clause between the view's name and
+`AS`.
 
 `chcompare.ViewStorageService` compares two inner storages by the rules that
 compare the storage of two tables, and their column lists by the rules that
 compare the columns of two tables. It reports a difference undecided, since
 ClickHouse changes no view's storage in place, and so is a view either side
 could not describe. A view without a value, on a desired side whose coverage of
-the kind is not complete, adopts the storage the database holds. An observed
-`Inner` storage implements `schemaext.LossyOwnerReplacement`, so a changed query
-does not replace the view. A `TO` target reports no loss, and neither does an
-inner table with the default storage, whatever its columns. `chconvert.Service`
-projects the storage in both directions, and `chreport.ViewStorageService` and
-`ViewStorageDefinitions()` supply the counts and the omission label.
+the kind is not complete, adopts the storage the database holds, unless that is
+the default storage: a changed query replaces such a view with the columns the
+new query gives.
+
+An observed `Inner` storage implements `schemaext.LossyOwnerReplacement`, so a
+changed query does not replace the view. A `TO` target reports no loss, and
+neither does an inner table with the default storage, whatever its columns.
+`chconvert.Service` projects the storage in both directions, and
+`chreport.ViewStorageService` and `ViewStorageDefinitions()` supply the counts
+and the omission label.
 
 Rendering a desired schema whose coverage marks a table, index or materialized
 view setting unrepresentable or uninspected lowers the object without it and

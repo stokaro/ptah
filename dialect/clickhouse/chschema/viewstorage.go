@@ -1,6 +1,7 @@
 package chschema
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -61,9 +62,10 @@ func quoteViewTargetPart(part string) string {
 //
 // Columns is the view's column list, without its parentheses. A view created
 // without one has the columns its query gives, so an observation holds the list
-// where the view stores others: another type, a default, a codec, a TTL, a
-// comment or an index. It holds the list too where the read could not compare
-// the two. It is empty for a view that stores the columns its query gives.
+// of the inner table where that table has others: another type, a default, a
+// codec, a TTL, a comment or an index. It holds the list too where the read
+// could not compare the two. It is empty for a view that stores the columns its
+// query gives.
 type InnerStorage struct {
 	Columns     string `json:"columns,omitempty"`
 	Engine      string `json:"engine"`
@@ -135,15 +137,16 @@ type DesiredViewStorage struct {
 // engine declared without them, as [ObservedTable.ReplicaDefaults] records
 // them for a table. Its zero value means the read reported none.
 //
-// StoredColumns is a server fact too: the column list the server stores for a
-// view with an inner table, whether or not the query gives those columns. A
-// declaration may state a list that repeats what the query gives, and only this
-// one says so. It is empty where the read reported none.
+// StoredColumns is a server fact too: the column list of the inner table,
+// whether or not the query gives those columns. A declaration may state a list
+// that repeats what the query gives, and only this one says so. It is empty
+// where the read reported none.
 //
 // ColumnsUnread is the server's answer where it did not say which columns the
 // view's query gives, such as to an account that may not read what the query
 // reads. Inner.Columns then holds the stored list, which describes the view
-// whether or not the query gives the same columns.
+// whether or not the query gives the same columns. So the two depend on the
+// account, and a schema fingerprint counts neither; see [ViewStorageCodecs].
 type ObservedViewStorage struct {
 	ViewTarget
 	Inner           *InnerStorage   `json:"inner,omitempty"`
@@ -181,15 +184,17 @@ func (v *ObservedViewStorage) OwnerReplacementLoss() string {
 }
 
 func innerRowsLoss(inner *InnerStorage) string {
-	if inner == nil {
-		return ""
-	}
-	unlisted := *inner
-	unlisted.Columns = ""
-	if unlisted == DefaultInnerStorage() {
+	if inner == nil || storedByDefault(*inner) {
 		return ""
 	}
 	return "keeps its rows in a table of its own, stored with " + inner.Clause() + ", and a replacement would drop them"
+}
+
+// storedByDefault reports whether inner is [DefaultInnerStorage], whatever
+// columns it has.
+func storedByDefault(inner InnerStorage) bool {
+	inner.Columns = ""
+	return inner == DefaultInnerStorage()
 }
 
 // Clone returns an independent value. A nil receiver remains typed nil.
@@ -257,8 +262,8 @@ func (v *DesiredViewStorage) Observed() (*ObservedViewStorage, error) {
 
 // Desired returns the declaration that creates the view again with the same
 // storage, the engine with the arguments the server reported. ReplicaDefaults,
-// StoredColumns and ColumnsUnread, server facts, have no desired counterpart. An invalid
-// observation returns a schemaext.InvalidModelError.
+// StoredColumns and ColumnsUnread, server facts, have no desired counterpart. An
+// invalid observation returns a schemaext.InvalidModelError.
 func (v *ObservedViewStorage) Desired() (*DesiredViewStorage, error) {
 	if err := ValidateObservedViewStorage(v); err != nil {
 		return nil, err
@@ -368,9 +373,13 @@ const viewStorageDefinition = `{"$id":"ptah.run/clickhouse/view-storage/v4","val
 	`"absent":"a materialized view stored with ENGINE = MergeTree ORDER BY tuple()"}`
 
 // ViewStorageCodecs returns the versioned codecs for a materialized view's
-// storage in both representations.
+// storage in both representations. The canonical form of an observation, which
+// a schema fingerprint hashes, is the same for every account that reads the
+// view: it holds the columns the inner table has and not whether the query gives
+// them, and a view with [DefaultInnerStorage] counts as one without a value,
+// whatever columns it has.
 func ViewStorageCodecs() []schemaext.Codec {
-	return []schemaext.Codec{
+	codecs := []schemaext.Codec{
 		valueCodec(&DesiredViewStorage{}, schemaext.Desired, json.RawMessage(viewStorageDefinition),
 			decodeDesiredViewStorage,
 			func(payload schemaext.Payload) error {
@@ -390,6 +399,34 @@ func ViewStorageCodecs() []schemaext.Codec {
 				return ValidateObservedViewStorage(v)
 			}),
 	}
+	observed := &codecs[1]
+	observed.Canonical = func(payload schemaext.Payload) (json.RawMessage, error) {
+		if v, ok := payload.(*ObservedViewStorage); ok {
+			payload = v.sharedByAccounts()
+		}
+		if payload == (*ObservedViewStorage)(nil) {
+			return json.RawMessage("null"), nil
+		}
+		return observed.Encode(payload)
+	}
+	return codecs
+}
+
+// sharedByAccounts is the part of the observation every account reads alike.
+// It is nil for a view with [DefaultInnerStorage]: a read attaches no value to
+// one whose query it knows to give the view's columns.
+func (v *ObservedViewStorage) sharedByAccounts() *ObservedViewStorage {
+	if v == nil || v.Inner == nil {
+		return v
+	}
+	if storedByDefault(*v.Inner) {
+		return nil
+	}
+	shared := *v
+	shared.Inner = cloneInner(v.Inner)
+	shared.StoredColumns = cmp.Or(v.StoredColumns, v.Inner.Columns)
+	shared.Inner.Columns, shared.ColumnsUnread = "", ""
+	return &shared
 }
 
 func decodeDesiredViewStorage(data json.RawMessage) (schemaext.Payload, error) {

@@ -75,15 +75,35 @@ func otherElement(element string) int {
 }
 
 // sameOtherElement compares an index by its parts, a missing GRANULARITY as the
-// 1 the server stores for it, and any other element by its tokens.
+// 1 the server stores for it, a constraint by its name and its condition, and a
+// projection by its tokens.
 func sameOtherElement(declared, held string) bool {
-	want, readWant := readListIndex(declared)
-	have, readHave := readListIndex(held)
-	if !readWant || !readHave {
-		return SameExpression(declared, held)
+	if want, readWant := readListIndex(declared); readWant {
+		have, readHave := readListIndex(held)
+		return readHave && want.name == have.name && sameValue(want.expression, have.expression) &&
+			SameExpression(want.indexType, have.indexType) && want.granularity == have.granularity
 	}
-	return want.name == have.name && sameValue(want.expression, have.expression) &&
-		SameExpression(want.indexType, have.indexType) && want.granularity == have.granularity
+	if want, readWant := readListConstraint(declared); readWant {
+		have, readHave := readListConstraint(held)
+		return readHave && want.name == have.name && want.kind == have.kind && sameValue(want.condition, have.condition)
+	}
+	return SameExpression(declared, held)
+}
+
+type listConstraint struct {
+	name, kind, condition string
+}
+
+// readListConstraint reads `CONSTRAINT <name> CHECK <condition>`, or ASSUME in
+// place of CHECK.
+func readListConstraint(element string) (listConstraint, bool) {
+	tokens := significant(element)
+	if otherElement(element) != 1 || len(tokens) < 4 {
+		return listConstraint{}, false
+	}
+	return listConstraint{
+		name: spelledName(tokens[1]), kind: strings.ToUpper(tokens[2].Value), condition: element[tokens[3].Start:],
+	}, true
 }
 
 type listIndex struct {
@@ -122,12 +142,10 @@ type listColumn struct {
 // of two tables: the name with its case, the type as [chtype.Canonical] writes
 // it, a codec by [SameCodec], a TTL by [SameColumnTTL], a comment as the text
 // it spells, and the value as an expression. A declared column without a type
-// takes the type of its value, which only the server knows.
+// is none the server holds: it takes the type of its value, which only the
+// server knows.
 func sameColumnElement(declared, held string) bool {
 	want, have := readListColumn(declared), readListColumn(held)
-	if want.columnType == "" && want.kind != "" {
-		want.columnType = have.columnType
-	}
 	return want.name == have.name &&
 		chtype.Canonical(want.columnType) == chtype.Canonical(have.columnType) &&
 		want.kind == have.kind && sameValue(want.value, have.value) &&
@@ -165,19 +183,18 @@ func sameValue(a, b string) bool {
 func spelledName(token lexer.Token) string { return expressionTokens(token.Value)[0] }
 
 // readListColumn reads `<name> [<type>] [NULL|NOT NULL]` and the clauses after
-// it, in any order.
+// it, in any order. NULL and NOT NULL can follow the value of the column too.
 func readListColumn(element string) listColumn {
 	tokens := significant(element)
 	if len(tokens) == 0 {
 		return listColumn{}
 	}
 	starts := columnClauses(tokens)
-	column := listColumn{name: spelledName(tokens[0]), columnType: statedType(element, tokens[1:starts[0]])}
+	stated, nullable := withoutNullability(tokens[1:starts[0]])
+	column := listColumn{name: spelledName(tokens[0]), columnType: textOf(element, stated)}
 	for i, start := range starts[:len(starts)-1] {
-		body := ""
-		if end := starts[i+1]; end > start+1 {
-			body = element[tokens[start+1].Start:tokens[end-1].End]
-		}
+		clause := tokens[start+1 : starts[i+1]]
+		body := textOf(element, clause)
 		switch word := strings.ToUpper(tokens[start].Value); word {
 		case "COMMENT":
 			column.comment = body
@@ -190,8 +207,13 @@ func readListColumn(element string) listColumn {
 		case "SETTINGS":
 			column.settings = body
 		default:
-			column.kind, column.value = word, body
+			value, valueNullable := withoutNullability(clause)
+			nullable = nullable || valueNullable
+			column.kind, column.value = word, textOf(element, value)
 		}
+	}
+	if nullable && column.columnType != "" {
+		column.columnType = "Nullable(" + column.columnType + ")"
 	}
 	if column.kind == "EPHEMERAL" && column.value == "" {
 		column.value = chcolumn.TypeDefault(column.columnType)
@@ -254,25 +276,30 @@ func endsOperand(token lexer.Token) bool {
 	return !slices.ContainsFunc([]string{"DEFAULT", "MATERIALIZED", "ALIAS", "AND", "OR", "NOT"}, token.MatchIdentifierValue)
 }
 
-// statedType is the type a column has with the words NULL and NOT NULL after
-// it: the server stores `String NULL` as Nullable(String).
-func statedType(element string, tokens []lexer.Token) string {
-	nullable := false
-	if last := len(tokens) - 1; last > 0 && tokens[last].MatchIdentifierValue("NULL") {
-		nullable = !tokens[last-1].MatchIdentifierValue("NOT")
-		tokens = tokens[:last]
-		if !nullable {
-			tokens = tokens[:last-1]
-		}
+// withoutNullability returns the tokens of a type or of a value without the
+// words NULL and NOT NULL after it, and whether they make the column nullable:
+// the server stores `String NULL` as Nullable(String). The words are part of the
+// value where they are all of it, and in IS NULL and IS NOT NULL.
+func withoutNullability(tokens []lexer.Token) ([]lexer.Token, bool) {
+	end := len(tokens) - 1
+	if end < 1 || !tokens[end].MatchIdentifierValue("NULL") {
+		return tokens, false
 	}
+	nullable := !tokens[end-1].MatchIdentifierValue("NOT")
+	if !nullable {
+		end--
+	}
+	if end == 0 || tokens[end-1].MatchIdentifierValue("IS") {
+		return tokens, false
+	}
+	return tokens[:end], nullable
+}
+
+func textOf(element string, tokens []lexer.Token) string {
 	if len(tokens) == 0 {
 		return ""
 	}
-	text := element[tokens[0].Start:tokens[len(tokens)-1].End]
-	if nullable {
-		return "Nullable(" + text + ")"
-	}
-	return text
+	return element[tokens[0].Start:tokens[len(tokens)-1].End]
 }
 
 func insideParentheses(text string) string {

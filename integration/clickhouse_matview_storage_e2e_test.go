@@ -415,7 +415,7 @@ func TestClickHouseViewWithoutAColumnListTakesTheTypesOfItsQueryE2E(t *testing.T
 			c.Assert(created.ExitCode, qt.Equals, 0, historyComment(created))
 			c.Assert(same.Stdout, qt.Equals, "No schema drift detected.\n", historyComment(same))
 			c.Assert(altered.ExitCode, qt.Equals, 0, historyComment(altered))
-			c.Assert(stale.Stderr, qt.Contains, "the view's query gives other columns than the database holds", historyComment(stale))
+			c.Assert(stale.Stderr, qt.Contains, "the server gives other columns for the view's query than the database holds", historyComment(stale))
 			c.Assert(replaced.ExitCode, qt.Equals, 0, historyComment(replaced))
 			c.Assert(after.Stdout, qt.Equals, "No schema drift detected.\n", historyComment(after))
 			c.Assert(catalogReadBack(c, url, []string{viewColumnTypes})[0][1], qt.Equals, "n Int64")
@@ -429,8 +429,8 @@ func TestClickHouseViewWithoutAColumnListTakesTheTypesOfItsQueryE2E(t *testing.T
 func TestClickHouseViewColumnListInTheSpellingOfTheAuthorE2E(t *testing.T) {
 	const source = "CREATE TABLE src (k UInt64, d DateTime) ENGINE = MergeTree ORDER BY k;\n" +
 		"CREATE MATERIALIZED VIEW mv (INDEX i k TYPE minmax, k BIGINT UNSIGNED codec(Delta, ZSTD), d DateTime TTL d + INTERVAL 1 DAY,\n" +
-		"  n Int32 NULL default 1 comment 'the author''s', s String DEFAULT CAST(k AS String), -- filled in\n" +
-		"  b UInt8 MATERIALIZED CASE WHEN k > 1 THEN 1 ELSE 2 END,\n) ENGINE = MergeTree ORDER BY k AS SELECT k, d FROM src;\n"
+		"  n Int32 default 1 NULL comment 'the author''s', s String DEFAULT CAST(k AS String), -- filled in\n" +
+		"  b UInt8 MATERIALIZED CASE WHEN k > 1 THEN 1 ELSE 2 END, constraint c check k>=0 AND k<>5,\n) ENGINE = MergeTree ORDER BY k AS SELECT k, d FROM src;\n"
 	for _, line := range storedViewLines {
 		t.Run(line.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -469,4 +469,86 @@ func TestClickHouseViewIsDescribedWithoutItsSourceE2E(t *testing.T) {
 			})
 		}
 	}
+}
+
+// ALTER TABLE on the table that holds a view's rows changes what the view
+// stores and leaves the view's own statement as it was. The description states
+// the columns of the table, so it creates the view with them. A file that
+// states no storage for a view with the default one makes no claim about them.
+func TestClickHouseViewIsDescribedWithTheColumnsOfItsAlteredTableE2E(t *testing.T) {
+	const silent = "CREATE TABLE src (k UInt64, d DateTime, settings UInt8, ttl String) ENGINE = MergeTree ORDER BY k;\n" +
+		"CREATE MATERIALIZED VIEW mv AS SELECT k, d, settings, ttl FROM src;\n"
+	for _, line := range storedViewLines {
+		t.Run(line.name, func(t *testing.T) {
+			c := qt.New(t)
+			url := viewWithRows(c, line.engine, "ENGINE = MergeTree ORDER BY tuple()", "ALTER TABLE %s ADD COLUMN extra Int32 DEFAULT 5, ADD INDEX i k TYPE minmax")
+			copied := createdDevDialectDatabase(c, dbtarget.URL(c, line.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			described, unstated := filepath.Join(c.TempDir(), "described.sql"), filepath.Join(c.TempDir(), "silent.sql")
+			c.Assert(os.WriteFile(unstated, []byte(silent), 0o600), qt.IsNil)
+
+			inspected := runPtahIn(c, "schema", "inspect", "--db-url", url, "--format", "sql")
+			c.Assert(os.WriteFile(described, []byte(inspected.Stdout), 0o600), qt.IsNil)
+			drift := runPtahIn(c, "schema", "drift", "--db-url", url, "--schema-file", described)
+			noClaim := runPtahIn(c, "schema", "drift", "--db-url", url, "--schema-file", unstated)
+			created := runPtahIn(c, "schema", "apply", "--db-url", copied, "--schema-file", described, "--auto-approve")
+			compared := runPtahIn(c, "schema", "drift", "--db-url", copied, "--schema-file", described)
+
+			c.Assert(inspected.Stdout, qt.Contains, "`extra` Int32 DEFAULT 5, INDEX i k TYPE minmax GRANULARITY 1) ENGINE = MergeTree ORDER BY tuple() AS", historyComment(inspected))
+			c.Assert(drift.Stdout, qt.Equals, "No schema drift detected.\n", historyComment(drift))
+			c.Assert(noClaim.Stdout, qt.Equals, "No schema drift detected.\n", historyComment(noClaim))
+			c.Assert(created.ExitCode, qt.Equals, 0, historyComment(created))
+			c.Assert(compared.Stdout, qt.Equals, "No schema drift detected.\n", historyComment(compared))
+		})
+	}
+}
+
+// The server tells an account which columns a query gives only where the
+// account may read the tables of the query. A plan saved by an account that may
+// not is applied by one that may: the views did not change between them. The
+// first account may read the catalog, as what else it is refused there is part
+// of the plan's fingerprint.
+func TestClickHouseSavedPlanIsAppliedByAnotherAccountE2E(t *testing.T) {
+	const source = "CREATE TABLE src (k UInt64, d DateTime) ENGINE = MergeTree ORDER BY k;\n" +
+		"CREATE MATERIALIZED VIEW mv AS SELECT k, d FROM src;\n" +
+		"CREATE MATERIALIZED VIEW keyed ENGINE = MergeTree ORDER BY k AS SELECT k, d FROM src;\n" +
+		"CREATE MATERIALIZED VIEW typed (k UInt64, last SimpleAggregateFunction(max, DateTime)) ENGINE = AggregatingMergeTree ORDER BY k AS SELECT k, max(d) AS last FROM src GROUP BY k;\n"
+	for _, line := range storedViewLines {
+		t.Run(line.name, func(t *testing.T) {
+			c := qt.New(t)
+			url := createdDevDialectDatabase(c, dbtarget.URL(c, line.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			conn := connectDevDialect(c, url)
+			limited := limitedUser(c, url, conn, "SHOW TABLES, SHOW COLUMNS ON "+conn.Info().Schema+".*", "SELECT ON system.*", "SHOW ACCESS ON *.*")
+			before, after, plan := filepath.Join(c.TempDir(), "before.sql"), filepath.Join(c.TempDir(), "after.sql"), filepath.Join(c.TempDir(), "plan.json")
+			c.Assert(os.WriteFile(before, []byte(source), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile(after, []byte(source+"CREATE TABLE added (id UInt64) ENGINE = MergeTree ORDER BY id;\n"), 0o600), qt.IsNil)
+
+			created := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", before, "--auto-approve")
+			planned := runPtahIn(c, "schema", "plan", "--db-url", limited, "--schema-file", after, "--save", "--output", plan)
+			applied := runPtahIn(c, "schema", "apply", "--db-url", url, "--plan", plan, "--auto-approve")
+
+			c.Assert(created.ExitCode, qt.Equals, 0, historyComment(created))
+			c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(catalogReadBack(c, url, []string{"SELECT name FROM system.tables WHERE database = currentDatabase() AND name = 'added'"}), qt.DeepEquals, [][]string{{"added"}})
+		})
+	}
+}
+
+// 24.10 refuses a statement whose subquery selects another analyzer than the
+// statement does, so the server says which columns such a query gives only when
+// it is asked with the same setting. 26.12 has no other analyzer, and stores
+// the setting as true whatever the query says.
+func TestClickHouseViewWhoseQuerySelectsTheAnalyzerE2E(t *testing.T) {
+	c := qt.New(t)
+	const source = "CREATE TABLE src (k UInt64) ENGINE = MergeTree ORDER BY k;\n" +
+		"CREATE MATERIALIZED VIEW mv ENGINE = MergeTree ORDER BY tuple() AS SELECT k FROM src SETTINGS allow_experimental_analyzer = 0;\n"
+	url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse2410), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	file := filepath.Join(c.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(file, []byte(source), 0o600), qt.IsNil)
+
+	applied := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", file, "--auto-approve")
+	drift := runPtahIn(c, "schema", "drift", "--db-url", url, "--schema-file", file)
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+	c.Assert(drift.Stdout, qt.Equals, "No schema drift detected.\n", historyComment(drift))
 }

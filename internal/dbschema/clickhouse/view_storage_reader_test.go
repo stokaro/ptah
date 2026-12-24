@@ -66,8 +66,7 @@ var storedViews = []struct {
 	{name: "altered", want: schemaext.Knowledge{State: schemaext.Complete},
 		statement: "CREATE MATERIALIZED VIEW analytics.altered (`c` UInt64) ENGINE = MergeTree ORDER BY tuple() SETTINGS index_granularity = 8192 AS SELECT c FROM analytics.src",
 		rows:      "(`c` UInt64) ENGINE = MergeTree ORDER BY tuple() TTL toDateTime(c) + toIntervalDay(30) SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1"},
-	{name: "widened", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
-		Reason: "the table that holds the view's rows has other columns than the view states"},
+	{name: "widened", want: schemaext.Knowledge{State: schemaext.Complete},
 		statement: "CREATE MATERIALIZED VIEW analytics.widened (`c` UInt64) ENGINE = MergeTree ORDER BY c AS SELECT c FROM analytics.src",
 		rows:      "(`c` UInt64, `extra` String) ENGINE = MergeTree ORDER BY c"},
 	{name: "typed", want: schemaext.Knowledge{State: schemaext.Complete},
@@ -81,10 +80,12 @@ var storedViews = []struct {
 		statement: "CREATE MATERIALIZED VIEW analytics.converted (`c` UInt64, `n` Int32 CODEC(ZSTD(3))) ENGINE = MergeTree ORDER BY tuple() SETTINGS index_granularity = 8192 " +
 			"AS SELECT c, count() AS n FROM analytics.src GROUP BY c"},
 	// The default storage, whose table was changed after the view was created.
-	{name: "recast", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
-		Reason: "the table that holds the view's rows has other columns than the view states"},
+	{name: "recast", want: schemaext.Knowledge{State: schemaext.Complete},
 		statement: "CREATE MATERIALIZED VIEW analytics.recast (`c` UInt64) ENGINE = MergeTree ORDER BY tuple() AS SELECT c FROM analytics.src",
 		rows:      "(`c` Decimal(20, 2)) ENGINE = MergeTree ORDER BY tuple()"},
+	{name: "old_analyzer", want: schemaext.Knowledge{State: schemaext.Complete},
+		statement: "CREATE MATERIALIZED VIEW analytics.old_analyzer (`c` UInt64) ENGINE = MergeTree ORDER BY tuple() " +
+			"AS SELECT c FROM analytics.src SETTINGS max_threads = 1, allow_experimental_analyzer = 0"},
 	{name: "plain_orphaned", want: schemaext.Knowledge{State: schemaext.Complete},
 		statement: "CREATE MATERIALIZED VIEW analytics.plain_orphaned (`c` UInt64) ENGINE = MergeTree ORDER BY tuple() AS SELECT c FROM analytics.gone"},
 	{name: "orphaned", want: schemaext.Knowledge{State: schemaext.Complete},
@@ -118,11 +119,12 @@ var storedViews = []struct {
 // givenColumns are the columns the server answers DESCRIBE with, for each query
 // of storedViews it can resolve.
 var givenColumns = map[string][][]driver.Value{
-	"SELECT c FROM analytics.src":                          {{"c", "UInt64"}},
-	"SELECT c, 1 AS v FROM analytics.src":                  {{"c", "UInt64"}, {"v", "UInt64"}},
-	"SELECT c, count() AS n FROM analytics.src GROUP BY c": {{"c", "UInt64"}, {"n", "UInt64"}},
-	"SELECT comment FROM analytics.src":                    {{"comment", "String"}},
-	"SELECT k FROM analytics.src":                          {{"k", "UInt64"}},
+	"SELECT c FROM analytics.src\n)":                          {{"c", "UInt64"}},
+	"SELECT c, 1 AS v FROM analytics.src\n)":                  {{"c", "UInt64"}, {"v", "UInt64"}},
+	"SELECT c, count() AS n FROM analytics.src GROUP BY c\n)": {{"c", "UInt64"}, {"n", "UInt64"}},
+	"SELECT comment FROM analytics.src\n)":                    {{"comment", "String"}},
+	"SELECT k FROM analytics.src\n)":                          {{"k", "UInt64"}},
+	"SELECT c FROM analytics.src SETTINGS max_threads = 1, allow_experimental_analyzer = 0\n) SETTINGS allow_experimental_analyzer = 0": {{"c", "UInt64"}},
 }
 
 // describedQuery answers DESCRIBE of a query as the server does: with the
@@ -132,7 +134,7 @@ func describedQuery(query string) (dbtest.QueryResult, bool, error) {
 	if !found {
 		return dbtest.QueryResult{}, false, nil
 	}
-	columns, known := givenColumns[strings.TrimSuffix(described, "\n)")]
+	columns, known := givenColumns[described]
 	if !known {
 		return dbtest.QueryResult{}, true, &clickhousedriver.Exception{Code: 60, Message: "Unknown table expression identifier 'analytics.gone'"}
 	}
@@ -172,9 +174,9 @@ func storedViewsQuery(query string, args []driver.NamedValue) (dbtest.QueryResul
 
 // A materialized view whose storage clause the read cannot take apart is
 // recorded as a view whose storage it could not describe, with the reason, so
-// nothing reads it as the default storage. So is a view whose rows are in a
-// table with other columns. Every other view is described: the value it
-// carries, or its absence for the default storage, is what the server stores.
+// nothing reads it as the default storage. Every other view is described: the
+// value it carries, or its absence for the default storage, is what the server
+// stores.
 func TestReadSchemaRecordsUndescribedViewStorage(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.OpenOneConnection(t, storedViewsQuery)
@@ -203,10 +205,13 @@ func TestReadSchemaRecordsUndescribedViewStorage(t *testing.T) {
 // A view that keeps its rows in a table of its own carries the clause the
 // server stores for that table now, with the sorting key as the primary key
 // where the clause names none, and a view with the default storage carries
-// nothing. Beside the clause stands the column list the server stores, and the
+// nothing. Beside the clause stands the column list of that table, and the
 // clause carries it too where the query does not give the same columns, or where
 // the server did not say, with its answer. A view with the default storage
 // carries a value there too.
+//
+// A query that selects the analyzer is asked about in a statement that selects
+// it as well, which 24.10 and 26.3 require.
 func TestReadSchemaReadsTheViewStorage(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.OpenOneConnection(t, storedViewsQuery)
@@ -229,8 +234,13 @@ func TestReadSchemaReadsTheViewStorage(t *testing.T) {
 		{view: "described"},
 		{view: "no_settings"},
 		{view: "unreadable"},
-		{view: "widened"},
-		{view: "recast"},
+		{view: "widened", want: &chschema.ObservedViewStorage{StoredColumns: "`c` UInt64, `extra` String", Inner: &chschema.InnerStorage{
+			Columns: "`c` UInt64, `extra` String", Engine: "MergeTree", OrderBy: "c", PrimaryKey: "c",
+		}}},
+		{view: "recast", want: &chschema.ObservedViewStorage{StoredColumns: "`c` Decimal(20, 2)", Inner: &chschema.InnerStorage{
+			Columns: "`c` Decimal(20, 2)", Engine: "MergeTree", OrderBy: "tuple()", PrimaryKey: "tuple()",
+		}}},
+		{view: "old_analyzer"},
 		{view: "orphaned", want: &chschema.ObservedViewStorage{
 			StoredColumns: "`c` UInt64", ColumnsUnread: "Unknown table expression identifier 'analytics.gone'",
 			Inner: &chschema.InnerStorage{Columns: "`c` UInt64", Engine: "MergeTree", OrderBy: "c", PrimaryKey: "c"},

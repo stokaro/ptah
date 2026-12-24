@@ -161,7 +161,7 @@ func columnListAdvice(desired *chschema.InnerStorage, current *chschema.Observed
 		return "the source states no column list, and the server did not say whether the view's query gives the columns the database holds, " +
 			"so state their list in the source: " + current.ColumnsUnread
 	case desired.Columns == "":
-		return "the view's query gives other columns than the database holds, so state their list in the source to keep them"
+		return "the server gives other columns for the view's query than the database holds, so state their list in the source to keep them"
 	case current.StoredColumns == "":
 		// The read reports a value for a view with the default storage only
 		// where the query may give other columns.

@@ -254,3 +254,76 @@ func TestObservedFingerprintBindsWhetherATableHoldsRows(t *testing.T) {
 		})
 	}
 }
+
+// viewStoredAs is a schema with one materialized view, and storage as the
+// observation of where the view keeps its rows.
+func viewStoredAs(storage ...schemaext.Value) *catalog.Database {
+	return &catalog.Database{MatViews: []catalog.MaterializedView{{
+		Name: "daily", Body: "SELECT day FROM events", Facets: must.Must(schemaext.NewFacets(storage...)),
+	}}}
+}
+
+// aggregated is the storage of a view with the columns list, as the server
+// answers one account.
+func aggregated(list, stated, unread string) *chschema.ObservedViewStorage {
+	return &chschema.ObservedViewStorage{StoredColumns: list, ColumnsUnread: unread, Inner: &chschema.InnerStorage{
+		Columns: stated, Engine: "AggregatingMergeTree", OrderBy: "day", PrimaryKey: "day",
+	}}
+}
+
+// plainlyStored is aggregated for a view with the default storage.
+func plainlyStored(list, stated, unread string) *chschema.ObservedViewStorage {
+	return &chschema.ObservedViewStorage{StoredColumns: list, ColumnsUnread: unread, Inner: &chschema.InnerStorage{
+		Columns: stated, Engine: "MergeTree", OrderBy: "tuple()", PrimaryKey: "tuple()",
+	}}
+}
+
+// ClickHouse tells an account which columns a view's query gives only where the
+// account may read what the query reads, and names the account in a refusal. A
+// saved plan made by one account is applied by another, so what they are told
+// is no part of the fingerprint.
+func TestObservedFingerprintIsOneForEveryAccountThatReadsAView(t *testing.T) {
+	runtime := must.Must(builtin.New())
+	const list = "`day` Date"
+	for _, test := range []struct {
+		name        string
+		read, other *catalog.Database
+	}{
+		{"an engine of its own, told and refused", viewStoredAs(aggregated(list, "", "")), viewStoredAs(aggregated(list, list, "alice: Not enough privileges"))},
+		{"two accounts refused", viewStoredAs(aggregated(list, list, "alice: Not enough privileges")), viewStoredAs(aggregated(list, list, "bob: Not enough privileges"))},
+		{"the default storage, told and refused", viewStoredAs(), viewStoredAs(plainlyStored(list, list, "alice: Not enough privileges"))},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, err := schemafingerprint.Observed(t.Context(), runtime, test.read)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(must.Must(schemafingerprint.Observed(t.Context(), runtime, test.other)), qt.Equals, got)
+		})
+	}
+}
+
+// The columns and the engine a view stores its rows with are part of the
+// schema, whichever account reads them.
+func TestObservedFingerprintBindsTheStorageOfAView(t *testing.T) {
+	runtime := must.Must(builtin.New())
+	read := aggregated("`day` Date", "", "")
+	for _, test := range []struct {
+		name  string
+		other *catalog.Database
+	}{
+		{"other columns", viewStoredAs(aggregated("`day` DateTime", "", ""))},
+		{"another engine", viewStoredAs(plainlyStored("`day` Date", "", ""))},
+		{"a target table", viewStoredAs(&chschema.ObservedViewStorage{ViewTarget: chschema.ViewTarget{Table: "days"}})},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, err := schemafingerprint.Observed(t.Context(), runtime, viewStoredAs(read))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(must.Must(schemafingerprint.Observed(t.Context(), runtime, test.other)), qt.Not(qt.Equals), got)
+		})
+	}
+}

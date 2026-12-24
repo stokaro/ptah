@@ -2736,8 +2736,9 @@ before adopting them:
 - A changed query empties a view that has the default storage. The drop takes
   the inner storage table and every row the view had accumulated, and the
   replacement omits `POPULATE`, so the view starts empty again and refills only
-  from new inserts. It has the columns the file states, or the ones the new query
-  gives. A view that
+  from new inserts. It has the columns the file states. If the file states none,
+  it has the ones the new query gives, and not the types, codecs or indexes that
+  the old view had. A view that
   [states its own storage](#a-view-that-keeps-its-own-rows) is not replaced:
   Ptah refuses the change. A view with `TO` loses no rows.
   ClickHouse does have `ALTER TABLE <view> MODIFY QUERY`, which keeps the stored
@@ -2811,16 +2812,19 @@ keep the date of one of the merged rows.
 
 State the list only where it differs from what the query gives. A list without
 `ENGINE` after it is refused, and so is `PRIMARY KEY` inside the list: state it
-after the engine. The server stores a `Nested` column as one array for each
-part, so state those arrays.
+after the engine. State a type for each column. The server stores a `Nested`
+column as one array for each part, so state those arrays, and state a projection
+the way the server writes it.
 
 A file that leaves the storage out makes no claim about it: a new view is
 created with `ENGINE = MergeTree ORDER BY tuple()`, and a view the database
-already holds keeps its storage. Go annotations, YAML and HCL cannot state a
-view's storage, so they work the same way.
+already holds keeps its storage and its columns until a changed query replaces
+it. Go annotations, YAML and HCL cannot state a view's storage, so they work the
+same way.
 
-The read takes the clause from the inner table, so it includes a `TTL` or a
-setting that `ALTER TABLE` gave that table later. `schema inspect --format sql`,
+The read takes the clause and the columns from the inner table, so they include
+a `TTL`, a setting, a column or an index that `ALTER TABLE` gave that table
+later. `schema inspect --format sql`,
 `ptah db read` and a checkpoint write it back, so the description reads back
 with nothing to plan:
 
@@ -2839,9 +2843,11 @@ and the view keeps the old one. A file that states the storage without a list is
 then reported. State the list to keep the old types. To take the new ones,
 replace the view.
 
-The server gives no answer when the account may not read the tables of the query,
-or when one of them is gone. The description then carries the list, and a file
-that states the storage without a list is reported.
+In some cases the server gives no answer: the account may not read the tables of
+the query, one of them is gone, or a limit of the session stops the question.
+The description then carries the list, and a file that states the storage without
+a list is reported. For a `WITH RECURSIVE` query, 24.10 and 26.3 can answer with
+another type than they store. State the list for such a view too.
 
 Two views compare by the rules that compare the storage of two tables, so a
 setting the server adds is no difference. Column lists compare the way the

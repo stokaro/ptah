@@ -1,6 +1,7 @@
 package clickhouse
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -63,7 +64,7 @@ func (r *Reader) viewStorages(ctx context.Context, dbName string, views []catalo
 		storage, reason := readViewStorage(stored[i].statement, tables.rows[view.Name], dbName)
 		if reason == "" {
 			var err error
-			if storage, reason, err = r.withColumns(ctx, storage, stored[i], tables.rows[view.Name]); err != nil {
+			if storage, err = r.withColumns(ctx, storage, stored[i], tables.rows[view.Name]); err != nil {
 				return nil, nil, fmt.Errorf("materialized view %q: %w", view.Name, err)
 			}
 		}
@@ -92,11 +93,12 @@ type storedView struct {
 	statement, query string
 }
 
-// withColumns returns the storage of a view with the column list the server
-// stores for it, and with that list as part of the clause that creates the view
-// unless the query gives the same columns. storage is what [readViewStorage]
-// read, and rows is the statement of the table that holds the rows. A view with
-// a TO target is returned as it is, and so is a view with
+// withColumns returns the storage of a view with the column list of the table
+// that holds its rows, and with that list as part of the clause that creates the
+// view unless the query gives the same columns. storage is what
+// [readViewStorage] read, and rows is the statement of the table, which is empty
+// where the read did not find it; the list is then the one in the view's
+// statement. A view with a TO target is returned as it is, and so is a view with
 // [chschema.DefaultInnerStorage], for which storage is nil, whose query gives
 // its columns.
 //
@@ -108,30 +110,27 @@ type storedView struct {
 // the merged rows, and the DateTime that max(d) gives keeps the value of one of
 // them. A codec, a default, a skipping index and a TTL are stated in the list
 // alone too. The two also differ after a change of a table the query reads,
-// which changes what the query gives and leaves the view's columns as they are.
+// which changes what the query gives and leaves the view's columns as they are,
+// and after an ALTER of the table that holds the rows. Measured on 24.10, 26.3
+// and 26.12, such an ALTER can add, drop and change a column, the view's
+// statement stays as it was, and an insert fills the columns the table has.
 //
 // A description with the list creates the view whatever the query gives, so a
 // server that does not say what the query gives leaves the list in it, and its
 // exception is recorded. Any other failure is an error.
-func (r *Reader) withColumns(ctx context.Context, storage *chschema.ObservedViewStorage, view storedView, rows string) (*chschema.ObservedViewStorage, string, error) {
+func (r *Reader) withColumns(ctx context.Context, storage *chschema.ObservedViewStorage, view storedView, rows string) (*chschema.ObservedViewStorage, error) {
 	if storage != nil && storage.Inner == nil {
-		return storage, "", nil
+		return storage, nil
 	}
-	list := storedColumns(view.statement)
-	stated := columnElements(list)
-	// The table of a view with the default storage may be one the read did not
-	// find.
-	if held := columnElements(storedColumns(rows)); rows != "" && !slices.EqualFunc(stated, held, slices.Equal[[]string]) {
-		return nil, "the table that holds the view's rows has other columns than the view states", nil
-	}
+	list := cmp.Or(storedColumns(rows), storedColumns(view.statement))
 	given, err := r.queryColumns(ctx, view.query)
 	exception, refused := errors.AsType[*clickhousedriver.Exception](err)
 	if err != nil && !refused {
-		return nil, "", fmt.Errorf("read the columns the query gives: %w", err)
+		return nil, fmt.Errorf("read the columns the query gives: %w", err)
 	}
-	repeated := list == "" || !refused && slices.EqualFunc(stated, given, slices.Equal[[]string])
+	repeated := list == "" || !refused && slices.EqualFunc(columnElements(list), given, slices.Equal[[]string])
 	if storage == nil && repeated {
-		return nil, "", nil
+		return nil, nil
 	}
 	if storage == nil {
 		storage = &chschema.ObservedViewStorage{Inner: new(chschema.DefaultInnerStorage())}
@@ -143,7 +142,7 @@ func (r *Reader) withColumns(ctx context.Context, storage *chschema.ObservedView
 	if refused {
 		storage.ColumnsUnread = strings.ToValidUTF8(exception.Message, "\uFFFD")
 	}
-	return storage, "", nil
+	return storage, nil
 }
 
 // queryColumns returns the name and the type of each column a query gives, as
@@ -155,8 +154,13 @@ func (r *Reader) withColumns(ctx context.Context, storage *chschema.ObservedView
 // DESCRIBE of the query as a subquery runs it, over every row it reads, and on
 // 24.10 gives Nullable(UInt64) for `(SELECT max(id) FROM src)`, which a view
 // stores as UInt64.
+//
+// A recursive query is the exception. For the column k of `WITH RECURSIVE t AS
+// (SELECT 1 AS k UNION ALL SELECT k + 1 FROM t WHERE k < 5)`, 24.10 and 26.3
+// store UInt16 and answer UInt8, here and in a SELECT, so the read takes such a
+// view for one with a list. 26.12 stores and answers UInt64.
 func (r *Reader) queryColumns(ctx context.Context, query string) ([][]string, error) {
-	rows, err := r.db.QueryContext(ctx, "DESCRIBE TABLE view("+query+"\n)")
+	rows, err := r.db.QueryContext(ctx, "DESCRIBE TABLE view("+query+"\n)"+analyzerSetting(query))
 	if err != nil {
 		return nil, err
 	}
@@ -185,6 +189,22 @@ func (r *Reader) queryColumns(ctx context.Context, query string) ([][]string, er
 		columns = append(columns, append([]string{values[0]}, columnTokens(chengine.Tokens(values[1]))...))
 	}
 	return columns, rows.Err()
+}
+
+// analyzerSetting returns the SETTINGS clause that asks about query with the
+// analyzer query selects, and "" for one that selects none. 24.10 and 26.3
+// refuse a statement whose subquery changes the setting, with INCORRECT_QUERY,
+// unless the statement states it too. No other setting is repeated: a session
+// with readonly = 1 may read a query that states one, and may not state it.
+func analyzerSetting(query string) string {
+	tokens := chengine.Tokens(query)
+	for i := range len(tokens) - 2 {
+		named := tokens[i].MatchIdentifierValue("allow_experimental_analyzer") || tokens[i].MatchIdentifierValue("enable_analyzer")
+		if named && i > 0 && (tokens[i-1].MatchIdentifierValue("SETTINGS") || tokens[i-1].MatchOperatorValue(",")) && tokens[i+1].MatchOperatorValue("=") {
+			return " SETTINGS " + tokens[i].Value + " = " + tokens[i+2].Value
+		}
+	}
+	return ""
 }
 
 // storedColumns returns the column list a stored statement states in front of
