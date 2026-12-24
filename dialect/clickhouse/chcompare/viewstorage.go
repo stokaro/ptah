@@ -29,7 +29,8 @@ import (
 // complete, adopts the storage the database holds, so a replacement of the view
 // creates it again with that storage. Any other difference is undecided:
 // ClickHouse changes no view's storage in place, and Ptah does not replace a
-// view to move its rows. Measured on 26.11, ALTER TABLE mv MODIFY TO dst is
+// view to move its rows. A column list the source states for a view that stores
+// the same columns is no difference, whether or not the view's query gives them. Measured on 26.11, ALTER TABLE mv MODIFY TO dst is
 // answered Code: 62, Syntax error, and MODIFY offers no storage clause. A view
 // only one side holds compares as nothing here: creation and removal belong to
 // the common view. The zero value is ready for concurrent use without database
@@ -110,7 +111,13 @@ func compareViewStorage(request schemaext.FacetComparisonRequest, subject object
 	if !held {
 		current = &chschema.ObservedViewStorage{Inner: new(chschema.DefaultInnerStorage())}
 	}
-	if reason := storageDifference(desired, current, refreshSchema(request, subject)); reason != "" {
+	reason := storageDifference(desired, current, refreshSchema(request, subject))
+	if reason != "" && !held && desired.Inner != nil && desired.Inner.Columns != "" {
+		// The read reports a value for a view with the default storage only
+		// where the view states columns of its own.
+		reason += "; the database holds the columns the view's query gives, so leave the column list out of the source if it repeats them"
+	}
+	if reason != "" {
 		result.Undecided = append(result.Undecided, schemaext.UndecidedChange{
 			Kind: chschema.ViewStorageKind, Subject: subject, Reason: reason,
 		})

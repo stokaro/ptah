@@ -6,6 +6,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/chkey"
 )
 
 // ValidateMaterializedViewFacets checks the materialized view values this
@@ -58,7 +59,8 @@ func declaredViewStorage(facets schemaext.Facets) (*chschema.DesiredViewStorage,
 // creates a table from it. Two checks of a table are left to the server, which
 // refuses the statement: whether a key element is Nullable, and whether a TTL
 // covers a key column, both of which take the types of columns that a view
-// states only through its query.
+// states only through its query. A column list the view states is written as it
+// is, in front of the engine.
 func (r *Renderer) viewStorageClause(view string, facets schemaext.Facets) (string, error) {
 	storage, err := declaredViewStorage(facets)
 	if err != nil {
@@ -83,6 +85,9 @@ func (r *Renderer) viewStorageClause(view string, facets schemaext.Facets) (stri
 		return "", fmt.Errorf("clickhouse: %s uses engine %s which requires ORDER BY", owner, spec.engine)
 	}
 	if err := r.validateEngineSpec(owner, spec); err != nil {
+		return "", err
+	}
+	if err := chkey.RefuseQuotedNot(r.caps, "the column list of "+owner, inner.Columns); err != nil {
 		return "", err
 	}
 	return inner.Clause(), nil

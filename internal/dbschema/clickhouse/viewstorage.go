@@ -61,9 +61,9 @@ func (r *Reader) viewStorages(ctx context.Context, dbName string, views []catalo
 	var limits []schemaext.SubjectCoverage
 	for i, view := range views {
 		storage, reason := readViewStorage(stored[i].statement, tables.rows[view.Name], dbName)
-		if storage != nil && storage.Inner != nil {
+		if reason == "" {
 			var err error
-			if reason, err = r.statedColumns(ctx, stored[i], tables.rows[view.Name]); err != nil {
+			if storage, reason, err = r.withColumns(ctx, storage, stored[i], tables.rows[view.Name]); err != nil {
 				return nil, nil, fmt.Errorf("materialized view %q: %w", view.Name, err)
 			}
 		}
@@ -92,56 +92,66 @@ type storedView struct {
 	statement, query string
 }
 
-// statedColumns says which column of a view that keeps its own rows the view's
-// query does not give, and is empty where the query gives every one as the view
-// stores it. rows is the statement of the table that holds the rows.
+// withColumns returns the storage of a view with the column list the server
+// stores for it, and with that list as the one the view states where the query
+// does not give the same columns. storage is what [readViewStorage] read, and
+// rows is the statement of the table that holds the rows. A view with a TO
+// target is returned as it is.
 //
 // The server writes a column list into every stored statement, whether or not
-// the author did, and Ptah models none, so a description of the view creates it
-// with the columns its query gives. Where the author stated others, the two
-// store different rows: under AggregatingMergeTree, a column stated as
-// SimpleAggregateFunction(max, DateTime) keeps the maximum of the merged rows,
-// and the DateTime that max(d) gives keeps the value of one of them. A codec, a
-// default, a skipping index and a TTL are stated in the list alone too.
+// the author did. A description that leaves the list out creates the view with
+// the columns its query gives, so it has to carry the list where the two
+// differ, or the view stores different rows: under AggregatingMergeTree, a
+// column stated as SimpleAggregateFunction(max, DateTime) keeps the maximum of
+// the merged rows, and the DateTime that max(d) gives keeps the value of one of
+// them. A codec, a default, a skipping index and a TTL are stated in the list
+// alone too.
 //
 // The server says what the query gives: it answers DESCRIBE of the query from
 // the types of what the query reads, without running it. An exception of the
 // server, such as for a table the query reads and the database no longer has,
 // is a reason; any other failure is an error.
-func (r *Reader) statedColumns(ctx context.Context, view storedView, rows string) (string, error) {
-	stated := columnElements(storedColumns(view.statement))
-	if held := columnElements(storedColumns(rows)); !slices.EqualFunc(stated, held, columnElement.equal) {
-		return "the table that holds the view's rows has other columns than the view states", nil
+//
+// A view with [chschema.DefaultInnerStorage], for which storage is nil, gets a
+// value only where it states columns of its own. An exception leaves such a
+// view without one: an account that may not read what the query reads would
+// otherwise report every view of the database undecided.
+func (r *Reader) withColumns(ctx context.Context, storage *chschema.ObservedViewStorage, view storedView, rows string) (*chschema.ObservedViewStorage, string, error) {
+	if storage != nil && storage.Inner == nil {
+		return storage, "", nil
+	}
+	list := storedColumns(view.statement)
+	stated := columnElements(list)
+	if held := columnElements(storedColumns(rows)); storage != nil && !slices.EqualFunc(stated, held, slices.Equal[[]string]) {
+		return nil, "the table that holds the view's rows has other columns than the view states", nil
 	}
 	given, err := r.queryColumns(ctx, view.query)
 	if exception, ok := errors.AsType[*clickhousedriver.Exception](err); ok {
-		return "the columns the view's query gives could not be read, so the view may state others: " + exception.Message, nil
+		if storage == nil {
+			return nil, "", nil
+		}
+		return nil, "the columns the view's query gives could not be read, so the view may state others: " + exception.Message, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read the columns the query gives: %w", err)
+		return nil, "", fmt.Errorf("read the columns the query gives: %w", err)
 	}
-	for i, element := range stated {
-		if i >= len(given) || !element.equal(given[i]) {
-			return fmt.Sprintf("the view's column list states %s, which its query does not give and Ptah does not model", element.text), nil
-		}
+	repeated := list == "" || slices.EqualFunc(stated, given, slices.Equal[[]string])
+	switch {
+	case storage == nil && repeated:
+		return nil, "", nil
+	case storage == nil:
+		storage = &chschema.ObservedViewStorage{Inner: new(chschema.DefaultInnerStorage())}
 	}
-	return "", nil
-}
-
-// columnElement is one element of a column list: its text, and the tokens it
-// is compared by, which know no spaces and no quotes around a name.
-type columnElement struct {
-	text   string
-	tokens []string
-}
-
-func (e columnElement) equal(other columnElement) bool {
-	return slices.Equal(e.tokens, other.tokens)
+	storage.StoredColumns = list
+	if !repeated {
+		storage.Inner.Columns = list
+	}
+	return storage, "", nil
 }
 
 // queryColumns returns the name and the type of each column a query gives, as
-// the elements of a column list.
-func (r *Reader) queryColumns(ctx context.Context, query string) ([]columnElement, error) {
+// [columnElements] returns the elements of a column list.
+func (r *Reader) queryColumns(ctx context.Context, query string) ([][]string, error) {
 	rows, err := r.db.QueryContext(ctx, "DESCRIBE TABLE ("+query+"\n)")
 	if err != nil {
 		return nil, err
@@ -157,15 +167,12 @@ func (r *Reader) queryColumns(ctx context.Context, query string) ([]columnElemen
 	for i := range targets {
 		targets[i] = &values[i]
 	}
-	var columns []columnElement
+	var columns [][]string
 	for rows.Next() {
 		if err := rows.Scan(targets...); err != nil {
 			return nil, err
 		}
-		columns = append(columns, columnElement{
-			text:   values[0] + " " + values[1],
-			tokens: append([]string{values[0]}, columnTokens(chengine.Tokens(values[1]))...),
-		})
+		columns = append(columns, append([]string{values[0]}, columnTokens(chengine.Tokens(values[1]))...))
 	}
 	return columns, rows.Err()
 }
@@ -185,16 +192,18 @@ func storedColumns(statement string) string {
 		case token.MatchOperatorValue(")"):
 			depth--
 		case depth == 0 && i > 0 && tokens[i-1].MatchOperatorValue(")") && token.MatchIdentifierValue("ENGINE"):
-			return statement[open:tokens[i-1].Start]
+			return strings.TrimSpace(statement[open:tokens[i-1].Start])
 		}
 	}
 	return ""
 }
 
-// columnElements splits a column list at the commas outside parentheses.
-func columnElements(list string) []columnElement {
+// columnElements splits a column list at the commas outside parentheses. Each
+// element is the text of its tokens, which know no spaces and no quotes around
+// a name.
+func columnElements(list string) [][]string {
 	tokens := chengine.Tokens(list)
-	var elements []columnElement
+	var elements [][]string
 	depth, first := 0, 0
 	for i, token := range tokens {
 		switch {
@@ -204,9 +213,7 @@ func columnElements(list string) []columnElement {
 			depth--
 		}
 		if last := i == len(tokens)-1; last || depth == 0 && tokens[i+1].MatchOperatorValue(",") {
-			elements = append(elements, columnElement{
-				text: list[tokens[first].Start:token.End], tokens: columnTokens(tokens[first : i+1]),
-			})
+			elements = append(elements, columnTokens(tokens[first:i+1]))
 			first = i + 2
 		}
 	}

@@ -270,11 +270,8 @@ func viewWithRows(c *qt.C, engine dbtarget.Engine, storage, alter string) string
 		"CREATE TABLE src (k UInt64, d DateTime, settings UInt8, ttl String) ENGINE = MergeTree ORDER BY k",
 		"CREATE MATERIALIZED VIEW mv " + storage + " AS SELECT k, d, settings, ttl FROM src",
 	}
+	execEach(c, url, statements...)
 	conn := connectDevDialect(c, url)
-	for _, statement := range statements {
-		_, err := conn.ExecContext(c.Context(), statement)
-		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
-	}
 	rows := catalogReadBack(c, url, []string{"SELECT name FROM system.tables WHERE database = currentDatabase() AND startsWith(name, '.inner')"})[0]
 	c.Assert(rows, qt.HasLen, 1)
 	_, err := conn.ExecContext(c.Context(), cmp.Or(strings.ReplaceAll(alter, "%s", "`"+rows[0]+"`"), "SELECT 1"))
@@ -284,42 +281,90 @@ func viewWithRows(c *qt.C, engine dbtarget.Engine, storage, alter string) string
 	return url
 }
 
+// viewsWithColumns are views that state columns their query does not give, one
+// with an engine of its own and one with the engine of a view created without
+// a storage clause. merged reads what the view holds after two inserts of the
+// key 1, dated 2030 and then 2031, and a merge.
+var viewsWithColumns = []struct {
+	name, storage, query string
+	inspected            string
+	merged               string
+	want                 [][]string
+}{
+	{
+		name:      "an aggregating engine",
+		storage:   "(k UInt64, last SimpleAggregateFunction(max, DateTime)) ENGINE = AggregatingMergeTree ORDER BY k",
+		query:     "SELECT k, max(d) AS last FROM src GROUP BY k",
+		inspected: "CREATE MATERIALIZED VIEW `mv` (`k` UInt64, `last` SimpleAggregateFunction(max, DateTime)) ENGINE = AggregatingMergeTree ORDER BY k SETTINGS index_granularity = 8192 AS",
+		merged:    "SELECT toString(toYear(last)) FROM mv",
+		want:      [][]string{{"2031"}},
+	},
+	{
+		name:      "the default engine",
+		storage:   "(k UInt64, n Int32 CODEC(ZSTD(3))) ENGINE = MergeTree ORDER BY tuple()",
+		query:     "SELECT k, count() AS n FROM src GROUP BY k",
+		inspected: "CREATE MATERIALIZED VIEW `mv` (`k` UInt64, `n` Int32 CODEC(ZSTD(3))) ENGINE = MergeTree ORDER BY tuple() AS",
+		merged:    "SELECT concat(toTypeName(n), ' ', toString(n)) FROM mv",
+		want:      [][]string{{"Int32 1", "Int32 1"}},
+	},
+}
+
 // A view may state columns its query does not give, and under an aggregating
-// engine their types decide which value a merge keeps. Ptah models no column
-// list, so it says that it did not capture one, and neither replaces the view
-// nor writes it into a checkpoint: the view would be created with the types of
-// the query, and a merge would keep the wrong value.
-func TestClickHouseViewWithColumnsOfItsOwnIsNotDescribedE2E(t *testing.T) {
-	const storage = "(k UInt64, last SimpleAggregateFunction(max, DateTime)) ENGINE = AggregatingMergeTree ORDER BY k"
-	const stated = "the view's column list states `last` SimpleAggregateFunction(max, DateTime), which its query does not give and Ptah does not model"
+// engine their types decide which value a merge keeps. The description of the
+// view carries the list, so a view created from it, by an apply or by a
+// checkpoint, stores what the first one stores. Created with the types of the
+// query instead, the aggregating view keeps the date of the first insert.
+//
+// A file that leaves the list out states other columns, and a changed query
+// would drop the rows, so the first is reported and the second is refused.
+func TestClickHouseViewKeepsColumnsOfItsOwnE2E(t *testing.T) {
 	for _, line := range storedViewLines {
-		t.Run(line.name, func(t *testing.T) {
-			c := qt.New(t)
-			url := createdDevDialectDatabase(c, dbtarget.URL(c, line.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
-			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, line.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
-			history := []string{
-				"CREATE TABLE src (k UInt64, d DateTime) ENGINE = MergeTree ORDER BY k",
-				"CREATE MATERIALIZED VIEW mv " + storage + " AS SELECT k, max(d) AS last FROM src GROUP BY k",
-			}
-			for _, statement := range history {
-				_, err := connectDevDialect(c, url).ExecContext(c.Context(), statement)
-				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
-			}
+		for _, test := range viewsWithColumns {
+			t.Run(line.name+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				database := func() string {
+					return createdDevDialectDatabase(c, dbtarget.URL(c, line.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+				}
+				source, copied := database(), database()
+				history := []string{
+					"CREATE TABLE src (k UInt64, d DateTime) ENGINE = MergeTree ORDER BY k",
+					"CREATE MATERIALIZED VIEW mv " + test.storage + " AS " + test.query,
+				}
+				execEach(c, source, history...)
+				file := func(name, text string) string {
+					path := filepath.Join(c.TempDir(), name)
+					c.Assert(os.WriteFile(path, []byte(text), 0o600), qt.IsNil)
+					return path
+				}
 
-			inspected := runPtahIn(c, "schema", "inspect", "--db-url", url, "--format", "sql")
-			changed := filepath.Join(c.TempDir(), "changed.sql")
-			c.Assert(os.WriteFile(changed, []byte("CREATE TABLE src (k UInt64, d DateTime) ENGINE = MergeTree ORDER BY k;\n"+
-				"CREATE MATERIALIZED VIEW mv ENGINE = AggregatingMergeTree ORDER BY k AS SELECT k + 0 AS k, max(d) AS last FROM src GROUP BY k;\n"), 0o600), qt.IsNil)
-			applied := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", changed, "--auto-approve")
-			checkpoint := runPtahIn(c, "migrations", "checkpoint", "--shadow-db", shadow,
-				"--migrations-dir", writeStepDirectory(c, [][]string{history}), "--dry-run")
+				inspected := runPtahIn(c, "schema", "inspect", "--db-url", source, "--format", "sql")
+				described := file("described.sql", inspected.Stdout)
+				authored := file("authored.sql", strings.Join(history, ";\n")+";\n")
+				_, engine, _ := strings.Cut(test.storage, ") ENGINE")
+				unlisted := file("unlisted.sql", history[0]+";\nCREATE MATERIALIZED VIEW mv ENGINE"+engine+" AS "+test.query+";\n")
+				changed := file("changed.sql", strings.Replace(inspected.Stdout, "SELECT k,", "SELECT k + 0 AS k,", 1))
+				drift := runPtahIn(c, "schema", "drift", "--db-url", source, "--schema-file", described)
+				authoredDrift := runPtahIn(c, "schema", "drift", "--db-url", source, "--schema-file", authored)
+				unlistedDrift := runPtahIn(c, "schema", "drift", "--db-url", source, "--schema-file", unlisted)
+				refused := runPtahIn(c, "schema", "apply", "--db-url", source, "--schema-file", changed, "--auto-approve")
+				checkpoint := runPtahIn(c, "migrations", "checkpoint", "--shadow-db", database(),
+					"--migrations-dir", writeStepDirectory(c, [][]string{history}), "--dry-run")
+				applied := runPtahIn(c, "schema", "apply", "--db-url", copied, "--schema-file", described, "--auto-approve")
+				execEach(c, copied, "INSERT INTO src VALUES (1, '2030-01-01 00:00:00')", "INSERT INTO src VALUES (1, '2031-01-01 00:00:00')", "OPTIMIZE TABLE mv FINAL")
 
-			c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
-			c.Assert(inspected.Stdout, qt.Contains, "-- materialized view mv: ptah.run/clickhouse/view-storage was not captured ("+stated+")", historyComment(inspected))
-			c.Assert(applied.ExitCode, qt.Equals, 2, historyComment(applied))
-			c.Assert(applied.Stderr, qt.Contains, stated, historyComment(applied))
-			c.Assert(checkpoint.ExitCode, qt.Not(qt.Equals), 0, historyComment(checkpoint))
-			c.Assert(checkpoint.Stderr, qt.Contains, stated, historyComment(checkpoint))
-		})
+				c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
+				c.Assert(inspected.Stdout, qt.Contains, test.inspected, historyComment(inspected))
+				c.Assert(drift.Stdout, qt.Equals, "No schema drift detected.\n", historyComment(drift))
+				c.Assert(authoredDrift.Stdout, qt.Equals, "No schema drift detected.\n", historyComment(authoredDrift))
+				c.Assert(unlistedDrift.ExitCode, qt.Equals, 1, historyComment(unlistedDrift))
+				c.Assert(unlistedDrift.Stderr, qt.Contains, "which differs in the column list", historyComment(unlistedDrift))
+				c.Assert(refused.ExitCode, qt.Equals, 2, historyComment(refused))
+				c.Assert(refused.Stderr, qt.Contains, "materialized view mv keeps its rows in a table of its own", historyComment(refused))
+				c.Assert(checkpoint.ExitCode, qt.Equals, 0, historyComment(checkpoint))
+				c.Assert(checkpoint.Stdout, qt.Contains, test.inspected, historyComment(checkpoint))
+				c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+				c.Assert(catalogReadBack(c, copied, []string{test.merged}), qt.DeepEquals, test.want)
+			})
+		}
 	}
 }

@@ -69,14 +69,20 @@ var storedViews = []struct {
 		Reason: "the table that holds the view's rows has other columns than the view states"},
 		statement: "CREATE MATERIALIZED VIEW analytics.widened (`c` UInt64) ENGINE = MergeTree ORDER BY c AS SELECT c FROM analytics.src",
 		rows:      "(`c` UInt64, `extra` String) ENGINE = MergeTree ORDER BY c"},
-	{name: "typed", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
-		Reason: "the view's column list states `n` SimpleAggregateFunction(sum, UInt64), which its query does not give and Ptah does not model"},
+	{name: "typed", want: schemaext.Knowledge{State: schemaext.Complete},
 		statement: "CREATE MATERIALIZED VIEW analytics.typed (`c` UInt64, `n` SimpleAggregateFunction(sum, UInt64)) ENGINE = AggregatingMergeTree ORDER BY c AS SELECT c, count() AS n FROM analytics.src GROUP BY c",
 		rows:      "(`c` UInt64, `n` SimpleAggregateFunction(sum, UInt64)) ENGINE = AggregatingMergeTree ORDER BY c"},
-	{name: "indexed", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
-		Reason: "the view's column list states INDEX i c TYPE minmax GRANULARITY 1, which its query does not give and Ptah does not model"},
+	{name: "indexed", want: schemaext.Knowledge{State: schemaext.Complete},
 		statement: "CREATE MATERIALIZED VIEW analytics.indexed (`c` UInt64, INDEX i c TYPE minmax GRANULARITY 1) ENGINE = MergeTree ORDER BY c AS SELECT c FROM analytics.src",
 		rows:      "(`c` UInt64, INDEX i c TYPE minmax GRANULARITY 1) ENGINE = MergeTree ORDER BY c"},
+	// The default storage with a column the query gives as UInt64.
+	{name: "converted", want: schemaext.Knowledge{State: schemaext.Complete},
+		statement: "CREATE MATERIALIZED VIEW analytics.converted (`c` UInt64, `n` Int32 CODEC(ZSTD(3))) ENGINE = MergeTree ORDER BY tuple() SETTINGS index_granularity = 8192 " +
+			"AS SELECT c, count() AS n FROM analytics.src GROUP BY c"},
+	// The server cannot say what the query gives, and an account that may not
+	// read the source gets the same answer, so the view stays described.
+	{name: "plain_orphaned", want: schemaext.Knowledge{State: schemaext.Complete},
+		statement: "CREATE MATERIALIZED VIEW analytics.plain_orphaned (`c` UInt64) ENGINE = MergeTree ORDER BY tuple() AS SELECT c FROM analytics.gone"},
 	{name: "orphaned", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
 		Reason: "the columns the view's query gives could not be read, so the view may state others: Unknown table expression identifier 'analytics.gone'"},
 		statement: "CREATE MATERIALIZED VIEW analytics.orphaned (`c` UInt64) ENGINE = MergeTree ORDER BY c AS SELECT c FROM analytics.gone",
@@ -158,11 +164,10 @@ func storedViewsQuery(query string, args []driver.NamedValue) (dbtest.QueryResul
 
 // A materialized view whose storage clause the read cannot take apart is
 // recorded as a view whose storage it could not describe, with the reason, so
-// nothing reads it as the default storage. So is a view whose columns its query
-// does not give: a view created again from the description would store other
-// rows. Every other view is described: the
-// value it carries, or its absence for the default storage, is what the server
-// stores.
+// nothing reads it as the default storage. So is a view with an engine of its
+// own where the read could not compare its columns with those of its query or
+// of the table that holds its rows. Every other view is described: the value it
+// carries, or its absence for the default storage, is what the server stores.
 func TestReadSchemaRecordsUndescribedViewStorage(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.OpenOneConnection(t, storedViewsQuery)
@@ -191,7 +196,8 @@ func TestReadSchemaRecordsUndescribedViewStorage(t *testing.T) {
 // A view that keeps its rows in a table of its own carries the clause the
 // server stores for that table now, with the sorting key as the primary key
 // where the clause names none, and a view with the default storage carries
-// nothing.
+// nothing. Beside the clause stands the column list the server stores, and the
+// clause carries it too where the query does not give the same columns.
 func TestReadSchemaReadsTheViewStorage(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.OpenOneConnection(t, storedViewsQuery)
@@ -215,33 +221,41 @@ func TestReadSchemaReadsTheViewStorage(t *testing.T) {
 		{view: "no_settings"},
 		{view: "unreadable"},
 		{view: "widened"},
-		{view: "typed"},
-		{view: "indexed"},
 		{view: "orphaned"},
+		{view: "plain_orphaned"},
 		{view: "moved"},
-		{view: "altered", want: &chschema.ObservedViewStorage{Inner: &chschema.InnerStorage{
+		{view: "typed", want: &chschema.ObservedViewStorage{StoredColumns: "`c` UInt64, `n` SimpleAggregateFunction(sum, UInt64)", Inner: &chschema.InnerStorage{
+			Columns: "`c` UInt64, `n` SimpleAggregateFunction(sum, UInt64)", Engine: "AggregatingMergeTree", OrderBy: "c", PrimaryKey: "c",
+		}}},
+		{view: "indexed", want: &chschema.ObservedViewStorage{StoredColumns: "`c` UInt64, INDEX i c TYPE minmax GRANULARITY 1", Inner: &chschema.InnerStorage{
+			Columns: "`c` UInt64, INDEX i c TYPE minmax GRANULARITY 1", Engine: "MergeTree", OrderBy: "c", PrimaryKey: "c",
+		}}},
+		{view: "converted", want: &chschema.ObservedViewStorage{StoredColumns: "`c` UInt64, `n` Int32 CODEC(ZSTD(3))", Inner: &chschema.InnerStorage{
+			Columns: "`c` UInt64, `n` Int32 CODEC(ZSTD(3))", Engine: "MergeTree", OrderBy: "tuple()", PrimaryKey: "tuple()",
+		}}},
+		{view: "altered", want: &chschema.ObservedViewStorage{StoredColumns: "`c` UInt64", Inner: &chschema.InnerStorage{
 			Engine: "MergeTree", OrderBy: "tuple()", PrimaryKey: "tuple()", TTL: "toDateTime(c) + toIntervalDay(30)",
 			Settings: "index_granularity = 8192, ttl_only_drop_parts = 1",
 		}}},
-		{view: "keyed", want: &chschema.ObservedViewStorage{Inner: &chschema.InnerStorage{
+		{view: "keyed", want: &chschema.ObservedViewStorage{StoredColumns: "`c` UInt64", Inner: &chschema.InnerStorage{
 			Engine: "MergeTree", OrderBy: "c", PrimaryKey: "c", Settings: "index_granularity = 8192",
 		}}},
-		{view: "summed", want: &chschema.ObservedViewStorage{Inner: &chschema.InnerStorage{
+		{view: "summed", want: &chschema.ObservedViewStorage{StoredColumns: "`c` UInt64, `n` UInt64", Inner: &chschema.InnerStorage{
 			Engine: "SummingMergeTree", PartitionBy: "c % 10", OrderBy: "c", PrimaryKey: "c", Settings: "index_granularity = 1024",
 		}}},
-		{view: "granular", want: &chschema.ObservedViewStorage{Inner: &chschema.InnerStorage{
+		{view: "granular", want: &chschema.ObservedViewStorage{StoredColumns: "`c` UInt64", Inner: &chschema.InnerStorage{
 			Engine: "MergeTree", OrderBy: "tuple()", PrimaryKey: "tuple()", Settings: "index_granularity = 1024",
 		}}},
-		{view: "expiring", want: &chschema.ObservedViewStorage{Inner: &chschema.InnerStorage{
+		{view: "expiring", want: &chschema.ObservedViewStorage{StoredColumns: "`c` UInt64", Inner: &chschema.InnerStorage{
 			Engine: "MergeTree", OrderBy: "tuple()", PrimaryKey: "tuple()", TTL: "toDateTime(c) + toIntervalDay(1)", Settings: "index_granularity = 8192",
 		}}},
-		{view: "by_comment", want: &chschema.ObservedViewStorage{Inner: &chschema.InnerStorage{
+		{view: "by_comment", want: &chschema.ObservedViewStorage{StoredColumns: "`comment` String", Inner: &chschema.InnerStorage{
 			Engine: "MergeTree", OrderBy: "comment", PrimaryKey: "comment",
 		}}},
-		{view: "sampled", want: &chschema.ObservedViewStorage{Inner: &chschema.InnerStorage{
+		{view: "sampled", want: &chschema.ObservedViewStorage{StoredColumns: "`c` UInt64, `v` UInt64", Inner: &chschema.InnerStorage{
 			Engine: "ReplacingMergeTree(v)", OrderBy: "(c, v)", PrimaryKey: "c", SampleBy: "c", Settings: "index_granularity = 8192",
 		}}},
-		{view: "in_memory", want: &chschema.ObservedViewStorage{Inner: &chschema.InnerStorage{Engine: "Memory"}}},
+		{view: "in_memory", want: &chschema.ObservedViewStorage{StoredColumns: "`c` UInt64", Inner: &chschema.InnerStorage{Engine: "Memory"}}},
 	}
 	for _, test := range tests {
 		t.Run(test.view, func(t *testing.T) {
@@ -321,6 +335,7 @@ func TestReadSchemaReadsTheReplicaDefaultsOfAViewStorage(t *testing.T) {
 					OrderBy: "k", PrimaryKey: "k", Settings: "index_granularity = 8192",
 				},
 				ReplicaDefaults: chschema.ReplicaDefaults{Path: test.want, Name: "{replica}"},
+				StoredColumns:   "`k` UInt64",
 			})
 		})
 	}

@@ -448,6 +448,7 @@ var roundTripExemptions = []Unreached{
 	{Field: "chschema.ViewTarget.Schema", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewTargetMove},
 	{Field: "chschema.ViewTarget.Table", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewTargetMove},
 	{Field: "chschema.DesiredViewStorage.Inner", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewStorageChange},
+	{Field: "chschema.InnerStorage.Columns", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewStorageChange},
 	{Field: "chschema.InnerStorage.Engine", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewStorageChange},
 	{Field: "chschema.InnerStorage.OrderBy", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewStorageChange},
 	{Field: "chschema.InnerStorage.PartitionBy", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewStorageChange},

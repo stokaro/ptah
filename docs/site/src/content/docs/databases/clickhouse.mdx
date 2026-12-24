@@ -2741,9 +2741,9 @@ before adopting them:
   Ptah refuses the change. A view with `TO` loses no rows.
   ClickHouse does have `ALTER TABLE <view> MODIFY QUERY`, which keeps the stored
   rows, but it refuses any query whose output columns differ from the ones the
-  storage table already has, and a Ptah declaration carries a query body with no
-  column list to compare, so the planner cannot tell the two cases apart before
-  the statement runs.
+  storage table already has. Only the server knows which columns a new query
+  gives, so the planner cannot tell the two cases apart before the statement
+  runs.
 
 ### A view that sends its rows to a table
 
@@ -2762,7 +2762,7 @@ SELECT count() AS c FROM events;
 A SQL file names the target after the view name, after the refresh schedule
 when the view has one. A table of another database is written
 `TO archive.event_totals`. Nothing else may follow the table: a column list is
-not modeled and is refused, and so is a storage clause. Go annotations, YAML
+not modeled beside `TO` and is refused, and so is a storage clause. Go annotations, YAML
 and HCL cannot name a target.
 
 The read takes the target from `system.tables.create_table_query`.
@@ -2791,7 +2791,25 @@ SELECT day, count() AS c FROM events GROUP BY day;
 
 The clauses are `ORDER BY`, `PRIMARY KEY`, `PARTITION BY`, `SAMPLE BY`, `TTL`
 and `SETTINGS`, each at most once and in any order. A `MergeTree` engine needs
-`ORDER BY` or `PRIMARY KEY`. A column list is not modeled and is refused.
+`ORDER BY` or `PRIMARY KEY`.
+
+The view has the columns its query gives. To store other types, or to give a
+column a codec, a default or a comment, state the column list in front of
+`ENGINE`:
+
+```sql
+CREATE MATERIALIZED VIEW last_events
+(kind String, last SimpleAggregateFunction(max, DateTime))
+ENGINE = AggregatingMergeTree ORDER BY kind AS
+SELECT kind, max(created_at) AS last FROM events GROUP BY kind;
+```
+
+Under an aggregating engine the types decide which value a merge keeps. Here a
+merge keeps the latest date. With the `DateTime` that the query gives, it would
+keep the date of one of the merged rows.
+
+State the list only where it differs from what the query gives. A list without
+`ENGINE` after it is refused.
 
 A file that leaves the storage out makes no claim about it: a new view is
 created with `ENGINE = MergeTree ORDER BY tuple()`, and a view the database
@@ -2809,8 +2827,18 @@ SELECT day, count() AS c FROM events GROUP BY day
 ;
 ```
 
+ClickHouse stores a column list for every view. The read asks the server which
+columns the query gives, with `DESCRIBE`, which does not run the query. The
+description carries the list only where the two differ.
+
+An account that may not read the tables of the query gets no answer. A view
+with an engine other than the default is then reported as not captured, with the
+error of the server. A view with the default storage is described without a list,
+and nothing reports a list that it states.
+
 Two views compare by the rules that compare the storage of two tables, so a
-setting the server adds is no difference. A `Replicated*MergeTree` engine whose
+setting the server adds is no difference. Columns compare by name, type and
+order. A `Replicated*MergeTree` engine whose
 Keeper path and replica name are the server's defaults is written without them,
 and compares equal to the bare engine.
 
@@ -2831,14 +2859,6 @@ error: compare database schema: unsupported feature: materialized view totals ke
 
 To change the query or the storage, write that migration by hand, and put the
 new definition in the schema file with it.
-
-A view can state column types that its query does not give, such as
-`SimpleAggregateFunction(max, DateTime)` for a column the query gives as
-`DateTime`. Under an aggregating engine those types decide which value a merge
-keeps. Ptah does not model them, so it reports the storage of such a view as not
-captured, and names the column. The export carries that note as a comment. A
-changed query and a checkpoint are refused for the view, because either one
-would create it with the types of the query.
 
 A migration that removes a view with its own storage can be rolled back: the
 down file creates the view with the same clause. The rows are not restored.
