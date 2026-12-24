@@ -214,6 +214,9 @@ func TestViewSecurityComparisonKeepsTheClauseOfAViewThatChangesItsKind(t *testin
 		{name: "a plain view becomes a materialized one", kind: stored, request: otherKindRequest(stored, plain, nil, held("NONE", "")), want: stated("NONE", "")},
 		{name: "INVOKER stays behind", kind: stored, request: otherKindRequest(stored, plain, nil, held("INVOKER", ""))},
 		{name: "a clause the source states", kind: plain, request: otherKindRequest(plain, stored, stated("NONE", ""), held("DEFINER", "bob")), want: stated("NONE", "")},
+		{name: "a clause that names no account", kind: stored, request: otherKindRequest(stored, plain, stated("DEFINER", ""), held("DEFINER", "bob")), want: stated("DEFINER", "bob")},
+		{name: "a clause that names another account", kind: stored, request: otherKindRequest(stored, plain, stated("DEFINER", "eve"), held("DEFINER", "bob")), want: stated("DEFINER", "eve")},
+		{name: "a clause that names no account beside NONE", kind: stored, request: otherKindRequest(stored, plain, stated("DEFINER", ""), held("NONE", "bob")), want: stated("DEFINER", "")},
 		{
 			name: "a source that has the view without a clause", kind: plain, request: otherKindRequest(plain, stored, nil, held("DEFINER", "bob")),
 			coverage: must.Must(chschema.ViewSecurityCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil)),
@@ -231,6 +234,38 @@ func TestViewSecurityComparisonKeepsTheClauseOfAViewThatChangesItsKind(t *testin
 			c.Assert(comparedSecurity(c, result, securedView(test.kind)), qt.DeepEquals, test.want)
 		})
 	}
+}
+
+// A view that takes the place of one whose clause the read could not describe
+// would run with other rights, so the comparison refuses it unless the source
+// states a clause of its own.
+func TestViewSecurityComparisonOfAViewThatReplacesAnUndescribedOne(t *testing.T) {
+	const plain, stored = objectidentity.KindView, objectidentity.KindMatView
+	undescribed := func(desired *chschema.DesiredViewSecurity) schemaext.FacetComparisonRequest {
+		request := otherKindRequest(plain, stored, desired, nil)
+		request.Desired.Coverage = schemaext.Coverage{}
+		request.Current.Coverage = must.Must(chschema.ViewSecurityCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, []schemaext.SubjectCoverage{{
+			Kind: chschema.ViewSecurityKind, Subject: securedView(stored), Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "an unknown mode"},
+		}}))
+		return request
+	}
+
+	t.Run("a source without a clause", func(t *testing.T) {
+		c := qt.New(t)
+
+		_, err := viewSecurityRuntime().CompareFacets(t.Context(), undescribed(nil))
+
+		c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+		c.Assert(err, qt.ErrorMatches, `.*whose security clause the read could not describe \(an unknown mode\); state the clause in the source.*`)
+	})
+	t.Run("a source with one", func(t *testing.T) {
+		c := qt.New(t)
+
+		result, err := viewSecurityRuntime().CompareFacets(t.Context(), undescribed(stated("NONE", "")))
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(comparedSecurity(c, result, securedView(plain)), qt.DeepEquals, stated("NONE", ""))
+	})
 }
 
 // A source that makes no claim about the kind leaves the view with the clause

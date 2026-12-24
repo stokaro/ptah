@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
+	"ptah.run/dialect/clickhouse/chast"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chkey"
@@ -159,7 +160,7 @@ func (r *Reader) unmodeledObjects(ctx context.Context, schema *catalog.Database)
 		if err := rows.Scan(&name, &engine); err != nil {
 			return nil, fmt.Errorf("clickhouse: list the objects of the database: %w", err)
 		}
-		if !described[name] && !revisiontable.IsNative(name) {
+		if !described[name] && !revisiontable.IsNative(name) && name != chast.ProbeViewSecurityName {
 			names = append(names, name)
 			engines[name] = engine
 		}
@@ -688,7 +689,10 @@ func (r *Reader) readViews(ctx context.Context, dbName string) ([]catalog.View, 
 }
 
 // readViewRows lists the plain views of dbName with the statement each was
-// stored as, in the same order.
+// stored as, in the same order. It leaves out the view a plan makes to ask the
+// server a question ([chast.ProbeViewSecurity]), which only an interrupted plan
+// leaves behind, as the read leaves out Ptah's revision tables. The next plan
+// that asks drops it, so a comparison must not plan a second DROP.
 func (r *Reader) readViewRows(ctx context.Context, dbName string) ([]catalog.View, []string, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT name, as_select, comment, create_table_query
@@ -710,6 +714,9 @@ func (r *Reader) readViewRows(ctx context.Context, dbName string) ([]catalog.Vie
 		var statement string
 		if err := rows.Scan(&view.Name, &view.Body, &view.Comment, &statement); err != nil {
 			return nil, nil, err
+		}
+		if view.Name == chast.ProbeViewSecurityName {
+			continue
 		}
 		view.Body, err = sqlqualifier.LocalViewBody(view.Body, "clickhouse", dbName, chcolumn.UnquoteIdentifier)
 		if err != nil {
@@ -868,6 +875,9 @@ func (r *Reader) readMaterializedViewRows(ctx context.Context, dbName string) ([
 		var statement string
 		if err := rows.Scan(&view.Name, &view.Body, &view.Comment, &statement); err != nil {
 			return nil, nil, err
+		}
+		if view.Name == chast.ProbeViewSecurityName {
+			continue
 		}
 		stored = append(stored, storedView{statement: statement, query: view.Body})
 		view.Body, err = sqlqualifier.LocalViewBody(view.Body, "clickhouse", dbName, chcolumn.UnquoteIdentifier)

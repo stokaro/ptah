@@ -10,12 +10,13 @@ import (
 	"ptah.run/dialect/clickhouse/chschema"
 )
 
-// ProbeViewSecurityKind identifies the check that a server accepts a security
-// clause from the account that runs the plan.
+// ProbeViewSecurityKind identifies the check that a server lets the account
+// that runs the plan create a view with the rights it asks for.
 const ProbeViewSecurityKind schemaext.Kind = "ptah.run/clickhouse/probe-view-security"
 
 // ProbeViewSecurityName is the name of the view [ProbeViewSecurity] creates and
-// drops.
+// drops. It is Ptah's own: a read of a database leaves out a view of the name,
+// which an interrupted plan left behind, and the next probe drops it.
 const ProbeViewSecurityName = "_ptah_view_security_probe"
 
 // ProbeViewSecurity asks the server whether it lets the account that runs the
@@ -25,14 +26,16 @@ const ProbeViewSecurityName = "_ptah_view_security_probe"
 // of a statement that drops a view the plan creates again.
 //
 // Database is the database of the view the clause is meant for, empty for the
-// connection's. A RefreshEngine asks for more: whether the account the clause
-// names has the privileges that a refreshable materialized view of that
-// database needs. It is the engine of the view the probe creates for that, one
-// of the MergeTree family without arguments. That view is EMPTY and is dropped
-// before its first refresh, so no query runs.
+// connection's. A RefreshEngine asks for more: whether the definer has the
+// privileges that a refreshable materialized view of that database needs. The
+// definer is the account the clause names, or else the one that runs the plan.
+// It is the engine of the view the probe creates for that, one of the MergeTree
+// family without arguments. That view is EMPTY and is dropped before its first
+// refresh, so no query runs. Only a probe with a RefreshEngine may have the zero
+// Security, which stands for a view without a clause.
 type ProbeViewSecurity struct {
 	Database      string                `json:"database,omitempty"`
-	Security      chschema.ViewSecurity `json:"security"`
+	Security      chschema.ViewSecurity `json:"security,omitzero"`
 	RefreshEngine string                `json:"refresh_engine,omitempty"`
 }
 
@@ -61,8 +64,8 @@ func (*ProbeViewSecurity) Effect() schemaext.Effect {
 // refreshable view.
 var refreshEngines = []string{"MergeTree", "ReplicatedMergeTree", "SharedMergeTree"}
 
-// Validate requires a valid clause, and one that a materialized view can have
-// where RefreshEngine is set.
+// Validate requires a valid clause. Where RefreshEngine is set, the clause can be
+// missing, and must be one that a materialized view can have.
 func (v *ProbeViewSecurity) Validate() error {
 	if v == nil {
 		return fmt.Errorf("%w: a ClickHouse view security probe requires a clause", schemaext.ErrInvalidValue)
@@ -72,6 +75,9 @@ func (v *ProbeViewSecurity) Validate() error {
 	}
 	if v.RefreshEngine != "" && v.Security.Mode == chschema.SecurityInvoker {
 		return fmt.Errorf("%w: ClickHouse does not run a materialized view with SQL SECURITY INVOKER", schemaext.ErrInvalidValue)
+	}
+	if v.RefreshEngine != "" && v.Security == (chschema.ViewSecurity{}) {
+		return nil
 	}
 	return chschema.ValidateDesiredViewSecurity(&chschema.DesiredViewSecurity{ViewSecurity: v.Security})
 }
@@ -83,9 +89,9 @@ func viewSecurityProbeCodec() schemaext.Codec {
 		Shape: func(data json.RawMessage) error {
 			fields, err := schemaext.DecodeObject(data, schemaext.ObjectShape{
 				Name: "ClickHouse view security probe", Allowed: []string{"database", "security", "refresh_engine"},
-				Required: []string{"security"}, NonEmpty: []string{"database", "refresh_engine"},
+				NonEmpty: []string{"database", "security", "refresh_engine"},
 			})
-			if err != nil {
+			if err != nil || fields["security"] == nil {
 				return err
 			}
 			return viewSecurityShape(fields["security"])

@@ -145,7 +145,7 @@ func TestMigrationsDriftE2E_FailurePathReportsDriftBesideWhatTheReadIsRefused(t 
 	text := read.text(c)
 
 	c.Assert(text.ExitCode, qt.Equals, 1, qt.Commentf("%s", text.Stderr))
-	c.Assert(text.Stdout, qt.Contains, "\nThe comparison could not decide on these objects the applied migrations create, "+
-		"and the statements below do not cover them:\n")
+	c.Assert(text.Stdout, qt.Contains, "\nThe comparison could not decide on these objects the applied migrations create. "+
+		"Each line says why, and no statement below settles it:\n")
 	c.Assert(text.Stdout, qt.Contains, "\n  - "+read.undecidedRole().Message+"\n")
 }

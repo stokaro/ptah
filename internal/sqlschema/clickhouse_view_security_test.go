@@ -131,6 +131,21 @@ func TestRead_ClickHouseScheduleDependsOnAViewNamedLikeAClause(t *testing.T) {
 	c.Assert(statedViewSecurity(c, view.Facets), qt.DeepEquals, bobsRights())
 }
 
+// Behind a dot, AS is the name of the target table and does not begin the query.
+func TestRead_ClickHouseViewWritesToATableNamedAs(t *testing.T) {
+	c := qt.New(t)
+
+	database, _, err := readWithOwners([]byte("CREATE MATERIALIZED VIEW mv TO app.as DEFINER = bob SQL SECURITY DEFINER AS SELECT 1 AS id;"), platform.ClickHouse)
+
+	c.Assert(err, qt.IsNil)
+	view := database.MaterializedViews[0]
+	c.Assert(view.Body, qt.Equals, "SELECT 1 AS id")
+	storage, _, err := schemaext.FacetAs[*chschema.DesiredViewStorage](view.Facets, chschema.ViewStorageKind)
+	c.Assert(err, qt.IsNil)
+	c.Assert(storage, qt.DeepEquals, &chschema.DesiredViewStorage{ViewTarget: chschema.ViewTarget{Schema: "app", Table: "as"}})
+	c.Assert(statedViewSecurity(c, view.Facets), qt.DeepEquals, bobsRights())
+}
+
 // A document of another dialect keeps its own rule for the words.
 func TestRead_ViewSecurityOfAnotherDialectIsNoClickHouseClause(t *testing.T) {
 	c := qt.New(t)

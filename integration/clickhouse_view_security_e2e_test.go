@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -73,6 +74,8 @@ func writtenSchema(c *qt.C, text string) string {
 const (
 	securitySource = "CREATE TABLE src (id UInt64, definer UInt64) ENGINE = MergeTree ORDER BY id"
 	securityTarget = "CREATE TABLE dst (id UInt64) ENGINE = MergeTree ORDER BY id"
+	// leftoverProbe is the view an interrupted plan leaves behind.
+	leftoverProbe = "CREATE VIEW _ptah_view_security_probe DEFINER = {bob} SQL SECURITY DEFINER AS SELECT 1 AS probe"
 )
 
 // An export states whose rights each view runs with, so a database made from it
@@ -213,25 +216,31 @@ func TestClickHouseRemovedViewComesBackWithItsSecurityE2E(t *testing.T) {
 // first DROP. Without that, the refused statement comes after a DROP, and the
 // database is left without a view and its rows.
 func TestClickHouseRefusedDefinerKeepsEveryViewE2E(t *testing.T) {
+	const heldTable = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"
 	held := []string{
 		securitySource,
 		"CREATE MATERIALIZED VIEW a ENGINE = MergeTree ORDER BY tuple() AS SELECT id FROM src",
 		"CREATE MATERIALIZED VIEW b ENGINE = MergeTree ORDER BY tuple() DEFINER = {bob} SQL SECURITY DEFINER AS SELECT id FROM src",
 		"CREATE VIEW c AS SELECT id FROM src",
+		heldTable,
 		"INSERT INTO src VALUES (7, 1)",
+		"INSERT INTO t VALUES (7)",
 	}
 	const (
+		sameT    = heldTable + ";\n"
+		sameA    = "CREATE MATERIALIZED VIEW a ENGINE = MergeTree ORDER BY tuple() AS SELECT id FROM src;\n"
 		changedA = "CREATE MATERIALIZED VIEW a ENGINE = MergeTree ORDER BY tuple() AS SELECT id + 1 AS id FROM src;\n"
 		sameB    = "CREATE MATERIALIZED VIEW b ENGINE = MergeTree ORDER BY tuple() AS SELECT id FROM src;\n"
 		sameC    = "CREATE VIEW c AS SELECT id FROM src;\n"
 	)
 	files := []struct{ name, views string }{
-		{"a replaced view", changedA + "CREATE MATERIALIZED VIEW b ENGINE = MergeTree ORDER BY tuple() AS SELECT id + 1 AS id FROM src;\n" + sameC},
-		{"a view that becomes a plain one", changedA + "CREATE VIEW b AS SELECT id FROM src;\n" + sameC},
-		{"a changed clause of a kept view", changedA + sameB + "CREATE VIEW c DEFINER = {bob} SQL SECURITY DEFINER AS SELECT id FROM src;\n"},
-		{"a new view", changedA + sameB + sameC + "CREATE VIEW d DEFINER = {bob} SQL SECURITY DEFINER AS SELECT id FROM src;\n"},
+		{"a replaced view", sameT + changedA + "CREATE MATERIALIZED VIEW b ENGINE = MergeTree ORDER BY tuple() AS SELECT id + 1 AS id FROM src;\n" + sameC},
+		{"a view that becomes a plain one", sameT + changedA + "CREATE VIEW b AS SELECT id FROM src;\n" + sameC},
+		{"a changed clause of a kept view", sameT + changedA + sameB + "CREATE VIEW c DEFINER = {bob} SQL SECURITY DEFINER AS SELECT id FROM src;\n"},
+		{"a new view", sameT + changedA + sameB + sameC + "CREATE VIEW d DEFINER = {bob} SQL SECURITY DEFINER AS SELECT id FROM src;\n"},
+		{"a view that takes the name of a table", sameA + sameB + sameC + "CREATE VIEW t DEFINER = {bob} SQL SECURITY DEFINER AS SELECT id FROM src;\n"},
 	}
-	state := []string{storedSecurity, "SELECT toString(id) FROM a", "SELECT toString(id) FROM b"}
+	state := []string{storedSecurity, "SELECT toString(id) FROM a", "SELECT toString(id) FROM b", "SELECT toString(id) FROM t"}
 	for _, line := range storedViewLines {
 		for _, file := range files {
 			t.Run(line.name+"/"+file.name, func(t *testing.T) {
@@ -245,7 +254,7 @@ func TestClickHouseRefusedDefinerKeepsEveryViewE2E(t *testing.T) {
 
 				c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0, historyComment(refused))
 				c.Assert(refused.Stderr, qt.Contains, "SET DEFINER ON "+bob, historyComment(refused))
-				c.Assert(before[1:], qt.DeepEquals, [][]string{{"7"}, {"7"}})
+				c.Assert(before[1:], qt.DeepEquals, [][]string{{"7"}, {"7"}, {"7"}})
 				c.Assert(catalogReadBack(c, url, state), qt.DeepEquals, before)
 			})
 		}
@@ -262,22 +271,26 @@ func TestClickHouseReplacedRefreshableViewAsksForTheRightsOfItsDefinerE2E(t *tes
 			"DEFINER = {bob} SQL SECURITY DEFINER AS SELECT id FROM src",
 		"REVOKE DROP TABLE ON *.* FROM {bob}",
 	}
+	withProbe := append(slices.Clone(held), leftoverProbe)
 	const declared = securitySource + ";\nCREATE MATERIALIZED VIEW m REFRESH EVERY 1 YEAR ENGINE = MergeTree ORDER BY tuple() AS SELECT id + 1 AS id FROM src;\n"
 	const query = "SELECT as_select LIKE '%id + 1%' ? 'changed' : 'held' FROM system.tables WHERE database = currentDatabase() AND name = 'm'"
 	tests := []struct {
 		name     string
 		engine   dbtarget.Engine
+		held     []string
 		exitCode int
 		stderr   string
 		query    string
 	}{
-		{name: "26.11", engine: dbtarget.ClickHouse, exitCode: 2, stderr: "DROP TABLE", query: "held"},
-		{name: "24.10", engine: dbtarget.ClickHouse2410, query: "changed"},
+		{name: "26.11", engine: dbtarget.ClickHouse, held: held, exitCode: 2, stderr: "DROP TABLE", query: "held"},
+		{name: "26.11 with a leftover probe", engine: dbtarget.ClickHouse, held: withProbe, exitCode: 2, stderr: "DROP TABLE", query: "held"},
+		{name: "24.10", engine: dbtarget.ClickHouse2410, held: held, query: "changed"},
+		{name: "24.10 with a leftover probe", engine: dbtarget.ClickHouse2410, held: withProbe, query: "changed"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			url, bob := securedDatabase(c, test.engine, held...)
+			url, bob := securedDatabase(c, test.engine, test.held...)
 
 			applied := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", writtenSchema(c, declared), "--auto-approve")
 
@@ -289,16 +302,92 @@ func TestClickHouseReplacedRefreshableViewAsksForTheRightsOfItsDefinerE2E(t *tes
 	}
 }
 
+// The account that applies the plan becomes the definer of a refreshable view
+// that names none, so the server checks the rights of that account. The probe
+// asks ahead of the DROP there too, with the clause and without one. 24.10
+// checks no rights of a definer.
+func TestClickHouseRefreshableViewAsksForTheRightsOfTheApplyingAccountE2E(t *testing.T) {
+	held := []string{
+		securitySource,
+		"INSERT INTO src VALUES (7, 1)",
+		"CREATE MATERIALIZED VIEW m REFRESH EVERY 1 YEAR ENGINE = MergeTree ORDER BY tuple() SQL SECURITY NONE AS SELECT id FROM src",
+		"SYSTEM WAIT VIEW m",
+		"CREATE VIEW v AS SELECT id FROM src",
+	}
+	const schedule = " REFRESH EVERY 1 YEAR ENGINE = MergeTree ORDER BY tuple() "
+	files := []struct{ name, views string }{
+		{
+			"a clause that names no account",
+			"CREATE MATERIALIZED VIEW m" + schedule + "SQL SECURITY DEFINER AS SELECT id + 1 AS id FROM src;\nCREATE VIEW v AS SELECT id FROM src;\n",
+		},
+		{
+			"a plain view that begins to refresh",
+			"CREATE MATERIALIZED VIEW m" + schedule + "AS SELECT id FROM src;\nCREATE MATERIALIZED VIEW v" + schedule + "AS SELECT id FROM src;\n",
+		},
+	}
+	state := []string{storedSecurity, "SELECT toString(id) FROM m", "SELECT engine FROM system.tables WHERE database = currentDatabase() AND name = 'v'"}
+	for _, file := range files {
+		t.Run(file.name, func(t *testing.T) {
+			c := qt.New(t)
+			url, _ := securedDatabase(c, dbtarget.ClickHouse, held...)
+			account := profileUser(c, dbtarget.URL(c, dbtarget.ClickHouse), url, "max_threads = 1")
+			database := databaseNameOf(c, url)
+			_, err := connectDevDialect(c, url).ExecContext(c.Context(), "REVOKE INSERT ON "+database+".* FROM ptah_"+database)
+			c.Assert(err, qt.IsNil)
+
+			refused := runPtahIn(c, "schema", "apply", "--db-url", account, "--schema-file", writtenSchema(c, securitySource+";\n"+file.views), "--auto-approve")
+
+			c.Assert(refused.ExitCode, qt.Equals, 2, historyComment(refused))
+			c.Assert(refused.Stderr, qt.Contains, "INSERT", historyComment(refused))
+			c.Assert(catalogReadBack(c, url, state), qt.DeepEquals, [][]string{{"m: SQL SECURITY NONE", "v: "}, {"7"}, {"View"}})
+		})
+	}
+}
+
+// An interrupted plan leaves its probe behind. No read reports the view, and the
+// next plan that asks the server drops it. Reported, it would get a second DROP
+// at the end of that plan, and the server refuses to drop a view that is gone.
+func TestClickHouseLeftoverProbeIsDroppedByTheNextPlanE2E(t *testing.T) {
+	held := []string{
+		securitySource,
+		"CREATE MATERIALIZED VIEW m ENGINE = MergeTree ORDER BY tuple() DEFINER = {bob} SQL SECURITY DEFINER AS SELECT id FROM src",
+		leftoverProbe,
+	}
+	const declared = securitySource + ";\nCREATE MATERIALIZED VIEW m ENGINE = MergeTree ORDER BY tuple() AS SELECT id + 1 AS id FROM src;\n"
+	for _, line := range storedViewLines {
+		t.Run(line.name, func(t *testing.T) {
+			c := qt.New(t)
+			url, bob := securedDatabase(c, line.engine, held...)
+			schema := writtenSchema(c, declared)
+
+			export := runPtahIn(c, "schema", "inspect", "--db-url", url, "--format", "sql")
+			applied := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", schema, "--auto-approve")
+			drift := runPtahIn(c, "schema", "drift", "--db-url", url, "--schema-file", schema)
+
+			c.Assert(export.ExitCode, qt.Equals, 0, historyComment(export))
+			c.Assert(export.Stdout+export.Stderr, qt.Not(qt.Contains), "_ptah_view_security_probe")
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(drift.Stdout, qt.Equals, "No schema drift detected.\n", historyComment(drift))
+			c.Assert(catalogReadBack(c, url, []string{storedSecurity}), qt.DeepEquals, [][]string{{"m: DEFINER = " + bob + " SQL SECURITY DEFINER"}})
+		})
+	}
+}
+
 // A clause that names no account takes any definer, so a view that is written
-// again keeps the one it has. Sent to the server without a name, the clause
-// gives the view to the account that applies the plan.
+// again keeps the one it has, also where a plain view becomes a materialized one
+// or the reverse. Sent to the server without a name, the clause gives the view
+// to the account that applies the plan.
 func TestClickHouseUnnamedDefinerKeepsTheAccountE2E(t *testing.T) {
 	held := []string{
 		securitySource,
 		"CREATE MATERIALIZED VIEW m ENGINE = MergeTree ORDER BY tuple() DEFINER = {bob} SQL SECURITY DEFINER AS SELECT id FROM src",
 		"CREATE VIEW v DEFINER = {bob} SQL SECURITY DEFINER AS SELECT id FROM src",
+		"CREATE VIEW stored DEFINER = {bob} SQL SECURITY DEFINER AS SELECT id FROM src",
+		"CREATE MATERIALIZED VIEW plain ENGINE = MergeTree ORDER BY tuple() DEFINER = {bob} SQL SECURITY DEFINER AS SELECT id FROM src",
 	}
 	const declared = securitySource + `;
+CREATE MATERIALIZED VIEW stored ENGINE = MergeTree ORDER BY tuple() SQL SECURITY DEFINER AS SELECT id FROM src;
+CREATE VIEW plain SQL SECURITY DEFINER AS SELECT id FROM src;
 CREATE MATERIALIZED VIEW m ENGINE = MergeTree ORDER BY tuple() SQL SECURITY DEFINER AS SELECT id + 1 AS id FROM src;
 CREATE VIEW v SQL SECURITY DEFINER AS SELECT id + 1 AS id FROM src;
 `
@@ -314,7 +403,8 @@ CREATE VIEW v SQL SECURITY DEFINER AS SELECT id + 1 AS id FROM src;
 			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 			c.Assert(drift.Stdout, qt.Equals, "No schema drift detected.\n", historyComment(drift))
 			c.Assert(catalogReadBack(c, url, []string{storedSecurity}), qt.DeepEquals, [][]string{{
-				"m: DEFINER = " + bob + " SQL SECURITY DEFINER", "v: DEFINER = " + bob + " SQL SECURITY DEFINER",
+				"m: DEFINER = " + bob + " SQL SECURITY DEFINER", "plain: DEFINER = " + bob + " SQL SECURITY DEFINER",
+				"stored: DEFINER = " + bob + " SQL SECURITY DEFINER", "v: DEFINER = " + bob + " SQL SECURITY DEFINER",
 			}})
 		})
 	}

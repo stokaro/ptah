@@ -7,6 +7,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
 	"ptah.run/dialect/clickhouse/chast"
+	"ptah.run/dialect/clickhouse/chschema"
 )
 
 func validateViewSecurity(ctx renderer.ExtensionContext, op *chast.ModifyViewSecurity) error {
@@ -29,20 +30,24 @@ func validateViewSecurityProbe(ctx renderer.ExtensionContext, op *chast.ProbeVie
 	return op.Validate()
 }
 
-// renderViewSecurityProbe creates the probe view and drops it. IF NOT EXISTS
-// lets a plan pass where an interrupted one left the view behind, and the drop
-// then removes it. EMPTY stands ahead of the clause, the one place where 24.10
-// reads it: without the word the first refresh starts at once, and dropping the
-// view while it runs leaves the server's transient table behind.
+// renderViewSecurityProbe creates the probe view and drops it. It drops the name
+// first too, because an interrupted plan can have left the view behind. IF NOT
+// EXISTS would not do: 26.12 then finds the view and does not check the
+// privileges of a refresh. EMPTY stands ahead of the clause, the one place where
+// 24.10 reads it: without the word the first refresh starts at once, and
+// dropping the view while it runs leaves the server's transient table behind.
 func renderViewSecurityProbe(_ renderer.ExtensionContext, op *chast.ProbeViewSecurity) ([]string, error) {
 	name := quoteName(chast.ProbeViewSecurityName)
 	if op.Database != "" {
 		name = quoteName(op.Database) + "." + name
 	}
-	create := fmt.Sprintf("CREATE VIEW IF NOT EXISTS %s %s AS SELECT 1 AS probe;", name, op.Security.Clause())
+	view, rights := "VIEW "+name, ""
 	if op.RefreshEngine != "" {
-		create = fmt.Sprintf("CREATE MATERIALIZED VIEW IF NOT EXISTS %s REFRESH EVERY 1 YEAR ENGINE = %s ORDER BY tuple() EMPTY %s AS SELECT 1 AS probe;",
-			name, op.RefreshEngine, op.Security.Clause())
+		view = fmt.Sprintf("MATERIALIZED VIEW %s REFRESH EVERY 1 YEAR ENGINE = %s ORDER BY tuple() EMPTY", name, op.RefreshEngine)
 	}
-	return []string{create, fmt.Sprintf("DROP VIEW IF EXISTS %s;", name)}, nil
+	if op.Security != (chschema.ViewSecurity{}) {
+		rights = " " + op.Security.Clause()
+	}
+	drop := fmt.Sprintf("DROP VIEW IF EXISTS %s;", name)
+	return []string{drop, fmt.Sprintf("CREATE %s%s AS SELECT 1 AS probe;", view, rights), drop}, nil
 }

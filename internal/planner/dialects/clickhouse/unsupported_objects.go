@@ -59,8 +59,8 @@ func reportUnsupportedObjectsBeforeTables(result []ast.Node, diff *difftypes.Sch
 // replacementDrops: they are a phase of their own, ahead of the column and
 // feature steps, so a view is gone before anything it reads changes and is
 // recreated after. The phase begins with the probes of [viewSecurityProbes],
-// also where a view of the other kind takes a dropped view's name and the drop
-// itself is among the later objects.
+// also where a view takes the name of a dropped table or of a dropped view of
+// the other kind, and the drop itself is among the later objects.
 func planObjectsAfterTables(
 	result []ast.Node,
 	diff *difftypes.SchemaDiff,
@@ -219,7 +219,7 @@ func reportViewLikes(
 		nodes[identityOf(object)] = node
 	}
 
-	if len(replacementDrops)+len(replaced) > 0 {
+	if len(replacementDrops)+len(replaced)+len(handovers.tables) > 0 {
 		planned := make([]ast.Node, 0, len(objects))
 		for _, object := range objects {
 			planned = append(planned, nodes[identityOf(object)])

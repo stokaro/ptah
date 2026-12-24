@@ -51,6 +51,7 @@ func TestProbeViewSecurityCodec_HappyPath(t *testing.T) {
 		{"the clause", chast.ProbeViewSecurity{Security: bob}},
 		{"a database", chast.ProbeViewSecurity{Database: "analytics", Security: chschema.ViewSecurity{Mode: chschema.SecurityNone}}},
 		{"the rights of a refreshable view", chast.ProbeViewSecurity{Security: bob, RefreshEngine: "ReplicatedMergeTree"}},
+		{"a refreshable view without a clause", chast.ProbeViewSecurity{RefreshEngine: "MergeTree"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -72,6 +73,8 @@ func TestProbeViewSecurityCodec_FailurePath(t *testing.T) {
 	for _, data := range []string{
 		`null`, `{}`, `{"security":{"mode":"OWNER"}}`, `{"security":{"mode":"NONE"},"extra":true}`,
 		`{"database":"","security":{"mode":"NONE"}}`,
+		`{"security":null,"refresh_engine":"MergeTree"}`, `{"security":{},"refresh_engine":"MergeTree"}`,
+		`{"security":{"mode":"","definer":"bob"},"refresh_engine":"MergeTree"}`,
 		`{"security":{"mode":"DEFINER"},"refresh_engine":""}`,
 		`{"security":{"mode":"DEFINER"},"refresh_engine":"Memory"}`,
 		`{"security":{"mode":"INVOKER"},"refresh_engine":"MergeTree"}`,

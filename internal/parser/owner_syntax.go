@@ -224,7 +224,7 @@ func (p *Parser) ownerSelection() sqlext.Selection {
 // and offset. A span ends at a top-level stop of the pattern, at the end the
 // site gives every span, or at the end of the document. The pattern's own
 // opening word is never a stop, and neither is a word behind a dot, which is
-// part of a name: DEPENDS ON db.definer.
+// part of a name: DEPENDS ON db.definer, or TO db.as.
 func (p *Parser) ownerSpan(site sqlext.Site, pattern sqlext.Pattern) (string, int) {
 	p.skipWhitespace()
 	start := p.current.Start
@@ -233,7 +233,8 @@ func (p *Parser) ownerSpan(site sqlext.Site, pattern sqlext.Pattern) (string, in
 	opening := len(pattern.Words)
 	qualified := false
 	for p.current.Type != lexer.TokenEOF {
-		if depth == 0 && opening == 0 && (p.endsOwnerSpan(site) || !qualified && p.isOwnerStop(pattern.Stops) || p.opensNextOption(site)) {
+		inName := qualified && p.current.Type == lexer.TokenIdentifier
+		if depth == 0 && opening == 0 && !inName && (p.endsOwnerSpan(site) || p.isOwnerStop(pattern.Stops) || p.opensNextOption(site)) {
 			break
 		}
 		if p.current.MatchOperatorValue("(") {

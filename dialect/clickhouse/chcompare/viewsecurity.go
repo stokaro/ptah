@@ -156,12 +156,26 @@ func nameDefiner(result *schemaext.FacetComparisonResult, subject objectidentity
 // adoptFromOtherKind gives the desired view subject, which the database does
 // not hold, the clause of the view of the other kind that has its name. A
 // materialized view that becomes a plain one, or the reverse, is dropped and
-// created, and a source that states no clause does not ask for other rights.
+// created, and a source that states no clause does not ask for other rights. A
+// source whose clause names no account keeps the definer, as it does for a view
+// that keeps its kind. A clause the read could not describe is refused where the
+// source states none, because the view would run with other rights and nothing
+// would say so.
 func adoptFromOtherKind(request schemaext.FacetComparisonRequest, subject objectidentity.ID, result *schemaext.FacetComparisonResult) error {
 	other := subject
 	other.Kind = objectidentity.KindMatView
 	if subject.Kind == objectidentity.KindMatView {
 		other.Kind = objectidentity.KindView
+	}
+	desired, declared, err := schemaext.FacetAs[*chschema.DesiredViewSecurity](values(request.Desired, subject), chschema.ViewSecurityKind)
+	if err != nil {
+		return err
+	}
+	complete := request.Desired.Coverage.Lookup(chschema.ViewSecurityKind, subject).State == schemaext.Complete
+	if unread, found := request.Current.Coverage.SubjectKnowledge(chschema.ViewSecurityKind, other); found && !declared && !complete &&
+		(unread.State == schemaext.Unrepresentable || unread.State == schemaext.Uninspected) {
+		return fmt.Errorf("%w: %s takes the place of %s, whose security clause the read could not describe (%s); state the clause in the source",
+			ptaherr.ErrUnsupportedFeature, subject, other, unread.Reason)
 	}
 	current, held, err := schemaext.FacetAs[*chschema.ObservedViewSecurity](values(request.Current, other), chschema.ViewSecurityKind)
 	if err != nil || !held {
@@ -170,12 +184,16 @@ func adoptFromOtherKind(request schemaext.FacetComparisonRequest, subject object
 	if err := chschema.ValidateObservedViewSecurity(current); err != nil {
 		return err
 	}
-	_, declared, err := schemaext.FacetAs[*chschema.DesiredViewSecurity](values(request.Desired, subject), chschema.ViewSecurityKind)
-	if err != nil {
-		return err
+	if declared {
+		if err := chschema.ValidateDesiredViewSecurity(desired); err != nil {
+			return err
+		}
+		if desired.Mode != chschema.SecurityDefiner || desired.Definer != "" || current.Mode != chschema.SecurityDefiner {
+			return nil
+		}
+		return nameDefiner(result, subject, current.Desired())
 	}
-	if declared || current.Mode == chschema.SecurityInvoker ||
-		request.Desired.Coverage.Lookup(chschema.ViewSecurityKind, subject).State == schemaext.Complete {
+	if complete || current.Mode == chschema.SecurityInvoker {
 		return nil
 	}
 	return adoptFacet(result, subject, current.Desired())

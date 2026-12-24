@@ -2904,7 +2904,9 @@ SELECT count() AS c FROM events;
 
 A plain view without the clause runs as `INVOKER` does. A materialized view
 without it runs with the rights of the account that inserts into its source. No
-mode states that behavior.
+mode states that behavior. A refreshable view has no such account. ClickHouse
+26.3 and 26.12 store the account that creates it as its definer, and 24.10
+stores no clause.
 
 `DEFINER = reporting` alone means the `DEFINER` mode. A clause that names no
 account, or names `CURRENT_USER`, takes the account that runs the statement.
@@ -2918,9 +2920,12 @@ What a view without the clause means depends on where the desired schema comes
 from:
 
 - A file that leaves the clause out makes no claim about it. The view keeps the
-  clause the database holds, also when a changed query creates it again. Go
-  annotations, YAML and HCL cannot state the clause, so they work the same way.
-  To take the clause off a plain view, state `SQL SECURITY INVOKER`.
+  clause the database holds, also when a changed query creates it again, and when
+  a materialized view becomes a plain one or the reverse. Go annotations, YAML
+  and HCL cannot state the clause, so they work the same way. To take the clause
+  off a plain view, state `SQL SECURITY INVOKER`. Do that also for a refreshable
+  view that becomes a plain one, if its readers must have their own rights on the
+  tables: the server may have stored a definer that no file states.
 - When the desired schema is another database, a plain view gets
   `SQL SECURITY INVOKER` in place of a clause that the other database does not
   have. For a materialized view that difference is reported undecided, because
@@ -2939,28 +2944,33 @@ A rollback gives each view the clause it had. A plain view that had none gets
 and the down file says so.
 
 ClickHouse asks for the `SET DEFINER` privilege on the account that a clause
-names, and for `ALLOW SQL SECURITY NONE` for that mode. An account needs them to
-create a view, to change its clause, and to create it again with the clause it
-already has. Without them, a view that a plan drops cannot be created again. A
-plan that drops a view to create it again therefore asks the server first. Ahead
-of the first `DROP`, it creates and drops an empty view with each clause that it
-needs:
+names, unless it is the account that runs the statement, and for
+`ALLOW SQL SECURITY NONE` for that mode. An account needs them to create a view,
+to change its clause, and to create it again with the clause it already has.
+Without them, a view that a plan drops cannot be created again. A plan that drops
+a view or a table to create a view under its name therefore asks the server
+first. Ahead of the first `DROP`, it creates and drops an empty view with each
+clause that it needs:
 
 ```sql
-CREATE VIEW IF NOT EXISTS `_ptah_view_security_probe` DEFINER = `reporting` SQL SECURITY DEFINER AS SELECT 1 AS probe;
+DROP VIEW IF EXISTS `_ptah_view_security_probe`;
+CREATE VIEW `_ptah_view_security_probe` DEFINER = `reporting` SQL SECURITY DEFINER AS SELECT 1 AS probe;
 DROP VIEW IF EXISTS `_ptah_view_security_probe`;
 ```
 
 If the server refuses the account, the plan stops there, and every view keeps
 its rows. The account needs the right to create and drop views in the database,
-not only under the names of the views that the plan replaces.
+not only under the names of the views that the plan replaces. The name belongs to
+Ptah: a read leaves out a view that an interrupted plan left under it, and the
+next plan that asks drops that view.
 
 To create a refreshable view without `APPEND`, ClickHouse 26.3 and 26.12 also
-check that the definer itself may read, write, create and drop tables in the
-database. For such a view the plan creates a refreshable one, with `EMPTY`, so
-nothing runs. The check does not cover a view that writes `TO` a table, or one
-with a replicated engine that states its path: grant those rights to the definer
-before you apply the plan.
+check that its definer may read, write, create and drop tables in the database.
+Where the clause names no account, or the view has no clause, the definer is the
+account that applies the plan. For every such view the plan creates a refreshable
+one, with `EMPTY`, so nothing runs. The check does not cover a view that writes
+`TO` a table, or one with a replicated engine that states its path: grant those
+rights to the definer before you apply the plan.
 
 A server stores the name of the account that ran the statement in a clause that
 names none. A replay of the migrations runs under the account of the shadow or

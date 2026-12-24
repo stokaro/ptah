@@ -23,16 +23,26 @@ func TestRenderViewSecurityProbe(t *testing.T) {
 		{
 			name: "the clause", probe: chast.ProbeViewSecurity{Security: bob},
 			want: []string{
-				"CREATE VIEW IF NOT EXISTS `_ptah_view_security_probe` DEFINER = `bob` SQL SECURITY DEFINER AS SELECT 1 AS probe;",
+				"DROP VIEW IF EXISTS `_ptah_view_security_probe`;",
+				"CREATE VIEW `_ptah_view_security_probe` DEFINER = `bob` SQL SECURITY DEFINER AS SELECT 1 AS probe;",
 				"DROP VIEW IF EXISTS `_ptah_view_security_probe`;",
 			},
 		},
 		{
 			name: "the rights of a refreshable view", probe: chast.ProbeViewSecurity{Database: "my`db", Security: bob, RefreshEngine: "MergeTree"},
 			want: []string{
-				"CREATE MATERIALIZED VIEW IF NOT EXISTS `my``db`.`_ptah_view_security_probe` REFRESH EVERY 1 YEAR ENGINE = MergeTree ORDER BY tuple() " +
+				"DROP VIEW IF EXISTS `my``db`.`_ptah_view_security_probe`;",
+				"CREATE MATERIALIZED VIEW `my``db`.`_ptah_view_security_probe` REFRESH EVERY 1 YEAR ENGINE = MergeTree ORDER BY tuple() " +
 					"EMPTY DEFINER = `bob` SQL SECURITY DEFINER AS SELECT 1 AS probe;",
 				"DROP VIEW IF EXISTS `my``db`.`_ptah_view_security_probe`;",
+			},
+		},
+		{
+			name: "a refreshable view without a clause", probe: chast.ProbeViewSecurity{RefreshEngine: "MergeTree"},
+			want: []string{
+				"DROP VIEW IF EXISTS `_ptah_view_security_probe`;",
+				"CREATE MATERIALIZED VIEW `_ptah_view_security_probe` REFRESH EVERY 1 YEAR ENGINE = MergeTree ORDER BY tuple() EMPTY AS SELECT 1 AS probe;",
+				"DROP VIEW IF EXISTS `_ptah_view_security_probe`;",
 			},
 		},
 	}

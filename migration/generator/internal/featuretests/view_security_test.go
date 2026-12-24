@@ -53,10 +53,10 @@ func declaredViews(plain, materialized string, plainFacets, materializedFacets s
 
 // probes is the part of a plan that asks the server about each of clauses.
 func probes(clauses ...string) string {
-	text := "-- The server refuses a view whose SQL SECURITY clause needs a privilege that is missing. " +
+	text := "-- The server refuses a view if a privilege for its SQL SECURITY clause is missing. " +
 		"The probe asks for it ahead of the first DROP, so a refusal leaves every view in place.\n"
 	for _, clause := range clauses {
-		text += "CREATE VIEW IF NOT EXISTS `_ptah_view_security_probe` " + clause + " AS SELECT 1 AS probe;\nDROP VIEW IF EXISTS `_ptah_view_security_probe`;\n"
+		text += "DROP VIEW IF EXISTS `_ptah_view_security_probe`;\nCREATE VIEW `_ptah_view_security_probe` " + clause + " AS SELECT 1 AS probe;\nDROP VIEW IF EXISTS `_ptah_view_security_probe`;\n"
 	}
 	return text
 }

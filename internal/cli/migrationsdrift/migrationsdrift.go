@@ -748,8 +748,10 @@ type Document struct {
 	Check migrator.DriftCheck `json:"check"`
 	// Undecided are the objects the applied migrations create that the
 	// comparison could not decide on, reported beside the drift a check found.
-	// Each message says why, and the statements do not cover them. A check that found nothing else carries them in
-	// Check.Findings instead, as one that could not decide.
+	// Each message says why, and no statement settles it, also where one
+	// creates the object again for another difference. A check that found
+	// nothing else carries them in Check.Findings instead, as one that could
+	// not decide.
 	Undecided []migrator.DriftFinding `json:"undecided,omitempty"`
 	// Warnings say what a person must know before acting on the report, such
 	// as a revision table that records no applied migration while the
@@ -998,8 +1000,8 @@ func writeUndecided(b *strings.Builder, undecided []migrator.DriftFinding) {
 	if len(undecided) == 0 {
 		return
 	}
-	b.WriteString("\nThe comparison could not decide on these objects the applied migrations create, " +
-		"and the statements below do not cover them:\n")
+	b.WriteString("\nThe comparison could not decide on these objects the applied migrations create. " +
+		"Each line says why, and no statement below settles it:\n")
 	for _, finding := range undecided {
 		fmt.Fprintf(b, "  - %s\n", finding.Message)
 	}

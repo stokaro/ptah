@@ -361,8 +361,9 @@ the `stage` and `reason` it stopped at and exits with status 2, when:
   no applied migration states.
 
 Drift found beside an object the report cannot decide on is still drift, and
-the report exits with status 1. It lists the object it could not decide on,
-and the statements do not cover that object.
+the report exits with status 1. It lists the object it could not decide on and
+says why. No statement settles that reason, also where one creates the object
+again for another difference.
 
 ## A history the report cannot find
 

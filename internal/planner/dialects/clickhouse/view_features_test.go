@@ -127,6 +127,18 @@ func TestReplacedViewSecurityIsCheckedWhereTheViewIsDropped(t *testing.T) {
 	}
 }
 
+// extensionPayloads are the payloads of the extension statements among nodes, in
+// plan order.
+func extensionPayloads(nodes []ast.Node) []ast.ExtensionPayload {
+	var payloads []ast.ExtensionPayload
+	for _, node := range nodes {
+		if statement, ok := node.(*ast.ExtensionStatement); ok {
+			payloads = append(payloads, statement.Payload)
+		}
+	}
+	return payloads
+}
+
 func probedSecurity(facets ...schemaext.Value) *schemamodel.MaterializedView {
 	return &schemamodel.MaterializedView{Name: "stats.daily", Body: "SELECT 2", Facets: must.Must(schemaext.NewFacets(facets...))}
 }
@@ -135,13 +147,15 @@ func innerStorage(definition string) *chschema.DesiredViewStorage {
 	return &chschema.DesiredViewStorage{Inner: &chschema.InnerStorage{Engine: definition, OrderBy: "id", PrimaryKey: "id"}}
 }
 
-// To create a refreshable view, the server also checks the account that the
-// clause names, so the probe creates one with the engine family of the view. It
-// asks for the clause alone where the server does not check the account, and
+// To create a refreshable view, the server also checks its definer, which is the
+// account that runs the plan where the view names none. So the probe creates a
+// refreshable view with the engine family of the view, whatever its clause says.
+// It asks for the clause alone where the server does not check the definer, and
 // where the probe would be refused for a reason the view would not.
 func TestReplacedViewProbeAsksForTheRightsOfTheView(t *testing.T) {
 	bob := &chschema.DesiredViewSecurity{ViewSecurity: chschema.ViewSecurity{Mode: chschema.SecurityDefiner, Definer: "bob"}}
 	open := &chschema.DesiredViewSecurity{ViewSecurity: chschema.ViewSecurity{Mode: chschema.SecurityNone}}
+	unnamed := &chschema.DesiredViewSecurity{ViewSecurity: chschema.ViewSecurity{Mode: chschema.SecurityDefiner}}
 	daily := &chschema.DesiredRefresh{Schedule: chschema.Schedule{Mode: "EVERY", Interval: "1 DAY"}}
 	appended := &chschema.DesiredRefresh{Schedule: chschema.Schedule{Mode: "EVERY", Interval: "1 DAY", Append: true}}
 	target := &chschema.DesiredViewStorage{ViewTarget: chschema.ViewTarget{Table: "kept"}}
@@ -153,7 +167,8 @@ func TestReplacedViewProbeAsksForTheRightsOfTheView(t *testing.T) {
 		{name: "no schedule", view: probedSecurity(bob)},
 		{name: "a schedule", view: probedSecurity(bob, daily), engine: "MergeTree"},
 		{name: "a schedule that appends", view: probedSecurity(bob, appended)},
-		{name: "a schedule under NONE", view: probedSecurity(open, daily)},
+		{name: "a schedule under NONE", view: probedSecurity(open, daily), engine: "MergeTree"},
+		{name: "a schedule and a clause that names no account", view: probedSecurity(unnamed, daily), engine: "MergeTree"},
 		{name: "an engine with arguments", view: probedSecurity(bob, daily, innerStorage("SummingMergeTree(total)")), engine: "MergeTree"},
 		{name: "a replicated engine", view: probedSecurity(bob, daily, innerStorage("ReplicatedSummingMergeTree")), engine: "ReplicatedMergeTree"},
 		{name: "a replicated engine with a path", view: probedSecurity(bob, daily, innerStorage("ReplicatedMergeTree('/p', '{replica}')"))},
@@ -179,6 +194,58 @@ func TestReplacedViewProbeAsksForTheRightsOfTheView(t *testing.T) {
 			c.Assert(nodeKinds(nodes)["*ast.ExtensionStatement"], qt.Equals, 1)
 		})
 	}
+}
+
+// The account that runs the plan becomes the definer of a refreshable view that
+// has no clause, so the server checks its rights there too. It checks nothing
+// for another view without a name in its clause, and the plan asks for nothing.
+func TestReplacedViewWithoutADefinerIsProbedWhereItRefreshes(t *testing.T) {
+	unnamed := &chschema.DesiredViewSecurity{ViewSecurity: chschema.ViewSecurity{Mode: chschema.SecurityDefiner}}
+	daily := &chschema.DesiredRefresh{Schedule: chschema.Schedule{Mode: "EVERY", Interval: "1 DAY"}}
+	appended := &chschema.DesiredRefresh{Schedule: chschema.Schedule{Mode: "EVERY", Interval: "1 DAY", Append: true}}
+	tests := []struct {
+		name string
+		view *schemamodel.MaterializedView
+		want []ast.ExtensionPayload
+	}{
+		{name: "a schedule", view: probedSecurity(daily), want: []ast.ExtensionPayload{&chast.ProbeViewSecurity{Database: "stats", RefreshEngine: "MergeTree"}}},
+		{name: "a schedule that appends", view: probedSecurity(appended)},
+		{name: "no schedule", view: probedSecurity()},
+		{name: "a clause that names no account", view: probedSecurity(unnamed)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			diff := &difftypes.SchemaDiff{MaterializedViewsModified: []difftypes.MaterializedViewDiff{{
+				ViewName: test.view.Name, Changes: map[string]string{"body": "changed"}, Desired: *test.view,
+			}}}
+
+			nodes, err := clickhouse.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(extensionPayloads(nodes), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// A view that takes the name of a table is created after the table's DROP, so
+// the plan asks about its clause ahead of that DROP.
+func TestViewThatTakesTheNameOfATableIsProbedBeforeTheDrop(t *testing.T) {
+	c := qt.New(t)
+	bob := &chschema.DesiredViewSecurity{ViewSecurity: chschema.ViewSecurity{Mode: chschema.SecurityDefiner, Definer: "bob"}}
+	diff := &difftypes.SchemaDiff{
+		ViewsAdded:    difftypes.ViewChanges{{Name: "daily", Body: "SELECT 1", Facets: must.Must(schemaext.NewFacets(bob))}},
+		TablesRemoved: difftypes.TableRemovals{tableRemoved("daily")},
+	}
+
+	nodes, err := clickhouse.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(extensionPayloads(nodes), qt.DeepEquals, []ast.ExtensionPayload{&chast.ProbeViewSecurity{Security: bob.ViewSecurity}})
+	probe := slices.IndexFunc(nodes, func(node ast.Node) bool { _, ok := node.(*ast.ExtensionStatement); return ok })
+	drop := slices.IndexFunc(nodes, func(node ast.Node) bool { _, ok := node.(*ast.DropTableNode); return ok })
+	create := slices.IndexFunc(nodes, func(node ast.Node) bool { _, ok := node.(*ast.CreateViewNode); return ok })
+	c.Assert(probe >= 0 && probe < drop && drop < create, qt.IsTrue, qt.Commentf("probe %d, drop %d, create %d", probe, drop, create))
 }
 
 // Two views with one clause share a probe, which asks for the rights of the
