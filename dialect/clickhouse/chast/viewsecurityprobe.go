@@ -89,7 +89,7 @@ func viewSecurityProbeCodec() schemaext.Codec {
 		Shape: func(data json.RawMessage) error {
 			fields, err := schemaext.DecodeObject(data, schemaext.ObjectShape{
 				Name: "ClickHouse view security probe", Allowed: []string{"database", "security", "refresh_engine"},
-				NonEmpty: []string{"database", "security", "refresh_engine"},
+				NonEmpty: []string{"database", "refresh_engine"},
 			})
 			if err != nil || fields["security"] == nil {
 				return err

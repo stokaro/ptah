@@ -2972,6 +2972,10 @@ one, with `EMPTY`, so nothing runs. The check does not cover a view that writes
 `TO` a table, or one with a replicated engine that states its path: grant those
 rights to the definer before you apply the plan.
 
+ClickHouse 26.3 remembers a refreshable view that it refused. `DROP USER` on its
+definer then fails with code 630 and names the refused view, such as the probe.
+A restart of the server clears it.
+
 A server stores the name of the account that ran the statement in a clause that
 names none. A replay of the migrations runs under the account of the shadow or
 dev connection, so Ptah takes that name for no name. A history that names the

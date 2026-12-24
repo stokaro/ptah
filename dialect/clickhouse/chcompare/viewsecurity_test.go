@@ -258,6 +258,16 @@ func TestViewSecurityComparisonOfAViewThatReplacesAnUndescribedOne(t *testing.T)
 		c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 		c.Assert(err, qt.ErrorMatches, `.*whose security clause the read could not describe \(an unknown mode\); state the clause in the source.*`)
 	})
+	t.Run("a source that has the view without a clause", func(t *testing.T) {
+		c := qt.New(t)
+		request := undescribed(nil)
+		request.Desired.Coverage = must.Must(chschema.ViewSecurityCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
+
+		result, err := viewSecurityRuntime().CompareFacets(t.Context(), request)
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(comparedSecurity(c, result, securedView(plain)), qt.IsNil)
+	})
 	t.Run("a source with one", func(t *testing.T) {
 		c := qt.New(t)
 

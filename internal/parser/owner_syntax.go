@@ -233,8 +233,7 @@ func (p *Parser) ownerSpan(site sqlext.Site, pattern sqlext.Pattern) (string, in
 	opening := len(pattern.Words)
 	qualified := false
 	for p.current.Type != lexer.TokenEOF {
-		inName := qualified && p.current.Type == lexer.TokenIdentifier
-		if depth == 0 && opening == 0 && !inName && (p.endsOwnerSpan(site) || p.isOwnerStop(pattern.Stops) || p.opensNextOption(site)) {
+		if depth == 0 && opening == 0 && !qualified && (p.endsOwnerSpan(site) || p.isOwnerStop(pattern.Stops) || p.opensNextOption(site)) {
 			break
 		}
 		if p.current.MatchOperatorValue("(") {
