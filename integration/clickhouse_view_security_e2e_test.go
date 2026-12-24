@@ -348,28 +348,37 @@ func TestClickHouseRefreshableViewAsksForTheRightsOfTheApplyingAccountE2E(t *tes
 // next plan that asks the server drops it. Reported, it would get a second DROP
 // at the end of that plan, and the server refuses to drop a view that is gone.
 func TestClickHouseLeftoverProbeIsDroppedByTheNextPlanE2E(t *testing.T) {
-	held := []string{
-		securitySource,
-		"CREATE MATERIALIZED VIEW m ENGINE = MergeTree ORDER BY tuple() DEFINER = {bob} SQL SECURITY DEFINER AS SELECT id FROM src",
-		leftoverProbe,
-	}
 	const declared = securitySource + ";\nCREATE MATERIALIZED VIEW m ENGINE = MergeTree ORDER BY tuple() AS SELECT id + 1 AS id FROM src;\n"
+	probes := []struct{ name, statement string }{
+		{"a view", leftoverProbe},
+		{
+			"a refreshable view",
+			"CREATE MATERIALIZED VIEW _ptah_view_security_probe REFRESH EVERY 1 YEAR ENGINE = MergeTree ORDER BY tuple() EMPTY " +
+				"DEFINER = {bob} SQL SECURITY DEFINER AS SELECT 1 AS probe",
+		},
+	}
 	for _, line := range storedViewLines {
-		t.Run(line.name, func(t *testing.T) {
-			c := qt.New(t)
-			url, bob := securedDatabase(c, line.engine, held...)
-			schema := writtenSchema(c, declared)
+		for _, probe := range probes {
+			t.Run(line.name+"/"+probe.name, func(t *testing.T) {
+				c := qt.New(t)
+				url, bob := securedDatabase(c, line.engine,
+					securitySource,
+					"CREATE MATERIALIZED VIEW m ENGINE = MergeTree ORDER BY tuple() DEFINER = {bob} SQL SECURITY DEFINER AS SELECT id FROM src",
+					probe.statement,
+				)
+				schema := writtenSchema(c, declared)
 
-			export := runPtahIn(c, "schema", "inspect", "--db-url", url, "--format", "sql")
-			applied := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", schema, "--auto-approve")
-			drift := runPtahIn(c, "schema", "drift", "--db-url", url, "--schema-file", schema)
+				export := runPtahIn(c, "schema", "inspect", "--db-url", url, "--format", "sql")
+				applied := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", schema, "--auto-approve")
+				drift := runPtahIn(c, "schema", "drift", "--db-url", url, "--schema-file", schema)
 
-			c.Assert(export.ExitCode, qt.Equals, 0, historyComment(export))
-			c.Assert(export.Stdout+export.Stderr, qt.Not(qt.Contains), "_ptah_view_security_probe")
-			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
-			c.Assert(drift.Stdout, qt.Equals, "No schema drift detected.\n", historyComment(drift))
-			c.Assert(catalogReadBack(c, url, []string{storedSecurity}), qt.DeepEquals, [][]string{{"m: DEFINER = " + bob + " SQL SECURITY DEFINER"}})
-		})
+				c.Assert(export.ExitCode, qt.Equals, 0, historyComment(export))
+				c.Assert(export.Stdout+export.Stderr, qt.Not(qt.Contains), "_ptah_view_security_probe")
+				c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+				c.Assert(drift.Stdout, qt.Equals, "No schema drift detected.\n", historyComment(drift))
+				c.Assert(catalogReadBack(c, url, []string{storedSecurity}), qt.DeepEquals, [][]string{{"m: DEFINER = " + bob + " SQL SECURITY DEFINER"}})
+			})
+		}
 	}
 }
 
