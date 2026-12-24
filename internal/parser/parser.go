@@ -4456,7 +4456,13 @@ func (p *Parser) collectTypeParameters(typeName string) string {
 		case p.current.MatchOperatorValue(")"):
 			parenCount--
 		}
-		typeName += p.current.Value
+		// No catalog reports a comment, and a line comment would comment out
+		// what a rewrite of the type puts behind it.
+		if p.current.Type == lexer.TokenComment {
+			typeName += " "
+		} else {
+			typeName += p.current.Value
+		}
 		p.advance()
 	}
 	return typeName

@@ -88,6 +88,11 @@ func prepareSourceTableSets(
 			return nil, nil, err
 		}
 		database.Constraints = slices.Clone(database.Constraints)
+		// No server says how it stores a Nested column, so it is described as a
+		// server with its default settings stores it, before the creation of the
+		// table says which columns its key holds. The desired side of a
+		// comparison then reads its own column in the same parts.
+		database = schemaprep.NestedColumnsApart(database, selected.Name(), nil)
 		for _, table := range database.Tables {
 			request.Tables = append(request.Tables, schemaprojection.TableCreationInput{
 				Subject: identities.TableParts(table.Schema, table.Name), Declaration: schemacapture.DeclareTable(database, table, semantics),

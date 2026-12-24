@@ -1634,6 +1634,38 @@ difference.
   integer type gets wider keeps its values, and so does a change of
   `max_dynamic_paths` or `max_dynamic_types`.
 
+### Nested columns
+
+ClickHouse stores a `Nested` column as one array column for each element, so
+`tags Nested(name String, value UInt32)` becomes `tags.name Array(String)` and
+`tags.value Array(UInt32)`. Ptah compares the declaration with those columns.
+The same file plans nothing on the next run, and a changed element changes its
+own column:
+
+```sql
+CREATE TABLE events (
+  id UInt64,
+  tags Nested(name String, value UInt32, source String)
+) ENGINE = MergeTree ORDER BY id;
+```
+
+```text
+Planned schema changes:
+ALTER TABLE `events` ADD COLUMN `tags.source` Array(String);
+```
+
+The rows keep their pairs, and the new array gets an empty value for each of them.
+
+- `ptah schema inspect` writes the array columns, because the server keeps no
+  record of the `Nested` type. Both spellings describe the same table.
+- A key, an index and a `CHECK` name an element as `tags.name`, with or without
+  backticks.
+- A session with `flatten_nested = 0` keeps the column whole. Ptah reads which of
+  the two forms the table has, so a table created that way converges too, and an
+  added element is planned as `MODIFY COLUMN` on the whole column.
+- Only a column whose own type is `Nested` is stored in parts. A `Nested` inside an
+  `Array`, a `Tuple` or another `Nested` stays one value.
+
 ## Storage changes
 
 Ptah changes the storage clauses of an existing MergeTree table in place where
@@ -2813,9 +2845,9 @@ keep the date of one of the merged rows.
 
 State the list only where it differs from what the query gives. A list without
 `ENGINE` after it is refused, and so is `PRIMARY KEY` inside the list: state it
-after the engine. State a type for each column. The server stores a `Nested`
-column as one array for each part, so state those arrays, and state a projection
-the way the server writes it.
+after the engine. State a type for each column. A `Nested` column compares with
+the arrays the server stores for it, as [in a table](#nested-columns). State a
+projection the way the server writes it.
 
 A file that leaves the storage out makes no claim about it: a new view is
 created with `ENGINE = MergeTree ORDER BY tuple()`, and a view the database

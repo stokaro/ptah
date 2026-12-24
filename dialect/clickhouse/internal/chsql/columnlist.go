@@ -6,9 +6,11 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/platform"
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chtype"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/sqlident"
 )
 
 // ColumnList returns the column list of a view as a source declares it,
@@ -43,11 +45,57 @@ func primaryKeyAt(element string) func(int) bool {
 // holds: the same columns in the same order, and the same indexes, constraints
 // and projections. The server stores those after the columns, one kind after
 // the other, wherever the author wrote them.
+//
+// A Nested column of one list is its parts where the other has no column of its
+// name: measured on 24.10 and 26.12, a view created with (id UInt64, n Nested(a
+// String, b UInt8)) holds the columns id, n.a and n.b, and keeps n whole under
+// flatten_nested = 0, as a table does.
 func sameColumnList(declared, held string) bool {
 	wantColumns, wantOthers := listElements(declared)
 	haveColumns, haveOthers := listElements(held)
-	return slices.EqualFunc(wantColumns, haveColumns, sameColumnElement) &&
+	want, have := readListColumns(wantColumns), readListColumns(haveColumns)
+	return slices.EqualFunc(partsBeside(want, have), partsBeside(have, want), sameColumn) &&
 		slices.EqualFunc(wantOthers, haveOthers, sameOtherElement)
+}
+
+// partsBeside returns columns with each Nested column that other has no column
+// of the same name for replaced by its parts.
+func partsBeside(columns, other []listColumn) []listColumn {
+	var result []listColumn
+	for _, column := range columns {
+		if slices.ContainsFunc(other, func(beside listColumn) bool { return beside.name == column.name }) {
+			result = append(result, column)
+			continue
+		}
+		result = append(result, column.parts()...)
+	}
+	return result
+}
+
+func readListColumns(elements []string) []listColumn {
+	columns := make([]listColumn, len(elements))
+	for i, element := range elements {
+		columns[i] = readListColumn(element)
+	}
+	return columns
+}
+
+// parts returns the columns the server stores for a Nested column that it
+// splits, each with every clause of the column, and the column itself for any
+// other type.
+func (c listColumn) parts() []listColumn {
+	elements, nested := chtype.NestedElements(c.columnType)
+	column, spelled := chcolumn.UnquoteIdentifier(c.name)
+	if !nested || !spelled {
+		return []listColumn{c}
+	}
+	parts := make([]listColumn, len(elements))
+	for i, element := range elements {
+		parts[i] = c
+		parts[i].name = sqlident.Quote(platform.ClickHouse, column+"."+element.Name)
+		parts[i].columnType = "Array(" + element.Type + ")"
+	}
+	return parts
 }
 
 // otherElements are the words that open an element that is not a column, in
@@ -138,14 +186,13 @@ type listColumn struct {
 	name, columnType, kind, value, comment, codec, ttl, statistics, settings string
 }
 
-// sameColumnElement compares two columns by the rules that compare the columns
+// sameColumn compares two columns by the rules that compare the columns
 // of two tables: the name with its case, the type as [chtype.Canonical] writes
 // it, a codec by [SameCodec], a TTL by [SameColumnTTL], a comment as the text
 // it spells, and the value as an expression. A declared column without a type
 // is none the server holds: it takes the type of its value, which only the
 // server knows.
-func sameColumnElement(declared, held string) bool {
-	want, have := readListColumn(declared), readListColumn(held)
+func sameColumn(want, have listColumn) bool {
 	return want.name == have.name &&
 		chtype.Canonical(want.columnType) == chtype.Canonical(have.columnType) &&
 		want.kind == have.kind && sameValue(want.value, have.value) &&

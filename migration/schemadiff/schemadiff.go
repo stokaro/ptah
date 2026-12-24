@@ -931,7 +931,7 @@ func targetComparisonInputs(
 	if err != nil {
 		return targetInputs{}, err
 	}
-	desired = withComparedFields(desired, database, selected.Name())
+	desired = withComparedFields(desired, database, selected.Name(), loweringSemantics(opts))
 	rules, err := runtime.ComparisonRules(selected.Name())
 	if err != nil {
 		return targetInputs{}, err
@@ -969,7 +969,15 @@ func targetComparisonInputs(
 // of database reports. Every part of a comparison reads the one answer: a type
 // read apart in the comparison of a column alone left the CHECK of a JSON NOT
 // NULL column and the UNIQUE key of a SERIAL one to be dropped.
-func withComparedFields(desired *schemamodel.Database, database *catalog.Database, dialect string) *schemamodel.Database {
+//
+// A column the server stores in parts, such as a ClickHouse Nested column, is
+// those parts where database holds them ([heldInParts]).
+func withComparedFields(
+	desired *schemamodel.Database,
+	database *catalog.Database,
+	dialect string,
+	semantics identifier.Semantics,
+) *schemamodel.Database {
 	if desired == nil {
 		return nil
 	}
@@ -979,7 +987,43 @@ func withComparedFields(desired *schemamodel.Database, database *catalog.Databas
 	}
 	effective := *desired
 	effective.Fields = schemaprep.ComparedFields(desired.Fields, dialect, aliases, defaults)
-	return &effective
+	return schemaprep.NestedColumnsApart(&effective, dialect, heldInParts(desired, database, semantics))
+}
+
+// heldInParts returns the parts database holds of the column of a field of
+// desired: the columns named <field>.<part> of a table that has no column of the
+// field's name, and none otherwise. ClickHouse keeps a Nested column whole or
+// splits it by a setting of the session that creates it, so only the table that
+// is there can tell. A column of a table that is not there, or one the table
+// lacks in either shape, has no parts: the plan creates it as it is declared,
+// and the server decides.
+func heldInParts(desired *schemamodel.Database, database *catalog.Database, semantics identifier.Semantics) func(schemamodel.Field) []string {
+	names := objectidentity.NewBuilder(semantics)
+	structs := make(map[objectidentity.Key][]string, len(desired.Tables))
+	for _, table := range desired.Tables {
+		key := names.TableParts(table.Schema, table.Name).Key()
+		structs[key] = append(structs[key], table.StructName)
+	}
+	held := make(map[string][]catalog.Column, len(desired.Tables))
+	if database != nil {
+		for _, table := range database.Tables {
+			for _, structName := range structs[names.TableParts(table.Schema, table.Name).Key()] {
+				held[structName] = table.Columns
+			}
+		}
+	}
+	return func(field schemamodel.Field) []string {
+		var parts []string
+		for _, column := range held[field.StructName] {
+			if column.Name == field.Name {
+				return nil
+			}
+			if strings.HasPrefix(column.Name, schemaprep.NestedColumnName(field.Name, "")) {
+				parts = append(parts, column.Name)
+			}
+		}
+		return parts
+	}
 }
 
 // restoreAuthored puts the declared values of views, materialized views,

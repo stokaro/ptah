@@ -56,3 +56,29 @@ func TestSameKey_StoredSpelling(t *testing.T) {
 		})
 	}
 }
+
+// A name with a dot is one name however it is quoted: measured on 26.12, the
+// server refuses a key that holds two of these spellings as a duplicate
+// expression. The position of a tuple element is no part of a name.
+func TestSameKey_DottedNames(t *testing.T) {
+	for _, test := range []struct {
+		name, a, b string
+		want       bool
+	}{
+		{name: "one pair of quotes", a: "(id, `tags.value`)", b: "id, tags.value", want: true},
+		{name: "quotes around each part", a: "`tags`.`value`", b: "tags.value", want: true},
+		{name: "double quotes", a: `"tags"."value"`, b: "`tags.value`", want: true},
+		{name: "a part that needs quotes", a: "tags.`a b`", b: "`tags.a b`", want: true},
+		{name: "inside an expression", a: "(id, length(`tags.value`) + 1)", b: "id, length(tags.value) + 1", want: true},
+		{name: "a tuple position", a: "t.1", b: "t.1", want: true},
+		{name: "a tuple position is no name", a: "t.1", b: "`t.1`", want: false},
+		{name: "another part", a: "tags.name", b: "`tags.value`", want: false},
+		{name: "a string", a: "concat(id, 'tags.value')", b: "concat(id, tags.value)", want: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(chsql.SameKey(test.a, test.b), qt.Equals, test.want)
+			c.Assert(chsql.SameKey(test.b, test.a), qt.Equals, test.want)
+		})
+	}
+}

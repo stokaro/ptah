@@ -58,6 +58,35 @@ func ElementType(t string, access Access) (string, bool) {
 	return "", false
 }
 
+// Element is a named element of a Nested type.
+type Element struct {
+	// Name is the name of the element, without the quotes of a quoted name.
+	Name string
+	// Type is the type of one value of the element, as t writes it.
+	Type string
+}
+
+// NestedElements returns the elements of t, a type written Nested(a A, b B),
+// in their order. It reports false for any other type, and for a Nested with
+// an element that has no name, which the server refuses. The name of the type
+// is case-sensitive: measured on 26.12 and 24.10, nested(a String) is a syntax
+// error.
+func NestedElements(t string) ([]Element, bool) {
+	family, arguments, ok := typeArguments(t)
+	if !ok || family != "Nested" {
+		return nil, false
+	}
+	elements := make([]Element, 0, len(arguments))
+	for _, argument := range arguments {
+		name, typ := tupleElement(argument)
+		if name == "" || typ == "" {
+			return nil, false
+		}
+		elements = append(elements, Element{Name: name, Type: typ})
+	}
+	return elements, true
+}
+
 // typeArguments splits a type written family(a, b, ...) into the family and
 // the text of each argument, and reports false for a type without arguments.
 func typeArguments(t string) (family string, arguments []string, ok bool) {

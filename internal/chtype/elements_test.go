@@ -89,3 +89,52 @@ func TestElementType_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// A Nested type holds a name and a type for each element, a quoted name
+// without its quotes.
+func TestNestedElements_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		typ  string
+		want []chtype.Element
+	}{
+		{name: "two elements", typ: "Nested(name String, value UInt32)", want: []chtype.Element{{Name: "name", Type: "String"}, {Name: "value", Type: "UInt32"}}},
+		{name: "one element", typ: " Nested ( z UInt8 ) ", want: []chtype.Element{{Name: "z", Type: "UInt8"}}},
+		{
+			name: "a type with commas and a parenthesis in a string",
+			typ:  "Nested(e Enum8('a, b' = 1, ')' = 2), d Decimal(9, 2))",
+			want: []chtype.Element{{Name: "e", Type: "Enum8('a, b' = 1, ')' = 2)"}, {Name: "d", Type: "Decimal(9, 2)"}},
+		},
+		{name: "a quoted name", typ: "Nested(`a b` LowCardinality(String))", want: []chtype.Element{{Name: "a b", Type: "LowCardinality(String)"}}},
+		{name: "a Nested inside", typ: "Nested(i Nested(x UInt8, y UInt8))", want: []chtype.Element{{Name: "i", Type: "Nested(x UInt8, y UInt8)"}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, ok := chtype.NestedElements(test.typ)
+
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// The server splits a column whose type is Nested itself. Measured on 24.10 and
+// 26.12, a Nested inside an array or a tuple stays whole, and nested in lower
+// case is a syntax error.
+func TestNestedElements_FailurePath(t *testing.T) {
+	for _, typ := range []string{
+		"", "String", "Array(Nested(a UInt8))", "Array(Tuple(a UInt8, b UInt8))", "Tuple(k Nested(a UInt8))",
+		"nested(a UInt8)", "Nested", "Nested()", "Nested(UInt8)", "Nested(a UInt8, String)", "Nested(a UInt8",
+	} {
+		t.Run(typ, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, ok := chtype.NestedElements(typ)
+
+			c.Assert(ok, qt.IsFalse)
+			c.Assert(got, qt.IsNil)
+		})
+	}
+}

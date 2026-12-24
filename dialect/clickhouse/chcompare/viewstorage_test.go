@@ -562,6 +562,9 @@ func TestViewStorageComparisonReadsTheSpellingOfTheAuthor(t *testing.T) {
 		{"EPHEMERAL without a value", "k UInt64, e Int64 EPHEMERAL", "`k` UInt64, `e` Int64 EPHEMERAL defaultValueOfTypeName('Int64')"},
 		{"a value that names a column like a clause", "ttl DateTime, d DateTime DEFAULT ttl TTL d + INTERVAL 1 DAY", "`ttl` DateTime, `d` DateTime DEFAULT ttl TTL d + toIntervalDay(1)"},
 		{"an index in front of the columns, without GRANULARITY", "INDEX i k TYPE minmax, k UInt64", "`k` UInt64, INDEX i k TYPE minmax GRANULARITY 1"},
+		{"a Nested column the server splits", "k UInt64, tags Nested(name String, `a b` UInt8) COMMENT 'pairs'", "`k` UInt64, `tags.name` Array(String) COMMENT 'pairs', `tags.a b` Array(UInt8) COMMENT 'pairs'"},
+		{"a Nested column the server keeps whole", "k UInt64, tags Nested(name String, v UInt8)", "`k` UInt64, `tags` Nested(name String, v UInt8)"},
+		{"the parts of a Nested column of a file", "k UInt64, `tags.name` Array(String)", "k UInt64, tags Nested(name String)"},
 		{"a constraint in front of an index", "k UInt64, CONSTRAINT c CHECK k > 0, INDEX i k TYPE minmax GRANULARITY 2", "`k` UInt64, INDEX i k TYPE minmax GRANULARITY 2, CONSTRAINT c CHECK k > 0"},
 	}
 	for _, test := range tests {
@@ -585,6 +588,9 @@ func TestViewStorageComparisonReportsAnotherColumnClause(t *testing.T) {
 		{"a codec argument", "k UInt64 CODEC(ZSTD(3))", "`k` UInt64 CODEC(ZSTD(1))"},
 		{"no codec", "k UInt64", "`k` UInt64 CODEC(ZSTD(1))"},
 		{"a value", "k UInt64 DEFAULT 1", "`k` UInt64 DEFAULT 2"},
+		{"an element of a Nested column", "k UInt64, tags Nested(name String, v UInt8)", "`k` UInt64, `tags.name` Array(String)"},
+		{"the type of an element of a Nested column", "k UInt64, tags Nested(name String)", "`k` UInt64, `tags.name` Array(UInt8)"},
+		{"the comment of a Nested column", "k UInt64, tags Nested(name String)", "`k` UInt64, `tags.name` Array(String) COMMENT 'pairs'"},
 		{"the kind of a value", "k UInt64 DEFAULT 1", "`k` UInt64 MATERIALIZED 1"},
 		{"the case of a column in a value", "k String DEFAULT toString(date)", "`k` String DEFAULT toString(Date)"},
 		{"a comment", "k UInt64 COMMENT 'a'", "`k` UInt64 COMMENT 'b'"},

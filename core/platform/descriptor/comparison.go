@@ -352,6 +352,12 @@ type Comparison struct {
 	// an error, and no condition counts the rows that lose one, so a plan
 	// refuses it unless the request to round was made.
 	LossyJSON bool `json:"lossy_json,omitempty"`
+	// SplitsNestedColumns reports that the server stores a column c of type
+	// Nested(a A, b B) as the columns c.a Array(A) and c.b Array(B), each with
+	// the comment, the default and the other attributes of c. A comparison then
+	// reads a declared c as the columns the database holds for it. A session
+	// setting can keep c whole, and a database that holds c is compared with c.
+	SplitsNestedColumns bool `json:"splits_nested_columns,omitempty"`
 	// CatalogTypeNames reports that the catalog names the string and byte
 	// types STRING and BYTES, as internal/cockroachtype spells them, and an
 	// unsized INT resolves to the width the session's default_int_size gives.

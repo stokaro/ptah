@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"fmt"
+	"slices"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
@@ -37,15 +38,16 @@ func validateDeclaredSkippingIndexKeys(dialect string, database *schemamodel.Dat
 		if !found {
 			continue
 		}
-		declared := make(map[string]bool)
+		var fields []schemamodel.Field
 		for _, field := range database.Fields {
 			if field.StructName == table.StructName {
-				declared[field.Name] = true
+				fields = append(fields, field)
 			}
 		}
+		declared := schemaprep.ReadableColumns(fields, platform.ClickHouse)
 		expression := chindexkey.Expression(chindexkey.Written(schemaprep.IndexKey(index)))
 		for _, column := range chkey.PlainColumnReferences(expression) {
-			if !declared[column] {
+			if !slices.Contains(declared, column) {
 				return &ptaherr.RenderError{
 					Dialect: platform.ClickHouse,
 					Err:     ptaherr.ErrInvalidSchemaDiff,

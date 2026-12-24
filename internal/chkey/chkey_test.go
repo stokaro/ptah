@@ -20,7 +20,7 @@ func clickHouseTable(overrides map[string]string) schemamodel.Table {
 // when the clause uses it, directly or inside an expression, as the server's
 // is_in_primary_key does (measured on 24.10 and 26.9).
 func TestPrimaryKeyColumns_HappyPath(t *testing.T) {
-	columns := []string{"id", "n", "ts", "toDate", `a\b`}
+	columns := []string{"id", "n", "ts", "toDate", `a\b`, "tags.name", "tags.a b", "t"}
 	tests := []struct {
 		name      string
 		overrides map[string]string
@@ -47,6 +47,11 @@ func TestPrimaryKeyColumns_HappyPath(t *testing.T) {
 			overrides: map[string]string{"order_by": "(id, `a\\\\b`)"},
 			want:      map[string]bool{"id": true, `a\b`: true},
 		},
+		{name: "a part of a Nested column", overrides: map[string]string{"order_by": "(id, tags.name)"}, want: map[string]bool{"id": true, "tags.name": true}},
+		{name: "a part in quotes", overrides: map[string]string{"order_by": "(`tags.name`, lower(`tags`.`a b`))"}, want: map[string]bool{"tags.name": true, "tags.a b": true}},
+		{name: "a subscript of a part", overrides: map[string]string{"order_by": "tags.name[n]"}, want: map[string]bool{"tags.name": true, "n": true}},
+		{name: "a tuple element by its name", overrides: map[string]string{"order_by": "(t.n, lower(t.ts))"}, want: make(map[string]bool)},
+		{name: "a tuple element by its position", overrides: map[string]string{"order_by": "t.1"}, want: map[string]bool{"t": true}},
 		{name: "a name that is no column", overrides: map[string]string{"order_by": "tuple()"}, want: make(map[string]bool)},
 	}
 	for _, test := range tests {
@@ -82,4 +87,40 @@ func TestPrimaryKeyColumns_NoKeyClause(t *testing.T) {
 			c.Assert(got, qt.IsNil)
 		})
 	}
+}
+
+// A clause concerns a column it reads a part of, and not a column whose name is
+// the name of that part.
+func TestReferencedColumns_HappyPath(t *testing.T) {
+	columns := []string{"id", "x", "t", "tags.value", "tags"}
+	tests := []struct {
+		name, clause string
+		want         map[string]bool
+	}{
+		{name: "a tuple element", clause: "(t.x, id)", want: map[string]bool{"t": true, "id": true}},
+		{name: "a part of a Nested column", clause: "arraySum(tags.value)", want: map[string]bool{"tags.value": true}},
+		{name: "a Nested column kept whole", clause: "arraySum(tags.count)", want: map[string]bool{"tags": true}},
+		{name: "an empty clause", want: make(map[string]bool)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(chkey.ReferencedColumns(test.clause, columns), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// Measured on 24.10 and 26.12, `ORDER BY n.v` over the column `n.v`
+// Nullable(UInt32), and over the part n.w Array(Nullable(UInt8)) of a Nested
+// column, answers that the sorting key contains nullable columns.
+func TestKeyNullabilityReadsDottedNames(t *testing.T) {
+	c := qt.New(t)
+	columns := []string{"id", "n.v", "n.w"}
+	types := map[string]string{"id": "UInt64", "n.v": "Nullable(UInt32)", "n.w": "Array(Nullable(UInt8))"}
+
+	c.Assert(chkey.KeyNotNullColumns("(id, n.v)", "", "", columns), qt.DeepEquals, map[string]bool{"id": true, "n.v": true})
+	c.Assert(chkey.NullableReadColumns("(id, n.v + 1)", "", columns), qt.DeepEquals, map[string]bool{"id": true, "n.v": true})
+	c.Assert(chkey.ElementNullSources("(id, n.w, n.w[1])", "", types), qt.DeepEquals, []string{"n.w", "n.w[1]"})
+	c.Assert(chkey.KeyHoldsNull("n.v", types), qt.IsTrue)
 }

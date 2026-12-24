@@ -19,6 +19,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/internal/referencedkey"
+	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlident"
 )
 
@@ -188,7 +189,7 @@ func CollectIndexProblems(database *schemamodel.Database, dialect string) []Prob
 		return nil
 	}
 	owners := database.IndexOwners()
-	columnsByTable := indexableColumns(database)
+	columnsByTable := indexableColumns(database, dialect)
 	var problems []Problem
 	for position, index := range database.Indexes {
 		owner := owners[position]
@@ -282,13 +283,13 @@ func indexColumnNames(index schemamodel.Index) []string {
 }
 
 // indexableColumns maps each table's qualified name to the columns an index on
-// it may name, embedded fields and a parent's columns included. A nil list means
-// the declarations do not state them.
-func indexableColumns(database *schemamodel.Database) map[string][]string {
+// it may name on dialect, embedded fields and a parent's columns included. A nil
+// list means the declarations do not state them.
+func indexableColumns(database *schemamodel.Database, dialect string) map[string][]string {
 	fields := schemamodel.WithParentColumns(database.Tables, schemamodel.ProcessEmbeddedFields(database.EmbeddedFields, database.Fields))
 	byStruct := make(map[string][]string, len(database.Tables))
 	for _, field := range fields {
-		byStruct[field.StructName] = append(byStruct[field.StructName], field.Name)
+		byStruct[field.StructName] = append(byStruct[field.StructName], schemaprep.ReadableColumns([]schemamodel.Field{field}, dialect)...)
 	}
 	columns := make(map[string][]string, len(database.Tables))
 	for _, table := range database.Tables {
