@@ -29,6 +29,11 @@ import (
 // the pinned community binary's.
 const Flag = "retain-clickhouse-profile-setting"
 
+// Auto is the value of [Flag] that chooses every setting the session changes.
+// The replay keeps those it can, and the guard refuses the others by name, as
+// it does for a setting the operator names.
+const Auto = "auto"
+
 // eligible is the managed profile surface that a replay can retain.
 // These settings tune execution, connection handling, or behavior of
 // operations already checked by the guard. Settings that change how it reads
@@ -60,10 +65,13 @@ var eligible = []string{
 
 type contextKey struct{}
 
-// Selection is the explicit set of profile settings one run can keep. The zero
-// value keeps none, and says that the operator has no way to choose any.
+// Selection is the set of profile settings the operator chose for one run. The
+// zero value chooses none, and says that the operator has no way to choose any.
 type Selection struct {
-	names  map[string]bool
+	// names are the settings the operator named, in the order given, without
+	// [Auto].
+	names  []string
+	auto   bool
 	choice bool
 	report *reporter
 }
@@ -76,20 +84,29 @@ type reporter struct {
 	written map[string]bool
 }
 
-// With returns ctx carrying the settings names selects, and reports on out
-// which of them a session kept. It refuses a name the replay cannot keep. An
-// empty names keeps none and records that the operator could choose, so a
+// With returns ctx carrying the settings names chooses, [Auto] for every one
+// the session changes, and reports on out which of them a session kept. An
+// empty names chooses none and records that the operator could choose, so a
 // refusal of the guard can say how ([Selection.Remedy]).
+//
+// It refuses a blank name only. Whether the replay can keep a setting is
+// decided where the session's values are read, since a name matters only where
+// the session changes the setting: an operator can then name every setting a
+// managed profile holds, those at the server's default and those the guard
+// accepts by itself among them.
 func With(ctx context.Context, names []string, out io.Writer) (context.Context, error) {
-	selected := make(map[string]bool, len(names))
+	var chosen []string
 	for _, name := range names {
-		if !slices.Contains(eligible, name) {
-			return ctx, fmt.Errorf("--%s cannot retain %q", Flag, name)
+		if strings.TrimSpace(name) == "" {
+			return ctx, fmt.Errorf("--%s takes the name of a ClickHouse setting", Flag)
 		}
-		selected[canonical(name)] = true
+		if name != Auto && !slices.Contains(chosen, name) {
+			chosen = append(chosen, name)
+		}
 	}
 	return context.WithValue(ctx, contextKey{}, Selection{
-		names:  selected,
+		names:  chosen,
+		auto:   slices.Contains(names, Auto),
 		choice: true,
 		report: &reporter{out: out, written: make(map[string]bool)},
 	}), nil
@@ -97,12 +114,13 @@ func With(ctx context.Context, names []string, out io.Writer) (context.Context, 
 
 // CheckURL refuses rawURL, the URL of a dev or shadow database, where the
 // selection ctx carries does not fit it: a URL of another dialect, or one
-// whose query string sets a selected setting itself, including the alternate
-// spelling of enable_analyzer. The value would then be the URL's, not the
-// profile's. A blank URL names no database and is not refused.
+// whose query string sets a setting the operator named, or under [Auto] one
+// the replay can keep, including the alternate spelling of enable_analyzer.
+// The value would then be the URL's, not the profile's. A blank URL names no
+// database and is not refused.
 func CheckURL(ctx context.Context, rawURL string) error {
 	selection := FromContext(ctx)
-	if len(selection.names) == 0 || strings.TrimSpace(rawURL) == "" {
+	if selection.Empty() || strings.TrimSpace(rawURL) == "" {
 		return nil
 	}
 	dialect, err := atlasurl.DialectFromURL(rawURL)
@@ -118,7 +136,8 @@ func CheckURL(ctx context.Context, rawURL string) error {
 		return fmt.Errorf("read the ClickHouse dev or shadow URL for --%s: invalid query parameters", Flag)
 	}
 	for _, name := range slices.Sorted(maps.Keys(query)) {
-		if selection.names[canonical(strings.ToLower(name))] {
+		setting := strings.ToLower(name)
+		if selection.named(setting) || selection.Keeps(setting) {
 			return fmt.Errorf("--%s requires %q to come from the settings profile; remove it from the dev or shadow URL", Flag, name)
 		}
 	}
@@ -138,11 +157,31 @@ func FromContext(ctx context.Context) Selection {
 	return selection
 }
 
-// Contains reports whether the operator chose to keep name.
-func (s Selection) Contains(name string) bool { return s.names[canonical(name)] }
+// named reports whether the operator chose name by its name, under either
+// spelling of the analyzer setting.
+func (s Selection) named(name string) bool {
+	return slices.ContainsFunc(s.names, func(chosen string) bool { return canonical(chosen) == canonical(name) })
+}
+
+// Chose reports whether the operator chose name, by its name or with [Auto].
+func (s Selection) Chose(name string) bool { return s.auto || s.named(name) }
+
+// Keeps reports whether the operator chose name and a replay can run under the
+// profile's value of it.
+func (s Selection) Keeps(name string) bool { return s.Chose(name) && slices.Contains(eligible, name) }
 
 // Empty reports whether the operator chose no setting.
-func (s Selection) Empty() bool { return len(s.names) == 0 }
+func (s Selection) Empty() bool { return !s.auto && len(s.names) == 0 }
+
+// Unlisted returns the settings the operator named that changed, the names of
+// the settings a session changes, does not hold, in the order given. The
+// session runs under the server's default of each, or the server has no such
+// setting.
+func (s Selection) Unlisted(changed []string) []string {
+	return slices.DeleteFunc(slices.Clone(s.names), func(chosen string) bool {
+		return slices.ContainsFunc(changed, func(name string) bool { return canonical(name) == canonical(chosen) })
+	})
+}
 
 // Remedy returns the flag that keeps those of the refused settings a replay can
 // keep, ready to paste, or an empty string where none can be kept or the

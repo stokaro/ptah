@@ -70,7 +70,7 @@ func storageReaderQuery(storage []catalogRow, tables []string) dbtest.QueryHandl
 // a materialized view: the storage the view's stored statement names by UUID,
 // whatever it is called, the storage named after the view where the statement
 // names none, as for a refreshable view and in a database that gives every
-// object the UUID of zeros, and the table a refresh writes. A
+// object the UUID of zeros, and the tables a refresh writes. A
 // table named like a view's storage is the user's table and is read: the TO
 // target of a view that owns no storage, and a table that took the name of a
 // storage renamed away. Subtracted by name, either is missing from the read,
@@ -121,6 +121,31 @@ func TestReaderReadSchema_LeavesOutTheTablesTheServerKeepsForViews(t *testing.T)
 				withUUID(cleanupRow("src", "MergeTree", ""), "u4"),
 			},
 			tables: []string{".inner_id.u1", ".tmp.inner_id.u1", "src"},
+			want:   []string{"src"},
+		},
+		{
+			// The read of the tables runs after the read of the objects, so it
+			// lists a table no object read before it named. The hash is the one
+			// the server computes for the database and the table the refresh
+			// writes; the last table has that shape with another hash.
+			name: "the table a refresh is creating",
+			storage: []catalogRow{
+				withUUID(cleanupRow(".inner_id.7f3c6c1e-6a4e-4a55-9d0b-0c6a4d1b2f10", "MergeTree", ""), "s1"),
+				storedAs(withUUID(cleanupRow("mv", "MaterializedView", ""), "7f3c6c1e-6a4e-4a55-9d0b-0c6a4d1b2f10"),
+					"CREATE MATERIALIZED VIEW analytics.mv UUID '7f3c6c1e-6a4e-4a55-9d0b-0c6a4d1b2f10' REFRESH EVERY 1 HOUR (`x` UInt64) ENGINE = MergeTree ORDER BY x AS SELECT x FROM analytics.src"),
+				withUUID(cleanupRow("src", "MergeTree", ""), "u4"),
+			},
+			tables: []string{"_tmp_replace_076aa9005c2be772_2c1d", "_tmp_replace_076aa9005c2be772_5c648ce86fc099f0", "_tmp_replace_176aa9005c2be772_2c1d", "src"},
+			want:   []string{"_tmp_replace_176aa9005c2be772_2c1d", "src"},
+		},
+		{
+			name: "the table a refresh is creating in a database whose name is quoted",
+			storage: []catalogRow{
+				storedAs(withUUID(cleanupRow("mv", "MaterializedView", ""), "7f3c6c1e-6a4e-4a55-9d0b-0c6a4d1b2f10"),
+					"CREATE MATERIALIZED VIEW `analytics`.mv UUID '7f3c6c1e-6a4e-4a55-9d0b-0c6a4d1b2f10' REFRESH EVERY 1 HOUR TO analytics.dst (`x` UInt64) AS SELECT x FROM analytics.src"),
+				withUUID(cleanupRow("src", "MergeTree", ""), "u4"),
+			},
+			tables: []string{"_tmp_replace_076aa9005c2be772_2c1d", "src"},
 			want:   []string{"src"},
 		},
 	}

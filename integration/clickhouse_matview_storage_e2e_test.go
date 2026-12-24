@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,34 +37,117 @@ func clickHouseViewStorageFixture(c *qt.C) (url, database string) {
 	return url, database
 }
 
-// A view stored any way but the one Ptah creates is not described as stored
-// that way: `schema inspect --format sql` wrote `ENGINE = MergeTree ORDER BY
-// tuple()` for a view sorted by c, and `schema drift` against that file
-// reported no drift, so the view's real storage was lost without a word. The
-// description names the stored clause, and drift reports such a view
-// undecided. A view that sends its rows to a table is described with TO, so
-// drift reports nothing for it (stokaro/ptah#7131).
-func TestClickHouseUndescribedViewStorageIsNotReadAsPtahStorageE2E(t *testing.T) {
+// A view stored any way but Ptah's default is described with the clause the
+// server stores, so `schema drift` against the description finds nothing, and
+// reports nothing it could not decide. Described with the default instead, the
+// view loses its engine and key to the next replacement.
+func TestClickHouseViewStorageReadsBackE2E(t *testing.T) {
 	c := qt.New(t)
-	url, database := clickHouseViewStorageFixture(c)
+	url, _ := clickHouseViewStorageFixture(c)
 
 	inspected := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "inspect", "--db-url", url, "--format", "sql")
 
 	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", inspected.Stderr))
-	c.Assert(inspected.Stdout, qt.Contains, "-- materialized view keyed: ptah.run/clickhouse/view-storage was not captured "+
-		"(the view stores its rows with ENGINE = MergeTree ORDER BY c SETTINGS index_granularity = 8192, which Ptah does not model)")
+	c.Assert(inspected.Stdout, qt.Contains, "CREATE MATERIALIZED VIEW `keyed` ENGINE = MergeTree ORDER BY c SETTINGS index_granularity = 8192 AS\nSELECT c FROM src\n;")
+	c.Assert(inspected.Stdout, qt.Contains, "CREATE MATERIALIZED VIEW `plain` ENGINE = MergeTree ORDER BY tuple() AS\nSELECT c FROM src\n;")
 	c.Assert(inspected.Stdout, qt.Contains, "CREATE MATERIALIZED VIEW `routed` TO `dst` AS\nSELECT c FROM src\n;")
-	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "routed: ptah.run/clickhouse/view-storage")
-	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "plain: ptah.run/clickhouse/view-storage")
+	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "view-storage")
 	schema := filepath.Join(c.TempDir(), "schema.sql")
 	c.Assert(os.WriteFile(schema, []byte(inspected.Stdout), 0o600), qt.IsNil)
 
 	drift := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "drift", "--db-url", url, "--schema-file", schema)
 
-	c.Assert(drift.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", drift.Stdout, drift.Stderr))
-	c.Assert(drift.Stdout, qt.Contains, `- ptah.run/clickhouse/view-storage "`+database+`.keyed"`)
-	c.Assert(drift.Stdout, qt.Not(qt.Contains), `"`+database+`.routed"`)
-	c.Assert(drift.Stdout, qt.Not(qt.Contains), `"plain"`)
+	c.Assert(drift.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", drift.Stdout, drift.Stderr))
+	c.Assert(drift.Stdout, qt.Equals, "No schema drift detected.\n")
+	c.Assert(drift.Stderr, qt.Not(qt.Contains), "view-storage")
+}
+
+// storedViewLines are the release lines a view's storage is read on.
+var storedViewLines = []struct {
+	name   string
+	engine dbtarget.Engine
+}{
+	{"26.11", dbtarget.ClickHouse},
+	{"24.10", dbtarget.ClickHouse2410},
+}
+
+// A file states every clause of a view's own storage, and the server the view
+// is created on stores each one, in its own order and spelling. The next plan
+// against the same file finds nothing to do, and a file that changes a clause
+// is reported undecided with both statements, since a replacement would drop
+// the rows the view holds.
+func TestClickHouseViewStorageAppliesFromASchemaFileE2E(t *testing.T) {
+	const source = "CREATE TABLE src (id UInt64, a Array(UInt64), d Date) ENGINE = MergeTree ORDER BY id;\n"
+	const query = " AS SELECT id, a, d FROM src;\n"
+	const storage = "ENGINE = ReplacingMergeTree(d) ORDER BY (id, a[1]) PRIMARY KEY id PARTITION BY toYYYYMM(d) TTL d + INTERVAL 1 DAY SETTINGS index_granularity = 4096"
+	for _, line := range storedViewLines {
+		t.Run(line.name, func(t *testing.T) {
+			c := qt.New(t)
+			url := createdDevDialectDatabase(c, dbtarget.URL(c, line.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			stated := filepath.Join(c.TempDir(), "schema.sql")
+			c.Assert(os.WriteFile(stated, []byte(source+"CREATE MATERIALIZED VIEW mv "+storage+query), 0o600), qt.IsNil)
+			moved := filepath.Join(c.TempDir(), "moved.sql")
+			c.Assert(os.WriteFile(moved, []byte(source+"CREATE MATERIALIZED VIEW mv "+
+				strings.Replace(storage, "ReplacingMergeTree(d)", "MergeTree", 1)+query), 0o600), qt.IsNil)
+			apply := func(file string) []string {
+				return []string{"schema", "apply", "--db-url", url, "--schema-file", file, "--auto-approve"}
+			}
+
+			applied := runPtahIn(c, apply(stated)...)
+			stored := catalogReadBack(c, url, []string{
+				"SELECT replaceRegexpOne(create_table_query, '(?s)^.* (ENGINE = .*) AS SELECT .*$', '\\\\1') FROM system.tables WHERE database = currentDatabase() AND name = 'mv'",
+			})
+			again := runPtahIn(c, apply(stated)...)
+			drift := runPtahIn(c, "schema", "drift", "--db-url", url, "--schema-file", moved)
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(stored, qt.DeepEquals, [][]string{{"ENGINE = ReplacingMergeTree(d) PARTITION BY toYYYYMM(d) PRIMARY KEY id " +
+				"ORDER BY (id, a[1]) TTL d + toIntervalDay(1) SETTINGS index_granularity = 4096"}})
+			c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(again))
+			c.Assert(drift.ExitCode, qt.Equals, 1, historyComment(drift))
+			c.Assert(drift.Stdout, qt.Contains, "ptah.run/clickhouse/view-storage")
+			c.Assert(drift.Stderr, qt.Contains, "which differs in ENGINE; ClickHouse changes no view's storage in place", historyComment(drift))
+		})
+	}
+}
+
+// A sorting key that ends in a subscript or in an array ends before the clauses
+// after it, for a table as for a view. Read as part of the key, or left out,
+// the TTL and the settings are missing from the description, and an apply of
+// the description to an empty database creates a table that keeps its rows for
+// ever.
+func TestClickHouseClausesAfterASubscriptedKeyReadBackE2E(t *testing.T) {
+	const create = "CREATE TABLE events (id UInt64, tags Array(String), d Date) ENGINE = MergeTree " +
+		"PARTITION BY [toYear(d)] ORDER BY tags[1] TTL d + INTERVAL 1 DAY SETTINGS index_granularity = 4096"
+	// A rendered table also states its primary key, so the reads take the
+	// clauses after the keys, and the keys without the parentheses 26.12 keeps
+	// around a key of one element.
+	storage := []string{
+		"SELECT extract(engine_full, 'TTL .*$') FROM system.tables WHERE database = currentDatabase() AND name = 'events'",
+		"SELECT arrayStringConcat(arrayMap(k -> trim(BOTH '()' FROM k), [partition_key, sorting_key, primary_key]), ' ') FROM system.tables WHERE database = currentDatabase() AND name = 'events'",
+	}
+	want := [][]string{{"TTL d + toIntervalDay(1) SETTINGS index_granularity = 4096"}, {"[toYear(d)] tags[1] tags[1]"}}
+	for _, line := range storedViewLines {
+		t.Run(line.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := func() string {
+				return createdDevDialectDatabase(c, dbtarget.URL(c, line.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			}
+			source, copied := database(), database()
+			_, err := connectDevDialect(c, source).ExecContext(c.Context(), create)
+			c.Assert(err, qt.IsNil)
+
+			inspected := runPtahIn(c, "schema", "inspect", "--db-url", source, "--format", "sql")
+			schema := filepath.Join(c.TempDir(), "schema.sql")
+			c.Assert(os.WriteFile(schema, []byte(inspected.Stdout), 0o600), qt.IsNil)
+			applied := runPtahIn(c, "schema", "apply", "--db-url", copied, "--schema-file", schema, "--auto-approve")
+
+			c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(catalogReadBack(c, source, storage), qt.DeepEquals, want)
+			c.Assert(catalogReadBack(c, copied, storage), qt.DeepEquals, want)
+		})
+	}
 }
 
 // inspectedWithChangedQuery inspects url as SQL and returns the description
@@ -81,45 +165,161 @@ func inspectedWithChangedQuery(c *qt.C, url, view, storage string) string {
 	return schema
 }
 
-// A changed query replaces a materialized view, and a replacement creates it
-// with Ptah's storage. For a view whose storage the read could not describe,
-// that would change its storage silently, so the plan is refused.
-func TestClickHouseUndescribedViewStorageRefusesAReplacementE2E(t *testing.T) {
-	c := qt.New(t)
-	url, _ := clickHouseViewStorageFixture(c)
-	schema := inspectedWithChangedQuery(c, url, "keyed", "ENGINE = MergeTree ORDER BY tuple()")
-
-	apply := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", url, "--schema-file", schema, "--dry-run")
-
-	c.Assert(apply.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", apply.Stdout, apply.Stderr))
-	c.Assert(apply.Stderr, qt.Contains, "materialized view keyed is replaced, and its \"ptah.run/clickhouse/view-storage\" could not be read")
-}
-
-// The control: the same change to a view stored the way Ptah creates one
-// plans its replacement with that storage, and leaves the other views alone.
-// A view that sends its rows to a table is created again with TO and the
-// same table, so its rows keep going there.
-func TestClickHouseDescribedViewStoragePlansAReplacementE2E(t *testing.T) {
+// A changed query replaces a view that holds no rows of its own, or holds them
+// the way Ptah creates every view, and the replacement creates it with the
+// storage it had. A view that sends its rows to a table is created again with
+// TO and the same table, whose rows stay.
+func TestClickHouseChangedQueryReplacesAViewE2E(t *testing.T) {
 	tests := []struct {
-		view, storage, want string
+		view, storage string
+		rows          [][]string
 	}{
-		{view: "plain", storage: "ENGINE = MergeTree ORDER BY tuple()",
-			want: "CREATE MATERIALIZED VIEW `plain` ENGINE = MergeTree ORDER BY tuple() AS\nSELECT c + 1 AS c FROM src;"},
-		{view: "routed", storage: "TO `dst`",
-			want: "CREATE MATERIALIZED VIEW `routed` TO `dst` AS\nSELECT c + 1 AS c FROM src;"},
+		{view: "plain", storage: "ENGINE = MergeTree ORDER BY tuple()", rows: [][]string{{}}},
+		{view: "routed", storage: "TO `dst`", rows: [][]string{{"7"}}},
 	}
 	for _, test := range tests {
 		t.Run(test.view, func(t *testing.T) {
 			c := qt.New(t)
 			url, _ := clickHouseViewStorageFixture(c)
+			_, err := connectDevDialect(c, url).ExecContext(c.Context(), "INSERT INTO src VALUES (1, 7)")
+			c.Assert(err, qt.IsNil)
 			schema := inspectedWithChangedQuery(c, url, test.view, test.storage)
 
-			apply := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", url, "--schema-file", schema, "--dry-run")
+			applied := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", schema, "--auto-approve")
+			drift := runPtahIn(c, "schema", "drift", "--db-url", url, "--schema-file", schema)
 
-			c.Assert(apply.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", apply.Stdout, apply.Stderr))
-			c.Assert(apply.Stdout, qt.Contains, "DROP VIEW `"+test.view+"`;")
-			c.Assert(apply.Stdout, qt.Contains, test.want)
-			c.Assert(apply.Stdout, qt.Not(qt.Contains), "`keyed`")
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(catalogReadBack(c, url, []string{"SELECT toString(c) FROM " + test.view}), qt.DeepEquals, test.rows)
+			c.Assert(drift.Stdout, qt.Equals, "No schema drift detected.\n", historyComment(drift))
+		})
+	}
+}
+
+// rowsOfAView are storages a view keeps its own rows with, and what makes each
+// one more than its CREATE statement says: nothing, a change of the table that
+// holds the rows, and a column the query does not give. alter holds %s for that
+// table.
+var rowsOfAView = []struct {
+	name, storage, alter string
+	inspected, refusal   string
+}{
+	{
+		name:      "an aggregating engine",
+		storage:   "ENGINE = SummingMergeTree ORDER BY k",
+		inspected: "CREATE MATERIALIZED VIEW `mv` ENGINE = SummingMergeTree ORDER BY k SETTINGS index_granularity = 8192 AS",
+		refusal:   "materialized view mv keeps its rows in a table of its own",
+	},
+	{
+		name:      "a TTL that compares columns named like clauses",
+		storage:   "ENGINE = MergeTree PRIMARY KEY k ORDER BY tuple(k, settings) TTL d + INTERVAL 10 YEAR DELETE WHERE settings = 1 AND NOT empty(ttl)",
+		inspected: "WHERE (settings = 1) AND (NOT empty(ttl)) SETTINGS index_granularity = 8192 AS",
+		refusal:   "materialized view mv keeps its rows in a table of its own",
+	},
+	{
+		name:      "an engine with a primary key alone",
+		storage:   "(k UInt64, d DateTime, settings UInt8, ttl String) ENGINE = EmbeddedRocksDB PRIMARY KEY k",
+		inspected: "CREATE MATERIALIZED VIEW `mv` ENGINE = EmbeddedRocksDB PRIMARY KEY k AS",
+		refusal:   "materialized view mv keeps its rows in a table of its own",
+	},
+	{
+		name:      "a table changed after the view was created",
+		storage:   "ENGINE = MergeTree ORDER BY tuple()",
+		alter:     "ALTER TABLE %s MODIFY TTL d + INTERVAL 10 YEAR",
+		inspected: "CREATE MATERIALIZED VIEW `mv` ENGINE = MergeTree ORDER BY tuple() TTL d + toIntervalYear(10) SETTINGS index_granularity = 8192 AS",
+		refusal:   "materialized view mv keeps its rows in a table of its own",
+	},
+}
+
+// The rows of a view that keeps them in a table of its own survive a changed
+// query: the apply is refused before any statement runs. The description it
+// was made from is complete all the same, so drift against it finds nothing.
+func TestClickHouseChangedQueryKeepsTheRowsOfAViewE2E(t *testing.T) {
+	for _, line := range storedViewLines {
+		for _, test := range rowsOfAView {
+			t.Run(line.name+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				url := viewWithRows(c, line.engine, test.storage, test.alter)
+
+				inspected := runPtahIn(c, "schema", "inspect", "--db-url", url, "--format", "sql")
+				described := filepath.Join(c.TempDir(), "described.sql")
+				c.Assert(os.WriteFile(described, []byte(inspected.Stdout), 0o600), qt.IsNil)
+				changed := filepath.Join(c.TempDir(), "changed.sql")
+				c.Assert(os.WriteFile(changed, []byte(strings.Replace(inspected.Stdout, "SELECT k,", "SELECT k + 0 AS k,", 1)), 0o600), qt.IsNil)
+				drift := runPtahIn(c, "schema", "drift", "--db-url", url, "--schema-file", described)
+				applied := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", changed, "--auto-approve")
+
+				c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
+				c.Assert(inspected.Stdout, qt.Contains, test.inspected, historyComment(inspected))
+				c.Assert(drift.Stdout, qt.Equals, "No schema drift detected.\n", historyComment(drift))
+				c.Assert(applied.ExitCode, qt.Equals, 2, historyComment(applied))
+				c.Assert(applied.Stderr, qt.Contains, test.refusal, historyComment(applied))
+				c.Assert(catalogReadBack(c, url, []string{"SELECT toString(k) FROM mv"}), qt.DeepEquals, [][]string{{"7"}})
+			})
+		}
+	}
+}
+
+// viewWithRows is a scratch database on engine with a view mv stored with
+// storage, which holds one row. SummingMergeTree deletes a row whose sums are
+// all zero, so the row holds a number that is not. alter, where it is not empty, changes the table
+// that holds it, whose name goes in place of %s.
+func viewWithRows(c *qt.C, engine dbtarget.Engine, storage, alter string) string {
+	c.Helper()
+	url := createdDevDialectDatabase(c, dbtarget.URL(c, engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	statements := []string{
+		"CREATE TABLE src (k UInt64, d DateTime, settings UInt8, ttl String) ENGINE = MergeTree ORDER BY k",
+		"CREATE MATERIALIZED VIEW mv " + storage + " AS SELECT k, d, settings, ttl FROM src",
+	}
+	conn := connectDevDialect(c, url)
+	for _, statement := range statements {
+		_, err := conn.ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	}
+	rows := catalogReadBack(c, url, []string{"SELECT name FROM system.tables WHERE database = currentDatabase() AND startsWith(name, '.inner')"})[0]
+	c.Assert(rows, qt.HasLen, 1)
+	_, err := conn.ExecContext(c.Context(), cmp.Or(strings.ReplaceAll(alter, "%s", "`"+rows[0]+"`"), "SELECT 1"))
+	c.Assert(err, qt.IsNil)
+	_, err = conn.ExecContext(c.Context(), "INSERT INTO src VALUES (7, now(), 2, '')")
+	c.Assert(err, qt.IsNil)
+	return url
+}
+
+// A view may state columns its query does not give, and under an aggregating
+// engine their types decide which value a merge keeps. Ptah models no column
+// list, so it says that it did not capture one, and neither replaces the view
+// nor writes it into a checkpoint: the view would be created with the types of
+// the query, and a merge would keep the wrong value.
+func TestClickHouseViewWithColumnsOfItsOwnIsNotDescribedE2E(t *testing.T) {
+	const storage = "(k UInt64, last SimpleAggregateFunction(max, DateTime)) ENGINE = AggregatingMergeTree ORDER BY k"
+	const stated = "the view's column list states `last` SimpleAggregateFunction(max, DateTime), which its query does not give and Ptah does not model"
+	for _, line := range storedViewLines {
+		t.Run(line.name, func(t *testing.T) {
+			c := qt.New(t)
+			url := createdDevDialectDatabase(c, dbtarget.URL(c, line.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, line.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			history := []string{
+				"CREATE TABLE src (k UInt64, d DateTime) ENGINE = MergeTree ORDER BY k",
+				"CREATE MATERIALIZED VIEW mv " + storage + " AS SELECT k, max(d) AS last FROM src GROUP BY k",
+			}
+			for _, statement := range history {
+				_, err := connectDevDialect(c, url).ExecContext(c.Context(), statement)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+			}
+
+			inspected := runPtahIn(c, "schema", "inspect", "--db-url", url, "--format", "sql")
+			changed := filepath.Join(c.TempDir(), "changed.sql")
+			c.Assert(os.WriteFile(changed, []byte("CREATE TABLE src (k UInt64, d DateTime) ENGINE = MergeTree ORDER BY k;\n"+
+				"CREATE MATERIALIZED VIEW mv ENGINE = AggregatingMergeTree ORDER BY k AS SELECT k + 0 AS k, max(d) AS last FROM src GROUP BY k;\n"), 0o600), qt.IsNil)
+			applied := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", changed, "--auto-approve")
+			checkpoint := runPtahIn(c, "migrations", "checkpoint", "--shadow-db", shadow,
+				"--migrations-dir", writeStepDirectory(c, [][]string{history}), "--dry-run")
+
+			c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
+			c.Assert(inspected.Stdout, qt.Contains, "-- materialized view mv: ptah.run/clickhouse/view-storage was not captured ("+stated+")", historyComment(inspected))
+			c.Assert(applied.ExitCode, qt.Equals, 2, historyComment(applied))
+			c.Assert(applied.Stderr, qt.Contains, stated, historyComment(applied))
+			c.Assert(checkpoint.ExitCode, qt.Not(qt.Equals), 0, historyComment(checkpoint))
+			c.Assert(checkpoint.Stderr, qt.Contains, stated, historyComment(checkpoint))
 		})
 	}
 }

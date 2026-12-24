@@ -499,8 +499,8 @@ func constraintHostDeclarations(desired *schemamodel.Database, diff *difftypes.S
 // attachMaterializedViewChanges attaches the feature changes of materialized
 // views to their entries. It runs after the view comparison, so a view whose
 // definition also changed holds both in one entry. A replacement that would
-// lose a setting the read could not capture is refused; see
-// [refuseLossyViewReplacements].
+// lose the view's rows, or a setting the read could not capture, is refused;
+// see [refuseLossyViewReplacements].
 func attachMaterializedViewChanges(diff *difftypes.SchemaDiff, desired *schemamodel.Database, current *catalog.Database, changes []schemaext.ChangeRecord, semantics identifier.Semantics) error {
 	views := newMaterializedViewChanges(diff, desired, semantics)
 	for _, change := range changes {
@@ -517,20 +517,39 @@ func attachMaterializedViewChanges(diff *difftypes.SchemaDiff, desired *schemamo
 	return refuseLossyViewReplacements(diff, desired, current, semantics)
 }
 
-// refuseLossyViewReplacements refuses to replace a materialized view while
-// the current side says it holds an attached setting the read could not
-// capture, such as a refresh schedule whose stored clause it could not read,
-// and the desired side neither states that setting nor asks for its absence.
-// The replacement creates the view from the declaration, so the setting would
-// be gone with no change saying so (stokaro/ptah#4278).
+// refuseLossyViewReplacements refuses to replace a materialized view whose
+// observed settings say the replacement would lose the rows it holds
+// ([schemaext.LossyOwnerReplacement]), such as a ClickHouse view that keeps
+// them in a table with an engine of its own.
+//
+// It also refuses while the current side says the view holds an attached
+// setting the read could not capture, such as a refresh schedule whose stored
+// clause it could not read, and the desired side neither states that setting
+// nor asks for its absence. The replacement creates the view from the
+// declaration, so the setting would be gone with no change saying so
+// (stokaro/ptah#4278). A stated setting makes up for one the read could not
+// capture, unless it is one that says where the view's rows are: that one
+// restores the place, and not the rows.
 func refuseLossyViewReplacements(diff *difftypes.SchemaDiff, desired *schemamodel.Database, current *catalog.Database, semantics identifier.Semantics) error {
 	for _, view := range diff.MaterializedViewsModified {
 		if !view.Replaces() {
 			continue
 		}
 		subject := declaredMaterializedViewSubject(view.ViewName, semantics)
+		loss, err := viewReplacementLoss(current, subject, semantics)
+		if err != nil {
+			return err
+		}
+		if loss != "" {
+			return &RefusalError{cause: fmt.Errorf("%w: materialized view %s %s; "+
+				"leave the view's definition unchanged, or write a migration that drops the view, creates it again and fills it", ptaherr.ErrUnsupportedFeature, view.ViewName, loss)}
+		}
 		for _, record := range viewcapture.UnreadSettings(current.FeatureCoverage, subject) {
-			if _, declared, err := view.Desired.Facets.Get(record.Kind); err != nil || declared {
+			declared, found, err := view.Desired.Facets.Get(record.Kind)
+			if err != nil {
+				return err
+			}
+			if _, holdsRows := declared.(schemaext.LossyOwnerReplacement); found && !holdsRows {
 				continue
 			}
 			if desired.FeatureCoverage.Lookup(record.Kind, subject).State == schemaext.Complete {
@@ -541,6 +560,27 @@ func refuseLossyViewReplacements(diff *difftypes.SchemaDiff, desired *schemamode
 		}
 	}
 	return nil
+}
+
+// viewReplacementLoss says what a replacement of the materialized view subject
+// would lose, as the settings current holds for it answer, and is empty where
+// it loses nothing or current holds no such view.
+func viewReplacementLoss(current *catalog.Database, subject objectidentity.ID, semantics identifier.Semantics) (string, error) {
+	for _, view := range current.MatViews {
+		if objectidentity.NewBuilder(semantics).SchemaScopedParts(objectidentity.KindMatView, view.Schema, view.Name).Key() != subject.Key() {
+			continue
+		}
+		for _, kind := range view.Facets.Kinds() {
+			value, _, err := view.Facets.Get(kind)
+			if err != nil {
+				return "", err
+			}
+			if loss := schemaext.OwnerReplacementLoss(value); loss != "" {
+				return loss, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // materializedViewChanges attaches feature changes to the materialized views

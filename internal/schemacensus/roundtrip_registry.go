@@ -133,6 +133,8 @@ const (
 	exemptViewTargetMove = "ClickHouse changes no materialized view's target in place (26.11 answers ALTER TABLE mv " +
 		"MODIFY TO dst with a syntax error), and the comparison reports a changed target undecided, naming both tables, " +
 		"rather than replacing the view to move its rows"
+	exemptViewStorageChange = "ClickHouse changes no materialized view's storage in place, and the comparison reports a " +
+		"changed clause undecided, naming the clause and both statements, rather than replacing the view and dropping its rows"
 	exemptViewTargetRequired = "a target names a table, and a view without TO carries no value of the kind: a cleared " +
 		"target is refused where it is rendered, which is the comparison reading it"
 	exemptYugabyteIndexStorage = "YugabyteDB 2026.1.2 refuses every index storage parameter Ptah writes: fillfactor " +
@@ -445,6 +447,14 @@ var roundTripExemptions = []Unreached{
 	{Field: "chschema.DesiredViewStorage.ViewTarget", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewTargetRequired},
 	{Field: "chschema.ViewTarget.Schema", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewTargetMove},
 	{Field: "chschema.ViewTarget.Table", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewTargetMove},
+	{Field: "chschema.DesiredViewStorage.Inner", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewStorageChange},
+	{Field: "chschema.InnerStorage.Engine", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewStorageChange},
+	{Field: "chschema.InnerStorage.OrderBy", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewStorageChange},
+	{Field: "chschema.InnerStorage.PartitionBy", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewStorageChange},
+	{Field: "chschema.InnerStorage.PrimaryKey", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewStorageChange},
+	{Field: "chschema.InnerStorage.SampleBy", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewStorageChange},
+	{Field: "chschema.InnerStorage.Settings", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewStorageChange},
+	{Field: "chschema.InnerStorage.TTL", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewStorageChange},
 	{Field: "pgrole.Setting.Reset", Dialects: []string{"postgres"}, Reason: exemptCoupledRoleReset},
 	{Field: "coverage.Object.Kind", Dialects: nil, Directions: nil, Reason: exemptNotDescribed},
 	{Field: "coverage.Object.Name", Dialects: nil, Directions: nil, Reason: exemptNotDescribed},

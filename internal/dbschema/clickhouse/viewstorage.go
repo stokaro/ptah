@@ -16,76 +16,257 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
+	"ptah.run/internal/chengine"
 	"ptah.run/internal/chviewstorage"
 	"ptah.run/internal/dbreset"
 	"ptah.run/internal/lexer"
 )
 
 // viewStorages reads the storage of each materialized view of database
-// dbName the read returns. statements holds each view's create_table_query,
-// in the same order. The
-// first result holds, for each view, the table a TO clause sends its rows to,
-// and nil for a view stored the way Ptah creates one, `ENGINE = MergeTree
-// ORDER BY tuple()`; the second records each view stored any other way.
+// dbName the read returns. stored holds each view's statement and query, in the
+// same order. The first result holds, for each view, the table a TO clause
+// sends its rows to or the storage of the view's own table, and nil for a view
+// with the storage Ptah creates one with when nothing states another,
+// `ENGINE = MergeTree ORDER BY tuple()`; the second records each view whose
+// storage the read cannot describe, as an unrepresentable subject of
+// [chschema.ViewStorageKind].
 //
-// Ptah's model of a view's own storage is that one clause: the renderer
-// creates every view without a target with it, and a description of a read
-// writes it too. Without the limit, a view the server stores with
-// `ENGINE = MergeTree ORDER BY c` reads back as `ORDER BY tuple()`, and a
-// comparison against that description reports the database synchronized, so
-// the real storage is lost without a word. Each such view is an
-// unrepresentable subject of [chschema.ViewStorageKind], and the reason names
-// the clause the server stores. A target is modeled: a description writes it
-// back, and a comparison compares it.
-//
-// The clause comes from create_table_query, the one column that holds it:
-// system.tables reports both forms with engine MaterializedView and the same
+// The form comes from create_table_query, the one column that holds it:
+// system.tables reports every form with engine MaterializedView and the same
 // as_select. Measured on 24.10 and 26.9, the stored statement writes the
 // storage after the column list and before an optional DEFINER, SQL SECURITY
 // and COMMENT, and the server adds `SETTINGS index_granularity = 8192` to an
-// engine that states no settings, so that setting alone is still Ptah's
-// storage. Measured on 26.11, CREATE MATERIALIZED VIEW mv TO dst AS SELECT id
-// FROM src is stored as `CREATE MATERIALIZED VIEW db.mv TO db.dst (`id`
-// Int32) AS SELECT id FROM db.src`: the target qualified by its database,
-// which the read leaves out when it is the view's own.
-func viewStorages(dbName string, views []catalog.MaterializedView, statements []string) ([]*chschema.ObservedViewStorage, []schemaext.SubjectCoverage) {
+// engine that states no settings, so that setting alone is still the default
+// storage. Measured on 26.11, CREATE MATERIALIZED VIEW mv TO
+// dst AS SELECT id FROM src is stored as `CREATE MATERIALIZED VIEW db.mv TO
+// db.dst (`id` Int32) AS SELECT id FROM db.src`: the target qualified by its
+// database, which the read leaves out when it is the view's own.
+//
+// The clauses of a view that states an engine come from the statement of the
+// table that holds its rows, which is the storage as it is now. Measured on
+// 24.10 and 26.12, the server writes the clause there as it wrote it in the
+// view's statement, and `ALTER TABLE ... MODIFY TTL` and `MODIFY SETTING` on
+// that table, which it accepts there and refuses on the view, change the
+// table's statement and leave the view's as it was.
+//
+// The storage of a Replicated engine also records the server's replica
+// defaults for the inner table, as a table's observation does, so a declaration
+// of the bare engine compares equal. Measured on 24.10 and 26.12 with Keeper,
+// the stored statement holds the path and the replica name whether or not the
+// author wrote them, with {database} and {table} filled in from the inner
+// table. tables names that table for each view.
+func (r *Reader) viewStorages(ctx context.Context, dbName string, views []catalog.MaterializedView, stored []storedView, tables viewTables, server serverDefaults) ([]*chschema.ObservedViewStorage, []schemaext.SubjectCoverage, error) {
 	identities := objectidentity.NewBuilder(identifier.ForDialect(platform.ClickHouse))
-	targets := make([]*chschema.ObservedViewStorage, len(views))
+	storages := make([]*chschema.ObservedViewStorage, len(views))
 	var limits []schemaext.SubjectCoverage
 	for i, view := range views {
-		target, reason, described := viewStorageReason(statements[i], dbName)
-		if described {
-			targets[i] = target
+		storage, reason := readViewStorage(stored[i].statement, tables.rows[view.Name], dbName)
+		if storage != nil && storage.Inner != nil {
+			var err error
+			if reason, err = r.statedColumns(ctx, stored[i], tables.rows[view.Name]); err != nil {
+				return nil, nil, fmt.Errorf("materialized view %q: %w", view.Name, err)
+			}
+		}
+		if reason != "" {
+			limits = append(limits, schemaext.SubjectCoverage{
+				Kind: chschema.ViewStorageKind, Subject: identities.SchemaScopedParts(objectidentity.KindMatView, view.Schema, view.Name),
+				Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: reason},
+			})
 			continue
 		}
-		limits = append(limits, schemaext.SubjectCoverage{
-			Kind: chschema.ViewStorageKind, Subject: identities.SchemaScopedParts(objectidentity.KindMatView, view.Schema, view.Name),
-			Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: reason},
-		})
+		if storage != nil && storage.Inner != nil && replicatedMergeTree(storage.Inner.Engine) {
+			defaults, err := server.replicas()
+			if err != nil {
+				return nil, nil, fmt.Errorf("materialized view %q: read the server's default_replica_path and default_replica_name: %w", view.Name, err)
+			}
+			storage.ReplicaDefaults = tableName{database: dbName, table: tables.created[view.Name]}.expand(defaults)
+		}
+		storages[i] = storage
 	}
-	return targets, limits
+	return storages, limits, nil
 }
 
-// viewStorageReason reads the storage of a stored CREATE MATERIALIZED VIEW of
-// a view in database viewSchema: the table it sends its rows to, nil for a view that
-// keeps them the way Ptah creates a view, and otherwise why the read cannot
-// describe its storage.
-func viewStorageReason(statement, viewSchema string) (*chschema.ObservedViewStorage, string, bool) {
+// storedView is what the server stores of a materialized view: its CREATE
+// statement, and its query as the server qualified it.
+type storedView struct {
+	statement, query string
+}
+
+// statedColumns says which column of a view that keeps its own rows the view's
+// query does not give, and is empty where the query gives every one as the view
+// stores it. rows is the statement of the table that holds the rows.
+//
+// The server writes a column list into every stored statement, whether or not
+// the author did, and Ptah models none, so a description of the view creates it
+// with the columns its query gives. Where the author stated others, the two
+// store different rows: under AggregatingMergeTree, a column stated as
+// SimpleAggregateFunction(max, DateTime) keeps the maximum of the merged rows,
+// and the DateTime that max(d) gives keeps the value of one of them. A codec, a
+// default, a skipping index and a TTL are stated in the list alone too.
+//
+// The server says what the query gives: it answers DESCRIBE of the query from
+// the types of what the query reads, without running it. An exception of the
+// server, such as for a table the query reads and the database no longer has,
+// is a reason; any other failure is an error.
+func (r *Reader) statedColumns(ctx context.Context, view storedView, rows string) (string, error) {
+	stated := columnElements(storedColumns(view.statement))
+	if held := columnElements(storedColumns(rows)); !slices.EqualFunc(stated, held, columnElement.equal) {
+		return "the table that holds the view's rows has other columns than the view states", nil
+	}
+	given, err := r.queryColumns(ctx, view.query)
+	if exception, ok := errors.AsType[*clickhousedriver.Exception](err); ok {
+		return "the columns the view's query gives could not be read, so the view may state others: " + exception.Message, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the columns the query gives: %w", err)
+	}
+	for i, element := range stated {
+		if i >= len(given) || !element.equal(given[i]) {
+			return fmt.Sprintf("the view's column list states %s, which its query does not give and Ptah does not model", element.text), nil
+		}
+	}
+	return "", nil
+}
+
+// columnElement is one element of a column list: its text, and the tokens it
+// is compared by, which know no spaces and no quotes around a name.
+type columnElement struct {
+	text   string
+	tokens []string
+}
+
+func (e columnElement) equal(other columnElement) bool {
+	return slices.Equal(e.tokens, other.tokens)
+}
+
+// queryColumns returns the name and the type of each column a query gives, as
+// the elements of a column list.
+func (r *Reader) queryColumns(ctx context.Context, query string) ([]columnElement, error) {
+	rows, err := r.db.QueryContext(ctx, "DESCRIBE TABLE ("+query+"\n)")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	names, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+	// The name and the type come first, and the rest differs by release.
+	values := make([]string, max(len(names), 2))
+	targets := make([]any, len(names))
+	for i := range targets {
+		targets[i] = &values[i]
+	}
+	var columns []columnElement
+	for rows.Next() {
+		if err := rows.Scan(targets...); err != nil {
+			return nil, err
+		}
+		columns = append(columns, columnElement{
+			text:   values[0] + " " + values[1],
+			tokens: append([]string{values[0]}, columnTokens(chengine.Tokens(values[1]))...),
+		})
+	}
+	return columns, rows.Err()
+}
+
+// storedColumns returns the column list a stored statement states in front of
+// its engine, without its parentheses, and "" for a statement without one.
+func storedColumns(statement string) string {
+	tokens := chengine.Tokens(statement)
+	depth, open := 0, 0
+	for i, token := range tokens {
+		switch {
+		case token.MatchOperatorValue("("):
+			if depth == 0 {
+				open = token.End
+			}
+			depth++
+		case token.MatchOperatorValue(")"):
+			depth--
+		case depth == 0 && i > 0 && tokens[i-1].MatchOperatorValue(")") && token.MatchIdentifierValue("ENGINE"):
+			return statement[open:tokens[i-1].Start]
+		}
+	}
+	return ""
+}
+
+// columnElements splits a column list at the commas outside parentheses.
+func columnElements(list string) []columnElement {
+	tokens := chengine.Tokens(list)
+	var elements []columnElement
+	depth, first := 0, 0
+	for i, token := range tokens {
+		switch {
+		case token.MatchOperatorValue("("):
+			depth++
+		case token.MatchOperatorValue(")"):
+			depth--
+		}
+		if last := i == len(tokens)-1; last || depth == 0 && tokens[i+1].MatchOperatorValue(",") {
+			elements = append(elements, columnElement{
+				text: list[tokens[first].Start:token.End], tokens: columnTokens(tokens[first : i+1]),
+			})
+			first = i + 2
+		}
+	}
+	return elements
+}
+
+// columnTokens is the text of each token, without the quotes of an identifier.
+func columnTokens(tokens []lexer.Token) []string {
+	values := make([]string, len(tokens))
+	for i, token := range tokens {
+		values[i] = token.Value
+		if unquoted, ok := chcolumn.UnquoteIdentifier(token.Value); ok {
+			values[i] = unquoted
+		}
+	}
+	return values
+}
+
+// readViewStorage reads the storage of a view in database viewSchema from its
+// stored CREATE MATERIALIZED VIEW, statement, and that of the table that holds
+// its rows, rows: the table it sends its rows to or the storage of its own
+// table, and nil for [chschema.DefaultInnerStorage]. A reason, which is
+// otherwise empty, says why the read cannot describe the storage. rows is empty
+// for a table the read did not find, and the view's own statement then says
+// what it was created with: the default storage, or one the read cannot vouch
+// for.
+func readViewStorage(statement, rows, viewSchema string) (*chschema.ObservedViewStorage, string) {
 	clause, engine := storedViewStorage(statement)
-	switch {
-	case clause == "":
-		return nil, "the storage clause of the stored CREATE statement could not be read", false
-	case !engine:
+	if clause == "" {
+		return nil, "the storage clause of the stored CREATE statement could not be read"
+	}
+	if !engine {
 		target, ok := storedViewTarget(strings.TrimPrefix(clause, "TO "), viewSchema)
 		if !ok {
-			return nil, fmt.Sprintf("the target of %s could not be read", clause), false
+			return nil, fmt.Sprintf("the target of %s could not be read", clause)
 		}
-		return &chschema.ObservedViewStorage{ViewTarget: target}, "", true
-	case defaultViewStorage(strings.TrimSpace(strings.TrimPrefix(clause, "ENGINE ="))):
-		return nil, "", true
-	default:
-		return nil, fmt.Sprintf("the view stores its rows with %s, which Ptah does not model", clause), false
+		return &chschema.ObservedViewStorage{ViewTarget: target}, ""
 	}
+	held, found := storedTableStorage(rows)
+	if found {
+		clause = held
+	}
+	clauses := chengine.Stored(strings.TrimPrefix(clause, "ENGINE = "))
+	if defaultViewStorage(clauses) {
+		return nil, ""
+	}
+	if !found {
+		return nil, fmt.Sprintf("the view was created with %s, and the read did not find the table that holds its rows, whose storage may have changed", clause)
+	}
+	inner := chschema.InnerStorage{
+		Engine: clauses.Engine, OrderBy: clauses.OrderBy, PrimaryKey: clauses.PrimaryKey, PartitionBy: clauses.PartitionBy,
+		SampleBy: clauses.SampleBy, TTL: clauses.TTL, Settings: clauses.Settings,
+	}
+	if inner.PrimaryKey == "" {
+		inner.PrimaryKey = inner.OrderBy
+	}
+	if err := chschema.ValidateInnerStorage(&inner); err != nil {
+		return nil, fmt.Sprintf("the storage of %s could not be read: %v", clause, err)
+	}
+	return &chschema.ObservedViewStorage{Inner: &inner}, ""
 }
 
 // storedViewTarget reads the table a stored TO clause names, `table` or
@@ -93,7 +274,7 @@ func viewStorageReason(statement, viewSchema string) (*chschema.ObservedViewStor
 // is left out.
 func storedViewTarget(text, viewSchema string) (chschema.ViewTarget, bool) {
 	var parts []string
-	for i, token := range engineFullTokens(text) {
+	for i, token := range chengine.Tokens(text) {
 		switch {
 		case i%2 == 1 && token.MatchOperatorValue("."):
 		case i%2 == 0 && (token.Type == lexer.TokenIdentifier || token.Type == lexer.TokenString && strings.HasPrefix(token.Value, `"`)):
@@ -126,7 +307,7 @@ func storedViewTarget(text, viewSchema string) (chschema.ViewTarget, bool) {
 // an engine. It returns an empty clause when the statement has neither before
 // the AS that begins the query.
 func storedViewStorage(statement string) (string, bool) {
-	tokens := engineFullTokens(statement)
+	tokens := chengine.Tokens(statement)
 	depth := 0
 	for i, token := range tokens {
 		switch {
@@ -146,6 +327,33 @@ func storedViewStorage(statement string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// storedTableStorage returns the storage clause of a stored CREATE TABLE,
+// `ENGINE = <engine and its clauses>`, which ends at the table's comment, and
+// reports false for a statement without one.
+func storedTableStorage(statement string) (string, bool) {
+	tokens := chengine.Tokens(statement)
+	depth, start := 0, -1
+	for i, token := range tokens {
+		switch {
+		case token.MatchOperatorValue("("):
+			depth++
+		case token.MatchOperatorValue(")"):
+			depth--
+		case depth != 0:
+		case start < 0:
+			if token.MatchIdentifierValue("ENGINE") && i+2 < len(tokens) && tokens[i+1].MatchOperatorValue("=") {
+				start = tokens[i+2].Start
+			}
+		case token.MatchIdentifierValue("COMMENT") && i+1 < len(tokens) && tokens[i+1].Type == lexer.TokenString:
+			return "ENGINE = " + strings.TrimSpace(statement[start:token.Start]), true
+		}
+	}
+	if start < 0 {
+		return "", false
+	}
+	return "ENGINE = " + strings.TrimSpace(statement[start:]), true
 }
 
 // objectNamePart reports whether tokens[i] is part of an object's name rather
@@ -189,11 +397,10 @@ func viewClauseEnd(tokens []lexer.Token, start int, target bool) int {
 	return len(tokens) - 1
 }
 
-// defaultViewStorage reports whether an engine and its clauses are the
-// storage Ptah creates a view with: MergeTree sorted by tuple(), with no other
+// defaultViewStorage reports whether an engine and its clauses are
+// [chschema.DefaultInnerStorage]: MergeTree sorted by tuple(), with no other
 // clause and no setting but the index_granularity = 8192 the server adds.
-func defaultViewStorage(engine string) bool {
-	clauses := parseEngineFull(engine)
+func defaultViewStorage(clauses chengine.Clauses) bool {
 	return slices.Equal(tokenValues(clauses.Engine), []string{"MergeTree"}) &&
 		slices.Equal(tokenValues(clauses.OrderBy), []string{"tuple", "(", ")"}) &&
 		clauses.PartitionBy == "" && clauses.PrimaryKey == "" && clauses.SampleBy == "" && clauses.TTL == "" &&
@@ -202,7 +409,7 @@ func defaultViewStorage(engine string) bool {
 
 func tokenValues(text string) []string {
 	var values []string
-	for _, token := range engineFullTokens(text) {
+	for _, token := range chengine.Tokens(text) {
 		values = append(values, token.Value)
 	}
 	return values
@@ -224,7 +431,7 @@ func innerUUIDClause(tokens []lexer.Token, i int) bool {
 // its TO INNER UUID clause ([innerUUIDClause]), and "" for a statement without
 // one.
 func storedInnerUUID(statement string) string {
-	tokens := engineFullTokens(statement)
+	tokens := chengine.Tokens(statement)
 	depth := 0
 	for i, token := range tokens {
 		switch {
@@ -380,8 +587,8 @@ var settingRefusedCodes = []int32{164, 452}
 // it, and a user's table can then take the name the storage had. A view
 // created with TO <table> owns no storage, whatever its target is called.
 //
-// The table a refresh writes, ".tmp.inner_id.<the view's UUID>", goes with
-// its view too, whatever the view's storage ([refreshTablePrefix]). Measured
+// The tables a refresh writes go with their view too, whatever the view's
+// storage ([refreshTablesOf]). Measured
 // on 24.10 under a server value of max_table_size_to_drop = 1, a refresh that
 // fails leaves that table holding rows, and DROP VIEW then fails with code
 // 359 on it whatever the statement's SETTINGS say; dropped first under them,
@@ -397,8 +604,12 @@ func viewStorageOwners(objects []catalogObject) map[string]string {
 	}
 	owners := make(map[string]string)
 	for _, object := range objects {
-		if refresh := refreshTablePrefix + object.uuid; object.engine == "MaterializedView" && object.uuid != zeroUUID && names[refresh] {
-			owners[refresh] = object.name
+		if refresh, writes := refreshTablesOf(object); writes {
+			for _, table := range objects {
+				if refresh.has(table.name) {
+					owners[table.name] = object.name
+				}
+			}
 		}
 		storage, owns := ownedViewStorage(object)
 		switch {
@@ -412,6 +623,94 @@ func viewStorageOwners(objects []catalogObject) map[string]string {
 		}
 	}
 	return owners
+}
+
+// rowStatements returns, for each materialized view that owns storage, the
+// stored statement of the table that holds its rows. A view whose table is not
+// among the objects read has no entry.
+func (r viewStorageRead) rowStatements() map[string]string {
+	byUUID, byName := make(map[string]string, len(r.objects)), make(map[string]string, len(r.objects))
+	for _, object := range r.objects {
+		byUUID[object.uuid], byName[object.name] = object.statement, object.statement
+	}
+	statements := make(map[string]string)
+	for _, object := range r.objects {
+		storage, owns := ownedViewStorage(object)
+		if !owns {
+			continue
+		}
+		statement, found := byUUID[storage.uuid]
+		if storage.uuid == "" {
+			statement, found = byName[storage.name]
+		}
+		if found {
+			statements[object.name] = statement
+		}
+	}
+	return statements
+}
+
+// refreshTables names the tables a refresh of a materialized view writes
+// before it exchanges the result with the view's target.
+type refreshTables struct {
+	// written is the table that takes the rows, ".tmp.inner_id.<the view's
+	// UUID>".
+	written string
+	// replacing begins the name of the table the server creates first and
+	// renames to written ([chviewstorage.ReplacePrefix]). It is empty where
+	// the view's statement does not say which database holds it.
+	replacing string
+}
+
+// refreshTablesOf returns the tables a refresh of object writes, and reports
+// false for an object no refresh writes a table for: one that is no
+// materialized view, and a view of a database that gives it no UUID. Both
+// servers refuse a refreshable view in an Ordinary database unless it is
+// APPEND, and an APPEND refresh inserts into the target directly.
+//
+// The read and the cleanup both recognize the tables here. A second list would
+// leave a table out of the read that the cleanup reports as the user's.
+func refreshTablesOf(object catalogObject) (refreshTables, bool) {
+	if object.engine != "MaterializedView" || object.uuid == zeroUUID {
+		return refreshTables{}, false
+	}
+	return refreshTablesIn(storedDatabase(object.statement), object.uuid), true
+}
+
+// refreshTablesIn returns the tables a refresh of the view with the UUID view
+// writes in database, which is empty where the caller does not know it.
+func refreshTablesIn(database, view string) refreshTables {
+	tables := refreshTables{written: refreshTablePrefix + view}
+	if database != "" {
+		tables.replacing = chviewstorage.ReplacePrefix(database, tables.written)
+	}
+	return tables
+}
+
+// refreshTableName reports whether name has the form of a table a refresh of
+// some view writes.
+func refreshTableName(name string) bool {
+	return strings.HasPrefix(name, refreshTablePrefix) || strings.HasPrefix(name, chviewstorage.ReplaceTablePrefix)
+}
+
+// has reports whether name is a table the refresh writes.
+func (t refreshTables) has(name string) bool {
+	return name == t.written || t.replacing != "" && strings.HasPrefix(name, t.replacing)
+}
+
+// storedDatabase returns the database a stored CREATE MATERIALIZED VIEW names
+// its view in. The server writes it into every stored statement.
+func storedDatabase(statement string) string {
+	tokens := chengine.Tokens(statement)
+	view := slices.IndexFunc(tokens, func(token lexer.Token) bool { return token.MatchIdentifierValue("VIEW") })
+	if view < 0 || view+2 >= len(tokens) || !tokens[view+2].MatchOperatorValue(".") {
+		return ""
+	}
+	database := tokens[view+1].Value
+	if unquoted, ok := chcolumn.UnquoteIdentifier(database); ok {
+		return unquoted
+	}
+	return database
 }
 
 // viewStorage identifies the table a materialized view keeps its rows in: by
@@ -446,11 +745,18 @@ func ownedViewStorage(object catalogObject) (viewStorage, bool) {
 	switch inner := storedInnerUUID(object.statement); {
 	case inner != "":
 		return viewStorage{uuid: inner}, true
-	case object.uuid == zeroUUID:
-		return viewStorage{name: ordinaryStoragePrefix + object.name}, true
 	default:
-		return viewStorage{name: innerStoragePrefix + object.uuid}, true
+		return viewStorage{name: createdStorage(object)}, true
 	}
+}
+
+// createdStorage is the name the server gives the table it creates for the
+// rows of the materialized view object.
+func createdStorage(object catalogObject) string {
+	if object.uuid == zeroUUID {
+		return ordinaryStoragePrefix + object.name
+	}
+	return innerStoragePrefix + object.uuid
 }
 
 // formerStorageTables returns, for each table of objects that holds the name

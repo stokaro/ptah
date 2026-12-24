@@ -13,11 +13,13 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/chengine"
 	"ptah.run/internal/chkey"
 )
 
-// serverDefaults reads the server facts a table's observation may depend on,
-// each once per read and only when a table needs it.
+// serverDefaults reads the server facts the observation of a table or of a
+// materialized view's storage may depend on, each once per read and only when
+// one of them needs it.
 type serverDefaults struct {
 	// nullableKey reads the server's merge_tree default of allow_nullable_key.
 	nullableKey func() (bool, error)
@@ -44,7 +46,7 @@ type tableName struct {
 // A table of a Replicated engine also records the server's replica defaults
 // ([chschema.ReplicaDefaults]), which a declaration of the bare engine takes.
 func observedTableSettings(name tableName, engineFull, sortingKey, primaryKey, partitionKey, samplingKey string, types map[string]string, server serverDefaults) (schemaext.Facets, error) {
-	clauses := parseEngineFull(engineFull)
+	clauses := chengine.Stored(engineFull)
 	settings := clauses.Settings
 	if chresolve.IsMergeTree(clauses.Engine) && chkey.DependsOnServerNullableKey(settings, sortingKey, types) {
 		on, err := server.nullableKey()
@@ -59,7 +61,7 @@ func observedTableSettings(name tableName, engineFull, sortingKey, primaryKey, p
 		Engine: clauses.Engine, OrderBy: sortingKey, PrimaryKey: primaryKey,
 		PartitionBy: partitionKey, SampleBy: samplingKey, TTL: clauses.TTL, Settings: settings,
 	}
-	if strings.HasPrefix(clauses.Engine, "Replicated") && chresolve.IsMergeTree(clauses.Engine) {
+	if replicatedMergeTree(clauses.Engine) {
 		defaults, err := server.replicas()
 		if err != nil {
 			return schemaext.Facets{}, fmt.Errorf("read the server's default_replica_path and default_replica_name: %w", err)
@@ -74,6 +76,13 @@ func observedTableSettings(name tableName, engineFull, sortingKey, primaryKey, p
 		return schemaext.Facets{}, err
 	}
 	return facets.WithTargetScope(chschema.TableKind, platform.ClickHouse)
+}
+
+// replicatedMergeTree reports whether engine is a MergeTree that keeps its
+// parts in Keeper, which takes a path and a replica name from the server where
+// it states none.
+func replicatedMergeTree(engine string) bool {
+	return strings.HasPrefix(engine, "Replicated") && chresolve.IsMergeTree(engine)
 }
 
 // expand fills in the {database} and {table} macros of the server's replica
@@ -117,10 +126,10 @@ func observedRefresh(schedule chschema.Schedule) (schemaext.Facets, error) {
 	return facets.WithTargetScope(chschema.RefreshKind, platform.ClickHouse)
 }
 
-// observedViewTarget records the table a view sends its rows to as the
-// owner's observation.
-func observedViewTarget(target *chschema.ObservedViewStorage) (schemaext.Facets, error) {
-	facets, err := schemaext.NewFacets(target)
+// observedViewStorage records where a view keeps its rows as the owner's
+// observation.
+func observedViewStorage(storage *chschema.ObservedViewStorage) (schemaext.Facets, error) {
+	facets, err := schemaext.NewFacets(storage)
 	if err != nil {
 		return schemaext.Facets{}, err
 	}

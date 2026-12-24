@@ -376,15 +376,12 @@ error: checkpoint generation failed: read shadow schema: clickhouse: a snapshot 
 Other commands that read a dev database report those parts as unknown, and a
 comparison leaves them undecided.
 
-The same rule covers what the read holds but Ptah does not model. A
-materialized view that stores its rows with an engine of its own, such as
-`ENGINE = ReplacingMergeTree ORDER BY x`, would be written with Ptah's
-`ENGINE = MergeTree ORDER BY tuple()`, and a dictionary, or a table whose
-engine the read leaves out, such as `Kafka`, would be left out of the file.
-The checkpoint refuses and names each one:
+The same rule covers what the read holds but Ptah does not model. A dictionary,
+or a table whose engine the read leaves out, such as `Kafka`, would be left out
+of the file. The checkpoint refuses and names each one:
 
 ```text
-error: checkpoint generation failed: read shadow schema: clickhouse: a snapshot of the database would leave out what the read could not establish: the storage of materialized view mv (the view stores its rows with ENGINE = ReplacingMergeTree ORDER BY x SETTINGS index_granularity = 8192, which Ptah does not model) and the dictionary d (Ptah does not model dictionaries)
+error: checkpoint generation failed: read shadow schema: clickhouse: a snapshot of the database would leave out what the read could not establish: the dictionary d (Ptah does not model dictionaries)
 ```
 
 Workload entities belong to the server, so the shadow reset leaves them in
@@ -441,10 +438,12 @@ the replay accepts such a table only when the path is new to it:
   On an `Atomic` database the server expands `{uuid}` only for a UUID the
   statement names, so the replay names a random one, which is what the server
   would have assigned anyway. The file's text, its checksum and the history are
-  unchanged.
-- The statement names no UUID of its own, and the table is not the inner table
-  of a materialized view or a window view, whose UUID the replay does not
-  assign.
+  unchanged. The server gives the inner table of a materialized view a new UUID
+  in both databases, and the replay sends that statement as written.
+- The statement names no UUID of its own, neither the table's nor a view's
+  `TO INNER UUID`.
+
+The tables of a window view are refused whatever their path.
 
 Any other database engine, a path without `{uuid}`, and a server whose
 `default_replica_path` could not be read are refused before the statement runs.
@@ -1001,7 +1000,10 @@ Ptah finds the storage by what the server reports, not by its name:
   `.inner_id.<the view's UUID>`, is the user's table.
 - A refreshable view is kept without that clause, and its storage is the table
   named `.inner_id.<the view's UUID>`. A refresh writes into
-  `.tmp.inner_id.<the view's UUID>` and then swaps it in. On 24.10 a refresh
+  `.tmp.inner_id.<the view's UUID>` and then swaps it in. The server creates
+  that table under a third name, `_tmp_replace_<hash>_<random>`, where the hash
+  is computed from the database and the name the table will have. A read leaves
+  out both tables, and leaves in a table whose hash matches no view. On 24.10 a refresh
   that fails leaves that table holding rows, and under the server's drop limit
   `DROP VIEW` then fails with code 359 on it, whatever the statement's
   `SETTINGS` say. On both lines `DROP VIEW` also drops a table of that name. So
@@ -1230,7 +1232,8 @@ ptah migrations drift --db-url "$DATABASE_URL" --shadow-db "$SHADOW_DB_URL" \
 ```
 
 The refusal ends with the flag and the names it accepts, ready to paste. The
-flag takes several names separated by commas, and you can repeat it. Every
+flag takes several names separated by commas, and you can repeat it. The value
+`auto` names every setting the session changes. Every
 native command that replays SQL on a dev or shadow database takes it; they are
 the commands listed in
 [SQL you trust](../../concepts/database-urls-and-dev-databases/#sql-you-trust).
@@ -1239,9 +1242,14 @@ that the refusal withholds.
 
 These rules apply:
 
-- The flag accepts settings that tune execution, connections and the operations
-  the replay already checks. It refuses any other name before the run connects,
-  such as `join_use_nulls`, which changes the types a statement creates.
+- The replay keeps settings that tune execution, connections and the operations
+  it already checks. It refuses any other setting that the session changes,
+  such as `join_use_nulls`, which changes the types a statement creates. One
+  error names every such setting. `auto` does not widen this list.
+- You can name every setting that `system.settings` lists as changed. A name
+  has no effect where the value is the server's default, and where the replay
+  accepts the setting without the flag.
+- A name that `system.settings` does not have is refused.
 - The value must come from the profile. A name that the dev or shadow URL also
   sets in its query string is refused.
 - The replay must be confined to one database, so the flag is refused with
@@ -2596,10 +2604,11 @@ these objects.
 
 Materialized views do too. Ptah emits
 `CREATE MATERIALIZED VIEW <name> ENGINE = MergeTree ORDER BY tuple() AS <query>`,
-or `TO <table>` in place of the storage clause for a view that
-[sends its rows to a table](#a-view-that-sends-its-rows-to-a-table), reads the
-object back from `system.tables`, and plans a changed query as a drop followed
-by a create. Several ClickHouse-specific points are worth knowing
+with the storage clause of a view that
+[states its own](#a-view-that-keeps-its-own-rows), or `TO <table>` for a view
+that [sends its rows to a table](#a-view-that-sends-its-rows-to-a-table). It
+reads the object back from `system.tables`, and plans a changed query as a drop
+followed by a create. Several ClickHouse-specific points are worth knowing
 before adopting them:
 
 - A materialized view maintains itself from inserts into its source. Ptah
@@ -2672,10 +2681,7 @@ before adopting them:
   materialized view. A SQL file states it between the view name and `AS`, as
   shown above.
 
-  The storage clause may be left out. When it is written, it has to be
-  `ENGINE = MergeTree ORDER BY tuple()`, the storage Ptah creates every view
-  with, or `TO <table>`. Another storage is refused, because Ptah does not
-  model it and would create the view without it. All four sources state every view's schedule.
+  The storage clause may be left out. All four sources state every view's schedule.
   Omitting `refresh`, or writing an empty string in Go, YAML, or HCL, declares
   a plain view. Removing an existing schedule replaces the view and discards
   its stored rows. HCL export preserves a supported schedule.
@@ -2727,15 +2733,17 @@ before adopting them:
   drift and is never planned as a drop and a create. A qualifier naming some
   other database is a real difference and is still reported.
 
-- A changed query is applied destructively. The drop takes the inner storage
-  table and every row the view had accumulated, and the replacement omits
-  `POPULATE`, so the view starts empty again and refills only from new inserts.
+- A changed query empties a view that has the default storage. The drop takes
+  the inner storage table and every row the view had accumulated, and the
+  replacement omits `POPULATE`, so the view starts empty again and refills only
+  from new inserts. A view that
+  [states its own storage](#a-view-that-keeps-its-own-rows) is not replaced:
+  Ptah refuses the change. A view with `TO` loses no rows.
   ClickHouse does have `ALTER TABLE <view> MODIFY QUERY`, which keeps the stored
   rows, but it refuses any query whose output columns differ from the ones the
   storage table already has, and a Ptah declaration carries a query body with no
   column list to compare, so the planner cannot tell the two cases apart before
-  the statement runs. Treat a materialized-view body change as a change that
-  empties the view.
+  the statement runs.
 
 ### A view that sends its rows to a table
 
@@ -2765,47 +2773,81 @@ the same target. ClickHouse changes no view's target in place: 26.11 answers
 `ALTER TABLE <view> MODIFY TO <table>` with a syntax error. A target the
 desired schema names differently from the database is therefore reported
 undecided, naming both tables, and the plan changes nothing for it. A view
-written without `TO`, by a SQL file or by a source that cannot name a target,
-keeps the target the database holds, so a replacement still sends its rows
-there.
+written with neither `TO` nor `ENGINE`, by a SQL file or by a source that
+cannot name a target, keeps the target the database holds, so a replacement
+still sends its rows there.
 
-### Storage Ptah does not model
+### A view that keeps its own rows
 
-Ptah models no storage for a materialized view but the
-`ENGINE = MergeTree ORDER BY tuple()` it creates every view with and a `TO`
-target. A view the server stores any other way is read with its storage marked
-as not described: another engine, a sorting key, a `PARTITION BY`, `SAMPLE BY`
-or `TTL` clause, or a setting other than the `index_granularity = 8192` the
-server adds. The read takes the clause from `system.tables.create_table_query`,
-because `system.tables` reports every form with the same engine and the same
-`as_select`, and the reason names the clause:
+A view written with `ENGINE` keeps its rows in an inner table with that engine.
+A SQL file states the engine and its clauses after the view name, after the
+refresh schedule when the view has one:
 
 ```sql
--- materialized view analytics.totals: ptah.run/clickhouse/view-storage was not captured (the view stores its rows with ENGINE = SummingMergeTree ORDER BY c SETTINGS index_granularity = 8192, which Ptah does not model), and its statement does not carry it
+CREATE MATERIALIZED VIEW totals
+ENGINE = SummingMergeTree ORDER BY day PARTITION BY toYYYYMM(day) AS
+SELECT day, count() AS c FROM events GROUP BY day;
 ```
 
-`schema inspect --format sql` and `ptah db read` write that comment beside the
-view, whose statement still carries Ptah's storage. A comparison reports the
-view undecided rather than synchronized, so `schema drift` against such a
-description fails instead of reporting no drift. A change to the view's query is
-refused, because the drop and create it plans would recreate the view with
-Ptah's storage. HCL, YAML and Go annotations state no storage for a view, so an
-export to them carries none. Manage such a view's storage outside Ptah.
+The clauses are `ORDER BY`, `PRIMARY KEY`, `PARTITION BY`, `SAMPLE BY`, `TTL`
+and `SETTINGS`, each at most once and in any order. A `MergeTree` engine needs
+`ORDER BY` or `PRIMARY KEY`. A column list is not modeled and is refused.
 
-Generating a migration that removes such a view is refused before either file
-is written. Its down file would have to recreate the view, and the captured
-definition cannot restore its engine or sorting key. This check
-applies to `ptah migrations generate` and to `ptah-compat migrate diff` when
-the directory format writes a rollback, such as `golang-migrate`. They use
-the same plan for both directions. Keep the view in the desired schema, or
-write reviewed migration SQL that retains its complete storage definition.
-A view stored with Ptah's storage or with a `TO` target can still be removed
-and recreated, even when another view's storage is not described.
+A file that leaves the storage out makes no claim about it: a new view is
+created with `ENGINE = MergeTree ORDER BY tuple()`, and a view the database
+already holds keeps its storage. Go annotations, YAML and HCL cannot state a
+view's storage, so they work the same way.
 
-A one-way removal through `ptah schema apply` can still drop the view. The
-Atlas directory format also publishes only forward SQL. These operations
-discard the view's inner storage without generating a file that restores it.
-The check does not change migration SQL that was already written.
+The read takes the clause from the inner table, so it includes a `TTL` or a
+setting that `ALTER TABLE` gave that table later. `schema inspect --format sql`,
+`ptah db read` and a checkpoint write it back, so the description reads back
+with nothing to plan:
+
+```sql
+CREATE MATERIALIZED VIEW `totals` ENGINE = SummingMergeTree PARTITION BY toYYYYMM(day) ORDER BY day SETTINGS index_granularity = 8192 AS
+SELECT day, count() AS c FROM events GROUP BY day
+;
+```
+
+Two views compare by the rules that compare the storage of two tables, so a
+setting the server adds is no difference. A `Replicated*MergeTree` engine whose
+Keeper path and replica name are the server's defaults is written without them,
+and compares equal to the bare engine.
+
+ClickHouse changes no view's storage in place, and a replacement would drop the
+rows. So a view whose storage differs from the file is reported undecided, with
+both clauses, and the plan changes nothing for it:
+
+```text
+warning: ptah.run/clickhouse/view-storage analytics.totals could not be compared between the database and the desired schema: the database stores the view's rows with ENGINE = SummingMergeTree ORDER BY day SETTINGS index_granularity = 8192, and the desired source stores them with ENGINE = AggregatingMergeTree ORDER BY day, which differs in ENGINE; ClickHouse changes no view's storage in place, and Ptah does not replace a view for its storage
+```
+
+A changed query would replace the view too, so Ptah refuses it and runs no
+statement:
+
+```text
+error: compare database schema: unsupported feature: materialized view totals keeps its rows in a table of its own, stored with ENGINE = SummingMergeTree ORDER BY day SETTINGS index_granularity = 8192, and a replacement would drop them; leave the view's definition unchanged, or write a migration that drops the view, creates it again and fills it
+```
+
+To change the query or the storage, write that migration by hand, and put the
+new definition in the schema file with it.
+
+A view can state column types that its query does not give, such as
+`SimpleAggregateFunction(max, DateTime)` for a column the query gives as
+`DateTime`. Under an aggregating engine those types decide which value a merge
+keeps. Ptah does not model them, so it reports the storage of such a view as not
+captured, and names the column. The export carries that note as a comment. A
+changed query and a checkpoint are refused for the view, because either one
+would create it with the types of the query.
+
+A migration that removes a view with its own storage can be rolled back: the
+down file creates the view with the same clause. The rows are not restored.
+
+An export to HCL leaves the storage out and says so on stderr:
+
+```text
+warning: feature.ptah.run/clickhouse/view-storage: feature facet ptah.run/clickhouse/view-storage is not represented in HCL
+```
 
 ## Roles and grants
 

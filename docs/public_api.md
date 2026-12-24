@@ -887,6 +887,13 @@ common step preserves its incoming and outgoing dependencies. This phase does
 not change the dependent phase's insertion point. A host without a lifecycle
 span refuses the phase, and conflicting or cyclic dependencies return no plan.
 
+`schemaext.LossyOwnerReplacement` is a value that says where the object it is
+attached to keeps rows. `schemaext.OwnerReplacementLoss` returns what a drop and
+a creation of the object would lose, as text, and an empty string for a value
+that reports no loss and for any other value. `schemadiff` refuses to replace a
+materialized view whose observed value reports a loss, and one whose value the
+read could not capture, even if the declaration states a value.
+
 `schemaext.TypeDefiner` is a value whose object defines a named data type, and
 `schemaext.TypeCreator` is a change that creates, rebuilds or changes one in
 place. Each answers with a `schemaext.DefinedType`: the type's identity under a
@@ -2404,28 +2411,34 @@ view. When the server refuses it for privilege or answers that it is unknown,
 every view's refresh coverage is uninspected and the read goes on; any other
 failure fails the read.
 
-`chschema.ViewStorageKind` names where a materialized view keeps its rows.
-Ptah models two storages: the `ENGINE = MergeTree ORDER BY tuple()` it creates
-a view with, which carries no value, and a `TO` target, which a view carries as
-a `chschema.DesiredViewStorage` or `chschema.ObservedViewStorage` holding a
-`chschema.ViewTarget`. `ViewTarget.Schema` is empty for a table in the view's
-own database. `chschema.ViewStorageCodecs()` encodes both, and refuses a
-target without a table; `chschema.ViewStorageCoverage` records knowledge of
-the kind.
+`chschema.ViewStorageKind` names where a materialized view keeps its rows. A
+`chschema.DesiredViewStorage` or `chschema.ObservedViewStorage` holds either a
+`chschema.ViewTarget`, the table a `TO` clause names, or a
+`chschema.InnerStorage` in `Inner`, the engine and clauses of the view's own
+table. A view without a value has `chschema.DefaultInnerStorage()`, `ENGINE =
+MergeTree ORDER BY tuple()`. `ViewTarget.Schema` is empty for a table in the
+view's own database. `ObservedViewStorage.ReplicaDefaults` records the server's
+Keeper path and replica name for the inner table of a `Replicated*MergeTree`
+engine. `chschema.ViewStorageCodecs()` encodes both representations, and
+refuses a value with neither storage or with both;
+`chschema.ViewStorageCoverage` records knowledge of the kind.
 
-The reader claims the kind for every view it returns, attaches the
-target of a `TO` view, and records each view stored another way as an
-unrepresentable subject whose reason names the stored clause. The ClickHouse
-renderer writes `TO` in place of the storage clause.
+The reader claims the kind for every view it returns, and attaches a value to
+each view whose storage is not the default. It reads an inner storage from the
+table that holds the rows. A view whose stored clause it could not read, or
+whose column list states what its query does not give, becomes an unrepresentable
+subject. The ClickHouse renderer writes the
+declared clause between the view's name and `AS`.
 
-`chcompare.ViewStorageService` reports a view either side could not describe undecided, and so is a target the
-desired side names differently, since ClickHouse changes no view's storage in
-place. A desired side whose coverage of the kind is not complete adopts the
-target the database holds. A replacement of a view whose storage the read could
-not describe is refused like that of any view whose setting the read could not
-capture. `chconvert.Service` projects targets in both directions, and
-`chreport.ViewStorageService` and `ViewStorageDefinitions()` supply the count
-and omission label.
+`chcompare.ViewStorageService` compares two inner storages by the rules that
+compare the storage of two tables. It reports a difference undecided, since
+ClickHouse changes no view's storage in place, and so is a view either side
+could not describe. A view without a value, on a desired side whose coverage of
+the kind is not complete, adopts the storage the database holds. An observed
+`Inner` storage implements `schemaext.LossyOwnerReplacement`, so a changed query
+does not replace the view. A `TO` target reports no loss. `chconvert.Service` projects the
+storage in both directions, and `chreport.ViewStorageService` and
+`ViewStorageDefinitions()` supply the counts and the omission label.
 
 Rendering a desired schema whose coverage marks a table, index or materialized
 view setting unrepresentable or uninspected lowers the object without it and

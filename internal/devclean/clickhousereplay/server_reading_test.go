@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -91,7 +92,10 @@ type printingServer struct {
 	err     error
 	sent    *[]string
 	changed [][4]string
-	filters string
+	// settings are the names of the settings the server has beside the ones
+	// the session changes.
+	settings []string
+	filters  string
 	// readonly is what the session's probe of the cleanup's drop settings
 	// reads, and dropSettingsErr the error the server refuses that probe
 	// with, none where it is nil.
@@ -152,6 +156,9 @@ func (s printingServer) QueryRowContext(_ context.Context, query string, args ..
 		return answer{count: s.readonly, err: s.dropSettingsErr}
 	case strings.Contains(query, "WHERE changed"):
 		return answer{text: changedSettingLines(cmp.Or(s.filters, "{}"), s.changed)}
+	case strings.Contains(query, "splitByChar"):
+		asked := strings.Split(args[0].(string), "\n")
+		return answer{text: strings.Join(slices.DeleteFunc(asked, func(name string) bool { return !slices.Contains(s.settings, name) }), "\n")}
 	case strings.Contains(query, "version()"):
 		return answer{text: cmp.Or(s.version, "26.11.1.1")}
 	case strings.Contains(query, "enabledRoles()"):

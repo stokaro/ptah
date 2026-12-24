@@ -138,6 +138,72 @@ func TestEveryReplayKeepsAChosenProfileSettingE2E(t *testing.T) {
 	}
 }
 
+// managedProfileSettings are settings of a managed server's profile, as
+// stokaro/ptah#7629 lists them: two at the server's own default, which the
+// server lists as changed all the same, three the guard accepts by itself, and
+// one a replay keeps only by choice.
+const managedProfileSettings = "load_balancing = 'random' READONLY, cast_keep_nullable = 0 READONLY, " +
+	"log_processors_profiles = 0 READONLY, max_concurrent_queries_for_user = 450 READONLY, " +
+	"database_replicated_allow_only_replicated_engine = 1 READONLY, http_send_timeout = 180 READONLY"
+
+// checkpointedUnderProfile runs migrations checkpoint on a shadow database of
+// engine whose user has a settings profile that sets settings, with the flag's
+// value keep.
+func checkpointedUnderProfile(c *qt.C, engine dbtarget.Engine, settings, keep string) clirun.Result {
+	c.Helper()
+	adminURL := dbtarget.URL(c, engine)
+	shadow := createdDevDialectDatabase(c, adminURL, limitedDropDatabase, renameInPath)
+	account := profileUser(c, adminURL, shadow, settings)
+	dir := writeStepDirectory(c, [][]string{{"CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id"}})
+	return runPtahIn(c, "migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", account, "--dry-run",
+		"--retain-clickhouse-profile-setting", keep)
+}
+
+// An operator can name every setting the server lists as changed, which is what
+// a query of system.settings gives them, or say auto. The run keeps the one
+// setting that needs the choice and reports it.
+func TestReplayTakesTheWholeProfileE2E(t *testing.T) {
+	for _, line := range storedViewLines {
+		for _, keep := range []string{
+			"load_balancing,cast_keep_nullable,log_processors_profiles,max_concurrent_queries_for_user," +
+				"database_replicated_allow_only_replicated_engine,http_send_timeout",
+			"auto",
+		} {
+			t.Run(line.name+"/"+keep, func(t *testing.T) {
+				c := qt.New(t)
+
+				got := checkpointedUnderProfile(c, line.engine, managedProfileSettings, keep)
+
+				c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+				c.Assert(got.Stdout, qt.Contains, "CREATE TABLE `t`", historyComment(got))
+				c.Assert(got.Stderr, qt.Contains, "warning: the ClickHouse replay keeps settings of its user's profile: http_send_timeout = \"180\"\n",
+					historyComment(got))
+			})
+		}
+	}
+}
+
+// One refusal names every setting the replay cannot keep and every name the
+// server has no setting for, whether the operator named the settings or said
+// auto.
+func TestReplayNamesEverySettingItCannotKeepE2E(t *testing.T) {
+	const settings = managedProfileSettings + ", join_use_nulls = 1 READONLY, transform_null_in = 1 READONLY"
+	for _, line := range storedViewLines {
+		for _, keep := range []string{"http_send_timeout,join_use_nulls,transform_null_in,http_send_timout", "auto,http_send_timout"} {
+			t.Run(line.name+"/"+keep, func(t *testing.T) {
+				c := qt.New(t)
+
+				got := checkpointedUnderProfile(c, line.engine, settings, keep)
+
+				c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+				c.Assert(got.Stderr, qt.Contains, `: join_use_nulls = "1", transform_null_in = "1"; `, historyComment(got))
+				c.Assert(got.Stderr, qt.Contains, "--retain-clickhouse-profile-setting cannot retain join_use_nulls, transform_null_in, since", historyComment(got))
+				c.Assert(got.Stderr, qt.Contains, `--retain-clickhouse-profile-setting names settings the server does not have: "http_send_timout"; `, historyComment(got))
+			})
+		}
+	}
+}
+
 // The compatibility surface registers no flag the community binary lacks, so
 // its refusal of the same session does not send its user to one.
 func TestACompatReplayNamesNoNativeFlagE2E(t *testing.T) {

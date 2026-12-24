@@ -125,22 +125,66 @@ func TestViewStorageCodecsRefuseATargetWithoutATable(t *testing.T) {
 	}
 }
 
-// Each codec carries a target through its wire form unchanged.
-func TestViewStorageCodecs_HappyPath(t *testing.T) {
-	values := []schemaext.Value{
-		&chschema.DesiredViewStorage{ViewTarget: chschema.ViewTarget{Schema: "archive", Table: "my dst"}},
-		&chschema.ObservedViewStorage{ViewTarget: chschema.ViewTarget{Table: "dst"}},
-	}
-	for i, codec := range chschema.ViewStorageCodecs() {
-		t.Run(string(codec.Representation), func(t *testing.T) {
-			c := qt.New(t)
+// everyInnerClause is an inner table that states every clause.
+var everyInnerClause = chschema.InnerStorage{
+	Engine: "ReplicatedReplacingMergeTree(ver)", OrderBy: "(c, d)", PrimaryKey: "c", PartitionBy: "toYYYYMM(d)",
+	SampleBy: "c", TTL: "d + toIntervalDay(1)", Settings: "index_granularity = 4096",
+}
 
-			encoded, err := codec.Encode(values[i])
+// Each codec carries a target, and the storage of an inner table with every
+// clause, through its wire form unchanged.
+func TestViewStorageCodecs_HappyPath(t *testing.T) {
+	tests := []struct {
+		name  string
+		codec int
+		value schemaext.Value
+	}{
+		{"desired target", 0, &chschema.DesiredViewStorage{ViewTarget: chschema.ViewTarget{Schema: "archive", Table: "my dst"}}},
+		{"desired inner table", 0, &chschema.DesiredViewStorage{Inner: &everyInnerClause}},
+		{"observed target", 1, &chschema.ObservedViewStorage{ViewTarget: chschema.ViewTarget{Table: "dst"}}},
+		{"observed inner table", 1, &chschema.ObservedViewStorage{
+			Inner:           &everyInnerClause,
+			ReplicaDefaults: chschema.ReplicaDefaults{Path: "/clickhouse/tables/{uuid}/{shard}", Name: "{replica}"},
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			codec := chschema.ViewStorageCodecs()[test.codec]
+
+			encoded, err := codec.Encode(test.value)
 			c.Assert(err, qt.IsNil)
 			decoded, err := codec.Decode(encoded)
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(decoded, qt.DeepEquals, values[i])
+			c.Assert(decoded, qt.DeepEquals, test.value)
+		})
+	}
+}
+
+// A document that states both a target and an inner storage for a view, that
+// names a property no storage has, or that gives a declaration a server fact is
+// refused rather than read in part.
+func TestViewStorageCodecs_FailurePath(t *testing.T) {
+	tests := []struct {
+		name  string
+		codec int
+		data  string
+	}{
+		{"both places", 0, `{"table":"dst","inner":{"engine":"MergeTree"}}`},
+		{"no engine", 0, `{"inner":{"order_by":"c"}}`},
+		{"an unknown clause", 0, `{"inner":{"engine":"MergeTree","distributed_by":"c"}}`},
+		{"a server fact in a declaration", 0, `{"inner":{"engine":"MergeTree"},"replica_defaults":{"path":"/p","name":"r"}}`},
+		{"half of the replica defaults", 1, `{"inner":{"engine":"MergeTree"},"replica_defaults":{"path":"/p"}}`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			decoded, err := chschema.ViewStorageCodecs()[test.codec].Decode([]byte(test.data))
+
+			c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
+			c.Assert(decoded, qt.IsNil)
 		})
 	}
 }
@@ -230,7 +274,7 @@ func TestViewStorageComparisonReportsAnotherTargetUndecided(t *testing.T) {
 			c.Assert(result.Changes, qt.HasLen, 0)
 			c.Assert(result.Undecided, qt.DeepEquals, []schemaext.UndecidedChange{{
 				Kind: chschema.ViewStorageKind, Subject: storedView(),
-				Reason: test.reason + "; ClickHouse changes no view's storage in place, and Ptah does not replace the view to move its rows",
+				Reason: test.reason + "; ClickHouse changes no view's storage in place, and Ptah does not replace a view for its storage",
 			}})
 		})
 	}
@@ -253,4 +297,123 @@ func TestViewStorageComparisonAdoptsTheHeldTarget(t *testing.T) {
 	adopted, _, err := schemaext.FacetAs[*chschema.DesiredViewStorage](result.Desired.Records[0].Values, chschema.ViewStorageKind)
 	c.Assert(err, qt.IsNil)
 	c.Assert(adopted, qt.DeepEquals, &chschema.DesiredViewStorage{ViewTarget: chschema.ViewTarget{Table: "dst"}})
+}
+
+// innerRequest compares the stored view with the storage of its inner table on
+// each side, nil for a side that carries no value, from a desired source that
+// states every view's storage.
+func innerRequest(desired *chschema.InnerStorage, current *chschema.ObservedViewStorage) schemaext.FacetComparisonRequest {
+	request := viewStorageRequest(nil, nil, schemaext.ParentState{Desired: true, Current: true})
+	if desired != nil {
+		request.Desired.Records = []schemaext.FacetRecord{{
+			Subject: storedView(), Values: must.Must(schemaext.NewFacets(&chschema.DesiredViewStorage{Inner: desired})),
+		}}
+	}
+	if current != nil {
+		request.Current.Records = []schemaext.FacetRecord{{Subject: storedView(), Values: must.Must(schemaext.NewFacets(current))}}
+	}
+	return request
+}
+
+// replicatedInner is what a read finds of a view created with ENGINE =
+// ReplicatedMergeTree ORDER BY k on a server that leaves its replica defaults
+// as shipped.
+func replicatedInner() *chschema.ObservedViewStorage {
+	return &chschema.ObservedViewStorage{
+		Inner: &chschema.InnerStorage{
+			Engine:  "ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}')",
+			OrderBy: "k", PrimaryKey: "k", Settings: "index_granularity = 8192",
+		},
+		ReplicaDefaults: chschema.ReplicaDefaults{Path: "/clickhouse/tables/{uuid}/{shard}", Name: "{replica}"},
+	}
+}
+
+// The storage a view states and the storage the database holds compare by the
+// rules of two tables: another spelling of a clause, a setting at its default
+// and the replica path the server fills in are no difference.
+func TestViewStorageComparisonLeavesTheSameInnerStorageAlone(t *testing.T) {
+	tests := []struct {
+		name    string
+		desired *chschema.InnerStorage
+		current *chschema.ObservedViewStorage
+	}{
+		{"every clause", &everyInnerClause, &chschema.ObservedViewStorage{Inner: &everyInnerClause}},
+		{"the bare replicated engine", &chschema.InnerStorage{Engine: "ReplicatedMergeTree", OrderBy: "(k)", PrimaryKey: "(k)"}, replicatedInner()},
+		{"the replica path written out", replicatedInner().Inner, replicatedInner()},
+		{
+			"the default storage stated on one side",
+			&chschema.InnerStorage{Engine: "MergeTree", OrderBy: "tuple()", PrimaryKey: "tuple()"}, nil,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			result, err := viewStorageRuntime().CompareFacets(t.Context(), innerRequest(test.desired, test.current))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Complete, qt.IsTrue)
+			c.Assert(result.Changes, qt.HasLen, 0)
+			c.Assert(result.Undecided, qt.HasLen, 0)
+		})
+	}
+}
+
+// Storage the desired source states differently is undecided, with both
+// statements and the clauses in which they differ: a replacement would drop the
+// rows the view holds.
+func TestViewStorageComparisonReportsAnotherInnerStorageUndecided(t *testing.T) {
+	const unchanged = "; ClickHouse changes no view's storage in place, and Ptah does not replace a view for its storage"
+	tests := []struct {
+		name    string
+		desired *chschema.InnerStorage
+		current *chschema.ObservedViewStorage
+		reason  string
+	}{
+		{
+			"another engine and key", &chschema.InnerStorage{Engine: "ReplicatedReplacingMergeTree", OrderBy: "v", PrimaryKey: "v"}, replicatedInner(),
+			"the database stores the view's rows with ENGINE = ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}') ORDER BY k " +
+				"SETTINGS index_granularity = 8192, and the desired source stores them with ENGINE = ReplicatedReplacingMergeTree ORDER BY v, " +
+				"which differs in ENGINE, PRIMARY KEY, ORDER BY",
+		},
+		{
+			"the default storage declared", nil,
+			&chschema.ObservedViewStorage{Inner: &chschema.InnerStorage{Engine: "MergeTree", OrderBy: "tuple()", PrimaryKey: "tuple()", TTL: "d + toIntervalDay(1)"}},
+			"the database stores the view's rows with ENGINE = MergeTree ORDER BY tuple() TTL d + toIntervalDay(1), " +
+				"and the desired source stores them with ENGINE = MergeTree ORDER BY tuple(), which differs in TTL",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			result, err := viewStorageRuntime().CompareFacets(t.Context(), innerRequest(test.desired, test.current))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Changes, qt.HasLen, 0)
+			c.Assert(result.Undecided, qt.DeepEquals, []schemaext.UndecidedChange{{
+				Kind: chschema.ViewStorageKind, Subject: storedView(), Reason: test.reason + unchanged,
+			}})
+		})
+	}
+}
+
+// A source that states no storage for the view adopts the inner table's, the
+// replicated engine in the form a Replicated database accepts, so a replacement
+// of the view creates it again with that storage.
+func TestViewStorageComparisonAdoptsTheHeldInnerStorage(t *testing.T) {
+	c := qt.New(t)
+	request := innerRequest(nil, replicatedInner())
+	request.Desired.Coverage = schemaext.Coverage{}
+
+	result, err := viewStorageRuntime().CompareFacets(t.Context(), request)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Undecided, qt.HasLen, 0)
+	c.Assert(result.Desired.Records, qt.HasLen, 1)
+	adopted, _, err := schemaext.FacetAs[*chschema.DesiredViewStorage](result.Desired.Records[0].Values, chschema.ViewStorageKind)
+	c.Assert(err, qt.IsNil)
+	c.Assert(adopted, qt.DeepEquals, &chschema.DesiredViewStorage{Inner: &chschema.InnerStorage{
+		Engine: "ReplicatedMergeTree", OrderBy: "k", PrimaryKey: "k", Settings: "index_granularity = 8192",
+	}})
 }

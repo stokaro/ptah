@@ -415,9 +415,13 @@ type CheckpointFromShadowOptions struct {
 	// [ptah.run/migration/shadow.ReplayTrust]. The zero value trusts nothing.
 	Trust shadow.ReplayTrust
 	// RetainClickHouseProfileSettings names effective settings that the shadow
-	// session may keep from its ClickHouse profile. Each name must be supported
-	// and absent from the shadow URL's query settings. Diagnostics reports
-	// the values kept. This option requires an untrusted replay.
+	// session may keep from its ClickHouse profile; "auto" names every setting
+	// the session changes. A setting the session leaves at the server's default
+	// needs no name and is not refused for having one. A setting the session
+	// changes and the replay cannot run under, and a name the server has no
+	// setting for, are refused once the session is read. No name may be set in
+	// the shadow URL's query string. Diagnostics reports the values kept. This
+	// option requires an untrusted replay.
 	RetainClickHouseProfileSettings []string
 	// MigrationsEngine names the storage engine of the revision table the
 	// replay writes on the shadow database and drops afterwards, as

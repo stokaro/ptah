@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/chviewstorage"
 	"ptah.run/internal/dbschema/clickhouse"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/readscope"
@@ -122,13 +123,12 @@ func TestSnapshotReadRefusesWhatTheReadLeftUnknown_FailurePath(t *testing.T) {
 	}
 }
 
-// replacingViewStorage answers the reader's queries for a database whose
-// materialized view user_counts stores its rows with ENGINE =
-// ReplacingMergeTree ORDER BY c, a storage Ptah does not model, and which
-// lists objects.
-func replacingViewStorage(objects ...[]driver.Value) dbtest.QueryHandler {
+// unreadableViewStorage answers the reader's queries for a database whose
+// materialized view user_counts has a stored statement with neither ENGINE nor
+// TO, a form no server Ptah tests writes, and which lists objects.
+func unreadableViewStorage(objects ...[]driver.Value) dbtest.QueryHandler {
 	statement := "CREATE MATERIALIZED VIEW analytics.user_counts (`c` UInt64) " +
-		"ENGINE = ReplacingMergeTree ORDER BY c SETTINGS index_granularity = 8192 AS SELECT count() AS c FROM analytics.users"
+		"AS SELECT count() AS c FROM analytics.users"
 	return func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
 		switch {
 		case strings.Contains(query, "SELECT name, engine FROM system.tables"):
@@ -168,10 +168,9 @@ func TestSnapshotReadRefusesWhatPtahDoesNotModel_FailurePath(t *testing.T) {
 	}{
 		{
 			name:    "the storage of a materialized view",
-			handler: replacingViewStorage(),
+			handler: unreadableViewStorage(),
 			wantErr: `clickhouse: a snapshot of the database would leave out what the read could not establish: ` +
-				`the storage of materialized view user_counts \(the view stores its rows with ENGINE = ReplacingMergeTree ORDER BY c ` +
-				`SETTINGS index_granularity = 8192, which Ptah does not model\)`,
+				`the storage of materialized view user_counts \(the storage clause of the stored CREATE statement could not be read\)`,
 		},
 		{
 			name:    "a dictionary and an object of an engine the read leaves out",
@@ -195,10 +194,10 @@ func TestSnapshotReadRefusesWhatPtahDoesNotModel_FailurePath(t *testing.T) {
 }
 
 // A read that is not a snapshot keeps the view and records its storage as a
-// form Ptah does not model, which a comparison treats as undecided.
-func TestReadWithoutSnapshotKeepsAViewStorageItDoesNotModel_HappyPath(t *testing.T) {
+// form the read could not describe, which a comparison treats as undecided.
+func TestReadWithoutSnapshotKeepsAViewStorageItCannotRead_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.OpenOneConnection(t, replacingViewStorage())
+	db := dbtest.OpenOneConnection(t, unreadableViewStorage())
 	view := objectidentity.NewBuilder(identifier.ForDialect("clickhouse")).SchemaScopedParts(objectidentity.KindMatView, "", "user_counts")
 
 	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
@@ -246,6 +245,45 @@ func TestSnapshotReadKeepsACompleteRead_HappyPath(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(schema.Tables, qt.HasLen, 1)
+}
+
+// refreshedFromElsewhere answers the reader's queries for a database in which a
+// view of another database, the one system.view_refreshes lists, writes the
+// tables of a refresh, with a table beside them whose name holds the UUID of no
+// view.
+func refreshedFromElsewhere(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	const view = "6c1d4d56-0f5c-4b8e-9a51-2f0e3c1b7a10"
+	names := []string{
+		".tmp.inner_id." + view,
+		".tmp.inner_id.00000000-1111-2222-3333-444444444444",
+		chviewstorage.ReplacePrefix("analytics", ".tmp.inner_id."+view) + "00ff",
+	}
+	switch {
+	case strings.Contains(query, "FROM system.view_refreshes") && strings.Contains(query, "database != ?"):
+		return dbtest.QueryResult{Columns: []string{"uuid"}, Rows: [][]driver.Value{{view}}}, nil
+	case strings.Contains(query, "SELECT name, comment, sorting_key"):
+		result := dbtest.QueryResult{Columns: []string{"name", "comment", "sorting_key", "primary_key", "engine_full", "partition_key", "sampling_key", "create_table_query"}}
+		for _, name := range names {
+			result.Rows = append(result.Rows, []driver.Value{name, "", "c", "c", "MergeTree ORDER BY c", "", "",
+				"CREATE TABLE analytics.`" + name + "` (`c` UInt64) ENGINE = MergeTree ORDER BY c"})
+		}
+		return result, nil
+	}
+	return clickHouseViewReaderQuery(query, args)
+}
+
+// A refresh writes its tables beside the target of the view, so a read of the
+// target's database meets tables of a view it does not hold. They belong to
+// that view, and a table that only looks like one is a table of the database.
+func TestReadLeavesOutTheTablesAViewOfAnotherDatabaseWrites(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.OpenOneConnection(t, refreshedFromElsewhere)
+
+	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(schema.Tables, qt.HasLen, 1)
+	c.Assert(schema.Tables[0].Name, qt.Equals, ".tmp.inner_id.00000000-1111-2222-3333-444444444444")
 }
 
 // innerStorageTables answers the reader's queries for a database whose

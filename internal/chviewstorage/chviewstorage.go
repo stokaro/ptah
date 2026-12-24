@@ -1,5 +1,8 @@
-// Package chviewstorage names the query setting that makes ClickHouse write
-// the UUID of a materialized view's storage into the view's stored statement.
+// Package chviewstorage names what ClickHouse keeps the rows of a materialized
+// view in: the query setting that makes the server write the UUID of a view's
+// storage into the view's stored statement, and the table a refresh of the view
+// writes for a moment ([ReplacePrefix]).
+//
 // The schema reader and the cleanup in internal/dbschema/clickhouse read view
 // storage under it, and the dev replay's session check in
 // internal/devclean/clickhousereplay proves, before a run creates anything,

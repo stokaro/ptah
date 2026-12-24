@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
@@ -164,7 +166,11 @@ var hiddenValueSettings = map[string]bool{"limit": true, "offset": true, "page":
 //
 // A replay confined to one database keeps the settings the operator chose
 // from the profile ([chreplayprofile]), and its refusal names the flag that
-// keeps the ones it can. Every other replay refuses that choice.
+// keeps the ones it can. A chosen setting that the session leaves at the
+// server's default, or that this guard accepts by itself, needs no choice, and
+// is no error. One the replay cannot keep, and a name the server has no
+// setting for, are refused, all of them in one refusal. Every other replay
+// refuses the choice as a whole.
 func refuseChangedSettings(ctx context.Context, session replay.Session, scope replay.Scope) (map[string][]string, error) {
 	settings, err := readChangedSettings(ctx, session)
 	if err != nil {
@@ -176,37 +182,99 @@ func refuseChangedSettings(ctx context.Context, session replay.Session, scope re
 		return nil, &replay.SessionRefusal{Reason: "--" + chreplayprofile.Flag + " keeps a setting only for a replay " +
 			"the guard confines to one database: neither trust the SQL nor declare the server disposable"}
 	}
-	var refused, names, retained []string
+	unknown, err := unknownSettings(ctx, session, profile, settings)
+	if err != nil {
+		return nil, err
+	}
+	var refused, names, rejected, retained []string
 	for _, setting := range settings {
 		atDefault := setting.value == setting.defaultValue && !hiddenValueSettings[setting.name]
 		if atDefault || sessionSettingAllowed(setting, scope) {
 			continue
 		}
-		if profile.Contains(setting.name) {
+		if profile.Keeps(setting.name) {
 			retained = append(retained, setting.printed())
 			continue
 		}
 		names = append(names, setting.name)
+		if profile.Chose(setting.name) {
+			rejected = append(rejected, setting.name)
+		}
 		if hiddenValueSettings[setting.name] {
 			refused = append(refused, setting.name+" (the server lists it and hides its value from this read)")
 			continue
 		}
 		refused = append(refused, setting.printed())
 	}
-	if len(refused) == 0 {
-		profile.Report(retained)
-		return cutModes(settings), nil
+	var reasons []string
+	if len(refused) != 0 {
+		reasons = append(reasons, changedSettingsReason(refused, rejected))
+		if remedy := profile.Remedy(names); confined && remedy != "" {
+			reasons = append(reasons, "where the profile sets it and is not yours to change, replay under the profile's value with "+remedy)
+		}
 	}
+	if len(unknown) != 0 {
+		reasons = append(reasons, "--"+chreplayprofile.Flag+" names settings the server does not have: "+
+			strings.Join(unknown, ", ")+"; check the spelling, which is the one system.settings lists")
+	}
+	if len(reasons) != 0 {
+		return nil, &replay.SessionRefusal{Reason: strings.Join(reasons, "; ")}
+	}
+	profile.Report(retained)
+	return cutModes(settings), nil
+}
+
+// changedSettingsReason says why the guard refuses the settings refused prints,
+// and what the operator can change. rejected names those of them the operator
+// chose to keep and the replay cannot.
+func changedSettingsReason(refused, rejected []string) string {
 	reason := "the dev session changes settings from the server's defaults, which the " +
 		"dev URL's query string or a settings profile of the connection's user sets, not the history, and the " +
 		"clickhouse replay guard runs a history only under the server's defaults, apart from settings that bound " +
 		"or report the work: " + strings.Join(refused, ", ") + "; remove each from the URL, or give the dev " +
 		"connection a user whose settings profile leaves it at the server's default; a history that needs one " +
 		"sets it with SET or SETTINGS"
-	if remedy := profile.Remedy(names); confined && remedy != "" {
-		reason += "; where the profile sets it and is not yours to change, replay under the profile's value with " + remedy
+	if len(rejected) != 0 {
+		reason += "; --" + chreplayprofile.Flag + " cannot retain " + strings.Join(rejected, ", ") +
+			", since the replay could read or run the history differently under the profile's value"
 	}
-	return nil, &replay.SessionRefusal{Reason: reason}
+	return reason
+}
+
+// knownSettingsQuery reads, a line for each, the names of its argument, a line
+// for each too, that the server has a setting for.
+const knownSettingsQuery = `SELECT arrayStringConcat(groupArray(name), '\n') FROM system.settings ` +
+	`WHERE has(splitByChar('\n', ?), name)`
+
+// unknownSettings returns, quoted, the settings profile names that the server
+// has none of. changed are the settings the session changes, which the server
+// has, so it is asked only about the names changed does not hold: a name with
+// a typing error reads the same as a setting at its default otherwise, and the
+// operator would learn of it only from a refusal of the setting they meant.
+func unknownSettings(
+	ctx context.Context, session replay.Session, profile chreplayprofile.Selection, changed []changedSetting,
+) ([]string, error) {
+	listed := make([]string, len(changed))
+	for i, setting := range changed {
+		listed[i] = setting.name
+	}
+	unlisted := profile.Unlisted(listed)
+	if len(unlisted) == 0 {
+		return nil, nil
+	}
+	var text string
+	if err := session.QueryRowContext(ctx, knownSettingsQuery, strings.Join(unlisted, "\n")).Scan(&text); err != nil {
+		return nil, fmt.Errorf("read which settings of --%s the server has: %w", chreplayprofile.Flag,
+			clickhousereadfailure.Annotate(err, clickhousereadfailure.UnknownURL()))
+	}
+	known := strings.Split(text, "\n")
+	var unknown []string
+	for _, name := range unlisted {
+		if !slices.Contains(known, name) {
+			unknown = append(unknown, strconv.Quote(name))
+		}
+	}
+	return unknown, nil
 }
 
 // dropSizesProbe is the statement that asks the dev session whether Ptah's

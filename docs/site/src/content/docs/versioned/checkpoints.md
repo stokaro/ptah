@@ -128,13 +128,13 @@ a routine, which the server does not record in `mysql.procs_priv`.
 | `--schemas` | Comma-separated schemas to introspect. |
 | `--dir-format` | Checkpoint convention: `ptah` (default) or `atlas`. `auto` is refused. |
 | `--data-table` | Reference table whose rows the checkpoint carries, as `table` or `schema.table`. Repeatable. |
-| `--retain-clickhouse-profile-setting` | Keep supported settings from the ClickHouse shadow user's settings profile. Comma-separated, repeatable. |
+| `--retain-clickhouse-profile-setting` | Keep supported settings from the ClickHouse shadow user's settings profile. Comma-separated, repeatable; `auto` keeps every supported one. |
 | `--dry-run` | Print the checkpoint SQL instead of writing files. |
 
 ## Managed ClickHouse
 
 If the provider fixes the shadow user's settings profile, name each supported
-setting that the checkpoint may keep at its effective value:
+setting that the checkpoint may keep at its effective value, or pass `auto`:
 
 ```bash
 ptah migrations checkpoint --migrations-dir ./migrations \

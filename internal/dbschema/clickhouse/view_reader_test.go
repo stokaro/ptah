@@ -271,7 +271,7 @@ func TestReaderReadSchema_ReadsAScheduleOnlyForAViewTheServerSchedules(t *testin
 	c.Assert(schedule.Clause(), qt.Equals, "EVERY 1 HOUR")
 	c.Assert(byName["scheduled"].Facets.TargetScope(chschema.RefreshKind), qt.DeepEquals, []string{"clickhouse"})
 	// Listed by no catalog, so it has no schedule whatever its statement says.
-	c.Assert(byName["unlisted"].Facets.IsZero(), qt.IsTrue)
+	c.Assert(byName["unlisted"].Facets.Kinds(), qt.Not(qt.Contains), chschema.RefreshKind)
 	for _, name := range []string{"scheduled", "unlisted"} {
 		c.Assert(schema.FeatureCoverage.Lookup(chschema.RefreshKind, matViewSubject(name)).State, qt.Equals, schemaext.Complete)
 	}
@@ -311,7 +311,7 @@ func TestReaderReadSchema_AnUnreadableScheduleIsUnknown(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(schema.MatViews, qt.HasLen, 1)
-	c.Assert(schema.MatViews[0].Facets.IsZero(), qt.IsTrue)
+	c.Assert(schema.MatViews[0].Facets.Kinds(), qt.Not(qt.Contains), chschema.RefreshKind)
 	knowledge := schema.FeatureCoverage.Lookup(chschema.RefreshKind, matViewSubject("scheduled"))
 	c.Assert(knowledge.State, qt.Equals, schemaext.Unrepresentable)
 	c.Assert(knowledge.Reason, qt.Contains, "could not be read")

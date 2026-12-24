@@ -52,6 +52,31 @@ func ReplacesOwner(value ChangeValue) bool {
 	return ok && replacement.ReplacesOwner()
 }
 
+// LossyOwnerReplacement is implemented by a value of a kind that says where the
+// object it is attached to keeps rows. A replacement of the object, a drop and a
+// creation, can lose them, and no declaration brings them back. So a host
+// refuses to replace an object whose observed value reports a loss, whatever
+// change asks for it. It also refuses where the read could not capture the
+// value, even if the declaration states one.
+type LossyOwnerReplacement interface {
+	Value
+	// OwnerReplacementLoss says what a replacement of the common object the
+	// value is attached to would lose, as the end of a sentence about the
+	// object. It is empty where the replacement loses nothing.
+	OwnerReplacementLoss() string
+}
+
+// OwnerReplacementLoss returns what a replacement of the object value is
+// attached to would lose, when value is a [LossyOwnerReplacement] that says so.
+// It is empty for any other value, including nil.
+func OwnerReplacementLoss(value Value) string {
+	lossy, ok := value.(LossyOwnerReplacement)
+	if !ok {
+		return ""
+	}
+	return lossy.OwnerReplacementLoss()
+}
+
 // StateRemoval is implemented by a change value that can take state away from
 // the database: drop an object, or turn off a setting a declaration had on.
 // A caller that applies a desired state additively, leaving alone what the

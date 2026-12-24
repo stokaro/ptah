@@ -65,6 +65,18 @@ func TestValidateReplicatedTable_HappyPath(t *testing.T) {
 			placement: atomicPlacement,
 		},
 		{
+			name:      "materialized view with a bare engine on an Atomic database",
+			statement: "CREATE MATERIALIZED VIEW events_mv ENGINE = ReplicatedMergeTree ORDER BY id AS SELECT id FROM events",
+			placement: atomicPlacement,
+		},
+		{
+			name: "materialized view keyed on its inner table's UUID on a Replicated database",
+			statement: "CREATE MATERIALIZED VIEW events_mv (id UInt64, uuid UUID) " +
+				"ENGINE = ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}') ORDER BY uuid " +
+				"AS SELECT id, generateUUIDv4() AS uuid FROM events",
+			placement: replicatedPlacement,
+		},
+		{
 			name:      "materialized view writing to a table it does not own",
 			statement: "CREATE MATERIALIZED VIEW events_mv TO events_daily AS SELECT toDate(now()) AS day, count() AS n FROM events",
 			placement: atomicPlacement,
@@ -108,6 +120,20 @@ func TestValidateReplicatedTable_FailurePath(t *testing.T) {
 			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/events" does not contain \{uuid\}.*`,
 		},
 		{
+			name: "a view after a dependency named select",
+			statement: "CREATE MATERIALIZED VIEW events_mv REFRESH EVERY 1 HOUR DEPENDS ON select, to APPEND (id UInt64) " +
+				"ENGINE = ReplicatedMergeTree('/clickhouse/tables/events', '{replica}') ORDER BY id AS SELECT id FROM events",
+			placement: atomicPlacement,
+			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/events" does not contain \{uuid\}.*`,
+		},
+		{
+			name: "a table UUID after a dependency named select",
+			statement: "CREATE MATERIALIZED VIEW events_mv REFRESH EVERY 1 HOUR DEPENDS ON db.select APPEND TO INNER UUID '1f6e0b39-8d36-4f5c-9a42-2b0a8f0c1d11' " +
+				"(id UInt64) ENGINE = ReplicatedMergeTree ORDER BY id AS SELECT id FROM events",
+			placement: atomicPlacement,
+			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because the statement names the UUID of the table.*`,
+		},
+		{
 			name: "replica path computed by an expression",
 			statement: "CREATE TABLE events (id UInt64) ENGINE = ReplicatedMergeTree(concat('/clickhouse/tables/', '{uuid}'), '{replica}') " +
 				"ORDER BY id",
@@ -128,10 +154,38 @@ func TestValidateReplicatedTable_FailurePath(t *testing.T) {
 			wantErr:   `clickhouse migration replay rejects REPLICATEDREPLACINGMERGETREE table engine because its first argument is not one string literal.*`,
 		},
 		{
-			name:      "materialized view inner table",
-			statement: "CREATE MATERIALIZED VIEW events_mv ENGINE = ReplicatedMergeTree ORDER BY id AS SELECT id FROM events",
+			name: "materialized view that names its inner table's UUID",
+			statement: "CREATE MATERIALIZED VIEW events_mv TO INNER UUID '1f6e0b39-8d36-4f5c-9a42-2b0a8f0c1d11' " +
+				"ENGINE = ReplicatedMergeTree ORDER BY id AS SELECT id FROM events",
 			placement: atomicPlacement,
-			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because a view's inner table .*`,
+			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because the statement names the UUID of the table.*`,
+		},
+		{
+			name: "materialized view that names both UUIDs",
+			statement: "CREATE MATERIALIZED VIEW events_mv UUID '1f6e0b39-8d36-4f5c-9a42-2b0a8f0c1d10' " +
+				"TO INNER UUID '1f6e0b39-8d36-4f5c-9a42-2b0a8f0c1d11' (id UInt64) " +
+				"ENGINE = ReplicatedMergeTree ORDER BY id AS SELECT id FROM events",
+			placement: replicatedPlacement,
+			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because the statement names the UUID of the table.*`,
+		},
+		{
+			name: "materialized view at a fixed replica path",
+			statement: "CREATE MATERIALIZED VIEW events_mv ENGINE = ReplicatedMergeTree('/clickhouse/tables/01/prod_events', 'r2') " +
+				"ORDER BY id AS SELECT id FROM events",
+			placement: atomicPlacement,
+			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because its replica path "/clickhouse/tables/01/prod_events" does not contain \{uuid\}.*`,
+		},
+		{
+			name:      "materialized view under a default path without the UUID macro",
+			statement: "CREATE MATERIALIZED VIEW events_mv ENGINE = ReplicatedMergeTree ORDER BY id AS SELECT id FROM events",
+			placement: keeperPlacement{read: true, databaseEngine: "Atomic", replicaPath: "/clickhouse/tables/{database}/{table}"},
+			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because the server's default_replica_path .*`,
+		},
+		{
+			name:      "materialized view in a database that assigns no UUID",
+			statement: "CREATE MATERIALIZED VIEW events_mv ENGINE = ReplicatedMergeTree ORDER BY id AS SELECT id FROM events",
+			placement: keeperPlacement{read: true, databaseEngine: "Ordinary", replicaPath: "/clickhouse/tables/{uuid}/{shard}"},
+			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because a database of engine Ordinary gives the table no fresh UUID.*`,
 		},
 		{
 			name: "window view engine without arguments after a local inner engine",
@@ -139,13 +193,13 @@ func TestValidateReplicatedTable_FailurePath(t *testing.T) {
 				"ENGINE = ReplicatedMergeTree ORDER BY w AS SELECT count() AS n, tumbleStart(w_id) AS w " +
 				"FROM events GROUP BY tumble(ts, INTERVAL '1' SECOND) AS w_id",
 			placement: atomicPlacement,
-			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because a view's inner table .*`,
+			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because a window view's table .*`,
 		},
 		{
 			name:      "statement names its own UUID",
 			statement: "CREATE TABLE events UUID '1f6e0b39-8d36-4f5c-9a42-2b0a8f0c1d11' (id UInt64) ENGINE = ReplicatedMergeTree ORDER BY id",
 			placement: atomicPlacement,
-			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because the statement names the table's UUID.*`,
+			wantErr:   `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because the statement names the UUID of the table.*`,
 		},
 		{
 			name:      "placement not read",

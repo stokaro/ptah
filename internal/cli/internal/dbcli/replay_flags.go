@@ -52,7 +52,8 @@ func registerReplayFlags(flags *pflag.FlagSet, target *ReplayFlags, database, gu
 			"Ptah still cleans only the "+database+" database it claimed: a role or another server-level object the SQL creates stays on the server")
 	flags.StringSliceVar(&target.retainedSettings, RetainClickHouseProfileFlagName, nil,
 		"ClickHouse setting the replay on the "+database+" database keeps at the value the settings profile of the connection's user gives it, "+
-			"where the provider of a managed server fixes that profile (comma-separated, repeatable)")
+			"where the provider of a managed server fixes that profile (comma-separated, repeatable); "+
+			chreplayprofile.Auto+" keeps every setting the replay can run under")
 	_ = cmdflags.DisableEnvBinding(flags, RetainClickHouseProfileFlagName)
 }
 
@@ -71,8 +72,8 @@ func ReplayFlagsOf(cmd *cobra.Command) (ReplayFlags, error) {
 // ([chreplayprofile]).
 //
 // A command calls it before its first early return, so the answers reach every
-// path that resolves a dev database, and a name the replay cannot keep is
-// refused before any work.
+// path that resolves a dev database, and a blank name is refused before any
+// work.
 func (f ReplayFlags) Attach(cmd *cobra.Command) error {
 	trustReplaySQL(cmd, f.trustSQL)
 	// The compatibility surface forwards to the command and takes no flag for

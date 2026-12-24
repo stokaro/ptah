@@ -214,7 +214,7 @@ func KeyExpression(key string) string {
 	switch {
 	case len(items) == 0:
 		return "tuple()"
-	case len(items) > 1 && !enclosesKey(expressionTokens(key)):
+	case len(items) > 1 && keyGrouping(expressionTokens(key)) == 0:
 		return "(" + strings.TrimSpace(key) + ")"
 	default:
 		return strings.TrimSpace(key)

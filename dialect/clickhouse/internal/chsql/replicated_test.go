@@ -107,3 +107,27 @@ func TestDeclaredEngine_KeepsTheEngineAsReported(t *testing.T) {
 		})
 	}
 }
+
+// TestSameEngine_StoredSpelling pins the engines the server stores in another
+// spelling than the one written: 26.12 quotes the name Null, and 24.10 drops
+// the parentheses around one column of SummingMergeTree. Two columns are a
+// list, and another argument is another engine.
+func TestSameEngine_StoredSpelling(t *testing.T) {
+	tests := []struct {
+		name, stored, written string
+		want                  bool
+	}{
+		{name: "a quoted name", stored: "`Null`", written: "Null", want: true},
+		{name: "one column in parentheses", stored: "SummingMergeTree(v)", written: "SummingMergeTree((v))", want: true},
+		{name: "two columns", stored: "SummingMergeTree((v, n))", written: "SummingMergeTree((`v`, n))", want: true},
+		{name: "two columns and two arguments", stored: "SummingMergeTree((v, n))", written: "SummingMergeTree(v, n)"},
+		{name: "another column", stored: "SummingMergeTree(v)", written: "SummingMergeTree((n))"},
+		{name: "another engine", stored: "`Null`", written: "Memory"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(chsql.SameEngine(&chschema.ObservedTable{Engine: test.stored}, test.written), qt.Equals, test.want)
+		})
+	}
+}

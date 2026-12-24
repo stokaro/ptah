@@ -349,7 +349,9 @@ var mysqlFamilyOnlyEngines = map[string]bool{
 // platform.clickhouse.engine, and a SQL source writes the ClickHouse engine
 // directly. Saying only one of them sends half the readers looking for a
 // spelling their source has no room for.
-func refuseMySQLFamilyEngine(table, engine string) error {
+//
+// owner names the table or materialized view, such as `table "events"`.
+func refuseMySQLFamilyEngine(owner, engine string) error {
 	base, _, _ := strings.Cut(strings.TrimSpace(engine), "(")
 	if !mysqlFamilyOnlyEngines[strings.ToLower(strings.TrimSpace(base))] {
 		return nil
@@ -359,11 +361,11 @@ func refuseMySQLFamilyEngine(table, engine string) error {
 		Feature: "table engines",
 		Err:     ptaherr.ErrUnsupportedFeature,
 		Message: fmt.Sprintf(
-			"table %q declares engine %q, which names a MySQL-family storage engine and no"+
+			"%s declares engine %q, which names a MySQL-family storage engine and no"+
 				" ClickHouse engine, so the server would refuse the statement and create nothing"+
 				" — set platform.clickhouse.engine (or the ENGINE clause of a SQL source) to a"+
 				" ClickHouse engine such as MergeTree, or drop the engine to take the MergeTree"+
-				" default", table, strings.TrimSpace(engine)),
+				" default", owner, strings.TrimSpace(engine)),
 	}
 }
 
@@ -445,7 +447,8 @@ func parenList(expr string) string {
 // (e.g. `tuple(a, b)`, `intDiv(ts, 86400)`, `toYYYYMM(created_at)`) do NOT
 // split the list. A single layer of outer parentheses wrapping the whole
 // expression is stripped before splitting, so `(a, b, c)` parses identically
-// to `a, b, c`.
+// to `a, b, c`, and so does `tuple(a, b, c)`, which is how the server stores a
+// sorting key that gives a direction: `(id, d DESC)` as `tuple(id, d DESC)`.
 //
 // This is sufficient for ClickHouse ORDER BY / PRIMARY KEY expression lists,
 // which are comma-separated function calls and identifiers, not arbitrary
@@ -456,30 +459,9 @@ func splitColumns(expr string) []string {
 		return nil
 	}
 	// Strip a single layer of outer parens, but only if they wrap the entire
-	// expression (i.e. the matching close paren is the final character).
-	if strings.HasPrefix(expr, "(") {
-		depth := 0
-		matchEnd := -1
-		for i, r := range unquotedRunes(expr) {
-			switch r {
-			case '(':
-				depth++
-			case ')':
-				depth--
-				if depth == 0 {
-					matchEnd = i
-				}
-			}
-			if matchEnd >= 0 && matchEnd < len(expr)-1 {
-				// The outer `(` is closed before the end of the string, so it
-				// is not a wrapping paren — e.g. `(a, b), c`. Don't strip.
-				matchEnd = -2
-				break
-			}
-		}
-		if matchEnd == len(expr)-1 {
-			expr = strings.TrimSpace(expr[1 : len(expr)-1])
-		}
+	// expression, which `(a, b), c` does not.
+	if group := strings.TrimPrefix(expr, "tuple"); wrapsExpression(group) {
+		expr = strings.TrimSpace(group[1 : len(group)-1])
 	}
 
 	var (
@@ -506,6 +488,27 @@ func splitColumns(expr string) []string {
 		out = append(out, tail)
 	}
 	return out
+}
+
+// wrapsExpression reports whether expr is one parenthesized group: it opens
+// with a parenthesis whose pair is its last byte.
+func wrapsExpression(expr string) bool {
+	if !strings.HasPrefix(expr, "(") {
+		return false
+	}
+	depth := 0
+	for i, r := range unquotedRunes(expr) {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+		if depth == 0 {
+			return i == len(expr)-1
+		}
+	}
+	return false
 }
 
 // unquotedRunes returns expr with every byte inside a quoted name or a string
@@ -716,69 +719,78 @@ func (r *Renderer) resolveAndValidateTableEngine(node *ast.CreateTableNode) (tab
 		return spec, err
 	}
 
-	if err := refuseMySQLFamilyEngine(node.Name, spec.engine); err != nil {
+	owner := fmt.Sprintf("table %q", node.Name)
+	if err := refuseMySQLFamilyEngine(owner, spec.engine); err != nil {
 		return spec, err
 	}
 
 	if spec.isMergeTreeFamily() && spec.orderBy == "" {
 		pkCols := tablePrimaryKeyColumns(node)
 		if len(pkCols) == 0 {
-			return spec, fmt.Errorf("clickhouse: table %q uses engine %s which requires ORDER BY; set platform.clickhouse.order_by or declare a primary key", node.Name, spec.engine)
+			return spec, fmt.Errorf("clickhouse: %s uses engine %s which requires ORDER BY; set platform.clickhouse.order_by or declare a primary key", owner, spec.engine)
 		}
 		spec.orderBy = chresolve.ColumnKey(pkCols)
 	}
-	if err := refuseStorageNot(r.caps, node.Name, spec); err != nil {
-		return spec, err
-	}
-	if err := refuseStorageNullSafe(r.caps, node.Name, spec); err != nil {
-		return spec, err
-	}
+	return spec, r.validateEngineSpec(owner, spec)
+}
 
+// validateEngineSpec refuses storage of owner, a table or a materialized view
+// named as in `table "events"`, that the server stores in a form it cannot
+// read back or refuses outright: a column called not, a null-safe comparison
+// where the server has none, and a primary key that is no prefix of the
+// sorting key.
+func (r *Renderer) validateEngineSpec(owner string, spec tableEngineSpec) error {
+	if err := refuseStorageNot(r.caps, owner, spec); err != nil {
+		return err
+	}
+	if err := refuseStorageNullSafe(r.caps, owner, spec); err != nil {
+		return err
+	}
 	if spec.primaryKey == "" || spec.primaryKey == "tuple()" || spec.orderBy == "" {
-		return spec, nil
+		return nil
 	}
 	pkCols := splitColumns(spec.primaryKey)
 	obCols := splitColumns(spec.orderBy)
 	if len(pkCols) > len(obCols) {
-		return spec, fmt.Errorf("clickhouse: table %q PRIMARY KEY must be a prefix of ORDER BY", node.Name)
+		return fmt.Errorf("clickhouse: %s PRIMARY KEY must be a prefix of ORDER BY", owner)
 	}
 	for i, pkCol := range pkCols {
 		if !strings.EqualFold(keyEntry(pkCol), keyEntry(obCols[i])) {
-			return spec, fmt.Errorf("clickhouse: table %q PRIMARY KEY must be a prefix of ORDER BY (got PK=%v, ORDER BY=%v)", node.Name, pkCols, obCols)
+			return fmt.Errorf("clickhouse: %s PRIMARY KEY must be a prefix of ORDER BY (got PK=%v, ORDER BY=%v)", owner, pkCols, obCols)
 		}
 	}
-	return spec, nil
+	return nil
 }
 
-// refuseStorageNot refuses a storage clause of table that names a column
+// refuseStorageNot refuses a storage clause of owner that names a column
 // called not, which the server stores in a form it cannot read back; see
 // [chkey.QuotedNot]. The engine's arguments are a clause like the others:
 // SummingMergeTree((`not`)) and ReplacingMergeTree(`not`) are stored bare on
 // 24.10 and 26.10, and every read of the schema then fails with code 62. A
 // sorting key derived from the primary-key columns is checked too: it quotes
 // every name, so a column not is a column there.
-func refuseStorageNot(caps capability.Capabilities, table string, spec tableEngineSpec) error {
+func refuseStorageNot(caps capability.Capabilities, owner string, spec tableEngineSpec) error {
 	for _, clause := range []struct{ name, text string }{
 		{"ENGINE", spec.engine}, {"ORDER BY", spec.orderBy}, {"PRIMARY KEY", spec.primaryKey},
 		{"PARTITION BY", spec.partitionBy}, {"SAMPLE BY", spec.sampleBy}, {"TTL", spec.ttl},
 	} {
-		if err := chkey.RefuseQuotedNot(caps, fmt.Sprintf("the %s of table %q", clause.name, table), clause.text); err != nil {
+		if err := chkey.RefuseQuotedNot(caps, fmt.Sprintf("the %s of %s", clause.name, owner), clause.text); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// refuseStorageNullSafe refuses a key or TTL clause of table that holds the
+// refuseStorageNullSafe refuses a key or TTL clause of owner that holds the
 // null-safe comparison where caps say the server evaluates it only in JOIN ON;
 // see [chkey.RefuseNullSafeComparison]. The engine's arguments name columns
 // and are not read.
-func refuseStorageNullSafe(caps capability.Capabilities, table string, spec tableEngineSpec) error {
+func refuseStorageNullSafe(caps capability.Capabilities, owner string, spec tableEngineSpec) error {
 	for _, clause := range []struct{ name, text string }{
 		{"ORDER BY", spec.orderBy}, {"PRIMARY KEY", spec.primaryKey},
 		{"PARTITION BY", spec.partitionBy}, {"SAMPLE BY", spec.sampleBy}, {"TTL", spec.ttl},
 	} {
-		if err := chkey.RefuseNullSafeComparison(caps, fmt.Sprintf("the %s of table %q", clause.name, table), clause.text); err != nil {
+		if err := chkey.RefuseNullSafeComparison(caps, fmt.Sprintf("the %s of %s", clause.name, owner), clause.text); err != nil {
 			return err
 		}
 	}
@@ -1584,35 +1596,6 @@ func (r *Renderer) renderDropView(node *ast.DropViewNode) error {
 	return nil
 }
 
-// materializedViewEngineClause is the storage clause the renderer writes for a
-// materialized view whose declaration carries a name and a body and nothing
-// else.
-//
-// Measured live on clickhouse/clickhouse-server:26.7 (server 26.7.3.19), the
-// image docker-compose.yaml pins: CREATE MATERIALIZED VIEW mv AS SELECT ...
-// is accepted with no storage clause at all, and system.tables then reports
-// create_table_query as
-// "CREATE MATERIALIZED VIEW ptah_test.mv (...) ENGINE = MergeTree ORDER BY
-// tuple() ... AS SELECT ...". Writing that clause explicitly says what the
-// server would otherwise choose, so the statement carries its own storage
-// instead of depending on a server-side default.
-//
-// ORDER BY tuple() rather than a sorting key over the projection: the shared
-// CreateMaterializedViewNode carries no column list, so there is no declared
-// column the renderer could name without parsing the body.
-//
-// The clause, or a TO target the view declares, is the only storage a view
-// is created with, so nothing may create again a view stored any other way.
-// Each path that would is refused before this renderer runs: the read records
-// such storage as a setting it could not describe (internal/dbschema/clickhouse
-// viewStorages), a replacement of the view is refused while that record
-// stands (migration/schemadiff refuseLossyViewReplacements), and so is a
-// rollback that restores a dropped one (migration/generator
-// materialized_view_rollback.go). A schema file may state no other storage,
-// and a table rebuild swaps the table under the view rather than creating the
-// view again.
-const materializedViewEngineClause = "ENGINE = MergeTree ORDER BY tuple()"
-
 // renderCreateMaterializedView renders ClickHouse's materialized view, which
 // stores its result in an inner table the server creates alongside it.
 //
@@ -1622,6 +1605,13 @@ const materializedViewEngineClause = "ENGINE = MergeTree ORDER BY tuple()"
 // following TRUNCATE TABLE users left the materialized view at 1 while the
 // plain view fell back to 0. The materialized result survives the source rows,
 // so it is stored.
+//
+// The storage clause is always written, although the server accepts a view
+// without one. Measured on 26.7.3.19, it then stores `ENGINE = MergeTree ORDER
+// BY tuple()`, the clause a view that declares no storage is written with, so
+// the statement says what the server would choose instead of depending on a
+// default. The common node carries no column list, so the renderer has no
+// column to sort by unless the view states one.
 //
 // POPULATE is deliberately never written. It backfills the rows that already
 // exist at creation time, and it is a one-shot argument to the statement
@@ -1671,18 +1661,9 @@ func (r *Renderer) renderCreateMaterializedView(node *ast.CreateMaterializedView
 	if schedule != nil {
 		refresh = "REFRESH " + schedule.Clause() + " "
 	}
-	// A view that sends its rows to a table of the schema's is created with
-	// TO and no storage of its own, which is how the server stores it. TO and
-	// ENGINE exclude each other: measured on 26.11, a statement with both is
-	// answered Code: 62, you can't declare both 'TO [db].[table]' and
-	// 'ENGINE'.
-	storage := materializedViewEngineClause
-	target, err := declaredViewTarget(node.Facets)
+	storage, err := r.viewStorageClause(node.Name, node.Facets)
 	if err != nil {
-		return fmt.Errorf("clickhouse: materialized view %q: %w", node.Name, err)
-	}
-	if target != nil {
-		storage = target.Clause()
+		return err
 	}
 	r.w.WriteLinef(
 		"CREATE MATERIALIZED VIEW %s %s%s AS",

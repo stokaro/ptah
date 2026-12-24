@@ -47,65 +47,55 @@ func TestCheckpointLeavesOutTheWorkloadEntitiesTheServerHeldE2E(t *testing.T) {
 }
 
 // TestCheckpointRefusesWhatPtahDoesNotModelE2E checkpoints a history that
-// builds an object Ptah does not model: a materialized view that stores its
-// rows with an engine of its own, which the read records as a storage Ptah
-// does not model, and a dictionary, which the read does not describe at all.
-// Written from that read, the file creates the view with ENGINE = MergeTree
-// ORDER BY tuple() and leaves the dictionary out, and the checkpoint exits 0.
-// The checkpoint refuses instead and names each object. A dictionary whose
-// source is a ClickHouse table needs trusted replay SQL.
+// builds an object Ptah does not model, a dictionary, which the read does not
+// describe at all. Written from that read, the file leaves the dictionary out,
+// and the checkpoint exits 0. The checkpoint refuses instead and names the
+// object. A dictionary whose source is a ClickHouse table needs trusted replay
+// SQL.
 func TestCheckpointRefusesWhatPtahDoesNotModelE2E(t *testing.T) {
-	halves := []struct {
-		name    string
-		history []string
-		wantErr string
-	}{
-		{
-			name: "a view with a storage of its own",
-			history: []string{
-				"CREATE TABLE src (x UInt64) ENGINE = MergeTree ORDER BY x",
-				"CREATE MATERIALIZED VIEW mv ENGINE = ReplacingMergeTree ORDER BY x AS SELECT x FROM src",
-			},
-			wantErr: `(?s).*a snapshot of the database would leave out what the read could not establish: ` +
-				`the storage of materialized view mv \(the view stores its rows with ENGINE = ReplacingMergeTree ORDER BY x[^)]*, ` +
-				`which Ptah does not model\).*`,
-		},
-		{
-			name: "a dictionary",
-			history: []string{
-				"CREATE TABLE src (x UInt64, v String) ENGINE = MergeTree ORDER BY x",
-				"CREATE DICTIONARY d (x UInt64, v String) PRIMARY KEY x SOURCE(CLICKHOUSE(TABLE 'src')) LAYOUT(FLAT()) LIFETIME(0)",
-			},
-			wantErr: `(?s).*a snapshot of the database would leave out what the read could not establish: ` +
-				`the dictionary d \(Ptah does not model dictionaries\).*`,
-		},
-	}
-	type row struct {
-		name    string
-		engine  dbtarget.Engine
-		history []string
-		wantErr string
-	}
-	var tests []row
-	for _, half := range halves {
-		tests = append(tests,
-			row{name: "26.11 " + half.name, engine: dbtarget.ClickHouse, history: half.history, wantErr: half.wantErr},
-			row{name: "24.10 " + half.name, engine: dbtarget.ClickHouse2410, history: half.history, wantErr: half.wantErr},
-		)
+	history := []string{
+		"CREATE TABLE src (x UInt64, v String) ENGINE = MergeTree ORDER BY x",
+		"CREATE DICTIONARY d (x UInt64, v String) PRIMARY KEY x SOURCE(CLICKHOUSE(TABLE 'src')) LAYOUT(FLAT()) LIFETIME(0)",
 	}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+	for _, line := range storedViewLines {
+		t.Run(line.name, func(t *testing.T) {
 			c := qt.New(t)
-			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
-			dir := writeStepDirectory(c, [][]string{test.history})
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, line.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{history})
 
 			got := runPtahIn(c, "migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", shadow,
 				"--trust-replay-sql", "--dry-run")
 
 			c.Assert(got.ExitCode, qt.Equals, 2, historyComment(got))
-			c.Assert(got.Stderr, qt.Matches, test.wantErr)
-			c.Assert(got.Stdout, qt.Not(qt.Contains), "CREATE MATERIALIZED VIEW")
+			c.Assert(got.Stderr, qt.Matches, `(?s).*a snapshot of the database would leave out what the read could not establish: `+
+				`the dictionary d \(Ptah does not model dictionaries\).*`)
+			c.Assert(got.Stdout, qt.Not(qt.Contains), "CREATE TABLE")
+		})
+	}
+}
+
+// TestCheckpointWritesTheStorageOfAViewE2E checkpoints a history whose view
+// keeps its rows in a table with an engine and a key of its own. The file
+// creates the view with that storage. The read finds it in the view's own
+// statement, since the table the server creates for the view is no object of
+// the history's.
+func TestCheckpointWritesTheStorageOfAViewE2E(t *testing.T) {
+	history := []string{
+		"CREATE TABLE src (x UInt64) ENGINE = MergeTree ORDER BY x",
+		"CREATE MATERIALIZED VIEW mv ENGINE = ReplacingMergeTree ORDER BY x AS SELECT x FROM src",
+	}
+	for _, line := range storedViewLines {
+		t.Run(line.name, func(t *testing.T) {
+			c := qt.New(t)
+			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, line.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+
+			got := runPtahIn(c, "migrations", "checkpoint", "--migrations-dir", writeStepDirectory(c, [][]string{history}),
+				"--shadow-db", shadow, "--dry-run")
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(got.Stdout, qt.Contains, "CREATE MATERIALIZED VIEW `mv` ENGINE = ReplacingMergeTree ORDER BY x SETTINGS index_granularity = 8192 AS\nSELECT x FROM src")
+			c.Assert(got.Stdout, qt.Not(qt.Contains), "inner")
 		})
 	}
 }
