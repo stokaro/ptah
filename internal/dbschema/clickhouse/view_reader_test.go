@@ -29,6 +29,9 @@ func clickHouseViewReaderQuery(
 	_ []driver.NamedValue,
 ) (dbtest.QueryResult, error) {
 	switch {
+	// The columns a view's query gives are the ones its statement below lists.
+	case strings.HasPrefix(query, "DESCRIBE TABLE view("):
+		return dbtest.QueryResult{Columns: []string{"name", "type"}, Rows: [][]driver.Value{{"c", "UInt64"}}}, nil
 	case strings.Contains(query, "FROM system.columns"):
 		return dbtest.QueryResult{
 			Columns: []string{"table", "name", "type", "default_kind", "default_expression", "position", "comment"},
@@ -136,16 +139,18 @@ func TestReaderReadSchema_LoadsPlainViews(t *testing.T) {
 	schema, err := reader.ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
-	// Eleven: the five catalog reads this test has always made, the two RBAC
+	// Twelve: the five catalog reads this test has always made, the two RBAC
 	// reads — system.roles and system.grants — that a ClickHouse reader makes
 	// because the dialect carries capability.RoleManagement,
 	// system.row_policies, which it makes for capability.RowLevelSecurity
 	// (stokaro/ptah#1736), system.view_refreshes, which tells a refreshable
-	// materialized view from a plain one (stokaro/ptah#1802), and the read of
-	// which table holds each materialized view's rows. The count is asserted
-	// rather than ignored because it is what would catch the reader issuing one
-	// statement per role, per policy — or per view (stokaro/ptah#1025).
-	c.Assert(db.QueryCount(), qt.Equals, 11)
+	// materialized view from a plain one (stokaro/ptah#1802), the read of which
+	// table holds each materialized view's rows, and the DESCRIBE of the one
+	// materialized view's query, which has no form that takes several queries.
+	// The count is asserted rather than ignored because it is what would catch
+	// the reader issuing one statement per role, per policy, or per plain view
+	// (stokaro/ptah#1025).
+	c.Assert(db.QueryCount(), qt.Equals, 12)
 	c.Assert(schema.Views, qt.DeepEquals, []catalog.View{{
 		Name:        "active_users",
 		Body:        "SELECT id, name FROM users WHERE active = true",

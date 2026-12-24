@@ -1,6 +1,7 @@
 package clickhouse
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -61,9 +62,9 @@ func (r *Reader) viewStorages(ctx context.Context, dbName string, views []catalo
 	var limits []schemaext.SubjectCoverage
 	for i, view := range views {
 		storage, reason := readViewStorage(stored[i].statement, tables.rows[view.Name], dbName)
-		if storage != nil && storage.Inner != nil {
+		if reason == "" {
 			var err error
-			if reason, err = r.statedColumns(ctx, stored[i], tables.rows[view.Name]); err != nil {
+			if storage, err = r.withColumns(ctx, storage, stored[i], tables.rows[view.Name]); err != nil {
 				return nil, nil, fmt.Errorf("materialized view %q: %w", view.Name, err)
 			}
 		}
@@ -92,57 +93,74 @@ type storedView struct {
 	statement, query string
 }
 
-// statedColumns says which column of a view that keeps its own rows the view's
-// query does not give, and is empty where the query gives every one as the view
-// stores it. rows is the statement of the table that holds the rows.
+// withColumns returns the storage of a view with the column list of the table
+// that holds its rows, and with that list as part of the clause that creates the
+// view unless the query gives the same columns. storage is what
+// [readViewStorage] read, and rows is the statement of the table, which is empty
+// where the read did not find it; the list is then the one in the view's
+// statement. A view with a TO target is returned as it is, and so is a view with
+// [chschema.DefaultInnerStorage], for which storage is nil, whose query gives
+// its columns.
 //
 // The server writes a column list into every stored statement, whether or not
-// the author did, and Ptah models none, so a description of the view creates it
-// with the columns its query gives. Where the author stated others, the two
-// store different rows: under AggregatingMergeTree, a column stated as
-// SimpleAggregateFunction(max, DateTime) keeps the maximum of the merged rows,
-// and the DateTime that max(d) gives keeps the value of one of them. A codec, a
-// default, a skipping index and a TTL are stated in the list alone too.
+// the author did. A description that leaves the list out creates the view with
+// the columns its query gives, so it has to carry the list where the two
+// differ, or the view stores different rows: under AggregatingMergeTree, a
+// column stated as SimpleAggregateFunction(max, DateTime) keeps the maximum of
+// the merged rows, and the DateTime that max(d) gives keeps the value of one of
+// them. A codec, a default, a skipping index and a TTL are stated in the list
+// alone too. The two also differ after a change of a table the query reads,
+// which changes what the query gives and leaves the view's columns as they are,
+// and after an ALTER of the table that holds the rows. Measured on 24.10, 26.3
+// and 26.12, such an ALTER can add, drop and change a column, the view's
+// statement stays as it was, and an insert fills the columns the table has.
 //
-// The server says what the query gives: it answers DESCRIBE of the query from
-// the types of what the query reads, without running it. An exception of the
-// server, such as for a table the query reads and the database no longer has,
-// is a reason; any other failure is an error.
-func (r *Reader) statedColumns(ctx context.Context, view storedView, rows string) (string, error) {
-	stated := columnElements(storedColumns(view.statement))
-	if held := columnElements(storedColumns(rows)); !slices.EqualFunc(stated, held, columnElement.equal) {
-		return "the table that holds the view's rows has other columns than the view states", nil
+// A description with the list creates the view whatever the query gives, so a
+// server that does not say what the query gives leaves the list in it, and its
+// exception is recorded. Any other failure is an error.
+func (r *Reader) withColumns(ctx context.Context, storage *chschema.ObservedViewStorage, view storedView, rows string) (*chschema.ObservedViewStorage, error) {
+	if storage != nil && storage.Inner == nil {
+		return storage, nil
 	}
+	list := cmp.Or(storedColumns(rows), storedColumns(view.statement))
 	given, err := r.queryColumns(ctx, view.query)
-	if exception, ok := errors.AsType[*clickhousedriver.Exception](err); ok {
-		return "the columns the view's query gives could not be read, so the view may state others: " + exception.Message, nil
+	exception, refused := errors.AsType[*clickhousedriver.Exception](err)
+	if err != nil && !refused {
+		return nil, fmt.Errorf("read the columns the query gives: %w", err)
 	}
-	if err != nil {
-		return "", fmt.Errorf("read the columns the query gives: %w", err)
+	repeated := list == "" || !refused && slices.EqualFunc(columnElements(list), given, slices.Equal[[]string])
+	if storage == nil && repeated {
+		return nil, nil
 	}
-	for i, element := range stated {
-		if i >= len(given) || !element.equal(given[i]) {
-			return fmt.Sprintf("the view's column list states %s, which its query does not give and Ptah does not model", element.text), nil
-		}
+	if storage == nil {
+		storage = &chschema.ObservedViewStorage{Inner: new(chschema.DefaultInnerStorage())}
 	}
-	return "", nil
-}
-
-// columnElement is one element of a column list: its text, and the tokens it
-// is compared by, which know no spaces and no quotes around a name.
-type columnElement struct {
-	text   string
-	tokens []string
-}
-
-func (e columnElement) equal(other columnElement) bool {
-	return slices.Equal(e.tokens, other.tokens)
+	storage.StoredColumns = list
+	if !repeated {
+		storage.Inner.Columns = list
+	}
+	if refused {
+		storage.ColumnsUnread = strings.ToValidUTF8(exception.Message, "\uFFFD")
+	}
+	return storage, nil
 }
 
 // queryColumns returns the name and the type of each column a query gives, as
-// the elements of a column list.
-func (r *Reader) queryColumns(ctx context.Context, query string) ([]columnElement, error) {
-	rows, err := r.db.QueryContext(ctx, "DESCRIBE TABLE ("+query+"\n)")
+// [columnElements] returns the elements of a column list.
+//
+// The query is asked about as a view, which is how the server took the columns
+// of the materialized view from it. Measured on 24.10, 26.3 and 26.12, the
+// types are the ones the server stored, and a scalar subquery is not run.
+// DESCRIBE of the query as a subquery runs it, over every row it reads, and on
+// 24.10 gives Nullable(UInt64) for `(SELECT max(id) FROM src)`, which a view
+// stores as UInt64.
+//
+// A recursive query is the exception. For the column k of `WITH RECURSIVE t AS
+// (SELECT 1 AS k UNION ALL SELECT k + 1 FROM t WHERE k < 5)`, 24.10 and 26.3
+// store UInt16 and answer UInt8, here and in a SELECT, so the read takes such a
+// view for one with a list. 26.12 stores and answers UInt64.
+func (r *Reader) queryColumns(ctx context.Context, query string) ([][]string, error) {
+	rows, err := r.db.QueryContext(ctx, "DESCRIBE TABLE view("+query+"\n)"+analyzerSetting(query))
 	if err != nil {
 		return nil, err
 	}
@@ -151,23 +169,42 @@ func (r *Reader) queryColumns(ctx context.Context, query string) ([]columnElemen
 	if err != nil {
 		return nil, err
 	}
+	// A session with describe_include_subcolumns gets a row for each part of a
+	// column too.
+	subcolumn := slices.Index(names, "is_subcolumn")
 	// The name and the type come first, and the rest differs by release.
 	values := make([]string, max(len(names), 2))
 	targets := make([]any, len(names))
 	for i := range targets {
 		targets[i] = &values[i]
 	}
-	var columns []columnElement
+	var columns [][]string
 	for rows.Next() {
 		if err := rows.Scan(targets...); err != nil {
 			return nil, err
 		}
-		columns = append(columns, columnElement{
-			text:   values[0] + " " + values[1],
-			tokens: append([]string{values[0]}, columnTokens(chengine.Tokens(values[1]))...),
-		})
+		if subcolumn >= 0 && values[subcolumn] != "0" {
+			continue
+		}
+		columns = append(columns, append([]string{values[0]}, columnTokens(chengine.Tokens(values[1]))...))
 	}
 	return columns, rows.Err()
+}
+
+// analyzerSetting returns the SETTINGS clause that asks about query with the
+// analyzer query selects, and "" for one that selects none. 24.10 and 26.3
+// refuse a statement whose subquery changes the setting, with INCORRECT_QUERY,
+// unless the statement states it too. No other setting is repeated: a session
+// with readonly = 1 may read a query that states one, and may not state it.
+func analyzerSetting(query string) string {
+	tokens := chengine.Tokens(query)
+	for i := range len(tokens) - 2 {
+		named := tokens[i].MatchIdentifierValue("allow_experimental_analyzer") || tokens[i].MatchIdentifierValue("enable_analyzer")
+		if named && i > 0 && (tokens[i-1].MatchIdentifierValue("SETTINGS") || tokens[i-1].MatchOperatorValue(",")) && tokens[i+1].MatchOperatorValue("=") {
+			return " SETTINGS " + tokens[i].Value + " = " + tokens[i+2].Value
+		}
+	}
+	return ""
 }
 
 // storedColumns returns the column list a stored statement states in front of
@@ -185,16 +222,18 @@ func storedColumns(statement string) string {
 		case token.MatchOperatorValue(")"):
 			depth--
 		case depth == 0 && i > 0 && tokens[i-1].MatchOperatorValue(")") && token.MatchIdentifierValue("ENGINE"):
-			return statement[open:tokens[i-1].Start]
+			return strings.TrimSpace(statement[open:tokens[i-1].Start])
 		}
 	}
 	return ""
 }
 
-// columnElements splits a column list at the commas outside parentheses.
-func columnElements(list string) []columnElement {
+// columnElements splits a column list at the commas outside parentheses. Each
+// element is the text of its tokens, which know no spaces and no quotes around
+// a name.
+func columnElements(list string) [][]string {
 	tokens := chengine.Tokens(list)
-	var elements []columnElement
+	var elements [][]string
 	depth, first := 0, 0
 	for i, token := range tokens {
 		switch {
@@ -204,9 +243,7 @@ func columnElements(list string) []columnElement {
 			depth--
 		}
 		if last := i == len(tokens)-1; last || depth == 0 && tokens[i+1].MatchOperatorValue(",") {
-			elements = append(elements, columnElement{
-				text: list[tokens[first].Start:token.End], tokens: columnTokens(tokens[first : i+1]),
-			})
+			elements = append(elements, columnTokens(tokens[first:i+1]))
 			first = i + 2
 		}
 	}

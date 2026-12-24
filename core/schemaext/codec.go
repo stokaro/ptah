@@ -52,7 +52,11 @@ func (r Representation) valid() bool {
 // exposes context-aware batch methods; an external adapter serializes data
 // already received by a coarse service call.
 // Canonical defines feature-specific set ordering while retaining ordered lists.
-// It is not used as a substitute for semantic equality or target comparison.
+// It is not used as a substitute for semantic equality or target comparison. It
+// leaves out what depends on who captured the value rather than on the schema,
+// such as what a server tells one account and not another, and returns JSON null
+// for a value that holds nothing else: a fingerprint then reads as if the value
+// were absent.
 type Codec struct {
 	Prototype      Payload
 	Representation Representation
@@ -420,7 +424,8 @@ func (c registeredCodec) snapshot(payload Payload) (Payload, error) {
 
 // Fingerprint hashes a canonical ordered batch, including owner, representation,
 // version, and definition identity. It is a durable artifact identity, never a
-// claim that desired and observed values have equivalent database semantics.
+// claim that desired and observed values have equivalent database semantics. A
+// payload whose canonical form is JSON null is left out of the batch.
 func (r Registry) Fingerprint(ctx context.Context, representation Representation, payloads []Payload) (string, error) {
 	envelopes, err := r.encode(ctx, representation, payloads, func(codec registeredCodec, value Payload) (json.RawMessage, error) {
 		return codec.canonical(value)
@@ -428,6 +433,7 @@ func (r Registry) Fingerprint(ctx context.Context, representation Representation
 	if err != nil {
 		return "", err
 	}
+	envelopes = slices.DeleteFunc(envelopes, func(envelope Envelope) bool { return string(envelope.Payload) == "null" })
 	data, err := json.Marshal(wireBatch{Format: envelopeFormat, Values: envelopes})
 	if err != nil {
 		return "", err

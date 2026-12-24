@@ -110,6 +110,14 @@ func TestRenderSQL_ClickHouseMaterializedViewInnerStorage_HappyPath(t *testing.T
 			"REFRESH EVERY 1 HOUR ENGINE = ReplacingMergeTree(ver) PARTITION BY toYYYYMM(d) PRIMARY KEY c ORDER BY (c, d) " +
 				"SAMPLE BY c TTL d + toIntervalDay(1) SETTINGS index_granularity = 4096",
 		},
+		{
+			"a column list, after a refresh schedule",
+			targetFacets(
+				&chschema.DesiredRefresh{Schedule: chschema.Schedule{Mode: "EVERY", Interval: "1 HOUR"}},
+				&chschema.DesiredViewStorage{Inner: &chschema.InnerStorage{Columns: "`c` Int32, `d` String", Engine: "MergeTree", OrderBy: "c", PrimaryKey: "c"}},
+			),
+			"REFRESH EVERY 1 HOUR (`c` Int32, `d` String) ENGINE = MergeTree ORDER BY c",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

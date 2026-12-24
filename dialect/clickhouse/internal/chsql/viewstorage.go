@@ -1,15 +1,35 @@
 package chsql
 
 import (
+	"cmp"
+
 	"ptah.run/dialect/clickhouse/chschema"
 )
+
+// Columns is the list of columns a materialized view states in front of its
+// engine.
+const Columns Clause = "the column list"
 
 // ChangedInner returns the clauses in which declared differs from the storage
 // of the inner table current records, by the rules [Changed] compares two
 // tables with, the server's replica defaults of the inner table included. A
 // nil Inner of current stands for [chschema.DefaultInnerStorage].
+//
+// A declaration without a column list agrees with a view whose observation
+// holds none, which is one whose query gives the columns it stores. One with a
+// list agrees with a view that stores the same columns by [sameColumnList],
+// whether or not the query gives them.
 func ChangedInner(current *chschema.ObservedViewStorage, declared chschema.InnerStorage) []Clause {
-	return Changed(innerTable(current), declared.Table())
+	stated, stored := "", ""
+	if current != nil && current.Inner != nil {
+		stated = current.Inner.Columns
+		stored = cmp.Or(current.StoredColumns, stated)
+	}
+	changed := Changed(innerTable(current), declared.Table())
+	if declared.Columns == "" && stated != "" || declared.Columns != "" && !sameColumnList(declared.Columns, stored) {
+		return append([]Clause{Columns}, changed...)
+	}
+	return changed
 }
 
 // DeclaredViewStorage is the declaration that creates the view again with the

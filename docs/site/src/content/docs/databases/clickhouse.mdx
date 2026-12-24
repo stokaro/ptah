@@ -2736,14 +2736,16 @@ before adopting them:
 - A changed query empties a view that has the default storage. The drop takes
   the inner storage table and every row the view had accumulated, and the
   replacement omits `POPULATE`, so the view starts empty again and refills only
-  from new inserts. A view that
+  from new inserts. It has the columns the file states. If the file states none,
+  it has the ones the new query gives, and not the types, codecs or indexes that
+  the old view had. A view that
   [states its own storage](#a-view-that-keeps-its-own-rows) is not replaced:
   Ptah refuses the change. A view with `TO` loses no rows.
   ClickHouse does have `ALTER TABLE <view> MODIFY QUERY`, which keeps the stored
   rows, but it refuses any query whose output columns differ from the ones the
-  storage table already has, and a Ptah declaration carries a query body with no
-  column list to compare, so the planner cannot tell the two cases apart before
-  the statement runs.
+  storage table already has. Only the server knows which columns a new query
+  gives, so the planner cannot tell the two cases apart before the statement
+  runs.
 
 ### A view that sends its rows to a table
 
@@ -2762,7 +2764,7 @@ SELECT count() AS c FROM events;
 A SQL file names the target after the view name, after the refresh schedule
 when the view has one. A table of another database is written
 `TO archive.event_totals`. Nothing else may follow the table: a column list is
-not modeled and is refused, and so is a storage clause. Go annotations, YAML
+not modeled beside `TO` and is refused, and so is a storage clause. Go annotations, YAML
 and HCL cannot name a target.
 
 The read takes the target from `system.tables.create_table_query`.
@@ -2791,15 +2793,38 @@ SELECT day, count() AS c FROM events GROUP BY day;
 
 The clauses are `ORDER BY`, `PRIMARY KEY`, `PARTITION BY`, `SAMPLE BY`, `TTL`
 and `SETTINGS`, each at most once and in any order. A `MergeTree` engine needs
-`ORDER BY` or `PRIMARY KEY`. A column list is not modeled and is refused.
+`ORDER BY` or `PRIMARY KEY`.
+
+The view has the columns its query gives. To store other types, or to give a
+column a codec, a default or a comment, state the column list in front of
+`ENGINE`:
+
+```sql
+CREATE MATERIALIZED VIEW last_events
+(kind String, last SimpleAggregateFunction(max, DateTime))
+ENGINE = AggregatingMergeTree ORDER BY kind AS
+SELECT kind, max(created_at) AS last FROM events GROUP BY kind;
+```
+
+Under an aggregating engine the types decide which value a merge keeps. Here a
+merge keeps the latest date. With the `DateTime` that the query gives, it would
+keep the date of one of the merged rows.
+
+State the list only where it differs from what the query gives. A list without
+`ENGINE` after it is refused, and so is `PRIMARY KEY` inside the list: state it
+after the engine. State a type for each column. The server stores a `Nested`
+column as one array for each part, so state those arrays, and state a projection
+the way the server writes it.
 
 A file that leaves the storage out makes no claim about it: a new view is
 created with `ENGINE = MergeTree ORDER BY tuple()`, and a view the database
-already holds keeps its storage. Go annotations, YAML and HCL cannot state a
-view's storage, so they work the same way.
+already holds keeps its storage and its columns until a changed query replaces
+it. Go annotations, YAML and HCL cannot state a view's storage, so they work the
+same way.
 
-The read takes the clause from the inner table, so it includes a `TTL` or a
-setting that `ALTER TABLE` gave that table later. `schema inspect --format sql`,
+The read takes the clause and the columns from the inner table, so they include
+a `TTL`, a setting, a column or an index that `ALTER TABLE` gave that table
+later. `schema inspect --format sql`,
 `ptah db read` and a checkpoint write it back, so the description reads back
 with nothing to plan:
 
@@ -2809,8 +2834,24 @@ SELECT day, count() AS c FROM events GROUP BY day
 ;
 ```
 
+ClickHouse stores a column list for every view. The read asks the server which
+columns the query gives, with `DESCRIBE`, which does not run the query. The
+description leaves the list out where the two are the same.
+
+The two also differ after a source table changed: the query gives the new type,
+and the view keeps the old one. A file that states the storage without a list is
+then reported. State the list to keep the old types. To take the new ones,
+replace the view.
+
+In some cases the server gives no answer: the account may not read the tables of
+the query, one of them is gone, or a limit of the session stops the question.
+The description then carries the list, and a file that states the storage without
+a list is reported. For a `WITH RECURSIVE` query, 24.10 and 26.3 can answer with
+another type than they store. State the list for such a view too.
+
 Two views compare by the rules that compare the storage of two tables, so a
-setting the server adds is no difference. A `Replicated*MergeTree` engine whose
+setting the server adds is no difference. Column lists compare the way the
+columns of two tables do, and in order. A `Replicated*MergeTree` engine whose
 Keeper path and replica name are the server's defaults is written without them,
 and compares equal to the bare engine.
 
@@ -2822,8 +2863,8 @@ both clauses, and the plan changes nothing for it:
 warning: ptah.run/clickhouse/view-storage analytics.totals could not be compared between the database and the desired schema: the database stores the view's rows with ENGINE = SummingMergeTree ORDER BY day SETTINGS index_granularity = 8192, and the desired source stores them with ENGINE = AggregatingMergeTree ORDER BY day, which differs in ENGINE; ClickHouse changes no view's storage in place, and Ptah does not replace a view for its storage
 ```
 
-A changed query would replace the view too, so Ptah refuses it and runs no
-statement:
+A changed query would replace the view too. Ptah refuses it for a view with an
+engine or a clause other than the default, and runs no statement:
 
 ```text
 error: compare database schema: unsupported feature: materialized view totals keeps its rows in a table of its own, stored with ENGINE = SummingMergeTree ORDER BY day SETTINGS index_granularity = 8192, and a replacement would drop them; leave the view's definition unchanged, or write a migration that drops the view, creates it again and fills it
@@ -2831,14 +2872,6 @@ error: compare database schema: unsupported feature: materialized view totals ke
 
 To change the query or the storage, write that migration by hand, and put the
 new definition in the schema file with it.
-
-A view can state column types that its query does not give, such as
-`SimpleAggregateFunction(max, DateTime)` for a column the query gives as
-`DateTime`. Under an aggregating engine those types decide which value a merge
-keeps. Ptah does not model them, so it reports the storage of such a view as not
-captured, and names the column. The export carries that note as a comment. A
-changed query and a checkpoint are refused for the view, because either one
-would create it with the types of the query.
 
 A migration that removes a view with its own storage can be rolled back: the
 down file creates the view with the same clause. The rows are not restored.

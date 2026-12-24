@@ -15,6 +15,7 @@ import (
 	"ptah.run/dialect/clickhouse/chast"
 	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/dialect/clickhouse/internal/chsql"
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chengine"
 	"ptah.run/internal/dialectlexer"
@@ -28,6 +29,7 @@ const (
 	sqlRefresh          = "refresh"
 	sqlStorage          = "storage"
 	sqlTarget           = "target"
+	sqlViewColumns      = "view-columns"
 	sqlProjection       = "projection"
 )
 
@@ -81,6 +83,7 @@ func SQL() sqlext.Extension {
 				Stops: []string{"TO", "ENGINE", "EMPTY", "DEFINER", "SQL", "("}, Targeted: true},
 			{Name: sqlStorage, Site: sqlext.ViewClause, Words: []string{"ENGINE"}, Targeted: true},
 			{Name: sqlTarget, Site: sqlext.ViewClause, Words: []string{"TO"}, Targeted: true},
+			{Name: sqlViewColumns, Site: sqlext.ViewClause, Words: []string{"("}, Targeted: true},
 			columnPatterns()[0], columnPatterns()[1],
 		},
 		Parser:   sqlParser{},
@@ -192,6 +195,12 @@ func readClaim(target string, claim sqlext.Claim) (sqlext.Value, error) {
 		return sqlext.Value{Facets: facets}, nil
 	case sqlStorage:
 		inner, err := tokens.viewStorage(claim.Subject)
+		if err != nil {
+			return sqlext.Value{}, err
+		}
+		return viewStorageValue(&chschema.DesiredViewStorage{Inner: &inner})
+	case sqlViewColumns:
+		inner, err := tokens.viewColumns(claim.Subject)
 		if err != nil {
 			return sqlext.Value{}, err
 		}
@@ -457,10 +466,47 @@ func (t *sqlTokens) viewStorage(view string) (chschema.InnerStorage, error) {
 	return inner, nil
 }
 
+// viewColumns reads a column list and the storage clause after it, `(<name>
+// <type>, ...) ENGINE [=] <engine>` and its clauses, into the storage of the
+// table the view keeps its rows in. The list is kept as it is written: whether
+// it repeats the columns the query gives is known to the server alone, and the
+// comparison takes it from the read. A list with no ENGINE after it is refused,
+// as is one in front of TO: Ptah does not model the columns of a view that
+// sends its rows to a table.
+func (t *sqlTokens) viewColumns(view string) (chschema.InnerStorage, error) {
+	at := t.position(t.current())
+	refuse := func(message string) (chschema.InnerStorage, error) {
+		return chschema.InnerStorage{}, ptaherr.At(at, fmt.Errorf("%w: materialized view %s: %s", ptaherr.ErrUnsupportedFeature, view, message))
+	}
+	t.next() // (
+	list, _ := t.expression(func() bool { return false })
+	if closing := t.current(); !closing.MatchOperatorValue(")") {
+		return refuse("the column list has no closing parenthesis")
+	}
+	if list == "" {
+		return refuse("the column list is empty")
+	}
+	list, err := chsql.ColumnList(list)
+	if err != nil {
+		return refuse(err.Error())
+	}
+	t.next() // )
+	t.skipWhitespace()
+	if next := t.current(); !next.MatchIdentifierValue("ENGINE") {
+		return refuse("a column list is read only in front of ENGINE; state the engine after it, or leave the list out")
+	}
+	inner, err := t.viewStorage(view)
+	if err != nil {
+		return chschema.InnerStorage{}, err
+	}
+	inner.Columns = list
+	return inner, nil
+}
+
 // viewTarget reads a TO clause, `TO [database.]table`, into the table the
 // view sends its rows to. A column list or an ENGINE after the table is
-// refused: the view's own columns are not modeled, and ClickHouse takes no
-// storage beside a target.
+// refused: Ptah does not model the columns of such a view, and ClickHouse takes
+// no storage beside a target.
 func (t *sqlTokens) viewTarget(view string) (chschema.ViewTarget, error) {
 	t.next() // TO
 	first, err := t.identifier()

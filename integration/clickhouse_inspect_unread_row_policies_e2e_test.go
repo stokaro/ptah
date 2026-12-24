@@ -23,12 +23,19 @@ import (
 // every skipping index and schema inspect refuses one without them.
 func unreadPoliciesUser(c *qt.C, url string, conn *dbschema.DatabaseConnection) string {
 	c.Helper()
+	return limitedUser(c, url, conn, "SELECT, SHOW TABLES, SHOW COLUMNS ON "+conn.Info().Schema+".*", "SELECT ON system.data_skipping_indices")
+}
+
+// limitedUser creates a user with the grants, drops it when the test ends, and
+// returns the URL that connects as it.
+func limitedUser(c *qt.C, url string, conn *dbschema.DatabaseConnection, grants ...string) string {
+	c.Helper()
 	database := conn.Info().Schema
 	name := "ptah_unread_" + database
-	rebuildExec(c, conn,
-		"CREATE USER "+name+" IDENTIFIED BY 'unread'",
-		"GRANT SELECT, SHOW TABLES, SHOW COLUMNS ON "+database+".* TO "+name,
-		"GRANT SELECT ON system.data_skipping_indices TO "+name)
+	rebuildExec(c, conn, "CREATE USER "+name+" IDENTIFIED BY 'unread'")
+	for _, grant := range grants {
+		rebuildExec(c, conn, "GRANT "+grant+" TO "+name)
+	}
 	c.Cleanup(func() {
 		_, err := conn.ExecContext(context.WithoutCancel(c.Context()), "DROP USER IF EXISTS "+name)
 		c.Check(err, qt.IsNil)

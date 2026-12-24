@@ -1,6 +1,7 @@
 package chcompare
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -30,10 +31,15 @@ import (
 // creates it again with that storage. Any other difference is undecided:
 // ClickHouse changes no view's storage in place, and Ptah does not replace a
 // view to move its rows. Measured on 26.11, ALTER TABLE mv MODIFY TO dst is
-// answered Code: 62, Syntax error, and MODIFY offers no storage clause. A view
-// only one side holds compares as nothing here: creation and removal belong to
-// the common view. The zero value is ready for concurrent use without database
-// access.
+// answered Code: 62, Syntax error, and MODIFY offers no storage clause.
+//
+// A column list the source states for a view that stores the same columns is no
+// difference, whether or not the view's query gives them. A source that states
+// a storage and no list declares the columns the query gives.
+//
+// A view only one side holds compares as nothing here: creation and removal
+// belong to the common view. The zero value is ready for concurrent use without
+// database access.
 type ViewStorageService struct{}
 
 // CompareFacets returns a complete comparison with no changes, the desired
@@ -132,14 +138,36 @@ func storageDifference(desired *chschema.DesiredViewStorage, current *chschema.O
 		for i, clause := range changed {
 			names[i] = string(clause)
 		}
-		return fmt.Sprintf("the database stores the view's rows with %s, and the desired source stores them with %s, which differs in %s; %s",
-			current.Inner.Clause(), desired.Inner.Clause(), strings.Join(names, ", "), unchanged)
+		held, advice := *current.Inner, ""
+		if slices.Contains(changed, chsql.Columns) {
+			held.Columns = cmp.Or(held.Columns, current.StoredColumns)
+			advice = "; " + columnListAdvice(desired.Inner, current)
+		}
+		return fmt.Sprintf("the database stores the view's rows with %s, and the desired source stores them with %s, which differs in %s; %s%s",
+			held.Clause(), desired.Inner.Clause(), strings.Join(names, ", "), unchanged, advice)
 	}
 	wanted, held := storagePlace(desired.ViewTarget, desired.Inner, schema), storagePlace(current.ViewTarget, current.Inner, schema)
 	if wanted == held {
 		return ""
 	}
 	return fmt.Sprintf("the database keeps the view's rows %s, and the desired source keeps them %s; %s", held, wanted, unchanged)
+}
+
+// columnListAdvice says what the source can state about a column list in which
+// the two sides differ.
+func columnListAdvice(desired *chschema.InnerStorage, current *chschema.ObservedViewStorage) string {
+	switch {
+	case desired.Columns == "" && current.ColumnsUnread != "":
+		return "the source states no column list, and the server did not say whether the view's query gives the columns the database holds, " +
+			"so state their list in the source: " + current.ColumnsUnread
+	case desired.Columns == "":
+		return "the server gives other columns for the view's query than the database holds, so state their list in the source to keep them"
+	case current.StoredColumns == "":
+		// The read reports a value for a view with the default storage only
+		// where the query may give other columns.
+		return "the database holds the columns the view's query gives, so leave the column list out of the source if it repeats them"
+	}
+	return "state the column list of the database in the source to keep it"
 }
 
 // storagePlace describes where a view of schema keeps its rows: in a table of
@@ -154,9 +182,11 @@ func storagePlace(target chschema.ViewTarget, inner *chschema.InnerStorage, sche
 
 // adoptViewStorage keeps the storage the database holds for a view whose
 // source states none, so a later replacement creates the view with it. A view
-// without a value adopts nothing.
+// without a value adopts nothing, and neither does a view with the default
+// storage and columns its query may not give: a changed query replaces it, and
+// a list written for the query it had may not fit the new one.
 func adoptViewStorage(result *schemaext.FacetComparisonResult, subject objectidentity.ID, current *chschema.ObservedViewStorage) error {
-	if current == nil {
+	if current == nil || current.Inner != nil && current.OwnerReplacementLoss() == "" {
 		return nil
 	}
 	declared, err := chsql.DeclaredViewStorage(current)

@@ -219,6 +219,21 @@ func TestRead_ClickHouseMaterializedViewInnerStorage_HappyPath(t *testing.T) {
 			sql:  "CREATE MATERIALIZED VIEW mv ENGINE = MergeTree ORDER BY c TTL d WHERE empty(name) AND settings = 1 AS SELECT count() AS c FROM src;",
 			want: chschema.InnerStorage{Engine: "MergeTree", OrderBy: "c", PrimaryKey: "c", TTL: "d WHERE empty(name) AND settings = 1"},
 		},
+		{
+			name: "a column list, as inspect writes it",
+			sql:  "CREATE MATERIALIZED VIEW `mv` (`k` UInt64, `last` SimpleAggregateFunction(max, DateTime)) ENGINE = AggregatingMergeTree ORDER BY k AS SELECT count() AS c FROM src;",
+			want: chschema.InnerStorage{
+				Columns: "`k` UInt64, `last` SimpleAggregateFunction(max, DateTime)", Engine: "AggregatingMergeTree", OrderBy: "k", PrimaryKey: "k",
+			},
+		},
+		{
+			name: "a column list with a comment and an index, after a refresh schedule",
+			sql: "CREATE MATERIALIZED VIEW mv REFRESH EVERY 5 HOUR (\n  c Int32 DEFAULT 1 COMMENT 'a, b)', -- the count\n  INDEX i (c) TYPE minmax,\n) " +
+				"engine MergeTree ORDER BY c AS SELECT count() AS c FROM src;",
+			want: chschema.InnerStorage{
+				Columns: "c Int32 DEFAULT 1 COMMENT 'a, b)', \n  INDEX i (c) TYPE minmax", Engine: "MergeTree", OrderBy: "c", PrimaryKey: "c",
+			},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -243,6 +258,13 @@ func TestRead_ClickHouseMaterializedViewInnerStorage_FailurePath(t *testing.T) {
 		{"a clause twice", "ENGINE = MergeTree ORDER BY c ORDER BY c", `ClickHouse storage clause: "ORDER BY c" does not belong after it.*`},
 		{"a second engine", "ENGINE = MergeTree ORDER BY c ENGINE = Log", `ClickHouse storage clause: "ENGINE = Log" does not belong after it.*`},
 		{"no engine", "ENGINE =", `ClickHouse storage clause: it names no engine.*`},
+		{"an empty column list", "() ENGINE = Memory", `the column list is empty.*`},
+		{"an empty element of a column list", "(c UInt64,, d UInt8) ENGINE = Memory", `the column list has an empty element.*`},
+		{"a comma alone", "(,) ENGINE = Memory", `the column list has an empty element.*`},
+		{"a primary key in a column list", "(c UInt64, PRIMARY KEY (c)) ENGINE = MergeTree", `the column list states PRIMARY KEY; state it after the engine.*`},
+		{"a primary key of a column", "(c UInt64 PRIMARY KEY) ENGINE = MergeTree", `the column list states PRIMARY KEY; state it after the engine.*`},
+		{"a column list alone", "(c UInt64)", `a column list is read only in front of ENGINE; .*`},
+		{"a column list in front of TO", "(c UInt64) TO dst", `a column list is read only in front of ENGINE; .*`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

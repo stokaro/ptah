@@ -92,12 +92,13 @@ func matViewTargetFixture() schemamodel.Database {
 	return storedViewFixture(chschema.DesiredViewStorage{ViewTarget: chschema.ViewTarget{Schema: "archive", Table: "t"}})
 }
 
-// matViewStorageFixture declares a materialized view that states every clause
-// of the table it keeps its rows in, a primary key other than the sorting key
+// matViewStorageFixture declares a materialized view that states the columns and
+// every clause of the table it keeps its rows in, a primary key other than the sorting key
 // among them, so the census measures each one.
 func matViewStorageFixture() schemamodel.Database {
 	return storedViewFixture(chschema.DesiredViewStorage{Inner: &chschema.InnerStorage{
-		Engine: "ReplacingMergeTree", OrderBy: "(id, day)", PrimaryKey: "id", PartitionBy: "toYYYYMM(day)",
+		Columns: "`id` UInt64, `day` Date",
+		Engine:  "ReplacingMergeTree", OrderBy: "(id, day)", PrimaryKey: "id", PartitionBy: "toYYYYMM(day)",
 		SampleBy: "id", TTL: "day + toIntervalDay(1)", Settings: "index_granularity = 4096",
 	}})
 }

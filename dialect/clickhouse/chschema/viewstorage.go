@@ -1,6 +1,7 @@
 package chschema
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -58,7 +59,15 @@ func quoteViewTargetPart(part string) string {
 // sorting key where the statement names no primary key of its own, as
 // system.tables reports a table's. Engine includes its arguments, and every
 // expression keeps its spelling.
+//
+// Columns is the view's column list, without its parentheses. A view created
+// without one has the columns its query gives, so an observation holds the list
+// of the inner table where that table has others: another type, a default, a
+// codec, a TTL, a comment or an index. It holds the list too where the read
+// could not compare the two. It is empty for a view that stores the columns its
+// query gives.
 type InnerStorage struct {
+	Columns     string `json:"columns,omitempty"`
 	Engine      string `json:"engine"`
 	OrderBy     string `json:"order_by,omitempty"`
 	PrimaryKey  string `json:"primary_key,omitempty"`
@@ -75,7 +84,8 @@ func DefaultInnerStorage() InnerStorage {
 }
 
 // Table returns the storage as the observation of a table with it, so the
-// rules that compare the storage of two tables compare that of two views.
+// rules that compare the storage of two tables compare that of two views. The
+// observation of a table holds no columns, so it leaves out Columns.
 func (s InnerStorage) Table() *ObservedTable {
 	return &ObservedTable{
 		Engine: s.Engine, OrderBy: s.OrderBy, PrimaryKey: s.PrimaryKey, PartitionBy: s.PartitionBy,
@@ -83,11 +93,15 @@ func (s InnerStorage) Table() *ObservedTable {
 	}
 }
 
-// Clause returns the storage clause of a CREATE MATERIALIZED VIEW: the engine
-// and every clause the storage has, in the order the server writes them. A
-// primary key spelled like the sorting key is left to the sorting key.
+// Clause returns the storage clause of a CREATE MATERIALIZED VIEW: the column
+// list in parentheses where the storage states one, the engine, and every
+// clause the storage has, in the order the server writes them. A primary key
+// spelled like the sorting key is left to the sorting key.
 func (s InnerStorage) Clause() string {
 	var clause strings.Builder
+	if s.Columns != "" {
+		clause.WriteString("(" + s.Columns + ") ")
+	}
 	clause.WriteString("ENGINE = " + s.Engine)
 	for _, part := range []struct{ keyword, body string }{
 		{"PARTITION BY", s.PartitionBy}, {"PRIMARY KEY", s.statedPrimaryKey()}, {"ORDER BY", s.OrderBy},
@@ -122,10 +136,23 @@ type DesiredViewStorage struct {
 // replica name the server gives the inner table of a Replicated MergeTree
 // engine declared without them, as [ObservedTable.ReplicaDefaults] records
 // them for a table. Its zero value means the read reported none.
+//
+// StoredColumns is a server fact too: the column list of the inner table,
+// whether or not the query gives those columns. A declaration may state a list
+// that repeats what the query gives, and only this one says so. It is empty
+// where the read reported none.
+//
+// ColumnsUnread is the server's answer where it did not say which columns the
+// view's query gives, such as to an account that may not read what the query
+// reads. Inner.Columns then holds the stored list, which describes the view
+// whether or not the query gives the same columns. So the two depend on the
+// account, and a schema fingerprint counts neither; see [ViewStorageCodecs].
 type ObservedViewStorage struct {
 	ViewTarget
 	Inner           *InnerStorage   `json:"inner,omitempty"`
 	ReplicaDefaults ReplicaDefaults `json:"replica_defaults,omitzero"`
+	StoredColumns   string          `json:"stored_columns,omitempty"`
+	ColumnsUnread   string          `json:"columns_unread,omitempty"`
 }
 
 // Kind returns the owned view storage model identity.
@@ -145,8 +172,10 @@ func (v *DesiredViewStorage) OwnerReplacementLoss() string {
 
 // OwnerReplacementLoss reports the rows of a view that keeps them in a table of
 // its own: dropping the view drops the table, and a view created again holds
-// only the rows inserted after it. A view with a TO target loses none, and a
-// view with [DefaultInnerStorage] carries no value to answer for it.
+// only the rows inserted after it. A view with a TO target loses none. A view
+// with [DefaultInnerStorage] reports none either, whatever columns it has: it
+// is stored the way a view without a storage clause is, and a changed query
+// replaces such a view.
 func (v *ObservedViewStorage) OwnerReplacementLoss() string {
 	if v == nil {
 		return ""
@@ -155,10 +184,17 @@ func (v *ObservedViewStorage) OwnerReplacementLoss() string {
 }
 
 func innerRowsLoss(inner *InnerStorage) string {
-	if inner == nil {
+	if inner == nil || storedByDefault(*inner) {
 		return ""
 	}
 	return "keeps its rows in a table of its own, stored with " + inner.Clause() + ", and a replacement would drop them"
+}
+
+// storedByDefault reports whether inner is [DefaultInnerStorage], whatever
+// columns it has.
+func storedByDefault(inner InnerStorage) bool {
+	inner.Columns = ""
+	return inner == DefaultInnerStorage()
 }
 
 // Clone returns an independent value. A nil receiver remains typed nil.
@@ -174,7 +210,10 @@ func (v *ObservedViewStorage) Clone() schemaext.Value {
 	if v == nil {
 		return (*ObservedViewStorage)(nil)
 	}
-	return &ObservedViewStorage{ViewTarget: v.ViewTarget, Inner: cloneInner(v.Inner), ReplicaDefaults: v.ReplicaDefaults}
+	return &ObservedViewStorage{
+		ViewTarget: v.ViewTarget, Inner: cloneInner(v.Inner), ReplicaDefaults: v.ReplicaDefaults,
+		StoredColumns: v.StoredColumns, ColumnsUnread: v.ColumnsUnread,
+	}
 }
 
 func cloneInner(inner *InnerStorage) *InnerStorage {
@@ -201,7 +240,8 @@ func (v *ObservedViewStorage) Equal(other schemaext.Value) bool {
 	if !ok || v == nil || w == nil {
 		return ok && v == nil && w == nil
 	}
-	return v.ViewTarget == w.ViewTarget && equalInner(v.Inner, w.Inner) && v.ReplicaDefaults == w.ReplicaDefaults
+	return v.ViewTarget == w.ViewTarget && equalInner(v.Inner, w.Inner) &&
+		v.ReplicaDefaults == w.ReplicaDefaults && v.StoredColumns == w.StoredColumns && v.ColumnsUnread == w.ColumnsUnread
 }
 
 func equalInner(a, b *InnerStorage) bool {
@@ -222,8 +262,8 @@ func (v *DesiredViewStorage) Observed() (*ObservedViewStorage, error) {
 
 // Desired returns the declaration that creates the view again with the same
 // storage, the engine with the arguments the server reported. ReplicaDefaults,
-// a server fact, has no desired counterpart. An invalid observation returns a
-// schemaext.InvalidModelError.
+// StoredColumns and ColumnsUnread, server facts, have no desired counterpart. An
+// invalid observation returns a schemaext.InvalidModelError.
 func (v *ObservedViewStorage) Desired() (*DesiredViewStorage, error) {
 	if err := ValidateObservedViewStorage(v); err != nil {
 		return nil, err
@@ -256,7 +296,10 @@ func ValidateObservedViewStorage(v *ObservedViewStorage) error {
 			return viewStorageModelError(schemaext.Observed, fmt.Errorf("ClickHouse replica_defaults: %w", err))
 		}
 	}
-	return nil
+	if err := validateSetting(Setting{State: Explicit, Value: v.ColumnsUnread}); err != nil {
+		return viewStorageModelError(schemaext.Observed, fmt.Errorf("ClickHouse columns_unread: %w", err))
+	}
+	return viewStorageModelError(schemaext.Observed, validateColumnList(v.StoredColumns))
 }
 
 var errNilViewStorage = fmt.Errorf("%w: nil ClickHouse materialized view storage", schemaext.ErrInvalidValue)
@@ -290,7 +333,22 @@ func ValidateInnerStorage(inner *InnerStorage) error {
 	if inner == nil {
 		return errNilViewStorage
 	}
+	if err := validateColumnList(inner.Columns); err != nil {
+		return err
+	}
 	return validateDesired(inner.Table().Desired())
+}
+
+// validateColumnList requires representable text, and refuses a list of only
+// whitespace, which would be written as empty parentheses.
+func validateColumnList(columns string) error {
+	if columns != "" && strings.TrimSpace(columns) == "" {
+		return fmt.Errorf("%w: a ClickHouse materialized view column list cannot be blank", schemaext.ErrInvalidValue)
+	}
+	if err := validateSetting(Setting{State: Explicit, Value: columns}); err != nil {
+		return fmt.Errorf("ClickHouse materialized view column list: %w", err)
+	}
+	return nil
 }
 
 func viewStorageModelError(representation schemaext.Representation, err error) error {
@@ -301,21 +359,27 @@ func viewStorageModelError(representation schemaext.Representation, err error) e
 }
 
 // viewStorageDefinition describes both representations of a view's storage.
-const viewStorageDefinition = `{"$id":"ptah.run/clickhouse/view-storage/v3","values":{"oneOf":[` +
+const viewStorageDefinition = `{"$id":"ptah.run/clickhouse/view-storage/v4","values":{"oneOf":[` +
 	`{"type":"object","additionalProperties":false,"required":["table"],` +
 	`"properties":{"schema":{"type":"string"},"table":{"type":"string","minLength":1}}},` +
 	`{"type":"object","additionalProperties":false,"required":["inner"],"properties":{` +
 	`"inner":{"type":"object","additionalProperties":false,"required":["engine"],"properties":{` +
-	`"engine":{"type":"string","minLength":1},"order_by":{"type":"string"},"primary_key":{"type":"string"},` +
+	`"columns":{"type":"string"},"engine":{"type":"string","minLength":1},"order_by":{"type":"string"},"primary_key":{"type":"string"},` +
 	`"partition_by":{"type":"string"},"sample_by":{"type":"string"},"ttl":{"type":"string"},"settings":{"type":"string"}}},` +
 	`"replica_defaults":{"type":"object","additionalProperties":false,"required":["path","name"],` +
-	`"properties":{"path":{"type":"string"},"name":{"type":"string"}},"description":"observed only"}}}]},` +
+	`"properties":{"path":{"type":"string"},"name":{"type":"string"}},"description":"observed only"},` +
+	`"stored_columns":{"type":"string","description":"observed only"},` +
+	`"columns_unread":{"type":"string","description":"observed only"}}}]},` +
 	`"absent":"a materialized view stored with ENGINE = MergeTree ORDER BY tuple()"}`
 
 // ViewStorageCodecs returns the versioned codecs for a materialized view's
-// storage in both representations.
+// storage in both representations. The canonical form of an observation, which
+// a schema fingerprint hashes, is the same for every account that reads the
+// view: it holds the columns the inner table has and not whether the query gives
+// them, and a view with [DefaultInnerStorage] counts as one without a value,
+// whatever columns it has.
 func ViewStorageCodecs() []schemaext.Codec {
-	return []schemaext.Codec{
+	codecs := []schemaext.Codec{
 		valueCodec(&DesiredViewStorage{}, schemaext.Desired, json.RawMessage(viewStorageDefinition),
 			decodeDesiredViewStorage,
 			func(payload schemaext.Payload) error {
@@ -335,6 +399,34 @@ func ViewStorageCodecs() []schemaext.Codec {
 				return ValidateObservedViewStorage(v)
 			}),
 	}
+	observed := &codecs[1]
+	observed.Canonical = func(payload schemaext.Payload) (json.RawMessage, error) {
+		if v, ok := payload.(*ObservedViewStorage); ok {
+			payload = v.sharedByAccounts()
+		}
+		if payload == (*ObservedViewStorage)(nil) {
+			return json.RawMessage("null"), nil
+		}
+		return observed.Encode(payload)
+	}
+	return codecs
+}
+
+// sharedByAccounts is the part of the observation every account reads alike.
+// It is nil for a view with [DefaultInnerStorage]: a read attaches no value to
+// one whose query it knows to give the view's columns.
+func (v *ObservedViewStorage) sharedByAccounts() *ObservedViewStorage {
+	if v == nil || v.Inner == nil {
+		return v
+	}
+	if storedByDefault(*v.Inner) {
+		return nil
+	}
+	shared := *v
+	shared.Inner = cloneInner(v.Inner)
+	shared.StoredColumns = cmp.Or(v.StoredColumns, v.Inner.Columns)
+	shared.Inner.Columns, shared.ColumnsUnread = "", ""
+	return &shared
 }
 
 func decodeDesiredViewStorage(data json.RawMessage) (schemaext.Payload, error) {
@@ -352,7 +444,7 @@ func decodeDesiredViewStorage(data json.RawMessage) (schemaext.Payload, error) {
 }
 
 func decodeObservedViewStorage(data json.RawMessage) (schemaext.Payload, error) {
-	fields, err := viewStorageObject(data, replicaDefaultsProperty)
+	fields, err := viewStorageObject(data, replicaDefaultsProperty, "stored_columns", "columns_unread")
 	if err != nil {
 		return nil, err
 	}
@@ -380,7 +472,7 @@ func viewStorageObject(data json.RawMessage, extra ...string) (map[string]json.R
 		return nil, err
 	}
 	if inner, found := fields["inner"]; found {
-		if _, err := wireObject(inner, "view storage", tablePropertyNames(), []string{"engine"}); err != nil {
+		if _, err := wireObject(inner, "view storage", append(tablePropertyNames(), "columns"), []string{"engine"}); err != nil {
 			return nil, err
 		}
 	}

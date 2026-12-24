@@ -22,19 +22,22 @@ import (
 
 // managedTables are the table and the views of the database, each view with
 // its own place for its rows: a table named with TO, and a table of its own
-// with the default replica path and with that path written out.
+// with the default replica path and with that path written out. The columns of
+// mv_typed are not the ones its query gives, which are a Nullable(String) and a
+// UInt64.
 var managedTables = []string{
 	"CREATE TABLE base (k Date, v String) ENGINE = ReplicatedMergeTree ORDER BY k",
 	"CREATE MATERIALIZED VIEW mv_to TO base AS SELECT today() AS k, 'x' AS v FROM base",
 	"CREATE MATERIALIZED VIEW mv_engine (k Date, v String) ENGINE = ReplicatedMergeTree ORDER BY k AS SELECT k, v FROM base",
 	"CREATE MATERIALIZED VIEW mv_versions (k Date, v String) ENGINE = ReplicatedReplacingMergeTree(k) ORDER BY v AS SELECT k, v FROM base",
+	"CREATE MATERIALIZED VIEW mv_typed (v String, cnt Int32) ENGINE = ReplicatedMergeTree ORDER BY v AS SELECT toNullable(v) AS v, count() AS cnt FROM base GROUP BY v",
 }
 
 // managedRefreshedView is a view the server fills on a schedule. Each refresh
 // replaces the view's table with a new one, which the server allows for a
 // Replicated engine in a Replicated database only.
-const managedRefreshedView = "CREATE MATERIALIZED VIEW mv_refresh REFRESH EVERY 1 HOUR (k Date, v String) " +
-	"ENGINE = ReplicatedMergeTree ORDER BY k AS SELECT today() AS k, 'x' AS v"
+const managedRefreshedView = "CREATE MATERIALIZED VIEW mv_refresh REFRESH EVERY 1 HOUR (k Date, v String, n Int32) " +
+	"ENGINE = ReplicatedMergeTree ORDER BY k AS SELECT today() AS k, 'x' AS v, count() AS n FROM numbers(3)"
 
 // The export of such a database describes it: drift against it is empty with
 // nothing undecided, and a history made of it baselines the database it was
@@ -67,7 +70,9 @@ func TestManagedClickHouseViewsExportAndBaselineE2E(t *testing.T) {
 			c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
 			c.Assert(inspected.Stdout, qt.Contains, "CREATE MATERIALIZED VIEW `mv_engine` ENGINE = ReplicatedMergeTree ORDER BY k ")
 			c.Assert(inspected.Stdout, qt.Contains, "CREATE MATERIALIZED VIEW `mv_versions` ENGINE = ReplicatedReplacingMergeTree(k) ORDER BY v ")
+			c.Assert(inspected.Stdout, qt.Contains, "CREATE MATERIALIZED VIEW `mv_typed` (`v` String, `cnt` Int32) ENGINE = ReplicatedMergeTree ORDER BY v ")
 			c.Assert(inspected.Stdout, qt.Not(qt.Contains), "inner")
+			c.Assert(inspected.Stdout, qt.Not(qt.Contains), "not captured")
 			c.Assert(drift.ExitCode, qt.Equals, 0, historyComment(drift))
 			c.Assert(drift.Stdout, qt.Equals, "No schema drift detected.\n", historyComment(drift))
 			c.Assert(baselined.ExitCode, qt.Equals, 0, historyComment(baselined))

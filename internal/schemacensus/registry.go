@@ -37,6 +37,7 @@ var registry = []Entry{
 	{Field: "chschema.DesiredTable.Engine", Disposition: DDL},
 	{Field: "chschema.DesiredViewStorage.Inner", Disposition: DDL},
 	{Field: "chschema.DesiredViewStorage.ViewTarget", Disposition: DDL},
+	{Field: "chschema.InnerStorage.Columns", Disposition: DDL},
 	{Field: "chschema.InnerStorage.Engine", Disposition: DDL},
 	{Field: "chschema.InnerStorage.OrderBy", Disposition: DDL},
 	{Field: "chschema.InnerStorage.PartitionBy", Disposition: DDL},
