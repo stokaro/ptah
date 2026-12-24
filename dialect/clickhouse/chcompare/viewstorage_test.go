@@ -147,6 +147,7 @@ func TestViewStorageCodecs_HappyPath(t *testing.T) {
 			Inner:           &everyInnerClause,
 			ReplicaDefaults: chschema.ReplicaDefaults{Path: "/clickhouse/tables/{uuid}/{shard}", Name: "{replica}"},
 			StoredColumns:   everyInnerClause.Columns,
+			ColumnsUnread:   "Not enough privileges",
 		}},
 	}
 	for _, test := range tests {
@@ -178,6 +179,7 @@ func TestViewStorageCodecs_FailurePath(t *testing.T) {
 		{"an unknown clause", 0, `{"inner":{"engine":"MergeTree","distributed_by":"c"}}`},
 		{"a server fact in a declaration", 0, `{"inner":{"engine":"MergeTree"},"replica_defaults":{"path":"/p","name":"r"}}`},
 		{"the stored columns in a declaration", 0, `{"inner":{"engine":"MergeTree"},"stored_columns":"c UInt64"}`},
+		{"the server's answer in a declaration", 0, `{"inner":{"engine":"MergeTree"},"columns_unread":"denied"}`},
 		{"a blank column list", 0, `{"inner":{"engine":"MergeTree","columns":" "}}`},
 		{"a blank stored column list", 1, `{"inner":{"engine":"MergeTree"},"stored_columns":" "}`},
 		{"half of the replica defaults", 1, `{"inner":{"engine":"MergeTree"},"replica_defaults":{"path":"/p"}}`},
@@ -339,11 +341,18 @@ func statedColumns(columns string) *chschema.InnerStorage {
 	return &chschema.InnerStorage{Columns: columns, Engine: "SummingMergeTree", OrderBy: "k", PrimaryKey: "k"}
 }
 
-// storedColumns is what a read finds of a view that stores columns; own says
-// that the view's query gives others.
-func storedColumns(columns string, own bool) *chschema.ObservedViewStorage {
-	inner := map[bool]*chschema.InnerStorage{true: statedColumns(columns), false: statedColumns("")}[own]
-	return &chschema.ObservedViewStorage{Inner: inner, StoredColumns: columns}
+// storedColumns is what a read finds of a view that stores columns. described is
+// the list its description needs, which is empty where the query gives columns.
+func storedColumns(columns, described string) *chschema.ObservedViewStorage {
+	return &chschema.ObservedViewStorage{Inner: statedColumns(described), StoredColumns: columns}
+}
+
+// unreadColumns is what a read finds of a view where the server did not say
+// which columns its query gives.
+func unreadColumns() *chschema.ObservedViewStorage {
+	storage := storedColumns("`k` UInt64", "`k` UInt64")
+	storage.ColumnsUnread = "Not enough privileges"
+	return storage
 }
 
 // The storage a view states and the storage the database holds compare by the
@@ -362,11 +371,12 @@ func TestViewStorageComparisonLeavesTheSameInnerStorageAlone(t *testing.T) {
 			"the default storage stated on one side",
 			&chschema.InnerStorage{Engine: "MergeTree", OrderBy: "tuple()", PrimaryKey: "tuple()"}, nil,
 		},
-		{"a list that repeats the columns of the query", statedColumns("k UInt64, n UInt64"), storedColumns("`k` UInt64, `n` UInt64", false)},
-		{"no list for columns the query gives", statedColumns(""), storedColumns("`k` UInt64, `n` UInt64", false)},
-		{"the same list in the spelling of the author", statedColumns("k BIGINT UNSIGNED, n INT"), storedColumns("`k` UInt64, `n` Int32", true)},
+		{"the list of a view whose query the server did not describe", statedColumns("k UInt64"), unreadColumns()},
+		{"a list that repeats the columns of the query", statedColumns("k UInt64, n UInt64"), storedColumns("`k` UInt64, `n` UInt64", "")},
+		{"no list for columns the query gives", statedColumns(""), storedColumns("`k` UInt64, `n` UInt64", "")},
+		{"the same list in the spelling of the author", statedColumns("k BIGINT UNSIGNED, n INT"), storedColumns("`k` UInt64, `n` Int32", "`k` UInt64, `n` Int32")},
 		{"an index and a codec", statedColumns("k UInt64 CODEC( ZSTD(1) ), INDEX i (k) TYPE minmax GRANULARITY 1"),
-			storedColumns("`k` UInt64 CODEC(ZSTD(1)), INDEX i (k) TYPE minmax GRANULARITY 1", true)},
+			storedColumns("`k` UInt64 CODEC(ZSTD(1)), INDEX i (k) TYPE minmax GRANULARITY 1", "`k` UInt64 CODEC(ZSTD(1)), INDEX i (k) TYPE minmax GRANULARITY 1")},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -397,33 +407,44 @@ func TestViewStorageComparisonReportsAnotherInnerStorageUndecided(t *testing.T) 
 			"another engine and key", &chschema.InnerStorage{Engine: "ReplicatedReplacingMergeTree", OrderBy: "v", PrimaryKey: "v"}, replicatedInner(),
 			"the database stores the view's rows with ENGINE = ReplicatedMergeTree('/clickhouse/tables/{uuid}/{shard}', '{replica}') ORDER BY k " +
 				"SETTINGS index_granularity = 8192, and the desired source stores them with ENGINE = ReplicatedReplacingMergeTree ORDER BY v, " +
-				"which differs in ENGINE, PRIMARY KEY, ORDER BY",
+				"which differs in ENGINE, PRIMARY KEY, ORDER BY" + unchanged,
 		},
 		{
 			"the default storage declared", nil,
 			&chschema.ObservedViewStorage{Inner: &chschema.InnerStorage{Engine: "MergeTree", OrderBy: "tuple()", PrimaryKey: "tuple()", TTL: "d + toIntervalDay(1)"}},
 			"the database stores the view's rows with ENGINE = MergeTree ORDER BY tuple() TTL d + toIntervalDay(1), " +
-				"and the desired source stores them with ENGINE = MergeTree ORDER BY tuple(), which differs in TTL",
+				"and the desired source stores them with ENGINE = MergeTree ORDER BY tuple(), which differs in TTL" + unchanged,
 		},
 		{
-			"no list for columns the query does not give", statedColumns(""), storedColumns("`k` UInt64, `n` Int32", true),
+			"no list for columns the query does not give", statedColumns(""), storedColumns("`k` UInt64, `n` Int32", "`k` UInt64, `n` Int32"),
 			"the database stores the view's rows with (`k` UInt64, `n` Int32) ENGINE = SummingMergeTree ORDER BY k, " +
-				"and the desired source stores them with ENGINE = SummingMergeTree ORDER BY k, which differs in the column list",
+				"and the desired source stores them with ENGINE = SummingMergeTree ORDER BY k, which differs in the column list" + unchanged +
+				"; the view's query gives other columns than the database holds, so state their list in the source to keep them",
 		},
 		{
-			"another type than the query gives", statedColumns("k UInt64, n Int32"), storedColumns("`k` UInt64, `n` UInt64", false),
-			"the database stores the view's rows with ENGINE = SummingMergeTree ORDER BY k, " +
-				"and the desired source stores them with (k UInt64, n Int32) ENGINE = SummingMergeTree ORDER BY k, which differs in the column list",
+			"another type than the query gives", statedColumns("k UInt64, n Int32"), storedColumns("`k` UInt64, `n` UInt64", ""),
+			"the database stores the view's rows with (`k` UInt64, `n` UInt64) ENGINE = SummingMergeTree ORDER BY k, " +
+				"and the desired source stores them with (k UInt64, n Int32) ENGINE = SummingMergeTree ORDER BY k, which differs in the column list" + unchanged +
+				"; state the column list of the database in the source to keep it",
 		},
 		{
-			"a name in another case", statedColumns("K UInt64, n Int32"), storedColumns("`k` UInt64, `n` Int32", true),
+			"a name in another case", statedColumns("K UInt64, n Int32"), storedColumns("`k` UInt64, `n` Int32", "`k` UInt64, `n` Int32"),
 			"the database stores the view's rows with (`k` UInt64, `n` Int32) ENGINE = SummingMergeTree ORDER BY k, " +
-				"and the desired source stores them with (K UInt64, n Int32) ENGINE = SummingMergeTree ORDER BY k, which differs in the column list",
+				"and the desired source stores them with (K UInt64, n Int32) ENGINE = SummingMergeTree ORDER BY k, which differs in the column list" + unchanged +
+				"; state the column list of the database in the source to keep it",
 		},
 		{
-			"a list in another order", statedColumns("n Int32, k UInt64"), storedColumns("`k` UInt64, `n` Int32", true),
+			"no list, and a server that did not say what the query gives", statedColumns(""), unreadColumns(),
+			"the database stores the view's rows with (`k` UInt64) ENGINE = SummingMergeTree ORDER BY k, " +
+				"and the desired source stores them with ENGINE = SummingMergeTree ORDER BY k, which differs in the column list" + unchanged +
+				"; the source states no column list, and the server did not say whether the view's query gives the columns the database holds, " +
+				"so state their list in the source: Not enough privileges",
+		},
+		{
+			"a list in another order", statedColumns("n Int32, k UInt64"), storedColumns("`k` UInt64, `n` Int32", "`k` UInt64, `n` Int32"),
 			"the database stores the view's rows with (`k` UInt64, `n` Int32) ENGINE = SummingMergeTree ORDER BY k, " +
-				"and the desired source stores them with (n Int32, k UInt64) ENGINE = SummingMergeTree ORDER BY k, which differs in the column list",
+				"and the desired source stores them with (n Int32, k UInt64) ENGINE = SummingMergeTree ORDER BY k, which differs in the column list" + unchanged +
+				"; state the column list of the database in the source to keep it",
 		},
 	}
 	for _, test := range tests {
@@ -435,7 +456,7 @@ func TestViewStorageComparisonReportsAnotherInnerStorageUndecided(t *testing.T) 
 			c.Assert(err, qt.IsNil)
 			c.Assert(result.Changes, qt.HasLen, 0)
 			c.Assert(result.Undecided, qt.DeepEquals, []schemaext.UndecidedChange{{
-				Kind: chschema.ViewStorageKind, Subject: storedView(), Reason: test.reason + unchanged,
+				Kind: chschema.ViewStorageKind, Subject: storedView(), Reason: test.reason,
 			}})
 		})
 	}
@@ -477,4 +498,110 @@ func TestViewStorageComparisonAdoptsTheHeldInnerStorage(t *testing.T) {
 	c.Assert(adopted, qt.DeepEquals, &chschema.DesiredViewStorage{Inner: &chschema.InnerStorage{
 		Engine: "ReplicatedMergeTree", OrderBy: "k", PrimaryKey: "k", Settings: "index_granularity = 8192",
 	}})
+}
+
+// A view with the default storage adopts no column list: a changed query
+// replaces the view, and the list of the query it had may not fit the new one.
+func TestViewStorageComparisonAdoptsNoColumnsOfTheDefaultStorage(t *testing.T) {
+	c := qt.New(t)
+	inner := chschema.DefaultInnerStorage()
+	inner.Columns = "`k` UInt64, `n` Int32"
+	request := innerRequest(nil, &chschema.ObservedViewStorage{Inner: &inner, StoredColumns: inner.Columns})
+	request.Desired.Coverage = schemaext.Coverage{}
+
+	result, err := viewStorageRuntime().CompareFacets(t.Context(), request)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Undecided, qt.HasLen, 0)
+	c.Assert(result.Desired.Records, qt.HasLen, 0)
+}
+
+// A view stored the way one without a storage clause is loses its rows with a
+// changed query, whatever its columns are; a view with an engine or a clause of
+// its own keeps them, because the change is refused.
+func TestObservedViewStorage_OwnerReplacementLoss(t *testing.T) {
+	inner := chschema.DefaultInnerStorage()
+	inner.Columns = "k UInt64"
+	expiring := inner
+	expiring.TTL = "d + toIntervalDay(1)"
+	tests := []struct {
+		name    string
+		storage chschema.ObservedViewStorage
+		want    string
+	}{
+		{"the default storage with columns", chschema.ObservedViewStorage{Inner: &inner}, ""},
+		{"a target", chschema.ObservedViewStorage{ViewTarget: chschema.ViewTarget{Table: "dst"}}, ""},
+		{
+			"a TTL", chschema.ObservedViewStorage{Inner: &expiring},
+			"keeps its rows in a table of its own, stored with (k UInt64) ENGINE = MergeTree ORDER BY tuple() TTL d + toIntervalDay(1), and a replacement would drop them",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(test.storage.OwnerReplacementLoss(), qt.Equals, test.want)
+		})
+	}
+}
+
+// Each pair is a column list as an author writes it and as 26.12 stores it.
+func TestViewStorageComparisonReadsTheSpellingOfTheAuthor(t *testing.T) {
+	tests := []struct {
+		name, declared, stored string
+	}{
+		{"a codec without its arguments", "k UInt64 CODEC(ZSTD), n Int64 codec(Delta, ZSTD)", "`k` UInt64 CODEC(ZSTD(1)), `n` Int64 CODEC(Delta(8), ZSTD(1))"},
+		{"a TTL with an interval", "k UInt64, d DateTime TTL d + INTERVAL 1 DAY", "`k` UInt64, `d` DateTime TTL d + toIntervalDay(1)"},
+		{"clauses in lower case", "k UInt64 default 1 comment 'it''s'", "`k` UInt64 DEFAULT 1 COMMENT 'it\\'s'"},
+		{"a cast", "k UInt64, s String DEFAULT CAST(k AS String)", "`k` UInt64, `s` String DEFAULT CAST(k, 'String')"},
+		{"a CASE", "k UInt64, n UInt8 MATERIALIZED CASE WHEN k > 1 THEN 1 ELSE 2 END", "`k` UInt64, `n` UInt8 MATERIALIZED multiIf(k > 1, 1, 2)"},
+		{"NULL and NOT NULL", "s String NULL, n Int64 NOT NULL DEFAULT 2", "`s` Nullable(String), `n` Int64 DEFAULT 2"},
+		{"no type", "k UInt64, n DEFAULT 5", "`k` UInt64, `n` UInt8 DEFAULT 5"},
+		{"EPHEMERAL without a value", "k UInt64, e Int64 EPHEMERAL", "`k` UInt64, `e` Int64 EPHEMERAL defaultValueOfTypeName('Int64')"},
+		{"a value that names a column like a clause", "ttl DateTime, d DateTime DEFAULT ttl TTL d + INTERVAL 1 DAY", "`ttl` DateTime, `d` DateTime DEFAULT ttl TTL d + toIntervalDay(1)"},
+		{"an index in front of the columns, without GRANULARITY", "INDEX i k TYPE minmax, k UInt64", "`k` UInt64, INDEX i k TYPE minmax GRANULARITY 1"},
+		{"a constraint in front of an index", "k UInt64, CONSTRAINT c CHECK k > 0, INDEX i k TYPE minmax GRANULARITY 2", "`k` UInt64, INDEX i k TYPE minmax GRANULARITY 2, CONSTRAINT c CHECK k > 0"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			result, err := viewStorageRuntime().CompareFacets(t.Context(), innerRequest(statedColumns(test.declared), storedColumns(test.stored, test.stored)))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Undecided, qt.HasLen, 0)
+		})
+	}
+}
+
+// Each pair differs in one clause, which the comparison must not read as a
+// spelling.
+func TestViewStorageComparisonReportsAnotherColumnClause(t *testing.T) {
+	tests := []struct {
+		name, declared, stored string
+	}{
+		{"a codec argument", "k UInt64 CODEC(ZSTD(3))", "`k` UInt64 CODEC(ZSTD(1))"},
+		{"no codec", "k UInt64", "`k` UInt64 CODEC(ZSTD(1))"},
+		{"a value", "k UInt64 DEFAULT 1", "`k` UInt64 DEFAULT 2"},
+		{"the kind of a value", "k UInt64 DEFAULT 1", "`k` UInt64 MATERIALIZED 1"},
+		{"the case of a column in a value", "k String DEFAULT toString(date)", "`k` String DEFAULT toString(Date)"},
+		{"a comment", "k UInt64 COMMENT 'a'", "`k` UInt64 COMMENT 'b'"},
+		{"a TTL", "k UInt64, d DateTime TTL d + INTERVAL 2 DAY", "`k` UInt64, `d` DateTime TTL d + toIntervalDay(1)"},
+		{"nullability", "k String", "`k` Nullable(String)"},
+		{"no index", "k UInt64", "`k` UInt64, INDEX i k TYPE minmax GRANULARITY 1"},
+		{"the granularity of an index", "k UInt64, INDEX i k TYPE minmax", "`k` UInt64, INDEX i k TYPE minmax GRANULARITY 2"},
+		{"the column of an index", "k UInt64, INDEX i k TYPE minmax", "`k` UInt64, INDEX i K TYPE minmax GRANULARITY 1"},
+		{"a constraint", "k UInt64, CONSTRAINT c CHECK k > 0", "`k` UInt64, CONSTRAINT c CHECK k > 1"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			result, err := viewStorageRuntime().CompareFacets(t.Context(), innerRequest(statedColumns(test.declared), storedColumns(test.stored, test.stored)))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Undecided, qt.HasLen, 1)
+			c.Assert(result.Undecided[0].Reason, qt.Contains, "which differs in the column list")
+		})
+	}
 }

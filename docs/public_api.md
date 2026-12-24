@@ -2415,14 +2415,17 @@ failure fails the read.
 `chschema.DesiredViewStorage` or `chschema.ObservedViewStorage` holds either a
 `chschema.ViewTarget`, the table a `TO` clause names, or a
 `chschema.InnerStorage` in `Inner`, the engine and clauses of the view's own
-table. `InnerStorage.Columns` is the view's column list where it states columns
-its query does not give, and is empty otherwise. A view without a value has
-`chschema.DefaultInnerStorage()`, `ENGINE = MergeTree ORDER BY tuple()`.
-`ViewTarget.Schema` is empty for a table in the view's own database.
+table. `InnerStorage.Columns` is the view's column list. An observation leaves
+it empty for a view that stores the columns its query gives. A view without a
+value has `chschema.DefaultInnerStorage()`, `ENGINE = MergeTree ORDER BY
+tuple()`. `ViewTarget.Schema` is empty for a table in the view's own database.
+
 `ObservedViewStorage.ReplicaDefaults` records the server's Keeper path and
 replica name for the inner table of a `Replicated*MergeTree` engine, and
 `ObservedViewStorage.StoredColumns` the column list the server stores for the
 view, whether or not the query gives those columns.
+`ObservedViewStorage.ColumnsUnread` is the server's answer where it did not say
+which columns the query gives; `Inner.Columns` then holds the stored list.
 `chschema.ViewStorageCodecs()` encodes both representations, and refuses a value
 with neither storage or with both; `chschema.ViewStorageCoverage` records
 knowledge of the kind.
@@ -2431,20 +2434,20 @@ The reader claims the kind for every view it returns, and attaches a value to
 each view whose storage is not the default or whose columns are not the ones its
 query gives. It reads an inner storage from the table that holds the rows. A
 view whose stored clause it could not read becomes an unrepresentable subject,
-and so does a view with a storage of its own whose columns the server could not
-compare with those of the query. The ClickHouse renderer writes the declared
-clause between the view's name and `AS`.
+and so does a view whose rows are in a table with other columns. The ClickHouse
+renderer writes the declared clause between the view's name and `AS`.
 
 `chcompare.ViewStorageService` compares two inner storages by the rules that
-compare the storage of two tables, and their column lists by name, type and
-order. It reports a difference undecided, since ClickHouse changes no view's
-storage in place, and so is a view either side could not describe. A view
-without a value, on a desired side whose coverage of the kind is not complete,
-adopts the storage the database holds. An observed `Inner` storage implements
-`schemaext.LossyOwnerReplacement`, so a changed query does not replace the view.
-A `TO` target reports no loss. `chconvert.Service` projects the storage in both
-directions, and `chreport.ViewStorageService` and `ViewStorageDefinitions()`
-supply the counts and the omission label.
+compare the storage of two tables, and their column lists by the rules that
+compare the columns of two tables. It reports a difference undecided, since
+ClickHouse changes no view's storage in place, and so is a view either side
+could not describe. A view without a value, on a desired side whose coverage of
+the kind is not complete, adopts the storage the database holds. An observed
+`Inner` storage implements `schemaext.LossyOwnerReplacement`, so a changed query
+does not replace the view. A `TO` target reports no loss, and neither does an
+inner table with the default storage, whatever its columns. `chconvert.Service`
+projects the storage in both directions, and `chreport.ViewStorageService` and
+`ViewStorageDefinitions()` supply the counts and the omission label.
 
 Rendering a desired schema whose coverage marks a table, index or materialized
 view setting unrepresentable or uninspected lowers the object without it and

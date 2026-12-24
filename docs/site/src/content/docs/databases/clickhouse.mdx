@@ -2736,7 +2736,8 @@ before adopting them:
 - A changed query empties a view that has the default storage. The drop takes
   the inner storage table and every row the view had accumulated, and the
   replacement omits `POPULATE`, so the view starts empty again and refills only
-  from new inserts. A view that
+  from new inserts. It has the columns the file states, or the ones the new query
+  gives. A view that
   [states its own storage](#a-view-that-keeps-its-own-rows) is not replaced:
   Ptah refuses the change. A view with `TO` loses no rows.
   ClickHouse does have `ALTER TABLE <view> MODIFY QUERY`, which keeps the stored
@@ -2809,7 +2810,9 @@ merge keeps the latest date. With the `DateTime` that the query gives, it would
 keep the date of one of the merged rows.
 
 State the list only where it differs from what the query gives. A list without
-`ENGINE` after it is refused.
+`ENGINE` after it is refused, and so is `PRIMARY KEY` inside the list: state it
+after the engine. The server stores a `Nested` column as one array for each
+part, so state those arrays.
 
 A file that leaves the storage out makes no claim about it: a new view is
 created with `ENGINE = MergeTree ORDER BY tuple()`, and a view the database
@@ -2829,16 +2832,20 @@ SELECT day, count() AS c FROM events GROUP BY day
 
 ClickHouse stores a column list for every view. The read asks the server which
 columns the query gives, with `DESCRIBE`, which does not run the query. The
-description carries the list only where the two differ.
+description leaves the list out where the two are the same.
 
-An account that may not read the tables of the query gets no answer. A view
-with an engine other than the default is then reported as not captured, with the
-error of the server. A view with the default storage is described without a list,
-and nothing reports a list that it states.
+The two also differ after a source table changed: the query gives the new type,
+and the view keeps the old one. A file that states the storage without a list is
+then reported. State the list to keep the old types. To take the new ones,
+replace the view.
+
+The server gives no answer when the account may not read the tables of the query,
+or when one of them is gone. The description then carries the list, and a file
+that states the storage without a list is reported.
 
 Two views compare by the rules that compare the storage of two tables, so a
-setting the server adds is no difference. Columns compare by name, type and
-order. A `Replicated*MergeTree` engine whose
+setting the server adds is no difference. Column lists compare the way the
+columns of two tables do, and in order. A `Replicated*MergeTree` engine whose
 Keeper path and replica name are the server's defaults is written without them,
 and compares equal to the bare engine.
 
@@ -2850,8 +2857,8 @@ both clauses, and the plan changes nothing for it:
 warning: ptah.run/clickhouse/view-storage analytics.totals could not be compared between the database and the desired schema: the database stores the view's rows with ENGINE = SummingMergeTree ORDER BY day SETTINGS index_granularity = 8192, and the desired source stores them with ENGINE = AggregatingMergeTree ORDER BY day, which differs in ENGINE; ClickHouse changes no view's storage in place, and Ptah does not replace a view for its storage
 ```
 
-A changed query would replace the view too, so Ptah refuses it and runs no
-statement:
+A changed query would replace the view too. Ptah refuses it for a view with an
+engine or a clause other than the default, and runs no statement:
 
 ```text
 error: compare database schema: unsupported feature: materialized view totals keeps its rows in a table of its own, stored with ENGINE = SummingMergeTree ORDER BY day SETTINGS index_granularity = 8192, and a replacement would drop them; leave the view's definition unchanged, or write a migration that drops the view, creates it again and fills it

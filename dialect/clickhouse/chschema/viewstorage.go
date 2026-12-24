@@ -59,11 +59,11 @@ func quoteViewTargetPart(part string) string {
 // system.tables reports a table's. Engine includes its arguments, and every
 // expression keeps its spelling.
 //
-// Columns is the view's column list, without its parentheses, where the view
-// states columns that its query does not give: another type, a default, a codec,
-// a TTL, a comment or an index. It is empty for a view whose columns are the
-// ones its query gives, which is how the server creates a view that states
-// none.
+// Columns is the view's column list, without its parentheses. A view created
+// without one has the columns its query gives, so an observation holds the list
+// where the view stores others: another type, a default, a codec, a TTL, a
+// comment or an index. It holds the list too where the read could not compare
+// the two. It is empty for a view that stores the columns its query gives.
 type InnerStorage struct {
 	Columns     string `json:"columns,omitempty"`
 	Engine      string `json:"engine"`
@@ -139,11 +139,17 @@ type DesiredViewStorage struct {
 // view with an inner table, whether or not the query gives those columns. A
 // declaration may state a list that repeats what the query gives, and only this
 // one says so. It is empty where the read reported none.
+//
+// ColumnsUnread is the server's answer where it did not say which columns the
+// view's query gives, such as to an account that may not read what the query
+// reads. Inner.Columns then holds the stored list, which describes the view
+// whether or not the query gives the same columns.
 type ObservedViewStorage struct {
 	ViewTarget
 	Inner           *InnerStorage   `json:"inner,omitempty"`
 	ReplicaDefaults ReplicaDefaults `json:"replica_defaults,omitzero"`
 	StoredColumns   string          `json:"stored_columns,omitempty"`
+	ColumnsUnread   string          `json:"columns_unread,omitempty"`
 }
 
 // Kind returns the owned view storage model identity.
@@ -163,8 +169,10 @@ func (v *DesiredViewStorage) OwnerReplacementLoss() string {
 
 // OwnerReplacementLoss reports the rows of a view that keeps them in a table of
 // its own: dropping the view drops the table, and a view created again holds
-// only the rows inserted after it. A view with a TO target loses none, and a
-// view with [DefaultInnerStorage] carries no value to answer for it.
+// only the rows inserted after it. A view with a TO target loses none. A view
+// with [DefaultInnerStorage] reports none either, whatever columns it has: it
+// is stored the way a view without a storage clause is, and a changed query
+// replaces such a view.
 func (v *ObservedViewStorage) OwnerReplacementLoss() string {
 	if v == nil {
 		return ""
@@ -174,6 +182,11 @@ func (v *ObservedViewStorage) OwnerReplacementLoss() string {
 
 func innerRowsLoss(inner *InnerStorage) string {
 	if inner == nil {
+		return ""
+	}
+	unlisted := *inner
+	unlisted.Columns = ""
+	if unlisted == DefaultInnerStorage() {
 		return ""
 	}
 	return "keeps its rows in a table of its own, stored with " + inner.Clause() + ", and a replacement would drop them"
@@ -193,7 +206,8 @@ func (v *ObservedViewStorage) Clone() schemaext.Value {
 		return (*ObservedViewStorage)(nil)
 	}
 	return &ObservedViewStorage{
-		ViewTarget: v.ViewTarget, Inner: cloneInner(v.Inner), ReplicaDefaults: v.ReplicaDefaults, StoredColumns: v.StoredColumns,
+		ViewTarget: v.ViewTarget, Inner: cloneInner(v.Inner), ReplicaDefaults: v.ReplicaDefaults,
+		StoredColumns: v.StoredColumns, ColumnsUnread: v.ColumnsUnread,
 	}
 }
 
@@ -222,7 +236,7 @@ func (v *ObservedViewStorage) Equal(other schemaext.Value) bool {
 		return ok && v == nil && w == nil
 	}
 	return v.ViewTarget == w.ViewTarget && equalInner(v.Inner, w.Inner) &&
-		v.ReplicaDefaults == w.ReplicaDefaults && v.StoredColumns == w.StoredColumns
+		v.ReplicaDefaults == w.ReplicaDefaults && v.StoredColumns == w.StoredColumns && v.ColumnsUnread == w.ColumnsUnread
 }
 
 func equalInner(a, b *InnerStorage) bool {
@@ -242,8 +256,8 @@ func (v *DesiredViewStorage) Observed() (*ObservedViewStorage, error) {
 }
 
 // Desired returns the declaration that creates the view again with the same
-// storage, the engine with the arguments the server reported. ReplicaDefaults
-// and StoredColumns, server facts, have no desired counterpart. An invalid
+// storage, the engine with the arguments the server reported. ReplicaDefaults,
+// StoredColumns and ColumnsUnread, server facts, have no desired counterpart. An invalid
 // observation returns a schemaext.InvalidModelError.
 func (v *ObservedViewStorage) Desired() (*DesiredViewStorage, error) {
 	if err := ValidateObservedViewStorage(v); err != nil {
@@ -276,6 +290,9 @@ func ValidateObservedViewStorage(v *ObservedViewStorage) error {
 		if err := validateSetting(Setting{State: Explicit, Value: text}); err != nil {
 			return viewStorageModelError(schemaext.Observed, fmt.Errorf("ClickHouse replica_defaults: %w", err))
 		}
+	}
+	if err := validateSetting(Setting{State: Explicit, Value: v.ColumnsUnread}); err != nil {
+		return viewStorageModelError(schemaext.Observed, fmt.Errorf("ClickHouse columns_unread: %w", err))
 	}
 	return viewStorageModelError(schemaext.Observed, validateColumnList(v.StoredColumns))
 }
@@ -346,7 +363,8 @@ const viewStorageDefinition = `{"$id":"ptah.run/clickhouse/view-storage/v4","val
 	`"partition_by":{"type":"string"},"sample_by":{"type":"string"},"ttl":{"type":"string"},"settings":{"type":"string"}}},` +
 	`"replica_defaults":{"type":"object","additionalProperties":false,"required":["path","name"],` +
 	`"properties":{"path":{"type":"string"},"name":{"type":"string"}},"description":"observed only"},` +
-	`"stored_columns":{"type":"string","description":"observed only"}}}]},` +
+	`"stored_columns":{"type":"string","description":"observed only"},` +
+	`"columns_unread":{"type":"string","description":"observed only"}}}]},` +
 	`"absent":"a materialized view stored with ENGINE = MergeTree ORDER BY tuple()"}`
 
 // ViewStorageCodecs returns the versioned codecs for a materialized view's
@@ -389,7 +407,7 @@ func decodeDesiredViewStorage(data json.RawMessage) (schemaext.Payload, error) {
 }
 
 func decodeObservedViewStorage(data json.RawMessage) (schemaext.Payload, error) {
-	fields, err := viewStorageObject(data, replicaDefaultsProperty, "stored_columns")
+	fields, err := viewStorageObject(data, replicaDefaultsProperty, "stored_columns", "columns_unread")
 	if err != nil {
 		return nil, err
 	}

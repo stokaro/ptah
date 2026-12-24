@@ -93,10 +93,12 @@ type storedView struct {
 }
 
 // withColumns returns the storage of a view with the column list the server
-// stores for it, and with that list as the one the view states where the query
-// does not give the same columns. storage is what [readViewStorage] read, and
-// rows is the statement of the table that holds the rows. A view with a TO
-// target is returned as it is.
+// stores for it, and with that list as part of the clause that creates the view
+// unless the query gives the same columns. storage is what [readViewStorage]
+// read, and rows is the statement of the table that holds the rows. A view with
+// a TO target is returned as it is, and so is a view with
+// [chschema.DefaultInnerStorage], for which storage is nil, whose query gives
+// its columns.
 //
 // The server writes a column list into every stored statement, whether or not
 // the author did. A description that leaves the list out creates the view with
@@ -105,54 +107,56 @@ type storedView struct {
 // column stated as SimpleAggregateFunction(max, DateTime) keeps the maximum of
 // the merged rows, and the DateTime that max(d) gives keeps the value of one of
 // them. A codec, a default, a skipping index and a TTL are stated in the list
-// alone too.
+// alone too. The two also differ after a change of a table the query reads,
+// which changes what the query gives and leaves the view's columns as they are.
 //
-// The server says what the query gives: it answers DESCRIBE of the query from
-// the types of what the query reads, without running it. An exception of the
-// server, such as for a table the query reads and the database no longer has,
-// is a reason; any other failure is an error.
-//
-// A view with [chschema.DefaultInnerStorage], for which storage is nil, gets a
-// value only where it states columns of its own. An exception leaves such a
-// view without one: an account that may not read what the query reads would
-// otherwise report every view of the database undecided.
+// A description with the list creates the view whatever the query gives, so a
+// server that does not say what the query gives leaves the list in it, and its
+// exception is recorded. Any other failure is an error.
 func (r *Reader) withColumns(ctx context.Context, storage *chschema.ObservedViewStorage, view storedView, rows string) (*chschema.ObservedViewStorage, string, error) {
 	if storage != nil && storage.Inner == nil {
 		return storage, "", nil
 	}
 	list := storedColumns(view.statement)
 	stated := columnElements(list)
-	if held := columnElements(storedColumns(rows)); storage != nil && !slices.EqualFunc(stated, held, slices.Equal[[]string]) {
+	// The table of a view with the default storage may be one the read did not
+	// find.
+	if held := columnElements(storedColumns(rows)); rows != "" && !slices.EqualFunc(stated, held, slices.Equal[[]string]) {
 		return nil, "the table that holds the view's rows has other columns than the view states", nil
 	}
 	given, err := r.queryColumns(ctx, view.query)
-	if exception, ok := errors.AsType[*clickhousedriver.Exception](err); ok {
-		if storage == nil {
-			return nil, "", nil
-		}
-		return nil, "the columns the view's query gives could not be read, so the view may state others: " + exception.Message, nil
-	}
-	if err != nil {
+	exception, refused := errors.AsType[*clickhousedriver.Exception](err)
+	if err != nil && !refused {
 		return nil, "", fmt.Errorf("read the columns the query gives: %w", err)
 	}
-	repeated := list == "" || slices.EqualFunc(stated, given, slices.Equal[[]string])
-	switch {
-	case storage == nil && repeated:
+	repeated := list == "" || !refused && slices.EqualFunc(stated, given, slices.Equal[[]string])
+	if storage == nil && repeated {
 		return nil, "", nil
-	case storage == nil:
+	}
+	if storage == nil {
 		storage = &chschema.ObservedViewStorage{Inner: new(chschema.DefaultInnerStorage())}
 	}
 	storage.StoredColumns = list
 	if !repeated {
 		storage.Inner.Columns = list
 	}
+	if refused {
+		storage.ColumnsUnread = strings.ToValidUTF8(exception.Message, "\uFFFD")
+	}
 	return storage, "", nil
 }
 
 // queryColumns returns the name and the type of each column a query gives, as
 // [columnElements] returns the elements of a column list.
+//
+// The query is asked about as a view, which is how the server took the columns
+// of the materialized view from it. Measured on 24.10, 26.3 and 26.12, the
+// types are the ones the server stored, and a scalar subquery is not run.
+// DESCRIBE of the query as a subquery runs it, over every row it reads, and on
+// 24.10 gives Nullable(UInt64) for `(SELECT max(id) FROM src)`, which a view
+// stores as UInt64.
 func (r *Reader) queryColumns(ctx context.Context, query string) ([][]string, error) {
-	rows, err := r.db.QueryContext(ctx, "DESCRIBE TABLE ("+query+"\n)")
+	rows, err := r.db.QueryContext(ctx, "DESCRIBE TABLE view("+query+"\n)")
 	if err != nil {
 		return nil, err
 	}
@@ -161,6 +165,9 @@ func (r *Reader) queryColumns(ctx context.Context, query string) ([][]string, er
 	if err != nil {
 		return nil, err
 	}
+	// A session with describe_include_subcolumns gets a row for each part of a
+	// column too.
+	subcolumn := slices.Index(names, "is_subcolumn")
 	// The name and the type come first, and the rest differs by release.
 	values := make([]string, max(len(names), 2))
 	targets := make([]any, len(names))
@@ -171,6 +178,9 @@ func (r *Reader) queryColumns(ctx context.Context, query string) ([][]string, er
 	for rows.Next() {
 		if err := rows.Scan(targets...); err != nil {
 			return nil, err
+		}
+		if subcolumn >= 0 && values[subcolumn] != "0" {
+			continue
 		}
 		columns = append(columns, append([]string{values[0]}, columnTokens(chengine.Tokens(values[1]))...))
 	}

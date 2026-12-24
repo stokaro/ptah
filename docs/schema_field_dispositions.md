@@ -79,12 +79,12 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-583 fields are reachable from the desired schema, and each one carries
+584 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 476 | reaches rendered SQL on at least one target |
+| `ddl` | 477 | reaches rendered SQL on at least one target |
 | `comparison` | 40 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 16 | computed from other fields rather than authored |
@@ -173,7 +173,7 @@ migration nobody asked for.
 
 ### Compared fields that do not reach a plan by design
 
-76 exemptions, each with the reason it is right.
+77 exemptions, each with the reason it is right.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -201,6 +201,7 @@ migration nobody asked for.
 | `chschema.ViewTarget.Schema` | `clickhouse` | both | ClickHouse changes no materialized view's target in place (26.11 answers ALTER TABLE mv MODIFY TO dst with a syntax error), and the comparison reports a changed target undecided, naming both tables, rather than replacing the view to move its rows |
 | `chschema.ViewTarget.Table` | `clickhouse` | both | ClickHouse changes no materialized view's target in place (26.11 answers ALTER TABLE mv MODIFY TO dst with a syntax error), and the comparison reports a changed target undecided, naming both tables, rather than replacing the view to move its rows |
 | `chschema.DesiredViewStorage.Inner` | `clickhouse` | both | ClickHouse changes no materialized view's storage in place, and the comparison reports a changed clause undecided, naming the clause and both statements, rather than replacing the view and dropping its rows |
+| `chschema.InnerStorage.Columns` | `clickhouse` | both | ClickHouse changes no materialized view's storage in place, and the comparison reports a changed clause undecided, naming the clause and both statements, rather than replacing the view and dropping its rows |
 | `chschema.InnerStorage.Engine` | `clickhouse` | both | ClickHouse changes no materialized view's storage in place, and the comparison reports a changed clause undecided, naming the clause and both statements, rather than replacing the view and dropping its rows |
 | `chschema.InnerStorage.OrderBy` | `clickhouse` | both | ClickHouse changes no materialized view's storage in place, and the comparison reports a changed clause undecided, naming the clause and both statements, rather than replacing the view and dropping its rows |
 | `chschema.InnerStorage.PartitionBy` | `clickhouse` | both | ClickHouse changes no materialized view's storage in place, and the comparison reports a changed clause undecided, naming the clause and both statements, rather than replacing the view and dropping its rows |
@@ -316,6 +317,7 @@ migration nobody asked for.
 | `chschema.DesiredWorkloadEntity.WorkloadEntity` | `ddl` | — |
 | `chschema.GranularitySetting.State` | `ddl` | — |
 | `chschema.GranularitySetting.Value` | `ddl` | — |
+| `chschema.InnerStorage.Columns` | `ddl` | — |
 | `chschema.InnerStorage.Engine` | `ddl` | — |
 | `chschema.InnerStorage.OrderBy` | `ddl` | — |
 | `chschema.InnerStorage.PartitionBy` | `ddl` | — |

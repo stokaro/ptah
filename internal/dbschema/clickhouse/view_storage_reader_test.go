@@ -2,6 +2,7 @@ package clickhouse_test
 
 import (
 	"database/sql/driver"
+	"slices"
 	"strings"
 	"testing"
 
@@ -79,12 +80,14 @@ var storedViews = []struct {
 	{name: "converted", want: schemaext.Knowledge{State: schemaext.Complete},
 		statement: "CREATE MATERIALIZED VIEW analytics.converted (`c` UInt64, `n` Int32 CODEC(ZSTD(3))) ENGINE = MergeTree ORDER BY tuple() SETTINGS index_granularity = 8192 " +
 			"AS SELECT c, count() AS n FROM analytics.src GROUP BY c"},
-	// The server cannot say what the query gives, and an account that may not
-	// read the source gets the same answer, so the view stays described.
+	// The default storage, whose table was changed after the view was created.
+	{name: "recast", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
+		Reason: "the table that holds the view's rows has other columns than the view states"},
+		statement: "CREATE MATERIALIZED VIEW analytics.recast (`c` UInt64) ENGINE = MergeTree ORDER BY tuple() AS SELECT c FROM analytics.src",
+		rows:      "(`c` Decimal(20, 2)) ENGINE = MergeTree ORDER BY tuple()"},
 	{name: "plain_orphaned", want: schemaext.Knowledge{State: schemaext.Complete},
 		statement: "CREATE MATERIALIZED VIEW analytics.plain_orphaned (`c` UInt64) ENGINE = MergeTree ORDER BY tuple() AS SELECT c FROM analytics.gone"},
-	{name: "orphaned", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
-		Reason: "the columns the view's query gives could not be read, so the view may state others: Unknown table expression identifier 'analytics.gone'"},
+	{name: "orphaned", want: schemaext.Knowledge{State: schemaext.Complete},
 		statement: "CREATE MATERIALIZED VIEW analytics.orphaned (`c` UInt64) ENGINE = MergeTree ORDER BY c AS SELECT c FROM analytics.gone",
 		rows:      "(`c` UInt64) ENGINE = MergeTree ORDER BY c"},
 	{name: "moved", want: schemaext.Knowledge{State: schemaext.Unrepresentable,
@@ -125,7 +128,7 @@ var givenColumns = map[string][][]driver.Value{
 // describedQuery answers DESCRIBE of a query as the server does: with the
 // query's columns, or with an exception where a table it reads is gone.
 func describedQuery(query string) (dbtest.QueryResult, bool, error) {
-	described, found := strings.CutPrefix(query, "DESCRIBE TABLE (")
+	described, found := strings.CutPrefix(query, "DESCRIBE TABLE view(")
 	if !found {
 		return dbtest.QueryResult{}, false, nil
 	}
@@ -133,7 +136,12 @@ func describedQuery(query string) (dbtest.QueryResult, bool, error) {
 	if !known {
 		return dbtest.QueryResult{}, true, &clickhousedriver.Exception{Code: 60, Message: "Unknown table expression identifier 'analytics.gone'"}
 	}
-	return dbtest.QueryResult{Columns: []string{"name", "type"}, Rows: columns}, true, nil
+	// A session with describe_include_subcolumns gets the parts of a column too.
+	result := dbtest.QueryResult{Columns: []string{"name", "type", "is_subcolumn"}, Rows: [][]driver.Value{{"c.null", "UInt8", "1"}}}
+	for _, column := range columns {
+		result.Rows = append(result.Rows, append(slices.Clone(column), "0"))
+	}
+	return result, true, nil
 }
 
 func storedViewsQuery(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
@@ -164,9 +172,8 @@ func storedViewsQuery(query string, args []driver.NamedValue) (dbtest.QueryResul
 
 // A materialized view whose storage clause the read cannot take apart is
 // recorded as a view whose storage it could not describe, with the reason, so
-// nothing reads it as the default storage. So is a view with an engine of its
-// own where the read could not compare its columns with those of its query or
-// of the table that holds its rows. Every other view is described: the value it
+// nothing reads it as the default storage. So is a view whose rows are in a
+// table with other columns. Every other view is described: the value it
 // carries, or its absence for the default storage, is what the server stores.
 func TestReadSchemaRecordsUndescribedViewStorage(t *testing.T) {
 	c := qt.New(t)
@@ -197,7 +204,9 @@ func TestReadSchemaRecordsUndescribedViewStorage(t *testing.T) {
 // server stores for that table now, with the sorting key as the primary key
 // where the clause names none, and a view with the default storage carries
 // nothing. Beside the clause stands the column list the server stores, and the
-// clause carries it too where the query does not give the same columns.
+// clause carries it too where the query does not give the same columns, or where
+// the server did not say, with its answer. A view with the default storage
+// carries a value there too.
 func TestReadSchemaReadsTheViewStorage(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.OpenOneConnection(t, storedViewsQuery)
@@ -221,8 +230,15 @@ func TestReadSchemaReadsTheViewStorage(t *testing.T) {
 		{view: "no_settings"},
 		{view: "unreadable"},
 		{view: "widened"},
-		{view: "orphaned"},
-		{view: "plain_orphaned"},
+		{view: "recast"},
+		{view: "orphaned", want: &chschema.ObservedViewStorage{
+			StoredColumns: "`c` UInt64", ColumnsUnread: "Unknown table expression identifier 'analytics.gone'",
+			Inner: &chschema.InnerStorage{Columns: "`c` UInt64", Engine: "MergeTree", OrderBy: "c", PrimaryKey: "c"},
+		}},
+		{view: "plain_orphaned", want: &chschema.ObservedViewStorage{
+			StoredColumns: "`c` UInt64", ColumnsUnread: "Unknown table expression identifier 'analytics.gone'",
+			Inner: &chschema.InnerStorage{Columns: "`c` UInt64", Engine: "MergeTree", OrderBy: "tuple()", PrimaryKey: "tuple()"},
+		}},
 		{view: "moved"},
 		{view: "typed", want: &chschema.ObservedViewStorage{StoredColumns: "`c` UInt64, `n` SimpleAggregateFunction(sum, UInt64)", Inner: &chschema.InnerStorage{
 			Columns: "`c` UInt64, `n` SimpleAggregateFunction(sum, UInt64)", Engine: "AggregatingMergeTree", OrderBy: "c", PrimaryKey: "c",

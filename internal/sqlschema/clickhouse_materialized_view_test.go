@@ -228,7 +228,7 @@ func TestRead_ClickHouseMaterializedViewInnerStorage_HappyPath(t *testing.T) {
 		},
 		{
 			name: "a column list with a comment and an index, after a refresh schedule",
-			sql: "CREATE MATERIALIZED VIEW mv REFRESH EVERY 5 HOUR (\n  c Int32 DEFAULT 1 COMMENT 'a, b)', -- the count\n  INDEX i (c) TYPE minmax\n) " +
+			sql: "CREATE MATERIALIZED VIEW mv REFRESH EVERY 5 HOUR (\n  c Int32 DEFAULT 1 COMMENT 'a, b)', -- the count\n  INDEX i (c) TYPE minmax,\n) " +
 				"engine MergeTree ORDER BY c AS SELECT count() AS c FROM src;",
 			want: chschema.InnerStorage{
 				Columns: "c Int32 DEFAULT 1 COMMENT 'a, b)', \n  INDEX i (c) TYPE minmax", Engine: "MergeTree", OrderBy: "c", PrimaryKey: "c",
@@ -259,6 +259,10 @@ func TestRead_ClickHouseMaterializedViewInnerStorage_FailurePath(t *testing.T) {
 		{"a second engine", "ENGINE = MergeTree ORDER BY c ENGINE = Log", `ClickHouse storage clause: "ENGINE = Log" does not belong after it.*`},
 		{"no engine", "ENGINE =", `ClickHouse storage clause: it names no engine.*`},
 		{"an empty column list", "() ENGINE = Memory", `the column list is empty.*`},
+		{"an empty element of a column list", "(c UInt64,, d UInt8) ENGINE = Memory", `the column list has an empty element.*`},
+		{"a comma alone", "(,) ENGINE = Memory", `the column list has an empty element.*`},
+		{"a primary key in a column list", "(c UInt64, PRIMARY KEY (c)) ENGINE = MergeTree", `the column list states PRIMARY KEY; state it after the engine.*`},
+		{"a primary key of a column", "(c UInt64 PRIMARY KEY) ENGINE = MergeTree", `the column list states PRIMARY KEY; state it after the engine.*`},
 		{"a column list alone", "(c UInt64)", `a column list is read only in front of ENGINE; .*`},
 		{"a column list in front of TO", "(c UInt64) TO dst", `a column list is read only in front of ENGINE; .*`},
 	}

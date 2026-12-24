@@ -15,6 +15,7 @@ import (
 	"ptah.run/dialect/clickhouse/chast"
 	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/dialect/clickhouse/internal/chsql"
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chengine"
 	"ptah.run/internal/dialectlexer"
@@ -484,6 +485,10 @@ func (t *sqlTokens) viewColumns(view string) (chschema.InnerStorage, error) {
 	}
 	if list == "" {
 		return refuse("the column list is empty")
+	}
+	list, err := chsql.ColumnList(list)
+	if err != nil {
+		return refuse(err.Error())
 	}
 	t.next() // )
 	t.skipWhitespace()

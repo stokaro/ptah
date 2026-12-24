@@ -30,7 +30,7 @@ func clickHouseViewReaderQuery(
 ) (dbtest.QueryResult, error) {
 	switch {
 	// The columns a view's query gives are the ones its statement below lists.
-	case strings.HasPrefix(query, "DESCRIBE TABLE ("):
+	case strings.HasPrefix(query, "DESCRIBE TABLE view("):
 		return dbtest.QueryResult{Columns: []string{"name", "type"}, Rows: [][]driver.Value{{"c", "UInt64"}}}, nil
 	case strings.Contains(query, "FROM system.columns"):
 		return dbtest.QueryResult{
