@@ -548,12 +548,12 @@ back; a failed non-transactional check keeps the revision dirty with all
 completed down statements recorded, so repair can finalize it after the
 database state is corrected.
 
-Without `--resume-from`, a rollback that already committed a statement is
-**refused** rather than recorded applied: recording it applied would sign off
-the migration over a schema whose objects the rollback already dropped. The
-error names every way out.
+Without `--resume-from`, a rollback that already committed a statement, or that
+stopped in one that may have committed a part of its work, is **refused** rather
+than recorded applied. The error names every way out.
 
-- `--resume-from <n>` — finish the rollback and remove the revision.
+- `--resume-from <n>` — finish the rollback and remove the revision. For a
+  statement whose outcome is unknown, inspect the database and add `--force`.
 - `--force` — record it applied, for when you restored by hand the schema the
   rollback had started to undo.
 - `ptah migrations set --version <previous>` — move the revision boundary when

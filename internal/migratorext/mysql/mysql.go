@@ -30,6 +30,7 @@ func MySQL() migratorext.Services {
 		Timeouts:        timeouts{statementVariable: "max_execution_time", statementValue: millis},
 		// With autocommit on, each statement of the procedure commits.
 		ProcedureCommits:  true,
+		Refusals:          refusals{},
 		ReadOnlyChecks:    true,
 		AutocommitControl: true,
 		// See [migratorext.Services.AlterRunsNoUserCode].
@@ -55,6 +56,7 @@ func MariaDB() migratorext.Services {
 		Timeouts:        timeouts{statementVariable: "max_statement_time", statementValue: seconds},
 		// With autocommit on, each statement of the procedure commits.
 		ProcedureCommits:  true,
+		Refusals:          refusals{},
 		ReadOnlyChecks:    true,
 		AutocommitControl: true,
 		// See [migratorext.Services.AlterRunsNoUserCode].

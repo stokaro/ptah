@@ -129,3 +129,60 @@ func TestRepeatableRollbackRepair_HappyPath(t *testing.T) {
 	c.Assert(repaircommand.RepeatableRollbackRepair(repaircommand.AtlasDirectory+repaircommand.AtlasTable), qt.Equals,
 		"'ptah migrations repair --repeatable <identity> --force --dir-format atlas --revision-format atlas'")
 }
+
+// TestFailedStatementEndings_HappyPath names one command for each answer the
+// operator can find in the database.
+func TestFailedStatementEndings_HappyPath(t *testing.T) {
+	const byHand = "if the statement did its work, or once you have finished it by hand, use "
+	tests := []struct {
+		name   string
+		failed repaircommand.FailedStatement
+		want   string
+	}{
+		{
+			name:   "a statement before the last",
+			failed: repaircommand.FailedStatement{Version: "1", Index: 2, Total: 3},
+			want: "if it kept nothing of statement 2, use 'ptah migrations repair --version 1 --resume-from 2' to run the " +
+				"statement again; " + byHand + "'ptah migrations repair --version 1 --resume-from 3'",
+		},
+		{
+			name:   "the last statement",
+			failed: repaircommand.FailedStatement{Version: "1", Index: 3, Total: 3},
+			want: "if it kept nothing of statement 3, use 'ptah migrations repair --version 1 --resume-from 3' to run the " +
+				"statement again; " + byHand + "'ptah migrations repair --version 1 --force'",
+		},
+		{
+			name: "an unknown outcome, in the Atlas table",
+			failed: repaircommand.FailedStatement{
+				Version: "1", Index: 1, Total: 2, Unknown: true, Selection: repaircommand.AtlasTable,
+			},
+			want: "if it kept nothing of statement 1, use 'ptah migrations repair --version 1 --resume-from 1 --force " +
+				"--revision-format atlas' to run the statement again; " + byHand +
+				"'ptah migrations repair --version 1 --resume-from 2 --force --revision-format atlas'",
+		},
+		{
+			name:   "the first statement of a changed file",
+			failed: repaircommand.FailedStatement{Version: "1", Index: 1, Total: 2, Changed: true},
+			want: "if it kept nothing of statement 1, use 'ptah migrations repair --version 1 --resume-from 1' to run the " +
+				"statement again; " + byHand + "'ptah migrations repair --version 1 --force'",
+		},
+		{
+			name:   "a later statement of a changed file",
+			failed: repaircommand.FailedStatement{Version: "1", Index: 2, Total: 3, Changed: true},
+			want: "finish what statement 2 left undone, run the rest of the file yourself, then use " +
+				"'ptah migrations repair --version 1 --force'",
+		},
+		{
+			name:   "a file that opens its own transactions",
+			failed: repaircommand.FailedStatement{Version: "1", Index: 1, Total: 2, Runner: repaircommand.GolangMigrate},
+			want: "finish what statement 1 left undone, run the rest of the file yourself, then use " +
+				"'ptah migrations repair --version 1 --force --runner golang-migrate'",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(test.failed.Endings(), qt.Equals, test.want)
+		})
+	}
+}

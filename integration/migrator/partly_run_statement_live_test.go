@@ -3,6 +3,7 @@
 package migrator_test
 
 import (
+	"strconv"
 	"testing"
 	"testing/fstest"
 
@@ -175,7 +176,8 @@ END;
 
 			retry := mig.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true})
 
-			c.Assert(retry, qt.ErrorMatches, `(?s).*statement 2 runs several statements outside a transaction, .*`)
+			c.Assert(retry, qt.ErrorMatches, `(?s).*statement 2 can commit part of its work before it fails, .*`+
+				`if it kept nothing of statement 2, use 'ptah migrations repair --version 1 --resume-from 2'.*`)
 			c.Assert(r.ledgerTotal(c), qt.Equals, int64(11))
 		})
 	}
@@ -246,14 +248,15 @@ func TestMigrateUpDoesNotRepeatACommittedPartInATransactionLive(t *testing.T) {
 
 			err := r.up(c, oneStatementMigration("", test.statement), migrator.MigrateUpOptions{AllowDirty: true})
 
-			c.Assert(err, qt.ErrorMatches, `(?s).*statement 1 runs several statements outside a transaction, .*`)
+			c.Assert(err, qt.ErrorMatches, `(?s).*statement 1 can commit part of its work before it fails, .*`)
 			c.Assert(r.ledgerTotal(c), qt.Equals, int64(10))
 		})
 	}
 }
 
 // A file that opens its own transactions and runs under tx-mode none runs a CALL
-// outside those transactions on its own: a retry does not repeat it, and the refusal names no resume from a statement.
+// outside those transactions on its own: a retry does not repeat it, and the
+// refusal names no resume from a statement.
 func TestMigrateUpDoesNotRepeatACallOutsideTheFilesTransactionsLive(t *testing.T) {
 	tests := []struct {
 		name string
@@ -284,8 +287,8 @@ func TestMigrateUpDoesNotRepeatACallOutsideTheFilesTransactionsLive(t *testing.T
 
 			err := mig.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true})
 
-			c.Assert(err, qt.ErrorMatches, `(?s).*runs several statements outside a transaction, .*`+
-				`then use 'ptah migrations repair --version 1 --force' once you have run the rest yourself.*`)
+			c.Assert(err, qt.ErrorMatches, `(?s).*can commit part of its work before it fails, .*`+
+				`'ptah migrations repair --version 1 --force --runner golang-migrate'.*`)
 			c.Assert(r.ledgerTotal(c), qt.Equals, test.kept)
 		})
 	}

@@ -8,6 +8,7 @@
 package repaircommand
 
 import (
+	"fmt"
 	"io/fs"
 	"strings"
 
@@ -208,4 +209,50 @@ func repeatableRepair(identity, flags string, selection Selection) string {
 // rest of the body ran, so the command carries --force.
 func Reconciled(version string, runner Runner, selection Selection) string {
 	return Repair(version, " --force", runner, selection)
+}
+
+// FailedStatement is the statement of an up file that a run stopped in, for a
+// revision row that cannot say what the database kept of it.
+type FailedStatement struct {
+	// Version is the migration's version as the revision names it.
+	Version string
+	// Index is the statement's 1-based place among the Total statements the run
+	// recorded.
+	Index, Total int
+	// Changed reports that the file holds another number of statements now, so
+	// a number the row recorded does not index into it. A resume from the first
+	// statement still runs the file as it is.
+	Changed bool
+	// Unknown reports that the outcome of the whole statement is unknown, so
+	// that a resume needs --force.
+	Unknown bool
+	// Runner is the runner the repair needs for the file. A file that opens its
+	// own transactions, which [GolangMigrate] runs, cannot be resumed.
+	Runner Runner
+	// Selection makes the commands read the same directory and table.
+	Selection Selection
+}
+
+// Endings returns the commands that end such a row, one for each answer the
+// operator can find in the database, as the last part of a sentence that asks
+// to inspect it. Only the operator can tell whether the statement has to run
+// again, so a refusal and a hint name both.
+func (s FailedStatement) Endings() string {
+	record := Reconciled(s.Version, s.Runner, s.Selection)
+	if s.Runner != DefaultRunner || s.Changed && s.Index > 1 {
+		return fmt.Sprintf("finish what statement %d left undone, run the rest of the file yourself, then use %s", s.Index, record)
+	}
+	force := ""
+	if s.Unknown {
+		force = " --force"
+	}
+	resume := func(from int) string {
+		return Repair(s.Version, fmt.Sprintf(" --resume-from %d%s", from, force), s.Runner, s.Selection)
+	}
+	rest := record
+	if s.Index < s.Total && !s.Changed {
+		rest = resume(s.Index + 1)
+	}
+	return fmt.Sprintf("if it kept nothing of statement %d, use %s to run the statement again; if the statement did its "+
+		"work, or once you have finished it by hand, use %s", s.Index, resume(s.Index), rest)
 }

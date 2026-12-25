@@ -33,6 +33,7 @@ func Services() migratorext.Services {
 		// A procedure holds a COMMIT of its own, or runs a schema statement,
 		// before which the server commits.
 		ProcedureCommits: true,
+		Refusals:         refusals{},
 		ReadOnlyChecks:   true,
 		// Measured on Oracle 23.26: the guarded CREATE of an existing table
 		// in another account's schema answers ORA-01031 to an account

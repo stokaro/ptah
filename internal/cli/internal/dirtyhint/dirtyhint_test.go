@@ -74,9 +74,10 @@ func TestRecovery(t *testing.T) {
 				Total:   3,
 				Error:   "the provider cannot tell whether the unit took effect: the server stopped answering",
 			},
-			want: "Whether statement 1 of 3 took effect is unknown, and nothing after it ran. Inspect the database and " +
-				"apply what is missing, then run 'ptah migrations repair --version 2 --force' to record " +
-				"the migration applied -- rerunning it could repeat the statement that committed.",
+			want: "Whether statement 1 of 3 took effect is unknown, and nothing after it ran. Inspect the database: if it " +
+				"kept nothing of statement 1, use 'ptah migrations repair --version 2 --resume-from 1 --force' to run the " +
+				"statement again; if the statement did its work, or once you have finished it by hand, use 'ptah " +
+				"migrations repair --version 2 --resume-from 2 --force'.",
 		},
 		{
 			name: "a statement was in flight",
@@ -86,9 +87,10 @@ func TestRecovery(t *testing.T) {
 				Total:   3,
 				Error:   "statement execution outcome is unknown after process interruption",
 			},
-			want: "Whether statement 1 of 3 took effect is unknown, and nothing after it ran. Inspect the database and " +
-				"apply what is missing, then run 'ptah migrations repair --version 2 --force' to record " +
-				"the migration applied -- rerunning it could repeat the statement that committed.",
+			want: "Whether statement 1 of 3 took effect is unknown, and nothing after it ran. Inspect the database: if it " +
+				"kept nothing of statement 1, use 'ptah migrations repair --version 2 --resume-from 1 --force' to run the " +
+				"statement again; if the statement did its work, or once you have finished it by hand, use 'ptah " +
+				"migrations repair --version 2 --resume-from 2 --force'.",
 		},
 		{
 			name: "a rollback left statements in place that no count describes",
@@ -128,10 +130,11 @@ func TestRecovery(t *testing.T) {
 				Error:     "statement execution outcome is unknown after process interruption",
 			},
 			want: "Whether down statement 1 of 3 took effect is unknown, and nothing after it ran. Inspect the " +
-				"database, then run 'ptah migrations repair --version 2 --force' to record the " +
-				"migration applied if you restored what the rollback reverted, or 'ptah migrations " +
-				"set --version <previous>' (version 0 where this is the oldest migration in the " +
-				"directory) if you finished the rollback by hand.",
+				"database: if it kept nothing of statement 1, run 'ptah migrations repair --version 2 --resume-from 1 " +
+				"--force' to run the statement again and finish the rollback; if the statement did its work, or once you " +
+				"have finished it by hand, run 'ptah migrations repair --version 2 --resume-from 2 --force' to run the " +
+				"remaining down statements; if you restored what the rollback reverted, run 'ptah migrations repair " +
+				"--version 2 --force' to record the migration applied.",
 		},
 		{
 			name: "a statement was in flight after two committed",
@@ -141,9 +144,10 @@ func TestRecovery(t *testing.T) {
 				Total:   3,
 				Error:   "statement execution outcome is unknown after process interruption",
 			},
-			want: "Whether statement 3 of 3 took effect is unknown, and nothing after it ran. Inspect the database and " +
-				"apply what is missing, then run 'ptah migrations repair --version 2 --force' to record " +
-				"the migration applied -- rerunning it could repeat the statement that committed.",
+			want: "Whether statement 3 of 3 took effect is unknown, and nothing after it ran. Inspect the database: if it " +
+				"kept nothing of statement 3, use 'ptah migrations repair --version 2 --resume-from 3 --force' to run the " +
+				"statement again; if the statement did its work, or once you have finished it by hand, use 'ptah " +
+				"migrations repair --version 2 --force'.",
 		},
 		{
 			name:     "no statement ran",
@@ -281,9 +285,9 @@ func TestRecovery(t *testing.T) {
 				Total:   3,
 				Error:   "statement execution outcome is unknown after process interruption",
 			},
-			want: "Whether statement 2 of 3 took effect is unknown, and nothing after it ran. Inspect the database and apply what is " +
-				"missing, then run 'ptah migrations repair --version 2 --force --runner golang-migrate' to " +
-				"record the migration applied -- rerunning it could repeat the statement that committed.",
+			want: "Whether statement 2 of 3 took effect is unknown, and nothing after it ran. Inspect the database: " +
+				"finish what statement 2 left undone, run the rest of the file yourself, then use 'ptah migrations " +
+				"repair --version 2 --force --runner golang-migrate'.",
 		},
 	}
 
@@ -382,69 +386,78 @@ func TestRecoveryReadsTheDownFileStatementCount(t *testing.T) {
 	}
 }
 
-// TestRecoveryReadsAStatementThatRunsSeveral names neither a run from the
-// failed statement nor a resume after it on its own when that statement runs
-// several statements outside a transaction: some of them may have committed,
-// so the operator finishes it first. The hint of a body that opens its own
-// transactions names no resume, because nothing resumes it from a statement.
-func TestRecoveryReadsAStatementThatRunsSeveral(t *testing.T) {
+// TestRecoveryReadsAStatementThatCommitsAPart names a command for each answer
+// the operator can find in the database when the failed statement can commit a
+// part of its work: one that runs the statement again and one that goes on
+// after it. The hint of a body that opens its own transactions, or whose count
+// of statements changed, names no resume that body refuses.
+func TestRecoveryReadsAStatementThatCommitsAPart(t *testing.T) {
+	four := 4
+	const reason = "which can commit part of its work before it fails, so the database may have kept some of it. " +
+		"Inspect the database: "
 	tests := []struct {
 		name            string
 		direction       migrator.MigrationDirection
 		applied         int
 		ownTransactions bool
+		fileStatements  *int
 		want            string
 	}{
 		{
 			name: "a statement before the last", direction: migrator.MigrationDirectionUp, applied: 1,
-			want: "This migration failed in statement 2 of 3, which runs several statements outside a transaction, " +
-				"so some of them may have committed. Inspect the database and finish what statement 2 left undone, " +
-				"then run 'ptah migrations repair --version 1 --resume-from 3' to run the rest, or " +
-				"'ptah migrations repair --version 1 --force' once you have run them yourself.",
+			want: "This migration failed in statement 2 of 3, " + reason + "if it kept nothing of statement 2, use " +
+				"'ptah migrations repair --version 1 --resume-from 2' to run the statement again; if the statement did " +
+				"its work, or once you have finished it by hand, use 'ptah migrations repair --version 1 --resume-from 3'.",
 		},
 		{
 			name: "the first statement", direction: migrator.MigrationDirectionUp, applied: 0,
-			want: "This migration failed in statement 1 of 3, which runs several statements outside a transaction, " +
-				"so some of them may have committed. Inspect the database and finish what statement 1 left undone, " +
-				"then run 'ptah migrations repair --version 1 --resume-from 2' to run the rest, or " +
-				"'ptah migrations repair --version 1 --force' once you have run them yourself.",
+			want: "This migration failed in statement 1 of 3, " + reason + "if it kept nothing of statement 1, use " +
+				"'ptah migrations repair --version 1 --resume-from 1' to run the statement again; if the statement did " +
+				"its work, or once you have finished it by hand, use 'ptah migrations repair --version 1 --resume-from 2'.",
+		},
+		{
+			name: "the first statement of a file that has more statements now", direction: migrator.MigrationDirectionUp,
+			applied: 0, fileStatements: &four,
+			want: "This migration failed in statement 1 of 3, " + reason + "if it kept nothing of statement 1, use " +
+				"'ptah migrations repair --version 1 --resume-from 1' to run the statement again; if the statement did " +
+				"its work, or once you have finished it by hand, use 'ptah migrations repair --version 1 --force'.",
 		},
 		{
 			name: "the last statement", direction: migrator.MigrationDirectionUp, applied: 2,
-			want: "This migration failed in statement 3 of 3, which runs several statements outside a transaction, " +
-				"so some of them may have committed. Inspect the database and finish what statement 3 left undone, " +
-				"then run 'ptah migrations repair --version 1 --force' to record the migration applied.",
+			want: "This migration failed in statement 3 of 3, " + reason + "if it kept nothing of statement 3, use " +
+				"'ptah migrations repair --version 1 --resume-from 3' to run the statement again; if the statement did " +
+				"its work, or once you have finished it by hand, use 'ptah migrations repair --version 1 --force'.",
 		},
 		{
 			name: "a down statement before the last", direction: migrator.MigrationDirectionDown, applied: 1,
-			want: "This rollback failed in down statement 2 of 3, which runs several statements outside a " +
-				"transaction, so some of them may have committed. Inspect the database and finish what statement 2 " +
-				"left undone, then run 'ptah migrations repair --version 1 --resume-from 3' to run the remaining " +
-				"down statements and remove the revision.",
+			want: "This rollback failed in down statement 2 of 3, " + reason + "if it kept nothing of statement 2, run " +
+				"'ptah migrations repair --version 1 --resume-from 2' to run the statement again and finish the " +
+				"rollback; if the statement did its work, or once you have finished it by hand, run 'ptah migrations " +
+				"repair --version 1 --resume-from 3' to run the remaining down statements; if you restored what the " +
+				"rollback reverted, run 'ptah migrations repair --version 1 --force' to record the migration applied.",
 		},
 		{
 			name: "the last down statement", direction: migrator.MigrationDirectionDown, applied: 2,
-			want: "This rollback failed in down statement 3 of 3, which runs several statements outside a " +
-				"transaction, so some of them may have committed. Inspect the database and finish what statement 3 " +
-				"left undone, then run 'ptah migrations set --version <previous>' (version 0 where this is the oldest " +
-				"migration in the directory) to move the boundary back.",
+			want: "This rollback failed in down statement 3 of 3, " + reason + "if it kept nothing of statement 3, run " +
+				"'ptah migrations repair --version 1 --resume-from 3' to run the statement again and finish the " +
+				"rollback; if the statement did its work, or once you have finished it by hand, run 'ptah migrations " +
+				"set --version <previous>' (version 0 where this is the oldest migration in the directory); if you " +
+				"restored what the rollback reverted, run 'ptah migrations repair --version 1 --force' to record the " +
+				"migration applied.",
 		},
 		{
 			name: "a body that opens its own transactions", direction: migrator.MigrationDirectionUp, applied: 1,
 			ownTransactions: true,
-			want: "This migration failed in statement 2 of 3, which runs several statements outside a transaction, " +
-				"so some of them may have committed. Inspect the database and finish what statement 2 left undone, " +
-				"then run 'ptah migrations repair --version 1 --force --runner golang-migrate' once you have run " +
-				"the rest yourself.",
+			want: "This migration failed in statement 2 of 3, " + reason + "finish what statement 2 left undone, run the " +
+				"rest of the file yourself, then use 'ptah migrations repair --version 1 --force --runner golang-migrate'.",
 		},
 		{
 			name: "a down body that opens its own transactions", direction: migrator.MigrationDirectionDown, applied: 1,
 			ownTransactions: true,
-			want: "This rollback failed in down statement 2 of 3, which runs several statements outside a " +
-				"transaction, so some of them may have committed. Inspect the database and finish what statement 2 " +
-				"left undone, then run 'ptah migrations set --version <previous>' (version 0 " +
-				"where this is the oldest migration in the directory) to move the boundary back once you have run " +
-				"the rest yourself.",
+			want: "This rollback failed in down statement 2 of 3, " + reason + "if you finished the rollback by hand, " +
+				"run 'ptah migrations set --version <previous>' (version 0 where this is the oldest migration in the " +
+				"directory); if you restored what the rollback reverted, run 'ptah migrations repair --version 1 --force " +
+				"--runner golang-migrate' to record the migration applied.",
 		},
 	}
 	for _, test := range tests {
@@ -452,13 +465,14 @@ func TestRecoveryReadsAStatementThatRunsSeveral(t *testing.T) {
 			c := qt.New(t)
 			revision := migrator.MigrationRevision{
 				Version: 1, Applied: test.applied, Total: 3, Direction: test.direction, Dirty: true,
-				Error: "mssql: Invalid object name (the statement ran outside a transaction and may have " +
-					"committed part of its work)",
+				Error: "mssql: Invalid object name",
 			}
 
 			got := dirtyhint.Recovery(dirtyhint.Revision{
 				Revision:        &revision,
 				OwnTransactions: test.ownTransactions,
+				FileStatements:  test.fileStatements,
+				CommittedPart:   true,
 			})
 
 			c.Assert(got, qt.Equals, test.want)

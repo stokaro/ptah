@@ -4944,8 +4944,9 @@ cleanup never authorizes replay.
 
 Native repair uses the same direction, committed-prefix, and unknown-outcome
 checks as SQL-backed repair. A forced metadata repair replaces the exact record;
-a resumed rollback deletes it only after completing its down body. Force does
-not authorize resuming a statement with an unknown outcome. Checksum
+a resumed rollback deletes it only after completing its down body. A resume over
+a statement with an unknown outcome requires force, which says that the operator
+inspected the database. Checksum
 reconciliation reads the history and computes the shared projection inside a
 data transaction, then compares each complete prior record before replacing its
 checksum. A failed batch rolls back every checksum change; a lost commit reply
@@ -4966,7 +4967,8 @@ An existing Atlas row changes only its type during set; its stored diagnostics
 and progress remain intact. Independent SQLite process tests cover shared
 SQL/provider storage, baseline, apply and rollback, external-write conflicts,
 and uncertain set commits. Atlas repair also resumes SQL-written committed
-prefixes and refuses changed prefixes or unknown statement outcomes. Checksum
+prefixes and refuses changed prefixes, and unknown statement outcomes without
+force. Checksum
 reconciliation retains atomic batches and uncertainty across lost commit replies.
 A process-death check verifies recovery after committed DDL without its receipt.
 Official-engine storage qualification remains required under #4204.

@@ -173,20 +173,6 @@ func (r MigrationRevision) RollbackLeftUnknown() bool {
 	return r.Error == rollbackLeftUnknownError
 }
 
-// MayHaveCommittedPart reports whether the failed statement of a dirty revision
-// may have committed part of its work: it ran outside a transaction, and it is
-// one that can commit before it fails, such as a BEGIN ... END block on SQL
-// Server, a CALL on PostgreSQL, MySQL, MariaDB and Oracle, or an Oracle block
-// that runs a schema statement. The run that failed records it, so the answer
-// does not depend on what the file or the transaction mode says now.
-//
-// Running the statement again can repeat what committed, and resuming after it
-// can skip what did not, so `ptah migrations up --allow-dirty` refuses such a
-// revision. The failed statement is the one after [MigrationRevision.Applied].
-func (r MigrationRevision) MayHaveCommittedPart() bool {
-	return r.Dirty && strings.HasSuffix(r.Error, committedPartNote)
-}
-
 // unknownOutcomeRecorded reports whether a row's error says the row cannot tell
 // how far the migration got, in either of the two ways it can say so.
 func unknownOutcomeRecorded(recorded string) bool {
@@ -358,7 +344,10 @@ type RepairMigrationOptions struct {
 	// the operator has run or reconciled its missing SQL. It also permits repair
 	// when no revision row exists or the row is not dirty. It does not relax
 	// the PostgreSQL unusable-index refusal;
-	// [Migrator.RepairMigration] says why.
+	// [Migrator.RepairMigration] says why. With ResumeFrom it also lets a
+	// resume start over a statement whose outcome is unknown
+	// ([MigrationRevision.StatementOutcomeUnknown]), which the operator settles
+	// by inspecting the database.
 	Force bool
 	// ResumeFrom, when positive, is the 1-based statement index the repair
 	// resumes execution from, in the direction the dirty row recorded: up
@@ -1772,6 +1761,8 @@ type upRetryPlan struct {
 	// layouts match it, so a retry that committed further statements after the
 	// read is not run again from where this run read it.
 	readApplied int
+	// readTotal is the statement count that row recorded.
+	readTotal int
 	// readChecksum is the checksum of that row as this run read it in the
 	// native layout, and empty when the row had none.
 	readChecksum string
@@ -1780,7 +1771,7 @@ type upRetryPlan struct {
 	// clears, so the Atlas rewrite matches a row that still carries one.
 	readError bool
 	// committedPart says the failed statement of that row may have committed
-	// part of its work ([MigrationRevision.MayHaveCommittedPart]).
+	// part of its work ([Migrator.RevisionMayHaveCommittedPart]).
 	committedPart bool
 	// resumeFrom is the 1-based index of the first statement this attempt runs.
 	// Everything below it was committed by the earlier attempt.
@@ -1842,9 +1833,10 @@ func (m *Migrator) planUpRetry(ctx context.Context, migration *Migration) (upRet
 		reuseRevision: true,
 		readState:     encodeRevisionState(revision.State, revision.Direction),
 		readApplied:   revision.Applied,
+		readTotal:     revision.Total,
 		readChecksum:  revision.Checksum,
 		readError:     revision.Error != "",
-		committedPart: revision.MayHaveCommittedPart(),
+		committedPart: m.RevisionMayHaveCommittedPart(*revision),
 		resumeFrom:    resumeFrom,
 	}, nil
 }
@@ -1883,7 +1875,10 @@ func resumeStatementFor(
 	}
 	if inFlightOutcomeUnknown(revision.Error) {
 		return 0, &unknownOutcomeError{
-			version: revision.VersionLabel(), statement: revision.Applied + 1, runner: runner, selection: selection,
+			failed: repaircommand.FailedStatement{
+				Version: revision.VersionLabel(), Index: revision.Applied + 1, Total: revision.Total,
+				Changed: revision.Total != total, Unknown: true, Runner: runner, Selection: selection,
+			},
 			surface: surface,
 		}
 	}
@@ -2760,7 +2755,7 @@ func (m *Migrator) failMigrationRevisionWithMode(
 		statement:   stmt,
 		failedIndex: failedIndex,
 
-		committedPart: m.failedStatementCommitsPart(failure, txMode),
+		remains: m.failedStatementRemains(failure, txMode),
 	}
 	if handled, err := m.failProviderRevision(recordCtx, failed, applied, txMode); handled {
 		return err
@@ -2780,9 +2775,8 @@ type failedRevision struct {
 	total       int
 	statement   string
 	failedIndex int
-	// committedPart says the failed statement may have committed part of its
-	// work ([Migrator.failedStatementCommitsPart]).
-	committedPart bool
+	// remains says what the failed statement left in the database.
+	remains statementRemains
 }
 
 // failedRevisionStatement is the statement that records failed with applied
@@ -2815,16 +2809,13 @@ func (m *Migrator) failedRevisionStatement(failed failedRevision, applied int) (
 
 // errorText is what the row records as the failure, spelled by text for the
 // revision format, unless the row has to say that no count describes what
-// stayed. It ends with [committedPartNote] where the failed statement may have
-// committed part of its work.
+// stayed. It ends with a note where the failed statement is one that can commit
+// a part of its work ([statementRemains]).
 func (r failedRevision) errorText(text func(error) string) string {
 	if _, unknown := errors.AsType[*rollbackLeftUnknownFailure](r.failure); unknown {
 		return rollbackLeftUnknownError
 	}
-	if r.committedPart {
-		return text(r.failure) + committedPartNote
-	}
-	return text(r.failure)
+	return text(r.failure) + r.remains.note()
 }
 
 // failureText is the whole message of failure, as the native layout records it.
@@ -2880,10 +2871,14 @@ func preservesProgressWitnessUnknownOutcome(
 // failureLeftNothing reports whether failure proves that statement, which ran
 // in a file transaction of the MySQL family, changed nothing. A row change is
 // undone with the transaction, whose tables file mode checked. For any other
-// statement only the server's own error is proof: a refusal of the text, or of
-// a statement the engine runs whole
-// ([ptah.run/internal/migratorext.WholeStatements]).
+// statement only the server's own error is proof: a refusal of the text or of
+// the procedure it calls, or a refusal of a statement the engine runs whole
+// ([ptah.run/internal/migratorext.Refusals],
+// [ptah.run/internal/migratorext.WholeStatements]).
 func failureLeftNothing(statement, dialect string, failure error) bool {
+	if marked, ok := errors.AsType[*markedStatementError](failure); ok && marked.ranNothing {
+		return true
+	}
 	tokens := significantSQLTokens(statement, dialect)
 	if len(tokens) == 0 {
 		return false
@@ -2934,9 +2929,13 @@ func preservesUnknownStatementOutcome(ctx context.Context, failure error, txMode
 // connection while ALTER TABLE ... ADD INDEX ran: the client got
 // `transport/Unavailable ... error reading from server: EOF`, and the server
 // built the index all the same.
+//
+// ranNothing records that the server refused, before it ran any of it, a
+// statement that can commit a part of its work ([migratorext.Refusals]).
 type markedStatementError struct {
 	err            error
 	outcomeUnknown bool
+	ranNothing     bool
 }
 
 func (e *markedStatementError) Error() string { return e.err.Error() }
@@ -3964,10 +3963,13 @@ func (m *Migrator) validateRepairMigrationSQL(
 		return ownTransactionRun{}, err
 	}
 	committedProgress := revision != nil && revision.Dirty && revision.Applied > 0
-	if opts.ResumeFrom <= 0 && txMode != MigrationTxModeNone && !committedProgress {
-		return ownTransactionRun{}, nil
-	}
+	readsBody := opts.ResumeFrom > 0 || txMode == MigrationTxModeNone || committedProgress
 	own, err := m.ownTransactionMode(migration, txMode, direction)
+	if !readsBody {
+		// What is wrong with the body does not stop a repair that reads none of
+		// it. A refusal still has to say whether the body can be resumed.
+		return own, nil
+	}
 	if err != nil {
 		return ownTransactionRun{}, fmt.Errorf("migration %d cannot be repaired safely: %w", m.versionText(migration.Version), err)
 	}
@@ -3994,9 +3996,11 @@ func (m *Migrator) validateRepairMigrationSQL(
 // transaction, which is how every file runs where the engine has none to give
 // ([Migrator.effectiveTxMode]), each statement or query unit is marked in
 // flight before it runs and counted after, so a body that ran leaves a mark or
-// a count.
-func revisionProvesNothingRan(revision *MigrationRevision) bool {
-	return revision != nil && revision.Dirty && isZeroProgressUpFailure(*revision)
+// a count. The exception is a first statement that can commit a part of its
+// work before it fails ([Migrator.RevisionMayHaveCommittedPart]).
+func (m *Migrator) revisionProvesNothingRan(revision *MigrationRevision) bool {
+	return revision != nil && revision.Dirty && isZeroProgressUpFailure(*revision) &&
+		!m.RevisionMayHaveCommittedPart(*revision)
 }
 
 func (m *Migrator) repairUpMigration(
@@ -4023,7 +4027,7 @@ func (m *Migrator) repairUpMigration(
 	// What is left here would be recorded applied without running. Require an
 	// explicit force for an incomplete body, after the operator has reconciled
 	// its SQL by hand.
-	if revisionProvesNothingRan(revision) && !opts.Force {
+	if m.revisionProvesNothingRan(revision) && !opts.Force {
 		return &RepairNothingAppliedError{Version: migration.Version, versionLabel: m.versionText(migration.Version).label}
 	}
 	if revision != nil && revision.Dirty && revision.Applied < revision.Total && !opts.Force {
@@ -4031,10 +4035,10 @@ func (m *Migrator) repairUpMigration(
 			return unknownUnitRepairError(migration, revision)
 		}
 		if revision.StatementOutcomeUnknown() {
-			return fmt.Errorf(
-				"migration %d has an unknown statement outcome; repair without --resume-from would record unverified SQL as applied without running it: inspect the database and rerun with --force only after reconciling the migration yourself",
-				m.versionText(migration.Version),
-			)
+			return unknownOutcomeRepairError(migration, revision, own)
+		}
+		if m.RevisionMayHaveCommittedPart(*revision) {
+			return partlyCommittedRepairError(migration, revision, own)
 		}
 		if !own.blocks.Empty() {
 			return ownTransactionsUpRepairError(migration, revision)
@@ -4085,6 +4089,7 @@ func (m *Migrator) repairCompletedUpMigration(
 			migration,
 			MigrationDirectionUp,
 			revision.Total+1,
+			revision.Total,
 			own,
 		); err != nil {
 			return err
@@ -4102,8 +4107,11 @@ func (m *Migrator) resumeUpMigrationFrom(
 	revision *MigrationRevision,
 	opts RepairMigrationOptions,
 ) error {
-	if err := refuseUnknownStatementOutcomeResume(migration, revision, opts.ResumeFrom); err != nil {
-		return err
+	if revision != nil {
+		flags := upRepairFlags("--force ", revision.Applied+1, revision.Total, ownTransactionRun{})
+		if err := refuseUnknownStatementOutcomeResume(migration, revision, opts, flags); err != nil {
+			return err
+		}
 	}
 	if err := m.refuseUpResumeOverRecordedRollback(migration, revision, opts); err != nil {
 		return err
@@ -4117,16 +4125,21 @@ func (m *Migrator) resumeUpMigrationFrom(
 }
 
 // refuseUnknownStatementOutcomeResume refuses a --resume-from over a revision
-// whose last statement was interrupted before its outcome could be recorded.
-// Resuming would either repeat SQL that already committed or skip SQL that
-// never ran, and the row cannot say which. A unit of a native format is the
-// exception, resumed from itself; see [resumesUnknownUnit].
-func refuseUnknownStatementOutcomeResume(migration *Migration, revision *MigrationRevision, resumeFrom int) error {
-	if revision == nil || !revision.StatementOutcomeUnknown() {
+// whose last statement has an unknown outcome. Resuming would either repeat SQL
+// that already committed or skip SQL that never ran, and the row cannot say
+// which. The operator who looked at the database can, and says so with --force
+// beside the statement to resume from. A unit of a native format is resumed
+// from itself; see [resumesUnknownUnit]. A transaction whose rollback left some
+// statements in place has no statement to resume from, forced or not. flags
+// words the flags of the repairs that end the row.
+func refuseUnknownStatementOutcomeResume(
+	migration *Migration, revision *MigrationRevision, opts RepairMigrationOptions, flags string,
+) error {
+	if !revision.StatementOutcomeUnknown() {
 		return nil
 	}
 	if resumesUnknownUnit(migration, revision) {
-		return refuseResumeAwayFromUnknownUnit(migration, revision, resumeFrom)
+		return refuseResumeAwayFromUnknownUnit(migration, revision, opts.ResumeFrom)
 	}
 	if revision.RollbackLeftUnknown() {
 		return fmt.Errorf(
@@ -4135,10 +4148,33 @@ func refuseUnknownStatementOutcomeResume(migration *Migration, revision *Migrati
 			migration.versionText(),
 		)
 	}
+	if opts.Force {
+		return nil
+	}
 	return fmt.Errorf(
-		"migration %d has an unknown statement outcome for %q; inspect the database before repair and omit --resume-from to avoid repeating committed SQL",
-		migration.versionText(),
-		revision.ErrorStatement,
+		"migration %d has an unknown outcome for statement %d of %d, %q, so a resume could repeat it or skip it; "+
+			"inspect the database, then rerun with %s",
+		migration.versionText(), revision.Applied+1, revision.Total, revision.ErrorStatement, flags,
+	)
+}
+
+// unknownOutcomeRepairError refuses to record applied, with neither --force nor
+// a statement to resume from, a file that stopped in a statement of unknown
+// outcome, or whose transaction left some statements in place.
+func unknownOutcomeRepairError(migration *Migration, revision *MigrationRevision, own ownTransactionRun) error {
+	if revision.RollbackLeftUnknown() {
+		return fmt.Errorf(
+			"migration %d stopped and the rollback of its transaction left some statements in place and undid others; "+
+				"repair would record unverified SQL as applied without running it: inspect the database, apply what is "+
+				"missing, then rerun with --force",
+			migration.versionText(),
+		)
+	}
+	failed := revision.Applied + 1
+	return fmt.Errorf(
+		"migration %d has an unknown outcome for statement %d of %d; repair without --resume-from would record "+
+			"unverified SQL as applied without running it: inspect the database, then rerun with %s",
+		migration.versionText(), failed, revision.Total, upRepairFlags("--force ", failed, revision.Total, own),
 	)
 }
 
@@ -4199,7 +4235,11 @@ func (m *Migrator) resumeMigrationDirectionOnSession(
 			return m.restoreTimeoutsAfterFailure(ctx, migration.Version, restoreTimeouts, err)
 		}
 	}
-	if err := m.resumeStatementsOnSession(boundedCtx, migration, statements, resumeFrom, direction); err != nil {
+	ran := 0
+	if revision != nil {
+		ran = revision.Applied
+	}
+	if err := m.resumeStatementsOnSession(boundedCtx, migration, statements, resumeFrom, ran, direction); err != nil {
 		return m.restoreTimeoutsAfterFailure(ctx, migration.Version, restoreTimeouts, err)
 	}
 	return m.restoreTimeouts(ctx, migration.Version, restoreTimeouts)
@@ -4207,7 +4247,7 @@ func (m *Migrator) resumeMigrationDirectionOnSession(
 
 // resumeStatementsOnSession runs a migration's statements from resumeFrom on,
 // each outside a transaction, after replaying the session state the committed
-// prefix set.
+// prefix set, of which a run finished the first ran statements.
 func (m *Migrator) resumeStatementsOnSession(
 	ctx context.Context,
 	migration *Migration,
@@ -4223,7 +4263,6 @@ func (m *Migrator) resumeStatementsOnSession(
 	if direction == MigrationDirectionDown {
 		operation = "rollback"
 	}
-	startedAt := time.Now()
 	for i := resumeFrom - 1; i < len(statements); i++ {
 		stmt := strings.TrimSpace(statements[i])
 		if stmt == "" {

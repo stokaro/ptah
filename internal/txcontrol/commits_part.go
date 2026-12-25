@@ -22,30 +22,34 @@ import (
 //     own (migratorext.Services.ProcedureCommits). MySQL and MariaDB commit
 //     each statement of the procedure, and a PostgreSQL or Oracle procedure may
 //     hold a COMMIT. The procedure's body is not in the migration, so it is not
-//     read;
-//   - on the same engines, a DO whose block holds a COMMIT or a CALL;
-//   - an anonymous PL/SQL block that runs a schema statement, before which
-//     Oracle commits, or SQL that Ptah cannot read ([UnreadDynamicSQL]). A
-//     routine that a block calls is not read.
+//     read. A few of Oracle's own packages are known to change nothing;
+//   - a DO whose block holds a COMMIT or a CALL, where the engine's services say
+//     that it can (migratorext.Services.DoBlockCommits);
+//   - an anonymous PL/SQL block that calls a routine, or that can fail after it
+//     committed rows or ran a schema statement. A function that an expression of
+//     the block calls is not read;
+//   - an INSERT or an UPDATE with OR FAIL, which only SQLite has and which keeps
+//     the rows before the one that broke a constraint.
 func CommitsPart(statement, dialect string) bool {
 	if sqlserverbatch.Reads(dialect) {
 		read, err := sqlserverbatch.Read(statement)
 		return err != nil || sqlserverbatch.RunsSeveral(read)
 	}
-	if !builtin.Lookup(dialect).ProcedureCommits {
-		return false
-	}
 	options := dialectlexer.Options(dialect)
 	tokens := significantTokens(statement, options)
-	switch {
-	case len(tokens) == 0:
+	if len(tokens) == 0 {
 		return false
+	}
+	services := builtin.Lookup(dialect)
+	switch {
 	case tokens[0].MatchIdentifierValue("CALL"):
-		return true
+		return services.ProcedureCommits && !callsHarmlessRoutine(tokens, dialect)
 	case tokens[0].MatchIdentifierValue("DO"):
-		return commitsInDo.MatchString(statement)
+		return services.DoBlockCommits && commitsInDo.MatchString(statement)
+	case HasBlocks(dialect):
+		return blockCommitsPart(statement, options)
 	default:
-		return HasBlocks(dialect) && blockCommitsPart(statement, options)
+		return keepsRowsOnFailure(tokens)
 	}
 }
 
@@ -54,35 +58,39 @@ func CommitsPart(statement, dialect string) bool {
 // would have been safe, which is the direction to err in.
 var commitsInDo = regexp.MustCompile(`(?i)\b(COMMIT|CALL)\b`)
 
-// blockCommitsPart is [CommitsPart] for a statement of a PL/SQL dialect.
-func blockCommitsPart(statement string, options lexer.Options) bool {
-	tokens := significantTokens(statement, options)
-	if !anonymousBlock(tokens) {
+// callsHarmlessRoutine reports a CALL of a PL/SQL routine that keeps nothing a
+// second call would repeat (see [routineEffect]).
+func callsHarmlessRoutine(tokens []lexer.Token, dialect string) bool {
+	if !HasBlocks(dialect) {
 		return false
 	}
-	if unreadDynamicSQL(statement, options) != "" {
-		return true
-	}
-	for i := 0; i+2 < len(tokens); i++ {
-		if tokens[i].MatchIdentifierValue("EXECUTE") && tokens[i+1].MatchIdentifierValue("IMMEDIATE") &&
-			runCommits(executedText(tokens[i+2:], options).text, options) {
-			return true
-		}
-	}
-	return false
+	name, ok := calledRoutine(tokens[1:])
+	return ok && routineEffect(name) != effectUnknown
 }
 
-// runCommits reports whether text, which an EXECUTE IMMEDIATE runs, commits
-// what ran before it: any statement but one that reads or writes rows or sets
-// the session.
-func runCommits(text string, options lexer.Options) bool {
-	tokens := significantTokens(text, options)
-	switch {
-	case len(tokens) == 0, matchesAny(tokens[0], "INSERT", "UPDATE", "DELETE", "MERGE", "SELECT", "WITH", "LOCK", "SET"):
-		return false
-	case anonymousBlock(tokens):
-		return blockCommitsPart(text, options)
-	default:
-		return len(tokens) < 2 || !tokens[0].MatchIdentifierValue("ALTER") || !tokens[1].MatchIdentifierValue("SESSION")
+// keepsRowsOnFailure reports a statement that writes rows with OR FAIL. A VALUES
+// list of one row has no row before the one that fails.
+func keepsRowsOnFailure(tokens []lexer.Token) bool {
+	fails := false
+	lists, values, query := 0, false, false
+	depth := 0
+	for i, token := range tokens {
+		switch {
+		case token.MatchOperatorValue("("):
+			if depth == 0 && values {
+				lists++
+			}
+			depth++
+		case token.MatchOperatorValue(")"):
+			depth--
+		case depth > 0:
+		case token.MatchIdentifierValue("FAIL"):
+			fails = fails || i > 1 && tokens[i-1].MatchIdentifierValue("OR") && matchesAny(tokens[i-2], "INSERT", "UPDATE")
+		case token.MatchIdentifierValue("VALUES"):
+			values = true
+		case matchesAny(token, "SELECT", "UPDATE"):
+			query = true
+		}
 	}
+	return fails && (query || lists != 1)
 }

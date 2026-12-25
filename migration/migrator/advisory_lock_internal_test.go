@@ -138,7 +138,7 @@ func TestResumeStatementsOnSession_StopsWhenTheLockIsLost(t *testing.T) {
 	m := NewMigrator(conn, nil)
 	migration := CreateMigrationFromSQL(1, "a", "CREATE TABLE a (id INTEGER);", "DROP TABLE a;")
 
-	err := m.resumeStatementsOnSession(lostLockContext, migration, []string{"CREATE TABLE a (id INTEGER)"}, 1,
+	err := m.resumeStatementsOnSession(lostLockContext, migration, []string{"CREATE TABLE a (id INTEGER)"}, 1, 0,
 		MigrationDirectionUp)
 
 	c.Assert(err, qt.ErrorIs, error(lostMigrationLock))

@@ -58,6 +58,7 @@ func (m *Migrator) rollbackEvidence(
 		Unanswered:         unanswered,
 		SessionKnown:       pinned,
 		OutsideTransaction: outside,
+		Failure:            cause,
 	}
 }
 

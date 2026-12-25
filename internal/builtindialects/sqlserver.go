@@ -619,7 +619,7 @@ END`,
 		FirstRow:           "top",
 		RowLock:            "table-hint",
 		Update:             updateRevision,
-		Respell:  respellRevision(),
+		Respell:            respellRevision(),
 		UpsertTag: "MERGE {table} AS target USING (SELECT ? AS tag, ? AS version, ? AS recorded_at) AS source" +
 			" ON target.tag = source.tag" +
 			" WHEN MATCHED THEN UPDATE SET version = source.version, recorded_at = source.recorded_at" +

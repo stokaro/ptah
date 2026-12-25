@@ -409,6 +409,7 @@ func withDirtyRevisionHint(
 		Revision:        &dirty.Revision,
 		OwnTransactions: plan.RevisionBodyOpensOwnTransactions(dirty.Revision),
 		FileStatements:  dirtyhint.FileStatements(plan, dirty.Revision),
+		CommittedPart:   plan.RevisionMayHaveCommittedPart(dirty.Revision),
 		Selection:       reading.Selection(),
 		Surface:         clisurface.From(ctx),
 	}))

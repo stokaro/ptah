@@ -2,6 +2,7 @@ package migrator
 
 import (
 	"fmt"
+	"regexp"
 
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/revisiontext"
@@ -46,6 +47,12 @@ func shortenedLiteral(text string, limit int) string {
 	}
 	return text
 }
+
+// shortenedText matches the end [shortenedLiteral] gives a text it cuts.
+var shortenedText = regexp.MustCompile(`\.\.\. \(\d+ more bytes\)$`)
+
+// isShortened reports whether a recorded text is cut.
+func isShortened(text string) bool { return shortenedText.MatchString(text) }
 
 // recordsHashes reports whether a write to table can carry the encoded
 // partial_hashes: their length is limited only where the driver writes bound

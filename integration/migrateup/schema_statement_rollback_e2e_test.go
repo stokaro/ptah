@@ -377,7 +377,7 @@ func TestRollbackThatLeavesNoCountIsEndedByHandE2E_FailurePath(t *testing.T) {
 	c.Assert(resumed.Stderr, qt.Contains, "omit --resume-from")
 	c.Assert(target.rowsIn(c, "absent"), qt.Equals, 0)
 	c.Assert(plainRepair.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", plainRepair.Stdout, plainRepair.Stderr))
-	c.Assert(plainRepair.Stderr, qt.Contains, "unknown statement outcome")
+	c.Assert(plainRepair.Stderr, qt.Contains, "left some statements in place and undid others")
 	c.Assert(repaired.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", repaired.Stdout, repaired.Stderr))
 	c.Assert(repaired.Stdout, qt.Contains, "no migration SQL ran")
 	c.Assert(target.dirtyRow(c, dir), qt.IsNil)

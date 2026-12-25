@@ -133,6 +133,8 @@ type RollbackEvidence struct {
 	// OutsideTransaction reports that the server said the session held no
 	// transaction, and means nothing unless SessionKnown is true.
 	OutsideTransaction bool
+	// Failure is what stopped the body, or nil when every statement ran.
+	Failure error
 }
 
 // RollbackSurvivors reads what stays of a migration body after its transaction
@@ -227,6 +229,13 @@ type Services struct {
 	// ProcedureCommits reports that a stored procedure called outside a
 	// transaction can commit part of what it does and then fail.
 	ProcedureCommits bool
+	// DoBlockCommits reports that DO runs a block of statements that can hold
+	// a COMMIT.
+	DoBlockCommits bool
+	// Refusals reads which answers to a statement that can commit a part of
+	// its work mean that the server ran none of it. Nil reads none, so such a
+	// statement counts as one that may have kept a part.
+	Refusals Refusals
 	// ReadOnlyChecks reports that the server enforces a read-only session,
 	// so a check runs in one and a statement past the static rules is still
 	// refused by something other than Ptah.

@@ -33,17 +33,20 @@ func TestMigrateUpAllowDirty_NamesWhoRunsTheRepair(t *testing.T) {
 			surface: clisurface.Compat,
 			failure: "statement execution outcome is unknown after process interruption",
 			applied: 1,
-			want: `(?s).*migration 2 cannot resume automatically: the outcome of statement 2 is unknown; inspect the database, ` +
-				`then use 'ptah migrations repair --version 2 --force'` +
-				compatRepairNote + `$`,
+			want: `(?s).*migration 2 cannot resume automatically: the outcome of statement 2 is unknown; inspect the ` +
+				`database: if it kept nothing of statement 2, use 'ptah migrations repair --version 2 --resume-from 2 ` +
+				`--force' to run the statement again; if the statement did its work, or once you have finished it by ` +
+				`hand, use 'ptah migrations repair --version 2 --force'` + compatRepairNote + `$`,
 		},
 		{
 			name:    "an unknown outcome, ptah",
 			surface: clisurface.Native,
 			failure: "statement execution outcome is unknown after process interruption",
 			applied: 1,
-			want: `(?s).*migration 2 cannot resume automatically: the outcome of statement 2 is unknown; inspect the database, ` +
-				`then use 'ptah migrations repair --version 2 --force'$`,
+			want: `(?s).*migration 2 cannot resume automatically: the outcome of statement 2 is unknown; inspect the ` +
+				`database: if it kept nothing of statement 2, use 'ptah migrations repair --version 2 --resume-from 2 ` +
+				`--force' to run the statement again; if the statement did its work, or once you have finished it by ` +
+				`hand, use 'ptah migrations repair --version 2 --force'$`,
 		},
 		{
 			name:    "a rollback that left statements, ptah-compat",

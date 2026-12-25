@@ -68,7 +68,8 @@ func ChangesNothing(statement string) bool {
 }
 
 // runsUnread reports a leaf that runs statements its text does not show: an
-// EXEC that [ExecText] does not read, or a procedure named with no EXEC.
+// EXEC that [ExecText] does not read, one that gives an INSERT its rows, or a
+// procedure named with no EXEC.
 func runsUnread(leaf string) bool {
 	statements, err := Read(leaf)
 	if err != nil || len(statements) != 1 {
@@ -81,8 +82,7 @@ func runsUnread(leaf string) bool {
 	if err != nil {
 		return true
 	}
-	word := p.keyword(0)
-	return word == "EXEC" || word == "EXECUTE"
+	return isExecute(p.keyword(0)) || len(statements[0].Statements) > 0
 }
 
 // walk calls visit with each leaf of statements, as [Leaves] defines them,

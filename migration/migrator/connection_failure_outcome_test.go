@@ -135,9 +135,9 @@ func TestMigrateUp_AServerErrorThatLeavesTheOutcomeOpen_FailurePath(t *testing.T
 			c.Assert(m.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true}), qt.ErrorMatches,
 				"(?s).*cannot resume automatically: the outcome of statement 2 is unknown; inspect the database.*")
 			c.Assert(m.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 2}), qt.ErrorMatches,
-				"migration 1 has an unknown statement outcome for .*")
+				"migration 1 has an unknown outcome for statement 2 of 2, .*")
 			c.Assert(m.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1}), qt.ErrorMatches,
-				"migration 1 has an unknown statement outcome; .*")
+				"migration 1 has an unknown outcome for statement 2 of 2; .*")
 			c.Assert(fault.seen, qt.Equals, 2)
 		})
 	}

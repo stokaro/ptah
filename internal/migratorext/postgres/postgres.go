@@ -49,6 +49,10 @@ func CockroachDB() migratorext.Services {
 	services := Family()
 	services.Dialects = []string{platform.CockroachDB}
 	services.RollbackSurvivors = cockroachSurvivors{}
+	// Measured on CockroachDB 26.4: a DO block that holds a COMMIT, or calls a
+	// procedure that does, is refused before it runs.
+	services.DoBlockCommits = false
+	services.Refusals = cockroachRefusals{}
 	return services
 }
 
@@ -77,6 +81,8 @@ func Family() migratorext.Services {
 		Timeouts:      timeouts{},
 		// A procedure called outside a transaction may hold a COMMIT.
 		ProcedureCommits:           true,
+		DoBlockCommits:             true,
+		Refusals:                   refusals{},
 		ReadOnlyChecks:             true,
 		CreateChecksPrivilegeFirst: true,
 	}

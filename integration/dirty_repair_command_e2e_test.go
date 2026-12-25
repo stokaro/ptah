@@ -32,6 +32,7 @@ func TestDirtyRevisionRefusalNamesAnAcceptedRepair_FailurePath(t *testing.T) {
 		threeStatements = "-- +ptah no_transaction\nCREATE TABLE t1 (id int);\nCREATE TABLE t2 (id int);\n" +
 			"CREATE TABLE t3 (id int);\n"
 		forced = "'ptah migrations repair --version 1 --force'"
+		again  = "'ptah migrations repair --version 1 --resume-from 1 --force'"
 	)
 	tests := []struct {
 		name string
@@ -52,9 +53,9 @@ func TestDirtyRevisionRefusalNamesAnAcceptedRepair_FailurePath(t *testing.T) {
 				"error = 'statement execution outcome is unknown after process interruption' WHERE version = 1",
 			body:      twoStatements,
 			reconcile: "SELECT 1",
-			want: "migration 1 cannot resume automatically: the outcome of statement 1 is unknown; inspect the database, " +
-				"then use " + forced,
-			status: forced,
+			want: "migration 1 cannot resume automatically: the outcome of statement 1 is unknown; inspect the database: " +
+				"if it kept nothing of statement 1, use " + again + " to run the statement again",
+			status: again,
 		},
 		{
 			name: "rollback left statements in place",

@@ -200,36 +200,42 @@ the refusal.
 
 That reading of `applied=0/N` holds on every engine. On ClickHouse, Oracle and
 YDB a statement stays from the moment it ran, so Ptah marks each one before it
-runs and counts it after. On MySQL and MariaDB a rollback keeps the DDL and
+runs, and that mark counts the ones before it. On MySQL and MariaDB a rollback keeps the DDL and
 undoes the DML, so there too the row counts statement by statement.
 
-A run that died while a statement was executing reads `applied=0/N` too, and the
-hint reads the recorded failure to tell it apart. Whether that statement
-committed was never recorded, and the statements after it did not run, so no
-verb finishes the migration on its own: a rerun can repeat what committed,
-which is why `ptah migrations up --allow-dirty` and
-`ptah migrations repair --resume-from` both refuse the row. A rollback on
-YugabyteDB that kept a schema statement and undid the data ahead of it reads the
-same way, because no count describes what stayed; see
+A run that died while a statement was executing, or before the next record, can
+read `applied=0/N` too, and the hint reads the recorded failure to tell it apart. The row does not say
+whether that statement took effect, and nothing after it ran. A rerun could
+repeat it, so `ptah migrations up --allow-dirty` refuses the row, and
+`ptah migrations repair --resume-from` needs `--force`. Inspect the database,
+then run the command that fits what you find in it:
+
+| The statement | Command |
+| --- | --- |
+| kept nothing | `ptah migrations repair --version <version> --resume-from <n> --force`, where `<n>` is that statement |
+| did its work, or you finished it by hand | the same with the number of the next statement |
+| did its work, and you ran the rest of the file too | `ptah migrations repair --version <version> --force` |
+
+A transaction whose rollback kept a schema statement and undid the data ahead of
+it, as on YugabyteDB, has no statement to resume from, and only the last row
+applies; see
 [What a failed migration leaves](../../databases/distributed/#what-a-failed-migration-leaves).
+A rollback that you finished by hand is recorded with
+`ptah migrations set --version <previous>`, which is version 0 where the
+migration is the oldest one in the directory.
 
-One statement of a migration can run several: a `CALL` or an `EXEC` of a
-procedure, a `BEGIN ... END` or `TRY` block on SQL Server, two T-SQL statements
-with no semicolon between them, or an Oracle block that runs a schema statement.
-Outside a transaction the server can commit some of them before one fails, and a
-rerun would repeat those. The row then says so after the server's error, and
-`ptah migrations up --allow-dirty` refuses to run that statement again in any
-transaction mode. The hint names it:
-finish what it left undone by hand, then run the
-`ptah migrations repair --resume-from` the hint names to run the rest, or
-record the migration with `--force` where the statement was the last one.
-
-Inspect the database, apply what is missing yourself, then
-`ptah migrations repair --version <version> --force` records the result. A rollback
-interrupted the same way is recorded with `--force` once you restore what it
-reverted, or with `ptah migrations set --version <previous>` if you finish the
-rollback by hand — version 0 where the migration is the oldest one in the
-directory.
+**One statement can commit a part of its work and then fail.** Outside a
+transaction these can: a `CALL` or an `EXEC` of a procedure, a `BEGIN ... END`
+or `TRY` block on SQL Server, two T-SQL statements with no semicolon between
+them, an Oracle block that calls a routine or runs a schema statement, and
+`INSERT OR FAIL` on SQLite. Where the server refused the statement before it ran
+any of it, because of a syntax error, a missing procedure or wrong arguments,
+the row says that the database kept nothing. Correct the file, and
+`ptah migrations up --allow-dirty` runs the statement again. Otherwise the row
+says that a part may have been committed, `up --allow-dirty` refuses it in every
+transaction mode, and the commands of the table end it, here without `--force`
+beside `--resume-from`. A row that the community `atlas` binary wrote says
+neither, so Ptah reads the statement and asks the same question.
 
 `direction` says which body left the row dirty, and repair follows it. Every
 example on this page is `direction=up`; for `direction=down` see
@@ -290,11 +296,11 @@ of replaying statements that already committed.
 The resumed SQL runs on one fresh pinned database session. Ptah replays
 recognized session-control statements such as `SET search_path` from the
 verified committed prefix before it runs the unapplied suffix; recognized
-durable DDL and DML remain skipped. It refuses resume when the prefix created a
-temporary object, or when a statement may have session-local effects Ptah
-cannot classify safely. In those cases, inspect and reconcile the database,
-then choose explicit metadata reconciliation rather than guessing how to
-reconstruct the old session or replaying migration SQL.
+durable DDL and DML remain skipped. It refuses a resume when the prefix created a temporary object, or when a
+statement of it may have set session state that Ptah cannot restore, as a `CALL`
+can. A `CALL` that failed and that you resume after is not one of them: its work
+is done, and only a statement whose own text sets session state is refused. After
+such a refusal, run the rest of the file yourself and record it with `--force`.
 
 Repair also refuses a migration whose selected recovery body contains
 top-level transaction-control statements. Recovery executes resumed SQL as

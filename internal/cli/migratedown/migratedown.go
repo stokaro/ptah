@@ -1316,6 +1316,7 @@ func rollbackStatus(
 		Revision:        &dirty.Revision,
 		OwnTransactions: mig.RevisionBodyOpensOwnTransactions(dirty.Revision),
 		FileStatements:  dirtyhint.FileStatements(mig, dirty.Revision),
+		CommittedPart:   mig.RevisionMayHaveCommittedPart(dirty.Revision),
 		NativeFormat:    mig.RevisionBodyFormat(dirty.Revision),
 		Selection:       selection,
 		Surface:         clisurface.From(ctx),

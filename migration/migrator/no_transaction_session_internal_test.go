@@ -9,7 +9,6 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/internal/clisurface"
 	"ptah.run/internal/filetx"
 )
 
@@ -212,58 +211,41 @@ func TestNoTransactionResumeAction_ReadsWhatATransactSQLStatementRuns(t *testing
 	}
 }
 
-// TestPartlyCommittedResumeError_NamesTheRepairThatFinishesTheRun pins the
-// refusal's commands: the resume after the failed statement where one is left,
-// and the forced record in both cases, and on ptah-compat, which has no repair
-// verb, that the ptah binary runs it. The refusal is unexported, and the e2e
-// tests that reach it through `ptah migrations up --allow-dirty` match only its
-// first clause.
-func TestPartlyCommittedResumeError_NamesTheRepairThatFinishesTheRun(t *testing.T) {
+// A repair resumes after a statement that failed when the operator found its
+// work done, so the words that keep an automatic resume from a CALL do not
+// apply. A statement that says it sets session state is refused all the same.
+func TestFinishedByHandResumeAction(t *testing.T) {
 	tests := []struct {
-		name            string
-		statement       int
-		surface         clisurface.Surface
-		ownTransactions bool
-		want            string
+		dialect   string
+		statement string
+		want      noTransactionPrefixAction
 	}{
+		{dialect: "postgres", statement: "CALL load_rows(1)", want: noTransactionPrefixDurable},
+		{dialect: "postgres", statement: "DO $$ BEGIN CALL load_rows(1); COMMIT; END $$", want: noTransactionPrefixDurable},
+		{dialect: "postgres", statement: "SELECT set_config('search_path', 'app', false)", want: noTransactionPrefixReject},
+		{dialect: "postgres", statement: "CREATE TEMP TABLE work (id int)", want: noTransactionPrefixReject},
+		{dialect: "postgres", statement: "SET search_path = app", want: noTransactionPrefixReplay},
+		{dialect: "postgres", statement: "INSERT INTO led VALUES (1)", want: noTransactionPrefixDurable},
+		{dialect: "mysql", statement: "CALL load_rows(1)", want: noTransactionPrefixDurable},
+		{dialect: "sqlserver", statement: "EXEC load_rows 1", want: noTransactionPrefixDurable},
+		{dialect: "sqlserver", statement: "BEGIN EXEC load_rows 1; UPDATE led SET v = 1; END", want: noTransactionPrefixDurable},
+		{dialect: "sqlserver", statement: "BEGIN EXEC load_rows 1; SET LANGUAGE us_english; END", want: noTransactionPrefixReject},
+		{dialect: "sqlserver", statement: "BEGIN SELECT 1 AS v INTO #work; EXEC load_rows 1; END", want: noTransactionPrefixReject},
 		{
-			name: "a statement before the last", statement: 2,
-			want: "migration 1 cannot resume automatically: statement 2 runs several statements outside a transaction, " +
-				"and some of them may have committed before it failed, so running it again could repeat them; " +
-				"inspect the database and finish what statement 2 left undone, then use " +
-				"'ptah migrations repair --version 1 --resume-from 3' to run the rest, or " +
-				"'ptah migrations repair --version 1 --force' once you have run them yourself",
+			dialect:   "oracle",
+			statement: "BEGIN UPDATE led SET v = 1; EXECUTE IMMEDIATE text_of(1); END;",
+			want:      noTransactionPrefixDurable,
 		},
 		{
-			name: "the last statement", statement: 3,
-			want: "migration 1 cannot resume automatically: statement 3 runs several statements outside a transaction, " +
-				"and some of them may have committed before it failed, so running it again could repeat them; " +
-				"inspect the database and finish what statement 3 left undone, then use " +
-				"'ptah migrations repair --version 1 --force'",
-		},
-		{
-			name: "the last statement, on ptah-compat", statement: 3, surface: clisurface.Compat,
-			want: "migration 1 cannot resume automatically: statement 3 runs several statements outside a transaction, " +
-				"and some of them may have committed before it failed, so running it again could repeat them; " +
-				"inspect the database and finish what statement 3 left undone, then use " +
-				"'ptah migrations repair --version 1 --force'; ptah-compat has no repair verb, so run the repair " +
-				"with the ptah binary",
-		},
-		{
-			name: "a file that opens its own transactions", statement: 2, ownTransactions: true,
-			want: "migration 1 cannot resume automatically: statement 2 runs several statements outside a transaction, " +
-				"and some of them may have committed before it failed, so running it again could repeat them; " +
-				"inspect the database and finish what statement 2 left undone, then use " +
-				"'ptah migrations repair --version 1 --force' once you have run the rest yourself",
+			dialect:   "oracle",
+			statement: "BEGIN EXECUTE IMMEDIATE 'ALTER SESSION SET NLS_COMP = ' || mode_of(1); END;",
+			want:      noTransactionPrefixReject,
 		},
 	}
 	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+		t.Run(test.dialect+"/"+test.statement, func(t *testing.T) {
 			c := qt.New(t)
-			err := &partlyCommittedResumeError{
-				version: "1", statement: test.statement, total: 3, surface: test.surface, ownTransactions: test.ownTransactions,
-			}
-			c.Assert(err.Error(), qt.Equals, test.want)
+			c.Assert(finishedByHandResumeAction(test.statement, grammarForDialect(test.dialect)), qt.Equals, test.want)
 		})
 	}
 }

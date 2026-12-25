@@ -18,7 +18,6 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/deferral"
 	"ptah.run/internal/dialectlexer"
-	"ptah.run/internal/execoutcome"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/migrationsplit"
 	"ptah.run/internal/sqliterebuild"
@@ -438,22 +437,7 @@ func markedResumeFailure(ctx context.Context, conn *dbschema.DatabaseConnection,
 	if ctx.Err() != nil {
 		return err
 	}
-	return &markedStatementError{
-		err:            err,
-		outcomeUnknown: execoutcome.Unknown(err) || mayHaveKeptRows(ctx, conn, statement, err),
-	}
-}
-
-// mayHaveKeptRows reports whether statement, which ran on conn outside a
-// transaction and failed, may have left rows behind, by the rules of the
-// engine.
-func mayHaveKeptRows(ctx context.Context, conn *dbschema.DatabaseConnection, statement string, err error) bool {
-	writes := servicesFor(conn).PartialWrites
-	if writes == nil {
-		return false
-	}
-	tokens := significantSQLTokens(statement, databaseConnectionDialect(conn))
-	return len(tokens) > 0 && writes.MayHaveKeptRows(ctx, conn, tokens, len(statement), err)
+	return answeredFailure(ctx, conn, servicesFor(conn), databaseConnectionDialect(conn), statement, err)
 }
 
 func recordStatementProgressAfter(ctx context.Context, event StatementEvent) error {

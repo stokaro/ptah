@@ -110,3 +110,45 @@ func TestExecLiteral_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestCalledProcedure_HappyPath(t *testing.T) {
+	tests := []struct {
+		text string
+		want []string
+	}{
+		{text: "EXEC load_rows", want: []string{"load_rows"}},
+		{text: "EXECUTE @result = dbo.load_rows 1, @b = 2;", want: []string{"dbo", "load_rows"}},
+		{text: "EXEC app.[dbo].[load]]rows] 1", want: []string{"app", "dbo", "load]rows"}},
+		{text: `EXEC "load rows"`, want: []string{"load rows"}},
+		{text: "dbo.load_rows 1", want: []string{"dbo", "load_rows"}},
+		{text: "INSERT INTO led (v) EXEC dbo.load_rows 1", want: []string{"dbo", "load_rows"}},
+	}
+	for _, test := range tests {
+		t.Run(test.text, func(t *testing.T) {
+			c := qt.New(t)
+			name, ok := sqlserverbatch.CalledProcedure(test.text)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(name, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+func TestCalledProcedure_FailurePath(t *testing.T) {
+	for _, text := range []string{
+		"EXEC(N'SELECT 1')",
+		"EXEC @procedure 1",
+		"EXECUTE AS USER = 'low'",
+		"INSERT INTO led VALUES (1)",
+		"INSERT INTO led EXEC(N'SELECT 1')",
+		"EXEC load_rows; EXEC load_rows",
+		"IF 1 = 1 EXEC load_rows",
+		"BEGIN EXEC load_rows; END",
+	} {
+		t.Run(text, func(t *testing.T) {
+			c := qt.New(t)
+			name, ok := sqlserverbatch.CalledProcedure(text)
+			c.Assert(ok, qt.IsFalse)
+			c.Assert(name, qt.HasLen, 0)
+		})
+	}
+}

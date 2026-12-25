@@ -31,6 +31,9 @@ type Revision struct {
 	// or nil when the directory holds no file for the revision. A count other
 	// than the revision's Total means the file changed after the run.
 	FileStatements *int
+	// CommittedPart reports that the failed statement may have committed part of
+	// its work ([migrator.Migrator.RevisionMayHaveCommittedPart]).
+	CommittedPart bool
 	// NativeFormat is the native migration format the revision's migration is
 	// written in ([migrator.Migrator.RevisionBodyFormat]), or empty for SQL.
 	// Its provider checks a unit again before it runs it, so a unit of
@@ -97,7 +100,7 @@ func recovery(dirty Revision) string {
 	if revision.Applied > 0 && dirty.fileChanged() {
 		return changedFileHint(dirty)
 	}
-	if revision.MayHaveCommittedPart() {
+	if dirty.CommittedPart {
 		return partlyCommittedHint(dirty)
 	}
 	if revision.Direction == migrator.MigrationDirectionDown {
@@ -284,48 +287,58 @@ func partialRollbackHint(dirty Revision) string {
 	)
 }
 
-// partlyCommittedHint names what ends a run that failed inside a statement
-// that runs several, such as a T-SQL block, outside a transaction. The
-// statements before the one that failed committed, so a run from that
-// statement repeats them and a run after it skips the rest of it: the operator
-// finishes the statement by hand, then resumes after it, or records the result
-// where it was the last one.
+// partlyCommittedHint names what ends a run that failed in a statement that can
+// commit a part of its work first, such as a CALL or a T-SQL block, outside a
+// transaction. A run from that statement repeats what committed, and a run
+// after it skips what did not, so the operator looks at the database first.
 func partlyCommittedHint(dirty Revision) string {
 	revision := dirty.Revision
-	failed := revision.Applied + 1
+	const reason = "which can commit part of its work before it fails, so the database may have kept some of it"
 	if revision.Direction == migrator.MigrationDirectionDown {
-		next := fmt.Sprintf("%s (version 0 where this is the oldest migration in the directory) to move the "+
-			"boundary back", dirty.setPrevious())
-		switch {
-		case failed >= revision.Total:
-		case dirty.OwnTransactions:
-			next += " once you have run the rest yourself"
-		default:
-			next = fmt.Sprintf("%s to run the remaining down statements and remove the revision",
-				dirty.repair(fmt.Sprintf(" --resume-from %d", failed+1)))
-		}
-		return fmt.Sprintf(
-			"This rollback failed in down statement %d of %d, which runs several statements outside a "+
-				"transaction, so some of them may have committed. Inspect the database and finish what "+
-				"statement %d left undone, then run %s.",
-			failed, revision.Total, failed, next,
-		)
+		return fmt.Sprintf("This rollback failed in down statement %d of %d, %s. Inspect the database: %s.",
+			revision.Applied+1, revision.Total, reason, dirty.rollbackEndings(false))
 	}
-	next := fmt.Sprintf("%s to record the migration applied", dirty.reconciled())
-	switch {
-	case failed >= revision.Total:
-	case dirty.OwnTransactions:
-		next = fmt.Sprintf("%s once you have run the rest yourself", dirty.reconciled())
-	default:
-		next = fmt.Sprintf("%s to run the rest, or %s once you have run them yourself",
-			dirty.repair(fmt.Sprintf(" --resume-from %d", failed+1)), dirty.reconciled())
+	return fmt.Sprintf("This migration failed in statement %d of %d, %s. Inspect the database: %s.",
+		revision.Applied+1, revision.Total, reason, dirty.failedStatement(false).Endings())
+}
+
+// failedStatement is the up statement the run stopped in, whose outcome is
+// unknown or not.
+func (r Revision) failedStatement(unknown bool) repaircommand.FailedStatement {
+	return repaircommand.FailedStatement{
+		Version:   r.Revision.VersionLabel(),
+		Index:     r.Revision.Applied + 1,
+		Total:     r.Revision.Total,
+		Changed:   r.fileChanged(),
+		Unknown:   unknown,
+		Runner:    r.runner(),
+		Selection: r.Selection,
 	}
-	return fmt.Sprintf(
-		"This migration failed in statement %d of %d, which runs several statements outside a transaction, "+
-			"so some of them may have committed. Inspect the database and finish what statement %d left "+
-			"undone, then run %s.",
-		failed, revision.Total, failed, next,
-	)
+}
+
+// rollbackEndings names what ends a rollback that stopped in a statement the
+// row cannot say the outcome of, as the last part of a sentence that asks to
+// inspect the database. A resume is left out for a body that cannot be resumed:
+// one that opens its own transactions, and one whose statement count changed.
+func (r Revision) rollbackEndings(unknown bool) string {
+	revision := r.Revision
+	failed := revision.Applied + 1
+	finished := r.setPrevious() + " (version 0 where this is the oldest migration in the directory)"
+	restored := fmt.Sprintf("if you restored what the rollback reverted, run %s to record the migration applied", r.reconciled())
+	if r.OwnTransactions || revision.Applied > 0 && r.fileChanged() {
+		return fmt.Sprintf("if you finished the rollback by hand, run %s; %s", finished, restored)
+	}
+	force := ""
+	if unknown {
+		force = " --force"
+	}
+	resume := func(from int) string { return r.repair(fmt.Sprintf(" --resume-from %d%s", from, force)) }
+	rest := finished
+	if failed < revision.Total && !r.fileChanged() {
+		rest = resume(failed+1) + " to run the remaining down statements"
+	}
+	return fmt.Sprintf("if it kept nothing of statement %d, run %s to run the statement again and finish the rollback; if "+
+		"the statement did its work, or once you have finished it by hand, run %s; %s", failed, resume(failed), rest, restored)
 }
 
 // completedBodyHint names what ends a revision whose body ran to its last
@@ -399,32 +412,17 @@ func unknownUnitHint(dirty Revision) string {
 
 // unknownStatementOutcomeHint names what ends a revision whose statement has an
 // unknown outcome: the run was interrupted, or the server's error left it open.
-// The revision's error, printed above the hint, says which. One statement may
-// have committed and the rest of that body did not run, so no verb finishes it on
-// its own: the operator reconciles the database and then records the result.
-// Which record that is depends on the direction, because a repair that signs a
-// migration off is the wrong answer for a rollback that was reverting it.
+// The revision's error, printed above the hint, says which. The statement may
+// have committed and nothing after it ran, so the operator looks at the
+// database first, and a resume needs --force.
 func unknownStatementOutcomeHint(dirty Revision) string {
 	revision := dirty.Revision
 	if revision.Direction == migrator.MigrationDirectionDown {
 		return fmt.Sprintf(
-			"Whether down statement %d of %d took effect is unknown, and nothing after it ran. "+
-				"Inspect the database, then run %s to record the migration "+
-				"applied if you restored what the rollback reverted, or %s "+
-				"(version 0 where this is the oldest migration in the "+
-				"directory) if you finished the rollback by hand.",
-			revision.Applied+1,
-			revision.Total,
-			dirty.reconciled(),
-			dirty.setPrevious(),
-		)
+			"Whether down statement %d of %d took effect is unknown, and nothing after it ran. Inspect the database: %s.",
+			revision.Applied+1, revision.Total, dirty.rollbackEndings(true))
 	}
 	return fmt.Sprintf(
-		"Whether statement %d of %d took effect is unknown, and nothing after it ran. "+
-			"Inspect the database and apply what is missing, then run %s to record the migration "+
-			"applied -- rerunning it could repeat the statement that committed.",
-		revision.Applied+1,
-		revision.Total,
-		dirty.reconciled(),
-	)
+		"Whether statement %d of %d took effect is unknown, and nothing after it ran. Inspect the database: %s.",
+		revision.Applied+1, revision.Total, dirty.failedStatement(true).Endings())
 }
