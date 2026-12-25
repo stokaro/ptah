@@ -424,6 +424,13 @@ range types. Each carries the schema that owns it, so `--exclude public.mood`,
 object they name — including from the DROP list a `schema diff` or
 `schema apply` plans.
 
+An index and a trigger belong to their relation, and the relation can be a view:
+a materialized view holds indexes, and a view holds `INSTEAD OF` triggers. They
+follow it into and out of a selection as those of a table do. `--exclude
+public.mv` leaves out `mv` with its indexes, `--exclude public.audit` leaves
+both views and their triggers alone, and `--schema public` creates them with the
+views.
+
 Two kinds have no owning schema and so match by bare name only. Roles are
 cluster-scoped. Schemas are the top of the tree themselves, and a selector
 naming one removes it together with everything in it — see

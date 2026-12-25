@@ -525,6 +525,11 @@ func excludeGenerated(
 	// protect.
 	filtered.Schemas = state.filterGeneratedSchemas(filtered.Schemas)
 	filtered.Tables = state.filterGeneratedTables(filtered.Tables)
+	// Views go with the tables here too: which relations left has to be known
+	// before the first index or trigger is judged.
+	filtered.Views = state.filterGeneratedViews(filtered.Views)
+	filtered.MaterializedViews = state.filterGeneratedMaterializedViews(filtered.MaterializedViews)
+	relations := newGeneratedRelations(schema, state.fold, state.effectiveSchema)
 	filtered.ManagedData = state.filterGeneratedManagedData(filtered.ManagedData)
 	var removedKeys map[string]map[string]bool
 	filtered.Tables, removedKeys = state.excludeGeneratedPrimaryKeys(filtered.Tables, filtered.Fields)
@@ -550,7 +555,7 @@ func excludeGenerated(
 	// The same order as the database side, for the same reason.
 	var removedConstraints []schemamodel.Constraint
 	filtered.Constraints, removedConstraints = state.filterGeneratedConstraints(tableByStruct, filtered.Constraints)
-	filtered.Indexes = state.filterGeneratedIndexes(tableByStruct, filtered.Indexes, removedConstraints)
+	filtered.Indexes = state.filterGeneratedIndexes(tableByStruct, relations, filtered.Indexes, removedConstraints)
 	filtered.EmbeddedFields = state.filterGeneratedEmbeddedFields(tableByStruct, filtered.EmbeddedFields)
 	filtered.Enums = state.filterGeneratedEnums(filtered.Enums)
 	filtered.Sequences = state.filterGeneratedSequences(filtered.Sequences)
@@ -559,9 +564,7 @@ func excludeGenerated(
 		return nil, ExcludeReport{}, err
 	}
 	filtered.Functions = state.filterGeneratedFunctions(filtered.Functions)
-	filtered.Views = state.filterGeneratedViews(filtered.Views)
-	filtered.MaterializedViews = state.filterGeneratedMaterializedViews(filtered.MaterializedViews)
-	filtered.Triggers = state.filterGeneratedTriggers(tableByStruct, filtered.Triggers)
+	filtered.Triggers = state.filterGeneratedTriggers(relations, filtered.Triggers)
 	filtered.RLSPolicies = state.filterGeneratedRLSPolicies(tableByStruct, filtered.RLSPolicies)
 	filtered.RLSEnabledTables = state.filterGeneratedRLSEnabledTables(tableByStruct, filtered.RLSEnabledTables)
 	state.excludeDesiredRowSecurity(filtered)
@@ -2163,19 +2166,22 @@ func (s *exclusionState) stripGeneratedTableColumnReferences(tables []schemamode
 // side. A declared index leaves with a declared UNIQUE constraint of its name
 // on its table, as the index the server builds for that constraint leaves on
 // the database side: removed holds the constraints the exclusion took out.
+//
+// An index on a materialized view rides the view as an index on a table rides
+// the table. No selector takes a column out of a view, on either side, so only
+// a table's index leaves with a column.
 func (s *exclusionState) filterGeneratedIndexes(
 	tables map[string]schemamodel.Table,
+	relations generatedRelations,
 	indexes []schemamodel.Index,
 	removed []schemamodel.Constraint,
 ) []schemamodel.Index {
 	return keep(indexes, func(index schemamodel.Index) bool {
-		table, ok := generatedIndexTable(tables, index)
-		if !ok {
-			s.noteGeneratedChild("index", index.StructName, index.TableName, index.Name)
-			return false
-		}
+		owner := relations.owner(index.StructName, index.TableName)
+		table := owner.table
 		named := s.matches("index", s.childNameCandidates(table.Schema, table.Name, index.Name)...)
-		if s.generatedAnyColumnExcluded(table, generatedIndexColumns(index)) {
+		if s.tableExcluded(table.Schema, table.Name) ||
+			!owner.view && s.generatedAnyColumnExcluded(table, generatedIndexColumns(index)) {
 			return false
 		}
 		if index.Unique && slices.ContainsFunc(removed, func(constraint schemamodel.Constraint) bool {
@@ -2297,7 +2303,7 @@ func (s *exclusionState) filterGeneratedViews(views []schemamodel.View) []schema
 	for _, view := range views {
 		names := s.qualifiedNameCandidatesFor(view.Name)
 		if s.matches("view", names...) || s.qualifiedSchemaExcluded(view.Name) {
-			s.excludeTable("", view.Name)
+			s.excludeGeneratedView(view.Name)
 			continue
 		}
 		if s.matchesField("view", "comment", names...) {
@@ -2308,12 +2314,21 @@ func (s *exclusionState) filterGeneratedViews(views []schemamodel.View) []schema
 	return result
 }
 
+// excludeGeneratedView records that the declared view spelled left, by the name
+// its indexes and triggers address it by and by the one a grant does, so that
+// they leave with it.
+func (s *exclusionState) excludeGeneratedView(spelled string) {
+	view := generatedViewTable(spelled, s.fold)
+	s.excludeTable(view.Schema, view.Name)
+	s.excludeTable(splitQualified(spelled))
+}
+
 func (s *exclusionState) filterGeneratedMaterializedViews(views []schemamodel.MaterializedView) []schemamodel.MaterializedView {
 	result := make([]schemamodel.MaterializedView, 0, len(views))
 	for _, view := range views {
 		names := s.qualifiedNameCandidatesFor(view.Name)
 		if s.matches("materialized_view", names...) || s.qualifiedSchemaExcluded(view.Name) {
-			s.excludeTable("", view.Name)
+			s.excludeGeneratedView(view.Name)
 			continue
 		}
 		if s.matchesField("materialized_view", "comment", names...) {
@@ -2324,17 +2339,17 @@ func (s *exclusionState) filterGeneratedMaterializedViews(views []schemamodel.Ma
 	return result
 }
 
+// filterGeneratedTriggers is [exclusionState.filterTriggers] for the desired
+// side: a trigger leaves with its table, or with its view for an INSTEAD OF
+// trigger, or by its own name.
 func (s *exclusionState) filterGeneratedTriggers(
-	tables map[string]schemamodel.Table,
+	relations generatedRelations,
 	triggers []schemamodel.Trigger,
 ) []schemamodel.Trigger {
 	return keepGeneratedTriggers(triggers, func(trigger schemamodel.Trigger) bool {
-		table, ok := generatedObjectTable(tables, trigger.StructName, trigger.Table)
-		if !ok {
-			s.noteGeneratedChild("trigger", trigger.StructName, trigger.Table, trigger.Name)
-			return false
-		}
-		return !s.matches("trigger", s.childNameCandidates(table.Schema, table.Name, trigger.Name)...)
+		table := relations.owner(trigger.StructName, trigger.Table).table
+		named := s.matches("trigger", s.childNameCandidates(table.Schema, table.Name, trigger.Name)...)
+		return !named && !s.tableExcluded(table.Schema, table.Name)
 	})
 }
 
@@ -2929,10 +2944,6 @@ func generatedTableByStruct(tables []schemamodel.Table) map[string]schemamodel.T
 		byStruct[table.StructName] = table
 	}
 	return byStruct
-}
-
-func generatedIndexTable(tables map[string]schemamodel.Table, index schemamodel.Index) (schemamodel.Table, bool) {
-	return generatedObjectTable(tables, index.StructName, index.TableName)
 }
 
 func generatedConstraintTable(tables map[string]schemamodel.Table, constraint schemamodel.Constraint) (schemamodel.Table, bool) {

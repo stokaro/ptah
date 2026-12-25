@@ -50,17 +50,26 @@ func (s *scopeSelection) projectGenerated(db *schemamodel.Database) (*schemamode
 		_, ok := keptByStruct[field.StructName]
 		return ok
 	})
+	out.Views = keep(db.Views, func(view schemamodel.View) bool {
+		return s.selectedQualifiedName(typeList("view"), view.Name)
+	})
+	out.MaterializedViews = keep(db.MaterializedViews, func(view schemamodel.MaterializedView) bool {
+		return s.selectedQualifiedName(typeList("materialized_view"), view.Name)
+	})
+	// An index rides its table or its materialized view, and a trigger its
+	// table or its view, so both are asked of every kept relation. Asked of the
+	// tables alone, a selection of the whole schema drops the children of its
+	// views from both sides, and a declared one is never created.
+	relationKept := s.generatedRelationKept(db, out)
 	out.Indexes = keep(db.Indexes, func(index schemamodel.Index) bool {
-		_, ok := generatedIndexTable(keptByStruct, index)
-		return ok
+		return relationKept(index.StructName, index.TableName)
 	})
 	out.Constraints = keep(db.Constraints, func(constraint schemamodel.Constraint) bool {
 		_, ok := generatedConstraintTable(keptByStruct, constraint)
 		return ok
 	})
 	out.Triggers = keepGeneratedTriggers(db.Triggers, func(trigger schemamodel.Trigger) bool {
-		_, ok := generatedObjectTable(keptByStruct, trigger.StructName, trigger.Table)
-		return ok
+		return relationKept(trigger.StructName, trigger.Table)
 	})
 	out.RLSPolicies = keep(db.RLSPolicies, func(policy schemamodel.RLSPolicy) bool {
 		_, ok := generatedObjectTable(keptByStruct, policy.StructName, policy.Table)
@@ -89,19 +98,28 @@ func (s *scopeSelection) projectGenerated(db *schemamodel.Database) (*schemamode
 	return out, nil
 }
 
+// generatedRelationKept answers for an index or a trigger of db whether out
+// holds the table, view or materialized view it belongs to, by the struct and
+// the name the child writes.
+func (s *scopeSelection) generatedRelationKept(db, out *schemamodel.Database) func(structName, name string) bool {
+	declared, held := newGeneratedRelations(db, "", s.effectiveSchema), newGeneratedRelations(out, "", s.effectiveSchema)
+	kept := make(map[tableIdentity]struct{}, len(held.relations))
+	for _, relation := range held.relations {
+		kept[s.tableIdentity(relation.table.Schema, relation.table.Name)] = struct{}{}
+	}
+	return func(structName, name string) bool {
+		owner := declared.owner(structName, name).table
+		return s.tableKept(kept, owner.Schema, owner.Name)
+	}
+}
+
 // projectGeneratedTopLevel selects independently includable top-level
-// resources: views, materialized views, functions, sequences, and roles.
-// Views, materialized views, and functions carry their schema in an optional
-// "schema." name prefix. Roles are database-scoped and skip the schema
-// universe. Extensions are projected after support objects, when the selection
+// resources: functions, sequences, and roles. projectGenerated selects views
+// and materialized views, before the indexes and triggers they own. Functions
+// carry their schema in an optional "schema." name prefix, as views do. Roles
+// are database-scoped and skip the schema universe. Extensions are projected after support objects, when the selection
 // knows whether a non-extension resource matched.
 func (s *scopeSelection) projectGeneratedTopLevel(db, out *schemamodel.Database, featureRoles []string) {
-	out.Views = keep(db.Views, func(view schemamodel.View) bool {
-		return s.selectedQualifiedName(typeList("view"), view.Name)
-	})
-	out.MaterializedViews = keep(db.MaterializedViews, func(view schemamodel.MaterializedView) bool {
-		return s.selectedQualifiedName(typeList("materialized_view"), view.Name)
-	})
 	out.Functions = keep(db.Functions, func(function schemamodel.Function) bool {
 		return s.selectedQualifiedName(typeList("function"), function.Name)
 	})
