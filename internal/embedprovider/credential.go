@@ -43,24 +43,26 @@ var (
 // An empty string is the absent credential, which a local endpoint may want and
 // a hosted one will fail on later with the endpoint's own answer rather than
 // with a guess made here.
+//
+// A refusal repeats no part of the value: what stands where a reference belongs
+// is often the credential, and the text before its first colon is part of it.
 func ParseCredentialRef(raw string) (CredentialRef, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return CredentialRef{}, nil
 	}
 	scheme, locator, found := strings.Cut(trimmed, ":")
-	if !found || strings.TrimSpace(locator) == "" {
-		return CredentialRef{}, fmt.Errorf(
-			"%w: %q is not scheme:locator, such as env:NAME or file:/path", ErrCredentialScheme, raw)
-	}
 	scheme = strings.ToLower(strings.TrimSpace(scheme))
-	switch scheme {
-	case "env", "file":
-		return CredentialRef{Scheme: scheme, Locator: strings.TrimSpace(locator)}, nil
-	default:
+	if !found || scheme != "env" && scheme != "file" {
 		return CredentialRef{}, fmt.Errorf(
-			"%w: %q, and this build resolves env and file", ErrCredentialScheme, scheme)
+			"%w: the value is not env:NAME or file:/path; it is not repeated here, because it can be the credential itself",
+			ErrCredentialScheme)
 	}
+	if strings.TrimSpace(locator) == "" {
+		return CredentialRef{}, fmt.Errorf(
+			"%w: %s: names nothing; write env:NAME or file:/path", ErrCredentialScheme, scheme)
+	}
+	return CredentialRef{Scheme: scheme, Locator: strings.TrimSpace(locator)}, nil
 }
 
 // Set reports whether a credential was configured at all.
@@ -112,7 +114,7 @@ func (r CredentialRef) resolve() (string, error) {
 	case "file":
 		return r.resolveFile()
 	default:
-		return "", fmt.Errorf("%w: %q", ErrCredentialScheme, r.Scheme)
+		return "", fmt.Errorf("%w: want env or file", ErrCredentialScheme)
 	}
 }
 
