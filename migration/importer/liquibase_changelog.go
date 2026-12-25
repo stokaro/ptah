@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"ptah.run/internal/liquibaserun"
+	"ptah.run/internal/sqlscript"
 )
 
 // Liquibase serializes one changeset model four ways: formatted SQL, XML, YAML
@@ -380,15 +381,15 @@ func liquibaseConvertChangeset(
 		return SourceMigration{}, err
 	}
 
-	upSQL := liquibaseJoin(up, func(converted liquibaseConverted) string { return converted.up })
+	upSQL := converter.join(up)
 	if upSQL == "" {
 		return SourceMigration{}, fmt.Errorf("liquibase changeset %s in %q has no SQL", name, converter.file)
 	}
 	var downSQL string
 	if changeset.rollbackDeclared {
-		downSQL = liquibaseJoin(down, func(converted liquibaseConverted) string { return converted.up })
+		downSQL = converter.join(down)
 	} else {
-		downSQL = liquibaseDerivedRollback(up)
+		downSQL = converter.derivedRollback(up)
 	}
 	return SourceMigration{
 		Name: name, UpSQL: upSQL, DownSQL: downSQL,
@@ -458,11 +459,11 @@ func (r *liquibaseRefusal) err(name, file string) error {
 	}
 }
 
-// liquibaseDerivedRollback is the rollback Liquibase derives when a changeset
-// declares none: each change's inverse, last change first. One change that
-// cannot be undone from the changelog alone leaves the whole changeset without
-// a derived rollback, because undoing the rest would leave that one applied.
-func liquibaseDerivedRollback(up []liquibaseConverted) string {
+// derivedRollback is the rollback Liquibase derives when a changeset declares
+// none: each change's inverse, last change first. One change that cannot be
+// undone from the changelog alone leaves the whole changeset without a derived
+// rollback, because undoing the rest would leave that one applied.
+func (c *liquibaseConverter) derivedRollback(up []liquibaseConverted) string {
 	inverse := make([]liquibaseConverted, 0, len(up))
 	for _, converted := range slices.Backward(up) {
 		if !converted.reversible {
@@ -470,15 +471,34 @@ func liquibaseDerivedRollback(up []liquibaseConverted) string {
 		}
 		inverse = append(inverse, liquibaseConverted{up: converted.down})
 	}
-	return liquibaseJoin(inverse, func(converted liquibaseConverted) string { return converted.up })
+	return c.join(inverse)
 }
 
-func liquibaseJoin(converted []liquibaseConverted, text func(liquibaseConverted) string) string {
-	parts := make([]string, 0, len(converted))
-	for _, entry := range converted {
-		if part := strings.TrimSpace(text(entry)); part != "" {
-			parts = append(parts, part)
+// join writes the SQL of a changeset's changes as one migration body.
+//
+// Liquibase runs each change on its own, so the text of a `sql` change often
+// ends without a semicolon. In one file nothing else separates two changes, so
+// each one that shares the file is closed ([sqlscript.Terminated]). On an
+// engine whose scripts have batches the text of a change ends its batch too: a
+// routine body there runs to the end of its batch and would take the next
+// change into it. A change alone in its file stays as the author wrote it.
+func (c *liquibaseConverter) join(changes []liquibaseConverted) string {
+	written := make([]liquibaseConverted, 0, len(changes))
+	for _, change := range changes {
+		if change.up = strings.TrimSpace(change.up); change.up != "" {
+			written = append(written, change)
 		}
+	}
+	if len(written) == 1 {
+		return written[0].up
+	}
+	parts := make([]string, 0, len(written))
+	for index, change := range written {
+		if change.carried && index < len(written)-1 {
+			parts = append(parts, sqlscript.Separated(c.dialect, change.up))
+			continue
+		}
+		parts = append(parts, sqlscript.Terminated(c.dialect, change.up))
 	}
 	return strings.Join(parts, "\n")
 }
@@ -557,6 +577,8 @@ func liquibaseXMLChangeSet(node liquibaseXMLAny, inherited liquibaserun.Changese
 	for _, child := range node.Children {
 		switch child.XMLName.Local {
 		case "rollback":
+			// Liquibase runs the changes of every rollback element, in order.
+			rollback, refusal := liquibaseXMLRollback(child)
 			changeset.rollbackDeclared = true
 			changeset.rollback = append(changeset.rollback, rollback...)
 			changeset.rollbackRefusal = cmp.Or(changeset.rollbackRefusal, refusal)
@@ -578,8 +600,6 @@ func liquibaseXMLChangeSet(node liquibaseXMLAny, inherited liquibaserun.Changese
 // to Liquibase: a namespace declaration, or an attribute in another namespace
 // such as xsi:schemaLocation.
 func liquibaseXMLDeclaration(attr xml.Attr) bool {
-			// Liquibase runs the changes of every rollback element, in order.
-			rollback, refusal := liquibaseXMLRollback(child)
 	return attr.Name.Space != "" || attr.Name.Local == "xmlns"
 }
 

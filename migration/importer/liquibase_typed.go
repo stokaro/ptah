@@ -60,6 +60,8 @@ type liquibaseConverted struct {
 	down string
 	// reversible reports that down could be derived from the change alone.
 	reversible bool
+	// carried reports that up is SQL the author wrote rather than a rendering.
+	carried bool
 }
 
 // liquibaseConverter converts the changes of one changelog file.
@@ -144,7 +146,7 @@ func (c *liquibaseConverter) sql(change liquibaseChange) (liquibaseConverted, er
 	if text == "" {
 		text = strings.TrimSpace(change.attrs["sql"])
 	}
-	return liquibaseConverted{up: text}, nil
+	return liquibaseConverted{up: text, carried: true}, nil
 }
 
 // sqlFile reads the statements of the file a `sqlFile` change names.
@@ -187,7 +189,7 @@ func (c *liquibaseConverter) sqlFile(change liquibaseChange) (liquibaseConverted
 		return liquibaseConverted{}, fmt.Errorf("%s names %q, which %w", change.display, name, err)
 	}
 	c.consumed = append(c.consumed, resolved)
-	return liquibaseConverted{up: strings.TrimSpace(string(content))}, nil
+	return liquibaseConverted{up: strings.TrimSpace(string(content)), carried: true}, nil
 }
 
 // ------------------------------------------------------------------ tables
