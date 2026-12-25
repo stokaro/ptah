@@ -48,7 +48,7 @@ func (p protection) sqlTextRefusal(tokens []lexer.Token, scope replay.Scope) err
 // sqlTextCallRefusal is [protection.sqlTextRefusal] for the calls tokens
 // writes.
 func (p protection) sqlTextCallRefusal(tokens []lexer.Token, scope replay.Scope) error {
-	if definesPostgresRoutine(tokens) {
+	if definesPostgresRoutine(tokens) || callsNoFunction(tokens) {
 		return nil
 	}
 	for index := 0; index+1 < len(tokens); index++ {
@@ -137,6 +137,17 @@ func withinSQLText(name string, err error) error {
 	return &within
 }
 
+// callsNoFunction reports a statement that evaluates no expression, so a name
+// followed by a parenthesis in it is a column list or the signature of the
+// object it names, as in ANALYZE t (a) or DROP FUNCTION f(int), g(text).
+func callsNoFunction(tokens []lexer.Token) bool {
+	switch wordAt(tokens, 0) {
+	case "ANALYSE", "ANALYZE", "COMMENT", "DROP", "GRANT", "REVOKE", "SECURITY", "VACUUM":
+		return true
+	}
+	return false
+}
+
 // namesObject reports a name followed by a parenthesis that is not a call: the
 // table, view or function a statement names, or the alias after AS or the
 // common table expression in front of its column list. An alias written
@@ -147,8 +158,9 @@ func namesObject(tokens []lexer.Token, index int) bool {
 		start -= 2
 	}
 	switch wordAt(tokens, start-1) {
-	case "AGGREGATE", "AS", "COPY", "EXISTS", "FUNCTION", "INTO", "ONLY", "PROCEDURE", "RECURSIVE", "REFERENCES",
-		"ROUTINE", "TABLE", "TYPE", "VIEW", "WITH":
+	// OF stands before the parent in PARTITION OF and the type in CREATE TABLE ... OF.
+	case "AGGREGATE", "AS", "COPY", "EXISTS", "FUNCTION", "INTO", "OF", "ONLY", "PROCEDURE", "RECURSIVE",
+		"REFERENCES", "ROUTINE", "TABLE", "TYPE", "VIEW", "WITH":
 		return true
 	case "ON":
 		// Elsewhere ON begins an expression, as in a join's condition.

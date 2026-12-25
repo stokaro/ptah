@@ -48,6 +48,14 @@ func TestReplayGuardSQLText_HappyPath(t *testing.T) {
 		{name: "index on a table named crosstab", statement: `CREATE INDEX i ON crosstab (id)`},
 		{name: "common table expression named ts_stat", statement: `WITH ts_stat (a) AS (SELECT 1) SELECT * FROM ts_stat`},
 		{name: "alias named crosstab", statement: `SELECT * FROM cells() AS crosstab(name text, total int)`},
+		{name: "analyze of columns of a table named crosstab", statement: `ANALYZE VERBOSE public.crosstab (a, b)`},
+		{name: "vacuum of columns of a table named crosstab", statement: `VACUUM (ANALYZE) crosstab (a)`},
+		{name: "partition of a table named crosstab", statement: `CREATE TABLE p PARTITION OF crosstab (PRIMARY KEY (id)) FOR VALUES IN (1)`},
+		{name: "table of a type named crosstab", statement: `CREATE TABLE t OF crosstab (PRIMARY KEY (id))`},
+		{name: "drop of a list of functions", statement: `DROP FUNCTION a(int), crosstab(text)`},
+		{name: "grant on a list of functions", statement: `GRANT EXECUTE ON FUNCTION a(int), crosstab(text) TO app`},
+		{name: "revoke on a list of functions", statement: `REVOKE ALL ON FUNCTION public.a(int), public.ts_stat(text) FROM PUBLIC`},
+		{name: "comment on a function named crosstab", statement: `COMMENT ON FUNCTION crosstab(text) IS 'x'`},
 	}
 
 	for _, test := range tests {
