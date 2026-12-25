@@ -57,6 +57,9 @@ type atlasMigrateApplyRunOptions struct {
 	amount          uint64
 	baselineVersion int64
 	baselineSource  atlasMigrateApplyOperandSource
+	// exactBaseline matches --baseline by its spelling alone, as the community
+	// binary does.
+	exactBaseline   bool
 	toVersion       int64
 	toVersionSource atlasMigrateApplyOperandSource
 	lockRequest     atlasLockRequest
@@ -69,6 +72,10 @@ type atlasMigrateApplyRunOptions struct {
 	serverDetails migraterun.ServerDetails
 	// repeatables is the PTAH_ATLAS_REPEATABLE_MIGRATIONS choice.
 	repeatables bool
+}
+
+func (o *atlasMigrateApplyRunOptions) baselineOperand(opts atlasMigrateApplyOptions) atlasmigrate.BaselineOperand {
+	return atlasmigrate.BaselineOperand{Value: opts.baseline, Exact: o.exactBaseline}
 }
 
 type atlasMigrateApplyOperandSource uint8
@@ -231,6 +238,7 @@ func runAtlasMigrateApply(
 		allowValueRounding: allowValueRounding,
 		serverDetails:      serverDetails,
 		repeatables:        repeatables,
+		exactBaseline:      policy.IsStrictCE(),
 	}
 
 	targets := projects.projects
@@ -752,9 +760,9 @@ func resolveAtlasMigrateApplyNumericVersions(
 // name files of the directory. A Flyway directory resolves both against its
 // exact tokens, and returns the tokens for the report to name the directory's
 // files by. Every other layout, and a Flyway directory that holds no file the
-// tokens cover, resolves --baseline against the converted directory byte for
-// byte, see [atlasmigrate.ResolveApplyBaseline]; the zero tokens returned for
-// another layout translate nothing.
+// tokens cover, resolves --baseline against the converted directory, see
+// [atlasmigrate.ResolveApplyBaseline]; the zero tokens returned for another layout
+// translate nothing.
 func resolveAtlasMigrateApplyDirVersions(
 	captured, converted fs.FS,
 	format atlasmigrateimport.Format,
@@ -766,7 +774,7 @@ func resolveAtlasMigrateApplyDirVersions(
 	}
 	if format != atlasmigrateimport.FormatFlyway {
 		var err error
-		runOpts.baselineVersion, err = atlasmigrate.ResolveApplyBaseline(converted, opts.baseline)
+		runOpts.baselineVersion, err = atlasmigrate.ResolveApplyBaseline(converted, runOpts.baselineOperand(opts))
 		return flywayVersionTokens{}, err
 	}
 	versionTokens, err := newAtlasMigrateApplyVersionTokens(captured, format)
@@ -781,7 +789,7 @@ func resolveAtlasMigrateApplyDirVersions(
 			versionTokens,
 		)
 	} else {
-		runOpts.baselineVersion, err = atlasmigrate.ResolveApplyBaseline(converted, opts.baseline)
+		runOpts.baselineVersion, err = atlasmigrate.ResolveApplyBaseline(converted, runOpts.baselineOperand(opts))
 	}
 	if err != nil {
 		return flywayVersionTokens{}, err
@@ -799,8 +807,8 @@ func resolveAtlasMigrateApplyDirVersions(
 }
 
 // resolveNativeAtlasApplyVersions resolves --baseline and --to-version
-// against the versions a native Atlas directory carries. --baseline matches a
-// version byte for byte, as [atlasmigrate.ResolveApplyBaseline] does.
+// against the versions a native Atlas directory carries. --baseline names a
+// version as [atlasmigrate.ResolveApplyBaseline] reads it.
 // --to-version reads a version a file carries, such as v1, as the order key the
 // file runs under; where the directory runs under positions a number is no
 // key, and elsewhere a number is the version it spells.
@@ -811,7 +819,7 @@ func resolveNativeAtlasApplyVersions(
 	runOpts *atlasMigrateApplyRunOptions,
 ) error {
 	var err error
-	runOpts.baselineVersion, err = atlasmigrate.ResolveApplyBaseline(fsys, opts.baseline)
+	runOpts.baselineVersion, err = atlasmigrate.ResolveApplyBaseline(fsys, runOpts.baselineOperand(opts))
 	if err != nil {
 		return err
 	}
@@ -846,7 +854,7 @@ func resolveAtlasMigrateApplyVersion(
 		version, ok := tokens.resolve(value)
 		if !ok {
 			if name == "baseline" {
-				return 0, fmt.Errorf("baseline version %q not found", value)
+				return 0, atlasmigrate.BaselineNotFoundError{Value: value, Versions: tokens.versions()}
 			}
 			return 0, fmt.Errorf("target version %q was not found in the migration provider", value)
 		}

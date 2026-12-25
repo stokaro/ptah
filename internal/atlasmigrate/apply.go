@@ -568,27 +568,80 @@ func parseAmount(args []string, verb string) (uint64, error) {
 // a number, such as the v1 of v1_x.sql, names its file too. An empty operand
 // selects no baseline and resolves to 0.
 //
-// The operand names a file by the version its name spells, byte for byte, as
-// the pinned community binary v1.3.0 matches it, measured on SQLite: on a
-// directory holding `1_a.sql`, `1` names that file and `01`, `+1` and ` 1` do
-// not, and a golang-migrate `000001_a.up.sql` is named by `000001` alone.
-// Reading the operand as a number would baseline a file the binary refuses to.
-// An operand no file spells is refused with the binary's line, such as
-// `baseline version "7" not found`, whether it is a number or not.
-func ResolveApplyBaseline(fsys fs.FS, value string) (int64, error) {
-	if value == "" {
+// The operand names a file by the version its name spells. A number also names
+// the one file whose version has that value, as it does for `--to-version` and
+// `migrate set`: an import writes 02_b.sql for version 2 of the source, and `2`
+// names it.
+//
+// The community binary v1.4.0 matches the spelling alone, measured on SQLite: on a
+// directory holding `1_a.sql`, `1` names that file and `01`, `+1` and ` 1` do not.
+// An exact operand does the same.
+//
+// An operand that names no file is refused with the binary's line, such as
+// `baseline version "7" not found`, and with the versions the directory holds.
+func ResolveApplyBaseline(fsys fs.FS, operand BaselineOperand) (int64, error) {
+	if operand.Value == "" {
 		return 0, nil
 	}
 	discovered, err := migrationfile.Discover(fsys, migrationfile.DirFormatAtlas)
 	if err != nil {
 		return 0, fmt.Errorf("discover Atlas migration files: %w", err)
 	}
+	var versions []string
+	var sameNumber []int64
 	for _, file := range discovered {
-		if file.Direction == "up" && file.RevisionVersion() == value {
+		if file.Direction != "up" {
+			continue
+		}
+		version := file.RevisionVersion()
+		if version == operand.Value {
 			return file.OrderKey, nil
 		}
+		versions = append(versions, version)
+		if sameDecimalNumber(version, operand.Value) {
+			sameNumber = append(sameNumber, file.OrderKey)
+		}
 	}
-	return 0, fmt.Errorf("baseline version %q not found", value)
+	if operand.Exact {
+		return 0, BaselineNotFoundError{Value: operand.Value}
+	}
+	if len(sameNumber) == 1 {
+		return sameNumber[0], nil
+	}
+	return 0, BaselineNotFoundError{Value: operand.Value, Versions: versions}
+}
+
+// BaselineOperand is the version `migrate apply --baseline` names.
+type BaselineOperand struct {
+	Value string
+	// Exact matches the spelling alone, as the community binary does.
+	Exact bool
+}
+
+// BaselineNotFoundError reports a --baseline that names no file.
+type BaselineNotFoundError struct {
+	Value string
+	// Versions are the versions of the directory in the order they run.
+	Versions []string
+}
+
+func (e BaselineNotFoundError) Error() string {
+	refusal := fmt.Sprintf("baseline version %q not found", e.Value)
+	switch len(e.Versions) {
+	case 0:
+		return refusal
+	case 1:
+		return fmt.Sprintf("%s; the file name in the directory spells the version %q", refusal, e.Versions[0])
+	default:
+		return fmt.Sprintf("%s; the file names in the directory spell its versions, from %q to %q",
+			refusal, e.Versions[0], e.Versions[len(e.Versions)-1])
+	}
+}
+
+// sameDecimalNumber reports whether a and b are the same number in decimal digits.
+func sameDecimalNumber(a, b string) bool {
+	decimal := func(value string) bool { return value != "" && strings.Trim(value, "0123456789") == "" }
+	return decimal(a) && decimal(b) && strings.TrimLeft(a, "0") == strings.TrimLeft(b, "0")
 }
 
 // ParseMigrationVersionFlag parses positive Atlas migration version flags such

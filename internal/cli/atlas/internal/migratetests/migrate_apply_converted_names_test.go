@@ -205,8 +205,8 @@ func TestMigrateApplyAcceptsTheAmountAsTheCommunityBinaryDoes(t *testing.T) {
 
 // TestMigrateApplyNamesTheBaselineByItsSpelling resolves --baseline against
 // the spelling of each file's version, as the pinned binary does: a
-// golang-migrate `000001_a.up.sql` is named by `000001`, and `1` names
-// nothing.
+// golang-migrate `000001_a.up.sql` is named by `000001`, and by `1`, the number no
+// other file has.
 func TestMigrateApplyNamesTheBaselineByItsSpelling(t *testing.T) {
 	c := qt.New(t)
 	dir := filepath.Join(t.TempDir(), "migrations")
@@ -224,10 +224,14 @@ func TestMigrateApplyNamesTheBaselineByItsSpelling(t *testing.T) {
 	}
 	refused := filepath.Join(t.TempDir(), "refused.db")
 	baselined := filepath.Join(t.TempDir(), "baselined.db")
+	byNumber := filepath.Join(t.TempDir(), "by-number.db")
 
-	c.Assert(apply(refused, "1"), qt.ErrorMatches, `baseline version "1" not found`)
+	c.Assert(apply(refused, "3"), qt.ErrorMatches,
+		`baseline version "3" not found; the file names in the directory spell its versions, from "000001" to "000002"`)
 	c.Assert(apply(baselined, "000001"), qt.IsNil)
+	c.Assert(apply(byNumber, "1"), qt.IsNil)
 	c.Assert(userTables(c, baselined), qt.DeepEquals, []string{"b"})
+	c.Assert(userTables(c, byNumber), qt.DeepEquals, []string{"b"})
 }
 
 // TestMigrateApplyRefusesABaselineAnEmptyFlywayDirectoryDoesNotHold refuses

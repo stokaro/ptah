@@ -440,11 +440,14 @@ opened, with the binary's line: `0` and `-1` with
 Pass a negative amount after `--`, as in `migrate apply -- -1`, or the flag
 parser reads it as a flag.
 
-`--baseline` names a file by the version its file name spells, byte for byte.
-On a directory holding `1_a.sql`, `--baseline 1` names that file, and `01`,
-`+1` and ` 1` name nothing: each exits `1` with
-`Error: baseline version "01" not found`, as the binary does. A golang-migrate
-`000001_a.up.sql` is named by `000001`.
+`--baseline` names a file by the version its file name spells. A number also names
+the one file whose version has that value, as it does for `--to-version` and
+`migrate set`: both `000001` and `1` name `000001_a.up.sql`. Atlas takes the
+spelling alone, and so does `PTAH_ATLAS_STRICT_COMPAT=1`.
+
+An operand that names no file, or a number that two files have, exits `1` with the
+binary's line, followed by the versions the directory holds:
+`Error: baseline version "7" not found; the file names in the directory spell its versions, from "01" to "12"`.
 
 The directory's integrity is checked before anything executes, matching
 official Atlas:
@@ -1271,9 +1274,13 @@ golang-migrate and Goose run version 2 first. Atlas runs a directory in file-nam
 order, so it runs version 10 first on a new database, and exits 0.
 
 Ptah refuses the directory on `migrate apply`, `status`, `lint` and `diff`, and
-names both files. Give the versions the same number of digits, or convert the
-directory with [`migrate import`](#versions-of-the-imported-files). dbmate runs
-its files in file-name order itself, so its directories are not affected.
+names both files. It does so with no migration pending too, so a pipeline over such
+a directory stops until the names change. Give the versions the same number of
+digits and run `migrate hash`, or convert the directory with
+[`migrate import`](#versions-of-the-imported-files). On a database that already ran
+the files, the next `migrate apply` then prints the `UPDATE` statements that respell
+the versions its history holds. dbmate runs its files in file-name order itself, so
+its directories are not affected.
 
 #### An Atlas directory holding an R-suffixed migration
 
@@ -3138,7 +3145,9 @@ contain `.sql` migration files or `atlas.sum`.
 
 An Atlas directory runs in file-name order, and `migrate new` and `migrate diff`
 name a file after the current time. The import therefore picks names that sort in
-the order the source tool runs its files, and in front of any file you add later:
+the order the source tool runs its files, and in front of any file you add later.
+Their versions are also smaller numbers than the current time, so that a file you
+add later is pending after a `--baseline`:
 
 | Source | Imported files | Why |
 | --- | --- | --- |
@@ -3147,12 +3156,12 @@ the order the source tool runs its files, and in front of any file you add later
 | `1_a.sql`, `2_b.sql`, `10_c.sql` for Goose | `01_a.sql`, `02_b.sql`, `10_c.sql` | Goose runs 2 before 10. |
 | `V1.5__a.sql`, `V1.7__b.sql` | `1.5_a.sql`, `1.7_b.sql` | The versions already sort in order. |
 | `V1.9__a.sql`, `V1.10__b.sql` | `01_v1_9_a.sql`, `02_v1_10_b.sql` | No padding orders these, so the files are numbered, and the name keeps the version. |
+| `20240101120000123_a.sql`, `20240201120000456_b.sql` | `01_v20240101120000123_a.sql`, `02_v20240201120000456_b.sql` | Timestamps with milliseconds are larger numbers than the current second. |
 | `V1__a.sql`, `R__views.sql` | `01_a.sql`, `02_views.sql` | A repeatable has no version, so it takes the next number. |
 
 Where the import spells a version in another way, a warning on stderr names the
-file and both spellings. Use the new spelling with `--baseline`:
-`migrate apply --baseline 02` accepts the second directory, and `--baseline 2`
-refuses it, on both binaries.
+file and both spellings. `migrate apply` takes either `--baseline 02` or
+`--baseline 2` for the second directory. Atlas takes `--baseline 02` alone.
 
 A database whose revision table already records the source versions, because
 `migrate apply` ran the source directory, holds `2` where the imported directory

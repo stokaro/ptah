@@ -825,8 +825,8 @@ func TestParseApplyAmount_FailurePath(t *testing.T) {
 	}
 }
 
-// TestResolveApplyBaseline_HappyPath resolves each operand that spells a file's
-// version byte for byte, as the pinned community binary matches it.
+// TestResolveApplyBaseline_HappyPath resolves the version a file name spells, and a
+// number that one version has. The exact spelling comes first.
 func TestResolveApplyBaseline_HappyPath(t *testing.T) {
 	dir := fstest.MapFS{
 		"1_a.sql":      {Data: []byte("CREATE TABLE a (id int);\n")},
@@ -840,49 +840,74 @@ func TestResolveApplyBaseline_HappyPath(t *testing.T) {
 		{name: "no baseline", value: "", want: 0},
 		{name: "plain version", value: "1", want: 1},
 		{name: "version spelled with leading zeros", value: "000002", want: 2},
+		{name: "number of a version with leading zeros", value: "2", want: 2},
+		{name: "leading zero in the operand", value: "01", want: 1},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			got, err := atlasmigrate.ResolveApplyBaseline(dir, tt.value)
+			got, err := atlasmigrate.ResolveApplyBaseline(dir, atlasmigrate.BaselineOperand{Value: tt.value})
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.Equals, tt.want)
 		})
 	}
 }
 
-// TestResolveApplyBaseline_FailurePath refuses each operand no file name
-// spells, with the line the pinned community binary prints, whether or not it
-// is a number that equals a file's version.
+// TestResolveApplyBaseline_FailurePath refuses each operand that names no file or
+// more than one. The refusal begins with the line the community binary prints.
 func TestResolveApplyBaseline_FailurePath(t *testing.T) {
 	dir := fstest.MapFS{
 		"1_a.sql":      {Data: []byte("CREATE TABLE a (id int);\n")},
 		"000002_b.sql": {Data: []byte("CREATE TABLE b (id int);\n")},
 	}
+	const versions = `; the file names in the directory spell its versions, from "000002" to "1"`
+	exact := func(value string) atlasmigrate.BaselineOperand {
+		return atlasmigrate.BaselineOperand{Value: value, Exact: true}
+	}
+	number := func(value string) atlasmigrate.BaselineOperand {
+		return atlasmigrate.BaselineOperand{Value: value}
+	}
 	tests := []struct {
 		name    string
-		value   string
+		operand atlasmigrate.BaselineOperand
 		wantErr string
 	}{
-		{name: "absent version", value: "7", wantErr: `baseline version "7" not found`},
-		{name: "not a number", value: "abc", wantErr: `baseline version "abc" not found`},
-		{name: "zero", value: "0", wantErr: `baseline version "0" not found`},
-		{name: "negative", value: "-1", wantErr: `baseline version "-1" not found`},
-		{name: "leading zero", value: "01", wantErr: `baseline version "01" not found`},
-		{name: "plus sign", value: "+1", wantErr: `baseline version "+1" not found`},
-		{name: "surrounding space", value: " 1", wantErr: `baseline version " 1" not found`},
-		{name: "version without its leading zeros", value: "2", wantErr: `baseline version "2" not found`},
+		{name: "absent version", operand: number("7"), wantErr: `baseline version "7" not found` + versions},
+		{name: "not a number", operand: number("abc"), wantErr: `baseline version "abc" not found` + versions},
+		{name: "zero", operand: number("0"), wantErr: `baseline version "0" not found` + versions},
+		{name: "negative", operand: number("-1"), wantErr: `baseline version "-1" not found` + versions},
+		{name: "plus sign", operand: number("+1"), wantErr: `baseline version "+1" not found` + versions},
+		{name: "surrounding space", operand: number(" 1"), wantErr: `baseline version " 1" not found` + versions},
+		{name: "exact, absent version", operand: exact("7"), wantErr: `baseline version "7" not found`},
+		{name: "exact, leading zero", operand: exact("01"), wantErr: `baseline version "01" not found`},
+		{name: "exact, version without its leading zeros", operand: exact("2"), wantErr: `baseline version "2" not found`},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			got, err := atlasmigrate.ResolveApplyBaseline(dir, tt.value)
+			got, err := atlasmigrate.ResolveApplyBaseline(dir, tt.operand)
 			c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(tt.wantErr))
 			c.Assert(got, qt.Equals, int64(0))
 		})
 	}
+}
+
+// TestResolveApplyBaseline_RefusesANumberTwoFilesHave takes no guess between two
+// files, and takes either one by its spelling.
+func TestResolveApplyBaseline_RefusesANumberTwoFilesHave(t *testing.T) {
+	c := qt.New(t)
+	dir := fstest.MapFS{
+		"02_a.sql":  {Data: []byte("CREATE TABLE a (id int);\n")},
+		"002_b.sql": {Data: []byte("CREATE TABLE b (id int);\n")},
+	}
+
+	_, err := atlasmigrate.ResolveApplyBaseline(dir, atlasmigrate.BaselineOperand{Value: "2"})
+	c.Assert(err, qt.ErrorMatches, `baseline version "2" not found; .*`)
+	named, err := atlasmigrate.ResolveApplyBaseline(dir, atlasmigrate.BaselineOperand{Value: "02"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(named, qt.Not(qt.Equals), int64(0))
 }
 
 func TestParseMigrationVersionFlag_HappyPath(t *testing.T) {

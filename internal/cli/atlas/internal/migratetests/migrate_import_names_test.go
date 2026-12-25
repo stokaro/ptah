@@ -2,12 +2,15 @@ package migratetests_test
 
 import (
 	"database/sql"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlascompatpolicy"
+	"ptah.run/internal/cli/atlas"
 	"ptah.run/internal/cli/atlas/internal/atlastest"
 )
 
@@ -126,11 +129,22 @@ func TestCompatMigrateImport_KeepsTheOrderOfTheSource(t *testing.T) {
 		files: map[string]string{
 			"30000101000000_init.sql": goose + create, "30000102000000_a.sql": goose + addA, "30000103000000_b.sql": goose + addB,
 		},
-		wantFiles: []string{"030000101000000_init.sql", "030000102000000_a.sql", "030000103000000_b.sql"},
+		wantFiles: []string{"01_v30000101000000_init.sql", "02_v30000102000000_a.sql", "03_v30000103000000_b.sql"},
 		wantStderr: "warning: Atlas runs files in name order, so these versions have a new spelling:\n" +
-			"  30000101000000_init.sql: 30000101000000 is now 030000101000000\n" +
-			"  30000102000000_a.sql: 30000102000000 is now 030000102000000\n" +
-			"  30000103000000_b.sql: 30000103000000 is now 030000103000000\n",
+			"  30000101000000_init.sql: 30000101000000 is now 01\n" +
+			"  30000102000000_a.sql: 30000102000000 is now 02\n" +
+			"  30000103000000_b.sql: 30000103000000 is now 03\n",
+	}, {
+		name:   "timestamps with milliseconds",
+		format: "goose",
+		files: map[string]string{
+			"20240101120000123_init.sql": goose + create, "20240101120000124_a.sql": goose + addA, "20240201120000456_b.sql": goose + addB,
+		},
+		wantFiles: []string{"01_v20240101120000123_init.sql", "02_v20240101120000124_a.sql", "03_v20240201120000456_b.sql"},
+		wantStderr: "warning: Atlas runs files in name order, so these versions have a new spelling:\n" +
+			"  20240101120000123_init.sql: 20240101120000123 is now 01\n" +
+			"  20240101120000124_a.sql: 20240101120000124 is now 02\n" +
+			"  20240201120000456_b.sql: 20240201120000456 is now 03\n",
 	}, {
 		name:   "golang-migrate runs 2 before 10",
 		format: "golang-migrate",
@@ -185,20 +199,82 @@ func TestCompatMigrateImport_KeepsTheOrderOfTheSource(t *testing.T) {
 	}
 }
 
-// A database that Flyway migrated takes the version of an imported file as its
-// baseline, and runs what is added afterwards.
+// A database that another tool migrated takes the last imported file as its
+// baseline, and runs what is added afterwards. The baseline is the version the
+// imported file has, or the number the source file has where one file has it.
 func TestCompatMigrateImport_BaselineTakesAnImportedVersion(t *testing.T) {
+	const (
+		goose  = "-- +goose Up\n"
+		create = "CREATE TABLE t (id int);\n"
+		addA   = "ALTER TABLE t ADD COLUMN a int;\n"
+	)
+	short := map[string]string{"V1__init.sql": create, "V2__a.sql": addA}
+	tests := []struct {
+		name     string
+		format   string
+		files    map[string]string
+		baseline string
+	}{
+		{name: "imported version", format: "flyway", files: short, baseline: "02"},
+		{name: "source version", format: "flyway", files: short, baseline: "2"},
+		{
+			name: "milliseconds", format: "goose", baseline: "2",
+			files: map[string]string{"20240101120000123_init.sql": goose + create, "20240201120000456_a.sql": goose + addA},
+		},
+		{
+			name: "future", format: "goose", baseline: "2",
+			files: map[string]string{"30000101000000_init.sql": goose + create, "30000102000000_a.sql": goose + addA},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir, _ := importDir(c, tt.format, tt.files)
+			dbPath := filepath.Join(c.TempDir(), "existing.db")
+			atlastest.SqliteExec(c, dbPath, "CREATE TABLE t (id int, a int)")
+			addLaterMigration(c, dir)
+
+			applyImported(c, dir, dbPath, "--baseline", tt.baseline)
+
+			c.Assert(importedColumns(c, dbPath), qt.DeepEquals, []string{"id", "a", "later"})
+		})
+	}
+}
+
+// The versions of an import can differ from the ones the source tool recorded, so
+// the refusal of a --baseline that names no file says which versions there are.
+func TestCompatMigrateImport_RefusesABaselineTheDirectoryDoesNotHold(t *testing.T) {
+	c := qt.New(t)
+	dir, _ := importDir(c, "flyway", map[string]string{
+		"V1.5__init.sql": "CREATE TABLE t (id int);\n", "V1.10__a.sql": "ALTER TABLE t ADD COLUMN a int;\n",
+	})
+	dbPath := filepath.Join(c.TempDir(), "flyway.db")
+	atlastest.SqliteExec(c, dbPath, "CREATE TABLE t (id int, a int)")
+
+	_, _, err := runCompatExit("migrate", "apply", "--dir", "file://"+dir, "--url", "sqlite://"+dbPath, "--baseline", "1.10")
+
+	c.Assert(err, qt.ErrorMatches,
+		`baseline version "1\.10" not found; the file names in the directory spell its versions, from "01" to "02"`)
+}
+
+// The strict mode names a baseline by its spelling alone, as the community binary
+// does.
+func TestCompatMigrateApply_StrictBaselineIsTheSpelling(t *testing.T) {
 	c := qt.New(t)
 	dir, _ := importDir(c, "flyway", map[string]string{
 		"V1__init.sql": "CREATE TABLE t (id int);\n", "V2__a.sql": "ALTER TABLE t ADD COLUMN a int;\n",
 	})
-	dbPath := filepath.Join(c.TempDir(), "flyway.db")
-	atlastest.SqliteExec(c, dbPath, "CREATE TABLE t (id int, a int)")
-	addLaterMigration(c, dir)
+	apply := func(baseline string) error {
+		cmd := atlas.NewCompatCommandWithPolicy("atlas", atlascompatpolicy.StrictCE())
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{"migrate", "apply", "--dir", "file://" + dir,
+			"--url", "sqlite://" + filepath.Join(c.TempDir(), "strict.db"), "--baseline", baseline})
+		return cmd.Execute()
+	}
 
-	applyImported(c, dir, dbPath, "--baseline", "02")
-
-	c.Assert(importedColumns(c, dbPath), qt.DeepEquals, []string{"id", "a", "later"})
+	c.Assert(apply("2"), qt.ErrorMatches, `baseline version "2" not found`)
+	c.Assert(apply("02"), qt.IsNil)
 }
 
 func TestCompatMigrateImport_DiffAddsTheLastMigration(t *testing.T) {

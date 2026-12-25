@@ -288,7 +288,7 @@ the default and a caller can override it for one run.
 
 The value is a version, resolved against the migration directory: one that the
 directory does not hold fails with
-`baseline version "20200101000000" not found`. `baseline = null` and
+`baseline version "20200101000000" not found` and the versions the directory has. `baseline = null` and
 `baseline = ""` are both read as "no baseline", which leaves every migration
 pending. A value that is not a string is refused with
 `atlas.hcl "baseline" at atlas.hcl:5 must be a string`.

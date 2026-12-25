@@ -48,8 +48,8 @@ type RenumberedVersion struct {
 // choice pads the numbers with zeros, which keeps their value: 2 beside 10
 // becomes 02, and 2 alone in front of 20261225010320 becomes 02 as well, because
 // `2_` sorts after `20`. Where that cannot work, as for the Flyway versions 1.5
-// and 1.10, the files are numbered in order and the source version moves into the
-// description.
+// and 1.10 or for a number above the current time, the files are numbered in order
+// and the source version moves into the description.
 //
 // Measured with the community binary v1.4.0 on `1_a.sql` and `2_b.sql`, which it
 // writes for the Flyway files V1__a.sql and V2__b.sql: after `migrate new`, a new
@@ -138,6 +138,10 @@ func sequentialNumbering(extra int) func([]importedMigration) ([]importedMigrati
 // named before, and each one reads back as an up migration under a version of its
 // own. 01 and 1 are two versions to Flyway and one number to the migrator, so a
 // directory does not hold both.
+//
+// The number is smaller than that of before too. A baseline sets the mark behind
+// which a migration is pending by its number, so a file `migrate new` writes would
+// never run behind 20240201120000456 or 020270101000000.
 func orderedEntries(migrations []importedMigration, before string) ([]Entry, bool) {
 	entries := make([]Entry, 0, len(migrations))
 	seen := make(map[string]struct{}, len(migrations))
@@ -150,6 +154,9 @@ func orderedEntries(migrations []importedMigration, before string) ([]Entry, boo
 		}
 		number := strings.TrimLeft(migration.version, "0")
 		if _, ok := seen[number]; ok || name <= previous || name >= before {
+			return nil, false
+		}
+		if isDecimal(migration.version) && compareDecimals(migration.version, before) >= 0 {
 			return nil, false
 		}
 		seen[number] = struct{}{}
