@@ -136,7 +136,8 @@ declares more than one of that kind. Strict mode removes the group.
 `ptah-compat security scan` runs the
 [server vulnerability scan](../../operate/vulnerability-scan/#from-ptah-compat)
 against each `-u`/`--url`, and reads an `atlas.hcl` environment's `url` under
-`--env`. The group is hidden and off by default: until
+`--env`. The env's `url` outranks the native `PTAH_DB_URL`, which names the
+database only when no flag, `PTAH_URL` or env does. The group is hidden and off by default: until
 [`PTAH_ATLAS_SECURITY_SCAN=1`](../extension-variables/#ptah_atlas_security_scan)
 is set, every spelling of `security` is the unknown command the community CLI
 reports, `help security` prints the root's help, and shell completion offers
@@ -776,7 +777,7 @@ created too: `--dir file://db/migrations` creates `db` and `db/migrations`. A
 path component that exists and is not a directory is still refused, and nothing
 is written. See
 [The `--dir` default](../../atlas/migrate-commands/#the---dir-default) for how
-the default ranks against `PTAH_DIR`, `PTAH_MIGRATIONS_DIR` and `atlas.hcl`.
+the default ranks against `PTAH_DIR` and `atlas.hcl`.
 
 ### `ptah-compat migrate set [version]`
 
@@ -826,6 +827,13 @@ the native `--limit`. An amount beside `--to-version` or `--to-tag` is refused,
 and so is a `--to-version` or `--to-tag` that is empty, since it names no stop.
 The native `--limit` typed here is refused, and the native `PTAH_TARGET` and
 `PTAH_LIMIT` are not read: `PTAH_TO_VERSION` names the version on this surface.
+Nor are the native `PTAH_DB_URL`, `PTAH_SHADOW_DB`, `PTAH_MIGRATIONS_DIR` and
+`PTAH_MIGRATION_LOCK_TIMEOUT`. The database, dev database and directory come
+from `--url`, `--dev-url`, `--dir`, their `PTAH_URL`, `PTAH_DEV_URL` and
+`PTAH_DIR` variables, and `atlas.hcl`, as on `migrate apply` and `migrate
+status`, with and without `--format`. See
+[Native environment variables](../../atlas/migrate-commands/#native-environment-variables)
+for the other `migrate` verbs.
 The community binary has no `migrate down`, so the documentation is the
 reference for this behavior.
 
@@ -1277,6 +1285,9 @@ Forwards to `ptah migrations test`.
 | `--run` | The native case-name filter. |
 | `--revisions-schema` | The native `--migrations-schema`: the schema a `migrate_to` step records revisions in. |
 | Positional path (optional) | The directory of Ptah-native YAML test cases, default `./tests`. |
+
+`PTAH_DIR` names the migration directory, as on the other `migrate` verbs. The
+positional path alone names the test-case directory.
 
 Exit codes match the native runner: 0 when all cases pass, 1 on test failure.
 
@@ -2172,9 +2183,11 @@ Forwards to `ptah schema test`.
 | Positional path (optional) | The directory of Ptah-native YAML test cases. |
 
 With `--env`, `schema.src` supplies the desired schema URL and `dev` the dev
-database. A source from `data.hcl_schema` keeps that source's variable scope,
-including an empty scope that excludes run-wide values. Exit codes match the
-native runner: 0 when all cases pass, 1 on test failure.
+database. The native `PTAH_ROOT_DIR` and `PTAH_DB_URL` replace neither, and the
+positional path alone names the test-case directory: `PTAH_DIR` is the
+migration directory on this surface. A source from `data.hcl_schema` keeps that
+source's variable scope, including an empty scope that excludes run-wide values.
+Exit codes match the native runner: 0 when all cases pass, 1 on test failure.
 
 Atlas keeps `schema test` in its Pro build, so this is a free Ptah capability
 rather than an Atlas CE stub.

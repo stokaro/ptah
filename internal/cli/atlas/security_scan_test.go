@@ -2,6 +2,8 @@ package atlas_test
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -295,6 +297,28 @@ func TestCompatSecurityScan_DatabaseFromTheEnvironment(t *testing.T) {
 			c.Assert(got.stdout, qt.Contains, "Product: sqlite\n")
 		})
 	}
+}
+
+// TestCompatSecurityScan_EnvURLOutranksTheNativeVariable scans the database the
+// env names, not the one PTAH_DB_URL does (stokaro/ptah#8412). The variable
+// names a server nothing listens on, so a scan that read it would fail.
+func TestCompatSecurityScan_EnvURLOutranksTheNativeVariable(t *testing.T) {
+	c := qt.New(t)
+	dir := c.TempDir()
+	c.Chdir(dir)
+	c.Assert(os.WriteFile("atlas.hcl", []byte(`env "e" {
+  url = "sqlite://`+filepath.ToSlash(filepath.Join(dir, "scan.db"))+`"
+}
+`), 0o600), qt.IsNil)
+	envbooltest.Set(securityScanVar, "1")(t)
+	envbooltest.Unset("PTAH_URL")(t)
+	envbooltest.Set("PTAH_DB_URL", "postgres://127.0.0.1:1/none?sslmode=disable")(t)
+	envbooltest.Set("PTAH_FAIL_ON", "none")(t)
+
+	got := runTree(atlas.NewCompatCommand("atlas"), "security", "scan", "--env", "e")
+
+	c.Assert(got.code, qt.Equals, 0, qt.Commentf("stderr:\n%s", got.stderr))
+	c.Assert(got.stdout, qt.Contains, "Product: sqlite\n")
 }
 
 // TestCompatSecurity_MalformedValue_FailurePath refuses a value that is not a

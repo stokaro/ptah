@@ -219,7 +219,7 @@ seven of them as open capabilities regardless.
 
 | Capability | Ptah | CE | Pro | Difference |
 | --- | :-: | :-: | :-: | --- |
-| `--dir` defaults to `file://migrations` | ✅ | ✅ | ✅ | Every migrate verb documenting a `--dir` default uses `file://migrations`. Never a fallback: the flag, `PTAH_DIR`, `PTAH_MIGRATIONS_DIR` and `atlas.hcl` outrank it, and `atlas.sum` is still gated. |
+| `--dir` defaults to `file://migrations` | ✅ | ✅ | ✅ | Every migrate verb documenting a `--dir` default uses `file://migrations`. Never a fallback: the flag, `PTAH_DIR` and `atlas.hcl` outrank it, and `atlas.sum` is still gated. |
 | An empty migration directory is not a checksum error | ✅ | ✅ | ✅ | `ptah-compat migrate validate` and `migrate lint --latest` exit 0 on a directory holding no migration files. Native `ptah migrations validate` and `ptah migrations lint` keep their refusals. |
 | Apply pending migrations (apply/up) | ✅ | ✅ | ✅ | Dry runs read stored revisions and select only pending files. Per-migration timeouts reach every target whose server takes one; a dry run defers later checks. |
 | Atlas R-suffixed (`1R_`, `R__`) migration execution | ✅ | ✅ | ✅ | Both run an Atlas `R` or `<number>R` file once. With PTAH_ATLAS_REPEATABLE_MIGRATIONS, compat runs `R__<identity>.sql` again when it changes; CE has no such reading. |

@@ -3,6 +3,7 @@ package atlas
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -189,7 +190,10 @@ func atlasSecurityScanVerb() atlasVerb {
 // applyAtlasSecurityScanProject applies the selected atlas.hcl environment as
 // every verb does, then refuses a scan that names no database: no -u/--url, no
 // environment url, and neither PTAH_URL nor the native PTAH_DB_URL, both of
-// which atlasFlagValueSet reads.
+// which atlasFlagValueSet reads. The environment's url outranks PTAH_DB_URL,
+// which names the database only where nothing of this surface does: left to
+// stand in for the flag, it scanned another database than the env's
+// (stokaro/ptah#8412).
 //
 // A native flag is refused first, as the mapper refuses it after this step:
 // `--db-url x` names a database, just not in a spelling this surface reads,
@@ -200,7 +204,13 @@ func applyAtlasSecurityScanProject(
 	project atlasProject,
 	projectFlags atlasProjectFlagValues,
 ) (mappedArgs, nativeArgs []string, err error) {
-	mappedArgs, nativeArgs, err = applyAtlasProjectConfigToArgs(flags, args, project, projectFlags)
+	// The env's url is added as it is on every verb, without asking the native
+	// variable first.
+	adapterOnly := slices.Clone(flags)
+	for i := range adapterOnly {
+		adapterOnly[i] = atlasAdapterOnlyFlag(adapterOnly[i])
+	}
+	mappedArgs, nativeArgs, err = applyAtlasProjectConfigToArgs(adapterOnly, args, project, projectFlags)
 	if err != nil {
 		return nil, nil, err
 	}

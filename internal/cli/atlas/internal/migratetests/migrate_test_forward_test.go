@@ -62,19 +62,24 @@ func TestCompatCommand_MigrateTestForwardsToNative(t *testing.T) {
 	c.Assert(out.String(), qt.Contains, "1 cases, 1 passed, 0 failed")
 }
 
-func TestCompatCommand_MigrateTestNativeDirectoryEnvironmentOverridesAtlasDefault(t *testing.T) {
+// PTAH_DIR names the migration directory on this surface. The native test-case
+// --dir binds the same variable, so left bound it read the migration directory
+// as the test-case directory when no positional named one.
+func TestCompatCommand_MigrateTestDirectoryEnvironmentOverridesAtlasDefault(t *testing.T) {
 	c := qt.New(t)
-	t.Chdir(t.TempDir())
-	migrationsDir, testsDir := t.TempDir(), t.TempDir()
+	root := t.TempDir()
+	t.Chdir(root)
+	migrationsDir, testsDir := t.TempDir(), filepath.Join(root, "tests")
+	c.Assert(os.MkdirAll(testsDir, 0o755), qt.IsNil)
 	writeMigrateTestFixture(c, migrationsDir, testsDir)
-	t.Setenv("PTAH_MIGRATIONS_DIR", migrationsDir)
+	t.Setenv("PTAH_DIR", "file://"+migrationsDir)
 
 	cmd := atlas.NewCompatCommand("atlas")
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
 	cmd.SetArgs([]string{
-		"migrate", "test", testsDir,
+		"migrate", "test",
 		"--dev-url", "sqlite://" + filepath.Join(t.TempDir(), "dev.db"),
 	})
 
