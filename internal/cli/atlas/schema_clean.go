@@ -42,7 +42,11 @@ type atlasSchemaCleanOptions struct {
 	format      string
 	autoApprove bool
 	include     []string
-	exclude     []string
+	// includeSource names the project file that set include; empty for a flag.
+	includeSource string
+	exclude       []string
+	// schemas is the selected env's `schemas`; see [atlasSchemaCleanList].
+	schemas atlasSchemaCleanList
 }
 
 // scoped reports whether a selector narrowed the cleanup plan. A scoped run
@@ -137,7 +141,6 @@ func runAtlasSchemaClean(
 		return cmdutil.Fail(cmd, err)
 	}
 	var excludeSources atlasfilter.ExcludeSources
-	includeSource := ""
 	if loaded {
 		opts.url = dbcli.EffectiveString(
 			cmd,
@@ -155,10 +158,17 @@ func runAtlasSchemaClean(
 		opts.exclude, excludeSources = effectiveAtlasExclude(cmd, opts.exclude, projectCfg)
 		// The env's include limits the destructive verb to the objects the env
 		// manages, as it limits the others.
-		opts.include, includeSource, err = effectiveAtlasInclude(cmd, opts.include, projectCfg)
+		opts.include, opts.includeSource, err = effectiveAtlasInclude(cmd, opts.include, projectCfg)
 		if err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
+		// So must the schema list: what the env limits its other schema verbs to
+		// bounds what this one drops.
+		names, err := effectiveAtlasSchemas(cmd, nil, projectCfg)
+		if err != nil {
+			return cmdutil.Fail(cmd, err)
+		}
+		opts.schemas = atlasSchemaCleanList{names: names, origin: atlasEnvOrigin(projectCfg), env: projectCfg.EnvName}
 	}
 	if policy.IsStrictCE() && formatOutput {
 		return failAtlasStrictCompatGate(cmd, "ptah-compat schema clean --format")
@@ -174,7 +184,7 @@ func runAtlasSchemaClean(
 	// Selector syntax is checked before the database is contacted, so a
 	// malformed pattern cannot half-clean a database on its way to failing.
 	if err := atlasfilter.ValidateResourceIncludeSelectors(opts.include, opts.runtime.Selections()); err != nil {
-		return cmdutil.Fail(cmd, atlasIncludeError(includeSource, err))
+		return cmdutil.Fail(cmd, atlasIncludeError(opts.includeSource, err))
 	}
 	if err := atlasfilter.ValidateExcludeSelectors(opts.exclude, opts.runtime.Selections()); err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -207,28 +217,20 @@ func runAtlasSchemaClean(
 	if schemaclean.IsServer(conn) && opts.scoped() {
 		return cmdutil.Fail(cmd, errAtlasServerCleanSelectors)
 	}
+	if err := opts.schemas.refuseSchema(cmd.Context(), cmd.ErrOrStderr(), conn); err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 
 	plan, err := inspectAtlasSchemaCleanPlan(cmd.Context(), policy, conn, opts.runtime)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	if opts.scoped() {
-		var unmatched []string
-		plan, unmatched, err = scopeAtlasSchemaCleanPlan(plan, atlasfilter.Scope{
-			Include:               opts.include,
-			IncludeSource:         includeSource,
-			Exclude:               opts.exclude,
-			DefaultSchema:         conn.Info().Schema,
-			RealmRelativePatterns: atlasschema.ConnectionIsRealmScoped(conn.Info()),
-			Selections:            opts.runtime.Selections(),
-			NameFolding:           conn.Info().NameFolding,
-		}, conn.Info().Dialect)
-		if err != nil {
-			return cmdutil.Fail(cmd, err)
-		}
-		if err := unmatchedPolicy.handle(cmd.ErrOrStderr(), unmatched, excludeSources); err != nil {
-			return cmdutil.Fail(cmd, err)
-		}
+	plan, unmatched, err := narrowAtlasSchemaCleanPlan(cmd.Context(), opts, conn, plan)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	if err := unmatchedPolicy.handle(cmd.ErrOrStderr(), unmatched, excludeSources); err != nil {
+		return cmdutil.Fail(cmd, err)
 	}
 	// A dry run is refused too: the refusal lists what the cleanup would
 	// drop, so it answers what the dry run was asked.
@@ -314,11 +316,36 @@ func runAtlasSchemaClean(
 	return nil
 }
 
+// narrowAtlasSchemaCleanPlan keeps the part of an inspected plan this run drops:
+// inside the env's schema list, and selected by --include and --exclude. It
+// returns the exclude selectors that name no object of the plan.
+func narrowAtlasSchemaCleanPlan(
+	ctx context.Context,
+	opts atlasSchemaCleanOptions,
+	conn *dbschema.DatabaseConnection,
+	plan schemaclean.Plan,
+) (schemaclean.Plan, []string, error) {
+	plan, err := opts.schemas.limit(ctx, conn, plan)
+	if err != nil || !opts.scoped() {
+		return plan, nil, err
+	}
+	return scopeAtlasSchemaCleanPlan(plan, atlasfilter.Scope{
+		Include:               opts.include,
+		IncludeSource:         opts.includeSource,
+		Exclude:               opts.exclude,
+		DefaultSchema:         conn.Info().Schema,
+		RealmRelativePatterns: atlasschema.ConnectionIsRealmScoped(conn.Info()),
+		Selections:            opts.runtime.Selections(),
+		NameFolding:           conn.Info().NameFolding,
+	}, conn.Info().Dialect)
+}
+
 // applyAtlasSchemaClean destroys what the plan describes.
 //
 // A full-mode unscoped run keeps the whole-database drop, which is what it has
 // always been and what the writer's DropAllTables implements. Scoped and strict
-// runs execute the validated plan itself: selectors must not be cosmetic, and
+// runs, and a whole server narrowed by the env's schema list, execute the
+// validated plan itself: selectors and the list must not be cosmetic, and
 // strict mode must not re-inventory and destroy an object that appeared while
 // the operator was reading the confirmation prompt.
 func applyAtlasSchemaClean(
@@ -342,6 +369,12 @@ func applyAtlasSchemaClean(
 				if err != nil {
 					return err
 				}
+				// Narrowed as the confirmed plan was, or the objects the run
+				// keeps read as a change.
+				fresh, _, err = narrowAtlasSchemaCleanPlan(cmd.Context(), opts, validationConn, fresh)
+				if err != nil {
+					return err
+				}
 				if !slices.Equal(plan.Objects, fresh.Objects) || !slices.Equal(plan.Changes, fresh.Changes) {
 					return errors.New("schema changed after cleanup confirmation; rerun schema clean and review the new plan")
 				}
@@ -349,7 +382,7 @@ func applyAtlasSchemaClean(
 			}},
 		)
 	}
-	if opts.scoped() {
+	if opts.scoped() || (schemaclean.IsServer(conn) && !opts.schemas.empty()) {
 		return schemaclean.ApplyPlan(cmd.Context(), conn, plan)
 	}
 	return schemaclean.Apply(cmd.Context(), conn)

@@ -2346,6 +2346,19 @@ MySQL or MariaDB server started with `lower_case_table_names` 1 or 2, a
 selector meets a name in any letter case the server lowers, as the server reads
 it.
 
+The selected env's `schemas` list limits what the cleanup drops, as it limits
+what the other schema verbs read. When the URL selects a schema the list leaves
+out, the run is refused before anything is dropped, a dry run included: name a
+listed schema in the URL, for example with `search_path=app` on PostgreSQL, or
+add the URL's schema to the list. A cleanup drops the objects of one schema, so
+when the list names others too, a warning on stderr names the ones left
+unchanged. On a whole MySQL or MariaDB server, described next, the listed
+databases alone are dropped, and a foreign key that a database outside the list
+keeps into a listed one is refused. The Atlas community binary does not apply the
+list to `schema clean`, so this is
+[stricter than it](../retained-divergences/#schema-clean-applies-the-env-schema-list).
+`PTAH_ATLAS_IGNORE_ENV_SCHEMAS=1` drops the list here as it does elsewhere.
+
 A `--url` that names no MySQL or MariaDB database is the whole server. The
 cleanup drops every user database there and keeps the server's own databases,
 such as `mysql` and `sys`. Because the server may be shared, that cleanup is
@@ -2353,7 +2366,8 @@ refused, dry run included, unless
 [`PTAH_ALLOW_SERVER_CLEAN=1`](../../reference/extension-variables/#ptah_allow_server_clean)
 is set; the refusal lists the databases. The community binary drops them without
 asking. A foreign key from one database
-into another is dropped first. The community binary v1.3.0 drops the databases
+into another is dropped first. An env's `schemas` list narrows this cleanup to
+the databases it names. The community binary v1.3.0 drops the databases
 in name order instead, and stops with MySQL error 3730 when a database another
 one references comes first, measured on MySQL 8.4.11. `--include` and `--exclude` are refused at that
 scope, because a selector the command ignored would drop what it named; name a

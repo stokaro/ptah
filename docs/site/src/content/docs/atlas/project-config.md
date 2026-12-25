@@ -124,7 +124,7 @@ env "local" {
 | `env.schema.mode "clickhouse"` | `policies = false` leaves the ClickHouse row policies out before their catalog is read. |
 | `env.include` | Default `--include` selection: the objects the env manages. See [`env.include`](#envinclude). |
 | `env.exclude` | Default Atlas-style resource exclusion filters. |
-| `env.schemas` | Restricts the schema universe that compatible `schema inspect`, `schema apply`, `schema diff`, `schema plan`, `migrate diff`, `migrate checkpoint`, and `schema test` operate over. |
+| `env.schemas` | Restricts the schema universe that compatible `schema inspect`, `schema apply`, `schema diff`, `schema plan`, `schema clean`, `migrate diff`, `migrate checkpoint`, and `schema test` operate over. |
 | `migration.baseline` | Migration version `migrate apply` marks applied before running the pending ones; the config spelling of its `--baseline` flag, which still wins when passed. |
 | `migration.dir` | Default migration directory. |
 | `migration.format` | Default migration directory format where supported; safety gate for `migrate apply`. |
@@ -400,6 +400,12 @@ too. A `PTAH_SCHEMA` that names none, such as `PTAH_SCHEMA=`, is refused with
 the attribute as without it: the variable was set, and the attribute does not
 say what it was meant to name. A `--schema` typed on the command line wins
 over the variable, which is then not read.
+
+`schema clean` drops nothing outside the list, through the same grammar. A URL
+that selects a schema the list leaves out is refused before anything is dropped,
+and on a whole MySQL or MariaDB server the listed databases alone are dropped;
+see [Clean a database](../schema-commands/#clean-a-database). Atlas CE does not
+apply the list to this verb.
 
 `migrate checkpoint` and `schema test` read the attribute as well, through the
 same grammar. Atlas CE has neither verb: each answers

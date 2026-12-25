@@ -2082,7 +2082,7 @@ runtime.
 | `--include` | Full mode only. Keeps objects matched by Atlas resource selectors; dependent cleanup rows such as foreign keys and implicit sequences ride with their table. An owned sequence cannot be selected without its table. |
 | `--exclude` | Full mode only. Subtracts objects matched by Atlas resource selectors. Every independently writer-owned object kind remains selectable; an owned sequence cannot be preserved while its table is selected for removal. |
 | `--format` | Renders Atlas-style templates over the cleanup plan. |
-| `--env` | Reads `env.url` and `format.schema.clean` from `atlas.hcl`. |
+| `--env` | Reads `url`, `format.schema.clean`, `exclude`, `schema.mode` and `schemas` from the env in `atlas.hcl`. The cleanup drops nothing outside `schemas`: a URL selecting a schema the list leaves out is refused, and on a whole MySQL or MariaDB server only the listed databases are dropped. |
 
 The plan reports the object kinds the target dialect's cleanup really destroys,
 so a `--dry-run` or `--format` report is not narrower than the apply:
