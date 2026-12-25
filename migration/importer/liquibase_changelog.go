@@ -2,7 +2,6 @@ package importer
 
 import (
 	"context"
-	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -12,8 +11,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-
-	yaml "go.yaml.in/yaml/v3"
 
 	"ptah.run/internal/liquibaserun"
 )
@@ -625,16 +622,16 @@ func liquibaseXMLRollback(node liquibaseXMLAny) ([]liquibaseChange, string) {
 //	      rollback:
 //	        - sql: { sql: "DROP TABLE ..." }
 func parseLiquibaseYAML(name string, content []byte) ([]liquibaseChangeSet, error) {
-	var document any
-	if err := yaml.Unmarshal(content, &document); err != nil {
+	document, err := decodeLiquibaseYAML(content)
+	if err != nil {
 		return nil, fmt.Errorf("parse liquibase changelog %q: %w", name, err)
 	}
 	return liquibaseDocumentChangeSets(name, document)
 }
 
 func parseLiquibaseJSON(name string, content []byte) ([]liquibaseChangeSet, error) {
-	var document any
-	if err := json.Unmarshal(content, &document); err != nil {
+	document, err := decodeLiquibaseJSON(content)
+	if err != nil {
 		return nil, fmt.Errorf("parse liquibase changelog %q: %w", name, err)
 	}
 	return liquibaseDocumentChangeSets(name, document)
@@ -651,10 +648,16 @@ func liquibaseDocumentChangeSets(name string, document any) ([]liquibaseChangeSe
 	}
 
 	var changesets []liquibaseChangeSet
-	for _, entry := range entries {
+	for index, entry := range entries {
+		if entry == nil {
+			continue // `-` with nothing after it, which holds no changeset.
+		}
 		key, value, ok := liquibaseSingleKey(entry)
 		if !ok {
-			continue
+			return nil, fmt.Errorf(
+				"liquibase changelog %q: entry %d of databaseChangeLog %s; an entry is one mapping with one key, "+
+					"such as changeSet, so check the indentation of the entry",
+				name, index+1, liquibaseEntryShape(entry))
 		}
 		switch key {
 		case "changeSet":
@@ -782,11 +785,7 @@ func liquibaseStringValue(node any, key string) string {
 	if !ok || value == nil {
 		return ""
 	}
-	text, ok := value.(string)
-	if !ok {
-		return fmt.Sprintf("%v", value)
-	}
-	return strings.TrimSpace(text)
+	return strings.TrimSpace(fmt.Sprint(value))
 }
 
 // liquibaseSingleKey reads a one-key mapping, which is how both serializations
