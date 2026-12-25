@@ -363,9 +363,14 @@ const (
 	// writes a diff block, and a skip block inside one, labeled or not. Only
 	// the env parser marks them, and only [Merge] reads them, from the
 	// override; see [DiffConfig.replacedBy].
-	fieldDiffBlock            configField = "diff"
-	fieldDiffSkip             configField = "diff.skip"
-	lintRuleConfigFieldPrefix             = "lint.rules."
+	fieldDiffBlock configField = "diff"
+	fieldDiffSkip  configField = "diff.skip"
+	// The two below record a migration layout a project file filled in without
+	// writing it, which a written value from the other file replaces. See
+	// [Merge].
+	fieldDefaultMigrationFormat         configField = "default:migration.format"
+	fieldDefaultMigrationRevisionFormat configField = "default:migration.revision_format"
+	lintRuleConfigFieldPrefix                       = "lint.rules."
 )
 
 type configPresence map[configField]struct{}
@@ -1230,7 +1235,9 @@ func appendDisabledMode(patterns []string, option ConfigBool, pattern string) []
 // Merge returns base overridden by explicitly present loader values and
 // non-zero programmatic values from override. A value the override's loader
 // marked present wins even when it is empty; a programmatic value with no
-// loader metadata wins only when it is non-zero.
+// loader metadata wins only when it is non-zero. The migration format and
+// revision format an atlas.hcl migration block implies are neither: a value
+// base names replaces them.
 //
 // Diagnostic metadata survives the merge: the result's IgnoredConstructs and
 // DeclaredEnvs keep the entries of both inputs rather than letting the
@@ -1384,6 +1391,32 @@ func mergeStringValue(
 	}
 	resultPresence.mark(field)
 	return override
+}
+
+// mergeDefaultedStringValue merges a value a project file may fill in without
+// writing it, which defaulted records. A written override replaces the base, as
+// [mergeStringValue] does; a default one stands in only where the base names no
+// value of its own. An empty value names none, so the default replaces it.
+func mergeDefaultedStringValue(
+	base,
+	override string,
+	field,
+	defaulted configField,
+	overridePresence configPresence,
+	resultPresence *configPresence,
+) string {
+	if overridePresence.has(defaulted) {
+		if base != "" && !resultPresence.has(defaulted) {
+			return base
+		}
+		resultPresence.unmark(field)
+		resultPresence.mark(defaulted)
+		return override
+	}
+	if overridePresence.has(field) || override != "" {
+		resultPresence.unmark(defaulted)
+	}
+	return mergeStringValue(base, override, field, overridePresence, resultPresence)
 }
 
 func mergeStringSliceValue(
@@ -1564,10 +1597,11 @@ func mergeMigration(
 		result.Repo = override.Repo
 	}
 	result.Dir = mergeStringValue(base.Dir, override.Dir, fieldMigrationDir, overridePresence, resultPresence)
-	result.Format = mergeStringValue(
+	result.Format = mergeDefaultedStringValue(
 		base.Format,
 		override.Format,
 		fieldMigrationFormat,
+		fieldDefaultMigrationFormat,
 		overridePresence,
 		resultPresence,
 	)
@@ -1599,10 +1633,11 @@ func mergeMigration(
 		overridePresence,
 		resultPresence,
 	)
-	result.RevisionFormat = mergeStringValue(
+	result.RevisionFormat = mergeDefaultedStringValue(
 		base.RevisionFormat,
 		override.RevisionFormat,
 		fieldMigrationRevisionFormat,
+		fieldDefaultMigrationRevisionFormat,
 		overridePresence,
 		resultPresence,
 	)

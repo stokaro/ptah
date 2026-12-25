@@ -1623,14 +1623,6 @@ func (p atlasParser) parseMigration(block *hclsyntax.Block, cfg *Config) error {
 		return unsupportedBlock(block)
 	}
 	migration := cfg.Migration
-	if migration.Format == "" {
-		migration.Format = "atlas"
-	}
-	cfg.presence.mark(fieldMigrationFormat)
-	if migration.RevisionFormat == "" {
-		migration.RevisionFormat = "atlas"
-	}
-	cfg.presence.mark(fieldMigrationRevisionFormat)
 
 	// The blocks first: `dir` resolves an atlas:// reference against the
 	// storage the repo block declares.
@@ -1641,6 +1633,17 @@ func (p atlasParser) parseMigration(block *hclsyntax.Block, cfg *Config) error {
 		if err := p.parseMigrationAttr(attrName, attr, &migration, cfg); err != nil {
 			return err
 		}
+	}
+	// A migration block implies the Atlas layouts. Neither is a value the file
+	// wrote, so each is recorded as a default, which a value ptah.yaml writes
+	// replaces; see [Merge]. revision_format has no atlas.hcl spelling at all.
+	if !cfg.presence.has(fieldMigrationFormat) && migration.Format == "" {
+		migration.Format = "atlas"
+		cfg.presence.mark(fieldDefaultMigrationFormat)
+	}
+	if !cfg.presence.has(fieldMigrationRevisionFormat) && migration.RevisionFormat == "" {
+		migration.RevisionFormat = "atlas"
+		cfg.presence.mark(fieldDefaultMigrationRevisionFormat)
 	}
 	cfg.Migration = migration
 	return nil

@@ -1488,7 +1488,12 @@ above.
 
 When an `atlas.hcl` `migration` block is present, Ptah defaults
 `revision-format` to `atlas`, so migration commands use
-`atlas_schema_revisions` unless an explicit CLI flag overrides it.
+`atlas_schema_revisions` unless an explicit CLI flag, `PTAH_REVISION_FORMAT` or
+`migration.revision_format` in `ptah.yaml` names another layout. `atlas.hcl`
+has no spelling for that setting, so `ptah.yaml` is where a project keeps the
+native table. The block's `atlas` directory format is a default in the same way:
+`migration.format` in `ptah.yaml` replaces it when `atlas.hcl` writes no
+`format`.
 `migration.dir` values declared in `atlas.hcl` resolve relative to the directory
 containing that `atlas.hcl` file and must remain inside that project root after
 symbolic-link resolution. The same confinement applies when the project file

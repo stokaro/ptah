@@ -408,7 +408,10 @@ treated as absent. This includes an empty string, zero, `false`, or an empty
 list when the field accepts that type. Thus `atlas.hcl` wins over `ptah.yaml`,
 while environment variables and explicit CLI flags still win. `exclude` is the
 exception to the order above: `--exclude` and `PTAH_EXCLUDE` add to the
-project list rather than replace it.
+project list rather than replace it. An
+`atlas.hcl` `migration` block also selects the `atlas` directory format and
+revision table layout without writing either, so `migration.format` and
+`migration.revision_format` in `ptah.yaml` replace those two defaults.
 After project sources are merged, a command applies its built-in default only
 when a field is absent. An explicitly present empty or zero value instead
 reaches the command's normal validation. Fields that do not accept empty values

@@ -456,7 +456,10 @@ processing.
 
 When an `atlas.hcl` `migration` block is present, Ptah also defaults
 `revision-format` to `atlas`, so migration commands use
-`atlas_schema_revisions` unless an explicit CLI flag overrides it. `file://`
+`atlas_schema_revisions` unless an explicit CLI flag, `PTAH_REVISION_FORMAT` or
+`migration.revision_format` in `ptah.yaml` names another layout. The block's
+`atlas` directory format is a default in the same way: `migration.format` in
+`ptah.yaml` replaces it when `atlas.hcl` writes no `format`. `file://`
 migration directories are normalized to local paths. Relative migration
 directories declared in `atlas.hcl` resolve relative to the directory containing
 that `atlas.hcl` file, not the process working directory. Both relative and
