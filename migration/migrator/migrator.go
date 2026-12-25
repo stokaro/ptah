@@ -584,16 +584,21 @@ func (m *Migrator) warnWaivedChecks(ctx context.Context, migration *Migration, d
 // safety gate that is accepted and discarded is worse than one that was never
 // offered (stokaro/ptah#1715).
 //
-// Atlas txtar check files stay attached to the migration rather than to a
-// direction: the archive carries one checks.sql for the migration, and there is
-// no down half of it to read.
+// The Atlas txtar check files of the up file stay attached to the migration
+// rather than to a direction: the archive carries one checks.sql for the
+// migration, and it guards the rollback as well. A .down.sql file that is an
+// archive has check files of its own, which guard the rollback alone.
 func (m *Migrator) migrationCheckGroups(
 	migration *Migration,
 	direction MigrationDirection,
 ) ([]checkGroup, error) {
 	dialect := m.connectionDialect()
-	groups := make([]checkGroup, 0, len(migration.atlasCheckFiles)+1)
-	for _, file := range migration.atlasCheckFiles {
+	files := migration.atlasCheckFiles
+	if direction == MigrationDirectionDown {
+		files = slices.Concat(files, migration.downCheckFiles)
+	}
+	groups := make([]checkGroup, 0, len(files)+1)
+	for _, file := range files {
 		mode := atlasCheckFileMode(file.SQL, dialect)
 		checks := parseAtlasTxtarChecks(file.Name, file.SQL, dialect)
 		if len(checks) == 0 && mode != checkGroupOneOf {

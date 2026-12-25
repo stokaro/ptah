@@ -887,6 +887,7 @@ func setMigrationDown(migration *Migration, down sqlMigrationFile) {
 	migration.downRefuseInsideTransaction = down.refuseInsideTransaction
 	migration.downRefuseByHooks = down.refuseByHooks
 	migration.DownSQL = down.sql
+	migration.downCheckFiles = down.checkFiles
 	migration.DownTimeouts = down.timeouts
 	migration.downParsedTimeouts = down.timeouts
 	migration.downTimeoutsFromSQL = true

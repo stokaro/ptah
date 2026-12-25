@@ -647,9 +647,15 @@ func migrationFuncFromSQLFilenameWithMetadata(
 	return migrationFuncFromSQLContentWithMetadata(filename, sql, hooks)
 }
 
-// migrationFuncFromSQLContentWithMetadata builds the up half of a migration
-// from already-read (and template-rendered) file content: a txtar archive
-// contributes its migration.sql section, any other content is executed as-is.
+// migrationFuncFromSQLContentWithMetadata builds one half of a migration from
+// the already-read (and template-rendered) content of a file whose name gives
+// its direction, .up.sql or .down.sql: a txtar archive contributes its
+// migration.sql section and its check files, any other content is executed
+// as-is.
+//
+// A down.sql section is refused in both. The rollback of such a migration is
+// the .down.sql file, so nothing would run the section, and a rollback without
+// it would report success.
 func migrationFuncFromSQLContentWithMetadata(
 	filename, sql string,
 	hooks statementExecutionHooks,
@@ -659,6 +665,13 @@ func migrationFuncFromSQLContentWithMetadata(
 		return sqlMigrationFile{}, err
 	}
 	if ok {
+		if atlasMigrationFile.hasDown {
+			return sqlMigrationFile{}, fmt.Errorf(
+				"invalid Atlas txtar migration %s: a migration written as .up.sql and .down.sql files takes its rollback "+
+					"from the %s section of the .down.sql file, so nothing runs this %s section; move its statements there",
+				filename, migrationfile.AtlasTxtarMigrationSection, migrationfile.AtlasTxtarDownSection,
+			)
+		}
 		return atlasMigrationFile.up, nil
 	}
 
@@ -872,10 +885,14 @@ type Migration struct {
 	// ownTransactions marks a migration of a directory written for a runner
 	// that opens no transaction around a file; see [WithOwnTransactions].
 	ownTransactions bool
-	// atlasCheckFiles are raw Atlas txtar checks.sql and checks/*.sql sections.
-	// They are parsed with the live connection dialect before `-- +ptah check`
-	// directives in UpSQL, preventing dialect-blind boundary decisions.
+	// atlasCheckFiles are raw Atlas txtar checks.sql and checks/*.sql sections
+	// of the up file. They are parsed with the live connection dialect before
+	// `-- +ptah check` directives in UpSQL, preventing dialect-blind boundary
+	// decisions.
 	atlasCheckFiles []migrationfile.AtlasTxtarCheckFile
+	// downCheckFiles are the sections atlasCheckFiles holds, of a .down.sql
+	// file that is an archive of its own. Only the rollback reads them.
+	downCheckFiles []migrationfile.AtlasTxtarCheckFile
 	// IsCheckpoint marks a checkpoint migration whose up body is the full
 	// cumulative schema at its version. On a fresh database the migrator
 	// bootstraps from the newest checkpoint and records all lower versions as
@@ -914,12 +931,8 @@ type atlasSumContribution struct {
 	revisionEntry bool
 }
 
-// RevisionVersion returns the version token this migration records in revision
-// metadata. Native Ptah migrations and ordinary Atlas migrations use their
-// numeric version. Atlas repeatable migrations use Atlas's opaque token, such
-// as "R" or "2R".
-// AtlasCheckFiles returns the Atlas txtar check sections this migration
-// carries, in archive order, as a copy the caller may keep.
+// AtlasCheckFiles returns the Atlas txtar check sections of this migration's
+// up file, in archive order, as a copy the caller may keep.
 //
 // The Atlas-shaped apply report needs them: it models Atlas's per-file check
 // result and could fill in nothing, because the sections live on the migration
@@ -933,6 +946,10 @@ func (m *Migration) AtlasCheckFiles() []migrationfile.AtlasTxtarCheckFile {
 	return slices.Clone(m.atlasCheckFiles)
 }
 
+// RevisionVersion returns the version token this migration records in revision
+// metadata. Native Ptah migrations and ordinary Atlas migrations use their
+// numeric version. Atlas repeatable migrations use Atlas's opaque token, such
+// as "R" or "2R".
 func (m *Migration) RevisionVersion() string {
 	if m.hasAtlasRevisionVersion {
 		return m.atlasRevisionVersion
