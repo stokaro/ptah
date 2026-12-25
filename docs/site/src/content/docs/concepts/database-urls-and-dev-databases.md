@@ -1107,8 +1107,9 @@ accepts:
   `BACKUP`, `RESTORE`, `BULK INSERT`, the functions that read a file on the
   server or a remote source, and `ADD SIGNATURE` and `ADD COUNTER SIGNATURE`;
 - on ClickHouse, SQL functions, databases, users, roles, row policies, named
-  collections, `GRANT`, `REVOKE`, `ON CLUSTER`, writes to another database or
-  through a table function, any table engine, dictionary sources, a table
+  collections, `GRANT`, `REVOKE`, `ON CLUSTER`, a statement the replay does not
+  know, writes to another database or through a table function, any table
+  engine, dictionary sources, a table
   setting that defines a disk or names a Keeper path, a query setting whose
   type on the server is not a number, a boolean or a span of time, the query
   cache turned on, `INSERT` rows that begin with the word `SETTINGS`, a space
@@ -1130,13 +1131,14 @@ replication change; and a MySQL executable comment, which hides SQL from the
 guard. SQLite keeps
 `ATTACH`, `load_extension` and a pragma that changes state refused.
 
-On ClickHouse, a query parameter, set or used, stays refused under trust, and
-so do a statement the server reads otherwise than the guard, a
-`SET dialect` to a language other than `clickhouse`, and
-`allow_settings_after_format_in_insert` or `implicit_select` turned on: the
-guard cannot say where such a statement acts. A `SET` that changes what the guard's own reads
-of the session return, or the format the server reads a statement's rows in,
-and a setting whose value is a map, stay refused too.
+On ClickHouse, `KILL` and `MOVE`, which act on the whole server, stay refused
+under trust. So do a query parameter, set or used, a statement the server
+reads otherwise than the guard, a `SET dialect` to a language other than
+`clickhouse`, and `allow_settings_after_format_in_insert` or
+`implicit_select` turned on: the guard cannot say where such a statement acts.
+A `SET` that changes what the guard's own reads of the session return, or the
+format the server reads a statement's rows in, and a setting whose value is a
+map, stay refused too.
 
 A session whose URL or settings profile changes a setting from the server's
 default stays refused as well, unless the setting only bounds or reports the

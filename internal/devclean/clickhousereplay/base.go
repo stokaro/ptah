@@ -30,9 +30,9 @@ func validateClickHouseReplayStatementBase(tokens []lexer.Token, scope replay.Sc
 		return replay.Refuse(platform.ClickHouse, "ON CLUSTER")
 	}
 	if isGlobalClickHouseDDL(tokens) && (!scope.TrustedSQL || !clickHouseUnconfinedServerObject(tokens)) {
-		return replay.Refuse(platform.ClickHouse, replay.DescribeStatementObject(tokens))
+		return replay.Refuse(platform.ClickHouse, describeServerObject(tokens))
 	}
-	if replay.UsesTemporaryObject(tokens) {
+	if usesTemporaryObject(tokens) {
 		return replay.Refuse(platform.ClickHouse, "TEMP object")
 	}
 	if scope.TrustedSQL {
@@ -72,8 +72,11 @@ func confinedClickHouseMergeControl(tokens []lexer.Token, database string) bool 
 // ALTER of a database, a user or a role is not, since it can change the dev
 // database or the identity the run connects as, and neither is a quota, a
 // settings profile, a workload or a resource, which limit or schedule the run's
-// own work.
+// own work. A masking policy is one server's row policy over columns.
 func clickHouseUnconfinedServerObject(tokens []lexer.Token) bool {
+	if word, ok := objectWord(tokens); ok && (word == "POLICY" || word == "MASKING") {
+		return true
+	}
 	kindIndex := replay.StatementObjectKindIndex(tokens)
 	if kindIndex == replay.MutationTargetNotFound {
 		return false
@@ -94,6 +97,9 @@ func clickHouseUnconfinedServerObject(tokens []lexer.Token) bool {
 }
 
 func isGlobalClickHouseDDL(tokens []lexer.Token) bool {
+	if word, ok := objectWord(tokens); ok && serverObjectsByOneWord[word] != "" {
+		return true
+	}
 	if !replay.IsDDLAction(tokens) {
 		return false
 	}

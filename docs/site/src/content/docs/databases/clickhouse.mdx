@@ -691,14 +691,32 @@ clickhouse migration replay rejects url table function because it reads or write
 `PTAH_TRUST_REPLAY_SQL=1` lifts the table function refusal, as it lifts the
 other refusals whose only reason is confinement.
 
+The replay refuses a statement by its first words where it acts past the dev
+database whatever it names. `KILL` ends queries, mutations and other work of
+the whole server, other sessions' included, and `MOVE` moves a user, a role or
+another access entity to another access storage. Both are refused on every run,
+`PTAH_TRUST_REPLAY_SQL=1` included, since no cleanup takes them back:
+
+```text
+clickhouse migration replay rejects KILL because it ends queries, mutations and other work of the whole server, other sessions' included, and no cleanup takes that back; leave it out of the migration
+```
+
+A statement the replay does not know is refused too, since it could reach
+anywhere: one that begins with a word the replay does not list, such as `COPY`,
+or a `CREATE`, `ALTER`, `DROP` or `REPLACE` of an object it does not list.
+`PTAH_TRUST_REPLAY_SQL=1` lifts that refusal. `CREATE POLICY` and
+`CREATE PROFILE` are read as the server reads them, as a row policy and a
+settings profile, and `CREATE MASKING POLICY` as a row policy.
+
 A write to another database is refused. That covers a statement that creates,
 changes, drops, empties, replaces, renames or exchanges a table of another
 database, wherever the name stands: further down a `DROP` list, after
 `IF EXISTS` or `IF EMPTY`, after `REPLACE TABLE`, or in the `TO` of a view,
-behind a refresh schedule that depends on a view called `to` or `as` too. A
-`DROP`, `TRUNCATE`, `REPLACE`, `RENAME` or `EXCHANGE` whose names the replay
-cannot read to the end is refused, since a name it does not read could be
-another database's. A shadow replay does not rename databases, so a history that
+behind a refresh schedule that depends on a view called `to` or `as` too.
+`CHECK TABLE` and `CHECK DATABASE` of another database and `CHECK ALL TABLES`
+are refused with them. A `DROP`, `TRUNCATE`, `REPLACE`, `RENAME` or `EXCHANGE`
+whose names the replay cannot read to the end is refused, since a name it does
+not read could be another database's. A shadow replay does not rename databases, so a history that
 qualifies a write with the target database's name would drop, empty or replace
 the target's table:
 
@@ -716,6 +734,10 @@ object of a database other than the dev database:
 
 - a qualified name where a table expression begins, such as
   `INSERT INTO t SELECT * FROM prod.url_table` or `x IN prod.ids`;
+- the source of a `CREATE TABLE` or `REPLACE TABLE` that takes another table's
+  structure, or with `CLONE` its rows too, as in
+  `CREATE TABLE t CLONE AS prod.events`, wherever the `AS` stands after the
+  table's name;
 - the dictionary or `Join` table that `dictGet`, `dictHas`, `dictIsIn`,
   `joinGet` and their relatives name, written as `'prod.d'` or `prod.d`;
 - the database of `merge`, `loop`, the `mergeTree*` and `timeSeries*` table

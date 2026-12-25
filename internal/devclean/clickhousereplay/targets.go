@@ -13,11 +13,11 @@ import (
 // EXISTS and reads no target of REPLACE TABLE, so ClickHouse's forms are read
 // here.
 
-// clickHouseTargets returns the names a statement writes to, each as its
-// parts, as the server reads them. For a DROP, TRUNCATE, REPLACE, RENAME or
-// EXCHANGE it reports false where it cannot read every one of them, and the
-// caller refuses the statement ([unreadTargetRefusal]). The other statements
-// are read by the shared reader.
+// clickHouseTargets returns the names a statement writes to, or a CHECK reads,
+// each as its parts, as the server reads them. For a DROP, TRUNCATE, REPLACE,
+// RENAME, EXCHANGE or CHECK it reports false where it cannot read every one of
+// them, and the caller refuses the statement ([unreadTargetRefusal]). The
+// other statements are read by the shared reader.
 func clickHouseTargets(tokens []lexer.Token) ([][]string, bool) {
 	if len(tokens) == 0 {
 		return nil, true
@@ -33,6 +33,8 @@ func clickHouseTargets(tokens []lexer.Token) ([][]string, bool) {
 		return renameTargets(tokens)
 	case "EXCHANGE":
 		return exchangeTargets(tokens)
+	case "CHECK":
+		return checkTargets(tokens)
 	default:
 		return replay.MutationTargets(tokens), true
 	}
@@ -44,7 +46,7 @@ func unreadTargetRefusal(verb string) error {
 	return &replay.Refusal{
 		Dialect:   platform.ClickHouse,
 		Operation: verb + " with a target the guard cannot read",
-		Reason: "the guard reads each name the statement writes to, to keep it in the dev database, " +
+		Reason: "the guard reads each name the statement acts on, to keep it in the dev database, " +
 			"and cannot read this one",
 		Remedy:      "write each name as table or database.table, after IF EXISTS or IF EMPTY, separated by commas",
 		TrustRemedy: ", or replay on a run that trusts its SQL",
@@ -124,6 +126,28 @@ func exchangeTargets(tokens []lexer.Token) ([][]string, bool) {
 		return nil, false
 	}
 	return namePairs(tokens, 2, "AND")
+}
+
+// checkTargets reads what a CHECK reads: the table of CHECK TABLE, the
+// database of CHECK DATABASE and every table of CHECK ALL TABLES. A CHECK
+// GRANT reads no table.
+func checkTargets(tokens []lexer.Token) ([][]string, bool) {
+	switch {
+	case keywordAt(tokens, 1, "GRANT"):
+		return nil, true
+	case clickHouseKeywordSequenceAt(tokens, 1, "ALL", "TABLES"):
+		return [][]string{{"*", "*"}}, true
+	case keywordAt(tokens, 1, "TABLE"), keywordAt(tokens, 1, "DATABASE"):
+		name, next := targetName(tokens, 2)
+		if next == 0 {
+			return nil, false
+		}
+		if keywordAt(tokens, 1, "DATABASE") {
+			name = append(name, "*")
+		}
+		return [][]string{name}, true
+	}
+	return nil, false
 }
 
 // namePairs reads a comma-separated list of name pairs joined by the keyword

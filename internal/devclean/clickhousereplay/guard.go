@@ -1,6 +1,7 @@
 package clickhousereplay
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -13,8 +14,9 @@ import (
 // confined to the dev database scope names.
 //
 // Under [replay.Scope.TrustedSQL] it lifts the refusals whose only
-// reason is that the effect reaches past the dev database: a SQL function,
-// which ClickHouse keeps for the whole server; a database, user or role
+// reason is that the effect reaches past the dev database: a statement the
+// guard does not know ([refuseUnknownStatement]); a SQL function, which
+// ClickHouse keeps for the whole server; a database, user or role
 // created or dropped, a row policy and a named collection; GRANT and REVOKE; ON
 // CLUSTER, which runs the statement on other nodes too; a write to another
 // database or through a table function; a read through a table function that
@@ -25,8 +27,9 @@ import (
 // path ([externalStorageSetting]), BACKUP, FREEZE, UNFREEZE, FETCH and INTO
 // OUTFILE, which move data across the server's edge.
 //
-// It keeps every refusal that protects the run: USE, SET ROLE and SET DEFAULT
-// ROLE, which change the replay's session; a query parameter, set or used
+// It keeps every refusal that protects the run: KILL and MOVE, which act on
+// the whole server ([refuseServerWork]); USE, SET ROLE and SET DEFAULT ROLE,
+// which change the replay's session; a query parameter, set or used
 // ([refuseQueryParameterSet], [refuseQueryParameter]), whose value the server
 // fills in after the guard reads the statement; SYSTEM and a global SET, which act
 // on the server, but for the STOP MERGES and START MERGES of one table in the
@@ -63,7 +66,7 @@ func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope,
 	if err := refuseQueryParameter(tokens); err != nil {
 		return err
 	}
-	if err := rejectClickHouseGlobalMutation(tokens, scope); err != nil {
+	if err := refuseByStatementWords(tokens, scope); err != nil {
 		return err
 	}
 	if source := unsafeClickHouseDictionarySource(tokens); source != "" && !scope.TrustedSQL {
@@ -98,6 +101,21 @@ func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope,
 		return err
 	}
 	return refuseOtherDatabaseObject(tokens, scope.Database)
+}
+
+// refuseByStatementWords refuses a statement by the words it begins with:
+// KILL and MOVE on every run, a statement the guard does not know on a run that
+// does not trust its SQL, and what [rejectClickHouseGlobalMutation] lists.
+func refuseByStatementWords(tokens []lexer.Token, scope replay.Scope) error {
+	if err := refuseServerWork(tokens); err != nil {
+		return err
+	}
+	if !scope.TrustedSQL {
+		if err := refuseUnknownStatement(tokens); err != nil {
+			return err
+		}
+	}
+	return rejectClickHouseGlobalMutation(tokens, scope)
 }
 
 // refuseUnconfinedClickHouseEngine refuses a statement that creates a table or
@@ -162,8 +180,11 @@ func refuseUnconfinedEngines(tokens []lexer.Token, object createdObject, engines
 	return nil
 }
 
+// unsafeClickHouseDictionarySource returns the kind of the source of a
+// dictionary that CREATE or REPLACE DICTIONARY, or another DDL statement,
+// names, or "" when the statement gives no source but NULL.
 func unsafeClickHouseDictionarySource(tokens []lexer.Token) string {
-	if !replay.IsDDLAction(tokens) {
+	if !replay.IsDDLAction(tokens) && !clickHouseKeywordSequenceAt(tokens, 0, "REPLACE") {
 		return ""
 	}
 	kindIndex := replay.StatementObjectKindIndex(tokens)
@@ -171,13 +192,14 @@ func unsafeClickHouseDictionarySource(tokens []lexer.Token) string {
 		replay.NormalizedIdentifier(tokens[kindIndex]) != "DICTIONARY" {
 		return ""
 	}
-	source := clickHouseDictionarySource(tokens, replay.ObjectNameIndex(tokens, kindIndex)+1)
-	if source == "" || source == "NULL" {
-		return ""
-	}
-	return source
+	_, afterName := replay.QualifiedIdentifierAt(tokens, replay.ObjectNameIndex(tokens, kindIndex))
+	return clickHouseDictionarySource(tokens, afterName)
 }
 
+// clickHouseDictionarySource returns the kind of the first SOURCE(...) clause
+// from start that is not NULL, or "" when there is none. Only a SOURCE that a
+// parenthesis follows begins the clause: a key column called source stands
+// outside every parenthesis in PRIMARY KEY source, id.
 func clickHouseDictionarySource(tokens []lexer.Token, start int) string {
 	depth := 0
 	for index := max(start, 0); index < len(tokens); index++ {
@@ -186,15 +208,11 @@ func clickHouseDictionarySource(tokens []lexer.Token, start int) string {
 			depth++
 		case tokens[index].MatchOperatorValue(")"):
 			depth = max(depth-1, 0)
-		case depth == 0 && replay.NormalizedIdentifier(tokens[index]) == "SOURCE":
-			index++
-			if index < len(tokens) && tokens[index].MatchOperatorValue("(") {
-				index++
+		case depth == 0 && replay.NormalizedIdentifier(tokens[index]) == "SOURCE" &&
+			index+1 < len(tokens) && tokens[index+1].MatchOperatorValue("("):
+			if kind := replay.NormalizedIdentifier(replay.TokenAt(tokens, index+2)); kind != "NULL" {
+				return cmp.Or(kind, "unreadable")
 			}
-			if index < len(tokens) {
-				return replay.NormalizedIdentifier(tokens[index])
-			}
-			return ""
 		}
 	}
 	return ""

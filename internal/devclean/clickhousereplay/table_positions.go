@@ -33,8 +33,9 @@ const (
 //   - after TABLE, unless TABLE names the statement's own object
 //     ([tableNamesTheObject]); so DESCRIBE TABLE url(...) is a call;
 //   - after DESCRIBE or DESC at the start of the statement;
-//   - after the AS that follows the name of a table CREATE creates, which
-//     takes the structure and the storage of what follows;
+//   - after an AS outside parentheses past the name of a table CREATE creates,
+//     which takes the structure and the storage of what follows, and with
+//     CLONE its rows;
 //   - after the ELSE of viewIfPermitted, and as the first argument of loop;
 //   - after IN, as a [membershipOperand], unless the IN belongs to position.
 //
@@ -50,6 +51,9 @@ func tablePositions(tokens []lexer.Token) []tablePosition {
 	}
 	read := tableReading{tokens: tokens, enclosing: enclosingGroups(tokens)}
 	read.created, read.createsTable = readCreatedObject(tokens)
+	if read.createsTable {
+		read.query = sourceQueryStart(tokens, read.enclosing, read.created.afterName)
+	}
 	for index := range tokens {
 		switch {
 		case read.tableFrom(index):
@@ -73,6 +77,9 @@ type tableReading struct {
 	enclosing    []int
 	created      createdObject
 	createsTable bool
+	// query is the index where the query of the created table begins, or
+	// len(tokens); see [sourceQueryStart].
+	query int
 }
 
 // tableFrom reports a FROM at index that begins a table list, rather than one
@@ -85,9 +92,9 @@ func (r tableReading) tableFrom(index int) bool {
 
 // precedesATable reports a token after which a table expression begins, other
 // than FROM and IN: JOIN but not ARRAY JOIN, TABLE where it does not name the
-// statement's own object, DESCRIBE or DESC at the start, the AS after the name
-// of a table CREATE creates, the ELSE of viewIfPermitted and the parenthesis
-// of loop.
+// statement's own object, DESCRIBE or DESC at the start, an AS of a CREATE
+// TABLE ([tableReading.sourceAs]), the ELSE of viewIfPermitted and the
+// parenthesis of loop.
 func (r tableReading) precedesATable(index int) bool {
 	tokens := r.tokens
 	switch {
@@ -98,7 +105,7 @@ func (r tableReading) precedesATable(index int) bool {
 	case keywordAt(tokens, index, "DESCRIBE"), keywordAt(tokens, index, "DESC"):
 		return index == 0 && !keywordAt(tokens, index+1, "TABLE")
 	case keywordAt(tokens, index, "AS"):
-		return r.createsTable && r.created.kind == "TABLE" && index == r.created.afterName
+		return r.sourceAs(index)
 	case keywordAt(tokens, index, "ELSE"):
 		return inFunctionSyntax(tokens, r.enclosing[index], "viewifpermitted")
 	case tokens[index].MatchOperatorValue("("):
@@ -106,6 +113,36 @@ func (r tableReading) precedesATable(index int) bool {
 	default:
 		return false
 	}
+}
+
+// sourceAs reports an AS at index that may take another table as the source of
+// the table a statement creates: an AS outside parentheses past its name and
+// before its query. UUID, ON CLUSTER, CLONE, EMPTY, the engine and its
+// clauses, COMMENT and SETTINGS may stand between the name and it.
+func (r tableReading) sourceAs(index int) bool {
+	return r.createsTable && r.created.kind == "TABLE" && index >= r.created.afterName && index < r.query &&
+		r.enclosing[index] == -1
+}
+
+// sourceQueryStart is the index of the first AS outside parentheses from start
+// on that begins the created table's query, AS SELECT, AS WITH, AS FROM or AS
+// (SELECT ...), or len(tokens). A qualified name after AS, such as with.t, is
+// a table.
+func sourceQueryStart(tokens []lexer.Token, enclosing []int, start int) int {
+	for index := max(start, 0); index+1 < len(tokens); index++ {
+		if enclosing[index] != -1 || !keywordAt(tokens, index, "AS") {
+			continue
+		}
+		next := index + 1
+		if tokens[next].MatchOperatorValue("(") {
+			return index
+		}
+		query := keywordAt(tokens, next, "SELECT") || keywordAt(tokens, next, "WITH") || keywordAt(tokens, next, "FROM")
+		if query && (next+1 >= len(tokens) || !tokens[next+1].MatchOperatorValue(".")) {
+			return index
+		}
+	}
+	return len(tokens)
 }
 
 // keywordAt reports the bare word value at index, in any letter case.

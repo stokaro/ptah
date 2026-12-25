@@ -167,7 +167,7 @@ type createdObject struct {
 // TEMPORARY object, which the guard refuses on its own.
 func readCreatedObject(tokens []lexer.Token) (createdObject, bool) {
 	if len(tokens) == 0 || !isClickHouseCreateVerb(replay.NormalizedIdentifier(tokens[0])) ||
-		replay.UsesTemporaryObject(tokens) {
+		usesTemporaryObject(tokens) {
 		return createdObject{}, false
 	}
 	kindIndex := replay.StatementObjectKindIndex(tokens)

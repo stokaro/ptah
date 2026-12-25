@@ -3766,3 +3766,165 @@ func TestCheckpointShadowReplaysWritesToTheShadowDatabaseE2E(t *testing.T) {
 		})
 	}
 }
+
+// A statement can reach past the shadow database through another server, the
+// work of other sessions or another database in ways the guard once did not
+// read: REPLACE DICTIONARY with a source, or a dictionary or a key column
+// called source that hid it; KILL and MOVE; a CLONE AS or a UUID before AS
+// that hid the source table; and CHECK of another database's table. The
+// replay refuses each before the shadow runs it, on either line. KILL names a
+// query that does not exist: the server is shared.
+func TestCheckpointShadowRefusesAStatementThatReachesPastItE2E(t *testing.T) {
+	const source = " SOURCE(HTTP(url 'http://127.0.0.1:9/x' format 'CSV')) LAYOUT(FLAT()) LIFETIME(0)"
+	histories := []struct {
+		name    string
+		history func(victim string) []string
+		wantErr string
+	}{
+		{
+			name: "REPLACE DICTIONARY with a source",
+			history: func(string) []string {
+				return []string{
+					"CREATE DICTIONARY d (id UInt64, v String) PRIMARY KEY id SOURCE(NULL()) LAYOUT(FLAT()) LIFETIME(0)",
+					"REPLACE DICTIONARY d (id UInt64, v String) PRIMARY KEY id" + source,
+					"INSERT INTO local_t SELECT dictGet('d', 'v', toUInt64(1))",
+				}
+			},
+			wantErr: `(?s).*clickhouse migration replay rejects HTTP dictionary source because .*`,
+		},
+		{
+			name: "a key column called source",
+			history: func(string) []string {
+				return []string{
+					"CREATE DICTIONARY d (source UInt64, id UInt64, v String) PRIMARY KEY source, id" +
+						" SOURCE(HTTP(url 'http://127.0.0.1:9/x' format 'CSV')) LAYOUT(COMPLEX_KEY_HASHED()) LIFETIME(0)",
+				}
+			},
+			wantErr: `(?s).*clickhouse migration replay rejects HTTP dictionary source because .*`,
+		},
+		{
+			name: "KILL",
+			history: func(string) []string {
+				return []string{"KILL QUERY WHERE query_id = 'ptah-no-such-query'"}
+			},
+			wantErr: `(?s).*clickhouse migration replay rejects KILL because .*`,
+		},
+		{
+			name: "MOVE",
+			history: func(string) []string {
+				return []string{"MOVE USER ptah_no_such_user TO local_directory"}
+			},
+			wantErr: `(?s).*clickhouse migration replay rejects MOVE because .*`,
+		},
+		{
+			name: "CLONE AS",
+			history: func(victim string) []string {
+				return []string{fmt.Sprintf("CREATE TABLE copied CLONE AS %s.prod ENGINE = MergeTree ORDER BY x", victim)}
+			},
+			wantErr: `(?s).*clickhouse migration replay rejects \S+\.prod outside the dev database because .*`,
+		},
+		{
+			name: "a UUID before AS",
+			history: func(victim string) []string {
+				return []string{fmt.Sprintf("CREATE TABLE copied UUID '11111111-2222-3333-4444-555555555555' "+
+					"AS %s.prod ENGINE = MergeTree ORDER BY x", victim)}
+			},
+			wantErr: `(?s).*clickhouse migration replay rejects \S+\.prod outside the dev database because .*`,
+		},
+		{
+			name: "CHECK TABLE",
+			history: func(victim string) []string {
+				return []string{fmt.Sprintf("CHECK TABLE %s.prod", victim)}
+			},
+			wantErr: `(?s).*clickhouse migration replay rejects cross-database target "\S+\.prod" because .*`,
+		},
+		{
+			name: "a statement the guard does not know",
+			history: func(victim string) []string {
+				return []string{fmt.Sprintf("COPY %s.prod TO STDOUT", victim)}
+			},
+			wantErr: `(?s).*clickhouse migration replay rejects COPY statement because .*`,
+		},
+	}
+	type row struct {
+		name    string
+		engine  dbtarget.Engine
+		history func(victim string) []string
+		wantErr string
+	}
+	var tests []row
+	for _, history := range histories {
+		tests = append(tests,
+			row{name: "26.12 " + history.name, engine: dbtarget.ClickHouse, history: history.history, wantErr: history.wantErr},
+			row{name: "24.10 " + history.name, engine: dbtarget.ClickHouse2410, history: history.history, wantErr: history.wantErr},
+		)
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			victim := victimDatabase(c, adminURL)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"},
+				test.history(databaseNameOf(c, victim)),
+			})
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: inlineDiskTimeout},
+				"migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, test.wantErr)
+			c.Assert(catalogReadBack(c, victim, []string{victimRows}), qt.DeepEquals, [][]string{{"2"}})
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// The confined forms of the same statements replay on either line: a table
+// cloned from one of the shadow database, a dictionary replaced with a NULL
+// source, and CHECK TABLE of its own table.
+func TestCheckpointShadowReplaysTheConfinedFormsE2E(t *testing.T) {
+	const dictionary = " (id UInt64, v String) PRIMARY KEY id SOURCE(NULL()) LAYOUT(FLAT()) LIFETIME(0)"
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.12", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE events (x Int32) ENGINE = MergeTree ORDER BY x", "INSERT INTO events VALUES (1)"},
+				{
+					fmt.Sprintf("CREATE TABLE cloned CLONE AS %s.events ENGINE = MergeTree ORDER BY x",
+						databaseNameOf(c, shadow)),
+					"CHECK TABLE cloned",
+					"CREATE DICTIONARY d" + dictionary,
+					"REPLACE DICTIONARY d" + dictionary,
+					"DROP DICTIONARY d",
+				},
+			})
+
+			got := runPtahIn(c, "migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(got.Stdout, qt.Contains, "CREATE TABLE `cloned` (")
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
