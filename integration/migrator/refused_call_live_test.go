@@ -3,9 +3,14 @@
 package migrator_test
 
 import (
+	"cmp"
+	"context"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -127,6 +132,115 @@ func TestMigrateUpRetriesARefusedCallLive(t *testing.T) {
 				c.Assert(r.ledgerTotal(c), qt.Equals, int64(11))
 			})
 		}
+	}
+}
+
+// callerAccount is an account that may do everything a migration needs except
+// call load_rows. {user}, {password} and {db} stand for its names.
+type callerAccount struct {
+	engine repeatableEngine
+	create []string
+	allow  string
+	drop   []string
+}
+
+var callerAccounts = []callerAccount{
+	{
+		engine: repeatablePostgres,
+		create: []string{
+			"CREATE ROLE {user} LOGIN PASSWORD '{password}'", "GRANT ALL ON SCHEMA public TO {user}",
+			"GRANT ALL ON ledger TO {user}", "REVOKE EXECUTE ON PROCEDURE load_rows(INTEGER) FROM PUBLIC",
+		},
+		allow: "GRANT EXECUTE ON PROCEDURE load_rows(INTEGER) TO {user}",
+		drop:  []string{"DROP OWNED BY {user}", "DROP ROLE {user}"},
+	},
+	{
+		engine: repeatableYugabyteDB,
+		create: []string{
+			"CREATE ROLE {user} LOGIN PASSWORD '{password}'", "GRANT ALL ON SCHEMA public TO {user}",
+			"GRANT ALL ON ledger TO {user}", "REVOKE EXECUTE ON PROCEDURE load_rows(INTEGER) FROM PUBLIC",
+		},
+		allow: "GRANT EXECUTE ON PROCEDURE load_rows(INTEGER) TO {user}",
+		drop:  []string{"DROP OWNED BY {user}", "DROP ROLE {user}"},
+	},
+	{
+		engine: repeatableCockroachDB,
+		create: []string{
+			"CREATE USER {user}", "GRANT ALL ON SCHEMA public TO {user}",
+			"GRANT ALL ON TABLE ledger TO {user}", "REVOKE EXECUTE ON PROCEDURE load_rows(INTEGER) FROM PUBLIC",
+		},
+		allow: "GRANT EXECUTE ON PROCEDURE load_rows(INTEGER) TO {user}",
+		drop:  []string{"DROP OWNED BY {user}", "DROP USER {user}"},
+	},
+	{
+		engine: repeatableMySQL,
+		create: []string{
+			"CREATE USER '{user}'@'%' IDENTIFIED BY '{password}'",
+			"GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX ON {db}.* TO '{user}'@'%'",
+		},
+		allow: "GRANT EXECUTE ON {db}.* TO '{user}'@'%'",
+		drop:  []string{"DROP USER '{user}'@'%'"},
+	},
+	{
+		engine: repeatableMariaDB,
+		create: []string{
+			"CREATE USER '{user}'@'%' IDENTIFIED BY '{password}'",
+			"GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX ON {db}.* TO '{user}'@'%'",
+		},
+		allow: "GRANT EXECUTE ON {db}.* TO '{user}'@'%'",
+		drop:  []string{"DROP USER '{user}'@'%'"},
+	},
+	{
+		engine: repeatableSQLServer,
+		create: []string{
+			"CREATE LOGIN {user} WITH PASSWORD = '{password}'", "CREATE USER {user} FOR LOGIN {user}",
+			"ALTER ROLE db_datareader ADD MEMBER {user}", "ALTER ROLE db_datawriter ADD MEMBER {user}",
+			"ALTER ROLE db_ddladmin ADD MEMBER {user}",
+		},
+		allow: "GRANT EXECUTE ON load_rows TO {user}",
+		drop:  []string{"DROP USER {user}", "DROP LOGIN {user}"},
+	},
+}
+
+// The server checks the permission on a procedure before it enters it, so the
+// same file runs again once the permission is granted.
+func TestMigrateUpRetriesACallWithoutPermissionLive(t *testing.T) {
+	calls := map[string]string{"sqlserver": "EXEC load_rows 10;"}
+	for _, account := range callerAccounts {
+		t.Run(account.engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			r := newRepeatableEngineTarget(c, t, account.engine)
+			r.exec(c, procedureFixture[account.engine.name]...)
+			id := strconv.FormatInt(time.Now().UnixNano(), 36)
+			user, password := "ptah_rt_caller_"+id, "Load_Rows_"+id
+			spell := strings.NewReplacer("{user}", user, "{password}", password, "{db}", r.conn.Info().Schema).Replace
+			c.Cleanup(func() {
+				for _, statement := range account.drop {
+					_, err := r.conn.ExecContext(context.Background(), spell(statement))
+					c.Check(err, qt.IsNil)
+				}
+			})
+			for _, statement := range account.create {
+				r.exec(c, spell(statement))
+			}
+			caller := &repeatableEngineTarget{
+				engine: r.engine,
+				url:    regexp.MustCompile(`://[^@]*@`).ReplaceAllString(r.url, "://"+user+":"+password+"@"),
+			}
+			up := caller.migrator(c, fileWith(cmp.Or(calls[account.engine.name], "CALL load_rows(10);")))
+			c.Assert(up.MigrateUp(c.Context()), qt.IsNotNil)
+			revisions, err := up.GetRevisions(c.Context())
+			c.Assert(err, qt.IsNil)
+			c.Assert(revisions, qt.HasLen, 1)
+			c.Assert(revisions[0].Applied, qt.Equals, 1)
+			c.Assert(up.RevisionMayHaveCommittedPart(revisions[0]), qt.IsFalse, qt.Commentf("%s", revisions[0].Error))
+			r.exec(c, spell(account.allow))
+
+			err = up.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(r.ledgerTotal(c), qt.Equals, int64(11))
+		})
 	}
 }
 
