@@ -496,21 +496,16 @@ func validateClickHouseViewTarget(database string, tokens []lexer.Token) error {
 
 	nameIndex := replay.ObjectNameIndex(tokens, kindIndex)
 	_, searchStart := replay.QualifiedIdentifierAt(tokens, nameIndex)
-	depth := 0
-	for index := searchStart; index < len(tokens); index++ {
-		switch {
-		case tokens[index].MatchOperatorValue("("):
-			depth++
-		case tokens[index].MatchOperatorValue(")"):
-			depth = max(depth-1, 0)
-		case depth > 0:
-		case beginsQuery(tokens, index):
-			return nil
-		case clickHouseKeywordSequenceAt(tokens, index, "TO"):
-			target, _ := replay.QualifiedIdentifierAt(tokens, index+1)
-			if err := rejectClickHouseCrossDatabaseTarget(database, target); err != nil {
-				return err
-			}
+	enclosing := enclosingGroups(tokens)
+	// The query may begin with WITH or FROM, and its names are not targets.
+	query := sourceQueryStart(tokens, enclosing, searchStart)
+	for index := searchStart; index < query; index++ {
+		if enclosing[index] != -1 || !clickHouseKeywordSequenceAt(tokens, index, "TO") {
+			continue
+		}
+		target, _ := replay.QualifiedIdentifierAt(tokens, index+1)
+		if err := rejectClickHouseCrossDatabaseTarget(database, target); err != nil {
+			return err
 		}
 	}
 	return nil

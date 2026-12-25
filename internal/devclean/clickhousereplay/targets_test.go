@@ -157,6 +157,11 @@ func TestGuardValidate_HappyPathWriteInTheDevDatabase(t *testing.T) {
 				"AS SELECT 1",
 		},
 		{name: "INSERT behind an alias called insert", statement: "WITH 1 AS insert INSERT INTO ptah_dev.t SELECT 1"},
+		{
+			name: "view query behind WITH naming a table to",
+			statement: "CREATE MATERIALIZED VIEW mv ENGINE = MergeTree ORDER BY x " +
+				"AS WITH 1 AS one SELECT to.x AS x FROM t AS to",
+		},
 	}
 
 	for _, test := range tests {

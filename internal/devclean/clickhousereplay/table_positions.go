@@ -125,7 +125,7 @@ func (r tableReading) sourceAs(index int) bool {
 }
 
 // sourceQueryStart is the index of the first AS outside parentheses from start
-// on that begins the created table's query, AS SELECT, AS WITH, AS FROM or AS
+// on that begins the query of a created table or view, AS SELECT, AS WITH, AS FROM or AS
 // (SELECT ...), or len(tokens). A qualified name after AS, such as with.t, is
 // a table.
 func sourceQueryStart(tokens []lexer.Token, enclosing []int, start int) int {
