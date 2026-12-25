@@ -70,6 +70,19 @@ env "local" {
 			want: []planext.ChangeKind{planext.DropIndex},
 		},
 		{
+			name: "env-scoped drop_schema",
+			raw: `env "local" {
+  url = "sqlite://s.db"
+  diff {
+    skip {
+      drop_schema = true
+    }
+  }
+}
+`,
+			want: []planext.ChangeKind{planext.DropSchema},
+		},
+		{
 			name: "every modeled name together",
 			raw: `env "local" {
   url = "sqlite://s.db"
@@ -78,11 +91,12 @@ env "local" {
       drop_table  = true
       drop_column = true
       drop_index  = true
+      drop_schema = true
     }
   }
 }
 `,
-			want: []planext.ChangeKind{planext.DropTable, planext.DropColumn, planext.DropIndex},
+			want: []planext.ChangeKind{planext.DropTable, planext.DropColumn, planext.DropIndex, planext.DropSchema},
 		},
 		{
 			name: "false is decoded and skips nothing",

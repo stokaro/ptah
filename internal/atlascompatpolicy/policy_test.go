@@ -822,6 +822,20 @@ func TestStrictCERefusesIgnoredProjectConfigConstructs(t *testing.T) {
 	c.Assert(atlascompatpolicy.Full().ValidateProjectConfig(config), qt.IsNil)
 }
 
+// TestStrictCERefusesEnvInclude keeps strict mode refusing env.include, which
+// the pinned binary copies into --include and then refuses on schema apply. Full
+// mode honors the list.
+func TestStrictCERefusesEnvInclude(t *testing.T) {
+	c := qt.New(t)
+	config := projectconfig.Config{Include: []string{"users"}, IncludeOrigin: "atlas.hcl"}
+
+	err := atlascompatpolicy.StrictCE().ValidateProjectConfig(config)
+
+	c.Assert(err, qt.ErrorMatches,
+		`Atlas Community Edition strict compatibility refuses the env include in atlas\.hcl`)
+	c.Assert(atlascompatpolicy.Full().ValidateProjectConfig(config), qt.IsNil)
+}
+
 // TestStrictCERefusesThePreApplyDriftCheck pins the refusal of the drift
 // block: the pinned binary has no drift check, so strict mode cannot run one,
 // and it says so rather than calling the block ignored. Full mode runs it.
