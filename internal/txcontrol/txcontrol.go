@@ -16,12 +16,23 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/migratorext"
 	"ptah.run/internal/migratorext/builtin"
 	"ptah.run/internal/sqlserverbatch"
 )
+
+// blocks are the blocks a dialect runs outside a routine.
+type blocks struct{ plsql, compound bool }
+
+var blocksByDialect = descriptortable.New(func(described descriptor.Dialect) blocks {
+	return blocks{
+		plsql:    described.Scripts.Bodies == descriptor.BodiesPLSQL,
+		compound: slices.Contains(described.Grammar.Forms.Carriers, descriptor.CarrierCompound),
+	}
+})
 
 // Controls reports whether statement, one statement of dialect's SQL, controls
 // transaction state. Comments and whitespace do not count, and an empty
@@ -73,11 +84,11 @@ func Controls(statement, dialect string) bool {
 			})
 		}
 	}
-	described, _ := platform.Lookup(dialect)
-	if described.Scripts.Bodies == descriptor.BodiesPLSQL {
+	blocks := blocksByDialect.Get(dialect)
+	if blocks.plsql {
 		return plsqlControls(statement, options, services)
 	}
-	if slices.Contains(described.Grammar.Forms.Carriers, descriptor.CarrierCompound) {
+	if blocks.compound {
 		if tokens := significantTokens(statement, options); compoundStatement(tokens) {
 			return compoundControls(tokens, services)
 		}
