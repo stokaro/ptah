@@ -402,10 +402,12 @@ func validateClickHouseInsertTarget(database string, tokens []lexer.Token) error
 }
 
 // clickHouseInsertIndex is the index of the INSERT of tokens: the first word,
-// or the top-level INSERT after WITH or EXPLAIN. EXPLAIN PIPELINE builds the
-// pipeline of the write, its sink included: measured on 26.11 and 24.10,
-// EXPLAIN PIPELINE INSERT INTO FUNCTION remote(...) dials the address. So the
-// target behind EXPLAIN is read as the target of the write.
+// or the top-level INSERT INTO after WITH or EXPLAIN. A WITH alias may be
+// called insert, so the INSERT the statement runs is the one INTO follows.
+// EXPLAIN PIPELINE builds the pipeline of the write, its sink included:
+// measured on 26.11 and 24.10, EXPLAIN PIPELINE INSERT INTO FUNCTION
+// remote(...) dials the address. So the target behind EXPLAIN is read as the
+// target of the write.
 func clickHouseInsertIndex(tokens []lexer.Token) int {
 	if clickHouseKeywordSequenceAt(tokens, 0, "INSERT") {
 		return 0
@@ -413,15 +415,17 @@ func clickHouseInsertIndex(tokens []lexer.Token) int {
 	if !clickHouseKeywordSequenceAt(tokens, 0, "WITH") && !clickHouseKeywordSequenceAt(tokens, 0, "EXPLAIN") {
 		return replay.MutationTargetNotFound
 	}
-	return findTopLevelClickHouseKeyword(tokens, "INSERT", 1)
+	index := findTopLevelClickHouseKeyword(tokens, "INSERT", 1)
+	for index != replay.MutationTargetNotFound && !keywordAt(tokens, index+1, "INTO") {
+		index = findTopLevelClickHouseKeyword(tokens, "INSERT", index+1)
+	}
+	return index
 }
 
 func validateClickHouseSecondaryTargets(database string, tokens []lexer.Token) error {
 	switch replay.NormalizedIdentifier(tokens[0]) {
-	case "RENAME":
-		return validateClickHouseRenameTargets(database, tokens)
-	case "EXCHANGE":
-		return validateClickHouseExchangeTargets(database, tokens)
+	case "RENAME", "EXCHANGE":
+		return validateClickHouseMovedTargets(database, tokens)
 	case "ALTER":
 		return validateClickHouseMovePartitionTarget(database, tokens)
 	case "CREATE":
@@ -431,56 +435,18 @@ func validateClickHouseSecondaryTargets(database string, tokens []lexer.Token) e
 	}
 }
 
-func validateClickHouseRenameTargets(database string, tokens []lexer.Token) error {
-	index := 1
-	if clickHouseKeywordSequenceAt(tokens, index, "TABLE") ||
-		clickHouseKeywordSequenceAt(tokens, index, "DICTIONARY") {
-		index++
+// validateClickHouseMovedTargets refuses a RENAME or EXCHANGE that moves a
+// table of another database, or into one, or whose names the guard cannot
+// read.
+func validateClickHouseMovedTargets(database string, tokens []lexer.Token) error {
+	targets, readable := clickHouseTargets(tokens)
+	if !readable {
+		return unreadTargetRefusal(replay.NormalizedIdentifier(tokens[0]))
 	}
-	for index < len(tokens) {
-		source, next := replay.QualifiedIdentifierAt(tokens, index)
-		if err := rejectClickHouseCrossDatabaseTarget(database, source); err != nil {
+	for _, target := range targets {
+		if err := rejectClickHouseCrossDatabaseTarget(database, target); err != nil {
 			return err
 		}
-		if !clickHouseKeywordSequenceAt(tokens, next, "TO") {
-			return nil
-		}
-		destination, next := replay.QualifiedIdentifierAt(tokens, next+1)
-		if err := rejectClickHouseCrossDatabaseTarget(database, destination); err != nil {
-			return err
-		}
-		index = next
-		if index >= len(tokens) || !tokens[index].MatchOperatorValue(",") {
-			return nil
-		}
-		index++
-	}
-	return nil
-}
-
-func validateClickHouseExchangeTargets(database string, tokens []lexer.Token) error {
-	index := 1
-	if clickHouseKeywordSequenceAt(tokens, index, "TABLES") ||
-		clickHouseKeywordSequenceAt(tokens, index, "DICTIONARIES") {
-		index++
-	}
-	for index < len(tokens) {
-		left, next := replay.QualifiedIdentifierAt(tokens, index)
-		if err := rejectClickHouseCrossDatabaseTarget(database, left); err != nil {
-			return err
-		}
-		if !clickHouseKeywordSequenceAt(tokens, next, "AND") {
-			return nil
-		}
-		right, next := replay.QualifiedIdentifierAt(tokens, next+1)
-		if err := rejectClickHouseCrossDatabaseTarget(database, right); err != nil {
-			return err
-		}
-		index = next
-		if index >= len(tokens) || !tokens[index].MatchOperatorValue(",") {
-			return nil
-		}
-		index++
 	}
 	return nil
 }
@@ -498,6 +464,11 @@ func validateClickHouseMovePartitionTarget(database string, tokens []lexer.Token
 	return nil
 }
 
+// validateClickHouseViewTarget refuses a view whose TO names a table of
+// another database. Every TO outside parentheses before the query is read,
+// since a view that a refresh clause depends on may be called to or as:
+// measured on 26.12, `REFRESH EVERY 1 YEAR DEPENDS ON to APPEND TO other.t`
+// writes into other.t.
 func validateClickHouseViewTarget(database string, tokens []lexer.Token) error {
 	kindIndex := replay.StatementObjectKindIndex(tokens)
 	if kindIndex == replay.MutationTargetNotFound ||
@@ -507,17 +478,22 @@ func validateClickHouseViewTarget(database string, tokens []lexer.Token) error {
 
 	nameIndex := replay.ObjectNameIndex(tokens, kindIndex)
 	_, searchStart := replay.QualifiedIdentifierAt(tokens, nameIndex)
-	asIndex := findClickHouseKeyword(tokens, "AS", searchStart)
-	searchEnd := len(tokens)
-	if asIndex != replay.MutationTargetNotFound {
-		searchEnd = asIndex
-	}
-	for index := searchStart; index < searchEnd; index++ {
-		if !clickHouseKeywordSequenceAt(tokens, index, "TO") {
-			continue
+	depth := 0
+	for index := searchStart; index < len(tokens); index++ {
+		switch {
+		case tokens[index].MatchOperatorValue("("):
+			depth++
+		case tokens[index].MatchOperatorValue(")"):
+			depth = max(depth-1, 0)
+		case depth > 0:
+		case beginsQuery(tokens, index):
+			return nil
+		case clickHouseKeywordSequenceAt(tokens, index, "TO"):
+			target, _ := replay.QualifiedIdentifierAt(tokens, index+1)
+			if err := rejectClickHouseCrossDatabaseTarget(database, target); err != nil {
+				return err
+			}
 		}
-		target, _ := replay.QualifiedIdentifierAt(tokens, index+1)
-		return rejectClickHouseCrossDatabaseTarget(database, target)
 	}
 	return nil
 }

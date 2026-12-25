@@ -3652,3 +3652,117 @@ func TestCheckpointShadowReplaysAStatementWithACutModeE2E(t *testing.T) {
 		})
 	}
 }
+
+// The target of a DROP, TRUNCATE, REPLACE or RENAME can stand in places the
+// guard once did not read: further down a DROP list, after IF EXISTS or IF
+// EMPTY, after REPLACE TABLE, or behind a refresh dependency called to in a
+// view's TO. Each history reaches the victim database's table that way. The
+// replay refuses it before the shadow runs it, on either line, and the victim
+// keeps its table and its rows.
+func TestCheckpointShadowRefusesAWriteToAnotherDatabaseE2E(t *testing.T) {
+	histories := []struct {
+		name      string
+		statement string
+	}{
+		{name: "a DROP list", statement: "DROP TABLE local_t, %s.prod"},
+		{name: "DROP IF EMPTY", statement: "DROP TABLE IF EMPTY %s.prod"},
+		{name: "TRUNCATE IF EXISTS", statement: "TRUNCATE TABLE IF EXISTS %s.prod"},
+		{name: "TRUNCATE IF EXISTS without TABLE", statement: "TRUNCATE IF EXISTS %s.prod"},
+		{name: "REPLACE TABLE", statement: "REPLACE TABLE %s.prod (x Int32) ENGINE = MergeTree ORDER BY x"},
+		{name: "RENAME IF EXISTS into it", statement: "RENAME TABLE IF EXISTS local_t TO %s.moved"},
+		{name: "RENAME IF EXISTS out of it", statement: "RENAME TABLE local_t TO local_u, IF EXISTS %s.prod TO moved"},
+		{
+			name: "a view behind a dependency called to",
+			statement: "CREATE MATERIALIZED VIEW mv REFRESH EVERY 1 YEAR DEPENDS ON to APPEND TO %s.prod " +
+				"AS SELECT toInt32(99) AS x",
+		},
+	}
+	type row struct {
+		name      string
+		engine    dbtarget.Engine
+		statement string
+	}
+	var tests []row
+	for _, history := range histories {
+		tests = append(tests,
+			row{name: "26.12 " + history.name, engine: dbtarget.ClickHouse, statement: history.statement},
+			row{name: "24.10 " + history.name, engine: dbtarget.ClickHouse2410, statement: history.statement},
+		)
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			victim := victimDatabase(c, adminURL)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (x Int32) ENGINE = MergeTree ORDER BY x"},
+				{fmt.Sprintf(test.statement, databaseNameOf(c, victim))},
+			})
+
+			got := runPtahIn(c, "migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches,
+				`(?s).*clickhouse migration replay rejects cross-database target "\S+\.(prod|moved)" because .*`)
+			c.Assert(catalogReadBack(c, victim, []string{victimRows, heldTables}), qt.DeepEquals,
+				[][]string{{"2"}, {"prod MergeTree"}})
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// The same statements on the shadow database's own tables, qualified with it
+// or not, replay on either line.
+func TestCheckpointShadowReplaysWritesToTheShadowDatabaseE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.12", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			victim := victimDatabase(c, adminURL)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			shadowName := databaseNameOf(c, shadow)
+			dir := writeStepDirectory(c, [][]string{
+				{
+					"CREATE TABLE a (x Int32) ENGINE = MergeTree ORDER BY x",
+					"CREATE TABLE b (x Int32) ENGINE = MergeTree ORDER BY x",
+					"CREATE TABLE c (x Int32) ENGINE = MergeTree ORDER BY x",
+					"CREATE TABLE d (x Int32) ENGINE = MergeTree ORDER BY x",
+				},
+				{
+					fmt.Sprintf("DROP TABLE a, %s.b", shadowName),
+					fmt.Sprintf("TRUNCATE TABLE IF EXISTS %s.c", shadowName),
+					"TRUNCATE IF EXISTS d",
+					fmt.Sprintf("REPLACE TABLE %s.c (x Int32) ENGINE = MergeTree ORDER BY x", shadowName),
+					fmt.Sprintf("RENAME TABLE IF EXISTS c TO %s.e, IF EXISTS gone TO other", shadowName),
+					"EXCHANGE TABLES d AND e",
+					"DROP TABLE IF EMPTY d",
+				},
+			})
+
+			got := runPtahIn(c, "migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(got.Stdout, qt.Contains, "CREATE TABLE `e` (")
+			c.Assert(catalogReadBack(c, victim, []string{victimRows}), qt.DeepEquals, [][]string{{"2"}})
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}

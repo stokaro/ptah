@@ -1,7 +1,6 @@
 package clickhousereplay
 
 import (
-	"fmt"
 	"strings"
 
 	"ptah.run/core/platform"
@@ -43,7 +42,7 @@ func validateClickHouseReplayStatementBase(tokens []lexer.Token, scope replay.Sc
 		(replay.ContainsIdentifier(tokens, "OUTFILE") || replay.ContainsIdentifier(tokens, "DUMPFILE")) {
 		return replay.Refuse(platform.ClickHouse, "external file operation")
 	}
-	return rejectCrossDatabaseTargets(platform.ClickHouse, scope.Database, tokens)
+	return rejectClickHouseCrossDatabaseTargets(scope.Database, tokens)
 }
 
 // confinedClickHouseMergeControl reports SYSTEM STOP MERGES or SYSTEM START
@@ -114,20 +113,4 @@ func isGlobalClickHouseDDL(tokens []lexer.Token) bool {
 	default:
 		return false
 	}
-}
-
-func rejectCrossDatabaseTargets(dialect, database string, tokens []lexer.Token) error {
-	if strings.TrimSpace(database) == "" {
-		return replay.Refuse(dialect, "qualified target without a configured database")
-	}
-	for _, target := range replay.MutationTargets(tokens) {
-		if len(target) < 2 || target[0] == database {
-			continue
-		}
-		return replay.Refuse(
-			dialect,
-			fmt.Sprintf("cross-database target %q", strings.Join(target, ".")),
-		)
-	}
-	return nil
 }
