@@ -180,7 +180,10 @@ func CommaSeparatedQualifiedTargets(
 
 // LeadingCTEExecutableTokens returns the statement a leading WITH clause
 // introduces, from its SELECT, INSERT, UPDATE, DELETE or MERGE on, or tokens
-// as they are when there is none.
+// as they are when there is none. MERGE is not reserved in MySQL or
+// PostgreSQL, so a common table expression or a column can be named merge: a
+// word after a comma, or after a word of PostgreSQL's SEARCH and CYCLE
+// clauses, is a name and begins no statement.
 func LeadingCTEExecutableTokens(tokens []lexer.Token) []lexer.Token {
 	if len(tokens) == 0 || !tokens[0].MatchIdentifierValue("WITH") {
 		return tokens
@@ -194,11 +197,19 @@ func LeadingCTEExecutableTokens(tokens []lexer.Token) []lexer.Token {
 		case tokens[index].MatchOperatorValue(")"):
 			depth = max(depth-1, 0)
 			closedDefinition = depth == 0
-		case depth == 0 && closedDefinition && isDMLStatementToken(tokens[index]):
+		case depth == 0 && closedDefinition && isDMLStatementToken(tokens[index]) && !precedesName(tokens[index-1]):
 			return tokens[index:]
 		}
 	}
 	return tokens
+}
+
+// precedesName reports a token that only a name can follow: the comma before
+// the next common table expression, or a word of SEARCH ... BY col SET col and
+// CYCLE col SET col USING col.
+func precedesName(token lexer.Token) bool {
+	return token.MatchOperatorValue(",") || token.MatchIdentifierValue("BY") || token.MatchIdentifierValue("SET") ||
+		token.MatchIdentifierValue("CYCLE") || token.MatchIdentifierValue("USING")
 }
 
 func isDMLStatementToken(token lexer.Token) bool {

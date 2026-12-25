@@ -116,3 +116,56 @@ func TestObjectNameIndex_HappyPath(t *testing.T) {
 func nameIndexOf(tokens []lexer.Token) int {
 	return replay.ObjectNameIndex(tokens, replay.StatementObjectKindIndex(tokens))
 }
+
+// MERGE is not reserved in MySQL or PostgreSQL, so a common table expression
+// or a column of SEARCH and CYCLE can be named merge. The word after a comma
+// or after those clauses' words is a name, never the statement.
+func TestLeadingCTEExecutableTokens_ReadsTheStatementPastAName(t *testing.T) {
+	tests := []struct {
+		name      string
+		statement string
+		want      string
+	}{
+		{name: "a plain statement", statement: "WITH a AS (SELECT 1) DELETE FROM t", want: "DELETE"},
+		{name: "a MERGE", statement: "WITH a AS (SELECT 1) MERGE INTO t USING a ON true", want: "MERGE"},
+		{name: "a later expression named merge", statement: "WITH a AS (SELECT 1), merge AS (SELECT 2) DELETE FROM t", want: "DELETE"},
+		{name: "a later expression named merge with columns", statement: "WITH a AS (SELECT 1), merge (x) AS (SELECT 2) UPDATE t SET a = 1", want: "UPDATE"},
+		{
+			name:      "a CYCLE column named merge",
+			statement: "WITH RECURSIVE a (id) AS (SELECT 1) CYCLE id SET merge USING path SELECT * FROM a",
+			want:      "SELECT",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			tokens := replay.LeadingCTEExecutableTokens(replay.Tokens(test.statement, lexer.Options{}))
+
+			c.Assert(tokens[0].Value, qt.Equals, test.want)
+		})
+	}
+}
+
+// A quoted name is never a keyword, so an index named "on" does not stand in
+// for the ON before its table.
+func TestMutationTargets_ReadsPastAQuotedKeyword(t *testing.T) {
+	tests := []struct {
+		name      string
+		statement string
+		want      [][]string
+	}{
+		{name: "drop an index named on", statement: `DROP INDEX "on" ON other.t`, want: [][]string{{"other", "t"}}},
+		{name: "create an index named on", statement: `CREATE INDEX "on" ON other.t (a)`, want: [][]string{{"other", "t"}}},
+		{name: "insert after a quoted word", statement: `INSERT "into" INTO other.t VALUES (1)`, want: [][]string{{"other", "t"}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			targets := replay.MutationTargets(replay.Tokens(test.statement, lexer.Options{}))
+
+			c.Assert(targets, qt.DeepEquals, test.want)
+		})
+	}
+}

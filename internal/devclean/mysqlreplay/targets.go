@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/internal/devclean/replay"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/mysqlstored"
 )
 
 // The readers here name the tables and other objects a statement writes,
@@ -24,11 +25,13 @@ var postgresNameModifiers = []string{"ONLY", "CONCURRENTLY"}
 // namesToReplay is tokens as the readers of [replay] take them for MySQL: each
 // of [postgresNameModifiers] is quoted, so it stays the name it is. Measured
 // on MySQL 8.4, `ALTER TABLE only RENAME other.t` moves the table only into
-// the database other, and `CREATE TABLE only LIKE other.t` reads other.t.
+// the database other, and `CREATE TABLE only LIKE other.t` reads other.t. A
+// word that is part of a name stays as written, since no reader skips it there
+// and the readers of a DEFINER clause take a quoted host as the whole host.
 func namesToReplay(tokens []lexer.Token) []lexer.Token {
 	quoted := slices.Clone(tokens)
-	for index, token := range quoted {
-		if isKeyword(token, postgresNameModifiers...) {
+	for index, token := range tokens {
+		if isClauseWord(tokens, index, postgresNameModifiers...) {
 			quoted[index].Value = "`" + token.Value + "`"
 		}
 	}
@@ -39,6 +42,12 @@ func namesToReplay(tokens []lexer.Token) []lexer.Token {
 // case. A quoted name is never a keyword, so `into`.t names a database.
 func isKeyword(token lexer.Token, words ...string) bool {
 	return slices.ContainsFunc(words, token.MatchIdentifierValue)
+}
+
+// isClauseWord reports whether the token at index is one of words as a word of
+// the statement: unquoted, and no part of a name; see [mysqlstored.InName].
+func isClauseWord(tokens []lexer.Token, index int, words ...string) bool {
+	return isKeyword(replay.TokenAt(tokens, index), words...) && !mysqlstored.InName(tokens, index)
 }
 
 // isOperatorAt reports whether the token at index is the operator op.
@@ -74,9 +83,10 @@ func mysqlInsertTargets(tokens []lexer.Token) [][]string {
 // LOW_PRIORITY, QUICK and IGNORE. A multi-table DELETE names its targets by
 // alias, as DELETE FROM x USING other.t AS x and DELETE t, o FROM t JOIN
 // other.t AS o ON ... do, so a table the references name counts as written
-// whether or not the delete list names it. A table the statement only reads
+// whether or not the delete list names it. A table the references only join
 // in another database is refused with them, which costs a migration little: a
-// dev server seldom holds that database.
+// dev server seldom holds that database. A derived table's are read past; see
+// [mysqlTableReferenceTargets].
 //
 // RETURNING ends the list after the FROM of a DELETE that has no delete list
 // before it and no USING after it, where MariaDB reads it as its RETURNING
@@ -99,17 +109,17 @@ func mysqlDeleteTargets(tokens []lexer.Token) [][]string {
 	for first < len(tokens) && isKeyword(tokens[first], "LOW_PRIORITY", "QUICK", "IGNORE") {
 		first++
 	}
-	if isKeyword(replay.TokenAt(tokens, first), "FROM") && !hasTopLevelKeyword(tokens, first+1, "USING") {
+	if isKeyword(replay.TokenAt(tokens, first), "FROM") && topLevelKeyword(tokens, first+1, "USING") < 0 {
 		listStops = append(slices.Clone(stops), "RETURNING")
 	}
 	var targets [][]string
 	for index := first; index < len(tokens); {
-		if isKeyword(tokens[index], "FROM", "USING") {
+		if isClauseWord(tokens, index, "FROM", "USING") {
 			index++
 		}
 		list, next := mysqlTableReferenceTargets(tokens, index, listStops...)
 		targets = append(targets, list...)
-		if next >= len(tokens) || !isKeyword(tokens[next], "FROM", "USING") {
+		if next >= len(tokens) || !isClauseWord(tokens, next, "FROM", "USING") {
 			return targets
 		}
 		index = next
@@ -128,24 +138,6 @@ func mysqlLoadTargets(tokens []lexer.Token) [][]string {
 	return qualifiedNameAt(tokens, into+2)
 }
 
-// hasTopLevelKeyword reports whether the unquoted word appears from index on
-// outside parentheses, so the USING of a join inside a subquery or of
-// CONVERT(x USING utf8mb4) does not count.
-func hasTopLevelKeyword(tokens []lexer.Token, index int, word string) bool {
-	depth := 0
-	for ; index < len(tokens); index++ {
-		switch {
-		case tokens[index].MatchOperatorValue("("):
-			depth++
-		case tokens[index].MatchOperatorValue(")"):
-			depth = max(depth-1, 0)
-		case depth == 0 && isKeyword(tokens[index], word):
-			return true
-		}
-	}
-	return false
-}
-
 // mysqlTableMaintenanceTargets reads every table an OPTIMIZE, ANALYZE or
 // REPAIR TABLE names, past NO_WRITE_TO_BINLOG or LOCAL. OPTIMIZE rebuilds a
 // table and REPAIR can drop rows a MyISAM table cannot read.
@@ -162,7 +154,7 @@ func mysqlTableMaintenanceTargets(tokens []lexer.Token) [][]string {
 
 // mysqlTableReach reads the tables an ALTER TABLE or CREATE TABLE writes
 // besides its own, from start on: the destination of a RENAME, written with
-// TO, AS or neither, as in ALTER TABLE t RENAME other.t2; the table an
+// TO, AS, = or none of them, as in ALTER TABLE t RENAME other.t2; the table an
 // EXCHANGE PARTITION ... WITH TABLE swaps rows with; the tables of a MERGE
 // table's UNION, which an INSERT into the MERGE table writes; and the table a
 // MariaDB CONVERT PARTITION p TO TABLE creates from a partition's rows, or
@@ -250,7 +242,7 @@ func referenceModifierEnd(tokens []lexer.Token, index int) (int, bool) {
 // as a rename to a table of that name in the dev database, which the check
 // passes.
 func renameDestination(tokens []lexer.Token, index int) [][]string {
-	if index < len(tokens) && isKeyword(tokens[index], "TO", "AS") {
+	if isKeyword(replay.TokenAt(tokens, index), "TO", "AS") || isOperatorAt(tokens, index, "=") {
 		index++
 	}
 	return qualifiedNameAt(tokens, index)
@@ -285,13 +277,29 @@ type queryFrame struct {
 	query, list bool
 }
 
+// openQueryFrame returns the level the parenthesis at index opens in a query,
+// and whether the table it begins with is still to come, as it is for a join
+// in parentheses where expectTable says a table is due.
+func openQueryFrame(tokens []lexer.Token, index int, expectTable bool) (queryFrame, bool) {
+	switch {
+	case isKeyword(replay.TokenAt(tokens, index+1), "SELECT", "WITH", "VALUES", "TABLE"):
+		return queryFrame{query: true}, false
+	case expectTable:
+		return queryFrame{query: true, list: true}, true
+	default:
+		return queryFrame{}, false
+	}
+}
+
 // mysqlQueryTables reads the tables a query names from start on: after FROM,
 // a JOIN, a comma of a FROM list or the TABLE statement, in the query and in
 // each subquery it holds. A write through a view lands in the tables its
 // query names, so CREATE VIEW vw AS SELECT * FROM other.t followed by INSERT
 // INTO vw VALUES (42) writes other.t. An index hint or a FOR SYSTEM_TIME
 // clause after a table of a FROM list is read past whole
-// ([referenceModifierEnd]), so the list goes on after it.
+// ([referenceModifierEnd]), so the list goes on after it. A word that is part
+// of a name is no clause ([mysqlstored.InName]), and a table inside an ODBC
+// escape, as in FROM { OJ t }, is read.
 func mysqlQueryTables(tokens []lexer.Token, start int) [][]string {
 	var tables [][]string
 	frames := []queryFrame{{query: true}}
@@ -299,7 +307,7 @@ func mysqlQueryTables(tokens []lexer.Token, start int) [][]string {
 	for index := start; index < len(tokens); index++ {
 		token := tokens[index]
 		frame := &frames[len(frames)-1]
-		if frame.query && frame.list && !expectTable {
+		if frame.query && frame.list && !expectTable && !mysqlstored.InName(tokens, index) {
 			if end, ok := referenceModifierEnd(tokens, index); ok {
 				index = end - 1
 				continue
@@ -307,32 +315,25 @@ func mysqlQueryTables(tokens []lexer.Token, start int) [][]string {
 		}
 		switch {
 		case token.MatchOperatorValue("("):
-			next := replay.TokenAt(tokens, index+1)
-			switch {
-			case isKeyword(next, "SELECT", "WITH", "VALUES", "TABLE"):
-				frames = append(frames, queryFrame{query: true})
-			case expectTable:
-				// A join in parentheses: the table it begins with comes next.
-				frames = append(frames, queryFrame{query: true, list: true})
-				continue
-			default:
-				frames = append(frames, queryFrame{})
-			}
-			expectTable = false
+			var opened queryFrame
+			opened, expectTable = openQueryFrame(tokens, index, expectTable)
+			frames = append(frames, opened)
 		case token.MatchOperatorValue(")"):
 			if len(frames) > 1 {
 				frames = frames[:len(frames)-1]
 			}
 			expectTable = false
 		case !frame.query:
-		case isKeyword(token, "FROM", "JOIN", "STRAIGHT_JOIN"):
+		case expectTable && token.MatchOperatorValue("{"):
+			index++ // the word of an ODBC escape, such as OJ
+		case isClauseWord(tokens, index, "FROM", "JOIN", "STRAIGHT_JOIN"):
 			frame.list = true
 			expectTable = true
-		case isKeyword(token, "TABLE"):
+		case isClauseWord(tokens, index, "TABLE"):
 			expectTable = true
 		case frame.list && token.MatchOperatorValue(","):
 			expectTable = true
-		case isKeyword(token, "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "UNION", "EXCEPT",
+		case isClauseWord(tokens, index, "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "UNION", "EXCEPT",
 			"INTERSECT", "WINDOW", "INTO", "FOR", "LOCK"):
 			frame.list = false
 			expectTable = false
@@ -351,8 +352,8 @@ func mysqlQueryTables(tokens []lexer.Token, start int) [][]string {
 // table of another database than database, and names the view and the table:
 // an INSERT, UPDATE, DELETE or REPLACE through the view writes that table. A
 // table the query only reads, in a WHERE subquery, is refused with them.
-func rejectMySQLViewReach(dialect, database string, tokens []lexer.Token) error {
-	view, tables := mysqlViewTables(tokens)
+func rejectMySQLViewReach(dialect, database, stmt string, tokens []lexer.Token) error {
+	view, tables := mysqlViewTables(stmt, tokens)
 	for _, table := range tables {
 		if len(table) < 2 || table[0] == database {
 			continue
@@ -365,17 +366,19 @@ func rejectMySQLViewReach(dialect, database string, tokens []lexer.Token) error 
 
 // mysqlViewTables reads the name of the view a CREATE or ALTER VIEW defines
 // and the tables its query names, which a write through the view lands in. It
-// returns no tables for any other statement.
-func mysqlViewTables(tokens []lexer.Token) ([]string, [][]string) {
-	if !isKeyword(replay.TokenAt(tokens, 0), "CREATE", "ALTER") {
+// returns no tables for any other statement. The head is read by
+// [mysqlstored.Read], past a DEFINER clause that can name a user with a word
+// such as table. A view whose name cannot be read is still checked.
+func mysqlViewTables(stmt string, tokens []lexer.Token) ([]string, [][]string) {
+	definition, ok, _ := mysqlstored.Read(stmt, tokens)
+	if !ok || definition.Kind != mysqlstored.View {
 		return nil, nil
 	}
-	tokens = namesToReplay(tokens)
-	kindIndex := replay.StatementObjectKindIndex(tokens)
-	if kindIndex == replay.MutationTargetNotFound || !isKeyword(tokens[kindIndex], "VIEW") {
-		return nil, nil
+	at, named := mysqlstored.NameAt(stmt, tokens)
+	if !named {
+		return nil, mysqlQueryTables(tokens, 0)
 	}
-	view, next := replay.QualifiedIdentifierAt(tokens, replay.ObjectNameIndex(tokens, kindIndex))
+	view, next := replay.QualifiedIdentifierAt(tokens, at)
 	return view, mysqlQueryTables(tokens, next)
 }
 

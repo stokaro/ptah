@@ -91,7 +91,9 @@ func validateMySQLStatement(dialect, database, stmt string, tokens []lexer.Token
 	if first == "SET" && !scope.TrustedSQL && setsClientCharacterSet(tokens) {
 		return replay.RefuseWithRemedy(dialect, "client character set change", clientCharacterSetRemedy)
 	}
-	if isGlobalMySQLDDL(tokens) {
+	// The kind of a stored object's head is read past its DEFINER clause, which
+	// can name a user with a word such as user or table.
+	if _, stored, _ := mysqlstored.Read(stmt, tokens); !stored && isGlobalMySQLDDL(tokens) {
 		return replay.Refuse(dialect, replay.DescribeStatementObject(tokens))
 	}
 	if replay.UsesTemporaryObject(tokens) {
@@ -109,10 +111,10 @@ func validateMySQLStatement(dialect, database, stmt string, tokens []lexer.Token
 	if scope.Server || scope.Databases || scope.TrustedSQL {
 		return nil
 	}
-	if err := rejectMySQLCrossDatabaseTargets(dialect, database, mysqlCrossDatabaseCandidates(statement, tokens)); err != nil {
+	if err := rejectMySQLCrossDatabaseTargets(dialect, database, mysqlCrossDatabaseCandidates(stmt, statement, tokens)); err != nil {
 		return err
 	}
-	return rejectMySQLViewReach(dialect, database, tokens)
+	return rejectMySQLViewReach(dialect, database, stmt, tokens)
 }
 
 // mysqlCrossDatabaseCandidates are the names a statement writes or runs that
@@ -120,8 +122,8 @@ func validateMySQLStatement(dialect, database, stmt string, tokens []lexer.Token
 // [mysqlMutationTargets] reads from the statement after a leading WITH, and
 // the functions and sequences [mysqlRoutineReach] reads from all of it, a
 // WITH clause included.
-func mysqlCrossDatabaseCandidates(statement, executable []lexer.Token) [][]string {
-	return append(mysqlMutationTargets(executable), mysqlRoutineReach(statement)...)
+func mysqlCrossDatabaseCandidates(stmt string, statement, executable []lexer.Token) [][]string {
+	return append(mysqlMutationTargets(stmt, executable), mysqlRoutineReach(statement)...)
 }
 
 // unsafeMySQLReplayOperation names a statement the replay refuses by its first
@@ -175,7 +177,9 @@ func rejectMySQLCrossDatabaseTargets(dialect, database string, targets [][]strin
 	return nil
 }
 
-func mysqlMutationTargets(tokens []lexer.Token) [][]string {
+// mysqlMutationTargets reads the names a statement writes to, each as its
+// parts. tokens are significant tokens of stmt, without a leading WITH.
+func mysqlMutationTargets(stmt string, tokens []lexer.Token) [][]string {
 	tokens = namesToReplay(tokens)
 	switch replay.NormalizedIdentifier(tokens[0]) {
 	case "RENAME":
@@ -187,33 +191,17 @@ func mysqlMutationTargets(tokens []lexer.Token) [][]string {
 	case "OPTIMIZE", "ANALYZE", "REPAIR":
 		return mysqlTableMaintenanceTargets(tokens)
 	case "CREATE", "ALTER":
-		targets := replay.MutationTargets(tokens)
-		kindIndex := replay.StatementObjectKindIndex(tokens)
-		if !isKeyword(replay.TokenAt(tokens, kindIndex), "TABLE") {
-			return targets
-		}
-		_, next := replay.QualifiedIdentifierAt(tokens, replay.ObjectNameIndex(tokens, kindIndex))
-		targets = append(targets, likeSource(tokens, next)...)
-		return append(targets, mysqlTableReach(tokens, next)...)
+		return mysqlDefinitionTargets(stmt, tokens)
 	case "DROP":
 		// DROP TABLES is DROP TABLE to both servers, and TABLES is no kind of
-		// object the shared reader knows.
+		// object the shared reader knows. DROP TABLE, VIEW and MariaDB's
+		// DROP SEQUENCE each take a list of names.
 		if replay.TokenSequenceAt(tokens, 1, "TABLES") {
-			at := 2
-			if replay.TokenSequenceAt(tokens, at, "IF", "EXISTS") {
-				at += 2
-			}
-			return replay.CommaSeparatedQualifiedTargets(tokens, at, "")
+			return replay.CommaSeparatedQualifiedTargets(tokens, replay.ObjectNameIndex(tokens, 1), "")
 		}
 		kindIndex := replay.StatementObjectKindIndex(tokens)
-		if kindIndex != replay.MutationTargetNotFound &&
-			(replay.NormalizedIdentifier(tokens[kindIndex]) == "TABLE" ||
-				replay.NormalizedIdentifier(tokens[kindIndex]) == "VIEW") {
-			return replay.CommaSeparatedQualifiedTargets(
-				tokens,
-				replay.ObjectNameIndex(tokens, kindIndex),
-				"",
-			)
+		if isKeyword(replay.TokenAt(tokens, kindIndex), "TABLE", "VIEW", "SEQUENCE") {
+			return replay.CommaSeparatedQualifiedTargets(tokens, replay.ObjectNameIndex(tokens, kindIndex), "")
 		}
 	case "UPDATE":
 		return mysqlUpdateTargets(tokens)
@@ -230,6 +218,28 @@ func mysqlMutationTargets(tokens []lexer.Token) [][]string {
 	return replay.MutationTargets(tokens)
 }
 
+// mysqlDefinitionTargets is [mysqlMutationTargets] for a CREATE or ALTER: the
+// name of a view or another stored object, and for a trigger its table; the
+// name of a table and the tables it reaches; and what [replay.MutationTargets]
+// reads of any other object.
+func mysqlDefinitionTargets(stmt string, tokens []lexer.Token) [][]string {
+	if definition, ok, _ := mysqlstored.Read(stmt, tokens); ok {
+		if targets, named := definitionTargets(stmt, tokens, definition); named {
+			return targets
+		}
+	}
+	kindIndex := replay.StatementObjectKindIndex(tokens)
+	if !isKeyword(replay.TokenAt(tokens, kindIndex), "TABLE") {
+		return replay.MutationTargets(tokens)
+	}
+	at := replay.ObjectNameIndex(tokens, kindIndex)
+	_, next := replay.QualifiedIdentifierAt(tokens, at)
+	targets := append(qualifiedNameAt(tokens, at), likeSource(tokens, next)...)
+	return append(targets, mysqlTableReach(tokens, next)...)
+}
+
+// mysqlUpdateTargets reads the tables of an UPDATE's references, past its
+// modifiers. ONLY is no modifier of either server, but the name of a table.
 func mysqlUpdateTargets(tokens []lexer.Token) [][]string {
 	index := 1
 	for index < len(tokens) && isKeyword(tokens[index], "LOW_PRIORITY", "IGNORE") {
@@ -237,50 +247,6 @@ func mysqlUpdateTargets(tokens []lexer.Token) [][]string {
 	}
 	targets, _ := mysqlTableReferenceTargets(tokens, index, "SET")
 	return targets
-}
-
-// mysqlTableReferenceTargets reads the tables of the references that begin at
-// start, each one past a comma or a JOIN, up to a word of stops at the top
-// level. It returns them and the index where it stopped. An index hint or a
-// FOR SYSTEM_TIME clause after a table is read past whole, since its words
-// FOR, ORDER, GROUP and FROM do not end the list.
-func mysqlTableReferenceTargets(tokens []lexer.Token, start int, stops ...string) ([][]string, int) {
-	var targets [][]string
-	expectTarget := true
-	depth := 0
-	for index := start; index < len(tokens); index++ {
-		if depth == 0 && !expectTarget {
-			if end, ok := referenceModifierEnd(tokens, index); ok {
-				index = end - 1
-				continue
-			}
-		}
-		if depth == 0 && isKeyword(tokens[index], stops...) {
-			return targets, index
-		}
-		if expectTarget {
-			target, next := replay.QualifiedIdentifierAt(tokens, index)
-			if len(target) == 0 {
-				continue
-			}
-			targets = append(targets, target)
-			expectTarget = false
-			index = next - 1
-			continue
-		}
-		switch {
-		case tokens[index].MatchOperatorValue("("):
-			depth++
-		case tokens[index].MatchOperatorValue(")"):
-			depth = max(depth-1, 0)
-		case depth == 0 && tokens[index].MatchOperatorValue(","):
-			expectTarget = true
-		case depth == 0 && (tokens[index].MatchIdentifierValue("JOIN") ||
-			tokens[index].MatchIdentifierValue("STRAIGHT_JOIN")):
-			expectTarget = true
-		}
-	}
-	return targets, len(tokens)
 }
 
 // mysqlRenameTargets reads every table a RENAME TABLE or RENAME TABLES names,

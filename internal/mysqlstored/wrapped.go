@@ -29,7 +29,7 @@ func Wrapped(tokens []lexer.Token) (int, bool) {
 
 // statementAfterFor is the statement after the first FOR outside parentheses
 // in a SET STATEMENT: a value is an expression, and only a subquery in
-// parentheses can hold the word.
+// parentheses or a name, as in the variable @for, can hold the word.
 func statementAfterFor(tokens []lexer.Token) (int, bool) {
 	depth := 0
 	for index := 2; index < len(tokens)-1; index++ {
@@ -38,11 +38,24 @@ func statementAfterFor(tokens []lexer.Token) (int, bool) {
 			depth++
 		case tokens[index].MatchOperatorValue(")"):
 			depth = max(depth-1, 0)
-		case depth == 0 && isWord(tokens, index, "FOR"):
+		case depth == 0 && isWord(tokens, index, "FOR") && !InName(tokens, index):
 			return index + 1, true
 		}
 	}
 	return 0, false
+}
+
+// InName reports whether the token at at is part of a name rather than a word
+// of the statement: it follows a dot, as order does in s.order, or it follows
+// @ directly, as in the variable @order. Measured on MySQL 8.4.13 and MariaDB
+// 11.8.10, both take a reserved word in either place, so a reader that takes
+// one for a keyword ends a clause the server goes on with.
+func InName(tokens []lexer.Token, at int) bool {
+	if at <= 0 || at >= len(tokens) {
+		return false
+	}
+	before := tokens[at-1]
+	return before.MatchOperatorValue(".") || before.MatchOperatorValue("@") && before.End == tokens[at].Start
 }
 
 // analyzedStatement is the statement an ANALYZE runs, after an optional

@@ -171,6 +171,12 @@ func TestReplayGuardObjectKind_FailurePath(t *testing.T) {
 			wantErr:   reachRefusal("mariadb", `cross-database target "other1.moved"`),
 		},
 		{
+			name:      "view of another database behind a definer whose host begins with only",
+			dialect:   platform.MySQL,
+			statement: "CREATE DEFINER = app@only.example VIEW other1.v AS SELECT 1",
+			wantErr:   reachRefusal("mysql", `cross-database target "other1.v"`),
+		},
+		{
 			name:      "mysql database",
 			dialect:   platform.MySQL,
 			statement: "CREATE DATABASE other1",

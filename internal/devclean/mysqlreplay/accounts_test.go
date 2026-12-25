@@ -161,6 +161,11 @@ var connectingAccountStatements = []struct {
 	{name: "parenthesized account", statement: "DROP USER (dev)", operation: "DROP USER" + unreadable},
 	{name: "variable as an account", statement: "REVOKE ALL ON *.* FROM @v", operation: "REVOKE" + unreadable},
 	{name: "REVOKE without FROM", statement: "REVOKE ALL ON *.*", operation: "REVOKE" + unreadable},
+	// A name part is no keyword: a table named like one ends no list, and a
+	// variable named for begins no wrapped statement.
+	{name: "GRANT on a table named to", statement: "GRANT SELECT ON ptah_dev.to TO 'dev'@'%' IDENTIFIED BY 'x'", operation: "GRANT" + reaches},
+	{name: "REVOKE on a table named from", statement: "REVOKE SELECT ON ptah_dev.from FROM 'dev'@'%'", operation: "REVOKE" + reaches},
+	{name: "DROP USER after a variable named for", statement: "SET STATEMENT max_statement_time=@for FOR DROP USER 'dev'@'%'", operation: "DROP USER" + reaches},
 }
 
 // TestGuard_ConnectingAccount_FailurePath pins the rule: a statement that

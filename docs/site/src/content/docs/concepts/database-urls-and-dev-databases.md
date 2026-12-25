@@ -426,17 +426,23 @@ proven to stay inside the disposable realm:
 - In a MySQL or MariaDB dev database the operator named, a write to another
   database is refused where the guard reads the other database's name in the
   statement: a statement that creates, changes, drops or truncates one of its
-  tables, `DROP TABLES` and `RENAME TABLES` included; an `INSERT` or `REPLACE`
-  with or without `INTO`; every table the references of an `UPDATE` or a
-  `DELETE` name, after an index hint, a MariaDB `FOR SYSTEM_TIME` clause, a
-  `STRAIGHT_JOIN` or a MySQL alias named `returning`; table maintenance; an
-  `ALTER TABLE` that renames a table into it, exchanges a partition with it,
-  converts a partition into one of its tables or one of its tables into a
-  partition, or points a `MERGE` table at it; a `CREATE TABLE ... LIKE` of one
-  of its tables, which copies a `MERGE` table's `UNION`; a view over one of its
-  tables; and a call of one of its functions or an advance of one of its
-  sequences. The guard reads these forms. It does not prove that no other
-  spelling reaches another database.
+  tables, `DROP TABLES`, `RENAME TABLES` and a MariaDB `DROP SEQUENCE` of a
+  list included; an `INSERT` or `REPLACE` with or without `INTO`; every table
+  the references of an `UPDATE` or a `DELETE` name, after an index hint, a
+  MariaDB `FOR SYSTEM_TIME` clause, a `STRAIGHT_JOIN` or a MySQL alias named
+  `returning`, inside a join in parentheses or an ODBC escape such as
+  `{ OJ ... }`, and after a common table expression named `merge`; table
+  maintenance; an `ALTER TABLE` that renames a table into it, with or without
+  `TO`, `AS` or `=`, exchanges a partition with it, converts a partition into
+  one of its tables or one of its tables into a partition, or points a `MERGE`
+  table at it; a `CREATE TABLE ... LIKE` of one of its tables, which copies a
+  `MERGE` table's `UNION`; a view over one of its tables; and a call of one of
+  its functions or an advance of one of its sequences. A derived table is read
+  and never written, so the tables of its query are not checked:
+  `UPDATE t JOIN (SELECT ... FROM u) AS s ...` replays. A reserved word after a
+  dot or after `@`, as in the column `o.order` or the variable `@limit`, is a
+  name and ends no clause. The guard reads these forms. It does not prove that
+  no other spelling reaches another database.
 - MySQL and MariaDB statements that act on the whole server are refused in
   every realm and under trust: `SHUTDOWN`, `RESTART`, `KILL`, `BINLOG`, `PURGE`
   and the other replication statements, `CLONE`, `LOCK INSTANCE`, and
