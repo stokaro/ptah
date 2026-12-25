@@ -1395,8 +1395,8 @@ ptah-compat migrate diff mirror_schema \
 
 `env://src` and `env://schema.src` resolve the selected environment's schema
 sources. `env://url` and `env://dev` resolve database URLs, while
-`env://migration.dir` resolves the configured migration directory. When
-`--to` is omitted, `migrate diff` resolves the selected environment's
+`env://migration.dir` resolves the configured migration directory, in the layout
+its `migration.format` declares. When `--to` is omitted, `migrate diff` resolves the selected environment's
 `schema.src` through the same typed path, including database-valued defaults.
 An `env://` reference must be the only `--to` value. Mixed source kinds,
 multiple database or migration-directory sources, nested `env://` references,

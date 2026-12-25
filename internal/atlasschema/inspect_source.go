@@ -388,10 +388,7 @@ func inspectOnDev(
 			return InspectResult{}, err
 		}
 	case atlassource.KindMigrationDir:
-		migrationSnapshot, err = prepareInspectMigrationSnapshot(
-			set.Sources[0].Path,
-			opts.ValidateMigrationSource,
-		)
+		migrationSnapshot, err = set.CaptureMigrationSource(opts.ValidateMigrationSource)
 		if err != nil {
 			return InspectResult{}, err
 		}
@@ -465,6 +462,7 @@ func inspectOnDev(
 				rendered, err = renderInspectStartingPoint(ctx, schema, nil, replayConn.Info(), baseline, validatedOpts)
 				return err
 			},
+			atlassource.LayoutReplayOptions(set.Sources[0].Layout)...,
 		)
 		if err != nil {
 			return InspectResult{}, fmt.Errorf("--url %q: %w", set.Sources[0].Raw, err)
@@ -625,22 +623,6 @@ func validateInspectDesiredSchema(desired *schemamodel.Database, validate func(*
 		return nil
 	}
 	return validate(desired)
-}
-
-func prepareInspectMigrationSnapshot(
-	dir string,
-	validate func(fs.FS) error,
-) (fs.FS, error) {
-	snapshot, err := atlassource.CaptureVerifiedMigrationDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	if validate != nil {
-		if err := validate(snapshot); err != nil {
-			return nil, err
-		}
-	}
-	return snapshot, nil
 }
 
 func withMaterializedDevSchema(

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
+	"ptah.run/core/lintext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacomparison"
@@ -30,6 +30,7 @@ import (
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpublication"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/chpolicyexport"
@@ -41,7 +42,6 @@ import (
 	"ptah.run/internal/featureselect"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationreplay"
-	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
@@ -716,14 +716,9 @@ func (s Set) resolveMigrationDir(ctx context.Context, opts ResolveOptions, finis
 	devURL = strings.TrimSpace(resolved)
 	snapshot := s.migrationSnapshot
 	if snapshot == nil {
-		snapshot, err = s.captureMigrationSource()
+		snapshot, err = s.CaptureMigrationSource(opts.ValidateMigrationSource)
 		if err != nil {
 			return err
-		}
-		if opts.ValidateMigrationSource != nil {
-			if err := opts.ValidateMigrationSource(snapshot); err != nil {
-				return err
-			}
 		}
 	}
 
@@ -762,7 +757,7 @@ func (s Set) resolveMigrationDir(ctx context.Context, opts ResolveOptions, finis
 			finishErr = finish(state, replayConn)
 			return nil
 		},
-		migrationreplay.LockTimeout(opts.DevLockTimeout),
+		append(LayoutReplayOptions(source.Layout), migrationreplay.LockTimeout(opts.DevLockTimeout))...,
 	); err != nil {
 		return errors.Join(finishErr, fmt.Errorf("%s %q: %w", s.Flag, source.Raw, err))
 	}
@@ -894,34 +889,53 @@ func connectWith(
 	return connect(connectCtx, rawURL)
 }
 
-// CaptureVerifiedMigrationDir returns one stable migration-directory snapshot
-// after applying the checksum policy `atlas migrate diff` applies: a missing
-// atlas.sum is tolerated, an invalid one fails before replay. Callers that
-// inspect policy and then replay the directory use the returned filesystem so
-// both operations see the same bytes.
-func CaptureVerifiedMigrationDir(dir string) (fs.FS, error) {
-	return CaptureVerifiedMigrationFS(os.DirFS(dir))
+// LayoutReplayOptions are how the migrations of a directory in layout are
+// replayed on a dev database. A golang-migrate directory replays the way a
+// migrate apply of it runs, because its runner opens no transaction around a
+// file.
+func LayoutReplayOptions(layout atlasmigrateimport.Format) []migrationreplay.SnapshotOption {
+	if layout.TransactionOwner() == lintext.TransactionOwnerFile {
+		return []migrationreplay.SnapshotOption{migrationreplay.OwnTransactions()}
+	}
+	return nil
 }
 
-// CaptureVerifiedMigrationFS is [CaptureVerifiedMigrationDir] for a directory
-// that has no local path.
+// CaptureVerifiedMigrationFS returns one stable snapshot of the migrations in
+// fsys, which follow layout, after applying the checksum policy `atlas migrate
+// diff` applies: a missing atlas.sum is tolerated, an invalid one fails before
+// replay. Callers that inspect policy and then replay the directory use the
+// returned filesystem so both operations see the same bytes. display names the
+// directory in a refusal.
 //
-// A `migration.dir` naming a registry reference is one: the project loader
-// registers a lazily-pulled filesystem, and the fetch happens on the first read
-// this capture performs (stokaro/ptah#1215).
-func CaptureVerifiedMigrationFS(fsys fs.FS) (fs.FS, error) {
-	snapshot, err := migrationsnapshot.CaptureStable(fsys)
+// atlas.sum covers the files of the declared layout, so it is checked before
+// they are converted. The snapshot then holds the migrations `migrate apply`
+// runs for the same directory, which for a tool that keeps up and down
+// statements in one file are the up statements alone. An empty layout is the
+// Atlas one, and its files are returned as they are.
+//
+// fsys may read lazily: a `migration.dir` naming a registry reference is
+// fetched by the first read this capture performs (stokaro/ptah#1215).
+func CaptureVerifiedMigrationFS(fsys fs.FS, display string, layout atlasmigrateimport.Format) (fs.FS, error) {
+	layout = cmp.Or(layout, atlasmigrateimport.FormatAtlas)
+	snapshot, err := atlasmigrateimport.CaptureFS(fsys, layout)
 	if err != nil {
 		return nil, fmt.Errorf("capture migration directory: %w", err)
 	}
-	if err := verifyMigrationFS(snapshot); err != nil {
+	if err := verifyMigrationFS(snapshot, layout); err != nil {
 		return nil, err
 	}
-	return snapshot, nil
+	if layout == atlasmigrateimport.FormatAtlas {
+		return snapshot, nil
+	}
+	loaded, err := atlasmigrateimport.LoadFS(snapshot, display, layout)
+	if err != nil {
+		return nil, fmt.Errorf("read migration directory as %s: %w", layout, err)
+	}
+	return loaded.FS(), nil
 }
 
-func verifyMigrationFS(fsys fs.FS) error {
-	result, err := migratesum.VerifyWithFormat(fsys, migrationfile.DirFormatAtlas)
+func verifyMigrationFS(fsys fs.FS, layout atlasmigrateimport.Format) error {
+	result, err := verifyLayoutSum(fsys, layout)
 	if errors.Is(err, migratesum.ErrSumFileMissing) {
 		return nil
 	}
@@ -932,6 +946,18 @@ func verifyMigrationFS(fsys fs.FS) error {
 		return fmt.Errorf("migration directory checksum verification failed:\n%s", result.Describe())
 	}
 	return nil
+}
+
+// verifyLayoutSum compares atlas.sum with the files it covers in layout.
+func verifyLayoutSum(fsys fs.FS, layout atlasmigrateimport.Format) (*migratesum.Result, error) {
+	if layout == atlasmigrateimport.FormatAtlas {
+		return migratesum.VerifyWithFormat(fsys, migrationfile.DirFormatAtlas)
+	}
+	names, err := atlasmigrateimport.SumFileNames(fsys, layout)
+	if err != nil {
+		return nil, err
+	}
+	return migratesum.VerifyAtlasFiles(fsys, names)
 }
 
 // WithoutRevisionTable returns a copy of schema with the Atlas revision table

@@ -14,7 +14,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
-	"ptah.run/core/lintext"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
@@ -310,16 +309,6 @@ func GenerateDiff(
 		readDevSchema:        readReplayedSchema,
 		withReplayedSnapshot: migrationreplay.WithReplayedSnapshotLocked,
 	})
-}
-
-// diffReplayOptions are how a diff over a directory in format replays it. A
-// golang-migrate directory replays the way a migrate apply of it runs, because
-// its runner opens no transaction around a file.
-func diffReplayOptions(format atlasmigrateimport.Format) []migrationreplay.SnapshotOption {
-	if format.TransactionOwner() == lintext.TransactionOwnerFile {
-		return []migrationreplay.SnapshotOption{migrationreplay.OwnTransactions()}
-	}
-	return nil
 }
 
 func generateDiff(

@@ -501,8 +501,13 @@ The Atlas-compatible schema commands and `migrate diff` also accept explicit
 environment's schema sources through the typed desired-schema resolver, so the
 expanded value can be a supported local file, database URL, or declared
 external schema program. `env://url` and `env://dev` resolve the corresponding
-database URL; `env://migration.dir` resolves the configured local migration
-directory. Nested `env://` references fail explicitly.
+database URL; `env://migration.dir` resolves the configured migration directory.
+Nested `env://` references fail explicitly.
+
+`env://migration.dir` reads the directory in the layout the env declares, by
+`migration.format` or by `?format=` in the directory URL, as `migrate apply`
+does. A Goose or dbmate file then gives its up statements, and `atlas.sum` is
+checked against the files that layout covers. An unknown layout is refused.
 
 ## Pre-apply drift check
 
