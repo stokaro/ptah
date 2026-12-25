@@ -82,9 +82,16 @@ func (p *parser) unmarkedTrigger(index int) bool {
 	}
 }
 
-// unmarkedBody reports that a statement follows the AS of the routine whose
-// parameters start at index. PostgreSQL writes a string there, and MySQL has no
-// AS before its body.
+// startsBody reports that the body of a T-SQL routine can start at index, after
+// its AS: a statement, a semicolon, which many write in front of WITH, or the end
+// of the text. SQL Server creates a procedure with no body.
+func (p *parser) startsBody(index int) bool {
+	return index >= len(p.tokens) || p.tokens[index].Type == lexer.TokenSemicolon || p.startsStatement(index)
+}
+
+// unmarkedBody reports that the body of a T-SQL routine follows the AS of the
+// routine whose parameters start at index. PostgreSQL writes a string there, and
+// MySQL has no AS before its body.
 func (p *parser) unmarkedBody(index int) bool {
 	for ; index < len(p.tokens) && p.tokens[index].Type != lexer.TokenSemicolon; index++ {
 		switch {
@@ -99,7 +106,7 @@ func (p *parser) unmarkedBody(index int) bool {
 			index++
 		case p.is(index, "EXECUTE", "AS"), p.is(index, "EXEC", "AS"):
 			index++
-		case p.word(index) == "AS" && p.startsStatement(index+1):
+		case p.word(index) == "AS" && p.startsBody(index+1):
 			return true
 		case p.startsStatement(index):
 			return false
