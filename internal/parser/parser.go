@@ -4781,9 +4781,10 @@ func (p *Parser) refuseBareWord(word string, start int) error {
 }
 
 // atColumnEnd reports whether the cursor is where a column definition may go
-// on after a complete default: its end, or a clause of the column.
+// on after a complete default: the end of its statement, a comma or a closing
+// parenthesis, or a clause of the column.
 func (p *Parser) atColumnEnd() bool {
-	return p.isAtEnd() || p.current.Type == lexer.TokenSemicolon ||
+	return p.atStatementEnd() ||
 		p.current.MatchOperatorValue(",") || p.current.MatchOperatorValue(")") || p.currentIsColumnPart()
 }
 

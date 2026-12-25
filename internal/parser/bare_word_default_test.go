@@ -238,3 +238,39 @@ func TestParse_QuotedNameDefault_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// On SQL Server a statement also ends at a GO line and where the next one
+// begins. A bare word or a quoted name there is refused as before a semicolon:
+// read as a value, `DEFAULT abc` was written as the string 'abc'
+// (stokaro/ptah#7652, stokaro/ptah#7675).
+func TestParse_BareWordDefault_EndOfSQLServerStatement_FailurePath(t *testing.T) {
+	rows := []struct{ name, sql, wantErr string }{
+		{
+			name: "a word before GO", sql: "ALTER TABLE t ADD c int DEFAULT abc\nGO\n",
+			wantErr: `.*DEFAULT abc is a bare word, not a string: .*`,
+		},
+		{
+			name: "a word before the next statement", sql: "ALTER TABLE t ADD c int DEFAULT abc\nCREATE TABLE u (a int)\nGO\n",
+			wantErr: `.*DEFAULT abc is a bare word, not a string: .*`,
+		},
+		{
+			name: "double quotes before GO", sql: "ALTER TABLE t ADD c varchar(10) DEFAULT \"x\"\nGO\n",
+			wantErr: `.*DEFAULT "x" is a quoted name, not a string: .*`,
+		},
+		{
+			name: "brackets before the next statement", sql: "ALTER TABLE t ADD c varchar(10) DEFAULT [x]\nDROP TABLE u\n",
+			wantErr: `.*DEFAULT \[x\] is a quoted name, not a string: .*`,
+		},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements, err := parser.NewParser(row.sql, parser.WithDialect("sqlserver"),
+				parser.WithSQL(builtintest.Runtime().SQL())).Parse()
+
+			c.Assert(err, qt.ErrorMatches, row.wantErr)
+			c.Assert(statements, qt.IsNil)
+		})
+	}
+}
