@@ -340,15 +340,18 @@ func (p *Parser) refuseTransactSQLTriggerTail(name string) error {
 
 // collectTransactSQLTriggerBody reads the body after AS. A semicolon outside a
 // block is a line of the body, as it is to the server, which ends the body
-// with the batch; the reader ends it where it ends a procedure's, at the END
-// closing its last open block, at a GO batch separator or at the end of the
-// input. The SQL Server script splitter cuts the forms `ptah db read` prints,
-// a block body followed by a semicolon, and a body followed by GO at the same
-// places.
+// with the batch; the reader ends it where it ends a procedure's, see
+// [routinebuiltin.TransactSQLModuleBody]. The SQL Server script splitter cuts
+// the forms `ptah db read` prints, a block body followed by a semicolon, and a
+// body followed by GO at the same places.
 func (p *Parser) collectTransactSQLTriggerBody(name string) (string, error) {
 	p.skipWhitespace()
 	if p.isAtEnd() || p.current.Type == lexer.TokenSemicolon || p.isCurrentSQLServerGoBatchSeparator() {
 		return "", ptaherr.At(p.current.Start, fmt.Errorf("expected the body of trigger %s after AS", name))
 	}
-	return routinebuiltin.TransactSQLModuleBody(routineCursor{p}, p.current.Start)
+	body, err := routinebuiltin.TransactSQLModuleBody(routineCursor{p}, p.current.Start)
+	if err != nil {
+		return "", fmt.Errorf("trigger %s: %w", name, err)
+	}
+	return body, nil
 }

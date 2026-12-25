@@ -30,9 +30,14 @@ func TestRenderSQL_AlterIndex_HappyPath(t *testing.T) {
 			want: `ALTER INDEX IF EXISTS "app"."ix" RENAME TO "other";` + "\n",
 		},
 		{
-			name: "names written quoted",
-			node: &ast.AlterIndexNode{Name: `"App"."Ix"`, NewName: `"Other"`},
+			name: "a quoted reference",
+			node: &ast.AlterIndexNode{Name: `"App"."Ix"`, NewName: "Other"},
 			want: `ALTER INDEX "App"."Ix" RENAME TO "Other";` + "\n",
+		},
+		{
+			name: "quotes that belong to the new name",
+			node: &ast.AlterIndexNode{Name: "ix", NewName: `"Other"`},
+			want: `ALTER INDEX "ix" RENAME TO """Other""";` + "\n",
 		},
 	}
 	for _, test := range tests {

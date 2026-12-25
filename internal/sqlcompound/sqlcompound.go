@@ -99,6 +99,10 @@ type State struct {
 	// last open block, so the next semicolon ends the routine as it would
 	// have ended after "END;".
 	blocksClosed bool
+	// transactSQLBody records how a T-SQL body an AS opened starts, and
+	// blockEnded that one of its blocks has closed.
+	transactSQLBody transactSQLBody
+	blockEnded      bool
 	// yql is the YQL position, which shares nothing with the routine bodies
 	// above.
 	yql yqlBodies
@@ -225,6 +229,19 @@ func (b *yqlBodies) inside() bool {
 	return b.blocks > 0 || b.braces > 0
 }
 
+// transactSQLBody is what a T-SQL body an AS opened starts with.
+type transactSQLBody uint8
+
+const (
+	// bodyUnread is a body no statement of which has been read.
+	bodyUnread transactSQLBody = iota
+	// bodyBlock is a body that opens with a block, whose END closes it.
+	bodyBlock
+	// bodyStatements is a body that opens with another statement. It runs to
+	// the end of its batch, whatever blocks it holds.
+	bodyStatements
+)
+
 // New returns the state for a dialect, which reads the bodies of the grammar
 // the dialect's descriptor names in Scripts.Bodies. A caller may pass
 // whatever spelling it was given; an unknown dialect reads the dialect-blind
@@ -290,7 +307,8 @@ func (s *State) Word(value string) {
 	}
 	begun := s.begun
 	s.begun = true
-	s.before, s.last = s.last, wordToken(value)
+	variable := s.transactSQL() && s.last.symbol && strings.HasSuffix(s.last.text, "@")
+	s.before, s.last = s.last, token{text: value, variable: variable}
 	if s.pendingBlock {
 		s.pendingBlock = false
 		if value == "WORK" {
@@ -302,11 +320,15 @@ func (s *State) Word(value string) {
 		if !begun && s.observeStatementStart(value) {
 			return
 		}
-		s.observeCreatePrefix(value)
+		if !variable {
+			s.observeCreatePrefix(value)
+		}
 		return
 	}
 	if s.transactSQL() {
-		s.transactSQLWord(value)
+		if !variable {
+			s.transactSQLWord(value)
+		}
 		return
 	}
 	if s.plsqlBody {
@@ -396,6 +418,12 @@ func (s *State) observeStatementStart(value string) bool {
 		s.altering = true
 		return true
 	}
+	// T-SQL's ALTER of a routine or a trigger states a whole body, as its
+	// CREATE does.
+	if s.transactSQL() && value == "ALTER" {
+		s.createPrefix = createPrefixCreate
+		return true
+	}
 	return false
 }
 
@@ -413,16 +441,21 @@ func (s *State) observeStatementStart(value string) bool {
 func (s *State) transactSQLWord(value string) {
 	if s.pendingBegin {
 		s.pendingBegin = false
+		opening := bodyStatements
 		if SQLServerBeginOpensBlock(value) {
 			s.compoundDepth++
 			s.blocksClosed = false
+			opening = bodyBlock
 		}
+		s.openTransactSQLBody(opening)
+	} else if value != "BEGIN" {
+		s.openTransactSQLBody(bodyStatements)
 	}
 	if s.pendingEndKeyword {
 		s.pendingEndKeyword = false
 		if SQLServerEndClosesBlock(value) && s.compoundDepth > 0 {
 			s.compoundDepth--
-			s.blocksClosed = s.compoundDepth == 0
+			s.closeTransactSQLBlock()
 		}
 	}
 	switch value {
@@ -437,6 +470,38 @@ func (s *State) transactSQLWord(value string) {
 		}
 		s.pendingEndKeyword = true
 	}
+}
+
+// openTransactSQLBody records, at the first statement of a body an AS opened,
+// what it opens with.
+func (s *State) openTransactSQLBody(opening transactSQLBody) {
+	if s.routineBodyOpener && s.transactSQLBody == bodyUnread {
+		s.transactSQLBody = opening
+	}
+}
+
+// closeTransactSQLBlock records that an END closed a block. Where it left none
+// open, the body ends at the next semicolon unless it opened with another
+// statement than a block.
+func (s *State) closeTransactSQLBlock() {
+	if s.compoundDepth == 0 {
+		s.blockEnded = true
+		s.blocksClosed = s.transactSQLBody != bodyStatements
+	}
+}
+
+// headerAS reports an AS of a T-SQL routine's header rather than the one that
+// opens its body: the AS of EXECUTE AS, or one before a parameter's type, as
+// in @a AS INT.
+func (s State) headerAS() bool {
+	return s.before.variable || s.before == wordToken("EXECUTE") || s.before == wordToken("EXEC")
+}
+
+// RunsPastBlocks reports a T-SQL routine body that has closed a block and runs
+// on to the end of its batch, because it does not open with one. No statement
+// that must open its batch is part of it.
+func (s State) RunsPastBlocks() bool {
+	return s.inCompoundCreate && s.transactSQLBody == bodyStatements && s.blockEnded
 }
 
 // Symbol feeds one punctuation token, such as `{` or `)`. YQL reads the
@@ -696,7 +761,7 @@ func (s *State) observeDefinerWord(value string) {
 // dialect, a BEGIN opens the body wherever a name cannot stand: a SQLite
 // trigger may have no FOR EACH ROW, and a WHEN clause before its BEGIN.
 func (s *State) observeBeforeBody(value string) {
-	if s.transactSQLRoutineObject() && value == "AS" {
+	if s.transactSQLRoutineObject() && value == "AS" && !s.headerAS() {
 		s.inCompoundCreate = true
 		s.routineBodyOpener = true
 		s.pendingEndKeyword = false
@@ -1495,6 +1560,12 @@ func (s *State) KeepSemicolonInsideStatement() bool {
 		s.compoundDepth--
 	}
 	s.pendingEndKeyword = false
+	if s.transactSQL() && s.compoundDepth == 0 {
+		s.closeTransactSQLBlock()
+		if !s.blocksClosed {
+			return true
+		}
+	}
 	if s.compoundDepth == 0 {
 		s.inCompoundCreate = false
 		s.terminatorBelongsToStatement = s.plsqlBody

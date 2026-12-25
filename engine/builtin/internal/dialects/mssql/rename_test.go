@@ -12,9 +12,9 @@ import (
 // SQL Server renames a column and a table through sp_rename. Each part of the
 // old name is bracketed, because sp_rename splits an unquoted name at every
 // dot and refuses a column whose name holds one (Msg 15248). The new name is
-// one part, taken literally, so it is unquoted: sp_rename would keep the
-// brackets as characters of the name. Every literal is N'...', which keeps a
-// name outside the database's code page.
+// one part, taken literally. A column or constraint name is the stored name, so
+// a bracket it holds is part of it. Every literal is N'...', which keeps a name
+// outside the database's code page.
 func TestMSSQL_Rename(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -35,9 +35,9 @@ func TestMSSQL_Rename(t *testing.T) {
 			want:      "EXEC sp_rename N'[users].[email]', N'mail', N'COLUMN';\n",
 		},
 		{
-			name:      "column with quoted names",
+			name:      "column with names that need brackets",
 			table:     "[dbo].[o]]k]",
-			operation: &ast.RenameColumnOperation{OldName: "[it's.a]", NewName: "[b]]c]"},
+			operation: &ast.RenameColumnOperation{OldName: "it's.a", NewName: "b]c"},
 			want:      "EXEC sp_rename N'[dbo].[o]]k].[it''s.a]', N'b]c', N'COLUMN';\n",
 		},
 		{
@@ -65,7 +65,7 @@ func TestMSSQL_Rename(t *testing.T) {
 			name:      "constraint of an unqualified table",
 			table:     "rich",
 			operation: &ast.RenameConstraintOperation{From: "[rich_pkey]", To: "[rich_pk]"},
-			want:      "EXEC sp_rename N'[rich_pkey]', N'rich_pk', N'OBJECT';\n",
+			want:      "EXEC sp_rename N'[[rich_pkey]]]', N'[rich_pk]', N'OBJECT';\n",
 		},
 	}
 	for _, test := range tests {

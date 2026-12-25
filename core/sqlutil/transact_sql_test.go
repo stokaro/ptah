@@ -43,6 +43,12 @@ func TestSplitSQLStatementsForDialect_SQLServerEndsAStatementWhereTheServerDoes(
 			want:   []string{"SELECT 1", "CREATE SCHEMA s AUTHORIZATION dbo"},
 		},
 		{
+			// A variable named by a keyword opens and closes no block.
+			name:   "a procedure with variables named end and begin",
+			script: "CREATE PROCEDURE dbo.p AS BEGIN DECLARE @end int = 1; SET @begin = @end; END;\nSELECT 2;",
+			want:   []string{"CREATE PROCEDURE dbo.p AS BEGIN DECLARE @end int = 1; SET @begin = @end; END", "SELECT 2"},
+		},
+		{
 			name:   "a block is one statement",
 			script: "BEGIN\n  CREATE TABLE dbo.x (id int);\n  INSERT INTO dbo.x VALUES (1);\nEND;\nSELECT 1;\n",
 			want:   []string{"BEGIN\n  CREATE TABLE dbo.x (id int);\n  INSERT INTO dbo.x VALUES (1);\nEND", "SELECT 1"},

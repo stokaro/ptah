@@ -19,6 +19,7 @@ func TestNewRegistry_Grammar_HappyPath(t *testing.T) {
 			TimestampLocalTimeZone: true,
 			CurrentTimeKeywords:    true,
 			NiladicFunctions:       []string{"SYSDATE", "USER"},
+			BareWordRefusal:        "alpha refuses a bare word",
 			EmptyCallFunctions:     []string{"SYSDATE"},
 			EmptyCallRefusal:       "alpha refuses SYSDATE()",
 			SequencePseudocolumns:  []string{"NEXTVAL"},
@@ -113,6 +114,27 @@ func TestNewRegistry_Grammar_HappyPath(t *testing.T) {
 	got, found := registry.Lookup("alpha")
 	c.Assert(found, qt.IsTrue)
 	c.Assert(got.Grammar, qt.DeepEquals, described.Grammar)
+}
+
+// TestNewRegistry_BareWordExpressions_HappyPath pins the other rules for a
+// bare word and a quoted name, which the grammar of the first test cannot
+// state beside a refusal.
+func TestNewRegistry_BareWordExpressions_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	described := head("alpha")
+	described.Grammar.Columns.BareWordExpressions = true
+	strings := head("beta")
+	strings.Grammar.Columns.QuotedNameStrings = true
+
+	registry, err := descriptor.NewRegistry(described, strings)
+
+	c.Assert(err, qt.IsNil)
+	got, found := registry.Lookup("alpha")
+	c.Assert(found, qt.IsTrue)
+	c.Assert(got.Grammar.Columns.BareWordExpressions, qt.IsTrue)
+	beta, found := registry.Lookup("beta")
+	c.Assert(found, qt.IsTrue)
+	c.Assert(beta.Grammar.Columns.QuotedNameStrings, qt.IsTrue)
 }
 
 // TestNewRegistry_TriggerGrammar_HappyPath pins that every trigger grammar is
@@ -321,6 +343,22 @@ func TestNewRegistry_Grammar_FailurePath(t *testing.T) {
 				g.Columns.EmptyCallRefusal = "alpha refuses sysdate()"
 			}),
 			wantErr: `invalid dialect descriptor: dialect "alpha": grammar: empty call function "sysdate" is not one upper-case word`,
+		},
+		{
+			name: "a quoted name string beside a bare word refusal",
+			dialect: with(func(g *descriptor.Grammar) {
+				g.Columns.BareWordRefusal = "alpha refuses a bare word"
+				g.Columns.QuotedNameStrings = true
+			}),
+			wantErr: `invalid dialect descriptor: dialect "alpha": grammar: a quoted name is a string only where a bare word is one`,
+		},
+		{
+			name: "a bare word both refused and an expression",
+			dialect: with(func(g *descriptor.Grammar) {
+				g.Columns.BareWordRefusal = "alpha refuses a bare word"
+				g.Columns.BareWordExpressions = true
+			}),
+			wantErr: `invalid dialect descriptor: dialect "alpha": grammar: a bare word cannot be both an expression and refused`,
 		},
 		{
 			name:    "an undeclared column constraint kind",

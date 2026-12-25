@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/planner/featurehost"
 	"ptah.run/internal/planner/schemaprecondition"
 	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/tableidentity"
 	"ptah.run/internal/tableref"
 )
 
@@ -170,7 +171,7 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 		if len(table.FeatureChanges) == 0 {
 			continue
 		}
-		subject := builder.Table(table.TableName)
+		subject := tableidentity.Named(builder, table.TableName)
 		request.Tables = append(request.Tables, featureplan.Table{Subject: subject, Desired: table.Desired, Current: table.Current})
 		request.Changes = append(request.Changes, table.FeatureChanges...)
 		names[subject.Key()] = table.TableName

@@ -77,6 +77,12 @@ type Cursor interface {
 	// statement starting at the offset. A reader ends the statement there
 	// whatever its block tracker holds open.
 	Delimited(int) bool
+	// Terminated reports whether a declared delimiter ends the statement
+	// starting at the offset.
+	Terminated(int) bool
+	// SingleBatch reports that the input is one statement or batch already,
+	// so a routine in it runs to its end.
+	SingleBatch() bool
 	ClaimOptions(*ast.RoutineNode, []OptionSpan, int)
 }
 

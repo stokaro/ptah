@@ -441,7 +441,7 @@ func routineOf(sql string, mode Mode) *lintext.Routine {
 	if strings.TrimSpace(mode.dialect) == "" || !MayDefineRoutine(sql) {
 		return nil
 	}
-	list, err := parser.NewParser(sql, parser.WithDialect(mode.dialect)).Parse()
+	list, err := parser.NewParser(sql, parser.WithDialect(mode.dialect), parser.WithSingleBatch()).Parse()
 	if err != nil || list == nil {
 		return nil
 	}

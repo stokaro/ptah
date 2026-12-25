@@ -1933,7 +1933,9 @@ Ptah reads `GO` wherever it reads a SQL Server script: the migrator, the
 schema-file parser and `ptah migrations lint` each end a statement at a `GO`
 line. An optional repeat count and a comment may follow it on the line. The
 `GO` line belongs to no statement, so a `-- ptah:nolint` directive goes after
-it, directly above the statement it suppresses.
+it, directly above the statement it suppresses. A schema file needs no
+semicolon before the line; see
+[Where a SQL Server statement ends](../../schema/sql/#where-a-sql-server-statement-ends).
 
 Inside a batch, the migrator cuts a script at the semicolon after a statement,
 and never inside a statement, which it finds where SQL Server does. A
@@ -1947,11 +1949,15 @@ batch at each semicolon outside a routine body.
 A procedure, function, trigger or view, and `CREATE SCHEMA`, must open its
 batch (`Msg 111`), so each starts a piece of its own, which ends here:
 
-- a procedure, function or trigger at the first semicolon after the `END` that
-  closes its `BEGIN ... END` body, and at the end of the batch when its body
-  has no `BEGIN`;
+- a procedure, function or trigger whose body opens with `BEGIN ... END` or
+  `BEGIN TRY`, at the first semicolon after the `END` that closes the block;
+- any other procedure, function or trigger at the end of the batch, whatever
+  blocks its body holds, or before a statement that must open its batch;
 - a view, and the elements of `CREATE SCHEMA`, at the first semicolon after
   them.
+
+An `ALTER` of a procedure, function or trigger states a whole body, so its
+piece ends where the `CREATE`'s does.
 
 What follows runs as a batch of its own. `sqlcmd` sends it in the same batch,
 where the server refuses it (`Msg 156`) or stores it in the body.
@@ -2103,13 +2109,38 @@ other schema with `Msg 2103`. The table may be a view: an `INSTEAD OF` trigger
 is how a view takes writes, and `ptah db read` describes one on a view as it
 describes one on a table.
 
-The body follows `AS` and runs to the end of its batch. A schema file's body
-ends at a `GO` line, at the `END` that closes a `BEGIN ... END` body, or at the
-end of the file. In a migration file, the migrator ends a `BEGIN ... END` body
-at the first semicolon after its `END`, as
-[Scripts and batches](#scripts-and-batches) says. In both, a body without
-`BEGIN` runs to the end of its batch, so a body of several statements outside a
-`BEGIN ... END` block needs a `GO` line after it when anything follows it.
+The body follows `AS` and runs to the end of its batch. In a migration file,
+the migrator ends a body that opens with a block at the first semicolon after
+the block's `END`, as [Scripts and batches](#scripts-and-batches) says.
+
+A schema file's body, of a trigger or a procedure, runs to a `GO` line or to
+the end of the file, whatever blocks it holds: an `IF` or a `WHILE` with its
+`BEGIN ... END`, `TRY` and `CATCH`, and the statements after them are all part
+of it. A delimiter the file declares ends it as a `GO` line does. It ends
+sooner only where the file states the next object:
+
+- before a statement that must open its batch, a `CREATE` or `ALTER` of a
+  procedure, function, trigger or view, or `CREATE SCHEMA`;
+- at the `END` of a body that is one `BEGIN ... END` or `TRY`/`CATCH` block,
+  where the statement right after it is a `CREATE`, `GRANT`, `DENY`, `REVOKE`,
+  an `ALTER` of a table, schema, sequence, role, authorization or security
+  policy, or an `sp_addextendedproperty` call, and no `GO` line follows.
+
+So a file may write one object after another without `GO` where each body is
+one block. A declaration further down such a file, after other statements that
+follow an `END`, leaves the end untold, and the file is refused:
+
+```text
+error: error parsing schema file: read SQL schema file schema.sql:8:1: cannot tell where the routine body ends: CREATE follows the END of a block that is not the whole body, and no GO line follows. SQL Server reads it as part of the body; write GO where the body ends
+```
+
+Write `GO` after each routine to say where its body ends.
+
+One shape is refused although SQL Server stores it: a body that opens with a
+block, such as `BEGIN ... END;`, and goes on after a semicolon that follows the
+block's `END`. `ptah schema apply` and `ptah migrations up` end such a body at
+that semicolon, as [Scripts and batches](#scripts-and-batches) says, and would
+run the rest on its own. Put the whole body inside one `BEGIN ... END` block.
 
 A header clause that Ptah does not model is refused by name rather than
 dropped, because a trigger read without the clause would compare equal to one

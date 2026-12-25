@@ -61,6 +61,17 @@ type readingFacts struct {
 	// column of a serial type draws from a sequence it owns; see
 	// [Document.foldColumnSequences].
 	serialOwnsSequence bool
+	// ownedSequences is the descriptor's Conversion.OwnedSequences: a column of
+	// a serial type owns the sequence that fills it.
+	ownedSequences bool
+	// serialDefault is the descriptor's Comparison.SerialDefault: the default a
+	// column of a serial type draws from where its sequence is not read.
+	serialDefault string
+	// keyExpressions reports that a primary key lists expressions the server
+	// stores as written, as ClickHouse's sorting key does. It reads the
+	// descriptor's Comparison.PrimaryKeyUnnamed: such a key is no named
+	// constraint over columns.
+	keyExpressions bool
 	// indexNamesPerTable reports that an index name is unique within its
 	// table rather than its schema, so two tables of a schema may each have an
 	// index of one name; see [indexCommentTarget].
@@ -149,6 +160,9 @@ func factsOf(sourcePlatform string) readingFacts {
 		grammarDrops:          described.Grammar.Forms.Drops,
 		routines:              described.Grammar.Routines.Body,
 		serialOwnsSequence:    described.Comparison.SerialOwnsSequence,
+		ownedSequences:        described.Conversion.OwnedSequences,
+		serialDefault:         described.Comparison.SerialDefault,
+		keyExpressions:        described.Comparison.PrimaryKeyUnnamed,
 		typesNamedForEngine:   described.Comparison.MapsPortableTypes,
 		indexNamesPerTable:    identifier.IndexNamespace(described.Identifiers.IndexNamespace) == identifier.IndexNamespaceTable,
 

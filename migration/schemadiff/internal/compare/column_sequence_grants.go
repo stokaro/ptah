@@ -85,6 +85,14 @@ func newColumnSequences(
 		sequences.desired[newTableIdentity(table.Schema, name, semantics)] = owner
 		sequences.declared[owner] = true
 	}
+	// A sequence the desired schema declares on its own, under the name of one a
+	// database column owns, is that column's sequence: a pg_dump writes a
+	// serial column so, and ALTER COLUMN leaves one so.
+	for _, sequence := range desired.Sequences {
+		if owner, ok := sequences.database[newTableIdentity(sequence.Schema, sequence.Name, semantics)]; ok {
+			sequences.declared[owner] = true
+		}
+	}
 	return sequences
 }
 

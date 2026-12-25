@@ -73,6 +73,9 @@ func (s State) plainBlocks() bool {
 type token struct {
 	text   string
 	symbol bool
+	// variable marks the name of a T-SQL variable, the word after an @, which
+	// is no keyword: @end closes no block.
+	variable bool
 }
 
 func wordToken(text string) token { return token{text: text} }

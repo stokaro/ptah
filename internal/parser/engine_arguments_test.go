@@ -72,7 +72,7 @@ func TestParse_EngineArguments_FailurePath(t *testing.T) {
 		{
 			name: "an unclosed list on ClickHouse", dialect: "clickhouse",
 			sql:     "CREATE TABLE t (id Int32, ver UInt32) ENGINE = ReplacingMergeTree(ver",
-			wantErr: `(?s).*expected '\)' after the arguments of ENGINE ReplacingMergeTree.*`,
+			wantErr: `line 1, column 66: unterminated argument list of ENGINE ReplacingMergeTree`,
 		},
 	}
 	for _, row := range rows {
