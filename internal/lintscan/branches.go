@@ -85,15 +85,18 @@ func (r *blockReader) branches() []lintext.Branch {
 	return branches
 }
 
-// open starts a part of the body that holds statements. runsAlways says its
-// statements run whenever the part around it does.
-func (r *blockReader) open(kind frameKind, runsAlways bool) *frame {
-	part := frame{kind: kind, first: len(r.carried.Statements)}
-	if !runsAlways {
-		part.id = r.ids.next()
-	}
-	r.frames = append(r.frames, part)
-	return &r.frames[len(r.frames)-1]
+// open starts a part of the body whose statements run whenever the part around
+// it does.
+func (r *blockReader) open(kind frameKind) *frame {
+	r.frames = append(r.frames, frame{kind: kind, first: len(r.carried.Statements)})
+	return r.top()
+}
+
+// openBranch starts a part of the body the server may skip.
+func (r *blockReader) openBranch(kind frameKind) *frame {
+	part := r.open(kind)
+	part.id = r.ids.next()
+	return part
 }
 
 // top is the innermost open part.
@@ -136,6 +139,26 @@ func (r *blockReader) leave(how leaving) {
 		rest.ID = r.ids.next()
 	}
 	rest.Step++
+}
+
+// jump records a GOTO in front of the next statement.
+func (r *blockReader) jump() {
+	if !r.jumps {
+		r.jumps, r.jumped = true, len(r.carried.Statements)
+	}
+}
+
+// target marks the statements in front of a label as ones a GOTO may have
+// passed over, from the first one that stands behind a GOTO.
+func (r *blockReader) target() {
+	if !r.jumps {
+		return
+	}
+	branch := lintext.Branch{ID: r.ids.next()}
+	over := r.carried.Statements[r.jumped:]
+	for i := range over {
+		over[i].Branches = append(over[i].Branches, branch)
+	}
 }
 
 // rescued marks the statements of the innermost block as ones an error may

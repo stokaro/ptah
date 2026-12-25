@@ -74,6 +74,10 @@ type blockReader struct {
 	// ids numbers the branches, and frames are the open parts of the body.
 	ids    branchIDs
 	frames []frame
+	// jumps says a GOTO was read, and jumped is the index of the first
+	// statement behind it.
+	jumps  bool
+	jumped int
 	// routines are the routines the body declares.
 	routines map[string]bool
 
@@ -116,7 +120,7 @@ func (r *blockReader) statement() {
 	case "DECLARE":
 		r.declare()
 	case "BEGIN":
-		r.open(frameBlock, true)
+		r.open(frameBlock)
 		r.at++
 		if r.wordAt(r.at, "NOT") && r.wordAt(r.at+1, "ATOMIC") {
 			r.at += 2
@@ -151,21 +155,21 @@ func (r *blockReader) statement() {
 func (r *blockReader) holds(word string) {
 	switch word {
 	case "IF":
-		r.open(frameChoice, false)
+		r.openBranch(frameChoice)
 		r.head("THEN")
 	case "CASE":
-		r.open(frameChoice, false)
+		r.openBranch(frameChoice)
 		when := max(r.at+1, r.after("WHEN")-1)
 		r.express(r.at+1, when)
 		r.at = when
 	case "LOOP", "REPEAT":
 		// The body of either runs at least once.
-		r.open(frameLoop, true)
+		r.open(frameLoop)
 		r.at++
 	case "FORALL":
 		r.forAll()
 	default:
-		r.open(frameLoop, false)
+		r.openBranch(frameLoop)
 		r.loopHead(word == "FOR")
 	}
 }
@@ -176,7 +180,10 @@ func (r *blockReader) simple(word string) {
 	switch {
 	case r.runsText(r.at):
 		r.dynamic(r.at+len(r.grammar.dynamic)-1, end)
-	case word == "RETURN" || word == "GOTO" || word == "LEAVE" || word == "ITERATE":
+	case word == "GOTO":
+		r.leave(leavesAll)
+		r.jump()
+	case word == "RETURN" || word == "LEAVE" || word == "ITERATE":
 		r.express(r.at+1, end)
 		r.leave(leavesAll)
 	case word == "EXIT" || word == "CONTINUE":
@@ -237,6 +244,7 @@ func (r *blockReader) runsText(at int) bool {
 func (r *blockReader) unnamed() {
 	switch {
 	case r.symbolAt(r.at, "<<"):
+		r.target()
 		for r.at < len(r.tokens) && !r.symbolAt(r.at, ">>") {
 			r.at++
 		}
@@ -260,14 +268,14 @@ func (r *blockReader) unnamed() {
 // labelAt reports a name followed by a colon, which labels a block or a loop
 // of SQL/PSM.
 func (r *blockReader) labelAt(at int) bool {
-	return r.symbolAt(at+1, ":") && !r.symbolAt(at+1, ":=") && !r.symbolAt(at+1, "::")
+	return r.symbolAt(at+1, ":") && !r.symbolAt(at+1, ":=")
 }
 
 // declare reads a DECLARE: the start of a section in PL/pgSQL and PL/SQL, and
 // one declaration of a variable, a cursor or a handler in SQL/PSM.
 func (r *blockReader) declare() {
 	if r.grammar.sections {
-		r.open(frameBlock, true).declaring = true
+		r.open(frameBlock).declaring = true
 		r.at++
 		return
 	}
@@ -283,9 +291,10 @@ func (r *blockReader) declare() {
 }
 
 // handler reads the conditions a handler of kind is for, from the token at
-// start, and moves to the statement it runs. A handler of NOT FOUND alone
-// answers a query that returns no row, which leaves the other statements of
-// the block as they are.
+// start, and moves to the statement it runs. An EXIT handler ends the block at
+// the statement that raised the condition. A CONTINUE handler goes on behind
+// it, and where the condition is NOT FOUND alone, that was a query with no row,
+// so every statement of the block did run.
 func (r *blockReader) handler(kind string, start int) {
 	at, errors := start, false
 	for {
@@ -307,13 +316,14 @@ func (r *blockReader) handler(kind string, start int) {
 		}
 		at++
 	}
-	if block := r.top(); errors {
-		block.skips = block.skips || kind == "CONTINUE"
-		if kind != "CONTINUE" && !block.stops {
-			block.stops, block.id = true, r.ids.next()
-		}
+	block := r.top()
+	switch {
+	case kind == "CONTINUE":
+		block.skips = block.skips || errors
+	case !block.stops:
+		block.stops, block.id = true, r.ids.next()
 	}
-	r.open(frameHandler, false)
+	r.openBranch(frameHandler)
 	r.at = at
 }
 
@@ -332,7 +342,7 @@ func (r *blockReader) declaration() {
 				continue
 			}
 			r.routines[r.tokens[r.at+1].upper()] = true
-			r.open(frameRoutine, false).declaring = true
+			r.openBranch(frameRoutine).declaring = true
 			r.at = at + 1
 			return
 		}
@@ -387,7 +397,7 @@ func (r *blockReader) forAll() {
 	for at < end && !opensPLSQLStatement(r.tokens[at].upper()) && !r.runsText(at) {
 		at++
 	}
-	r.open(frameLoop, false)
+	r.openBranch(frameLoop)
 	if r.runsText(at) {
 		r.dynamic(at+len(r.grammar.dynamic)-1, end)
 	} else {

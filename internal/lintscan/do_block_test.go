@@ -65,6 +65,8 @@ func TestDoBlock_ReadsTheStatementsOfTheBody(t *testing.T) {
 			want: []blockLine{{SQL: "DELETE FROM users RETURNING *", Line: 1}}},
 		{name: "FOREACH", body: "BEGIN FOREACH x IN ARRAY list LOOP DROP TABLE users; END LOOP; END", want: drop(1)},
 		{name: "an exception handler", body: "BEGIN NULL; EXCEPTION WHEN undefined_table OR others THEN DROP TABLE users; END", want: drop(1)},
+		{name: "a DO block on a later line", body: "\nBEGIN\n EXECUTE 'DO $x$\n\nBEGIN DROP TABLE users; END$x$';\nEND",
+			want: []blockLine{{SQL: "DO $x$\n\nBEGIN DROP TABLE users; END$x$", Line: 3}, {SQL: "DROP TABLE users", Line: 3}}},
 		{name: "a query into a variable", body: "BEGIN SELECT count(*) INTO n FROM users; END",
 			want: []blockLine{{SQL: "SELECT count(*) INTO n FROM users", Line: 1}}},
 		{name: "a function with a SQL body", body: "BEGIN CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END; DROP TABLE users; END",
@@ -76,7 +78,9 @@ func TestDoBlock_ReadsTheStatementsOfTheBody(t *testing.T) {
 		{name: "an option of the block", body: "#variable_conflict use_column\nBEGIN DROP TABLE users; END", want: drop(2)},
 		{name: "an option on the line of the quote", body: " #print_strict_params on\n DECLARE n int; BEGIN DROP TABLE users; END", want: drop(2)},
 		{name: "an operator with a number sign", body: "BEGIN n := a # b; IF a #> b THEN DROP TABLE users; END IF; END", want: drop(1)},
-		{name: "an assignment", body: "BEGIN drop := 1; truncate = 2; r.x := 3; a[1] := 4; END", want: make([]blockLine, 0)},
+		{name: "a loop over a query that names the word loop", body: "BEGIN FOR r IN (SELECT t.loop AS a FROM t) LOOP DROP TABLE users; END LOOP; END", want: drop(1)},
+		{name: "an assignment to a quoted name", body: "BEGIN \"n\" := 1; DROP TABLE users; END", want: drop(1)},
+		{name: "an assignment", body: "BEGIN drop := 1; truncate = 2; r.x := 3; a[1] := 4; n := drop + 1; END", want: make([]blockLine, 0)},
 		{name: "a message", body: "BEGIN RAISE NOTICE 'DROP TABLE users'; ASSERT a, 'DROP TABLE users'; END", want: make([]blockLine, 0)},
 		{name: "a comment", body: "BEGIN -- DROP TABLE users;\n /* DROP TABLE users; */ NULL; END", want: make([]blockLine, 0)},
 		{name: "a variable's value", body: "DECLARE s text := 'DROP TABLE users'; BEGIN PERFORM length(s); END", want: make([]blockLine, 0)},
@@ -142,6 +146,14 @@ func TestDoBlock_ReadsWhatExecuteRuns(t *testing.T) {
 		{name: "a DO block", text: "'DO $x$BEGIN DROP TABLE users; END$x$'",
 			want: []blockLine{{SQL: "DO $x$BEGIN DROP TABLE users; END$x$", Line: 1}, {SQL: "DROP TABLE users", Line: 1}}},
 
+		{name: "a DO block that builds its text", text: "'DO $x$BEGIN EXECUTE ''DROP TABLE '' || t; END$x$'",
+			want:   []blockLine{{SQL: "DO $x$BEGIN EXECUTE 'DROP TABLE ' || t; END$x$", Line: 1}, {SQL: "DROP TABLE _", Line: 1, Partial: true}},
+			unread: dynamic},
+		{name: "a DO block of which a part is built", text: "'DO $x$BEGIN DROP TABLE users; END$x$ LANGUAGE ' || l",
+			want: []blockLine{
+				{SQL: "DO $x$BEGIN DROP TABLE users; END$x$ LANGUAGE _", Line: 1, Partial: true},
+			}, unread: dynamic},
+
 		{name: "a joined name", text: "'DROP TABLE ' || quote_ident(t.name) || ' CASCADE'",
 			want: []blockLine{{SQL: "DROP TABLE _ CASCADE", Line: 1, Partial: true}}, unread: dynamic},
 		{name: "a format", text: "format('ALTER TABLE %I.%2$I DROP COLUMN %s DEFAULT %L -- 100%%', a, b, c, d)",
@@ -194,16 +206,18 @@ func TestDoBlock_NamesALanguageItDoesNotRead(t *testing.T) {
 func TestDoBlock_KeepsTheCommentsAboveAStatement(t *testing.T) {
 	c := qt.New(t)
 	mode := lintscan.ForDialect(platform.Postgres)
-	statements := lintscan.Split("DO $$ BEGIN\n-- first\nDROP TABLE a;\n-- second\nEXECUTE '-- third\nDROP TABLE b';\nDROP TABLE c;\nEND $$", mode)
+	statements := lintscan.Split("DO $$ BEGIN\n-- first\nDROP TABLE a;\n-- second\nEXECUTE '-- third\nDROP TABLE b';\nDROP TABLE c;\n-- fourth\nEXECUTE 'DO $x$BEGIN DROP TABLE d; END$x$';\nEND $$", mode)
 	c.Assert(statements, qt.HasLen, 1)
 
 	block, ok := mode.Carries(statements[0])
 
 	c.Assert(ok, qt.IsTrue)
-	c.Assert(block.Statements, qt.HasLen, 3)
+	c.Assert(block.Statements, qt.HasLen, 5)
 	c.Assert(block.Statements[0].Comments, qt.DeepEquals, []string{"-- first"})
 	c.Assert(block.Statements[1].Comments, qt.DeepEquals, []string{"-- second", "-- third"})
 	c.Assert(block.Statements[2].Comments, qt.HasLen, 0)
+	c.Assert(block.Statements[4].SQL, qt.Equals, "DROP TABLE d")
+	c.Assert(block.Statements[4].Comments, qt.DeepEquals, []string{"-- fourth"})
 }
 
 // A statement that is no DO block, on an engine that has one or not, holds none.

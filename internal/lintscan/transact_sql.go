@@ -1,6 +1,7 @@
 package lintscan
 
 import (
+	"slices"
 	"strings"
 
 	"ptah.run/core/lintext"
@@ -97,8 +98,7 @@ func (r *rangeReader) piece(sql string, offset int, mode Mode, locations map[int
 		return transactSQLFallback(sql, offset, mode, locations)
 	}
 	var statements []lintext.Statement
-	spans, _ := r.ranges(parsed)
-	for _, span := range spans {
+	for _, span := range r.text(parsed) {
 		// A statement takes the line it stands on, counted from its anchor,
 		// since a statement an EXEC's literal holds has no token of its own: the
 		// literal is one. It takes the comments above the anchor, so a directive
@@ -150,6 +150,8 @@ type transactSQLRange struct {
 	anchor int
 	// branches are [lintext.Statement.Branches].
 	branches []lintext.Branch
+	// jumps marks a GOTO, and label the place one jumps to.
+	jumps, label bool
 }
 
 // runs is what the server runs for the range of sql.
@@ -158,6 +160,23 @@ func (r transactSQLRange) runs(sql string) string {
 		return r.text
 	}
 	return sql[r.start:r.end]
+}
+
+// text lists the statements the server runs from statements, which are a whole
+// text. The ones between a GOTO and a later label are in a branch of their own,
+// since the jump may pass over them, also into a block.
+func (r *rangeReader) text(statements []sqlserverbatch.Statement) []transactSQLRange {
+	spans, _ := r.ranges(statements)
+	first := slices.IndexFunc(spans, func(span transactSQLRange) bool { return span.jumps })
+	if first < 0 {
+		return spans
+	}
+	for i := range spans {
+		if spans[i].label && i > first {
+			inBranch(spans[first+1:i], lintext.Branch{ID: r.branches.next()})
+		}
+	}
+	return spans
 }
 
 // ranges lists the statements the server runs from statements, and says how
@@ -223,6 +242,8 @@ func (r *rangeReader) statement(stmt sqlserverbatch.Statement) ([]transactSQLRan
 		whole.end--
 	}
 	if len(stmt.Statements) == 0 {
+		whole.label = stmt.Kind == sqlserverbatch.Label
+		whole.jumps = firstWord(stmt.SQL) == "GOTO"
 		return []transactSQLRange{whole}, leavesOf(stmt.SQL)
 	}
 	whole.end = stmt.Start + len(strings.TrimRight(stmt.SQL[:stmt.Statements[0].Start-stmt.Start], " \t\r\n"))
@@ -236,11 +257,7 @@ func (r *rangeReader) statement(stmt sqlserverbatch.Statement) ([]transactSQLRan
 
 // leavesOf says how sql, a statement that holds no other, may leave the text.
 func leavesOf(sql string) leaving {
-	word := sql
-	if end := strings.IndexFunc(sql, func(r rune) bool { return r < 'A' || r > 'Z' && r < 'a' || r > 'z' }); end >= 0 {
-		word = sql[:end]
-	}
-	switch strings.ToUpper(word) {
+	switch firstWord(sql) {
 	case "BREAK", "CONTINUE":
 		return leavesLoop
 	case "RETURN", "GOTO":
@@ -248,6 +265,15 @@ func leavesOf(sql string) leaving {
 	default:
 		return stays
 	}
+}
+
+// firstWord is the keyword sql starts with, in upper case.
+func firstWord(sql string) string {
+	end := strings.IndexFunc(sql, func(r rune) bool { return r < 'A' || r > 'Z' && r < 'a' || r > 'z' })
+	if end < 0 {
+		end = len(sql)
+	}
+	return strings.ToUpper(sql[:end])
 }
 
 // held are the statements stmt holds. Each of its arms is a branch, and a TRY
@@ -305,7 +331,7 @@ func (r *rangeReader) execRanges(stmt sqlserverbatch.Statement) ([]transactSQLRa
 	if err != nil || len(statements) == 0 {
 		return nil, false
 	}
-	inner, _ := r.ranges(statements)
+	inner := r.text(statements)
 	spans := make([]transactSQLRange, 0, len(inner))
 	for _, span := range inner {
 		start, end := literal.Range(span.start, span.end)

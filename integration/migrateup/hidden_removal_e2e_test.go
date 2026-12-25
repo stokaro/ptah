@@ -278,6 +278,8 @@ func TestMigrateUp_RefusesARemovalOnSQLServer(t *testing.T) {
 			up: "EXEC('DROP TABLE {table}') AS USER = 'dbo';"},
 		{name: "a DELETE whose OUTPUT an INSERT stores", setup: stored, held: countRows, before: 2, finding: "1 destructive/delete-rows",
 			up: "INSERT INTO {table}_stored SELECT id FROM (DELETE FROM {table} OUTPUT deleted.id) d;", leftovers: leftovers},
+		{name: "a table that a GOTO keeps from being created", setup: filled, held: countTables, before: 1, finding: "1 destructive/drop-table",
+			up: "BEGIN IF OBJECT_ID('{table}') IS NOT NULL GOTO wipe; CREATE TABLE {table} (id INT); wipe: DROP TABLE {table}; END;"},
 		{name: "a table switched to another", held: countRows, before: 2, finding: "1 destructive/drop-partition",
 			setup: append([]string{"CREATE TABLE {table}_stored (id INT, note VARCHAR(20))"}, filled...),
 			up:    "ALTER TABLE {table} SWITCH TO {table}_stored;", leftovers: leftovers},
