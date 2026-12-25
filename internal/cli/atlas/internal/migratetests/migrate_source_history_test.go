@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -350,6 +351,70 @@ func TestCompatMigrateImport_KeepsTheHistoryOfTheSourceDirectory(t *testing.T) {
 
 			imported := sourceHistory{dir: target, format: "atlas", dbPath: history.dbPath}
 			imported.assertUpToDate(c)
+		})
+	}
+}
+
+// lateBaseline is a Flyway history of V1 and V2 whose directory then got the
+// baseline B2 and the migration V3. migration holds further attributes of the
+// migration block in the project file, whose URL it returns.
+func lateBaseline(c *qt.C, migration string) string {
+	c.Helper()
+	history := applySourceHistory(c, "flyway",
+		sourceHistoryFile{"V1__a.sql", "CREATE TABLE first_t (id INTEGER PRIMARY KEY);\n"},
+		sourceHistoryFile{"V2__b.sql", "CREATE TABLE second_t (id INTEGER PRIMARY KEY);\n"})
+	history.write(c,
+		sourceHistoryFile{"B2__b.sql", "CREATE TABLE base_t (id INTEGER PRIMARY KEY);\n"},
+		sourceHistoryFile{"V3__c.sql", "CREATE TABLE third_t (id INTEGER PRIMARY KEY);\n"})
+	project := filepath.Join(filepath.Dir(history.dir), "atlas.hcl")
+	c.Assert(os.WriteFile(project, fmt.Appendf(nil,
+		"env \"l\" {\n  url = %q\n  migration {\n    dir = %q\n    format = flyway\n%s  }\n}\n",
+		atlasurl.SQLiteURLFromPath(history.dbPath), "file://"+filepath.ToSlash(history.dir), migration), 0o600), qt.IsNil)
+	return "file://" + filepath.ToSlash(project)
+}
+
+// TestCompatMigrateStatus_ReadsTheOrderOfTheProjectFile covers a Flyway baseline
+// added to a database that has a history. An order the project file sets lets
+// `migrate apply` run past it, so `migrate status` reports a state.
+func TestCompatMigrateStatus_ReadsTheOrderOfTheProjectFile(t *testing.T) {
+	for _, order := range []string{"NON_LINEAR", "LINEAR_SKIP"} {
+		t.Run(order, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			project := lateBaseline(c, "    exec_order = "+order+"\n")
+
+			stdout, stderr, err := runCompatExit("migrate", "status", "--config", project, "--env", "l")
+			c.Assert(err, qt.IsNil, qt.Commentf("status stderr: %s", stderr))
+			c.Assert(stdout, qt.Contains, "Migration Status: PENDING\n")
+
+			_, stderr, err = runCompatExit("migrate", "apply", "--config", project, "--env", "l")
+			c.Assert(err, qt.IsNil, qt.Commentf("apply stderr: %s", stderr))
+
+			_, stderr, err = runCompatExit("migrate", "status", "--config", project, "--env", "l")
+			c.Assert(err, qt.IsNil, qt.Commentf("status stderr: %s", stderr))
+		})
+	}
+}
+
+// TestCompatMigrateStatus_RefusesALateBaseline is the same directory under the
+// order `migrate apply` has by itself. Both verbs refuse it.
+func TestCompatMigrateStatus_RefusesALateBaseline(t *testing.T) {
+	for _, test := range []struct{ name, migration string }{
+		{name: "no order", migration: ""},
+		{name: "LINEAR", migration: "    exec_order = LINEAR\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			project := lateBaseline(c, test.migration)
+			const refusal = `(?s)B2__b\.sql is a Flyway baseline and this database already has migration history,.*`
+
+			stdout, _, err := runCompatExit("migrate", "status", "--config", project, "--env", "l")
+			c.Assert(err, qt.ErrorMatches, refusal)
+			c.Assert(stdout, qt.Equals, "")
+
+			_, _, err = runCompatExit("migrate", "apply", "--config", project, "--env", "l")
+			c.Assert(err, qt.ErrorMatches, refusal)
 		})
 	}
 }

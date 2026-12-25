@@ -14,7 +14,7 @@ import (
 	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
-	"ptah.run/migration/migrator"
+	"ptah.run/internal/cli/internal/migrateflags"
 )
 
 type atlasMigrateStatusOptions struct {
@@ -77,6 +77,12 @@ func runAtlasMigrateStatus(
 	}
 	defer closeAtlasProject(&project, &runErr)
 	projectCfg := project.Config
+	// The verb has no --exec-order, so the project file alone sets the order an
+	// apply of this directory runs under.
+	execOrder, err := migrateflags.ParseExecOrder(projectCfg.StringValue(projectconfig.StringMigrationExecOrder).Value)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	if loaded {
 		opts.url = dbcli.EffectiveString(
 			cmd,
@@ -247,7 +253,7 @@ func runAtlasMigrateStatus(
 	}
 	// A history an apply of this directory refuses is not up to date, so the
 	// status names the refusal instead of a state.
-	if err := checkFlywayBaselineHistory(linearity.baseline, migrator.ExecOrderLinear, atlasmigrate.ApplyPlan{
+	if err := checkFlywayBaselineHistory(linearity.baseline, execOrder, atlasmigrate.ApplyPlan{
 		Status:    result.Status,
 		Revisions: result.AppliedRevisions,
 	}); err != nil {
