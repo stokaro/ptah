@@ -211,6 +211,11 @@ type Services struct {
 	Timeouts Timeouts
 	// Checks adds to proving check assertions read-only. Nil adds nothing.
 	Checks Checks
+	// SessionEffects reads what the engine's own statements leave in the
+	// session, for a run that resumes a body no transaction wraps. Nil reads
+	// every statement by the words all engines share, which refuse a resume
+	// after a statement they do not know.
+	SessionEffects SessionEffects
 	// ReadOnlyChecks reports that the server enforces a read-only session,
 	// so a check runs in one and a statement past the static rules is still
 	// refused by something other than Ptah.

@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"ptah.run/internal/clisurface"
-	"ptah.run/internal/ddltx"
 	"ptah.run/internal/repaircommand"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
@@ -21,8 +20,6 @@ import (
 type Revision struct {
 	// Revision is the dirty row.
 	Revision *migrator.MigrationRevision
-	// Dialect is the dialect of the database that holds it.
-	Dialect string
 	// OwnTransactions reports that the body the failed run executed opens and
 	// closes transactions of its own that the golang-migrate runner runs as
 	// written ([migrator.Migrator.RevisionBodyOpensOwnTransactions]). Every
@@ -63,14 +60,11 @@ type Revision struct {
 // dropped -- so it points at the resume that finishes the rollback instead, at
 // the statement the revision says comes next.
 //
-// The other shapes are read off `applied`, which is why the dialect is read
-// too. `applied` counts what is known to have committed, and an interrupted
-// statement may have committed as well without recording that; on a dialect
-// whose statements commit on their own, nothing writes a checkpoint at all, so
-// zero there says only that no progress was recorded. Neither shape can be
-// answered from the count alone, so each names the reconciliation and then the
-// forced record, because a plain repair refuses to record a body it cannot
-// show ran.
+// The other shapes are read off `applied`, which counts what is known to have
+// committed. An interrupted statement may have committed as well without
+// recording that, and the row says so. The count alone does not answer that
+// shape, so its hint names the reconciliation and then the forced record,
+// because a plain repair refuses to record a body it cannot show ran.
 //
 // `--resume-from` is offered only where a statement is left to run and the
 // body can be resumed. A body that committed every statement and stopped
@@ -108,9 +102,6 @@ func recovery(dirty Revision) string {
 	}
 	if revision.Applied > 0 && dirty.fileChanged() {
 		return changedFileHint(dirty)
-	}
-	if revision.Applied == 0 && ddltx.AllStatementsDurable(ddltx.ClassOf(dirty.Dialect)) {
-		return uncheckpointedHint(dirty)
 	}
 	if dirty.FailedStatementRunsSeveral && !dirty.OwnTransactions {
 		return partlyCommittedHint(dirty)
@@ -261,14 +252,14 @@ func (r Revision) retry() string {
 	return "'ptah migrations up --allow-dirty" + string(r.runner()) + string(r.Selection) + "'"
 }
 
-// partialRollbackHint names what ends a rollback that stopped before its
-// last down statement, on a dialect that records how far it got. A rollback
-// that committed nothing left the migration applied, and recording that lets
-// the next rollback run the whole down file again, inside the transactions it
-// asks for. A rollback that committed part of the file is finished by the
-// resume that runs the rest, except where the file opens its own transactions:
-// a resume would run the rest outside them, so such a rollback is finished by
-// hand, or undone by hand and recorded applied.
+// partialRollbackHint names what ends a rollback that stopped before its last
+// down statement. A rollback that committed nothing left the migration
+// applied, and recording that lets the next rollback run the whole down file
+// again, inside the transactions it asks for. A rollback that committed part
+// of the file is finished by the resume that runs the rest, except where the
+// file opens its own transactions: a resume would run the rest outside them,
+// so such a rollback is finished by hand, or undone by hand and recorded
+// applied.
 func partialRollbackHint(dirty Revision) string {
 	revision := dirty.Revision
 	if revision.Applied == 0 {
@@ -352,41 +343,6 @@ func completedBodyHint(dirty Revision) string {
 		"Every statement of this migration committed and the run stopped before recording that. "+
 			"Run %s to record it applied.",
 		dirty.repair(""),
-	)
-}
-
-// uncheckpointedHint names what ends a dirty row on a dialect where every
-// statement is durable the moment it runs and the migrator therefore writes no
-// per-statement witness. Zero progress says only that nothing was recorded, so
-// the body may have run in full, in part, or not at all, and no verb decides
-// between those on its own: a repair records a body that may be half there, and
-// a rerun repeats what already committed. The operator finishes the body and
-// the hint names the record.
-//
-// Which record that is depends on the direction, and naming the wrong one is
-// worse than naming none: 'migrations up --allow-dirty' is refused outright
-// over a row a rollback left.
-func uncheckpointedHint(dirty Revision) string {
-	if dirty.Revision.Direction == migrator.MigrationDirectionDown {
-		return fmt.Sprintf(
-			"On %s a statement commits on its own, so nothing records how far this rollback got: "+
-				"it may have run in full, in part, or not at all. Inspect the database and finish "+
-				"the rollback by hand, then run %s (version 0 "+
-				"where this is the oldest migration in the directory) to move the boundary back -- "+
-				"or, if you restore what it reverted instead, %s to record the migration applied.",
-			dirty.Dialect,
-			dirty.setPrevious(),
-			dirty.reconciled(),
-		)
-	}
-	return fmt.Sprintf(
-		"On %s a statement commits on its own, so nothing records how far this run got: it may "+
-			"have run in full, in part, or not at all. Inspect the database and apply whatever is "+
-			"missing, then run %s to record it applied. "+
-			"%s is safe only once you have confirmed no statement of it ran.",
-		dirty.Dialect,
-		dirty.reconciled(),
-		dirty.retry(),
 	)
 }
 

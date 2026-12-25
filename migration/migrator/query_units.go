@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
+	"ptah.run/internal/ddltx"
 	"ptah.run/internal/migrationsplit"
 	"ptah.run/internal/migratorext"
 	"ptah.run/internal/migratorext/builtin"
@@ -392,9 +393,16 @@ func (m *Migrator) runsQueriesOnTheirOwn() bool {
 }
 
 // effectiveTxMode is the mode a migration runs in on this target, given the
-// mode it resolved to.
+// mode it resolved to. Where the engine runs every statement on its own, as
+// ClickHouse and Oracle do (ddltx.AllStatementsDurable) and an engine whose
+// query units have no transaction to join does, a file's transaction would
+// hold nothing. Such a file runs the way `none` does, which marks each
+// statement before it runs and counts it after. Without the mark, a statement
+// that a lost connection cut off reads as one the server refused, and a retry
+// runs it a second time.
 func (m *Migrator) effectiveTxMode(mode MigrationTxMode) MigrationTxMode {
-	if mode == MigrationTxModeFile && m.runsQueriesOnTheirOwn() {
+	if mode == MigrationTxModeFile &&
+		(m.runsQueriesOnTheirOwn() || ddltx.AllStatementsDurable(ddltx.ClassOf(m.connectionDialect()))) {
 		return MigrationTxModeNone
 	}
 	return mode

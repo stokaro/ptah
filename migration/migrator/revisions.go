@@ -3933,34 +3933,16 @@ func (m *Migrator) validateRepairMigrationSQL(
 // no statement of the migration reached the database, rather than evidence only
 // that none was recorded.
 //
-// isZeroProgressUpFailure is the row half: applied is zero, the run was an up
-// run, and the outcome of no statement is in doubt. The class is the other
-// half, and both are needed, because whether zero can be trusted is what
-// differs by class. [ddltx.AllStatementsDurable] is that question: only where
-// every statement is durable the moment it runs does the migrator write no
-// per-statement witness, and a body that ran and then lost the write recording
-// it leaves the same row as a body that never started. There the repair that
-// records it applied is the documented recovery rather than a mistake.
-//
-// Everywhere else the count is a witness. A MySQL-family body keeps its DDL
-// and loses its DML on a rollback, which is why that class carries a witness
-// statement by statement and is not exempt here: zero there means the
-// transaction took the body back with it.
-//
-// An engine with query units still carries a witness: outside a transaction a
-// unit that runs there is marked in flight before it runs and a unit that
-// changes data only commits together with its checkpoint, and a file's
-// transaction on an engine with transactional DDL takes back everything it
-// held, so zero with no marker is the witness speaking. See
-// runsQueriesOnTheirOwn.
-func revisionProvesNothingRan(revision *MigrationRevision, grammar bodyGrammar) bool {
-	if revision == nil || !revision.Dirty || !isZeroProgressUpFailure(*revision) {
-		return false
-	}
-	if grammar.hasUnits() {
-		return true
-	}
-	return !ddltx.AllStatementsDurable(ddltx.ClassOf(grammar.dialect))
+// Applied is zero, the run was an up run, and the outcome of no statement is
+// in doubt. That is proof on every engine. A file's transaction takes back
+// everything it held. Where a server commits schema statements inside one, as
+// the MySQL family does, a witness in the row counts what stayed. Outside a
+// transaction, which is how every file runs where the engine has none to give
+// ([Migrator.effectiveTxMode]), each statement or query unit is marked in
+// flight before it runs and counted after, so a body that ran leaves a mark or
+// a count.
+func revisionProvesNothingRan(revision *MigrationRevision) bool {
+	return revision != nil && revision.Dirty && isZeroProgressUpFailure(*revision)
 }
 
 func (m *Migrator) repairUpMigration(
@@ -3987,7 +3969,7 @@ func (m *Migrator) repairUpMigration(
 	// What is left here would be recorded applied without running. Require an
 	// explicit force for an incomplete body, after the operator has reconciled
 	// its SQL by hand.
-	if revisionProvesNothingRan(revision, m.grammar()) && !opts.Force {
+	if revisionProvesNothingRan(revision) && !opts.Force {
 		return &RepairNothingAppliedError{Version: migration.Version, versionLabel: m.versionText(migration.Version).label}
 	}
 	if revision != nil && revision.Dirty && revision.Applied < revision.Total && !opts.Force {

@@ -40,6 +40,52 @@ func TestNoTransactionResumeAction(t *testing.T) {
 	}
 }
 
+// TestNoTransactionResumeAction_EnginesWithoutATransaction reads the statements
+// only ClickHouse or Oracle has, or reads its own way. Every file runs outside
+// a transaction there, so a statement read wrongly here refuses the retry of an
+// ordinary migration, replays a change that committed, or leaves out a setting
+// that the rest of the file needs.
+func TestNoTransactionResumeAction_EnginesWithoutATransaction(t *testing.T) {
+	tests := []struct {
+		name      string
+		dialect   string
+		statement string
+		want      noTransactionPrefixAction
+	}{
+		{name: "clickhouse create", dialect: "clickhouse", statement: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id", want: noTransactionPrefixDurable},
+		{name: "clickhouse rename", dialect: "clickhouse", statement: "RENAME TABLE a TO b", want: noTransactionPrefixDurable},
+		{name: "clickhouse exchange", dialect: "clickhouse", statement: "EXCHANGE TABLES a AND b", want: noTransactionPrefixDurable},
+		{name: "clickhouse optimize", dialect: "clickhouse", statement: "OPTIMIZE TABLE t FINAL", want: noTransactionPrefixDurable},
+		{name: "clickhouse system", dialect: "clickhouse", statement: "SYSTEM RELOAD DICTIONARIES", want: noTransactionPrefixDurable},
+		{name: "clickhouse detach", dialect: "clickhouse", statement: "DETACH TABLE t PERMANENTLY", want: noTransactionPrefixDurable},
+		{name: "clickhouse attach", dialect: "clickhouse", statement: "ATTACH TABLE t", want: noTransactionPrefixDurable},
+		{name: "clickhouse select", dialect: "clickhouse", statement: "SELECT 1", want: noTransactionPrefixDurable},
+		{name: "clickhouse set", dialect: "clickhouse", statement: "SET mutations_sync = 2", want: noTransactionPrefixReplay},
+		{name: "clickhouse use", dialect: "clickhouse", statement: "USE sales", want: noTransactionPrefixReplay},
+		{name: "clickhouse temporary table", dialect: "clickhouse", statement: "CREATE TEMPORARY TABLE t (id UInt64)", want: noTransactionPrefixReject},
+		{name: "sqlite attach is session state", dialect: "sqlite", statement: "ATTACH DATABASE 'a.db' AS a", want: noTransactionPrefixReplay},
+		{name: "oracle alter table", dialect: "oracle", statement: "ALTER TABLE t ADD (c NUMBER)", want: noTransactionPrefixDurable},
+		{name: "oracle alter session", dialect: "oracle", statement: "ALTER SESSION SET CURRENT_SCHEMA = app", want: noTransactionPrefixReplay},
+		{name: "oracle set role", dialect: "oracle", statement: "SET ROLE app_admin", want: noTransactionPrefixReplay},
+		{name: "oracle rename", dialect: "oracle", statement: "RENAME a TO b", want: noTransactionPrefixDurable},
+		{name: "oracle purge", dialect: "oracle", statement: "PURGE TABLE a", want: noTransactionPrefixDurable},
+		{name: "oracle global temporary table", dialect: "oracle", statement: "CREATE GLOBAL TEMPORARY TABLE t (id NUMBER)", want: noTransactionPrefixDurable},
+		{name: "oracle private temporary table", dialect: "oracle", statement: "CREATE PRIVATE TEMPORARY TABLE ora$ptt_t (id NUMBER)", want: noTransactionPrefixReject},
+		{name: "oracle block", dialect: "oracle", statement: "BEGIN INSERT INTO t VALUES (1); END;", want: noTransactionPrefixDurable},
+		{name: "oracle block with a declaration", dialect: "oracle", statement: "DECLARE n NUMBER := 1; BEGIN INSERT INTO t VALUES (n); END;", want: noTransactionPrefixDurable},
+		{name: "oracle block that sets the session", dialect: "oracle", statement: "BEGIN EXECUTE IMMEDIATE 'ALTER SESSION SET NLS_DATE_FORMAT = ''YYYY'''; END;", want: noTransactionPrefixReject},
+		{name: "oracle block that sets a context", dialect: "oracle", statement: "BEGIN DBMS_SESSION.SET_ROLE('app'); END;", want: noTransactionPrefixReject},
+		{name: "oracle block that runs unread SQL", dialect: "oracle", statement: "DECLARE s VARCHAR2(99); BEGIN EXECUTE IMMEDIATE s; END;", want: noTransactionPrefixReject},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(noTransactionResumeAction(test.statement, grammarForDialect(test.dialect)), qt.Equals, test.want)
+		})
+	}
+}
+
 // A resumed body that runs its own transactions replays the session state of
 // its committed prefix by the transactions the statements ran in. Inside one,
 // the body's BEGIN and COMMIT and the state that ended with the transaction

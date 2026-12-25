@@ -195,17 +195,10 @@ than a repair. Repair refuses that row instead of recording a migration that
 never ran, and `--force` is how an operator who applied it themselves overrides
 the refusal.
 
-That reading of `applied=0/N` holds wherever the count is a witness. On
-ClickHouse and Oracle every statement is durable the moment it runs,
-so Ptah writes no per-statement witness and zero says only that nothing was
-recorded: the body may have run in full, in part, or not at all. The hint says
-so there and offers no retry. What ends the row is to finish the body by hand
-and then record it with `ptah migrations repair --version <version> --force`,
-the command the hint names. The MySQL family is not in that group -- it keeps
-its DDL and loses its DML on a rollback, which is why it carries a witness
-statement by statement and reads zero the same way PostgreSQL does. Neither is
-YDB: each query there is durable as it runs, and Ptah records a witness around
-each one, so zero is read the same way too.
+That reading of `applied=0/N` holds on every engine. On ClickHouse, Oracle and
+YDB a statement stays from the moment it ran, so Ptah marks each one before it
+runs and counts it after. On MySQL and MariaDB a rollback keeps the DDL and
+undoes the DML, so there too the row counts statement by statement.
 
 A run that died while a statement was executing reads `applied=0/N` too, and the
 hint reads the recorded failure to tell it apart. Whether that statement

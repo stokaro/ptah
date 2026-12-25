@@ -371,7 +371,7 @@ func runAtlasMigrateDownFormat(
 		// PrepareDown reads the directory in the Atlas format and keeps the
 		// Atlas revision table in the schema the run was given, as the
 		// forwarded rollback is told to.
-		execErr = withDirtyRevisionHint(cmd.Context(), execErr, plan, conn.Info().Dialect, dirtyhint.Reading{
+		execErr = withDirtyRevisionHint(cmd.Context(), execErr, plan, dirtyhint.Reading{
 			Dir:            source.FileSystem,
 			DirFormat:      migrationfile.DirFormatAtlas,
 			RevisionFormat: migrator.RevisionTableFormatAtlas,
@@ -399,7 +399,6 @@ func withDirtyRevisionHint(
 	ctx context.Context,
 	err error,
 	plan atlasmigrate.DownPlan,
-	dialect string,
 	reading dirtyhint.Reading,
 ) error {
 	dirty, ok := errors.AsType[*migrator.DirtyMigrationError](err)
@@ -408,7 +407,6 @@ func withDirtyRevisionHint(
 	}
 	return fmt.Errorf("%w\n%s", err, dirtyhint.Recovery(dirtyhint.Revision{
 		Revision:                   &dirty.Revision,
-		Dialect:                    dialect,
 		OwnTransactions:            plan.RevisionBodyOpensOwnTransactions(dirty.Revision),
 		FileStatements:             dirtyhint.FileStatements(plan, dirty.Revision),
 		FailedStatementRunsSeveral: plan.RevisionFailedStatementRunsSeveral(dirty.Revision),

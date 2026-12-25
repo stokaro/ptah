@@ -241,7 +241,36 @@ func noTransactionResumeAction(statement string, grammar bodyGrammar) noTransact
 	if action, ok := transactSQLResumeAction(statement, grammar); ok {
 		return action
 	}
+	if action, ok := engineResumeAction(statement, grammar); ok {
+		return action
+	}
 	return wordsResumeAction(statement, grammar)
+}
+
+// engineResumeAction reads a statement by what its engine says it leaves in
+// the session ([migratorext.SessionEffects]). ok is false where the engine
+// leaves it to the shared words. A block that runs SQL Ptah cannot read may
+// have set session state as well as changed the database, whatever else it
+// says.
+func engineResumeAction(statement string, grammar bodyGrammar) (action noTransactionPrefixAction, ok bool) {
+	if txcontrol.UnreadDynamicSQL(statement, grammar.dialect) != "" {
+		return noTransactionPrefixReject, true
+	}
+	effects := builtin.Lookup(grammar.dialect).SessionEffects
+	tokens := significantSQLTokens(statement, grammar.dialect)
+	if effects == nil || len(tokens) == 0 {
+		return noTransactionPrefixDurable, false
+	}
+	switch effects.SessionEffect(statement, tokens) {
+	case migratorext.SessionEffectNone:
+		return noTransactionPrefixDurable, true
+	case migratorext.SessionEffectOnly:
+		return noTransactionPrefixReplay, true
+	case migratorext.SessionEffectMixed:
+		return noTransactionPrefixReject, true
+	default:
+		return noTransactionPrefixDurable, false
+	}
 }
 
 // transactSQLResumeAction reads a T-SQL statement that runs others: a BEGIN

@@ -21,7 +21,6 @@ import (
 func TestRecovery(t *testing.T) {
 	tests := []struct {
 		name            string
-		dialect         string
 		ownTransactions bool
 		nativeFormat    string
 		revision        migrator.MigrationRevision
@@ -29,7 +28,6 @@ func TestRecovery(t *testing.T) {
 	}{
 		{
 			name:         "a unit of a native format was in flight",
-			dialect:      "docfix",
 			nativeFormat: "docfix.json",
 			revision: migrator.MigrationRevision{
 				Version: 2,
@@ -43,7 +41,6 @@ func TestRecovery(t *testing.T) {
 		},
 		{
 			name:         "the provider could not tell whether a unit of a native format took effect",
-			dialect:      "docfix",
 			nativeFormat: "docfix.json",
 			revision: migrator.MigrationRevision{
 				Version: 2,
@@ -57,7 +54,6 @@ func TestRecovery(t *testing.T) {
 		},
 		{
 			name:         "a down unit of a native format was in flight",
-			dialect:      "docfix",
 			nativeFormat: "docfix.json",
 			revision: migrator.MigrationRevision{
 				Version:   2,
@@ -71,8 +67,7 @@ func TestRecovery(t *testing.T) {
 				"--resume-from 2' to finish the rollback: the provider finishes the unit or refuses it and says why.",
 		},
 		{
-			name:    "the provider could not tell whether a SQL statement took effect",
-			dialect: "postgres",
+			name: "the provider could not tell whether a SQL statement took effect",
 			revision: migrator.MigrationRevision{
 				Version: 2,
 				Applied: 0,
@@ -84,8 +79,7 @@ func TestRecovery(t *testing.T) {
 				"the migration applied -- rerunning it could repeat the statement that committed.",
 		},
 		{
-			name:    "a statement was in flight",
-			dialect: "postgres",
+			name: "a statement was in flight",
 			revision: migrator.MigrationRevision{
 				Version: 2,
 				Applied: 0,
@@ -97,8 +91,7 @@ func TestRecovery(t *testing.T) {
 				"the migration applied -- rerunning it could repeat the statement that committed.",
 		},
 		{
-			name:    "a rollback left statements in place that no count describes",
-			dialect: "yugabytedb",
+			name: "a rollback left statements in place that no count describes",
 			revision: migrator.MigrationRevision{
 				Version: 2,
 				Applied: 0,
@@ -111,8 +104,7 @@ func TestRecovery(t *testing.T) {
 				"that stayed.",
 		},
 		{
-			name:    "a down migration's rollback left statements in place that no count describes",
-			dialect: "yugabytedb",
+			name: "a down migration's rollback left statements in place that no count describes",
 			revision: migrator.MigrationRevision{
 				Version:   2,
 				Applied:   0,
@@ -127,8 +119,7 @@ func TestRecovery(t *testing.T) {
 				"you finished the rollback by hand.",
 		},
 		{
-			name:    "a rollback statement was in flight",
-			dialect: "postgres",
+			name: "a rollback statement was in flight",
 			revision: migrator.MigrationRevision{
 				Version:   2,
 				Applied:   0,
@@ -143,8 +134,7 @@ func TestRecovery(t *testing.T) {
 				"directory) if you finished the rollback by hand.",
 		},
 		{
-			name:    "a statement was in flight after two committed",
-			dialect: "postgres",
+			name: "a statement was in flight after two committed",
 			revision: migrator.MigrationRevision{
 				Version: 2,
 				Applied: 2,
@@ -156,67 +146,31 @@ func TestRecovery(t *testing.T) {
 				"the migration applied -- rerunning it could repeat the statement that committed.",
 		},
 		{
-			name:    "no progress recorded where statements commit on their own",
-			dialect: "clickhouse",
-			revision: migrator.MigrationRevision{
-				Version: 2,
-				Applied: 0,
-				Total:   3,
-			},
-			want: "On clickhouse a statement commits on its own, so nothing records how far " +
-				"this run got: it may have run in full, in part, or not at all. Inspect the " +
-				"database and apply whatever is missing, then run 'ptah migrations repair " +
-				"--version 2 --force' to record it applied. 'ptah migrations up --allow-dirty' is safe " +
-				"only once you have confirmed no statement of it ran.",
-		},
-		{
-			name:    "no rollback progress recorded where statements commit on their own",
-			dialect: "clickhouse",
-			revision: migrator.MigrationRevision{
-				Version:   2,
-				Applied:   0,
-				Total:     3,
-				Direction: migrator.MigrationDirectionDown,
-			},
-			want: "On clickhouse a statement commits on its own, so nothing records how far " +
-				"this rollback got: it may have run in full, in part, or not at all. Inspect the " +
-				"database and finish the rollback by hand, then run 'ptah migrations set " +
-				"--version <previous>' (version 0 where this is the oldest migration in the " +
-				"directory) to move the boundary back -- or, if you restore what it reverted " +
-				"instead, 'ptah migrations repair --version 2 --force' to record the " +
-				"migration applied.",
-		},
-		{
-			name:     "nothing ran on a dialect that records a witness",
-			dialect:  "mysql",
+			name:     "no statement ran",
 			revision: migrator.MigrationRevision{Version: 2, Applied: 0, Total: 3},
 			want: "No statement of this migration reached the database. " +
 				"Run 'ptah migrations up --allow-dirty' to apply it.",
 		},
 		{
 			name:     "a rollback with no statements",
-			dialect:  "postgres",
 			revision: migrator.MigrationRevision{Version: 2, Applied: 0, Total: 0, Direction: migrator.MigrationDirectionDown},
 			want: "Every down statement of this rollback committed and the run stopped before " +
 				"removing the revision. Run 'ptah migrations repair --version 2' to finish it.",
 		},
 		{
 			name:     "nothing ran",
-			dialect:  "postgres",
 			revision: migrator.MigrationRevision{Version: 2, Applied: 0, Total: 3},
 			want: "No statement of this migration reached the database. " +
 				"Run 'ptah migrations up --allow-dirty' to apply it.",
 		},
 		{
 			name:     "every statement committed",
-			dialect:  "postgres",
 			revision: migrator.MigrationRevision{Version: 2, Applied: 3, Total: 3},
 			want: "Every statement of this migration committed and the run stopped before " +
 				"recording that. Run 'ptah migrations repair --version 2' to record it applied.",
 		},
 		{
-			name:    "every down statement committed",
-			dialect: "postgres",
+			name: "every down statement committed",
 			revision: migrator.MigrationRevision{
 				Version:   2,
 				Applied:   3,
@@ -228,15 +182,13 @@ func TestRecovery(t *testing.T) {
 		},
 		{
 			name:     "some statements ran",
-			dialect:  "postgres",
 			revision: migrator.MigrationRevision{Version: 2, Applied: 1, Total: 3},
 			want: "This migration stopped after 1 of 3 statements. Run 'ptah migrations repair " +
 				"--version 2 --resume-from 2' to run the rest, or repair with --force once you " +
 				"have run them yourself.",
 		},
 		{
-			name:    "an interrupted rollback",
-			dialect: "postgres",
+			name: "an interrupted rollback",
 			revision: migrator.MigrationRevision{
 				Version:   2,
 				Applied:   1,
@@ -247,8 +199,7 @@ func TestRecovery(t *testing.T) {
 				"--version 2 --resume-from 2' to run the remaining down statements and remove the revision.",
 		},
 		{
-			name:    "a rollback that committed no down statement",
-			dialect: "postgres",
+			name: "a rollback that committed no down statement",
 			revision: migrator.MigrationRevision{
 				Version:   2,
 				Applied:   0,
@@ -260,7 +211,6 @@ func TestRecovery(t *testing.T) {
 		},
 		{
 			name:            "a rollback of a file that opens its own transactions committed nothing",
-			dialect:         "postgres",
 			ownTransactions: true,
 			revision: migrator.MigrationRevision{
 				Version:   2,
@@ -274,7 +224,6 @@ func TestRecovery(t *testing.T) {
 		},
 		{
 			name:            "a rollback of a file that opens its own transactions stopped partway",
-			dialect:         "postgres",
 			ownTransactions: true,
 			revision: migrator.MigrationRevision{
 				Version:   2,
@@ -290,7 +239,6 @@ func TestRecovery(t *testing.T) {
 		},
 		{
 			name:            "a rollback of a file that opens its own transactions committed every statement",
-			dialect:         "postgres",
 			ownTransactions: true,
 			revision: migrator.MigrationRevision{
 				Version:   2,
@@ -303,7 +251,6 @@ func TestRecovery(t *testing.T) {
 		},
 		{
 			name:            "a file that opens its own transactions committed every statement",
-			dialect:         "postgres",
 			ownTransactions: true,
 			revision:        migrator.MigrationRevision{Version: 2, Applied: 3, Total: 3},
 			want: "Every statement of this migration committed and the run stopped before recording that. " +
@@ -311,7 +258,6 @@ func TestRecovery(t *testing.T) {
 		},
 		{
 			name:            "a file that opens its own transactions reached nothing",
-			dialect:         "postgres",
 			ownTransactions: true,
 			revision:        migrator.MigrationRevision{Version: 2, Applied: 0, Total: 3},
 			want: "No statement of this migration reached the database. " +
@@ -319,7 +265,6 @@ func TestRecovery(t *testing.T) {
 		},
 		{
 			name:            "a file that opens its own transactions stopped partway",
-			dialect:         "postgres",
 			ownTransactions: true,
 			revision:        migrator.MigrationRevision{Version: 2, Applied: 1, Total: 3},
 			want: "This migration stopped after 1 of 3 statements, in transactions its file opens itself. " +
@@ -329,7 +274,6 @@ func TestRecovery(t *testing.T) {
 		},
 		{
 			name:            "a statement of a file that opens its own transactions was in flight",
-			dialect:         "postgres",
 			ownTransactions: true,
 			revision: migrator.MigrationRevision{
 				Version: 2,
@@ -349,7 +293,6 @@ func TestRecovery(t *testing.T) {
 
 			got := dirtyhint.Recovery(dirtyhint.Revision{
 				Revision:        &test.revision,
-				Dialect:         test.dialect,
 				OwnTransactions: test.ownTransactions,
 				NativeFormat:    test.nativeFormat,
 			})
@@ -389,7 +332,6 @@ func TestRecoveryReadsTheFileStatementCount(t *testing.T) {
 
 			got := dirtyhint.Recovery(dirtyhint.Revision{
 				Revision:       &revision,
-				Dialect:        "postgres",
 				FileStatements: test.count,
 			})
 
@@ -432,7 +374,6 @@ func TestRecoveryReadsTheDownFileStatementCount(t *testing.T) {
 
 			got := dirtyhint.Recovery(dirtyhint.Revision{
 				Revision:       &revision,
-				Dialect:        "postgres",
 				FileStatements: test.count,
 			})
 
@@ -506,7 +447,6 @@ func TestRecoveryReadsAStatementThatRunsSeveral(t *testing.T) {
 
 			got := dirtyhint.Recovery(dirtyhint.Revision{
 				Revision:                   &revision,
-				Dialect:                    "sqlserver",
 				OwnTransactions:            test.ownTransactions,
 				FailedStatementRunsSeveral: true,
 			})
@@ -525,14 +465,12 @@ func TestRecoveryUnderTheCompatibilitySurface(t *testing.T) {
 	const note = "; ptah-compat has no repair verb, so run the ptah migrations commands with the ptah binary."
 	tests := []struct {
 		name            string
-		dialect         string
 		ownTransactions bool
 		revision        migrator.MigrationRevision
 		want            string
 	}{
 		{
 			name:     "a rollback that stopped partway",
-			dialect:  "sqlite",
 			revision: migrator.MigrationRevision{Version: 2, Applied: 1, Total: 3, Direction: migrator.MigrationDirectionDown},
 			want: "This rollback stopped after 1 of 3 down statements. Run 'ptah migrations repair --version 2 " +
 				"--resume-from 2 --revision-format atlas' to run the remaining down statements and remove the " +
@@ -540,35 +478,12 @@ func TestRecoveryUnderTheCompatibilitySurface(t *testing.T) {
 		},
 		{
 			name:     "a run that applied nothing",
-			dialect:  "sqlite",
 			revision: migrator.MigrationRevision{Version: 2, Applied: 0, Total: 3},
 			want: "No statement of this migration reached the database. Run 'ptah-compat migrate apply " +
 				"--allow-dirty' to apply it.",
 		},
 		{
-			name:     "a run without checkpoints",
-			dialect:  "clickhouse",
-			revision: migrator.MigrationRevision{Version: 2, Applied: 0, Total: 3},
-			want: "On clickhouse a statement commits on its own, so nothing records how far this run got: it may " +
-				"have run in full, in part, or not at all. Inspect the database and apply whatever is missing, " +
-				"then run 'ptah migrations repair --version 2 --force --revision-format atlas' to record it " +
-				"applied. 'ptah-compat migrate apply --allow-dirty' is safe only once you have confirmed no " +
-				"statement of it ran" + note,
-		},
-		{
-			name:     "a rollback without checkpoints",
-			dialect:  "clickhouse",
-			revision: migrator.MigrationRevision{Version: 2, Applied: 0, Total: 3, Direction: migrator.MigrationDirectionDown},
-			want: "On clickhouse a statement commits on its own, so nothing records how far this rollback got: it " +
-				"may have run in full, in part, or not at all. Inspect the database and finish the rollback by " +
-				"hand, then run 'ptah migrations set --version <previous> --revision-format atlas' (version 0 " +
-				"where this is the oldest migration in the directory) to move the boundary back -- or, if you " +
-				"restore what it reverted instead, 'ptah migrations repair --version 2 --force --revision-format " +
-				"atlas' to record the migration applied" + note,
-		},
-		{
 			name:            "a body that opens its own transactions",
-			dialect:         "sqlite",
 			ownTransactions: true,
 			revision:        migrator.MigrationRevision{Version: 2, Applied: 1, Total: 3},
 			want: "This migration stopped after 1 of 3 statements, in transactions its file opens itself. Run " +
@@ -583,7 +498,6 @@ func TestRecoveryUnderTheCompatibilitySurface(t *testing.T) {
 
 			got := dirtyhint.Recovery(dirtyhint.Revision{
 				Revision:        &test.revision,
-				Dialect:         test.dialect,
 				OwnTransactions: test.ownTransactions,
 				Selection:       repaircommand.AtlasTable,
 				Surface:         clisurface.Compat,

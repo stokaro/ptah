@@ -1,19 +1,22 @@
 // Package oracle gives migration/migrator what Oracle does differently from
 // what its descriptor states: the catalog queries about the migrator's own
 // tables, which Oracle answers from its ALL_ views because it has no
-// information_schema, the owner check, and what it adds to proving a check
-// assertion read-only.
+// information_schema, the owner check, what it adds to proving a check
+// assertion read-only, and what its own statements leave in a session.
 package oracle
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/sqlutil"
 	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/lexer"
 	"ptah.run/internal/migratorext"
 )
 
@@ -26,12 +29,52 @@ func Services() migratorext.Services {
 		Catalog:        catalog{},
 		Owners:         catalog{},
 		Checks:         checks{},
+		SessionEffects: sessionEffects{},
 		ReadOnlyChecks: true,
 		// Measured on Oracle 23.26: the guarded CREATE of an existing table
 		// in another account's schema answers ORA-01031 to an account
 		// without CREATE ANY TABLE, not the ORA-00955 the guard ignores.
 		CreateChecksPrivilegeFirst: true,
 	}
+}
+
+type sessionEffects struct{}
+
+// stateless are the first words of Oracle's own statements that leave nothing
+// in the session.
+var stateless = []string{"RENAME", "PURGE", "AUDIT", "NOAUDIT", "FLASHBACK", "ASSOCIATE", "DISASSOCIATE"}
+
+// blockSessionState matches, anywhere in a block's text and the literals it
+// runs included, what sets session state that a COMMIT does not take back. A
+// false match refuses a resume that would have been safe, which is the
+// direction to err in.
+var blockSessionState = regexp.MustCompile(
+	`(?i)\b(ALTER\s+SESSION|SET\s+ROLE|DBMS_SESSION|DBMS_APPLICATION_INFO|PRIVATE\s+TEMPORARY)\b`)
+
+// SessionEffect reads ALTER SESSION, which the shared words read as a schema
+// change, the table a CREATE GLOBAL TEMPORARY TABLE leaves in the schema for
+// every session, and an anonymous block or a CALL. A routine that a block calls
+// is not read, so one that sets such state itself, or leaves a value in a
+// package variable, is not restored.
+func (sessionEffects) SessionEffect(statement string, tokens []lexer.Token) migratorext.SessionEffect {
+	second := lexer.Token{}
+	if len(tokens) > 1 {
+		second = tokens[1]
+	}
+	switch first := tokens[0]; {
+	case slices.ContainsFunc(stateless, first.MatchIdentifierValue):
+		return migratorext.SessionEffectNone
+	case first.MatchIdentifierValue("ALTER") && second.MatchIdentifierValue("SESSION"):
+		return migratorext.SessionEffectOnly
+	case first.MatchIdentifierValue("CREATE") && second.MatchIdentifierValue("GLOBAL"):
+		return migratorext.SessionEffectNone
+	case slices.ContainsFunc([]string{"BEGIN", "DECLARE", "CALL"}, first.MatchIdentifierValue):
+		if blockSessionState.MatchString(statement) {
+			return migratorext.SessionEffectMixed
+		}
+		return migratorext.SessionEffectNone
+	}
+	return migratorext.SessionEffectShared
 }
 
 type catalog struct{}

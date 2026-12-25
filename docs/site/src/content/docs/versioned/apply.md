@@ -1505,10 +1505,13 @@ skips is only ever the prefix that really survived:
 
   [What a failed migration leaves](../../databases/distributed/#what-a-failed-migration-leaves)
   shows each shape on each engine.
-- Under `file` on Oracle, Ptah opens no transaction around the body. Oracle
-  commits before every schema statement, so each statement commits as it runs,
-  as under `none`, and `applied` counts the statements that ran before the one
-  that failed. Oracle does not support `all`.
+- On ClickHouse and Oracle, `file` runs a body the way `none` does. ClickHouse
+  has no transaction that holds a migration, and Oracle commits before every
+  schema statement. Ptah marks each statement before it runs and counts it
+  after, so `applied` counts the statements that ran before the one that
+  failed. A retry replays the session settings of those statements and
+  continues at the next one. An Oracle file whose block runs SQL that Ptah
+  cannot read still needs an explicit `none`. Neither engine supports `all`.
 - Under `file` on Spanner, Ptah opens no transaction around the body. Spanner's
   PostgreSQL interface refuses a schema statement inside an explicit
   transaction, so its [provider](../../extend/providers/spanner/) splits the

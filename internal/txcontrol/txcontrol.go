@@ -68,7 +68,7 @@ func Controls(statement, dialect string) bool {
 			})
 		}
 	}
-	if described, ok := platform.Lookup(dialect); ok && described.Scripts.Bodies == descriptor.BodiesPLSQL {
+	if HasBlocks(dialect) {
 		return plsqlControls(statement, options, services)
 	}
 	return controls(statement, options, services)
@@ -149,11 +149,17 @@ func executesControl(tokens []lexer.Token, options lexer.Options, services migra
 // runs computed text is named too. A stored routine's body is stored, not
 // run, and is not read.
 func UnreadDynamicSQL(statement, dialect string) string {
-	described, ok := platform.Lookup(dialect)
-	if !ok || described.Scripts.Bodies != descriptor.BodiesPLSQL {
+	if !HasBlocks(dialect) {
 		return ""
 	}
 	return unreadDynamicSQL(statement, dialectlexer.Options(dialect))
+}
+
+// HasBlocks reports whether dialect's bodies are PL/SQL, whose anonymous
+// blocks run dynamic SQL. [UnreadDynamicSQL] names nothing on any other.
+func HasBlocks(dialect string) bool {
+	described, ok := platform.Lookup(dialect)
+	return ok && described.Scripts.Bodies == descriptor.BodiesPLSQL
 }
 
 // dynamicSQLPackage is the PL/SQL package that parses and runs SQL text
