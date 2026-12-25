@@ -557,10 +557,11 @@ keeps the token in every case, so its imported directory runs `1.10` before
 `1.9`, and `10` before `2`. See
 [Versions of the imported files](../../atlas/migrate-commands/#versions-of-the-imported-files).
 
-Cross-tool application can still fail closed on a checksum mismatch because
-the two implementations may encode the same migration digest differently.
-That checksum boundary does not change the exact version-token match and never
-causes an already-applied migration to be treated as pending.
+The two binaries record different checksums for a directory of another tool:
+Atlas the hash of the file in `atlas.sum`, Ptah the SHA-256 checksum of its up
+SQL. Ptah accepts both, so either binary can go on with the history of the other.
+A file that changed after it ran matches neither, and is refused; see
+[The history of a directory applied in place](../../atlas/migrate-commands/#the-history-of-a-directory-applied-in-place).
 :::
 
 :::caution[A revision row that spells its file's version another way]

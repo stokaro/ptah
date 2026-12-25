@@ -2,6 +2,7 @@ package atlasmigrate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 
@@ -28,9 +29,12 @@ type StatusOptions struct {
 	// migrations present in FS become pending work.
 	RevisionVersions map[int64]string
 
-	// RevisionChecksums carries source atlas.sum h1 hashes for converted
-	// layouts; see [ApplyOptions.RevisionChecksums] (stokaro/ptah#1209).
-	RevisionChecksums map[int64]string
+	// Identity ties the revision rows of a converted directory to its source
+	// files; see [ConvertedApplySource.Identity].
+	Identity SourceIdentity
+	// RepeatableVersions lists the converted versions of repeatable files, whose
+	// change is no change of the history; see [ApplyOptions.RepeatableVersions].
+	RepeatableVersions []int64
 	// Repeatables reads a top-level R__<identity>.sql of a directory in the
 	// Atlas layout as a repeatable migration rather than as the version R; see
 	// [migrator.WithAtlasRepeatableMigrations]. The caller sets it only for a
@@ -47,9 +51,16 @@ type StatusOptions struct {
 	StringLinearity bool
 }
 
+// StatusResult is the state of a database against a migration directory.
 type StatusResult struct {
 	Status           *migrator.MigrationStatus
 	AppliedRevisions []migrator.MigrationRevision
+	// HistoryError is what an apply of the directory refuses the applied history
+	// with: a file that changed after it ran, as a
+	// [*migrator.ChecksumMismatchError]. A caller that reports the database as
+	// up to date reports this first. It is nil for a history the directory
+	// accounts for.
+	HistoryError error
 }
 
 func Status(ctx context.Context, conn *dbschema.DatabaseConnection, opts StatusOptions) (StatusResult, error) {
@@ -77,10 +88,11 @@ func Status(ctx context.Context, conn *dbschema.DatabaseConnection, opts StatusO
 		migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas),
 		migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: opts.AtlasEnv}),
 		migrator.WithAtlasRevisionVersions(opts.RevisionVersions),
-		migrator.WithAtlasRevisionChecksums(opts.RevisionChecksums),
+		migrator.WithAtlasRepeatableVersions(opts.RepeatableVersions),
 		// A revision named in a refusal reads as the community binary names it.
 		migrator.WithAtlasVerbatimDescriptions(),
 	}
+	providerOptions = append(providerOptions, opts.Identity.providerOptions()...)
 	if opts.Repeatables {
 		providerOptions = append(providerOptions, migrator.WithAtlasRepeatableMigrations())
 	}
@@ -101,8 +113,12 @@ func Status(ctx context.Context, conn *dbschema.DatabaseConnection, opts StatusO
 	if err != nil {
 		return StatusResult{}, fmt.Errorf("error getting migration status: %w", err)
 	}
-	return StatusResult{
-		Status:           snapshot.Status,
-		AppliedRevisions: snapshot.Revisions,
-	}, nil
+	result := StatusResult{Status: snapshot.Status, AppliedRevisions: snapshot.Revisions}
+	if _, err := mig.VerifyAppliedChecksums(ctx); err != nil && !mig.AppliesOverMissingMigration(err) {
+		if _, mismatch := errors.AsType[*migrator.ChecksumMismatchError](err); !mismatch {
+			return StatusResult{}, fmt.Errorf("error verifying the applied history: %w", err)
+		}
+		result.HistoryError = err
+	}
+	return result, nil
 }

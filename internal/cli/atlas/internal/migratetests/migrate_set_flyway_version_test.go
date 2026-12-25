@@ -707,6 +707,9 @@ func assertCompatMigrateSetRetiredSourceOrderAmbiguous(
 // TestCompatMigrateSet_FlywayBaselineMatchesExistingExactIdentity prevents a
 // surviving baseline from inserting a duplicate row when its lower runtime
 // key shares the exact token of previously applied versioned history.
+//
+// The apply refuses that baseline, so the status names the refusal and reports no
+// state.
 func TestCompatMigrateSet_FlywayBaselineMatchesExistingExactIdentity(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
@@ -745,9 +748,10 @@ func TestCompatMigrateSet_FlywayBaselineMatchesExistingExactIdentity(t *testing.
 		"--dir", "file://"+baselineDir+"?format=flyway",
 		"--url", "sqlite://"+dbPath,
 	)
-	c.Assert(err, qt.IsNil, qt.Commentf("status stderr: %s", stderr))
-	c.Assert(stdout, qt.Contains, "  -- Executed Files:  2\n")
-	c.Assert(stdout, qt.Contains, "  -- Pending Files:   0\n")
+	c.Assert(err, qt.ErrorMatches,
+		`(?s)B2__old\.sql is a Flyway baseline and this database already has migration history,.*`)
+	c.Assert(stdout, qt.Equals, "")
+	c.Assert(stderr, qt.Contains, "V2__old.sql")
 }
 
 func TestCompatMigrateSet_FlywayBaselineTargetKeepsExistingExactIdentity(t *testing.T) {

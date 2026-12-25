@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"ptah.run/atlascompat"
+	"ptah.run/internal/atlastxmode"
 	"ptah.run/internal/dbmatesql"
 	"ptah.run/internal/fileurl"
 	"ptah.run/internal/fsnapshot"
@@ -175,23 +176,51 @@ func (l *Loaded) RenamedSources() map[string]string {
 
 // RevisionSources maps the version of each entry the conversion changed to the up
 // SQL its source file writes, which is what a revision row of the directory holds
-// the checksum of. It returns nil when the conversion changed no text.
-func (l *Loaded) RevisionSources() map[int64]string {
-	var sources map[int64]string
-	for _, entry := range l.Entries {
-		if entry.Written == nil {
-			continue
+// the checksum of.
+func (l *Loaded) RevisionSources() (map[int64]string, error) {
+	sources := make(map[int64]string)
+	err := l.eachVersion(func(version int64, entry Entry) {
+		if entry.Written != nil {
+			sources[version] = *entry.Written
 		}
+	})
+	return sources, err
+}
+
+// SourceChecksums maps the version of each entry to the h1 hash the atlas.sum of
+// source, the directory the entries were converted from, records for its file.
+//
+// The community binary writes that hash into the revision rows of a directory it
+// applies in place, in every layout, and the conversion leaves the atlas.sum
+// behind. So this reads it from the source, and a history the community binary
+// started can go on.
+//
+// A file the sum does not cover has no entry, so a directory without an atlas.sum
+// yields an empty map.
+func (l *Loaded) SourceChecksums(source fs.FS) (map[int64]string, error) {
+	hashes, err := sumHashes(source)
+	if err != nil {
+		return nil, err
+	}
+	checksums := make(map[int64]string)
+	err = l.eachVersion(func(version int64, entry Entry) {
+		if hash := hashes[entry.Source]; hash != "" {
+			checksums[version] = hash
+		}
+	})
+	return checksums, err
+}
+
+// eachVersion calls visit with each entry and the version its name spells.
+func (l *Loaded) eachVersion(visit func(version int64, entry Entry)) error {
+	for _, entry := range l.Entries {
 		file, err := migrationfile.ParseAtlasFileName(entry.Name)
 		if err != nil {
-			continue // convertFS refuses a name that does not parse
+			return fmt.Errorf("converted migration %s is not a valid Atlas migration file name: %w", entry.Name, err)
 		}
-		if sources == nil {
-			sources = make(map[int64]string)
-		}
-		sources[file.Version] = *entry.Written
+		visit(file.Version, entry)
 	}
-	return sources
+	return nil
 }
 
 // FS returns an in-memory fs.FS containing the converted Atlas single-file
@@ -716,7 +745,7 @@ func (r *importReading) addChangesets(parsed *importer.ParseResult, source strin
 func liquibaseMigrationSQL(migration importer.SourceMigration) []byte {
 	data := normalizeSQL([]byte(migration.UpSQL))
 	if migration.UpNoTransaction && data != nil {
-		return addAtlasNoTransactionDirective(data)
+		return atlastxmode.WithNone(data)
 	}
 	return data
 }
@@ -1623,56 +1652,12 @@ func FlywaySourceVersions(fsys fs.FS, format Format) (map[int64]string, error) {
 	return sources, nil
 }
 
-// FlywaySourceChecksums maps each converted execution-order key to the h1 hash
-// the SOURCE directory's atlas.sum records for the file it came from.
-//
-// It is the checksum half of [FlywaySourceVersions], and it exists for the same
-// reason. Converting a Flyway directory rebuilds it as up-only Atlas migrations
-// with no integrity file, so by the time the migrator sees it the source hashes
-// are gone and a revision row falls back to the hex SHA-256 of the up SQL. A
-// history the community binary wrote stores the atlas.sum h1 instead, and the
-// two never compare equal -- which is what stopped Ptah continuing that history
-// (stokaro/ptah#1209).
-//
-// Reading the hashes here rather than after conversion is the whole point: this
-// runs against the captured SOURCE snapshot, which still carries atlas.sum.
-//
-// A file the sum does not cover contributes no entry rather than an empty one,
-// so a directory with no atlas.sum yields an empty map and every migration
-// keeps the pre-existing hex encoding. That is what keeps a Ptah-written
-// history verifying unchanged.
-func FlywaySourceChecksums(fsys fs.FS, format Format) (map[int64]string, error) {
-	if format != FormatFlyway {
-		return nil, nil
-	}
-	names, err := treeNames(fsys, skipHiddenDir)
-	if err != nil {
-		return nil, err
-	}
-	covered := flywaySumFiles(names)
-	versions, err := flywayConvertedVersions(covered)
-	if err != nil {
-		return nil, err
-	}
-	hashes, err := flywaySumHashes(fsys)
-	if err != nil {
-		return nil, err
-	}
-	checksums := make(map[int64]string, len(covered))
-	for i, file := range covered {
-		if hash := hashes[file.name]; hash != "" {
-			checksums[versions[i]] = hash
-		}
-	}
-	return checksums, nil
-}
-
-// flywaySumHashes reads the source directory's atlas.sum into a per-file map.
+// sumHashes reads the source directory's atlas.sum into a per-file map.
 //
 // A directory without one is not an error: the community binary writes it on
 // `migrate hash`, and a directory that never had it is simply one whose
 // migrations carry no source hash to continue.
-func flywaySumHashes(fsys fs.FS) (map[string]string, error) {
+func sumHashes(fsys fs.FS) (map[string]string, error) {
 	data, err := fs.ReadFile(fsys, migratesum.AtlasFileName)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -2043,9 +2028,6 @@ type convertedSQL struct {
 	written []byte
 }
 
-// atlasTxModeNoneDirective makes an Atlas migration run outside a transaction.
-const atlasTxModeNoneDirective = "-- atlas:txmode none"
-
 // atlasGooseRules are the rules of the community binary for files Goose refuses.
 // Each was measured on v1.3.0; see [goosesql.Options] for what it accepts.
 var atlasGooseRules = goosesql.Options{
@@ -2091,16 +2073,9 @@ func gooseUpSQL(name string, data []byte) (convertedSQL, error) {
 	}
 	converted := convertedSQL{data: normalize([]byte(file.Up)), written: normalize([]byte(file.WrittenUp))}
 	if file.NoTransaction {
-		converted.data = addAtlasNoTransactionDirective(converted.data)
+		converted.data = atlastxmode.WithNone(converted.data)
 	}
 	return converted, nil
-}
-
-func addAtlasNoTransactionDirective(data []byte) []byte {
-	out := make([]byte, 0, len(atlasTxModeNoneDirective)+2+len(data))
-	out = append(out, atlasTxModeNoneDirective...)
-	out = append(out, '\n', '\n')
-	return append(out, data...)
 }
 
 // dbmateUpSQL extracts the up SQL of a dbmate migration. A directive line is no
@@ -2171,7 +2146,7 @@ func dbmateUpSQL(name string, data []byte) (convertedSQL, error) {
 		written: normalizeSQL([]byte(strings.Join(written, "\n"))),
 	}
 	if noTransaction {
-		converted.data = addAtlasNoTransactionDirective(converted.data)
+		converted.data = atlastxmode.WithNone(converted.data)
 	}
 	return converted, nil
 }
@@ -2221,7 +2196,7 @@ func liquibaseSQL(name string, data []byte) (convertedSQL, error) {
 	body := normalizeSQL([]byte(strings.Join(out, "\n")))
 	converted := convertedSQL{data: body, written: body}
 	if scanned.NoTransaction && body != nil {
-		converted.data = addAtlasNoTransactionDirective(body)
+		converted.data = atlastxmode.WithNone(body)
 	}
 	return converted, nil
 }

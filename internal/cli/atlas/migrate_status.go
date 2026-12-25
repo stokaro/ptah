@@ -14,6 +14,7 @@ import (
 	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/migration/migrator"
 )
 
 type atlasMigrateStatusOptions struct {
@@ -199,7 +200,7 @@ func runAtlasMigrateStatus(
 		return err
 	}
 	dir := source.Display
-	migrationFS, err := captured.migrationFS(dir)
+	migrationFS, identity, err := captured.identifiedMigrationFS(dir)
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("atlas migrate status --dir: %w", err))
 	}
@@ -210,10 +211,11 @@ func runAtlasMigrateStatus(
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("atlas migrate status --dir: %w", err))
 	}
-	sourceVersions, err := captured.sourceVersions()
+	linearity, err := flywayLinearityOperands(captured.gateFS(), format)
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("atlas migrate status --dir: %w", err))
 	}
+	sourceVersions := linearity.sourceVersions
 	connectCtx, cancel := dbcli.ConnectContext(cmd.Context(), dbcli.DefaultConnectTimeout)
 	defer cancel()
 	conn, err := dbschema.ConnectToServer(connectCtx, opts.url)
@@ -234,12 +236,25 @@ func runAtlasMigrateStatus(
 		// refuses a history it would read past, as apply and down do.
 		RevisionsSchema:    opts.revisionsSchema,
 		RevisionVersions:   sourceVersions,
+		RepeatableVersions: linearity.repeatableVersions,
+		Identity:           identity,
 		Repeatables:        readsRepeatables,
 		NoRepeatableRecord: opts.noRepeatableRecord,
 		StringLinearity:    true,
 	})
 	if err != nil {
 		return cmdutil.Fail(cmd, remapAtlasExactIdentityError(atlasRepeatablesHint(err), sourceVersions))
+	}
+	// A history an apply of this directory refuses is not up to date, so the
+	// status names the refusal instead of a state.
+	if err := checkFlywayBaselineHistory(linearity.baseline, migrator.ExecOrderLinear, atlasmigrate.ApplyPlan{
+		Status:    result.Status,
+		Revisions: result.AppliedRevisions,
+	}); err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	if result.HistoryError != nil {
+		return cmdutil.Fail(cmd, remapAtlasExactIdentityError(result.HistoryError, sourceVersions))
 	}
 	reportOpts := atlasreport.MigrateStatusOptions{
 		Driver:           conn.Info().Dialect,

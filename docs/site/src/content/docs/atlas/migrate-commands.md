@@ -1122,6 +1122,34 @@ panic. See
 [`stokaro/ptah#742`](https://github.com/stokaro/ptah/issues/742) and
 [`stokaro/ptah#1098`](https://github.com/stokaro/ptah/issues/1098).
 
+#### The history of a directory applied in place
+
+`migrate apply`, `status` and `set` read a history that the Atlas community
+binary recorded from the same directory, in every layout. That binary records the
+hash of each file from the `atlas.sum` of the source directory. Ptah accepts that
+hash and leaves the row as it is.
+
+A row that Ptah writes holds the SHA-256 checksum of the up SQL, as the source
+file writes it. A header or a semicolon that the conversion adds is not part of
+the checksum.
+
+Both commands refuse a file that changed after it ran, and print the statements
+that accept the present files:
+
+```text
+Error: migration 1 checksum mismatch: stored c2de…03c1, current fa19…026f; the file is not the one that was applied. Restore that file, or, if the present one describes what ran, record its checksum and run the command again:
+UPDATE "atlas_schema_revisions" SET hash = 'fa19…026f' WHERE version = '1';
+```
+
+Restore the file first. Run the statements only when the present file describes
+what the database ran, for example after a change of a comment.
+
+`migrate import` writes a new `atlas.sum`, so a history that the community binary
+recorded from the source directory does not match the imported one. The statements
+are the way to go on there too. A history that Ptah recorded goes on without them,
+unless the import completes a statement: a Goose `StatementBegin` block whose text
+ends in no semicolon gets one.
+
 ### Goose directive parsing
 
 Goose directives are parsed as a state machine, not filtered line by line. A

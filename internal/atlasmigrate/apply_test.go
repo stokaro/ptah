@@ -365,7 +365,7 @@ func TestPrepareApplyExecute_DryRunRejectsChecksumMismatch(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 
 	result, err := dryRunPlan.Execute(ctx)
-	c.Assert(err, qt.ErrorMatches, `error applying migrations: migration 1 checksum mismatch:.*`)
+	c.Assert(err, qt.ErrorMatches, `(?s)error applying migrations: migration 1 checksum mismatch:.*`)
 	c.Assert(result.Applied, qt.IsFalse)
 	c.Assert(result.ApplyError, qt.IsNotNil)
 	c.Assert(sqliteAtlasRevisionVersions(c, conn), qt.DeepEquals, []string{"1"})

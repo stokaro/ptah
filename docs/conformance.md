@@ -554,8 +554,16 @@ computation that replays the directory — `migrate lint`, `migrate diff`'s
 desired state, a rollback's down file — assumes it was not. Reporting nothing
 there is reporting a history that is not the one that ran.
 
-The escape hatch is `ptah migrations repair --version <version> --force`, which
-rewrites the recorded revision to match the file as it now stands. Run it for
+`migrate status` refuses such a directory with the same message, because a report
+of `OK` would hide what the next `migrate apply` answers.
+
+The message prints the way out: one `UPDATE` of the `hash` column for every row
+that does not match, to run where the present file describes what the database
+ran. They work for a directory in every layout.
+
+For an Atlas directory, `ptah migrations repair --revision-format atlas --version
+<version> --force` writes the same values. It reads Ptah and Atlas directories
+only, so it is not a way out for a directory of another tool. Run it for
 the edited version **and for every version applied after it**: an `atlas.sum`
 entry is a running hash over the preceding files, so editing one file changes
 the recorded hash of every file below it. Measured on the two-migration fixture
