@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"time"
 
 	"ptah.run/core/platform"
 	"ptah.run/dbschema"
@@ -26,6 +27,10 @@ import (
 // database when they asked not to would make a suite pass or fail on the order
 // two of them happened to reach a table.
 var ErrNoIsolation = errors.New("this dialect has no per-case database isolation")
+
+// abandonedDropTimeout bounds the removal of a database that was created but
+// not handed to a caller.
+const abandonedDropTimeout = 30 * time.Second
 
 // Scratch is one disposable database and the means to remove it.
 type Scratch struct {
@@ -179,9 +184,13 @@ func provisionServerDatabase(ctx context.Context, baseURL string) (*Scratch, err
 		err = confirmDatabase(ctx, scratchURL, name)
 	}
 	if err != nil {
+		// The caller gets no Scratch to close, so the database is removed here,
+		// also when the check failed because ctx was canceled.
+		dropCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), abandonedDropTimeout)
+		defer cancel()
 		return nil, errors.Join(
 			fmt.Errorf("address the scratch database %q: %w", name, err),
-			dropDatabase(ctx, baseURL, name),
+			dropDatabase(dropCtx, baseURL, name),
 		)
 	}
 	return &Scratch{url: scratchURL, dropFrom: baseURL, name: name}, nil
