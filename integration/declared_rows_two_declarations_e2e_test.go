@@ -133,7 +133,7 @@ func TestTwoRowDeclarationsOfOneTable_FailurePathE2E(t *testing.T) {
 	run := runTwoDeclarations(c, root, "schema", "apply", "--root-dir", ".", "--db-url", url, "--auto-approve")
 
 	c.Assert(run.ExitCode, qt.Not(qt.Equals), 0)
-	c.Assert(run.Stderr, qt.Contains, "compare declared rows of regions from a.yaml, b.yaml: datadiff: desired rows 1 and 2 both declare the key code=b")
+	c.Assert(run.Stderr, qt.Contains, "compare declared rows of regions from a.yaml, b.yaml: datadiff: desired rows 2 and 3 both declare the key code=b")
 	inspect := runTwoDeclarations(c, root, "schema", "inspect", "--db-url", url, "--format", "sql")
 	c.Assert(inspect.Stdout, qt.Not(qt.Contains), "regions")
 }

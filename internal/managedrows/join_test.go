@@ -56,14 +56,41 @@ func TestJoin_HappyPath(t *testing.T) {
 			want: []joined{{Schema: "public", Table: "regions", Codes: []any{"a", "b"}, Sources: []string{"a.yaml", "b.yaml"}}},
 		},
 		{
-			name:  "a bare name that finds the only live table of that name",
+			name:  "a bare name is in the default schema, not in the only schema that has the table yet",
 			names: postgresNames,
 			live:  &catalog.Database{Tables: []catalog.Table{{Schema: "app", Name: "regions"}}},
 			sets: []managedrows.Set{
 				declaredSet("", "regions", "a.yaml", "a"),
 				declaredSet("app", "regions", "b.yaml", "b"),
 			},
+			want: []joined{
+				{Table: "regions", Codes: []any{"a"}, Sources: []string{"a.yaml"}},
+				{Schema: "app", Table: "regions", Codes: []any{"b"}, Sources: []string{"b.yaml"}},
+			},
+		},
+		{
+			name:  "a bare name finds the only live table of that name where no default schema is known",
+			names: identifier.Semantics{},
+			live:  &catalog.Database{Tables: []catalog.Table{{Schema: "app", Name: "regions"}}},
+			sets: []managedrows.Set{
+				declaredSet("", "regions", "a.yaml", "a"),
+				declaredSet("app", "regions", "b.yaml", "b"),
+			},
 			want: []joined{{Schema: "app", Table: "regions", Codes: []any{"a", "b"}, Sources: []string{"a.yaml", "b.yaml"}}},
+		},
+		{
+			name:  "a bare name is the first table of that name on the search path",
+			names: identifier.Semantics{DefaultSchema: "app", SearchPath: []string{"app", "public"}},
+			live:  &catalog.Database{Tables: []catalog.Table{{Schema: "public", Name: "regions"}, {Schema: "crm", Name: "regions"}}},
+			sets: []managedrows.Set{
+				declaredSet("", "regions", "a.yaml", "a"),
+				declaredSet("public", "regions", "b.yaml", "b"),
+				declaredSet("app", "regions", "c.yaml", "c"),
+			},
+			want: []joined{
+				{Schema: "public", Table: "regions", Codes: []any{"a", "b"}, Sources: []string{"a.yaml", "b.yaml"}},
+				{Schema: "app", Table: "regions", Codes: []any{"c"}, Sources: []string{"c.yaml"}},
+			},
 		},
 		{
 			name:  "one table in two schemas",

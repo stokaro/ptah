@@ -109,7 +109,8 @@ type DataDiff struct {
 //     so columns that exist only in the live row never trigger an update.
 //
 // Two desired rows that share a composite key are an error naming both by their
-// index in desired, because only one of them could be written. If two live rows
+// position in desired, counted from 1, because only one of them could be
+// written. If two live rows
 // share one, the later one in input order wins; keys should be chosen so this
 // does not occur.
 func Compute(schema, table string, keys []string, desired, live []Row) (*DataDiff, error) {
@@ -200,15 +201,16 @@ func indexByKey(keys []string, rows []Row, side string, comparison columnCompari
 	for i, row := range rows {
 		k, err := keyString(keys, row, comparison)
 		if err != nil {
-			return nil, fmt.Errorf("datadiff: %s row %d: %w", side, i, err)
+			return nil, fmt.Errorf("datadiff: %s row %d: %w", side, i+1, err)
 		}
 		out[k] = row
 	}
 	return out, nil
 }
 
-// duplicateKeyError names the first two of rows that carry one key. rows holds
-// such a pair, and every row carries every key column.
+// duplicateKeyError names the first two of rows that carry one key, counted
+// from 1 as a reader of the row file counts them. rows holds such a pair, and
+// every row carries every key column.
 func duplicateKeyError(keys []string, rows []Row, comparison columnComparison) error {
 	first := make(map[string]int, len(rows))
 	for i, row := range rows {
@@ -221,7 +223,7 @@ func duplicateKeyError(keys []string, rows []Row, comparison columnComparison) e
 			for _, key := range keys {
 				values = append(values, fmt.Sprintf("%s=%v", key, row[key]))
 			}
-			return fmt.Errorf("datadiff: desired rows %d and %d both declare the key %s", j, i, strings.Join(values, ", "))
+			return fmt.Errorf("datadiff: desired rows %d and %d both declare the key %s", j+1, i+1, strings.Join(values, ", "))
 		}
 		first[k] = i
 	}

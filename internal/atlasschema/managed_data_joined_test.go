@@ -53,5 +53,5 @@ func TestPreparePlanFile_TwoDeclarationsOfOneRow_FailurePath(t *testing.T) {
 		Desired: splitRegionsSchema(regionRow("NO", "Norway", 1), regionRow("NO", "Norge", 1)),
 		Runtime: must.Must(builtin.New())})
 
-	c.Assert(err, qt.ErrorMatches, `(?s).*regions\.yaml, more-regions\.yaml: datadiff: desired rows 0 and 1 both declare the key code=NO`)
+	c.Assert(err, qt.ErrorMatches, `(?s).*regions\.yaml, more-regions\.yaml: datadiff: desired rows 1 and 2 both declare the key code=NO`)
 }

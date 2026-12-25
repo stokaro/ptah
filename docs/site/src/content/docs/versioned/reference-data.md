@@ -89,7 +89,8 @@ both files.
 Add an optional `schema="..."` to target a table in a non-default schema; both
 the live-row read and the generated DML are then schema-qualified (for
 PostgreSQL, `"reference"."countries"`). Omit it to use the connection's default
-schema.
+schema. A name without a schema and one with another schema are two tables, and
+their rows are never joined.
 
 ## Generating a data migration
 
