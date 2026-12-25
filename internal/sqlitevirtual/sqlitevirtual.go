@@ -322,10 +322,11 @@ type Policy struct {
 // skipSet is this policy in the vocabulary the callers filter with, so the
 // prediction and the filtering cannot disagree about what a skip removes.
 //
-// [planext.ChangeKind] has a fourth member, `drop_enum`, and it is
-// deliberately absent: SQLite has no enum type, nothing in a SQLite diff
-// populates EnumsRemoved, and this gate reads no enum field. The census in
-// TestDiffPolicySkipKindsAreClassified fails if a fifth kind appears without
+// [planext.ChangeKind] has two more members, `drop_enum` and `drop_schema`,
+// and they are deliberately absent: SQLite has no enum type and no schema a
+// plan drops, nothing in a SQLite diff populates EnumsRemoved or
+// SchemasRemoved, and this gate reads neither. The census in
+// TestDiffPolicySkipKindsAreClassified fails if another kind appears without
 // being placed on one side of that line.
 func (p Policy) skipSet() diffpolicy.SkipSet {
 	var kinds []planext.ChangeKind

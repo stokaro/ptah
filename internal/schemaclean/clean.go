@@ -110,6 +110,9 @@ type Object struct {
 	Parameters   string
 	Implicit     bool
 	Command      string
+	// ReferencedSchema is the database a foreign key of a whole server's
+	// cleanup references; see [dbreset.CleanupObject.ReferencedSchema].
+	ReferencedSchema string
 }
 
 // SnapshotWithinWriterScope returns the reader snapshot restricted where the
@@ -1196,6 +1199,8 @@ func planObjects(listed []dbreset.CleanupObject, dialect string) ([]Object, erro
 			SelectorName: found.SelectorName,
 			Implicit:     found.Implicit,
 			Command:      found.Statement,
+
+			ReferencedSchema: found.ReferencedSchema,
 		})
 	}
 	return objects, nil

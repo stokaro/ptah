@@ -368,8 +368,8 @@ is rendered, so nothing the guard is warning about can happen.
 `drop_column` and `drop_index` are read the same way. A removed column makes the
 SQLite planner rebuild the table, and a removed index is a `DROP INDEX` against
 a table Ptah cannot classify; a project that skips either one deletes that
-statement again, so neither is counted. `drop_enum` is not read at all, because
-SQLite has no enum type.
+statement again, so neither is counted. `drop_enum` and `drop_schema` are not
+read at all, because SQLite has no enum type and no schema a plan drops.
 
 Measured on an `fts4` database built by a system SQLite that has the module,
 with a desired state naming only the ordinary table:

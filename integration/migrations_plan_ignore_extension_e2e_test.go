@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -273,4 +274,87 @@ func driftFindingCategories(c *qt.C, report string) []string {
 		categories = append(categories, finding.Category)
 	}
 	return categories
+}
+
+// TestIgnoreExtensionVariableListE2E writes two extensions in
+// PTAH_IGNORE_EXTENSION, on the verbs that read it. Read as one name, the list
+// protected neither, and `migrations plan` dropped both (stokaro/ptah#8405).
+func TestIgnoreExtensionVariableListE2E(t *testing.T) {
+	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	t.Cleanup(cancel)
+
+	adminDB, err := sql.Open("pgx", dbURL)
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { adminDB.Close() })
+
+	databaseName := fmt.Sprintf("ptah_ignore_ext_list_e2e_%d", time.Now().UnixNano())
+	createE2EDatabase(c, ctx, adminDB, databaseName)
+	t.Cleanup(func() { dropE2EDatabase(c, context.Background(), adminDB, databaseName) })
+	scopedURL := replaceDatabaseName(c, dbURL, databaseName)
+
+	targetDB, err := sql.Open("pgx", scopedURL)
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { targetDB.Close() })
+	execExitCodeSQL(c, ctx, targetDB, `CREATE EXTENSION IF NOT EXISTS pg_trgm`)
+	execExitCodeSQL(c, ctx, targetDB, `CREATE EXTENSION IF NOT EXISTS citext`)
+
+	workDir := c.TempDir()
+	root := filepath.Join(workDir, "entities")
+	c.Assert(os.MkdirAll(root, 0o750), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, "schema.go"), []byte(ignoreExtensionEntities), 0o600), qt.IsNil)
+
+	run := func(c *qt.C, variable string, args ...string) clirun.Result {
+		c.Helper()
+		return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: workDir, Env: withVariables(variable)},
+			append(args, "--db-url", scopedURL, "--root-dir", root)...)
+	}
+
+	t.Run("plan leaves both extensions", func(t *testing.T) {
+		c := qt.New(t)
+
+		got := run(c, "PTAH_IGNORE_EXTENSION=pg_trgm,citext", "migrations", "plan")
+
+		c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", got.Stderr))
+		c.Assert(got.Stdout, qt.Not(qt.Contains), "DROP EXTENSION")
+		c.Assert(got.Stdout, qt.Contains, `CREATE TABLE "public"."notes"`)
+	})
+
+	t.Run("generate writes no drop", func(t *testing.T) {
+		c := qt.New(t)
+		migrations := filepath.Join(c.TempDir(), "migrations")
+
+		got := run(c, "PTAH_IGNORE_EXTENSION=pg_trgm, citext",
+			"migrations", "generate", "--migrations-dir", migrations)
+
+		c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", got.Stderr))
+		c.Assert(readGeneratedUpMigrations(c, migrations), qt.Not(qt.Contains), "DROP EXTENSION")
+	})
+
+	t.Run("generate refuses an empty list", func(t *testing.T) {
+		c := qt.New(t)
+		migrations := filepath.Join(c.TempDir(), "migrations")
+
+		got := run(c, "PTAH_IGNORE_EXTENSION=", "migrations", "generate", "--migrations-dir", migrations)
+
+		c.Assert(got.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s", got.Stdout))
+		c.Assert(got.Stderr, qt.Contains, "PTAH_IGNORE_EXTENSION is set but empty")
+	})
+}
+
+// readGeneratedUpMigrations returns the text of every up migration in dir,
+// which must hold at least one.
+func readGeneratedUpMigrations(c *qt.C, dir string) string {
+	c.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.up.sql"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(len(files) > 0, qt.IsTrue)
+	var text strings.Builder
+	for _, file := range files {
+		body, err := os.ReadFile(file)
+		c.Assert(err, qt.IsNil)
+		text.Write(body)
+	}
+	return text.String()
 }

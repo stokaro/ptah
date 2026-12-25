@@ -19,7 +19,8 @@ type ChangeKind string
 const (
 	// DropTable skips dropping tables that exist in the database but not in the
 	// target schema. Dependent object removals (indexes, constraints, triggers,
-	// RLS policies, grants) for a kept table are skipped with it.
+	// RLS policies, grants) for a kept table are skipped with it, and so is the
+	// drop of the schema that holds it.
 	DropTable ChangeKind = "drop_table"
 	// DropColumn skips dropping columns from tables that exist in both schemas.
 	DropColumn ChangeKind = "drop_column"
@@ -29,6 +30,10 @@ const (
 	// DropEnum skips dropping enum types that exist in the database but not in
 	// the target schema.
 	DropEnum ChangeKind = "drop_enum"
+	// DropSchema skips dropping schemas, the databases of a MySQL or MariaDB
+	// server among them, that exist in the database but not in the target
+	// schema. Everything inside a kept schema stays with it.
+	DropSchema ChangeKind = "drop_schema"
 )
 
 // StatementStyle selects how a plan spells what its statements carry beyond

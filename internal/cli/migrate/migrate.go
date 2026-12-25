@@ -21,6 +21,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
+	"ptah.run/engine"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/backslashmode"
@@ -230,11 +231,7 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	if err != nil {
 		return err
 	}
-	exclude, excludeSources, err := dbcli.EffectiveExclude(cmd, excludeFlag, opts.exclude, projectCfg, runtime.Selections())
-	if err != nil {
-		return err
-	}
-	selection, err := newPlanSelection(runtime, exclude, excludeSources, opts.include)
+	selection, err := resolvePlanSelection(cmd, opts, projectCfg, runtime)
 	if err != nil {
 		return err
 	}
@@ -458,9 +455,35 @@ type planSelection struct {
 	inclusion      atlasschema.Inclusion
 }
 
+// resolvePlanSelection reads the exclude and include selectors of the run: the
+// flags and the project's lists together, resolved under runtime.
+func resolvePlanSelection(
+	cmd *cobra.Command,
+	opts *options,
+	projectCfg projectconfig.Config,
+	runtime *engine.Runtime,
+) (planSelection, error) {
+	exclude, excludeSources, err := dbcli.EffectiveExclude(cmd, excludeFlag, opts.exclude, projectCfg, runtime.Selections())
+	if err != nil {
+		return planSelection{}, err
+	}
+	include, includeSource, err := dbcli.EffectiveInclude(cmd, includeFlag, opts.include, projectCfg, runtime.Selections())
+	if err != nil {
+		return planSelection{}, err
+	}
+	return newPlanSelection(runtime, exclude, excludeSources, include, includeSource)
+}
+
 // newPlanSelection resolves the exclude and include selectors, so a malformed
-// one is refused before the target is connected.
-func newPlanSelection(runtime any, exclude []string, excludeSources atlasfilter.ExcludeSources, include []string) (planSelection, error) {
+// one is refused before the target is connected. includeSource names the project
+// list behind include, and is empty for --include.
+func newPlanSelection(
+	runtime any,
+	exclude []string,
+	excludeSources atlasfilter.ExcludeSources,
+	include []string,
+	includeSource string,
+) (planSelection, error) {
 	exclusion, err := atlasfilter.NewExclusion(runtime, exclude)
 	if err != nil {
 		return planSelection{}, fmt.Errorf("invalid --%s: %w", excludeFlag, err)
@@ -469,7 +492,7 @@ func newPlanSelection(runtime any, exclude []string, excludeSources atlasfilter.
 	if err != nil {
 		return planSelection{}, fmt.Errorf("invalid --%s: %w", includeFlag, err)
 	}
-	return planSelection{exclusion: exclusion, excludeSources: excludeSources, inclusion: inclusion}, nil
+	return planSelection{exclusion: exclusion, excludeSources: excludeSources, inclusion: inclusion.WrittenAs(includeSource)}, nil
 }
 
 func countRenderedStatements(sql string) int {

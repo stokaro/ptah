@@ -267,5 +267,10 @@ func rejectCompositeSchemaMarkers(cfg *Config) error {
 			return err
 		}
 	}
+	for _, value := range cfg.Include {
+		if err := rejectCompositeSchemaMarker(value, "env include"); err != nil {
+			return err
+		}
+	}
 	return nil
 }

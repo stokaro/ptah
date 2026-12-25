@@ -25,6 +25,7 @@ import (
 	"ptah.run/internal/migrationstate"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
+	"ptah.run/migration/diffpolicy"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/schemadiff"
 	"ptah.run/migration/shadow"
@@ -436,6 +437,7 @@ func PlanMigration(ctx context.Context, opts GenerateMigrationOptions) (*Migrati
 	if ownedConnection {
 		defer dbschema.CloseAndWarn(conn)
 	}
+	opts.DiffPolicy = withDialectDiffPolicy(ctx, opts.DiffPolicy, conn.Info().Dialect)
 	// `migrations plan` reads its states through the same call, so it prints
 	// the statements this plan writes.
 	states, err := migrationstate.Read(ctx, conn, desired, migrationstate.Request{
@@ -479,6 +481,9 @@ func PlanMigration(ctx context.Context, opts GenerateMigrationOptions) (*Migrati
 	info := conn.Info()
 	diff, _, err := compareForPlan(ctx, conn, desired, dbSchema, opts)
 	if err != nil {
+		return nil, err
+	}
+	if err := reviewOtherDialectBlocks(ctx, opts, diff, info); err != nil {
 		return nil, err
 	}
 
@@ -580,8 +585,10 @@ func compareForPlan(
 		return nil, schemadiff.Diagnostics{}, fmt.Errorf("error comparing generated and database schemas: %w", err)
 	}
 	// A migration file is run later, so a drop the selection blocked is
-	// refused here rather than left out of a file that would not converge.
-	if err := schemaremoval.RefuseBlocked(diff); err != nil {
+	// refused here rather than left out of a file that would not converge. A
+	// database the diff policy keeps has no drop to block.
+	planned, _ := diffpolicy.ApplyForDialect(diff, diffpolicy.NewSkipSet(opts.DiffPolicy.SkipChangeKinds...), conn.Info().Dialect)
+	if err := schemaremoval.RefuseBlocked(planned); err != nil {
 		return nil, schemadiff.Diagnostics{}, fmt.Errorf("error comparing generated and database schemas: %w", err)
 	}
 	if err := opts.reportUndecided(undecided); err != nil {

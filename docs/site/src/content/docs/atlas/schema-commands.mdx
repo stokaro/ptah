@@ -1295,6 +1295,10 @@ them:
   schema records with `ptah:not-described schema` is left alone. One that
   holds an object the selection leaves out is not dropped: `schema apply`
   refuses the run and names the object, and `schema diff` prints a warning.
+  [`diff.skip.drop_schema`](../project-config/#diffskip) keeps every such
+  database with everything in it, and `drop_table` keeps each one that holds a
+  table. A database the policy keeps refuses no run for what the selection
+  leaves out of it.
 - The server's own databases, such as `mysql` and `sys`, are never planned.
 
 `--schema` limits the run to the databases it names. Use it to apply a file
@@ -1399,7 +1403,7 @@ there. A later file that only `ALTER`s what an earlier file created declares
 nothing and neither refuses nor contributes.
 
 With `--env`, Ptah can read `env.url`, `env.src`, `env.schema.src`, `env.dev`,
-`env.exclude`, `env.schema.mode`, `format.schema.apply`, and supported `diff`
+`env.include`, `env.exclude`, `env.schema.mode`, `format.schema.apply`, and supported `diff`
 policy from the selected `atlas.hcl` environment, including local variable
 defaults, locals, `getenv`, `file`, `fileset`, `format`, `jsondecode`,
 `jsonencode`, and
@@ -1623,16 +1627,16 @@ objects are ignored rather than dropped.
 
 Disabled `schema.mode` values are mapped to the same resource-exclusion system
 for object kinds represented in Ptah's schema IR. `diff.skip.drop_table`,
-`drop_column` and `drop_index` remove those drops from the plan, which opens
-with a `-- SKIP: ...` comment for each; see
+`drop_column`, `drop_index` and `drop_schema` remove those drops from the
+plan, which opens with a `-- SKIP: ...` comment for each; see
 [`diff.skip`](../project-config/#diffskip). For non-dry-run PostgreSQL
 `schema apply` plans that actually emit a `CONCURRENTLY` index statement,
 `--tx-mode none` is required: `diff.concurrent_index.create = true` for
 `CREATE [UNIQUE] INDEX CONCURRENTLY`, and `diff.concurrent_index.drop = true`
 for `DROP INDEX CONCURRENTLY`. PostgreSQL rejects either inside a transaction
-block. `diff.skip.drop_schema` is
-accepted and type-checked, but changes no plan: Ptah's schema diff has no
-removed-schema list, so there is no `DROP SCHEMA` for the suppression to omit.
+block. `diff.skip.drop_schema` keeps every database a
+[whole MySQL or MariaDB server](#a-whole-mysql-or-mariadb-server) comparison
+would drop, with everything in it.
 
 ### How a column type is compared
 
@@ -2072,8 +2076,8 @@ required `--dev-url` dev database, or one `env://<attribute>` reference (`src`,
 
 All URLs of one flag must be one source kind. The SQL dialect is pinned by
 `--dev-url` first, then by `--from` and `--to` database URLs. With `--env`,
-Ptah can read `env.schema.src`, `env.dev`, `env.exclude`, `env.schema.mode`,
-`format.schema.diff`, and supported `diff` policy from `atlas.hcl`.
+Ptah can read `env.schema.src`, `env.dev`, `env.include`, `env.exclude`,
+`env.schema.mode`, `format.schema.diff`, and supported `diff` policy from `atlas.hcl`.
 
 A side that is a schema file, a schema directory or a migration directory needs
 `--dev-url`, as on Atlas, and without one the diff is refused before any
@@ -2348,6 +2352,19 @@ MySQL or MariaDB server started with `lower_case_table_names` 1 or 2, a
 selector meets a name in any letter case the server lowers, as the server reads
 it.
 
+The selected env's `schemas` list limits what the cleanup drops, as it limits
+what the other schema verbs read. When the URL selects a schema the list leaves
+out, the run is refused before anything is dropped, a dry run included: name a
+listed schema in the URL, for example with `search_path=app` on PostgreSQL, or
+add the URL's schema to the list. A cleanup drops the objects of one schema, so
+when the list names others too, a warning on stderr names the ones left
+unchanged. On a whole MySQL or MariaDB server, described next, the listed
+databases alone are dropped, and a foreign key that a database outside the list
+keeps into a listed one is refused. The Atlas community binary does not apply the
+list to `schema clean`, so this is
+[stricter than it](../retained-divergences/#schema-clean-applies-the-env-schema-list).
+`PTAH_ATLAS_IGNORE_ENV_SCHEMAS=1` drops the list here as it does elsewhere.
+
 A `--url` that names no MySQL or MariaDB database is the whole server. The
 cleanup drops every user database there and keeps the server's own databases,
 such as `mysql` and `sys`. Because the server may be shared, that cleanup is
@@ -2355,7 +2372,8 @@ refused, dry run included, unless
 [`PTAH_ALLOW_SERVER_CLEAN=1`](../../reference/extension-variables/#ptah_allow_server_clean)
 is set; the refusal lists the databases. The community binary drops them without
 asking. A foreign key from one database
-into another is dropped first. The community binary v1.3.0 drops the databases
+into another is dropped first. An env's `schemas` list narrows this cleanup to
+the databases it names. The community binary v1.3.0 drops the databases
 in name order instead, and stops with MySQL error 3730 when a database another
 one references comes first, measured on MySQL 8.4.11. `--include` and `--exclude` are refused at that
 scope, because a selector the command ignored would drop what it named; name a

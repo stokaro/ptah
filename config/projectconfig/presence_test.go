@@ -167,10 +167,12 @@ env "prod" {
 	c.Assert(cfg.SchemaSources, qt.HasLen, 0)
 	c.Assert(cfg.Exclude, qt.HasLen, 0)
 	c.Assert(cfg.Migration.Dir, qt.Equals, "")
-	c.Assert(cfg.Migration.Format, qt.Equals, "atlas")
+	// atlas.hcl writes neither layout, so ptah.yaml's stay in effect
+	// (stokaro/ptah#8413).
+	c.Assert(cfg.Migration.Format, qt.Equals, "ptah")
 	c.Assert(cfg.Migration.RevisionsSchema, qt.Equals, "")
 	c.Assert(cfg.Migration.RevisionsTable, qt.Equals, "schema_migrations")
-	c.Assert(cfg.Migration.RevisionFormat, qt.Equals, "atlas")
+	c.Assert(cfg.Migration.RevisionFormat, qt.Equals, "ptah")
 	c.Assert(cfg.Migration.LockTimeout, qt.Equals, "")
 	c.Assert(cfg.Migration.ExecOrder, qt.Equals, "")
 	c.Assert(cfg.Migration.TxMode, qt.Equals, "")
@@ -577,4 +579,95 @@ func TestMergeClonesEveryCollection(t *testing.T) {
 	)
 	c.Assert(merged.ExternalSchema.Program, qt.DeepEquals, []string{"base-loader"})
 	c.Assert(merged.ExternalSchema.Env, qt.DeepEquals, []string{"MODE=override"})
+}
+
+// TestMerge_AtlasMigrationBlockDefaults holds the two layouts a migration block
+// implies to a value the other file writes (stokaro/ptah#8413). ptah.yaml is
+// the only place revision_format can be written, and a run that lost it read
+// an empty history and applied every migration again.
+func TestMerge_AtlasMigrationBlockDefaults(t *testing.T) {
+	const block = "env \"prod\" {\n  migration {\n    exec_order = \"LINEAR\"\n  }\n}\n"
+	tests := []struct {
+		name               string
+		ptah               string
+		atlas              string
+		wantFormat         string
+		wantRevisionFormat string
+	}{
+		{
+			name:               "ptah.yaml writes both",
+			ptah:               "migration:\n  format: ptah\n  revision_format: ptah\n",
+			atlas:              block,
+			wantFormat:         "ptah",
+			wantRevisionFormat: "ptah",
+		},
+		{
+			name:               "the ptah.yaml env writes both",
+			ptah:               "env:\n  prod:\n    migration:\n      format: ptah\n      revision_format: ptah\n",
+			atlas:              block,
+			wantFormat:         "ptah",
+			wantRevisionFormat: "ptah",
+		},
+		{
+			name:               "ptah.yaml writes neither",
+			ptah:               "migration:\n  dir: migrations\n",
+			atlas:              block,
+			wantFormat:         "atlas",
+			wantRevisionFormat: "atlas",
+		},
+		{
+			name:               "an empty value names no layout",
+			ptah:               "migration:\n  format: \"\"\n  revision_format: \"\"\n",
+			atlas:              block,
+			wantFormat:         "atlas",
+			wantRevisionFormat: "atlas",
+		},
+		{
+			name:               "atlas.hcl writes its format",
+			ptah:               "migration:\n  format: ptah\n  revision_format: ptah\n",
+			atlas:              "env \"prod\" {\n  migration {\n    format = goose\n  }\n}\n",
+			wantFormat:         "goose",
+			wantRevisionFormat: "ptah",
+		},
+		{
+			name:               "no migration block",
+			ptah:               "url: sqlite://x.db\n",
+			atlas:              "env \"prod\" {\n}\n",
+			wantFormat:         "",
+			wantRevisionFormat: "",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			base, err := projectconfig.ParsePtah([]byte(test.ptah), "ptah.yaml", "prod")
+			c.Assert(err, qt.IsNil)
+			override, err := projectconfig.ParseAtlas([]byte(test.atlas), "atlas.hcl", "prod")
+			c.Assert(err, qt.IsNil)
+
+			cfg := projectconfig.Merge(base, override)
+
+			c.Assert(cfg.Migration.Format, qt.Equals, test.wantFormat)
+			c.Assert(cfg.Migration.RevisionFormat, qt.Equals, test.wantRevisionFormat)
+		})
+	}
+}
+
+// TestMerge_AtlasMigrationBlockDefaultSurvivesACopy keeps the default a default
+// through the merges a command makes before ptah.yaml is applied: a config
+// copied over an empty one still gives way to a written value.
+func TestMerge_AtlasMigrationBlockDefaultSurvivesACopy(t *testing.T) {
+	c := qt.New(t)
+	atlas, err := projectconfig.ParseAtlas([]byte("env \"prod\" {\n  migration {\n  }\n}\n"), "atlas.hcl", "prod")
+	c.Assert(err, qt.IsNil)
+	copied := projectconfig.Merge(projectconfig.Config{}, atlas)
+	written := projectconfig.Config{Migration: projectconfig.MigrationConfig{RevisionFormat: "ptah"}}
+
+	cfg := projectconfig.Merge(written, copied)
+
+	c.Assert(copied.StringValue(projectconfig.StringMigrationRevisionFormat), qt.DeepEquals,
+		projectconfig.Value[string]{Value: "atlas", Present: true})
+	c.Assert(cfg.Migration.RevisionFormat, qt.Equals, "ptah")
+	c.Assert(cfg.Migration.Format, qt.Equals, "atlas")
 }

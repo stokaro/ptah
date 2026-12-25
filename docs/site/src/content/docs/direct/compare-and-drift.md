@@ -345,9 +345,9 @@ ptah schema drift --root-dir ./models --db-url "$DATABASE_URL" \
   --ignore-extension pg_trgm
 ```
 
-The same flag is on `ptah schema compare`, `ptah migrations plan` and
-`ptah migrations generate`, and the list can live in `ptah.yaml` instead, which
-is where it belongs when every invocation would repeat it:
+`schema compare`, `apply`, `plan`, `diff` and `migrations plan` and `generate`
+take the same flag. The list can also live in `ptah.yaml`, which every comparing
+command reads:
 
 ```yaml
 ignore_extensions:
