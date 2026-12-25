@@ -44,7 +44,7 @@ type violatingRows struct {
 // readForeignKeyViolations checks the foreign keys of schema: of the tables
 // that reference parent, or of every table when parent is empty.
 func readForeignKeyViolations(ctx context.Context, q dbreset.Querier, schema, parent string) (foreignKeyViolations, error) {
-	found := foreignKeyViolations{rows: map[violatedKey]violatingRows{}, unchecked: map[string]string{}}
+	found := foreignKeyViolations{rows: make(map[violatedKey]violatingRows), unchecked: make(map[string]string)}
 	// #nosec G202 -- the schema is an identifier quoted by sqlident.
 	children, err := queryStrings(ctx, q, `SELECT DISTINCT m.name
 		FROM `+sqlident.Quote(platform.SQLite, schema)+`.sqlite_schema AS m

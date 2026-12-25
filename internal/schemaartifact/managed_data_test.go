@@ -100,7 +100,7 @@ func TestCaptureRefusesTwoDeclarationsItCannotJoin(t *testing.T) {
 	}{
 		{
 			name:    "another key",
-			second:  schemamodel.ManagedData{Table: "users", Keys: []string{"email"}, File: "b.yaml", Rows: []schemamodel.ManagedRow{}},
+			second:  schemamodel.ManagedData{Table: "users", Keys: []string{"email"}, File: "b.yaml", Rows: []schemamodel.ManagedRow{{"email": {Tag: "str", Text: "a@example.com"}}}},
 			message: `managed data for table users is declared with key id and with key email; declarations of one table must have one key`,
 		},
 		{
