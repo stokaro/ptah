@@ -33,6 +33,14 @@ var directiveRE = regexp.MustCompile(`^--\s*migrate:(up|down)(?:\s+(\S.*?))?\s*$
 // options, and that [directiveRE] passes over for its case or its blanks.
 var misspelledRE = regexp.MustCompile(`(?i)^\s*--\s*migrate\s*:\s*(up|down)(?:\s+\S+:\S+)*\s*$`)
 
+// wordRE matches a line that has the form of a directive and may name no
+// direction, such as `-- migrate:rollback` or `-- migrate:down;`. A line with a
+// blank after the colon, `-- migrate: copy the rows`, is prose.
+var wordRE = regexp.MustCompile(`(?i)^\s*--\s*migrate:\S`)
+
+// byteOrderMark may stand at the start of a file. dbmate leaves it out.
+const byteOrderMark = "\ufeff"
+
 // DirectiveOf reports the direction line opens, with the options that follow it.
 //
 // dbmate has these two directives and no other, so `-- migrate: copy the rows`
@@ -48,7 +56,7 @@ func DirectiveOf(line string) (direction Direction, options string, ok bool) {
 // HasUp reports whether content opens an up section, which is what makes a file
 // a dbmate migration.
 func HasUp(content string) bool {
-	for line := range strings.SplitSeq(content, "\n") {
+	for line := range strings.SplitSeq(strings.TrimPrefix(content, byteOrderMark), "\n") {
 		if direction, _, ok := DirectiveOf(line); ok && direction == Up {
 			return true
 		}
@@ -69,15 +77,22 @@ type Section struct {
 //
 // It refuses a file dbmate would not run: SQL above the first `-- migrate:up`,
 // which belongs to no section, and up and down sections that do not take turns.
-// A file that ends after an up section passes, and has no rollback. It also
-// refuses a line that names a direction in
-// a spelling dbmate reads as a comment, such as `-- MIGRATE:DOWN`. dbmate runs
-// the lines under it with the section above, and its author meant the opposite.
+// It also refuses a line that names a direction in a spelling dbmate reads as a
+// comment, such as `-- MIGRATE:DOWN`. dbmate runs the lines under it with the
+// section above, and its author meant the opposite.
+//
+// dbmate refuses a file that ends in an up section. Split takes it, because an
+// up section with no rollback loses nothing, unless a line of that section has
+// the form of a directive and is none, such as `-- migrate:dwon`. That line may
+// be the missing directive, and the lines under it the rollback.
 //
 // The error names the line and not the file, which the caller knows.
 func Split(content string) ([]Section, error) {
-	content = strings.TrimPrefix(content, "\ufeff")
+	content = strings.TrimPrefix(content, byteOrderMark)
 	var sections []Section
+	// unknown is the error for the first line of the open section that has the
+	// form of a directive and is none.
+	var unknown error
 	var body []string
 	// closeSection gives the section that ends here the lines read under it.
 	closeSection := func() {
@@ -92,7 +107,12 @@ func Split(content string) ([]Section, error) {
 			if match := misspelledRE.FindStringSubmatch(line); match != nil {
 				return nil, fmt.Errorf("line %d: dbmate reads %q as a comment, because it takes a directive in lower case "+
 					"at the start of a line only; write %q",
-					index+1, strings.TrimSpace(line), "-- migrate:"+strings.ToLower(match[1]))
+					index+1, strings.TrimRight(line, " \t\r"), "-- migrate:"+strings.ToLower(match[1]))
+			}
+			if unknown == nil && wordRE.MatchString(line) {
+				unknown = fmt.Errorf("line %d: dbmate has no directive %q, and no %q follows the up section, so the lines "+
+					"under it would run as part of the migration; correct the directive, or change the comment",
+					index+1, strings.TrimSpace(line), "-- migrate:down")
 			}
 			body = append(body, line)
 			continue
@@ -109,7 +129,11 @@ func Split(content string) ([]Section, error) {
 				index+1, "-- migrate:"+direction, "-- migrate:"+opposite(direction))
 		}
 		closeSection()
+		unknown = nil
 		sections = append(sections, Section{Direction: direction, NoTransaction: disablesTransaction(options)})
+	}
+	if unknown != nil && len(sections) > 0 && sections[len(sections)-1].Direction == Up {
+		return nil, unknown
 	}
 	closeSection()
 	return sections, nil

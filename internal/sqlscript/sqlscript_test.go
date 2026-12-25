@@ -128,6 +128,7 @@ func TestTerminated(t *testing.T) {
 		{name: "a comment marker inside the last string", text: "SELECT '-- one'", want: "SELECT '-- one';"},
 		{name: "only the last of two is open", text: "SELECT 1;\nSELECT 2", want: "SELECT 1;\nSELECT 2;"},
 		{name: "comments alone", text: "-- nothing to run", want: "-- nothing to run"},
+		{name: "a hash comment alone and no dialect", text: "# nothing to run\n", want: "# nothing to run\n"},
 		{name: "a batch separator", dialect: "sqlserver", text: "SELECT 1\nGO", want: "SELECT 1\nGO"},
 		{name: "a repeated batch", dialect: "sqlserver", text: "SELECT 1\ngo 2 -- twice", want: "SELECT 1\ngo 2 -- twice"},
 		{name: "a statement after a batch separator", dialect: "sqlserver", text: "SELECT 1\nGO\nSELECT 2", want: "SELECT 1\nGO\nSELECT 2;"},

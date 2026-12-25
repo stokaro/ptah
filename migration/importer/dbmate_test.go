@@ -155,12 +155,27 @@ func TestDbmateImport_SplitsAtTheDirectivesOfDbmate_FailurePath(t *testing.T) {
 		{
 			name:    "an indented directive with an option",
 			source:  "-- migrate:up\nCREATE TABLE t (id int);\n  -- migrate:down transaction:false\nDROP TABLE t;\n",
-			wantErr: `dbmate migration "1_t.sql" line 3: dbmate reads "-- migrate:down transaction:false" as a comment, .*`,
+			wantErr: `dbmate migration "1_t.sql" line 3: dbmate reads "  -- migrate:down transaction:false" as a comment, .*`,
 		},
 		{
 			name:    "a blank before the direction",
 			source:  "-- migrate:up\nCREATE TABLE t (id int);\n-- migrate: down\nDROP TABLE t;\n",
 			wantErr: `dbmate migration "1_t.sql" line 3: dbmate reads "-- migrate: down" as a comment, .*`,
+		},
+		{
+			name:    "a semicolon after the down directive",
+			source:  "-- migrate:up\nCREATE TABLE t (id int);\n-- migrate:down;\nDROP TABLE t;\n",
+			wantErr: `dbmate migration "1_t.sql" line 3: dbmate has no directive "-- migrate:down;", .*`,
+		},
+		{
+			name:    "a misspelled down directive",
+			source:  "-- migrate:up\nCREATE TABLE t (id int);\n-- migrate:dwon\nDROP TABLE t;\n",
+			wantErr: `dbmate migration "1_t.sql" line 3: dbmate has no directive "-- migrate:dwon", .*`,
+		},
+		{
+			name:    "a directive of another name",
+			source:  "-- migrate:up\nCREATE TABLE t (id int);\n-- migrate:rollback\nDROP TABLE t;\n",
+			wantErr: `dbmate migration "1_t.sql" line 3: dbmate has no directive "-- migrate:rollback", .*`,
 		},
 		{
 			name:    "the down section first",
@@ -223,6 +238,7 @@ func TestSupportedToolsIncludeDbmate(t *testing.T) {
 // matter: widening one direction's option to both would take the transaction
 // away from a direction that never asked for that.
 func TestDbmateImportKeepsTransactionFalse(t *testing.T) {
+	const pair = "\nCREATE TABLE a (id int);\n-- migrate:down transaction:false\nDROP TABLE a;\n-- migrate:up"
 	tests := []struct {
 		name     string
 		up       string
@@ -234,6 +250,7 @@ func TestDbmateImportKeepsTransactionFalse(t *testing.T) {
 		{name: "up only", up: "-- migrate:up transaction:false", down: "-- migrate:down", wantUp: true, wantDown: false},
 		{name: "down only", up: "-- migrate:up", down: "-- migrate:down transaction:false", wantUp: false, wantDown: true},
 		{name: "neither", up: "-- migrate:up", down: "-- migrate:down", wantUp: false, wantDown: false},
+		{name: "the first of two pairs", up: "-- migrate:up transaction:false" + pair, down: "-- migrate:down", wantUp: true, wantDown: true},
 	}
 
 	for _, test := range tests {

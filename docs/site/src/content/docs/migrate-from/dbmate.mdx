@@ -185,6 +185,11 @@ the line. dbmate reads such a line as a comment, so the rollback under it runs a
 the end of the up migration. SQL above the first `-- migrate:up` is refused too,
 as dbmate refuses it.
 
+In a file with no `-- migrate:down`, the import also refuses a line such as
+`-- migrate:down;` or `-- migrate:dwon`, because the lines under it may be the
+rollback. dbmate refuses every file with no down section. The import takes one
+with no such line, and the migration has no rollback.
+
 ## Apply the result
 
 ### Validate the sealed directory
