@@ -3,6 +3,7 @@ package schemafile
 import (
 	"context"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,7 +20,8 @@ import (
 // On an engine whose schemas are databases, or with one namespace, a document's
 // only schema is the one database the run reaches whatever it is named, as the
 // pinned Atlas community binary reads it. A run narrowed by --schema, or a
-// composite part that names its schema, keeps the document's names.
+// composite part that names its schema, keeps the document's names, and so does
+// a run whose selectors name the written schema ([SelectsRenamedSchema]).
 func (o Options) runSchema() (schema, written string) {
 	if !o.UnqualifiedRunSchema || o.SchemaScope == "" {
 		return "", ""
@@ -33,6 +35,44 @@ func (o Options) runSchema() (schema, written string) {
 		return o.SchemaScope, names[0]
 	}
 	return o.SchemaScope, ""
+}
+
+// SelectsRenamedSchema reports whether a load of one of sources under opts
+// reads the schema its HCL documents declare as SchemaScope under another name,
+// see [Options.UnqualifiedRunSchema], while one of selectors names an object by
+// the written name, as `--exclude public.audit` does on SQLite. Read under the
+// run's name, that selector matches nothing, and the object it was written to
+// leave out is planned.
+func SelectsRenamedSchema(sources []Source, opts Options, selectors []string) bool {
+	opts.UnqualifiedRunSchema = true
+	// Source by source, as the parts of a composite schema are loaded.
+	return slices.ContainsFunc(sources, func(source Source) bool {
+		one := opts
+		one.SchemaNames = DeclaredSchemaNames([]Source{source}, opts)
+		_, written := one.runSchema()
+		return written != "" && slices.ContainsFunc(selectors, func(selector string) bool {
+			return namesSchema(selector, written, opts.SchemaScope)
+		})
+	})
+}
+
+// namesSchema reports whether one of the comma-separated patterns of selector
+// reaches the schema written and not the schema scope with its leading segment,
+// as `public.audit` and `public[type=schema]` do. A pattern of one segment
+// names an object, and `*.audit` reaches either schema.
+func namesSchema(selector, written, scope string) bool {
+	reaches := func(glob, schema string) bool {
+		matched, err := pathpkg.Match(strings.ToLower(glob), strings.ToLower(schema))
+		return err == nil && matched
+	}
+	for pattern := range strings.SplitSeq(selector, ",") {
+		leading, _, qualified := strings.Cut(strings.TrimSpace(pattern), ".")
+		leading, typed, _ := strings.Cut(leading, "[type=")
+		if (qualified || typed == "schema]") && reaches(leading, written) && !reaches(leading, scope) {
+			return true
+		}
+	}
+	return false
 }
 
 // QualifiesInOtherFormat reports whether, among sources that hold HCL

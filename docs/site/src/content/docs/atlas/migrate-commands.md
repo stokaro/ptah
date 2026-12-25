@@ -1528,7 +1528,9 @@ extension's installation schema. A dev URL without `search_path` keeps the
 qualified names, and so does a database on `--to` whose URL names no schema.
 A SQL or YAML file of the same desired schema that writes a schema on a name,
 such as `app.users`, keeps it, and then the HCL names keep theirs too, so that
-the two still meet.
+the two still meet. So does a run whose include or exclude selector names the
+HCL file's schema as written, such as `public.audit` on SQLite: the selector
+keeps selecting, and `audit` or `*.audit` leaves the names out.
 
 `--qualifier` matches Atlas's single-schema semantics: every object named by
 the generated statements is prefixed with the custom schema qualifier, so the

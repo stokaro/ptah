@@ -503,6 +503,10 @@ func (o ResolveOptions) schemaFileOptions() schemafile.Options {
 // schema on a name. That name is not rewritten, so the HCL documents of the run
 // keep theirs: read without the run's schema, a users table of an HCL file and
 // the app.users of a SQL file were two tables (stokaro/ptah#8411).
+//
+// They keep theirs too where Include or Exclude names a schema an HCL document
+// declares and the run would read under another name; see
+// [schemafile.SelectsRenamedSchema].
 func (o ResolveOptions) KeepingQualifiedNames(ctx context.Context, sets ...Set) ResolveOptions {
 	if !o.UnqualifiedRunSchema {
 		return o
@@ -511,7 +515,9 @@ func (o ResolveOptions) KeepingQualifiedNames(ctx context.Context, sets ...Set) 
 	for _, set := range sets {
 		sources = append(sources, set.localSchemaSources()...)
 	}
-	if schemafile.QualifiesInOtherFormat(ctx, sources, o.schemaFileOptions()) {
+	opts := o.schemaFileOptions()
+	if schemafile.SelectsRenamedSchema(sources, opts, slices.Concat(o.Include, o.Exclude)) ||
+		schemafile.QualifiesInOtherFormat(ctx, sources, opts) {
 		o.UnqualifiedRunSchema = false
 	}
 	return o

@@ -170,3 +170,57 @@ func TestSchemaDiffNamesAMixedDesiredStateOneWay(t *testing.T) {
 		})
 	}
 }
+
+// TestSchemaDiffSelectorsReachTheWrittenSchema selects against a document whose
+// schema the run would read as SQLite's main. A selector that qualifies with
+// the written name keeps the document's names, so it goes on selecting; read
+// under the run's name it matched nothing, and `--exclude app.pets` planned
+// pets (stokaro/ptah#8411). A selector that names no schema, or every one, does
+// not need the name, and the plan is written without it.
+func TestSchemaDiffSelectorsReachTheWrittenSchema(t *testing.T) {
+	tests := []struct {
+		name     string
+		selector []string
+		want     string
+	}{
+		{name: "exclude by the written name", selector: []string{"--exclude", "app.pets"}, want: `CREATE TABLE "app"."users"`},
+		{name: "include by the written name", selector: []string{"--include", "app.users"}, want: `CREATE TABLE "app"."users"`},
+		{name: "a typed selector", selector: []string{"--exclude", "app.pets[type=table]"}, want: `CREATE TABLE "app"."users"`},
+		{name: "an object name alone", selector: []string{"--exclude", "pets"}, want: `CREATE TABLE "users"`},
+		{name: "every schema", selector: []string{"--exclude", "*.pets"}, want: `CREATE TABLE "users"`},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			document, empty := writeRunSchemaFixture(c, "app")
+			args := []string{"schema", "diff",
+				"--from", "file://" + empty, "--to", "file://" + document, "--dev-url", "sqlite://dev?mode=memory"}
+
+			stdout, stderr, err := runMigrateDiffExclude(atlascompatpolicy.Full(), append(args, test.selector...)...)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
+			c.Check(stdout, qt.Contains, test.want)
+			c.Check(stdout, qt.Not(qt.Contains), "pets")
+		})
+	}
+}
+
+// qualifiedTablePattern reads the table name out of a generated statement that
+// creates a table in schema app.
+var qualifiedTablePattern = regexp.MustCompile(`(?m)^CREATE TABLE "app"\."([^"]+)"`)
+
+// TestMigrateDiffExcludeReachesTheWrittenSchema is the `migrate diff` half: the
+// migration does not create the table the selector leaves out.
+func TestMigrateDiffExcludeReachesTheWrittenSchema(t *testing.T) {
+	t.Setenv(migrateDiffExcludeVar, "app.pets")
+	c := qt.New(t)
+	document, _ := writeRunSchemaFixture(c, "app")
+	migrations := filepath.Join(t.TempDir(), "migrations")
+
+	_, stderr, err := runMigrateDiffExclude(atlascompatpolicy.Full(), "migrate", "diff", "init",
+		"--dir", "file://"+migrations, "--to", "file://"+document, "--dev-url", "sqlite://dev?mode=memory")
+
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
+	c.Check(generatedNames(c, migrations, qualifiedTablePattern), qt.DeepEquals, []string{"users"})
+}
