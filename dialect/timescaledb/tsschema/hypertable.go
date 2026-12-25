@@ -3,6 +3,7 @@ package tsschema
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -143,10 +144,11 @@ func SamePartitioning(declared *DesiredHypertable, observed *ObservedHypertable)
 }
 
 // sameChunkInterval reports whether two spellings name the same interval. Each
-// is read into PostgreSQL's own components, months and clock time, so calendar
-// months stay apart from days. A spelling that is not an interval this reader
-// recognises falls back to comparing its text without letter case, which
-// refuses a real difference instead of accepting one it cannot read.
+// is read into microseconds the way TimescaleDB counts a chunk: a month is 30
+// days, a year is 360 days, and a day is 24 hours. A spelling that is not an
+// interval this reader recognizes falls back to comparing its text without
+// letter case, which refuses a real difference instead of accepting one it
+// cannot read.
 func sameChunkInterval(declared, observed string) bool {
 	left, leftErr := parseChunkInterval(declared)
 	right, rightErr := parseChunkInterval(observed)
@@ -156,92 +158,83 @@ func sameChunkInterval(declared, observed string) bool {
 	return left == right
 }
 
-// chunkInterval is an interval in PostgreSQL's two non-comparable parts: a
-// count of months, and a span of clock time in microseconds. A day is 24 hours
-// here, which is how TimescaleDB counts a chunk.
-type chunkInterval struct {
-	months int64
-	micros int64
-}
-
 const (
 	microsPerSecond = 1_000_000
 	microsPerMinute = 60 * microsPerSecond
 	microsPerHour   = 60 * microsPerMinute
 	microsPerDay    = 24 * microsPerHour
+	microsPerMonth  = 30 * microsPerDay
+	microsPerYear   = 12 * microsPerMonth
 )
 
-// intervalUnit is the size of one unit: whole months for a calendar unit, or
-// microseconds for a clock unit.
-type intervalUnit struct {
-	months int64
-	micros int64
+// intervalUnits maps the lower-case names PostgreSQL accepts to the length of
+// one unit in microseconds. A plural is found by dropping a trailing `s`, so
+// `hours` and `mons` need no entry.
+var intervalUnits = map[string]int64{
+	"microsecond": 1, "usec": 1, "us": 1,
+	"millisecond": 1000, "msec": 1000, "ms": 1000,
+	"second": microsPerSecond, "sec": microsPerSecond, "s": microsPerSecond,
+	"minute": microsPerMinute, "min": microsPerMinute, "m": microsPerMinute,
+	"hour": microsPerHour, "hr": microsPerHour, "h": microsPerHour,
+	"day": microsPerDay, "d": microsPerDay,
+	"week": 7 * microsPerDay, "w": 7 * microsPerDay,
+	"month": microsPerMonth, "mon": microsPerMonth,
+	"year": microsPerYear, "yr": microsPerYear, "y": microsPerYear,
+	"decade": 10 * microsPerYear, "dec": 10 * microsPerYear,
+	"century": 100 * microsPerYear, "cent": 100 * microsPerYear, "c": 100 * microsPerYear,
+	"millennium": 1000 * microsPerYear, "mil": 1000 * microsPerYear,
 }
 
-// intervalUnits maps the lower-case names PostgreSQL accepts. A plural is
-// found by dropping a trailing `s`, so `hours` and `mons` need no entry.
-var intervalUnits = map[string]intervalUnit{
-	"microsecond": {micros: 1}, "usec": {micros: 1}, "us": {micros: 1},
-	"millisecond": {micros: 1000}, "msec": {micros: 1000}, "ms": {micros: 1000},
-	"second": {micros: microsPerSecond}, "sec": {micros: microsPerSecond}, "s": {micros: microsPerSecond},
-	"minute": {micros: microsPerMinute}, "min": {micros: microsPerMinute}, "m": {micros: microsPerMinute},
-	"hour": {micros: microsPerHour}, "hr": {micros: microsPerHour}, "h": {micros: microsPerHour},
-	"day": {micros: microsPerDay}, "d": {micros: microsPerDay},
-	"week": {micros: 7 * microsPerDay}, "w": {micros: 7 * microsPerDay},
-	"month": {months: 1}, "mon": {months: 1},
-	"year": {months: 12}, "yr": {months: 12}, "y": {months: 12},
-	"decade": {months: 120}, "dec": {months: 120},
-	"century": {months: 1200}, "cent": {months: 1200}, "c": {months: 1200},
-	"millennium": {months: 12000}, "mil": {months: 12000},
-}
+// amountAndUnit splits a field written without a space, such as `1h` or `7d`.
+var amountAndUnit = regexp.MustCompile(`^([+-]?[0-9]*\.?[0-9]+)([A-Za-z]+)$`)
 
 // parseChunkInterval reads an interval in either of PostgreSQL's forms: the
-// input form (`1 hour`, `90 minutes`, `1 year 2 mons`) and the output form
-// (`01:30:00`, `1 day 12:00:00`, `-1 days +01:00:00`). It refuses what it does
-// not model: an empty text, an unknown unit, a fraction of a calendar unit, and
-// `ago`.
-func parseChunkInterval(text string) (chunkInterval, error) {
-	fields := strings.Fields(strings.TrimPrefix(strings.TrimSpace(text), "@"))
-	if len(fields) == 0 {
-		return chunkInterval{}, fmt.Errorf("%w: an empty interval", schemaext.ErrInvalidValue)
+// input form (`1 hour`, `90 minutes`, `1h`, `1 year 2 mons`) and the output
+// form (`01:30:00`, `1 day 12:00:00`, `-1 days +01:00:00`), and returns its
+// length in microseconds. It refuses what it does not model: an empty text, an
+// unknown unit, an ISO 8601 duration, and `ago`.
+func parseChunkInterval(text string) (int64, error) {
+	var fields []string
+	for _, field := range strings.Fields(strings.TrimPrefix(strings.TrimSpace(text), "@")) {
+		if parts := amountAndUnit.FindStringSubmatch(field); parts != nil {
+			fields = append(fields, parts[1], parts[2])
+			continue
+		}
+		fields = append(fields, field)
 	}
-	var value chunkInterval
+	if len(fields) == 0 {
+		return 0, fmt.Errorf("%w: an empty interval", schemaext.ErrInvalidValue)
+	}
+	var total int64
 	for i := 0; i < len(fields); i++ {
 		if strings.Contains(fields[i], ":") {
 			micros, err := parseClockTime(fields[i])
 			if err != nil {
-				return chunkInterval{}, err
+				return 0, err
 			}
-			value.micros += micros
+			total += micros
 			continue
 		}
 		if i+1 == len(fields) {
-			return chunkInterval{}, fmt.Errorf("%w: interval %q has an amount without a unit", schemaext.ErrInvalidValue, text)
+			return 0, fmt.Errorf("%w: interval %q has an amount without a unit", schemaext.ErrInvalidValue, text)
 		}
 		amount, err := strconv.ParseFloat(fields[i], 64)
 		if err != nil || math.IsNaN(amount) || math.IsInf(amount, 0) {
-			return chunkInterval{}, fmt.Errorf("%w: interval %q has an amount %q that is not a number", schemaext.ErrInvalidValue, text, fields[i])
+			return 0, fmt.Errorf("%w: interval %q has an amount %q that is not a number", schemaext.ErrInvalidValue, text, fields[i])
 		}
 		unit, ok := intervalUnitNamed(fields[i+1])
 		if !ok {
-			return chunkInterval{}, fmt.Errorf("%w: interval %q has an unknown unit %q", schemaext.ErrInvalidValue, text, fields[i+1])
+			return 0, fmt.Errorf("%w: interval %q has an unknown unit %q", schemaext.ErrInvalidValue, text, fields[i+1])
 		}
 		i++
-		if unit.months != 0 {
-			if amount != math.Trunc(amount) {
-				return chunkInterval{}, fmt.Errorf("%w: interval %q has a fraction of a calendar unit", schemaext.ErrInvalidValue, text)
-			}
-			value.months += int64(amount) * unit.months
-			continue
-		}
-		value.micros += int64(math.Round(amount * float64(unit.micros)))
+		total += int64(math.Round(amount * float64(unit)))
 	}
-	return value, nil
+	return total, nil
 }
 
 // intervalUnitNamed finds a unit by its lower-case name or, failing that, by
 // the name without a trailing `s`.
-func intervalUnitNamed(word string) (intervalUnit, bool) {
+func intervalUnitNamed(word string) (int64, bool) {
 	name := strings.ToLower(word)
 	if unit, ok := intervalUnits[name]; ok {
 		return unit, true
