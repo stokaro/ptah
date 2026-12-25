@@ -334,7 +334,7 @@ func (e *Engine) processPage(
 	for index, batch := range batches {
 		writes, outcome, err := e.embed(ctx, batch)
 		if err != nil {
-			return e.fail(ctx, run, token, "provider", err)
+			return e.failAfter(ctx, run, token, "provider", err, spent)
 		}
 		held = append(held, writes...)
 		spent.PromptTokens += outcome.PromptTokens
@@ -544,6 +544,15 @@ func embeddableInputs(batch embedrun.Batch) ([]string, int) {
 func (e *Engine) fail(
 	ctx context.Context, run embedrun.Run, token int64, class string, cause error,
 ) (embedrun.Run, error) {
+	return e.failAfter(ctx, run, token, class, cause, embedrun.BatchOutcome{})
+}
+
+// failAfter is [Engine.fail] for a run that spent tokens since its last
+// checkpoint: chunks embedded for a source row whose other chunks failed are
+// not stored, and what the provider counted for them is.
+func (e *Engine) failAfter(
+	ctx context.Context, run embedrun.Run, token int64, class string, cause error, spent embedrun.BatchOutcome,
+) (embedrun.Run, error) {
 	// An interrupt is not a failure of whichever subsystem happened to be
 	// mid-request when it arrived. Ctrl-C during a provider call reported
 	// `embedding endpoint unreachable`, during a target write `write [229]`,
@@ -591,6 +600,7 @@ func (e *Engine) fail(
 	if err := stored.Fail(token, class, cause.Error()); err != nil {
 		return stored, errors.Join(cause, err)
 	}
+	stored.AddUsage(spent)
 	stored.UpdatedAt = e.now()
 	if err := e.Store.SaveRun(recording, stored); err != nil {
 		return stored, errors.Join(cause, err)

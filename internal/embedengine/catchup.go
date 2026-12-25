@@ -225,8 +225,8 @@ func (e *Engine) embedRereadRows(
 	//
 	// What it claims is exactly true: some answer in this commit accounted for
 	// itself, and the totals hold what those answers said. It under-reports a
-	// mixed page rather than saying anything false, and for the backfill's
-	// one-batch commits it is the same rule as before.
+	// mixed page rather than saying anything false. A backfill commit that covers
+	// several requests follows the same rule.
 	return writes, outcome, nil
 }
 

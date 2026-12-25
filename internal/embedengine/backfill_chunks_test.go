@@ -154,3 +154,21 @@ func TestBackfill_CountsTheTokensOfEveryRequest(t *testing.T) {
 	c.Assert(run.Progress.ProviderTotalTokens, qt.Equals, int64(18))
 	c.Assert(run.Progress.ProviderUsageBatches, qt.Equals, int64(2))
 }
+
+// TestBackfill_CountsTheTokensOfAnUnfinishedRow keeps the tokens of the request
+// that embedded the first chunks of the third row, whose next request fails.
+func TestBackfill_CountsTheTokensOfAnUnfinishedRow(t *testing.T) {
+	c := qt.New(t)
+	h := chunkedHarness(c, 2)
+	h.provider.reportsUsageOn = []int{1, 2, 3}
+	h.provider.failOn = 4
+
+	_, _, err := h.engine.Backfill(t.Context(), "run-1")
+
+	c.Assert(err, qt.ErrorMatches, `provider: .*503`)
+	stored, err := h.store.Run(t.Context(), "run-1")
+	c.Assert(err, qt.IsNil)
+	c.Assert(stored.Progress.RowsEmbedded, qt.Equals, int64(4))
+	c.Assert(stored.Progress.ProviderPromptTokens, qt.Equals, int64(6))
+	c.Assert(stored.Progress.ProviderUsageBatches, qt.Equals, int64(2))
+}

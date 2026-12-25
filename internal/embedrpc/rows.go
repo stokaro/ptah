@@ -180,7 +180,8 @@ func (t *Target) Commit(ctx context.Context, writes []embedrun.TargetWrite, run 
 		// message the transport refuses would leave the outcome unknown.
 		if size := proto.Size(request); size > providerruntime.MaxMessageBytes {
 			return fmt.Errorf("%s: the batch is %d bytes, more than the %d bytes one message to the provider carries; "+
-				"commit fewer rows per batch", what, size, providerruntime.MaxMessageBytes)
+				"commit fewer rows per batch, or cut the text of a long row into fewer, larger chunks",
+				what, size, providerruntime.MaxMessageBytes)
 		}
 		result, err := t.backend.session.Store.CommitEmbeddingBatch(ctx, request)
 		if errors.Is(err, provider.ErrEmbeddingConflict) {
