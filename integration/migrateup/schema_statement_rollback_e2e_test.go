@@ -186,8 +186,8 @@ func TestFailedMigrationReportsWhatStayedE2E_FailurePath(t *testing.T) {
 				dbtarget.PostgreSQL:  {outcome: migrator.RunOutcomeFailed, total: 2, created: -1},
 				dbtarget.CockroachDB: {outcome: migrator.RunOutcomePartial, applied: 1, total: 2, created: -1, seeded: 1},
 				dbtarget.YugabyteDB:  {outcome: migrator.RunOutcomeFailed, total: 2, created: -1},
-				dbtarget.MySQL:       {outcome: migrator.RunOutcomeUnknown, applied: 1, total: 2, created: -1, seeded: 1},
-				dbtarget.MariaDB:     {outcome: migrator.RunOutcomeUnknown, applied: 1, total: 2, created: -1, seeded: 1},
+				dbtarget.MySQL:       {outcome: migrator.RunOutcomePartial, applied: 1, total: 2, created: -1, seeded: 1},
+				dbtarget.MariaDB:     {outcome: migrator.RunOutcomePartial, applied: 1, total: 2, created: -1, seeded: 1},
 			},
 		},
 		{

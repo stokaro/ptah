@@ -830,7 +830,10 @@ func TestPreservesProgressWitnessUnknownOutcome(t *testing.T) {
 	)
 }
 
-func TestMySQLIndexFailureUsesTheServerAnswer(t *testing.T) {
+// TestSchemaFailureUsesTheServerAnswer reads the failure of a schema statement
+// whose mark is committed. The server's error settles the outcome where the
+// engine undoes what it refused, and nothing else does.
+func TestSchemaFailureUsesTheServerAnswer(t *testing.T) {
 	for _, test := range []struct {
 		name      string
 		dialect   string
@@ -843,7 +846,16 @@ func TestMySQLIndexFailureUsesTheServerAnswer(t *testing.T) {
 		{name: "MySQL rejected ordinary index", dialect: "mysql", statement: "CREATE INDEX by_value ON jobs (value)", failure: &mysql.MySQLError{Number: 1061, Message: "duplicate key name"}},
 		{name: "MySQL unclassified error", dialect: "mysql", statement: "CREATE UNIQUE INDEX by_value ON jobs (value)", failure: errors.New("index outcome not classified"), want: true},
 		{name: "MySQL lost its reply", dialect: "mysql", statement: "CREATE UNIQUE INDEX by_value ON jobs (value)", failure: io.ErrUnexpectedEOF, want: true},
-		{name: "MariaDB keeps its uncertain DDL outcome", dialect: "mariadb", statement: "CREATE UNIQUE INDEX by_value ON jobs (value)", failure: errors.New("duplicate entry"), want: true},
+		{name: "MariaDB unclassified error", dialect: "mariadb", statement: "CREATE UNIQUE INDEX by_value ON jobs (value)", failure: errors.New("duplicate entry"), want: true},
+		{name: "MariaDB duplicate unique index", dialect: "mariadb", statement: "CREATE UNIQUE INDEX by_value ON jobs (value)", failure: &mysql.MySQLError{Number: 1062, Message: "duplicate entry"}},
+		{name: "MySQL syntax error", dialect: "mysql", statement: "ALTER TABLE jobs ADD COLUM b INT", failure: &mysql.MySQLError{Number: 1064, Message: "syntax"}},
+		{name: "MySQL syntax error in an unknown statement", dialect: "mysql", statement: "OPTIMISE TABLE jobs", failure: &mysql.MySQLError{Number: 1064, Message: "syntax"}},
+		{name: "MySQL syntax error inside a procedure", dialect: "mysql", statement: "CALL apply_changes()", failure: &mysql.MySQLError{Number: 1064, Message: "syntax"}, want: true},
+		{name: "MySQL existing table", dialect: "mysql", statement: "CREATE TABLE jobs (id INT)", failure: &mysql.MySQLError{Number: 1050, Message: "exists"}},
+		{name: "MySQL statement with no rule", dialect: "mysql", statement: "OPTIMIZE TABLE jobs", failure: &mysql.MySQLError{Number: 1146, Message: "missing"}, want: true},
+		{name: "MySQL shutdown", dialect: "mysql", statement: "ALTER TABLE jobs ADD COLUMN b INT", failure: &mysql.MySQLError{Number: 1053, Message: "shutdown"}, want: true},
+		{name: "MySQL drop of several tables", dialect: "mysql", statement: "DROP TABLE jobs, missing", failure: &mysql.MySQLError{Number: 1051, Message: "unknown table"}},
+		{name: "MariaDB drop of several tables", dialect: "mariadb", statement: "DROP TABLE jobs, missing", failure: &mysql.MySQLError{Number: 1051, Message: "unknown table"}, want: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

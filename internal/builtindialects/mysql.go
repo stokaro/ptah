@@ -99,9 +99,8 @@ func mysql() descriptor.Dialect {
 		OnlineAlter: descriptor.OnlineAlterAlgorithmLock,
 
 		// Migrations: what the migrator reads.
-		DDLTransactions:     "implicit_commit",
-		AtomicIndexCreation: true,
-		RevisionTable:       mysqlFamilyRevisionTable("INSERT /*+ SET_VAR(sql_mode='STRICT_ALL_TABLES') */"),
+		DDLTransactions: "implicit_commit",
+		RevisionTable:   mysqlFamilyRevisionTable("INSERT /*+ SET_VAR(sql_mode='STRICT_ALL_TABLES') */"),
 
 		Schemas: descriptor.Schemas{
 			Selection:                   descriptor.SchemaSelectionDatabase,

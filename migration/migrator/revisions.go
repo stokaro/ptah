@@ -27,10 +27,12 @@ import (
 	"ptah.run/internal/ddltx"
 	"ptah.run/internal/execoutcome"
 	"ptah.run/internal/migrationsplit"
+	"ptah.run/internal/migratorext/builtin"
 	"ptah.run/internal/repaircommand"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/revisiontext"
 	"ptah.run/internal/servercode"
+	"ptah.run/internal/txcontrol"
 )
 
 const (
@@ -2709,7 +2711,7 @@ func (m *Migrator) failMigrationRevisionWithMode(
 		}
 		if revision != nil {
 			if preservesProgressWitnessUnknownOutcome(failure, revision, m.connectionDialect()) {
-				return nil
+				return m.recordUnknownOutcomeReason(ctx, migration, failure)
 			}
 			applied = revision.Applied
 		}
@@ -2828,10 +2830,16 @@ func preservesProgressWitnessUnknownOutcome(
 	if execoutcome.Unknown(execErr.Err) {
 		return true
 	}
-	return !knownAtomicFailureStatement(execErr.Statement, dialect, execErr.Err)
+	return !failureLeftNothing(execErr.Statement, dialect, execErr.Err)
 }
 
-func knownAtomicFailureStatement(statement, dialect string, failure error) bool {
+// failureLeftNothing reports whether failure proves that statement, which ran
+// in a file transaction of the MySQL family, changed nothing. A row change is
+// undone with the transaction, whose tables file mode checked. For any other
+// statement only the server's own error is proof: a refusal of the text, or of
+// a statement the engine runs whole
+// ([ptah.run/internal/migratorext.WholeStatements]).
+func failureLeftNothing(statement, dialect string, failure error) bool {
 	tokens := significantSQLTokens(statement, dialect)
 	if len(tokens) == 0 {
 		return false
@@ -2839,19 +2847,20 @@ func knownAtomicFailureStatement(statement, dialect string, failure error) bool 
 	if matchesAnyKeyword(tokens[0], "INSERT", "UPDATE", "DELETE", "REPLACE") {
 		return true
 	}
-	// File mode checks the target table engine. When its descriptor promises
-	// atomic index creation, a server refusal leaves no new index to resume past.
-	if !atomicIndexCreations.Get(dialect) || !matchesAnyKeyword(tokens[0], "CREATE") || len(tokens) < 3 {
+	answer, ok := errors.AsType[*mysql.MySQLError](failure)
+	if !ok || txcontrol.CommitsPart(statement, dialect) {
 		return false
 	}
-	// Only the server's error proves refusal. An unclassified adapter error
-	// cannot establish whether the index was created.
-	if _, ok := errors.AsType[*mysql.MySQLError](failure); !ok {
-		return false
+	if answer.Number == mysqlParseError {
+		return true
 	}
-	return matchesAnyKeyword(tokens[1], "INDEX") ||
-		len(tokens) > 3 && matchesAnyKeyword(tokens[1], "UNIQUE") && matchesAnyKeyword(tokens[2], "INDEX")
+	whole := builtin.Lookup(dialect).WholeStatements
+	return whole != nil && whole.RunsWhole(tokens)
 }
+
+// mysqlParseError is ER_PARSE_ERROR: the server could not read the statement,
+// so it ran none of it.
+const mysqlParseError = 1064
 
 func preservesUnknownStatementOutcome(ctx context.Context, failure error, txMode MigrationTxMode) bool {
 	if txMode != MigrationTxModeNone {
@@ -4190,7 +4199,7 @@ func (m *Migrator) resumeStatementsOnSession(
 			return fmt.Errorf("failed to record resumed %s %d at statement %d: %w", operation, m.versionText(migration.Version), event.Index, err)
 		}
 		if err := m.executeResumedStatement(ctx, executionConn, migration, direction, event); err != nil {
-			return m.failResumedMigrationDirection(ctx, migration, startedAt, markedResumeFailure(ctx, err), event, direction)
+			return m.failResumedMigrationDirection(ctx, migration, startedAt, markedResumeFailure(ctx, executionConn, event.Statement, err), event, direction)
 		}
 		if err := m.checkpointMigrationRevision(ctx, migration, startedAt, event, direction); err != nil {
 			return fmt.Errorf("failed to record resumed %s %d at statement %d: %w", operation, m.versionText(migration.Version), event.Index, err)

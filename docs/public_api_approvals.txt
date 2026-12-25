@@ -1169,3 +1169,9 @@ v0.41.0 ptah.run/core/platform/descriptor
 # BaselineConstraint not comparable with ==; nothing in Ptah compares one by
 # value. Pre-v1, so no compatibility is owed.
 v0.41.0 ptah.run/core/lintext
+
+# descriptor.Dialect has no AtomicIndexCreation. What a refused statement
+# leaves behind depends on the statement as well as on the engine, so the
+# migrator reads it from the engine's own rule, which covers every schema
+# statement (stokaro/ptah#7735). Pre-v1, so no compatibility is owed.
+v0.47.1 ptah.run/core/platform/descriptor

@@ -1545,14 +1545,14 @@ skips is only ever the prefix that really survived:
   already contains a same-named temporary table. It also rejects statements
   that directly reference the metadata relation, including through a
   schema-qualified name.
-  If a witness committed before a failing statement whose lack of side effects
-  cannot be proven, the row remains marked unknown and automatic retry stops for
-  manual inspection. On MySQL with InnoDB target tables, a server refusal of
-  `CREATE INDEX` or `CREATE UNIQUE INDEX` proves that the index was not created;
-  the dirty row records a failed statement without an unknown-outcome marker.
-  A lost server reply still leaves the outcome unknown. MariaDB keeps the
-  conservative unknown outcome for a refused index build. MySQL and MariaDB
-  do not support `all`.
+  If the server refuses a schema statement, the row records a failed statement
+  with the server's error, and a retry of the corrected file runs the rest. That
+  holds for a syntax error and for every statement the engine undoes in full.
+  MariaDB does not undo a statement that names several objects, such as
+  `DROP TABLE a, b`, or a `CREATE OR REPLACE`. After an error of one of these, or
+  of a maintenance statement such as `OPTIMIZE TABLE`, and after a lost server
+  reply, the outcome is unknown, and the automatic retry stops for manual
+  inspection. MySQL and MariaDB do not support `all`.
 
 Recorded progress therefore excludes transactional work that a rollback undid,
 while non-transactional mode retains work that no rollback could undo.

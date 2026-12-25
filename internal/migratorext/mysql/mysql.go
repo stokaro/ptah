@@ -2,8 +2,9 @@
 // differently from what their descriptors state: the catalog queries about
 // the migrator's own tables, which resolve an unconfigured schema to the
 // connected database, the widening of an older revision table's version
-// column, and the session variables that bound a migration's waits, which
-// the two engines name differently.
+// column, the session variables that bound a migration's waits, which the
+// two engines name differently, and the statements a refusal leaves without
+// an effect.
 package mysql
 
 import (
@@ -22,10 +23,11 @@ import (
 // MySQL returns MySQL's services.
 func MySQL() migratorext.Services {
 	return migratorext.Services{
-		Dialects:      []string{platform.MySQL},
-		Catalog:       catalog{},
-		VersionColumn: catalog{},
-		Timeouts:      timeouts{statementVariable: "max_execution_time", statementValue: millis},
+		Dialects:        []string{platform.MySQL},
+		WholeStatements: wholeStatements{atomicDDL: true},
+		Catalog:         catalog{},
+		VersionColumn:   catalog{},
+		Timeouts:        timeouts{statementVariable: "max_execution_time", statementValue: millis},
 		// With autocommit on, each statement of the procedure commits.
 		ProcedureCommits:  true,
 		ReadOnlyChecks:    true,
@@ -46,10 +48,11 @@ func MySQL() migratorext.Services {
 // MariaDB returns MariaDB's services.
 func MariaDB() migratorext.Services {
 	return migratorext.Services{
-		Dialects:      []string{platform.MariaDB},
-		Catalog:       catalog{},
-		VersionColumn: catalog{},
-		Timeouts:      timeouts{statementVariable: "max_statement_time", statementValue: seconds},
+		Dialects:        []string{platform.MariaDB},
+		WholeStatements: wholeStatements{},
+		Catalog:         catalog{},
+		VersionColumn:   catalog{},
+		Timeouts:        timeouts{statementVariable: "max_statement_time", statementValue: seconds},
 		// With autocommit on, each statement of the procedure commits.
 		ProcedureCommits:  true,
 		ReadOnlyChecks:    true,

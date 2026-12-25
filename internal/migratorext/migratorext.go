@@ -220,6 +220,10 @@ type Services struct {
 	// Nil is an engine where a statement that failed left nothing, unless it
 	// runs several.
 	PartialWrites PartialWrites
+	// WholeStatements reads which refused statements left nothing, for a body
+	// whose schema statements commit the transaction around them. Nil knows
+	// none.
+	WholeStatements WholeStatements
 	// ProcedureCommits reports that a stored procedure called outside a
 	// transaction can commit part of what it does and then fail.
 	ProcedureCommits bool
