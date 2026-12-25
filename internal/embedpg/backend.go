@@ -181,7 +181,9 @@ func (b *Backend) RetireGeneration(
 
 // Measure answers what a plan reports: the relations, the row count, the
 // extension and its index methods, and whether this index can be built.
-func (b *Backend) Measure(ctx context.Context, spec embedgen.Spec) (embedbackend.Measurement, error) {
+func (b *Backend) Measure(
+	ctx context.Context, spec embedgen.Spec, options embedbackend.MeasureOptions,
+) (embedbackend.Measurement, error) {
 	var measured embedbackend.Measurement
 	var err error
 	if measured.TargetColumnExists, err = ColumnExists(ctx, b.db, spec.Target.Table, spec.Target.Column); err != nil {
@@ -193,7 +195,7 @@ func (b *Backend) Measure(ctx context.Context, spec embedgen.Spec) (embedbackend
 	if measured.TargetTableExists, err = TargetTableExists(ctx, b.db, spec); err != nil {
 		return embedbackend.Measurement{}, err
 	}
-	if measured.Rows, err = CountRows(ctx, b.db, spec); err != nil {
+	if measured.Rows, err = CountRows(ctx, b.db, spec, options); err != nil {
 		return embedbackend.Measurement{}, err
 	}
 	if measured.Capabilities, err = VectorCapabilities(ctx, b.db); err != nil {

@@ -103,8 +103,38 @@ type Backend interface {
 		expectedRows int, destruction RetirementDestruction,
 	) (Retirement, error)
 
-	// Measure answers what a plan reports about the database.
-	Measure(ctx context.Context, spec embedgen.Spec) (Measurement, error)
+	// Measure answers what a plan reports about the database. A failed read of
+	// source rows is a [RowReadError].
+	Measure(ctx context.Context, spec embedgen.Spec, options MeasureOptions) (Measurement, error)
+}
+
+// MeasureOptions is what a caller of [Backend.Measure] lets the database do.
+type MeasureOptions struct {
+	// RunFilter runs the specification's source.filter to count the rows in
+	// scope. The filter is SQL text from a file, so a caller that cannot vouch
+	// for that file leaves this false and the count of a filtered source stays
+	// unknown.
+	RunFilter bool
+}
+
+// RowReadError is a failed read of source rows. The server's message can quote
+// a value from a row, so a caller that may not return row content reports the
+// table and the error code alone.
+type RowReadError struct {
+	// Table is the source table the read was of, as the specification names it.
+	Table string
+	// Err is what the database answered.
+	Err error
+}
+
+// Error is the database's own message, for a caller that may show it.
+func (e *RowReadError) Error() string {
+	return e.Err.Error()
+}
+
+// Unwrap returns what the database answered.
+func (e *RowReadError) Unwrap() error {
+	return e.Err
 }
 
 // Store is run state with the phase transition every verb records.

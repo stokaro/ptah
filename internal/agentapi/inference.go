@@ -2,6 +2,7 @@ package agentapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"ptah.run/internal/agentdiag"
@@ -49,12 +50,18 @@ type InferenceStatusResponse struct {
 
 // InferencePlan resolves a specification against a configured database.
 //
-// It reads and writes nothing, and it is the only inference operation on this
-// surface besides the status read. There is deliberately no tool that prepares,
-// backfills, cuts over, rolls back or retires: an agent explaining why a cutover
-// is blocked is a different thing from an agent authorized to unblock it, and
-// the epic's own scoping puts production cutover permission outside what a
-// conversational client holds (stokaro/ptah#2068).
+// It reads and writes nothing, and it runs no SQL from the specification: a
+// repository or a model can write that file, and database.inspect permits no
+// SQL of theirs. A filtered source is therefore reported uncounted, and a
+// failed row count carries the database's error code without its message,
+// which can quote a row (stokaro/ptah#7658).
+//
+// It is the only inference operation on this surface besides the status read.
+// There is deliberately no tool that prepares, backfills, cuts over, rolls back
+// or retires: an agent explaining why a cutover is blocked is a different thing
+// from an agent authorized to unblock it, and the epic's own scoping puts
+// production cutover permission outside what a conversational client holds
+// (stokaro/ptah#2068).
 //
 // Owner: internal/embedreport, which the CLI's own `ptah inference plan`
 // consumes as well. Nothing here builds a plan of its own.
@@ -73,9 +80,9 @@ func (s *Session) InferencePlan(
 	}
 	defer func() { _ = backend.Close() }()
 
-	plan, err := embedreport.BuildPlan(ctx, backend, loaded, req.Current)
+	plan, err := embedreport.BuildPlan(ctx, backend, loaded, req.Current, embedbackend.MeasureOptions{})
 	if err != nil {
-		return nil, agentdiag.Errorf(agentdiag.CodeDatabaseReadFailed, "build the plan: %w", err)
+		return nil, agentdiag.Errorf(agentdiag.CodeDatabaseReadFailed, "build the plan: %w", withoutRowContent(ctx, err))
 	}
 	return &InferencePlanResponse{Plan: plan, Notice: UntrustedContentNotice}, nil
 }
@@ -115,6 +122,26 @@ func (s *Session) InferenceStatus(
 		return nil, agentdiag.Errorf(agentdiag.CodeDatabaseReadFailed, "read the run: %w", err)
 	}
 	return &InferenceStatusResponse{Status: status, Notice: UntrustedContentNotice}, nil
+}
+
+// withoutRowContent replaces the message of a failed row read with its error
+// code. A server quotes the value it could not read, and this surface returns
+// no row content; `ptah inference plan` shows an operator the message.
+func withoutRowContent(ctx context.Context, err error) error {
+	read, found := errors.AsType[*embedbackend.RowReadError](err)
+	if !found {
+		return err
+	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("count the rows of %s: %w", read.Table, ctx.Err())
+	}
+	code := "no error code"
+	var coded interface{ SQLState() string }
+	if errors.As(read.Err, &coded) {
+		code = "SQLSTATE " + coded.SQLState()
+	}
+	return fmt.Errorf("count the rows of %s: the read failed (%s); `ptah inference plan` shows the database's message",
+		read.Table, code)
 }
 
 // openInference resolves the specification and the target, in that order.

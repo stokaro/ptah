@@ -90,6 +90,15 @@ is what somebody deciding whether to authorize a run needs, and is not the text.
 The backfill's resume position is also withheld, because over a keyed source it
 is a list of source key values, which is row identity rather than progress.
 
+`inference_plan` runs no SQL from the specification. `source.filter` is SQL, and
+a repository or a model can write the file that holds it, so the tool does not
+run it: the rows of a filtered source are reported as not counted. `ptah
+inference plan` runs the filter, because the operator chose the file. On
+PostgreSQL both count in a read-only transaction, so a filter, a view or a
+function that writes is refused by the server. When
+the count fails, the agent surface reports the database's error code without its
+message, which can quote a value from a row.
+
 There is deliberately no tool that prepares, backfills, cuts over, rolls back, or
 retires. An agent explaining why a cutover is blocked is a different thing from
 an agent authorized to unblock it.
