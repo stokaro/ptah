@@ -687,13 +687,13 @@ func TestApply_AStatementOfThePlannerIsOneUnit_HappyPath(t *testing.T) {
 		{
 			name: "the last operation cannot join the statement before it",
 			plan: []ast.Node{
-				alter("t", dropConstraint("t_p")),
-				whole(modifyColumn("n", "int"), addKey(foreignKeyTo("t_p", "parent", "p", "id"))),
+				alter("t", dropConstraint("t_t")),
+				whole(modifyColumn("n", "int"), modifyColumn("id", "bigint")),
 			},
 			diff: &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{
-				changedTable("t", []catalog.Constraint{observedForeignKey("t", "t_p", "parent", "p", "id")}),
+				changedTable("t", []catalog.Constraint{observedForeignKey("t", "t_t", "parent", "t", "id")}),
 			}},
-			want: []string{"t: drop constraint t_p", "t: modify n, add constraint t_p"},
+			want: []string{"t: drop constraint t_t", "t: modify n, modify id"},
 		},
 		{
 			name: "the first operation goes ahead of a table the last one does not need",
