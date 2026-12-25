@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"cmp"
 	"context"
 	"encoding/xml"
 	"errors"
@@ -557,7 +558,8 @@ func liquibaseXMLChangeSet(node liquibaseXMLAny, inherited liquibaserun.Changese
 		switch child.XMLName.Local {
 		case "rollback":
 			changeset.rollbackDeclared = true
-			changeset.rollback, changeset.rollbackRefusal = liquibaseXMLRollback(child)
+			changeset.rollback = append(changeset.rollback, rollback...)
+			changeset.rollbackRefusal = cmp.Or(changeset.rollbackRefusal, refusal)
 		case "":
 			// The chardata between elements.
 		default:
@@ -576,11 +578,17 @@ func liquibaseXMLChangeSet(node liquibaseXMLAny, inherited liquibaserun.Changese
 // to Liquibase: a namespace declaration, or an attribute in another namespace
 // such as xsi:schemaLocation.
 func liquibaseXMLDeclaration(attr xml.Attr) bool {
+			// Liquibase runs the changes of every rollback element, in order.
+			rollback, refusal := liquibaseXMLRollback(child)
 	return attr.Name.Space != "" || attr.Name.Local == "xmlns"
 }
 
-// liquibaseXMLRollback reads a rollback's changes: nested changes, or SQL
-// written directly as its text.
+// liquibaseXMLRollback reads a rollback's changes: nested changes, SQL written
+// directly as its text, or both.
+//
+// Text beside nested changes runs after all of them, wherever it stands in the
+// element. Measured with Liquibase 5.0.4: `one;<sql>two;</sql>three;` runs two,
+// then one and three.
 //
 // A rollback with attributes names another changeset whose rollback to reuse.
 // Ptah cannot follow the reference, and reading the element as empty would
@@ -602,7 +610,7 @@ func liquibaseXMLRollback(node liquibaseXMLAny) ([]liquibaseChange, string) {
 		}
 		changes = append(changes, child)
 	}
-	if len(changes) == 0 && rollback.text != "" {
+	if rollback.text != "" {
 		changes = append(changes, liquibaseSQLChange(rollback.text, "<rollback>"))
 	}
 	return changes, ""
