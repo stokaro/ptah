@@ -683,6 +683,13 @@ type StatementGrammar struct {
 	// as a cache of 0, which is what such an engine's catalog reports for it.
 	// Without it NOCACHE is refused.
 	SequenceNoCache bool `json:"sequence_no_cache,omitempty"`
+	// SelectIntoVariables reports that SELECT ... INTO writes to variables
+	// and files alone and creates no table, as on MySQL and Oracle. Without
+	// it the statement creates the table it names.
+	SelectIntoVariables bool `json:"select_into_variables,omitempty"`
+	// TableQueryWithoutAs reports that CREATE TABLE takes a query without AS
+	// before it, in parentheses or after IGNORE or REPLACE, as MySQL does.
+	TableQueryWithoutAs bool `json:"table_query_without_as,omitempty"`
 }
 
 // StatementForms states the statements the parser reads as the engine writes them,

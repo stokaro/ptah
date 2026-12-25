@@ -108,7 +108,8 @@ var noOldSwitch = cmp.Options{
 	cmpopts.IgnoreFields(descriptor.ConstraintGrammar{}, "TableNotNull", "BareCheck"),
 	cmpopts.IgnoreFields(descriptor.StatementGrammar{}, "DatabaseWildcards", "RoutineGrantsByName", "SequenceNoCache", "EngineArguments",
 		"GrantOptionPrivilege", "UseSwitchesDatabase", "SearchPath", "ViewIfNotExists", "ViewAttributes",
-		"TriggerIfNotExists", "PersistentGlobalTemporaryTables", "DatabaseNames"),
+		"TriggerIfNotExists", "PersistentGlobalTemporaryTables", "DatabaseNames",
+		"SelectIntoVariables", "TableQueryWithoutAs"),
 	cmpopts.IgnoreFields(descriptor.RoutineGrammar{}, "BindsBody"),
 }
 

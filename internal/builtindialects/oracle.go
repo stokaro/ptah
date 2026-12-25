@@ -365,6 +365,7 @@ END;`,
 				// temporary table with TEMPORARY 'Y' and DURATION SYS$SESSION
 				// or SYS$TRANSACTION.
 				PersistentGlobalTemporaryTables: true,
+				SelectIntoVariables:             true,
 			},
 			// A routine is PL/SQL: the body follows IS or AS, and the
 			// semicolon after its END ends the statement.

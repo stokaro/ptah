@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 
-	"ptah.run/core/platform"
 	"ptah.run/internal/lexer"
 )
 
@@ -43,10 +42,10 @@ type intoFinder struct {
 }
 
 // observeInto reads the current token of a statement being stepped over, and
-// notes the table of a SELECT ... INTO. The MySQL family and Oracle write
-// SELECT ... INTO to variables and files alone, and create no table with it.
+// notes the table of a SELECT ... INTO. Where the target writes SELECT ... INTO
+// to variables and files alone, it creates no table.
 func (p *Parser) observeInto(finder *intoFinder) {
-	if p.target.family == platform.MySQL || p.target.family == platform.Oracle {
+	if p.target.grammar.Statements.SelectIntoVariables {
 		return
 	}
 	token := p.current
@@ -121,8 +120,8 @@ func (p *Parser) intoTarget() (SelectInto, bool) {
 }
 
 // atTableQuery reports whether the cursor opens the query a CREATE TABLE takes
-// columns from: AS or SELECT, and on the MySQL family the forms it reads
-// without AS, a parenthesized query among them. On a dialect with batches no
+// columns from: AS or SELECT, and the forms a target reads without AS, a
+// parenthesized query among them. On a dialect with batches no
 // statement takes a query without AS, so a SELECT there opens the next one,
 // which needs no semicolon before it.
 func (p *Parser) atTableQuery() bool {
@@ -132,7 +131,7 @@ func (p *Parser) atTableQuery() bool {
 	if p.current.MatchIdentifierValue("SELECT") {
 		return !p.target.batches
 	}
-	if p.target.family != platform.MySQL {
+	if !p.target.grammar.Statements.TableQueryWithoutAs {
 		return false
 	}
 	if p.current.MatchOperatorValue("(") {
