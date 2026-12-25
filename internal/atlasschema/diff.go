@@ -342,6 +342,8 @@ func DiffReportingChanges(ctx context.Context, opts DiffOptions) (atlasreport.Sc
 		ValidateMigrationSource:   opts.ValidateMigrationSource,
 		ValidateLocalSchemaSource: opts.ValidateLocalSchemaSource,
 	}
+	resolveOpts = resolveOpts.KeepingQualifiedNames(ctx, fromSet, toSet)
+	opts.UnqualifiedRunSchema = resolveOpts.UnqualifiedRunSchema
 	var compared comparedDiff
 	err = withResolvedDiffSources(ctx, opts.Runtime, fromSet, toSet, resolveOpts,
 		func(fromState, toState atlassource.State, conn *dbschema.DatabaseConnection) error {

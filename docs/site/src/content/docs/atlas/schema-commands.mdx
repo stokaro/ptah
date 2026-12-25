@@ -2096,7 +2096,8 @@ A `--dev-url` limited to one schema also limits the names the plan writes:
 the objects of that schema are named without it, an HCL file's included, as
 for [`migrate diff`](../migrate-commands/#generate-a-migration-with-migrate-diff).
 That holds where every database side is limited to the same schema; a side
-whose URL names none or another keeps the schema names.
+whose URL names none or another keeps the schema names, and so does a run
+where a SQL or YAML side writes a schema on a name.
 
 The dev URL selects the dialect and hosts migration-directory replays. When
 `--to` is a database or a migration directory and `--from` is a schema file or

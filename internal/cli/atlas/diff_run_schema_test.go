@@ -90,3 +90,83 @@ func TestSchemaDiffWritesTheRunSchemaWithoutItsName(t *testing.T) {
 	c.Check(stdout, qt.Contains, `REFERENCES "users" ("id")`)
 	c.Check(stdout, qt.Not(qt.Contains), `"app"`)
 }
+
+// writeRunSchemaMixedFixture writes a schema "app" users table as HCL, and SQL
+// files beside it: one naming app.users and two naming their tables bare.
+func writeRunSchemaMixedFixture(c *qt.C) string {
+	c.Helper()
+	dir := c.TempDir()
+	write := func(name, content string) {
+		c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600), qt.IsNil)
+	}
+	write("users.hcl", `schema "app" {}
+table "users" {
+  schema = schema.app
+  column "id" { type = int }
+  primary_key { columns = [column.id] }
+}
+`)
+	write("qualified_users.sql", "CREATE TABLE app.users (id int NOT NULL, PRIMARY KEY (id));\n")
+	write("qualified_pets.sql", "CREATE TABLE app.pets (owner int NOT NULL,\n"+
+		"  CONSTRAINT fk_owner FOREIGN KEY (owner) REFERENCES app.users (id));\n")
+	write("bare_pets.sql", "CREATE TABLE pets (owner int NOT NULL,\n"+
+		"  CONSTRAINT fk_owner FOREIGN KEY (owner) REFERENCES users (id));\n")
+	write("empty.hcl", "")
+	return dir
+}
+
+// TestSchemaDiffPairsAQualifiedSQLFileWithHCL compares the same table written
+// as HCL and as SQL that names its schema, in both directions. Reading the HCL
+// one without the schema planned a move of the table.
+func TestSchemaDiffPairsAQualifiedSQLFileWithHCL(t *testing.T) {
+	tests := []struct {
+		name     string
+		from, to string
+	}{
+		{name: "SQL to HCL", from: "qualified_users.sql", to: "users.hcl"},
+		{name: "HCL to SQL", from: "users.hcl", to: "qualified_users.sql"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := writeRunSchemaMixedFixture(c)
+
+			stdout, stderr, err := runMigrateDiffExclude(atlascompatpolicy.Full(), "schema", "diff",
+				"--from", "file://"+filepath.Join(dir, test.from), "--to", "file://"+filepath.Join(dir, test.to),
+				"--dev-url", "sqlite://dev?mode=memory")
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
+			c.Assert(stdout, qt.Contains, "Schemas are synced")
+		})
+	}
+}
+
+// TestSchemaDiffNamesAMixedDesiredStateOneWay reads HCL and SQL files as one
+// desired state: the key of the SQL table has to reach the HCL one, so both are
+// named with the schema where the SQL writes it, and without it otherwise.
+func TestSchemaDiffNamesAMixedDesiredStateOneWay(t *testing.T) {
+	tests := []struct {
+		name string
+		sql  string
+		want string
+	}{
+		{name: "the SQL file writes the schema", sql: "qualified_pets.sql", want: `REFERENCES "app"."users" ("id")`},
+		{name: "the SQL file writes bare names", sql: "bare_pets.sql", want: `REFERENCES "users" ("id")`},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := writeRunSchemaMixedFixture(c)
+
+			stdout, stderr, err := runMigrateDiffExclude(atlascompatpolicy.Full(), "schema", "diff",
+				"--from", "file://"+filepath.Join(dir, "empty.hcl"),
+				"--to", "file://"+filepath.Join(dir, "users.hcl"), "--to", "file://"+filepath.Join(dir, test.sql),
+				"--dev-url", "sqlite://dev?mode=memory")
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
+			c.Assert(stdout, qt.Contains, test.want)
+		})
+	}
+}

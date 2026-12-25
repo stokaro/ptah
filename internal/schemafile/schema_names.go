@@ -1,13 +1,16 @@
 package schemafile
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/atlashcl"
+	"ptah.run/internal/schemaprep"
 )
 
 // runSchema is the schema the HCL documents of a load are read without, and the
@@ -30,6 +33,26 @@ func (o Options) runSchema() (schema, written string) {
 		return o.SchemaScope, names[0]
 	}
 	return o.SchemaScope, ""
+}
+
+// QualifiesInOtherFormat reports whether, among sources that hold HCL
+// documents beside others, one of another format writes a schema on a name, or
+// cannot be read on its own, which loading the sources reports.
+func QualifiesInOtherFormat(ctx context.Context, sources []Source, opts Options) bool {
+	others := slices.DeleteFunc(slices.Clone(sources), func(source Source) bool {
+		return len(hclDocuments(source.URL)) > 0
+	})
+	// Without HCL documents there is no name to read differently.
+	if len(others) == 0 || len(others) == len(sources) {
+		return false
+	}
+	// A load that only answers this question refuses no schema and writes no
+	// diagnostic; the load of the sources does both.
+	opts.UnqualifiedRunSchema, opts.collect = false, nil
+	opts.SchemaScope, opts.RequestedSchemas = "", nil
+	opts.ReportIgnored, opts.Notices = nil, nil
+	db, err := LoadSources(ctx, others, opts)
+	return err != nil || schemaprep.Qualifies(db)
 }
 
 // DeclaredSchemaNames reads the names the `schema` blocks of the HCL documents

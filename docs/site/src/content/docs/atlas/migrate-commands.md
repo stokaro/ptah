@@ -1524,6 +1524,9 @@ the connected one, unless `--schema` selects it. A statement about the schema
 itself, such as a grant on it or its comment, still names it, and so does an
 extension's installation schema. A dev URL without `search_path` keeps the
 qualified names, and so does a database on `--to` whose URL names no schema.
+A SQL or YAML file of the same desired state that writes a schema on a name,
+such as `app.users`, keeps it, and then the HCL names keep theirs too, so that
+the two still meet.
 
 `--qualifier` matches Atlas's single-schema semantics: every object named by
 the generated statements is prefixed with the custom schema qualifier, so the

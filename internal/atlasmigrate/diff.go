@@ -628,7 +628,7 @@ func resolveDesiredState(
 	// `migrate diff` has no target URL, so --dev-url is the only URL that can
 	// limit the run to one schema.
 	schemaScope, schemaScopeFlag := schemafile.ScopeFromURLs(devURL, "", "")
-	state, err := opts.Desired.Resolve(ctx, atlassource.ResolveOptions{
+	resolveOpts := atlassource.ResolveOptions{
 		Runtime:           opts.Runtime,
 		DatabaseURL:       conn.Info().URL,
 		Dialect:           conn.Info().Dialect,
@@ -661,7 +661,9 @@ func resolveDesiredState(
 		ValidateInspectedDatabase: atlasschema.LiveDatabaseValidator(opts.ValidateLiveObject),
 		ValidateMigrationSource:   opts.ValidateMigrationSource,
 		ValidateLocalSchemaSource: opts.ValidateLocalSchemaSource,
-	})
+	}
+	resolveOpts = resolveOpts.KeepingQualifiedNames(ctx, opts.Desired)
+	state, err := opts.Desired.Resolve(ctx, resolveOpts)
 	if err != nil {
 		return atlassource.State{}, fmt.Errorf("load --to schema: %w", err)
 	}

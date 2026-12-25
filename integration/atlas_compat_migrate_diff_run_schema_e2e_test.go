@@ -86,6 +86,55 @@ func TestAtlasCompatMigrateDiffAppliesToAnotherSchemaE2E(t *testing.T) {
 	c.Assert(leaked, qt.Equals, 0)
 }
 
+// TestAtlasCompatMigrateDiffKeepsTheNamesAQualifiedSQLFileWritesE2E plans one
+// desired state from an HCL file and a SQL file that names the schema, on a dev
+// URL pinned to it. The HCL names are written with the schema too: without it
+// the table of the SQL file and the one it references were two schemas apart.
+func TestAtlasCompatMigrateDiffKeepsTheNamesAQualifiedSQLFileWritesE2E(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+
+	devDatabase := postgresScratchDevURL(c, "ptah_run_schema_mixed_dev")
+	targetURL := postgresScratchDevURL(c, "ptah_run_schema_mixed_target")
+	for _, databaseURL := range []string{devDatabase, targetURL} {
+		db, err := sql.Open("pgx", databaseURL)
+		c.Assert(err, qt.IsNil)
+		_, err = db.ExecContext(ctx, "CREATE SCHEMA app")
+		c.Assert(err, qt.IsNil)
+		c.Assert(db.Close(), qt.IsNil)
+	}
+	work := c.TempDir()
+	users := filepath.Join(work, "users.hcl")
+	c.Assert(os.WriteFile(users, []byte(`schema "app" {}
+table "users" {
+  schema = schema.app
+  column "id" { type = integer }
+  primary_key { columns = [column.id] }
+}
+`), 0o600), qt.IsNil)
+	pets := filepath.Join(work, "pets.sql")
+	c.Assert(os.WriteFile(pets, []byte("CREATE TABLE app.pets (owner integer NOT NULL,\n"+
+		"  CONSTRAINT pets_owner_fkey FOREIGN KEY (owner) REFERENCES app.users (id));\n"), 0o600), qt.IsNil)
+	migrations := "file://" + filepath.ToSlash(filepath.Join(work, "migrations"))
+
+	output, err := runCompatVerb("migrate", "diff", "init", "--dir", migrations,
+		"--to", "file://"+filepath.ToSlash(users), "--to", "file://"+filepath.ToSlash(pets),
+		"--dev-url", pinnedDevURL(c, devDatabase, "app"))
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", output))
+	// Applied by a session in public, as a migration naming its schema can be.
+	output, err = runCompatVerb("migrate", "apply", "--dir", migrations, "--url", pinnedDevURL(c, targetURL, "public"))
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", output))
+
+	target, err := sql.Open("pgx", targetURL)
+	c.Assert(err, qt.IsNil)
+	defer target.Close()
+	var referenced string
+	c.Assert(target.QueryRowContext(ctx, `SELECT confrelid::regclass::text FROM pg_constraint
+		WHERE conname = 'pets_owner_fkey'`).Scan(&referenced), qt.IsNil)
+	c.Assert(referenced, qt.Equals, "app.users")
+}
+
 // TestAtlasCompatMigrateDiffAppliesToAnotherDatabaseE2E is the MySQL-family
 // half, where a schema is a database: the file's schema is named as neither
 // the dev database nor the one the migration is applied to.
