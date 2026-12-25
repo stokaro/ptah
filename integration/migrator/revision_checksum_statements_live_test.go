@@ -4,7 +4,6 @@ package migrator_test
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -35,7 +34,7 @@ func checksumRoundTrip(c *qt.C, conn *dbschema.DatabaseConnection, f respellFixt
 	c.Assert(newRespellMigrator(c, conn, f, fsys).MigrateUp(c.Context()), qt.ErrorAs, &mismatch)
 	c.Assert(mismatch.RevisionKey, qt.Equals, "2")
 	c.Assert(mismatch.Statements, qt.HasLen, 1)
-	c.Assert(strings.Contains(mismatch.Statements[0], mismatch.Computed), qt.IsTrue)
+	c.Assert(mismatch.Statements[0], qt.Contains, mismatch.Computed)
 
 	_, err := conn.ExecContext(c.Context(), mismatch.Statements[0])
 	c.Assert(err, qt.IsNil, qt.Commentf("statement: %s", mismatch.Statements[0]))
