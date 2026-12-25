@@ -220,17 +220,17 @@ func TestCompatCommandMigrateDownExplicitDirectoryOverridesUnsupportedProjectPat
 	c.Assert(atlastest.SqliteTableCount(c, dbPath, "down_fmt_audit"), qt.Equals, 0)
 }
 
-func TestCompatCommandMigrateDownNativeDirectoryEnvironmentOverridesProjectConfig(t *testing.T) {
+func TestCompatCommandMigrateDownDirectoryEnvironmentOverridesProjectConfig(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()
 	t.Chdir(dir)
 	migrationsDir := filepath.Join(dir, "environment-migrations")
-	dbPath := filepath.Join(dir, "native-directory-environment.db")
+	dbPath := filepath.Join(dir, "directory-environment.db")
 	writeMigrateDownFixture(c, migrationsDir, dbPath)
 	c.Assert(os.WriteFile("ptah.yaml", []byte(`env:
   local:
     migration:
-      pre_down_hook: `+strconv.Quote(testutils.FailingHookCommand("native-directory-hook", 8))+`
+      pre_down_hook: `+strconv.Quote(testutils.FailingHookCommand("directory-hook", 8))+`
 `), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile("project.hcl", []byte(`env "local" {
   url = "sqlite://`+filepath.ToSlash(dbPath)+`"
@@ -242,7 +242,7 @@ func TestCompatCommandMigrateDownNativeDirectoryEnvironmentOverridesProjectConfi
   }
 }
 `), 0o600), qt.IsNil)
-	t.Setenv("PTAH_MIGRATIONS_DIR", migrationsDir)
+	t.Setenv("PTAH_DIR", "file://"+migrationsDir)
 
 	cmd := atlas.NewCompatCommand("atlas")
 	var out bytes.Buffer
@@ -261,7 +261,7 @@ func TestCompatCommandMigrateDownNativeDirectoryEnvironmentOverridesProjectConfi
 	c.Assert(
 		err,
 		qt.ErrorMatches,
-		"(?s).*down pre-flight custom command hook failed: exit status 8.*native-directory-hook.*",
+		"(?s).*down pre-flight custom command hook failed: exit status 8.*directory-hook.*",
 	)
 	c.Assert(atlastest.SqliteTableCount(c, dbPath, "down_fmt_audit"), qt.Equals, 1)
 }

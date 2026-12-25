@@ -796,15 +796,6 @@ env "local" {
 			ignored: "baseline",
 		},
 		{
-			name: "env include given a list of strings",
-			raw: `env "local" {
-  url     = "sqlite://s.db"
-  include = ["public.t1", "public.t2"]
-}
-`,
-			ignored: "include",
-		},
-		{
 			name: "env include given an empty list",
 			raw: `env "local" {
   url     = "sqlite://s.db"
@@ -818,17 +809,6 @@ env "local" {
 			raw: `env "local" {
   url     = "sqlite://s.db"
   include = null
-}
-`,
-			ignored: "include",
-		},
-		{
-			// A set is what `toset` produces, and the pinned binary reads it.
-			// Refusing it here would trade one divergence for another.
-			name: "env include given a set of strings",
-			raw: `env "local" {
-  url     = "sqlite://s.db"
-  include = toset(["public.t1", "public.t2"])
 }
 `,
 			ignored: "include",
@@ -1892,20 +1872,6 @@ func TestParseAtlasProjectConfigReportsTypedValuesItIgnores(t *testing.T) {
 		raw         string
 		wantIgnored string
 	}{
-		{
-			name: "env include given a typed list of strings",
-			raw: `variable "tables" {
-  type    = list(string)
-  default = ["public.t1", "public.t2"]
-}
-
-env "local" {
-  url     = "sqlite://s.db"
-  include = var.tables
-}
-`,
-			wantIgnored: "include",
-		},
 		{
 			name: "env lint review given a typed null string",
 			raw: `variable "s" {

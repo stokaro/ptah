@@ -344,7 +344,7 @@ func TestParsePtahDiffPolicy(t *testing.T) {
 	c := qt.New(t)
 	raw := []byte(`url: postgres://base/db
 diff:
-  skip: [drop_table, drop_column, drop_index, drop_enum]
+  skip: [drop_table, drop_column, drop_index, drop_enum, drop_schema]
   concurrent_index: true
 `)
 
@@ -355,10 +355,11 @@ diff:
 	c.Assert(cfg.Diff.Skip.DropColumn.Value, qt.IsTrue)
 	c.Assert(cfg.Diff.Skip.DropIndex.Value, qt.IsTrue)
 	c.Assert(cfg.Diff.Skip.DropEnum.Value, qt.IsTrue)
+	c.Assert(cfg.Diff.Skip.DropSchema.Value, qt.IsTrue)
 	c.Assert(cfg.Diff.ConcurrentIndex.Create.Value, qt.IsTrue)
 	c.Assert(cfg.Diff.ConcurrentIndex.Create.Set, qt.IsTrue)
 	c.Assert(cfg.Diff.SkipChangeKinds(), qt.DeepEquals, []planext.ChangeKind{
-		planext.DropTable, planext.DropColumn, planext.DropIndex, planext.DropEnum,
+		planext.DropTable, planext.DropColumn, planext.DropIndex, planext.DropEnum, planext.DropSchema,
 	})
 	c.Assert(cfg.Diff.ConcurrentIndexCreate(), qt.IsTrue)
 }

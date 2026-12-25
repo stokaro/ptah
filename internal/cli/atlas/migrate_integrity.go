@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strings"
 
@@ -22,8 +21,8 @@ import (
 )
 
 // atlasNativeEnvPrefix is the environment prefix cmdadapter installs on every
-// forwarded native target (installForwardedTargetEnv). It is restated here
-// because the resolver below has to read the same variables the target will.
+// forwarded native target (installForwardedTargetEnv). It is restated here for
+// a path that has to read a variable the target would read.
 const atlasNativeEnvPrefix = "PTAH"
 
 // atlasMigrateIntegrityRunner reads or writes the Atlas integrity file of a
@@ -276,35 +275,19 @@ func resolveAtlasMigrateSource(
 //  1. the mapped native flag, which already carries an explicit --dir, the
 //     Atlas-facing PTAH_DIR that [atlasargs.Map] folds in, and any value the
 //     selected atlas.hcl env contributed;
-//  2. the NATIVE flag's own PTAH_<NATIVE_FLAG> environment twin, which
-//     cmdadapter installs on the target for every forwarded execution
-//     (installForwardedTargetEnv) and which pflag applies to any flag the
-//     mapper left unset;
-//  3. the native flag's default.
+//  2. the native flag's default.
 //
-// Layer 2 is the one that is easy to miss and the reason this is a named
-// function. On `migrate new` the Atlas --dir maps to the native
-// --migrations-dir, so PTAH_DIR and PTAH_MIGRATIONS_DIR are different
-// variables naming the same directory, and only the first reaches
-// atlasargs.Map. Reading layer 1 alone would leave the atlas.sum gate
-// verifying `migrations` while the forwarded command wrote into
-// $PTAH_MIGRATIONS_DIR -- a gate that verifies a directory nobody touches is
-// not a gate. Verbs whose Atlas and native spellings coincide (`migrate hash`,
-// `migrate validate`) see the same value from layers 1 and 2 and are
-// unaffected.
+// PTAH_MIGRATIONS_DIR is no layer here: the forwarded target does not read it
+// (see [atlasAdapterOnlyFlag]), and PTAH_DIR is the variable of this surface.
 //
 // It also reports whether the value came from layer 1, the only layer an Atlas
-// spelling reaches. Layers 2 and 3 are the NATIVE flag under its own name and
-// its own default, which take a plain path and which the community binary has
-// no spelling for at all, so a rule read off that binary — the scheme
-// requirement the writing verbs enforce — must not be applied to them.
+// spelling reaches. Layer 2 is the NATIVE flag's own default, which takes a
+// plain path and which the community binary has no spelling for at all, so a
+// rule read off that binary — the scheme requirement the writing verbs
+// enforce — must not be applied to it.
 func resolveAtlasMigrateSourceDir(verb atlasVerb, mapped []string) (dir string, spelledByAtlas bool) {
-	nativeName := atlasVerbNativeName(verb, "dir")
-	if dir, found := atlasNativeArgValue(mapped, nativeName); found {
+	if dir, found := atlasNativeArgValue(mapped, atlasVerbNativeName(verb, "dir")); found {
 		return dir, true
-	}
-	if dir, found := os.LookupEnv(cmdflags.EnvName(atlasNativeEnvPrefix, nativeName)); found && dir != "" {
-		return dir, false
 	}
 	// The Atlas --dir flag registers no default on these verbs, so an omitted
 	// directory is whatever the forwarded native command defaults to. Reading

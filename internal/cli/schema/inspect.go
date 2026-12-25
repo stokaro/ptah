@@ -201,6 +201,10 @@ func runSchemaInspect(cmd *cobra.Command, opts schemaInspectOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	include, includeSource, err := dbcli.EffectiveInclude(cmd, inspectIncludeFlag, opts.include, projectCfg, runtime.Selections())
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	schemas, err := dbcli.ParseSchemasForURLs(opts.schemas, sourceURLs...)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -212,7 +216,8 @@ func runSchemaInspect(cmd *cobra.Command, opts schemaInspectOptions) error {
 		DevURL:              opts.devURL,
 		DevSource:           dbcli.URLNames(cmd, inspectDBURLFlag, inspectDevURLFlag, opts.devURL).Dev,
 		Schemas:             schemas,
-		Include:             opts.include,
+		Include:             include,
+		IncludeSource:       includeSource,
 		Exclude:             exclude,
 		ExcludeSources:      excludeSources,
 		Format:              locals.format,
@@ -351,10 +356,14 @@ func materializeOCISchemaFiles(
 	if err != nil {
 		return nil, nil, err
 	}
+	include, _, err := dbcli.EffectiveInclude(cmd, inspectIncludeFlag, opts.include, projectCfg, owners.Selections())
+	if err != nil {
+		return nil, nil, err
+	}
 	if err := atlasschema.ValidateNonDatabaseInspectPreconditions(cmd.Context(), atlasschema.InspectSourceOptions{
 		Runtime: owners,
 		Format:  opts.format,
-		Include: opts.include,
+		Include: include,
 		Exclude: exclude,
 		DevURL:  opts.devURL,
 	}); err != nil {

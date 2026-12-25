@@ -96,6 +96,20 @@ type atlasSchemaApplyOptions struct {
 	// excludeSources names the project file for the exclude selectors the
 	// env supplied; see [effectiveAtlasExclude].
 	excludeSources atlasfilter.ExcludeSources
+	// includeSource names the project list behind include when the env supplied
+	// it, and is empty when --include did; see [effectiveAtlasInclude].
+	includeSource string
+}
+
+// takeProjectSelection fills the run's exclude, include and schema selections
+// from the selected env, where the command line leaves them to it.
+func (o *atlasSchemaApplyOptions) takeProjectSelection(cmd *cobra.Command, cfg projectconfig.Config) (err error) {
+	o.exclude, o.excludeSources = effectiveAtlasExclude(cmd, o.exclude, cfg)
+	if o.include, o.includeSource, err = effectiveAtlasInclude(cmd, o.include, cfg); err != nil {
+		return err
+	}
+	o.schemas, err = effectiveAtlasSchemas(cmd, o.schemas, cfg)
+	return err
 }
 
 type atlasSchemaApplyDisplayError struct {
@@ -502,19 +516,13 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 			projectCfg.StringValue(projectconfig.StringDevURL),
 		)
 		opts.toURLs = effectiveStringArray(cmd, "to", opts.toURLs, projectCfg.SchemaSources)
-		opts.exclude, opts.excludeSources = effectiveAtlasExclude(cmd, opts.exclude, projectCfg)
-		schemas, err := effectiveAtlasSchemas(cmd, opts.schemas, projectCfg)
-		if err != nil {
+		if err := opts.takeProjectSelection(cmd, projectCfg); err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
-		opts.schemas = schemas
 		formatValue := projectCfg.StringValue(projectconfig.StringFormatSchemaApply)
 		opts.format = dbcli.EffectiveString(cmd, "format", opts.format, formatValue)
 		formatOutput = formatOutput || formatValue.Present
-		policy, err = atlasDiffPolicy(projectCfg)
-		if err != nil {
-			return cmdutil.Fail(cmd, err)
-		}
+		policy = atlasschema.ProjectDiffPolicy(projectCfg)
 		opts.lintPolicy = projectCfg.Lint
 	}
 	policy = requests.applyTo(policy)
@@ -656,6 +664,7 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 			ExcludeSources:          opts.excludeSources,
 			Schemas:                 opts.schemas,
 			Include:                 opts.include,
+			IncludeSource:           opts.includeSource,
 			Policy:                  policy,
 			TxMode:                  txMode,
 			DryRun:                  opts.dryRun,
@@ -1276,6 +1285,10 @@ func validateAtlasSchemaApplyPlanOptions(cmd *cobra.Command, opts atlasSchemaApp
 		{atlasSchemaFlagName, "the plan file already fixes the planned schema objects"},
 		{"include", "the plan file already fixes the planned schema objects"},
 	}
+	// The plan file records no include filter, so the env's cannot limit it.
+	if opts.includeSource != "" {
+		return dbcli.RefuseInclude(opts.includeSource, "atlas schema apply --plan")
+	}
 	for _, conflict := range conflicts {
 		if cmd.Flags().Changed(conflict.flag) {
 			return fmt.Errorf("atlas schema apply --plan cannot be combined with --%s: %s", conflict.flag, conflict.reason)
@@ -1470,7 +1483,7 @@ func validateAtlasSchemaApplyOptions(
 	// Malformed or unsupported --include selectors fail before the target
 	// database is contacted.
 	if err := atlasfilter.ValidateIncludeSelectors(opts.include, opts.runtime.Selections()); err != nil {
-		return err
+		return atlasIncludeError(opts.includeSource, err)
 	}
 	// Classification rejects unsupported schemes and source conflicts before
 	// the target database is contacted. The dev-database requirement is
