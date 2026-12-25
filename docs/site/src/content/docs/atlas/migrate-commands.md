@@ -1265,6 +1265,36 @@ and names the file. A name that holds only the version, such as
 `20240101120000.sql`, is a migration on both binaries in every layout except
 golang-migrate.
 
+#### A file the source tool runs and `atlas.sum` does not cover
+
+`atlas.sum` covers a file by its name, and the source tool has its own rule for
+names. Atlas leaves each file below out and exits 0. Ptah refuses the directory on
+`migrate apply`, `status`, `lint` and `import`, and names the file. `migrate hash`
+and `migrate validate` write and check the same `atlas.sum` as Atlas.
+
+| File | What the source tool does |
+| --- | --- |
+| `2_b.up.pgsql`, `2_b.up.SQL` | golang-migrate runs it as version 2: it takes any extension. |
+| `V2__b.SQL`, `R__views.SQL` | Flyway reads the extension in any letter case. |
+| `beforeMigrate.sql`, `afterMigrate__log.sql` | Flyway runs the callback around the migrations. |
+| `V10__c.sql` beside the baseline `B2__base.sql` | Flyway runs version 10 after the baseline. Atlas compares the two as text, where `10` sorts in front of `2`. |
+| `changelog.SQL` that starts with `--liquibase formatted sql` | Liquibase runs its changesets. |
+
+Rename the file, or move it out of the directory. Put the SQL of a callback into a
+migration.
+
+#### The script configuration of a Flyway migration
+
+Flyway reads `V2__b.sql.conf` as the configuration of `V2__b.sql`. Atlas does not
+read it, and runs the migration in a transaction. Ptah reads it on `migrate apply`
+and `migrate import`:
+
+| Key | Effect |
+| --- | --- |
+| `executeInTransaction=false` | The file runs outside a transaction. |
+| `placeholderReplacement` | None: both binaries run a `${name}` as the text it is. |
+| `shouldExecute` other than `true`, `encoding` other than `UTF-8`, an unknown key | The directory is refused, naming the file and the key. |
+
 #### Versions that do not sort as numbers
 
 For example `2_b.up.sql` beside `10_c.up.sql`, in a golang-migrate or Goose
@@ -3171,6 +3201,11 @@ respells it.
 A repeatable migration runs once in the imported directory, in its place after
 the versioned ones. The import does not keep Flyway's rule that an edited
 repeatable runs again.
+
+A warning on stderr names every SQL file the import leaves behind, with the reason:
+a file whose name the source tool does not take for a migration, a version that a
+Flyway baseline replaces, and a rollback. A file the source tool does run
+[refuses the import](#a-file-the-source-tool-runs-and-atlassum-does-not-cover).
 
 ### Liquibase changelogs
 

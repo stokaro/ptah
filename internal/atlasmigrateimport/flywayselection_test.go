@@ -252,9 +252,6 @@ func TestLoadFSFlywayConsumesExactlyTheCoveredSet(t *testing.T) {
 		name:  "lowercase repeatable and undo prefixes",
 		files: []string{"r__z.sql", "u1__w.sql", "V1__init.sql"},
 	}, {
-		name:  "uppercase extension is not covered",
-		files: []string{"V1__x.SQL", "V2__two.sql"},
-	}, {
 		name:  "undo files are not covered",
 		files: []string{"U1__undo.sql", "V2__two.sql"},
 	}, {
@@ -275,11 +272,6 @@ func TestLoadFSFlywayConsumesExactlyTheCoveredSet(t *testing.T) {
 	}, {
 		name:  "hidden directories are not covered",
 		files: []string{"V1__a.sql", ".archive/V2__old.sql"},
-	}, {
-		name: "the baseline squash compares version tokens as strings",
-		// "10" < "2", so B2 squashes V10 — the operand that separates CE's rule
-		// from a numeric comparison.
-		files: []string{"B2__base.sql", "V10__x.sql", "V3__y.sql"},
 	}, {
 		name: "a baseline runs first even when its version is numerically larger",
 		// The discriminator for the band: B10 outranks V2 numerically, and CE
@@ -341,6 +333,48 @@ func TestLoadFSFlywayConsumesExactlyTheCoveredSet(t *testing.T) {
 			consumed := flywayConsumed(c, source)
 
 			c.Assert(consumed, qt.DeepEquals, flywayCovered(c, source))
+		})
+	}
+}
+
+// TestLoadFSFlyway_FileOutsideTheCoveredSet_FailurePath holds the files that Flyway
+// runs and the covered set lacks. Neither side of that set can take the file: it has
+// no checksum, and leaving it out reports a complete run.
+func TestLoadFSFlyway_FileOutsideTheCoveredSet_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		files   []string
+		covered []string
+		wantErr string
+	}{{
+		name:    "extension in capitals",
+		files:   []string{"V1__x.SQL", "V2__two.sql"},
+		covered: []string{"V2__two.sql"},
+		wantErr: `cannot run V1__x\.SQL in migrations for format "flyway": Flyway runs it, and atlas\.sum covers \.sql alone; .*`,
+	}, {
+		// "10" < "2", so the community binary counts V10 as part of B2.
+		name:    "a version that is above the baseline as a number alone",
+		files:   []string{"B2__base.sql", "V10__x.sql", "V3__y.sql"},
+		covered: []string{"B2__base.sql", "V3__y.sql"},
+		wantErr: `cannot run V10__x\.sql in migrations for format "flyway": Flyway runs it after the baseline B2__base\.sql, .*`,
+	}, {
+		// A baseline below the top level also takes out files in a directory
+		// whose name sorts in front of its version.
+		name:    "a version in front of a nested baseline",
+		files:   []string{"4dir/V9__x.sql", "B5__base.sql"},
+		covered: []string{"B5__base.sql"},
+		wantErr: `cannot run 4dir/V9__x\.sql in migrations for format "flyway": Flyway runs it after the baseline B5__base\.sql, .*`,
+	}}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			source := flywaySource(tt.files...)
+			c.Assert(flywayCovered(c, source), qt.DeepEquals, tt.covered)
+
+			loaded, err := atlasmigrateimport.LoadFS(source, "migrations", atlasmigrateimport.FormatFlyway)
+
+			c.Assert(err, qt.ErrorMatches, tt.wantErr)
+			c.Assert(loaded, qt.IsNil)
 		})
 	}
 }

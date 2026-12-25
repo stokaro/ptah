@@ -123,6 +123,8 @@ func TestCompatMigrateImport_KeepsTheOrderOfTheSource(t *testing.T) {
 			"V1__old.sql": "SELECT 1;\n", "B1.5__init.sql": create, "V20240101000000__a.sql": addA, "R__b.sql": addB,
 		},
 		wantFiles: []string{"1.5_init.sql", "20240101000000_a.sql", "20240101000001_b.sql"},
+		wantStderr: "warning: these SQL files were not imported:\n" +
+			"  V1__old.sql: the baseline B1.5__init.sql takes its place\n",
 	}, {
 		name:   "versions after the time of the import",
 		format: "goose",

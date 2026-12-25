@@ -132,14 +132,16 @@ only the top level, so point --source-dir at the directory that holds the migrat
 | File | Reason |
 | --- | --- |
 | Flyway `B<version>__<desc>.sql` | A baseline asserts a schema is already in place rather than describing a change to apply. Import the schema instead. |
-| Flyway callbacks (`afterMigrate__…`, `beforeEachMigrate__…`, …) | A callback runs around migrations rather than being one. |
+| Flyway callbacks (`afterMigrate.sql`, `beforeEachMigrate__…`, …) | A callback runs around migrations rather than being one. |
+| `<version>_<name>.up.<extension>` with an extension other than `.sql` | golang-migrate runs the file whatever its extension is. Rename it if it holds SQL. |
 | `<version>_<name>.sql` with no `-- +goose Up` | The name is a Goose migration's and the content is not, which is more likely a missing marker than a file that was never a migration. |
 | `<version>_<name>.sql` with no `-- migrate:up` | The same, for dbmate. |
 
 ### `ptah.sum` and partial imports
 
-An import that declined a file which could carry SQL — anything ending in
-`.sql`, in any case — is refused before `ptah.sum` is written. A checksum over
+An import that declined a file which could carry SQL is refused before `ptah.sum`
+is written. That is anything ending in `.sql`, in any case, and a golang-migrate
+migration with any extension. A checksum over
 the subset that survived would make the truncated directory validate clean, and
 nothing downstream could then establish that SQL had been lost.
 
@@ -179,6 +181,21 @@ the section above.
 A comment above the `Up` is left out. Inside a block, a line that only resembles
 an annotation, such as an indented one in a function body, is text of the
 statement.
+
+## Flyway specifics
+
+`V2__add.sql.conf` beside `V2__add.sql` is the script configuration of that one
+migration, and the import reads these keys from it:
+
+| Key | Effect |
+| --- | --- |
+| `placeholderReplacement=false` | A `${name}` in that file is the text the database got, so it is kept. |
+| `executeInTransaction=false` | The migration gets `-- +ptah no_transaction`. |
+| `encoding=UTF-8`, `shouldExecute=true` | Nothing changes. |
+
+Another value of `encoding` or `shouldExecute` refuses the import, and so does a key
+Flyway does not have. With `shouldExecute`, Flyway can leave the migration out, by a
+condition over values the file does not hold.
 
 ## dbmate specifics
 

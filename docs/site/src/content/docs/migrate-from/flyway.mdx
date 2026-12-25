@@ -396,13 +396,17 @@ Remove-Item -Recurse -Force ptah-from-flyway
 ## Where this leaves you
 
 Flyway's callbacks and `flyway.conf` have no destination in a migration directory
-and are not converted. Read them once before deleting the source directory.
+and are not converted. The import names each callback it declines. Read them once
+before deleting the source directory.
 
 A migration with a `${name}` placeholder is refused, with the file and the
 placeholder named. Flyway takes the value from its configuration, so the file
 does not say what ran. Write in the value your database got. If your project sets
 `placeholderReplacement` to `false`, pass `--flyway-no-placeholders`, and the
-import keeps the text as it is.
+import keeps the text as it is. Where the script configuration of one migration
+says so, such as `V2__a.sql.conf` beside `V2__a.sql`, the import keeps the text of
+that file without the flag. `executeInTransaction=false` in the same file becomes
+`-- +ptah no_transaction`.
 
 If a database already has Flyway's `flyway_schema_history` table, do not run
 `ptah migrations up` against it. Record the history as already applied first:

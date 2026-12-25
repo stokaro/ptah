@@ -225,7 +225,10 @@ func importedFromEntries(entries []Entry, format Format) []importedMigration {
 // number [flywayAtlasVersion] orders a directly applied directory by: that number
 // is above every timestamp, so a directory that carries it takes no further
 // migration.
-func flywayImported(fsys fs.FS) ([]importedMigration, error) {
+func flywayImported(fsys fs.FS, display string) ([]importedMigration, error) {
+	if err := checkToolRunsNoUncoveredFile(fsys, display, FormatFlyway); err != nil {
+		return nil, err
+	}
 	covered, err := flywayCoveredFiles(fsys)
 	if err != nil {
 		return nil, err
@@ -239,9 +242,13 @@ func flywayImported(fsys fs.FS) ([]importedMigration, error) {
 		if err != nil {
 			return nil, err
 		}
+		up, err := flywayUpSQL(fsys, file.name, raw)
+		if err != nil {
+			return nil, err
+		}
 		migrations = append(migrations, importedMigration{
 			version: flywayCEVersion(file), description: sanitizeName(file.description),
-			data: normalizeSQL(raw), source: file.name, sourceData: raw,
+			data: up.data, source: file.name, sourceData: raw,
 		})
 	}
 	return migrations, nil

@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"ptah.run/internal/flywayfile"
 )
 
 // Flyway migration file names, using the default `__` separator between the
@@ -25,16 +27,12 @@ import (
 // so both are accepted; the `__` before the description is never ambiguous
 // because every separator must be followed by a digit.
 var (
-	flywayVersionedRE  = regexp.MustCompile(`^V(\d+(?:[._]\d+)*)__(.+)\.sql$`)
-	flywayUndoRE       = regexp.MustCompile(`^U(\d+(?:[._]\d+)*)__(.+)\.sql$`)
-	flywayRepeatableRE = regexp.MustCompile(`^R__(.+)\.sql$`)
-	// B<version>__<description>.sql is a Flyway baseline, and the callbacks are
-	// a fixed set of event names. Both are recognized in order to be declined
-	// by name rather than falling through to "unrecognized".
-	flywayBaselineRE = regexp.MustCompile(`^B(\d+(?:[._]\d+)*)__(.+)\.sql$`)
-	flywayCallbackRE = regexp.MustCompile(
-		`^(?:before|after)(?:Migrate|EachMigrate|Repeatables|EachRepeatable|Clean|Info|Validate|Baseline|Undo|EachUndo)` +
-			`(?:Error|Applied)?__(.+)\.sql$`)
+	flywayVersionedRE  = regexp.MustCompile(`^V(\d+(?:[._]\d+)*)__(.+)\.(?i:sql)$`)
+	flywayUndoRE       = regexp.MustCompile(`^U(\d+(?:[._]\d+)*)__(.+)\.(?i:sql)$`)
+	flywayRepeatableRE = regexp.MustCompile(`^R__(.+)\.(?i:sql)$`)
+	// B<version>__<description>.sql is a Flyway baseline. It is recognized in
+	// order to be declined by name rather than falling through to "unrecognized".
+	flywayBaselineRE = regexp.MustCompile(`^B(\d+(?:[._]\d+)*)__(.+)\.(?i:sql)$`)
 )
 
 // flywayParser imports Flyway SQL migrations. Flyway encodes direction in the
@@ -82,8 +80,14 @@ type flywayVersioned struct {
 	comps    []int64
 	raw      string
 	name     string
-	upSQL    string
+	up       flywayScript
 	fileName string
+}
+
+// flywayScript is the SQL of one Flyway file as Flyway runs it.
+type flywayScript struct {
+	sql           string
+	noTransaction bool
 }
 
 // Parse walks the source tree rather than reading only its top level.
@@ -107,9 +111,9 @@ func (p flywayParser) parse(fsys fs.FS) (*ParseResult, error) {
 
 	var versioned []flywayVersioned
 	var repeatables []SourceMigration
-	undoByVersion := make(map[string]string) // canonical version -> down SQL
-	seenVersion := make(map[string]string)   // canonical version -> V file name
-	seenUndo := make(map[string]string)      // canonical version -> U file name
+	undoByVersion := make(map[string]flywayScript) // canonical version -> down SQL
+	seenVersion := make(map[string]string)         // canonical version -> V file name
+	seenUndo := make(map[string]string)            // canonical version -> U file name
 
 	for _, filePath := range files {
 		fileName := path.Base(filePath)
@@ -125,16 +129,15 @@ func (p flywayParser) parse(fsys fs.FS) (*ParseResult, error) {
 				return nil, fmt.Errorf("duplicate flyway version %s (%q and %q)", canonical, first, fileName)
 			}
 			seenVersion[canonical] = filePath
-			up, err := p.readSQL(fsys, filePath)
+			up, err := p.readScript(fsys, filePath, result)
 			if err != nil {
 				return nil, err
 			}
-			result.consume(filePath)
 			versioned = append(versioned, flywayVersioned{
 				comps:    comps,
 				raw:      match[1],
 				name:     match[2],
-				upSQL:    up,
+				up:       up,
 				fileName: filePath,
 			})
 		case flywayUndoRE.MatchString(fileName):
@@ -148,23 +151,22 @@ func (p flywayParser) parse(fsys fs.FS) (*ParseResult, error) {
 				return nil, fmt.Errorf("duplicate flyway undo version %s (%q and %q)", canonical, first, fileName)
 			}
 			seenUndo[canonical] = filePath
-			down, err := p.readSQL(fsys, filePath)
+			down, err := p.readScript(fsys, filePath, result)
 			if err != nil {
 				return nil, err
 			}
-			result.consume(filePath)
 			undoByVersion[canonical] = down
 		case flywayRepeatableRE.MatchString(fileName):
 			match := flywayRepeatableRE.FindStringSubmatch(fileName)
-			up, err := p.readSQL(fsys, filePath)
+			up, err := p.readScript(fsys, filePath, result)
 			if err != nil {
 				return nil, err
 			}
-			result.consume(filePath)
 			repeatables = append(repeatables, SourceMigration{
-				Name:       match[1],
-				UpSQL:      up,
-				Repeatable: true,
+				Name:            match[1],
+				UpSQL:           up.sql,
+				UpNoTransaction: up.noTransaction,
+				Repeatable:      true,
 			})
 		case flywayBaselineRE.MatchString(fileName):
 			// Ptah models a Flyway baseline on the compat path (decided in
@@ -175,7 +177,7 @@ func (p flywayParser) parse(fsys fs.FS) (*ParseResult, error) {
 			result.decline(filePath,
 				"it is a Flyway baseline, which describes a schema already in place rather than a "+
 					"migration to apply; Ptah has no native baseline, so import the schema instead")
-		case flywayCallbackRE.MatchString(fileName):
+		case flywayfile.IsCallback(fileName):
 			result.decline(filePath,
 				"it is a Flyway callback, which runs around migrations rather than being one")
 		default:
@@ -221,7 +223,7 @@ func (p flywayParser) parse(fsys fs.FS) (*ParseResult, error) {
 // single integer that fits, it is preserved; otherwise all versions are
 // reassigned to sequential Ptah versions in sorted order, with the original
 // version folded into the name so history stays traceable.
-func buildFlywayVersioned(versioned []flywayVersioned, undoByVersion map[string]string) []SourceMigration {
+func buildFlywayVersioned(versioned []flywayVersioned, undoByVersion map[string]flywayScript) []SourceMigration {
 	preserve := true
 	for _, v := range versioned {
 		if len(v.comps) != 1 || v.comps[0] < 1 || v.comps[0] > maxPtahVersion {
@@ -244,33 +246,49 @@ func buildFlywayVersioned(versioned []flywayVersioned, undoByVersion map[string]
 		migrations = append(migrations, SourceMigration{
 			Version: version,
 			Name:    name,
-			UpSQL:   v.upSQL,
-			DownSQL: down,
+			UpSQL:   v.up.sql,
+			DownSQL: down.sql,
+
+			UpNoTransaction:   v.up.noTransaction,
+			DownNoTransaction: down.noTransaction,
 		})
 	}
 	return migrations
 }
 
-// readSQL reads a Flyway migration file and fails on empty content: a Flyway
+// readScript reads a Flyway migration file and fails on empty content: a Flyway
 // migration is plain SQL (no in-file section markers), so an empty file is never
 // a valid migration. A placeholder is refused too, because Flyway sent the
 // database the value of the placeholder and the file does not hold it.
-func (p flywayParser) readSQL(fsys fs.FS, name string) (string, error) {
+//
+// The script configuration of the file, V1__a.sql.conf beside V1__a.sql, can turn
+// placeholders and the transaction off for that file. readScript records both files
+// in result as read.
+func (p flywayParser) readScript(fsys fs.FS, name string, result *ParseResult) (flywayScript, error) {
 	content, err := fs.ReadFile(fsys, name)
 	if err != nil {
-		return "", fmt.Errorf("read %q: %w", name, err)
+		return flywayScript{}, fmt.Errorf("read %q: %w", name, err)
+	}
+	config, configured, err := flywayfile.ReadScriptConfig(fsys, name)
+	if err != nil {
+		return flywayScript{}, err
 	}
 	sql := strings.TrimSpace(string(content))
 	if sql == "" {
-		return "", fmt.Errorf("flyway migration %q is empty", name)
+		return flywayScript{}, fmt.Errorf("flyway migration %q is empty", name)
 	}
-	if placeholders := flywayPlaceholders(sql); len(placeholders) > 0 && !p.placeholdersOff {
-		return "", fmt.Errorf("flyway migration %q uses the placeholder %s; Flyway replaces it with a value from its "+
+	placeholders := flywayPlaceholders(sql)
+	if len(placeholders) > 0 && !p.placeholdersOff && !config.KeepPlaceholders {
+		return flywayScript{}, fmt.Errorf("flyway migration %q uses the placeholder %s; Flyway replaces it with a value from its "+
 			"configuration, and the file does not hold that value -- write in the value that ran, or pass "+
 			"--flyway-no-placeholders if the project sets placeholderReplacement to false",
 			name, strings.Join(placeholders, ", "))
 	}
-	return sql, nil
+	result.consume(name)
+	if configured {
+		result.consume(name + flywayfile.ScriptConfigExtension)
+	}
+	return flywayScript{sql: sql, noTransaction: config.NoTransaction}, nil
 }
 
 // flywayPlaceholders returns each distinct placeholder in sql, in the order of

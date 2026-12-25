@@ -34,6 +34,7 @@ import (
 	"ptah.run/internal/atlastxmode"
 	"ptah.run/internal/dbmatesql"
 	"ptah.run/internal/fileurl"
+	"ptah.run/internal/flywayfile"
 	"ptah.run/internal/fsnapshot"
 	"ptah.run/internal/goosesql"
 	"ptah.run/internal/lexer"
@@ -80,6 +81,9 @@ type Result struct {
 	// to learn their undo scripts stayed behind (stokaro/ptah#3116,
 	// stokaro/ptah#3753).
 	DroppedRollbacks []DroppedRollback
+	// LeftOutFiles names each SQL file of the source that the import does not take
+	// for a migration, in the order of the source tree.
+	LeftOutFiles []LeftOutFile
 	// SkippedChangesets are the Liquibase changesets left out because their
 	// `ignore` is true. Liquibase never runs or records such a changeset, so
 	// leaving it out keeps the history; the caller still names each one.
@@ -150,6 +154,9 @@ type Loaded struct {
 	// DroppedRollbacks are the rollbacks the entries do not carry. Only the
 	// import reports them, so only it fills this.
 	DroppedRollbacks []DroppedRollback
+	// LeftOutFiles are the SQL files that became no entry. Only the import
+	// reports them, so only it fills this.
+	LeftOutFiles []LeftOutFile
 	// RenumberedVersions are the source versions the entries spell in another
 	// way. Only the import names files anew, so only it fills this.
 	RenumberedVersions []RenumberedVersion
@@ -291,9 +298,11 @@ const (
 )
 
 var (
-	// golangMigrateFileRe takes the names golang-migrate runs, whose description
-	// may be empty: 3_.up.sql is version 3, and 3.up.sql is not a migration.
-	golangMigrateFileRe = regexp.MustCompile(`^([0-9]+)_(.*)\.(up|down)\.sql$`)
+	// golangMigrateFileRe takes the names golang-migrate runs. The description may
+	// be empty, so 3_.up.sql is version 3, and 3.up.sql is not a migration. The
+	// extension may be anything: 3_b.up.pgsql is a migration to the tool, and
+	// atlas.sum does not cover it.
+	golangMigrateFileRe = regexp.MustCompile(`^([0-9]+)_(.*)\.(up|down)\.(.*)$`)
 	gooseGoFileRe       = regexp.MustCompile(`^[0-9]+_.+\.go$`)
 	liquibaseRootRe     = regexp.MustCompile(`(?m)<databaseChangeLog|"databaseChangeLog"|^\s*databaseChangeLog\s*:`)
 	// numberedSQLFileRe takes a version with or without a description:
@@ -454,6 +463,7 @@ func (c *CapturedImport) Write(ctx context.Context) (*Result, error) {
 		Files:              files,
 		SumFile:            sumFile,
 		DroppedRollbacks:   loaded.DroppedRollbacks,
+		LeftOutFiles:       loaded.LeftOutFiles,
 		SkippedChangesets:  loaded.Skipped,
 		RenumberedVersions: loaded.RenumberedVersions,
 	}, nil
@@ -469,21 +479,18 @@ func (c *CapturedImport) Write(ctx context.Context) (*Result, error) {
 // classifier and the golang-migrate name pattern all already answer "what is
 // this line, or this file". Only the accumulation is new.
 func droppedRollbackFiles(fsys fs.FS, format Format) ([]DroppedRollback, error) {
-	files, err := fs.ReadDir(fsys, ".")
+	names, err := sourceTreeNames(fsys, format)
 	if err != nil {
-		return nil, fmt.Errorf("read source migration directory: %w", err)
+		return nil, err
 	}
 	var dropped []DroppedRollback
-	for _, file := range files {
-		if file.IsDir() {
-			continue
-		}
-		carries, err := fileCarriesDroppedRollback(fsys, file.Name(), format)
+	for _, name := range names {
+		carries, err := fileCarriesDroppedRollback(fsys, name, format)
 		if err != nil {
 			return nil, err
 		}
 		if carries {
-			dropped = append(dropped, DroppedRollback{Path: file.Name()})
+			dropped = append(dropped, DroppedRollback{Path: name})
 		}
 	}
 	slices.SortFunc(dropped, func(a, b DroppedRollback) int { return strings.Compare(a.Path, b.Path) })
@@ -599,7 +606,7 @@ func loadCapturedForImport(
 	}
 	return &Loaded{
 		Format: format, Dir: dir, Entries: entries,
-		Skipped: read.skipped, DroppedRollbacks: read.dropped, RenumberedVersions: renumbered,
+		Skipped: read.skipped, DroppedRollbacks: read.dropped, LeftOutFiles: read.left, RenumberedVersions: renumbered,
 	}, nil
 }
 
@@ -608,6 +615,7 @@ type importReading struct {
 	migrations []importedMigration
 	skipped    []importer.SkippedChangeset
 	dropped    []DroppedRollback
+	left       []LeftOutFile
 }
 
 func readForImport(ctx context.Context, snapshot fsnapshot.Snapshot, dir string, format Format) (importReading, error) {
@@ -617,10 +625,14 @@ func readForImport(ctx context.Context, snapshot fsnapshot.Snapshot, dir string,
 	var read importReading
 	var err error
 	if format == FormatFlyway {
-		read.migrations, err = flywayImported(snapshot)
+		read.migrations, err = flywayImported(snapshot, dir)
 	} else {
 		read.migrations, err = importedFiles(snapshot, dir, format)
 	}
+	if err != nil {
+		return importReading{}, err
+	}
+	read.left, err = leftOutFiles(snapshot, format)
 	if err != nil {
 		return importReading{}, err
 	}
@@ -662,6 +674,21 @@ func readLiquibaseForImport(ctx context.Context, snapshot fsnapshot.Snapshot, di
 	if len(changelogs) > 0 {
 		return readLiquibaseChangelogs(ctx, snapshot, changelogs)
 	}
+	if err := checkToolRunsNoUncoveredFile(snapshot, dir, FormatLiquibase); err != nil {
+		return importReading{}, err
+	}
+	read, err := readLiquibaseSQLFiles(ctx, snapshot, dir)
+	if err != nil {
+		return importReading{}, err
+	}
+	read.left, err = leftOutFiles(snapshot, FormatLiquibase)
+	if err != nil {
+		return importReading{}, err
+	}
+	return read, nil
+}
+
+func readLiquibaseSQLFiles(ctx context.Context, snapshot fsnapshot.Snapshot, dir string) (importReading, error) {
 	covered, err := SumFileNames(snapshot, FormatLiquibase)
 	if err != nil {
 		return importReading{}, err
@@ -869,16 +896,21 @@ func captureIncluded(format Format, name string) bool {
 	if name == atlascompat.AtlasSumFileName {
 		return true
 	}
+	if format == FormatGolangMigrate && golangMigrateFileRe.MatchString(name) {
+		return true
+	}
 	return sourceExtensionIncluded(format, strings.ToLower(path.Ext(name)))
 }
 
 func sourceExtensionIncluded(format Format, extension string) bool {
 	switch format {
+	case FormatFlyway:
+		return extension == ".sql" || extension == flywayfile.ScriptConfigExtension
 	case FormatGoose:
 		return extension == ".sql" || extension == ".go"
 	case FormatLiquibase:
 		return extension == ".sql" || liquibaseChangelogExtensions[extension]
-	case FormatGolangMigrate, FormatFlyway, FormatDBMate:
+	case FormatGolangMigrate, FormatDBMate:
 		return extension == ".sql"
 	case FormatAtlas:
 		return false
@@ -932,6 +964,9 @@ func convertFS(fsys fs.FS, display string, format Format) (*Loaded, error) {
 		return nil, err
 	}
 	if err := checkEveryCoveredFileConverts(fsys, display, format, entries); err != nil {
+		return nil, err
+	}
+	if err := checkToolRunsNoUncoveredFile(fsys, display, format); err != nil {
 		return nil, err
 	}
 	// External formats convert each source file to a single up-only Atlas
@@ -1198,6 +1233,10 @@ func readLiquibaseChangelogs(ctx context.Context, fsys fs.FS, changelogs []strin
 	if err := read.addChangesets(parsed, strings.Join(changelogs, ", ")); err != nil {
 		return importReading{}, err
 	}
+	read.left, err = declinedSQLFiles(fsys, parser, parsed)
+	if err != nil {
+		return importReading{}, err
+	}
 	return read, nil
 }
 
@@ -1246,13 +1285,7 @@ func loadGolangMigrateEntries(fsys fs.FS, files []fs.DirEntry) ([]Entry, error) 
 	var entries []Entry
 	for _, file := range files {
 		match := golangMigrateFileRe.FindStringSubmatch(file.Name())
-		if file.IsDir() {
-			continue
-		}
-		if match == nil {
-			continue
-		}
-		if match[3] != "up" {
+		if file.IsDir() || match == nil || match[3] != "up" || match[4] != "sql" {
 			continue
 		}
 		raw, err := readRawImportSQLFile(fsys, file.Name())
@@ -1308,11 +1341,7 @@ func loadDirectiveSectionEntries(
 		if err != nil {
 			return nil, err
 		}
-		entry := Entry{Name: atlasEntryName(match[1], match[2]), Data: up.data, Source: file.Name(), SourceData: data}
-		if !bytes.Equal(up.written, up.data) {
-			entry.Written = new(string(up.written))
-		}
-		entries = append(entries, entry)
+		entries = append(entries, up.entry(atlasEntryName(match[1], match[2]), file.Name(), data))
 	}
 	sortEntries(entries)
 	return entries, nil
@@ -1355,14 +1384,27 @@ func loadFlywayEntries(fsys fs.FS) ([]Entry, error) {
 		if err != nil {
 			return nil, err
 		}
-		entries = append(entries, Entry{
-			Name:       flywayEntryName(versions[i], file.description),
-			Data:       normalizeSQL(raw),
-			Source:     file.name,
-			SourceData: raw,
-		})
+		up, err := flywayUpSQL(fsys, file.name, raw)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, up.entry(flywayEntryName(versions[i], file.description), file.name, raw))
 	}
 	return entries, nil
+}
+
+// flywayUpSQL converts one Flyway file. The whole file is up SQL, and its script
+// configuration can take it out of the transaction.
+func flywayUpSQL(fsys fs.FS, name string, raw []byte) (convertedSQL, error) {
+	config, _, err := flywayfile.ReadScriptConfig(fsys, name)
+	if err != nil {
+		return convertedSQL{}, err
+	}
+	body := normalizeSQL(raw)
+	if config.NoTransaction && body != nil {
+		return convertedSQL{data: atlastxmode.WithNone(body), written: body}, nil
+	}
+	return convertedSQL{data: body, written: body}, nil
 }
 
 // flywayConvertedVersions assigns each covered file its int64 Atlas version,
@@ -2028,6 +2070,14 @@ type convertedSQL struct {
 	data []byte
 	// written is the same SQL as the source file writes it; see [Entry.Written].
 	written []byte
+}
+
+func (s convertedSQL) entry(name, source string, sourceData []byte) Entry {
+	entry := Entry{Name: name, Data: s.data, Source: source, SourceData: sourceData}
+	if !bytes.Equal(s.written, s.data) {
+		entry.Written = new(string(s.written))
+	}
+	return entry
 }
 
 // atlasGooseRules are the rules of the community binary for files Goose refuses.

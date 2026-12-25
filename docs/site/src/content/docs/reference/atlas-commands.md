@@ -591,6 +591,10 @@ Each layout covers a different set of source files, matching Atlas:
 | `golang-migrate` | every top-level `*.up.sql`. The down file of a pair is not covered, so editing it is invisible to `validate` |
 | `flyway` | the whole tree: `V` and `B` files, then `R` repeatables last. `U` undo files are dropped, and everything at or below the highest baseline is squashed |
 
+A file outside this set that the source tool runs, such as `2_b.up.pgsql` for
+golang-migrate, refuses `migrate apply`, `status`, `lint` and `import`; see
+[the list of such files](../../atlas/migrate-commands/#a-file-the-source-tool-runs-and-atlassum-does-not-cover).
+
 Format names are matched exactly, so `GOOSE` and `" goose "` are unknown
 formats rather than `goose`. A directory with nothing for the layout to cover —
 an empty directory, or a `golang-migrate` directory holding only a down file —
