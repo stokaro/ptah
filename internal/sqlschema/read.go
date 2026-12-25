@@ -308,6 +308,7 @@ func convertStatements(
 	if err := document.settleAttachedPartitions(&database); err != nil {
 		return schemamodel.Database{}, err
 	}
+	resolveReferencedColumns(declaringDatabases(&database, document.base), dialect)
 	document.foldColumnSequences(&database, dialect)
 	if err := resolveSequenceGrants(&database, document.base, dialect); err != nil {
 		return schemamodel.Database{}, err

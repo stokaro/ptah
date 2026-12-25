@@ -1108,6 +1108,13 @@ server's `lower_case_table_names`, which a schema file does not carry, so a
 spelling reaches a table that matches it exactly, or else the one table that
 differs from it only in case. A read with no dialect compares exactly.
 
+A `PRIMARY KEY`, `UNIQUE`, foreign key or index names its columns by the same
+rule, and each is read with the spelling its column is declared in. So MySQL and
+MariaDB take `PRIMARY KEY (ID)` over a column `id`, and so does the reader. A
+primary key, `UNIQUE` or foreign key that names a column the table does not
+declare is refused, with the column it names. An expression in a primary key is
+refused too, except on ClickHouse, whose key is a list of expressions.
+
 **A name past the limit is cut where the server cuts it.** PostgreSQL and
 YugabyteDB keep the first 63 bytes of a longer name, quoted or not, ending on a
 character boundary, and print a notice. The reader records the object under the

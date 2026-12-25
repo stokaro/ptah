@@ -74,6 +74,9 @@ type alterStatement struct {
 	// laterDrops are the constraint names the operations after the current
 	// one drop. See [refuseCheckNameDroppedLater].
 	laterDrops []string
+	// laterColumns are the columns the operations after the current one add,
+	// which a key of the statement may name; see [alterTarget.keyColumns].
+	laterColumns []string
 	// clause is the index a MySQL `ADD FOREIGN KEY name (columns)` clause
 	// names, which the parser hands over as an operation of its own just
 	// before the key's, until that key takes it.
@@ -92,6 +95,17 @@ func newAlterStatement(target alterTarget, operations []ast.AlterOperation) *alt
 	statement.nextCheck = mysqlname.NextCheckNumber(target.table.Name, held)
 	statement.checkNames = slices.Concat(held, addedCheckNames(operations, target.sourcePlatform))
 	return statement
+}
+
+// addedColumnNames lists the columns operations add, as the read records them.
+func addedColumnNames(operations []ast.AlterOperation, sourcePlatform string) []string {
+	var names []string
+	for _, operation := range operations {
+		if add, ok := operation.(*ast.AddColumnOperation); ok && add.Column != nil {
+			names = append(names, normalizeSQLIdentifier(sourcePlatform, add.Column.Name))
+		}
+	}
+	return names
 }
 
 // foreignKeyNames is every foreign key name the table holds: its table-level
