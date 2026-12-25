@@ -273,6 +273,8 @@ func TestSchemaTestEnvIgnoresNativeLocationVariables(t *testing.T) {
 		value    string
 	}{
 		{name: "the native desired schema", variable: "PTAH_ROOT_DIR", value: "elsewhere"},
+		{name: "the native schema file", variable: "PTAH_SCHEMA_FILE", value: "elsewhere.sql"},
+		{name: "the native source database", variable: "PTAH_SOURCE_DB_URL", value: "sqlite://elsewhere.db"},
 		{name: "the native database", variable: "PTAH_DB_URL", value: "sqlite://elsewhere.db"},
 		{name: "the migration directory", variable: "PTAH_DIR", value: "file://migrations"},
 	}

@@ -2183,10 +2183,12 @@ Forwards to `ptah schema test`.
 | Positional path (optional) | The directory of Ptah-native YAML test cases. |
 
 With `--env`, `schema.src` supplies the desired schema URL and `dev` the dev
-database. The native `PTAH_ROOT_DIR` and `PTAH_DB_URL` replace neither, and the
-positional path alone names the test-case directory: `PTAH_DIR` is the
-migration directory on this surface. A source from `data.hcl_schema` keeps that
-source's variable scope, including an empty scope that excludes run-wide values.
+database. The native `PTAH_ROOT_DIR`, `PTAH_SCHEMA_FILE`, `PTAH_SOURCE_DB_URL`
+and `PTAH_DB_URL` are not read, with or without `--env`: name the desired schema
+with `-u`, `PTAH_URL` or `atlas.hcl`. The positional path alone names the
+test-case directory: `PTAH_DIR` is the migration directory on this surface. A
+source from `data.hcl_schema` keeps that source's variable scope, including an
+empty scope that excludes run-wide values.
 Exit codes match the native runner: 0 when all cases pass, 1 on test failure.
 
 Atlas keeps `schema test` in its Pro build, so this is a free Ptah capability

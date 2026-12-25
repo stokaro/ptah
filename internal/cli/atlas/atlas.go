@@ -1257,6 +1257,11 @@ func atlasMigrateVersionValue(value string) (string, error) {
 // verb because this is the only one that decides a native flag's whole value
 // and can decide it to be empty; a verb that grows the same shape needs the
 // same opt-out, and for the same reason.
+//
+// The native --schema-file and --source-db-url name the desired schema too, and
+// this surface spells neither: -u does. Left bound, PTAH_SCHEMA_FILE and
+// PTAH_SOURCE_DB_URL replaced or contradicted the env's schema
+// (stokaro/ptah#8412).
 func atlasSchemaTestNativeCommand() *cobra.Command {
 	// A SQL schema file means SQL Server's own types here, as it does for
 	// `schema apply` on this surface: the community binary runs the file on
@@ -1271,8 +1276,10 @@ func atlasSchemaTestNativeCommand() *cobra.Command {
 	cmd := schema.NewSchemaTestCommandWith(schema.TestCommandConfig{
 		SQLTypeNames: sqlschema.EngineTypeNames, ResetDevDatabase: true, SourceTakesEveryKind: true,
 	})
-	if err := cmdflags.DisableEnvBinding(cmd.Flags(), atlasVarFlagName); err != nil {
-		panic(err)
+	for _, name := range []string{atlasVarFlagName, "schema-file", "source-db-url"} {
+		if err := cmdflags.DisableEnvBinding(cmd.Flags(), name); err != nil {
+			panic(err)
+		}
 	}
 	return cmd
 }
