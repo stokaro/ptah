@@ -234,8 +234,9 @@ func (p protection) triggerArgumentNamespace(tokens []lexer.Token) string {
 
 // triggerArgumentCall names the first function an argument of the function a
 // CREATE TRIGGER runs calls that the guard refuses as a call
-// ([refusedPostgresCall]), or is "". Measured on PostgreSQL 18 and
-// YugabyteDB 2026.1, check_foreign_key runs `pid = pid AND
+// ([refusedPostgresCall]), or is "". An argument that calls a function with
+// SQL of its own is judged by [protection.sqlTextRefusal]. Measured on
+// PostgreSQL 18 and YugabyteDB 2026.1, check_foreign_key runs `pid = pid AND
 // pg_catalog.set_config('standard_conforming_strings', 'off', false) IS NOT
 // NULL AND pid`, passed as its column argument, when a row of the trigger's
 // table is deleted.
@@ -253,11 +254,10 @@ func triggerArgumentCall(tokens []lexer.Token, scope replay.Scope) string {
 }
 
 // triggerArgumentTokens returns the tokens of the text a trigger argument
-// passes its function: the text of a string constant, read as the server reads
-// it ([pgsyntax.Value]) with the quoted identifiers in it decoded, or the
-// argument's own tokens for a name or a number. It reports false for an
-// argument that holds a string constant the guard cannot read as the whole
-// argument.
+// passes its function: the text of a string constant ([stringConstant]) with
+// the quoted identifiers in it decoded, or the argument's own tokens for a
+// name or a number. It reports false for an argument that holds a string
+// constant the guard cannot read as the whole argument.
 func triggerArgumentTokens(argument []lexer.Token) ([]lexer.Token, bool) {
 	constant := slices.ContainsFunc(argument, func(token lexer.Token) bool {
 		return token.Type == lexer.TokenString && !quotedIdentifier(token)
@@ -265,6 +265,18 @@ func triggerArgumentTokens(argument []lexer.Token) ([]lexer.Token, bool) {
 	if !constant {
 		return argument, true
 	}
+	value, ok := stringConstant(argument)
+	if !ok {
+		return nil, false
+	}
+	return decodedUnicodeIdentifiers(value, replay.Tokens(value, lexerOptions()))
+}
+
+// stringConstant is the text of an argument that is one string constant, read
+// as the server reads it ([pgsyntax.Value]), continued on later lines or not,
+// and false for any other argument. A quoted identifier, which names a column,
+// is no constant.
+func stringConstant(argument []lexer.Token) (string, bool) {
 	var source strings.Builder
 	for index, token := range argument {
 		if index > 0 && argument[index-1].End != token.Start {
@@ -276,14 +288,14 @@ func triggerArgumentTokens(argument []lexer.Token) ([]lexer.Token, bool) {
 	}
 	text := source.String()
 	scanned, err := pgsyntax.Scan(text, pgsyntax.Options{})
-	if err != nil {
-		return nil, false
+	if err != nil || len(scanned) == 0 || scanned[0].Kind == pgsyntax.QuotedIdentifier {
+		return "", false
 	}
 	value, next, ok := pgsyntax.Value(text, scanned, 0, pgsyntax.Options{})
 	if !ok || next != len(scanned) {
-		return nil, false
+		return "", false
 	}
-	return decodedUnicodeIdentifiers(value, replay.Tokens(value, lexerOptions()))
+	return value, true
 }
 
 // recordThrough records what carried a change to a namespace the server owns,

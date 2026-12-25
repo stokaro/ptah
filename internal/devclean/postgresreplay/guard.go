@@ -9,6 +9,7 @@ import (
 	"ptah.run/internal/devclean/replay"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/pgsystemschema"
+	"ptah.run/internal/sqlreach"
 )
 
 // validatePostgresReplayStatement refuses a statement whose effects scope
@@ -17,10 +18,29 @@ func validatePostgresReplayStatement(dialect string, names sessionNames, tokens 
 	if len(tokens) == 0 {
 		return nil
 	}
-	policy := names.protection(dialect, scope)
-	policy.trustedSQL = scope.TrustedSQL
-	policy.publications = scope.Publications
-	return policy.refuseReplayStatement(tokens, scope)
+	return names.protection(dialect, scope).withScope(scope).refuseReplayStatement(tokens, scope)
+}
+
+// withScope is p reading under what scope trusts and keeps.
+func (p protection) withScope(scope replay.Scope) protection {
+	p.trustedSQL = scope.TrustedSQL
+	p.publications = scope.Publications
+	return p
+}
+
+// judge is the refusal of stmt, whose tokens are tokens, or nil: a statement
+// that a server the run owns, or trust, lifts answers to the protected
+// namespaces alone ([protection.refuseServerWideStatement]), and any other to
+// [protection.refuseReplayStatement].
+func (p protection) judge(stmt string, tokens []lexer.Token, scope replay.Scope) error {
+	if scope.Server && postgresServerWideOperation(stmt, tokens, scope) != "" ||
+		scope.TrustedSQL && postgresUnconfinedOperation(stmt, tokens) != "" {
+		return p.refuseServerWideStatement(tokens)
+	}
+	if len(tokens) == 0 {
+		return nil
+	}
+	return p.refuseReplayStatement(tokens, scope)
 }
 
 // protection is how p reads a statement of dialect in scope, recording the
@@ -84,6 +104,9 @@ func (p protection) refuseReplayStatement(tokens []lexer.Token, scope replay.Sco
 	if operation := refusedFunctionReach(tokens, scope); operation != "" {
 		return replay.Refuse(dialect, operation)
 	}
+	if err := p.sqlTextRefusal(tokens, scope); err != nil {
+		return err
+	}
 	if name := p.crossDatabaseName(tokens); name != "" {
 		return replay.Refuse(dialect, fmt.Sprintf("name %q of another database", name))
 	}
@@ -116,6 +139,9 @@ type protection struct {
 	// trustedSQL is [replay.Scope.TrustedSQL]: it lifts an external COPY, whose
 	// only reason to be refused is that it reaches past the server.
 	trustedSQL bool
+	// textDepth counts the SQL texts inside one another the statement read is
+	// in; see [protection.textRefusal].
+	textDepth int
 	// publications is [replay.Scope.Publications]; see confinedPublicationDDL.
 	publications replay.PublicationScope
 	// catalog is what an unqualified name reaches in the namespaces the server
@@ -1095,6 +1121,11 @@ func refusedPostgresCall(tokens []lexer.Token, scope replay.Scope) (operation, n
 			continue
 		}
 		called := replay.NormalizedIdentifier(tokens[index])
+		// The SQL such a function runs is judged from its arguments; see
+		// [protection.sqlTextRefusal].
+		if sqlreach.RunsSQLText(called) {
+			continue
+		}
 		// A call spells its arguments, so the setting a set_config call makes
 		// can be read and judged as SET is. A function only named, as by an
 		// operator or an aggregate, cannot; see [referencedFunctionReach].
@@ -1115,7 +1146,10 @@ func refusedPostgresCall(tokens []lexer.Token, scope replay.Scope) (operation, n
 // statement run. It is the one answer for a function a statement calls
 // ([dangerousPostgresFunctionCall]) and for one it names for the server to
 // call later ([referencedFunctionReach]), so a function refused as a call is
-// refused as an operator's or an aggregate's as well. Under
+// refused as an operator's or an aggregate's as well. A function that runs SQL
+// text is refused where it is named, since the text the server passes it is
+// not written there; a call of one is judged by [protection.sqlTextRefusal].
+// Trust, and a server the run owns, lift that, as they lift a DO block. Under
 // [replay.Scope.TrustedSQL] a dblink function is not one, and neither is a
 // function of [serverFileFunctions]: each reaches past the database and
 // changes nothing in it that the cleanup misses. The control, replication,
@@ -1141,6 +1175,12 @@ func functionReach(name string, scope replay.Scope) string {
 			return ""
 		}
 		return operation
+	}
+	if sqlreach.RunsSQLText(name) {
+		if scope.TrustedSQL || scope.Server {
+			return ""
+		}
+		return "SQL text function"
 	}
 	switch name {
 	case "DBLINK", "DBLINK_CANCEL_QUERY", "DBLINK_CLOSE", "DBLINK_CONNECT",

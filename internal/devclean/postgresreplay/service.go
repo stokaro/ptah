@@ -56,14 +56,7 @@ func (g guard) Validate(stmt string, scope replay.Scope) error {
 		names = *g.session
 	}
 	names.graph = g.graph
-	var err error
-	switch {
-	case scope.Server && postgresServerWideOperation(stmt, tokens, scope) != "",
-		scope.TrustedSQL && postgresUnconfinedOperation(stmt, tokens) != "":
-		err = validatePostgresServerWideStatement(g.dialect, names, tokens, scope)
-	default:
-		err = validatePostgresReplayStatement(g.dialect, names, tokens, scope)
-	}
+	err := names.protection(g.dialect, scope).withScope(scope).judge(stmt, tokens, scope)
 	if err == nil {
 		// The statement runs, so the statements after it are read with what it
 		// changes about the relations a write reaches through.

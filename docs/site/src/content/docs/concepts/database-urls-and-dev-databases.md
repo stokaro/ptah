@@ -876,6 +876,8 @@ object:
   `pg_terminate_backend` or `set_config`, a replication function, a large
   object function, `pg_import_system_collations`, a session advisory lock, and,
   unless the run trusts its SQL, a server file function or a dblink function.
+  So is a [function that runs SQL text](#functions-that-run-sql-text), unless
+  the run trusts its SQL or owns the server.
   `set_config` is refused there whatever it would set, because the server
   passes it arguments the statement does not spell out.
 
@@ -936,6 +938,26 @@ first statement executes. Realm-local removals Ptah can classify without
 reading a routine body, such as `DROP FUNCTION`, `DROP FOREIGN TABLE`,
 `DROP SYNONYM` and `DROP EXTERNAL TABLE`, stay allowed.
 
+#### Functions that run SQL text
+
+Some functions run SQL they are handed as text: `query_to_xml`,
+`query_to_xmlschema`, `query_to_xml_and_xmlschema`, `ts_stat`, `ts_rewrite`
+with a query argument, the `crosstab`, `crosstab2`, `crosstab3`, `crosstab4`
+and `connectby` functions of the tablefunc extension, and `xpath_table` of the
+xml2 extension. Where the text is a string constant, with or without a cast such
+as the `::text` that `pg_dump` writes, the guard judges each statement of it as
+it judges a statement of the history, under the same trust. So
+`query_to_xml('select dblink_exec(...)', ...)` is refused as the direct call
+is, and a `set_config` of `search_path` inside the text stays refused under
+trust too. The refusal names the function that runs the SQL. `connectby` and
+`xpath_table` build a query from several arguments, which the guard puts
+together the same way.
+
+A text the guard cannot read, such as one built with `format()` or `||` or read
+from a column, is refused unless the run trusts its SQL or owns the server, as
+a `DO` block is. Write the query as a string constant to replay it without
+trust.
+
 ### A server Ptah provisions
 
 A `docker://` or
@@ -957,7 +979,9 @@ reaches past the dev database:
   run claimed it and the extension update, because that server outlives the
   run and its reset keeps them. Replay does
   not read a `DO` block or a routine body; outside one, any other
-  `ALTER EXTENSION` stays refused. A
+  `ALTER EXTENSION` stays refused. Both kinds of server also accept a
+  [function that runs SQL text](#functions-that-run-sql-text) whose text the
+  guard cannot read. A
   [rehearsal](#the-baseline-a-rehearsal-writes) allows a schema's own comment
   and privileges where its reset returns them.
 - MySQL and MariaDB routines, triggers, `CALL`, `GRANT`, `REVOKE`, `CREATE`
