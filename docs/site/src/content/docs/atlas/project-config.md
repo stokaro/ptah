@@ -548,11 +548,11 @@ changed nor dropped:
 | --- | --- |
 | `tables`, `views`, `funcs`, `triggers`, `roles`, `permissions = false` | the tables; views, materialized views and continuous aggregates; functions and procedures; triggers; roles; grants |
 | `types = false` | enums, domains, composite types and ranges |
-| `objects = false` | sequences, extensions, synonyms, publications, ClickHouse workload entities, SQL Server extended properties and storage objects; and every other setting's objects and the grants the file does not set to `true` |
+| `objects = false` | sequences, extensions, synonyms, publications, ClickHouse workload entities, SQL Server extended properties and storage objects |
 | `schemas = false` | the schemas with everything in them |
 
-So an env that manages roles alone needs only `objects = false`, and the Atlas
-documentation's env, which sets `schemas = false` too, is read the same way:
+To manage roles alone, set `roles = true` with `objects = false`, with
+`schemas = false`, or with both, as the Atlas documentation's env does:
 
 ```hcl
 env "roles" {
@@ -568,14 +568,19 @@ env "roles" {
 }
 ```
 
-Ptah reads `objects = false` as turning off the other kinds too, unless the block
-sets them to `true`, which is stricter than a reading that takes it for
-sequences and extensions alone: it never drops an object the env does not
-declare. Roles follow `roles` alone. `schemas = false` beside `tables`, `views`,
-`funcs`, `types` or `triggers` set to `true` is refused, since Ptah cannot leave a
-schema out and manage what is in it. A setting that names a kind the database
-holds nothing of is never refused or warned about as a selector that matched
-nothing.
+Such an env also leaves out the tables, views, functions, types and triggers
+that its own attributes do not set to `true`. Where `objects` is `false` and all
+five kinds are off, the grants and the schemas are left out too.
+
+`objects = false` without `roles = true` leaves out only the objects it names, so
+tables, views and the other kinds stay managed: an object of those kinds that the
+desired schema does not declare is still planned for removal. Set `roles = true`
+in an env whose schema source declares only roles.
+
+Roles follow `roles` alone. `schemas = false` beside `tables`, `views`, `funcs`,
+`types` or `triggers` set to `true` is refused, since Ptah cannot leave a schema
+out and manage what is in it. A setting that names a kind the database holds
+nothing of is never refused or warned about as a selector that matched nothing.
 
 ## Pre-apply drift check
 

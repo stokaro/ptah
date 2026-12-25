@@ -26,8 +26,9 @@ func schemaModeProject(body string) []byte {
 }
 
 // TestParseAtlas_SchemaMode_HappyPath reads what each setting leaves out. An
-// env that sets objects = false alone, or the schemas = false and objects =
-// false of the Atlas example, leaves out everything but roles.
+// env that sets objects = false beside roles = true, or schemas = false, leaves
+// out everything but roles. objects = false without roles = true leaves out only
+// what it names, so the tables stay managed.
 func TestParseAtlas_SchemaMode_HappyPath(t *testing.T) {
 	rolesOnly := []string{
 		modeTables, modeViews, modeTriggers, modeFuncs, modeTypes, modeGrants, modeObjects, modeSchemas,
@@ -39,13 +40,20 @@ func TestParseAtlas_SchemaMode_HappyPath(t *testing.T) {
 	}{
 		{name: "objects off", body: "objects = false\nroles = true\n", want: rolesOnly},
 		{name: "schemas and objects off", body: "schemas = false\nobjects = false\nroles = true\n", want: rolesOnly},
+		{name: "schemas and objects off without roles", body: "schemas = false\nobjects = false\n", want: rolesOnly},
+		{name: "objects off alone", body: "objects = false\n", want: []string{modeObjects}},
+		{name: "objects off with roles off", body: "objects = false\nroles = false\n",
+			want: []string{"*[type=role]", modeObjects}},
+		{name: "objects off with each kind off", body: "objects = false\ntables = false\nviews = false\n" +
+			"types = false\nfuncs = false\ntriggers = false\n", want: rolesOnly},
 		{name: "schemas off", body: "schemas = false\n",
 			want: []string{modeTables, modeViews, modeTriggers, modeFuncs, modeTypes, modeSchemas}},
 		{name: "types off", body: "types = false\n", want: []string{modeTypes}},
 		{name: "views off", body: "views = false\n", want: []string{modeViews}},
-		{name: "objects off with tables kept", body: "objects = false\ntables = true\n",
-			want: []string{modeViews, modeTriggers, modeFuncs, modeTypes, modeGrants, modeObjects}},
-		{name: "objects off with schemas and permissions kept", body: "objects = false\nschemas = true\npermissions = true\n",
+		{name: "objects off with tables kept", body: "objects = false\nroles = true\ntables = true\n",
+			want: []string{modeObjects}},
+		{name: "objects off with schemas and permissions kept",
+			body: "objects = false\nroles = true\nschemas = true\npermissions = true\n",
 			want: []string{modeTables, modeViews, modeTriggers, modeFuncs, modeTypes, modeObjects}},
 		{name: "schemas off with permissions kept", body: "schemas = false\npermissions = true\n",
 			want: []string{modeTables, modeViews, modeTriggers, modeFuncs, modeTypes, modeSchemas}},

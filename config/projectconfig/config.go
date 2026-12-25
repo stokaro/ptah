@@ -1135,30 +1135,40 @@ type DiffConcurrentIndexConfig struct {
 // A false attribute leaves out what it names: `types` the enums, domains,
 // composite types and ranges, `objects` the sequences, extensions, synonyms,
 // publications and the other objects no other attribute names, and `schemas`
-// the schemas with everything in them. `schemas` and `objects` also turn off
-// each of tables, views, funcs, types and triggers that no attribute of its own
-// sets to true, and `objects` the permissions too, so `objects = false` alone
-// is an env that manages roles and nothing else. Roles follow `roles` alone.
+// the schemas with everything in them.
+//
+// An env that manages roles alone also leaves out each of tables, views, funcs,
+// types and triggers that no attribute of its own sets to true. It is one that
+// sets `schemas = false`, or `objects = false` beside `roles = true` with none
+// of those five set to true. `objects = false` without `roles = true` leaves out
+// only what it names, so the tables and the other kinds stay managed. Where
+// `objects` is false and all five kinds are off, the permissions and the schemas
+// are off too. Roles follow `roles` alone.
 func (m SchemaModeConfig) ExcludePatterns() []string {
-	contentsOff := m.Schemas.disabled() || m.Objects.disabled()
+	rolesAlone := m.Objects.disabled() && m.Roles.Set && m.Roles.Value && !m.keepsSchemaContents()
+	contentsOff := m.Schemas.disabled() || rolesAlone
 	patterns := make([]string, 0, 10)
-	for _, kind := range []struct {
+	contents := []struct {
 		setting ConfigBool
-		// off is what the setting is when the file does not write it.
-		off     bool
 		pattern string
 	}{
-		{setting: m.Tables, off: contentsOff, pattern: "*[type=table]"},
-		{setting: m.Views, off: contentsOff, pattern: "*[type=view|materialized_view|continuous_aggregate]"},
-		{setting: m.Triggers, off: contentsOff, pattern: "*[type=trigger]"},
-		{setting: m.Funcs, off: contentsOff, pattern: "*[type=function]"},
-		{setting: m.Types, off: contentsOff, pattern: "*[type=enum|domain|composite_type|range]"},
-		{setting: m.Roles, pattern: "*[type=role]"},
-		{setting: m.Permissions, off: m.Objects.disabled(), pattern: "*[type=grant]"},
-	} {
-		if kind.setting.disabled() || !kind.setting.Set && kind.off {
+		{setting: m.Tables, pattern: "*[type=table]"},
+		{setting: m.Views, pattern: "*[type=view|materialized_view|continuous_aggregate]"},
+		{setting: m.Triggers, pattern: "*[type=trigger]"},
+		{setting: m.Funcs, pattern: "*[type=function]"},
+		{setting: m.Types, pattern: "*[type=enum|domain|composite_type|range]"},
+	}
+	for _, kind := range contents {
+		if kind.setting.disabled() || !kind.setting.Set && contentsOff {
 			patterns = append(patterns, kind.pattern)
 		}
+	}
+	// objects = false beside nothing a schema holds: the schemas and the grants
+	// have nothing left to apply to.
+	nothingElse := m.Objects.disabled() && len(patterns) == len(contents)
+	patterns = appendDisabledMode(patterns, m.Roles, "*[type=role]")
+	if m.Permissions.disabled() || !m.Permissions.Set && nothingElse {
+		patterns = append(patterns, "*[type=grant]")
 	}
 	if m.Objects.disabled() {
 		patterns = append(patterns, "*[type=sequence|extension|synonym|publication|workload_entity|"+
@@ -1167,7 +1177,7 @@ func (m SchemaModeConfig) ExcludePatterns() []string {
 	// A schema leaves with everything in it, so it is left out only where the
 	// file keeps nothing inside: what the schema holds and no selector above
 	// names goes with it.
-	if m.Schemas.disabled() || !m.Schemas.Set && m.Objects.disabled() && !m.keepsSchemaContents() {
+	if m.Schemas.disabled() || !m.Schemas.Set && nothingElse {
 		patterns = append(patterns, "*[type=schema]")
 	}
 	for _, setting := range m.Engines {

@@ -240,11 +240,16 @@ changed nor dropped:
 | --- | --- |
 | `tables`, `views`, `funcs`, `triggers`, `roles`, `permissions = false` | the tables; views, materialized views and continuous aggregates; functions and procedures; triggers; roles; grants |
 | `types = false` | enums, domains, composite types and ranges |
-| `objects = false` | sequences, extensions, synonyms, publications, ClickHouse workload entities, SQL Server extended properties and storage objects; and every other setting's objects and the grants the file does not set to `true` |
+| `objects = false` | sequences, extensions, synonyms, publications, ClickHouse workload entities, SQL Server extended properties and storage objects |
 | `schemas = false` | the schemas with everything in them |
 
-`objects = false` alone is therefore an env that manages roles and nothing else,
-as the Atlas documentation's `schemas = false` with `objects = false` is. Roles
+An env that manages roles alone also leaves out the tables, views, functions,
+types and triggers that its own attributes do not set to `true`. It is one that
+sets `schemas = false`, as the Atlas documentation's roles env does, or
+`objects = false` beside `roles = true` with none of those five set to `true`.
+Where `objects` is `false` and all five kinds are off, the grants and the schemas
+are left out too. `objects = false` without `roles = true` leaves out only what
+it names, so tables stay managed. Roles
 follow `roles` alone. `schemas = false` beside `tables`, `views`, `funcs`, `types`
 or `triggers` set to `true` is refused, since Ptah cannot leave a schema out and
 manage what is in it. A setting that names a kind the database holds nothing of

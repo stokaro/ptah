@@ -180,6 +180,29 @@ func TestSchemaModeRolesOnlyDiffE2E(t *testing.T) {
 	c.Assert(diff.Stdout, qt.Matches, fmt.Sprintf(`(?s)(--[^\n]*\n)?CREATE ROLE "%s"[^\n]*;\n?`, missing))
 }
 
+// TestSchemaModeObjectsOffKeepsTablesApplyE2E applies objects = false without
+// roles = true: the column the desired schema adds is planned and applied, and
+// the sequence it does not declare stays.
+func TestSchemaModeObjectsOffKeepsTablesApplyE2E(t *testing.T) {
+	c := qt.New(t)
+	dir, _, conn := schemaModeFixture(c, "objects = false\n", []string{
+		"CREATE TABLE keep (id integer PRIMARY KEY)",
+		"CREATE SEQUENCE sq",
+	})
+	c.Assert(os.WriteFile(filepath.Join(dir, "schema.sql"),
+		[]byte("CREATE TABLE keep (id integer PRIMARY KEY, note text);\n"), 0o600), qt.IsNil)
+
+	apply := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir},
+		"schema", "apply", "--env", "roles", "--to", "file://schema.sql", "--auto-approve")
+
+	c.Assert(apply.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", apply.Stdout, apply.Stderr))
+	c.Assert(schemaModeInventoryOf(c, conn), qt.Contains, "relation:public.sq:S")
+	var columns string
+	c.Assert(conn.QueryRowContext(c.Context(), `SELECT string_agg(column_name, ',' ORDER BY ordinal_position)
+		FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'keep'`).Scan(&columns), qt.IsNil)
+	c.Assert(columns, qt.Equals, "id,note")
+}
+
 // TestSchemaModeTypesOffApplyE2E leaves domains, composite types and ranges
 // alone, as it leaves enums, under types = false.
 func TestSchemaModeTypesOffApplyE2E(t *testing.T) {

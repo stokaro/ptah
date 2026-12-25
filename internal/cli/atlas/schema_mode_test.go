@@ -52,7 +52,7 @@ func TestAtlasSchemaApply_SchemaMode_HappyPath(t *testing.T) {
 		name string
 		mode string
 	}{
-		{name: "objects off", mode: "objects = false\n"},
+		{name: "objects off", mode: "objects = false\nroles = true\n"},
 		{name: "schemas off", mode: "schemas = false\n"},
 		{name: "schemas and objects off", mode: "schemas = false\nobjects = false\n"},
 		{name: "tables and views off", mode: "tables = false\nviews = false\n"},
@@ -81,6 +81,21 @@ func TestAtlasSchema_SchemaMode_KindsTheDatabaseLacks(t *testing.T) {
 	c := qt.New(t)
 	envbooltest.Unset(atlascompatpolicy.StrictCompatEnvVar)(t)
 	schemaModeFixture(t, "types = false\nfuncs = false\n")
+
+	stdout, stderr, err := atlastest.RunCompat("schema", "apply", "--env", "local", "--dry-run")
+
+	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
+	c.Assert(stdout, qt.Contains, `DROP TABLE "orders"`)
+	c.Assert(stderr, qt.Not(qt.Contains), "matched no objects")
+}
+
+// TestAtlasSchema_SchemaMode_ObjectsOffKeepsTables reads objects = false
+// without roles = true as leaving out only what it names: the table the desired
+// schema does not declare is still planned.
+func TestAtlasSchema_SchemaMode_ObjectsOffKeepsTables(t *testing.T) {
+	c := qt.New(t)
+	envbooltest.Unset(atlascompatpolicy.StrictCompatEnvVar)(t)
+	schemaModeFixture(t, "objects = false\n")
 
 	stdout, stderr, err := atlastest.RunCompat("schema", "apply", "--env", "local", "--dry-run")
 
