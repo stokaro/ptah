@@ -474,8 +474,7 @@ func (o Options) loadGoRoots(rootDirs []string) (*schemamodel.Database, error) {
 // unreadablePathError marks err as a source that was never read when its
 // cause is a filesystem error, leaving a parse or annotation refusal alone.
 func unreadablePathError(err error) error {
-	var pathErr *fs.PathError
-	if errors.As(err, &pathErr) {
+	if _, ok := errors.AsType[*fs.PathError](err); ok {
 		return sourceerr.Unreadable(err)
 	}
 	return err
@@ -664,6 +663,20 @@ func (o Options) loadSchemaFile(ctx context.Context, schemaFile string) (*schema
 	absPath, err := filepath.Abs(schemaFile)
 	if err != nil {
 		return nil, fmt.Errorf("error resolving schema file: %w", err)
+	}
+
+	// A path that does not exist is a source that could not be read, not a
+	// schema with an unsupported extension. The extension says nothing about
+	// a path that is not there, so `--schema-file ./absentdir` and
+	// `--schema-file ./absent.txt` both report that the file does not exist
+	// (stokaro/ptah#8193).
+	if _, err := os.Stat(absPath); err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("error parsing schema file: %w",
+				sourceerr.Unreadable(fmt.Errorf("schema file does not exist: %s", absPath)))
+		}
+		return nil, fmt.Errorf("error parsing schema file: %w",
+			sourceerr.Unreadable(fmt.Errorf("stat schema file: %w", err)))
 	}
 
 	// Reject unsupported extensions here so the error is reported without the

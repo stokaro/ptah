@@ -716,8 +716,7 @@ func parseSchemaFile(ctx context.Context, resolved string, opts Options) (*schem
 		return nil, fmt.Errorf("unsupported schema file extension %q: only .yaml, .yml, .hcl, .sql, and .dbml are supported", filepath.Ext(resolved))
 	}
 	if err != nil {
-		var pathErr *fs.PathError
-		if errors.As(err, &pathErr) {
+		if _, ok := errors.AsType[*fs.PathError](err); ok {
 			return nil, sourceerr.Unreadable(err)
 		}
 		return nil, err
