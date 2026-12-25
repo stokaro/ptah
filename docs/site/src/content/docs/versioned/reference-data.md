@@ -80,6 +80,12 @@ The file itself is a top-level YAML list of column maps:
 
 Use a comma-separated `key` for composite keys (`key="tenant_id,code"`).
 
+The rows of one table can be split over several files, with one annotation per
+file. Ptah joins them before it compares them with the table, so a row stays as
+long as one of the files declares it. The annotations must name the same `key`,
+and a key value may appear once: a row that two files declare is an error naming
+both files.
+
 Add an optional `schema="..."` to target a table in a non-default schema; both
 the live-row read and the generated DML are then schema-qualified (for
 PostgreSQL, `"reference"."countries"`). Omit it to use the connection's default

@@ -1270,6 +1270,9 @@ Declares external reference/seed row data for a table.
 | `schema` | No | Database schema the table belongs to. |
 | `table` | Yes | Target table the rows belong to. |
 
+Several annotations can name one table, each with a file of its own. Their rows
+are one row set, so they must state the same `key` and declare each row once.
+
 ## Editor support
 
 The repository ships `ptah-ls`, a language server for `//ptah` annotations

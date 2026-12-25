@@ -108,8 +108,10 @@ type DataDiff struct {
 //     the columns present in the desired row (the managed columns) are compared,
 //     so columns that exist only in the live row never trigger an update.
 //
-// If two rows on the same side share a composite key, the later one in input
-// order wins; keys should be chosen so this does not occur.
+// Two desired rows that share a composite key are an error naming both by their
+// index in desired, because only one of them could be written. If two live rows
+// share one, the later one in input order wins; keys should be chosen so this
+// does not occur.
 func Compute(schema, table string, keys []string, desired, live []Row) (*DataDiff, error) {
 	return ComputeWithOptions(schema, table, keys, desired, live, ComputeOptions{})
 }
@@ -136,6 +138,9 @@ func ComputeWithOptions(schema, table string, keys []string, desired, live []Row
 	desiredByKey, err := indexByKey(keys, desired, "desired", comparison)
 	if err != nil {
 		return nil, err
+	}
+	if len(desiredByKey) != len(desired) {
+		return nil, duplicateKeyError(keys, desired, comparison)
 	}
 	liveByKey, err := indexByKey(keys, live, "live", comparison)
 	if err != nil {
@@ -200,6 +205,27 @@ func indexByKey(keys []string, rows []Row, side string, comparison columnCompari
 		out[k] = row
 	}
 	return out, nil
+}
+
+// duplicateKeyError names the first two of rows that carry one key. rows holds
+// such a pair, and every row carries every key column.
+func duplicateKeyError(keys []string, rows []Row, comparison columnComparison) error {
+	first := make(map[string]int, len(rows))
+	for i, row := range rows {
+		k, err := keyString(keys, row, comparison)
+		if err != nil {
+			return err
+		}
+		if j, seen := first[k]; seen {
+			values := make([]string, 0, len(keys))
+			for _, key := range keys {
+				values = append(values, fmt.Sprintf("%s=%v", key, row[key]))
+			}
+			return fmt.Errorf("datadiff: desired rows %d and %d both declare the key %s", j, i, strings.Join(values, ", "))
+		}
+		first[k] = i
+	}
+	return errors.New("datadiff: two desired rows declare one key")
 }
 
 // keyString builds a collision-free composite key from the key columns of row.
