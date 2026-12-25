@@ -444,6 +444,89 @@ func TestApplyUnscopedPlan_HappyPath(t *testing.T) {
 	c.Assert(executor.queries, qt.DeepEquals, []string{"DROP TABLE `.inner_id.u1`", "DROP VIEW mv"})
 }
 
+// acmeReferencesWriter is a writer whose server keeps a foreign key to a table
+// it drops, and which runs the drops of a plan together.
+type acmeReferencesWriter struct {
+	catalog.SchemaWriter
+	references []dbreset.Dependent
+	err        error
+	asked      *[][]string
+	ran        *[][]string
+}
+
+func (w acmeReferencesWriter) CleanupReferences(_ context.Context, _ dbreset.Querier, dropped []string) ([]dbreset.Dependent, error) {
+	*w.asked = append(*w.asked, dropped)
+	return w.references, w.err
+}
+
+func (w acmeReferencesWriter) ExecuteCleanup(_ context.Context, statements []string) error {
+	*w.ran = append(*w.ran, statements)
+	return nil
+}
+
+// TestApplyUnscopedPlan_FailurePathReferences refuses a plan that drops a
+// table a kept table references before any drop runs, and one whose catalog
+// cannot say.
+func TestApplyUnscopedPlan_FailurePathReferences(t *testing.T) {
+	tests := []struct {
+		name       string
+		references []dbreset.Dependent
+		err        error
+		wantErr    string
+	}{
+		{
+			name: "a kept table references a dropped one",
+			references: []dbreset.Dependent{
+				{Source: "users", Kind: "table", Name: "audit"},
+				{Source: "users", Kind: "table", Name: "orders"},
+			},
+			wantErr: `cleanup would drop tables that kept tables reference: ` +
+				`table "audit", which the plan keeps, references "users"; ` +
+				`table "orders", which the plan keeps, references "users"\. ` +
+				`Add the referencing tables to the selection so they are dropped together, or keep the tables they reference`,
+		},
+		{
+			name:    "the catalog cannot be read",
+			err:     errors.New("database is locked"),
+			wantErr: `read which kept tables reference the tables the cleanup drops: database is locked`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var asked, ran [][]string
+			writer := acmeReferencesWriter{references: test.references, err: test.err, asked: &asked, ran: &ran}
+
+			err := applyUnscopedPlan(t.Context(), writer, &cleanupRetryTransaction{}, nil, []Change{
+				{Type: ObjectTypeView, Name: "report", Cmd: "DROP VIEW report"},
+				{Type: ObjectTypeTable, Name: "users", Cmd: "DROP TABLE users"},
+			}, ApplyPlanOptions{})
+
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(asked, qt.DeepEquals, [][]string{{"users"}})
+			c.Assert(ran, qt.IsNil)
+		})
+	}
+}
+
+// TestApplyUnscopedPlan_HappyPathSession hands every drop of the plan to a
+// writer that prepares its session for them, in one call.
+func TestApplyUnscopedPlan_HappyPathSession(t *testing.T) {
+	c := qt.New(t)
+	var asked, ran [][]string
+	executor := &cleanupRetryTransaction{}
+
+	err := applyUnscopedPlan(t.Context(), acmeReferencesWriter{asked: &asked, ran: &ran}, executor, nil, []Change{
+		{Type: ObjectTypeView, Name: "report", Cmd: "DROP VIEW report"},
+		{Type: ObjectTypeView, Name: "without_a_statement"},
+		{Type: ObjectTypeTable, Name: "users", Cmd: "DROP TABLE users"},
+	}, ApplyPlanOptions{})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(ran, qt.DeepEquals, [][]string{{"DROP VIEW report", "DROP TABLE users"}})
+	c.Assert(executor.queries, qt.IsNil)
+}
+
 // TestRefuseCollateralDrops_WriterWithoutCollateral runs the plan for a
 // writer whose server drops nothing beyond what a statement names.
 func TestRefuseCollateralDrops_WriterWithoutCollateral(t *testing.T) {

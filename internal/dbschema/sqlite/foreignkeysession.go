@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/internal/sqliteforeignkeys"
 )
 
 // foreignKeySession is foreign-key enforcement turned off on one connection for
@@ -72,7 +73,12 @@ func (s *foreignKeySession) verify(tx *sql.Tx) error {
 	if len(violations) == 0 {
 		return nil
 	}
-	return fmt.Errorf("sqlite: rebuild leaves rows that violate a foreign key: %s", strings.Join(violations, ", "))
+	return fmt.Errorf(
+		"sqlite: rebuild leaves rows that violate a foreign key: %s; "+
+			"foreign keys are off for the whole transaction, so no ON DELETE or ON UPDATE action ran in it: "+
+			"put a statement that needs one in a migration of its own",
+		strings.Join(violations, ", "),
+	)
 }
 
 // restore puts enforcement back the way it was found. It runs on a context
@@ -169,7 +175,14 @@ func (w *Writer) BeginTransactionWithoutForeignKeys(ctx context.Context) (catalo
 	if w.db == nil && w.conn == nil {
 		return nil, fmt.Errorf("no database connection")
 	}
+	tx, err := w.beginWithoutForeignKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return tx, nil
+}
 
+func (w *Writer) beginWithoutForeignKeys(ctx context.Context) (*transactionWriter, error) {
 	conn, release, err := w.acquireCleanupConnection(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: acquire rebuild connection: %w", err)
@@ -209,5 +222,47 @@ func releaseError(release func() error) error {
 	if err := release(); err != nil {
 		return fmt.Errorf("sqlite: release rebuild connection: %w", err)
 	}
+	return nil
+}
+
+// suspendForeignKeys prepares the transaction for statement when statement
+// turns foreign-key enforcement off.
+//
+// SQLite ignores PRAGMA foreign_keys inside a transaction and reports success.
+// A table rebuild that starts with it would run with enforcement on, and its
+// DROP TABLE would delete the rows of every table that references the rebuilt
+// one with ON DELETE CASCADE. A transaction that ran nothing yet has nothing
+// to lose, so it is begun again with enforcement off, as
+// [Writer.BeginTransactionWithoutForeignKeys] begins it. One that ran a
+// statement can no longer honor the pragma, and refuses it.
+//
+// The caller holds w.mu.
+func (w *transactionWriter) suspendForeignKeys(ctx context.Context, statement string) error {
+	if w.session != nil || !sqliteforeignkeys.Suspends([]string{statement}) {
+		return nil
+	}
+	var enforced bool
+	if err := w.tx.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&enforced); err != nil {
+		return fmt.Errorf("sqlite: read foreign keys setting: %w", err)
+	}
+	if !enforced {
+		return nil
+	}
+	if w.used || w.owner == nil {
+		return errors.New(
+			"sqlite: PRAGMA foreign_keys = off has no effect inside a transaction, " +
+				"and foreign keys are enforced in this one: run it as the first statement of the transaction, " +
+				"or run the statements outside a transaction on one session",
+		)
+	}
+	if err := w.tx.Rollback(); err != nil {
+		return fmt.Errorf("sqlite: begin the transaction again with foreign keys off: %w", err)
+	}
+	w.tx = nil
+	reopened, err := w.owner.beginWithoutForeignKeys(w.beginContext)
+	if err != nil {
+		return err
+	}
+	w.tx, w.session, w.rename = reopened.tx, reopened.session, reopened.rename
 	return nil
 }

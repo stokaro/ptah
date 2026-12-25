@@ -56,7 +56,10 @@ The SQLite renderer and planner support:
   `GENERATED ... STORED`, a foreign key without a `NULL` default, or a
   non-literal default. The rebuild is chosen by the plan; nothing has to ask for
   it. The cases it still refuses, and what to do about each, are enumerated on
-  the SQLite page of the documentation site.
+  the SQLite page of the documentation site. A transaction that holds a
+  `PRAGMA foreign_keys = off`, anywhere and in any spelling, runs with foreign
+  keys off on its connection and is checked with `PRAGMA foreign_key_check`
+  before it commits.
 - Views without `WITH CHECK OPTION`.
 - Row-level triggers; SQLite does not support statement-level triggers.
 

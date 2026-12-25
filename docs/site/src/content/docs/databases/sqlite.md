@@ -144,12 +144,25 @@ A rebuild of a table that other tables reference drops the original table,
 which is a foreign-key violation while enforcement is on. The plan therefore
 starts with `PRAGMA foreign_keys = off;` and ends with
 `PRAGMA foreign_keys = on;`, and outside a transaction those two statements do
-what they say. SQLite ignores the pragma inside a transaction, so when
-`ptah schema apply` finds a plan that starts and ends that way, it suspends
-enforcement on its connection instead, runs the plan, and runs
+what they say. SQLite ignores the pragma inside a transaction, so Ptah suspends
+enforcement on its connection instead, runs the transaction, and runs
 `PRAGMA foreign_key_check` before it commits. An unresolved reference refuses
-the plan and rolls it back. Declared rows in the same plan go inside the pair,
-ahead of the enabling pragma, so the plan still ends with it.
+the transaction and rolls it back. Declared rows in the same plan go inside the
+pair, ahead of the enabling pragma.
+
+`ptah schema apply`, `ptah migrations up`, `ptah seed` and their `ptah-compat`
+counterparts do this for every transaction that holds a statement turning
+`foreign_keys` off. The pragma can stand anywhere in the file, such as after a
+backfill, and in any spelling SQLite accepts, such as
+`PRAGMA main.foreign_keys('off')`. Foreign keys are then off for the whole
+transaction, for the statements outside the pair too, so no `ON DELETE` or
+`ON UPDATE` action runs in it. A file that deletes a parent row and rebuilds a
+table is refused when a child row is left behind. Put such a delete in a
+migration of its own, or delete the child rows in the same file.
+
+In a Go program, a transaction from `SchemaWriter().BeginTransaction` does the
+same when the pragma is its first statement, as it is in a generated plan. A
+later pragma is refused, because the transaction can no longer honor it.
 
 SQLite checks every view and trigger when a table is renamed, and the rename
 fails while one names a table that does not exist. The rebuild drops the old
