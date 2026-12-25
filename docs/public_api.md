@@ -5993,6 +5993,13 @@ unquoted LIKE where a column name is read names a column. SQLite and ClickHouse
 state it. On every other target the parser refuses the word there, because it
 copies another table's columns or is a syntax error.
 
+`Grammar.Columns.NiladicFunctions` names the functions a default calls without
+parentheses. Any other word written alone is refused where
+`Grammar.Columns.BareWordRefusal` states why, kept as an expression where
+`Grammar.Columns.BareWordExpressions` holds, and read as a string where
+neither is set. `Columns.StoredDefaultFunctions` maps such a function to the
+spelling the server stores, so a comparison does not plan it on every run.
+
 `core/dataext` is the contract for what an engine does with data that its
 descriptor cannot state:
 

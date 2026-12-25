@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
@@ -4642,14 +4644,14 @@ func (p *Parser) parseArrayLiteral(value string) (*string, error) {
 	return new(arrayLiteral.String() + casts), nil
 }
 
-func (p *Parser) handleFunctionCallOrKeyword() (*ast.DefaultValue, error) {
+func (p *Parser) handleFunctionCallOrKeyword() (result *ast.DefaultValue, uncalled string, err error) {
 	start := p.current.Start
 	value := p.current.Value
 	p.advance()
 
 	upperValue := strings.ToUpper(value)
 	if literal, ok := p.gluedLiteral(value, upperValue); ok {
-		return literal, nil
+		return literal, "", nil
 	}
 
 	// A function may be schema-qualified: pg_catalog.now(), public.nextval(...).
@@ -4657,17 +4659,18 @@ func (p *Parser) handleFunctionCallOrKeyword() (*ast.DefaultValue, error) {
 		p.advance()
 		part, err := p.expectIdentifier()
 		if err != nil {
-			return nil, fmt.Errorf("expected function name after '.' in default: %w", err)
+			return nil, "", fmt.Errorf("expected function name after '.' in default: %w", err)
 		}
 		value += "." + part
 	}
 
 	if err := p.refuseEmptyNiladicCall(value); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	// Check if it's a function call
 	if p.current.Type == lexer.TokenOperator && p.current.Value == "(" {
-		return p.parseDefaultFunctionCall(start)
+		call, err := p.parseDefaultFunctionCall(start)
+		return call, "", err
 	}
 
 	// NULL is SQL, not the string 'NULL'. Keep it on the expression side so
@@ -4675,31 +4678,32 @@ func (p *Parser) handleFunctionCallOrKeyword() (*ast.DefaultValue, error) {
 	if upperValue == "NULL" {
 		casts, err := p.parsePostgresCasts()
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		return &ast.DefaultValue{Expression: value + casts}, nil
+		return &ast.DefaultValue{Expression: value + casts}, "", nil
 	}
 	// A precision such as CURRENT_TIMESTAMP(3) was already read as a call.
 	if p.isNiladicCurrentTimeKeyword(upperValue) {
-		return &ast.DefaultValue{Expression: value}, nil
+		return &ast.DefaultValue{Expression: value}, "", nil
 	}
 	// Read as a value, Oracle's SYSDATE would render as the string 'SYSDATE'.
-	if slices.Contains(p.target.grammar.Columns.NiladicFunctions, upperValue) {
-		return &ast.DefaultValue{Expression: value}, nil
+	if p.isNiladicFunction(upperValue) {
+		return &ast.DefaultValue{Expression: value}, "", nil
 	}
 
 	// Handle MySQL/PostgreSQL functions that can be used without parentheses
 	if upperValue == "CURRENT_TIMESTAMP" || upperValue == "NOW" || upperValue == "CURRENT_DATE" || upperValue == "CURRENT_TIME" {
-		return &ast.DefaultValue{Expression: value + "()"}, nil
+		return &ast.DefaultValue{Expression: value + "()"}, "", nil
 	}
 
 	// Handle PostgreSQL-specific functions
 	if upperValue == "GEN_RANDOM_UUID" {
-		return &ast.DefaultValue{Expression: value + "()"}, nil
+		return &ast.DefaultValue{Expression: value + "()"}, "", nil
 	}
 
 	if upperValue == "ARRAY" {
-		return p.arrayConstructorDefault(start, value)
+		array, err := p.arrayConstructorDefault(start, value)
+		return array, "", err
 	}
 
 	// A name or a number with a cast after it, as in id::Int64 or 1::Int32,
@@ -4708,15 +4712,72 @@ func (p *Parser) handleFunctionCallOrKeyword() (*ast.DefaultValue, error) {
 	if p.target.grammar.Columns.WordCasts {
 		casts, err := p.parsePostgresCasts()
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if casts != "" {
-			return &ast.DefaultValue{Expression: value + casts}, nil
+			return &ast.DefaultValue{Expression: value + casts}, "", nil
 		}
 	}
 
 	// Regular identifier/keyword
-	return &ast.DefaultValue{Value: value, ValueSet: true}, nil
+	result, uncalled = p.uncalledWord(value)
+	return result, uncalled, nil
+}
+
+// sqlNiladicFunctions are the functions the SQL standard calls without
+// parentheses, beside the current-time ones. A document read for no dialect,
+// or for one a provider serves, keeps each as an expression: no descriptor
+// says otherwise, and read as a value it would be written as a string.
+var sqlNiladicFunctions = []string{
+	"CURRENT_CATALOG", "CURRENT_ROLE", "CURRENT_SCHEMA", "CURRENT_USER", "SESSION_USER", "SYSTEM_USER", "USER",
+}
+
+// isNiladicFunction reports whether name, in upper case, is a function a
+// default calls without parentheses.
+func (p *Parser) isNiladicFunction(name string) bool {
+	if !p.target.known {
+		return slices.Contains(sqlNiladicFunctions, name)
+	}
+	return slices.Contains(p.target.grammar.Columns.NiladicFunctions, name)
+}
+
+// uncalledWord reads a word a default writes alone that is no keyword and no
+// function the dialect knows. It is an expression where the engine reads it as
+// a column or a function, and a value everywhere else. The second result is
+// the word, for [Parser.refuseBareWord], and empty where the token is a number,
+// a boolean or a parameter, which are no words.
+func (p *Parser) uncalledWord(value string) (*ast.DefaultValue, string) {
+	first, _ := utf8.DecodeRuneInString(value)
+	if !unicode.IsLetter(first) && first != '_' ||
+		strings.EqualFold(value, "TRUE") || strings.EqualFold(value, "FALSE") {
+		return &ast.DefaultValue{Value: value, ValueSet: true}, ""
+	}
+	if p.target.grammar.Columns.BareWordExpressions {
+		return &ast.DefaultValue{Expression: value}, ""
+	}
+	return &ast.DefaultValue{Value: value, ValueSet: true}, value
+}
+
+// refuseBareWord refuses a default that is the word alone, at start, where the
+// dialect's descriptor sets [descriptor.ColumnGrammar.BareWordRefusal]. Read
+// as a value, the word would be written as a string the author did not write,
+// as `DEFAULT nonsense` became 'nonsense'. Any other token after the word, as
+// in date '2024-01-01' or CASE WHEN, is left to the reading of the column,
+// which refuses it.
+func (p *Parser) refuseBareWord(word string, start int) error {
+	refusal := p.target.grammar.Columns.BareWordRefusal
+	if word == "" || refusal == "" || !p.atColumnEnd() {
+		return nil
+	}
+	return ptaherr.At(start, fmt.Errorf(
+		"DEFAULT %s is a bare word, not a string: write DEFAULT '%s' for the string; %s", word, word, refusal))
+}
+
+// atColumnEnd reports whether the cursor is where a column definition may go
+// on after a complete default: its end, or a clause of the column.
+func (p *Parser) atColumnEnd() bool {
+	return p.isAtEnd() || p.current.Type == lexer.TokenSemicolon ||
+		p.current.MatchOperatorValue(",") || p.current.MatchOperatorValue(")") || p.currentIsColumnPart()
 }
 
 // arrayConstructorDefault reads a default that opens with the word ARRAY,
@@ -5079,6 +5140,7 @@ func (p *Parser) parseDefaultValueAsWritten() (*ast.DefaultValue, error) {
 	}
 
 	var value *ast.DefaultValue
+	var uncalled string
 	var err error
 	switch p.current.Type {
 	case lexer.TokenString:
@@ -5086,7 +5148,7 @@ func (p *Parser) parseDefaultValueAsWritten() (*ast.DefaultValue, error) {
 		value, err = p.handleStringLiteral()
 	case lexer.TokenIdentifier:
 		// Could be a function call or keyword like NULL, TRUE, FALSE
-		value, err = p.handleFunctionCallOrKeyword()
+		value, uncalled, err = p.handleFunctionCallOrKeyword()
 	case lexer.TokenOperator:
 		// Could be a number (positive or negative) or just a number
 		value, err = p.handleNumber()
@@ -5096,7 +5158,17 @@ func (p *Parser) parseDefaultValueAsWritten() (*ast.DefaultValue, error) {
 	if err != nil {
 		return nil, err
 	}
-	return p.extendDefaultExpression(value, start)
+	extended, err := p.extendDefaultExpression(value, start)
+	if err != nil {
+		return nil, err
+	}
+	// An operator after the word makes it an operand, which the server reads.
+	if extended == value {
+		if err := p.refuseBareWord(uncalled, start); err != nil {
+			return nil, err
+		}
+	}
+	return extended, nil
 }
 
 // parseParenthesizedDefault reads a default written as a parenthesized
@@ -5370,7 +5442,7 @@ func (p *Parser) parseSignedDefault(start int) (*ast.DefaultValue, error) {
 	case p.current.MatchOperatorValue("["):
 		operand, err = p.parseArrayDefault()
 	default:
-		operand, err = p.handleFunctionCallOrKeyword()
+		operand, _, err = p.handleFunctionCallOrKeyword()
 	}
 	if err != nil {
 		return nil, err

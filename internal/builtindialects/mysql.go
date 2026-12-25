@@ -192,6 +192,11 @@ func mysql() descriptor.Dialect {
 			// Measured on MySQL 26.10: DEFAULT (ucase('abc')) is reported
 			// as upper(...).
 			FunctionAliases: map[string]string{"ucase": "upper", "lcase": "lower"},
+			// Measured on MySQL 8.4: a DATETIME default of either word is stored
+			// as CURRENT_TIMESTAMP.
+			StoredDefaultFunctions: map[string]string{
+				"localtime": "current_timestamp", "localtimestamp": "current_timestamp",
+			},
 		},
 
 		// Dev databases.
@@ -291,6 +296,12 @@ func mysql() descriptor.Dialect {
 					"KEY clause, which every MySQL line builds",
 				Constraint:              descriptor.ColumnConstraint{Define: descriptor.ConstraintKindCheck, Modify: descriptor.ConstraintKindCheck},
 				ModifyRefusesReferences: true,
+				// Measured on MySQL 8.4: beside CURRENT_TIMESTAMP, these two
+				// are bare defaults of a DATETIME column, and MySQL reports
+				// each as CURRENT_TIMESTAMP.
+				NiladicFunctions: []string{"LOCALTIME", "LOCALTIMESTAMP"},
+				BareWordRefusal: "MySQL 8.4 answers ERROR 1064 (42000) to it; it takes a function or an expression " +
+					"there only in parentheses, as DEFAULT (CURRENT_USER())",
 			},
 			Constraints: descriptor.ConstraintGrammar{
 				Enforcement:    descriptor.Enforcement{Checks: true},

@@ -1287,6 +1287,7 @@ func comparableExpressionDefaults(genCol schemamodel.Field, declared, reported, 
 	if genCol.DefaultExpr == "" {
 		return declared, reported
 	}
+	declared = storedNiladicDefault(declared, reported, dialect)
 	lexing := dialectlexer.Options(dialect)
 	if aliases := columnFactsOf(dialect).FunctionAliases; len(aliases) > 0 {
 		declared = normalize.FunctionAliases(declared, aliases, lexing.BackslashEscapes)
@@ -1303,6 +1304,23 @@ func comparableExpressionDefaults(genCol schemamodel.Field, declared, reported, 
 		}
 	}
 	return normalize.Expression(declared), normalize.Expression(reported)
+}
+
+// storedNiladicDefault answers declared in the server's spelling where it is a
+// function a default calls without parentheses: the call the server stores in
+// its place, as SQL Server stores current_user as user_name(), or the reported
+// word where only the case differs, as PostgreSQL prints CURRENT_USER. Any
+// other default is answered as declared.
+func storedNiladicDefault(declared, reported, dialect string) string {
+	word := normalize.Expression(declared)
+	if stored, ok := columnFactsOf(dialect).StoredDefaultFunctions[strings.ToLower(word)]; ok {
+		return stored
+	}
+	held := normalize.Expression(reported)
+	if slices.Contains(niladicFunctions.Get(dialect), strings.ToUpper(word)) && strings.EqualFold(word, held) {
+		return held
+	}
+	return declared
 }
 
 // declaresLiteral reports whether a column declares its default as a literal

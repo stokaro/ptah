@@ -404,6 +404,9 @@ func clickHouse() descriptor.Dialect {
 					Logical: true, Between: true, In: true, Like: true,
 				},
 				ComputedKinds: clickHouseComputedKinds(),
+				// Measured on ClickHouse 26.12: DEFAULT b reads the column b,
+				// and DEFAULT current_user calls currentUser().
+				BareWordExpressions: true,
 			},
 			AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther},
 			// Measured on ClickHouse 26.11: after USE other, CREATE VIEW t

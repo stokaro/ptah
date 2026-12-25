@@ -67,9 +67,22 @@ type ColumnGrammar struct {
 	// NiladicFunctions names the functions, beside the current-time
 	// keywords, that a default calls without parentheses, in upper case:
 	// Oracle's SYSDATE, SYSTIMESTAMP, USER and UID, among others. A default
-	// of one is kept as the expression written. Without its name, the word
-	// is read as a literal value, which a renderer writes as a string.
+	// of one is kept as the expression written. A word not named here is read
+	// as BareWordRefusal and BareWordExpressions say.
 	NiladicFunctions []string `json:"niladic_functions,omitempty"`
+	// BareWordRefusal says why a default that is one word alone, such as
+	// DEFAULT abc, is refused: the word is no boolean, no NULL, no
+	// current-time keyword and no function of NiladicFunctions. The parser
+	// names the quoted string before the sentence. It is set for an engine
+	// that answers an error to the word, such as PostgreSQL, which reads it as
+	// a column reference. With it empty and BareWordExpressions false, the
+	// word is a value, which a renderer writes as the string 'abc', as SQLite
+	// stores it.
+	BareWordRefusal string `json:"bare_word_refusal,omitempty"`
+	// BareWordExpressions reports that such a word is an expression, a column
+	// or a function name, as MariaDB and ClickHouse read DEFAULT b. A default
+	// of one is kept as written. It cannot be set with BareWordRefusal.
+	BareWordExpressions bool `json:"bare_word_expressions,omitempty"`
 	// RelativeTimeLiterals names, in upper case, the date and time input
 	// strings the engine reads as a moment relative to when it reads them,
 	// such as PostgreSQL's 'now' and 'today'. The engine reads a default
@@ -953,8 +966,8 @@ func (d Dialect) validateGrammar() error {
 }
 
 // validateColumnGrammar checks the niladic function names, the computed
-// kinds, the relative time literals, the unread clauses and the column
-// constraint kinds.
+// kinds, the relative time literals, the unread clauses, the column
+// constraint kinds and the bare word rules.
 func validateColumnGrammar(grammar Grammar) error {
 	if err := validateFunctionNames("niladic function", grammar.Columns.NiladicFunctions); err != nil {
 		return err
@@ -992,6 +1005,8 @@ func validateColumnGrammar(grammar Grammar) error {
 		return errors.New("a MODIFY column constraint kind needs a column constraint kind")
 	case (grammar.Columns.EmptyCallRefusal == "") != (len(grammar.Columns.EmptyCallFunctions) == 0):
 		return errors.New("empty call functions and an empty call refusal are set together")
+	case grammar.Columns.BareWordExpressions && grammar.Columns.BareWordRefusal != "":
+		return errors.New("a bare word cannot be both an expression and refused")
 	case grammar.Columns.DefaultPredicates.readsSome() && grammar.Columns.DefaultPredicates.Refusal == "":
 		return errors.New("default predicates that name the forms read need a refusal of the others")
 	default:

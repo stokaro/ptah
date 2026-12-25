@@ -295,6 +295,10 @@ END;`,
 					"SYSDATE", "SYSTIMESTAMP", "USER", "UID", "SESSIONTIMEZONE", "DBTIMEZONE",
 					"ORA_INVOKING_USER", "ORA_INVOKING_USERID",
 				},
+				// Oracle Free 23.26 answers ORA-00904 to CURRENT_USER,
+				// SESSION_USER, CURRENT_SCHEMA and any other word it does not
+				// call, and ORA-00984 to the name of a column.
+				BareWordRefusal: "Oracle Free 23.26 reads it as a column name and answers ORA-00904 or ORA-00984",
 				EmptyCallFunctions: []string{
 					"SYSDATE", "CURRENT_DATE", "USER", "UID", "ORA_INVOKING_USER", "ORA_INVOKING_USERID",
 					"SYSTIMESTAMP", "LOCALTIMESTAMP", "CURRENT_TIMESTAMP", "DBTIMEZONE",

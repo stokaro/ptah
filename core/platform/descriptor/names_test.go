@@ -67,6 +67,18 @@ func TestNewRegistry_SchemaFileFields_FailurePath(t *testing.T) {
 			d.Columns.FunctionAliases = map[string]string{"ucase": ""}
 		}),
 			wantErr: `invalid dialect descriptor: dialect "alpha": function alias "ucase" for "" is not two different lower-case names`},
+		{name: "a stored default function in upper case", dialect: with(func(d *descriptor.Dialect) {
+			d.Columns.StoredDefaultFunctions = map[string]string{"USER": "user_name()"}
+		}),
+			wantErr: `invalid dialect descriptor: dialect "alpha": stored default function "user_name\(\)" for "USER" is not two lower-case spellings`},
+		{name: "a stored default spelling in upper case", dialect: with(func(d *descriptor.Dialect) {
+			d.Columns.StoredDefaultFunctions = map[string]string{"user": "USER_NAME()"}
+		}),
+			wantErr: `invalid dialect descriptor: dialect "alpha": stored default function "USER_NAME\(\)" for "user" is not two lower-case spellings`},
+		{name: "a stored default function without a spelling", dialect: with(func(d *descriptor.Dialect) {
+			d.Columns.StoredDefaultFunctions = map[string]string{"user": ""}
+		}),
+			wantErr: `invalid dialect descriptor: dialect "alpha": stored default function "" for "user" is not two lower-case spellings`},
 		{name: "an undeclared check naming", dialect: with(func(d *descriptor.Dialect) { d.CheckNaming = "numbered" }),
 			wantErr: `invalid dialect descriptor: dialect "alpha": check naming "numbered" is not one of .*`},
 		{name: "a numbered check naming with no identifier limit in characters", dialect: with(func(d *descriptor.Dialect) {

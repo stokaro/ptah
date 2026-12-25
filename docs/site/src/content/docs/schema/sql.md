@@ -1026,6 +1026,32 @@ and `DEFAULT 'a\'b'` is an unterminated string — PostgreSQL 18 answers
 it too. Read with `--dialect mysql`, where a backslash escapes, the same bytes
 are a valid default.
 
+**A column default that is one word is read as the engine reads it.** A
+function the engine calls without parentheses is kept as an expression, in any
+letter case:
+
+| Dialect | Words kept as expressions, beside `NULL` and the current-time keywords |
+| --- | --- |
+| `postgres` | `CURRENT_USER`, `SESSION_USER`, `CURRENT_ROLE`, `USER`, `CURRENT_SCHEMA`, `CURRENT_CATALOG`, `SYSTEM_USER` |
+| `cockroachdb`, `yugabytedb` | the same, without `SYSTEM_USER` |
+| `sqlserver` | `CURRENT_USER`, `SESSION_USER`, `SYSTEM_USER`, `USER`, `CURRENT_DATE` |
+| `mysql` | `LOCALTIME`, `LOCALTIMESTAMP` |
+| `mariadb`, `clickhouse` | every word, since the server reads a column or a function name |
+
+The comparison matches a word with the spelling the server stores, such as
+SQL Server's `user_name()` for `CURRENT_USER`, so a second apply plans
+nothing. `TRUE`, `FALSE` and numbers are values. SQLite stores any other word
+as a string, and Ptah writes it as one. PostgreSQL, CockroachDB, YugabyteDB,
+MySQL, SQL Server and Oracle refuse such a word, and so does Ptah:
+
+```text
+schema.sql:1:44: expected default value: DEFAULT nonsense is a bare word, not a string: write DEFAULT 'nonsense' for the string; PostgreSQL reads it as a column reference and answers cannot use column reference in DEFAULT expression
+```
+
+Write `'nonsense'` where the string is meant. A file read with no dialect
+keeps `CURRENT_USER`, `SESSION_USER`, `SYSTEM_USER`, `CURRENT_ROLE`, `USER`,
+`CURRENT_SCHEMA` and `CURRENT_CATALOG` as expressions.
+
 **A column default with an operator is read as the engine reads it.**
 PostgreSQL, CockroachDB, YugabyteDB, SQL Server, Oracle and ClickHouse take
 `DEFAULT 5 - 2`, and the default ends where the column's next clause begins.

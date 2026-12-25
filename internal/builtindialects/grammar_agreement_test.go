@@ -87,6 +87,8 @@ import (
 // internal/parser/bare_default_expression_test.go what CaseDefaults,
 // IntervalDefaults and WordCasts read,
 // internal/parser/grouped_tuple_default_test.go what GroupedTupleRefusal refuses,
+// internal/parser/bare_word_default_test.go what BareWordRefusal and
+// BareWordExpressions read,
 // internal/sqlschema/sequence_nocache_test.go what SequenceNoCache selects,
 // internal/sqlschema/search_path_test.go what SearchPath and BindsBody read,
 // internal/sqlschema/view_if_not_exists_test.go what ViewIfNotExists selects,
@@ -100,7 +102,8 @@ var noOldSwitch = cmp.Options{
 	cmpopts.IgnoreFields(descriptor.ColumnGrammar{}, "EmptyCallFunctions", "EmptyCallRefusal",
 		"DefaultOperatorRefusal", "DefaultPredicates", "DefaultPipesRefusal",
 		"RelativeTimeLiterals", "ArrayDefaults", "ArrayConstructors", "ElementAccess",
-		"CaseDefaults", "IntervalDefaults", "WordCasts", "UnreadClauses", "GroupedTupleRefusal", "LikeNamesColumn"),
+		"CaseDefaults", "IntervalDefaults", "WordCasts", "UnreadClauses", "GroupedTupleRefusal", "LikeNamesColumn",
+		"BareWordRefusal", "BareWordExpressions"),
 	cmpopts.IgnoreFields(descriptor.IndexGrammar{}, "Storing", "Nonclustered", "Clustered"),
 	cmpopts.IgnoreFields(descriptor.ConstraintGrammar{}, "TableNotNull", "BareCheck"),
 	cmpopts.IgnoreFields(descriptor.StatementGrammar{}, "DatabaseWildcards", "RoutineGrantsByName", "SequenceNoCache", "EngineArguments",
@@ -111,7 +114,14 @@ var noOldSwitch = cmp.Options{
 
 var oldParserSwitches = map[string]descriptor.Grammar{
 	platform.Postgres: {
-		Columns: descriptor.ColumnGrammar{CurrentTimeKeywords: true, StoredStringDefaults: true, QualifiedCollations: true},
+		Columns: descriptor.ColumnGrammar{
+			CurrentTimeKeywords: true, StoredStringDefaults: true, QualifiedCollations: true,
+			// No switch read a niladic function beside the current-time ones.
+			NiladicFunctions: []string{
+				"CURRENT_CATALOG", "CURRENT_ROLE", "CURRENT_SCHEMA", "CURRENT_USER", "SESSION_USER",
+				"SYSTEM_USER", "USER",
+			},
+		},
 		Constraints: descriptor.ConstraintGrammar{
 			Enforcement: descriptor.Enforcement{Checks: true, ForeignKeys: true, Once: true},
 			NotValid:    true,
@@ -132,6 +142,7 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 				"which every MySQL line builds",
 			Constraint:              descriptor.ColumnConstraint{Define: "CHECK", Modify: "CHECK"},
 			ModifyRefusesReferences: true,
+			NiladicFunctions:        []string{"LOCALTIME", "LOCALTIMESTAMP"},
 		},
 		Constraints: descriptor.ConstraintGrammar{
 			Enforcement: descriptor.Enforcement{Checks: true},
@@ -225,6 +236,7 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 	platform.SQLServer: {
 		Columns: descriptor.ColumnGrammar{
 			IdentityProperty: true, CurrentTimestampNiladic: true, NextValueClause: "NEXT VALUE FOR",
+			NiladicFunctions:         []string{"CURRENT_DATE", "CURRENT_USER", "SESSION_USER", "SYSTEM_USER", "USER"},
 			PersistedComputedColumns: true, NationalStringDefaults: true,
 			SecondCheckRefusal: "SQL Server accepts one CHECK on a column and answers Msg 8148, More than one " +
 				"column CHECK constraint specified, to the second; write it at table level",
@@ -236,7 +248,12 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		Routines:    descriptor.RoutineGrammar{Body: descriptor.RoutineTransactSQL, Trigger: descriptor.TriggerTransactSQL},
 	},
 	platform.CockroachDB: {
-		Columns: descriptor.ColumnGrammar{CurrentTimeKeywords: true, StoredStringDefaults: true},
+		Columns: descriptor.ColumnGrammar{
+			CurrentTimeKeywords: true, StoredStringDefaults: true,
+			NiladicFunctions: []string{
+				"CURRENT_CATALOG", "CURRENT_ROLE", "CURRENT_SCHEMA", "CURRENT_USER", "SESSION_USER", "USER",
+			},
+		},
 		Constraints: descriptor.ConstraintGrammar{
 			NotValid: true,
 			Match:    descriptor.Match{Clause: true},
@@ -251,7 +268,12 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		},
 	},
 	platform.YugabyteDB: {
-		Columns: descriptor.ColumnGrammar{CurrentTimeKeywords: true, StoredStringDefaults: true},
+		Columns: descriptor.ColumnGrammar{
+			CurrentTimeKeywords: true, StoredStringDefaults: true,
+			NiladicFunctions: []string{
+				"CURRENT_CATALOG", "CURRENT_ROLE", "CURRENT_SCHEMA", "CURRENT_USER", "SESSION_USER", "USER",
+			},
+		},
 		Constraints: descriptor.ConstraintGrammar{
 			NotValid: true,
 			Match:    descriptor.Match{Clause: true},
