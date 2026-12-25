@@ -137,6 +137,10 @@ type Statement struct {
 	// EXEC whose rows an INSERT stores, which the server runs as a statement
 	// of its own.
 	Statements []Statement
+	// SkipsSome reports that the server may leave out some of Statements and go
+	// on after this one: an IF and a WHILE run them on a condition, and a TRY
+	// block stops at the first error.
+	SkipsSome bool
 	// KeepsSemicolon reports that the semicolon SQL ends with is one the
 	// server requires: the statement is a MERGE, or an IF or a WHILE whose
 	// last statement is one. A MERGE without it fails the batch with Msg

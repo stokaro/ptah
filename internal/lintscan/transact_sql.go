@@ -105,6 +105,7 @@ func transactSQLPiece(sql string, offset int, mode Mode, locations map[int]codeL
 		if stmt.SQL != source {
 			stmt.Runs, stmt.SQL = stmt.SQL, source
 		}
+		stmt.Conditional = span.conditional
 		statements = append(statements, stmt)
 	}
 	return statements
@@ -141,6 +142,9 @@ type transactSQLRange struct {
 	// range takes: the range's own start, the EXEC of a literal, or the INSERT
 	// that stores the rows of an EXEC.
 	anchor int
+	// conditional marks a statement the server may skip
+	// ([sqlserverbatch.Statement.SkipsSome]).
+	conditional bool
 }
 
 // runs is what the server runs for the range of sql.
@@ -165,10 +169,10 @@ func transactSQLRanges(statements []sqlserverbatch.Statement) []transactSQLRange
 	for _, stmt := range statements {
 		switch stmt.Kind {
 		case sqlserverbatch.Block:
-			spans = append(spans, transactSQLRanges(stmt.Statements)...)
+			spans = append(spans, heldRanges(stmt)...)
 		case sqlserverbatch.If, sqlserverbatch.While, sqlserverbatch.Schema:
 			spans = append(spans, transactSQLRange{start: stmt.Start, end: stmt.Start + len(strings.TrimSuffix(stmt.Head, ";")), anchor: stmt.Start})
-			spans = append(spans, transactSQLRanges(stmt.Statements)...)
+			spans = append(spans, heldRanges(stmt)...)
 		default:
 			if inner, ok := execRanges(stmt); ok {
 				spans = append(spans, inner...)
@@ -191,6 +195,15 @@ func transactSQLRanges(statements []sqlserverbatch.Statement) []transactSQLRange
 				spans = append(spans, span)
 			}
 		}
+	}
+	return spans
+}
+
+// heldRanges are the ranges of the statements stmt holds.
+func heldRanges(stmt sqlserverbatch.Statement) []transactSQLRange {
+	spans := transactSQLRanges(stmt.Statements)
+	for i := range spans {
+		spans[i].conditional = spans[i].conditional || stmt.SkipsSome
 	}
 	return spans
 }
@@ -222,10 +235,11 @@ func execRanges(stmt sqlserverbatch.Statement) ([]transactSQLRange, bool) {
 	var spans []transactSQLRange
 	for _, span := range transactSQLRanges(inner) {
 		spans = append(spans, transactSQLRange{
-			start:  stmt.Start + literal.Offset(span.start),
-			end:    stmt.Start + literal.Offset(span.end),
-			text:   span.runs(literal.Text),
-			anchor: stmt.Start,
+			start:       stmt.Start + literal.Offset(span.start),
+			end:         stmt.Start + literal.Offset(span.end),
+			text:        span.runs(literal.Text),
+			anchor:      stmt.Start,
+			conditional: span.conditional,
 		})
 	}
 	return spans, true

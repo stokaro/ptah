@@ -221,6 +221,8 @@ type Statement struct {
 	unparsed string
 	// block is what a DO block runs, nil for any other statement.
 	block *doBlock
+	// conditional is [lintext.Statement.Conditional].
+	conditional bool
 }
 
 // hasEffect reports whether the statement's owner reported fact about it.
@@ -1241,6 +1243,7 @@ func hostStatement(
 		Line:            statement.Line,
 		sourceWords:     statement.SourceWords,
 		effects:         statement.Effects,
+		conditional:     statement.Conditional,
 		suppressedRules: suppressed,
 	}, nil
 }

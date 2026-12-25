@@ -67,6 +67,10 @@ type Statement struct {
 	// Routine is the routine the statement defines, nil when it defines none
 	// or the splitter cannot parse one.
 	Routine *Routine `json:"routine,omitempty"`
+	// Conditional reports a statement the server may skip and still run the
+	// ones after it, such as one a SQL Server IF or TRY block holds. What it
+	// creates is then not known to exist, or to be new, afterwards.
+	Conditional bool `json:"conditional,omitempty"`
 	// Comments are the comments directly above the statement, in order:
 	// those after the line the previous statement ends on, with no blank
 	// line between them and the statement. A host reads its suppression

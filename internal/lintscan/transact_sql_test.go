@@ -276,7 +276,7 @@ func TestSplit_TransactSQLSourceForms(t *testing.T) {
 	c.Assert(statements[2], qt.DeepEquals, lintext.Statement{
 		Start: start, End: start + len(text), Line: 7, SQL: text, Canonical: "DROP TABLE [Users]",
 		Words: []string{"DROP", "TABLE", "[Users]"}, SourceWords: []string{"drop", "table", "[Users]"},
-		Comments: []string{"-- reviewed"},
+		Conditional: true, Comments: []string{"-- reviewed"},
 	})
 }
 

@@ -128,7 +128,7 @@ func (p *parser) block(index int) (Statement, int, error) {
 		}
 		statements = append(statements, catch.Statements...)
 		block := p.span(Block, index, after-1)
-		block.Head, block.Statements = "", statements
+		block.Head, block.Statements, block.SkipsSome = "", statements, true
 		return block, after, nil
 	}
 	if next < len(p.tokens) && p.tokens[next].Type == lexer.TokenSemicolon {
@@ -201,6 +201,7 @@ func (p *parser) conditional(index int, kind Kind) (Statement, int, error) {
 		End:            statements[len(statements)-1].End,
 		Head:           p.text[p.tokens[index].Start:p.tokens[body-1].End],
 		Statements:     statements,
+		SkipsSome:      true,
 		KeepsSemicolon: statements[len(statements)-1].KeepsSemicolon,
 	}
 	return statement, next, nil

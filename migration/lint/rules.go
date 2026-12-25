@@ -1381,7 +1381,7 @@ func createdAgain(file *File, index int) bool {
 	dropped, ok := lintkit.DefinedObjectOf(file.Statements[index].Words)
 	return ok && dropped.Kind == "VIEW" && !dropped.Cascade && slices.ContainsFunc(file.Statements[index+1:], func(stmt Statement) bool {
 		created, ok := lintkit.DefinedObjectOf(stmt.Words)
-		return ok && dropped.CreatedAgainBy(created)
+		return ok && !stmt.conditional && dropped.CreatedAgainBy(created)
 	})
 }
 

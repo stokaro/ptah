@@ -382,22 +382,29 @@ func unseenBeforeExcept(file *File, index int, ref string, transparent map[int]b
 
 // newTable returns the folded reference of the table the statement at index
 // brings into being, or "": the rules that exempt what a migration created
-// read this one answer. A plain CREATE TABLE does. A CREATE TABLE IF NOT EXISTS
-// may find the table there already, holding rows, so it counts only where the
+// read this one answer. A plain CREATE TABLE does. A CREATE TABLE IF NOT EXISTS,
+// and one the server may skip ([mayCreateNothing]), may find the table there
+// already, holding rows, so it counts only where the
 // starting state was read and holds no such table, and nothing before it can
 // have given the name one ([unseenBefore]), which is what the community binary
 // sees when it replays the file. Without the state it does not count, and
 // [ifNotExistsCreates] names the rules that would have read it.
 func newTable(file *File, index int) string {
-	w := file.Statements[index].Words
-	ref := lintkit.CreatedTableRef(w)
-	if ref == "" || !lintkit.CreatesTableIfNotExists(w) {
+	ref := lintkit.CreatedTableRef(file.Statements[index].Words)
+	if ref == "" || !mayCreateNothing(&file.Statements[index]) {
 		return ref
 	}
 	if lookup, ok := stateRef(file, ref); ok && unseenBefore(file, index, ref) && file.baseline.LacksTable(lookup) {
 		return ref
 	}
 	return ""
+}
+
+// mayCreateNothing reports a CREATE TABLE that can leave a table the database
+// already holds under its name: one with IF NOT EXISTS, and one the server may
+// skip, as in SQL Server's `IF OBJECT_ID('t') IS NULL CREATE TABLE t (...)`.
+func mayCreateNothing(create *Statement) bool {
+	return create.conditional || lintkit.CreatesTableIfNotExists(create.Words)
 }
 
 // ifNotExistsCreates are the CREATE TABLE IF NOT EXISTS statements of an up file
@@ -410,9 +417,8 @@ func ifNotExistsCreates(file *File) []int {
 	}
 	var creates []int
 	for i := range file.Statements {
-		w := file.Statements[i].Words
-		ref := lintkit.CreatedTableRef(w)
-		if ref == "" || !lintkit.CreatesTableIfNotExists(w) || !unseenBefore(file, i, ref) || !namedAfter(file, i, lastComponent(ref)) {
+		ref := lintkit.CreatedTableRef(file.Statements[i].Words)
+		if ref == "" || !mayCreateNothing(&file.Statements[i]) || !unseenBefore(file, i, ref) || !namedAfter(file, i, lastComponent(ref)) {
 			continue
 		}
 		creates = append(creates, i)

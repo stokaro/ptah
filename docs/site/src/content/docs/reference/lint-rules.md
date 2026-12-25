@@ -269,7 +269,8 @@ The rules that exempt a table the migration created (`destructive/drop-table`, `
 `CREATE TABLE IF NOT EXISTS` as a creation only when the starting state holds
 no such table, since the statement may find the table there already, holding
 rows. Where the state holds it, the summary counts no schema change for the
-statement.
+statement. A `CREATE TABLE` that SQL Server may skip, in an `IF`, a `WHILE` or a
+`TRY` block, is no creation either: a later drop of the table is reported.
 
 Both answers about a table's absence come from the dev database, so without
 one the statement is reported as any other and the notice above names the

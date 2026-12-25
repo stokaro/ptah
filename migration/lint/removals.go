@@ -100,7 +100,7 @@ func existingTableFindings(file *File, rule, title string, message func(*Stateme
 	created := make(map[string]bool)
 	for i := range file.Statements {
 		stmt := &file.Statements[i]
-		if ref := lintkit.CreatedTableRef(stmt.Words); ref != "" && !lintkit.CreatesTableIfNotExists(stmt.Words) {
+		if ref := lintkit.CreatedTableRef(stmt.Words); ref != "" && !mayCreateNothing(stmt) {
 			created[ref] = true
 			continue
 		}
