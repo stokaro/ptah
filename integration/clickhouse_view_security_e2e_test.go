@@ -12,6 +12,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/dbschema"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -40,12 +41,28 @@ func viewDefiner(c *qt.C, adminURL, database string) string {
 		// 26.12 keeps a user that a view still names, and the databases of the
 		// test go after this account does.
 		ctx := context.WithoutCancel(c.Context())
+		dropRefreshingViews(ctx, c, admin, database)
 		_, viewsErr := admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+database+" SYNC")
 		_, userErr := admin.ExecContext(ctx, "DROP USER IF EXISTS "+name)
 		c.Check(viewsErr, qt.IsNil)
 		c.Check(userErr, qt.IsNil)
 	})
 	return name
+}
+
+// dropRefreshingViews drops the refreshable views of database. A refresh that
+// still runs creates the table it fills, and 24.10 fails a DROP DATABASE that
+// meets it with "New table appeared in database being dropped or detached".
+// The DROP of the view ends its refresh first.
+func dropRefreshingViews(ctx context.Context, c *qt.C, admin *dbschema.DatabaseConnection, database string) {
+	c.Helper()
+	var views []string
+	err := admin.QueryRowContext(ctx, "SELECT groupArray(view) FROM system.view_refreshes WHERE database = ?", database).Scan(&views)
+	c.Check(err, qt.IsNil)
+	for _, view := range views {
+		_, err := admin.ExecContext(ctx, "DROP TABLE IF EXISTS "+database+".`"+view+"` SYNC")
+		c.Check(err, qt.IsNil, qt.Commentf("%s", view))
+	}
 }
 
 // securedDatabase creates a database on engine that holds statements, with
