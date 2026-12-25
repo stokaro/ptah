@@ -10,7 +10,6 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -92,33 +91,42 @@ func TestSelectionKeepsTheChildrenOfAnUnchangedViewE2E(t *testing.T) {
 	}
 }
 
-// TestSchemaSelectionCreatesTheChildrenOfAViewE2E applies the file with its
-// schema selected to a database that holds the views without their children.
-// The run creates both, as a run without the selection does. The compatibility
-// binary rehearses the plan on the dev database, whose guard runs a trigger
-// function only where the SQL is trusted.
-func TestSchemaSelectionCreatesTheChildrenOfAViewE2E(t *testing.T) {
-	t.Setenv("PTAH_TRUST_REPLAY_SQL", "1")
-	runs := []struct {
+// TestSelectionCreatesTheChildrenOfAViewE2E applies the file with its schema
+// selected to a database that holds the views without their children. The run
+// creates both, as a run without the selection does.
+func TestSelectionCreatesTheChildrenOfAViewE2E(t *testing.T) {
+	selections := []struct {
 		name  string
-		apply func(includeChildFixture, *qt.C, ...string) clirun.Result
 		flags []string
 	}{
-		{name: "ptah", apply: includeChildFixture.apply, flags: []string{"--schemas", "public"}},
-		{name: "ptah-compat", apply: includeChildFixture.compatApply, flags: []string{"--schema", "public"}},
-		{name: "ptah with an include", apply: includeChildFixture.apply, flags: []string{"--include", "public.users,public.v,public.mv"}},
+		{name: "the schema", flags: []string{"--schemas", "public"}},
+		{name: "the relations", flags: []string{"--include", "public.users,public.v,public.mv"}},
 	}
-	for _, run := range runs {
-		t.Run(run.name, func(t *testing.T) {
+	for _, selection := range selections {
+		t.Run(selection.name, func(t *testing.T) {
 			c := qt.New(t)
 			fixture := newViewChildrenFixture(c, viewChildrenTables)
 
-			applied := run.apply(fixture, c, run.flags...)
+			applied := fixture.apply(c, selection.flags...)
 
 			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 			c.Assert(fixture.read(c, viewChildrenReadBack), qt.Equals, viewChildrenAll)
 		})
 	}
+}
+
+// TestCompatSelectionCreatesTheChildrenOfAViewE2E is the same apply through the
+// compatibility binary. It rehearses the plan on the dev database, whose guard
+// runs a trigger function only where the SQL is trusted.
+func TestCompatSelectionCreatesTheChildrenOfAViewE2E(t *testing.T) {
+	c := qt.New(t)
+	c.Setenv("PTAH_TRUST_REPLAY_SQL", "1")
+	fixture := newViewChildrenFixture(c, viewChildrenTables)
+
+	applied := fixture.compatApply(c, "--schema", "public")
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+	c.Assert(fixture.read(c, viewChildrenReadBack), qt.Equals, viewChildrenAll)
 }
 
 // TestMigrationsGenerateKeepsTheChildrenOfAnUnchangedViewE2E generates a
