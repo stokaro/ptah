@@ -60,7 +60,9 @@ func (p *Parser) observeInto(finder *intoFinder) {
 			finder.depth--
 		}
 	case lexer.TokenIdentifier:
-		if finder.depth == 0 && !finder.before.MatchOperatorValue(".") {
+		// A word after a dot or an @ is part of a name, such as the T-SQL
+		// variable @into.
+		if finder.depth == 0 && !finder.before.MatchOperatorValue(".") && !finder.before.MatchOperatorValue("@") {
 			p.observeIntoWord(finder, token)
 		}
 	}

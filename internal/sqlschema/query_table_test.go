@@ -120,6 +120,7 @@ func TestRead_SelectCreatingNoSchemaTable_HappyPath(t *testing.T) {
 		{name: "SQL Server into #d", dialect: "sqlserver", sql: "SELECT a INTO #d FROM c;"},
 		{name: "SQL Server into dbo.#d", dialect: "sqlserver", sql: "SELECT a INTO dbo.#d FROM c;"},
 		{name: "SQL Server into tempdb", dialect: "sqlserver", sql: "SELECT a INTO tempdb..d FROM c;"},
+		{name: "SQL Server into a variable named into", dialect: "sqlserver", sql: "SELECT @into = a FROM c;"},
 		{name: "INSERT INTO ... SELECT", dialect: "postgres", sql: "INSERT INTO c SELECT a FROM c;"},
 		{name: "INSERT INTO after a common table expression", dialect: "postgres", sql: "WITH x AS (SELECT a FROM c) INSERT INTO c SELECT a FROM x;"},
 		{name: "MERGE INTO", dialect: "postgres", sql: "MERGE INTO c USING c AS s ON true WHEN NOT MATCHED THEN INSERT VALUES (1);"},
