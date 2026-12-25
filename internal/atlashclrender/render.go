@@ -11,8 +11,6 @@ import (
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
-	"github.com/hashicorp/hcl/v2/hclwrite"
-	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
@@ -284,8 +282,12 @@ func render(db *schemamodel.Database, opts Options, defaultSchema string, inspec
 		return Result{}, err
 	}
 	r.render()
+	data, err := r.unicodeText(r.builder.String())
+	if err != nil {
+		return Result{}, err
+	}
 	return Result{
-		Data:         []byte(r.builder.String()),
+		Data:         []byte(data),
 		Diagnostics:  r.diagnostics,
 		NotDescribed: r.notDescribed(),
 	}, nil
@@ -1792,10 +1794,6 @@ func typeExpr(value string) string {
 
 func sqlCall(value string) string {
 	return "sql(" + quote(value) + ")"
-}
-
-func quote(value string) string {
-	return string(hclwrite.TokensForValue(cty.StringVal(value)).Bytes())
 }
 
 func stringList(values []string) string {

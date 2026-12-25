@@ -48,7 +48,7 @@ func newEvalContext(
 	varValues map[string]string,
 	printLine func(string),
 ) (*hcl.EvalContext, error) {
-	overrides, err := parseVarOverrides(vars)
+	overrides, err := parseVarOverrides(vars, exactString)
 	if err != nil {
 		return nil, err
 	}
@@ -56,11 +56,11 @@ func newEvalContext(
 	// the more specific statement of the two, and it must not be appended to an
 	// existing entry the way a repeated --var occurrence is.
 	for name, value := range varValues {
-		overrides[name] = cty.StringVal(value)
+		overrides[name] = exactString(value)
 	}
 	ctx := &hcl.EvalContext{
 		Variables: make(map[string]cty.Value),
-		Functions: schemaFunctions(printLine),
+		Functions: documentFunctions(printLine),
 	}
 	if err := bindVariables(ctx, body, overrides); err != nil {
 		return nil, err
@@ -81,10 +81,12 @@ func newEvalContext(
 // spelling grows. migration/dbtest supplies `.test.hcl` variables through it
 // (stokaro/ptah#3119).
 func ParseVarOverrides(vars []string) (map[string]cty.Value, error) {
-	return parseVarOverrides(vars)
+	return parseVarOverrides(vars, cty.StringVal)
 }
 
-func parseVarOverrides(vars []string) (map[string]cty.Value, error) {
+// parseVarOverrides is [ParseVarOverrides] with text making the value of one
+// assignment.
+func parseVarOverrides(vars []string, text func(string) cty.Value) (map[string]cty.Value, error) {
 	overrides := make(map[string]cty.Value)
 	for _, raw := range vars {
 		values, err := csv.NewReader(strings.NewReader(raw)).Read()
@@ -92,7 +94,7 @@ func parseVarOverrides(vars []string) (map[string]cty.Value, error) {
 			return nil, fmt.Errorf("parse --var %q: %w", raw, err)
 		}
 		for _, assignment := range values {
-			if err := applyVarOverride(overrides, assignment); err != nil {
+			if err := applyVarOverride(overrides, assignment, text); err != nil {
 				return nil, err
 			}
 		}
@@ -100,15 +102,15 @@ func parseVarOverrides(vars []string) (map[string]cty.Value, error) {
 	return overrides, nil
 }
 
-func applyVarOverride(overrides map[string]cty.Value, assignment string) error {
-	name, text, ok := strings.Cut(assignment, "=")
+func applyVarOverride(overrides map[string]cty.Value, assignment string, text func(string) cty.Value) error {
+	name, assigned, ok := strings.Cut(assignment, "=")
 	if !ok {
 		return fmt.Errorf("--var must use name=value, got %q", assignment)
 	}
 	if strings.TrimSpace(name) == "" {
 		return fmt.Errorf("--var %q has an empty name", assignment)
 	}
-	value := cty.StringVal(text)
+	value := text(assigned)
 	if existing, found := overrides[name]; found {
 		value = appendVarValue(existing, value)
 	}

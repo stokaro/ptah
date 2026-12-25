@@ -252,5 +252,5 @@ func (p *parser) evaluatedColumnName(expr hclsyntax.Expression) string {
 	if diags.HasErrors() || value.IsNull() || !value.IsKnown() || value.Type() != cty.String {
 		return ""
 	}
-	return value.AsString()
+	return textOf(value)
 }

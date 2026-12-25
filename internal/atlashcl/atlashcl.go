@@ -1474,7 +1474,8 @@ func (p *parser) indexStorageParamsMap(block *hclsyntax.Block, attr *hclsyntax.A
 		return nil, p.blockError(block, "storage_params must be an object of name = value pairs")
 	}
 	params := make(map[string]string)
-	for name, item := range value.AsValueMap() {
+	for key, item := range value.AsValueMap() {
+		name := unescapeText(key)
 		if item.IsNull() {
 			return nil, p.blockError(block, "storage_params %q has no value", name)
 		}
@@ -1482,7 +1483,7 @@ func (p *parser) indexStorageParamsMap(block *hclsyntax.Block, attr *hclsyntax.A
 		if err != nil {
 			return nil, p.blockError(block, "storage_params %q is not a value CREATE INDEX takes", name)
 		}
-		params[name] = converted.AsString()
+		params[name] = textOf(converted)
 	}
 	return params, nil
 }
@@ -2524,7 +2525,7 @@ func (p *parser) stringAttr(block *hclsyntax.Block, name, label string) (string,
 	if diags.HasErrors() || !value.IsKnown() || value.IsNull() || value.Type() != cty.String {
 		return "", p.blockError(block, "%s attribute %q must be a string", label, name)
 	}
-	return value.AsString(), nil
+	return textOf(value), nil
 }
 
 func (p *parser) targetNames(block *hclsyntax.Block, label string) (schemamodel.TargetNames, error) {
@@ -2700,7 +2701,7 @@ func (p *parser) evaluatedText(expr hclsyntax.Expression) (string, bool) {
 		return "", false
 	}
 	if value.Type() == cty.String {
-		return value.AsString(), true
+		return textOf(value), true
 	}
 	if !mustEvaluate(expr) {
 		return "", false
@@ -2709,7 +2710,7 @@ func (p *parser) evaluatedText(expr hclsyntax.Expression) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	return converted.AsString(), true
+	return textOf(converted), true
 }
 
 // ownTypeBlocks are the shapes of this package's own blocks whose labels name
@@ -2736,11 +2737,12 @@ func (p *parser) declaresType(block string) bool {
 
 // typeReferenceName resolves the raw text of a type position that names a
 // type as `<block>.<label>` or `<block>.<schema>.<label>`, where block
-// declares types, to the text after the block: the type's name, after its
-// schema where it has one. It reports false for any other text, which is then
-// read as the type it spells. Every type position reads a reference through
-// it: a column's `type`, the type attributes of this package's own blocks,
-// and an owner's [hclext.TypeName] attribute.
+// declares types, to the type's name, after its schema where it has one. A
+// label that is no identifier stands as an index, `<block>["<label>"]`, which
+// is how this package's renderer writes it. It reports false for any other
+// text, which is then read as the type it spells. Every type position reads a
+// reference through it: a column's `type`, the type attributes of this
+// package's own blocks, and an owner's [hclext.TypeName] attribute.
 //
 // The name is taken from the text rather than looked up among the declared
 // objects so that resolution does not depend on block order, nor on the file
@@ -2749,16 +2751,13 @@ func (p *parser) declaresType(block string) bool {
 // unknown type against the name the document wrote. A schema is the label of
 // its block, and the type is in the schema the block names.
 func (p *parser) typeReferenceName(raw string) (string, bool) {
-	block, name, found := strings.Cut(raw, ".")
-	if !found || !p.declaresType(block) {
+	block, _, _ := strings.Cut(raw, ".")
+	block, _, _ = strings.Cut(block, "[")
+	block = strings.TrimSpace(block)
+	if !p.declaresType(block) {
 		return "", false
 	}
-	if label, typeName, qualified := strings.Cut(name, "."); qualified {
-		if schema := p.schemaNames.of(label); schema != label {
-			return tableref.Canonical("", schema) + "." + typeName, true
-		}
-	}
-	return name, true
+	return p.traversalObjectRefName(raw, block)
 }
 
 // columnTypeName returns the column's type and whether it was written with
@@ -2828,7 +2827,7 @@ func (p *parser) stringListAttr(block *hclsyntax.Block, attrName string) ([]stri
 		if !item.IsKnown() || item.IsNull() || item.Type() != cty.String {
 			return nil, p.blockError(block, "%s must be a list of strings", attrName)
 		}
-		values = append(values, item.AsString())
+		values = append(values, textOf(item))
 	}
 	return values, nil
 }

@@ -105,6 +105,23 @@ A block without `name` declares the schema its label spells. A string, as in
 `schema = "acme"`, names the schema itself and not a label. `name` must be a
 string that is not empty, and blocks that give one label two names are refused.
 
+### Characters in names
+
+Unicode has two spellings for some letters: `é` is one character, U+00E9, or an
+`e` followed by U+0301. They look the same, and a database takes them for two
+names. Ptah reads and writes a name, a default or an expression with the
+characters it has, so a file from `schema inspect` names the same objects as the
+database.
+
+A function that moves text, such as `join` or `format`, keeps the characters
+too. One that reads them, such as `substr` or `urlescape`, works on the composed
+form (Unicode NFC) and returns it.
+
+An HCL file is UTF-8 text. If a name in the database is not, `schema inspect`
+refuses to write the file and names the block. Use `--format sql` for such a
+database. A default or a comment that is not UTF-8 is written with U+FFFD in
+place of the other bytes, and a warning says which one.
+
 ### How many `schema` blocks a document may declare
 
 A document may declare as many schemas as the run can reach. A run whose URL

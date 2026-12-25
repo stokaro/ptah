@@ -145,6 +145,7 @@ func (p *parser) routineSettings(block *hclsyntax.Block, blockType string) ([]st
 	settings := make([]string, 0, len(pairs))
 	for _, name := range slices.Sorted(maps.Keys(pairs)) {
 		item := pairs[name]
+		name = unescapeText(name)
 		if item.IsNull() {
 			return nil, p.blockError(block, "%s set %q has no value", blockType, name)
 		}
@@ -152,7 +153,7 @@ func (p *parser) routineSettings(block *hclsyntax.Block, blockType string) ([]st
 		if err != nil {
 			return nil, p.blockError(block, "%s set %q is not a value SET takes", blockType, name)
 		}
-		setting, err := routinesetting.ParseCatalog(name + "=" + converted.AsString())
+		setting, err := routinesetting.ParseCatalog(name + "=" + textOf(converted))
 		if err != nil {
 			return nil, p.blockError(block, "%s set %q: %w", blockType, name, err)
 		}
@@ -243,7 +244,7 @@ func (p *parser) returnTableColumnName(block *hclsyntax.Block, key hclsyntax.Exp
 	if diags.HasErrors() || value.IsNull() || value.Type() != cty.String {
 		return "", p.blockError(block, "function return_table column name must be an identifier or a string")
 	}
-	name := strings.TrimSpace(value.AsString())
+	name := strings.TrimSpace(textOf(value))
 	if name == "" {
 		return "", p.blockError(block, "function return_table declares an empty column name")
 	}
@@ -1037,7 +1038,7 @@ func (p *parser) setObjectGrantTarget(grant *schemamodel.Grant, target string) b
 // traversalRootName is the root of a reference such as `table.app.orders`,
 // and "" for anything else.
 func traversalRootName(raw string) string {
-	expr, diags := hclsyntax.ParseExpression([]byte(strings.TrimSpace(raw)), "object-reference.hcl", hcl.InitialPos)
+	expr, diags := parseExpression(strings.TrimSpace(raw), "object-reference.hcl")
 	if diags.HasErrors() {
 		return ""
 	}
@@ -1366,7 +1367,7 @@ func (p *parser) objectRefName(raw, kind string) string {
 // schema reference, and the object is in the schema the block names; see
 // [SchemaNames].
 func (p *parser) traversalObjectRefName(raw, kind string) (string, bool) {
-	expr, diags := hclsyntax.ParseExpression([]byte(raw), "object-reference.hcl", hcl.InitialPos)
+	expr, diags := parseExpression(raw, "object-reference.hcl")
 	if diags.HasErrors() {
 		return "", false
 	}
@@ -1403,7 +1404,7 @@ func traversalPart(step hcl.Traverser) (string, bool) {
 		if !step.Key.IsKnown() || step.Key.IsNull() || step.Key.Type() != cty.String {
 			return "", false
 		}
-		return step.Key.AsString(), true
+		return textOf(step.Key), true
 	default:
 		return "", false
 	}
@@ -1427,11 +1428,11 @@ func (p *parser) roleTargetName(raw string) string {
 
 func rawIdentifierOrString(raw string) string {
 	raw = strings.TrimSpace(raw)
-	expr, diags := hclsyntax.ParseExpression([]byte(raw), "literal.hcl", hcl.InitialPos)
+	expr, diags := parseExpression(raw, "literal.hcl")
 	if !diags.HasErrors() {
 		value, valueDiags := expr.Value(nil)
 		if !valueDiags.HasErrors() && value.IsKnown() && !value.IsNull() && value.Type() == cty.String {
-			return value.AsString()
+			return textOf(value)
 		}
 	}
 	return raw

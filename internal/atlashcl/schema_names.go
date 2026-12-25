@@ -153,5 +153,6 @@ func parseDocumentBody(data []byte, filename string) (*hclsyntax.Body, error) {
 	if !ok {
 		return nil, errors.New("parse HCL schema: unsupported body type")
 	}
+	keepDocumentText(body, data)
 	return body, nil
 }

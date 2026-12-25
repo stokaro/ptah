@@ -243,7 +243,7 @@ func (p *parser) schemaReference(block *hclsyntax.Block, attr *hclsyntax.Attribu
 	case *hclsyntax.TemplateExpr, *hclsyntax.TemplateWrapExpr:
 		value, diags := attr.Expr.Value(p.ctx)
 		if !diags.HasErrors() && value.IsKnown() && !value.IsNull() && value.Type() == cty.String {
-			return value.AsString(), nil
+			return textOf(value), nil
 		}
 	}
 	if traversal, diags := hcl.AbsTraversalForExpr(attr.Expr); !diags.HasErrors() && len(traversal) == 2 &&
@@ -533,7 +533,7 @@ func (p *parser) refuseSpelledReference(block *hclsyntax.Block, attr *hclsyntax.
 			return nil
 		}
 	}
-	if unquoted, diags := hclsyntax.ParseExpression([]byte(written), "reference.hcl", hcl.InitialPos); !diags.HasErrors() {
+	if unquoted, diags := parseExpression(written, "reference.hcl"); !diags.HasErrors() {
 		if _, _, readable := p.referenceElement(unquoted, refers); readable {
 			return p.expressionError(expr, "%s attribute %q: %q is ambiguous; write %s unquoted for the %s %s, or name the %s without the %s prefix",
 				block.Type, attr.Name, written, written, refers, name, refers, prefix)
@@ -582,7 +582,7 @@ func stringReference(expr hclsyntax.Expression, ctx *hcl.EvalContext, refers str
 	if diags.HasErrors() || !value.IsKnown() || value.IsNull() || value.Type() != cty.String {
 		return hclext.Reference{}, "", false
 	}
-	return hclext.Reference{Kind: refers, Name: value.AsString()}, value.AsString(), true
+	return hclext.Reference{Kind: refers, Name: textOf(value)}, textOf(value), true
 }
 
 // resolveReference reads a [hclext.Ref] attribute as written into the
