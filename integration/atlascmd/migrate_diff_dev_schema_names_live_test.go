@@ -123,6 +123,28 @@ func TestMigrateDiffWritesNoNameOfTheDevSchemaBack(t *testing.T) {
 	c.Assert(down, qt.Not(qt.Contains), "public")
 }
 
+// TestMigrateDiffWritesNoNameAnSQLSourceStates plans from SQL that names the
+// schema of the dev URL. Atlas CE v1.3.0 writes the same two statements.
+func TestMigrateDiffWritesNoNameAnSQLSourceStates(t *testing.T) {
+	c := qt.New(t)
+	dev := newCleanGateDatabase(c, dbtarget.URL(c, dbtarget.PostgreSQL), nil)
+	dir := c.TempDir()
+	schema := filepath.Join(dir, "schema.sql")
+	c.Assert(os.WriteFile(schema, []byte(`CREATE TYPE public.mood AS ENUM ('sad', 'ok');
+CREATE TABLE public.users (id integer NOT NULL, mood public.mood NOT NULL);
+`), 0o600), qt.IsNil)
+	c.Assert(os.Mkdir(filepath.Join(dir, "migrations"), 0o755), qt.IsNil)
+
+	outputOf(c, compatCommand(), "migrate", "diff", "first", "--dir", migrationsIn(dir),
+		"--to", "file://"+filepath.ToSlash(schema), "--dev-url", withCleanGateQuery(dev, "search_path=public"))
+
+	c.Assert(readMigration(c, dir, "*_first.sql"), qt.Equals, `-- Create enum type "mood"
+CREATE TYPE "mood" AS ENUM ('sad', 'ok');
+-- Create "users" table
+CREATE TABLE "users" ("id" integer NOT NULL, "mood" "mood" NOT NULL);
+`)
+}
+
 // TestMigrateDiffKeepsTheNamesOfADevDatabase plans on a dev URL that names no
 // schema. The run covers every schema of the database, so a file has to say
 // which one an object is in.

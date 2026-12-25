@@ -1506,8 +1506,8 @@ schema, such as `postgres://…/dev?search_path=public`, one MySQL database, or 
 SQLite file, limits the run to that schema, and the files leave its name out. The
 same files then run in any schema: `migrate apply` creates the objects in the one
 its `--url` names. This holds for every source, also for an HCL file, which has to
-name a schema. On a URL that covers a whole PostgreSQL database, every name
-includes its schema.
+name a schema, and for SQL that says `CREATE TABLE public.items`. On a URL that
+covers a whole PostgreSQL database, every name includes its schema.
 
 ```bash
 ptah-compat migrate diff add_items \

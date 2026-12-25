@@ -669,8 +669,8 @@ func resolveDesiredState(
 
 // withoutDevSchema is state without the name of the schema the dev URL limits
 // the run to, scope, so that the file runs in the schema of the connection
-// that applies it. A source that names no schema gives such a file already,
-// and an HCL document, which has to name one, gives the same.
+// that applies it. A source that names no schema gives such a file already.
+// An HCL document, which has to name one, and SQL that names it give the same.
 //
 // A dev URL that names no schema leaves every name as it is. On PostgreSQL the
 // one schema of the document has the name of scope, or the load refused it. On
