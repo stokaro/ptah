@@ -858,6 +858,7 @@ func setMigrationUp(migration *Migration, up sqlMigrationFile) {
 	migration.upRefuseByHooks = up.refuseByHooks
 	migration.UpSQL = up.sql
 	migration.atlasCheckFiles = up.checkFiles
+	migration.upStrayDown = up.strayDown
 	migration.UpTimeouts = up.timeouts
 	migration.upParsedTimeouts = up.timeouts
 	migration.upTimeoutsFromSQL = true
@@ -888,6 +889,7 @@ func setMigrationDown(migration *Migration, down sqlMigrationFile) {
 	migration.downRefuseByHooks = down.refuseByHooks
 	migration.DownSQL = down.sql
 	migration.downCheckFiles = down.checkFiles
+	migration.downStrayDown = down.strayDown
 	migration.DownTimeouts = down.timeouts
 	migration.downParsedTimeouts = down.timeouts
 	migration.downTimeoutsFromSQL = true

@@ -535,6 +535,27 @@ type sqlMigrationFile struct {
 	// checkFiles are the raw Atlas txtar checks.sql and checks/*.sql sections.
 	// They remain unsplit until execution, when the target dialect is known.
 	checkFiles []migrationfile.AtlasTxtarCheckFile
+	// strayDown names an .up.sql or .down.sql file that holds a down.sql
+	// section, and is empty for any other; see [StrayDownSectionError].
+	strayDown string
+}
+
+// StrayDownSectionError reports an Atlas txtar archive in an .up.sql or
+// .down.sql file that holds a down.sql section. The rollback of such a migration
+// is its .down.sql file, so nothing runs the section, and a rollback without it
+// would report success. A run refuses the file before anything changes. A file
+// that is applied already is not refused, because its text can no longer change.
+type StrayDownSectionError struct {
+	// Path is the file that holds the section.
+	Path string
+}
+
+func (e *StrayDownSectionError) Error() string {
+	return fmt.Sprintf(
+		"invalid Atlas txtar migration %s: a migration written as .up.sql and .down.sql files takes its rollback "+
+			"from the %s section of the .down.sql file, so nothing runs this %s section; move its statements there",
+		e.Path, migrationfile.AtlasTxtarMigrationSection, migrationfile.AtlasTxtarDownSection,
+	)
 }
 
 // EmptyRollbackError reports a migration whose down file holds no statements and
@@ -666,11 +687,7 @@ func migrationFuncFromSQLFilenameWithMetadata(
 // the already-read (and template-rendered) content of a file whose name gives
 // its direction, .up.sql or .down.sql: a txtar archive contributes its
 // migration.sql section and its check files, any other content is executed
-// as-is.
-//
-// A down.sql section is refused in both. The rollback of such a migration is
-// the .down.sql file, so nothing would run the section, and a rollback without
-// it would report success.
+// as-is. A down.sql section is marked in both; see [StrayDownSectionError].
 func migrationFuncFromSQLContentWithMetadata(
 	filename, sql string,
 	hooks statementExecutionHooks,
@@ -680,14 +697,11 @@ func migrationFuncFromSQLContentWithMetadata(
 		return sqlMigrationFile{}, err
 	}
 	if ok {
+		file := atlasMigrationFile.up
 		if atlasMigrationFile.hasDown {
-			return sqlMigrationFile{}, fmt.Errorf(
-				"invalid Atlas txtar migration %s: a migration written as .up.sql and .down.sql files takes its rollback "+
-					"from the %s section of the .down.sql file, so nothing runs this %s section; move its statements there",
-				filename, migrationfile.AtlasTxtarMigrationSection, migrationfile.AtlasTxtarDownSection,
-			)
+			file.strayDown = filename
 		}
-		return atlasMigrationFile.up, nil
+		return file, nil
 	}
 
 	return migrationFuncFromSQLStringWithMetadata(filename, sql, hooks)
@@ -908,6 +922,9 @@ type Migration struct {
 	// downCheckFiles are the sections atlasCheckFiles holds, of a .down.sql
 	// file that is an archive of its own. Only the rollback reads them.
 	downCheckFiles []migrationfile.AtlasTxtarCheckFile
+	// upStrayDown and downStrayDown name the file of that direction where it
+	// holds a section that nothing runs; see [StrayDownSectionError].
+	upStrayDown, downStrayDown string
 	// IsCheckpoint marks a checkpoint migration whose up body is the full
 	// cumulative schema at its version. On a fresh database the migrator
 	// bootstraps from the newest checkpoint and records all lower versions as

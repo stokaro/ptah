@@ -282,13 +282,16 @@ refusal, and the `--skip-checks` bypass. They do not follow the direction rule:
 a `checks.sql` section is read from the up file and evaluated in both
 directions, so it guards the rollback as well as the forward migration. A
 `.down.sql` file can be an archive too, and its check files guard the rollback
-alone. A `down.sql` section in a `.up.sql` or `.down.sql` file is refused when
-the directory is loaded: the rollback of such a pair is the `migration.sql`
-section, or the plain SQL, of the `.down.sql` file, so nothing would run the
-section. `ptah-compat migrate apply` has no
-`--skip-checks` flag (parity with Atlas, which has none either); it reads the
-`PTAH_SKIP_CHECKS` environment variable instead — see
-[Bypassing checks](#bypassing-checks).
+alone. `ptah-compat migrate apply` has no `--skip-checks` flag (parity with
+Atlas, which has none either); it reads the `PTAH_SKIP_CHECKS` environment
+variable instead — see [Bypassing checks](#bypassing-checks).
+
+A run refuses a pending pair of `.up.sql` and `.down.sql` files with a
+`down.sql` section before it changes anything. The rollback of such a pair is
+the `migration.sql` section, or the plain SQL, of the `.down.sql` file, so
+nothing would run the section. An applied `.up.sql` file can no longer change,
+so its section stops neither `status` nor the files after it, and a rollback
+warns that it does not run the section.
 
 The `#N` suffix counts only non-empty statements, so comment-only spans and
 stray separators (`;;`) do not consume a number: the third assertion you can

@@ -4693,8 +4693,9 @@ func (m *Migrator) validateDownMigrations(ctx context.Context, migrations []*Mig
 
 // refuseWhatAFileRefuses asks of a file of direction, run in mode, every
 // refusal the step that runs it makes from the file's text and the run's
-// options alone, in the order that step asks them: a check nothing could
-// evaluate ([Migrator.refuseInvalidChecks]), what the way the file runs
+// options alone, in the order that step asks them: a section nothing runs
+// ([Migrator.refuseStrayDownSection]), a check nothing could evaluate
+// ([Migrator.refuseInvalidChecks]), what the way the file runs
 // cannot carry ([Migrator.refuseBodyForItsMode]), what the hooks installed for
 // it reject ([refuseWhatTheHooksRefuse]), and what the transaction around it
 // would refuse ([Migrator.refuseWhatATransactionRefuses]). A run asks it of
@@ -4716,6 +4717,9 @@ func (m *Migrator) refuseWhatAFileRefuses(
 	direction MigrationDirection,
 	mode MigrationTxMode,
 ) error {
+	if err := m.refuseStrayDownSection(migration, direction); err != nil {
+		return err
+	}
 	if err := m.refuseInvalidChecks(ctx, migration, direction); err != nil {
 		return err
 	}
@@ -4735,6 +4739,25 @@ func (m *Migrator) refuseWhatAFileRefuses(
 		return err
 	}
 	return m.refuseWhatATransactionRefuses(migration, direction, own)
+}
+
+// refuseStrayDownSection refuses a migration with a down.sql section that
+// nothing runs. An up run asks it of both files, because both can still change.
+// A rollback refuses its own file, and warns about the section of the .up.sql
+// file: that file is applied, so its text has to stay.
+func (m *Migrator) refuseStrayDownSection(migration *Migration, direction MigrationDirection) error {
+	if migration.downStrayDown != "" {
+		return &StrayDownSectionError{Path: migration.downStrayDown}
+	}
+	if migration.upStrayDown == "" {
+		return nil
+	}
+	if direction == MigrationDirectionUp {
+		return &StrayDownSectionError{Path: migration.upStrayDown}
+	}
+	m.logger.Warn("The rollback runs the .down.sql file and does not run the down.sql section of the .up.sql file",
+		"version", m.logVersion(migration.Version), "file", migration.upStrayDown)
+	return nil
 }
 
 // refuseWhatATransactionRefuses refuses a file of direction, run in own, that
