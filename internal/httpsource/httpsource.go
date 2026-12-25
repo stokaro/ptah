@@ -25,6 +25,7 @@ import (
 
 	"ptah.run/internal/asciihost"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/httpguard"
 	"ptah.run/internal/sourcearchive"
 	"ptah.run/internal/sourcecontent"
 )
@@ -304,7 +305,9 @@ func fetchToFile(ctx context.Context, client *http.Client, o Options) (download,
 		if refused, ok := errors.AsType[*url.Error](err); ok && errors.Is(refused.Err, ErrRedirect) {
 			return download{}, refused.Err
 		}
-		return download{}, fmt.Errorf("download %s: %w", o.Reference.Raw, err)
+		// The server can redirect to a presigned URL, and the client names the
+		// address of the request that failed.
+		return download{}, fmt.Errorf("download %s: %w", o.Reference.Raw, httpguard.RedactError(err))
 	}
 	defer func() { _ = response.Body.Close() }()
 	switch encoding := response.Header.Get("Content-Encoding"); {
