@@ -113,8 +113,8 @@ Ptah repositories; put repository-specific additions in a separate section.
 
 ### Ptah-specific review context
 
-A PR from someone who is not a maintainer opens with why they decided to
-contribute to Ptah, typed by hand, as its first line above `Summary`; see
+A PR from someone who is not a maintainer opens with `Contributor motivation`:
+why they decided to contribute to Ptah, typed by hand; see
 [outside contributors](../../AGENTS.md#outside-contributors-stop-here-first).
 
 For compatibility-surface changes, include the declaration required by
