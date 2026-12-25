@@ -967,12 +967,13 @@ func checkEveryCoveredFileConverts(fsys fs.FS, display string, format Format, en
 	if len(left) == 0 {
 		return nil
 	}
-	pattern, remedy := "<number>_<name>.sql", "rename it"
+	pattern, remedy := "<number>_<name>.sql", "rename it, or move it out of the directory"
 	switch format {
 	case FormatGolangMigrate:
 		pattern = "<number>_<name>.up.sql"
 	case FormatLiquibase:
-		remedy = "rename it, or convert the directory with `migrate import`, which reads each changeset"
+		remedy = "rename it, move it out of the directory, or convert the directory with `migrate import`, " +
+			"which reads each changeset"
 	}
 	return fmt.Errorf("cannot read %s in %s for format %q: a migration file is named %s, and atlas.sum covers this one, "+
 		"so it is not left out; %s", strings.Join(left, ", "), display, format, pattern, remedy)
@@ -988,8 +989,9 @@ func checkNameOrderIsVersionOrder(entries []Entry, display string, format Format
 			continue
 		}
 		return fmt.Errorf("cannot run %s in the order of its versions: %s runs %s before %s, and a directory runs here in "+
-			"file-name order, which puts %s first; give every version the same number of digits, or convert the "+
-			"directory with `migrate import`, which does so",
+			"file-name order, which puts %s first; give every version the same number of digits and run `migrate hash`, "+
+			"or convert the directory with `migrate import`; for a database that already ran the files, the next "+
+			"`migrate apply` prints the UPDATE statements that respell the versions it recorded",
 			display, format, migration.source, entries[i].Source, entries[i].Source)
 	}
 	return nil

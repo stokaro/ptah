@@ -69,7 +69,8 @@ func TestCompatMigrate_CoveredFileWithoutAVersion_FailurePath(t *testing.T) {
 				_, _, err := runCompatExit(append(
 					slices.Clone(verb.args), "sqlite://"+dbPath, "--dir", "file://"+dir+"?format="+tt.format)...)
 
-				c.Assert(err, qt.ErrorMatches, `(?s).*cannot read `+tt.wantFile+` in .* for format "`+tt.format+`": .*`)
+				c.Assert(err, qt.ErrorMatches,
+					`(?s).*cannot read `+tt.wantFile+` in .* for format "`+tt.format+`": .*rename it,( or)? move it out of the directory.*`)
 				_, statErr := os.Stat(dbPath)
 				c.Assert(statErr, qt.ErrorIs, os.ErrNotExist)
 			})
@@ -168,13 +169,15 @@ func TestCompatMigrateApply_NamesOutOfVersionOrder_FailurePath(t *testing.T) {
 		files: map[string]string{
 			"1_a.up.sql": "CREATE TABLE t (id int);\n", "2_b.up.sql": "SELECT 2;\n", "10_c.up.sql": "SELECT 10;\n",
 		},
-		want: `.*golang-migrate runs 1_a\.up\.sql before 10_c\.up\.sql, .* convert the directory with .migrate import., .*`,
+		want: `.*golang-migrate runs 1_a\.up\.sql before 10_c\.up\.sql, .* same number of digits and run .migrate hash., ` +
+			`or convert the directory with .migrate import.; .* the next .migrate apply. prints the UPDATE statements .*`,
 	}, {
 		format: "goose",
 		files: map[string]string{
 			"9_a.sql": "-- +goose Up\nCREATE TABLE t (id int);\n", "10_c.sql": "-- +goose Up\nSELECT 10;\n",
 		},
-		want: `.*goose runs 9_a\.sql before 10_c\.sql, .* convert the directory with .migrate import., .*`,
+		want: `.*goose runs 9_a\.sql before 10_c\.sql, .* same number of digits and run .migrate hash., ` +
+			`or convert the directory with .migrate import.; .* the next .migrate apply. prints the UPDATE statements .*`,
 	}}
 	for _, tt := range tests {
 		t.Run(tt.format, func(t *testing.T) {
