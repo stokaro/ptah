@@ -718,6 +718,28 @@ CockroachDB and YugabyteDB, the reader keeps the sequence as a sequence the
 column owns, and a plan against a database that holds it does not create it
 again.
 
+`serial` is shorthand, and `ALTER TABLE` changes what it built. The reader
+applies `ALTER COLUMN` to a `serial` column as the server does:
+
+```sql
+CREATE TABLE orders (id serial PRIMARY KEY);
+ALTER TABLE orders ALTER COLUMN id TYPE bigint;
+```
+
+The column is `bigint` and still draws from `orders_id_seq`, which stays an
+`integer` sequence and ends at 2147483647. `DROP DEFAULT`, `SET DEFAULT` and
+`DROP NOT NULL` likewise leave the sequence owned by the column, and after
+`DROP DEFAULT` the column can take an identity. A column renamed by `RENAME
+COLUMN` keeps the sequence it was built with. On CockroachDB, a `serial`
+column is an `INT8` with `DEFAULT unique_rowid()`, and the statements change
+that column. A read with no dialect refuses these statements on a `serial`
+column, because what the column keeps depends on the database.
+
+`ALTER COLUMN ... TYPE serial`, or another serial type, is refused on
+PostgreSQL and YugabyteDB, as the server answers `type "serial" does not
+exist`. CockroachDB reads it as the integer type, with no default, and so does
+the reader.
+
 `CREATE SEQUENCE ... OWNED BY` names the owner as `ALTER SEQUENCE ... OWNED BY`
 does: `table.column`, or `schema.table.column` where the schema is the
 sequence's own. Either form reads as the column a read of the database

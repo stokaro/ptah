@@ -232,6 +232,13 @@ func applyAlterColumn(target alterTarget, operation *ast.AlterColumnOperation) e
 			target.written, operation.ColumnName)
 	}
 	switch operation.Action {
+	case ast.AlterColumnSetType, ast.AlterColumnSetDefault, ast.AlterColumnDropDefault, ast.AlterColumnDropNotNull:
+		// Each of these changes what a serial type builds, not the type.
+		if err := target.expandSerialColumn(field, operation); err != nil {
+			return err
+		}
+	}
+	switch operation.Action {
 	case ast.AlterColumnSetDefault:
 		field.Default, field.DefaultSet, field.DefaultExpr = "", false, ""
 		if operation.Default != nil && operation.Default.HasLiteral() {
@@ -252,7 +259,7 @@ func applyAlterColumn(target alterTarget, operation *ast.AlterColumnOperation) e
 		field.Nullable = true
 		field.NotNullConstraintName = ""
 	case ast.AlterColumnSetType:
-		field.Type = operation.Type
+		return applySetType(target, field, operation)
 	case ast.AlterColumnAddIdentity:
 		return applyAddIdentity(target, field, operation)
 	default:
@@ -414,6 +421,7 @@ func applyDropColumn(target alterTarget, operation *ast.DropColumnOperation) err
 			target.written, operation.ColumnName, reference)
 	}
 	name := field.Name
+	delete(target.document.renamedSerials, serialColumn{table: target.structName, column: name})
 	for _, database := range target.databases {
 		database.Sequences = slices.DeleteFunc(database.Sequences, func(sequence schemamodel.Sequence) bool {
 			return target.ownsSequence(sequence, field)
@@ -461,6 +469,7 @@ func applyRenameColumn(target alterTarget, operation *ast.RenameColumnOperation)
 			target.written, operation.OldName, reference)
 	}
 	oldName, newName := field.Name, normalizeSQLIdentifier(target.sourcePlatform, operation.NewName)
+	target.keepSerialSequence(field, newName)
 	var owned []*schemamodel.Sequence
 	for _, database := range target.databases {
 		for i := range database.Sequences {

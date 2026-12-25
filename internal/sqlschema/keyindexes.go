@@ -50,6 +50,10 @@ type Document struct {
 	// server that cuts long names, so a later file's name cut to an earlier
 	// one's is found; nil until a file of such a dialect is read.
 	names *storedNames
+	// renamedSerials is the sequence of each serial column an ALTER TABLE
+	// renamed, which keeps the name it was built under; see
+	// [alterTarget.serialSequenceName].
+	renamedSerials map[serialColumn]string
 	// dropped is each constraint a file dropped by name, keyed by table and
 	// name, so one a later statement adds again under the name is compared
 	// with what it replaces; see [Redeclaration].
