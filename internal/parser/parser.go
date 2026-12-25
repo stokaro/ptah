@@ -4770,6 +4770,10 @@ func (p *Parser) refuseBareWord(word string, start int) error {
 	if word == "" || refusal == "" || !p.atColumnEnd() {
 		return nil
 	}
+	// ON NULL is Oracle's clause before the default, not a word of its own.
+	if strings.EqualFold(word, "ON") && p.current.MatchIdentifierValue("NULL") {
+		return ptaherr.At(start, fmt.Errorf("%w: DEFAULT ON NULL", ptaherr.ErrUnsupportedFeature))
+	}
 	return ptaherr.At(start, fmt.Errorf(
 		"DEFAULT %s is a bare word, not a string: write DEFAULT '%s' for the string; %s", word, word, refusal))
 }

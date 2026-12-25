@@ -150,6 +150,10 @@ func TestParse_BareWordDefault_FailurePath(t *testing.T) {
 			wantErr: `.*DEFAULT current_user is a bare word, .*; MySQL 8.4 answers ERROR 1064 \(42000\) to it; .*`,
 		},
 		{
+			name: "Oracle, DEFAULT ON NULL", dialect: "oracle", sql: "CREATE TABLE t (a number DEFAULT ON NULL s.NEXTVAL);",
+			wantErr: `line 1, column 34: expected default value: unsupported feature: DEFAULT ON NULL`,
+		},
+		{
 			name: "Oracle, a word", dialect: "oracle", sql: "CREATE TABLE t (a varchar2(10) DEFAULT nonsense);",
 			wantErr: `.*DEFAULT nonsense is a bare word, .*; Oracle Free 23.26 reads it as a column name and answers ORA-00904 or ORA-00984`,
 		},
