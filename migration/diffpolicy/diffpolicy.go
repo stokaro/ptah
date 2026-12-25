@@ -136,7 +136,9 @@ func ddl(k planext.ChangeKind) string {
 // one record. A foreign key from a kept schema to a table the plan still drops
 // leaves the diff only if that table is kept too, since the server refuses to
 // drop a referenced table. The contents of a schema whose drop the comparison
-// blocked ([difftypes.SchemaDiff.RemovalsBlocked]) are kept the same way.
+// blocked ([difftypes.SchemaDiff.RemovalsBlocked]) are kept the same way. A
+// blocked drop of a schema either kind keeps leaves RemovalsBlocked, since no
+// drop is planned for the selection to block.
 //
 // A table whose only changes were skipped column drops is left out of
 // TablesModified, so the copy's [difftypes.SchemaDiff.HasChanges] answers for
@@ -189,7 +191,7 @@ func apply(
 		removedTables := filtered.TablesRemoved.Names()
 		filtered.TablesRemoved = nil
 		filtered = dropTableDependents(filtered, removedTables)
-		filtered.SchemasRemoved, skipped = keepSchemasHoldingTables(filtered, removedTables, dialect, skipped)
+		filtered, skipped = keepSchemasHoldingTables(filtered, removedTables, dialect, skipped)
 	}
 	if skip.Has(planext.DropColumn) {
 		filtered.TablesModified, skipped = skipColumnRemovals(filtered.TablesModified, skipped, filtered.EffectiveIdentifierSemantics(dialect))

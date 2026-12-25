@@ -769,7 +769,9 @@ func computeApplyPlan(
 	// A plan without a drop the selection blocked would not converge, and one
 	// with it would remove what the selection keeps; native `schema apply`,
 	// `schema plan` and the compatibility `schema apply` all plan here.
-	if err := schemaremoval.RefuseBlocked(compared); err != nil {
+	// A database the diff policy keeps has no drop for the selection to block.
+	planned, _ := ApplyDiffPolicy(compared, opts.Policy, info.Dialect)
+	if err := schemaremoval.RefuseBlocked(planned); err != nil {
 		return applyComputation{}, fmt.Errorf("compare database schema: %w", err)
 	}
 	computation.rehearsed = rehearsedState(current, compared)

@@ -956,7 +956,9 @@ func diffResolvedStates(
 	if unvalidated != "" {
 		compared.UnvalidatedTarget = unvalidated
 	}
-	if err := reportDiffNotes(ctx, opts.Diagnostics, undecided, compared); err != nil {
+	// A database the diff policy keeps has no drop for the selection to block.
+	planned, _ := ApplyDiffPolicy(compared, opts.Policy, dialect)
+	if err := reportDiffNotes(ctx, opts.Diagnostics, undecided, planned); err != nil {
 		return comparedDiff{}, err
 	}
 	if compareOpts.ReplayedCurrent {

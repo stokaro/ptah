@@ -102,8 +102,14 @@ func diffSkipServer(c *qt.C, engine dbtarget.Engine) mysqlServerAccount {
 }
 
 // applyDiffSkipServer writes the project of surface with setting, and applies
-// it to server from the directory that holds it.
-func applyDiffSkipServer(c *qt.C, server mysqlServerAccount, surface diffSkipServerSurface, label, setting string) clirun.Result {
+// it to server from the directory that holds it, with the flags extra.
+func applyDiffSkipServer(
+	c *qt.C,
+	server mysqlServerAccount,
+	surface diffSkipServerSurface,
+	label, setting string,
+	extra ...string,
+) clirun.Result {
 	c.Helper()
 	dir := c.TempDir()
 	app := server.names["app"]
@@ -111,7 +117,7 @@ func applyDiffSkipServer(c *qt.C, server mysqlServerAccount, surface diffSkipSer
 		app, app)
 	c.Assert(os.WriteFile(filepath.Join(dir, "s.hcl"), []byte(desired), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(dir, surface.file), []byte(surface.config(server.url, label, setting)), 0o600), qt.IsNil)
-	return clirun.Run(c, surface.target, clirun.Options{Dir: dir}, surface.args(server.url)...)
+	return clirun.Run(c, surface.target, clirun.Options{Dir: dir}, append(surface.args(server.url), extra...)...)
 }
 
 // keptObjects counts the views, triggers and routines the two databases the
@@ -188,6 +194,32 @@ func TestSchemaApplyHonorsDropTableSkipOnAMySQLServerE2E(t *testing.T) {
 				c.Assert(server.exists(c, "code"), qt.IsFalse, report)
 				c.Assert(keptRows(c, server), qt.Equals, 1, report)
 				c.Assert(server.tables(c, "app"), qt.Equals, "t", report)
+			})
+		}
+	}
+}
+
+// TestSchemaApplyDropSchemaSkipBesideAnExcludedTableE2E excludes the table of
+// kept. The selection blocks the drop of that database, and the policy plans
+// none, so the run goes on rather than being refused.
+func TestSchemaApplyDropSchemaSkipBesideAnExcludedTableE2E(t *testing.T) {
+	for _, engine := range diffSkipServerEngines {
+		for _, surface := range diffSkipServerSurfaces {
+			t.Run(engine.name+"/"+surface.name, func(t *testing.T) {
+				c := qt.New(t)
+				server := diffSkipServer(c, engine.admin)
+
+				result := applyDiffSkipServer(c, server, surface, engine.label, "drop_schema",
+					"--exclude", server.names["kept"]+".orders")
+
+				report := qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr)
+				c.Assert(result.ExitCode, qt.Equals, 0, report)
+				c.Assert(result.Stdout, qt.Contains, "SKIP: DROP SCHEMA of "+server.names["kept"]+
+					" omitted by diff policy (skip: drop_schema)", report)
+				c.Assert(result.Stdout, qt.Not(qt.Contains), "DROP DATABASE", report)
+				c.Assert(server.tables(c, "app"), qt.Equals, "t", report)
+				c.Assert(keptRows(c, server), qt.Equals, 1, report)
+				c.Assert(keptObjects(c, server), qt.Equals, 4, report)
 			})
 		}
 	}

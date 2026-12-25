@@ -25,6 +25,7 @@ import (
 	"ptah.run/internal/migrationstate"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
+	"ptah.run/migration/diffpolicy"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/schemadiff"
 	"ptah.run/migration/shadow"
@@ -584,8 +585,10 @@ func compareForPlan(
 		return nil, schemadiff.Diagnostics{}, fmt.Errorf("error comparing generated and database schemas: %w", err)
 	}
 	// A migration file is run later, so a drop the selection blocked is
-	// refused here rather than left out of a file that would not converge.
-	if err := schemaremoval.RefuseBlocked(diff); err != nil {
+	// refused here rather than left out of a file that would not converge. A
+	// database the diff policy keeps has no drop to block.
+	planned, _ := diffpolicy.ApplyForDialect(diff, diffpolicy.NewSkipSet(opts.DiffPolicy.SkipChangeKinds...), conn.Info().Dialect)
+	if err := schemaremoval.RefuseBlocked(planned); err != nil {
 		return nil, schemadiff.Diagnostics{}, fmt.Errorf("error comparing generated and database schemas: %w", err)
 	}
 	if err := opts.reportUndecided(undecided); err != nil {

@@ -43,6 +43,26 @@ func (s schemaSet) holdsObject(name string) bool {
 	return ok && s.holds(ref.Schema)
 }
 
+// blockedDatabases returns the databases whose drop the comparison blocked.
+func blockedDatabases(diff difftypes.SchemaDiff) []string {
+	var names []string
+	for _, removal := range diff.RemovalsBlocked {
+		if removal.Kind == difftypes.BlockedDatabase {
+			names = append(names, removal.Name)
+		}
+	}
+	return names
+}
+
+// withoutBlockedDatabases is diff's blocked removals without the database drops
+// kept answers for. The policy plans no such drop, so there is none left for a
+// selection to block, and no command refuses the run for one.
+func withoutBlockedDatabases(diff difftypes.SchemaDiff, kept schemaSet) []difftypes.BlockedRemoval {
+	return without(diff.RemovalsBlocked, func(removal difftypes.BlockedRemoval) bool {
+		return removal.Kind == difftypes.BlockedDatabase && kept.holds(removal.Name)
+	})
+}
+
 // skipSchemaRemovals keeps every schema diff drops, and every schema whose
 // drop the comparison blocked, with everything in it: the drop and each removal
 // inside the schema leave the diff. It records one change for each drop, since
@@ -53,18 +73,15 @@ func skipSchemaRemovals(
 	dialect string,
 	skipped []SkippedChange,
 ) (difftypes.SchemaDiff, []SkippedChange) {
-	names := slices.Clone(diff.SchemasRemoved)
-	for _, removal := range diff.RemovalsBlocked {
-		if removal.Kind == difftypes.BlockedDatabase {
-			names = append(names, removal.Name)
-		}
-	}
+	names := slices.Concat(diff.SchemasRemoved, blockedDatabases(diff))
 	if len(names) == 0 {
 		return diff, skipped
 	}
-	skipped = append(skipped, changesForNames(planext.DropSchema, diff.SchemasRemoved)...)
+	slices.Sort(names)
+	skipped = append(skipped, changesForNames(planext.DropSchema, names)...)
 	kept := newSchemaSet(diff, dialect, names)
 	diff.SchemasRemoved = nil
+	diff.RemovalsBlocked = withoutBlockedDatabases(diff, kept)
 
 	// The table drops the plan still runs; drop_table skips all of them.
 	var dropped []string
@@ -147,17 +164,19 @@ func withoutSchemaContents(diff difftypes.SchemaDiff, kept schemaSet, dialect st
 	return diff
 }
 
-// keepSchemasHoldingTables takes out of diff's schema drops each schema that
-// holds one of the kept tables, and records each as a skipped schema drop.
-// Dropping the schema would drop the table the policy keeps.
+// keepSchemasHoldingTables takes out of diff's schema drops, blocked ones
+// included, each schema that holds one of the kept tables, and records each as
+// a skipped schema drop. Dropping the schema would drop the table the policy
+// keeps.
 func keepSchemasHoldingTables(
 	diff difftypes.SchemaDiff,
 	tables []string,
 	dialect string,
 	skipped []SkippedChange,
-) ([]string, []SkippedChange) {
-	if len(diff.SchemasRemoved) == 0 || len(tables) == 0 {
-		return diff.SchemasRemoved, skipped
+) (difftypes.SchemaDiff, []SkippedChange) {
+	names := slices.Concat(diff.SchemasRemoved, blockedDatabases(diff))
+	if len(names) == 0 || len(tables) == 0 {
+		return diff, skipped
 	}
 	var schemas []string
 	for _, table := range tables {
@@ -166,15 +185,15 @@ func keepSchemasHoldingTables(
 		}
 	}
 	holding := newSchemaSet(diff, dialect, schemas)
-	var removed []string
-	for _, schema := range diff.SchemasRemoved {
-		if holding.holds(schema) {
-			skipped = append(skipped, SkippedChange{Kind: planext.DropSchema, Object: schema, Cause: planext.DropTable})
-			continue
+	slices.Sort(names)
+	for _, name := range names {
+		if holding.holds(name) {
+			skipped = append(skipped, SkippedChange{Kind: planext.DropSchema, Object: name, Cause: planext.DropTable})
 		}
-		removed = append(removed, schema)
 	}
-	return removed, skipped
+	diff.SchemasRemoved = without(diff.SchemasRemoved, holding.holds)
+	diff.RemovalsBlocked = withoutBlockedDatabases(diff, holding)
+	return diff, skipped
 }
 
 // without is a copy of items without the ones drop reports, and items itself

@@ -1297,7 +1297,8 @@ them:
   refuses the run and names the object, and `schema diff` prints a warning.
   [`diff.skip.drop_schema`](../project-config/#diffskip) keeps every such
   database with everything in it, and `drop_table` keeps each one that holds a
-  table.
+  table. A database the policy keeps refuses no run for what the selection
+  leaves out of it.
 - The server's own databases, such as `mysql` and `sys`, are never planned.
 
 `--schema` limits the run to the databases it names. Use it to apply a file

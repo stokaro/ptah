@@ -103,23 +103,45 @@ func TestApplyForDialect_SkippedSchemaAndTableDropsKeepEveryForeignKey(t *testin
 	c.Assert(got.ForeignKeysRemovedWithTables, qt.HasLen, 0)
 }
 
-// The contents of a database whose drop the comparison blocked are kept, and
-// the blocked drop stays reported.
-func TestApplyForDialect_SkippedSchemaDropKeepsABlockedDatabasesContents(t *testing.T) {
+// A database whose drop the comparison blocked is kept with its contents, and
+// the blocked drop leaves the diff: no drop is planned, so no command refuses
+// the run for it. The blocked table drop in another database stays.
+func TestApplyForDialect_SkippedSchemaDropKeepsABlockedDatabase(t *testing.T) {
 	c := qt.New(t)
-	blocked := []difftypes.BlockedRemoval{{Kind: difftypes.BlockedDatabase, Name: "keep"}}
+	table := difftypes.BlockedRemoval{Kind: difftypes.BlockedTable, Name: "app.gone"}
 	diff := &difftypes.SchemaDiff{
-		RemovalsBlocked: blocked,
+		RemovalsBlocked: []difftypes.BlockedRemoval{{Kind: difftypes.BlockedDatabase, Name: "keep"}, table},
 		TablesRemoved:   difftypes.TableRemovals{{Name: "keep.orders"}},
 		ViewsRemoved:    difftypes.ViewChanges{{Name: "keep.v"}},
 	}
 
 	got, skipped := diffpolicy.ApplyForDialect(diff, diffpolicy.NewSkipSet(planext.DropSchema), platform.MySQL)
 
-	c.Assert(skipped, qt.HasLen, 0)
-	c.Assert(got.RemovalsBlocked, qt.DeepEquals, blocked)
+	c.Assert(skipped, qt.DeepEquals, []diffpolicy.SkippedChange{{Kind: planext.DropSchema, Object: "keep"}})
+	c.Assert(got.RemovalsBlocked, qt.DeepEquals, []difftypes.BlockedRemoval{table})
 	c.Assert(got.TablesRemoved, qt.HasLen, 0)
 	c.Assert(got.ViewsRemoved, qt.HasLen, 0)
+	c.Assert(diff.RemovalsBlocked, qt.HasLen, 2)
+}
+
+// A skipped table drop keeps the database that holds the table, so a blocked
+// drop of it is no refusal either. One of a database that holds no table the
+// policy keeps stays.
+func TestApplyForDialect_SkippedTableDropReleasesABlockedDatabase(t *testing.T) {
+	c := qt.New(t)
+	other := difftypes.BlockedRemoval{Kind: difftypes.BlockedDatabase, Name: "other"}
+	diff := &difftypes.SchemaDiff{
+		RemovalsBlocked: []difftypes.BlockedRemoval{{Kind: difftypes.BlockedDatabase, Name: "keep"}, other},
+		TablesRemoved:   difftypes.TableRemovals{{Name: "keep.orders"}},
+	}
+
+	got, skipped := diffpolicy.ApplyForDialect(diff, diffpolicy.NewSkipSet(planext.DropTable), platform.MySQL)
+
+	c.Assert(skipped, qt.DeepEquals, []diffpolicy.SkippedChange{
+		{Kind: planext.DropTable, Object: "keep.orders"},
+		{Kind: planext.DropSchema, Object: "keep", Cause: planext.DropTable},
+	})
+	c.Assert(got.RemovalsBlocked, qt.DeepEquals, []difftypes.BlockedRemoval{other})
 }
 
 // A skipped table drop keeps the schema that holds the table, and not one that
