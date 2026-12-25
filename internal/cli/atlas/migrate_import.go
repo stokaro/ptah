@@ -33,10 +33,13 @@ Ptah currently imports local file:// directories only. The destination directory
 must be different from the source directory and must not already contain SQL
 migration files or atlas.sum.
 
-Flyway repeatable migrations are converted on a reserved version slot above
-every versioned migration. The destination file name carries that slot rather
-than an R suffix, so the imported directory keeps one-time migration semantics
-instead of Flyway-style reapply semantics.`,
+The imported files are named so that they run in the order of the source tool,
+and in front of a migration added later. A source version that does not sort
+that way gets another spelling, such as 02 for 2, and is reported on stderr.
+Use the new spelling with migrate apply --baseline.
+
+A Flyway repeatable migration takes the number after the last versioned
+migration and runs once. The import does not run it again when it changes.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runAtlasMigrateImport(cmd, policy, opts)
 		},

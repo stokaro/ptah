@@ -121,6 +121,17 @@ func TestCompatMigrateImport_KeepsTheOrderOfTheSource(t *testing.T) {
 		},
 		wantFiles: []string{"1.5_init.sql", "20240101000000_a.sql", "20240101000001_b.sql"},
 	}, {
+		name:   "versions after the time of the import",
+		format: "goose",
+		files: map[string]string{
+			"30000101000000_init.sql": goose + create, "30000102000000_a.sql": goose + addA, "30000103000000_b.sql": goose + addB,
+		},
+		wantFiles: []string{"030000101000000_init.sql", "030000102000000_a.sql", "030000103000000_b.sql"},
+		wantStderr: "warning: Atlas runs files in name order, so these versions have a new spelling:\n" +
+			"  30000101000000_init.sql: 30000101000000 is now 030000101000000\n" +
+			"  30000102000000_a.sql: 30000102000000 is now 030000102000000\n" +
+			"  30000103000000_b.sql: 30000103000000 is now 030000103000000\n",
+	}, {
 		name:   "golang-migrate runs 2 before 10",
 		format: "golang-migrate",
 		files:  map[string]string{"1_init.up.sql": create, "2_a.up.sql": addA, "10_b.up.sql": addB},

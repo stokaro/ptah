@@ -62,10 +62,6 @@ type Options struct {
 	FromURL   string
 	ToURL     string
 	DirFormat string
-	// Now is the time of the import, which decides the file names: every name
-	// sorts before the version a new migration gets at that time. The zero
-	// value reads the clock when the import writes.
-	Now time.Time
 }
 
 // Result describes the files written by Import.
@@ -277,8 +273,6 @@ type CapturedImport struct {
 	// Source is the captured source directory: every file the format's Atlas
 	// integrity file covers, plus everything the converter reads.
 	Source fsnapshot.Snapshot
-	// now is [Options.Now].
-	now time.Time
 }
 
 // Import converts a local source migration directory to Atlas single-file
@@ -345,7 +339,6 @@ func CaptureImport(opts Options) (*CapturedImport, error) {
 		FromDir: from.Dir,
 		ToDir:   to.Dir,
 		Source:  snapshot,
-		now:     opts.Now,
 	}, nil
 }
 
@@ -361,11 +354,7 @@ func (c *CapturedImport) Write(ctx context.Context) (*Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	now := c.now
-	if now.IsZero() {
-		now = time.Now()
-	}
-	loaded, err := loadCapturedForImport(ctx, c.Source, c.FromDir, c.Format, now)
+	loaded, err := loadCapturedForImport(ctx, c.Source, c.FromDir, c.Format)
 	if err != nil {
 		return nil, err
 	}
@@ -552,13 +541,12 @@ func loadCapturedForImport(
 	snapshot fsnapshot.Snapshot,
 	dir string,
 	format Format,
-	now time.Time,
 ) (*Loaded, error) {
 	read, err := readForImport(ctx, snapshot, dir, format)
 	if err != nil {
 		return nil, err
 	}
-	entries, renumbered, err := nameImported(read.migrations, now)
+	entries, renumbered, err := nameImported(read.migrations, time.Now())
 	if err != nil {
 		return nil, err
 	}
