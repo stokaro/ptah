@@ -107,6 +107,21 @@ func (s *exclusionState) excludeColumnSequences(tables []catalog.Table) {
 	}
 }
 
+// markExcludedSequences marks each column of tables, which are this run's own copies, whose
+// sequence a selector names ([catalog.Column.OwnedSequenceExcluded]). The table and the column
+// stay in the run, and the comparison changes the type of a serial column's sequence with the
+// column, so it has to be told that this one is not part of the run.
+func (s *exclusionState) markExcludedSequences(tables []catalog.Table) {
+	for i := range tables {
+		for j := range tables[i].Columns {
+			column := &tables[i].Columns[j]
+			if column.OwnedSequence != "" && s.sequenceExcluded(tables[i].Schema, column.OwnedSequence) {
+				column.OwnedSequenceExcluded = true
+			}
+		}
+	}
+}
+
 // excludeGeneratedColumnSequences is [exclusionState.excludeColumnSequences]
 // for a desired schema, before its exclusion.
 func (s *exclusionState) excludeGeneratedColumnSequences(tables []schemamodel.Table, fields []schemamodel.Field) {

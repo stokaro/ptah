@@ -565,7 +565,8 @@ func releasedIndexes(diff *difftypes.SchemaDiff, dialect string, takes func(tabl
 // key of a column the same plan drops. The server drops that key with the
 // column. The key is matched by the name [columnkey.Name] gives it with no
 // other key taken, the name the server tries first, and an engine [columnkey.Named]
-// does not name gives none.
+// does not name gives none. A key of that name that lists another column is not the
+// column's own: MySQL narrows it, and MariaDB answers 1072 to the drop of the column.
 //
 // A planner that removes constraints after it drops columns skips each key this
 // finds, where its server takes no guard on the drop. Measured on MySQL 26.10,
@@ -576,7 +577,8 @@ func DroppedWithColumns(diff *difftypes.SchemaDiff, dialect string) map[difftype
 		return nil
 	}
 	semantics := diff.EffectiveIdentifierSemantics(dialect)
-	held := make(map[string][]string)
+	type ownKey struct{ name, column string }
+	held := make(map[string][]ownKey)
 	for _, table := range diff.TablesModified {
 		key := semantics.QualifiedTableIdentityKey(table.TableName)
 		for _, field := range table.ColumnsRemoved {
@@ -584,7 +586,7 @@ func DroppedWithColumns(diff *difftypes.SchemaDiff, dialect string) map[difftype
 				continue
 			}
 			if name, named := columnkey.Name(dialect, bareTableName(table.TableName), field.Name, nil); named {
-				held[key] = append(held[key], name)
+				held[key] = append(held[key], ownKey{name: name, column: semantics.ColumnIdentityKey(field.Name)})
 			}
 		}
 	}
@@ -593,8 +595,10 @@ func DroppedWithColumns(diff *difftypes.SchemaDiff, dialect string) map[difftype
 		if info.TableName == "" || !strings.EqualFold(info.Type, "UNIQUE") {
 			continue
 		}
-		names := held[semantics.QualifiedTableIdentityKey(info.TableName)]
-		if !slices.ContainsFunc(names, func(name string) bool { return columnkey.Same(dialect, name, info.Name) }) {
+		if !slices.ContainsFunc(held[semantics.QualifiedTableIdentityKey(info.TableName)], func(own ownKey) bool {
+			return columnkey.Same(dialect, own.name, info.Name) &&
+				!slices.ContainsFunc(info.Columns, func(listed string) bool { return semantics.ColumnIdentityKey(listed) != own.column })
+		}) {
 			continue
 		}
 		identity := info.Identity

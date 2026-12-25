@@ -298,12 +298,14 @@ type Field struct {
 	IdentityOptions string
 	// OwnedSequenceType is the integer type of the sequence a serial column
 	// owns, where a database read found one that is not the column's type; see
-	// [ptah.run/catalog.Column.OwnedSequenceType]. A declaration leaves it empty,
-	// which means the type the serial type builds.
+	// [ptah.run/catalog.Column.OwnedSequenceType]. A declaration leaves it empty.
 	//
-	// It is compared and never rendered: a serial column written back takes a
-	// sequence of its own type. `omitzero` keeps it out of the fingerprint of
-	// every schema that has no such column, as for TypeIsDeclaredText.
+	// It is not a type the schema asks for. A serial column always declares the
+	// sequence its serial type builds, and is created with that one. The field
+	// only says that the source holds another, so that a comparison with a
+	// database whose column holds the same finds no change. `omitzero` keeps it
+	// out of the fingerprint of every schema that has no such column, as for
+	// TypeIsDeclaredText.
 	OwnedSequenceType string `json:",omitzero"`
 
 	Unique         bool   // Whether this column has a unique constraint

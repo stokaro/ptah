@@ -55,7 +55,7 @@ type keyColumnDrop struct {
 // that gives up AUTO_INCREMENT, so the column drops after it as it is. A table whose key
 // addition another statement writes, a CREATE TABLE, a rename or the MODIFY COLUMN of
 // its column, is left out too: no replacement statement is there to hold the column.
-func (p *Planner) keyColumnDropsOf(diff *difftypes.SchemaDiff, released keyrelease.Releases, keys autoIncrementKeys) keyColumnDrops {
+func (p *Planner) keyColumnDropsOf(diff *difftypes.SchemaDiff, released keyrelease.Releases, keys autoIncrementKeys, taken *takeoverLedger) keyColumnDrops {
 	drops := keyColumnDrops{
 		semantics: diff.EffectiveIdentifierSemantics(p.targetDialect()),
 		byTable:   make(map[string]keyColumnDrop),
@@ -77,7 +77,7 @@ func (p *Planner) keyColumnDropsOf(diff *difftypes.SchemaDiff, released keyrelea
 			for _, field := range table.ColumnsRemoved {
 				if slices.ContainsFunc(key.Columns, func(name string) bool { return drops.sameColumn(name, field.Name) }) {
 					drop.columns = append(drop.columns, field.Name)
-					drop.operations = append(drop.operations, keys.droppedWith(table.TableName, field.Name)...)
+					drop.operations = append(drop.operations, keys.droppedWith(table.TableName, field.Name, taken)...)
 					drop.operations = append(drop.operations, &ast.DropColumnOperation{ColumnName: field.Name})
 				}
 			}

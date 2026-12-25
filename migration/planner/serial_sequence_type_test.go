@@ -28,6 +28,12 @@ func serialColumn(columnType, udt, sequenceType string) catalog.Column {
 	}
 }
 
+// excluded is column under a selection that takes its sequence out of the run.
+func excluded(column catalog.Column) catalog.Column {
+	column.OwnedSequenceExcluded = true
+	return column
+}
+
 // serialDiff compares t.id declared as field with the column held of the table t in schema.
 func serialDiff(c *qt.C, dialect, schema string, field schemamodel.Field, held catalog.Column) *difftypes.SchemaDiff {
 	c.Helper()
@@ -96,6 +102,21 @@ func TestSerialSequenceType_HappyPath(t *testing.T) {
 			want: []string{`ALTER TABLE "t" ALTER COLUMN "id" TYPE bigint`},
 		},
 		{
+			name:     "a schema read from a database whose own sequence was left behind",
+			declared: schemamodel.Field{Type: "BIGSERIAL", OwnedSequenceType: "integer"}, held: serialColumn("integer", "int4", ""),
+			want: []string{`ALTER TABLE "t" ALTER COLUMN "id" TYPE bigint`, `ALTER SEQUENCE "t_id_seq" AS bigint`},
+		},
+		{
+			name:     "sequences left behind with different types",
+			declared: schemamodel.Field{Type: "BIGSERIAL", OwnedSequenceType: "integer"}, held: serialColumn("bigint", "int8", "smallint"),
+			want: []string{`ALTER SEQUENCE "t_id_seq" AS bigint`},
+		},
+		{
+			name:     "a sequence an exclude selector names",
+			declared: schemamodel.Field{Type: "BIGSERIAL"}, held: excluded(serialColumn("integer", "int4", "")),
+			want: []string{`ALTER TABLE "t" ALTER COLUMN "id" TYPE bigint`},
+		},
+		{
 			name: "a table of another schema", schema: "app",
 			declared: schemamodel.Field{Type: "BIGSERIAL"}, held: serialColumn("integer", "int4", ""),
 			want: []string{`ALTER TABLE "app"."t" ALTER COLUMN "id" TYPE bigint`, `ALTER SEQUENCE "app"."t_id_seq" AS bigint`},
@@ -145,6 +166,14 @@ func TestSerialSequenceType_NothingToChange(t *testing.T) {
 		{
 			name: "a schema read with the same difference", dialect: platform.Postgres,
 			declared: schemamodel.Field{Type: "BIGSERIAL", OwnedSequenceType: "integer"}, held: serialColumn("bigint", "int8", "integer"),
+		},
+		{
+			name: "a schema read whose sequence was left behind, over a database where it was not", dialect: platform.Postgres,
+			declared: schemamodel.Field{Type: "BIGSERIAL", OwnedSequenceType: "integer"}, held: serialColumn("bigint", "int8", ""),
+		},
+		{
+			name: "a sequence left behind that an exclude selector names", dialect: platform.Postgres,
+			declared: schemamodel.Field{Type: "BIGSERIAL"}, held: excluded(serialColumn("bigint", "int8", "integer")),
 		},
 		{
 			name: "a live identity", dialect: platform.Postgres,

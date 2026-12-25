@@ -653,7 +653,7 @@ migration nobody asked for.
 | `schemamodel.Field.OnDelete` | `ddl` | — |
 | `schemamodel.Field.OnUpdate` | `ddl` | — |
 | `schemamodel.Field.Overrides` | `ddl` | — |
-| `schemamodel.Field.OwnedSequenceType` | `comparison` | the type a read found a serial column's sequence to have, compared with the declared one; a created column gets a sequence of its own type |
+| `schemamodel.Field.OwnedSequenceType` | `comparison` | the type a read found a serial column's sequence to have, which lets a database compare equal to itself; a created column gets a sequence of its own type |
 | `schemamodel.Field.Primary` | `ddl` | — |
 | `schemamodel.Field.StructName` | `ddl` | — |
 | `schemamodel.Field.Type` | `ddl` | — |

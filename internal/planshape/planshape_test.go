@@ -973,6 +973,24 @@ func TestApply_AColumnChangedTwice_HappyPath(t *testing.T) {
 	}
 }
 
+// A plan may take AUTO_INCREMENT off a column it drops later. Written as one statement on the
+// MySQL family, the drop says it all, and a change of another column stays.
+func TestApply_AColumnChangedAndDropped_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	first := &ast.ModifyColumnOperation{Column: nullable("c", "int")}
+	other := &ast.ModifyColumnOperation{Column: nullable("d", "int")}
+	drop := dropColumn("c")
+
+	got := planshape.Apply(platform.MySQL, []ast.Node{alter("t", first), alter("t", other), alter("t", drop)}, nil)
+
+	c.Assert(got, qt.HasLen, 1)
+	node := got[0].(*ast.AlterTableNode)
+	c.Assert(node.Operations, qt.HasLen, 3)
+	c.Assert(node.OneStatement, qt.Not(qt.Contains), ast.AlterOperation(first))
+	c.Assert(node.OneStatement, qt.Contains, ast.AlterOperation(other))
+	c.Assert(node.OneStatement, qt.Contains, drop)
+}
+
 // addCComment is what a plan says above the statement that adds column c to t.
 const addCComment = `-- POSTGRES: ADD COLUMN "c" fails if "t" holds any row; the column is NOT NULL and declares no default to fill it with.` + "\n"
 

@@ -1315,6 +1315,13 @@ generated `BY DEFAULT` compare equal: each draws from a sequence and takes a val
 an insert names. An identity generated `ALWAYS` refuses that value, so against a
 `SERIAL` column the plan replaces one with the other, in both directions.
 
+A plan rates these by what an insert does next, and no row is lost by any of them.
+`DROP IDENTITY` is destructive, because the server drops the sequence with it, as
+`DROP SEQUENCE` is. That holds where the plan replaces the identity with a `SERIAL`
+column as well, since the statement reads the same. `DROP DEFAULT`, `SET GENERATED` and
+`ADD GENERATED ALWAYS` are warnings. See
+[how a column change is rated](../../direct/plan-and-approve/#how-a-column-change-is-rated).
+
 The sequence of a `SERIAL` column has a type of its own, and `ALTER COLUMN ... TYPE`
 does not change it. A column changed from `integer` to `bigint` that way still stops
 at 2147483647. So the comparison reads the type of the sequence too, and a change
@@ -1332,17 +1339,17 @@ rename of the table or of the sequence.
 
 A `MAXVALUE` you gave the sequence stays as it is, so raise it yourself if the wider
 column needs it. A `MAXVALUE` that is the limit of the old type moves to the limit of
-the new one. PostgreSQL refuses a narrower type when the sequence already stands above
+the new one, also where you set it by hand. So a `BIGSERIAL` with `MAXVALUE
+2147483647` that changes to `SERIAL` and back has the limit of `bigint` afterward. Set
+the `MAXVALUE` again after such a rollback. PostgreSQL refuses a narrower type when the sequence already stands above
 its limit, or has a `MAXVALUE` above it, and the migration stops before it changes the
 table. An identity column needs no such statement: PostgreSQL changes its sequence with
 the column. CockroachDB and YugabyteDB plan nothing for the type of a sequence.
 
-A plan rates these by what an insert does next, and no row is lost by any of them.
-`DROP IDENTITY` is destructive, because the server drops the sequence with it, as
-`DROP SEQUENCE` is. That holds where the plan replaces the identity with a `SERIAL`
-column as well, since the statement reads the same. `DROP DEFAULT`, `SET GENERATED` and
-`ADD GENERATED ALWAYS` are warnings. See
-[how a column change is rated](../../direct/plan-and-approve/#how-a-column-change-is-rated).
+Where the desired schema is another database, a `SERIAL` column asks for a sequence of
+its own type, whatever type the sequence of that database was left with. A sequence
+that `--exclude` names, as in `--exclude 'public.t_id_seq[type=sequence]'`, keeps its
+type while the column changes.
 
 A `numeric` column that declares no precision holds any number. So `numeric` declared
 `numeric(10,2)` is a change rated as a narrowing, and `numeric(10,2)` declared `numeric`

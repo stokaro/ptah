@@ -174,15 +174,36 @@ func TestRenderSQL_OneStatementANodeOutOfStep_FailurePath(t *testing.T) {
 	}
 }
 
-// TestRenderSQL_OneStatementLeavesOutAChangeALaterOneReplaces is a column changed twice. One
-// statement names it once, and the first change is not missing from it.
+// TestRenderSQL_OneStatementLeavesOutAChangeALaterOneReplaces is a column changed twice, or
+// changed and dropped. One statement names it once, and the first change is not missing from it.
+// The change of another column is.
 func TestRenderSQL_OneStatementLeavesOutAChangeALaterOneReplaces(t *testing.T) {
-	c := qt.New(t)
-	first := &ast.ModifyColumnOperation{Column: ast.NewColumn("x", "INT")}
-	last := &ast.ModifyColumnOperation{Column: ast.NewColumn("x", "BIGINT")}
-	node := &ast.AlterTableNode{Name: "t", Operations: []ast.AlterOperation{first, last}, OneStatement: []ast.AlterOperation{last}}
+	const first = "ALTER TABLE `t` MODIFY COLUMN `x` INT;\n"
+	tests := []struct {
+		name string
+		last ast.AlterOperation
+		want string
+	}{
+		{
+			name: "changed twice", last: &ast.ModifyColumnOperation{Column: ast.NewColumn("x", "BIGINT")},
+			want: "ALTER TABLE `t` MODIFY COLUMN `x` BIGINT;\n\n",
+		},
+		{name: "changed and dropped", last: &ast.DropColumnOperation{ColumnName: "x"}, want: "ALTER TABLE `t` DROP COLUMN `x`;\n\n"},
+		{
+			name: "another column changed", last: &ast.ModifyColumnOperation{Column: ast.NewColumn("y", "BIGINT")},
+			want: first + "ALTER TABLE `t` MODIFY COLUMN `y` BIGINT;\n\n",
+		},
+		{name: "another column dropped", last: &ast.DropColumnOperation{ColumnName: "y"}, want: first + "ALTER TABLE `t` DROP COLUMN `y`;\n\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			operations := []ast.AlterOperation{&ast.ModifyColumnOperation{Column: ast.NewColumn("x", "INT")}, test.last}
+			node := &ast.AlterTableNode{Name: "t", Operations: operations, OneStatement: []ast.AlterOperation{test.last}}
 
-	c.Assert(must.Must(builtin.RenderSQL(platform.MySQL, node)), qt.Equals, "ALTER TABLE `t` MODIFY COLUMN `x` BIGINT;\n\n")
+			c.Assert(must.Must(builtin.RenderSQL(platform.MySQL, node)), qt.Equals, test.want)
+		})
+	}
 }
 
 // TestRenderSQL_AKeyInsideItsTable writes a plain index in the column list of a table on MySQL

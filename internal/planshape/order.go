@@ -823,15 +823,19 @@ func (how arrangement) freeInOneStatement(earlier, later *step) bool {
 	return earlierAdds && constrained
 }
 
-// lastChangeOfEachColumn leaves out a MODIFY COLUMN a later one of the same column
-// replaces. A plan may step a column through a state it needs between statements, as
-// when it drops a key under an AUTO_INCREMENT column. One statement has no between, and
-// MySQL and MariaDB answer `Unknown column` to a column named twice.
+// lastChangeOfEachColumn leaves out a MODIFY COLUMN that a later MODIFY COLUMN or the
+// DROP COLUMN of the same column replaces. A plan may step a column through a state it
+// needs between statements, as when it drops a key under an AUTO_INCREMENT column. One
+// statement has no between, and MySQL and MariaDB answer `Unknown column` to a column
+// named twice.
 func lastChangeOfEachColumn(group []*step) []*step {
 	last := make(map[string]*step)
 	for _, s := range group {
-		if modify, ok := s.operation.(*ast.ModifyColumnOperation); ok {
-			last[modify.Column.Name] = s
+		switch operation := s.operation.(type) {
+		case *ast.ModifyColumnOperation:
+			last[operation.Column.Name] = s
+		case *ast.DropColumnOperation:
+			last[operation.ColumnName] = s
 		}
 	}
 	return slices.DeleteFunc(slices.Clone(group), func(s *step) bool {

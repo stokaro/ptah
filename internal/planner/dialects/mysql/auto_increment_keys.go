@@ -1,6 +1,8 @@
 package mysql
 
 import (
+	"cmp"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -9,6 +11,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/constraintscope"
+	"ptah.run/internal/indexscope"
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/planner/keyrelease"
 )
@@ -21,28 +24,29 @@ import (
 // Dropped first, the column takes a one-column key with it, so the drop then answers 1091, and
 // MariaDB answers 1072 to the drop of a column a key over several columns lists. Only one
 // statement does both.
+//
+// A column needs one key at a time, so a key joins only where the column has no other one at
+// that moment. A key that need not join keeps its own statement, which reads the other columns
+// it lists after the plan has changed them.
 type autoIncrementKeys struct {
 	semantics identifier.Semantics
-	// gained is, for each column that becomes AUTO_INCREMENT, the one addition that gives it
-	// its key. lost is, for each column that goes or stops being AUTO_INCREMENT, the names of
+	// gained is, for each column that becomes AUTO_INCREMENT without a key, the one addition
+	// that gives it its key. lost is, for each column that goes or stops being AUTO_INCREMENT,
 	// the removed keys its statement drops.
 	gained map[string]gainedKey
-	lost   map[string][]string
-	// behind is, for each column that stops being AUTO_INCREMENT, the removed UNIQUE
-	// constraints over it. Each keeps its place after the column change, where another key a
-	// foreign key needs is already in, unless the plan drops it ahead of the column changes;
-	// see [autoIncrementKeys.holdBack].
-	behind map[string][]difftypes.ConstraintRemovalInfo
-	// written is every index above, and added and dropped are the UNIQUE constraints, for the
-	// steps that would otherwise write them.
-	written        map[difftypes.IndexRef]struct{}
-	added, dropped map[constraintHostKey]struct{}
+	lost   map[string][]currentKey
+	// added is every key gained adds, and dropped every one these statements drop, for the
+	// steps that would otherwise write them. A UNIQUE constraint is an index of its name on
+	// both servers, so one reference names either.
+	added, dropped map[difftypes.IndexRef]struct{}
 }
 
-// gainedKey is one key an AUTO_INCREMENT column takes: a plain index or a UNIQUE constraint.
+// gainedKey is one key an AUTO_INCREMENT column takes: a plain index or a UNIQUE constraint
+// over columns.
 type gainedKey struct {
 	index      *ast.IndexNode
 	constraint *ast.ConstraintNode
+	columns    []string
 	// replaces is what the statement drops for the addition: what it takes over from, see
 	// [difftypes.IndexChange.Replaces], and the removed key whose name it takes, which is free
 	// only once that key is gone.
@@ -58,17 +62,25 @@ func (g gainedKey) operations(taken *takeoverLedger) []ast.AlterOperation {
 	return append(operations, &ast.AddIndexOperation{Index: g.index})
 }
 
-// autoIncrementKeysOf answers diff's keys of this kind on the MySQL family, and none on the
-// other dialects of this planner.
+// currentKey is a key a table holds before the plan runs.
+type currentKey struct {
+	ref     difftypes.IndexRef
+	columns []string
+	primary bool
+	// partly says the read could not name each part of the key, so the first of columns may
+	// not be the first part.
+	partly bool
+}
+
+// autoIncrementKeysOf answers the keys of this kind diff adds on the MySQL family, and none on
+// the other dialects of this planner. [Planner.holdAutoIncrementKeys] adds the ones it drops.
 func (p *Planner) autoIncrementKeysOf(diff *difftypes.SchemaDiff) autoIncrementKeys {
 	keys := autoIncrementKeys{
 		semantics: diff.EffectiveIdentifierSemantics(p.targetDialect()),
 		gained:    make(map[string]gainedKey),
-		lost:      make(map[string][]string),
-		behind:    make(map[string][]difftypes.ConstraintRemovalInfo),
-		written:   make(map[difftypes.IndexRef]struct{}),
-		added:     make(map[constraintHostKey]struct{}),
-		dropped:   make(map[constraintHostKey]struct{}),
+		lost:      make(map[string][]currentKey),
+		added:     make(map[difftypes.IndexRef]struct{}),
+		dropped:   make(map[difftypes.IndexRef]struct{}),
 	}
 	if !p.isMySQLFamily() {
 		return keys
@@ -88,32 +100,21 @@ func (p *Planner) autoIncrementKeysOf(diff *difftypes.SchemaDiff) autoIncrementK
 			}
 		}
 		for _, column := range table.ColumnsModified {
-			p.changeAutoIncrementKeys(keys, diff, table, column)
-		}
-		for _, field := range table.ColumnsRemoved {
-			if field.AutoInc {
-				keys.loseIndexes(diff, table, field.Name)
-				keys.loseUniques(diff, table.TableName, field.Name, keyrelease.DroppedWithColumns(diff, p.targetDialect()))
+			if startsCounting(column) && !keys.keepsAKey(diff, table, column.ColumnName) &&
+				len(primaryKeyWrittenWithItsColumn(diff, table.TableName, column.ColumnName, keys.semantics).Columns) == 0 {
+				p.gainAutoIncrementKey(keys, diff, table.TableName, column.ColumnName)
 			}
 		}
 	}
 	return keys
 }
 
-// changeAutoIncrementKeys records the keys that go with column of table becoming AUTO_INCREMENT
-// or giving it up.
-func (p *Planner) changeAutoIncrementKeys(keys autoIncrementKeys, diff *difftypes.SchemaDiff, table *difftypes.TableDiff, column difftypes.ColumnDiff) {
-	switch column.Changes["auto_increment"] {
-	case "false -> true":
-		if len(primaryKeyWrittenWithItsColumn(diff, table.TableName, column.ColumnName, keys.semantics).Columns) == 0 {
-			p.gainAutoIncrementKey(keys, diff, table.TableName, column.ColumnName)
-		}
-	case "true -> false":
-		keys.behind[keys.key(table.TableName, column.ColumnName)] = keys.uniquesOver(diff, table.TableName, column.ColumnName)
-		if !keyrelease.GivesUpAutoIncrementKey(column) {
-			keys.loseIndexes(diff, table, column.ColumnName)
-		}
-	}
+func startsCounting(column difftypes.ColumnDiff) bool {
+	return column.Changes["auto_increment"] == "false -> true"
+}
+
+func stopsCounting(column difftypes.ColumnDiff) bool {
+	return column.Changes["auto_increment"] == "true -> false"
 }
 
 func (k autoIncrementKeys) key(table, column string) string {
@@ -124,113 +125,388 @@ func (k autoIncrementKeys) tableKey(table string) string {
 	return k.semantics.QualifiedTableIdentityKey(table)
 }
 
+func (k autoIncrementKeys) identity(ref difftypes.IndexRef) difftypes.IndexRef {
+	return indexscope.IdentityKeyWithSemantics(k.semantics, ref)
+}
+
 // gainAutoIncrementKey records the first addition of diff that starts with column of table as
 // the key the column's statement writes: an index, or else a UNIQUE constraint. One is enough,
 // and the others keep a statement of their own.
 func (p *Planner) gainAutoIncrementKey(keys autoIncrementKeys, diff *difftypes.SchemaDiff, table, column string) {
+	gain := func(name string, key gainedKey) {
+		renewed := keys.removalsNamed(diff, table, name)
+		for _, ref := range renewed {
+			keys.dropped[keys.identity(ref)] = struct{}{}
+		}
+		key.replaces = slices.Concat(key.replaces, renewed)
+		keys.gained[keys.key(table, column)] = key
+		keys.added[keys.identity(difftypes.IndexRef{Name: name, TableName: table})] = struct{}{}
+	}
 	for _, change := range diff.IndexesAdded {
 		if keys.tableKey(change.TableName) == keys.tableKey(table) && keys.sameColumn(firstColumnOfIndex(change.Index), column) {
-			keys.gained[keys.key(table, column)] = gainedKey{
-				index: indexOfChange(change), replaces: slices.Concat(change.Replaces, keys.renew(diff, table, change.Index.Name)),
-			}
-			keys.written[difftypes.IndexRef{Name: change.Index.Name, TableName: change.TableName}] = struct{}{}
+			gain(change.Index.Name, gainedKey{
+				index: indexOfChange(change), columns: columnsOfIndex(change.Index), replaces: change.Replaces,
+			})
 			return
 		}
 	}
 	for _, add := range diff.ConstraintsAdded {
-		if keys.tableKey(add.TableName) == keys.tableKey(table) && keys.uniqueOver(add.Type, add.Columns, column) {
-			keys.gained[keys.key(table, column)] = gainedKey{
-				constraint: p.constraintAdditionNode(add), replaces: slices.Concat(add.Replaces, keys.renew(diff, table, add.Name)),
-			}
-			keys.added[constraintscope.Identity(keys.semantics, add.TableName, add.Name)] = struct{}{}
+		if keys.tableKey(add.TableName) == keys.tableKey(table) && strings.EqualFold(add.Type, "UNIQUE") && keys.startsWith(add.Columns, column) {
+			gain(add.Name, gainedKey{constraint: p.constraintAdditionNode(add), columns: add.Columns, replaces: add.Replaces})
 			return
 		}
 	}
 }
 
-// renew answers the keys called name that diff removes from table, and marks each removal as
-// written.
-func (k autoIncrementKeys) renew(diff *difftypes.SchemaDiff, table, name string) []difftypes.IndexRef {
-	var renewed []difftypes.IndexRef
+// removalsNamed answers the removals of diff from table under name: at most one, as the server has
+// one key of a name.
+func (k autoIncrementKeys) removalsNamed(diff *difftypes.SchemaDiff, table, name string) []difftypes.IndexRef {
+	return slices.DeleteFunc(k.removals(diff, table), func(ref difftypes.IndexRef) bool { return !k.sameKeyName(ref.Name, name) })
+}
+
+// removals answers the indexes and the UNIQUE constraints diff removes from table.
+func (k autoIncrementKeys) removals(diff *difftypes.SchemaDiff, table string) []difftypes.IndexRef {
+	var removals []difftypes.IndexRef
 	for _, ref := range diff.IndexRemovals() {
-		if k.tableKey(ref.TableName) == k.tableKey(table) && k.sameKeyName(ref.Name, name) {
-			k.written[ref] = struct{}{}
-			renewed = append(renewed, ref)
+		if k.tableKey(ref.TableName) == k.tableKey(table) {
+			removals = append(removals, ref)
 		}
 	}
 	for _, info := range diff.ConstraintsRemoved {
-		if strings.EqualFold(info.Type, "UNIQUE") && k.tableKey(info.TableName) == k.tableKey(table) && k.sameKeyName(info.Name, name) {
-			k.dropped[constraintscope.Identity(k.semantics, info.TableName, info.Name)] = struct{}{}
-			renewed = append(renewed, difftypes.IndexRef{Name: info.Name, TableName: info.TableName})
+		if strings.EqualFold(info.Type, "UNIQUE") && k.tableKey(info.TableName) == k.tableKey(table) {
+			removals = append(removals, difftypes.IndexRef{Name: info.Name, TableName: info.TableName})
 		}
 	}
-	return renewed
+	return removals
 }
 
-func (k autoIncrementKeys) loseIndexes(diff *difftypes.SchemaDiff, table *difftypes.TableDiff, column string) {
-	for _, ref := range diff.IndexRemovals() {
-		if k.tableKey(ref.TableName) != k.tableKey(table.TableName) {
-			continue
-		}
-		for i := range table.Current.Indexes {
-			index := &table.Current.Indexes[i]
-			first := index.Columns
-			if index.Name == ref.Name && len(first) > 0 && k.sameColumn(first[0], column) {
-				k.lost[k.key(table.TableName, column)] = append(k.lost[k.key(table.TableName, column)], ref.Name)
-				k.written[ref] = struct{}{}
-			}
+// keysOver answers the keys of table that start with column: the ones the comparison read, and
+// the ones diff removes, whose removal says what they list.
+func (k autoIncrementKeys) keysOver(diff *difftypes.SchemaDiff, table *difftypes.TableDiff, column string) []currentKey {
+	var over []currentKey
+	add := func(key currentKey) {
+		key.ref.TableName = table.TableName
+		if k.startsWith(key.columns, column) && !slices.ContainsFunc(over, func(known currentKey) bool {
+			return known.primary && key.primary || !known.primary && !key.primary && k.sameKeyName(known.ref.Name, key.ref.Name)
+		}) {
+			over = append(over, key)
 		}
 	}
-}
-
-// loseUniques records the removed UNIQUE constraints that start with column of table as
-// dropped in the column's statement, but those withColumn holds, which the server drops with
-// the column and no statement names.
-func (k autoIncrementKeys) loseUniques(diff *difftypes.SchemaDiff, table, column string, withColumn map[difftypes.ConstraintIdentity]struct{}) {
-	for _, info := range k.uniquesOver(diff, table, column) {
-		if _, gone := withColumn[info.Identity]; gone {
-			continue
-		}
-		k.lost[k.key(table, column)] = append(k.lost[k.key(table, column)], info.Name)
-		k.dropped[info.Identity] = struct{}{}
+	for i := range table.Current.Indexes {
+		index := &table.Current.Indexes[i]
+		add(currentKey{
+			ref: difftypes.IndexRef{Name: index.Name}, columns: index.Columns, primary: index.IsPrimary, partly: index.KeyPartsIncomplete,
+		})
 	}
-}
-
-// uniquesOver answers the removed UNIQUE constraints of diff that start with column of table.
-func (k autoIncrementKeys) uniquesOver(diff *difftypes.SchemaDiff, table, column string) []difftypes.ConstraintRemovalInfo {
-	var over []difftypes.ConstraintRemovalInfo
+	for i := range table.Current.Constraints {
+		held := &table.Current.Constraints[i]
+		if isKeyType(held.Type) {
+			add(currentKey{
+				ref: difftypes.IndexRef{Name: held.Name}, columns: held.ColumnNamesOrDefault(), primary: isPrimaryKeyKind(held.Type),
+			})
+		}
+	}
 	for _, info := range diff.ConstraintsRemoved {
-		if k.tableKey(info.TableName) == k.tableKey(table) && k.uniqueOver(info.Type, info.Columns, column) {
-			info.Identity = constraintscope.Identity(k.semantics, info.TableName, info.Name)
-			over = append(over, info)
+		if isKeyType(info.Type) && k.tableKey(info.TableName) == k.tableKey(table.TableName) {
+			add(currentKey{ref: difftypes.IndexRef{Name: info.Name}, columns: info.Columns, primary: isPrimaryKeyKind(info.Type)})
 		}
 	}
 	return over
 }
 
-// holdBack answers released without the keys the column statements hold, which released would
-// drop ahead of the column they are the key of. A UNIQUE constraint over a column that stops
-// being AUTO_INCREMENT joins the column's statement here, and only here.
-func (k autoIncrementKeys) holdBack(released keyrelease.Releases) keyrelease.Releases {
-	ahead := released.ConstraintSet()
-	for column, uniques := range k.behind {
-		for _, info := range uniques {
-			if _, early := ahead[info.Identity]; early {
-				k.lost[column] = append(k.lost[column], info.Name)
-				k.dropped[info.Identity] = struct{}{}
+// keepsAKey reports a column that starts a key of table the plan does not remove. MODIFY
+// COLUMN can make it AUTO_INCREMENT as it is.
+func (k autoIncrementKeys) keepsAKey(diff *difftypes.SchemaDiff, table *difftypes.TableDiff, column string) bool {
+	return slices.ContainsFunc(k.keysOver(diff, table, column), func(key currentKey) bool {
+		switch {
+		case key.partly:
+			return false
+		case key.primary:
+			return !removesPrimaryKeyOf(diff, table.TableName, k.semantics)
+		default:
+			return len(k.removalsNamed(diff, table.TableName, key.ref.Name)) == 0
+		}
+	})
+}
+
+// holdAutoIncrementKeys records in keys what the statements that take an AUTO_INCREMENT column
+// away, or its AUTO_INCREMENT, drop with it. It answers released, the removals the plan runs
+// ahead of its column changes, without these and without a primary key such a column gives up,
+// and the statements that have to run before the released ones; see [Planner.stopCounting].
+//
+// The keys that go ahead include every key the column has, or all but one a later statement
+// needs, so the first is only held back where the column would be left with none.
+func (p *Planner) holdAutoIncrementKeys(
+	diff *difftypes.SchemaDiff,
+	keys autoIncrementKeys,
+	released keyrelease.Releases,
+	taken *takeoverLedger,
+) (keyrelease.Releases, []ast.Node) {
+	if !p.isMySQLFamily() {
+		return released, nil
+	}
+	released = released.Without(keyrelease.PrimaryKeysBehindAutoIncrement(diff, p.targetDialect()))
+	ahead := keys.releasedAhead(released)
+	var stops []ast.Node
+	for i := range diff.TablesModified {
+		table := &diff.TablesModified[i]
+		for _, column := range table.ColumnsModified {
+			if stopsCounting(column) {
+				keys.lose(table.TableName, column.ColumnName, keys.droppedWithChange(diff, table, column, ahead))
+			}
+		}
+		for _, field := range table.ColumnsRemoved {
+			if !field.AutoInc {
+				continue
+			}
+			held, kept := p.droppedWithRemoval(diff, keys, table, field.Name, ahead)
+			if !keys.stopsFirst(diff, table, field.Name, held, kept) {
+				keys.lose(table.TableName, field.Name, held)
+				continue
+			}
+			stops = append(stops, p.stopCounting(diff, table.TableName, field, taken.drops(refsOf(held)))...)
+			keys.markDropped(held)
+			if slices.ContainsFunc(table.ColumnsModified, gainsAutoIncrementKey) {
+				// The MODIFY COLUMN of the column that takes the counter writes the primary
+				// key too, and a table has one.
+				released = released.With(keyrelease.Releases{Constraints: keys.primaryKeyOf(diff, table.TableName, field)})
 			}
 		}
 	}
-	released.Indexes = slices.DeleteFunc(released.Indexes, k.writes)
-	released.Constraints = slices.DeleteFunc(released.Constraints, func(info difftypes.ConstraintRemovalInfo) bool {
-		_, held := k.dropped[constraintscope.Identity(k.semantics, info.TableName, info.Name)]
-		return held
-	})
-	return released
+	released.Indexes = slices.DeleteFunc(released.Indexes, keys.drops)
+	released.Constraints = slices.DeleteFunc(released.Constraints, keys.dropsConstraint)
+	return released, stops
 }
 
-func (k autoIncrementKeys) uniqueOver(kind string, columns []string, column string) bool {
-	return strings.EqualFold(kind, "UNIQUE") && len(columns) > 0 && k.sameColumn(columns[0], column)
+// releasedAhead answers whether released drops a key ahead of the column changes.
+func (k autoIncrementKeys) releasedAhead(released keyrelease.Releases) func(currentKey) bool {
+	gone := make(map[difftypes.IndexRef]struct{})
+	primary := make(map[string]struct{})
+	for _, ref := range released.Indexes {
+		gone[k.identity(ref)] = struct{}{}
+	}
+	for _, info := range released.Constraints {
+		if isPrimaryKeyKind(info.Type) {
+			primary[k.tableKey(info.TableName)] = struct{}{}
+			continue
+		}
+		gone[k.identity(difftypes.IndexRef{Name: info.Name, TableName: info.TableName})] = struct{}{}
+	}
+	return func(key currentKey) bool {
+		if key.primary {
+			_, early := primary[k.tableKey(key.ref.TableName)]
+			return early
+		}
+		_, early := gone[k.identity(key.ref)]
+		return early
+	}
+}
+
+// droppedWithChange answers the removed keys the MODIFY COLUMN of a column that stops being
+// AUTO_INCREMENT drops: its plain indexes, and where that leaves it without a key ahead of the
+// statement, the narrowest key the plan drops early. A UNIQUE constraint keeps its place after
+// the column change otherwise, where another key a foreign key needs is already in. A column
+// that gives up the primary key too has it until its own statements.
+func (k autoIncrementKeys) droppedWithChange(
+	diff *difftypes.SchemaDiff,
+	table *difftypes.TableDiff,
+	column difftypes.ColumnDiff,
+	ahead func(currentKey) bool,
+) []currentKey {
+	over := k.keysOver(diff, table, column.ColumnName)
+	var held []currentKey
+	if !keyrelease.GivesUpAutoIncrementKey(column) {
+		held = slices.DeleteFunc(slices.Clone(over), func(key currentKey) bool { return key.primary || !k.removesIndex(diff, key) })
+	}
+	if len(held) > 0 || slices.ContainsFunc(over, func(key currentKey) bool { return !key.partly && !ahead(key) }) {
+		return held
+	}
+	return narrowest(over)
+}
+
+// droppedWithRemoval answers the removed key the DROP COLUMN of an AUTO_INCREMENT column drops,
+// and whether the column has a key until then: that one, a primary key the plan does not drop
+// early, a key it does not drop at all, or the column's own key, which the server drops with
+// it. The narrowest removed key joins the statement where the column has no other.
+func (p *Planner) droppedWithRemoval(
+	diff *difftypes.SchemaDiff,
+	keys autoIncrementKeys,
+	table *difftypes.TableDiff,
+	column string,
+	ahead func(currentKey) bool,
+) (held []currentKey, kept bool) {
+	withColumn := keyrelease.DroppedWithColumns(diff, p.targetDialect())
+	over := keys.keysOver(diff, table, column)
+	if len(over) == 0 || slices.ContainsFunc(over, func(key currentKey) bool {
+		if key.primary {
+			return !ahead(key)
+		}
+		_, own := withColumn[constraintscope.Identity(keys.semantics, key.ref.TableName, key.ref.Name)]
+		return own || len(keys.removalsNamed(diff, table.TableName, key.ref.Name)) == 0
+	}) {
+		return nil, true
+	}
+	held = narrowest(over)
+	return held, len(held) > 0
+}
+
+// narrowest answers the key of keys, but a primary key, over the fewest columns. A key over
+// the column alone ties no other column to the statement.
+func narrowest(keys []currentKey) []currentKey {
+	keys = slices.DeleteFunc(slices.Clone(keys), func(key currentKey) bool { return key.primary })
+	if len(keys) == 0 {
+		return nil
+	}
+	return []currentKey{slices.MinFunc(keys, func(a, b currentKey) int { return cmp.Compare(len(a.columns), len(b.columns)) })}
+}
+
+// stopsFirst reports an AUTO_INCREMENT column table drops that cannot keep its AUTO_INCREMENT
+// until then: it has no key left by that time, another column of the table takes the counter,
+// or one of the keys its statement drops lists a column the plan changes earlier. MySQL answers
+// 1170 to `MODIFY COLUMN w TEXT` under a key over w, and MariaDB answers 1072 to the drop of a
+// column under a key over several. A column that no primary key change holds back drops ahead
+// of the others its key lists instead; see [autoIncrementKeys.columnRemovals].
+func (k autoIncrementKeys) stopsFirst(diff *difftypes.SchemaDiff, table *difftypes.TableDiff, column string, held []currentKey, kept bool) bool {
+	if !kept || gainsCounter(table) {
+		return true
+	}
+	waits := slices.ContainsFunc(k.primaryKeyRemovals(diff, table.TableName), func(info difftypes.ConstraintRemovalInfo) bool {
+		return k.lists(info.Columns, column)
+	})
+	return slices.ContainsFunc(held, func(key currentKey) bool {
+		return slices.ContainsFunc(table.ColumnsModified, func(change difftypes.ColumnDiff) bool { return k.lists(key.columns, change.ColumnName) }) ||
+			waits && k.listsAnotherRemoved(table, key, column)
+	})
+}
+
+// primaryKeyRemovals answers the primary key diff removes from table.
+func (k autoIncrementKeys) primaryKeyRemovals(diff *difftypes.SchemaDiff, table string) []difftypes.ConstraintRemovalInfo {
+	var removals []difftypes.ConstraintRemovalInfo
+	for _, info := range diff.ConstraintsRemoved {
+		if isPrimaryKeyKind(info.Type) && k.tableKey(info.TableName) == k.tableKey(table) {
+			info.Identity = constraintscope.Identity(k.semantics, info.TableName, info.Name)
+			removals = append(removals, info)
+		}
+	}
+	return removals
+}
+
+// primaryKeyOf answers the primary key of table that goes with field, a column the plan drops.
+// The server drops the key of one column with the column, so the diff can leave it out.
+func (k autoIncrementKeys) primaryKeyOf(diff *difftypes.SchemaDiff, table string, field schemamodel.Field) []difftypes.ConstraintRemovalInfo {
+	if removals := k.primaryKeyRemovals(diff, table); len(removals) > 0 || !field.Primary {
+		return removals
+	}
+	return []difftypes.ConstraintRemovalInfo{{
+		Name: "PRIMARY", TableName: table, Type: "PRIMARY KEY", Columns: []string{field.Name},
+		Identity: constraintscope.Identity(k.semantics, table, "PRIMARY"),
+	}}
+}
+
+// gainsCounter reports a table another column of which becomes AUTO_INCREMENT. Both servers
+// take one such column per table.
+func gainsCounter(table *difftypes.TableDiff) bool {
+	return slices.ContainsFunc(table.ColumnsAdded, func(field schemamodel.Field) bool { return field.AutoInc }) ||
+		slices.ContainsFunc(table.ColumnsModified, startsCounting)
+}
+
+// stopCounting takes AUTO_INCREMENT off a column the plan drops later, in the statement that
+// holds drops, the drops of its keys. From there on the column is like any other.
+func (p *Planner) stopCounting(diff *difftypes.SchemaDiff, table string, field schemamodel.Field, drops []ast.AlterOperation) []ast.Node {
+	field.AutoInc, field.Primary, field.Unique, field.Nullable = false, false, false, false
+	modify := &ast.ModifyColumnOperation{
+		Column: modelast.FromField(field, diff.DeclaredUserTypes.Enums, p.targetDialect()), HasChanged: true,
+	}
+	statement := &ast.AlterTableNode{Name: table, Operations: []ast.AlterOperation{modify}}
+	if len(drops) > 0 {
+		statement = oneStatement(table, append(drops, modify)...)
+	}
+	return []ast.Node{
+		ast.NewDescriptiveComment(fmt.Sprintf("Modify column %s.%s: auto_increment: true -> false", table, field.Name)), statement,
+	}
+}
+
+func (k autoIncrementKeys) lose(table, column string, held []currentKey) {
+	if len(held) > 0 {
+		k.lost[k.key(table, column)] = held
+		k.markDropped(held)
+	}
+}
+
+func (k autoIncrementKeys) markDropped(held []currentKey) {
+	for _, ref := range refsOf(held) {
+		k.dropped[k.identity(ref)] = struct{}{}
+	}
+}
+
+func refsOf(keys []currentKey) []difftypes.IndexRef {
+	refs := make([]difftypes.IndexRef, 0, len(keys))
+	for _, key := range keys {
+		refs = append(refs, key.ref)
+	}
+	return refs
+}
+
+// removesIndex reports a key diff removes as an index.
+func (k autoIncrementKeys) removesIndex(diff *difftypes.SchemaDiff, key currentKey) bool {
+	return slices.ContainsFunc(diff.IndexRemovals(), func(ref difftypes.IndexRef) bool { return k.identity(ref) == k.identity(key.ref) })
+}
+
+func (k autoIncrementKeys) startsWith(columns []string, column string) bool {
+	return len(columns) > 0 && k.sameColumn(columns[0], column)
+}
+
+func (k autoIncrementKeys) lists(columns []string, column string) bool {
+	return slices.ContainsFunc(columns, func(listed string) bool { return k.sameColumn(listed, column) })
+}
+
+// listsAnotherRemoved reports a key over column that lists another column table drops.
+func (k autoIncrementKeys) listsAnotherRemoved(table *difftypes.TableDiff, key currentKey, column string) bool {
+	return slices.ContainsFunc(table.ColumnsRemoved, func(field schemamodel.Field) bool {
+		return !k.sameColumn(field.Name, column) && k.lists(key.columns, field.Name)
+	})
+}
+
+// columnRemovals answers the columns table drops in the order the plan drops them: an
+// AUTO_INCREMENT column whose statement drops a key goes ahead of the others, which that key
+// can list, and the others keep their order.
+func (k autoIncrementKeys) columnRemovals(table *difftypes.TableDiff) difftypes.ColumnChanges {
+	first := func(field schemamodel.Field) bool { return len(k.lost[k.key(table.TableName, field.Name)]) > 0 }
+	return slices.Concat(
+		slices.DeleteFunc(slices.Clone(table.ColumnsRemoved), func(field schemamodel.Field) bool { return !first(field) }),
+		slices.DeleteFunc(slices.Clone(table.ColumnsRemoved), first),
+	)
+}
+
+// columnChanges answers the column changes of table in the order the plan writes them: the
+// ones ahead of the columns it adds, and the ones after them. A column gives AUTO_INCREMENT up
+// before another one takes it, and takes it after the other columns of its key have changed. A
+// change goes ahead of the added columns only where one of them needs it: an added column that
+// takes the counter or the primary key from a column of the table, or whose key lists a column
+// that changes.
+func (k autoIncrementKeys) columnChanges(table *difftypes.TableDiff) (ahead, after []difftypes.ColumnDiff) {
+	takes := slices.ContainsFunc(table.ColumnsAdded, func(field schemamodel.Field) bool { return field.AutoInc || field.Primary })
+	var stops, others, starts []difftypes.ColumnDiff
+	for _, column := range table.ColumnsModified {
+		switch {
+		case takes && stopsCounting(column) || k.addedKeyLists(table, column.ColumnName):
+			ahead = append(ahead, column)
+		case stopsCounting(column):
+			stops = append(stops, column)
+		case startsCounting(column):
+			starts = append(starts, column)
+		default:
+			others = append(others, column)
+		}
+	}
+	return ahead, slices.Concat(stops, others, starts)
+}
+
+// addedKeyLists reports a column in the key a column table adds takes.
+func (k autoIncrementKeys) addedKeyLists(table *difftypes.TableDiff, column string) bool {
+	return slices.ContainsFunc(table.ColumnsAdded, func(field schemamodel.Field) bool {
+		return k.lists(k.gained[k.key(table.TableName, field.Name)].columns, column)
+	})
 }
 
 func (k autoIncrementKeys) sameKeyName(a, b string) bool {
@@ -249,18 +525,39 @@ func (k autoIncrementKeys) gainsAKey(table *difftypes.TableDiff) bool {
 	})
 }
 
-// writes reports an index one of these statements holds.
-func (k autoIncrementKeys) writes(ref difftypes.IndexRef) bool {
-	_, ok := k.written[ref]
+// adds reports a key one of these statements adds.
+func (k autoIncrementKeys) adds(ref difftypes.IndexRef) bool {
+	_, ok := k.added[k.identity(ref)]
 	return ok
+}
+
+// drops reports a key one of these statements drops.
+func (k autoIncrementKeys) drops(ref difftypes.IndexRef) bool {
+	_, ok := k.dropped[k.identity(ref)]
+	return ok
+}
+
+func (k autoIncrementKeys) dropsConstraint(info difftypes.ConstraintRemovalInfo) bool {
+	return strings.EqualFold(info.Type, "UNIQUE") && k.drops(difftypes.IndexRef{Name: info.Name, TableName: info.TableName})
+}
+
+// droppedConstraints keys the UNIQUE constraints of diff these statements drop, which the
+// constraint removals leave out.
+func (k autoIncrementKeys) droppedConstraints(diff *difftypes.SchemaDiff) map[constraintHostKey]struct{} {
+	dropped := make(map[constraintHostKey]struct{})
+	for _, info := range diff.ConstraintsRemoved {
+		if k.dropsConstraint(info) {
+			dropped[constraintscope.Identity(k.semantics, info.TableName, info.Name)] = struct{}{}
+		}
+	}
+	return dropped
 }
 
 // withoutAutoIncrementKeys is the constraint additions of diff but the UNIQUE constraints a
 // column's statement wrote already, each marked as handled in state.
-func (p *Planner) withoutAutoIncrementKeys(diff *difftypes.SchemaDiff, state constraintPlanState) difftypes.ConstraintAdditions {
-	keys := p.autoIncrementKeysOf(diff)
+func (k autoIncrementKeys) withoutAutoIncrementKeys(diff *difftypes.SchemaDiff, state constraintPlanState) difftypes.ConstraintAdditions {
 	return slices.DeleteFunc(slices.Clone(diff.ConstraintsAdded), func(add difftypes.ConstraintAdditionInfo) bool {
-		_, written := keys.added[constraintscope.Identity(keys.semantics, add.TableName, add.Name)]
+		written := strings.EqualFold(add.Type, "UNIQUE") && k.adds(difftypes.IndexRef{Name: add.Name, TableName: add.TableName})
 		if written {
 			state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
 		}
@@ -290,20 +587,10 @@ func (k autoIncrementKeys) addToNewTable(table *ast.CreateTableNode, creation di
 	}
 }
 
-// droppedWith is the drops a statement dropping column has to hold.
-func (k autoIncrementKeys) droppedWith(table, column string) []ast.AlterOperation {
-	names := k.lost[k.key(table, column)]
-	operations := make([]ast.AlterOperation, 0, len(names))
-	for _, name := range names {
-		operations = append(operations, dropKeyOperation(name))
-	}
-	return operations
-}
-
-// dropKeyOperation is the clause that drops the key called name. A plain index is dropped as a
-// unique key's is: DROP INDEX, in a clause.
-func dropKeyOperation(name string) ast.AlterOperation {
-	return &ast.DropConstraintOperation{ConstraintName: name, Unique: true}
+// droppedWith is the drops the statement over column has to hold. Each counts as dropped in
+// taken, so an addition that takes over from one leaves it out.
+func (k autoIncrementKeys) droppedWith(table, column string, taken *takeoverLedger) []ast.AlterOperation {
+	return taken.drops(refsOf(k.lost[k.key(table, column)]))
 }
 
 func indexOfChange(change difftypes.IndexChange) *ast.IndexNode {
@@ -324,12 +611,23 @@ func firstColumnOfIndex(index schemamodel.Index) string {
 	return ""
 }
 
+func columnsOfIndex(index schemamodel.Index) []string {
+	if len(index.Parts) == 0 {
+		return index.Fields
+	}
+	columns := make([]string, 0, len(index.Parts))
+	for _, part := range index.Parts {
+		columns = append(columns, part.Name)
+	}
+	return columns
+}
+
 // primaryKeyStartsWith reports a PRIMARY KEY among constraints that is the key of column. One
 // that lists the column behind another is not: `PRIMARY KEY (id, seq)` over an AUTO_INCREMENT
 // seq answers 1075 on MySQL 8.4 and MariaDB 11.8.
 func (k autoIncrementKeys) primaryKeyStartsWith(constraints []schemamodel.Constraint, column string) bool {
 	return slices.ContainsFunc(constraints, func(constraint schemamodel.Constraint) bool {
-		return isPrimaryKeyConstraint(constraint) && len(constraint.Columns) > 0 && k.sameColumn(constraint.Columns[0], column)
+		return isPrimaryKeyConstraint(constraint) && k.startsWith(constraint.Columns, column)
 	})
 }
 

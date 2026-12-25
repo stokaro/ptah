@@ -266,11 +266,26 @@ SQL:
   ALTER TABLE `t` ADD COLUMN `seq` int NOT NULL AUTO_INCREMENT, ADD CONSTRAINT `t_seq` UNIQUE (`seq`);
   ```
 
-  A column that goes drops its keys in its own statement. MariaDB refuses to drop a
-  column that a key over two columns lists (`ERROR 1072`). A column that stops
-  counting does so before its `UNIQUE` key goes, or in the same statement. Where
-  several keys start with the column, one of them shares the statement and the
-  others follow.
+  The column needs one key at a time. Where several added keys start with it, one of
+  them shares the statement and the others follow. A column that has a key already,
+  such as the primary key, starts counting alone, and each added key keeps a statement
+  of its own after the column changes.
+
+  A column that goes or stops counting keeps a key until that statement. The statement
+  drops the last key with the column, and the plan drops the other keys before or after
+  it. Where the last key lists another column that the plan changes or drops, the
+  column can stop counting first. MySQL refuses a `TEXT` column in a key without a
+  length (`ERROR 1170`), and MariaDB refuses to drop a column that a key over two
+  columns lists (`ERROR 1072`):
+
+  ```sql
+  ALTER TABLE `t` DROP INDEX `u`, MODIFY COLUMN `seq` int NOT NULL;
+  ALTER TABLE `t` MODIFY COLUMN `w` TEXT;
+  ALTER TABLE `t` DROP COLUMN `seq`;
+  ```
+
+  A table has one `AUTO_INCREMENT` column. When another column takes it over, the old
+  one gives it up first.
 - `KEY_BLOCK_SIZE [=] n` on a secondary, unique or primary index is retained
   by MariaDB. MySQL retains it only on a table with `ROW_FORMAT=COMPRESSED`.
   Ptah reads the hint from `SHOW CREATE TABLE` and compares it where the

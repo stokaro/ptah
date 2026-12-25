@@ -133,6 +133,38 @@ func TestExcludeSelectorNamingAColumnSequenceIsMatched(t *testing.T) {
 	c.Assert(desired.Unmatched, qt.HasLen, 0)
 }
 
+// TestExcludeDatabase_MarksAColumnWhoseSequenceASelectorNames keeps the column of an excluded
+// sequence and says on it that the sequence is out of the run, so a comparison leaves the
+// sequence's type alone. The schema handed in stays as it was.
+func TestExcludeDatabase_MarksAColumnWhoseSequenceASelectorNames(t *testing.T) {
+	tests := []struct {
+		name     string
+		selector string
+		want     []bool
+	}{
+		{name: "the sequence of the column", selector: "public.items_id_seq[type=sequence]", want: []bool{true, false}},
+		{name: "another sequence", selector: "public.other_id_seq[type=sequence]", want: []bool{false, false}},
+		{name: "another table", selector: "public.other[type=table]", want: []bool{false, false}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := columnSequenceDatabase()
+
+			filtered, err := atlasfilter.ExcludeDatabaseWithDefaultSchema(ownerSelections(), database, []string{test.selector}, "public")
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(filtered.Tables[0].Name, qt.Equals, "items")
+			var marks []bool
+			for _, column := range filtered.Tables[0].Columns {
+				marks = append(marks, column.OwnedSequenceExcluded)
+			}
+			c.Assert(marks, qt.DeepEquals, test.want)
+			c.Assert(database, qt.DeepEquals, columnSequenceDatabase())
+		})
+	}
+}
+
 // TestExclude_StandaloneSequenceLeavesWithItsOwner excludes the table a
 // standalone sequence is OWNED BY. The include side keeps such a sequence with
 // its table, so the exclusion takes it with its table too, and the grant on it

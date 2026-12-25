@@ -5,7 +5,6 @@ package integration_test
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -143,6 +142,71 @@ func TestSerialSequenceTypeE2E_RowsPastTheOldLimit(t *testing.T) {
 	c.Assert(catalogReadBack(c, database, []string{"SELECT id || n FROM app.t"}), qt.DeepEquals, [][]string{{"2147483647a", "2147483648b"}})
 }
 
+// TestSerialSequenceTypeE2E_DeclaredByAnotherDatabase takes the schema from a database. A column
+// created from it gets a sequence of the column's type, whatever type the source database's own
+// sequence was left with, and a database with the same leftover as the source compares equal.
+func TestSerialSequenceTypeE2E_DeclaredByAnotherDatabase(t *testing.T) {
+	const healthy = "CREATE TABLE t (id bigserial PRIMARY KEY, n text);"
+	const leftBehind = "CREATE TABLE t (id serial PRIMARY KEY, n text); ALTER TABLE t ALTER COLUMN id TYPE bigint;"
+	tests := []struct {
+		name   string
+		source string
+		target string
+		after  string
+	}{
+		{name: "an empty database", source: leftBehind, target: "SELECT 1;", after: "bigint over bigint to 9223372036854775807 at none"},
+		{name: "a healthy sequence", source: leftBehind, target: healthy, after: "bigint over bigint to 9223372036854775807 at none"},
+		{name: "a sequence left behind as in the source", source: leftBehind, target: leftBehind, after: "bigint over integer to 2147483647 at none"},
+		{name: "a sequence left behind only in the target", source: healthy, target: leftBehind, after: "bigint over bigint to 9223372036854775807 at none"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			source := serialSequenceDatabase(c, test.source)
+			target := serialSequenceDatabase(c, test.target)
+			apply := []string{"schema", "apply", "--db-url", target, "--to", source, "--auto-approve"}
+
+			_, diagnostics, err := runPtahSplitStreams(c.Context(), apply)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", diagnostics))
+			c.Assert(catalogReadBack(c, target, []string{serialSequenceRead}), qt.DeepEquals, [][]string{{test.after}})
+			again, diagnostics, err := runPtahSplitStreams(c.Context(), apply)
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", diagnostics))
+			c.Assert(again, qt.Equals, "Schema is synced, no changes to be made.\n")
+		})
+	}
+}
+
+// TestSerialSequenceTypeE2E_ExcludedSequence excludes the sequence by name. The column stays in
+// the run and the sequence does not, so it keeps its type whatever the column does.
+func TestSerialSequenceTypeE2E_ExcludedSequence(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup string
+	}{
+		{name: "left behind", setup: "CREATE TABLE t (id serial PRIMARY KEY, n text); ALTER TABLE t ALTER COLUMN id TYPE bigint;"},
+		{name: "SERIAL to BIGSERIAL", setup: "CREATE TABLE t (id serial PRIMARY KEY, n text);"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := serialSequenceDatabase(c, test.setup)
+			schema := serialSequenceSchema(c, "CREATE TABLE t (id bigserial PRIMARY KEY, n text);")
+			apply := []string{
+				"schema", "apply", "--db-url", database, "--schema-file", schema, "--exclude", "public.t_id_seq[type=sequence]", "--auto-approve",
+			}
+
+			_, diagnostics, err := runPtahSplitStreams(c.Context(), apply)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", diagnostics))
+			c.Assert(catalogReadBack(c, database, []string{serialSequenceRead}), qt.DeepEquals, [][]string{{"bigint over integer to 2147483647 at none"}})
+			again, diagnostics, err := runPtahSplitStreams(c.Context(), apply)
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", diagnostics))
+			c.Assert(again, qt.Equals, "Schema is synced, no changes to be made.\n")
+		})
+	}
+}
+
 // TestSerialSequenceTypeE2E_FailurePath declares a narrower type than the sequence can take. The
 // server refuses the sequence's change, which goes ahead of the column's, and the table and its
 // sequence stay as they were.
@@ -181,7 +245,7 @@ func TestSerialSequenceTypeE2E_FailurePath(t *testing.T) {
 			})
 
 			c.Assert(err, qt.IsNotNil)
-			c.Assert(strings.Contains(err.Error(), test.wantErr), qt.IsTrue, qt.Commentf("%s", err))
+			c.Assert(err.Error(), qt.Contains, test.wantErr)
 			c.Assert(catalogReadBack(c, database, []string{serialSequenceRead}), qt.DeepEquals, [][]string{{test.held}})
 		})
 	}

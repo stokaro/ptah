@@ -175,3 +175,88 @@ func TestCompatMigrateDiffE2E_AnAutoIncrementColumnAndItsUniqueKey(t *testing.T)
 		},
 	})
 }
+
+// TestCompatMigrateDiffE2E_AnAutoIncrementColumnBesideItsNeighbors changes the column and its key
+// together with what the key touches: another column it lists, another key under its name, the
+// primary key, and the column that takes AUTO_INCREMENT over.
+func TestCompatMigrateDiffE2E_AnAutoIncrementColumnBesideItsNeighbors(t *testing.T) {
+	autoIncrementKeyBothWays(t, []autoIncrementKeyCase{
+		{
+			name: "a key over a column that changes, beside the primary key",
+			from: "CREATE TABLE t (w varchar(20), seq int NOT NULL AUTO_INCREMENT PRIMARY KEY, k int, x int, UNIQUE KEY u (seq, w));\n",
+			seed: "INSERT INTO t (w, k) VALUES ('a', 1), ('b', 2);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (w text, seq int NOT NULL PRIMARY KEY, k int);\n",
+		},
+		{
+			name: "a table gaining the column with a key over a column that changes",
+			from: "CREATE TABLE t (k int PRIMARY KEY, w text);\n",
+			seed: "INSERT INTO t VALUES (1, 'a'), (2, 'b');\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY, w varchar(20), seq int NOT NULL AUTO_INCREMENT, UNIQUE KEY u (seq, w));\n",
+		},
+		{
+			name: "a table losing the column, its primary key and another column of its key",
+			from: "CREATE TABLE t (w int, seq int NOT NULL AUTO_INCREMENT PRIMARY KEY, k int NOT NULL, UNIQUE KEY u (seq, w));\n",
+			seed: "INSERT INTO t (w, k) VALUES (1, 1), (2, 2);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int NOT NULL PRIMARY KEY);\n",
+		},
+		{
+			name: "a table losing the column and another column of its key",
+			from: "CREATE TABLE t (k int PRIMARY KEY, w varchar(20), seq int NOT NULL AUTO_INCREMENT, UNIQUE KEY u (seq, w));\n",
+			seed: "INSERT INTO t (k, w) VALUES (1, 'a'), (2, 'b');\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY);\n",
+		},
+		{
+			name: "a table losing the column out of its primary key, and another column of its key",
+			from: "CREATE TABLE t (k int, w varchar(20), seq int NOT NULL AUTO_INCREMENT, PRIMARY KEY (k, seq), UNIQUE KEY u (seq, w));\n",
+			seed: "INSERT INTO t (k, w) VALUES (1, 'a'), (2, 'b');\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY);\n",
+		},
+		{
+			name: "a unique key of a plain column becoming the plain key of a counter",
+			from: "CREATE TABLE t (k int PRIMARY KEY, seq int, UNIQUE KEY sq (seq));\n",
+			seed: "INSERT INTO t VALUES (1, 1), (2, 2);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY, seq int NOT NULL AUTO_INCREMENT, KEY sq (seq));\n",
+		},
+		{
+			name: "a table losing the column while its key keeps the other one",
+			from: "CREATE TABLE t (k int PRIMARY KEY, w int, seq int NOT NULL AUTO_INCREMENT, KEY sq (seq, w));\n",
+			seed: "INSERT INTO t (k, w) VALUES (1, 1), (2, 2);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY, w int, KEY sq (w));\n",
+		},
+		{
+			name: "a column giving AUTO_INCREMENT up while its unique key becomes a plain one",
+			from: "CREATE TABLE t (k int PRIMARY KEY, seq int NOT NULL AUTO_INCREMENT, UNIQUE KEY sq (seq));\n",
+			seed: "INSERT INTO t (k) VALUES (1), (2);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY, seq int NOT NULL, KEY sq (seq));\n",
+		},
+		{
+			name: "a table losing the column and a key over two columns under its name",
+			from: "CREATE TABLE t (k int PRIMARY KEY, seq int NOT NULL AUTO_INCREMENT, UNIQUE KEY seq (seq, k), UNIQUE KEY other (seq));\n",
+			seed: "INSERT INTO t (k) VALUES (1), (2);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY);\n",
+		},
+		{
+			name: "the primary key and AUTO_INCREMENT moving to a column of the table",
+			from: "CREATE TABLE t (k int, b int NOT NULL AUTO_INCREMENT PRIMARY KEY, a int NOT NULL);\n",
+			seed: "INSERT INTO t (k, a) VALUES (1, 1), (2, 2);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int, b int NOT NULL, a int NOT NULL AUTO_INCREMENT PRIMARY KEY);\n",
+		},
+		{
+			name: "AUTO_INCREMENT moving to an added column while the old one goes",
+			from: "CREATE TABLE t (k int PRIMARY KEY, a int NOT NULL AUTO_INCREMENT, UNIQUE KEY u (a));\n",
+			seed: "INSERT INTO t (k) VALUES (1), (2);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY, b int NOT NULL AUTO_INCREMENT, UNIQUE KEY u (b));\n",
+		},
+	})
+}

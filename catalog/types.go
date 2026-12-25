@@ -1057,6 +1057,11 @@ type Column struct {
 	// column, and for a reader that does not report the type. The PostgreSQL
 	// reader reports it; other readers leave it empty.
 	OwnedSequenceType string `json:"owned_sequence_type,omitempty"`
+	// OwnedSequenceExcluded reports that an exclude selector names
+	// [Column.OwnedSequence] itself, with the column still described. A
+	// comparison then leaves the sequence's type alone, whatever the column
+	// changes to. It is a fact about the selection, never serialized.
+	OwnedSequenceExcluded bool `json:"-"`
 
 	// DefaultSequenceSchema and DefaultSequence name the sequence the
 	// column's default draws from, as the catalog links the two rather than
