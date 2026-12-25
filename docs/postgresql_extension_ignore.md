@@ -39,7 +39,8 @@ ignore_extensions:
 Both add to the defaults rather than replacing them, which matches
 `WithAdditionalIgnoredExtensions` below; `plpgsql` stays ignored either way. A
 flag on the command line wins over the file, and `PTAH_IGNORE_EXTENSION` binds
-the flag as it does every other native flag.
+the flag as it does every other native flag. `ptah schema apply` refuses an
+empty value of the variable, which read as unset could drop an extension.
 
 Every native command that compares a schema with a database and reads
 `ptah.yaml` reads the key. Besides the commands above, these are

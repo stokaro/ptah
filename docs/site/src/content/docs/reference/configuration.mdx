@@ -118,7 +118,7 @@ blank fields.
 
 | Command | Variables | Leaving the flag out |
 | --- | --- | --- |
-| `ptah schema apply` | `PTAH_EXCLUDE`, `PTAH_INCLUDE`, `PTAH_PROTECTED_TABLE` | Excludes nothing, includes every object, protects no table |
+| `ptah schema apply` | `PTAH_EXCLUDE`, `PTAH_INCLUDE`, `PTAH_PROTECTED_TABLE`, `PTAH_IGNORE_EXTENSION` | Excludes nothing, includes every object, protects no table, ignores only the project file's and the default extensions |
 | `ptah migrations generate` | `PTAH_EXCLUDE`, `PTAH_INCLUDE` | Excludes nothing, includes every object |
 | `ptah migrations data`, `ptah seed` | `PTAH_PROTECTED_TABLE` | Protects no table |
 | `ptah migrations up` | `PTAH_LIMIT`, `PTAH_TO_VERSION` | Applies every pending migration |

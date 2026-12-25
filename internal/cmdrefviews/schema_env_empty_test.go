@@ -94,6 +94,7 @@ var writeVariableRefusals = []string{
 	"ptah migrations up --limit",
 	"ptah migrations up --to-version",
 	"ptah schema apply --exclude",
+	"ptah schema apply --ignore-extension",
 	"ptah schema apply --include",
 	"ptah schema apply --protected-table",
 	"ptah seed --protected-table",

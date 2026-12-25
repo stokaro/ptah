@@ -276,6 +276,7 @@ cannot be combined with --edit.`,
 	dbcli.RefuseEmptyListEnv(flags, applyIncludeFlag, dbcli.OmittedInclude)
 	dbcli.RefuseEmptyListEnv(flags, applyExcludeFlag, dbcli.OmittedExclude)
 	dbcli.RefuseEmptyListEnv(flags, applyProtectedTableFlag, dbcli.OmittedProtectedTable)
+	dbcli.RefuseEmptyListEnv(flags, dbcli.IgnoreExtensionFlagName, dbcli.OmittedIgnoreExtension)
 	flags.StringVar(&opts.planPath, applyPlanFlag, "", "Pre-approved plan file saved by `ptah schema plan`; executed after fingerprint verification")
 	flags.BoolVar(&opts.requireApproval, applyRequireApprovalFlag, false,
 		"Refuse to execute a --plan that does not carry a verified approval")

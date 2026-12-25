@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/envbinding"
 )
 
 // TestSchemaDiffIgnoresExtensions_HappyPath compares a schema file that holds
@@ -74,4 +76,30 @@ func TestSchemaApplyPlanRefusesIgnoreExtension_FailurePath(t *testing.T) {
 		"--plan", "plan.json", "--ignore-extension", "pg_trgm")
 
 	c.Assert(err, qt.ErrorMatches, "ptah schema apply --plan cannot be combined with --ignore-extension: .*")
+}
+
+// An empty PTAH_IGNORE_EXTENSION, read as unset, would let schema apply run the
+// DROP a name in it keeps out, so the variable is refused as PTAH_EXCLUDE is.
+func TestSchemaApplyRefusesEmptyIgnoreExtensionVariable_FailurePath(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+	}{
+		{name: "empty", value: ""},
+		{name: "only separators", value: " , "},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Setenv("PTAH_IGNORE_EXTENSION", test.value)
+			dir := c.TempDir()
+			desired := writeSchemaSQLFile(c, dir, "s.sql", "CREATE TABLE t (id integer PRIMARY KEY);\n")
+
+			_, _, err := runApplyThroughRoot("--db-url", "sqlite://"+filepath.Join(dir, "target.db"),
+				"--schema-file", desired, "--dry-run")
+
+			c.Assert(err, qt.ErrorIs, envbinding.ErrEmptyValue)
+		})
+	}
 }
