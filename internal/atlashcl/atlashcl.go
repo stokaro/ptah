@@ -79,6 +79,13 @@ type Options struct {
 	// different files: it calls [AttachTableSettings] once all are read.
 	DeferTableSettings func(TableSetting)
 
+	// SchemaNames are the names the `schema` blocks of the other documents
+	// of the load give their labels, for a reference to a block one of them
+	// declares; [DeclaredSchemaNames] reads them. The document's own blocks
+	// decide over them, and a reference the other documents answer two ways
+	// is refused.
+	SchemaNames SchemaNames
+
 	// Vars supplies values for the file's `variable` blocks, spelled the way
 	// `--var` spells them: one entry per flag occurrence, each entry a
 	// comma-separated list of name=value assignments.
@@ -187,6 +194,7 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 		recordIgnored:   opts.RecordIgnored,
 		refContext:      columnRefContext(body),
 		declaredSchemas: schemaBlockNames(schemaBlocks),
+		loadSchemaNames: opts.SchemaNames,
 		vocabulary:      opts.CoverageVocabulary,
 		owners:          opts.HCL.ForDialect(cmp.Or(opts.Dialect, opts.HCL.Dialect())),
 		dialect:         cmp.Or(opts.Dialect, opts.HCL.Dialect()),
@@ -200,13 +208,6 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 	if err := classifyProjectFile(body, filename); err != nil {
 		return nil, err
 	}
-	// After the project-file verdict, so a document that is not a schema file at
-	// all never contributes a schema block to a caller's count.
-	if opts.RecordSchemaBlock != nil {
-		for _, block := range schemaBlocks {
-			opts.RecordSchemaBlock(block)
-		}
-	}
 	// The evaluation context is built from the file's own variable and locals
 	// blocks, so it has to exist before any attribute is read -- including the
 	// sql() arguments the next guard evaluates.
@@ -215,6 +216,12 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 		return nil, err
 	}
 	p.ctx = evalCtx
+	// Before the walk and the record below: a schema block's `name` is what
+	// every reference to its label resolves to.
+	p.ownSchemaNames = p.collectSchemaNames(body)
+	// After the project-file verdict, so a document that is not a schema file at
+	// all never contributes a schema block to a caller's count.
+	p.recordSchemaBlocks(schemaBlocks, opts.RecordSchemaBlock)
 	// Refuse malformed sql() calls before the body walk, not during it. Every
 	// value helper below falls back to an attribute's source text when the
 	// expression will not evaluate, so a call this guard let through would be
@@ -240,6 +247,9 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 	// one call. That binary prints one (stokaro/ptah#1627).
 	if err := p.walk(body); err != nil {
 		return nil, err
+	}
+	if p.schemaRefErr != nil {
+		return nil, p.schemaRefErr
 	}
 	// After the walk, because a reference may name a block declared further
 	// down the file, and before Finalize, which reads schemas off the same
@@ -418,6 +428,13 @@ type parser struct {
 	// blocks, collected before the walk so a dropped body can name one that is
 	// declared further down -- see droppedSchemaRoot.
 	declaredSchemas []string
+	// ownSchemaNames are the names this document's `schema` blocks give their
+	// labels, and loadSchemaNames those of the other documents of the load;
+	// see [parser.schemaName].
+	ownSchemaNames  SchemaNames
+	loadSchemaNames SchemaNames
+	// schemaRefErr is the first reference the load answers two ways.
+	schemaRefErr error
 	// pendingForeignRefs holds the foreign key targets that can only be read
 	// once every table block is known; see [parser.resolveDocumentTableRefs].
 	pendingForeignRefs []pendingForeignRef
@@ -579,8 +596,18 @@ func (p *parser) parseSchema(block *hclsyntax.Block) error {
 	if err := p.rejectUnsupportedSchemaBody(block); err != nil {
 		return err
 	}
+	name, err := p.schemaBlockName(block)
+	if err != nil {
+		return err
+	}
+	// Two blocks of one label naming two schemas leave every reference to the
+	// label meaning either.
+	if first := p.schemaName(block.Labels[0]); first != name {
+		return p.blockError(block, "schema %q names %q here and %q in an earlier block of the same label",
+			block.Labels[0], name, first)
+	}
 	p.db.Schemas = append(p.db.Schemas, schemamodel.Schema{
-		Name:    block.Labels[0],
+		Name:    name,
 		Comment: p.optionalString(block.Body.Attributes["comment"]),
 		Charset: p.optionalString(block.Body.Attributes["charset"]),
 		Collate: p.optionalString(block.Body.Attributes["collate"]),
@@ -602,19 +629,23 @@ func (p *parser) parseSchema(block *hclsyntax.Block) error {
 // A schema label that contradicts an explicit `schema =` attribute is an error
 // rather than a precedence question, which is the rule `table` already applies.
 func (p *parser) enumLabels(block *hclsyntax.Block) (tableLabels, error) {
-	schemaAttr := p.optionalRefName(block.Body.Attributes["schema"])
+	schemaAttr, err := p.schemaAttrName(block)
+	if err != nil {
+		return tableLabels{}, err
+	}
 	switch len(block.Labels) {
 	case 1:
 		return tableLabels{schema: schemaAttr, name: block.Labels[0]}, nil
 	case 2:
-		if schemaAttr != "" && schemaAttr != block.Labels[0] {
+		schema, agreed := p.labelSchema(block.Labels[0], schemaAttr)
+		if !agreed {
 			return tableLabels{}, p.blockError(
 				block,
 				"enum %q schema label conflicts with schema attribute %q",
 				block.Labels[1], schemaAttr,
 			)
 		}
-		return tableLabels{schema: block.Labels[0], name: block.Labels[1]}, nil
+		return tableLabels{schema: schema, name: block.Labels[1]}, nil
 	default:
 		return tableLabels{}, p.blockError(block, "enum block requires one or two labels")
 	}
@@ -758,15 +789,19 @@ type tableLabels struct {
 }
 
 func (p *parser) tableLabels(block *hclsyntax.Block) (tableLabels, error) {
-	schemaAttr := p.optionalRefName(block.Body.Attributes["schema"])
+	schemaAttr, err := p.schemaAttrName(block)
+	if err != nil {
+		return tableLabels{}, err
+	}
 	switch len(block.Labels) {
 	case 1:
 		return tableLabels{schema: schemaAttr, name: block.Labels[0]}, nil
 	case 2:
-		if schemaAttr != "" && schemaAttr != block.Labels[0] {
+		schema, agreed := p.labelSchema(block.Labels[0], schemaAttr)
+		if !agreed {
 			return tableLabels{}, p.blockError(block, "table %q schema label conflicts with schema attribute %q", block.Labels[1], schemaAttr)
 		}
-		return tableLabels{schema: block.Labels[0], name: block.Labels[1]}, nil
+		return tableLabels{schema: schema, name: block.Labels[1]}, nil
 	default:
 		return tableLabels{}, p.blockError(block, "table block requires one or two labels")
 	}
@@ -2097,9 +2132,10 @@ func (p *parser) rejectUnsupportedSchemaBody(block *hclsyntax.Block) error {
 		return err
 	}
 	return p.rejectUnsupportedAttrs(block, map[string]bool{
-		"comment": true,
-		"charset": true,
-		"collate": true,
+		schemaNameAttr: true,
+		"comment":      true,
+		"charset":      true,
+		"collate":      true,
 	}, "schema")
 }
 
@@ -2429,7 +2465,7 @@ func (p *parser) checkTableQualifier(block *hclsyntax.Block, labels tableLabels)
 	if strings.TrimSpace(qualifier) == "" {
 		return p.blockError(block, "table %q qualifier names nothing", labels.name)
 	}
-	if qualifier == labels.schema {
+	if qualifier == labels.schema || p.schemaName(qualifier) == labels.schema {
 		return nil
 	}
 	return p.blockError(block,
@@ -2466,14 +2502,26 @@ func (p *parser) setDefault(field *schemamodel.Field, attr *hclsyntax.Attribute)
 	field.DefaultSet = true
 }
 
-func (p *parser) optionalRefName(attr *hclsyntax.Attribute) string {
+// schemaAttrName reads a block's `schema` attribute into the name of the
+// schema it refers to, empty where the block writes none. A `schema.` reference
+// resolves to the name its block gives; anything else is a name as written,
+// with variables, locals and templates evaluated.
+func (p *parser) schemaAttrName(block *hclsyntax.Block) (string, error) {
+	attr := block.Body.Attributes["schema"]
 	if attr == nil {
-		return ""
+		return "", nil
 	}
 	if value, ok := p.sqlRawExprValue(attr.Expr); ok {
-		return value
+		return p.writtenSchemaName(block, value)
 	}
-	return refName(p.rawExpr(attr))
+	name, reference := refName(p.rawExpr(attr))
+	if reference {
+		return p.schemaName(name), nil
+	}
+	if text, ok := p.evaluatedText(attr.Expr); ok {
+		name = text
+	}
+	return p.writtenSchemaName(block, name)
 }
 
 // typeAttrString reads an attribute whose value names a type, resolving a
@@ -2736,6 +2784,10 @@ func (p *parser) typeReferenceName(raw string) (string, bool) {
 	if !found || !p.declaresType(block) {
 		return "", false
 	}
+	// A type named with its schema names that schema's block.
+	if schema, typeName, qualified := strings.Cut(name, "."); qualified {
+		name = p.schemaName(schema) + "." + typeName
+	}
 	return name, true
 }
 
@@ -2919,20 +2971,23 @@ func earliestError(walkErr, ownerErr error) error {
 	return ownerErr
 }
 
-func refName(raw string) string {
+// refName reads the label of a `schema.<label>` reference from a `schema`
+// attribute's source text. It reports false for text that is no reference,
+// returning the name the text writes.
+func refName(raw string) (name string, reference bool) {
 	raw = strings.TrimSpace(raw)
 	if unquoted, err := strconv.Unquote(raw); err == nil {
-		return unquoted
+		return unquoted, false
 	}
-	if name, ok := traversalObjectRefName(raw, "schema"); ok {
+	if name, ok := traversalObjectRefName(raw, schemaBlockType); ok {
 		if ref, parsed := tableref.Parse(name); parsed && !ref.Qualified {
-			return ref.Name
+			return ref.Name, true
 		}
 	}
-	if suffix, ok := strings.CutPrefix(raw, "schema."); ok {
-		return suffix
+	if suffix, ok := strings.CutPrefix(raw, schemaBlockType+"."); ok {
+		return suffix, true
 	}
-	return raw
+	return raw, false
 }
 
 func normalizeIdentityGeneration(value string) string {

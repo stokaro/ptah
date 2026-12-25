@@ -75,7 +75,8 @@ func (p *parser) tableColumnFromExprAt(expr hclsyntax.Expression, depth int) (ta
 		if p.dynamicIteratorRoot(traversal.RootName()) {
 			return "", p.evaluatedColumnName(expr)
 		}
-		return tableColumnFromTraversal(traversal)
+		table, column = tableColumnFromTraversal(traversal)
+		return p.refSchema("table", table), column
 	}
 	// The quoted-string spelling, `column = "n"`. It is read from source text
 	// rather than evaluated so that this change is about WHICH expressions can be

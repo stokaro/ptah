@@ -202,6 +202,12 @@ type Options struct {
 	RequestedSchemas   []string
 	UnrequestedSchemas UnrequestedSchemaPolicy
 
+	// SchemaNames are the names the `schema` blocks of the load's HCL documents
+	// give their labels; see [DeclaredSchemaNames]. A load that reads several
+	// documents fills it in, and a caller that loads them one at a time passes
+	// the names of all of them to each load.
+	SchemaNames atlashcl.SchemaNames
+
 	// collect gathers the top-level `schema` blocks of every HCL file one load
 	// reached, so the [Options.SchemaScope] gate counts the whole desired state
 	// -- a directory of HCL files, or several --to files -- rather than one file
@@ -423,6 +429,9 @@ func LoadPath(ctx context.Context, path string, opts Options) (*schemamodel.Data
 		resolved, isDir, err := statSchemaPath(path)
 		if err != nil {
 			return nil, err
+		}
+		if isDir && opts.SchemaNames == nil {
+			opts.SchemaNames = DeclaredSchemaNames([]Source{{URL: resolved}}, opts)
 		}
 		if isDir {
 			return loadSchemaDir(ctx, resolved, opts)
@@ -697,6 +706,7 @@ func parseSchemaFile(ctx context.Context, resolved string, opts Options) (*schem
 			RecordIgnored:      ignoredNameReporter(ctx, opts.ReportIgnored),
 			RecordSchemaBlock:  opts.recordSchemaBlock(),
 			DeferTableSettings: opts.deferTableSettings,
+			SchemaNames:        opts.SchemaNames,
 			Vars:               opts.Vars,
 			VarValues:          opts.VarValues,
 			CoverageVocabulary: opts.CoverageVocabulary,
@@ -952,6 +962,9 @@ func LoadSources(ctx context.Context, sources []Source, opts Options) (*schemamo
 		paths = append(paths, path)
 	}
 	return gateSchemaScope(ctx, opts, paths, func(opts Options) (*schemamodel.Database, error) {
+		if opts.SchemaNames == nil {
+			opts.SchemaNames = DeclaredSchemaNames(sources, opts)
+		}
 		if readsAsLoad(opts) {
 			return loadSourcesAsLoad(ctx, sources, opts)
 		}
