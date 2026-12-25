@@ -264,9 +264,11 @@ Every other name travels as a separate component, never as SQL text.
   refusal that names what the engine cannot hold.
 - `PrepareEmbeddingTarget` creates the generation's storage, or verifies that a
   prepared one is still complete. It is idempotent. It refuses a column that holds
-  another generation, a table it cannot prove is the generation's, and key fields
-  the engine cannot address a row by. It adopts a table without the ownership mark
+  another generation, a column that holds values in a row with no recorded
+  generation, a table it cannot prove is the generation's, and key fields the
+  engine cannot address a row by. It adopts a table without the ownership mark
   only when the table is empty and has exactly the shape a generation creates.
+  `MeasureEmbedding` reports a column refusal before anything is prepared.
 - `BuildEmbeddingIndex` builds the declared index, or rebuilds one whose build did
   not finish. It answers `NOT_DECLARED`, `ALREADY_VALID`, `BUILT` or `REBUILT`.
 - `ReadEmbeddingStructure` answers the column, its type and dimension, the index,

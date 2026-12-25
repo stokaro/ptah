@@ -204,6 +204,18 @@ func (b *Backend) Measure(
 	if measured.IndexBuildable, err = VectorIndexBuildable(ctx, b.db, spec); err != nil {
 		return embedbackend.Measurement{}, err
 	}
+	// The refusal `prepare` would give, so the plan names it first.
+	objects, err := spec.TargetObjects()
+	if err != nil {
+		return embedbackend.Measurement{}, err
+	}
+	reason, err := targetRefusal(ctx, b.db, spec, objects)
+	if err != nil {
+		return embedbackend.Measurement{}, err
+	}
+	if reason != "" {
+		measured.Refusals = append(measured.Refusals, reason)
+	}
 	return measured, nil
 }
 

@@ -193,7 +193,19 @@ the change-capture mechanism, records the snapshot boundary, and creates the run
 Idempotent. It does not install pgvector — `CREATE EXTENSION` is a database-wide
 privileged act, and the refusal names the statement to run.
 
-It refuses when the column you named already holds another generation.
+It refuses when the column you named already holds another generation, and, on
+PostgreSQL, before it changes anything, when:
+
+- a row holds a vector or a value in one of the four bookkeeping columns with no
+  recorded generation, so something other than Ptah wrote it;
+- a column of one of those names has another type, or the vector column another
+  dimension.
+
+`plan` reports the same conditions as blockers. An empty column of the right type
+is used, and a comment you wrote on it stays. `backfill` refuses a row that
+holds a vector with no recorded generation, so an application that starts writing
+into the column after `prepare` is not overwritten by it. `catchup` does not
+check this: once the backfill has finished, the column belongs to the generation.
 
 On YDB it adds the five columns with `ALTER TABLE ... ADD COLUMN`, or creates
 the generation's own table, and installs no change capture: YDB has no row

@@ -190,7 +190,7 @@ not another copy of it.
 | --- | --- | --- | --- |
 | `schema` | yes | | The schema the target table is in. |
 | `table` | yes | **yes** | The table the vectors go on. |
-| `column` | yes | **yes** | The vector column. Two generations need two columns. |
+| `column` | yes | **yes** | The vector column. Two generations need two columns, and a column that already holds vectors Ptah did not write is [refused](../commands/#prepare). |
 | `representation` | yes | **yes** | `vector`, `halfvec`, or `sparsevec` on PostgreSQL; `float` on YDB. |
 | `metric` | yes | **yes** | `cosine`, `l2`, or `inner_product`. |
 | `index_method` | yes | | `hnsw` or `ivfflat` on PostgreSQL; `vector_kmeans_tree` on YDB. Omit for no index. |
