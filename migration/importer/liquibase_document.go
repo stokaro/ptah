@@ -26,10 +26,19 @@ import (
 //
 // The first decode checks the document and discards the result. It is the one
 // that counts how far aliases expand, over the whole document; the decode of
-// [liquibaseYAMLValue] starts a decoder per collection and would not.
+// [liquibaseYAMLValue] starts a decoder per collection and would not. A second
+// document is refused, as Liquibase refuses it: the changesets in it would not be
+// read.
 func decodeLiquibaseYAML(content []byte) (any, error) {
-	var checked any
-	if err := yaml.Unmarshal(content, &checked); err != nil {
+	var checked, second any
+	decoder := yaml.NewDecoder(bytes.NewReader(content))
+	if err := decoder.Decode(&checked); err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	switch err := decoder.Decode(&second); {
+	case err == nil:
+		return nil, errors.New("the file holds a second YAML document; write every changeset into one document")
+	case !errors.Is(err, io.EOF):
 		return nil, err
 	}
 	var document liquibaseYAMLValue

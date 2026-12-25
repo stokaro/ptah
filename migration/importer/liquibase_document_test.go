@@ -81,6 +81,24 @@ func TestLiquibaseDocumentEntries_HappyPath(t *testing.T) {
 	c.Assert(migrations[1].Name, qt.Equals, "a_2")
 }
 
+// TestLiquibaseDocument_SecondDocument_FailurePath refuses the changelog as
+// Liquibase 5.0.4 does. The changesets of the second document are named nowhere else.
+func TestLiquibaseDocument_SecondDocument_FailurePath(t *testing.T) {
+	first := "databaseChangeLog:\n  - changeSet: {id: 1, author: a, changes: [{sql: SELECT 1;}]}\n---\n"
+	tests := []struct{ name, second, want string }{
+		{"with a changeset", "databaseChangeLog:\n  - changeSet: {id: 2, author: a, changes: [{sql: SELECT 2;}]}\n",
+			`.*"c\.yaml".*the file holds a second YAML document; write every changeset into one document`},
+		{"empty", "", `.*"c\.yaml".*the file holds a second YAML document; write every changeset into one document`},
+		{"unreadable", "a: [", `(?s).*"c\.yaml".*yaml: .*`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(parseLiquibaseChangelogError(c, "c.yaml", first+test.second), qt.ErrorMatches, test.want)
+		})
+	}
+}
+
 // TestLiquibaseDocumentScalars_HappyPath reads each scalar by its text in the
 // changelog. A decoder's time.Time and float64 print as something else: the
 // date as `2024-01-02 00:00:00 +0000 UTC`, the integer as 9223372036854776000.
@@ -128,6 +146,18 @@ func TestLiquibaseDocumentScalars_HappyPath(t *testing.T) {
 		{
 			name: "YAML boolean", file: "c.yaml", content: yamlColumn("type: boolean, defaultValueBoolean: True"),
 			wantUp: "CREATE TABLE \"t\" (\n  \"c\" boolean DEFAULT true\n);",
+		},
+		{
+			name: "YAML boolean in a text", file: "c.yaml", content: yamlColumn("type: varchar(9), defaultValue: TRUE"),
+			wantUp: "CREATE TABLE \"t\" (\n  \"c\" varchar(9) DEFAULT 'true'\n);",
+		},
+		{
+			name: "YAML decimal with separators in a text", file: "c.yaml", content: yamlColumn("type: varchar(9), defaultValue: 1_000.5"),
+			wantUp: "CREATE TABLE \"t\" (\n  \"c\" varchar(9) DEFAULT '1000.5'\n);",
+		},
+		{
+			name: "YAML binary", file: "c.yaml", content: yamlColumn("type: varchar(9), defaultValue: !!binary YWJj"),
+			wantUp: "CREATE TABLE \"t\" (\n  \"c\" varchar(9) DEFAULT 'abc'\n);",
 		},
 		{
 			name: "JSON integer above 2^53", file: "c.json", content: jsonColumn(`"type": "bigint", "defaultValueNumeric": 9223372036854775807`),
