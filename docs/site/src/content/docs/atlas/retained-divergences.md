@@ -791,10 +791,10 @@ ptah-compat                      SQL logic error: no such table: missing_table (
 
 The column carries the error the database answered with and does not repeat the
 statement, which the adjacent `error_stmt` column already holds. Ptah
-adds words of its own only where a retry must not trust the row: before an error
-that does not say whether the statement took effect, and after the error of a
-statement that may have committed
-[part of its work](../../versioned/maintain-history/).
+adds words of its own where the next run needs them: before an error that does
+not say whether the statement took effect, and after the error of a statement
+that can commit [part of its work](../../versioned/maintain-history/), to say
+whether it may have done so or kept nothing.
 
 Where Ptah rewrote the database's message, the column records the rewritten
 text: a role password the PostgreSQL writer took out of the server's message is

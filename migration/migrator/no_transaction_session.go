@@ -113,8 +113,7 @@ func (m *Migrator) restoreSessionPrefix(
 	ctx context.Context,
 	migration *Migration,
 	direction MigrationDirection,
-	resumeFrom int,
-	ran int,
+	resumeFrom, ran int,
 	run ownTransactionRun,
 ) error {
 	m.startPostgresIndexObservation()

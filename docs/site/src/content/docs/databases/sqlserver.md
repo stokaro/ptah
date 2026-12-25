@@ -2075,8 +2075,11 @@ that runs several, such as a block, an `EXEC` of a procedure or two
 statements with no semicolon between them, leaves the statements before the
 failure committed. `ptah migrations up --allow-dirty` and `ptah-compat migrate
 apply --allow-dirty` refuse to run that statement again, and
-`ptah migrations status` says to finish it by hand before resuming after it;
+`ptah migrations status` names the repairs that end the row;
 see [Repair a dirty revision state](../../versioned/maintain-history/#repair-a-dirty-revision-state).
+They run it again after an error that comes before any of it ran: a syntax error,
+a missing procedure, wrong arguments, or no permission on the procedure.
+
 A resume replays the session state of the statements before the failed one. A
 block of statements that write is durable, a `DECLARE`, a `SET` of a variable
 and a `PRINT` leave nothing, and a block that sets a session option is refused.

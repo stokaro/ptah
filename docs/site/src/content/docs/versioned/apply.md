@@ -1603,6 +1603,23 @@ this marker is present, because the SQL may already have committed, and
 marker sits on the first statement, where the row records no completed
 statement at all: zero says no checkpoint was written, not that nothing ran.
 
+**What the row cannot tell you.** In these cases the server reports an ordinary
+failure, or Ptah has no way to ask, and the row reads as if a retry were safe.
+Look at the database before you use `--allow-dirty`:
+
+- A MySQL or MariaDB table without transactions, such as `MyISAM`, keeps the rows
+  that a statement wrote before it failed, and no rollback takes them back. The
+  error is the same as for `InnoDB`.
+- On SQLite, a constraint declared `ON CONFLICT FAIL` and a trigger that calls
+  `RAISE(FAIL, ...)` keep the earlier rows of the statement. Ptah recognizes only
+  an `OR FAIL` that the statement itself carries.
+- A function that commits can be called inside an expression of an Oracle PL/SQL
+  block. Ptah recognizes a routine only where its call is a statement.
+- A run that is still at work can leave the same row as a run that stopped. The
+  migration lock keeps the two apart only between runs with the same lock name,
+  and CockroachDB and ClickHouse have no lock. With `--allow-dirty`, a second run
+  can then execute the whole file beside the first.
+
 **A concurrent index build failed on PostgreSQL** (exit `2`). The invalid index
 left behind keeps the name. The build `generate` writes has no `IF NOT EXISTS`,
 so `up --allow-dirty` stops at it with `relation "idx_members_email" already

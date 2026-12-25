@@ -72,7 +72,7 @@ func (r partialRun) values(c *qt.C) []int {
 	rows, err := r.conn.QueryContext(c.Context(), "SELECT v FROM led ORDER BY v")
 	c.Assert(err, qt.IsNil)
 	defer rows.Close()
-	values := []int{}
+	values := make([]int, 0)
 	for rows.Next() {
 		var value int
 		c.Assert(rows.Scan(&value), qt.IsNil)

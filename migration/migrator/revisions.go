@@ -4265,8 +4265,7 @@ func (m *Migrator) resumeStatementsOnSession(
 	ctx context.Context,
 	migration *Migration,
 	statements []string,
-	resumeFrom int,
-	ran int,
+	resumeFrom, ran int,
 	direction MigrationDirection,
 ) error {
 	if err := m.restoreSessionPrefix(ctx, migration, direction, resumeFrom, ran, ownTransactionRun{}); err != nil {

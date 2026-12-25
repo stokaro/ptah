@@ -109,7 +109,7 @@ func startsStatementAt(tokens []lexer.Token, i int) bool {
 	return !tokens[i-1].MatchOperatorValue(">") || i > 1 && tokens[i-2].MatchOperatorValue(">")
 }
 
-// statement adds the statement tokens start with.
+// statement reads the statement tokens start with.
 func (r *blockRead) statement(tokens []lexer.Token, options lexer.Options) {
 	switch {
 	case tokens[0].MatchIdentifierValue("END"):
@@ -119,7 +119,12 @@ func (r *blockRead) statement(tokens []lexer.Token, options lexer.Options) {
 		r.handlers[len(r.handlers)-1] = true
 		return
 	}
-	switch statementEffect(tokens, options) {
+	r.add(statementEffect(tokens, options), tokens)
+}
+
+// add takes in the effect of the statement tokens start with.
+func (r *blockRead) add(effect blockEffect, tokens []lexer.Token) {
+	switch effect {
 	case effectNone:
 		// A handler runs because an earlier statement failed, which is judged
 		// where it stands.

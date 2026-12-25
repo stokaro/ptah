@@ -296,7 +296,7 @@ func partlyCommittedHint(dirty Revision) string {
 	const reason = "which can commit part of its work before it fails, so the database may have kept some of it"
 	if revision.Direction == migrator.MigrationDirectionDown {
 		return fmt.Sprintf("This rollback failed in down statement %d of %d, %s. Inspect the database: %s.",
-			revision.Applied+1, revision.Total, reason, dirty.rollbackEndings(false))
+			revision.Applied+1, revision.Total, reason, dirty.rollbackEndings(""))
 	}
 	return fmt.Sprintf("This migration failed in statement %d of %d, %s. Inspect the database: %s.",
 		revision.Applied+1, revision.Total, reason, dirty.failedStatement(false).Endings())
@@ -320,17 +320,14 @@ func (r Revision) failedStatement(unknown bool) repaircommand.FailedStatement {
 // row cannot say the outcome of, as the last part of a sentence that asks to
 // inspect the database. A resume is left out for a body that cannot be resumed:
 // one that opens its own transactions, and one whose statement count changed.
-func (r Revision) rollbackEndings(unknown bool) string {
+// force is " --force" where a resume needs it, and empty where it does not.
+func (r Revision) rollbackEndings(force string) string {
 	revision := r.Revision
 	failed := revision.Applied + 1
 	finished := r.setPrevious() + " (version 0 where this is the oldest migration in the directory)"
 	restored := fmt.Sprintf("if you restored what the rollback reverted, run %s to record the migration applied", r.reconciled())
 	if r.OwnTransactions || revision.Applied > 0 && r.fileChanged() {
 		return fmt.Sprintf("if you finished the rollback by hand, run %s; %s", finished, restored)
-	}
-	force := ""
-	if unknown {
-		force = " --force"
 	}
 	resume := func(from int) string { return r.repair(fmt.Sprintf(" --resume-from %d%s", from, force)) }
 	rest := finished
@@ -420,7 +417,7 @@ func unknownStatementOutcomeHint(dirty Revision) string {
 	if revision.Direction == migrator.MigrationDirectionDown {
 		return fmt.Sprintf(
 			"Whether down statement %d of %d took effect is unknown, and nothing after it ran. Inspect the database: %s.",
-			revision.Applied+1, revision.Total, dirty.rollbackEndings(true))
+			revision.Applied+1, revision.Total, dirty.rollbackEndings(" --force"))
 	}
 	return fmt.Sprintf(
 		"Whether statement %d of %d took effect is unknown, and nothing after it ran. Inspect the database: %s.",

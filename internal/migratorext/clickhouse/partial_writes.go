@@ -166,8 +166,8 @@ func (partialWrites) alterKeptPart(
 }
 
 // refusedBy reports a code that the server gives before the first change.
-func (alter alterStatement) refusedBy(code int32) bool {
-	if alter.commands > 1 {
+func (a alterStatement) refusedBy(code int32) bool {
+	if a.commands > 1 {
 		return code == syntaxError || code == unknownSetting || code == accessDenied
 	}
 	// ATTACH PARTITION ALL reads the names and compares the tables before it
