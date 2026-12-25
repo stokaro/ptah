@@ -13,70 +13,22 @@ import (
 const mysqlKeyRead = `SELECT CONCAT(table_name, ':', index_name, ':', seq_in_index, ':', column_name)
 FROM information_schema.statistics WHERE table_schema = DATABASE()`
 
-// TestCompatMigrateDiffE2E_AnAutoIncrementColumnAndItsPlainKey writes each plan, runs it over a
-// row both ways and reads the catalog back after each. MySQL and MariaDB answer 1075 to a
-// statement that leaves an AUTO_INCREMENT column without a key, so a replay of the schema is
-// the first thing that stops where the index comes after the column. The expected values come
-// from the same schema applied directly and from what the database held. The next plan has to
-// find nothing left to do in either direction.
-func TestCompatMigrateDiffE2E_AnAutoIncrementColumnAndItsPlainKey(t *testing.T) {
-	tests := []struct {
-		name string
-		from string
-		seed string
-		to   string
-	}{
-		{
-			name: "a new table",
-			from: "CREATE TABLE z (id int PRIMARY KEY);\n",
-			seed: "INSERT INTO z VALUES (1);\n",
-			to:   "CREATE TABLE z (id int PRIMARY KEY);\nCREATE TABLE t (id int NOT NULL AUTO_INCREMENT, k int, KEY t_id (id));\n",
-		},
-		{
-			name: "a table gaining the column",
-			from: "CREATE TABLE t (k int PRIMARY KEY);\n",
-			seed: "INSERT INTO t VALUES (1);\n",
-			to:   "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL AUTO_INCREMENT, KEY t_id (id));\n",
-		},
-		{
-			name: "a table losing the column",
-			from: "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL AUTO_INCREMENT, KEY t_id (id));\n",
-			seed: "INSERT INTO t (k) VALUES (1);\n",
-			to:   "CREATE TABLE t (k int PRIMARY KEY);\n",
-		},
-		{
-			name: "a table gaining the column and a key over it and another new column",
-			from: "CREATE TABLE t (k int PRIMARY KEY);\n",
-			seed: "INSERT INTO t VALUES (1);\n",
-			to:   "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL AUTO_INCREMENT, v int, KEY t_id_v (id, v));\n",
-		},
-		{
-			name: "a table losing the column and a key over it and another column",
-			from: "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL AUTO_INCREMENT, v int, KEY t_id_v (id, v));\n",
-			seed: "INSERT INTO t (k) VALUES (1);\n",
-			to:   "CREATE TABLE t (k int PRIMARY KEY, v int);\n",
-		},
-		{
-			name: "a column becoming AUTO_INCREMENT",
-			from: "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL);\n",
-			seed: "INSERT INTO t VALUES (1, 5);\n",
-			to:   "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL AUTO_INCREMENT, KEY t_id (id));\n",
-		},
-		{
-			name: "a column giving AUTO_INCREMENT up",
-			from: "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL AUTO_INCREMENT, KEY t_id (id));\n",
-			seed: "INSERT INTO t (k) VALUES (1);\n",
-			to:   "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL);\n",
-		},
-		{
-			name: "a key that stays while another column changes",
-			from: "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL AUTO_INCREMENT, v int, KEY t_id (id));\n",
-			seed: "INSERT INTO t (k) VALUES (1);\n",
-			to:   "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL AUTO_INCREMENT, v bigint, KEY t_id (id));\n",
-		},
-	}
+// autoIncrementKeyCase is a change of a table whose AUTO_INCREMENT column gains or loses its key.
+type autoIncrementKeyCase struct {
+	name string
+	from string
+	seed string
+	// rows reads what identifies each seeded row, in both schemas.
+	rows string
+	to   string
+}
+
+// autoIncrementKeyBothWays writes the plan of each case, runs it over the seeded rows both ways
+// on MySQL and MariaDB, and reads the catalog and the rows back after each.
+func autoIncrementKeyBothWays(t *testing.T, cases []autoIncrementKeyCase) {
+	t.Helper()
 	for _, engine := range catalogOrderEngines[2:] {
-		for _, test := range tests {
+		for _, test := range cases {
 			t.Run(engine.name+"/"+test.name, func(t *testing.T) {
 				c := qt.New(t)
 				dev := engine.target(c)
@@ -89,16 +41,137 @@ func TestCompatMigrateDiffE2E_AnAutoIncrementColumnAndItsPlainKey(t *testing.T) 
 				applyEngineFile(c, target, engine.dialect, pairs[0].Up)
 				applyEngineFile(c, target, engine.dialect, test.seed)
 				before := catalogReadBack(c, target, reads)
+				rows := catalogReadBack(c, target, []string{test.rows})
 				applyEngineFile(c, target, engine.dialect, pairs[1].Up)
 
 				c.Assert(catalogReadBack(c, target, reads), qt.DeepEquals, catalogReadBack(c, declared, reads))
 				c.Assert(nextPlanOf(c, target, dev, test.to), qt.Contains, "synced")
+				c.Assert(catalogReadBack(c, target, []string{test.rows}), qt.DeepEquals, rows)
 
 				applyEngineFile(c, target, engine.dialect, pairs[1].Down)
 
 				c.Assert(catalogReadBack(c, target, reads), qt.DeepEquals, before)
 				c.Assert(nextPlanOf(c, target, dev, test.from), qt.Contains, "synced")
+				c.Assert(catalogReadBack(c, target, []string{test.rows}), qt.DeepEquals, rows)
 			})
 		}
 	}
+}
+
+// TestCompatMigrateDiffE2E_AnAutoIncrementColumnAndItsPlainKey writes each plan, runs it over a
+// row both ways and reads the catalog back after each. MySQL and MariaDB answer 1075 to a
+// statement that leaves an AUTO_INCREMENT column without a key, so a replay of the schema is
+// the first thing that stops where the index comes after the column. The expected values come
+// from the same schema applied directly and from what the database held. The next plan has to
+// find nothing left to do in either direction.
+func TestCompatMigrateDiffE2E_AnAutoIncrementColumnAndItsPlainKey(t *testing.T) {
+	autoIncrementKeyBothWays(t, []autoIncrementKeyCase{
+		{
+			name: "a new table",
+			from: "CREATE TABLE z (id int PRIMARY KEY);\n",
+			seed: "INSERT INTO z VALUES (1);\n",
+			rows: "SELECT CAST(id AS CHAR) FROM z",
+			to:   "CREATE TABLE z (id int PRIMARY KEY);\nCREATE TABLE t (id int NOT NULL AUTO_INCREMENT, k int, KEY t_id (id));\n",
+		},
+		{
+			name: "a table gaining the column",
+			from: "CREATE TABLE t (k int PRIMARY KEY);\n",
+			seed: "INSERT INTO t VALUES (1);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL AUTO_INCREMENT, KEY t_id (id));\n",
+		},
+		{
+			name: "a table losing the column",
+			from: "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL AUTO_INCREMENT, KEY t_id (id));\n",
+			seed: "INSERT INTO t (k) VALUES (1);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY);\n",
+		},
+		{
+			name: "a table gaining the column and a key over it and another new column",
+			from: "CREATE TABLE t (k int PRIMARY KEY);\n",
+			seed: "INSERT INTO t VALUES (1);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL AUTO_INCREMENT, v int, KEY t_id_v (id, v));\n",
+		},
+		{
+			name: "a table losing the column and a key over it and another column",
+			from: "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL AUTO_INCREMENT, v int, KEY t_id_v (id, v));\n",
+			seed: "INSERT INTO t (k) VALUES (1);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY, v int);\n",
+		},
+		{
+			name: "a column becoming AUTO_INCREMENT",
+			from: "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL);\n",
+			seed: "INSERT INTO t VALUES (1, 5);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL AUTO_INCREMENT, KEY t_id (id));\n",
+		},
+		{
+			name: "a column giving AUTO_INCREMENT up",
+			from: "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL AUTO_INCREMENT, KEY t_id (id));\n",
+			seed: "INSERT INTO t (k) VALUES (1);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL);\n",
+		},
+		{
+			name: "a key that stays while another column changes",
+			from: "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL AUTO_INCREMENT, v int, KEY t_id (id));\n",
+			seed: "INSERT INTO t (k) VALUES (1);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY, id int NOT NULL AUTO_INCREMENT, v bigint, KEY t_id (id));\n",
+		},
+	})
+}
+
+// TestCompatMigrateDiffE2E_AnAutoIncrementColumnAndItsUniqueKey is the same for a key written as
+// a UNIQUE constraint of the table. A primary key that lists the column second does not count
+// as its key, and MariaDB refuses the drop of a column a key over two columns still lists.
+func TestCompatMigrateDiffE2E_AnAutoIncrementColumnAndItsUniqueKey(t *testing.T) {
+	autoIncrementKeyBothWays(t, []autoIncrementKeyCase{
+		{
+			name: "a new table that lists the column second in its primary key",
+			from: "CREATE TABLE z (id int PRIMARY KEY);\n",
+			seed: "INSERT INTO z VALUES (1);\n",
+			rows: "SELECT CAST(id AS CHAR) FROM z",
+			to: "CREATE TABLE z (id int PRIMARY KEY);\n" +
+				"CREATE TABLE t (id int NOT NULL, seq int NOT NULL AUTO_INCREMENT, PRIMARY KEY (id, seq), UNIQUE KEY t_seq (seq));\n",
+		},
+		{
+			name: "a table losing the column and two keys that start with it",
+			from: "CREATE TABLE t (k int PRIMARY KEY, seq int NOT NULL AUTO_INCREMENT, UNIQUE KEY seq (seq), UNIQUE KEY t_seq_k (seq, k));\n",
+			seed: "INSERT INTO t (k) VALUES (1), (2);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY);\n",
+		},
+		{
+			name: "a table losing the column out of its primary key",
+			from: "CREATE TABLE t (k int, seq int NOT NULL AUTO_INCREMENT, PRIMARY KEY (k, seq), UNIQUE KEY t_seq (seq));\n",
+			seed: "INSERT INTO t (k) VALUES (1), (2);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY);\n",
+		},
+		{
+			name: "a column giving AUTO_INCREMENT up",
+			from: "CREATE TABLE t (k int PRIMARY KEY, seq int NOT NULL AUTO_INCREMENT, UNIQUE KEY t_seq_k (seq, k));\n",
+			seed: "INSERT INTO t (k) VALUES (1), (2);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY, seq int NOT NULL);\n",
+		},
+		{
+			name: "a column giving AUTO_INCREMENT up beside a dropped column of its key",
+			from: "CREATE TABLE t (k int PRIMARY KEY, seq int NOT NULL AUTO_INCREMENT, w int, UNIQUE KEY t_seq_w (seq, w));\n",
+			seed: "INSERT INTO t (k) VALUES (1), (2);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY, seq int NOT NULL);\n",
+		},
+		{
+			name: "a column giving up AUTO_INCREMENT and the primary key",
+			from: "CREATE TABLE t (k int, seq int NOT NULL AUTO_INCREMENT, PRIMARY KEY (k, seq), UNIQUE KEY t_seq (seq));\n",
+			seed: "INSERT INTO t (k) VALUES (1), (2);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (k int PRIMARY KEY, seq int NOT NULL);\n",
+		},
+	})
 }

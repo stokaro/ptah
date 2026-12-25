@@ -235,7 +235,7 @@ func (p *Planner) addNewTables(result []ast.Node, diff *difftypes.SchemaDiff) []
 		if clusteredIndexes[semantics.QualifiedTableIdentityKey(creation.Name)] {
 			mssqlkey.KeepClusteredIndexSlot(astNode)
 		}
-		astNode.Indexes = append(astNode.Indexes, autoIncrement.insideNewTable(creation)...)
+		autoIncrement.addToNewTable(astNode, creation)
 		result = append(result, astNode)
 	}
 
@@ -406,6 +406,7 @@ func (p *Planner) addNewTableColumns(
 	vocabulary difftypes.UserTypeVocabulary,
 	semantics identifier.Semantics,
 	keys autoIncrementKeys,
+	taken *takeoverLedger,
 ) []ast.Node {
 	// The TABLE still has to be declared. The column travels with the change,
 	// so a field lookup here cannot fail -- but the guard is load-bearing on
@@ -480,8 +481,8 @@ func (p *Planner) addNewTableColumns(
 	}
 	if together {
 		for _, column := range tableDiff.ColumnsAdded {
-			if key, ok := keys.gainedBy(tableDiff.TableName, column.Name); ok {
-				joined = append(joined, key)
+			if key, ok := keys.gainedBy(tableDiff.TableName, column.Name, taken); ok {
+				joined = append(joined, key...)
 			}
 		}
 		result = append(result, oneStatement(tableDiff.TableName, joined...))
@@ -496,6 +497,7 @@ func (p *Planner) modifyExistingColumns(
 	semantics identifier.Semantics,
 	holders columnKeyHolders,
 	taken *takeoverLedger,
+	keys autoIncrementKeys,
 ) ([]ast.Node, error) {
 	commentRidesAlong := p.columnCommentRidesWithTheColumn()
 	result, unnamedKeyDropped := p.dropUnnamedPrimaryKey(result, diff, tableDiff, semantics)
@@ -616,9 +618,8 @@ func (p *Planner) modifyExistingColumns(
 		drops := holders.droppedWith(tableDiff.TableName, colDiff.ColumnName, taken)
 		drops = append(drops, taken.drops(colDiff.Replaces)...)
 		drops = append(drops, taken.drops(primaryKeyWrittenWithItsColumn(diff, tableDiff.TableName, colDiff.ColumnName, semantics).Replaces)...)
-		keys := p.autoIncrementKeysOf(diff)
-		if key, ok := keys.gainedBy(tableDiff.TableName, colDiff.ColumnName); ok {
-			result = append(result, oneStatement(tableDiff.TableName, append(drops, modify, key)...))
+		if key, ok := keys.gainedBy(tableDiff.TableName, colDiff.ColumnName, taken); ok {
+			result = append(result, oneStatement(tableDiff.TableName, slices.Concat(drops, []ast.AlterOperation{modify}, key)...))
 			continue
 		}
 		drops = append(drops, keys.droppedWith(tableDiff.TableName, colDiff.ColumnName)...)
@@ -1568,10 +1569,10 @@ func (p *Planner) modifyExistingTables(
 	diff *difftypes.SchemaDiff,
 	holders columnKeyHolders,
 	taken *takeoverLedger,
+	keys autoIncrementKeys,
 	keyColumns keyColumnDrops,
 ) (_, columnDrops []ast.Node, _ error) {
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
-	keys := p.autoIncrementKeysOf(diff)
 	for _, tableDiff := range diff.TablesModified {
 		header := ast.NewDescriptiveComment(fmt.Sprintf("Modify table: %s", tableDiff.TableName))
 
@@ -1583,10 +1584,10 @@ func (p *Planner) modifyExistingTables(
 		inPlace := appendTableComment(nil, tableDiff)
 
 		// Add new columns
-		inPlace = p.addNewTableColumns(inPlace, &tableDiff, diff.DeclaredTables, diff.DeclaredUserTypes, semantics, keys)
+		inPlace = p.addNewTableColumns(inPlace, &tableDiff, diff.DeclaredTables, diff.DeclaredUserTypes, semantics, keys, taken)
 
 		// Modify existing columns
-		inPlace, err := p.modifyExistingColumns(inPlace, diff, &tableDiff, semantics, holders, taken)
+		inPlace, err := p.modifyExistingColumns(inPlace, diff, &tableDiff, semantics, holders, taken, keys)
 		if err != nil {
 			return result, nil, err
 		}
@@ -2400,9 +2401,10 @@ func indexesTakingOver(
 	diff *difftypes.SchemaDiff,
 	namedByForeignKeys, released map[difftypes.IndexRef]struct{},
 	taken *takeoverLedger,
+	autoIncrement autoIncrementKeys,
 ) []ast.Node {
 	for _, change := range diff.IndexesAdded {
-		if len(change.Replaces) == 0 {
+		if len(change.Replaces) == 0 || autoIncrement.writes(difftypes.IndexRef{Name: change.Index.Name, TableName: change.TableName}) {
 			continue
 		}
 		if !slices.ContainsFunc(change.Replaces, func(ref difftypes.IndexRef) bool {
@@ -2522,9 +2524,9 @@ func (p *Planner) removeIndexes(
 	)
 	rebuiltAsConstraint := diff.IndexRemovalsRebuiltAsUniqueConstraints()
 	namedByForeignKeys := indexesNamedByForeignKeys(diff, p.targetDialect())
-	result = indexesTakingOver(result, diff, namedByForeignKeys, released, taken)
-	takenOver := diff.IndexesTakenOver()
 	autoIncrement := p.autoIncrementKeysOf(diff)
+	result = indexesTakingOver(result, diff, namedByForeignKeys, released, taken, autoIncrement)
+	takenOver := diff.IndexesTakenOver()
 	for _, ref := range diff.IndexRemovals() {
 		if _, written := takenOver[ref]; written || replacements.Contains(ref) || autoIncrement.writes(ref) {
 			continue
@@ -2957,7 +2959,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	uniquesRebuilt := p.uniquesRebuiltAsIndexes(diff, released)
 	released = released.With(keyrelease.NamesIndexesTake(diff, p.targetDialect()).Without(uniquesRebuilt))
 	autoIncrement := p.autoIncrementKeysOf(diff)
-	released.Indexes = slices.DeleteFunc(released.Indexes, autoIncrement.writes)
+	released = autoIncrement.holdBack(released)
 	holders := p.columnKeyHoldersOf(diff, nameHolders, fkPlan.dropped)
 	taken := newTakeoverLedger(diff.EffectiveIdentifierSemantics(p.targetDialect()))
 	result = p.releaseKeyNames(result, diff, released.Without(holders.all), taken)
@@ -2965,7 +2967,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// 4b. A column the removed primary key of its table lists is dropped in the
 	// statement that drops the key; see [keyColumnDrops].
 	keyColumns := p.keyColumnDropsOf(diff, released, autoIncrement)
-	result, columnDrops, err := p.modifyExistingTables(result, diff, holders, taken, keyColumns)
+	result, columnDrops, err := p.modifyExistingTables(result, diff, holders, taken, autoIncrement, keyColumns)
 	if err != nil {
 		return nil, err
 	}
@@ -3023,6 +3025,11 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	maps.Copy(alreadyDropped, released.ConstraintSet())
 	maps.Copy(alreadyDropped, uniquesRebuilt.ConstraintSet())
 	maps.Copy(alreadyDropped, keyColumns.keysDroppedWithColumns())
+	maps.Copy(alreadyDropped, autoIncrement.dropped)
+	if p.isMySQLFamily() {
+		// Step 4 dropped each of these between the two changes of its column.
+		maps.Copy(alreadyDropped, keyrelease.PrimaryKeysBehindAutoIncrement(diff, p.targetDialect()).ConstraintSet())
+	}
 	leftovers := p.replacementLeftovers(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))
 	leftovers = append(leftovers, p.primaryKeyRemovalsBeforeAdditions(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))...)
 	leftovers = appendNewRemovals(leftovers, p.keyRemovalsBeforeForeignKeys(diff, diff.EffectiveIdentifierSemantics(p.targetDialect())))
@@ -3420,7 +3427,7 @@ func (p *Planner) addNewConstraints(
 	rebuiltIndexes := diff.IndexRemovalsRebuiltAsUniqueConstraints()
 	maps.DeleteFunc(rebuiltIndexes, released)
 	maps.DeleteFunc(state.indexesNamedByForeignKeys, released)
-	additions := diff.ConstraintsAdded
+	additions := p.withoutAutoIncrementKeys(diff, state)
 	if p.targetDialect() == platform.SQLServer {
 		created := diff.TablesAdded.Names()
 		additions = slices.DeleteFunc(slices.Clone(additions), func(add difftypes.ConstraintAdditionInfo) bool {

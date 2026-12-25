@@ -256,10 +256,21 @@ SQL:
   (`ERROR 1068`). A new table holds its `PRIMARY KEY` constraint inside its
   `CREATE TABLE`, because both engines refuse an `AUTO_INCREMENT` column that
   no key of the same statement covers (`ERROR 1075`).
-- A plain `KEY` that is the only key of an `AUTO_INCREMENT` column shares a
-  statement with the column for the same reason. A new table holds it inside its
-  `CREATE TABLE`. A column that comes or starts counting adds it in the same
-  `ALTER TABLE`, and one that goes or stops counting drops it there.
+- A `KEY` or a `UNIQUE` constraint that is the key of an `AUTO_INCREMENT` column
+  shares a statement with the column for the same reason. The column has to come
+  first in it, so `PRIMARY KEY (id, seq)` is no key for `seq`. A new table holds
+  the key inside its `CREATE TABLE`. A column that comes or starts counting adds it
+  in the same `ALTER TABLE`:
+
+  ```sql
+  ALTER TABLE `t` ADD COLUMN `seq` int NOT NULL AUTO_INCREMENT, ADD CONSTRAINT `t_seq` UNIQUE (`seq`);
+  ```
+
+  A column that goes drops its keys in its own statement. MariaDB refuses to drop a
+  column that a key over two columns lists (`ERROR 1072`). A column that stops
+  counting does so before its `UNIQUE` key goes, or in the same statement. Where
+  several keys start with the column, one of them shares the statement and the
+  others follow.
 - `KEY_BLOCK_SIZE [=] n` on a secondary, unique or primary index is retained
   by MariaDB. MySQL retains it only on a table with `ROW_FORMAT=COMPRESSED`.
   Ptah reads the hint from `SHOW CREATE TABLE` and compares it where the
