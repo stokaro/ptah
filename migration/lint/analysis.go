@@ -226,6 +226,9 @@ type Statement struct {
 	// only a part is known, since the carrier builds it when it runs.
 	carried bool
 	partial bool
+	// reread is the statement as a session with another string syntax reads it
+	// ([lintscan.Mode.Reread]), nil where it reads the same.
+	reread *carriedStatement
 	// branches are [lintext.Statement.Branches].
 	branches []lintext.Branch
 }
@@ -1212,6 +1215,12 @@ func attachStatements(
 			attached.carrier, branches, err = readCarrier(mode, statement, attached, branches, directive)
 			if err != nil {
 				return fmt.Errorf("%s: %w", file.Path, err)
+			}
+			if reread, ok := mode.Reread(statement); ok {
+				attached.reread, err = placeCarried(lintscan.CarriedStatement{Statement: reread, Partial: true}, statement, attached, directive)
+				if err != nil {
+					return fmt.Errorf("%s: %w", file.Path, err)
+				}
 			}
 			file.Statements = append(file.Statements, attached)
 		}

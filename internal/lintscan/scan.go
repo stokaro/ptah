@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/lintext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/descriptor"
@@ -137,6 +138,24 @@ func (m Mode) ReadsAsOne(sql string) bool {
 		quoted := tok.kind == tokString || tok.kind == tokQuotedIdent
 		return quoted && strings.Count(tok.text, tok.text[:1])%2 != 0
 	})
+}
+
+// Reread returns statement as a session reads it whose strings hold no escapes
+// ([Mode.LiteralBackslashes]), where that reading differs: under it the string
+// in `COMMENT = 'x\', DROP COLUMN a` ends at its second quote. The text does not
+// say which session runs it. ok is false where both sessions read the same
+// words, and where the text is not one whole statement in such a session, which
+// then refuses it.
+func (m Mode) Reread(statement lintext.Statement) (reread lintext.Statement, ok bool) {
+	if !strings.Contains(statement.SQL, `\`) {
+		return lintext.Statement{}, false
+	}
+	session, ok := m.LiteralBackslashes()
+	if !ok || !session.ReadsAsOne(statement.SQL) {
+		return lintext.Statement{}, false
+	}
+	reread = Split(statement.SQL, session)[0]
+	return reread, !slices.Equal(reread.Words, statement.Words)
 }
 
 // separates reports whether tok is the mode's batch separator standing alone

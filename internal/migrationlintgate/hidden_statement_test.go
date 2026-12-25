@@ -45,6 +45,9 @@ func TestAnalyze_RefusesAStatementBesideTextOnlyItsEngineReads(t *testing.T) {
 		{"an executable comment closed after DROP on MariaDB", "mariadb", "/*M! DROP */ TABLE users;", table},
 		{"an executable comment closed before a clause on MySQL", "mysql", "/*!50000 ALTER TABLE users */ DROP COLUMN email;", column},
 		{"an executable comment closed before a clause on MariaDB", "mariadb", "/*M!100100 ALTER TABLE users */ DROP COLUMN email;", column},
+		{"a backslash before the quote that ends a string on MySQL", "mysql", `ALTER TABLE users COMMENT = 'x\', DROP COLUMN email;`, column},
+		{"a backslash before the quote that ends a string on MariaDB", "mariadb", `ALTER TABLE users COMMENT = 'x\', DROP COLUMN email;`, column},
+		{"a drop in front of a string with a backslash", "mysql", `ALTER TABLE users DROP COLUMN email, COMMENT = 'x\', ADD INDEX i (id);`, column},
 		{"a body that opens in an executable comment", "mysql", "/*!99999 CREATE PROCEDURE p() BEGIN */ SELECT 1; DROP TABLE users;", table},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -86,6 +89,9 @@ func TestAnalyze_PassesTextTheServerDoesNotRun(t *testing.T) {
 		{"a line comment on MySQL", "mysql", "SELECT 1; -- DROP TABLE users;\nSELECT 2;"},
 		{"a bracketed name on SQLite", "sqlite", "CREATE TABLE notes ([a; DROP TABLE users;] TEXT);"},
 		{"a string on MySQL", "mysql", "INSERT INTO notes VALUES ('it\\'s; DROP TABLE users;');"},
+		{"an escaped quote on MySQL", "mysql", `ALTER TABLE users COMMENT = 'it\'s, DROP COLUMN email';`},
+		{"two escaped quotes on MySQL", "mysql", `INSERT INTO notes VALUES ('it\'s', 'DROP TABLE users', 'she\'s');`},
+		{"a backslash before the quote that ends a string on SQLite", "sqlite", `INSERT INTO notes VALUES ('x\', 'DROP TABLE users');`},
 		{"a trigger's body on SQLite", "sqlite", "CREATE TRIGGER t AFTER INSERT ON shifts BEGIN SELECT NEW.end; DELETE FROM users; END;"},
 		{"a standard body on PostgreSQL", "postgres", "CREATE PROCEDURE p(begin int) LANGUAGE sql BEGIN ATOMIC DELETE FROM users; DELETE FROM logs; END;"},
 	} {

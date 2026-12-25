@@ -44,18 +44,45 @@ func readCarrier(
 	carried := &carrier{unread: read.Unread, expressions: read.Expressions}
 	placed, highest := read.Within(statement.Branches, branches)
 	for _, inner := range placed {
-		contract := inner.Statement
-		contract.Line += statement.Line - 1
-		stmt, err := hostStatement(contract, attached.Index, attached.Target, directive)
+		stmt, err := placeCarried(inner, statement, attached, directive)
 		if err != nil {
 			return nil, branches, err
 		}
-		stmt.Span = attached.Span
-		stmt.suppressedRules = slices.Concat(attached.suppressedRules, stmt.suppressedRules)
-		stmt.carried, stmt.partial = true, inner.Partial
-		carried.statements = append(carried.statements, carriedStatement{Statement: stmt, contract: contract})
+		carried.statements = append(carried.statements, *stmt)
 	}
 	return carried, highest, nil
+}
+
+// placeCarried is inner on its line of the file, under the directives of
+// attached, the statement that holds it.
+func placeCarried(
+	inner lintscan.CarriedStatement,
+	statement lintext.Statement,
+	attached Statement,
+	directive func(comment string) ([]noLintTarget, error),
+) (*carriedStatement, error) {
+	contract := inner.Statement
+	contract.Line += statement.Line - 1
+	stmt, err := hostStatement(contract, attached.Index, attached.Target, directive)
+	if err != nil {
+		return nil, err
+	}
+	stmt.Span = attached.Span
+	stmt.suppressedRules = slices.Concat(attached.suppressedRules, stmt.suppressedRules)
+	stmt.carried, stmt.partial = true, inner.Partial
+	return &carriedStatement{Statement: stmt, contract: contract}, nil
+}
+
+// inside are the statements the expansion of the file places behind s.
+func (s *Statement) inside() []carriedStatement {
+	var inside []carriedStatement
+	if s.carrier != nil {
+		inside = s.carrier.statements
+	}
+	if s.reread != nil {
+		inside = append(slices.Clone(inside), *s.reread)
+	}
+	return inside
 }
 
 // highestBranch is the highest number a branch of statements has.
@@ -87,9 +114,7 @@ type expansion struct {
 func expandedFile(file *File) *expansion {
 	inner := 0
 	for i := range file.Statements {
-		if carried := file.Statements[i].carrier; carried != nil {
-			inner += len(carried.statements)
-		}
+		inner += len(file.Statements[i].inside())
 	}
 	if inner == 0 {
 		return nil
@@ -107,10 +132,8 @@ func expandedFile(file *File) *expansion {
 	for i := range file.Statements {
 		expanded.places = append(expanded.places, len(expanded.hosts))
 		place(file.Statements[i], file.contract[i], i)
-		if carried := file.Statements[i].carrier; carried != nil {
-			for _, inner := range carried.statements {
-				place(inner.Statement, inner.contract, i)
-			}
+		for _, inner := range file.Statements[i].inside() {
+			place(inner.Statement, inner.contract, i)
 		}
 	}
 	return expanded
@@ -185,8 +208,15 @@ func fileFindings(file *File, opts Options, rules []Rule, scope schemaScope) []F
 		}
 	}
 	findings := renumbered(collectFindings(file, opts, whole), expanded.places)
-	for _, finding := range collectFindings(&expanded.file, opts, each) {
-		if !expanded.file.approximate(finding) {
+	judged := collectFindings(&expanded.file, opts, each)
+	reported := make(map[reportedOn]bool)
+	for _, finding := range judged {
+		if finding.Context != nil {
+			reported[reportedOn{rule: finding.Rule, index: finding.Context.StatementIndex}] = true
+		}
+	}
+	for _, finding := range judged {
+		if !expanded.file.approximate(finding) && !expanded.repeats(finding, reported) {
 			findings = append(findings, finding)
 		}
 	}
@@ -206,6 +236,23 @@ func renumbered(findings []Finding, indexes []int) []Finding {
 		}
 	}
 	return findings
+}
+
+// reportedOn is a rule that reports the statement at index.
+type reportedOn struct {
+	rule  string
+	index int
+}
+
+// repeats reports a finding on a statement whose words are known in part where
+// the same rule reports the statement that holds it: a second reading of a
+// statement finds what the first found.
+func (e *expansion) repeats(finding Finding, reported map[reportedOn]bool) bool {
+	if finding.Context == nil || !e.file.Statements[finding.Context.StatementIndex].partial {
+		return false
+	}
+	host := e.places[e.hosts[finding.Context.StatementIndex]]
+	return reported[reportedOn{rule: finding.Rule, index: host}]
 }
 
 // approximate reports a finding on a statement whose words are known in part,
