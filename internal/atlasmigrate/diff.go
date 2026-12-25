@@ -454,7 +454,7 @@ func generateDiff(
 		contents,
 		openedDir.snapshots.publication,
 		opts.PreparePublication,
-		diffWriteLayout{format: opts.dirFormat(), versionFS: replaySource},
+		diffWriteLayout{format: opts.dirFormat()},
 	)
 }
 

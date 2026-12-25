@@ -451,7 +451,7 @@ func TestStageMigrationBatch_FallsBackToExclusiveCopy(t *testing.T) {
 	batch, err := stageMigrationBatchAtWithModeDetector(
 		writer,
 		"copy",
-		1,
+		[]string{"1"},
 		[]MigrationFileContent{{SQL: "SELECT 1;"}},
 		atlasmigrateimport.FormatAtlas,
 		func(d *pathguard.OpenedDirectory, stagedName string) (publicationMode, error) {

@@ -2889,14 +2889,28 @@ alone. `--edit` is refused, which is what
 Atlas does for a non-Atlas directory as well.
 
 The `<version>` in every row of that table is the UTC `yyyyMMddHHmmss` second the
-command ran in, on every layout, and it is the same value `migrate diff` stamps.
-`migrate new` and `migrate diff` step forward only to get past a version the
-directory already holds — never to get past the newest one. A directory whose
-newest migration is dated in the future therefore receives today's version,
-sorting below that migration, which is what Atlas was measured to do and what
-both of those verbs now do
-([#938](https://github.com/stokaro/ptah/issues/938)). `migrate new` used to bump
-to newest + 1 instead, so the same directory could hold both shapes.
+command ran in, and it is the same value `migrate diff` stamps. In an Atlas
+directory, `migrate new` and `migrate diff` step forward only to get past a
+version the directory already holds, never to get past the newest one. A directory
+whose newest migration is dated in the future therefore receives today's version,
+sorting below that migration, which is what Atlas was measured to do
+([#938](https://github.com/stokaro/ptah/issues/938)).
+
+In a directory of another tool, the new version has to run last for that tool,
+which compares numbers, and for `migrate apply`, which reads file names in order.
+The second the command ran in does so in a directory of timestamps. Behind
+`1_a.sql` and `2_b.sql` it does not, because `2026` sorts in front of `2_`, so the
+version is then the next number, `3`, with as many digits as the highest one has.
+Behind `9_i.sql` the next number does not fit either, because `10_` sorts in front
+of `9_`. Both commands then refuse and write nothing:
+
+```text
+no version for a new migration comes after 9_i.sql both as a number and in the order of the file names (tried 20261225180000 and 10); give every version the same number of digits, or convert the directory with `migrate import`, which does so
+```
+
+Atlas writes the timestamp in each of these directories. The next `migrate apply`
+then refuses the file as added out of order, or runs it in the wrong place on a new
+database.
 
 Two verbs bump past the newest migration instead, and each has a reason it must.
 `migrate checkpoint`'s version has to outrank every migration it squashes, or a

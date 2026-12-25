@@ -55,7 +55,7 @@ func TestComposeMigrationArtifactsAreCoveredAndLoadable(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			artifacts, err := composeMigrationArtifacts(tt.format, "addcol", 20240102030405, []MigrationFileContent{{
+			artifacts, err := composeMigrationArtifacts(tt.format, "addcol", []string{"20240102030405"}, []MigrationFileContent{{
 				SQL:               "CREATE TABLE widgets (id INTEGER);",
 				DownSQL:           "DROP TABLE widgets;",
 				Statements:        sqlStatements("CREATE TABLE widgets (id INTEGER)"),
@@ -110,7 +110,7 @@ func TestComposeMigrationArtifactsCarriesTheRollbackHalf(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			artifacts, err := composeMigrationArtifacts(tt.format, "addcol", 20240102030405, []MigrationFileContent{{
+			artifacts, err := composeMigrationArtifacts(tt.format, "addcol", []string{"20240102030405"}, []MigrationFileContent{{
 				SQL:               "CREATE TABLE widgets (id INTEGER);",
 				DownSQL:           "DROP TABLE widgets;",
 				Statements:        sqlStatements("CREATE TABLE widgets (id INTEGER)"),
@@ -160,7 +160,7 @@ func TestComposeMigrationArtifacts_GooseRepresentsWholeFileNoTransaction(t *test
 			artifacts, err := composeMigrationArtifacts(
 				atlasmigrateimport.FormatGoose,
 				"widgets",
-				20240102030405,
+				[]string{"20240102030405"},
 				[]MigrationFileContent{{
 					SQL: test.sql, DownSQL: "DROP TABLE widgets;",
 					NoTransaction: test.noTransaction, ReverseNoTransaction: test.reverseNoTransaction,
@@ -217,7 +217,7 @@ func TestComposeMigrationArtifacts_DBMateMarksEachDirectionIndependently(t *test
 			artifacts, err := composeMigrationArtifacts(
 				atlasmigrateimport.FormatDBMate,
 				"widgets",
-				20240102030405,
+				[]string{"20240102030405"},
 				[]MigrationFileContent{{
 					SQL: "CREATE TABLE widgets (id INTEGER);", DownSQL: "DROP TABLE widgets;",
 					NoTransaction: test.noTransaction, ReverseNoTransaction: test.reverseNoTransaction,
@@ -265,7 +265,7 @@ func TestComposeMigrationArtifacts_LiquibaseMarksTheChangeset(t *testing.T) {
 			artifacts, err := composeMigrationArtifacts(
 				atlasmigrateimport.FormatLiquibase,
 				"widgets",
-				20240102030405,
+				[]string{"20240102030405"},
 				[]MigrationFileContent{{
 					Statements:           sqlStatements("CREATE TABLE widgets (id INTEGER)"),
 					ReverseStatements:    sqlStatements("DROP TABLE widgets"),
@@ -328,7 +328,7 @@ func TestComposeMigrationArtifacts_FlywayWritesAScriptConfigSidecar(t *testing.T
 			artifacts, err := composeMigrationArtifacts(
 				atlasmigrateimport.FormatFlyway,
 				"widgets",
-				20240102030405,
+				[]string{"20240102030405"},
 				[]MigrationFileContent{{
 					SQL: "CREATE TABLE widgets (id INTEGER);", DownSQL: "DROP TABLE widgets;",
 					NoTransaction: test.noTransaction, ReverseNoTransaction: test.reverseNoTransaction,
@@ -354,7 +354,7 @@ func TestComposeMigrationArtifacts_FlywaySidecarCarriesTheDocumentedSetting(t *t
 	artifacts, err := composeMigrationArtifacts(
 		atlasmigrateimport.FormatFlyway,
 		"widgets",
-		20240102030405,
+		[]string{"20240102030405"},
 		[]MigrationFileContent{{
 			SQL: "CREATE TABLE widgets (id INTEGER);", DownSQL: "DROP TABLE widgets;",
 			NoTransaction: true,
@@ -402,7 +402,7 @@ func TestComposeMigrationArtifactsKeepsTheAtlasLayoutUnchanged(t *testing.T) {
 	artifacts, err := composeMigrationArtifacts(
 		atlasmigrateimport.FormatAtlas,
 		"add col",
-		20240102030405,
+		[]string{"20240102030405", "20240102030406"},
 		[]MigrationFileContent{
 			{SQL: "SELECT 1;", NameSuffix: "_transactional"},
 			{
@@ -435,7 +435,7 @@ func TestComposeMigrationArtifacts_LiquibaseRollbackIsOneLiquibaseReads(t *testi
 	artifacts, err := composeMigrationArtifacts(
 		atlasmigrateimport.FormatLiquibase,
 		"widgets",
-		20240102030405,
+		[]string{"20240102030405"},
 		[]MigrationFileContent{{
 			Statements: sqlStatements("DROP TABLE widgets"),
 			ReverseStatements: sqlStatements(
@@ -478,7 +478,7 @@ func TestComposeMigrationArtifacts_LiquibaseEndsANoteWithoutASemicolon(t *testin
 	artifacts, err := composeMigrationArtifacts(
 		atlasmigrateimport.FormatLiquibase,
 		"removed",
-		20240102030405,
+		[]string{"20240102030405"},
 		[]MigrationFileContent{{
 			SQL:        "DROP POLICY p ON t;\n" + note + "\n",
 			DownSQL:    "CREATE POLICY p ON t;\n" + note + "\n",
@@ -522,7 +522,7 @@ func TestComposeMigrationArtifacts_EveryLayoutCarriesTheRoundingCheck(t *testing
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			artifacts, err := composeMigrationArtifacts(tt.format, "round", 20240102030405, []MigrationFileContent{{
+			artifacts, err := composeMigrationArtifacts(tt.format, "round", []string{"20240102030405"}, []MigrationFileContent{{
 				SQL:               check + "\nALTER TABLE t ALTER COLUMN n TYPE numeric(8,1);",
 				Checks:            check,
 				DownSQL:           "ALTER TABLE t ALTER COLUMN n TYPE numeric(8,3);",

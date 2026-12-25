@@ -68,6 +68,8 @@ type SkeletonFile struct {
 // `migrate hash` would have covered, never an orphaned rollback half that the
 // integrity file cannot see.
 //
+// version is the version as the file name spells it; [NextVersions] picks it.
+//
 // format must name an external layout. The native Atlas layout is written by
 // the forwarded `ptah migrations create`, and asking for it here is a caller
 // bug rather than an unsupported combination.
@@ -78,7 +80,7 @@ type SkeletonFile struct {
 // file or directory` for a name holding a separator; see
 // [ErrSkeletonNameRequired] and [ErrSkeletonNameNotAnElement] for the measured
 // reason each one is drawn here instead.
-func SkeletonFiles(format Format, version int64, name string) ([]SkeletonFile, error) {
+func SkeletonFiles(format Format, version, name string) ([]SkeletonFile, error) {
 	if err := validateExternalFormat(format); err != nil {
 		return nil, err
 	}
@@ -94,13 +96,13 @@ func SkeletonFiles(format Format, version int64, name string) ([]SkeletonFile, e
 
 	switch format {
 	case FormatGolangMigrate:
-		stem := fmt.Sprintf("%d_%s", version, name)
+		stem := version + "_" + name
 		return []SkeletonFile{
 			{Name: stem + ".up.sql"},
 			{Name: stem + ".down.sql"},
 		}, nil
 	case FormatFlyway:
-		stem := fmt.Sprintf("%d__%s", version, name)
+		stem := version + "__" + name
 		return []SkeletonFile{
 			{Name: "V" + stem + ".sql"},
 			{Name: "U" + stem + ".sql"},
@@ -126,8 +128,8 @@ func SkeletonFiles(format Format, version int64, name string) ([]SkeletonFile, e
 // with two homes.
 var errNoAtlasSkeleton = errors.New("the atlas migration directory format writes no skeleton files")
 
-func numberedSkeletonName(version int64, name string) string {
-	return fmt.Sprintf("%d_%s.sql", version, name)
+func numberedSkeletonName(version, name string) string {
+	return version + "_" + name + ".sql"
 }
 
 // skeletonNameError is the error kind [SkeletonFiles] rejects a migration name
