@@ -104,7 +104,9 @@ type secretText struct {
 // An occurrence is the secret as it is, or with any of its characters escaped
 // as an address writes them: `p%40ss` spells `p@ss`, `%2f` and `%2F` spell "/",
 // and a "+" spells a space. So the address a driver quotes loses the password
-// the way the user wrote it.
+// the way the user wrote it. An occurrence is also the secret as a text that
+// quotes it writes it: a Go or a JSON string, or an SQL literal that doubles a
+// quote or a backslash.
 //
 // Longer secrets are tried first, so a secret that holds a shorter one is taken
 // out whole. Empty secrets are ignored.
@@ -122,6 +124,15 @@ func MaskPieces(text string, secrets, pieces, users []string, replacement string
 	values := make([]secretText, 0, len(secrets))
 	for _, secret := range secrets {
 		values = append(values, secretText{value: secret, floor: shortestFreeTextSecret, whole: true})
+		for _, quoted := range quotings(secret) {
+			// The escapes make a quoted spelling longer than the secret, and the
+			// length that lets a value go wherever it occurs is the secret's own.
+			floor := shortestFreeTextSecret
+			if !MasksAnywhere(secret) {
+				floor = utf8.RuneCountInString(quoted) + 1
+			}
+			values = append(values, secretText{value: quoted, floor: floor, whole: true})
+		}
 	}
 	for _, piece := range pieces {
 		if len(piece) >= shortestPiece {
