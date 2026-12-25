@@ -706,7 +706,8 @@ func (m *Migrator) runMigrationChecks(
 // A dry run defers every postcondition, whatever its position in the run. A
 // precondition on the first migration observes the state a real apply would
 // give it, which is why that one is evaluated; a postcondition asks about the
-// state the body produces, and a dry run has refused to produce it.
+// state the body produces, and a dry run has refused to produce it. Its text
+// was judged with the rest of the file by [Migrator.refuseInvalidChecks].
 func (m *Migrator) runPostMigrationChecks(
 	ctx context.Context,
 	migration *Migration,
@@ -724,16 +725,6 @@ func (m *Migrator) runPostMigrationChecks(
 		return false, nil
 	}
 	if m.conn.Writer().IsDryRun() {
-		rule, err := m.checkAssertionRule(ctx, m.conn, migration, direction)
-		if err != nil {
-			return false, err
-		}
-		if err := validateCheckGroups(selected, rule, m.versionText(migration.Version)); err != nil {
-			return false, &PostMigrationCheckFailedError{
-				Version: migration.Version, Direction: direction, Err: err,
-				versionLabel: m.versionText(migration.Version).label,
-			}
-		}
 		return true, nil
 	}
 	if err := m.runMigrationChecks(ctx, m.conn, migration, direction, CheckPhaseAfter); err != nil {
@@ -745,35 +736,42 @@ func (m *Migrator) runPostMigrationChecks(
 	return false, nil
 }
 
-// validateDeferredMigrationChecks statically validates the checks of a
-// migration whose assertions a dry run is about to defer, and reports whether
-// the migration declared any. It never queries the database.
+// refuseInvalidChecks refuses a migration whose checks for direction no
+// database could evaluate: a directive that does not parse, or an assertion of
+// either phase that is not one read-only SELECT. It never queries the database.
 //
-// Deferring evaluation must not mean dropping the check from the report
-// entirely: whether an assertion is malformed or write-shaped is decided by its
-// text, so that verdict is as available in a dry run as in a real apply and is
-// still worth failing on. Only the part of the verdict that needs state — does
-// the predicate hold? — is deferred.
-func (m *Migrator) validateDeferredMigrationChecks(ctx context.Context, migration *Migration) (bool, error) {
+// A run asks it of every file before the first of them runs, with the other
+// refusals that follow from the text alone. Without it an earlier migration of
+// the run is applied when the refusal comes, and for a `phase=after` assertion
+// the migration itself is, whose file can then no longer be corrected without
+// changing the checksum of an applied migration. Whether an assertion holds
+// needs the database, and is asked when the file runs.
+func (m *Migrator) refuseInvalidChecks(ctx context.Context, migration *Migration, direction MigrationDirection) error {
+	if m.skipChecks {
+		return nil
+	}
+	groups, err := m.migrationCheckGroups(migration, direction)
+	if err != nil {
+		return err
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+	rule, err := m.checkAssertionRule(ctx, m.conn, migration, direction)
+	if err != nil {
+		return err
+	}
+	return validateCheckGroups(groups, rule, m.versionText(migration.Version))
+}
+
+// declaresChecksInPhase reports whether an up run of migration evaluates a
+// check in phase.
+func (m *Migrator) declaresChecksInPhase(migration *Migration, phase CheckPhase) (bool, error) {
 	if m.skipChecks {
 		return false, nil
 	}
 	groups, err := m.migrationCheckGroups(migration, MigrationDirectionUp)
-	if err != nil {
-		return false, err
-	}
-	selected := groupsInPhase(groups, CheckPhaseBefore)
-	if len(selected) == 0 {
-		return false, nil
-	}
-	rule, err := m.checkAssertionRule(ctx, m.conn, migration, MigrationDirectionUp)
-	if err != nil {
-		return false, err
-	}
-	if err := validateCheckGroups(selected, rule, m.versionText(migration.Version)); err != nil {
-		return false, err
-	}
-	return true, nil
+	return len(groupsInPhase(groups, phase)) > 0, err
 }
 
 // deferPreMigrationChecks reports whether a migration's assertions must not be
@@ -3430,7 +3428,7 @@ func (m *Migrator) validateUpTransactionMode(ctx context.Context, migrations []*
 				return err
 			}
 		}
-		return m.refuseUpWhatFilesRefuse(migrations)
+		return m.refuseUpWhatFilesRefuse(ctx, migrations)
 	}
 	if err := m.validateTxModeAllDialect(); err != nil {
 		return err
@@ -3448,7 +3446,7 @@ func (m *Migrator) validateUpTransactionMode(ctx context.Context, migrations []*
 			return err
 		}
 	}
-	return m.refuseUpWhatFilesRefuse(migrations)
+	return m.refuseUpWhatFilesRefuse(ctx, migrations)
 }
 
 // refuseUpWhatFilesRefuse applies [Migrator.refuseWhatAFileRefuses] to every
@@ -3458,13 +3456,13 @@ func (m *Migrator) validateUpTransactionMode(ctx context.Context, migrations []*
 // timeout, is reported before the transaction control of an earlier one. A
 // migration whose mode does not resolve is left to the step that runs it,
 // which reports why.
-func (m *Migrator) refuseUpWhatFilesRefuse(migrations []*Migration) error {
+func (m *Migrator) refuseUpWhatFilesRefuse(ctx context.Context, migrations []*Migration) error {
 	for _, migration := range migrations {
 		mode, err := m.resolveUpMigrationTxMode(migration)
 		if err != nil {
 			continue
 		}
-		if err := m.refuseWhatAFileRefuses(migration, MigrationDirectionUp, mode); err != nil {
+		if err := m.refuseWhatAFileRefuses(ctx, migration, MigrationDirectionUp, mode); err != nil {
 			return err
 		}
 	}
@@ -3624,9 +3622,10 @@ func (m *Migrator) applyUpMigrationObserved(
 // observesApplyState says whether this migration observes the state a real
 // apply would evaluate its assertions against — true for the first migration
 // executed in the run, and always true outside a dry run. When it is false the
-// assertions are still parsed and statically validated, but not evaluated, and
-// the migration's version is reported back as deferred so the run can say so
-// out loud. See [Migrator.deferPreMigrationChecks].
+// assertions are not evaluated, and the migration's version is reported back as
+// deferred so the run can say so out loud. See
+// [Migrator.deferPreMigrationChecks]; [Migrator.refuseInvalidChecks] judged
+// their text before the run began.
 // observesApplyState travels as a parameter rather than as a Migrator field on
 // purpose: every With* builder copies the Migrator by value, so a field would
 // leak one run's position into every derived migrator.
@@ -3637,11 +3636,7 @@ func (m *Migrator) runPreMigrationChecks( //revive:disable-line:flag-parameter s
 ) (bool, error) {
 	m.warnWaivedChecks(ctx, migration, MigrationDirectionUp)
 	if m.deferPreMigrationChecks(observesApplyState) {
-		declaresChecks, err := m.validateDeferredMigrationChecks(ctx, migration)
-		if err != nil {
-			return false, fmt.Errorf("pre-migration check failed for migration %d: %w", m.versionText(migration.Version), err)
-		}
-		return declaresChecks, nil
+		return m.declaresChecksInPhase(migration, CheckPhaseBefore)
 	}
 	if err := m.runMigrationChecks(ctx, m.conn, migration, MigrationDirectionUp, CheckPhaseBefore); err != nil {
 		return false, fmt.Errorf("pre-migration check failed for migration %d: %w", m.versionText(migration.Version), err)
@@ -4684,7 +4679,7 @@ func (m *Migrator) validateDownMigrations(ctx context.Context, migrations []*Mig
 		if err := m.refusePlacement(migration, MigrationDirectionDown, mode); err != nil {
 			return err
 		}
-		if err := m.refuseWhatAFileRefuses(migration, MigrationDirectionDown, mode); err != nil {
+		if err := m.refuseWhatAFileRefuses(ctx, migration, MigrationDirectionDown, mode); err != nil {
 			return err
 		}
 	}
@@ -4693,7 +4688,8 @@ func (m *Migrator) validateDownMigrations(ctx context.Context, migrations []*Mig
 
 // refuseWhatAFileRefuses asks of a file of direction, run in mode, every
 // refusal the step that runs it makes from the file's text and the run's
-// options alone, in the order that step asks them: what the way the file runs
+// options alone, in the order that step asks them: a check nothing could
+// evaluate ([Migrator.refuseInvalidChecks]), what the way the file runs
 // cannot carry ([Migrator.refuseBodyForItsMode]), what the hooks installed for
 // it reject ([refuseWhatTheHooksRefuse]), and what the transaction around it
 // would refuse ([Migrator.refuseWhatATransactionRefuses]). A run asks it of
@@ -4706,14 +4702,18 @@ func (m *Migrator) validateDownMigrations(ctx context.Context, migrations []*Mig
 // have run, and an invalid directive or a refused statement comes after the
 // run marked the file's revision pending, so it leaves the file failed with
 // nothing applied. Each refusal keeps its own predicate; this only asks them
-// earlier. What needs the database's answer, such as a pre-migration check or
+// earlier. What needs the database's answer, such as whether a check holds or
 // the storage engines the MySQL-family witness verifies, is asked when the
 // file runs, of the database the files before it left.
 func (m *Migrator) refuseWhatAFileRefuses(
+	ctx context.Context,
 	migration *Migration,
 	direction MigrationDirection,
 	mode MigrationTxMode,
 ) error {
+	if err := m.refuseInvalidChecks(ctx, migration, direction); err != nil {
+		return err
+	}
 	own, err := m.ownTransactionMode(migration, mode, direction)
 	if err != nil {
 		return err

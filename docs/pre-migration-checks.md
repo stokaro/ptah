@@ -77,9 +77,10 @@ Keys:
   therefore not reported as a misplaced directive.
 - A malformed check directive (missing `assert`, unknown key, unsupported
   `on_fail`, unsupported `phase` or `kind`, unterminated quote, multi-statement `assert`)
-  aborts the migration with nothing applied. That includes a directive whose
-  `phase=after` does not parse: the refusal is a property of the text, so it
-  lands before the body runs.
+  and an assertion that is not a read-only `SELECT` are refused before the run
+  changes anything, in either phase, whichever file of the run holds them. The
+  refusal is a property of the text, so an `up` reads every pending file for it
+  first, and a `down` every down file it is about to run.
 
 ## Execution semantics
 
@@ -201,8 +202,8 @@ defers those too, and names the versions it deferred on `stderr`.
   migration executed in the run observes exactly the state a real apply would
   give it, so it is evaluated; a postcondition asks about the state the body
   produces, and a dry run refuses to produce it. The run reports which versions
-  it deferred. The static verdict is not deferred: an assertion that is
-  malformed or write-shaped is refused in a preview too.
+  it deferred. The verdict on the text is not deferred: an assertion that is
+  malformed or not a `SELECT` is refused in a preview too.
 - **`ptah migrations baseline` evaluates neither phase and says so.** Baseline
   records migrations as applied without running their bodies, so there was no
   statement for a precondition to guard and no moment at which a postcondition
