@@ -966,23 +966,20 @@ func (p *Planner) modifyExistingTableColumns(
 			continue
 		}
 
+		sequence, widens := ownedSequenceTypeChange(tableDiff.TableName, colDiff)
+		if widens {
+			widened = append(widened, sequence...)
+		} else {
+			narrowed = append(narrowed, sequence...)
+		}
+		if len(sequence) > 0 && len(colDiff.Changes) == 1 {
+			continue
+		}
+
 		// The comment goes before the statements it describes. Written after
 		// them, it would be the last fragment of a plan that ends on a column
 		// change, describing nothing below it.
-		described := modifyColumnComment(tableDiff.TableName, colDiff)
-		sequence, widens := ownedSequenceTypeChange(tableDiff.TableName, colDiff)
-		sequenceOnly := sequence != nil && len(colDiff.Changes) == 1
-		switch {
-		case sequence == nil:
-		case widens:
-			widened = append(widened, describedBy(described, sequence, sequenceOnly)...)
-		default:
-			narrowed = append(narrowed, describedBy(described, sequence, sequenceOnly)...)
-		}
-		if sequenceOnly {
-			continue
-		}
-		result = append(result, described)
+		result = append(result, modifyColumnComment(tableDiff.TableName, colDiff))
 
 		if changed.Any() {
 			columnNode, _ := columnNodeFor(colDiff, vocabulary)
@@ -1013,7 +1010,9 @@ func (p *Planner) modifyExistingTableColumns(
 }
 
 // ownedSequenceTypeChange changes the type of the sequence a serial column owns, which
-// ALTER COLUMN TYPE leaves as it was, and is nil where the sequence keeps its type. One that
+// ALTER COLUMN TYPE leaves as it was, and is empty where the sequence keeps its type. The
+// statement stands behind the comment of the column where nothing else of the column changes,
+// as no other statement follows that comment. One that
 // widens goes after the column changes of the table and any other ahead of them, so the
 // sequence never gives a value the column cannot hold. Neither goes between two of them:
 // where a plan joins the changes of a table into one ALTER TABLE, each half would rewrite it.
@@ -1025,7 +1024,7 @@ func (p *Planner) modifyExistingTableColumns(
 // (2147483647)`) or holds a bound the type cannot (`MAXVALUE (40000) is out of range
 // for sequence data type smallint`). Ahead of the column's change, that refusal comes
 // before the table is rewritten.
-func ownedSequenceTypeChange(table string, colDiff difftypes.ColumnDiff) (change ast.Node, widens bool) {
+func ownedSequenceTypeChange(table string, colDiff difftypes.ColumnDiff) (change []ast.Node, widens bool) {
 	before, after := columnchange.SequenceType(colDiff)
 	if after == "" || colDiff.OwnedSequence == "" {
 		return nil, false
@@ -1034,15 +1033,10 @@ func ownedSequenceTypeChange(table string, colDiff difftypes.ColumnDiff) (change
 	if ref, ok := tableref.Parse(table); ok && ref.Schema != "" {
 		node.SetSchema(ref.Schema)
 	}
-	return node, pgtypealias.IntegerWidens(before, after)
-}
-
-// describedBy is statement behind its comment where the comment describes nothing else.
-func describedBy(comment, statement ast.Node, alone bool) []ast.Node {
-	if alone {
-		return []ast.Node{comment, statement}
+	if len(colDiff.Changes) == 1 {
+		change = append(change, modifyColumnComment(table, colDiff))
 	}
-	return []ast.Node{statement}
+	return append(change, node), pgtypealias.IntegerWidens(before, after)
 }
 
 // sequenceGivingWayToIdentity names the removed sequence a column owns where the plan

@@ -1,11 +1,13 @@
 package mysql_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
 )
@@ -142,6 +144,27 @@ func TestAColumnBecomesLongWithTheOthers_HappyPath(t *testing.T) {
 			want: []string{"ALTER TABLE `t` MODIFY COLUMN `w` text;", other, "DROP INDEX `x1` ON `other`;"},
 		},
 		{
+			name: "a new UNIQUE constraint over the column",
+			diff: longChange("text", func(diff *difftypes.SchemaDiff) {
+				removesX1(diff)
+				diff.ConstraintsAdded = difftypes.ConstraintAdditions{uniqueOver("w")}
+			}),
+			want: []string{
+				"ALTER TABLE `t` MODIFY COLUMN `w` text;", other, "ALTER TABLE `t` ADD CONSTRAINT `sq` UNIQUE (`w`);", "DROP INDEX `x1` ON `t`;",
+			},
+		},
+		{
+			name: "an index dropped ahead, and no read of the table",
+			diff: longChange("text", func(diff *difftypes.SchemaDiff) {
+				removesX1(diff)
+				diff.TablesModified[0].Current = schemacapture.TableObservation{}
+				diff.TablesModified[0].ColumnsRemoved = difftypes.ColumnChanges{{Name: "v", Type: "int"}}
+			}),
+			want: []string{
+				"DROP INDEX `x1` ON `t`;", "ALTER TABLE `t` MODIFY COLUMN `w` text;", other, "ALTER TABLE `t` DROP COLUMN `v`;",
+			},
+		},
+		{
 			name: "an index dropped ahead, as its table loses a column",
 			diff: longChange("text", func(diff *difftypes.SchemaDiff) {
 				removesX1(diff)
@@ -167,4 +190,38 @@ func TestAColumnBecomesLongWithTheOthers_HappyPath(t *testing.T) {
 			c.Assert(planStatements(c, test.diff), qt.DeepEquals, test.want)
 		})
 	}
+}
+
+// TestACounterBecomesLong_HappyPath is a counter that becomes TEXT while another column starts
+// counting. The server has one counter, so the old one gives it up first, whatever its type.
+func TestACounterBecomesLong_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	gives := counterChange("true -> false", schemamodel.Field{Name: "id", Type: "text", Nullable: true}, "type")
+	gives.Changes["type"] = "int -> text"
+	takes := difftypes.ColumnDiff{
+		ColumnName: "b", Changes: map[string]string{"auto_increment": "false -> true"}, Desired: schemamodel.Field{Name: "b", Type: "int", AutoInc: true},
+	}
+	held := heldKey("ka", false, "id")
+	held.Indexes = append(held.Indexes, heldKey("kb", false, "b").Indexes...)
+	diff := &difftypes.SchemaDiff{
+		TablesModified: []difftypes.TableDiff{{TableName: "t", ColumnsModified: []difftypes.ColumnDiff{gives, takes}, Current: held}},
+		IndexesRemoved: []difftypes.IndexRef{{Name: "ka", TableName: "t"}},
+	}
+
+	c.Assert(planStatements(c, diff), qt.DeepEquals, []string{
+		"ALTER TABLE `t` DROP INDEX `ka`, MODIFY COLUMN `id` text;",
+		"ALTER TABLE `t` MODIFY COLUMN `b` int NOT NULL AUTO_INCREMENT;",
+	})
+}
+
+// TestAColumnBecomesLongOnOracle_HappyPath is the same change on another engine this planner
+// serves. The rule is one of MySQL and MariaDB, so the columns change together there.
+func TestAColumnBecomesLongOnOracle_HappyPath(t *testing.T) {
+	c := qt.New(t)
+
+	got := planStatementsSQL(c, longChange("text", removesX1), platform.Oracle)
+
+	c.Assert(strings.Fields(got), qt.DeepEquals, strings.Fields(
+		"ALTER TABLE t MODIFY (w CLOB); ALTER TABLE t MODIFY (k NUMBER(19)); DROP INDEX IF EXISTS x1;",
+	))
 }

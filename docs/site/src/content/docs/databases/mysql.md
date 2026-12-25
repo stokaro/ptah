@@ -296,8 +296,9 @@ SQL:
   A table has one `AUTO_INCREMENT` column. When another column takes it over, the old
   one gives it up first.
 - A column that becomes `TEXT`, `BLOB` or `JSON` changes after the plan drops the keys
-  over it, because no key holds a whole column of these types (`ERROR 1170`, and
-  `ERROR 3152` for `JSON` on MySQL):
+  over it. MySQL refuses the change under any key (`ERROR 1170`, or `ERROR 3152` for
+  `JSON`). MariaDB refuses it under a primary key (`ERROR 1170`) and under an index
+  over more columns (`ERROR 1071`):
 
   ```sql
   DROP INDEX `x1` ON `t`;
@@ -305,7 +306,10 @@ SQL:
   ```
 
   Where the plan also adds a key over the column, the column changes first, because the
-  new key can need the new type.
+  new key can need the new type. A column that stops counting in the same change also
+  goes first, because another column can take `AUTO_INCREMENT` only after it. The server
+  refuses that change while the column is in the primary key, so drop the counter and
+  change the type in two migrations.
 - `KEY_BLOCK_SIZE [=] n` on a secondary, unique or primary index is retained
   by MariaDB. MySQL retains it only on a table with `ROW_FORMAT=COMPRESSED`.
   Ptah reads the hint from `SHOW CREATE TABLE` and compares it where the

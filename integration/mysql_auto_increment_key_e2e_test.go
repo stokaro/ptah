@@ -297,6 +297,20 @@ func TestCompatMigrateDiffE2E_AnAutoIncrementColumnSharesItsStatement(t *testing
 			to:   "CREATE TABLE t (id int NOT NULL, seq int NOT NULL AUTO_INCREMENT, w int NOT NULL, n int NOT NULL, PRIMARY KEY (seq), KEY x1 (n, seq));\n",
 		},
 		{
+			name: "a counter becomes BLOB and another column takes over under the primary key",
+			from: "CREATE TABLE t (id int NOT NULL, a int NOT NULL AUTO_INCREMENT, b int NOT NULL, PRIMARY KEY (id), KEY ka (a));\n",
+			seed: "INSERT INTO t VALUES (3, 1, 7), (4, 2, 8);\n",
+			rows: "SELECT CONCAT_WS(':', id, a, b) FROM t",
+			to:   "CREATE TABLE t (id int NOT NULL, a blob, b int NOT NULL AUTO_INCREMENT, PRIMARY KEY (b, id));\n",
+		},
+		{
+			name: "a counter becomes TEXT and gives up its UNIQUE key",
+			from: "CREATE TABLE t (id int NOT NULL, a int NOT NULL AUTO_INCREMENT, PRIMARY KEY (id), UNIQUE KEY ka (a));\n",
+			seed: "INSERT INTO t VALUES (3, 1), (4, 2);\n",
+			rows: "SELECT CONCAT_WS(':', id, a) FROM t",
+			to:   "CREATE TABLE t (id int NOT NULL, a text, PRIMARY KEY (id));\n",
+		},
+		{
 			name: "a counter comes back under a key over a column that becomes TEXT",
 			from: "CREATE TABLE t (id int, seq int NOT NULL AUTO_INCREMENT, w text NOT NULL, PRIMARY KEY (seq));\n",
 			seed: "INSERT INTO t VALUES (3, 1, '7'), (4, 2, '8');\n",
@@ -315,8 +329,9 @@ func TestCompatMigrateDiffE2E_AnAutoIncrementColumnSharesItsStatement(t *testing
 
 // TestSchemaApplyE2E_AColumnAndTheKeyOverIt_HappyPath applies the changes of a column that the
 // server takes only in the statement of a key, or only behind it, and back. A column that becomes
-// AUTO_INCREMENT under the primary key the plan replaces answers 1075 ahead of it. One that
-// becomes TEXT answers 1170 while a key holds it, and JSON answers 3152 on MySQL.
+// AUTO_INCREMENT under the primary key the plan replaces answers 1075 ahead of it. MySQL answers
+// 1170 to one that becomes TEXT under a key and 3152 to JSON, and MariaDB 1170 under a primary key.
+// A counter that becomes TEXT changes first, since another column starts counting only behind it.
 func TestSchemaApplyE2E_AColumnAndTheKeyOverIt_HappyPath(t *testing.T) {
 	tests := []struct {
 		name string
@@ -347,6 +362,16 @@ func TestSchemaApplyE2E_AColumnAndTheKeyOverIt_HappyPath(t *testing.T) {
 			name: "a column becomes JSON and its UNIQUE key goes",
 			from: "CREATE TABLE t (id int NOT NULL, w varchar(20), PRIMARY KEY (id), UNIQUE KEY u1 (w));",
 			to:   "CREATE TABLE t (id int NOT NULL, w json, PRIMARY KEY (id));",
+		},
+		{
+			name: "a counter becomes TEXT and another column takes over",
+			from: "CREATE TABLE t (id int NOT NULL, a int NOT NULL AUTO_INCREMENT, b int NOT NULL, PRIMARY KEY (id), KEY ka (a), KEY kb (b));",
+			to:   "CREATE TABLE t (id int NOT NULL, a text, b int NOT NULL AUTO_INCREMENT, PRIMARY KEY (id), KEY kb (b));",
+		},
+		{
+			name: "a counter becomes TEXT and a new column takes over",
+			from: "CREATE TABLE t (id int NOT NULL, a int NOT NULL AUTO_INCREMENT, PRIMARY KEY (id), KEY ka (a));",
+			to:   "CREATE TABLE t (id int NOT NULL, a text, c int NOT NULL AUTO_INCREMENT, PRIMARY KEY (id), KEY kc (c));",
 		},
 		{
 			name: "a column becomes TEXT and another column takes its primary key",

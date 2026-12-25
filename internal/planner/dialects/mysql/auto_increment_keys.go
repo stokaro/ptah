@@ -44,6 +44,9 @@ type autoIncrementKeys struct {
 	// plan gives the table, the statement that makes it so, behind its comment. The statement
 	// that replaces the key takes it over; see [autoIncrementKeys.startsWithPrimaryKey].
 	starts map[string][]ast.Node
+	// behindKeys is, for each table, the column changes that wait for the plan to drop the keys
+	// over the columns; see [Planner.behindTheirKeys].
+	behindKeys map[string][]ast.Node
 }
 
 // gainedKey is one key an AUTO_INCREMENT column takes: a plain index or a UNIQUE constraint
@@ -81,12 +84,13 @@ type currentKey struct {
 // the other dialects of this planner. [Planner.holdAutoIncrementKeys] adds the ones it drops.
 func (p *Planner) autoIncrementKeysOf(diff *difftypes.SchemaDiff) autoIncrementKeys {
 	keys := autoIncrementKeys{
-		semantics: diff.EffectiveIdentifierSemantics(p.targetDialect()),
-		gained:    make(map[string]gainedKey),
-		lost:      make(map[string][]currentKey),
-		added:     make(map[difftypes.IndexRef]struct{}),
-		dropped:   make(map[difftypes.IndexRef]struct{}),
-		starts:    make(map[string][]ast.Node),
+		semantics:  diff.EffectiveIdentifierSemantics(p.targetDialect()),
+		gained:     make(map[string]gainedKey),
+		lost:       make(map[string][]currentKey),
+		added:      make(map[difftypes.IndexRef]struct{}),
+		dropped:    make(map[difftypes.IndexRef]struct{}),
+		starts:     make(map[string][]ast.Node),
+		behindKeys: make(map[string][]ast.Node),
 	}
 	if !p.isMySQLFamily() {
 		return keys
@@ -551,17 +555,21 @@ func splitStart(column difftypes.ColumnDiff) (others, start difftypes.ColumnDiff
 // withStart puts into alter, the statement that gives table its primary key, the change that
 // makes the first column of the key AUTO_INCREMENT, ahead of the addition alter ends with. It
 // answers the comment that goes before the statement.
-func (k autoIncrementKeys) withStart(table string, alter *ast.AlterTableNode) []ast.Node {
+func (k autoIncrementKeys) withStart(table string, alter *ast.AlterTableNode) (comments []ast.Node) {
 	start := k.starts[k.tableKey(table)]
 	if len(start) == 0 {
 		return nil
 	}
-	last := len(start) - 1
-	modify := start[last].(*ast.AlterTableNode)
-	addition := len(alter.Operations) - 1
-	alter.Operations = slices.Insert(alter.Operations, addition, modify.Operations...)
+	for _, node := range start {
+		if modify, ok := node.(*ast.AlterTableNode); ok {
+			addition := len(alter.Operations) - 1
+			alter.Operations = slices.Insert(alter.Operations, addition, modify.Operations...)
+			continue
+		}
+		comments = append(comments, node)
+	}
 	alter.OneStatement = slices.Clone(alter.Operations)
-	return start[:last]
+	return comments
 }
 
 func (k autoIncrementKeys) sameKeyName(a, b string) bool {

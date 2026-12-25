@@ -1628,9 +1628,12 @@ func (p *Planner) modifyExistingTables(
 		inPlace := appendTableComment(nil, tableDiff)
 
 		// Add new columns and modify existing ones
-		now, _ := p.behindTheirKeys(diff, tableDiff, keys, released)
+		now, later := p.behindTheirKeys(diff, tableDiff, keys, released)
 		inPlace, err := p.changeColumns(inPlace, diff, &now, semantics, holders, taken, keys)
 		if err != nil {
+			return result, nil, err
+		}
+		if err = p.holdBehindTheirKeys(diff, &later, semantics, holders, taken, keys); err != nil {
 			return result, nil, err
 		}
 
@@ -3195,9 +3198,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	result = p.removeIndexes(result, diff, released.IndexSet(), taken, autoIncrement)
 
 	// 6.8. Change the columns that no key can hold once they have changed.
-	if result, err = p.changeColumnsBehindTheirKeys(result, diff, released, holders, taken, autoIncrement); err != nil {
-		return nil, err
-	}
+	result = append(result, autoIncrement.changesBehindKeys(diff)...)
 
 	// 7. Remove tables (dangerous!)
 	windows.Removal = len(result)

@@ -348,6 +348,20 @@ func (how arrangement) droppedIndex(table, name string) []indexFact {
 	return facts
 }
 
+// modifyColumnAccess adds what a changed column depends on beside the column itself. A key of
+// MySQL or MariaDB can refuse a column that gets a long type, so such a change keeps its order
+// with the drops of the keys over it.
+func (how arrangement) modifyColumnAccess(use *access, table string, op *ast.ModifyColumnOperation) {
+	use.read(autoIncrementResource(table))
+	if op.Column == nil {
+		return
+	}
+	how.linksOfColumn(use, table, op.Column.Name)
+	if how.indexesBackKeys && mysqlindex.HoldsNoWhole(op.Column.Type) && !mysqlindex.HoldsNoWhole(op.PreviousType) {
+		use.read(keyedResource(table, op.Column.Name))
+	}
+}
+
 func (how arrangement) operationAccess(table string, operation ast.AlterOperation) (access, bool) {
 	var use access
 	switch op := operation.(type) {
@@ -355,15 +369,7 @@ func (how arrangement) operationAccess(table string, operation ast.AlterOperatio
 		use.write(columnOrderResource(table))
 		return use, how.columnAccess(&use, table, op.Column)
 	case *ast.ModifyColumnOperation:
-		use.read(autoIncrementResource(table))
-		if op.Column != nil {
-			how.linksOfColumn(&use, table, op.Column.Name)
-			// No key holds such a column whole, so the change follows the drops of the keys
-			// over it.
-			if how.indexesBackKeys && mysqlindex.HoldsNoWhole(op.Column.Type) {
-				use.read(keyedResource(table, op.Column.Name))
-			}
-		}
+		how.modifyColumnAccess(&use, table, op)
 		return use, how.columnAccess(&use, table, op.Column)
 	case *ast.DropColumnOperation:
 		use.read(tableResource(table))

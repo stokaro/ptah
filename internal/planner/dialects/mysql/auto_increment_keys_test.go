@@ -637,6 +637,27 @@ func TestAnAutoIncrementColumnUnderAPrimaryKeyOfItsOwnStatement_HappyPath(t *tes
 	}
 }
 
+// TestAnAutoIncrementColumnUnderAPrimaryKeyOfItsOwnStatement_IsDescribed is a plan with comments.
+// The comment of the change stands ahead of the statement the change joins.
+func TestAnAutoIncrementColumnUnderAPrimaryKeyOfItsOwnStatement_IsDescribed(t *testing.T) {
+	c := qt.New(t)
+	diff := &difftypes.SchemaDiff{
+		TablesModified: []difftypes.TableDiff{{
+			TableName: "t", ColumnsModified: []difftypes.ColumnDiff{counterChange("false -> true", autoIncrementColumn())}, Current: heldKey("PRIMARY", true, "v"),
+		}},
+		ConstraintsAdded:   difftypes.ConstraintAdditions{primaryKeyOver("id")},
+		ConstraintsRemoved: difftypes.ConstraintRemovals{removedKey("PRIMARY KEY", "PRIMARY", "v")},
+	}
+
+	nodes, err := mysql.New().GenerateMigrationAST(c.Context(), must.Must(builtin.New()), diff)
+	c.Assert(err, qt.IsNil)
+	sql, err := builtin.RenderSQL("mysql", nodes...)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.Equals, "-- Modify table: t\n-- Modify column t.id: auto_increment: false -> true\n"+
+		"ALTER TABLE `t` DROP PRIMARY KEY, MODIFY COLUMN `id` int NOT NULL AUTO_INCREMENT, ADD PRIMARY KEY (`id`);\n\n")
+}
+
 // widthChange is the change of t.w to the type given.
 func widthChange(to string) difftypes.ColumnDiff {
 	return difftypes.ColumnDiff{

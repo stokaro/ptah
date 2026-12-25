@@ -675,6 +675,61 @@ func TestAlignRollback_AStatementOfThePlannerPassesADropWhole_HappyPath(t *testi
 	c.Assert(got[1].(*ast.AlterTableNode).Operations, qt.HasLen, 2)
 }
 
+// TestApply_AStatementOfThePlannerIsOneUnit_HappyPath is a plan with a statement that stays whole
+// where only one of its operations decides the place of the statement.
+func TestApply_AStatementOfThePlannerIsOneUnit_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		plan []ast.Node
+		diff *difftypes.SchemaDiff
+		want []string
+	}{
+		{
+			name: "the last operation cannot join the statement before it",
+			plan: []ast.Node{
+				alter("t", dropConstraint("t_p")),
+				whole(modifyColumn("n", "int"), addKey(foreignKeyTo("t_p", "parent", "p", "id"))),
+			},
+			diff: &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{
+				changedTable("t", []catalog.Constraint{observedForeignKey("t", "t_p", "parent", "p", "id")}),
+			}},
+			want: []string{"t: drop constraint t_p", "t: modify n, add constraint t_p"},
+		},
+		{
+			name: "the first operation goes ahead of a table the last one does not need",
+			plan: []ast.Node{
+				ast.NewCreateTable("p"), ast.NewCreateTable("q"),
+				whole(modifyColumn("n", "int"), addKey(foreignKeyTo("t_p", "parent", "p", "id"))),
+			},
+			want: []string{"create p", "t: modify n, add constraint t_p", "create q"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(planOf(planshape.Apply(platform.MySQL, test.plan, test.diff)), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestAlignRollback_AStatementOfThePlannerStaysBehindWhatItFeeds_HappyPath is a rollback whose
+// first statement takes a name that a later one frees, and adds the key a foreign key of another
+// table needs. It cannot pass the foreign key, so nothing moves.
+func TestAlignRollback_AStatementOfThePlannerStaysBehindWhatItFeeds_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	forward := []ast.Node{alter("t", dropConstraint("u2")), alter("t", addKey(uniqueKey("u2", "k")))}
+	rollback := []ast.Node{
+		whole(dropColumn("z"), addKey(uniqueKey("u2", "id"))),
+		alter("c", addKey(foreignKeyTo("c_t", "t_id", "t", "id"))),
+		alter("t", dropConstraint("u2")),
+	}
+
+	got := planshape.AlignRollback(platform.MySQL, forward, rollback, nil)
+
+	c.Assert(planOf(got), qt.DeepEquals, []string{"t: drop z, add constraint u2", "c: add constraint c_t", "t: drop constraint u2"})
+}
+
 // longTypeDiff is the keys and the indexes of a table t whose column w changes.
 func longTypeDiff() *difftypes.SchemaDiff {
 	return &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{changedTable("t",
@@ -734,6 +789,19 @@ func TestApply_AColumnBecomesLongAfterItsKeysGo_HappyPath(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestApply_AColumnThatWasLongKeepsItsPlace_HappyPath is a TEXT column that changes while an index
+// over a part of it goes. The server takes the change under that index, so the drop takes the
+// binary's place, ahead of the column changes.
+func TestApply_AColumnThatWasLongKeepsItsPlace_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	change := &ast.ModifyColumnOperation{Column: nullable("w", "text"), PreviousType: "text"}
+	plan := []ast.Node{alter("t", change), &ast.DropIndexNode{Name: "x1", Table: "t"}}
+
+	got := planshape.Apply(platform.MySQL, plan, longTypeDiff())
+
+	c.Assert(planOf(got), qt.DeepEquals, []string{"drop index x1 on t", "t: modify w"})
 }
 
 // TestApply_AColumnBecomesTextUnderAKeyThatHoldsIt_HappyPath is the same change on an engine whose
