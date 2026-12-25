@@ -33,6 +33,7 @@ func postgresStatementForms() descriptor.StatementForms {
 			{Kind: descriptor.DropKindType, IfExists: true, List: true, Behavior: true},
 		},
 		Operations: []string{postgresTruncate, savepointForm, releaseForm, postgresLock},
+		Carriers:   postgresCarriers(),
 		OwnerTo: []string{
 			descriptor.OwnerKindTable, descriptor.OwnerKindSchema, descriptor.OwnerKindType, descriptor.OwnerKindDomain,
 			descriptor.OwnerKindFunction, descriptor.OwnerKindProcedure, descriptor.OwnerKindSequence,
@@ -42,6 +43,13 @@ func postgresStatementForms() descriptor.StatementForms {
 		// whose publications Ptah models.
 		ManagedOwners: append(viewOwnerKinds(), descriptor.OwnerKindPublication),
 	}
+}
+
+// postgresCarriers are the statements of the PostgreSQL family that run
+// another: EXPLAIN ANALYZE DELETE removes the rows, and PREPARE holds the
+// statement an EXECUTE runs.
+func postgresCarriers() []string {
+	return []string{descriptor.CarrierExplainAnalyze, descriptor.CarrierPrepareAs}
 }
 
 // viewOwnerKinds are the kinds whose owner the PostgreSQL family manages: each server
@@ -66,6 +74,7 @@ func yugabyteStatementForms() descriptor.StatementForms {
 			{Kind: descriptor.DropKindType, IfExists: true, List: true, Behavior: true},
 		},
 		Operations:    []string{postgresTruncate, savepointForm, releaseForm, postgresLock},
+		Carriers:      postgresCarriers(),
 		OwnerTo:       viewOwnerKinds(),
 		ManagedOwners: viewOwnerKinds(),
 	}
@@ -88,6 +97,7 @@ func cockroachStatementForms() descriptor.StatementForms {
 		},
 		Operations:       []string{"TRUNCATE [TABLE] [ONLY] <names> [CASCADE|RESTRICT]", savepointForm, releaseForm},
 		UnreadStatements: []string{"UPSERT"},
+		Carriers:         postgresCarriers(),
 		OwnerTo:          viewOwnerKinds(),
 		ManagedOwners:    viewOwnerKinds(),
 	}
@@ -131,6 +141,7 @@ func mysqlStatementForms() descriptor.StatementForms {
 		},
 		Operations:       mysqlOperations("LOCK {TABLE|TABLES} (<name> [AS <name>] {READ [LOCAL]|WRITE}),..."),
 		UnreadStatements: []string{"REPLACE"},
+		Carriers:         []string{descriptor.CarrierExplainAnalyze, descriptor.CarrierPrepareFrom},
 	}
 }
 
@@ -144,6 +155,10 @@ func mariaDBStatementForms() descriptor.StatementForms {
 	grammar.MultiWordPrivileges = append(grammar.MultiWordPrivileges, "DELETE HISTORY", "SHOW CREATE ROUTINE")
 	grammar.Drops = append(grammar.Drops, descriptor.Drop{Kind: descriptor.DropKindSequence, IfExists: true, List: true})
 	grammar.Operations = mysqlOperations("LOCK {TABLE|TABLES} (<name> [AS <name>] {READ [LOCAL]|WRITE|LOW_PRIORITY WRITE}),...")
+	grammar.Carriers = []string{
+		descriptor.CarrierAnalyze, descriptor.CarrierPrepareFrom, descriptor.CarrierExecuteImmediate,
+		descriptor.CarrierSetStatement, descriptor.CarrierCompound,
+	}
 	return grammar
 }
 
@@ -161,6 +176,7 @@ func clickHouseStatementForms() descriptor.StatementForms {
 			"TRUNCATE [TABLE] [IF EXISTS] <name> [SYNC]",
 			"OPTIMIZE TABLE <name> [FINAL] [DEDUPLICATE]",
 		},
+		Carriers: []string{descriptor.CarrierParallelWith},
 	}
 }
 

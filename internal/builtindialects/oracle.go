@@ -366,6 +366,7 @@ END;`,
 			// semicolon after its END ends the statement.
 			Routines: descriptor.RoutineGrammar{Body: descriptor.RoutinePLSQL},
 			Forms: descriptor.StatementForms{
+				Carriers: []string{descriptor.CarrierPLSQLBlock},
 				// The object privileges of more than one word on a table, a
 				// view and a sequence, as TABLE_PRIVILEGE_MAP lists them on
 				// Oracle 23.26.3. Every line takes KEEP SEQUENCE, and the map

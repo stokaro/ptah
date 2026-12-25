@@ -94,6 +94,7 @@ func TestNewRegistry_Grammar_HappyPath(t *testing.T) {
 			UnreadStatements: []string{"REPLACE"},
 			RenameTable:      true,
 			PluralTables:     true,
+			Carriers:         descriptor.Carriers(),
 			OwnerTo:          []string{descriptor.OwnerKindSchema, descriptor.OwnerKindView},
 			ManagedOwners:    []string{descriptor.OwnerKindView},
 		},
@@ -178,6 +179,18 @@ func TestNewRegistry_Grammar_FailurePath(t *testing.T) {
 				g.Forms.Drops = []descriptor.Drop{{Kind: descriptor.DropKindView}, {Kind: descriptor.DropKindView}}
 			}),
 			wantErr: `invalid dialect descriptor: dialect "alpha": grammar: DROP kind "VIEW" is written twice`,
+		},
+		{
+			name:    "a carrier no reader reads",
+			dialect: with(func(g *descriptor.Grammar) { g.Forms.Carriers = []string{"call"} }),
+			wantErr: `invalid dialect descriptor: dialect "alpha": grammar: carrier "call" is not one of .*`,
+		},
+		{
+			name: "a carrier stated twice",
+			dialect: with(func(g *descriptor.Grammar) {
+				g.Forms.Carriers = []string{descriptor.CarrierCompound, descriptor.CarrierCompound}
+			}),
+			wantErr: `invalid dialect descriptor: dialect "alpha": grammar: carrier "compound" is written twice`,
 		},
 		{
 			name:    "an OWNER TO kind no parser reads",

@@ -128,6 +128,19 @@ type State struct {
 	// compound statement, which may be written without BEGIN.
 	routines bool
 	routine  routineHeader
+	// compounds records that the server runs a compound statement outside a
+	// routine, and pendingBlock a BEGIN that starts the statement there until
+	// the word after it says whether it opens a block: BEGIN alone and BEGIN
+	// WORK start a transaction.
+	compounds    bool
+	pendingBlock bool
+	// label counts the angle brackets open in the <<label>> before an
+	// anonymous PL/SQL block.
+	label int
+	// rule records a CREATE RULE, whose action may be several statements in
+	// parentheses, and ruleParens the parentheses open in it.
+	rule       bool
+	ruleParens int
 	// plain follows a body that is a plain block; see [plainBlock].
 	plain plainBlock
 	// triggerTable records the ON before the table of a CREATE TRIGGER whose
@@ -218,7 +231,10 @@ func (b *yqlBodies) inside() bool {
 // forms, as the zero value does.
 func New(dialect string) State {
 	scripts := scriptsByDialect.Get(dialect)
-	return State{bodies: scripts.Bodies, terminator: scripts.TerminatorLine, routines: compoundRoutinesByDialect.Get(dialect)}
+	return State{
+		bodies: scripts.Bodies, terminator: scripts.TerminatorLine,
+		routines: compoundRoutinesByDialect.Get(dialect), compounds: compoundStatementsByDialect.Get(dialect),
+	}
 }
 
 // AtTriggerBody returns the state for a reader that has read the header of a
@@ -251,9 +267,15 @@ var compoundRoutinesByDialect = descriptortable.New(func(described descriptor.Di
 	return described.Grammar.Routines.Body == descriptor.RoutineCompoundStatement
 })
 
+// compoundStatementsByDialect reports whether a dialect's server runs a
+// compound statement outside a routine.
+var compoundStatementsByDialect = descriptortable.New(func(described descriptor.Dialect) bool {
+	return slices.Contains(described.Grammar.Forms.Carriers, descriptor.CarrierCompound)
+})
+
 // Reset returns to the start of a statement, keeping the grammar.
 func (s *State) Reset() {
-	*s = State{bodies: s.bodies, terminator: s.terminator, routines: s.routines}
+	*s = State{bodies: s.bodies, terminator: s.terminator, routines: s.routines, compounds: s.compounds}
 }
 
 // Word feeds one identifier-like word, in the spelling it was written.
@@ -263,9 +285,19 @@ func (s *State) Word(value string) {
 		s.yql.word(value)
 		return
 	}
+	if s.label > 0 {
+		return
+	}
 	begun := s.begun
 	s.begun = true
 	s.before, s.last = s.last, wordToken(value)
+	if s.pendingBlock {
+		s.pendingBlock = false
+		if value == "WORK" {
+			return
+		}
+		s.openBody(opensBlock, "BEGIN")
+	}
 	if !s.inCompoundCreate {
 		if !begun && s.observeStatementStart(value) {
 			return
@@ -345,6 +377,16 @@ func (s *State) observeStatementStart(value string) bool {
 		s.openPLSQL(value == "DECLARE")
 		return true
 	}
+	// MariaDB runs a compound statement outside a routine: BEGIN NOT ATOMIC, and
+	// an IF, a CASE or a loop written without it.
+	if s.compounds && value == "BEGIN" {
+		s.pendingBlock = true
+		return true
+	}
+	if s.compounds && opensCompoundStatement(value) {
+		s.openBody(opensStatement, value)
+		return true
+	}
 	// MySQL's ALTER EVENT ... DO holds a body as CREATE EVENT does. Read as no
 	// compound statement, the event is cut at the first semicolon inside its
 	// body (stokaro/ptah#7281). ALTER FUNCTION and ALTER PROCEDURE change
@@ -404,6 +446,12 @@ func (s *State) transactSQLWord(value string) {
 // a condition. Every other grammar reads a header's parentheses, and the
 // punctuation that makes the word after it a name.
 func (s *State) Symbol(value string) {
+	if s.plsql() && !s.begun && s.readsLabel(value) {
+		return
+	}
+	if s.rule {
+		s.ruleParens = parenDepth(s.ruleParens, value)
+	}
 	s.begun = true
 	s.before, s.last = s.last, token{text: value, symbol: true}
 	if s.readsHeader() {
@@ -426,6 +474,18 @@ func (s *State) Symbol(value string) {
 		s.definerHost = value == "@" || (value == "." && s.definerHost)
 		s.definerName = value == "=" || s.definerHost
 	}
+}
+
+// readsLabel reads value as part of the <<label>> an anonymous PL/SQL block may
+// open with, and reports whether it is.
+func (s *State) readsLabel(value string) bool {
+	switch {
+	case value != "" && strings.Trim(value, "<") == "":
+		s.label += len(value)
+	case s.label > 0 && value != "" && strings.Trim(value, ">") == "":
+		s.label -= len(value)
+	}
+	return s.label > 0 || strings.Trim(value, "<>") == ""
 }
 
 // Literal feeds one string literal. A routine's header reads one: the string
@@ -553,6 +613,8 @@ func (s *State) observeCreateModifier(value string) {
 	if value == "OR" || value == "ALTER" || value == "REPLACE" {
 		return
 	}
+	// PostgreSQL's CREATE RULE ... DO ALSO (INSERT ...; DELETE ...).
+	s.rule = value == "RULE"
 	// SQLite's CREATE TEMP TRIGGER. Read as the object kind, the word ends the
 	// compound CREATE, and the trigger is cut at the first semicolon inside
 	// its body.
@@ -1396,8 +1458,9 @@ func (s *State) KeepSemicolonInsideStatement() bool {
 		return s.yql.inside()
 	}
 	s.before, s.last = token{}, token{}
+	s.pendingBlock = false
 	if !s.inCompoundCreate {
-		return false
+		return s.ruleParens > 0
 	}
 	if s.plain.open {
 		s.inCompoundCreate = s.plain.semicolon()

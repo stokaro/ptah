@@ -58,6 +58,11 @@ import (
 // it names a member of DBMS_TRANSACTION, the package whose procedures commit,
 // roll back, set savepoints and set the transaction's mode, as does a CALL of
 // one. The block itself does not: Oracle opens no transaction with BEGIN.
+//
+// On a dialect that runs a compound statement outside a routine, as MariaDB
+// does, BEGIN NOT ATOMIC opens no transaction either. The statement, or an IF,
+// a CASE or a loop on its own, controls transaction state when a statement in
+// it does.
 func Controls(statement, dialect string) bool {
 	options := dialectlexer.Options(dialect)
 	services := builtin.Lookup(dialect)
@@ -68,10 +73,62 @@ func Controls(statement, dialect string) bool {
 			})
 		}
 	}
-	if described, ok := platform.Lookup(dialect); ok && described.Scripts.Bodies == descriptor.BodiesPLSQL {
+	described, _ := platform.Lookup(dialect)
+	if described.Scripts.Bodies == descriptor.BodiesPLSQL {
 		return plsqlControls(statement, options, services)
 	}
+	if slices.Contains(described.Grammar.Forms.Carriers, descriptor.CarrierCompound) {
+		if tokens := significantTokens(statement, options); compoundStatement(tokens) {
+			return compoundControls(tokens, services)
+		}
+	}
 	return controls(statement, options, services)
+}
+
+// compoundStatement reports whether tokens are a compound statement's: a BEGIN
+// that is not BEGIN alone or BEGIN WORK, or the first word of an IF, a CASE or
+// a loop.
+func compoundStatement(tokens []lexer.Token) bool {
+	switch {
+	case len(tokens) < 2:
+		return false
+	case tokens[0].MatchIdentifierValue("BEGIN"):
+		return !tokens[1].MatchIdentifierValue("WORK") && tokens[1].Type != lexer.TokenSemicolon
+	default:
+		return matchesAny(tokens[0], "IF", "CASE", "LOOP", "WHILE", "REPEAT", "FOR")
+	}
+}
+
+// compoundControls reports whether a compound statement holds a statement that
+// controls transaction state. A BEGIN and an END in it are a block's.
+func compoundControls(tokens []lexer.Token, services migratorext.Services) bool {
+	for i := 1; i < len(tokens); i++ {
+		if !startsBlockStatement(tokens[i-1]) && !matchesAny(tokens[i-1], "DO", "REPEAT", "ATOMIC") ||
+			matchesAny(tokens[i], "BEGIN", "END") {
+			continue
+		}
+		if isPrimary(tokens[i:], services) || setsTransaction(tokens[i:], services) {
+			return true
+		}
+	}
+	return false
+}
+
+// setsTransaction is [isSet] for the statement at the start of tokens, up to
+// its semicolon.
+func setsTransaction(tokens []lexer.Token, services migratorext.Services) bool {
+	if !tokens[0].MatchIdentifierValue("SET") {
+		return false
+	}
+	for _, token := range tokens[1:] {
+		if token.Type == lexer.TokenSemicolon {
+			return false
+		}
+		if token.MatchIdentifierValue("TRANSACTION") || services.AutocommitControl && token.MatchIdentifierValue("AUTOCOMMIT") {
+			return true
+		}
+	}
+	return false
 }
 
 // plsqlControls is [Controls] for a statement of a dialect whose bodies are
