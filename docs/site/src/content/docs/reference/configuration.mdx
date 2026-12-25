@@ -39,6 +39,8 @@ the default `false`. An empty value remains unset, except for a
 [variables that name the migration history](#variables-that-name-the-migration-history)
 and the
 [variables that choose a lock, an engine or an env](#variables-that-choose-a-lock-an-engine-or-an-env).
+The variable of a repeatable flag holds
+[a list](#variables-that-hold-a-list).
 
 `exclude` is the one key the table does not order: `--exclude` and
 `PTAH_EXCLUDE` add to the project list rather than replace it, as
@@ -77,6 +79,29 @@ is the variable the versioned commands read, and bound here, a value exported
 for `ptah migrations up --json` would turn every plan preview and apply
 transcript in that environment into a JSON document. A caller that parses the
 document types the flag.
+
+## Variables that hold a list
+
+The variable of a repeatable flag holds the flag's values as one line separated
+by commas. `PTAH_PROTECTED_ENV=prod,staging` protects both environments, as
+`--protected-env prod --protected-env staging` does. White space around a value
+is dropped, a blank value is left out, and a variable that holds no value is read
+as unset where the flag does not refuse it.
+
+A value that holds a comma is double-quoted: `"a,b",c` is `a,b` and `c`. The
+quotes of a table name stay part of it, and a comma inside them does not end the
+value, so `public."a,b",users` is two entries. A value that does not close its
+quotes, and a list written over several lines, are refused.
+
+The variable of a flag whose value can hold a comma is one value, and holds no
+list: `PTAH_VAR`, `PTAH_ATLAS_PROJECT_VAR`, the paths and URLs of
+`PTAH_ROOT_DIR`, `PTAH_SCHEMA_FILE`, `PTAH_FILE`, `PTAH_FROM`, `PTAH_TO`,
+`PTAH_URL`, `PTAH_DB_URL` and `PTAH_BACKUP`, the free text of
+`PTAH_ACCEPT_FINDING` and `PTAH_DIRECTIVE`, and `PTAH_IGNORE` on
+`ptah schema drift`, where one scope lists its names with commas. A flag that
+splits each value it is given at commas, such as `--root-dir` on
+`ptah schema serve`, splits its variable the same way. A flag given on the
+command line still replaces the variable.
 
 ## Schema-selecting variables
 
@@ -119,7 +144,7 @@ blank fields.
 | Command | Variables | Leaving the flag out |
 | --- | --- | --- |
 | `ptah schema apply` | `PTAH_EXCLUDE`, `PTAH_INCLUDE`, `PTAH_PROTECTED_TABLE`, `PTAH_IGNORE_EXTENSION` | Excludes nothing, includes every object, protects no table, ignores only the project file's and the default extensions |
-| `ptah migrations generate` | `PTAH_EXCLUDE`, `PTAH_INCLUDE` | Excludes nothing, includes every object |
+| `ptah migrations generate` | `PTAH_EXCLUDE`, `PTAH_INCLUDE`, `PTAH_IGNORE_EXTENSION` | Excludes nothing, includes every object, ignores only the project file's and the default extensions |
 | `ptah migrations data`, `ptah seed` | `PTAH_PROTECTED_TABLE` | Protects no table |
 | `ptah migrations up` | `PTAH_LIMIT`, `PTAH_TO_VERSION` | Applies every pending migration |
 | `ptah migrations down` | `PTAH_TARGET`, `PTAH_LIMIT`, `PTAH_TO_TAG` | Leaves the stop to the other flags; with none, the run is refused |

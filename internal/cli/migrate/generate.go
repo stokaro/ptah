@@ -162,6 +162,7 @@ and a unit the provider cannot write stops the run with its reason.`,
 	flags.StringArray(generateExcludeFlag, nil, "Schema objects to exclude from the generated migration (Atlas-style selectors)")
 	flags.StringArray(generateIncludeFlag, nil,
 		"Schema objects the generated migration may change, applied after --exclude; it neither creates nor drops anything else (Atlas-style selectors)")
+	dbcli.RefuseEmptyListEnv(flags, dbcli.IgnoreExtensionFlagName, dbcli.OmittedIgnoreExtension)
 	dbcli.RefuseEmptyListEnv(flags, generateExcludeFlag, dbcli.OmittedExclude)
 	dbcli.RefuseEmptyListEnv(flags, generateIncludeFlag, dbcli.OmittedInclude)
 	dbcli.RegisterExternalSchemaOptInFlag(flags)

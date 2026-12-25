@@ -19,6 +19,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
@@ -109,6 +110,10 @@ func NewDriftCommand() *cobra.Command {
 	cmd.Flags().StringVar(&format, "format", formatText, "Output format: text, json, github-actions")
 	cmd.Flags().StringVar(&severity, "severity", severityAll, "Failing drift threshold: all or destructive")
 	cmd.Flags().StringArrayVar(&ignored, "ignore", nil, "Ignore drift for a scope, for example tables=audit_log,auth.users")
+	// One scope lists its names with commas, so PTAH_IGNORE holds one scope.
+	if err := cmdflags.ReadEnvWhole(cmd.Flags(), "ignore"); err != nil {
+		panic(err)
+	}
 	cmd.Flags().StringArrayVar(&include, "include", nil, "Schema objects to include in the check (Atlas-style selectors)")
 	cmd.Flags().StringArrayVar(&exclude, "exclude", nil, "Schema objects to exclude from the check (Atlas-style selectors)")
 	dbcli.RegisterURLScopedSchemasFlag(cmd.Flags(), &schemasRaw)

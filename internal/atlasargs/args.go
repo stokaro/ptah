@@ -588,11 +588,22 @@ func withEnvArgs(flags []Flag, args []string) ([]string, error) {
 			}
 			continue
 		}
-		value, ok, err := lookupFlagEnv(flag)
+		found, ok, err := lookupFlagEnv(flag)
 		if err != nil {
 			return nil, err
 		}
 		if !ok {
+			continue
+		}
+		value := found.value
+		if flag.Kind == StringArrayFlag && flag.ForwardEach && envbinding.ListName(nativeFlagName(flag)) {
+			values, err := envbinding.SplitList(found.name, value)
+			if err != nil {
+				return nil, err
+			}
+			for _, one := range values {
+				added = append(added, "--"+flag.Name+"="+one)
+			}
 			continue
 		}
 		if err := checkFlagEnvValue(flag, envName("PTAH", flag.Name), value); err != nil {
@@ -667,32 +678,35 @@ func CheckEmptyEnv(flag Flag) error {
 	return err
 }
 
-// lookupFlagEnv returns the value of the variable flag reads, and whether one
-// is set: the flag's own PTAH_* variable, else on a [Flag.NativeEnv] flag the
-// native flag's variable. On a flag that declares [Flag.EmptyEnv], a value of
-// either variable that names nothing is refused, so the native variable is
-// read only when the flag's own is absent; on one that declares none, it is
-// read when the flag's own is absent or empty.
-func lookupFlagEnv(flag Flag) (value string, ok bool, err error) {
-	name := envName("PTAH", flag.Name)
-	value, ok = os.LookupEnv(name)
+// flagVariable is a variable a flag reads, and its value.
+type flagVariable struct{ name, value string }
+
+// lookupFlagEnv returns the variable flag reads, and whether one is set: the
+// flag's own PTAH_* variable, else on a [Flag.NativeEnv] flag the native flag's
+// variable. On a flag that declares [Flag.EmptyEnv], a value of either variable
+// that names nothing is refused, so the native variable is read only when the
+// flag's own is absent; on one that declares none, it is read when the flag's
+// own is absent or empty.
+func lookupFlagEnv(flag Flag) (found flagVariable, ok bool, err error) {
+	found.name = envName("PTAH", flag.Name)
+	found.value, ok = os.LookupEnv(found.name)
 	if ok {
-		if err := flag.EmptyEnv.Check(name, flag.Name, value); err != nil {
-			return "", false, err
+		if err := flag.EmptyEnv.Check(found.name, flag.Name, found.value); err != nil {
+			return flagVariable{}, false, err
 		}
 	}
-	if !flag.NativeEnv || flag.NativeName == "" || value != "" {
-		return value, ok, nil
+	if !flag.NativeEnv || flag.NativeName == "" || found.value != "" {
+		return found, ok, nil
 	}
 	nativeName := envName("PTAH", flag.NativeName)
 	native, present := os.LookupEnv(nativeName)
 	if !present {
-		return value, ok, nil
+		return found, ok, nil
 	}
 	if err := flag.EmptyEnv.Check(nativeName, flag.NativeName, native); err != nil {
-		return "", false, err
+		return flagVariable{}, false, err
 	}
-	return native, true, nil
+	return flagVariable{name: nativeName, value: native}, true, nil
 }
 
 func envName(prefix, flagName string) string {

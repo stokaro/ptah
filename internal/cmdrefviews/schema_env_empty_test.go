@@ -90,6 +90,7 @@ var writeVariableRefusals = []string{
 	"ptah migrations down --target",
 	"ptah migrations down --to-tag",
 	"ptah migrations generate --exclude",
+	"ptah migrations generate --ignore-extension",
 	"ptah migrations generate --include",
 	"ptah migrations up --limit",
 	"ptah migrations up --to-version",
