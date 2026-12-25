@@ -33,6 +33,9 @@ type LiveSelection struct {
 	Schemas []string
 	// Include positively selects what both sides keep.
 	Include []string
+	// IncludeSource names where Include was written; see
+	// [atlasfilter.Scope.IncludeSource].
+	IncludeSource string
 	// Exclude subtracts from what both sides keep.
 	Exclude []string
 	// ExcludeSources names where the run read each Exclude selector, for the
@@ -141,6 +144,7 @@ func (s LiveSelection) applyCounted(
 	scope := atlasfilter.Scope{
 		Schemas:               s.Schemas,
 		Include:               s.Include,
+		IncludeSource:         s.IncludeSource,
 		Exclude:               s.Exclude,
 		DefaultSchema:         naming.DefaultSchema,
 		RealmRelativePatterns: naming.RealmRelative,

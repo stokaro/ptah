@@ -144,6 +144,7 @@ func reportFor(config projectconfig.Config) Report {
 			{Name: "schema sources", Value: strings.Join(displayedSources(config.SchemaSources), ", ")},
 			{Name: "schemas", Value: strings.Join(config.Schemas, ", ")},
 			{Name: "exclude", Value: strings.Join(config.Exclude, ", ")},
+			{Name: "include", Value: strings.Join(config.Include, ", ")},
 			{Name: "exporter", Value: config.ExporterName},
 		},
 	}

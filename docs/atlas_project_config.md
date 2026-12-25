@@ -88,6 +88,7 @@ The supported attributes map to Ptah settings as follows:
 | `env.src` | `ptah-compat schema apply --to` default |
 | `env.schema.src` | `ptah-compat schema apply --to`, `ptah-compat schema diff --to`, or `ptah-compat migrate diff --to` default |
 | `env.schema.mode.<object>` | Atlas-style exclusion defaults for supported object kinds on the `ptah-compat` schema verbs; the native verbs do not read it |
+| `env.include` | `--include` default on the commands that take it; the `ptah-compat migrate diff` selection; the drift checks. See below |
 | `env.exclude` | `ptah-compat schema inspect --exclude`, `ptah-compat schema apply --exclude`, or `ptah-compat schema diff --exclude` default; the `ptah-compat migrate diff` exclusion (in full compatibility mode, `PTAH_ATLAS_MIGRATE_DIFF_EXCLUDE` replaces it); also read by `ptah-compat migrate down --plan` and the native verbs ([Excluded objects](project_config.md#excluded-objects)) |
 | `migration.baseline` | `ptah-compat migrate apply --baseline` default; the flag still wins when passed |
 | `migration.dir` | `--migrations-dir` or `--dir` default |
@@ -117,10 +118,10 @@ The supported attributes map to Ptah settings as follows:
 | `diff.skip.drop_table` | Drop-table suppression for local schema diff/apply planning |
 | `diff.skip.drop_column` | Column-drop suppression for local schema diff/apply planning |
 | `diff.skip.drop_index` | Standalone index-drop suppression for local schema diff/apply planning |
-| `diff.skip.drop_schema` | Accepted and type-checked; Ptah's planner emits no schema drop for it to suppress |
+| `diff.skip.drop_schema` | Keeps every MySQL or MariaDB database a whole-server plan would drop, with everything in it |
 | `diff.concurrent_index.create` | PostgreSQL concurrent index creation where the command can execute without a surrounding transaction |
 | `diff.concurrent_index.drop` | PostgreSQL concurrent index removal for standalone index drops, capability-gated |
-| `diff "<dialect>"` | At the top level or in an env, whose `skip` replaces the top-level ones. `allow_recreate = true` lets a ClickHouse plan create a table again, keeping its rows, as `PTAH_ALLOW_TABLE_REBUILD=1` does. Nested `skip` and `concurrent_index` apply to that dialect and refuse another dialect's plan they would change. Strict compatibility refuses the block |
+| `diff "<dialect>"` | At the top level or in an env, whose `skip` replaces the top-level ones. `allow_recreate = true` lets a ClickHouse plan create a table again, keeping its rows. Nested `skip` and `concurrent_index` apply to that dialect and refuse another dialect's plan they would change. Native `ptah` reads the block too. Strict compatibility refuses it |
 | `env.migration.repo.name` | Accepted and type-checked; no local behavior, matching the community binary |
 | `env.migration.repo.url` | The storage an `atlas://` migration directory resolves against: an `oci://` namespace or an `s3://`, `gs://` or `azureblob://` bucket. Refused beside `PTAH_ATLAS_REGISTRY`; strict compatibility leaves it unread |
 | `env.migration.repo.backup` | Storage roots read, in order, when `url` is unavailable. Strict compatibility leaves it unread |
@@ -143,7 +144,8 @@ directories, a migration directory, one directly connectable database URL, or
 a value the `hcl_schema`, `external_schema`, `composite_schema` or
 `remote_schema` data source mints. Plain local schema paths and relative
 `file://` schema URLs declared in `atlas.hcl` resolve relative to the directory
-containing that `atlas.hcl` file, not the process working directory.
+containing that `atlas.hcl` file, not the process working directory. Native
+`ptah` applies the same rule to a file `--config` names elsewhere.
 
 Explicit CLI `--to` and `--from` values keep CLI semantics and resolve
 relative to the process working directory unless they are absolute.
@@ -160,7 +162,8 @@ explicitly.
 
 `migration.dir` values resolve from the directory containing `atlas.hcl` and
 must remain inside that project root after symbolic-link resolution. This rule
-also applies to absolute values declared in the project file. Apply, down,
+also applies to absolute values declared in the project file, and to native
+`ptah` as to `ptah-compat`. Apply, down,
 status, lint, set, and native repair commands open the resolved directory
 through the project handle and capture an immutable snapshot before database
 work. Relative CLI `--dir` paths remain rooted at the process working
@@ -215,9 +218,29 @@ community binary does with it too. `ptah-compat schema apply --env <name>` uses
 it as the default resource exclusion filter unless an explicit `--exclude` flag
 is provided.
 
-`env.include` is the sibling name the community binary decodes into the same
-kind of list field. Ptah has no include filter behind it, so the name is reported
-as having no effect and only its value is checked.
+`env.include` names the objects the env manages, in the grammar of `--include`.
+It is the default for `--include` on the commands that take the flag
+(`schema apply`, `schema diff`, `schema inspect` and `schema clean` on
+`ptah-compat`, and the native verbs that register it), and a flag, or
+`PTAH_INCLUDE`, replaces the list. `migrate diff` reads it too, where
+`PTAH_ATLAS_MIGRATE_DIFF_INCLUDE` replaces it, and so do the drift checks. An
+object the list does not select is neither compared, created nor dropped.
+
+A selection that matches nothing on either side is refused, and so is a child
+selector such as `users[type=column]`, each naming the project file. So is a
+list whose entries are all empty, such as `[var.tables]` with nothing filling the
+variable. An empty or `null` list selects everything and is reported as having no
+effect. A run that
+compares schemas and has no include filter refuses the env before it plans:
+`schema plan`, `schema apply --plan` and `migrations down --plan`.
+
+A drift check does not refuse a list it cannot narrow by: where the list matches
+nothing on either side, or leaves out an object a selected one depends on, the
+check warns and compares every object.
+
+The community binary decodes the same list, copies it into `--include` on the
+commands that have the flag, and its `schema apply` refuses that flag (read in
+`cmd/atlas/internal/cmdapi`, not run). Strict mode refuses `env.include`.
 
 `env.schema.mode` accepts `funcs`, `objects`, `permissions`, `roles`, `tables`,
 `triggers`, `types`, and `views` booleans. Ptah maps disabled values to the
@@ -260,17 +283,17 @@ there: `format { migrate { apply = { k = "v" } } }` fails with
 `schema diff`, `schema plan` and `migrate diff` plans and also removes index or
 constraint drops owned by those dropped tables. `drop_column` and `drop_index`
 behave the same way for column and standalone index removals, through the filter
-`ptah migrations generate` applies for `ptah.yaml`. Those three are the names Ptah's own diff policy models. The rest of the Atlas
-set is type-checked and reported as having no effect, because a policy Ptah
-cannot apply has to be visible rather than silently accepted.
+`ptah migrations generate` applies for `ptah.yaml`. `drop_schema` keeps every
+MySQL or MariaDB database a whole-server plan would drop, with everything in it.
+`drop_table` also keeps a database that holds a table, which is stricter than
+the community binary. Those four are the names Ptah's own diff policy models.
+The rest of the Atlas set is type-checked and reported as having no effect,
+because a policy Ptah cannot apply has to be visible rather than silently
+accepted.
 
-`diff.skip.drop_schema` is accepted and type-checked but
-changes no plan: Ptah's schema diff has no removed-schema list and no code path
-renders `DROP SCHEMA`, so the suppression has nothing to omit. Because the
-setting only ever removes a statement, honoring it vacuously can never make Ptah
-emit a schema drop Atlas would have withheld. A non-boolean value is refused,
-matching the community binary, which reports `value of attr "drop_schema" cannot
-be read as bool` even on commands that never plan a diff.
+A non-boolean `drop_schema` value is refused, matching the community binary,
+which reports `value of attr "drop_schema" cannot be read as bool` even on
+commands that never plan a diff.
 
 `diff.concurrent_index.create = true` maps to PostgreSQL concurrent index
 creation in schema diff planning. For non-dry-run PostgreSQL `schema apply`
@@ -420,7 +443,10 @@ processing.
 
 When an `atlas.hcl` `migration` block is present, Ptah also defaults
 `revision-format` to `atlas`, so migration commands use
-`atlas_schema_revisions` unless an explicit CLI flag overrides it. `file://`
+`atlas_schema_revisions` unless an explicit CLI flag, `PTAH_REVISION_FORMAT` or
+`migration.revision_format` in `ptah.yaml` names another layout. The block's
+`atlas` directory format is a default in the same way: `migration.format` in
+`ptah.yaml` replaces it when `atlas.hcl` writes no `format`. `file://`
 migration directories are normalized to local paths. Relative migration
 directories declared in `atlas.hcl` resolve relative to the directory containing
 that `atlas.hcl` file, not the process working directory. Both relative and
@@ -889,17 +915,19 @@ commands document their own project-config support. The separate `ptah-compat`
 binary exposes the same Atlas-compatible command tree at process root for
 drop-in script migration.
 
-`ptah-compat schema inspect` reads `env.url`, `env.dev`, `env.exclude`,
-`env.schema.mode`, and `format.schema.inspect`.
+`ptah-compat schema inspect` reads `env.url`, `env.dev`, `env.include`,
+`env.exclude`, `env.schema.mode`, and `format.schema.inspect`.
 
 `ptah-compat schema apply` reads `env.url`, `env.src`, `env.schema.src`,
-`env.dev`, `env.exclude`, `env.schema.mode`, `format.schema.apply`, and
-supported `diff` policy.
+`env.dev`, `env.include`, `env.exclude`, `env.schema.mode`,
+`format.schema.apply`, and supported `diff` policy.
 
-`ptah-compat schema diff` reads `env.schema.src`, `env.dev`, `env.exclude`,
-`env.schema.mode`, `format.schema.diff`, and supported `diff` policy.
+`ptah-compat schema diff` reads `env.schema.src`, `env.dev`, `env.include`,
+`env.exclude`, `env.schema.mode`, `format.schema.diff`, and supported `diff`
+policy.
 
-`ptah-compat schema clean` reads `env.url` and `format.schema.clean`.
+`ptah-compat schema clean` reads `env.url`, `env.include`, `env.exclude`,
+`env.schema.mode` and `format.schema.clean`.
 
 `ptah-compat migrate apply` reads `env.url`, `migration`, and
 `format.migrate.apply`.
@@ -1012,7 +1040,6 @@ atlas.hcl "drop_column" at atlas.hcl:5 must be a bool
 | --- | --- | --- |
 | `diff.skip` and `env.diff.skip` | `add_schema`, `modify_schema`, `add_table`, `modify_table`, `add_column`, `modify_column`, `drop_column`, `add_index`, `modify_index`, `drop_index`, `add_foreign_key`, `modify_foreign_key`, `drop_foreign_key` | a bool |
 | `lint` and `env.lint` | `review` | a string |
-| `env` | `include` | a list of strings |
 | `env.migration` | `exclude` | a list of strings |
 | top level | `env` written as an attribute | a block; only `null` is accepted as a value |
 
@@ -1026,13 +1053,13 @@ the community binary does not decode inside `skip`, so any value is accepted for
 them.
 
 A list-valued name takes a tuple, a list or a set of strings, so
-`include = toset(["a", "b"])` is accepted. A null *element* inside one is not,
-which is the one place `null` stops being accepted here — the community binary
+`exclude = toset(["a", "b"])` under `migration` is accepted. A null *element*
+inside one is not, which is the one place `null` stops being accepted here — the community binary
 answers `null value is not allowed` for `["public.t1", null]`, and it makes no
 difference whether the list was written literally or came from a
 `variable "tables" { type = list(string) }`. One bare string is not a
 one-element list here, and an object is refused even when it is empty —
-`include = {}` is an error where `repo = {}` is not, which is the shape that
+`migration { exclude = {} }` is an error where `repo = {}` is not, which is the shape that
 separates a list-valued name from a struct-valued one.
 
 The top-level `env` row is the same distinction taken one step further. Atlas CE
@@ -1042,13 +1069,15 @@ rule above. The `env` block spelling is untouched.
 
 `env.migration.baseline` is no longer one of them. It is a supported name now:
 `migrate apply` reads it as the config spelling of `--baseline`, and the flag
-still wins when it is passed. `env.include` and `env.migration.exclude` are
-still type-checked and not acted on — neither has a Ptah setting behind it, and
-`env.exclude` is the separate, supported name.
+still wins when it is passed. `env.migration.exclude` is still type-checked and
+not acted on — it has no Ptah setting behind it, and `env.exclude` is the
+separate, supported name. `env.include` is supported, and its value is checked
+as a list or set of strings.
 
 The scope matters throughout. A `baseline` written at `env` level, inside `lint`,
 or in a top-level `migration` block is not decoded by the community binary, and
-neither is an `include` outside `env` or an `exclude` outside `env.migration`, so
+neither is an `include` outside `env` or an `exclude` outside `env.migration` or
+`env`, so
 any value is accepted in those places. This rule has the same selection boundary
 and the same reading order as the block rule above, so `drop_column = var.flag`
 resolves normally.

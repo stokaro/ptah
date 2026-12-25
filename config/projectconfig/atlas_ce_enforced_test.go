@@ -6,6 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/config/projectconfig"
+	"ptah.run/core/planext"
 )
 
 // The three constructs covered here -- lint.condrop, diff.skip.drop_schema and
@@ -128,6 +129,8 @@ func TestParseAtlasDiffSkipDropSchema(t *testing.T) {
 		name string
 		raw  string
 		want projectconfig.ConfigBool
+		// wantKinds is the change kinds the planner omits under the setting.
+		wantKinds []planext.ChangeKind
 	}{
 		{
 			name: "global true",
@@ -137,7 +140,8 @@ func TestParseAtlasDiffSkipDropSchema(t *testing.T) {
   }
 }
 `,
-			want: projectconfig.ConfigBool{Value: true, Set: true},
+			want:      projectconfig.ConfigBool{Value: true, Set: true},
+			wantKinds: []planext.ChangeKind{planext.DropSchema},
 		},
 		{
 			// An explicit false is not the same as absence: the tri-state is
@@ -162,7 +166,8 @@ func TestParseAtlasDiffSkipDropSchema(t *testing.T) {
   }
 }
 `,
-			want: projectconfig.ConfigBool{Value: true, Set: true},
+			want:      projectconfig.ConfigBool{Value: true, Set: true},
+			wantKinds: []planext.ChangeKind{planext.DropSchema},
 		},
 		{
 			// The env value wins, which is the whole reason the field is a
@@ -195,11 +200,7 @@ env "local" {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(cfg.Diff.Skip.DropSchema, qt.Equals, tt.want)
-			// Nothing new joins the planner vocabulary. Ptah's schema diff has
-			// no removed-schema list and no code path renders DROP SCHEMA, so
-			// there is no change kind for this suppression to omit -- see the
-			// measurement recorded on DiffSkipConfig.DropSchema.
-			c.Assert(cfg.Diff.SkipChangeKinds(), qt.HasLen, 0)
+			c.Assert(cfg.Diff.SkipChangeKinds(), qt.DeepEquals, tt.wantKinds)
 		})
 	}
 }

@@ -64,6 +64,9 @@ type InspectSourceOptions struct {
 	// Include positively selects the top-level resources inspection keeps,
 	// with Atlas-style selectors. Empty keeps every inspected resource.
 	Include []string
+	// IncludeSource names where Include was written; see
+	// [atlasfilter.Scope.IncludeSource].
+	IncludeSource string
 	// Exclude filters inspected resources with Atlas-style selectors.
 	Exclude []string
 	// ExcludeSources names where the run read each Exclude selector, for the
@@ -297,6 +300,7 @@ func InspectSource(ctx context.Context, opts InspectSourceOptions) (InspectResul
 		Names:                    opts.urlNames(),
 		Schemas:                  opts.Schemas,
 		Include:                  opts.Include,
+		IncludeSource:            opts.IncludeSource,
 		Exclude:                  opts.Exclude,
 		ExcludeSources:           opts.ExcludeSources,
 		Format:                   opts.Format,

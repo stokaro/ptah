@@ -937,7 +937,9 @@ func compareReplayedState(
 	if err != nil {
 		return replayedComparison{}, fmt.Errorf("compare dev database schema: %w", err)
 	}
-	if err := schemaremoval.RefuseBlocked(diff); err != nil {
+	// A database the diff policy keeps has no drop for the selection to block.
+	kept, _ := atlasschema.ApplyDiffPolicy(diff, policy, replayConn.Info().Dialect)
+	if err := schemaremoval.RefuseBlocked(kept); err != nil {
 		return replayedComparison{}, fmt.Errorf("compare dev database schema: %w", err)
 	}
 	undecidednote.Report(

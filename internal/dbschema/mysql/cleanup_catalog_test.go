@@ -195,7 +195,8 @@ func serverRows(failOn string, databases, keys [][]driver.Value) dbtest.QueryHan
 		case strings.Contains(query, "information_schema.SCHEMATA"):
 			return dbtest.QueryResult{Columns: []string{"SCHEMA_NAME"}, Rows: databases}, nil
 		default:
-			return dbtest.QueryResult{Columns: []string{"TABLE_SCHEMA", "TABLE_NAME", "CONSTRAINT_NAME"}, Rows: keys}, nil
+			columns := []string{"TABLE_SCHEMA", "TABLE_NAME", "CONSTRAINT_NAME", "REFERENCED_TABLE_SCHEMA"}
+			return dbtest.QueryResult{Columns: columns, Rows: keys}, nil
 		}
 	}
 }
@@ -207,7 +208,7 @@ func TestCleanupCatalog_ServerObjects_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.Open(c, serverRows("",
 		[][]driver.Value{{"r1"}, {"r4"}},
-		[][]driver.Value{{"r4", "z", "zfk"}},
+		[][]driver.Value{{"r4", "z", "zfk", "r1"}},
 	))
 	server, ok := mysql.NewMySQLWriter(nil, "", platform.MySQL).CleanupCatalog().(serverLister)
 	c.Assert(ok, qt.IsTrue)
@@ -216,7 +217,7 @@ func TestCleanupCatalog_ServerObjects_HappyPath(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(objects, qt.DeepEquals, []dbreset.CleanupObject{
-		{Kind: "foreign_key", Schema: "r4", Table: "z", Name: "zfk"},
+		{Kind: "foreign_key", Schema: "r4", Table: "z", Name: "zfk", ReferencedSchema: "r1"},
 		{Kind: "schema", Schema: "r1", Name: "r1"},
 		{Kind: "schema", Schema: "r4", Name: "r4"},
 	})

@@ -69,7 +69,7 @@ func (p ServerCleanPolicy) Refuse(info catalog.ServerInfo, plan Plan) error {
 	if drops.Len() == 0 {
 		return nil
 	}
-	return fmt.Errorf("%w: the URL names no database, and the cleanup would drop every user database on the server:%s\n"+
+	return fmt.Errorf("%w: the URL names no database, and the cleanup would drop these databases of the server:%s\n"+
 		"Set %s=1 to clean the server, or name a database in the URL to clean that database alone",
 		ErrServerCleanRefused, drops.String(), AllowServerCleanEnvVar)
 }

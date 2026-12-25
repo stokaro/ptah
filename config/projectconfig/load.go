@@ -1,6 +1,11 @@
 package projectconfig
 
-import "context"
+import (
+	"context"
+	"path/filepath"
+
+	"ptah.run/internal/atlasprojectpath"
+)
 
 // LoadOptions selects project config files and the env read from them.
 type LoadOptions struct {
@@ -65,6 +70,21 @@ func LoadCollection(opts LoadOptions) ([]Config, error) {
 	configs := make([]Config, len(atlas))
 	for i := range atlas {
 		configs[i] = Merge(ptah, atlas[i])
+		recordAtlasMigrationDir(opts.Context, atlas[i], filepath.Dir(atlasPath))
 	}
 	return configs, nil
+}
+
+// recordAtlasMigrationDir reports a local migration.dir that atlas.hcl
+// declared, which a caller resolves against atlasDir. A rendered or remote
+// directory, such as data.template_dir, has no path on disk to resolve.
+func recordAtlasMigrationDir(ctx context.Context, atlas Config, atlasDir string) {
+	dir := atlas.Migration.Dir
+	if !atlas.presence.has(fieldMigrationDir) || dir == "" {
+		return
+	}
+	if _, rendered := atlas.migrationDirectories[dir]; rendered {
+		return
+	}
+	atlasprojectpath.RecordMigrationDir(ctx, dir, atlasDir)
 }

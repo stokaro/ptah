@@ -43,14 +43,14 @@ func userDatabasesQuery() string {
 }
 
 // crossDatabaseForeignKeysQuery lists the foreign keys of a user database
-// that reference a table of another database, one TABLE_SCHEMA, TABLE_NAME
-// and CONSTRAINT_NAME per row. A cleanup of a whole server drops them before
+// that reference a table of another database, one TABLE_SCHEMA, TABLE_NAME,
+// CONSTRAINT_NAME and REFERENCED_TABLE_SCHEMA per row. A cleanup of a whole server drops them before
 // the databases: dropping a database a key of another one references fails
 // with error 3730. Both cleanups read it here, as they read
 // [userDatabasesQuery].
 func crossDatabaseForeignKeysQuery() string {
 	return `
-		SELECT DISTINCT TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME
+		SELECT DISTINCT TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME, REFERENCED_TABLE_SCHEMA
 		FROM information_schema.KEY_COLUMN_USAGE
 		WHERE REFERENCED_TABLE_SCHEMA IS NOT NULL
 		  AND NOT ` + mysqlname.SameDatabase("REFERENCED_TABLE_SCHEMA", "TABLE_SCHEMA") + `
@@ -119,7 +119,7 @@ func cleanupCrossDatabaseForeignKeys(ctx context.Context, q dbreset.Querier) ([]
 	var keys []dbreset.CleanupObject
 	for rows.Next() {
 		key := dbreset.CleanupObject{Kind: "foreign_key"}
-		if err := rows.Scan(&key.Schema, &key.Table, &key.Name); err != nil {
+		if err := rows.Scan(&key.Schema, &key.Table, &key.Name, &key.ReferencedSchema); err != nil {
 			return nil, fmt.Errorf("scan cleanup foreign key: %w", err)
 		}
 		keys = append(keys, key)

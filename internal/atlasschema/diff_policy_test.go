@@ -481,3 +481,13 @@ func withDialects(policy atlasschema.DiffPolicy, dialects map[string]atlasschema
 	policy.Dialects = dialects
 	return policy
 }
+
+// The names a policy ignores join Ptah's own list, each once.
+func TestDiffPolicyCompareOptionsIgnoresExtensions_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	policy := atlasschema.DiffPolicy{IgnoredExtensions: []string{"pg_trgm", "plpgsql"}}
+
+	got := policy.CompareOptions()
+
+	c.Assert(got.IgnoredExtensions, qt.DeepEquals, []string{"plpgsql", "pg_trgm"})
+}

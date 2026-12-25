@@ -31,6 +31,11 @@ type DiffPolicy struct {
 	// changes, and the plan carries one comment for each change it left out.
 	SkipChangeKinds []planext.ChangeKind
 
+	// IgnoredExtensions names the extensions a comparison leaves alone, neither
+	// created nor dropped, on top of Ptah's defaults: `ignore_extensions` in
+	// ptah.yaml, and --ignore-extension on the native commands.
+	IgnoredExtensions []string
+
 	ConcurrentIndexCreate bool
 	ConcurrentIndexDrop   bool
 	// OnlineAlter asks the server to apply the plan without blocking the
@@ -365,7 +370,8 @@ func ApplyDiffPolicy(diff *difftypes.SchemaDiff, policy DiffPolicy, dialect stri
 }
 
 // CompareOptions returns the default comparison options, told which removals
-// the caller deletes from the comparison's answer under policy.
+// the caller deletes from the comparison's answer under policy, and which
+// extensions it leaves alone.
 //
 // The comparison reads them only in the SQLite virtual-table guard, which runs
 // inside it and refuses on the statements it predicts. A drop the policy
@@ -377,6 +383,11 @@ func (p DiffPolicy) CompareOptions() *config.CompareOptions {
 	opts.SkipTableDrops = slices.Contains(p.SkipChangeKinds, planext.DropTable)
 	opts.SkipColumnDrops = slices.Contains(p.SkipChangeKinds, planext.DropColumn)
 	opts.SkipIndexDrops = slices.Contains(p.SkipChangeKinds, planext.DropIndex)
+	for _, name := range p.IgnoredExtensions {
+		if !opts.IsExtensionIgnored(name) {
+			opts.IgnoredExtensions = append(opts.IgnoredExtensions, name)
+		}
+	}
 	return opts
 }
 
