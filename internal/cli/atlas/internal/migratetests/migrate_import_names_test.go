@@ -328,6 +328,8 @@ func TestCompatMigrateApply_FlywayBaselineRunsBeforeLaterVersions(t *testing.T) 
 				"migrate", "apply", "--dir", "file://"+dir+"?format=flyway", "--url", "sqlite://"+dbPath)
 
 			c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))
+			c.Assert(stdout, qt.Matches, `(?s)Migrating to version 20240301 \(3 migrations in total\):.*`+
+				`CREATE TABLE t .*ADD COLUMN n .*ADD COLUMN m .*`)
 			c.Assert(importedColumns(c, dbPath), qt.DeepEquals, []string{"id", "n", "m"})
 		})
 	}
