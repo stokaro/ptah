@@ -40,9 +40,9 @@ type scriptLoopKeyCase struct {
 
 // TestCompatScriptLoopBindsEachValueAsStoredE2E walks a table through
 // ptah-compat, one row per page, deleting the row its cursor names. A cursor
-// bound as another value than the row holds leaves rows behind, or walks a page
-// again until the batch limit. Before stokaro/ptah#8402 each row of this table
-// either did one of the two or failed in the server.
+// bound as another value than the row holds leaves rows behind, walks a page
+// again until the batch limit, or fails in the server, and each row of this
+// table is a type where it can (stokaro/ptah#8402).
 func TestCompatScriptLoopBindsEachValueAsStoredE2E(t *testing.T) {
 	const (
 		pgFirst  = "SELECT k FROM %s ORDER BY k LIMIT 1"
