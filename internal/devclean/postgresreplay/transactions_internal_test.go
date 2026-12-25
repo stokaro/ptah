@@ -101,6 +101,9 @@ func TestValidatePostgresReplayStatement_TransactionScopedLock_FailurePath(t *te
 	}{
 		{name: "catalog table", dialect: platform.Postgres, statement: `LOCK TABLE pg_catalog.pg_class IN ACCESS EXCLUSIVE MODE`, wantErr: catalog},
 		{name: "second table in a catalog", dialect: platform.Postgres, statement: `LOCK TABLE users, pg_catalog.pg_class`, wantErr: catalog},
+		{name: "catalog table behind the database name", dialect: platform.Postgres, statement: `LOCK TABLE dev1.pg_catalog.pg_description IN ACCESS SHARE MODE`, wantErr: catalog},
+		{name: "catalog table behind the database name in exclusive mode", dialect: platform.Postgres, statement: `LOCK TABLE dev1.pg_catalog.pg_description IN ACCESS EXCLUSIVE MODE`, wantErr: catalog},
+		{name: "second table behind the database name", dialect: platform.Postgres, statement: `LOCK TABLE users, dev1.pg_catalog.pg_description`, wantErr: catalog},
 		{name: "unknown mode", dialect: platform.Postgres, statement: `LOCK TABLE users IN WHATEVER MODE`, wantErr: generic},
 		{name: "trailing words", dialect: platform.Postgres, statement: `LOCK TABLE users IN SHARE MODE EXTRA`, wantErr: generic},
 		{name: "no table", dialect: platform.Postgres, statement: `LOCK TABLE`, wantErr: generic},

@@ -21,8 +21,9 @@ import (
 // [NOWAIT]`. A name in a namespace the server owns is refused, as a mutation
 // of one is, because a lock on a catalog can stall the server: qualified with
 // the namespace, or written without a schema and found there
-// ([protection.unqualifiedNamespace]). A form this does
-// not read is refused with the other session statements.
+// ([protection.unqualifiedNamespace]), and the same name with the dev database
+// in front ([protection.qualifierNamespace]). A form this does not read is
+// refused with the other session statements.
 func (p protection) transactionScopedLockRefusal(tokens []lexer.Token) string {
 	const unread = "LOCK session or transaction state"
 	if p.dialect != platform.Postgres {
@@ -55,11 +56,7 @@ func (p protection) lockTargets(tokens []lexer.Token, at int) (int, string, bool
 			return at, "", false
 		}
 		names++
-		qualified := at+1 < len(tokens) && tokens[at+1].MatchOperatorValue(".")
-		if qualified && p.isProtectedPostgresNamespace(replay.IdentifierValue(tokens[at])) {
-			return at, replay.IdentifierValue(tokens[at]), true
-		}
-		if namespace := p.unqualifiedNameAt(classRelation, tokens, at); namespace != "" {
+		if namespace := p.protectedNameAt(classRelation)(tokens, at); namespace != "" {
 			return at, namespace, true
 		}
 		for at+1 < len(tokens) && tokens[at+1].MatchOperatorValue(".") {
