@@ -955,6 +955,33 @@ refused when the plan is made, as an object written `other.t` is. On MySQL and
 MariaDB, `USE` selects the database of the names after it; see
 [MySQL](../../databases/mysql/).
 
+## A table created from a query
+
+A schema file declares each table with its columns. A statement that creates a
+table from a query is refused, because Ptah does not run the query and so
+cannot know the columns it returns:
+
+- `SELECT ... INTO d FROM c` on PostgreSQL, CockroachDB, YugabyteDB and SQL
+  Server, after a `WITH` clause too, and `SELECT a INTO UNLOGGED d`;
+- `CREATE TABLE d AS SELECT ...`, also when the query is in parentheses or
+  starts with `WITH`, `TABLE` or `VALUES`, and when the statement lists some
+  columns beside the query;
+- on MySQL and MariaDB, the forms without `AS`, such as
+  `CREATE TABLE d SELECT ...` and `CREATE TABLE d (SELECT ...)`.
+
+```text
+schema.sql:2:10: unsupported feature: SELECT ... INTO d takes the columns of d from a query, so a schema file cannot declare them; write the columns of d out in a CREATE TABLE
+schema.sql:2:1: unsupported feature: CREATE TABLE d takes the columns of d from a query, so a schema file cannot declare them; write the columns of d out in a CREATE TABLE
+```
+
+A `SELECT` that creates no table in the schema is stepped over: a plain query,
+`INSERT INTO ... SELECT`, `SELECT ... INTO` a temporary table, such as
+`INTO TEMP d` or `INTO #d`, and on MySQL, MariaDB and Oracle
+`SELECT ... INTO` a variable or a file. `CREATE TABLE IF NOT EXISTS d AS
+SELECT ...` of a table the file already declares is skipped, as the server
+skips it. Migration files may hold all of these statements; the refusal is
+about a schema file alone.
+
 ## Where a SQL Server statement ends
 
 T-SQL needs no semicolon between statements. A statement in a SQL Server

@@ -59,6 +59,9 @@ type Parser struct {
 	// name; see [Parser.carrySessionMode].
 	session    sessionMode
 	savedModes map[string]sessionMode
+	// selectedInto are the tables a SELECT ... INTO creates; see
+	// [Parser.SelectedInto].
+	selectedInto []SelectInto
 	// statementStarts is where the statement each top-level node came from
 	// begins in the text; see [Parser.StatementStart].
 	statementStarts map[ast.Node]int
@@ -1420,7 +1423,9 @@ func (p *Parser) skipSpaceBeforeGuard() {
 }
 
 func (p *Parser) skipSchemaNeutralStatement() {
+	var into intoFinder
 	for !p.atStatementEnd() {
+		p.observeInto(&into)
 		p.advance()
 	}
 	if p.current.Type == lexer.TokenSemicolon {
@@ -2849,7 +2854,7 @@ func (p *Parser) parseCreateTableBeforeColumnList(table *ast.CreateTableNode) (b
 	if err := p.refuseLikeAsColumnName(); err != nil {
 		return false, err
 	}
-	if p.current.MatchIdentifierValue("AS") || p.current.MatchIdentifierValue("SELECT") {
+	if p.atTableQuery() {
 		if err := p.parseCreateTableSelectBody(table); err != nil {
 			return false, err
 		}
@@ -2860,7 +2865,7 @@ func (p *Parser) parseCreateTableBeforeColumnList(table *ast.CreateTableNode) (b
 			return false, err
 		}
 		p.skipWhitespace()
-		if p.current.MatchIdentifierValue("AS") || p.current.MatchIdentifierValue("SELECT") {
+		if p.atTableQuery() {
 			if err := p.parseCreateTableSelectBody(table); err != nil {
 				return false, err
 			}
@@ -3039,6 +3044,9 @@ func (p *Parser) parseCreateTableSuffix(table *ast.CreateTableNode) error {
 		if p.claimOwnerTableOption(table) {
 			continue
 		}
+		if p.atTableQuery() {
+			break
+		}
 		if p.current.MatchIdentifierValue("PARTITION") {
 			if err := p.parseTablePartitionExpression(table); err != nil {
 				return err
@@ -3057,7 +3065,7 @@ func (p *Parser) parseCreateTableSuffix(table *ast.CreateTableNode) error {
 		}
 	}
 	p.skipWhitespace()
-	if p.current.MatchIdentifierValue("AS") || p.current.MatchIdentifierValue("SELECT") {
+	if p.atTableQuery() {
 		if err := p.parseCreateTableSelectBody(table); err != nil {
 			return err
 		}
@@ -3084,14 +3092,26 @@ func (p *Parser) parseTablePartitionExpression(table *ast.CreateTableNode) error
 
 func (p *Parser) parseCreateTableSelectBody(table *ast.CreateTableNode) error {
 	p.skipWhitespace()
+	start := p.current.Start
+	// MySQL's IGNORE or REPLACE says what a duplicate row of the query does,
+	// and stays part of the text kept.
+	duplicates := p.current.MatchIdentifierValue("IGNORE") || p.current.MatchIdentifierValue("REPLACE")
+	if duplicates {
+		p.advance()
+		p.skipWhitespace()
+	}
 	if p.current.MatchIdentifierValue("AS") {
 		p.advance()
 		p.skipWhitespace()
 	}
-	if !p.current.MatchIdentifierValue("SELECT") {
+	if !p.atQuery() {
 		return ptaherr.At(p.current.Start, fmt.Errorf("expected SELECT in CREATE TABLE SELECT body, got %s", p.current.Type))
 	}
-	table.SetSelectBody(p.collectStatementBody())
+	body := p.collectStatementBody()
+	if duplicates {
+		body = p.rawStatementFragment(start, p.previous.End)
+	}
+	table.SetSelectBody(body)
 	return nil
 }
 

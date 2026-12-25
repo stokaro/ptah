@@ -236,6 +236,9 @@ func convert(
 	if err := refuseTemporaryObjects(statements, parsed, dialect); err != nil {
 		return schemamodel.Database{}, nil, locatedRefusal(parsed, err)
 	}
+	if err := refuseSelectInto(parsed, dialect); err != nil {
+		return schemamodel.Database{}, nil, locatedRefusal(parsed, err)
+	}
 	if err := takeEngineTypeNames(statements, parsed, dialect, opts.TypeNames); err != nil {
 		return schemamodel.Database{}, nil, locatedRefusal(parsed, err)
 	}
