@@ -495,6 +495,15 @@ type Options struct {
 	// listed, and lists no kind of object in full. See [lintext.BaselineRead].
 	BaselineRead []lintext.BaselineRead
 
+	// Observed, when not nil, is what the dev database showed the statements
+	// of the up files to change whose words do not show what they run, such as
+	// a DO block or a CALL. Each of them is then judged by its change and not
+	// by the text of a block, as the community Atlas binary judges it: a drop a
+	// condition kept from running is not reported, and one in a text that the
+	// block built is. A statement without an entry changed nothing. Nil judges
+	// the statements a block holds by their text.
+	Observed []ObservedChange
+
 	// Extensions carries what the dev database installs for each request of
 	// [Analysis.ExtensionRequests] and what reviewed advisory data says about
 	// it, for the rules that read [InputExtensionAssessment]. Nil analyzes

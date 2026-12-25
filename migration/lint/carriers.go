@@ -53,6 +53,29 @@ func readCarrier(
 	return carried, highest, nil
 }
 
+// readInside reads what attached, the form of statement a rule reads, holds
+// beside its own words: what it carries, and its text as a session with another
+// string syntax reads it. branches is as [readCarrier] takes and returns it.
+func readInside(
+	mode lintscan.Mode,
+	statement lintext.Statement,
+	attached *Statement,
+	branches int,
+	directive func(comment string) ([]noLintTarget, error),
+) (int, error) {
+	carried, branches, err := readCarrier(mode, statement, *attached, branches, directive)
+	if err != nil {
+		return branches, err
+	}
+	attached.carrier = carried
+	reread, ok := mode.Reread(statement)
+	if !ok {
+		return branches, nil
+	}
+	attached.reread, err = placeCarried(lintscan.CarriedStatement{Statement: reread, Partial: true}, statement, *attached, directive)
+	return branches, err
+}
+
 // placeCarried is inner on its line of the file, under the directives of
 // attached, the statement that holds it.
 func placeCarried(
@@ -107,6 +130,9 @@ type expansion struct {
 	// statements of the original.
 	hosts  []int
 	places []int
+	// observed reports that the statements placed behind a carrier state what
+	// it was observed to change ([Options.Observed]).
+	observed bool
 }
 
 // expandedFile returns the expansion of file, or nil where no statement of it
@@ -133,6 +159,7 @@ func expandedFile(file *File) *expansion {
 		expanded.places = append(expanded.places, len(expanded.hosts))
 		place(file.Statements[i], file.contract[i], i)
 		for _, inner := range file.Statements[i].inside() {
+			expanded.observed = expanded.observed || inner.observed
 			place(inner.Statement, inner.contract, i)
 		}
 	}
@@ -189,7 +216,7 @@ func analyzedFiles(files []File) []File {
 // fileFindings are the findings of rules about file, in the reviewed schemas.
 //
 // A rule that reads the text of the file, or that an engine's owner checks,
-// reads the file as it is, once. Every other rule reads the expansion, once as
+// reads the file as it is, once ([File.forOwners]). Every other rule reads the expansion, once as
 // well: a run costs what the statements of the file cost, in a DO block or
 // outside one, and never a pass over the file for each of them. A finding on a
 // statement in a carrier names the carrier's index in the file, with the line
@@ -201,7 +228,7 @@ func fileFindings(file *File, opts Options, rules []Rule, scope schemaScope) []F
 	}
 	var whole, each []Rule
 	for _, rule := range rules {
-		if rule.owned || rule.wholeFile {
+		if rule.wholeFile || rule.owned && !expanded.observed {
 			whole = append(whole, rule)
 		} else {
 			each = append(each, rule)
@@ -268,5 +295,5 @@ func (f *File) approximate(finding Finding) bool {
 // pass over its failure. A drop there of an object that is not there drops
 // nothing, as one written IF EXISTS does.
 func (s *Statement) conditional() bool {
-	return (s.carried || len(s.branches) > 0) && !s.partial
+	return (s.carried || len(s.branches) > 0) && !s.partial && !s.observed
 }

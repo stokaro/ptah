@@ -226,6 +226,9 @@ type Statement struct {
 	// only a part is known, since the carrier builds it when it runs.
 	carried bool
 	partial bool
+	// observed marks a statement that states what the dev database showed its
+	// carrier to change ([Options.Observed]), so it ran.
+	observed bool
 	// reread is the statement as a session with another string syntax reads it
 	// ([lintscan.Mode.Reread]), nil where it reads the same.
 	reread *carriedStatement
@@ -415,6 +418,9 @@ type File struct {
 	// expanded is the file with the statements its carriers run placed behind
 	// them, nil where no statement carries another ([File.analyzed]).
 	expanded *expansion
+	// awaitsObservation marks a selected up file with a statement that the run
+	// judges by its observed change ([Options.Observed]).
+	awaitsObservation bool
 	// names and own are read on first use: see [namesOf] and [File.ownsTable].
 	names *fileNames
 	own   *ownTables
@@ -1204,6 +1210,7 @@ func attachStatements(
 		}
 		file.judged = split.judged
 		branches := highestBranch(split.files[next])
+		observed := newObservations(mode, file, opts.Observed)
 		for index, statement := range split.files[next] {
 			statement.Line += file.lineOffset
 			file.contract = append(file.contract, statement)
@@ -1212,19 +1219,18 @@ func attachStatements(
 				return fmt.Errorf("%s: %w", file.Path, err)
 			}
 			attached.unparsed = unparsedReason(file, attached.SQL, dialect, unparsed)
-			attached.carrier, branches, err = readCarrier(mode, statement, attached, branches, directive)
+			if observed != nil {
+				attached.carrier, err = observed.carrier(statement, attached, directive)
+			} else {
+				branches, err = readInside(mode, statement, &attached, branches, directive)
+			}
 			if err != nil {
 				return fmt.Errorf("%s: %w", file.Path, err)
-			}
-			if reread, ok := mode.Reread(statement); ok {
-				attached.reread, err = placeCarried(lintscan.CarriedStatement{Statement: reread, Partial: true}, statement, attached, directive)
-				if err != nil {
-					return fmt.Errorf("%s: %w", file.Path, err)
-				}
 			}
 			file.Statements = append(file.Statements, attached)
 		}
 		next++
+		file.awaitsObservation = file.Selected && observed.hidden()
 		file.reviewed = scope
 		file.expanded = expandedFile(file)
 		if !file.IsUp {
