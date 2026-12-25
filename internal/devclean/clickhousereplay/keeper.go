@@ -306,10 +306,12 @@ func isReplicatedClickHouseEngine(engine string) bool {
 }
 
 // topLevelEngineNameIndexes returns the index of the engine name of every
-// engine clause at the top level after start, up to the SELECT of an AS
-// SELECT: a table's ENGINE, a view's, and a window view's INNER ENGINE, which
-// comes first there. A window view takes both, so reading the first clause
-// alone accepts a second one the server creates a table with.
+// engine clause at the top level after start, up to the statement's query
+// ([sourceQueryStart]): a table's ENGINE, a view's, and a window view's INNER
+// ENGINE, which comes first there. A window view takes both, so reading the
+// first clause alone accepts a second one the server creates a table with. The
+// word engine in the query is a name, as in `AS WITH 1 AS x SELECT name FROM
+// system.tables WHERE engine = 'Memory'`, however the query begins.
 //
 // The keyword ENGINE is a clause unless it follows BY, KEY or a comma, where
 // the server reads it as a column of a sorting or partition key. The = after
@@ -318,15 +320,14 @@ func isReplicatedClickHouseEngine(engine string) bool {
 func topLevelEngineNameIndexes(tokens []lexer.Token, start int) []int {
 	var indexes []int
 	depth := 0
-	for index := max(start, 0); index < len(tokens); index++ {
+	query := sourceQueryStart(tokens, enclosingGroups(tokens), start)
+	for index := max(start, 0); index < query; index++ {
 		switch {
 		case tokens[index].MatchOperatorValue("("):
 			depth++
 		case tokens[index].MatchOperatorValue(")"):
 			depth = max(depth-1, 0)
 		case depth > 0:
-		case beginsQuery(tokens, index):
-			return indexes
 		case clickHouseKeywordSequenceAt(tokens, index, "ENGINE") && !followsKeyColumnList(tokens, index):
 			name := index + 1
 			if name < len(tokens) && tokens[name].MatchOperatorValue("=") {

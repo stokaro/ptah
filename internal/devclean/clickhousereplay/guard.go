@@ -147,7 +147,7 @@ func refuseUnconfinedClickHouseEngine(tokens []lexer.Token, scope replay.Scope, 
 // engine where the server's default would decide it.
 func refuseUnconfinedEngines(tokens []lexer.Token, object createdObject, engines []int, placement keeperPlacement) error {
 	if len(engines) == 0 {
-		if object.kind == "TABLE" || object.kind == "MATERIALIZED" && !replay.ContainsIdentifier(tokens, "TO") {
+		if object.kind == "TABLE" || object.kind == "MATERIALIZED" && !viewNamesTarget(tokens, object.afterName) {
 			return replay.Refuse(platform.ClickHouse, "implicit/default table engine")
 		}
 		return nil
@@ -178,6 +178,70 @@ func refuseUnconfinedEngines(tokens []lexer.Token, object createdObject, engines
 		}
 	}
 	return nil
+}
+
+// viewNamesTarget reports the TO clause in the head of a materialized view
+// whose name ends at index: the table the view writes to, which leaves it no
+// table of its own. The server reads the clause after the name, its UUID, ON
+// CLUSTER and the REFRESH clause, and nowhere else; anywhere else the word to
+// is a name, as in DEPENDS ON to, DEFINER = to, a column or an alias of the
+// query. TO INNER UUID is not that clause: it names the UUID of the table the
+// view makes for itself, which still takes an engine.
+func viewNamesTarget(tokens []lexer.Token, index int) bool {
+	if keywordAt(tokens, index, "UUID") {
+		index += 2
+	}
+	if clickHouseKeywordSequenceAt(tokens, index, "ON", "CLUSTER") {
+		index += 3
+	}
+	if keywordAt(tokens, index, "REFRESH") {
+		index = refreshClauseEnd(tokens, index+1)
+	}
+	return keywordAt(tokens, index, "TO") && !clickHouseKeywordSequenceAt(tokens, index+1, "INNER", "UUID")
+}
+
+// refreshClauseEnd returns the index after the REFRESH clause that goes on at
+// index: EVERY or AFTER with its intervals, OFFSET, RANDOMIZE FOR, DEPENDS ON
+// with its views, which may be called anything, SETTINGS and APPEND.
+func refreshClauseEnd(tokens []lexer.Token, index int) int {
+	for index < len(tokens) {
+		switch {
+		case clickHouseKeywordSequenceAt(tokens, index, "DEPENDS", "ON"):
+			index = dependencyListEnd(tokens, index+2)
+		case keywordAt(tokens, index, "SETTINGS"):
+			_, index = settingAssignments(tokens, index+1)
+		case keywordAt(tokens, index, "EVERY"), keywordAt(tokens, index, "AFTER"), keywordAt(tokens, index, "OFFSET"),
+			keywordAt(tokens, index, "RANDOMIZE"), keywordAt(tokens, index, "FOR"), keywordAt(tokens, index, "APPEND"),
+			tokens[index].MatchOperatorValue("+"):
+			index++
+		case beginsNumber(tokens[index]):
+			// An interval is a number and its unit.
+			index = afterNumber(tokens, index) + 1
+		default:
+			return index
+		}
+	}
+	return index
+}
+
+// beginsNumber reports a token that begins with a digit, as a number does.
+func beginsNumber(token lexer.Token) bool {
+	return token.Type == lexer.TokenIdentifier && token.Value != "" && token.Value[0] >= '0' && token.Value[0] <= '9'
+}
+
+// dependencyListEnd returns the index after the comma-separated views of a
+// DEPENDS ON that begin at index, each with its UUID or without.
+func dependencyListEnd(tokens []lexer.Token, index int) int {
+	for {
+		_, index = replay.QualifiedIdentifierAt(tokens, index)
+		if keywordAt(tokens, index, "UUID") {
+			index += 2
+		}
+		if index >= len(tokens) || !tokens[index].MatchOperatorValue(",") {
+			return index
+		}
+		index++
+	}
 }
 
 // unsafeClickHouseDictionarySource returns the kind of the source of a
