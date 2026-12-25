@@ -104,6 +104,9 @@ type State struct {
 	transactSQLBody          transactSQLBody
 	blockEnded               bool
 	headerBefore, headerLast string
+	// variableSigil records the @ of a T-SQL variable, so the word after it
+	// is read as a name: @end closes no block.
+	variableSigil bool
 	// yql is the YQL position, which shares nothing with the routine bodies
 	// above.
 	yql yqlBodies
@@ -275,16 +278,22 @@ func (s *State) Word(value string) {
 	}
 	begun := s.begun
 	s.begun = true
+	variable := s.variableSigil
+	s.variableSigil = false
 	if !s.inCompoundCreate {
 		if !begun && s.observeStatementStart(value) {
 			return
 		}
-		s.observeCreatePrefix(value)
+		if !variable {
+			s.observeCreatePrefix(value)
+		}
 		s.noteHeader(value)
 		return
 	}
 	if s.transactSQL() {
-		s.transactSQLWord(value)
+		if !variable {
+			s.transactSQLWord(value)
+		}
 		return
 	}
 	if s.plsqlBody {
@@ -444,6 +453,7 @@ func (s State) RunsPastBlocks() bool {
 // a condition. For every other grammar it does nothing.
 func (s *State) Symbol(value string) {
 	s.begun = true
+	s.variableSigil = s.transactSQL() && strings.HasSuffix(value, "@")
 	if !s.inCompoundCreate {
 		s.noteHeader(value)
 	}
@@ -472,6 +482,7 @@ func (s *State) Symbol(value string) {
 // compound body reads one as an operand, after which an END closes a CASE
 // expression ([compound.Blocks]).
 func (s *State) Literal() {
+	s.variableSigil = false
 	if !s.inCompoundCreate {
 		s.noteHeader("")
 	}

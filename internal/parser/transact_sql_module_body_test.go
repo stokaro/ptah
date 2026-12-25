@@ -57,6 +57,8 @@ func TestParseModuleBody_TransactSQL_ReadsTheWholeBody(t *testing.T) {
 		{name: "a block that names a CASE", body: "BEGIN\n  SELECT CASE WHEN 1 = 1 THEN 1 END;\nEND\nPRINT 'done'"},
 		{name: "BEGIN TRAN before a block", body: "BEGIN TRAN;\nIF 1 = 1\nBEGIN\n  SELECT 1;\nEND\nCOMMIT"},
 		{name: "a temporary table after a block", body: "IF 1 = 1\nBEGIN\n  SELECT 1;\nEND\nCREATE TABLE #seen (id int)"},
+		{name: "a variable named end", body: "BEGIN\n  DECLARE @end date = GETDATE();\n  SELECT @end;\n  SELECT 2;\nEND"},
+		{name: "variables named begin and case", body: "BEGIN\n  SET @begin = 1;\n  SET @case = 2;\n  SELECT 2;\nEND"},
 	}
 	headers := []struct {
 		name, head, kind string
