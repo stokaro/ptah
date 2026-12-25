@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/parser"
+	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sourcepos"
 )
 
@@ -118,8 +119,9 @@ func plainNames(names []string) []string {
 	return plain
 }
 
-// schemaColumns maps each declared table to the columns it declares.
-func schemaColumns(schema *schemamodel.Database) map[string]map[string]bool {
+// schemaColumns maps each declared table to the columns it declares, as a
+// statement for dialect can read them ([schemaprep.ReadableColumns]).
+func schemaColumns(schema *schemamodel.Database, dialect string) map[string]map[string]bool {
 	byStruct := make(map[string][]schemamodel.Field, len(schema.Tables))
 	for _, field := range schema.Fields {
 		byStruct[field.StructName] = append(byStruct[field.StructName], field)
@@ -127,8 +129,8 @@ func schemaColumns(schema *schemamodel.Database) map[string]map[string]bool {
 	tables := make(map[string]map[string]bool, len(schema.Tables))
 	for _, table := range schema.Tables {
 		columns := make(map[string]bool, len(byStruct[table.StructName]))
-		for _, field := range byStruct[table.StructName] {
-			columns[foldName(field.Name)] = true
+		for _, column := range schemaprep.ReadableColumns(byStruct[table.StructName], dialect) {
+			columns[foldName(column)] = true
 		}
 		tables[foldName(table.Name)] = columns
 		if table.Schema != "" {
@@ -153,7 +155,7 @@ func foldName(name string) string {
 // the schema is the one that decides whether the index will work.
 func (c Context) tableColumns(table string) (map[string]bool, bool) {
 	if c.Schema != nil {
-		columns, ok := schemaColumns(c.Schema)[foldName(table)]
+		columns, ok := schemaColumns(c.Schema, c.Dialect)[foldName(table)]
 		if ok {
 			return columns, true
 		}
@@ -181,6 +183,9 @@ func declaredTablesIn(source Source, opts Options, caps capability.Capabilities)
 			columns := make(map[string]bool, len(create.Columns))
 			for _, column := range create.Columns {
 				columns[foldName(column.Name)] = true
+				for _, part := range schemaprep.NestedPartNames(column.Name, column.Type, opts.Dialect) {
+					columns[foldName(part)] = true
+				}
 			}
 			tables[foldName(create.Name)] = columns
 		}

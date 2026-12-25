@@ -256,3 +256,35 @@ func TestCollect_PartitionOfAnUndeclaredParentIsAProblem(t *testing.T) {
 
 	c.Assert(messages(problems), qt.DeepEquals, []string{`postgres: table "e1": names parent table "events", which no declaration defines`})
 }
+
+// ClickHouse stores each element of a Nested column as a column of its own, so
+// an index can name one. No other engine reads the declaration that way.
+func TestCollect_AnIndexOnAPartOfANestedColumn(t *testing.T) {
+	schema := func(column string) *schemamodel.Database {
+		return &schemamodel.Database{
+			Tables: []schemamodel.Table{{StructName: "Event", Name: "events"}},
+			Fields: []schemamodel.Field{
+				{StructName: "Event", Name: "id", Type: "UInt64", Primary: true},
+				{StructName: "Event", Name: "tags", Type: "Nested(name String, value UInt32)"},
+			},
+			Indexes: []schemamodel.Index{{StructName: "Event", Name: "by_tag", Type: "bloom_filter", Fields: []string{column}}},
+		}
+	}
+	tests := []struct {
+		name, column string
+		want         []string
+	}{
+		{name: "a part", column: "tags.name", want: make([]string, 0)},
+		{name: "no part", column: "tags.nme", want: []string{`clickhouse: index "by_tag": names column "tags.nme", which table "events" does not declare`}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			problems, err := schemavalidate.CollectTargetIndexProblems(must.Must(builtin.New()), schema(test.column), "clickhouse")
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(messages(problems), qt.DeepEquals, test.want)
+		})
+	}
+}

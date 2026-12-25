@@ -1,6 +1,7 @@
 package sqllint_test
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -119,4 +120,42 @@ func TestLintSource_AnExpressionIndexNamesNoColumn(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(codesOf(findings), qt.HasLen, 0)
+}
+
+// An index can name a part of a ClickHouse Nested column, which the server
+// stores as a column of its own, whether the table comes from the supplied
+// schema or from the file. A part the type does not have is still reported.
+func TestLintSource_AnIndexOverAPartOfANestedColumn(t *testing.T) {
+	const table = "CREATE TABLE events (id UInt64, tags Nested(name String, value UInt32)) ENGINE = MergeTree ORDER BY id;\n"
+	schema := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "Event", Name: "events"}},
+		Fields: []schemamodel.Field{
+			{StructName: "Event", Name: "id", Type: "UInt64"},
+			{StructName: "Event", Name: "tags", Type: "Nested(name String, value UInt32)"},
+		},
+	}
+	tests := []struct {
+		name, sql string
+		schema    *schemamodel.Database
+		want      []string
+	}{
+		{name: "a part, from the file", sql: table + "CREATE INDEX i ON events (tags.name);", want: make([]string, 0)},
+		{name: "a part, from the schema", sql: "CREATE INDEX i ON events (tags.name);", schema: schema, want: make([]string, 0)},
+		{name: "no part, from the file", sql: table + "CREATE INDEX i ON events (tags.nme);", want: []string{sqllint.RuleIndexNamesUnknownColumn}},
+		{name: "no part, from the schema", sql: "CREATE INDEX i ON events (tags.nme);", schema: schema, want: []string{sqllint.RuleIndexNamesUnknownColumn}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			findings, err := sqllint.LintSource(t.Context(),
+				sqllint.Source{Name: "index.sql", SQL: test.sql},
+				sqllint.Options{SQL: builtintest.Runtime().SQL(), Bodies: builtintest.Runtime(), Dialect: platform.ClickHouse, Schema: test.schema},
+			)
+
+			c.Assert(err, qt.IsNil)
+			reported := slices.DeleteFunc(codesOf(findings), func(code string) bool { return code == "design/no-primary-key" })
+			c.Assert(reported, qt.DeepEquals, test.want)
+		})
+	}
 }

@@ -11,7 +11,7 @@ import (
 )
 
 // skippingIndexSchema declares one ClickHouse table, events(id, payload,
-// x-y), and one data-skipping index on it over key.
+// x-y, tags), and one data-skipping index on it over key.
 func skippingIndexSchema(key ...schemamodel.IndexPart) *schemamodel.Database {
 	return &schemamodel.Database{
 		Tables: []schemamodel.Table{{Name: "events", StructName: "Event"}},
@@ -19,6 +19,7 @@ func skippingIndexSchema(key ...schemamodel.IndexPart) *schemamodel.Database {
 			{Name: "id", StructName: "Event", Type: "UInt64"},
 			{Name: "payload", StructName: "Event", Type: "String"},
 			{Name: "x-y", StructName: "Event", Type: "Int32"},
+			{Name: "tags", StructName: "Event", Type: "Nested(name String, value UInt32)"},
 		},
 		Indexes: []schemamodel.Index{{Name: "idx_payload", StructName: "Event", TableName: "events", Parts: key}},
 	}
@@ -41,6 +42,7 @@ func TestValidateSchema_SkippingIndexKey_HappyPath(t *testing.T) {
 		{name: "a column", key: []schemamodel.IndexPart{keyColumn("payload")}},
 		{name: "a column whose name reads as an expression bare", key: []schemamodel.IndexPart{keyColumn("x-y")}},
 		{name: "a call over a column", key: []schemamodel.IndexPart{keyExpression("lower(payload)")}},
+		{name: "a part of a Nested column", key: []schemamodel.IndexPart{keyColumn("tags.name")}},
 		{name: "two columns", key: []schemamodel.IndexPart{keyColumn("id"), keyColumn("payload")}},
 		{name: "a name with an operator beside it", key: []schemamodel.IndexPart{keyExpression("paylod + 1")}},
 	}
@@ -74,6 +76,11 @@ func TestValidateSchema_SkippingIndexKey_FailurePath(t *testing.T) {
 			name:    "a missing column whose name reads as an expression bare",
 			key:     []schemamodel.IndexPart{keyColumn("pay-load")},
 			wantErr: `index "idx_payload" reads column "pay-load", which table events does not declare; .*`,
+		},
+		{
+			name:    "a part the Nested column does not have",
+			key:     []schemamodel.IndexPart{keyColumn("tags.nme")},
+			wantErr: `index "idx_payload" reads column "tags.nme", which table events does not declare; .*`,
 		},
 		{
 			name:    "a misspelled argument of a call",

@@ -197,9 +197,10 @@ func SampleKey(sample, primaryKey string) error {
 	if strings.TrimSpace(sample) == "" {
 		return nil
 	}
-	tokens, key := keyTokens(sample), canonical(sample)
+	joined := joinedNames(sample)
+	tokens, key := keyTokens(joined), canonical(joined)
 	if slices.ContainsFunc(keyItems(primaryKey), func(item listItem) bool {
-		return slices.Equal(keyTokens(item.text), tokens) || key != "" && key == item.canonical
+		return slices.Equal(keyTokens(joinedNames(item.text)), tokens) || key != "" && key == item.canonical
 	}) {
 		return nil
 	}

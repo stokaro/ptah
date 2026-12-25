@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/sqlident"
 )
 
 // SameTable compares current storage a with declared storage b, clause by
@@ -65,12 +66,66 @@ func SameExpression(a, b string) bool { return slices.Equal(expressionTokens(a),
 // compares the expressions of two lists that differ in tokens as
 // [precedence.Canonical] reads them, so a key written with CASE, ::, CAST AS
 // or IS NOT DISTINCT FROM equals the spelling ClickHouse stores for it.
+//
+// A name written with dots compares as one name ([joinedNames]). Measured on
+// 26.12, the server refuses a key that holds `n.v` in backticks, n.v without
+// them and n.v with each part in backticks as duplicate expressions.
 func SameKey(a, b string) bool {
-	if slices.Equal(keyTokens(a), keyTokens(b)) {
+	if slices.Equal(keyTokens(joinedNames(a)), keyTokens(joinedNames(b))) {
 		return true
 	}
 	left, right := keyItems(a), keyItems(b)
 	return len(left) == len(right) && slices.EqualFunc(left, right, listItem.same)
+}
+
+// joinedNames returns expression with each name written with dots, such as n.v,
+// quoted as the one name it spells. A tuple element written by its position,
+// t.1, stays apart: it is a call of tupleElement, not a name.
+func joinedNames(expression string) string {
+	tokens := significant(expression)
+	var text strings.Builder
+	written := 0
+	for i := 0; i < len(tokens); i++ {
+		name, last := dottedName(tokens, i)
+		if last == i {
+			continue
+		}
+		text.WriteString(expression[written:tokens[i].Start])
+		text.WriteString(sqlident.Quote(platform.ClickHouse, name))
+		written, i = tokens[last].End, last
+	}
+	text.WriteString(expression[written:])
+	return text.String()
+}
+
+// dottedName returns the name that starts at tokens[i], its parts joined by
+// dots, and the index of its last token, which is i for anything but a name of
+// more than one part.
+func dottedName(tokens []lexer.Token, i int) (name string, last int) {
+	part, named := namePart(tokens[i])
+	if !named {
+		return "", i
+	}
+	name, last = part, i
+	for last+2 < len(tokens) && tokens[last+1].MatchOperatorValue(".") {
+		part, named = namePart(tokens[last+2])
+		if !named {
+			break
+		}
+		name += "." + part
+		last += 2
+	}
+	return name, last
+}
+
+// namePart returns the name an identifier token spells. The lexer reads the 1 of
+// t.1 as an identifier, and a double-quoted name as a string.
+func namePart(token lexer.Token) (string, bool) {
+	quoted := strings.HasPrefix(token.Value, "`") || strings.HasPrefix(token.Value, `"`)
+	if !quoted && (token.Type != lexer.TokenIdentifier || token.Value[0] >= '0' && token.Value[0] <= '9') {
+		return "", false
+	}
+	return chcolumn.UnquoteIdentifier(token.Value)
 }
 
 func keyTokens(expression string) []string {

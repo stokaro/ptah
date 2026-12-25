@@ -36,7 +36,7 @@ func KeyNotNullColumns(orderBy, primaryKey, settings string, columns []string) m
 	}
 	known := knownColumns(columns)
 	for _, clause := range []string{orderBy, primaryKey} {
-		for _, element := range listElements(unwrapList(significantTokens(clause))) {
+		for _, element := range listElements(unwrapList(columnTokens(clause, known))) {
 			if name, found := known[bareColumn(element)]; found {
 				result[name] = true
 			}
@@ -74,7 +74,7 @@ func KeyNotNullColumns(orderBy, primaryKey, settings string, columns []string) m
 func NullableReadColumns(clause, settings string, columns []string) map[string]bool {
 	reach := nullReach{known: knownColumns(columns), columns: make(map[string]bool)}
 	if !AllowsNullableKey(settings) {
-		reach.read(significantTokens(clause))
+		reach.read(columnTokens(clause, reach.known))
 	}
 	return reach.columns
 }
@@ -785,7 +785,7 @@ func ElementNullSources(clause, settings string, types map[string]string) []stri
 		return nil
 	}
 	reach := nullReach{known: knownColumns(slices.Sorted(maps.Keys(types))), types: types, columns: make(map[string]bool)}
-	reach.read(significantTokens(clause))
+	reach.read(columnTokens(clause, reach.known))
 	return reach.elements
 }
 

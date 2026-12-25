@@ -74,6 +74,9 @@ type targetGrammar struct {
 	// temporaryDatabase is the descriptor's TemporaryDatabase, whose objects
 	// the schema read refuses as temporary; see [Parser.databaseQualified].
 	temporaryDatabase string
+	// typesAsWritten is the descriptor's Comparison.TypeAffinity: the engine
+	// stores the text of a declared type, comments included.
+	typesAsWritten bool
 }
 
 // targetGrammars derives each dialect's grammar once per registry. A parser is
@@ -100,6 +103,7 @@ var targetGrammars = descriptortable.New(func(described descriptor.Dialect) targ
 		quotedNamesKeepCase: described.Comparison.QuotedNamesKeepCase,
 		schemaAttributes:    described.SchemaAttributesQuery != "",
 		temporaryDatabase:   described.TemporaryDatabase,
+		typesAsWritten:      described.Comparison.TypeAffinity,
 	}
 })
 

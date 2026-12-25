@@ -45,3 +45,34 @@ func TestToDBSchema_HoldsTheClickHouseKeyNullability(t *testing.T) {
 	c.Assert([]bool{columns[0].IsPrimaryKey, columns[1].IsPrimaryKey, columns[2].IsPrimaryKey, columns[3].IsPrimaryKey},
 		qt.DeepEquals, []bool{true, true, true, false})
 }
+
+// TestToDBSchema_HoldsAClickHouseNestedColumnInParts converts a Nested column as
+// a server with its default settings stores it: one array column for each
+// element, each a key column where the key names it.
+func TestToDBSchema_HoldsAClickHouseNestedColumnInParts(t *testing.T) {
+	c := qt.New(t)
+	desired := &chschema.DesiredTable{
+		Engine:  chschema.Setting{State: chschema.Explicit, Value: "MergeTree"},
+		OrderBy: chschema.Setting{State: chschema.Explicit, Value: "(id, tags.value)"},
+	}
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "E", Name: "events", Facets: must.Must(schemaext.NewFacets(desired))}},
+		Fields: []schemamodel.Field{
+			{StructName: "E", Name: "id", Type: "Int32"},
+			{StructName: "E", Name: "tags", Type: "JSONB", Overrides: map[string]map[string]string{
+				"clickhouse": {"type": "Nested(name String, value UInt32)"},
+			}},
+		},
+	}
+
+	converted, err := goschematodb.ToDBSchema(c.Context(), db, "clickhouse", must.Must(builtin.New()))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(converted.Tables, qt.HasLen, 1)
+	columns := converted.Tables[0].Columns
+	c.Assert(columns, qt.HasLen, 3)
+	c.Assert([]string{columns[1].Name, columns[1].ColumnType, columns[2].Name, columns[2].ColumnType},
+		qt.DeepEquals, []string{"tags.name", "Array(String)", "tags.value", "Array(UInt32)"})
+	c.Assert([]bool{columns[0].IsPrimaryKey, columns[1].IsPrimaryKey, columns[2].IsPrimaryKey},
+		qt.DeepEquals, []bool{true, false, true})
+}

@@ -25,6 +25,8 @@ type described struct {
 	typeAttributes descriptor.TypeAttributes
 	collationNames descriptor.CollationNames
 	typeAffinity   bool
+	// splitsNestedColumns is what [NestedColumnsApart] reads.
+	splitsNestedColumns bool
 }
 
 // describedDialects caches what [describe] found. A spelling keeps the answer
@@ -63,6 +65,8 @@ func describe(dialect string) described {
 		typeAttributes: found.Comparison.TypeAttributes,
 		collationNames: found.Columns.CollationNames,
 		typeAffinity:   found.Comparison.TypeAffinity,
+
+		splitsNestedColumns: found.Comparison.SplitsNestedColumns,
 	}
 	describedDialects.Store(dialect, answer)
 	return answer

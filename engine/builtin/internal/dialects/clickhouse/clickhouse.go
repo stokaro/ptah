@@ -798,9 +798,13 @@ func refuseStorageNullSafe(caps capability.Capabilities, owner string, spec tabl
 }
 
 // keyEntry is a sorting-key entry as the prefix comparison reads it: the name
-// of a column entry, so a quoted and a bare spelling of one column agree, and
-// the trimmed text of an expression.
+// of a column entry, so a quoted and a bare spelling of one column agree, also
+// where each part of a dotted name has its own quotes, and the trimmed text of
+// an expression.
 func keyEntry(entry string) string {
+	if name, ok := chkey.DottedName(entry); ok {
+		return name
+	}
 	if name, ok := keyColumn(entry); ok {
 		return name
 	}

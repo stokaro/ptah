@@ -119,7 +119,7 @@ func prepareTable(table *schemapreparation.Table) error {
 			return err
 		}
 		table.ResolvedFacets = append(table.ResolvedFacets, schemaext.FacetRecord{Subject: table.Subject, Values: facets})
-		keys, declared = chkey.ReferencedColumns(resolved.Prepared.PrimaryKey.Value, names), true
+		keys, declared = chkey.KeyColumns(resolved.Prepared.PrimaryKey.Value, names), true
 		orderBy, primaryKey, settings = resolved.Prepared.OrderBy.Value, resolved.Prepared.PrimaryKey.Value, resolved.Prepared.Settings.Value
 		partitionBy = resolved.Prepared.PartitionBy.Value
 	}

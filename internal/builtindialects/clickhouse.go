@@ -292,6 +292,12 @@ func clickHouse() descriptor.Dialect {
 			// Measured on 26.12.4, MODIFY COLUMN to JSON stores the text
 			// {"b":1,"a":null} as {"b":1}, and JSON to JSON(SKIP b) drops b.
 			LossyJSON: true,
+			// Measured on 26.12 and 24.10, CREATE TABLE and ADD COLUMN split a
+			// Nested column under flatten_nested = 1, the default, and copy its
+			// comment, default, codec, TTL and settings to each part. An
+			// Array(Tuple(...)) stays whole, and so does a Nested inside
+			// another type.
+			SplitsNestedColumns: true,
 			// A key does not make a column NOT NULL by itself. Measured on
 			// 26.3, a sorting key accepts a Nullable column inside an
 			// expression whose result is not Nullable, such as

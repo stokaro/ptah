@@ -24,6 +24,7 @@ func TestSortingKey_HappyPath(t *testing.T) {
 		{name: "drop the last", before: "(a, u, b)", after: "a", primary: "a", want: chsql.SortingKeyChange{Dropped: 2}},
 		{name: "from an empty key", before: "tuple()", after: "k", want: chsql.SortingKeyChange{Added: []string{"k"}}},
 		{name: "a comma inside an expression", before: "a", after: "a, concat(s, ',')", primary: "a", want: chsql.SortingKeyChange{Added: []string{"concat(s, ',')"}}},
+		{name: "a dotted name in other quotes", before: "id, n.v", after: "(`id`, `n.v`, `n`.`w`, k)", primary: "id, n.v", want: chsql.SortingKeyChange{Added: []string{"`n`.`w`", "k"}}},
 		{name: "a CASE element kept as stored", before: "id, multiIf(a > 0, 1, 0)", after: "(id, CASE WHEN a > 0 THEN 1 ELSE 0 END, k)", primary: "id", want: chsql.SortingKeyChange{Added: []string{"k"}}},
 		{name: "a primary key stored as a cast", before: "CAST(id, 'Int64')", after: "(id::Int64, k)", primary: "CAST(id, 'Int64')", want: chsql.SortingKeyChange{Added: []string{"k"}}},
 	} {
@@ -61,6 +62,8 @@ func TestSampleKey_HappyPath(t *testing.T) {
 		{name: "a primary key expression", sample: "intHash32(a)", primary: "a, intHash32(a)"},
 		{name: "parenthesized", sample: "(u)", primary: "(a, u)"},
 		{name: "a cast the primary key holds as stored", sample: "u::UInt32", primary: "a, CAST(u, 'UInt32')"},
+		{name: "a dotted name in other quotes", sample: "length(n.v)", primary: "a, length(`n.v`)"},
+		{name: "a dotted name in a lambda", sample: "arraySum(x -> x, n.v)", primary: "a, arraySum(x -> x, n.v)"},
 		{name: "removed", sample: "", primary: "a"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

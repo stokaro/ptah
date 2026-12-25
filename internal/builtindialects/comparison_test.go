@@ -162,6 +162,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			ConvertsTimeToNumber:        true,
 			ConvertsNumberToTime:        true,
 			LossyJSON:                   true,
+			SplitsNestedColumns:         true,
 			PrimaryKeyNullable:          true,
 			PrimaryKeyUnnamed:           true,
 			OperatorPrecedence:          "clickhouse-operators",

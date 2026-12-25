@@ -97,13 +97,19 @@ func splitList(text string, tokens []lexer.Token) []listItem {
 // keyItems returns the expressions of a key clause. The outer tuple grouping
 // and an empty tuple() are read the way [SameKey] reads them, so a key and its
 // catalog spelling yield the same expressions: `(a, b)` and `a, b` both hold a
-// and b, and `tuple()` holds none.
+// and b, and `tuple()` holds none. A name written with dots compares as one
+// name in each of them ([joinedNames]).
 func keyItems(key string) []listItem {
 	tokens := significant(key)
 	for grouping := keyGrouping(values(tokens)); grouping > 0; grouping = keyGrouping(values(tokens)) {
 		tokens = tokens[grouping : len(tokens)-1]
 	}
-	return splitList(key, tokens)
+	items := splitList(key, tokens)
+	for i := range items {
+		joined := joinedNames(items[i].text)
+		items[i].tokens, items[i].canonical = values(significant(joined)), canonical(joined)
+	}
+	return items
 }
 
 func values(tokens []lexer.Token) []string {
