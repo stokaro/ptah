@@ -44,8 +44,8 @@ func keyableColumns(databases []*schemamodel.Database, table schemamodel.Table) 
 }
 
 // keyColumns lists the columns a key added by the statement may name: the
-// table's, and the ones the statement's later operations add, which the server
-// adds before it builds the key.
+// table's, and the ones the statement's later operations add or rename to,
+// which the server does before it builds the key.
 func (t alterTarget) keyColumns() []string {
 	names := keyableColumns(t.databases, *t.table)
 	for _, added := range t.statement.laterColumns {

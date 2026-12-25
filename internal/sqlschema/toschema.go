@@ -1155,7 +1155,7 @@ func appendAlterTable(
 			return undeclaredTableError(node.Name, describeAlterOperation(op))
 		}
 		statement.laterDrops = droppedConstraintNames(node.Operations[i+1:], sourcePlatform)
-		statement.laterColumns = addedColumnNames(node.Operations[i+1:], sourcePlatform)
+		statement.laterColumns = laterColumnNames(node.Operations[i+1:], sourcePlatform)
 		target.statement = statement
 		target.keys = &document.keys
 		target.document = document

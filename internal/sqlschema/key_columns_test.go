@@ -139,6 +139,14 @@ func TestRead_KeyColumnsInAnotherCase_HappyPath(t *testing.T) {
 			want: []string{"t UNIQUE [Seq id]", "t primary [Seq] key [Seq]"},
 		},
 		{
+			// MySQL 8.4 takes a key over the name a column is renamed to in
+			// the same statement.
+			name:    "a key over a column a later operation renames",
+			dialect: platform.MySQL,
+			sql:     "CREATE TABLE t (a int);\nALTER TABLE t ADD PRIMARY KEY (B), ADD UNIQUE (b), RENAME COLUMN a TO b;",
+			want:    []string{"t UNIQUE [b]", "t primary [b] key [b]"},
+		},
+		{
 			name:    "a bare name PostgreSQL folds",
 			dialect: platform.Postgres,
 			sql:     "CREATE TABLE t (id int, v int, PRIMARY KEY (ID), UNIQUE (V) INCLUDE (ID));",

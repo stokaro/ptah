@@ -31,6 +31,10 @@ var mysqlKeyColumnCaseSchemas = []struct{ name, sql string }{
 		name: "keys ALTER TABLE adds",
 		sql:  "CREATE TABLE t (id int NOT NULL);\nALTER TABLE t ADD PRIMARY KEY (ID), ADD COLUMN V int, ADD UNIQUE (v);\n",
 	},
+	{
+		name: "keys over a column the same ALTER TABLE renames",
+		sql:  "CREATE TABLE t (a int NOT NULL);\nALTER TABLE t ADD PRIMARY KEY (B), RENAME COLUMN a TO b;\n",
+	},
 }
 
 // mysqlKeysState prints the indexes and the key columns of the connected

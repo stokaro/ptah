@@ -74,8 +74,9 @@ type alterStatement struct {
 	// laterDrops are the constraint names the operations after the current
 	// one drop. See [refuseCheckNameDroppedLater].
 	laterDrops []string
-	// laterColumns are the columns the operations after the current one add,
-	// which a key of the statement may name; see [alterTarget.keyColumns].
+	// laterColumns are the names the operations after the current one add or
+	// rename columns to, which a key of the statement may name; see
+	// [alterTarget.keyColumns].
 	laterColumns []string
 	// clause is the index a MySQL `ADD FOREIGN KEY name (columns)` clause
 	// names, which the parser hands over as an operation of its own just
@@ -97,12 +98,18 @@ func newAlterStatement(target alterTarget, operations []ast.AlterOperation) *alt
 	return statement
 }
 
-// addedColumnNames lists the columns operations add, as the read records them.
-func addedColumnNames(operations []ast.AlterOperation, sourcePlatform string) []string {
+// laterColumnNames lists the names operations add columns under or rename
+// columns to, as the read records them.
+func laterColumnNames(operations []ast.AlterOperation, sourcePlatform string) []string {
 	var names []string
 	for _, operation := range operations {
-		if add, ok := operation.(*ast.AddColumnOperation); ok && add.Column != nil {
-			names = append(names, normalizeSQLIdentifier(sourcePlatform, add.Column.Name))
+		switch typed := operation.(type) {
+		case *ast.AddColumnOperation:
+			if typed.Column != nil {
+				names = append(names, normalizeSQLIdentifier(sourcePlatform, typed.Column.Name))
+			}
+		case *ast.RenameColumnOperation:
+			names = append(names, normalizeSQLIdentifier(sourcePlatform, typed.NewName))
 		}
 	}
 	return names
@@ -506,6 +513,8 @@ func applyRenameColumn(target alterTarget, operation *ast.RenameColumnOperation)
 			target.table.PrimaryKeyParts[i].Name = newName
 		}
 	}
+	// A key an earlier operation of the statement added under the new name.
+	field.Primary = field.Primary || slices.Equal(target.table.PrimaryKey, []string{newName})
 	return nil
 }
 
