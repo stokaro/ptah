@@ -497,11 +497,7 @@ func applyAtlasMigrateDiffProjectConfig(
 	opts.include, opts.includeSource = atlasMigrateDiffInclude(opts.include, projectCfg)
 	formatValue := projectCfg.StringValue(projectconfig.StringFormatMigrateDiff)
 	opts.format = dbcli.EffectiveString(cmd, "format", opts.format, formatValue)
-	policy, err := atlasDiffPolicy(projectCfg)
-	if err != nil {
-		return false, atlasschema.DiffPolicy{}, err
-	}
-	return formatValue.Present, policy, nil
+	return formatValue.Present, atlasschema.ProjectDiffPolicy(projectCfg), nil
 }
 
 // noteAtlasMigrateDiffRepeatables says, under reading, that the replay of the

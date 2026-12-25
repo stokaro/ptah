@@ -436,6 +436,7 @@ func PlanMigration(ctx context.Context, opts GenerateMigrationOptions) (*Migrati
 	if ownedConnection {
 		defer dbschema.CloseAndWarn(conn)
 	}
+	opts.DiffPolicy = withDialectDiffPolicy(ctx, opts.DiffPolicy, conn.Info().Dialect)
 	// `migrations plan` reads its states through the same call, so it prints
 	// the statements this plan writes.
 	states, err := migrationstate.Read(ctx, conn, desired, migrationstate.Request{
@@ -479,6 +480,9 @@ func PlanMigration(ctx context.Context, opts GenerateMigrationOptions) (*Migrati
 	info := conn.Info()
 	diff, _, err := compareForPlan(ctx, conn, desired, dbSchema, opts)
 	if err != nil {
+		return nil, err
+	}
+	if err := reviewOtherDialectBlocks(ctx, opts, diff, info); err != nil {
 		return nil, err
 	}
 

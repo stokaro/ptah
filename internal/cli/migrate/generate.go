@@ -751,6 +751,9 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	// The labeled diff blocks apply once the planner knows the dialect; see
+	// [atlasschema.WithProjectDiffPolicy].
+	cmd.SetContext(atlasschema.WithProjectDiffPolicy(cmd.Context(), atlasschema.ProjectDiffPolicy(projectCfg)))
 	connectTimeoutValue, err := cmd.Flags().GetString(dbcli.ConnectTimeoutFlagName)
 	if err != nil {
 		return err

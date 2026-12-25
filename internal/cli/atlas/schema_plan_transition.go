@@ -136,10 +136,7 @@ func resolveAtlasSchemaPlanTransitionConfig(
 		if err != nil {
 			return in, policy, err
 		}
-		policy, err = atlasDiffPolicy(projectCfg)
-		if err != nil {
-			return in, policy, err
-		}
+		policy = atlasschema.ProjectDiffPolicy(projectCfg)
 	}
 	// Schema plan resolves local schema files only (LocalFilesOnly), so an env
 	// whose desired state is a program's output or a composition cannot feed

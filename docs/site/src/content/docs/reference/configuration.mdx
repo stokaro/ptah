@@ -554,7 +554,10 @@ the shadow rehearsal that `migrations down` performs before touching its target.
 | Atlas-compatible diff policy | `diff.skip.drop_table`, `diff.skip.drop_column`, `diff.skip.drop_index`, `diff.concurrent_index.create`, `diff.concurrent_index.drop` |
 
 The `diff` block shapes what `ptah migrations generate` writes and what
-`ptah schema apply`, `schema plan` and `schema diff` plan. `diff.skip` lists
+`ptah schema apply`, `schema plan` and `schema diff` plan. An `atlas.hcl`
+`diff "<dialect>"` block applies to the plans for its dialect on the same
+commands, and one for another dialect that would change the plan is refused; see
+[`diff "<dialect>"`](../../atlas/project-config/#diff-dialect). `diff.skip` lists
 destructive change kinds (`drop_table`, `drop_column`, `drop_index`,
 `drop_enum`) to omit. The generated migration, or the plan, opens with one
 `-- SKIP: ...` comment for each change it left out:

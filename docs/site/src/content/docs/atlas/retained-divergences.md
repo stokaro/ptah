@@ -875,9 +875,10 @@ confining `file()` the gate goes red and this divergence can be retired.
 
 **Type.** Deliberate divergence
 
-**Current boundary.** `ptah-compat` reads the `skip` and `concurrent_index`
-blocks of a `diff "<dialect>"` block for a plan for the dialect the label names,
-over the values of the unlabeled `diff` block, and applies both blocks. A plan
+**Current boundary.** `ptah-compat`, and native `ptah` where it reads
+`atlas.hcl`, read the `skip` and `concurrent_index` blocks of a
+`diff "<dialect>"` block for a plan for the dialect the label names, over the
+values of the unlabeled `diff` block, and apply both blocks. A plan
 for another dialect does not read the block. It is refused before anything is
 applied when a value in the block would change it: no nearer block sets the
 value, the value differs from the one the plan follows, and the plan holds a

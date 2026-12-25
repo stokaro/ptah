@@ -522,10 +522,7 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 		formatValue := projectCfg.StringValue(projectconfig.StringFormatSchemaApply)
 		opts.format = dbcli.EffectiveString(cmd, "format", opts.format, formatValue)
 		formatOutput = formatOutput || formatValue.Present
-		policy, err = atlasDiffPolicy(projectCfg)
-		if err != nil {
-			return cmdutil.Fail(cmd, err)
-		}
+		policy = atlasschema.ProjectDiffPolicy(projectCfg)
 		opts.lintPolicy = projectCfg.Lint
 	}
 	policy = requests.applyTo(policy)

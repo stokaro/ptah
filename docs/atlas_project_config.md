@@ -121,7 +121,7 @@ The supported attributes map to Ptah settings as follows:
 | `diff.skip.drop_schema` | Accepted and type-checked; Ptah's planner emits no schema drop for it to suppress |
 | `diff.concurrent_index.create` | PostgreSQL concurrent index creation where the command can execute without a surrounding transaction |
 | `diff.concurrent_index.drop` | PostgreSQL concurrent index removal for standalone index drops, capability-gated |
-| `diff "<dialect>"` | At the top level or in an env, whose `skip` replaces the top-level ones. `allow_recreate = true` lets a ClickHouse plan create a table again, keeping its rows, as `PTAH_ALLOW_TABLE_REBUILD=1` does. Nested `skip` and `concurrent_index` apply to that dialect and refuse another dialect's plan they would change. Strict compatibility refuses the block |
+| `diff "<dialect>"` | At the top level or in an env, whose `skip` replaces the top-level ones. `allow_recreate = true` lets a ClickHouse plan create a table again, keeping its rows, as `PTAH_ALLOW_TABLE_REBUILD=1` does. Nested `skip` and `concurrent_index` apply to that dialect and refuse another dialect's plan they would change. Native `ptah` plans read the block the same way. Strict compatibility refuses the block |
 | `env.migration.repo.name` | Accepted and type-checked; no local behavior, matching the community binary |
 | `env.migration.repo.url` | The storage an `atlas://` migration directory resolves against: an `oci://` namespace or an `s3://`, `gs://` or `azureblob://` bucket. Refused beside `PTAH_ATLAS_REGISTRY`; strict compatibility leaves it unread |
 | `env.migration.repo.backup` | Storage roots read, in order, when `url` is unavailable. Strict compatibility leaves it unread |

@@ -184,10 +184,7 @@ func runAtlasSchemaDiff(cmd *cobra.Command, opts atlasSchemaDiffOptions) error {
 		formatValue := projectCfg.StringValue(projectconfig.StringFormatSchemaDiff)
 		opts.format = dbcli.EffectiveString(cmd, "format", opts.format, formatValue)
 		formatConfigured = formatConfigured || formatValue.Present
-		policy, err = atlasDiffPolicy(projectCfg)
-		if err != nil {
-			return cmdutil.Fail(cmd, err)
-		}
+		policy = atlasschema.ProjectDiffPolicy(projectCfg)
 	}
 	policy = requests.applyTo(policy)
 	// An exporter is a named format, so selecting one is choosing the template

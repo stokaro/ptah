@@ -344,20 +344,15 @@ func nativeDiffPolicy(cmd *cobra.Command, cfg projectconfig.Config) (atlasschema
 	if err != nil {
 		return atlasschema.DiffPolicy{}, err
 	}
-	return atlasschema.DiffPolicy{
-		SkipChangeKinds:               cfg.Diff.SkipChangeKinds(),
-		IgnoredExtensions:             ignored,
-		ConcurrentIndexCreate:         cfg.Diff.ConcurrentIndexCreate(),
-		ConcurrentIndexDrop:           cfg.Diff.ConcurrentIndexDrop(),
-		ConcurrentIndexCreateDisabled: cfg.Diff.ConcurrentIndexCreateDisabled(),
-		OnlineAlter:                   cfg.Diff.OnlineAlterRequested(),
-		AllowTableRebuild:             rebuild,
-		RecreateMovedTables:           recreateMoved,
-		SkipCheckScan:                 skipCheckScan,
-		AllowValueRounding:            allowValueRounding,
-		ValueRoundingRequest:          valuerounding.Request,
-		RotateSecrets:                 rotations,
-	}, nil
+	policy := atlasschema.ProjectDiffPolicy(cfg)
+	policy.IgnoredExtensions = ignored
+	policy.AllowTableRebuild = rebuild
+	policy.RecreateMovedTables = recreateMoved
+	policy.SkipCheckScan = skipCheckScan
+	policy.AllowValueRounding = allowValueRounding
+	policy.ValueRoundingRequest = valuerounding.Request
+	policy.RotateSecrets = rotations
+	return policy, nil
 }
 
 func runSchemaApply(cmd *cobra.Command, opts schemaApplyOptions) error {

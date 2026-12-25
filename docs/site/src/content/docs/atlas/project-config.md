@@ -155,6 +155,10 @@ env "local" {
 
 ### `diff "<dialect>"`
 
+Native `ptah schema apply`, `schema plan`, `schema diff` and
+`migrations generate` read labeled blocks as `ptah-compat` does, with the same
+precedence and the same refusal of a block for another dialect.
+
 `allow_recreate` in a `diff "clickhouse"` block asks for the same plan as
 `PTAH_ALLOW_TABLE_REBUILD=1`, scoped to ClickHouse: a change of the engine,
 `PARTITION BY` or `PRIMARY KEY`, or of an `ORDER BY` that `MODIFY ORDER BY`
@@ -173,6 +177,9 @@ env "prod" {
   }
 }
 ```
+
+On the native commands, `--allow-table-rebuild` asks on its own as the
+variable does.
 
 The env block merges over the top-level one, so `prod` above refuses the
 rebuild and every other env asks for it. An env block that sets nothing keeps

@@ -1,0 +1,72 @@
+package atlasschema
+
+import (
+	"context"
+
+	"ptah.run/config/projectconfig"
+	"ptah.run/core/planext"
+)
+
+// ProjectDiffPolicy is the diff policy of a project file's diff blocks, for
+// both command trees: the unlabeled block's values, the dialects a labeled
+// block lets a table be rebuilt on, and for each dialect a labeled block names,
+// the values the labeled blocks set, which a plan reads once it knows its
+// dialect ([DiffPolicy.ForDialect]).
+func ProjectDiffPolicy(cfg projectconfig.Config) DiffPolicy {
+	policy := DiffPolicy{
+		SkipChangeKinds:               cfg.Diff.SkipChangeKinds(),
+		ConcurrentIndexCreate:         cfg.Diff.ConcurrentIndexCreate(),
+		ConcurrentIndexDrop:           cfg.Diff.ConcurrentIndexDrop(),
+		ConcurrentIndexCreateDisabled: cfg.Diff.ConcurrentIndexCreateDisabled(),
+		OnlineAlter:                   cfg.Diff.OnlineAlterRequested(),
+		TableRebuildDialects:          cfg.Diff.TableRebuildDialects(),
+	}
+	for _, dialect := range cfg.Diff.PolicyDialects() {
+		labeled := cfg.Diff.Dialects[dialect]
+		if policy.Dialects == nil {
+			policy.Dialects = make(map[string]DialectDiffPolicy)
+		}
+		policy.Dialects[dialect] = DialectDiffPolicy{
+			TopLevel: diffSettings(labeled.TopLevel),
+			Env:      diffSettings(labeled.Env),
+		}
+	}
+	return policy
+}
+
+// diffSettings returns the values one labeled diff block sets, by the name the
+// project file gives each.
+func diffSettings(values projectconfig.DialectDiffValues) DiffSettings {
+	settings := make(DiffSettings)
+	for setting, value := range map[DiffSetting]projectconfig.ConfigBool{
+		SkipSetting(planext.DropTable):  values.Skip.DropTable,
+		SkipSetting(planext.DropColumn): values.Skip.DropColumn,
+		SkipSetting(planext.DropIndex):  values.Skip.DropIndex,
+		SkipSetting(planext.DropEnum):   values.Skip.DropEnum,
+		ConcurrentIndexCreateSetting:    values.ConcurrentIndex.Create,
+		ConcurrentIndexDropSetting:      values.ConcurrentIndex.Drop,
+	} {
+		if value.Set {
+			settings[setting] = value.Value
+		}
+	}
+	return settings
+}
+
+type projectDiffPolicyKey struct{}
+
+// WithProjectDiffPolicy returns ctx carrying the policy of a project file's
+// diff blocks, for [ProjectDiffPolicyFrom].
+//
+// It reaches [ptah.run/migration/generator.PlanMigration], whose options are
+// public API and hold one value for each setting, with no labeled block: the
+// planner resolves them once it knows the dialect it plans for.
+func WithProjectDiffPolicy(ctx context.Context, policy DiffPolicy) context.Context {
+	return context.WithValue(ctx, projectDiffPolicyKey{}, policy)
+}
+
+// ProjectDiffPolicyFrom returns the policy [WithProjectDiffPolicy] put in ctx.
+func ProjectDiffPolicyFrom(ctx context.Context) (DiffPolicy, bool) {
+	policy, found := ctx.Value(projectDiffPolicyKey{}).(DiffPolicy)
+	return policy, found
+}
