@@ -1,6 +1,8 @@
 package importer_test
 
 import (
+	"bytes"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -54,7 +56,7 @@ func laterSource() fstest.MapFS {
 
 // An import writes ptah.sum over everything in the output directory, so a file
 // changed since the last hash would come out verified. It is refused by name,
-// and the directory stays as it was.
+// and the directory stays as it was. A dry run gives the same answer.
 func TestImport_TargetThatDoesNotMatchItsSum_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -81,21 +83,45 @@ func TestImport_TargetThatDoesNotMatchItsSum_FailurePath(t *testing.T) {
 			content: "not a sum file\n",
 			wantErr: `verify output directory .*: failed to parse ptah\.sum: .*`,
 		},
+		{
+			name:    "an empty sum file",
+			file:    "ptah.sum",
+			content: "",
+			wantErr: `verify output directory .*: failed to parse ptah\.sum: empty or missing directory hash line`,
+		},
 	}
 	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			out := writeTarget(c, oldPair())
-			c.Assert(os.WriteFile(filepath.Join(out, test.file), []byte(test.content), 0o600), qt.IsNil)
-			before := readTarget(c, out)
+		for _, dryRun := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, dry run %t", test.name, dryRun), func(t *testing.T) {
+				c := qt.New(t)
+				out := writeTarget(c, oldPair())
+				c.Assert(os.WriteFile(filepath.Join(out, test.file), []byte(test.content), 0o600), qt.IsNil)
+				before := readTarget(c, out)
 
-			result, err := importer.Import(c.Context(), laterSource(), nil, out, importer.Options{})
+				result, err := importer.Import(c.Context(), laterSource(), nil, out, importer.Options{DryRun: dryRun})
 
-			c.Assert(err, qt.ErrorMatches, test.wantErr)
-			c.Assert(result, qt.IsNil)
-			c.Assert(readTarget(c, out), qt.DeepEquals, before)
-		})
+				c.Assert(err, qt.ErrorMatches, test.wantErr)
+				c.Assert(result, qt.IsNil)
+				c.Assert(readTarget(c, out), qt.DeepEquals, before)
+			})
+		}
 	}
+}
+
+// A checkout on Windows may write the sum file with CRLF. Every reader of the file
+// takes those line ends, and so does the import.
+func TestImport_TargetWithASumInCRLF_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	out := writeTarget(c, oldPair())
+	sum := filepath.Join(out, "ptah.sum")
+	content, err := os.ReadFile(sum)
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(sum, bytes.ReplaceAll(content, []byte("\n"), []byte("\r\n")), 0o600), qt.IsNil)
+
+	result, err := importer.Import(c.Context(), laterSource(), nil, out, importer.Options{})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.SumFile, qt.Equals, "ptah.sum")
 }
 
 // A directory that matches its ptah.sum takes the import, and its new sum covers

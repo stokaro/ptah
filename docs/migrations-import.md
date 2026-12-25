@@ -23,7 +23,7 @@ ptah migrations import \
 | `--source-dir` | Directory holding the source tool's migrations (required). |
 | `--migrations-dir` | Output directory for the generated Ptah migrations (default `./migrations`). |
 | `--from` | Source tool. Auto-detected from the directory layout when omitted. |
-| `--dry-run` | Print the migrations that would be written without writing them. |
+| `--dry-run` | Print the migrations that would be written without writing them. An output directory that cannot take the import is refused as in the real run. |
 | `--allow-partial` | Import and write `ptah.sum` even though some source files were not converted. |
 | `--repeatables` | What a source repeatable migration becomes: `once` (default), a one-time migration ordered after the versioned ones, or `on-change`, a Ptah repeatable migration `R__<identity>.sql` that `ptah migrations up` runs again whenever its content changes. |
 | `--dialect` | Target dialect Liquibase typed changes such as `createTable` are rendered for. Refused for any other source tool. See [Typed changes](#typed-changes). |

@@ -91,7 +91,8 @@ func downFileSQL(migration SourceMigration) string {
 // Ptah's reader) BEFORE any file is written, and a mid-write failure removes the
 // files already written, so a failed import never leaves an unreadable,
 // retry-blocking half-result. With opts.DryRun it returns the planned file names
-// and writes nothing. It refuses to overwrite an existing target file.
+// and writes nothing. It refuses to overwrite an existing target file, and a dry
+// run refuses the same outDir.
 //
 // An outDir that has a ptah.sum must match it. Emit writes ptah.sum again over
 // the whole directory, so a file changed since the last hash would come out
@@ -158,21 +159,24 @@ func Emit(outDir string, migrations []SourceMigration, declined []DeclinedFile, 
 		result.Files = append(result.Files, up.name, down.name)
 	}
 
-	if opts.DryRun {
-		return result, nil
-	}
-
 	// An import that left files behind must not come out checksum-clean and
 	// indistinguishable from a complete one. ptah.sum over the surviving subset
 	// is the laundering stokaro/ptah#1095 closed for tampered source
 	// directories, reached through a different door: the directory validates
 	// clean and the missing SQL leaves no trace (stokaro/ptah#2231).
-	if blocking := BlockingDeclines(declined); len(blocking) > 0 && !opts.AllowPartial {
+	// A dry run answers with the declines instead.
+	if blocking := BlockingDeclines(declined); len(blocking) > 0 && !opts.AllowPartial && !opts.DryRun {
 		return nil, &PartialImportError{Declined: blocking}
 	}
 
-	if err := prepareTarget(outDir, planned); err != nil {
+	if err := checkTarget(outDir, planned); err != nil {
 		return nil, err
+	}
+	if opts.DryRun {
+		return result, nil
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return nil, fmt.Errorf("create output directory: %w", err)
 	}
 	written := make([]string, 0, len(planned))
 	for _, file := range planned {
@@ -196,14 +200,11 @@ func Emit(outDir string, migrations []SourceMigration, declined []DeclinedFile, 
 	return result, nil
 }
 
-// prepareTarget creates outDir where it does not exist, and refuses one that
-// cannot take planned.
-func prepareTarget(outDir string, planned []plannedFile) error {
+// checkTarget refuses an outDir that cannot take planned. It writes nothing, so a
+// dry run gives the same answer as the import.
+func checkTarget(outDir string, planned []plannedFile) error {
 	if err := verifyTarget(outDir); err != nil {
 		return err
-	}
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return fmt.Errorf("create output directory: %w", err)
 	}
 	for _, file := range planned {
 		if _, err := os.Stat(filepath.Join(outDir, file.name)); err == nil {

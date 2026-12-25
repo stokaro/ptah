@@ -39,7 +39,8 @@ db/migrations/
 
 ## Preview the conversion
 
-`--dry-run` lists what would be written without writing it:
+`--dry-run` lists what would be written without writing it. It refuses an output
+directory that the import would refuse:
 
 ```bash
 ptah migrations import \
