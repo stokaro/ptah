@@ -1960,8 +1960,8 @@ func (m *Migrator) verifyCommittedPrefix(
 	if revision.Applied <= 0 {
 		return nil
 	}
-	hashes, ok := cumulativePartialHashValues(migration.body(direction), m.grammar(), revision.Applied)
-	if !ok {
+	hashes := m.prefixHashes(migration.body(direction), revision.Applied)
+	if hashes == nil {
 		return committedPrefixVerificationError(revision, operation, "the current file cannot be split into the recorded committed prefix")
 	}
 	expected := hashes[len(hashes)-1]
@@ -4396,11 +4396,13 @@ func (m *Migrator) dirtyRevisionChecksum(
 	applied int,
 ) string {
 	body := migration.body(direction)
-	fallback := migrationRevisionHash(migration)
-	if direction == MigrationDirectionDown {
-		fallback = migrationChecksum(body.Text)
+	if hashes := m.prefixHashes(body, applied); hashes != nil {
+		return nativeDirtyChecksumPrefix + hashes[applied-1]
 	}
-	return nativeDirtyChecksum(body, m.grammar(), applied, fallback)
+	if direction == MigrationDirectionDown {
+		return migrationChecksum(body.Text)
+	}
+	return migrationRevisionHash(migration)
 }
 
 func atlasOperatorVersionForMigration(migration *Migration, direction MigrationDirection) string {

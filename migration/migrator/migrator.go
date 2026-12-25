@@ -266,9 +266,11 @@ type Migrator struct {
 	// see [Migrator.withRunSession]. Nil outside such a run.
 	runSession        *dbschema.DatabaseConnection
 	migrationProvider MigrationProvider
-	defaultTimeouts   migrationfile.Timeouts
-	migrationsTable   string
-	migrationsSchema  string
+	// bodyHashes is shared by the copies of the migrator that one run makes.
+	bodyHashes       *bodyHashes
+	defaultTimeouts  migrationfile.Timeouts
+	migrationsTable  string
+	migrationsSchema string
 	// atlasPlacedSchema reports that migrationsSchema holds Atlas's placement
 	// for its revision table rather than a schema the caller named. See
 	// placeAtlasRevisionTable.
@@ -402,6 +404,7 @@ func NewMigrator(conn *dbschema.DatabaseConnection, provider MigrationProvider) 
 		migrationLogTally:   new(migrationLogTally),
 		actor:               actorName,
 		actorSource:         actorSource,
+		bodyHashes:          new(bodyHashes),
 	}
 }
 

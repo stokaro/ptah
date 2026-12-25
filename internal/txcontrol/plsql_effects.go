@@ -124,24 +124,29 @@ func (r *blockRead) statement(tokens []lexer.Token, options lexer.Options) {
 
 // add takes in the effect of the statement tokens start with.
 func (r *blockRead) add(effect blockEffect, tokens []lexer.Token) {
-	switch effect {
-	case effectNone:
+	if effect == effectNone {
 		// A handler runs because an earlier statement failed, which is judged
 		// where it stands.
 		r.keepsPart = r.keepsPart || r.kept && !slices.Contains(r.handlers, true) && canFail(tokens)
+		return
+	}
+	// Any other statement can fail after what the block kept before it.
+	r.keepsPart = r.keepsPart || r.kept
+	inLoop := r.loops > 0
+	switch effect {
 	case effectWrite:
 		r.writes = true
-		r.keepsPart = r.keepsPart || r.kept || r.loops > 0 && r.commits
+		r.keepsPart = r.keepsPart || inLoop && r.commits
 	case effectCommit:
 		r.commits = true
-		r.keepsPart = r.keepsPart || r.kept || r.loops > 0 && r.writes
+		r.keepsPart = r.keepsPart || inLoop && r.writes
 		r.kept = r.kept || r.writes
 	case effectStatistics:
 		r.commits = true
-		r.keepsPart = r.keepsPart || r.kept || r.writes
+		r.keepsPart = r.keepsPart || r.writes
 	case effectSchema:
 		r.commits = true
-		r.keepsPart = r.keepsPart || r.kept || r.writes || r.loops > 0
+		r.keepsPart = r.keepsPart || r.writes || inLoop
 		r.kept = true
 	default:
 		r.keepsPart = true

@@ -92,7 +92,7 @@ func (m *Migrator) pendingProviderRevision(migration *Migration, startedAt time.
 		record.AtlasType = uint32(revisionType)
 		record.Checksum = migrationRevisionHash(migration)
 		record.OperatorVersion = migration.atlasOperatorVersion()
-		record.PartialHashes, _ = atlasPartialHashValues(migration.body(MigrationDirectionUp), m.grammar(), applied, record.Total)
+		record.PartialHashes, _ = atlasPartialHashValues(m.prefixHashes(migration.body(MigrationDirectionUp), applied), record.Total)
 	}
 	return record, nil
 }
@@ -144,10 +144,9 @@ func (m *Migrator) providerRevisionProgress(record *dbschema.HistoryRecord, migr
 	}
 	record.OperatorVersion = atlasOperatorVersionForMigration(migration, direction)
 	body := migration.body(direction)
-	if direction == MigrationDirectionDown {
-		record.PartialHashes, _ = cumulativePartialHashValues(body, m.grammar(), applied)
-	} else {
-		record.PartialHashes, _ = atlasPartialHashValues(body, m.grammar(), applied, total)
+	record.PartialHashes = m.prefixHashes(body, applied)
+	if direction == MigrationDirectionUp {
+		record.PartialHashes, _ = atlasPartialHashValues(record.PartialHashes, total)
 	}
 }
 

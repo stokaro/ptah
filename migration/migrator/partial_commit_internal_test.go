@@ -96,7 +96,7 @@ func TestAnsweredFailure(t *testing.T) {
 
 			c.Assert(got.outcomeUnknown, qt.Equals, test.outcomeUnknown)
 			c.Assert(got.ranNothing, qt.Equals, test.ranNothing)
-			c.Assert(errors.Is(got, test.err), qt.IsTrue)
+			c.Assert(got, qt.ErrorIs, test.err)
 		})
 	}
 }
