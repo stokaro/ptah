@@ -60,6 +60,13 @@ func TestSplit_HappyPath(t *testing.T) {
 			want:    []dbmatesql.Section{{Direction: dbmatesql.Up, SQL: "-- migrate: by hand\nA;\n"}},
 		},
 		{
+			name:    "prose that names the word down in an up section alone",
+			content: "-- migrate:up\n-- migrate: downtime tables first\n-- migrate: the down part\nA;\n",
+			want: []dbmatesql.Section{{
+				Direction: dbmatesql.Up, SQL: "-- migrate: downtime tables first\n-- migrate: the down part\nA;\n",
+			}},
+		},
+		{
 			name:    "a comment in the form of a directive above an up section alone",
 			content: "-- migrate:rows\n-- migrate:up\nA;\n",
 			want:    []dbmatesql.Section{{Direction: dbmatesql.Up, SQL: "A;\n"}},
@@ -125,6 +132,21 @@ func TestSplit_FailurePath(t *testing.T) {
 			name:    "a semicolon that stands alone after a down directive with a blank",
 			content: up + "-- migrate: down ;\nDROP TABLE a;\n",
 			wantErr: `line 3: dbmate has no directive "-- migrate: down ;", .*`,
+		},
+		{
+			name:    "a comment after a down directive with a blank",
+			content: up + "-- migrate: down -- drop a\nDROP TABLE a;\n",
+			wantErr: `line 3: dbmate has no directive "-- migrate: down -- drop a", .*`,
+		},
+		{
+			name:    "words after a down directive with a blank",
+			content: up + "-- migrate: down (drop a)\nDROP TABLE a;\n",
+			wantErr: `line 3: dbmate has no directive "-- migrate: down \(drop a\)", .*`,
+		},
+		{
+			name:    "a misspelled down directive with a semicolon that stands alone",
+			content: up + "-- migrate: dwon ;\nDROP TABLE a;\n",
+			wantErr: `line 3: dbmate has no directive "-- migrate: dwon ;", .*`,
 		},
 		{
 			name:    "a misspelled down directive with a blank",

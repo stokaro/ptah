@@ -35,10 +35,11 @@ var misspelledRE = regexp.MustCompile(`(?i)^\s*--\s*migrate\s*:\s*(up|down)(?:\s
 
 // wordRE matches a line that has the form of a directive and may name no
 // direction, such as `-- migrate:rollback` or `-- migrate:down;`. With a blank
-// beside the colon, a line has that form when one word follows, and options at
-// most, as in `-- migrate: dwon`, or when a direction and a mark do, as in
-// `-- migrate: down ;`. `-- migrate: copy the rows` is prose.
-var wordRE = regexp.MustCompile(`(?i)^\s*--\s*migrate(?::\S|\s*:\s*(?:\S+(?:\s+\S+:\S+)*|(?:up|down)\W+)\s*$)`)
+// beside the colon, a line has that form when the word down follows, whatever
+// stands behind it, as in `-- migrate: down -- drop a`, or when one word does,
+// with options and marks at most, as in `-- migrate: dwon ;`.
+// `-- migrate: copy the rows` is prose.
+var wordRE = regexp.MustCompile(`(?i)^\s*--\s*migrate(?::\S|\s*:\s*(?:down\b.*|\S+(?:\s+\S+:\S+)*\W*)\s*$)`)
 
 // byteOrderMark may stand at the start of a file. dbmate leaves it out.
 const byteOrderMark = "\ufeff"
