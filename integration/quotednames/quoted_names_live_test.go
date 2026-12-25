@@ -89,8 +89,8 @@ func engineSchemas() []engineSchema {
 				`CREATE TABLE """o""" ("[c]" int PRIMARY KEY, c int)`,
 			},
 		},
-		{name: "MySQL", open: serverDatabase(dbtarget.MySQL), separator: ";\n", plain: mysqlFamily, namesakes: mysqlNamesakes},
-		{name: "MariaDB", open: serverDatabase(dbtarget.MariaDB), separator: ";\n", plain: mysqlFamily, namesakes: mysqlNamesakes},
+		{name: "MySQL", open: serverDatabase(dbtarget.MySQLAdmin), separator: ";\n", plain: mysqlFamily, namesakes: mysqlNamesakes},
+		{name: "MariaDB", open: serverDatabase(dbtarget.MariaDBAdmin), separator: ";\n", plain: mysqlFamily, namesakes: mysqlNamesakes},
 		{
 			name: "SQLite", open: sqliteDatabase, separator: ";\n",
 			plain: []string{
@@ -162,17 +162,30 @@ func serverDatabase(engine dbtarget.Engine) func(c *qt.C) string {
 			dbschema.CloseAndWarn(admin)
 		})
 
+		if platform.NormalizeDialect(admin.Info().Dialect) != platform.SQLServer {
+			return withDatabasePath(c, adminURL, name)
+		}
 		parsed, err := url.Parse(adminURL)
 		c.Assert(err, qt.IsNil)
-		if platform.NormalizeDialect(admin.Info().Dialect) == platform.SQLServer {
-			query := parsed.Query()
-			query.Set("database", name)
-			parsed.RawQuery = query.Encode()
-			return parsed.String()
-		}
-		parsed.Path = "/" + name
+		query := parsed.Query()
+		query.Set("database", name)
+		parsed.RawQuery = query.Encode()
 		return parsed.String()
 	}
+}
+
+// withDatabasePath replaces the database a URL names. It works on the text, as
+// a MySQL URL with tcp(host:port) is not one net/url parses.
+func withDatabasePath(c *qt.C, rawURL, database string) string {
+	c.Helper()
+	base, query, hasQuery := strings.Cut(rawURL, "?")
+	slash := strings.LastIndex(base, "/")
+	c.Assert(slash >= 0, qt.IsTrue)
+	replaced := base[:slash+1] + database
+	if hasQuery {
+		return replaced + "?" + query
+	}
+	return replaced
 }
 
 func dropStatement(dialect, quoted string) string {
