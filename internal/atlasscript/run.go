@@ -39,6 +39,7 @@ type Result struct {
 // Driver answers what the target's driver did to a value it scanned, which
 // decides what a loop binds back. An engine's [connector.Service] is one.
 type Driver interface {
+	RunsOutsideTransaction(query string) bool
 	PreparesPages() bool
 	RereadScanned(query string, page connector.ScannedPage) *connector.Reread
 	BindScanned(databaseType string, value any) (any, error)

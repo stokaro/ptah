@@ -123,7 +123,7 @@ func readBatch(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	page, err := nextPage(ctx, tx, script, driver, cursor, index)
+	page, err := nextPage(ctx, db, tx, script, driver, cursor, index)
 	if err != nil {
 		return none, err
 	}
@@ -158,7 +158,7 @@ func readBatch(
 // its columns by declaration order, so `args = [cursor.b, cursor.a]` on a
 // cursor declared `a, b` would bind a and b the wrong way round.
 func nextPage(
-	ctx context.Context, tx *sql.Tx, script Script, driver Driver, cursor cty.Value, index int,
+	ctx context.Context, db Transactor, tx *sql.Tx, script Script, driver Driver, cursor cty.Value, index int,
 ) (connector.ScannedPage, error) {
 	var none connector.ScannedPage
 	at := func(err error) error {
@@ -175,11 +175,18 @@ func nextPage(
 		return none, at(err)
 	}
 
-	run := queryPage
-	if driver.PreparesPages() {
-		run = preparedPage
+	// A query the engine refuses inside a transaction runs on its own.
+	var querier Querier = tx
+	if outside, ok := db.(Querier); ok && driver.RunsOutsideTransaction(query) {
+		querier = outside
 	}
-	read, err := run(ctx, tx, query, args)
+	run := func(query string) (connector.ScannedPage, error) {
+		if driver.PreparesPages() {
+			return preparedPage(ctx, tx, query, args)
+		}
+		return queryPage(ctx, querier, query, args)
+	}
+	read, err := run(query)
 	if err != nil {
 		return none, at(err)
 	}
@@ -189,7 +196,7 @@ func nextPage(
 	}
 	// A query that cannot be read twice keeps its first page, and binding a
 	// value the driver changed stops the loop.
-	second, err := run(ctx, tx, reread.Query, args)
+	second, err := run(reread.Query)
 	if err != nil {
 		return read, nil
 	}
@@ -204,9 +211,9 @@ func nextContext(cursor cty.Value) *hcl.EvalContext {
 	}
 }
 
-// queryPage runs one page query and reads its rows.
-func queryPage(ctx context.Context, tx *sql.Tx, query string, args []any) (connector.ScannedPage, error) {
-	rows, err := tx.QueryContext(ctx, query, args...)
+// queryPage runs one page query on querier and reads its rows.
+func queryPage(ctx context.Context, querier Querier, query string, args []any) (connector.ScannedPage, error) {
+	rows, err := querier.QueryContext(ctx, query, args...)
 	if err != nil {
 		return connector.ScannedPage{}, err
 	}

@@ -54,3 +54,24 @@ func TestBindText(t *testing.T) {
 		})
 	}
 }
+
+// A CALL or a DO can commit, which PostgreSQL refuses inside a transaction.
+func TestRunsOutsideTransaction(t *testing.T) {
+	tests := []struct {
+		name  string
+		query string
+		want  bool
+	}{
+		{name: "a CALL after a comment", query: "-- claim\n call next_batch($1)", want: true},
+		{name: "a DO block", query: "DO $$ BEGIN COMMIT; END $$", want: true},
+		{name: "a query", query: "SELECT id FROM calls ORDER BY id", want: false},
+		{name: "a delete", query: "DELETE FROM q RETURNING id", want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(pgconnect.Service{}.RunsOutsideTransaction(test.query), qt.Equals, test.want)
+		})
+	}
+}

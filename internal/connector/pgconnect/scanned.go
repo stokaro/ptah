@@ -4,7 +4,21 @@ import (
 	"time"
 
 	"ptah.run/internal/connector"
+	"ptah.run/internal/lexer"
 )
+
+// RunsOutsideTransaction reports a CALL or a DO. Either can commit, which the
+// server refuses inside a transaction.
+func (Service) RunsOutsideTransaction(query string) bool {
+	tokens := lexer.NewLexer(query)
+	for {
+		token := tokens.NextToken()
+		if token.Type == lexer.TokenWhitespace || token.Type == lexer.TokenComment {
+			continue
+		}
+		return token.MatchIdentifierValue("CALL") || token.MatchIdentifierValue("DO")
+	}
+}
 
 // BindScanned binds a time as its RFC 3339 text, which the server reads as the
 // placeholder's type. pgx refuses a time.Time for a text placeholder.

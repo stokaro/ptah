@@ -177,7 +177,9 @@ MariaDB `BIT`.
 
 Each page is read in a transaction of its own, which commits only when the page
 can be bound. An iterator query that writes, such as `DELETE ... RETURNING`,
-runs once per page, and a page that stops the loop keeps its rows.
+runs once per page, and a page that stops the loop keeps its rows. On
+PostgreSQL, a `CALL` or a `DO` runs outside that transaction, since either can
+commit.
 
 Any other element computes its value from the declared types. The loop stops
 before the body runs when such an element reads a value the computation would

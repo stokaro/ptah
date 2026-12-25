@@ -179,6 +179,9 @@ type Service interface {
 	// returns.
 	RowValue(scanned any) (any, error)
 
+	// RunsOutsideTransaction reports a page query the engine refuses inside a
+	// transaction.
+	RunsOutsideTransaction(query string) bool
 	// PreparesPages reports a driver that reads some values as stored only
 	// from a prepared statement, so a page query is run as one.
 	PreparesPages() bool

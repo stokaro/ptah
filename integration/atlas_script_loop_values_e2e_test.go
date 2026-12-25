@@ -384,6 +384,57 @@ func TestCompatScriptLoopRunsAWritingIteratorOnceE2E(t *testing.T) {
 	}
 }
 
+// TestCompatScriptLoopRunsAProcedureThatCommitsE2E runs an iterator query that
+// calls a PostgreSQL procedure which commits. Inside a transaction the server
+// answers "invalid transaction termination".
+func TestCompatScriptLoopRunsAProcedureThatCommitsE2E(t *testing.T) {
+	c := qt.New(t)
+	databaseURL := dbtarget.URL(c, dbtarget.PostgreSQL)
+	queue, conn := scriptLoopTable(c, databaseURL, scriptLoopKeyCase{
+		name: "procedure_queue", column: "int", values: []string{"1", "2"},
+	})
+	claim := queue + "_claim"
+	_, err := conn.ExecContext(c.Context(), fmt.Sprintf(`CREATE PROCEDURE %[1]s(INOUT k int) LANGUAGE plpgsql AS $$
+BEGIN
+  SELECT min(q.k) INTO k FROM %[2]s q;
+  DELETE FROM %[2]s q WHERE q.k = %[1]s.k;
+  COMMIT;
+END $$`, claim, queue))
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() {
+		_, err := conn.ExecContext(context.WithoutCancel(c.Context()), "DROP PROCEDURE "+claim)
+		c.Check(err, qt.IsNil)
+	})
+	script := filepath.Join(c.TempDir(), "call.hcl")
+	c.Assert(os.WriteFile(script, fmt.Appendf(nil, `script "loop" "call" {
+  iterator "keyset" {
+    cursor { k = string }
+    init { sql = "CALL %[1]s(NULL)" }
+    next {
+      sql  = "CALL %[1]s($1)"
+      args = [cursor.k]
+    }
+  }
+  do {
+    condition "claimed" {
+      sql  = "SELECT $1::text IS NOT NULL"
+      args = [iterator.keyset.cursor.k]
+    }
+  }
+}
+`, claim), 0o600), qt.IsNil)
+
+	out, err := runCompatVerb("script", "loop", "--url", databaseURL, "--file", script)
+
+	// The third call finds the queue empty, and its NULL fails the condition,
+	// which ends the run with nothing to do.
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, `batch 3: condition "claimed"`)
+	var remaining int
+	c.Assert(conn.QueryRowContext(c.Context(), "SELECT count(*) FROM "+queue).Scan(&remaining), qt.IsNil)
+	c.Assert(remaining, qt.Equals, 0, qt.Commentf("%s", out))
+}
+
 // TestCompatScriptLoopPurgesOnlySelectedDatesE2E is the reproduction from
 // stokaro/ptah#8402 through ptah-compat. The iterator selects the three rows
 // before 03:30. Bound as RFC 3339 text, the cursor sorted after every row of the

@@ -24,6 +24,9 @@ type Reread struct {
 	Apply func(first, second ScannedPage) ScannedPage
 }
 
+// RunsOutsideTransaction returns false: a transaction holds any query.
+func (Base) RunsOutsideTransaction(string) bool { return false }
+
 // PreparesPages returns false: a plain query reads every value.
 func (Base) PreparesPages() bool { return false }
 
