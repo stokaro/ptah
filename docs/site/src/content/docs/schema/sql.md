@@ -1052,6 +1052,14 @@ Write `'nonsense'` where the string is meant. A file read with no dialect
 keeps `CURRENT_USER`, `SESSION_USER`, `SYSTEM_USER`, `CURRENT_ROLE`, `USER`,
 `CURRENT_SCHEMA` and `CURRENT_CATALOG` as expressions.
 
+**A quoted name follows the same rules.** SQLite reads `DEFAULT "new"`,
+`` DEFAULT `new` `` and `DEFAULT [new]` as the string `'new'`, and
+`DEFAULT ""` as the empty string, in a schema file and in the database, so
+Ptah writes each as a single-quoted string. MariaDB and ClickHouse read a
+quoted name as a column. MySQL and MariaDB read `"new"` as a string.
+PostgreSQL, CockroachDB, YugabyteDB, SQL Server, Oracle, and MySQL with
+backticks refuse the name, and so does Ptah.
+
 **A column default with an operator is read as the engine reads it.**
 PostgreSQL, CockroachDB, YugabyteDB, SQL Server, Oracle and ClickHouse take
 `DEFAULT 5 - 2`, and the default ends where the column's next clause begins.

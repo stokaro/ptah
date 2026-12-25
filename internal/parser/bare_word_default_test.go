@@ -166,3 +166,71 @@ func TestParse_BareWordDefault_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// A quoted name a default writes alone is the string it names on SQLite and a
+// column on MariaDB and ClickHouse. Where the dialect reads a double-quoted
+// token as a string, as MySQL does, it stays one. Kept as a value,
+// `DEFAULT ""` was written to SQLite as a string of two quotes
+// (stokaro/ptah#7733).
+func TestParse_QuotedNameDefault_HappyPath(t *testing.T) {
+	rows := []struct {
+		name, dialect, column string
+		wantExpression        string
+		wantValue             string
+	}{
+		{name: "SQLite, empty double quotes", dialect: "sqlite", column: `a text DEFAULT ""`, wantValue: "''"},
+		{name: "SQLite, a double-quoted word", dialect: "sqlite", column: `a text DEFAULT "new" NOT NULL`, wantValue: "'new'"},
+		{name: "SQLite, a doubled quote", dialect: "sqlite", column: `a text DEFAULT "a""b"`, wantValue: `'a"b'`},
+		{name: "SQLite, backticks", dialect: "sqlite", column: "a text DEFAULT `it's`", wantValue: "'it''s'"},
+		{name: "SQLite, brackets", dialect: "sqlite", column: "a text DEFAULT [a b]", wantValue: "'a b'"},
+		{name: "SQLite, a single-quoted string of quotes", dialect: "sqlite", column: `a text DEFAULT '""'`, wantValue: `'""'`},
+		{name: "MySQL, double quotes are a string", dialect: "mysql", column: `a varchar(10) DEFAULT "new"`, wantValue: "'new'"},
+		{name: "MariaDB, a backticked column", dialect: "mariadb", column: "a int DEFAULT `b`", wantExpression: "`b`"},
+		{name: "ClickHouse, a double-quoted column", dialect: "clickhouse", column: `a String DEFAULT "b"`, wantExpression: `"b"`},
+		{name: "ClickHouse, a backticked column", dialect: "clickhouse", column: "a String DEFAULT `b`", wantExpression: "`b`"},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, err := parseBareWordDefault(c, row.dialect, "CREATE TABLE t ("+row.column+", z int);")
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.IsNotNil)
+			c.Assert(got.Expression, qt.Equals, row.wantExpression)
+			c.Assert(got.Value, qt.Equals, row.wantValue)
+		})
+	}
+}
+
+// An engine that refuses a bare word refuses the quoted name too: kept as a
+// value, it was written as the string with its quotes (stokaro/ptah#7733).
+func TestParse_QuotedNameDefault_FailurePath(t *testing.T) {
+	rows := []struct{ name, dialect, column, wantErr string }{
+		{
+			name: "PostgreSQL", dialect: "postgres", column: `a text DEFAULT "x"`,
+			wantErr: `line 1, column 32: expected default value: DEFAULT "x" is a quoted name, not a string: ` +
+				`write DEFAULT 'x' for the string; PostgreSQL reads it as a column reference .*`,
+		},
+		{
+			name: "PostgreSQL, with a cast", dialect: "postgres", column: `a text DEFAULT "x"::text`,
+			wantErr: `.*DEFAULT "x"::text is a quoted name, .*`,
+		},
+		{name: "CockroachDB", dialect: "cockroachdb", column: `a text DEFAULT "x"`, wantErr: `.*is a quoted name, .*CockroachDB.*`},
+		{name: "SQL Server, double quotes", dialect: "sqlserver", column: `a nvarchar(9) DEFAULT "x"`, wantErr: `.*is a quoted name, .*SQL Server.*`},
+		{name: "SQL Server, brackets", dialect: "sqlserver", column: `a nvarchar(9) DEFAULT [x]`, wantErr: `.*DEFAULT \[x\] is a quoted name, .*`},
+		{name: "Oracle", dialect: "oracle", column: `a varchar2(9) DEFAULT "x"`, wantErr: `.*is a quoted name, .*Oracle.*`},
+		{name: "MySQL, backticks", dialect: "mysql", column: "a varchar(9) DEFAULT `x`", wantErr: `.*DEFAULT ` + "`x`" + ` is a quoted name, .*MySQL.*`},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements, err := parser.NewParser("CREATE TABLE t ("+row.column+");", parser.WithDialect(row.dialect),
+				parser.WithSQL(builtintest.Runtime().SQL())).Parse()
+
+			c.Assert(err, qt.ErrorMatches, row.wantErr)
+			c.Assert(statements, qt.IsNil)
+		})
+	}
+}

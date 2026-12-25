@@ -202,6 +202,9 @@ func sqlite() descriptor.Dialect {
 				// SQLite 3.55 reads `CREATE TABLE a (LIKE b)` as a column
 				// named LIKE of type b.
 				LikeNamesColumn: true,
+				// Measured on SQLite 3.55: DEFAULT "new", `new`, [new] and
+				// new each insert the string 'new'.
+				QuotedNameStrings: true,
 				DefaultOperatorRefusal: "SQLite 3.54 takes an expression default only in parentheses and answers " +
 					"a syntax error at an operator outside them",
 			},

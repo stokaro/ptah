@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/sqlite/sqlitetable"
 	"ptah.run/internal/collatedkey"
+	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlident"
@@ -473,7 +474,12 @@ func (r *Reader) readColumnsByTable(ctx context.Context, skipped []string) (map[
 			}
 		}
 		if defaultVal.Valid {
+			// SQLite keeps a default such as "new" as written and reads it as
+			// the string 'new', so the column reports the string.
 			value := defaultVal.String
+			if literal, ok := defaultlit.SQLiteString(value); ok {
+				value = literal
+			}
 			column.ColumnDefault = &value
 		}
 		columnsByTable[tableName] = append(columnsByTable[tableName], column)

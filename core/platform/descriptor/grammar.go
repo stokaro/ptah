@@ -83,6 +83,13 @@ type ColumnGrammar struct {
 	// or a function name, as MariaDB and ClickHouse read DEFAULT b. A default
 	// of one is kept as written. It cannot be set with BareWordRefusal.
 	BareWordExpressions bool `json:"bare_word_expressions,omitempty"`
+	// QuotedNameStrings reports that a default that is a quoted name alone,
+	// "x", `x` or [x], is the string x, as SQLite reads DEFAULT "new". Without
+	// it, such a default follows the bare word rules: BareWordRefusal refuses
+	// it, and BareWordExpressions keeps it as written. It cannot be set with
+	// either. A dialect that reads a double-quoted token as a string, as the
+	// MySQL family does, has no quoted name there.
+	QuotedNameStrings bool `json:"quoted_name_strings,omitempty"`
 	// RelativeTimeLiterals names, in upper case, the date and time input
 	// strings the engine reads as a moment relative to when it reads them,
 	// such as PostgreSQL's 'now' and 'today'. The engine reads a default
@@ -1005,10 +1012,21 @@ func validateColumnGrammar(grammar Grammar) error {
 		return errors.New("a MODIFY column constraint kind needs a column constraint kind")
 	case (grammar.Columns.EmptyCallRefusal == "") != (len(grammar.Columns.EmptyCallFunctions) == 0):
 		return errors.New("empty call functions and an empty call refusal are set together")
-	case grammar.Columns.BareWordExpressions && grammar.Columns.BareWordRefusal != "":
-		return errors.New("a bare word cannot be both an expression and refused")
 	case grammar.Columns.DefaultPredicates.readsSome() && grammar.Columns.DefaultPredicates.Refusal == "":
 		return errors.New("default predicates that name the forms read need a refusal of the others")
+	default:
+		return validateLoneNameRules(grammar.Columns)
+	}
+}
+
+// validateLoneNameRules checks that the rules for a default that is a bare word
+// or a quoted name alone do not contradict each other.
+func validateLoneNameRules(columns ColumnGrammar) error {
+	switch {
+	case columns.BareWordExpressions && columns.BareWordRefusal != "":
+		return errors.New("a bare word cannot be both an expression and refused")
+	case columns.QuotedNameStrings && (columns.BareWordExpressions || columns.BareWordRefusal != ""):
+		return errors.New("a quoted name is a string only where a bare word is one")
 	default:
 		return nil
 	}

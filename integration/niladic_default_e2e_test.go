@@ -109,7 +109,8 @@ func TestApplySQLServerNiladicDefaultE2E(t *testing.T) {
 	c.Assert(got, qt.DeepEquals, [][]string{{"filled"}})
 }
 
-// On MariaDB a bare word may read another column, and c reads b.
+// On MariaDB a bare word or a backticked name may read another column, and c
+// and d read b.
 func TestApplyMariaDBBareWordDefaultE2E(t *testing.T) {
 	c := qt.New(t)
 	database := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.MariaDBAdmin),
@@ -117,11 +118,11 @@ func TestApplyMariaDBBareWordDefaultE2E(t *testing.T) {
 
 	got := applyNiladicDefaults(c, database,
 		"CREATE TABLE audit (id int, b varchar(100), who varchar(200) DEFAULT current_user, "+
-			"r varchar(200) DEFAULT current_role, c varchar(100) DEFAULT b, t varchar(100) DEFAULT localtime, "+
-			"u varchar(100) DEFAULT utc_date);\n",
+			"r varchar(200) DEFAULT current_role, c varchar(100) DEFAULT b, d varchar(100) DEFAULT `b`, "+
+			"t varchar(100) DEFAULT localtime, u varchar(100) DEFAULT utc_date);\n",
 		"INSERT INTO audit (id, b) VALUES (1, 'kept')",
-		"SELECT CASE WHEN who = CURRENT_USER() AND r IS NULL AND c = 'kept' AND u = UTC_DATE() THEN 'filled' "+
-			"ELSE CONCAT_WS(',', who, r, c, t, u) END FROM audit")
+		"SELECT CASE WHEN who = CURRENT_USER() AND r IS NULL AND c = 'kept' AND d = 'kept' AND u = UTC_DATE() "+
+			"THEN 'filled' ELSE CONCAT_WS(',', who, r, c, d, t, u) END FROM audit")
 
 	c.Assert(got, qt.DeepEquals, [][]string{{"filled"}})
 }
@@ -141,17 +142,18 @@ func TestApplyMySQLLocalTimeDefaultE2E(t *testing.T) {
 	c.Assert(got, qt.DeepEquals, [][]string{{"filled"}})
 }
 
-// ClickHouse reads a bare word as a function or a column.
+// ClickHouse reads a bare word as a function or a column, and a double-quoted
+// name as a column.
 func TestApplyClickHouseBareWordDefaultE2E(t *testing.T) {
 	c := qt.New(t)
 	database := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse),
 		"DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 
 	got := applyNiladicDefaults(c, database,
-		"CREATE TABLE audit (id Int32, b String, who String DEFAULT current_user, c String DEFAULT b) "+
-			"ENGINE = MergeTree ORDER BY id;\n",
+		"CREATE TABLE audit (id Int32, b String, who String DEFAULT current_user, c String DEFAULT b, "+
+			"d String DEFAULT \"b\") ENGINE = MergeTree ORDER BY id;\n",
 		"INSERT INTO audit (id, b) VALUES (1, 'kept')",
-		"SELECT if(who = currentUser() AND c = 'kept', 'filled', concat(who, ',', c)) FROM audit")
+		"SELECT if(who = currentUser() AND c = 'kept' AND d = 'kept', 'filled', concat(who, ',', c, ',', d)) FROM audit")
 
 	c.Assert(got, qt.DeepEquals, [][]string{{"filled"}})
 }

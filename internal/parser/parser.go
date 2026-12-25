@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/chtype"
 	"ptah.run/internal/clientdelimiter"
 	"ptah.run/internal/collatedkey"
+	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/dumprestriction"
 	"ptah.run/internal/lexer"
@@ -5142,6 +5143,7 @@ func (p *Parser) parseDefaultValueAsWritten() (*ast.DefaultValue, error) {
 	var value *ast.DefaultValue
 	var uncalled string
 	var err error
+	first := p.current
 	switch p.current.Type {
 	case lexer.TokenString:
 		// String literal
@@ -5162,13 +5164,66 @@ func (p *Parser) parseDefaultValueAsWritten() (*ast.DefaultValue, error) {
 	if err != nil {
 		return nil, err
 	}
-	// An operator after the word makes it an operand, which the server reads.
-	if extended == value {
-		if err := p.refuseBareWord(uncalled, start); err != nil {
-			return nil, err
-		}
+	// An operator after a name makes it an operand, which the server reads.
+	if extended != value {
+		return extended, nil
 	}
-	return extended, nil
+	return p.loneDefault(first, value, uncalled, start)
+}
+
+// loneDefault applies the dialect's rules for a name to value, a default that
+// holds no operator and opens with the token first at start. uncalled is the
+// bare word value holds, if it holds one.
+func (p *Parser) loneDefault(first lexer.Token, value *ast.DefaultValue, uncalled string, start int) (*ast.DefaultValue, error) {
+	if p.isQuotedName(first) {
+		return p.quotedNameDefault(first, value, start)
+	}
+	if err := p.refuseBareWord(uncalled, start); err != nil {
+		return nil, err
+	}
+	return value, nil
+}
+
+// isQuotedName reports whether token is a name in double quotes, backticks or
+// brackets. A double-quoted token is a string, not a name, where the dialect
+// reads it as MySQL does.
+func (p *Parser) isQuotedName(token lexer.Token) bool {
+	switch token.Type {
+	case lexer.TokenString:
+		return isDoubleQuotedIdentifierToken(token) && !p.target.mysqlStrings
+	case lexer.TokenIdentifier:
+		return strings.HasPrefix(token.Value, `"`) || strings.HasPrefix(token.Value, "`") ||
+			strings.HasPrefix(token.Value, "[")
+	default:
+		return false
+	}
+}
+
+// quotedNameDefault reads a default that opens with the quoted name at start
+// and holds no operator, where value is what was read from it: the name, or the
+// name with casts after it or parts qualifying it. SQLite reads the name alone
+// as a string, so `DEFAULT ""` is the empty string rather than two quotes.
+// MariaDB and ClickHouse read a column, and an engine that refuses a bare word
+// refuses the name too: kept as a value, `DEFAULT "new"` was written as the
+// string with its quotes.
+func (p *Parser) quotedNameDefault(name lexer.Token, value *ast.DefaultValue, start int) (*ast.DefaultValue, error) {
+	columns := p.target.grammar.Columns
+	// A token the name rules do not spell, such as one with no closing quote,
+	// is left to the reading of the column.
+	text, alone := defaultlit.QuotedName(name.Value)
+	switch {
+	case !alone || !value.ValueSet:
+		return value, nil
+	case columns.QuotedNameStrings && value.Value == name.Value:
+		return &ast.DefaultValue{Value: quotedStringConstant(text), ValueSet: true}, nil
+	case columns.BareWordExpressions:
+		return &ast.DefaultValue{Expression: value.Value}, nil
+	case columns.BareWordRefusal != "" && p.atColumnEnd():
+		return nil, ptaherr.At(start, fmt.Errorf("DEFAULT %s is a quoted name, not a string: write DEFAULT %s for the string; %s",
+			value.Value, quotedStringConstant(text), columns.BareWordRefusal))
+	default:
+		return value, nil
+	}
 }
 
 // parseParenthesizedDefault reads a default written as a parenthesized
