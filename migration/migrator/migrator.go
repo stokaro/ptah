@@ -4232,7 +4232,11 @@ func (m *Migrator) rollbackMigrationNoTransactionOnSession(
 		return m.restoreTimeoutsAfterFailure(ctx, migration.Version, restoreTimeouts, failure)
 	}
 	if err := m.restoreTimeouts(ctx, migration.Version, restoreTimeouts); err != nil {
-		return m.failRollbackWithDirtyStateWithMode(ctx, migration, startedAt, err, "", MigrationTxModeNone)
+		// Every down statement committed before the session's timeouts could
+		// not be put back. The error names no statement, and a count of zero
+		// would say that the migration is still applied.
+		committed := &committedProgressFailure{err: err, applied: m.migrationStatementCount(migration.body(MigrationDirectionDown))}
+		return m.failRollbackWithDirtyStateWithMode(ctx, migration, startedAt, committed, "", MigrationTxModeNone)
 	}
 	if err := m.refuseRollbackCompletionOverUnsafeIndexOn(ctx, executionConn, migration); err != nil {
 		return m.failRollbackWithDirtyStateWithMode(
