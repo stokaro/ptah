@@ -5,18 +5,11 @@ package descriptor
 // check the enumerated values when they do. The zero value is a dialect lint
 // does not analyze.
 type Lint struct {
-	// Analyzed reports that lint has rules and a scanner mode for the
-	// dialect, so a run may name it. A dialect Ptah knows and lint cannot
-	// analyze leaves it false: a run against it would match no dialect rule,
-	// scan with the hybrid mode and exit 0 having read nothing it understands.
+	// Analyzed reports that lint has rules for the dialect, so a run may name
+	// it. A dialect Ptah knows and lint cannot analyze leaves it false: a run
+	// against it would match no dialect rule and exit 0 having read nothing it
+	// understands.
 	Analyzed bool `json:"analyzed,omitempty"`
-	// Scanner is the mode lint scans the dialect's text in: "hash" ('#'
-	// comments, backslash escapes and executable comments, as MySQL writes
-	// them), "dollar" (dollar quotes and nested comments, as PostgreSQL
-	// writes them), "yql", "lexer" (the shared lexer with the dialect's
-	// Lexical facts, as the migrator splits the text), or empty for the
-	// hybrid mode.
-	Scanner string `json:"scanner,omitempty"`
 	// DynamicSQL is how the dialect's routine language runs text as a
 	// statement, which the injection rule reads: "execute" (EXECUTE
 	// expression), "prepare-from" (PREPARE name FROM expression), "exec"

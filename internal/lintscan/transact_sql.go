@@ -5,7 +5,6 @@ import (
 
 	"ptah.run/core/lintext"
 	"ptah.run/core/sqlutil"
-	"ptah.run/internal/lexer"
 	"ptah.run/internal/sqlserverbatch"
 	"ptah.run/internal/sqlserverexec"
 )
@@ -97,15 +96,15 @@ func transactSQLPiece(sql string, offset int, mode Mode, locations map[int]trans
 		start, end := offset+span.start, offset+span.end
 		if !span.literal {
 			location := locations[start]
-			statements = append(statements, statement(sql[span.start:span.end], start, end, location.line, location.comments, mode))
+			statements = append(statements, transactSQLStatement(sql[span.start:span.end], start, end, location, mode))
 			continue
 		}
 		// A statement an EXEC's literal holds has no token of its own: the
 		// literal is one. It takes the line it stands on and the comments
 		// above the EXEC, so a directive above the EXEC covers it.
 		location := locations[offset+span.anchor]
-		line := location.line + strings.Count(sql[span.anchor:span.start], "\n")
-		stmt := statement(span.text, start, end, line, location.comments, mode)
+		location.line += strings.Count(sql[span.anchor:span.start], "\n")
+		stmt := transactSQLStatement(span.text, start, end, location, mode)
 		stmt.SQL = sql[span.start:span.end]
 		if stmt.SQL != span.text {
 			stmt.Runs = span.text
@@ -113,6 +112,14 @@ func transactSQLPiece(sql string, offset int, mode Mode, locations map[int]trans
 		statements = append(statements, stmt)
 	}
 	return statements
+}
+
+// transactSQLStatement renders text, which the server runs for the source
+// range from start to end.
+func transactSQLStatement(text string, start, end int, location transactSQLLocation, mode Mode) lintext.Statement {
+	stmt := statement(text, scanSQL(text, mode), mode)
+	stmt.Start, stmt.End, stmt.Line, stmt.Comments = start, end, location.line, location.comments
+	return stmt
 }
 
 func transactSQLFallback(sql string, offset int, mode Mode, locations map[int]transactSQLLocation) []lintext.Statement {
@@ -258,30 +265,4 @@ func transactSQLLocations(tokens []lintToken) map[int]transactSQLLocation {
 		}
 	}
 	return locations
-}
-
-// transactSQLTokenKind keeps quoted names and literals atomic, including a
-// bracketed name that contains a semicolon or a line spelled GO. Unknown text
-// remains a token so an incomplete parse cannot look like an empty file.
-func transactSQLTokenKind(token lexer.Token) lintTokenKind {
-	switch token.Type {
-	case lexer.TokenWhitespace:
-		return tokWhitespace
-	case lexer.TokenComment:
-		return tokComment
-	case lexer.TokenString:
-		if strings.HasPrefix(token.Value, `"`) {
-			return tokQuotedIdent
-		}
-		return tokString
-	case lexer.TokenSemicolon:
-		return tokSemicolon
-	case lexer.TokenIdentifier:
-		if strings.HasPrefix(token.Value, "[") {
-			return tokQuotedIdent
-		}
-		return tokWord
-	default:
-		return tokOp
-	}
 }

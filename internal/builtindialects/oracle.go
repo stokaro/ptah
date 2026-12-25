@@ -172,8 +172,8 @@ END;`,
 		Cleanup: descriptor.Cleanup{WriterListing: true},
 
 		// Lint: what migration lint reads. Lint has no Oracle rule and no
-		// Oracle scanner mode, so a run that names Oracle is refused rather
-		// than run clean against a grammar nothing parsed (stokaro/ptah#1875).
+		// Oracle parser, so a run that names Oracle is refused rather than run
+		// clean against a grammar nothing parsed (stokaro/ptah#1875).
 		Lint: descriptor.Lint{},
 
 		// How a schema file's names are read, and how unnamed indexes and CHECKs are named.

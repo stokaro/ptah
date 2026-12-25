@@ -130,7 +130,6 @@ func postgres() descriptor.Dialect {
 		// Lint: what migration lint reads.
 		Lint: descriptor.Lint{
 			Analyzed:         true,
-			Scanner:          "dollar",
 			DynamicSQL:       "execute",
 			InjectionAdvice:  "quote an identifier with quote_ident() or format('%I'), a literal with quote_literal() or format('%L'), and pass values through USING with $1 placeholders",
 			OnlineMeasured:   true,

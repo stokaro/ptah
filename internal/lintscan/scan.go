@@ -3,99 +3,56 @@
 // built-in dialect. The built-in owners register it as their dialect's
 // [ptah.run/core/lintext.Splitter], and the lint host splits with its
 // dialect-blind mode a run that names no target.
+//
+// It reads text with the shared lexer under the dialect's lexical facts, as
+// the statement splitter of core/sqlutil does, so lint judges the statements
+// `ptah migrations up` sends.
 package lintscan
 
 import (
 	"strings"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/sqlbatch"
 	"ptah.run/internal/sqlserverbatch"
 )
 
-// Mode selects dialect-specific lexing behavior for the lint scanner.
-// SQL comment and string syntax differ between the supported dialects in
-// ways that change where statements begin and end, so the scanner cannot be
-// dialect-blind: under PostgreSQL's standard_conforming_strings a backslash
-// is a literal character (treating it as an escape lets 'C:\' swallow the
-// rest of the file), while MySQL treats backslash as an escape and adds the
-// # line-comment and /*!...*/ executable-comment forms.
+// Mode is how the scanner reads one dialect's text; [ForDialect] builds it.
 type Mode struct {
-	// dialect is the normalized target, carried so the statement splitter can
-	// read a compound routine body the way the dialect writes one. Empty is a
-	// target nobody named, which recognizes only the dialect-blind form.
+	// dialect is the target, carried so the statement splitter can read a
+	// compound routine body the way the dialect writes one. Empty is a target
+	// nobody named, which recognizes only the dialect-blind form.
 	dialect string
-	// hashComments makes # start a line comment (MySQL/MariaDB).
-	hashComments bool
-	// backslashEscapes makes a backslash escape the next character inside
-	// quoted strings (MySQL/MariaDB default; wrong for PostgreSQL).
-	backslashEscapes bool
-	// execComments treats MySQL executable comments /*!...*/ and MariaDB's own
-	// /*M!...*/ marker as real SQL: the server executes their content, so the
-	// linter must scan it. MySQL does not understand /*M!, so on a MySQL
-	// server that block is dead, inert comment text -- but scanning it anyway
-	// costs nothing and stays on the same side of the "never hide a hazard"
-	// rule execComments already follows for /*!NNNNN, which is scanned on
-	// every dialect without checking whether the server's own version would
-	// actually run it.
-	execComments bool
-	// dollarQuotes recognizes $tag$...$tag$ string bodies (PostgreSQL), and
-	// dollarTags is the rule their tags follow, the ClickHouse heredoc rule
-	// for a dialect whose descriptor states it
-	// (descriptor.Lexical.HeredocDollarTags) and the PostgreSQL rule
-	// otherwise, as the migrator's lexer reads them.
-	dollarQuotes bool
-	dollarTags   lexer.DollarTagRule
-	// dollarParameters reads a dollar sign followed by a digit as a
-	// positional parameter that ends with its digits, for a dialect whose
-	// descriptor states it (descriptor.Lexical.DollarParameters), as the
-	// migrator's lexer reads it, so `$1$b$;$b$` holds a string with the
-	// semicolon inside it.
-	dollarParameters bool
-	// nestedComments lets block comments nest (PostgreSQL).
-	nestedComments bool
-	// escapeStrings reads E'...' as one string in which a backslash escapes
-	// the next character, for a dialect whose descriptor states it
-	// (descriptor.Lexical.EscapeStrings), the field the migrator's lexer
-	// reads too. Read as a word E and a standard string, E'a\';COMMIT;'
-	// ends at the escaped quote, and the COMMIT inside it splits off as a
-	// statement the server never runs.
-	escapeStrings bool
-	// yql reads the text with the YQL lexer of internal/lexer instead of
-	// this file's scanner (YDB). YQL's strings, names and comments share
-	// little with the other dialects -- a double-quoted "x" is a string,
-	// backslashes escape in both quote styles, @@...@@ is a string, $x is a
-	// name -- and the lexer that splits a YDB migration for the migrator
-	// already reads them, so the linter reads what the migrator runs rather
-	// than keeping a second YQL scanner.
-	yql bool
-	// lexed reads the text with the shared lexer and the dialect's lexical
-	// facts instead of this file's scanner (ClickHouse), as the migrator's
-	// splitter reads it. ClickHouse nests block comments, ends a line comment
-	// only at a line feed, and reads typographic quotes and heredocs, and a
-	// scanner that reads any of them otherwise reads text inside a comment as
-	// a statement, or a statement as a comment: measured on 26.11 and 24.10,
-	// `SELECT 1 /* /* */ , 2 */` returns one column.
-	lexed bool
-	// batchSeparator is the word that ends a batch on a line of its own, such
-	// as SQL Server's GO (descriptor.Scripts.BatchSeparator), or "" for a
-	// dialect whose scripts have none. It ends the statement before it as a
-	// semicolon does, and the line it stands on belongs to no statement.
-	batchSeparator string
-	// transactSQL selects the shared T-SQL reader for statement boundaries
-	// and the dialect lexer for bracketed names and nested comments.
+	// lexical are the rules the shared lexer reads the text by.
+	lexical lexer.Options
+	// executableComments reads the text of MySQL's /*!...*/ and MariaDB's
+	// /*M!...*/ comments as code. Both markers count on both engines, and the
+	// version after a marker does not matter: which of them the server runs
+	// depends on the server, and a hazard inside one must not be hidden from a
+	// server that runs it.
+	executableComments bool
+	// scripts is what the dialect's scripts may hold beside statements: a
+	// batch separator, such as SQL Server's GO, and a terminator line, such as
+	// SQL*Plus's slash. Each ends the statement before it as a semicolon does,
+	// and the line it stands on belongs to no statement.
+	scripts descriptor.Scripts
+	// transactSQL selects the shared T-SQL reader for statement boundaries.
 	transactSQL bool
 }
 
-// ForDialect maps a lint target dialect to its lexing behavior. An empty
-// or unknown dialect gets a hybrid whose overriding goal is to never HIDE a
-// hazard: every lexing rule it omits is one that could swallow a statement in
-// one of the supported dialects. It recognizes strings and PostgreSQL
-// dollar-quoted bodies (so literal / function-body content is not mis-scanned
-// as code), and it scans the content of MySQL executable comments (which only
-// makes more visible), but it deliberately omits:
+// ForDialect maps a lint target dialect to the way its text is read: by the
+// rules its descriptor states, which the migrator's splitter reads too.
+//
+// An empty or unknown dialect gets a hybrid whose overriding goal is to never
+// HIDE a hazard: every lexing rule it omits is one that could swallow a
+// statement in one of the supported dialects. It recognizes strings and
+// PostgreSQL dollar-quoted bodies (so literal and function-body content is not
+// mis-scanned as code), it ends a line comment at a carriage return as well as
+// at a line feed, and it scans the content of MySQL executable comments (which
+// only makes more visible), but it deliberately omits:
 //
 //   - backslash escapes — a trailing backslash in a standard-conforming
 //     PostgreSQL literal would hide everything after it;
@@ -106,45 +63,54 @@ type Mode struct {
 //   - nested block comments — PostgreSQL nests them but MySQL/MariaDB do
 //     not, so a '*/' must always close a comment; otherwise
 //     "/* a /* b */ DROP TABLE t;" would keep scanning for a second '*/'
-//     and swallow the DROP that MySQL would actually execute.
+//     and swallow the DROP that MySQL would actually execute;
+//   - bracketed names — a square bracket opens an array subscript on
+//     PostgreSQL.
 //
-// The dialect-specific behaviors (MySQL '#' comments, PostgreSQL nested
-// comments) require an explicit --dialect.
-//
-// The mode is the one the dialect's descriptor states as its lint scanner.
+// "--" always opens a comment in the hybrid, where MySQL needs white space
+// after it. An apostrophe in the text of a comment written without the space
+// would otherwise open a string. That rule, like the ones above, needs an
+// explicit --dialect.
 func ForDialect(dialect string) Mode {
 	described, _ := platform.Lookup(dialect)
-	mode := Mode{
-		dialect:          dialect,
-		batchSeparator:   described.Scripts.BatchSeparator,
-		transactSQL:      sqlserverbatch.Reads(dialect),
-		escapeStrings:    described.Lexical.EscapeStrings,
-		dollarTags:       dialectlexer.DollarTags(described.Lexical),
-		dollarParameters: described.Lexical.DollarParameters,
+	lexical := dialectlexer.Options(dialect)
+	// Options states the comment markers of a dialect it knows, an empty list
+	// included, and leaves them undeclared for any other name.
+	hybrid := lexical.Scanner == nil && !lexical.LineCommentsDeclared
+	if hybrid {
+		lexical = lexer.Options{
+			StandardStrings:            true,
+			LineCommentsDeclared:       true,
+			LiteralBacktickBackslashes: true,
+			DigitLeadingNames:          true,
+			NonASCIINames:              true,
+		}
 	}
-	switch described.Lint.Scanner {
-	case "hash":
-		mode.hashComments, mode.backslashEscapes, mode.execComments = true, true, true
-	case "dollar":
-		mode.dollarQuotes, mode.nestedComments = true, true
-	case "yql":
-		mode.yql = true
-	case "lexer":
-		mode.lexed = true
-	default:
-		mode.execComments, mode.dollarQuotes = true, true
+	return Mode{
+		dialect:            dialect,
+		lexical:            lexical,
+		executableComments: hybrid || lexical.ExecutableComments != lexer.ExecutableCommentsNone,
+		scripts:            described.Scripts,
+		transactSQL:        sqlserverbatch.Reads(dialect),
 	}
-	return mode
 }
 
 // separates reports whether tok is the mode's batch separator standing alone
 // on its line of sql, as [sqlbatch.SeparatorAt] reads it for the migrator.
 func (m Mode) separates(sql string, tok lintToken) bool {
-	if m.batchSeparator == "" || tok.kind != tokWord || !strings.EqualFold(tok.text, m.batchSeparator) {
+	separator := m.scripts.BatchSeparator
+	if separator == "" || tok.kind != tokWord || !strings.EqualFold(tok.text, separator) {
 		return false
 	}
 	_, ok := sqlbatch.SeparatorAt(sql, tok.start, tok.end)
 	return ok
+}
+
+// terminates reports whether tok opens the mode's terminator line, as
+// [sqlbatch.TerminatorLineAt] reads it for the migrator.
+func (m Mode) terminates(sql string, tok lintToken) bool {
+	line := m.scripts.TerminatorLine
+	return line != "" && !tok.trivia() && sqlbatch.TerminatorLineAt(sql, tok.start, line)
 }
 
 // lintTokenKind classifies scanner tokens.
@@ -155,8 +121,9 @@ const (
 	tokComment
 	// tokString is a single-quoted or dollar-quoted literal, kept verbatim.
 	tokString
-	// tokQuotedIdent is a double-quoted or backtick-quoted identifier (or a
-	// MySQL double-quoted string), kept verbatim including the quotes.
+	// tokQuotedIdent is a double-quoted, backtick-quoted or bracketed
+	// identifier (or a MySQL double-quoted string), kept verbatim including
+	// the quotes.
 	tokQuotedIdent
 	tokWord
 	tokSemicolon
@@ -164,6 +131,10 @@ const (
 	// tokBatchEnd is a batch separator on a line of its own, with the rest of
 	// its line: the end of a batch, and of the statement in it.
 	tokBatchEnd
+	// tokMarkerOpen and tokMarkerClose are the markers of an executable
+	// comment, whose text is code.
+	tokMarkerOpen
+	tokMarkerClose
 )
 
 // lintToken is one lexical token of a migration file.
@@ -175,316 +146,195 @@ type lintToken struct {
 	end   int
 	// line is the 1-based line the token starts on.
 	line int
+	// embedded marks a token of an executable comment's text, which the
+	// migrator's splitter reads as part of one opaque token.
+	embedded bool
+}
+
+// trivia reports a token that starts no statement and adds no word to one.
+func (t lintToken) trivia() bool {
+	switch t.kind {
+	case tokWhitespace, tokComment, tokMarkerOpen, tokMarkerClose:
+		return true
+	default:
+		return false
+	}
 }
 
 // scanSQL tokenizes SQL under the given dialect mode. It never fails: an
 // unterminated string or comment consumes the rest of the input.
 func scanSQL(input string, mode Mode) []lintToken {
-	if mode.yql {
-		return scanDialect(input, mode.dialect, yqlTokenKind)
-	}
-	if mode.transactSQL {
-		return scanDialect(input, mode.dialect, transactSQLTokenKind)
-	}
-	if mode.lexed {
-		return scanDialect(input, mode.dialect, lexedTokenKind)
-	}
-	var toks []lintToken
-	n := len(input)
-	i := 0
+	s := scan{input: input, mode: mode, line: 1}
 	if strings.HasPrefix(input, "\uFEFF") {
-		i = len("\uFEFF") // a UTF-8 BOM must not become part of the first word
+		s.offset = len("\uFEFF") // a UTF-8 BOM must not become part of the first word
 	}
-	line := 1
-	execDepth := 0
-	quotes := lexer.NewDollarQuotes(mode.dollarTags, input)
-	for i < n {
-		start := i
-		startLine := line
-		var kind lintTokenKind
-		kind, i, execDepth = nextLintToken(input, i, mode, quotes, execDepth)
-		toks = append(toks, lintToken{kind: kind, text: input[start:i], start: start, end: i, line: startLine})
-		line += strings.Count(input[start:i], "\n")
-	}
-	return toks
+	s.read(lexer.NewLexerWithOptions(input[s.offset:], mode.lexical))
+	return s.toks
 }
 
-// nextLintToken scans one token starting at input[i] and returns its kind,
-// the offset past its end, and the updated executable-comment depth.
-func nextLintToken(input string, i int, mode Mode, quotes *lexer.DollarQuotes, execDepth int) (kind lintTokenKind, end, depth int) {
-	c := input[i]
-	switch {
-	case isSpaceByte(c):
-		return tokWhitespace, whitespaceEnd(input, i), execDepth
-	case mode.escapeStrings && (c == 'E' || c == 'e') && i+1 < len(input) && input[i+1] == '\'':
-		return tokString, quotedEnd(input, i+2, '\'', true), execDepth
-	case mode.escapeStrings && c >= '0' && c <= '9':
-		return tokWord, numberEnd(input, i), execDepth
-	case isWordByte(c):
-		return tokWord, wordEnd(input, i), execDepth
-	case c == '\'':
-		return tokString, quotedEnd(input, i+1, '\'', mode.backslashEscapes), execDepth
-	case c == '"':
-		return tokQuotedIdent, quotedEnd(input, i+1, '"', mode.backslashEscapes), execDepth
-	case c == '`':
-		return tokQuotedIdent, quotedEnd(input, i+1, '`', false), execDepth
-	case c == ';':
-		return tokSemicolon, i + 1, execDepth
-	default:
-		return nextPunctToken(input, i, mode, quotes, execDepth)
-	}
+// scanAfter tokenizes the rest of input from start, which stands on line, as
+// text after the head of the input.
+func scanAfter(input string, start, line int, mode Mode) []lintToken {
+	s := scan{input: input, mode: mode, line: line}
+	s.read(lexer.NewLexerWithOptions(input, mode.lexical).Range(start, len(input)))
+	return s.toks
 }
 
-// nextPunctToken handles the punctuation-led tokens: comment forms, dollar
-// quotes and bare operator characters.
-func nextPunctToken(input string, i int, mode Mode, quotes *lexer.DollarQuotes, execDepth int) (kind lintTokenKind, end, depth int) {
-	n := len(input)
-	c := input[i]
-	switch {
-	case c == '-' && i+1 < n && input[i+1] == '-':
-		return tokComment, lineCommentEnd(input, i+2), execDepth
-	case c == '#' && mode.hashComments:
-		return tokComment, lineCommentEnd(input, i+1), execDepth
-	case c == '/' && i+1 < n && input[i+1] == '*':
-		end, opensExec := blockCommentOpen(input, i, mode)
-		if opensExec {
-			return tokComment, end, execDepth + 1
-		}
-		return tokComment, end, execDepth
-	case c == '*' && execDepth > 0 && i+1 < n && input[i+1] == '/':
-		return tokComment, i + 2, execDepth - 1
-	case c == '$':
-		kind, end := dollarToken(input, i, mode, quotes)
-		return kind, end, execDepth
-	default:
-		return tokOp, i + 1, execDepth
-	}
+// scan turns the shared lexer's tokens into the kinds the splitter reads,
+// with their offsets and lines in the whole input.
+type scan struct {
+	input string
+	mode  Mode
+	// offset is where the lexer's text starts in the input.
+	offset int
+	line   int
+	toks   []lintToken
+	// embedded records that the tokens read next are an executable comment's
+	// text.
+	embedded bool
+	// open counts the executable comments whose text holds a comment that the
+	// lexer ended with it: the server ends the inner comment there, and the
+	// executable one at the next marker.
+	open int
 }
 
-// dollarToken reads the token a dollar sign starts: a positional parameter
-// where the engine has them, which ends with its digits, a dollar quote where
-// the engine has them, a name when the bytes after a sign that opens no string
-// continue one, as the migrator's lexer reads `$1$b$x$b$`, or the sign alone.
-func dollarToken(input string, i int, mode Mode, quotes *lexer.DollarQuotes) (lintTokenKind, int) {
-	if end := lexer.ParameterEnd(input, i); mode.dollarParameters && end > i {
-		return tokWord, end
-	}
-	if !mode.dollarQuotes {
-		return tokOp, i + 1
-	}
-	if end, ok := quotes.End(i); ok {
-		return tokString, end
-	}
-	if end := lexer.NameEnd(input, i+1); end > i+1 {
-		return tokWord, end
-	}
-	return tokOp, i + 1
-}
-
-func isSpaceByte(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
-}
-
-// isWordByte reports whether a byte continues a bare word. Bytes >= 0x80 are
-// UTF-8 continuation or lead bytes, so non-ASCII identifiers stay one word.
-func isWordByte(c byte) bool {
-	return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0x80
-}
-
-func whitespaceEnd(input string, i int) int {
-	for i < len(input) && isSpaceByte(input[i]) {
-		i++
-	}
-	return i
-}
-
-// wordEnd is where the bare word that starts at input[i] ends. A word that
-// starts with a digit runs through letters too, so 1abc is one word. A dollar
-// sign continues a word only after a byte that begins a name
-// ([lexer.NameStart]), so `a$b$` and `1a$b$` are words whole, and a dollar
-// sign right after the digits of `1$a$` can open a string, as the migrator's
-// lexer reads them.
-func wordEnd(input string, i int) int {
-	for i < len(input) && isWordByte(input[i]) {
-		if lexer.NameStart(input[i]) {
-			return lexer.NameEnd(input, i)
-		}
-		i++
-	}
-	return i
-}
-
-// numberEnd is where a word that starts with a digit ends on an engine with
-// escape strings. The migrator's lexer reads a run of digits as a token of its
-// own, so an E' right after the digits opens an escape string rather than
-// continuing the word: 1E'a\'b' is the number 1 and the string E'a\'b'. Read as
-// one word 1E, the string ended at the escaped quote and a semicolon inside it
-// ended the statement.
-func numberEnd(input string, i int) int {
-	j := i
-	for j < len(input) && input[j] >= '0' && input[j] <= '9' {
-		j++
-	}
-	if j+1 < len(input) && (input[j] == 'E' || input[j] == 'e') && input[j+1] == '\'' {
-		return j
-	}
-	return wordEnd(input, i)
-}
-
-func lineCommentEnd(input string, i int) int {
-	for i < len(input) && input[i] != '\n' {
-		i++
-	}
-	return i
-}
-
-// blockCommentOpen scans a block comment opened at input[i] == '/' (with
-// input[i+1] == '*' already confirmed by the caller) and reports where it
-// ends and whether it opened as an executable-comment marker rather than an
-// ordinary comment: MariaDB's /*M!NNNNN or the /*!NNNNN form MySQL and
-// MariaDB share. Neither marker is recognized unless mode.execComments is set.
-func blockCommentOpen(input string, i int, mode Mode) (end int, opensExec bool) {
-	if mode.execComments && isMariaDBExecMarker(input, i) {
-		// The /*M!NNNNN marker is comment syntax, but MariaDB executes its
-		// content; scan it as code until the */.
-		return execCommentMarkerEnd(input, i+4), true
-	}
-	if mode.execComments && i+2 < len(input) && input[i+2] == '!' {
-		// The /*!NNNNN marker is comment syntax, but its content is SQL the
-		// MySQL family executes; scan it as code until the */.
-		return execCommentMarkerEnd(input, i+3), true
-	}
-	return blockCommentEnd(input, i+2, mode.nestedComments), false
-}
-
-// isMariaDBExecMarker reports whether input[i:] opens a MariaDB executable
-// comment, /*M!NNNNN with M matched case-insensitively, exactly as MariaDB
-// itself matches it.
-func isMariaDBExecMarker(input string, i int) bool {
-	return i+3 < len(input) &&
-		(input[i+2] == 'M' || input[i+2] == 'm') &&
-		input[i+3] == '!'
-}
-
-// execCommentMarkerEnd consumes the optional version digits of a /*!NNNNN or
-// /*M!NNNNN executable-comment marker.
-func execCommentMarkerEnd(input string, i int) int {
-	for i < len(input) && input[i] >= '0' && input[i] <= '9' {
-		i++
-	}
-	return i
-}
-
-func blockCommentEnd(input string, i int, nested bool) int {
-	depth := 1
-	n := len(input)
-	for i < n {
-		switch {
-		case nested && input[i] == '/' && i+1 < n && input[i+1] == '*':
-			depth++
-			i += 2
-		case input[i] == '*' && i+1 < n && input[i+1] == '/':
-			i += 2
-			depth--
-			if depth == 0 {
-				return i
-			}
-		default:
-			i++
-		}
-	}
-	return i
-}
-
-// quotedEnd scans a quoted region opened before input[i] until its closing
-// quote, honoring doubled-quote escapes (two consecutive quote characters
-// stay inside the region) and, when enabled, backslash escapes.
-func quotedEnd(input string, i int, quote byte, backslashEscapes bool) int {
-	n := len(input)
-	for i < n {
-		switch {
-		case backslashEscapes && input[i] == '\\' && i+1 < n:
-			i += 2
-		case input[i] == quote:
-			if i+1 < n && input[i+1] == quote {
-				i += 2 // doubled quote stays inside the region
-				continue
-			}
-			return i + 1
-		default:
-			i++
-		}
-	}
-	return i
-}
-
-// scanDialect maps the dialect lexer's tokens onto the kinds the rules read,
-// retaining the original byte offsets and line numbers.
-func scanDialect(input, dialect string, kind func(lexer.Token) lintTokenKind) []lintToken {
-	start := 0
-	if strings.HasPrefix(input, "\uFEFF") {
-		start = len("\uFEFF") // a UTF-8 BOM must not become part of the first word
-	}
-	lexr := lexer.NewLexerWithOptions(input[start:], dialectlexer.Options(dialect))
-	var toks []lintToken
-	line := 1
+// read appends the tokens lexr has left.
+func (s *scan) read(lexr *lexer.Lexer) {
 	for {
 		token := lexr.NextToken()
 		if token.Type == lexer.TokenEOF {
-			return toks
+			return
 		}
-		begin, end := start+token.Start, start+token.End
-		toks = append(toks, lintToken{kind: kind(token), text: input[begin:end], start: begin, end: end, line: line})
-		line += strings.Count(input[begin:end], "\n")
+		if marker := s.mode.markerLength(token.Value); marker > 0 {
+			s.readExecutable(lexr, token, marker)
+			continue
+		}
+		if s.embedded && strings.HasPrefix(token.Value, "/*") && !lexer.BlockCommentClosed(token.Value, s.mode.lexical) {
+			s.open++
+		}
+		s.add(s.mode.tokenKind(token), token.Start, token.End)
+		s.closeOpen()
 	}
 }
 
-// lexedTokenKind is the scanner kind of one token of the shared lexer read
-// with a dialect's lexical facts. A name in backticks, double quotes or
-// typographic double quotes is a quoted identifier, the last two of which the
-// lexer reads as strings and identifiers; every other identifier is a word.
-func lexedTokenKind(token lexer.Token) lintTokenKind {
+// readExecutable appends the text of an executable comment as code, between
+// its markers. The text ends where the lexer ends the comment, so a quote left
+// open inside it takes in nothing after it.
+func (s *scan) readExecutable(lexr *lexer.Lexer, comment lexer.Token, marker int) {
+	outer := s.embedded
+	defer func() { s.embedded = outer }()
+	s.embedded = false
+	s.add(tokMarkerOpen, comment.Start, comment.Start+marker)
+	end := comment.End
+	if len(comment.Value) >= marker+len("*/") && strings.HasSuffix(comment.Value, "*/") {
+		end -= len("*/")
+	}
+	inner := s.open
+	s.embedded = true
+	s.read(lexr.Range(comment.Start+marker, end))
+	s.embedded = false
+	if end == comment.End {
+		return
+	}
+	kind := tokMarkerClose
+	if s.open > inner {
+		kind = tokComment
+	}
+	s.add(kind, end, comment.End)
+}
+
+// closeOpen reads an asterisk and a slash that stand side by side, the last
+// two tokens, as the marker that closes an executable comment still open.
+func (s *scan) closeOpen() {
+	last := len(s.toks) - 1
+	if s.open == 0 || last < 1 {
+		return
+	}
+	star, slash := s.toks[last-1], s.toks[last]
+	if star.kind != tokOp || star.text != "*" || slash.kind != tokOp || slash.text != "/" || star.end != slash.start {
+		return
+	}
+	s.open--
+	star.kind, star.text, star.end = tokMarkerClose, s.input[star.start:slash.end], slash.end
+	s.toks = append(s.toks[:last-1], star)
+}
+
+// add appends one token of the lexer's text from start to end.
+func (s *scan) add(kind lintTokenKind, start, end int) {
+	start, end = s.offset+start, s.offset+end
+	text := s.input[start:end]
+	s.toks = append(s.toks, lintToken{kind: kind, text: text, start: start, end: end, line: s.line, embedded: s.embedded})
+	s.line += strings.Count(text, "\n")
+}
+
+// markerLength is the length of the marker that opens an executable comment,
+// its version digits included, or 0 where text is no such comment in the mode:
+// /*!NNNNN, which MySQL and MariaDB share, or MariaDB's own /*M!NNNNN, whose M
+// is read in either case.
+func (m Mode) markerLength(text string) int {
+	if !m.executableComments {
+		return 0
+	}
+	length := 0
+	switch {
+	case strings.HasPrefix(text, "/*!"):
+		length = len("/*!")
+	case strings.HasPrefix(text, "/*M!"), strings.HasPrefix(text, "/*m!"):
+		length = len("/*M!")
+	default:
+		return 0
+	}
+	for length < len(text) && text[length] >= '0' && text[length] <= '9' {
+		length++
+	}
+	return length
+}
+
+// tokenKind is the scanner kind of one token of the shared lexer. A name in
+// backticks, double quotes, square brackets or typographic double quotes is a
+// quoted identifier, though the lexer reads a double-quoted one as a string;
+// every other identifier is a word, a number among them. Text the lexer could
+// not read stays a token, so an incomplete parse cannot look like an empty
+// file.
+//
+// An engine may bring its own lexer. A double-quoted text is a string there, as
+// in YQL, and what it reports as unknown is a setting such as --!syntax_v1,
+// which starts no statement.
+func (m Mode) tokenKind(token lexer.Token) lintTokenKind {
+	own := m.lexical.Scanner != nil
 	switch token.Type {
 	case lexer.TokenWhitespace:
 		return tokWhitespace
 	case lexer.TokenComment:
 		return tokComment
+	case lexer.TokenSemicolon:
+		return tokSemicolon
 	case lexer.TokenString:
-		if strings.HasPrefix(token.Value, `"`) || strings.HasPrefix(token.Value, "\u201c") {
+		if !own && opensWith(token.Value, `"`, "\u201c") {
 			return tokQuotedIdent
 		}
 		return tokString
-	case lexer.TokenSemicolon:
-		return tokSemicolon
 	case lexer.TokenIdentifier:
-		if strings.HasPrefix(token.Value, "`") || strings.HasPrefix(token.Value, "\u201c") {
+		if opensWith(token.Value, "`", `"`, "[", "\u201c") {
 			return tokQuotedIdent
 		}
 		return tokWord
+	case lexer.TokenUnknown:
+		if own {
+			return tokComment
+		}
+		return tokOp
 	default:
 		return tokOp
 	}
 }
 
-// yqlTokenKind is the scanner kind of one YQL lexer token. A backticked name
-// is a quoted identifier; every other identifier is a word. A translation
-// setting such as --!syntax_v1 is a comment: it starts no statement.
-func yqlTokenKind(token lexer.Token) lintTokenKind {
-	switch token.Type {
-	case lexer.TokenWhitespace:
-		return tokWhitespace
-	case lexer.TokenComment, lexer.TokenUnknown:
-		return tokComment
-	case lexer.TokenString:
-		return tokString
-	case lexer.TokenSemicolon:
-		return tokSemicolon
-	case lexer.TokenIdentifier:
-		if strings.HasPrefix(token.Value, "`") {
-			return tokQuotedIdent
+// opensWith reports whether text starts with one of quotes.
+func opensWith(text string, quotes ...string) bool {
+	for _, quote := range quotes {
+		if strings.HasPrefix(text, quote) {
+			return true
 		}
-		return tokWord
-	default:
-		return tokOp
 	}
+	return false
 }
