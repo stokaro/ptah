@@ -76,7 +76,10 @@ type Options struct {
 	// MetadataTables are the target's bookkeeping tables under the names the
 	// run configured, which no migration creates.
 	MetadataTables []string
-	OnDrift        OnDrift
+	// IgnoredExtensions names extensions the target may hold that no applied
+	// migration creates, as `ignore_extensions` in ptah.yaml does.
+	IgnoredExtensions []string
+	OnDrift           OnDrift
 	// SkipWithoutHistory skips the check on a target with no applied
 	// migration, where there is no history to compare with. Without it the
 	// check compares the target with an empty schema.
@@ -238,6 +241,7 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 		Dialect:           info.Dialect,
 		Capabilities:      info.Capabilities,
 		MetadataTables:    c.opts.MetadataTables,
+		CompareOptions:    atlasschema.DiffPolicy{IgnoredExtensions: c.opts.IgnoredExtensions}.CompareOptions(),
 		Scope:             c.scope(&unmatched),
 		ConnectTimeout:    c.opts.ConnectTimeout,
 		Trust:             c.opts.Trust,

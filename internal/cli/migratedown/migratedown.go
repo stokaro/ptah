@@ -743,7 +743,7 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 			migrationsTable: migrationsTable, providerOptions: settings.providerOptions,
 			revisionFormat: revisionFormat,
 		}
-		derived, err := planRollback(cmd, resolvedOpts, newDynamicRollback(resolvedOpts, opts, conn, inputs), emit)
+		derived, err := planRollback(cmd, projectCfg, resolvedOpts, newDynamicRollback(resolvedOpts, opts, conn, inputs), emit)
 		if err != nil {
 			return err
 		}
@@ -1620,6 +1620,8 @@ func downOnlineDDLInterceptor(
 // dynamicRollback carries what a --plan rollback needs.
 type dynamicRollback struct {
 	runtime engine.SchemaRuntime
+	// ignoredExtensions are the extensions the derived plan leaves alone.
+	ignoredExtensions []string
 	// migrationsEngine is the storage engine of the revision table the dev
 	// database's replay writes.
 	migrationsEngine string
@@ -1668,10 +1670,23 @@ type dynamicRollback struct {
 // run that applies the down files. It runs before the prompt, as `schema
 // apply` plans before it asks: the operator approves the statements that run,
 // and a plan the run refuses is refused before anyone is asked to approve it.
-func planRollback(cmd *cobra.Command, resolved options, r dynamicRollback, emit cliobs.Emitter) (shadow.DynamicRollbackPlan, error) {
+func planRollback(
+	cmd *cobra.Command,
+	projectCfg projectconfig.Config,
+	resolved options,
+	r dynamicRollback,
+	emit cliobs.Emitter,
+) (shadow.DynamicRollbackPlan, error) {
 	if !resolved.plan {
 		return shadow.DynamicRollbackPlan{}, nil
 	}
+	// A derived rollback plans no change for the extensions ignore_extensions
+	// names.
+	ignored, err := dbcli.EffectiveIgnoredExtensions(cmd, projectCfg)
+	if err != nil {
+		return shadow.DynamicRollbackPlan{}, err
+	}
+	r.ignoredExtensions = ignored
 	return deriveRollback(cmd, r, emit)
 }
 
@@ -1693,7 +1708,8 @@ func deriveRollback(cmd *cobra.Command, r dynamicRollback, emit cliobs.Emitter) 
 	}
 	defer releaseDev()
 
-	plan, err := shadow.PlanDynamicRollback(cmd.Context(), shadow.DynamicRollbackOptions{
+	ctx := atlasschema.WithIgnoredExtensions(cmd.Context(), r.ignoredExtensions)
+	plan, err := shadow.PlanDynamicRollback(ctx, shadow.DynamicRollbackOptions{
 		Runtime:          r.runtime,
 		TargetConnection: r.conn,
 		DevDatabaseURL:   devURL,

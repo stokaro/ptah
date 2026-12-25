@@ -1699,6 +1699,7 @@ Read the columns as follows.
 | `--edit` | `bool` | `false` | `PTAH_EDIT` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
+| `--ignore-extension` | `stringArray` | `[]` | `PTAH_IGNORE_EXTENSION` | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
 | `--json` | `bool` | `false` | — | — |
 | `--lock-timeout` | `string` | — | `PTAH_LOCK_TIMEOUT` | — |
@@ -1783,6 +1784,7 @@ Read the columns as follows.
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
 | `--format` | `string` | `sql` | `PTAH_FORMAT` | — |
 | `--from` | `stringArray` | `[]` | `PTAH_FROM` | — |
+| `--ignore-extension` | `stringArray` | `[]` | `PTAH_IGNORE_EXTENSION` | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
@@ -1944,6 +1946,7 @@ Read the columns as follows.
 | `--dry-run` | `bool` | `false` | `PTAH_DRY_RUN` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
+| `--ignore-extension` | `stringArray` | `[]` | `PTAH_IGNORE_EXTENSION` | — |
 | `--json` | `bool` | `false` | — | — |
 | `--name` | `string` | — | `PTAH_NAME` | — |
 | `--output` | `string` | — | `PTAH_OUTPUT` | — |

@@ -454,6 +454,11 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 	if err != nil {
 		return result, err
 	}
+	// The extensions of ignore_extensions, as the check leaves them alone.
+	ignored, err := dbcli.EffectiveIgnoredExtensions(cmd, projectCfg)
+	if err != nil {
+		return result, err
+	}
 	// Before the migration lock, so the lock is not held while a container
 	// starts.
 	shadowURL, releaseShadow, err := dbcli.ResolveShadowDB(ctx, opts.shadowDB)
@@ -508,16 +513,17 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 		selection.Unmatched = r.unmatched.record(excludeSources)
 	}
 	check := driftgate.New(driftgate.Options{
-		ShadowURL:        shadowURL,
-		Selection:        selection,
-		ConnectTimeout:   set.connectTimeout,
-		Runtime:          runtime,
-		Conn:             conn,
-		History:          mig,
-		MetadataTables:   metadataTables,
-		OnDrift:          driftgate.Continue,
-		Trust:            dbcli.ShadowReplayTrust(cmd.Context()),
-		MigrationsEngine: opts.migrationsEngine,
+		ShadowURL:         shadowURL,
+		Selection:         selection,
+		ConnectTimeout:    set.connectTimeout,
+		Runtime:           runtime,
+		Conn:              conn,
+		History:           mig,
+		MetadataTables:    metadataTables,
+		IgnoredExtensions: ignored,
+		OnDrift:           driftgate.Continue,
+		Trust:             dbcli.ShadowReplayTrust(cmd.Context()),
+		MigrationsEngine:  opts.migrationsEngine,
 	})
 
 	var (

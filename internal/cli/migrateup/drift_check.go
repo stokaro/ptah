@@ -49,7 +49,8 @@ func resolveDriftRequest(cmd *cobra.Command, opts options, projectCfg projectcon
 // one, or nil when neither asked for it. The release function is always safe
 // to call.
 //
-// The check leaves out the project's exclude list together with
+// The check leaves the extensions of ignore_extensions alone, and leaves out
+// the project's exclude list together with
 // --drift-exclude, as `schema drift` leaves out the list with its --exclude:
 // an object the project leaves to another tool is not drift. A declared
 // drift block that sets `exclude` replaces the env's list with its own for the
@@ -85,6 +86,10 @@ func prepareDriftCheck(
 		Include: include, IncludeSource: includeSource,
 		Exclude: exclude, ExcludeSources: sources, Diagnostics: cmd.ErrOrStderr(),
 	}
+	ignored, err := dbcli.EffectiveIgnoredExtensions(cmd, projectCfg)
+	if err != nil {
+		return nil, func() {}, err
+	}
 	// Before the migration lock, so the lock is not held while a container
 	// starts.
 	shadowURL, release, err := dbcli.ResolveShadowDB(ctx, opts.shadowDB)
@@ -92,16 +97,17 @@ func prepareDriftCheck(
 		return nil, func() {}, err
 	}
 	return driftgate.New(driftgate.Options{
-		ShadowURL:        shadowURL,
-		Selection:        selection,
-		ConnectTimeout:   settings.connectTimeout,
-		Runtime:          runtime,
-		Conn:             conn,
-		History:          mig,
-		MetadataTables:   revisiontable.Configured(string(settings.revisionFormat), opts.migrationsTable),
-		OnDrift:          opts.driftOnDrift,
-		Trust:            dbcli.ShadowReplayTrust(cmd.Context()),
-		MigrationsEngine: opts.migrationsEngine,
+		ShadowURL:         shadowURL,
+		Selection:         selection,
+		ConnectTimeout:    settings.connectTimeout,
+		Runtime:           runtime,
+		Conn:              conn,
+		History:           mig,
+		MetadataTables:    revisiontable.Configured(string(settings.revisionFormat), opts.migrationsTable),
+		IgnoredExtensions: ignored,
+		OnDrift:           opts.driftOnDrift,
+		Trust:             dbcli.ShadowReplayTrust(cmd.Context()),
+		MigrationsEngine:  opts.migrationsEngine,
 	}), release, nil
 }
 

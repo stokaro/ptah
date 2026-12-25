@@ -92,7 +92,9 @@ CI checks like "do these two schema files differ?" or "does this migration
 directory converge to schema.hcl?" possible without touching a production
 database. --schemas and --include positively select what both comparison
 sides see; --exclude subtracts from the result, together with exclude in
-ptah.yaml or atlas.hcl, which the flag adds to and never replaces. A selected
+ptah.yaml or atlas.hcl, which the flag adds to and never replaces. An
+extension --ignore-extension or ignore_extensions in ptah.yaml names is neither
+created nor dropped. A selected
 object that depends on an unselected object refuses the diff with an explicit
 diagnostic.
 An --include selection that matches nothing on either side is refused instead
@@ -116,6 +118,8 @@ refused.`,
 	dbcli.RegisterURLScopedSchemasFlag(flags, &opts.schemas)
 	flags.StringArrayVar(&opts.include, diffIncludeFlag, nil, "Schema objects to include in diffing (Atlas-style selectors)")
 	flags.StringArrayVar(&opts.exclude, diffExcludeFlag, nil, "Schema objects to exclude from diffing (Atlas-style selectors)")
+	// The values are read by name in nativeDiffPolicy.
+	dbcli.RegisterIgnoreExtensionFlag(flags, new([]string))
 	flags.StringVar(&opts.format, diffFormatFlag, "sql", "Output format: sql or json")
 	// The dialect this resolves against is not known here -- it comes from
 	// --dev-url or from a source URL -- so the value travels to

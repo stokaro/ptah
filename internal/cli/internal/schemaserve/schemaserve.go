@@ -69,6 +69,9 @@ type Options struct {
 	// matches nothing writes no warning, since the page is regenerated on
 	// every request.
 	Exclude []string
+	// IgnoredExtensions names extensions the comparison leaves alone, as
+	// `ignore_extensions` in ptah.yaml does.
+	IgnoredExtensions []string
 	// Title heads the page.
 	Title string
 	// Refresh is how often the page reloads itself. Zero means never, which is
@@ -188,15 +191,16 @@ func (s *server) page(w http.ResponseWriter, r *http.Request) {
 // showing the schema and an explicit failure rather than an empty screen.
 func (s *server) observe(ctx context.Context) observation {
 	result, err := schemaops.Compare(ctx, schemaops.CompareOptions{
-		Runtime:        s.opts.Runtime,
-		RootDirs:       s.opts.RootDirs,
-		SchemaFiles:    s.opts.SchemaFiles,
-		DatabaseURL:    s.opts.DatabaseURL,
-		Schemas:        s.opts.Schemas,
-		Include:        s.opts.Include,
-		IncludeSource:  s.opts.IncludeSource,
-		Exclude:        s.opts.Exclude,
-		ConnectTimeout: s.opts.ConnectTimeout,
+		Runtime:           s.opts.Runtime,
+		RootDirs:          s.opts.RootDirs,
+		SchemaFiles:       s.opts.SchemaFiles,
+		DatabaseURL:       s.opts.DatabaseURL,
+		Schemas:           s.opts.Schemas,
+		Include:           s.opts.Include,
+		IncludeSource:     s.opts.IncludeSource,
+		Exclude:           s.opts.Exclude,
+		IgnoredExtensions: s.opts.IgnoredExtensions,
+		ConnectTimeout:    s.opts.ConnectTimeout,
 	})
 	if err != nil {
 		return observation{At: s.opts.Now(), Err: err, Schema: s.previousSchema()}

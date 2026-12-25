@@ -87,7 +87,9 @@ see, as it does for "ptah schema apply", and the plan file records the
 selection: applying the plan reads the same schemas to verify the fingerprint,
 so a schema the plan never read cannot make it stale. --exclude subtracts from
 the result, together with exclude in ptah.yaml or atlas.hcl, which the flag
-adds to and never replaces, and the plan file records both.
+adds to and never replaces, and the plan file records both. An extension
+--ignore-extension or ignore_extensions in ptah.yaml names is neither created
+nor dropped.
 
 --json prints one versioned JSON document on standard output once the run
 starts, on success and on failure: whether the plan holds changes, the plan
@@ -118,6 +120,8 @@ environment variable.`,
 	flags.StringVar(&opts.devURL, planDevURLFlag, "", "Dev database URL; must match the target dialect when set")
 	dbcli.RegisterURLScopedSchemasFlag(flags, &opts.schemas)
 	flags.StringArrayVar(&opts.exclude, planExcludeFlag, nil, "Schema objects to exclude from planning (Atlas-style selectors)")
+	// The values are read by name in nativeDiffPolicy.
+	dbcli.RegisterIgnoreExtensionFlag(flags, new([]string))
 	flags.StringArrayVar(&opts.protectedTables, planProtectedTable, nil,
 		"Declared row set this plan refuses to change, by table or schema.table; repeat to add more. There is no override")
 	flags.StringVar(&opts.name, planNameFlag, "", "Plan name recorded in the plan file")

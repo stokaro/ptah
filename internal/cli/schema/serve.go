@@ -84,7 +84,8 @@ once would show a copy that has stopped matching the reference. ` + "`schema dri
 takes it and answers once, which is the bargain that fits it.
 
 The top-level exclude list of ./ptah.yaml leaves the objects it names out of
-the comparison and out of the page, as it leaves them out of ` + "`schema diff`" + `.`,
+the comparison and out of the page, as it leaves them out of ` + "`schema diff`" + `.
+An extension ignore_extensions names is never reported as drift.`,
 		Args:          cmdutil.NoPositionalArgs,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -135,17 +136,22 @@ func runSchemaServe(cmd *cobra.Command, opts schemaServeOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	ignored, err := dbcli.EffectiveIgnoredExtensions(cmd, projectCfg)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	handler, err := schemaserve.Handler(cmd.Context(), schemaserve.Options{
-		Runtime:       runtime,
-		DatabaseURL:   dbURL,
-		RootDirs:      opts.rootDirs,
-		SchemaFiles:   opts.schemaFiles,
-		Schemas:       schemas,
-		Include:       include,
-		IncludeSource: includeSource,
-		Exclude:       exclude,
-		Title:         opts.title,
-		Refresh:       opts.refresh,
+		Runtime:           runtime,
+		DatabaseURL:       dbURL,
+		RootDirs:          opts.rootDirs,
+		SchemaFiles:       opts.schemaFiles,
+		Schemas:           schemas,
+		Include:           include,
+		IncludeSource:     includeSource,
+		Exclude:           exclude,
+		IgnoredExtensions: ignored,
+		Title:             opts.title,
+		Refresh:           opts.refresh,
 	})
 	if err != nil {
 		return cmdutil.Fail(cmd, err)

@@ -345,7 +345,8 @@ ptah schema drift --root-dir ./models --db-url "$DATABASE_URL" \
   --ignore-extension pg_trgm
 ```
 
-The same flag is on `ptah schema compare`, `ptah migrations plan` and
+The same flag is on `ptah schema compare`, `ptah schema apply`,
+`ptah schema plan`, `ptah schema diff`, `ptah migrations plan` and
 `ptah migrations generate`, and the list can live in `ptah.yaml` instead, which
 is where it belongs when every invocation would repeat it:
 
@@ -356,6 +357,13 @@ ignore_extensions:
 
 Both spellings add to Ptah's own list rather than replacing it, so `plpgsql`
 stays ignored. A flag on the command line wins over the file.
+
+Every native command that compares a schema with a database and reads
+`ptah.yaml` reads the key, also those that take no flag: `ptah schema serve`
+(the top-level key of `./ptah.yaml`), `ptah migrations drift`,
+`ptah migrations up --check-drift` and `ptah migrations down --plan`.
+`ptah schema apply --plan` executes the saved plan as written and refuses the
+flag, so give the list to `ptah schema plan` when you save it.
 
 #### Or say it in the schema itself
 

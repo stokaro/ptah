@@ -215,9 +215,11 @@ plan is computed, so pass it to "ptah schema plan", which refuses to save a
 plan that would change a fenced table. --schemas, or schemas in ptah.yaml,
 and --include positively select what both comparison sides see; --exclude
 subtracts from the result, together with exclude in ptah.yaml or atlas.hcl,
-which the flag adds to and never replaces. An --include selection that matches neither the target nor the desired
-schema refuses the apply rather than reporting a synced schema for work that
-did not happen.
+which the flag adds to and never replaces. An extension --ignore-extension or
+ignore_extensions in ptah.yaml names is neither created nor dropped. An
+--include selection that matches neither the target nor the desired schema
+refuses the apply rather than reporting a synced schema for work that did not
+happen.
 
 An apply that sends a statement records itself in the ptah_schema_apply_log
 table of the target: a started entry just before the first statement leaves,
@@ -269,6 +271,8 @@ cannot be combined with --edit.`,
 	flags.StringArrayVar(&opts.protectedTables, applyProtectedTableFlag, nil,
 		"Declared row set this apply refuses to change, by table or schema.table; repeat to add more. There is no override. "+
 			"Refused with --plan: fence the plan with \"ptah schema plan --protected-table\" instead")
+	// The values are read by name in nativeDiffPolicy.
+	dbcli.RegisterIgnoreExtensionFlag(flags, new([]string))
 	dbcli.RefuseEmptyListEnv(flags, applyIncludeFlag, dbcli.OmittedInclude)
 	dbcli.RefuseEmptyListEnv(flags, applyExcludeFlag, dbcli.OmittedExclude)
 	dbcli.RefuseEmptyListEnv(flags, applyProtectedTableFlag, dbcli.OmittedProtectedTable)
@@ -311,10 +315,10 @@ cannot be combined with --edit.`,
 	return cmd
 }
 
-// nativeDiffPolicy maps the native project diff policy, and the command's
-// --allow-table-rebuild, --recreate-moved-tables, --rotate-secret,
-// --skip-check-scan and --allow-value-rounding, onto the shared schema-apply
-// planning policy.
+// nativeDiffPolicy maps the native project diff policy and ignored extensions,
+// and the command's --allow-table-rebuild, --recreate-moved-tables,
+// --rotate-secret, --skip-check-scan, --allow-value-rounding and
+// --ignore-extension, onto the shared schema-apply planning policy.
 func nativeDiffPolicy(cmd *cobra.Command, cfg projectconfig.Config) (atlasschema.DiffPolicy, error) {
 	rebuild, err := tablerebuild.Requested(cmd)
 	if err != nil {
@@ -336,8 +340,13 @@ func nativeDiffPolicy(cmd *cobra.Command, cfg projectconfig.Config) (atlasschema
 	if err != nil {
 		return atlasschema.DiffPolicy{}, err
 	}
+	ignored, err := dbcli.EffectiveIgnoredExtensions(cmd, cfg)
+	if err != nil {
+		return atlasschema.DiffPolicy{}, err
+	}
 	return atlasschema.DiffPolicy{
 		SkipChangeKinds:               cfg.Diff.SkipChangeKinds(),
+		IgnoredExtensions:             ignored,
 		ConcurrentIndexCreate:         cfg.Diff.ConcurrentIndexCreate(),
 		ConcurrentIndexDrop:           cfg.Diff.ConcurrentIndexDrop(),
 		ConcurrentIndexCreateDisabled: cfg.Diff.ConcurrentIndexCreateDisabled(),
@@ -1033,6 +1042,8 @@ func validateSchemaApplyPlanOptions(cmd *cobra.Command) error {
 		{applySchemaFileFlag, "the plan file already fixes the desired schema"},
 		{applyDevURLFlag, "the plan is already computed; there is nothing to re-plan on a dev database"},
 		{applyExcludeFlag, "the plan file records the exclude patterns it was computed with"},
+		{dbcli.IgnoreExtensionFlagName, "the plan file already fixes the planned statements; " +
+			"pass --ignore-extension to `ptah schema plan`"},
 		{applyEditFlag, "a pre-approved plan must execute exactly as reviewed; recompute the plan with `ptah schema plan` instead"},
 		{dbcli.SchemasFlagName, "the plan file records the schemas it was computed at; pass --schemas to `ptah schema plan`"},
 		{applyIncludeFlag, "the plan file already fixes the planned schema objects"},

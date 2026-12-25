@@ -15,14 +15,18 @@ Some PostgreSQL extensions (like `plpgsql`) are installed by default in database
 
 ## CLI Usage
 
-The commands that compare a desired schema with a live database take a
-repeatable `--ignore-extension`: `ptah migrations plan`,
-`ptah migrations generate`, `ptah schema compare` and `ptah schema drift`.
+The commands that compare a desired schema with another state take a
+repeatable `--ignore-extension`: `ptah schema apply`, `ptah schema plan`,
+`ptah schema diff`, `ptah schema compare`, `ptah schema drift`,
+`ptah migrations plan` and `ptah migrations generate`.
 
 ```bash
 ptah migrations plan --root-dir ./models --db-url "$DATABASE_URL" \
   --ignore-extension pg_trgm
 ```
+
+`ptah schema apply --plan` refuses the flag: the saved plan is executed as
+written, so give the list to `ptah schema plan` when you save it.
 
 The list can live in `ptah.yaml` instead, which is where it belongs when every
 invocation would repeat it:
@@ -36,6 +40,13 @@ Both add to the defaults rather than replacing them, which matches
 `WithAdditionalIgnoredExtensions` below; `plpgsql` stays ignored either way. A
 flag on the command line wins over the file, and `PTAH_IGNORE_EXTENSION` binds
 the flag as it does every other native flag.
+
+Every native command that compares a schema with a database and reads
+`ptah.yaml` reads the key. Besides the commands above, these are
+`ptah migrations drift`, the drift check of `ptah migrations up --check-drift`,
+`ptah migrations down --plan` and `ptah schema serve`. They take no flag, so
+the key is how they are told. `ptah schema serve` reads the top-level key of
+`./ptah.yaml`.
 
 This is what an extension a bootstrap step creates needs: declaring it instead
 hands Ptah the object, and that includes removing it.
