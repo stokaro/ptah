@@ -1501,6 +1501,25 @@ before `atlas.sum` is finalized, so hand-tuned SQL still validates; `--edit`
 cannot be combined with the hidden `--dry-run` flag because dry runs write no
 migration file to edit.
 
+The dev URL decides whether a migration names schemas. A URL that names one
+schema, such as `postgres://…/dev?search_path=public`, one MySQL database, or an
+SQLite file, limits the run to that schema, and the files leave its name out. The
+same files then run in any schema: `migrate apply` creates the objects in the one
+its `--url` names. This holds for every source, also for an HCL file, which has to
+name a schema. On a URL that covers a whole PostgreSQL database, every name
+includes its schema.
+
+```bash
+ptah-compat migrate diff add_items \
+  --dir file://migrations \
+  --to file://schema.hcl \
+  --dev-url "postgres://user:pass@localhost:5432/dev?search_path=public"
+# generates: CREATE TABLE "items" (...)
+```
+
+A statement about the schema itself, such as its comment or a grant on it, keeps
+the name, and so does SQL text that you wrote, such as the body of a view.
+
 `--qualifier` matches Atlas's single-schema semantics: every object named by
 the generated statements is prefixed with the custom schema qualifier, so the
 file can be applied to a schema other than the one it was planned against:

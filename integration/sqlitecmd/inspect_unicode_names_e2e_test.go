@@ -44,10 +44,10 @@ CREATE VIEW "view_e`+"\u0301"+`" AS SELECT "note_e`+"\u0301"+`" FROM "cafe`+"\u0
 			seedSQLite(c, dbPath, `INSERT INTO "cafe`+"\u0301"+`" (id) VALUES (1), (2);`)
 			url := atlasurl.SQLiteURLFromPath(dbPath)
 			schema := filepath.Join(dir, "schema.hcl")
-			inspected := runUnicodeNames(c, test.command(), "schema", "inspect", test.target, url)
+			inspected := outputOf(c, test.command(), "schema", "inspect", test.target, url)
 			c.Assert(os.WriteFile(schema, []byte(inspected), 0o600), qt.IsNil)
 
-			output := runUnicodeNames(c, test.command(), "schema", "apply", test.target, url,
+			output := outputOf(c, test.command(), "schema", "apply", test.target, url,
 				test.desired, test.scheme+schema, "--auto-approve")
 
 			c.Assert(output, qt.Contains, "Schema is synced")
@@ -58,9 +58,9 @@ CREATE VIEW "view_e`+"\u0301"+`" AS SELECT "note_e`+"\u0301"+`" FROM "cafe`+"\u0
 	}
 }
 
-// runUnicodeNames runs command, requires it to succeed and returns what it
+// outputOf runs command, requires it to succeed and returns what it
 // wrote to standard output.
-func runUnicodeNames(c *qt.C, command *cobra.Command, args ...string) string {
+func outputOf(c *qt.C, command *cobra.Command, args ...string) string {
 	c.Helper()
 	var output, diagnostics bytes.Buffer
 	command.SetOut(&output)

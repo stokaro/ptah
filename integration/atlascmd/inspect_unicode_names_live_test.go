@@ -71,20 +71,20 @@ func TestSchemaApplyOfAnInspectedSchemaKeepsUnicodeNames(t *testing.T) {
 			c := qt.New(t)
 			url := newCleanGateDatabase(c, admin, setup)
 			dev := newCleanGateDatabase(c, admin, nil)
-			before := unicodeNamesText(c, url, objects)
+			before := textFrom(c, url, objects)
 			c.Assert(strings.Count(before, "\u0301"), qt.Not(qt.Equals), 0)
 			schema := filepath.Join(c.TempDir(), "schema.hcl")
-			inspected := runUnicodeNames(c, test.command(), "schema", "inspect", test.target, url)
+			inspected := outputOf(c, test.command(), "schema", "inspect", test.target, url)
 			c.Assert(os.WriteFile(schema, []byte(inspected), 0o600), qt.IsNil)
 
-			output := runUnicodeNames(c, test.command(), "schema", "apply", test.target, url,
+			output := outputOf(c, test.command(), "schema", "apply", test.target, url,
 				test.desired, test.scheme+schema, "--dev-url", dev, "--auto-approve")
 
 			c.Assert(output, qt.Contains, "Schema is synced")
-			c.Assert(unicodeNamesText(c, url, objects), qt.Equals, before)
-			c.Assert(unicodeNamesText(c, url, decomposedNames(`SELECT string_agg("note_@", ',') FROM "@"`)), qt.Equals,
+			c.Assert(textFrom(c, url, objects), qt.Equals, before)
+			c.Assert(textFrom(c, url, decomposedNames(`SELECT string_agg("note_@", ',') FROM "@"`)), qt.Equals,
 				decomposedNames("none_@,none_@"))
-			c.Assert(unicodeNamesText(c, url, `SELECT count(*)::text FROM "orders"`), qt.Equals, "1")
+			c.Assert(textFrom(c, url, `SELECT count(*)::text FROM "orders"`), qt.Equals, "1")
 		})
 	}
 }
@@ -103,22 +103,22 @@ func TestSchemaApplyOfAnInspectedSchemaKeepsUnicodeNamesMySQL(t *testing.T) {
 	namedSchemaExec(c, url, decomposedNames("INSERT INTO `@` (`id_@`) VALUES (1), (2)"))
 	const objects = `SELECT GROUP_CONCAT(HEX(CONCAT(table_name, '.', column_name, '.', column_type)) ORDER BY table_name, ordinal_position)
 FROM information_schema.columns WHERE table_schema = DATABASE()`
-	before := unicodeNamesText(c, url, objects)
+	before := textFrom(c, url, objects)
 	schema := filepath.Join(c.TempDir(), "schema.hcl")
-	inspected := runUnicodeNames(c, compatCommand(), "schema", "inspect", "--url", url)
+	inspected := outputOf(c, compatCommand(), "schema", "inspect", "--url", url)
 	c.Assert(os.WriteFile(schema, []byte(inspected), 0o600), qt.IsNil)
 
-	output := runUnicodeNames(c, compatCommand(), "schema", "apply", "--url", url, "--to", "file://"+schema, "--dev-url", dev, "--auto-approve")
+	output := outputOf(c, compatCommand(), "schema", "apply", "--url", url, "--to", "file://"+schema, "--dev-url", dev, "--auto-approve")
 
 	c.Assert(output, qt.Contains, "Schema is synced")
-	c.Assert(unicodeNamesText(c, url, objects), qt.Equals, before)
-	c.Assert(unicodeNamesText(c, url, decomposedNames("SELECT GROUP_CONCAT(HEX(CONCAT(`note_@`, `mood`))) FROM `@`")), qt.Equals,
-		unicodeNamesText(c, url, decomposedNames("SELECT CONCAT(HEX('none_@sad_@'), ',', HEX('none_@sad_@'))")))
+	c.Assert(textFrom(c, url, objects), qt.Equals, before)
+	c.Assert(textFrom(c, url, decomposedNames("SELECT GROUP_CONCAT(HEX(CONCAT(`note_@`, `mood`))) FROM `@`")), qt.Equals,
+		textFrom(c, url, decomposedNames("SELECT CONCAT(HEX('none_@sad_@'), ',', HEX('none_@sad_@'))")))
 }
 
-// runUnicodeNames runs command, requires it to succeed and returns what it
+// outputOf runs command, requires it to succeed and returns what it
 // wrote to standard output.
-func runUnicodeNames(c *qt.C, command *cobra.Command, args ...string) string {
+func outputOf(c *qt.C, command *cobra.Command, args ...string) string {
 	c.Helper()
 	var output, diagnostics bytes.Buffer
 	command.SetOut(&output)
@@ -128,8 +128,8 @@ func runUnicodeNames(c *qt.C, command *cobra.Command, args ...string) string {
 	return output.String()
 }
 
-// unicodeNamesText reads one text from the database url names.
-func unicodeNamesText(c *qt.C, url, query string) string {
+// textFrom reads one text from the database url names.
+func textFrom(c *qt.C, url, query string) string {
 	c.Helper()
 	conn, err := dbschema.ConnectToDatabase(context.Background(), url)
 	c.Assert(err, qt.IsNil)

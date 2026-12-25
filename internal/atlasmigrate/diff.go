@@ -664,6 +664,31 @@ func resolveDesiredState(
 	if err := devlock.EnsureDistinct(ctx, conn, opts.Desired.DevProtected()...); err != nil {
 		return atlassource.State{}, err
 	}
+	return withoutDevSchema(state, schemaScope, conn.Info().Dialect)
+}
+
+// withoutDevSchema is state without the name of the schema the dev URL limits
+// the run to, scope, so that the file runs in the schema of the connection
+// that applies it. A source that names no schema gives such a file already,
+// and an HCL document, which has to name one, gives the same.
+//
+// A dev URL that names no schema leaves every name as it is. On PostgreSQL the
+// one schema of the document has the name of scope, or the load refused it. On
+// an engine whose schema is a database, or a file, it may have another: the
+// run is limited to one, and that is the one the document declares.
+func withoutDevSchema(state atlassource.State, scope, dialect string) (atlassource.State, error) {
+	if scope == "" || state.Schema == nil {
+		return state, nil
+	}
+	if declared := state.Schema.Schemas; len(declared) == 1 && readNamesTheDevDatabase(dialect) {
+		scope = declared[0].Name
+	}
+	bare, err := schemaprep.WithoutSchema(state.Schema, scope, dialect)
+	if err != nil {
+		return atlassource.State{}, fmt.Errorf("load --to schema: %w", err)
+	}
+	state.Schema = bare
+	state.DefaultSchema = cmp.Or(state.DefaultSchema, scope)
 	return state, nil
 }
 
