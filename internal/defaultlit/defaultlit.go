@@ -19,7 +19,11 @@
 // outright, with `invalid input syntax for type boolean: "'t'"`.
 package defaultlit
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 // IsSQLLiteral reports whether s is already written as a single-quoted SQL
 // string literal, optionally followed by a cast.
@@ -351,4 +355,75 @@ func HexString(value string) (canonical string, ok bool) {
 		digits = "0" + digits
 	}
 	return "x'" + digits + "'", true
+}
+
+// QuotedName returns the name token spells where it is one quoted name, "x",
+// `x` or [x], with a doubled closing quote read as one. ok is false for
+// anything else, a name with more text after it included.
+func QuotedName(token string) (name string, ok bool) {
+	if len(token) < 2 {
+		return "", false
+	}
+	var closing byte
+	switch token[0] {
+	case '"', '`':
+		closing = token[0]
+	case '[':
+		closing = ']'
+	default:
+		return "", false
+	}
+	if token[len(token)-1] != closing {
+		return "", false
+	}
+	body := token[1 : len(token)-1]
+	var b strings.Builder
+	for i := 0; i < len(body); i++ {
+		if body[i] == closing {
+			// A closing quote inside the name is doubled. A bracket has no
+			// doubled form: the first one ends the name.
+			if closing == ']' || i+1 >= len(body) || body[i+1] != closing {
+				return "", false
+			}
+			i++
+		}
+		b.WriteByte(body[i])
+	}
+	return b.String(), true
+}
+
+// SQLiteString returns the string literal SQLite reads value as, where value is
+// a quoted name or a bare word alone: SQLite takes DEFAULT "new", DEFAULT [new]
+// and DEFAULT new as the string 'new' (measured on 3.55), and its catalog
+// keeps each as written. ok is false for a keyword such as CURRENT_TIMESTAMP,
+// and for a literal, a number or an expression.
+func SQLiteString(value string) (literal string, ok bool) {
+	trimmed := strings.TrimSpace(value)
+	name, ok := QuotedName(trimmed)
+	if !ok {
+		if !isSQLiteBareString(trimmed) {
+			return "", false
+		}
+		name = trimmed
+	}
+	return "'" + strings.ReplaceAll(name, "'", "''") + "'", true
+}
+
+// isSQLiteBareString reports whether word is an identifier that SQLite reads as
+// a string where a default writes it alone. Every character outside ASCII is a
+// name character in SQLite.
+func isSQLiteBareString(word string) bool {
+	switch strings.ToUpper(word) {
+	case "", "NULL", "TRUE", "FALSE", "CURRENT_TIME", "CURRENT_DATE", "CURRENT_TIMESTAMP":
+		return false
+	}
+	for i, r := range word {
+		if r == '_' || r >= utf8.RuneSelf || unicode.IsLetter(r) {
+			continue
+		}
+		if i == 0 || !unicode.IsDigit(r) && r != '$' {
+			return false
+		}
+	}
+	return true
 }

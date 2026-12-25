@@ -13,11 +13,13 @@ import (
 )
 
 func parseRoutine(p routineext.Cursor, statementStart int, kind ast.RoutineKind) (ast.Node, error) {
-	mode := sqlServerRoutineKeepTopLevelSemicolon
+	var sql string
+	var err error
 	if kind == ast.RoutineKindFunction {
-		mode = sqlServerRoutineStopAtTopLevelSemicolon
+		sql, err = collectFunction(p, statementStart)
+	} else {
+		sql, err = collectModule(p, statementStart, true)
 	}
-	sql, err := collect(p, statementStart, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -427,7 +429,11 @@ func skipSQLServerBracketedIdentifier(p routineext.Cursor) {
 	}
 }
 
-func collect(p routineext.Cursor, statementStart int, semicolonMode sqlServerRoutineSemicolonMode) (string, error) {
+// collectFunction reads a function, or the permissive PROC form, from
+// statementStart: to a semicolon outside a block, to the END that closes its
+// block, to a GO line or to the end of the input. A function's body is one
+// block or one RETURN, so no statement of it follows either end.
+func collectFunction(p routineext.Cursor, statementStart int) (string, error) {
 	blockDepth := 0
 	caseDepth := 0
 	for !p.AtEnd() {
@@ -440,9 +446,7 @@ func collect(p routineext.Cursor, statementStart int, semicolonMode sqlServerRou
 			continue
 		}
 
-		if p.Current().Type == lexer.TokenSemicolon &&
-			blockDepth == 0 &&
-			semicolonMode == sqlServerRoutineStopAtTopLevelSemicolon {
+		if p.Current().Type == lexer.TokenSemicolon && blockDepth == 0 {
 			sql := p.Statement(statementStart)
 			p.Advance()
 			return sql, nil
@@ -514,25 +518,17 @@ func sqlServerRawRoutineNextSignificantValue(input string, pos int) string {
 	}
 }
 
-type sqlServerRoutineSemicolonMode int
-
-const (
-	sqlServerRoutineStopAtTopLevelSemicolon sqlServerRoutineSemicolonMode = iota
-	sqlServerRoutineKeepTopLevelSemicolon
-)
-
 // Raw collects the permissive PROC form, stopping at a top-level terminator.
 func Raw(p routineext.Cursor, start int) (string, error) {
-	return collect(p, start, sqlServerRoutineStopAtTopLevelSemicolon)
+	return collectFunction(p, start)
 }
 
 // ModuleBody collects a module body that starts at start, as a procedure's is
-// collected: a semicolon outside a block is a line of the body, and the body
-// ends at the END that closes its last open block, at a GO batch separator,
-// or at the end of the input. A trigger's body is read this way, so a trigger
-// and a procedure in one document end alike.
+// collected: it runs to a GO line, a declared delimiter or the end of the
+// input, and ends sooner only where [collectModule] tells. A trigger's body is
+// read this way, so a trigger and a procedure in one document end alike.
 func ModuleBody(p routineext.Cursor, start int) (string, error) {
-	return collect(p, start, sqlServerRoutineKeepTopLevelSemicolon)
+	return collectModule(p, start, false)
 }
 
 type syntax struct{}

@@ -267,6 +267,13 @@ type Columns struct {
 	// for upper and lower, and MariaDB reports a default calling upper as
 	// ucase.
 	FunctionAliases map[string]string `json:"function_aliases,omitempty"`
+	// StoredDefaultFunctions maps, in lower case, a function a default may
+	// declare without parentheses to what the server stores in its place:
+	// SQL Server stores current_user as user_name(), and CockroachDB stores
+	// current_role as current_user(). A declared expression default that is
+	// one of these words compares as the stored spelling, so it is no change
+	// on every run.
+	StoredDefaultFunctions map[string]string `json:"stored_default_functions,omitempty"`
 }
 
 // CollationNames states the collation names a server stores under another
@@ -403,6 +410,20 @@ func (d Dialect) validateFunctionAliases() error {
 	return nil
 }
 
+// validateStoredDefaultFunctions refuses a word or a stored spelling that is
+// empty or not lower case. The words are read in order, so the first refused
+// one is the same on every run.
+func (d Dialect) validateStoredDefaultFunctions() error {
+	for _, word := range slices.Sorted(maps.Keys(d.Columns.StoredDefaultFunctions)) {
+		stored := d.Columns.StoredDefaultFunctions[word]
+		if word == "" || stored == "" || word != strings.ToLower(word) || stored != strings.ToLower(stored) {
+			return fmt.Errorf("%w: dialect %q: stored default function %q for %q is not two lower-case spellings",
+				ErrInvalidDescriptor, d.Name, stored, word)
+		}
+	}
+	return nil
+}
+
 // validateNames checks the enumerated values of the schema-file reading
 // fields.
 func (d Dialect) validateNames() error {
@@ -422,6 +443,9 @@ func (d Dialect) validateNames() error {
 		return err
 	}
 	if err := d.validateFunctionAliases(); err != nil {
+		return err
+	}
+	if err := d.validateStoredDefaultFunctions(); err != nil {
 		return err
 	}
 	if d.IndexNaming.MaxBytes < 0 {

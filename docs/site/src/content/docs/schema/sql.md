@@ -85,6 +85,16 @@ not represent them.
 
 See [PostgreSQL defaults](../../databases/postgresql/#how-a-declaration-is-compared-with-what-the-server-stored).
 
+A `DELIMITER` line changes what ends a statement, as in the `mysql` client, in
+a schema file and in a migration alike. It is read only between statements: at
+the start of the file, or after the terminator of the statement before it, with
+nothing but white space and comments in between. Inside an open statement, a
+line that starts with `delimiter` is part of that statement, so a column named
+`delimiter` on a line of its own, or the `DELIMITER ','` option of a `COPY`,
+stays where it is. A `GO` line on SQL Server and a `/` line on Oracle end the
+statement before them too. Under a declared delimiter, a semicolon does not:
+write the delimiter before the next `DELIMITER` line.
+
 ## Render it
 
 ```bash
@@ -134,10 +144,11 @@ UPDATE t SET a = a WHERE 1 = 0;
 GO
 ```
 
-The body runs to the end of its batch: to `GO`, to the `END` that closes a
-`BEGIN ... END` body, or to the end of the file. `FOR` is read as `AFTER`, and
-`CREATE OR ALTER TRIGGER` replaces a trigger. A header clause that Ptah does
-not model is refused by name. See
+The body runs to the end of its batch, to `GO` or to the end of the file,
+whatever `BEGIN ... END` blocks it holds. A body that is one block also ends at
+its `END` where the next object follows without `GO`. `FOR` is read as
+`AFTER`, and `CREATE OR ALTER TRIGGER` replaces a trigger. A header clause that
+Ptah does not model is refused by name. See
 [SQL Server triggers](../../databases/sqlserver/#triggers).
 
 ## A schema on a trigger's name
@@ -718,6 +729,28 @@ CockroachDB and YugabyteDB, the reader keeps the sequence as a sequence the
 column owns, and a plan against a database that holds it does not create it
 again.
 
+`serial` is shorthand, and `ALTER TABLE` changes what it built. The reader
+applies `ALTER COLUMN` to a `serial` column as the server does:
+
+```sql
+CREATE TABLE orders (id serial PRIMARY KEY);
+ALTER TABLE orders ALTER COLUMN id TYPE bigint;
+```
+
+The column is `bigint` and still draws from `orders_id_seq`, which stays an
+`integer` sequence and ends at 2147483647. `DROP DEFAULT`, `SET DEFAULT` and
+`DROP NOT NULL` likewise leave the sequence owned by the column, and after
+`DROP DEFAULT` the column can take an identity. A column renamed by `RENAME
+COLUMN` keeps the sequence it was built with. On CockroachDB, a `serial`
+column is an `INT8` with `DEFAULT unique_rowid()`, and the statements change
+that column. A read with no dialect refuses these statements on a `serial`
+column, because what the column keeps depends on the database.
+
+`ALTER COLUMN ... TYPE serial`, or another serial type, is refused on
+PostgreSQL and YugabyteDB, as the server answers `type "serial" does not
+exist`. CockroachDB reads it as the integer type, with no default, and so does
+the reader.
+
 `CREATE SEQUENCE ... OWNED BY` names the owner as `ALTER SEQUENCE ... OWNED BY`
 does: `table.column`, or `schema.table.column` where the schema is the
 sequence's own. Either form reads as the column a read of the database
@@ -917,7 +950,7 @@ nothing, and `CREATE DATABASE` declares nothing, so a script that creates a
 database and then selects it reads. Names are compared without regard to case.
 Write the objects of each database in a file of its own. A statement the
 reader steps over, such as `SET ANSI_NULLS ON`, ends at the `GO` line of its
-batch.
+batch; see [Where a SQL Server statement ends](#where-a-sql-server-statement-ends).
 
 A SQL Server table, view, index or trigger name may carry its database, as
 `app.dbo.t` and `app..t` do, the second in the default schema. The database
@@ -932,6 +965,43 @@ database changes nothing, and an object a `USE` places in another database is
 refused when the plan is made, as an object written `other.t` is. On MySQL and
 MariaDB, `USE` selects the database of the names after it; see
 [MySQL](../../databases/mysql/).
+
+## A table created from a query
+
+A schema file declares each table with its columns. A statement that creates a
+table from a query is refused, because Ptah does not run the query and so
+cannot know the columns it returns:
+
+- `SELECT ... INTO d FROM c` on PostgreSQL, CockroachDB, YugabyteDB and SQL
+  Server, after a `WITH` clause too, and `SELECT a INTO UNLOGGED d`;
+- `CREATE TABLE d AS SELECT ...`, also when the query is in parentheses or
+  starts with `WITH`, `TABLE` or `VALUES`, and when the statement lists some
+  columns beside the query;
+- on MySQL and MariaDB, the forms without `AS`, such as
+  `CREATE TABLE d SELECT ...` and `CREATE TABLE d (SELECT ...)`.
+
+```text
+schema.sql:2:10: unsupported feature: SELECT ... INTO d takes the columns of d from a query, so a schema file cannot declare them; write the columns of d out in a CREATE TABLE
+schema.sql:2:1: unsupported feature: CREATE TABLE d takes the columns of d from a query, so a schema file cannot declare them; write the columns of d out in a CREATE TABLE
+```
+
+A `SELECT` that creates no table in the schema is stepped over: a plain query,
+`INSERT INTO ... SELECT`, `SELECT ... INTO` a temporary table, such as
+`INTO TEMP d` or `INTO #d`, and on MySQL, MariaDB and Oracle
+`SELECT ... INTO` a variable or a file. `CREATE TABLE IF NOT EXISTS d AS
+SELECT ...` of a table the file already declares is skipped, as the server
+skips it. Migration files may hold all of these statements; the refusal is
+about a schema file alone.
+
+## Where a SQL Server statement ends
+
+T-SQL needs no semicolon between statements. A statement in a SQL Server
+schema file ends at a semicolon or at a `GO` line. A statement Ptah steps over,
+a filtered index condition, a column default and a view body also end where the
+next `CREATE`, `ALTER`, `DROP`, `GRANT`, `REVOKE` or `DENY` statement or
+`sp_addextendedproperty` call begins, so `SET NOCOUNT ON` followed by
+`CREATE TABLE` on the next line declares the table. A procedure, function or
+trigger body runs to the end of its batch, as the server reads it.
 
 ## API export metadata
 
@@ -955,6 +1025,40 @@ and `DEFAULT 'a\'b'` is an unterminated string — PostgreSQL 18 answers
 `unterminated bit string literal`. Read with `--dialect postgres`, Ptah refuses
 it too. Read with `--dialect mysql`, where a backslash escapes, the same bytes
 are a valid default.
+
+**A column default that is one word is read as the engine reads it.** A
+function the engine calls without parentheses is kept as an expression, in any
+letter case:
+
+| Dialect | Words kept as expressions, beside `NULL` and the current-time keywords |
+| --- | --- |
+| `postgres` | `CURRENT_USER`, `SESSION_USER`, `CURRENT_ROLE`, `USER`, `CURRENT_SCHEMA`, `CURRENT_CATALOG`, `SYSTEM_USER` |
+| `cockroachdb`, `yugabytedb` | the same, without `SYSTEM_USER` |
+| `sqlserver` | `CURRENT_USER`, `SESSION_USER`, `SYSTEM_USER`, `USER`, `CURRENT_DATE` |
+| `mysql` | `LOCALTIME`, `LOCALTIMESTAMP` |
+| `mariadb`, `clickhouse` | every word, since the server reads a column or a function name |
+
+The comparison matches a word with the spelling the server stores, such as
+SQL Server's `user_name()` for `CURRENT_USER`, so a second apply plans
+nothing. `TRUE`, `FALSE` and numbers are values. SQLite stores any other word
+as a string, and Ptah writes it as one. PostgreSQL, CockroachDB, YugabyteDB,
+MySQL, SQL Server and Oracle refuse such a word, and so does Ptah:
+
+```text
+schema.sql:1:44: expected default value: DEFAULT nonsense is a bare word, not a string: write DEFAULT 'nonsense' for the string; PostgreSQL reads it as a column reference and answers cannot use column reference in DEFAULT expression
+```
+
+Write `'nonsense'` where the string is meant. A file read with no dialect
+keeps `CURRENT_USER`, `SESSION_USER`, `SYSTEM_USER`, `CURRENT_ROLE`, `USER`,
+`CURRENT_SCHEMA` and `CURRENT_CATALOG` as expressions.
+
+**A quoted name follows the same rules.** SQLite reads `DEFAULT "new"`,
+`` DEFAULT `new` `` and `DEFAULT [new]` as the string `'new'`, and
+`DEFAULT ""` as the empty string, in a schema file and in the database, so
+Ptah writes each as a single-quoted string. MariaDB and ClickHouse read a
+quoted name as a column. MySQL and MariaDB read `"new"` as a string.
+PostgreSQL, CockroachDB, YugabyteDB, SQL Server, Oracle, and MySQL with
+backticks refuse the name, and so does Ptah.
 
 **A column default with an operator is read as the engine reads it.**
 PostgreSQL, CockroachDB, YugabyteDB, SQL Server, Oracle and ClickHouse take
@@ -1085,6 +1189,13 @@ MariaDB compare column names without case. A MySQL table name follows the
 server's `lower_case_table_names`, which a schema file does not carry, so a
 spelling reaches a table that matches it exactly, or else the one table that
 differs from it only in case. A read with no dialect compares exactly.
+
+A `PRIMARY KEY`, `UNIQUE`, foreign key or index names its columns by the same
+rule, and each is read with the spelling its column is declared in. So MySQL and
+MariaDB take `PRIMARY KEY (ID)` over a column `id`, and so does the reader. A
+primary key, `UNIQUE` or foreign key that names a column the table does not
+declare is refused, with the column it names. An expression in a primary key is
+refused too, except on ClickHouse, whose key is a list of expressions.
 
 **A name past the limit is cut where the server cuts it.** PostgreSQL and
 YugabyteDB keep the first 63 bytes of a longer name, quoted or not, ending on a
@@ -1387,6 +1498,29 @@ CREATE TABLE "pets" (
 
   ```text
   schema.sql:1:42: unexpected NO after a table element: expected ',' or ')'
+  ```
+- A `LIKE` clause, which copies the columns of another table, is refused.
+  PostgreSQL writes it in the column list, `CREATE TABLE a (LIKE b)`, and MySQL
+  and MariaDB take `CREATE TABLE a LIKE b` as well. Write the columns out in
+  the file:
+
+  ```text
+  schema.sql:2:17: unsupported feature: LIKE, which copies the columns of
+  another table: write the columns out, or quote the name of a column called like
+  ```
+
+  An unquoted `LIKE` is refused wherever a column definition starts, `ADD` and
+  `MODIFY` included, because the server reserves the word. Quote the name of a
+  column called like. SQLite and ClickHouse do not reserve it, so there
+  `CREATE TABLE a (LIKE b)` declares a column named `LIKE` of type `b`.
+- A parenthesis or bracket that its statement does not close is refused where
+  it opens: a type's parameters, a `CHECK`, a generated or default expression,
+  an index's column list, a table clause and the like. A group ends with its
+  statement, at a semicolon or on SQL Server at `GO`, so a missing `)` cannot
+  take the statements after it:
+
+  ```text
+  schema.sql:2:35: expected column type: unterminated type parameter list
   ```
 - An index on a view is refused where the server indexes no view: SQLite,
   PostgreSQL, YugabyteDB, CockroachDB, MySQL, MariaDB and Oracle. SQL Server

@@ -568,7 +568,7 @@ func renderKeyDeferral(constraint *ast.ConstraintNode) string {
 func renderIndexParts(parts []ast.IndexPart) []string {
 	rendered := make([]string, 0, len(parts))
 	for _, part := range parts {
-		spec := escapeQualifiedIdentifier(part.Reference())
+		spec := escapeIdentifier(part.Name)
 		if part.Expr != "" {
 			spec = part.Expr
 		}
@@ -715,14 +715,11 @@ func escapeIdentifierList(identifiers []string) []string {
 	return escaped
 }
 
+// unquoteIdentifier removes the double quotes of a spelled name. A backtick is
+// an ordinary character of an Oracle name and stays.
 func unquoteIdentifier(identifier string) string {
-	if len(identifier) >= 2 {
-		switch {
-		case identifier[0] == '"' && identifier[len(identifier)-1] == '"':
-			return strings.ReplaceAll(identifier[1:len(identifier)-1], `""`, `"`)
-		case identifier[0] == '`' && identifier[len(identifier)-1] == '`':
-			return strings.ReplaceAll(identifier[1:len(identifier)-1], "``", "`")
-		}
+	if quotedOnce(identifier) {
+		return strings.ReplaceAll(identifier[1:len(identifier)-1], `""`, `"`)
 	}
 	return identifier
 }

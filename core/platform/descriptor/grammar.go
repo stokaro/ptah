@@ -67,9 +67,29 @@ type ColumnGrammar struct {
 	// NiladicFunctions names the functions, beside the current-time
 	// keywords, that a default calls without parentheses, in upper case:
 	// Oracle's SYSDATE, SYSTIMESTAMP, USER and UID, among others. A default
-	// of one is kept as the expression written. Without its name, the word
-	// is read as a literal value, which a renderer writes as a string.
+	// of one is kept as the expression written. A word not named here is read
+	// as BareWordRefusal and BareWordExpressions say.
 	NiladicFunctions []string `json:"niladic_functions,omitempty"`
+	// BareWordRefusal says why a default that is one word alone, such as
+	// DEFAULT abc, is refused: the word is no boolean, no NULL, no
+	// current-time keyword and no function of NiladicFunctions. The parser
+	// names the quoted string before the sentence. It is set for an engine
+	// that answers an error to the word, such as PostgreSQL, which reads it as
+	// a column reference. With it empty and BareWordExpressions false, the
+	// word is a value, which a renderer writes as the string 'abc', as SQLite
+	// stores it.
+	BareWordRefusal string `json:"bare_word_refusal,omitempty"`
+	// BareWordExpressions reports that such a word is an expression, a column
+	// or a function name, as MariaDB and ClickHouse read DEFAULT b. A default
+	// of one is kept as written. It cannot be set with BareWordRefusal.
+	BareWordExpressions bool `json:"bare_word_expressions,omitempty"`
+	// QuotedNameStrings reports that a default that is a quoted name alone,
+	// "x", `x` or [x], is the string x, as SQLite reads DEFAULT "new". Without
+	// it, such a default follows the bare word rules: BareWordRefusal refuses
+	// it, and BareWordExpressions keeps it as written. It cannot be set with
+	// either. A dialect that reads a double-quoted token as a string, as the
+	// MySQL family does, has no quoted name there.
+	QuotedNameStrings bool `json:"quoted_name_strings,omitempty"`
 	// RelativeTimeLiterals names, in upper case, the date and time input
 	// strings the engine reads as a moment relative to when it reads them,
 	// such as PostgreSQL's 'now' and 'today'. The engine reads a default
@@ -141,6 +161,12 @@ type ColumnGrammar struct {
 	// column whose type arguments all name columns of its table is refused as
 	// an index or constraint whose keyword is misspelled.
 	TypeArgumentsAreTypes bool `json:"type_arguments_are_types,omitempty"`
+	// LikeNamesColumn reports that LIKE is not reserved, so an unquoted LIKE
+	// where a column name is read names a column, as SQLite and ClickHouse
+	// read it. Without it the word is refused there: the engine reserves it,
+	// and `LIKE b` in a column list copies the columns of the table b, which
+	// the parser does not read.
+	LikeNamesColumn bool `json:"like_names_column,omitempty"`
 	// StoredStringDefaults reports that a string default is read as the one
 	// spelling the server stores whichever constant the file wrote, so that
 	// `$$x$$` and `E'x'` are the default 'x'. Without it a string default is
@@ -657,6 +683,13 @@ type StatementGrammar struct {
 	// as a cache of 0, which is what such an engine's catalog reports for it.
 	// Without it NOCACHE is refused.
 	SequenceNoCache bool `json:"sequence_no_cache,omitempty"`
+	// SelectIntoVariables reports that SELECT ... INTO writes to variables
+	// and files alone and creates no table, as on MySQL and Oracle. Without
+	// it the statement creates the table it names.
+	SelectIntoVariables bool `json:"select_into_variables,omitempty"`
+	// TableQueryWithoutAs reports that CREATE TABLE takes a query without AS
+	// before it, in parentheses or after IGNORE or REPLACE, as MySQL does.
+	TableQueryWithoutAs bool `json:"table_query_without_as,omitempty"`
 }
 
 // StatementForms states the statements the parser reads as the engine writes them,
@@ -947,8 +980,8 @@ func (d Dialect) validateGrammar() error {
 }
 
 // validateColumnGrammar checks the niladic function names, the computed
-// kinds, the relative time literals, the unread clauses and the column
-// constraint kinds.
+// kinds, the relative time literals, the unread clauses, the column
+// constraint kinds and the bare word rules.
 func validateColumnGrammar(grammar Grammar) error {
 	if err := validateFunctionNames("niladic function", grammar.Columns.NiladicFunctions); err != nil {
 		return err
@@ -988,6 +1021,19 @@ func validateColumnGrammar(grammar Grammar) error {
 		return errors.New("empty call functions and an empty call refusal are set together")
 	case grammar.Columns.DefaultPredicates.readsSome() && grammar.Columns.DefaultPredicates.Refusal == "":
 		return errors.New("default predicates that name the forms read need a refusal of the others")
+	default:
+		return validateLoneNameRules(grammar.Columns)
+	}
+}
+
+// validateLoneNameRules checks that the rules for a default that is a bare word
+// or a quoted name alone do not contradict each other.
+func validateLoneNameRules(columns ColumnGrammar) error {
+	switch {
+	case columns.BareWordExpressions && columns.BareWordRefusal != "":
+		return errors.New("a bare word cannot be both an expression and refused")
+	case columns.QuotedNameStrings && (columns.BareWordExpressions || columns.BareWordRefusal != ""):
+		return errors.New("a quoted name is a string only where a bare word is one")
 	default:
 		return nil
 	}

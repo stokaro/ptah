@@ -122,6 +122,33 @@ func TestGrants_ColumnSequencePlansUnderTheDatabaseName(t *testing.T) {
 	})
 }
 
+// TestGrants_ColumnSequenceDeclaredOnItsOwn compares a column whose sequence
+// the desired schema declares on its own, as a pg_dump writes a serial column
+// and ALTER COLUMN TYPE leaves one, against a database whose column owns the
+// sequence. A grant on it is the same grant on both sides (stokaro/ptah#7687).
+func TestGrants_ColumnSequenceDeclaredOnItsOwn(t *testing.T) {
+	c := qt.New(t)
+	database := &catalog.Database{
+		Tables: []catalog.Table{{Name: "t", Columns: []catalog.Column{
+			{Name: "id", DataType: "bigint", OwnedSequence: "t_id_seq"},
+		}}},
+		Grants: []catalog.Grant{{Role: "app", Privilege: "USAGE", ObjectType: "SEQUENCE", ObjectName: "t_id_seq"}},
+	}
+	desired := &schemamodel.Database{
+		Tables:    []schemamodel.Table{{StructName: "T", Name: "t"}},
+		Fields:    []schemamodel.Field{{StructName: "T", Name: "id", Type: "bigint", DefaultExpr: "nextval('t_id_seq'::regclass)"}},
+		Sequences: []schemamodel.Sequence{{Name: "t_id_seq", AsType: "integer", OwnedBy: "t.id"}},
+		Roles:     []schemamodel.Role{{Name: "app"}},
+		Grants:    []schemamodel.Grant{{Role: "app", Privileges: []string{"USAGE"}, OnSequence: "t_id_seq"}},
+	}
+	diff := &difftypes.SchemaDiff{}
+
+	compare.GrantsWithSemantics(desired, database, diff, postgresSemantics())
+
+	c.Assert(diff.GrantsAdded, qt.HasLen, 0)
+	c.Assert(diff.GrantsRemoved, qt.HasLen, 0)
+}
+
 // TestGrants_StandaloneSequenceKeepsItsName compares a grant on a sequence no
 // column owns. It is keyed by its name as before: a grant on the sequence a
 // column would have owned under that name is not this one.

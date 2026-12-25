@@ -20,8 +20,9 @@ func parseNiladicDefault(dialect, column string) (*ast.StatementList, error) {
 // A function a default calls without parentheses is kept as the expression
 // written, where the dialect's descriptor names it. Read as a value, Oracle's
 // SYSDATE would render as the string 'SYSDATE'. A precision is an argument,
-// not an empty list, and Oracle calls SESSIONTIMEZONE() as well. PostgreSQL names no such function, so SYSDATE is a word,
-// and CockroachDB calls current_date() with parentheses.
+// not an empty list, and Oracle calls SESSIONTIMEZONE() as well. SQLite names
+// no such function, so SYSDATE is a word there, and CockroachDB calls
+// current_date() with parentheses.
 func TestParse_NiladicDefault_HappyPath(t *testing.T) {
 	rows := []struct {
 		name, dialect, column string
@@ -67,7 +68,7 @@ func TestParse_NiladicDefault_HappyPath(t *testing.T) {
 			name: "PostgreSQL, a call in parentheses", dialect: "postgres",
 			column: "a date DEFAULT (CURRENT_DATE())", wantExpression: "(CURRENT_DATE())",
 		},
-		{name: "PostgreSQL, SYSDATE", dialect: "postgres", column: "a text DEFAULT SYSDATE", wantValue: "SYSDATE"},
+		{name: "SQLite, SYSDATE", dialect: "sqlite", column: "a text DEFAULT SYSDATE", wantValue: "SYSDATE"},
 		{
 			name: "CockroachDB, current_date()", dialect: "cockroachdb",
 			column: "a date DEFAULT current_date()", wantExpression: "current_date()",

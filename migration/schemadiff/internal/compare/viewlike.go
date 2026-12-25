@@ -509,20 +509,17 @@ func findViewLikeRow[C any](
 // Two fields need a rule rather than a copy. The name is one: schemamodel.View
 // has no Schema, because a declared schema is folded into the name, so the
 // qualified spelling goes in Name -- which is what the name list held. A view
-// the reader gave no schema keeps its bare name, because that is what the name
-// list held for one.
+// the reader gave no schema is qualified too: written as its bare name, a name
+// holding a quote or a dot would be read back as another one
+// (stokaro/ptah#7752).
 //
 // The check option is the other. The catalog reports a word and the model has
 // two bools, and the rules are sqlutil.CheckOptionRequestsCheck and
 // sqlutil.CheckOptionIsLocal, shared with the conversion path rather than
 // spelled a second time here.
 func viewFromCatalog(reported catalog.View, dialect string) schemamodel.View {
-	name := spelledQualifiedName(reported.Schema, reported.Name, dialect)
-	if reported.Schema == "" {
-		name = reported.Name
-	}
 	return schemamodel.View{
-		Name:       name,
+		Name:       spelledQualifiedName(reported.Schema, reported.Name, dialect),
 		Body:       reported.Body,
 		WithCheck:  sqlutil.CheckOptionRequestsCheck(reported.CheckOption),
 		LocalCheck: sqlutil.CheckOptionIsLocal(reported.CheckOption),

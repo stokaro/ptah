@@ -57,7 +57,7 @@ func (p *Parser) parseCreateSequence() (*ast.CreateSequenceNode, error) {
 func (p *Parser) parseSequenceOptions(sequence *ast.CreateSequenceNode) error {
 	for {
 		p.skipWhitespace()
-		if p.isAtEnd() || p.current.Type == lexer.TokenSemicolon {
+		if p.atStatementEnd() {
 			return nil
 		}
 		if p.current.Type != lexer.TokenIdentifier {
@@ -241,7 +241,7 @@ func (p *Parser) parseCreateRoleIfNotExists() error {
 func (p *Parser) parseRoleOptions(role *ast.CreateRoleNode) error {
 	for {
 		p.skipWhitespace()
-		if p.isAtEnd() || p.current.Type == lexer.TokenSemicolon {
+		if p.atStatementEnd() {
 			return nil
 		}
 		if p.current.Type != lexer.TokenIdentifier {
