@@ -177,6 +177,20 @@ func TestLiquibaseTyped_RendersEachChangeType_HappyPath(t *testing.T) {
 			wantDown: `ALTER TABLE "app"."t2" RENAME TO "t";`,
 		},
 		{
+			name:     "renameTable where a schema is a database",
+			dialect:  "mysql",
+			changes:  `<renameTable oldTableName="t" newTableName="t2" schemaName="app"/>`,
+			wantUp:   "ALTER TABLE `app`.`t` RENAME TO `app`.`t2`;",
+			wantDown: "ALTER TABLE `app`.`t2` RENAME TO `app`.`t`;",
+		},
+		{
+			name:     "renameTable without a schema where a schema is a database",
+			dialect:  "mysql",
+			changes:  `<renameTable oldTableName="t" newTableName="t2"/>`,
+			wantUp:   "ALTER TABLE `t` RENAME TO `t2`;",
+			wantDown: "ALTER TABLE `t2` RENAME TO `t`;",
+		},
+		{
 			name:    "addColumn",
 			dialect: "postgres",
 			changes: `<addColumn tableName="t"><column name="flag" type="boolean" defaultValueBoolean="false">` +

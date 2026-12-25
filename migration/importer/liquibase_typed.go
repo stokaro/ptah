@@ -305,21 +305,32 @@ func (c *liquibaseConverter) renameTable(change liquibaseChange) (liquibaseConve
 		return liquibaseConverted{}, err
 	}
 	schema := change.attrs["schemaName"]
-	up, err := c.render(&ast.AlterTableNode{
-		Name:       liquibaseQualify(schema, oldName),
-		Operations: []ast.AlterOperation{&ast.RenameTableOperation{NewName: newName}},
-	})
+	up, err := c.render(liquibaseTableRename(c.dialect, schema, oldName, newName))
 	if err != nil {
 		return liquibaseConverted{}, err
 	}
-	down, err := c.render(&ast.AlterTableNode{
-		Name:       liquibaseQualify(schema, newName),
-		Operations: []ast.AlterOperation{&ast.RenameTableOperation{NewName: oldName}},
-	})
+	down, err := c.render(liquibaseTableRename(c.dialect, schema, newName, oldName))
 	if err != nil {
 		return liquibaseConverted{}, err
 	}
 	return liquibaseConverted{up: up, down: down, reversible: true}, nil
+}
+
+// liquibaseTableRename renames a table that stays in its schema.
+//
+// Where a schema is a database, as on MySQL, the server puts a bare new name
+// into the database the session uses, which moves the table out of the one the
+// changelog names. The new name carries the schema there. PostgreSQL and SQL
+// Server keep the table in its schema and take a bare name only.
+func liquibaseTableRename(dialect, schema, from, to string) *ast.AlterTableNode {
+	target := to
+	if described, _ := platform.Lookup(dialect); described.SchemaIsDatabase {
+		target = liquibaseQualify(schema, to)
+	}
+	return &ast.AlterTableNode{
+		Name:       liquibaseQualify(schema, from),
+		Operations: []ast.AlterOperation{&ast.RenameTableOperation{NewName: target}},
+	}
 }
 
 // ----------------------------------------------------------------- columns
