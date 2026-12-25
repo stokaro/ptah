@@ -7,6 +7,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/difftypes"
 	"ptah.run/engine/builtin"
 	"ptah.run/migration/safety"
 )
@@ -73,6 +74,91 @@ func TestAssess_ACharsetConversion(t *testing.T) {
 	c.Assert(got[0].Severity, qt.Equals, safety.Destructive)
 	c.Assert(got[0].Reason, qt.Equals, "the column's character set changes from utf8mb4 to latin1: the server converts every value, "+
 		"and the statement fails on a character latin1 cannot hold, or loses it where the session is not strict")
+}
+
+// TestAssess_ALosslessCharsetConversionIsWarning rates a change of a column's
+// character set to one that holds every character of the old set as a
+// warning, in the plan and in the drift report: the conversion keeps every
+// value, and the collation it carries is the only risk left.
+func TestAssess_ALosslessCharsetConversionIsWarning(t *testing.T) {
+	tests := []struct {
+		name     string
+		from, to string
+	}{
+		{name: "utf8mb3 to utf8mb4", from: "utf8mb3", to: "utf8mb4"},
+		{name: "ascii to utf8mb3", from: "ascii", to: "utf8mb3"},
+		{name: "ascii to utf8mb4", from: "ascii", to: "utf8mb4"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			column := ast.NewColumn("c", "varchar(50)")
+			column.Nullable = true
+
+			got := safety.Assess([]ast.Node{modifyColumn(&ast.ModifyColumnOperation{
+				Column: column, Changed: ast.ColumnProperties{Collation: true}, HasChanged: true,
+				PreviousCharset: test.from, Charset: test.to,
+			})})
+
+			c.Assert(got, qt.HasLen, 1)
+			c.Assert(got[0].Severity, qt.Equals, safety.Warning)
+			c.Assert(got[0].Reason, qt.Equals, collationChangeReason)
+
+			findings := safety.ClassifySchemaDiff(&difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
+				ColumnsModified: []difftypes.ColumnDiff{{
+					Changes:       map[string]string{"collation": "utf8mb3_general_ci -> utf8mb4_general_ci"},
+					CharsetChange: &difftypes.CharsetChange{Current: test.from, Desired: test.to},
+				}},
+			}}})
+			for _, finding := range findings {
+				c.Assert(finding.Category, qt.Not(qt.Equals), "column_charsets_converted")
+			}
+		})
+	}
+}
+
+// TestAssess_ACharsetConversionThatLosesCharacters is the control: a change
+// whose target cannot hold every value of the source stays destructive in
+// the plan and in the drift report. latin1 is excluded from the lossless
+// pairs because its characters take up to two bytes in utf8mb4.
+func TestAssess_ACharsetConversionThatLosesCharacters(t *testing.T) {
+	tests := []struct {
+		name     string
+		from, to string
+	}{
+		{name: "latin1 to utf8mb4", from: "latin1", to: "utf8mb4"},
+		{name: "utf8mb4 to utf8mb3", from: "utf8mb4", to: "utf8mb3"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			column := ast.NewColumn("c", "varchar(50)")
+			column.Nullable = true
+
+			got := safety.Assess([]ast.Node{modifyColumn(&ast.ModifyColumnOperation{
+				Column: column, Changed: ast.ColumnProperties{Collation: true}, HasChanged: true,
+				PreviousCharset: test.from, Charset: test.to,
+			})})
+
+			c.Assert(got, qt.HasLen, 1)
+			c.Assert(got[0].Severity, qt.Equals, safety.Destructive)
+
+			findings := safety.ClassifySchemaDiff(&difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
+				ColumnsModified: []difftypes.ColumnDiff{{
+					Changes:       map[string]string{"collation": "latin1_swedish_ci -> utf8mb4_general_ci"},
+					CharsetChange: &difftypes.CharsetChange{Current: test.from, Desired: test.to},
+				}},
+			}}})
+			var converted []safety.Finding
+			for _, finding := range findings {
+				if finding.Category == "column_charsets_converted" {
+					converted = append(converted, finding)
+				}
+			}
+			c.Assert(converted, qt.HasLen, 1)
+			c.Assert(converted[0].Severity, qt.Equals, safety.Destructive)
+		})
+	}
 }
 
 // TestAssessSQL_AStatementThatSetsACollation rates a statement by its words
