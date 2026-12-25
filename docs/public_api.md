@@ -4767,6 +4767,12 @@ applied version alone whether a run has work to do: a revision a failed
 rollback left is not applied, so the version reads as already rolled back over
 it.
 
+`Migrator.MigrateTo`, `MigrateDownTo` and `MigrateDownToWithPreflight` refuse a
+negative target. `MigrateTo` also refuses a target above the current version
+that no migration carries, as `MigrateUpWithOptions` does. `MigrateDownTo`
+takes such a version as a boundary, and stops at the newest applied migration
+at or below it.
+
 Programmatic migrations use `Migration.UpTxMode` and `Migration.DownTxMode`
 with `migrationfile.FileTxModeUnspecified`, `migrationfile.FileTxModeFile`, or
 `migrationfile.FileTxModeNone`. `migrationfile.ParseUp` gives tools the

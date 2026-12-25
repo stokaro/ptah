@@ -2317,11 +2317,20 @@ func (m *Migrator) MigrateUpWithOptions(ctx context.Context, opts MigrateUpOptio
 }
 
 func validateMigrateUpOptions(opts MigrateUpOptions) error {
-	if opts.TargetVersion < 0 {
-		return fmt.Errorf("target version must be greater than or equal to zero")
+	if err := validateTargetVersion(opts.TargetVersion); err != nil {
+		return err
 	}
 	if opts.TargetVersion > 0 && opts.Amount > 0 {
 		return fmt.Errorf("target version and amount cannot both be set")
+	}
+	return nil
+}
+
+// validateTargetVersion refuses a version no migration can have. A caller
+// that spells "unset" as -1 would otherwise roll back every migration.
+func validateTargetVersion(version int64) error {
+	if version < 0 {
+		return fmt.Errorf("target version must be greater than or equal to zero")
 	}
 	return nil
 }
@@ -2694,14 +2703,28 @@ func (m *Migrator) migrateDownLocked(ctx context.Context) error {
 	return m.migrateDownToLocked(ctx, targetVersion, nil)
 }
 
-// MigrateDownTo migrates the database down to the specified target version
+// MigrateDownTo rolls back every applied migration above targetVersion, newest
+// first. It never applies one: a target at or above the newest applied
+// version changes nothing and returns nil.
+//
+// A target of 0 rolls back every applied migration. A target no migration
+// carries is a boundary all the same: over the versions 1, 2 and 10, a target
+// of 5 rolls back 10 and ends at version 2. A negative target is refused
+// before anything changes.
+//
+// A target below an applied checkpoint, except 0, is refused with a
+// [*CheckpointRollbackError].
 func (m *Migrator) MigrateDownTo(ctx context.Context, targetVersion int64) error {
 	return m.MigrateDownToWithPreflight(ctx, targetVersion, nil)
 }
 
-// MigrateDownToWithPreflight migrates down after running hook inside the
-// migration advisory lock. A nil hook is equivalent to [Migrator.MigrateDownTo].
+// MigrateDownToWithPreflight is [Migrator.MigrateDownTo] that runs hook inside
+// the migration advisory lock, before the first statement. A nil hook is
+// equivalent to [Migrator.MigrateDownTo].
 func (m *Migrator) MigrateDownToWithPreflight(ctx context.Context, targetVersion int64, hook PreMigrationHook) (err error) {
+	if err := validateTargetVersion(targetVersion); err != nil {
+		return err
+	}
 	observer := m.migrationObserver()
 	ctx, span := observer.StartSpan(ctx, "ptah.migrate.down", append(m.operationAttributes(MigrationDirectionDown),
 		m.VersionAttribute("migration.requested_target_version", targetVersion))...)
@@ -2812,8 +2835,22 @@ func (m *Migrator) migrateDownToLocked(ctx context.Context, targetVersion int64,
 	return nil
 }
 
-// MigrateTo migrates the database to a specific version (up or down)
+// MigrateTo migrates the database to targetVersion, up or down, and changes
+// nothing when the database is at that version.
+//
+// The target has to name a state the call can reach. Above the current
+// version it is a migration the provider holds, as
+// [Migrator.MigrateUpWithOptions] requires of a target version. Below it, it
+// is an applied migration, or 0, which rolls back every applied migration as
+// [Migrator.MigrateDownTo] does. Any other target is refused before anything
+// changes, a negative one included.
+//
+// A provider with repeatable migrations is refused with a
+// [*RepeatableMigrationsUnsupportedError].
 func (m *Migrator) MigrateTo(ctx context.Context, targetVersion int64) (err error) {
+	if err := validateTargetVersion(targetVersion); err != nil {
+		return err
+	}
 	observer := m.migrationObserver()
 	ctx, span := observer.StartSpan(ctx, "ptah.migrate.to", append(m.operationAttributes(""),
 		m.VersionAttribute("migration.requested_target_version", targetVersion))...)
@@ -2851,8 +2888,9 @@ func (m *Migrator) migrateToLocked(ctx context.Context, targetVersion int64) err
 	}
 
 	if targetVersion > currentVersion {
-		// Migrate up to target version
-		return m.migrateUpTo(ctx, targetVersion)
+		return m.migrateUpLocked(ctx, MigrateUpOptions{
+			TargetVersion: targetVersion, RefuseTargetVersionAlreadyPassed: true,
+		})
 	}
 
 	if targetVersion > 0 && !slices.Contains(appliedMigrations, targetVersion) {
@@ -2866,56 +2904,6 @@ func (m *Migrator) migrateToLocked(ctx context.Context, targetVersion int64) err
 // MigrationProvider returns the migration provider
 func (m *Migrator) MigrationProvider() MigrationProvider {
 	return m.migrationProvider
-}
-
-// migrateUpTo migrates the database up to a specific version
-func (m *Migrator) migrateUpTo(ctx context.Context, targetVersion int64) error {
-	revisions, err := m.GetRevisions(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get applied migrations: %w", err)
-	}
-	appliedMigrations := appliedRevisionVersions(revisions)
-	appliedMigrations = m.effectiveAppliedVersionsFromRevisions(appliedMigrations, revisions)
-	appliedIdentities := m.effectiveAppliedIdentitySetFromRevisions(appliedMigrations, revisions)
-	currentVersion := maxAppliedVersion(appliedMigrations)
-
-	migrations := m.migrationProvider.Migrations()
-	reconcileChecksums, err := m.verifyBeforeApply(ctx, migrations)
-	if err != nil {
-		return err
-	}
-	selection, err := m.migrationsToApply(migrations, appliedMigrations, appliedIdentities, targetVersion)
-	if err != nil {
-		return err
-	}
-	migrationsToApply := selection.apply
-	ctx, _, err = m.prepareMigrationInputs(ctx, migrationsToApply, MigrationDirectionUp)
-	if err != nil {
-		return err
-	}
-	if err := m.validateUpTransactionMode(ctx, migrationsToApply); err != nil {
-		return err
-	}
-	if span := rootSpanFromContext(ctx); span != nil {
-		span.SetAttributes(
-			m.VersionAttribute("migration.current_version", currentVersion),
-			m.VersionAttribute("migration.target_version", upTargetVersion(currentVersion, migrationsToApply)),
-			attr("migration.pending_count", len(migrationsToApply)),
-		)
-	}
-
-	m.logger.Info("Migrating up", "currentVersion", m.logVersion(currentVersion), "targetVersion", m.logVersion(targetVersion), "totalMigrations", len(migrations))
-	if _, err := m.applyUpMigrations(ctx, migrationsToApply); err != nil {
-		return err
-	}
-	if reconcileChecksums {
-		if err := m.reconcileAppliedMigrationChecksums(ctx, migrations); err != nil {
-			return err
-		}
-	}
-
-	m.logger.Info("Migrated successfully", "targetVersion", m.logVersion(targetVersion))
-	return nil
 }
 
 func notifyMigrationPlanObserver(ctx context.Context, observer MigrationPlanObserver, plan MigrationPlan) {
