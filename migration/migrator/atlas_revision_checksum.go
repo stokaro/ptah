@@ -2,9 +2,12 @@ package migrator
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"ptah.run/core/sqlutil"
@@ -32,10 +35,17 @@ type ownedAtlasSumContribution struct {
 // matching only one of them handles half the question:
 //
 //   - *MissingMigrationError, for the first applied revision the directory
-//     holds no file for. It is reported before any hash is compared, because
-//     there is nothing to compare;
+//     holds no file for;
 //   - *ChecksumMismatchError, for the first applied revision whose file no
 //     longer accounts for what the row recorded.
+//
+// When a history has both, the missing file is reported, except on an
+// Atlas-format history where no missing file explains the mismatch.
+// An apply may proceed over a missing file there, see
+// [Migrator.AppliesOverMissingMigration], and never over an edited one.
+// A mismatch of a file that sorts after a missing one proves nothing where the
+// directory has an atlas.sum: the recorded hash covers every file before it,
+// the missing one included.
 //
 // Any other non-nil error is a failure to ask the question rather than an
 // answer to it. The bool reports that at least one row matched a provable
@@ -73,8 +83,16 @@ func (m *Migrator) verifyAppliedMigrationChecksums(
 	}
 	// Before the mismatches: a revision with no file cannot be compared at all,
 	// so no projection explains it and reporting a hash difference elsewhere
-	// first would name the smaller problem.
+	// first would name the smaller problem. The exception is the edit a missing
+	// file cannot explain, on the one history a missing file is tolerated in.
 	if len(classified.missing) > 0 {
+		edited, err := m.mismatchBeforeMissing(migrations, revisions, classified.missing)
+		if err != nil {
+			return false, err
+		}
+		if edited != nil {
+			return false, edited
+		}
 		return false, newMissingMigrationError(classified.missing[0])
 	}
 	if len(classified.mismatches) == 0 {
@@ -84,6 +102,67 @@ func (m *Migrator) verifyAppliedMigrationChecksums(
 		return true, nil
 	}
 	return false, classified.mismatches[0]
+}
+
+// mismatchBeforeMissing returns the first mismatch no file of missing can
+// explain, or nil. It answers only on an Atlas-format history.
+//
+// The hash of an atlas.sum entry covers the file and every file that sorts
+// before it, by name. Deleting a file therefore changes the hash of each later
+// one, and leaves each earlier one alone, whose mismatch is an edit. A row
+// written over a directory with no atlas.sum holds the digest of its own file,
+// and its mismatch is an edit wherever the file sorts. These rows are
+// classified on their own, so a coherent projection of theirs still explains a
+// history whose hashes were not reconciled yet.
+//
+// The name of a missing file is not recorded. Its version is, and the name
+// begins with it, so a present file that sorts before the version sorts before
+// the file. A directory converted from another tool's layout names its files
+// otherwise, and nothing is claimed about the place of one.
+func (m *Migrator) mismatchBeforeMissing(
+	migrations []*Migration,
+	revisions, missing []MigrationRevision,
+) (*ChecksumMismatchError, error) {
+	if !m.revisionTableFormat.isAtlas() {
+		return nil, nil
+	}
+	first := missing[0].RevisionVersion()
+	for _, revision := range missing[1:] {
+		first = min(first, revision.RevisionVersion())
+	}
+	revisionsByKey := appliedRevisionsByKey(revisions)
+	var unaffected []*Migration
+	for _, migration := range migrations {
+		key, name := migration.RevisionVersion(), migration.atlasSumEntryName()
+		sortsBefore := strings.HasPrefix(name, key) && name < first
+		if sortsBefore || isFileDigest(revisionsByKey[key].Checksum) {
+			unaffected = append(unaffected, migration)
+		}
+	}
+	classified, err := m.classifyAppliedChecksums(unaffected, revisions)
+	if err != nil || len(classified.mismatches) == 0 || classified.coherentProjection {
+		return nil, err
+	}
+	return classified.mismatches[0], nil
+}
+
+// isFileDigest reports whether a stored revision hash is the digest of one
+// file, which [migrationChecksum] writes in hexadecimal, rather than an
+// atlas.sum entry, which is base64.
+func isFileDigest(stored string) bool {
+	digest, err := hex.DecodeString(stored)
+	return err == nil && len(digest) == sha256.Size
+}
+
+// atlasSumEntryName returns the name of the file whose atlas.sum entry a
+// revision of migration records, or empty when the migration has none.
+func (m *Migration) atlasSumEntryName() string {
+	for _, contribution := range m.atlasSumContributions {
+		if contribution.revisionEntry {
+			return contribution.name
+		}
+	}
+	return ""
 }
 
 // verifyBeforeApply is the applied-checksum verification as an apply asks it:
@@ -119,7 +198,9 @@ func (m *Migrator) verifyBeforeApply(ctx context.Context, migrations []*Migratio
 // gets rather than deciding again.
 //
 // Any other error is never tolerated: this reports false for a checksum
-// mismatch, for a failure to read the revisions, and for nil.
+// mismatch, for a failure to read the revisions, and for nil. A history with a
+// missing file and an edited one yields the mismatch where the edit is
+// provable, so asking about the error is enough.
 func (m *Migrator) AppliesOverMissingMigration(err error) bool {
 	var missing *MissingMigrationError
 	return errors.As(err, &missing) && m.revisionTableFormat.isAtlas()

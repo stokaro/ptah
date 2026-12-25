@@ -714,6 +714,12 @@ is reported and the apply proceeds. `missing_migrations` and the
 `migrations status` report carry it either way, and `--exit-code` treats it as
 not up to date either way; only the apply is scoped.
 
+A missing file does not excuse an edited one. When an Atlas history has both,
+the apply refuses with `checksum mismatch` wherever the edit can be proven: the
+edited file sorts before every missing one, or the directory has no `atlas.sum`.
+The `atlas.sum` hash of a later file covers the missing file as well, so its
+hash changes even when nobody edited it, and the apply proceeds.
+
 Adoption is not scoped, whatever the format. `ptah project adopt --check
 --preflight` refuses a history whose directory cannot account for it, because
 after a takeover the history is native and a row with no file has nothing to be
