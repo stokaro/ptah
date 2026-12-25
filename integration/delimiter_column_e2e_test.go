@@ -104,6 +104,43 @@ func TestMigrationsUpKeepsAColumnNamedDelimiterE2E(t *testing.T) {
 	c.Assert(got, qt.Equals, ";")
 }
 
+// TestMigrationsUpReadsADelimiterLineAfterAUseCommandE2E applies a mysql
+// client script whose use command has no terminator, as the client takes it,
+// ahead of the DELIMITER line that declares the procedure's terminator.
+func TestMigrationsUpReadsADelimiterLineAfterAUseCommandE2E(t *testing.T) {
+	engines := []struct {
+		name  string
+		admin dbtarget.Engine
+	}{
+		{name: "mysql", admin: dbtarget.MySQLAdmin},
+		{name: "mariadb", admin: dbtarget.MariaDBAdmin},
+	}
+	for _, engine := range engines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.admin)
+			name, _ := scratch.database(c, "delimuse")
+			database := replaceMySQLDatabaseName(c, scratch.adminURL, name)
+			dir := writeDelimiterMigration(c, "use "+name+"\n"+
+				"DELIMITER //\n"+
+				"CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\nEND //\n"+
+				"DELIMITER ;\n")
+
+			up := runPtahIn(c, "migrations", "up", "--db-url", database, "--migrations-dir", dir, "--tx-mode", "none")
+
+			c.Assert(up.ExitCode, qt.Equals, 0, historyComment(up))
+			conn, err := dbschema.ConnectToDatabase(c.Context(), database)
+			c.Assert(err, qt.IsNil)
+			defer dbschema.CloseAndWarn(conn)
+			var got int
+			c.Assert(conn.QueryRowContext(c.Context(),
+				"SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = DATABASE() AND routine_name = 'p'").
+				Scan(&got), qt.IsNil)
+			c.Assert(got, qt.Equals, 1)
+		})
+	}
+}
+
 // TestMigrationsUpSendsAPLSQLBodyWithADelimiterVariableE2E applies an Oracle
 // migration whose procedure declares and assigns a variable named delimiter
 // after other statements of its body, and reads back what the procedure wrote.
