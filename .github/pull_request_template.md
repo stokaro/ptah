@@ -1,3 +1,29 @@
+## Contributor motivation
+
+<!--
+Required for external contributors.
+Project members, maintainers, and established contributors
+may skip this section.
+
+Please explain your personal motivation for contributing
+to this project, rather than the technical motivation
+behind the proposed changes.
+
+- What brought you to this project?
+- Do you use this project yourself? If so, how?
+- Why did you choose to work on this particular issue?
+- Did you encounter the problem yourself, or did you
+  discover it while looking for contribution opportunities?
+
+AI-assisted development is welcome. However, this section
+must reflect your actual personal motivation, not an
+AI-generated summary or technical justification of the issue.
+
+Being a user of the project is not a prerequisite for
+contributing. We simply want to understand the context
+behind your contribution.
+-->
+
 ## Summary
 
 <!-- In a short paragraph, usually two to four sentences, explain the
