@@ -104,6 +104,9 @@ func (o versionOrder) runsLast(versions []string, existing []versionedName) bool
 
 // versionedNames lists the files of the directory that carry a version, rollback
 // files included, so that a new migration does not take the version of one.
+//
+// It leaves out the repeatable files of Flyway. `migrate apply` refuses every
+// versioned file added behind an applied one, so no version would run last there.
 func versionedNames(fsys fs.FS, format Format) ([]versionedName, error) {
 	if format == FormatFlyway {
 		names, err := treeNames(fsys, skipHiddenDir)

@@ -1211,7 +1211,8 @@ refuses them there, with the line.
 
 #### A misspelled dbmate directive
 
-`-- migrate:down;` or `-- migrate:dwon` in a file with no `-- migrate:down`.
+`-- migrate:down;`, `-- migrate:dwon` or `-- migrate: dwon` in a file with no
+`-- migrate:down`.
 
 Atlas exits 0 and runs the rollback under the line as part of the up migration.
 dbmate refuses a file with no down section. Ptah refuses the file and names the
@@ -2966,6 +2967,11 @@ no version for a new migration comes after 9_i.sql both as a number and in the o
 Atlas writes the timestamp in each of these directories. The next `migrate apply`
 then refuses the file as added out of order, or runs it in the wrong place on a new
 database.
+
+The rule covers versioned files only. In a Flyway directory whose `R__` file is
+applied, `migrate apply` refuses every versioned file added later as out of order,
+whatever its version, as Atlas does. Run such a file with
+`--exec-order non-linear`.
 
 Two verbs bump past the newest migration instead, and each has a reason it must.
 `migrate checkpoint`'s version has to outrank every migration it squashes, or a
