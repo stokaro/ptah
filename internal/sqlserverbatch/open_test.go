@@ -60,6 +60,7 @@ func TestEndsInModule_OtherText_HappyPath(t *testing.T) {
 		{"MySQL trigger", "CREATE TRIGGER tr AFTER INSERT ON t FOR EACH ROW SET @a = 1"},
 		{"MySQL procedure", "CREATE PROCEDURE p() SELECT 1 AS a"},
 		{"MySQL procedure with a block", "CREATE PROCEDURE `p`(IN a INT) BEGIN SELECT a AS b; END"},
+		{"MySQL procedure that creates a table", "CREATE PROCEDURE p() CREATE TABLE u AS SELECT 1 AS a"},
 		{"MySQL function", "CREATE FUNCTION f(a INT) RETURNS INT DETERMINISTIC RETURN a"},
 		{"SQLite trigger", "CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1 AS a; END"},
 		{"Oracle procedure", "CREATE OR REPLACE PROCEDURE p AS BEGIN NULL; END;"},

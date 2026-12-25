@@ -582,7 +582,7 @@ func TestLiquibaseTyped_ModuleWithoutDialect_HappyPath(t *testing.T) {
 		wantUp  string
 	}{
 		{"last change", `<sql>INSERT INTO t VALUES (1)</sql><sql>` + trigger + `</sql>`, "INSERT INTO t VALUES (1);\n" + trigger + ";"},
-		{"before a change without text", `<sql>` + trigger + `</sql><comment>done</comment>`, trigger},
+		{"before a change without text", `<sql>` + trigger + `</sql><sql></sql>`, trigger},
 		{"closed by its author", "<sql>" + trigger + "\nGO</sql><sql>INSERT INTO t VALUES (1)</sql>",
 			trigger + "\nGO\nINSERT INTO t VALUES (1);"},
 		{"PostgreSQL function", `<sql>CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$</sql><sql>SELECT f()</sql>`,

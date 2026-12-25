@@ -60,6 +60,11 @@ func TestSplit_HappyPath(t *testing.T) {
 			want:    []dbmatesql.Section{{Direction: dbmatesql.Up, SQL: "-- migrate: by hand\nA;\n"}},
 		},
 		{
+			name:    "a comment in the form of a directive above an up section alone",
+			content: "-- migrate:rows\n-- migrate:up\nA;\n",
+			want:    []dbmatesql.Section{{Direction: dbmatesql.Up, SQL: "A;\n"}},
+		},
+		{
 			// dbmate runs the lines under the comment with the up section too.
 			name:    "a comment in the form of a directive above the down section",
 			content: "-- migrate:up\n-- migrate:rows\nA;\n-- migrate:down\n-- migrate:rows back\nB;\n",
