@@ -801,9 +801,12 @@ text: a role password the PostgreSQL writer took out of the server's message is
 recorded as `[secret]`, and a provider's failure is recorded with the outcome
 and reason the provider reported.
 
-`error_stmt` matches byte for byte, terminating semicolon included. Bytes that are not valid UTF-8 are recorded as `\xFF` escapes,
+`error_stmt` matches byte for byte, terminating semicolon included, with these
+exceptions. Bytes that are not valid UTF-8 are recorded as `\xFF` escapes,
 because the revision table's text columns hold UTF-8 and the MySQL family
-refuses anything else.
+refuses anything else. A text longer than 32 KiB is recorded with its start and
+the number of bytes left out, as `... (270112 more bytes)`: a MySQL `TEXT` column
+holds 64 KB, and ClickHouse limits the length of the write that records it.
 
 What is left is `modernc.org/sqlite`'s wording. Closing it would mean rewriting
 driver messages per driver and per dialect to match a different driver's

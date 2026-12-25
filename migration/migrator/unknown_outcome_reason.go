@@ -42,7 +42,7 @@ func (m *Migrator) recordUnknownOutcomeReason(ctx context.Context, migration *Mi
 	}
 	dialect := m.connectionDialect()
 	query := sqlutil.Rebind(dialect, revisionUpdateSQL(dialect, m.qualifiedMigrationsTable(), "error = ?"))
-	return executeSQLOn(recordCtx, m.conn, query, reason, m.migrationRevisionVersionArg(migration))
+	return executeSQLOn(recordCtx, m.conn, query, recordedText(reason), m.migrationRevisionVersionArg(migration))
 }
 
 // unknownOutcomeReason is the recorded reason of an unknown outcome: the

@@ -12,7 +12,6 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
 	"ptah.run/internal/revisiontable"
-	"ptah.run/internal/revisiontext"
 	"ptah.run/internal/sqlident"
 )
 
@@ -652,7 +651,7 @@ func (m *Migrator) failRepeatable(ctx context.Context, repeatable *repeatableMig
 	}
 	query := m.repeatableUpdate("state = ?, error = ?", repeatableOwned)
 	return m.writeRepeatableOutcome(durable, m.conn, repeatable.identity, query, []any{
-		RepeatableStateFailed, revisiontext.ValidUTF8(strings.TrimSpace(failure.Error())), repeatable.identity,
+		RepeatableStateFailed, recordedText(failureText(failure)), repeatable.identity,
 		m.migrationLogRunID,
 	})
 }

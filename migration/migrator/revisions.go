@@ -30,7 +30,6 @@ import (
 	"ptah.run/internal/migratorext/builtin"
 	"ptah.run/internal/repaircommand"
 	"ptah.run/internal/revisiontable"
-	"ptah.run/internal/revisiontext"
 	"ptah.run/internal/servercode"
 	"ptah.run/internal/txcontrol"
 )
@@ -75,7 +74,8 @@ type MigrationRevision struct {
 	Applied   int                `json:"applied"`
 	Total     int                `json:"total"`
 	Error     string             `json:"error,omitempty"`
-	// ErrorStatement is the statement the row's error is about.
+	// ErrorStatement is the statement the row's error is about. A statement
+	// longer than 32 KiB ends with the number of bytes left out.
 	ErrorStatement string        `json:"error_stmt,omitempty"`
 	ExecutionTime  time.Duration `json:"execution_time"`
 	// Checksum is the canonical full migration checksum on a clean native row.
@@ -2578,7 +2578,7 @@ func (m *Migrator) markMigrationStatementInFlightOn(
 		return err
 	}
 	query := sqlutil.Rebind(m.conn.Info().Dialect, m.failMigrationSQL())
-	statement := revisiontext.ValidUTF8(event.Statement)
+	statement := recordedText(event.Statement)
 	if m.revisionTableFormat.isAtlas() {
 		return m.writeRevisionProgress(ctx, conn, migration, query, []any{
 			event.Index - 1,
@@ -2782,8 +2782,8 @@ func (m *Migrator) failedRevisionStatement(failed failedRevision, applied int) (
 			applied,
 			failed.total,
 			time.Since(failed.startedAt).Nanoseconds(),
-			failed.errorText(func(failure error) string { return revisiontext.ValidUTF8(atlasFailureError(failure)) }),
-			revisiontext.ValidUTF8(atlasFailureStatement(failed.body, m.grammar(), failed.failedIndex, failed.statement)),
+			failed.errorText(func(failure error) string { return recordedText(atlasFailureError(failure)) }),
+			recordedText(atlasFailureStatement(failed.body, m.grammar(), failed.failedIndex, failed.statement)),
 			m.atlasDirtyPartialHashes(failed.body, failed.direction, applied, failed.total),
 			atlasOperatorVersionForMigration(failed.migration, failed.direction),
 			failed.migration.RevisionVersion(),
@@ -2793,8 +2793,8 @@ func (m *Migrator) failedRevisionStatement(failed failedRevision, applied int) (
 		encodeRevisionState(migrationStateFailed, failed.direction),
 		applied,
 		failed.total,
-		failed.errorText(func(failure error) string { return revisiontext.ValidUTF8(failureText(failure)) }),
-		revisiontext.ValidUTF8(failed.statement),
+		failed.errorText(func(failure error) string { return recordedText(failureText(failure)) }),
+		recordedText(failed.statement),
 		time.Since(failed.startedAt).Milliseconds(),
 		m.dirtyRevisionChecksum(failed.migration, failed.direction, applied),
 		failed.migration.Version,

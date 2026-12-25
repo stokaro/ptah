@@ -186,6 +186,9 @@ Error Statement: INSERT INTO missing_table (id) VALUES (1)
 This migration stopped after 1 of 2 statements. Run 'ptah migrations repair --version 5 --resume-from 2' to run the rest, or repair with --force once you have run them yourself.
 ```
 
+The row keeps the first 32 KiB of a longer statement or error and says how many
+bytes it leaves out. A resume reads its statements from the file.
+
 **The hint reads the row, because each shape wants a different verb.**
 `applied=1/2` is the one above: the migration changed the database and the rest
 of it has to run or be run by hand. `applied=0/N` means no statement reached the

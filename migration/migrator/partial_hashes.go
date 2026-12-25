@@ -70,8 +70,15 @@ func (m *Migrator) atlasDirtyPartialHashes(
 	return m.atlasPartialHashesJSON(hashes)
 }
 
+// atlasPartialHashesJSON encodes hashes for the row. A list too long for the
+// write that carries it is recorded as null ([recordedHashesLimit]): a retry
+// then goes on only where the whole file is the one that failed, as for any
+// row with no partial_hashes.
 func (m *Migrator) atlasPartialHashesJSON(hashes []string) any {
 	encoded, err := json.Marshal(hashes)
+	if err == nil && !recordsHashes(m.revisionTable(), encoded) {
+		return m.atlasNullJSONValue()
+	}
 	if err != nil {
 		// json.Marshal of []string cannot fail; falling back to the null keeps
 		// the failure-recording path from turning a migration failure into a

@@ -11,7 +11,6 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/dbschema"
-	"ptah.run/internal/revisiontext"
 )
 
 // mutateProviderRevision reads and replaces an exact record on the supplied
@@ -162,7 +161,7 @@ func (m *Migrator) checkpointProviderRevision(ctx context.Context, conn *dbschem
 func (m *Migrator) markProviderStatementInFlight(ctx context.Context, conn *dbschema.DatabaseConnection, migration *Migration, startedAt time.Time, event StatementEvent, direction MigrationDirection) (bool, error) {
 	return m.editProviderRevision(ctx, conn, migration, func(record *dbschema.HistoryRecord) error {
 		m.providerRevisionProgress(record, migration, startedAt, event.Index-1, event.Total, direction)
-		record.Error, record.ErrorStatement = unknownStatementOutcomeError, revisiontext.ValidUTF8(event.Statement)
+		record.Error, record.ErrorStatement = unknownStatementOutcomeError, recordedText(event.Statement)
 		return nil
 	})
 }
@@ -211,11 +210,11 @@ func (m *Migrator) failProviderRevision(ctx context.Context, failed failedRevisi
 		}
 		m.providerRevisionProgress(record, failed.migration, failed.startedAt, progress, failed.total, failed.direction)
 		record.State = migrationStateFailed
-		record.Error = failed.errorText(func(failure error) string { return revisiontext.ValidUTF8(failureText(failure)) })
-		record.ErrorStatement = revisiontext.ValidUTF8(failed.statement)
+		record.Error = failed.errorText(func(failure error) string { return recordedText(failureText(failure)) })
+		record.ErrorStatement = recordedText(failed.statement)
 		if m.revisionTableFormat.isAtlas() {
-			record.Error = failed.errorText(func(failure error) string { return atlasFailureError(failure) })
-			record.ErrorStatement = revisiontext.ValidUTF8(atlasFailureStatement(failed.body, m.grammar(), failed.failedIndex, failed.statement))
+			record.Error = failed.errorText(func(failure error) string { return recordedText(atlasFailureError(failure)) })
+			record.ErrorStatement = recordedText(atlasFailureStatement(failed.body, m.grammar(), failed.failedIndex, failed.statement))
 		}
 		return nil
 	})

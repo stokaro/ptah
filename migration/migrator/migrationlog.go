@@ -473,8 +473,8 @@ func (m *Migrator) logRepeatableEvent(
 // what happened afterwards; refusing to apply a migration because its note could
 // not be written would make an investigation aid into an outage. The failure goes
 // to the run's logger for a person and to [Migrator.MigrationLogReport] for a
-// caller that reads no log stream, and every value goes to the database as the
-// caller gave it. Shortening an actor or replacing a character the column cannot
+// caller that reads no log stream, and every value but a long error goes to the
+// database as the caller gave it. Shortening an actor or replacing a character the column cannot
 // hold would write a record that names somebody else, so such an entry is lost
 // and says why rather than kept and wrong.
 func (m *Migrator) logEvent(
@@ -528,7 +528,7 @@ func (m *Migrator) logEvent(
 		RunReference: m.runReference,
 	}
 	if failure != nil {
-		entry.Error = failure.Error()
+		entry.Error = recordedText(failure.Error())
 	}
 	stored, err := m.writeMigrationLogEntry(ctx, entry)
 	if err != nil {
