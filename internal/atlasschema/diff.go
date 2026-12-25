@@ -828,6 +828,15 @@ func diffNameFolding(sides ...atlassource.State) catalog.NameFolding {
 	return folding
 }
 
+// requireDiffDatabases is [requireServerDatabases] for a diff whose --from side
+// is a whole server.
+func requireDiffDatabases(fromState, toState atlassource.State, scope atlasfilter.Scope) error {
+	if !fromState.WholeServer {
+		return nil
+	}
+	return requireServerDatabases(toState.Schema, scope)
+}
+
 // diffResolvedStates is the part of a schema diff that runs once both sides
 // are resolved: scoping, the refusals, the comparison and the plan.
 //
@@ -871,10 +880,8 @@ func diffResolvedStates(
 	if scope.ForeignKeyIndexes, err = scopeForeignKeyIndexes(opts.Runtime, dialect); err != nil {
 		return comparedDiff{}, err
 	}
-	if fromState.WholeServer {
-		if err := requireServerDatabases(toState.Schema, scope); err != nil {
-			return comparedDiff{}, err
-		}
+	if err := requireDiffDatabases(fromState, toState, scope); err != nil {
+		return comparedDiff{}, err
 	}
 	fromSide, toSide := scopeDiffStates(ctx, fromState, toState, scope, dialect, opts.Runtime)
 	if fromSide.err != nil {
