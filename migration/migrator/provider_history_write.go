@@ -99,12 +99,12 @@ func (m *Migrator) pendingProviderRevision(migration *Migration, startedAt time.
 	return record, nil
 }
 
-func (m *Migrator) beginProviderRevision(ctx context.Context, conn *dbschema.DatabaseConnection, migration *Migration, startedAt time.Time) (bool, error) {
+func (m *Migrator) beginProviderRevision(ctx context.Context, conn *dbschema.DatabaseConnection, migration *Migration, startedAt time.Time, alreadyApplied int) (bool, error) {
 	return m.mutateProviderRevision(ctx, conn, migration, func(before *dbschema.HistoryRecord) (*dbschema.HistoryRecord, error) {
 		if before != nil {
 			return nil, fmt.Errorf("provider history revision %s already exists", before.Version)
 		}
-		record, err := m.pendingProviderRevision(migration, startedAt, 0)
+		record, err := m.pendingProviderRevision(migration, startedAt, alreadyApplied)
 		return &record, err
 	})
 }

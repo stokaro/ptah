@@ -53,7 +53,7 @@ func (m *Migrator) repairRolledBackMigration(
 		if err := scoped.verifyCommittedPrefix(*revision, migration, MigrationDirectionDown, "resume the rollback"); err != nil {
 			return err
 		}
-		if err := scoped.resumeRollback(ctx, migration, opts.ResumeFrom); err != nil {
+		if err := scoped.resumeRollback(ctx, migration, revision, opts.ResumeFrom); err != nil {
 			return err
 		}
 		if err := scoped.refuseRollbackCompletionOverUnsafeIndex(ctx, migration); err != nil {
@@ -224,8 +224,13 @@ func rollbackRepairNeedsDirectionError(
 // the original non-transactional rollback did. A statement that fails leaves
 // the revision pointing at the new failure, so the operator can fix it and
 // resume again from a later statement.
-func (m *Migrator) resumeRollback(ctx context.Context, migration *Migration, resumeFrom int) error {
-	return m.resumeMigrationDirectionOnSession(ctx, migration, resumeFrom, MigrationDirectionDown)
+func (m *Migrator) resumeRollback(
+	ctx context.Context,
+	migration *Migration,
+	revision *MigrationRevision,
+	resumeFrom int,
+) error {
+	return m.resumeMigrationDirectionOnSession(ctx, migration, revision, resumeFrom, MigrationDirectionDown)
 }
 
 // deleteRolledBackRevision removes the revision of a migration whose rollback

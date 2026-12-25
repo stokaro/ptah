@@ -836,8 +836,9 @@ func (m *Migrator) forceAppliedUpserts() bool {
 	return m.revisionTable().Upserts
 }
 
-// forceAppliedReplacesRow reports whether the forced-revision write itself
-// replaces an existing row, so no DELETE has to clear the way for it.
+// forceAppliedReplacesRow reports whether the forced-revision insert itself
+// replaces an existing row, so neither a read nor a DELETE has to come before
+// it.
 func (m *Migrator) forceAppliedReplacesRow() bool {
 	return m.forceAppliedUpserts() || m.forceAppliedConflictClause() != ""
 }
@@ -2206,6 +2207,10 @@ func (m *Migrator) restartAtlasMigrationRevisionOn(
 	return m.claimRevisionRestart(ctx, conn, migration, query, args, guard)
 }
 
+// beginMigrationRevisionOn inserts the pending row of an attempt that found
+// none. Its applied count is the progress before plan's first statement: zero
+// for a run, and for a repair that resumes a body without a row the statements
+// the operator says ran.
 func (m *Migrator) beginMigrationRevisionOn(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -2216,14 +2221,15 @@ func (m *Migrator) beginMigrationRevisionOn(
 	if m.conn.Writer().IsDryRun() {
 		return nil
 	}
-	if handled, err := m.beginProviderRevision(ctx, conn, migration, startedAt); handled {
+	alreadyApplied := plan.resumeFrom - 1
+	if handled, err := m.beginProviderRevision(ctx, conn, migration, startedAt, alreadyApplied); handled {
 		return err
 	}
 	var err error
 	if m.revisionTableFormat.isAtlas() {
-		err = m.beginAtlasMigrationRevisionOn(ctx, conn, migration, startedAt)
+		err = m.beginAtlasMigrationRevisionOn(ctx, conn, migration, startedAt, alreadyApplied)
 	} else {
-		err = m.beginNativeMigrationRevisionOn(ctx, conn, migration, startedAt)
+		err = m.beginNativeMigrationRevisionOn(ctx, conn, migration, startedAt, alreadyApplied)
 	}
 	if err != nil {
 		return m.settleRevisionInsert(ctx, conn, migration, plan, err)
@@ -2279,6 +2285,7 @@ func (m *Migrator) beginNativeMigrationRevisionOn(
 	conn *dbschema.DatabaseConnection,
 	migration *Migration,
 	startedAt time.Time,
+	alreadyApplied int,
 ) error {
 	query := sqlutil.Rebind(m.conn.Info().Dialect, m.beginMigrationSQL())
 	return executeSQLOn(
@@ -2289,12 +2296,12 @@ func (m *Migrator) beginNativeMigrationRevisionOn(
 		migration.Description,
 		nativeRevisionTimestamp(startedAt),
 		migrationStatePending,
-		0,
+		alreadyApplied,
 		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		m.nullableText(""),
 		m.nullableText(""),
 		0,
-		migrationRevisionHash(migration),
+		m.dirtyRevisionChecksum(migration, MigrationDirectionUp, alreadyApplied),
 	)
 }
 
@@ -2303,8 +2310,10 @@ func (m *Migrator) beginAtlasMigrationRevisionOn(
 	conn *dbschema.DatabaseConnection,
 	migration *Migration,
 	startedAt time.Time,
+	alreadyApplied int,
 ) error {
 	query := sqlutil.Rebind(m.conn.Info().Dialect, m.beginMigrationSQL())
+	total := m.migrationStatementCount(migration.body(MigrationDirectionUp))
 	return executeSQLOn(
 		ctx,
 		conn,
@@ -2312,14 +2321,14 @@ func (m *Migrator) beginAtlasMigrationRevisionOn(
 		migration.RevisionVersion(),
 		migration.atlasFilenameDescription(),
 		migration.revisionType().sqlArg(),
-		0,
-		m.migrationStatementCount(migration.body(MigrationDirectionUp)),
+		alreadyApplied,
+		total,
 		m.atlasRevisionTimestamp(startedAt),
 		int64(0),
 		"",
 		"",
 		migrationRevisionHash(migration),
-		m.atlasNullJSONValue(),
+		m.atlasPartialHashes(migration.body(MigrationDirectionUp), alreadyApplied, total),
 		migration.atlasOperatorVersion(),
 	)
 }
@@ -2406,7 +2415,50 @@ func (m *Migrator) checkpointMigrationRevisionOn(
 		return err
 	}
 	query, args := m.checkpointMigrationRevisionStatement(migration, startedAt, event, direction)
-	return executeSQLOn(ctx, conn, query, args...)
+	return m.writeRevisionProgress(ctx, conn, migration, query, args)
+}
+
+// writeRevisionProgress runs query, an update of the row migration's progress
+// is recorded in, and refuses when that row does not exist. Without the
+// refusal a body would run with its progress recorded nowhere, and the next
+// run would read the migration as one that never started.
+//
+// A count of zero is confirmed by a read: MySQL counts the rows an UPDATE
+// changed, not the rows it matched. Nothing is confirmed where the count says
+// nothing, on ClickHouse and on a connection bound to a transaction; see
+// [Migrator.countsRevisionRestart].
+func (m *Migrator) writeRevisionProgress(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	migration *Migration,
+	query string,
+	args []any,
+) error {
+	if !m.countsRevisionRestart(conn) {
+		return executeSQLOn(ctx, conn, query, args...)
+	}
+	result, err := conn.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	written, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count the updated revision row of migration %s: %w", migration.RevisionVersion(), err)
+	}
+	if written > 0 {
+		return nil
+	}
+	read := sqlutil.Rebind(m.conn.Info().Dialect,
+		fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE version = ?", m.qualifiedMigrationsTable()))
+	var rows int64
+	if err := conn.QueryRowContext(ctx, read, m.migrationRevisionVersionArg(migration)).Scan(&rows); err != nil {
+		return fmt.Errorf("read the updated revision row of migration %s: %w", migration.RevisionVersion(), err)
+	}
+	if rows == 0 {
+		return fmt.Errorf("the revision table holds no row for migration %d, so its progress cannot be recorded",
+			m.versionText(migration.Version))
+	}
+	return nil
 }
 
 // checkpointMigrationRevisionStatement is the statement that records event's
@@ -2468,11 +2520,8 @@ func (m *Migrator) markMigrationStatementInFlightOn(
 	query := sqlutil.Rebind(m.conn.Info().Dialect, m.failMigrationSQL())
 	statement := revisiontext.ValidUTF8(event.Statement)
 	if m.revisionTableFormat.isAtlas() {
-		return executeSQLOn(
-			ctx,
-			conn,
-			query,
-			event.Index-1,
+		return m.writeRevisionProgress(ctx, conn, migration, query, []any{
+			event.Index - 1,
 			event.Total,
 			time.Since(startedAt).Nanoseconds(),
 			unknownStatementOutcomeError,
@@ -2480,21 +2529,18 @@ func (m *Migrator) markMigrationStatementInFlightOn(
 			m.atlasDirtyPartialHashes(migration.body(direction), direction, event.Index-1, event.Total),
 			atlasOperatorVersionForMigration(migration, direction),
 			migration.RevisionVersion(),
-		)
+		})
 	}
-	return executeSQLOn(
-		ctx,
-		conn,
-		query,
+	return m.writeRevisionProgress(ctx, conn, migration, query, []any{
 		encodeRevisionState(migrationStatePending, direction),
-		event.Index-1,
+		event.Index - 1,
 		event.Total,
 		unknownStatementOutcomeError,
 		statement,
 		time.Since(startedAt).Milliseconds(),
 		m.dirtyRevisionChecksum(migration, direction, event.Index-1),
 		migration.Version,
-	)
+	})
 }
 
 // withTransactionalProgressRecorder stores the MySQL-family progress witness
@@ -3980,7 +4026,7 @@ func (m *Migrator) resumeUpMigrationFrom(
 			return err
 		}
 	}
-	return m.resumeMigration(ctx, migration, opts.ResumeFrom)
+	return m.resumeMigrationDirectionOnSession(ctx, migration, revision, opts.ResumeFrom, MigrationDirectionUp)
 }
 
 // refuseUnknownStatementOutcomeResume refuses a --resume-from over a revision
@@ -4018,13 +4064,16 @@ func (m *Migrator) migrationByVersion(version int64) *Migration {
 	return nil
 }
 
-func (m *Migrator) resumeMigration(ctx context.Context, migration *Migration, resumeFrom int) error {
-	return m.resumeMigrationDirectionOnSession(ctx, migration, resumeFrom, MigrationDirectionUp)
-}
-
+// resumeMigrationDirectionOnSession runs the statements of direction's body
+// from resumeFrom to the end. revision is the row the repair read, and nil
+// where the revision table has none, which only a forced repair resumes over.
+// The row is then inserted before the first statement runs, with the
+// statements before it counted as applied, so that a resume that stops leaves
+// the record a run leaves.
 func (m *Migrator) resumeMigrationDirectionOnSession(
 	ctx context.Context,
 	migration *Migration,
+	revision *MigrationRevision,
 	resumeFrom int,
 	direction MigrationDirection,
 ) error {
@@ -4055,6 +4104,13 @@ func (m *Migrator) resumeMigrationDirectionOnSession(
 	boundedCtx, restoreTimeouts, err := m.applySessionTimeouts(ctx, migration, timeouts)
 	if err != nil {
 		return err
+	}
+	if revision == nil {
+		plan := upRetryPlan{readNoRow: true, resumeFrom: resumeFrom}
+		if err := m.beginMigrationRevisionOn(ctx, m.conn, migration, time.Now(), plan); err != nil {
+			err = fmt.Errorf("failed to record the resumed migration %d: %w", m.versionText(migration.Version), err)
+			return m.restoreTimeoutsAfterFailure(ctx, migration.Version, restoreTimeouts, err)
+		}
 	}
 	if err := m.resumeStatementsOnSession(boundedCtx, migration, statements, resumeFrom, direction); err != nil {
 		return m.restoreTimeoutsAfterFailure(ctx, migration.Version, restoreTimeouts, err)
@@ -4203,23 +4259,26 @@ func (m *Migration) atlasOperatorVersion() string {
 	return ptahOperatorVersion
 }
 
+// forceAppliedMigration records migration applied, whatever its row says now.
+//
+// The write is one statement on every engine: an upsert where the engine has
+// one, and otherwise an update of the row there is or the insert of one there
+// is not. The row it replaces is the only record of statements that ran, so
+// no step of the write may leave the table without it. It does not stop on a
+// cancellation, because the body may have run by now.
 func (m *Migrator) forceAppliedMigration(ctx context.Context, migration *Migration) error {
+	ctx, cancel := durableRevisionWriteContext(ctx)
+	defer cancel()
 	if handled, err := m.forceAppliedProviderRevision(ctx, migration); handled {
 		return err
 	}
-	if m.revisionsMutate() {
+	if !m.forceAppliedReplacesRow() {
 		revision, err := m.getMigrationRevision(ctx, migration)
 		if err != nil {
 			return err
 		}
 		if revision != nil {
-			return m.forceAppliedMigrationClickHouse(ctx, migration)
-		}
-	}
-	if !m.forceAppliedReplacesRow() {
-		deleteSQL := sqlutil.Rebind(m.conn.Info().Dialect, m.deleteMigrationSQL())
-		if err := executeSQLOn(ctx, m.conn, deleteSQL, m.migrationRevisionVersionArg(migration)); err != nil {
-			return err
+			return m.forceAppliedExistingRow(ctx, migration)
 		}
 	}
 	if m.revisionTableFormat.isAtlas() {
@@ -4323,9 +4382,11 @@ func (m *Migrator) atlasJSONValue(document string) any {
 	return []byte(document)
 }
 
-func (m *Migrator) forceAppliedMigrationClickHouse(ctx context.Context, migration *Migration) error {
+// forceAppliedExistingRow is [Migrator.forceAppliedMigration] for a row the
+// revision table holds: it updates the row in place.
+func (m *Migrator) forceAppliedExistingRow(ctx context.Context, migration *Migration) error {
 	if m.revisionTableFormat.isAtlas() {
-		return m.forceAppliedAtlasMigrationClickHouse(ctx, migration)
+		return m.forceAppliedExistingAtlasRow(ctx, migration)
 	}
 	query := sqlutil.Rebind(m.conn.Info().Dialect, m.forceAppliedPtahUpdateSQL())
 	return executeSQLOn(
@@ -4343,7 +4404,7 @@ func (m *Migrator) forceAppliedMigrationClickHouse(ctx context.Context, migratio
 	)
 }
 
-func (m *Migrator) forceAppliedAtlasMigrationClickHouse(ctx context.Context, migration *Migration) error {
+func (m *Migrator) forceAppliedExistingAtlasRow(ctx context.Context, migration *Migration) error {
 	query := sqlutil.Rebind(m.conn.Info().Dialect, m.forceAppliedAtlasUpdateSQL())
 	total := m.migrationStatementCount(migration.body(MigrationDirectionUp))
 	return executeSQLOn(
