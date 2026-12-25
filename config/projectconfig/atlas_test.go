@@ -530,12 +530,11 @@ func TestParseAtlasProjectConfigEnvSchemaFormatAndDiffBlocks(t *testing.T) {
 	c.Assert(cfg.Schema.Mode.Permissions, qt.DeepEquals, projectconfig.ConfigBool{Value: true, Set: true})
 	c.Assert(cfg.Schema.Mode.ExcludePatterns(), qt.DeepEquals, []string{
 		"*[type=table]",
-		"*[type=view|materialized_view|continuous_aggregate]",
+		"*[type=view|materialized_view]",
 		"*[type=trigger]",
 		"*[type=function]",
-		"*[type=enum|domain|composite_type|range]",
-		"*[type=sequence|extension|synonym|publication|workload_entity|extended_property|filegroup|partition_function|partition_scheme]",
-		"*[type=schema]",
+		"*[type=enum]",
+		"*[type=extension]",
 	})
 	c.Assert(cfg.Format.Schema.Apply, qt.Equals, "{{ sql . }}")
 	c.Assert(cfg.Format.Schema.Clean, qt.Equals, "{{ json . }}")

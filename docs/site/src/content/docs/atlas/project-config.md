@@ -120,7 +120,7 @@ env "local" {
 | `env.dev` | Default disposable replay database URL. Rollback verification resets it and requires it to identify a different database from `env.url`. |
 | `env.src` | Default desired schema source for `schema apply`. |
 | `env.schema.src` | Default desired schema source for `schema apply`, `schema diff`, and `migrate diff`. |
-| `env.schema.mode.<object>` | Leaves the object kinds a `false` value turns off out of every comparison. See [`env.schema.mode`](#envschemamode). |
+| `env.schema.mode.<object>` | Default object-kind exclusions for supported schema object kinds. |
 | `env.schema.mode "clickhouse"` | `policies = false` leaves the ClickHouse row policies out before their catalog is read. |
 | `env.include` | Default `--include` selection: the objects the env manages. See [`env.include`](#envinclude). |
 | `env.exclude` | Default Atlas-style resource exclusion filters. |
@@ -569,59 +569,6 @@ expanded value can be a supported local file, database URL, or declared
 external schema program. `env://url` and `env://dev` resolve the corresponding
 database URL; `env://migration.dir` resolves the configured local migration
 directory. Nested `env://` references fail explicitly.
-
-`env://migration.dir` reads that directory in the layout the `?format=` query
-of `migration.dir` or else `migration.format` declares, as `migrate apply`
-does: `atlas`, `golang-migrate`, `goose`, `flyway`, `liquibase` or `dbmate`.
-Its `atlas.sum` is verified over the files the layout covers, and the files are
-converted to the Atlas layout before they are replayed on the dev database, so
-only their up halves run. A layout or a file Ptah cannot read is refused by
-name before anything is planned. A `file://` directory given directly takes the
-`?format=` query too, such as `--to "file://migrations?format=goose"`.
-
-### `env.schema.mode`
-
-A disabled value leaves its objects out of both sides of every comparison, on
-`ptah-compat` and on the native comparison verbs, so they are neither created,
-changed nor dropped:
-
-| Setting | Leaves out |
-| --- | --- |
-| `tables`, `views`, `funcs`, `triggers`, `roles`, `permissions = false` | the tables; views, materialized views and continuous aggregates; functions and procedures; triggers; roles; grants |
-| `types = false` | enums, domains, composite types and ranges |
-| `objects = false` | sequences, extensions, synonyms, publications, ClickHouse workload entities, SQL Server extended properties and storage objects |
-| `schemas = false` | the schemas with everything in them |
-
-To manage roles alone, set `roles = true` with `objects = false`, with
-`schemas = false`, or with both, as the Atlas documentation's env does:
-
-```hcl
-env "roles" {
-  url = getenv("DATABASE_URL")
-  schema {
-    src = "file://roles.hcl"
-    mode {
-      schemas = false
-      objects = false
-      roles   = true
-    }
-  }
-}
-```
-
-Such an env also leaves out the tables, views, functions, types and triggers
-that its own attributes do not set to `true`. Where `objects` is `false` and all
-five kinds are off, the grants and the schemas are left out too.
-
-`objects = false` without `roles = true` leaves out only the objects it names, so
-tables, views and the other kinds stay managed: an object of those kinds that the
-desired schema does not declare is still planned for removal. Set `roles = true`
-in an env whose schema source declares only roles.
-
-Roles follow `roles` alone. `schemas = false` beside `tables`, `views`, `funcs`,
-`types` or `triggers` set to `true` is refused, since Ptah cannot leave a schema
-out and manage what is in it. A setting that names a kind the database holds
-nothing of is never refused or warned about as a selector that matched nothing.
 
 ## Pre-apply drift check
 

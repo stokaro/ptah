@@ -192,13 +192,6 @@ type ResolveOptions struct {
 	// Vars supplies values for the `variable` blocks of an HCL schema file, as
 	// `--var` spells them. See [ptah.run/internal/schemafile.Options].
 	Vars []string
-	// UnqualifiedRunSchema names the objects a local HCL schema declares in
-	// the schema SchemaScope limits the run to without it; see
-	// [ptah.run/internal/schemafile.Options.UnqualifiedRunSchema].
-	UnqualifiedRunSchema bool
-	// keepSchemaNames is [schemafile.Options.KeepSchemaNames] for a labeled
-	// composite part.
-	keepSchemaNames bool
 	// ValidateSchema applies a caller-selected policy after any source kind is
 	// fully materialized and before the resolved state is returned. Nil accepts
 	// every schema. The callback is interface-neutral: compatibility adapters
@@ -440,7 +433,26 @@ func (s Set) ResolveHolding(ctx context.Context, opts ResolveOptions, hold HoldF
 func (s Set) resolve(ctx context.Context, opts ResolveOptions, finish HoldFunc) error {
 	switch s.Kind {
 	case KindLocalFile:
-		schema, err := schemafile.LoadSources(ctx, s.SchemaFileSources(), opts.schemaFileOptions())
+		schema, err := schemafile.LoadSources(ctx, s.SchemaFileSources(), schemafile.Options{
+			Contexts:              opts.Runtime,
+			DatabaseURL:           opts.DatabaseURL,
+			Dialect:               opts.Dialect,
+			NameFolding:           opts.NameFolding,
+			YAML:                  opts.Runtime.YAML(),
+			SQL:                   opts.Runtime.SQL(),
+			HCL:                   opts.Runtime.HCL(),
+			CoverageVocabulary:    opts.Runtime.CoverageVocabulary(),
+			Relations:             featureselect.RelationsOf(opts.Runtime),
+			IgnoreUnknownHCLNames: opts.IgnoreUnknownHCLNames,
+			SQLTypeNames:          opts.SQLTypeNames,
+			Notices:               opts.ReportIgnored,
+			ReportIgnored:         opts.ReportIgnored,
+			SchemaScope:           opts.SchemaScope,
+			SchemaScopeFlag:       opts.SchemaScopeFlag,
+			RequestedSchemas:      opts.RequestedSchemas,
+			UnrequestedSchemas:    opts.UnrequestedSchemas,
+			Vars:                  opts.Vars,
+		})
 		if err != nil {
 			return err
 		}
@@ -469,75 +481,6 @@ func (s Set) resolve(ctx context.Context, opts ResolveOptions, finish HoldFunc) 
 		return finish(state, nil)
 	default:
 		return fmt.Errorf("%s: unresolved %s desired-state source", s.Flag, s.Kind)
-	}
-}
-
-// schemaFileOptions is how o loads local schema files.
-func (o ResolveOptions) schemaFileOptions() schemafile.Options {
-	return schemafile.Options{
-		Contexts:              o.Runtime,
-		DatabaseURL:           o.DatabaseURL,
-		Dialect:               o.Dialect,
-		NameFolding:           o.NameFolding,
-		YAML:                  o.Runtime.YAML(),
-		SQL:                   o.Runtime.SQL(),
-		HCL:                   o.Runtime.HCL(),
-		CoverageVocabulary:    o.Runtime.CoverageVocabulary(),
-		Relations:             featureselect.RelationsOf(o.Runtime),
-		IgnoreUnknownHCLNames: o.IgnoreUnknownHCLNames,
-		SQLTypeNames:          o.SQLTypeNames,
-		Notices:               o.ReportIgnored,
-		ReportIgnored:         o.ReportIgnored,
-		SchemaScope:           o.SchemaScope,
-		SchemaScopeFlag:       o.SchemaScopeFlag,
-		UnqualifiedRunSchema:  o.UnqualifiedRunSchema,
-		KeepSchemaNames:       o.keepSchemaNames,
-		RequestedSchemas:      o.RequestedSchemas,
-		UnrequestedSchemas:    o.UnrequestedSchemas,
-		Vars:                  o.Vars,
-	}
-}
-
-// KeepingQualifiedNames is o with [ResolveOptions.UnqualifiedRunSchema]
-// cleared where a schema file of sets, in another format than HCL, writes a
-// schema on a name. That name is not rewritten, so the HCL documents of the run
-// keep theirs: read without the run's schema, a users table of an HCL file and
-// the app.users of a SQL file were two tables (stokaro/ptah#8411).
-//
-// They keep theirs too where Include or Exclude names a schema an HCL document
-// declares and the run would read under another name; see
-// [schemafile.SelectsRenamedSchema].
-func (o ResolveOptions) KeepingQualifiedNames(ctx context.Context, sets ...Set) ResolveOptions {
-	if !o.UnqualifiedRunSchema {
-		return o
-	}
-	var sources []schemafile.Source
-	for _, set := range sets {
-		sources = append(sources, set.localSchemaSources()...)
-	}
-	opts := o.schemaFileOptions()
-	if schemafile.SelectsRenamedSchema(sources, opts, slices.Concat(o.Include, o.Exclude)) ||
-		schemafile.QualifiesInOtherFormat(ctx, sources, opts) {
-		o.UnqualifiedRunSchema = false
-	}
-	return o
-}
-
-// localSchemaSources are the local schema files of s, those of a composite
-// schema's parts included.
-func (s Set) localSchemaSources() []schemafile.Source {
-	switch s.Kind {
-	case KindLocalFile:
-		return s.SchemaFileSources()
-	case KindCompositeSchema:
-		var sources []schemafile.Source
-		for _, part := range s.Sources[0].Composite {
-			partSet := Set{Flag: s.Flag, Kind: part.Source.Kind, Sources: []Source{part.Source}}
-			sources = append(sources, partSet.localSchemaSources()...)
-		}
-		return sources
-	default:
-		return nil
 	}
 }
 
@@ -771,9 +714,17 @@ func (s Set) resolveMigrationDir(ctx context.Context, opts ResolveOptions, finis
 	}
 	defer releaseDev()
 	devURL = strings.TrimSpace(resolved)
-	replayFS, replayOptions, err := s.MigrationReplaySource(opts.ValidateMigrationSource)
-	if err != nil {
-		return err
+	snapshot := s.migrationSnapshot
+	if snapshot == nil {
+		snapshot, err = s.captureMigrationSource()
+		if err != nil {
+			return err
+		}
+		if opts.ValidateMigrationSource != nil {
+			if err := opts.ValidateMigrationSource(snapshot); err != nil {
+				return err
+			}
+		}
 	}
 
 	// A dev URL naming no MySQL-family database is a whole dev server, which
@@ -796,7 +747,7 @@ func (s Set) resolveMigrationDir(ctx context.Context, opts ResolveOptions, finis
 	if err := replay(
 		ctx,
 		conn,
-		replayFS,
+		snapshot,
 		migrationfile.DirFormatAtlas,
 		func(replayConn *dbschema.DatabaseConnection, baseline devclean.Baseline) error {
 			state, err := s.DevState(ctx, replayConn, opts)
@@ -811,7 +762,7 @@ func (s Set) resolveMigrationDir(ctx context.Context, opts ResolveOptions, finis
 			finishErr = finish(state, replayConn)
 			return nil
 		},
-		append(replayOptions, migrationreplay.LockTimeout(opts.DevLockTimeout))...,
+		migrationreplay.LockTimeout(opts.DevLockTimeout),
 	); err != nil {
 		return errors.Join(finishErr, fmt.Errorf("%s %q: %w", s.Flag, source.Raw, err))
 	}

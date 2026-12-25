@@ -628,7 +628,7 @@ func resolveDesiredState(
 	// `migrate diff` has no target URL, so --dev-url is the only URL that can
 	// limit the run to one schema.
 	schemaScope, schemaScopeFlag := schemafile.ScopeFromURLs(devURL, "", "")
-	resolveOpts := atlassource.ResolveOptions{
+	state, err := opts.Desired.Resolve(ctx, atlassource.ResolveOptions{
 		Runtime:           opts.Runtime,
 		DatabaseURL:       conn.Info().URL,
 		Dialect:           conn.Info().Dialect,
@@ -636,15 +636,12 @@ func resolveDesiredState(
 		DialectFromServer: true,
 		// A --to database naming no database is read as the whole server, to
 		// match a dev server; against a dev database it is refused below.
-		ServerScope:     true,
-		DevURL:          devURL,
-		SchemaScope:     schemaScope,
-		SchemaScopeFlag: schemaScopeFlag,
-		// The migration files apply to whatever schema the connection is in,
-		// unless --qualifier names one.
-		UnqualifiedRunSchema: opts.Qualifier.IsZero(),
-		RequestedSchemas:     opts.Schemas,
-		UnrequestedSchemas:   opts.UnrequestedSchemas,
+		ServerScope:        true,
+		DevURL:             devURL,
+		SchemaScope:        schemaScope,
+		SchemaScopeFlag:    schemaScopeFlag,
+		RequestedSchemas:   opts.Schemas,
+		UnrequestedSchemas: opts.UnrequestedSchemas,
 		// A --to database, or a source replayed on the dev database, refuses
 		// the views its read holds no definition of as it becomes the desired
 		// schema; one the run leaves out is not the run's to refuse.
@@ -661,9 +658,7 @@ func resolveDesiredState(
 		ValidateInspectedDatabase: atlasschema.LiveDatabaseValidator(opts.ValidateLiveObject),
 		ValidateMigrationSource:   opts.ValidateMigrationSource,
 		ValidateLocalSchemaSource: opts.ValidateLocalSchemaSource,
-	}
-	resolveOpts = resolveOpts.KeepingQualifiedNames(ctx, opts.Desired)
-	state, err := opts.Desired.Resolve(ctx, resolveOpts)
+	})
 	if err != nil {
 		return atlassource.State{}, fmt.Errorf("load --to schema: %w", err)
 	}

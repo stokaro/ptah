@@ -1625,11 +1625,10 @@ including `[type=...]` selectors. Ptah applies the filter to both the current
 live schema and the desired local schema files before planning, so excluded
 objects are ignored rather than dropped.
 
-Disabled `schema.mode` values are mapped to the same resource-exclusion system;
-see [`env.schema.mode`](../project-config/#envschemamode) for what each leaves
-out. `diff.skip.drop_table`, `drop_column`, `drop_index` and `drop_schema`
-remove those drops from the plan, which opens with a `-- SKIP: ...` comment for
-each; see
+Disabled `schema.mode` values are mapped to the same resource-exclusion system
+for object kinds represented in Ptah's schema IR. `diff.skip.drop_table`,
+`drop_column`, `drop_index` and `drop_schema` remove those drops from the
+plan, which opens with a `-- SKIP: ...` comment for each; see
 [`diff.skip`](../project-config/#diffskip). For non-dry-run PostgreSQL
 `schema apply` plans that actually emit a `CONCURRENTLY` index statement,
 `--tx-mode none` is required: `diff.concurrent_index.create = true` for
@@ -2073,9 +2072,7 @@ connectable database URL whose live schema is introspected, one migration
 directory (a `file://` directory containing `atlas.sum`) replayed on the
 required `--dev-url` dev database, or one `env://<attribute>` reference (`src`,
 `schema.src`, `url`, `dev`, `migration.dir`) resolved through the evaluated
-`atlas.hcl` env. A migration directory laid out as another tool writes it is
-named with a `?format=` query, or by the env's
-[`migration.format`](../project-config/) for `env://migration.dir`.
+`atlas.hcl` env.
 
 All URLs of one flag must be one source kind. The SQL dialect is pinned by
 `--dev-url` first, then by `--from` and `--to` database URLs. With `--env`,
@@ -2091,13 +2088,6 @@ first side that needs one is SQL or a migration directory. Set
 without a dev database, as native `ptah schema diff` does; see
 [Extension environment
 variables](../../reference/extension-variables/#ptah_atlas_diff_without_dev_url).
-
-A `--dev-url` limited to one schema also limits the names the plan writes:
-the objects of that schema are named without it, an HCL file's included, as
-for [`migrate diff`](../migrate-commands/#generate-a-migration-with-migrate-diff).
-That holds where every database side is limited to the same schema; a side
-whose URL names none or another keeps the schema names, and so does a run
-where a SQL or YAML side writes a schema on a name.
 
 The dev URL selects the dialect and hosts migration-directory replays. When
 `--to` is a database or a migration directory and `--from` is a schema file or

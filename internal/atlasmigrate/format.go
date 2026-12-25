@@ -15,7 +15,7 @@ import (
 // anything. It is named rather than spelled twice so that "which keys mean
 // something here" has a single answer, which is what
 // [IgnoredDirQueryKeys] reports the complement of.
-const DirFormatQueryKey = atlasmigrateimport.DirFormatQueryKey
+const DirFormatQueryKey = "format"
 
 // UnknownDirFormatError reports a migration directory format the Atlas
 // semantic resolver does not recognize. Value is retained verbatim so a
@@ -181,11 +181,18 @@ func DirFormatFromQuery(query url.Values) bool {
 // trimming) so a typo such as "ATLAS" or " atlas " is rejected rather than
 // silently coerced. An empty value selects the native Atlas format.
 func parseApplyDirFormat(value string) (atlasmigrateimport.Format, error) {
-	format, known := atlasmigrateimport.ParseDirFormat(value)
-	if !known {
+	switch atlasmigrateimport.Format(value) {
+	case "", atlasmigrateimport.FormatAtlas:
+		return atlasmigrateimport.FormatAtlas, nil
+	case atlasmigrateimport.FormatGolangMigrate,
+		atlasmigrateimport.FormatGoose,
+		atlasmigrateimport.FormatFlyway,
+		atlasmigrateimport.FormatLiquibase,
+		atlasmigrateimport.FormatDBMate:
+		return atlasmigrateimport.Format(value), nil
+	default:
 		return "", &UnknownDirFormatError{Value: value}
 	}
-	return format, nil
 }
 
 // applyDirURLFormat reads the format selection out of a migration directory

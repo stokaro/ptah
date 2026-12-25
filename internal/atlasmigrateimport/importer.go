@@ -54,25 +54,6 @@ const (
 	FormatDBMate        Format = "dbmate"
 )
 
-// DirFormatQueryKey is the one migration-directory URL query key that selects
-// the directory's format.
-const DirFormatQueryKey = "format"
-
-// ParseDirFormat reads a directory format as --dir-format, the `format` query
-// and atlas.hcl's migration.format spell it: matched as written, with an empty
-// value selecting the native Atlas layout. It reports false for any other
-// value.
-func ParseDirFormat(value string) (Format, bool) {
-	switch format := Format(value); format {
-	case "", FormatAtlas:
-		return FormatAtlas, true
-	case FormatGolangMigrate, FormatGoose, FormatFlyway, FormatLiquibase, FormatDBMate:
-		return format, true
-	default:
-		return "", false
-	}
-}
-
 // Options configures a migration directory import.
 type Options struct {
 	FromURL   string

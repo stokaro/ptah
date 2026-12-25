@@ -19,15 +19,9 @@ import (
 // implicit object rides with the relation that owns it: a sequence an identity
 // or serial column created with its table, and the storage table of a
 // ClickHouse materialized view with its view.
-//
-// Only a selector the user wrote parts such an object from its owner, which is
-// refused. One a schema.mode setting stands for, as sources says, leaves it with
-// the owner: `objects = false` leaves out sequences, not the sequence a serial
-// column of a dropped table created.
 func scopeAtlasSchemaCleanPlan(
 	plan schemaclean.Plan,
 	scope atlasfilter.Scope,
-	sources atlasfilter.ExcludeSources,
 	dialect string,
 ) (schemaclean.Plan, []string, error) {
 	resources := make([]atlasfilter.Resource, 0, len(plan.Objects))
@@ -56,7 +50,7 @@ func scopeAtlasSchemaCleanPlan(
 		return schemaclean.Plan{}, nil, fmt.Errorf("apply cleanup selectors: %w", err)
 	}
 	excludeSelection, err := atlasfilter.ScopeResources(resources, atlasfilter.Scope{
-		Exclude:       sources.Reportable(scope.Exclude),
+		Exclude:       scope.Exclude,
 		DefaultSchema: scope.DefaultSchema,
 		Selections:    scope.Selections,
 		NameFolding:   scope.NameFolding,
@@ -119,7 +113,7 @@ func scopeAtlasSchemaCleanPlan(
 			if scope.Positive() {
 				keep = keep || parentSelected
 			} else {
-				keep = parentSelected && !excludedByIndex[i]
+				keep = keep && parentSelected
 			}
 		}
 		if keep {
@@ -149,7 +143,6 @@ func resolveUnmatchedCleanPolicy() (unmatchedCleanPolicy, error) {
 // handle refuses unmatched, the selectors as written, naming where the run
 // read each, or warns about them on diagnostics under the opt-out.
 func (p unmatchedCleanPolicy) handle(diagnostics io.Writer, unmatched []string, sources atlasfilter.ExcludeSources) error {
-	unmatched = sources.Reportable(unmatched)
 	if len(unmatched) == 0 {
 		return nil
 	}

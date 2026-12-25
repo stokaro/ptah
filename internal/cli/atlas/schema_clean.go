@@ -45,9 +45,6 @@ type atlasSchemaCleanOptions struct {
 	// includeSource names the project file that set include; empty for a flag.
 	includeSource string
 	exclude       []string
-	// excludeSources names where each exclude selector was written; see
-	// [effectiveAtlasExclude].
-	excludeSources atlasfilter.ExcludeSources
 	// schemas is the selected env's `schemas`; see [atlasSchemaCleanList].
 	schemas atlasSchemaCleanList
 }
@@ -143,6 +140,7 @@ func runAtlasSchemaClean(
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	var excludeSources atlasfilter.ExcludeSources
 	if loaded {
 		opts.url = dbcli.EffectiveString(
 			cmd,
@@ -157,7 +155,7 @@ func runAtlasSchemaClean(
 		// the destructive one too. Ignoring it here is the dangerous direction:
 		// an operator who excluded a table from their schema workflow would
 		// still watch this command drop it.
-		opts.exclude, opts.excludeSources = effectiveAtlasExclude(cmd, opts.exclude, projectCfg)
+		opts.exclude, excludeSources = effectiveAtlasExclude(cmd, opts.exclude, projectCfg)
 		// The env's include limits the destructive verb to the objects the env
 		// manages, as it limits the others.
 		opts.include, opts.includeSource, err = effectiveAtlasInclude(cmd, opts.include, projectCfg)
@@ -231,7 +229,7 @@ func runAtlasSchemaClean(
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	if err := unmatchedPolicy.handle(cmd.ErrOrStderr(), unmatched, opts.excludeSources); err != nil {
+	if err := unmatchedPolicy.handle(cmd.ErrOrStderr(), unmatched, excludeSources); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 	// A dry run is refused too: the refusal lists what the cleanup would
@@ -339,7 +337,7 @@ func narrowAtlasSchemaCleanPlan(
 		RealmRelativePatterns: atlasschema.ConnectionIsRealmScoped(conn.Info()),
 		Selections:            opts.runtime.Selections(),
 		NameFolding:           conn.Info().NameFolding,
-	}, opts.excludeSources, conn.Info().Dialect)
+	}, conn.Info().Dialect)
 }
 
 // applyAtlasSchemaClean destroys what the plan describes.

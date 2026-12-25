@@ -176,12 +176,6 @@ type DiffOptions struct {
 	// an engine whose renderer maps portable type names; see
 	// [ptah.run/internal/schemafile.Options.SQLTypeNames].
 	SQLTypeNames sqlschema.TypeNames
-	// UnqualifiedRunSchema writes the plan without the name of the schema
-	// DevURL limits the run to, where every database side is limited to it
-	// too, as the Atlas community CLI writes it; see
-	// [ptah.run/internal/atlassource.ResolveOptions.UnqualifiedRunSchema].
-	// The compatibility surface sets it.
-	UnqualifiedRunSchema bool
 	// UnrequestedSchemas is what an HCL desired state's `schema` block outside
 	// Schemas does; see [ptah.run/internal/schemafile.UnrequestedSchemaPolicy].
 	UnrequestedSchemas schemafile.UnrequestedSchemaPolicy
@@ -304,13 +298,12 @@ func DiffReportingChanges(ctx context.Context, opts DiffOptions) (atlasreport.Sc
 		DevSource:     opts.devURLSource(),
 		// A database on either side is compared live with the dev database
 		// before the dev database is reset for the other side.
-		Protected:            append(fromSet.DevProtected(), toSet.DevProtected()...),
-		DevServerDisposable:  opts.DevServerDisposable,
-		SchemaScope:          schemaScope,
-		SchemaScopeFlag:      schemaScopeFlag,
-		RequestedSchemas:     opts.Schemas,
-		UnrequestedSchemas:   opts.UnrequestedSchemas,
-		UnqualifiedRunSchema: opts.unqualifiesRunSchema(schemaScope, fromSet, toSet),
+		Protected:           append(fromSet.DevProtected(), toSet.DevProtected()...),
+		DevServerDisposable: opts.DevServerDisposable,
+		SchemaScope:         schemaScope,
+		SchemaScopeFlag:     schemaScopeFlag,
+		RequestedSchemas:    opts.Schemas,
+		UnrequestedSchemas:  opts.UnrequestedSchemas,
 		// Both sides introspect exactly the schemas --schema asked for. Without
 		// this the read is scoped to the connection default and the scope
 		// projection below filters a universe that never contained the
@@ -342,8 +335,6 @@ func DiffReportingChanges(ctx context.Context, opts DiffOptions) (atlasreport.Sc
 		ValidateMigrationSource:   opts.ValidateMigrationSource,
 		ValidateLocalSchemaSource: opts.ValidateLocalSchemaSource,
 	}
-	resolveOpts = resolveOpts.KeepingQualifiedNames(ctx, fromSet, toSet)
-	opts.UnqualifiedRunSchema = resolveOpts.UnqualifiedRunSchema
 	var compared comparedDiff
 	err = withResolvedDiffSources(ctx, opts.Runtime, fromSet, toSet, resolveOpts,
 		func(fromState, toState atlassource.State, conn *dbschema.DatabaseConnection) error {
@@ -415,34 +406,6 @@ func DiffReportingChanges(ctx context.Context, opts DiffOptions) (atlasreport.Sc
 	}
 	report, diff, err := compared.plan(ctx, opts, dialect, spellings)
 	return report, diff, err
-}
-
-// unqualifiesRunSchema reports whether the plan names the objects of the
-// schema scope without it: the caller asked, and no side names them with it. A
-// database side of another scope does, and a bare name beside it would not
-// match.
-func (opts DiffOptions) unqualifiesRunSchema(scope string, sets ...atlassource.Set) bool {
-	return opts.UnqualifiedRunSchema && limitedTo(scope, sets...)
-}
-
-// limitedTo reports whether no side of a diff would name the objects of the
-// schema scope with it: every database side is limited to that schema, and no
-// side is a pushed schema artifact, which names it.
-func limitedTo(scope string, sets ...atlassource.Set) bool {
-	for _, set := range sets {
-		if set.Kind == atlassource.KindRemoteSchema {
-			return false
-		}
-		if set.Kind != atlassource.KindDatabase {
-			continue
-		}
-		for _, source := range set.Sources {
-			if limit, limited := schemaselection.URLScope(source.Raw); !limited || limit != scope {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // moveToFromContext moves the desired values of a --to side read from a
@@ -756,8 +719,7 @@ func checkDiffSelections(fromErr, toErr error, fromReport, toReport atlasfilter.
 	if emptySelection(fromErr) && emptySelection(toErr) {
 		return fromErr
 	}
-	unmatched := opts.ExcludeSources.Reportable(
-		writtenSelectors(atlasfilter.UnmatchedAcrossStates(fromReport, toReport), opts.ImplicitExclude))
+	unmatched := writtenSelectors(atlasfilter.UnmatchedAcrossStates(fromReport, toReport), opts.ImplicitExclude)
 	stored := atlasfilter.StoredSpellings(fromReport, toReport)
 	if opts.RefuseUnmatchedExclude && len(unmatched) > 0 {
 		return &atlasfilter.UnmatchedExcludeError{Selectors: unmatched, Sources: opts.ExcludeSources, Stored: stored}
@@ -802,7 +764,12 @@ func scopedDiffSides(
 	if err != nil {
 		return atlassource.State{}, atlassource.State{}, err
 	}
-	defaultSchema, _ := diffFilterScope(dialect, devURL, fromState, toState)
+	defaultSchema, _ := diffPatternScope(dialect, fromState, toState)
+	if fromState.DB == nil && toState.DB == nil {
+		if pinnedSchema, pinned := schemaselection.URLScope(devURL); pinned {
+			defaultSchema = pinnedSchema
+		}
+	}
 	for _, state := range []*atlassource.State{&fromState, &toState} {
 		if state.DB != nil {
 			continue
@@ -885,7 +852,7 @@ func diffResolvedStates(
 	}
 	fromState, toState = prepared.from, prepared.to
 
-	defaultSchema, realmRelative := diffFilterScope(dialect, opts.DevURL, fromState, toState)
+	defaultSchema, realmRelative := diffPatternScope(dialect, fromState, toState)
 	scope := atlasfilter.Scope{
 		Schemas:       prepared.schemas,
 		Include:       opts.Include,
@@ -2059,12 +2026,6 @@ func preparedDiffSides(
 	if err != nil {
 		return diffSides{}, err
 	}
-	// The dev database holds the schema the documents name their objects
-	// without, so no plan creates it under its name.
-	if scope, limited := schemaselection.URLScope(opts.DevURL); limited &&
-		opts.UnqualifiedRunSchema && from.DB == nil && to.DB == nil {
-		from.Schema = desiredNaming{schema: scope}.held(from.Schema)
-	}
 	return pairedDiffSides(ctx, conn, from, to, dialect, opts)
 }
 
@@ -2339,21 +2300,6 @@ func placeDiffDocuments(
 	// Without it, a table the plan creates there also creates its schema.
 	fromState.Schema = naming.held(fromState.Schema)
 	return fromState, toState, nil
-}
-
-// diffFilterScope is [diffPatternScope], except that two documents belong to
-// the schema the dev URL limits the run to, as the dev database creates them
-// there. A document read for that run writes its objects without the schema
-// ([DiffOptions.UnqualifiedRunSchema]), and --schema and the patterns still
-// count them in it.
-func diffFilterScope(dialect, devURL string, fromState, toState atlassource.State) (defaultSchema string, realmRelative bool) {
-	defaultSchema, realmRelative = diffPatternScope(dialect, fromState, toState)
-	if fromState.DB == nil && toState.DB == nil {
-		if pinned, limited := schemaselection.URLScope(devURL); limited {
-			return pinned, realmRelative
-		}
-	}
-	return defaultSchema, realmRelative
 }
 
 // diffPatternScope resolves both halves of an exclude pattern's scope for one

@@ -44,7 +44,6 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemasource"
 	"ptah.run/dbschema"
-	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/atlasprojectpath"
 	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/atlasurl"
@@ -108,10 +107,6 @@ type Source struct {
 	// Path is the resolved local filesystem path for local-file and
 	// migration-directory sources, when it could be resolved.
 	Path string
-	// DirFormat is the layout a migration directory is written in, from its
-	// URL's `format` query or from atlas.hcl's migration.format. Empty is the
-	// native Atlas layout.
-	DirFormat atlasmigrateimport.Format
 	// EnvAttr is the referenced attribute for env:// sources.
 	EnvAttr string
 	// OCIReference is the reference a [KindRemoteSchema] source pulls: an
@@ -285,18 +280,13 @@ func (s Set) PrepareMigrationSource(validate func(fs.FS) error) (Set, error) {
 }
 
 // captureMigrationSource captures the set's migration directory, whichever way
-// it arrived: a local path, or a filesystem the project loader registered. It
-// is verified against its atlas.sum over the files its layout covers.
+// it arrived: a local path, or a filesystem the project loader registered.
 func (s Set) captureMigrationSource() (fs.FS, error) {
 	source := s.Sources[0]
-	fsys := source.FileSystem
-	if fsys == nil {
-		fsys = os.DirFS(source.Path)
+	if source.FileSystem != nil {
+		return CaptureVerifiedMigrationFS(source.FileSystem)
 	}
-	if nativeLayout(source.DirFormat) {
-		return CaptureVerifiedMigrationFS(fsys)
-	}
-	return captureForeignMigrationFS(fsys, source.DirFormat)
+	return CaptureVerifiedMigrationDir(source.Path)
 }
 
 // ValidateLocalSchemaSources applies validate to every local schema source in
@@ -735,9 +725,6 @@ func PinDialect(ctx context.Context, devURL string, dev urlname.Source, sets ...
 // only an existing directory that contains an atlas.sum file becomes a
 // migration directory.
 func classifyLocal(rawURL string) (Source, error) {
-	if source, formatted, err := classifyFormattedDir(rawURL); formatted || err != nil {
-		return source, err
-	}
 	path, err := schemafile.LocalFilePath(rawURL)
 	if err != nil {
 		return Source{}, err
@@ -1004,8 +991,6 @@ func expandEnvDatabaseURL(attr, value string, databaseTargets map[string]string)
 	return []Source{source}, nil
 }
 
-// expandEnvMigrationDir names the env's migration directory, read in the
-// layout its URL's `format` query or else migration.format declares.
 func expandEnvMigrationDir(env ProjectEnv) ([]Source, error) {
 	value := strings.TrimSpace(env.Config.Migration.Dir)
 	if value == "" {
@@ -1016,24 +1001,15 @@ func expandEnvMigrationDir(env ProjectEnv) ([]Source, error) {
 	// URL standing in for it, so a diagnostic sends the reader to the line they
 	// can edit.
 	if registered, ok := env.Config.MigrationDirectorySource(value); ok {
-		format, err := envDirFormat(env.Config.Migration.Format, nil)
-		if err != nil {
-			return nil, err
-		}
 		return []Source{{
 			Raw:        registered.Path,
 			Kind:       KindMigrationDir,
 			FileSystem: registered.FileSystem,
-			DirFormat:  format,
 		}}, nil
 	}
-	path, query, err := atlasprojectpath.LocalDirWithQuery(value, env.BaseDir)
+	path, err := atlasprojectpath.LocalDir(value, env.BaseDir)
 	if err != nil {
 		return nil, fmt.Errorf("atlas.hcl migration.dir: %w", err)
 	}
-	format, err := envDirFormat(env.Config.Migration.Format, query)
-	if err != nil {
-		return nil, err
-	}
-	return []Source{{Raw: value, Kind: KindMigrationDir, Path: path, DirFormat: format}}, nil
+	return []Source{{Raw: value, Kind: KindMigrationDir, Path: path}}, nil
 }

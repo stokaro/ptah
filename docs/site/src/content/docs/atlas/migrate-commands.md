@@ -1512,26 +1512,6 @@ before `atlas.sum` is finalized, so hand-tuned SQL still validates; `--edit`
 cannot be combined with the hidden `--dry-run` flag because dry runs write no
 migration file to edit.
 
-When `--dev-url` limits the run to one schema (a PostgreSQL-family URL with
-`search_path` naming one schema, a MySQL-family URL naming a database, or any
-SQLite URL) and `--qualifier` names none, the files name the objects of that
-schema without it, as the community binary writes them, so they apply in
-whatever schema the target connection is in. An HCL desired schema is planned
-as a SQL one is: `table "users" { schema = schema.public }` becomes `"users"`,
-column types and foreign-key targets included, in both directions. On MySQL,
-MariaDB and SQLite, an HCL file whose only schema has another name is read as
-the connected one, unless `--schema` selects it.
-
-A statement about the schema
-itself, such as a grant on it or its comment, still names it, and so does an
-extension's installation schema. A dev URL without `search_path` keeps the
-qualified names, and so does a database on `--to` whose URL names no schema.
-A SQL or YAML file of the same desired schema that writes a schema on a name,
-such as `app.users`, keeps it, and then the HCL names keep theirs too, so that
-the two still meet. So does a run whose include or exclude selector names the
-HCL file's schema as written, such as `public.audit` on SQLite: the selector
-keeps selecting, and `audit` or `*.audit` leaves the names out.
-
 `--qualifier` matches Atlas's single-schema semantics: every object named by
 the generated statements is prefixed with the custom schema qualifier, so the
 file can be applied to a schema other than the one it was planned against:

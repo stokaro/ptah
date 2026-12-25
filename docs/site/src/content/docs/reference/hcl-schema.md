@@ -72,42 +72,6 @@ table "users" {
 }
 ```
 
-### The name of a schema
-
-The label of a `schema` block is the handle that `schema.<label>` references
-use. Its `name` attribute, where written, is the name of the schema, evaluated
-with the document's variables and locals, so one file serves several schemas:
-
-```hcl
-variable "tenant" {
-  type = string
-}
-
-schema "tenant" {
-  name = var.tenant
-}
-
-table "users" {
-  schema = schema.tenant
-
-  column "id" {
-    type = int
-  }
-}
-```
-
-With `--var tenant=acme`, `users` is in the schema `acme`. References by label,
-such as `schema = schema.tenant`, a two-label `table "tenant" "users"`,
-`table.tenant.users` and `enum.tenant.mood`, resolve to the name, also from
-another file of the same load: a schema directory, several `--schema-file`
-flags, or several `--to` files. `--schema` and URL limits compare the name, not
-the label.
-
-A schema written as a string, such as `schema = "acme"`, is a name and not a
-reference. A string that repeats the label of a block with another name, here
-`schema = "tenant"`, is refused; write `schema = schema.tenant`. Two blocks of
-one label that name two schemas are refused too.
-
 ### How many `schema` blocks a document may declare
 
 A document may declare as many schemas as the run can reach. A run whose URL
@@ -132,7 +96,7 @@ for the message and the flag it names.
 
 | Object | Supported shape |
 | --- | --- |
-| `schema` | Labels, `name`, `comment`, `charset`, and `collate` for table namespace references. |
+| `schema` | Labels and comments for table namespace references. |
 | `table` | Columns, keys, indexes, constraints, checks, row security, and Ptah `checks`, `custom`, `platform`, `api_name`, `openapi_name`, `graphql_name`, and `proto_name` extensions. An executable provider may claim the `platform` block of its engine, such as the YDB provider's `platform "ydb"` TTL; an `override` it does not read is refused. |
 | `column` | Type, nullability, defaults, generated/identity metadata, comments, checks, and Ptah `enum`, `platform`, `api_name`, `openapi_name`, `graphql_name`, `proto_name`, `api_type`, and `api_expose` extensions. A ClickHouse column accepts `codec` and `ttl`; see [column codecs and column TTLs](../../databases/clickhouse/#column-codecs-and-column-ttls). |
 | `primary_key` | `columns`; PostgreSQL also supports `include` and `without_overlaps` (with an optional `type = GIST`), and MySQL and MariaDB support `type = HASH`. A label names the key, as `primary_key "items_pk"`. Ptah refuses a label other than `PRIMARY` on MySQL and MariaDB, and every label on ClickHouse, because the server cannot give the key that name. |

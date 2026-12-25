@@ -87,11 +87,10 @@ func TestSchemaDiff_ReadsACompositeDesiredState(t *testing.T) {
 		append(compositeProjectFlags(dir), "--from", sqliteURLFromPath(empty))...)...)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-	// The HCL part names its schema and the SQL part does not, and on a dev URL
-	// limited to that schema the plan names neither with it.
-	c.Assert(out, qt.Contains, `CREATE TABLE "users"`)
+	// The HCL part names its schema and the SQL part does not, and the diff
+	// keeps each spelling.
+	c.Assert(out, qt.Contains, `CREATE TABLE "main"."users"`)
 	c.Assert(out, qt.Contains, `CREATE TABLE "posts"`)
-	c.Assert(out, qt.Not(qt.Contains), `"main"`)
 }
 
 // TestSchemaInspect_ReadsACompositeDesiredState covers both inspection arms:

@@ -28,7 +28,6 @@ import (
 	"ptah.run/core/schemasource"
 	"ptah.run/core/sqlext"
 	"ptah.run/core/yamlext"
-	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/featureselect"
 	"ptah.run/internal/ociartifact"
@@ -122,10 +121,6 @@ type Options struct {
 	// name the server cuts: a load inside a run raises those for the run to
 	// report, and only a load outside one writes them here.
 	Logf func(format string, args ...any)
-
-	// schemaNames are the names the HCL `schema` blocks of the load's schema
-	// files give their labels; see [schemafile.Options.SchemaNames].
-	schemaNames atlashcl.SchemaNames
 }
 
 // OCI identifies the immutable registry artifact behind a desired schema.
@@ -364,10 +359,6 @@ func (o Options) loadSchemaFiles(ctx context.Context, paths []string) ([]*schema
 	var sqlSources []schemafile.Source
 	var otherNames []string
 	sqlAt := -1
-	// Each document is read on its own, so a `schema.` reference in one is
-	// answered by the `schema` blocks of all of them.
-	load := o
-	load.schemaNames = schemafile.DeclaredSchemaNames(localSources(paths), o.schemaFileOptions())
 	for _, path := range paths {
 		if err := rejectEnvReference(path, o.EnvSelectorFlag); err != nil {
 			return nil, err
@@ -377,7 +368,7 @@ func (o Options) loadSchemaFiles(ctx context.Context, paths []string) ([]*schema
 			return nil, fmt.Errorf("error parsing schema file: %w", err)
 		}
 		if !isSQL {
-			db, err := load.loadSchemaFile(ctx, path)
+			db, err := o.loadSchemaFile(ctx, path)
 			if err != nil {
 				return nil, err
 			}
@@ -397,7 +388,7 @@ func (o Options) loadSchemaFiles(ctx context.Context, paths []string) ([]*schema
 		sqlSources = append(sqlSources, schemafile.Source{URL: path})
 	}
 	if sqlAt >= 0 {
-		db, err := load.loadSQL(ctx, func(ctx context.Context, opts schemafile.Options) (*schemamodel.Database, error) {
+		db, err := o.loadSQL(ctx, func(ctx context.Context, opts schemafile.Options) (*schemamodel.Database, error) {
 			return schemafile.LoadSources(ctx, sqlSources, opts)
 		})
 		if errors.Is(err, sqlext.ErrUndeclared) && len(otherNames) > 0 {
@@ -708,20 +699,8 @@ func (o Options) loadSchemaFile(ctx context.Context, schemaFile string) (*schema
 	return result, nil
 }
 
-// localSources are the paths that name local schema files.
-func localSources(paths []string) []schemafile.Source {
-	sources := make([]schemafile.Source, 0, len(paths))
-	for _, path := range paths {
-		if !ociartifact.IsArtifactRef(path) {
-			sources = append(sources, schemafile.Source{URL: path})
-		}
-	}
-	return sources
-}
-
 func (o Options) schemaFileOptions() schemafile.Options {
 	return schemafile.Options{
-		SchemaNames:        o.schemaNames,
 		Contexts:           o.Owners,
 		DatabaseURL:        o.DatabaseURL,
 		Dialect:            o.Dialect,

@@ -758,15 +758,12 @@ type SchemaRepoConfig struct {
 	Storage *RepoStorage
 }
 
-// SchemaModeConfig holds Atlas env.schema.mode settings. A false attribute
-// leaves what it names out of every comparison; see
-// [SchemaModeConfig.ExcludePatterns].
+// SchemaModeConfig holds Atlas env.schema.mode settings.
 type SchemaModeConfig struct {
 	Funcs       ConfigBool
 	Objects     ConfigBool
 	Permissions ConfigBool
 	Roles       ConfigBool
-	Schemas     ConfigBool
 	Tables      ConfigBool
 	Triggers    ConfigBool
 	Types       ConfigBool
@@ -1124,79 +1121,24 @@ type DiffConcurrentIndexConfig struct {
 	Drop   ConfigBool
 }
 
-// ExcludePatterns returns Atlas-style exclude filters for the resources
-// schema.mode leaves out.
-//
-// A false attribute leaves out what it names: `types` the enums, domains,
-// composite types and ranges, `objects` the sequences, extensions, synonyms,
-// publications and the other objects no other attribute names, and `schemas`
-// the schemas with everything in them.
-//
-// An env that manages roles alone also leaves out each of tables, views, funcs,
-// types and triggers that no attribute of its own sets to true. It is one that
-// sets `schemas = false`, or `objects = false` beside `roles = true` with none
-// of those five set to true. `objects = false` without `roles = true` leaves out
-// only what it names, so the tables and the other kinds stay managed. Where
-// `objects` is false and all five kinds are off, the permissions and the schemas
-// are off too. Roles follow `roles` alone.
+// ExcludePatterns returns Atlas-style exclude filters for explicitly disabled
+// schema.mode resources.
 func (m SchemaModeConfig) ExcludePatterns() []string {
-	rolesAlone := m.Objects.disabled() && m.Roles.Set && m.Roles.Value && !m.keepsSchemaContents()
-	contentsOff := m.Schemas.disabled() || rolesAlone
-	patterns := make([]string, 0, 10)
-	contents := []struct {
-		setting ConfigBool
-		pattern string
-	}{
-		{setting: m.Tables, pattern: "*[type=table]"},
-		{setting: m.Views, pattern: "*[type=view|materialized_view|continuous_aggregate]"},
-		{setting: m.Triggers, pattern: "*[type=trigger]"},
-		{setting: m.Funcs, pattern: "*[type=function]"},
-		{setting: m.Types, pattern: "*[type=enum|domain|composite_type|range]"},
-	}
-	for _, kind := range contents {
-		if kind.setting.disabled() || !kind.setting.Set && contentsOff {
-			patterns = append(patterns, kind.pattern)
-		}
-	}
-	// objects = false beside nothing a schema holds: the schemas and the grants
-	// have nothing left to apply to.
-	nothingElse := m.Objects.disabled() && len(patterns) == len(contents)
+	patterns := make([]string, 0, 8)
+	patterns = appendDisabledMode(patterns, m.Tables, "*[type=table]")
+	patterns = appendDisabledMode(patterns, m.Views, "*[type=view|materialized_view]")
+	patterns = appendDisabledMode(patterns, m.Triggers, "*[type=trigger]")
+	patterns = appendDisabledMode(patterns, m.Funcs, "*[type=function]")
+	patterns = appendDisabledMode(patterns, m.Types, "*[type=enum]")
 	patterns = appendDisabledMode(patterns, m.Roles, "*[type=role]")
-	if m.Permissions.disabled() || !m.Permissions.Set && nothingElse {
-		patterns = append(patterns, "*[type=grant]")
-	}
-	if m.Objects.disabled() {
-		patterns = append(patterns, "*[type=sequence|extension|synonym|publication|workload_entity|"+
-			"extended_property|filegroup|partition_function|partition_scheme]")
-	}
-	// A schema leaves with everything in it, so it is left out only where the
-	// file keeps nothing inside: what the schema holds and no selector above
-	// names goes with it.
-	if m.Schemas.disabled() || !m.Schemas.Set && nothingElse {
-		patterns = append(patterns, "*[type=schema]")
-	}
+	patterns = appendDisabledMode(patterns, m.Permissions, "*[type=grant]")
+	patterns = appendDisabledMode(patterns, m.Objects, "*[type=extension]")
 	for _, setting := range m.Engines {
 		if exclude, found := engineModeExclusion(setting.Dialect, setting.Attribute); found {
 			patterns = appendDisabledMode(patterns, setting.Value, exclude)
 		}
 	}
 	return patterns
-}
-
-// keepsSchemaContents reports whether the file sets one of the kinds a schema
-// holds to true.
-func (m SchemaModeConfig) keepsSchemaContents() bool {
-	for _, setting := range []ConfigBool{m.Tables, m.Views, m.Funcs, m.Types, m.Triggers} {
-		if setting.Set && setting.Value {
-			return true
-		}
-	}
-	return false
-}
-
-// disabled reports whether the file sets the option to false.
-func (b ConfigBool) disabled() bool {
-	return b.Set && !b.Value
 }
 
 // engineModeExclusion returns the exclude selector a false attribute of a
@@ -1216,7 +1158,7 @@ func engineModeExclusion(dialect, attribute string) (string, bool) {
 }
 
 func appendDisabledMode(patterns []string, option ConfigBool, pattern string) []string {
-	if option.disabled() {
+	if option.Set && !option.Value {
 		return append(patterns, pattern)
 	}
 	return patterns
@@ -1545,7 +1487,6 @@ func mergeSchema(
 	result.Mode.Objects = mergeBool(result.Mode.Objects, override.Mode.Objects)
 	result.Mode.Permissions = mergeBool(result.Mode.Permissions, override.Mode.Permissions)
 	result.Mode.Roles = mergeBool(result.Mode.Roles, override.Mode.Roles)
-	result.Mode.Schemas = mergeBool(result.Mode.Schemas, override.Mode.Schemas)
 	result.Mode.Tables = mergeBool(result.Mode.Tables, override.Mode.Tables)
 	result.Mode.Triggers = mergeBool(result.Mode.Triggers, override.Mode.Triggers)
 	result.Mode.Types = mergeBool(result.Mode.Types, override.Mode.Types)

@@ -15,7 +15,6 @@ import (
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/devclean"
-	"ptah.run/internal/schemaselection"
 	"ptah.run/migration/migrationfile"
 )
 
@@ -124,9 +123,6 @@ func (p replayedDiffPlanner) plan(
 			// atlas.sum hashes. The notice goes beside the result instead.
 			diff, omitted := atlasschema.ApplyDiffPolicy(diff, opts.Policy, replayConn.Info().Dialect)
 			atlasschema.ReportOmitted(opts.Diagnostics, omitted)
-			if err := refuseDatabaseSettings(p.conn.Info().URL, opts.Qualifier, diff); err != nil {
-				return err
-			}
 			if !diff.HasChanges() {
 				planned.synced = true
 				return nil
@@ -165,20 +161,4 @@ func reportHeld(diag io.Writer, held *bytes.Buffer) error {
 		return fmt.Errorf("write diagnostics: %w", err)
 	}
 	return nil
-}
-
-// refuseDatabaseSettings refuses a change to the character set or collation of
-// the database a --dev-url limits the run to. The statement would name the
-// dev database, in files that name no schema and apply to another one, and no
-// replay of the directory accepts it. The community binary refuses the change
-// on a plan limited to one schema too.
-func refuseDatabaseSettings(devURL string, qualifier Qualifier, diff *difftypes.SchemaDiff) error {
-	scope, limited := schemaselection.URLScope(devURL)
-	if !limited || !qualifier.IsZero() || len(diff.SchemasModified) == 0 {
-		return nil
-	}
-	return fmt.Errorf(
-		"the desired schema declares a character set or collation other than the dev database %q has, "+
-			"and a migration limited to one database cannot change them: remove charset and collate "+
-			"from the schema block, or give the dev database the same ones", scope)
 }

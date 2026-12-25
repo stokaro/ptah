@@ -156,18 +156,3 @@ func TestExcludeSources_Ordered(t *testing.T) {
 		})
 	}
 }
-
-// TestExcludeSources_ReportableDropsSchemaModeSelectors keeps a selector a
-// schema.mode setting stands for out of the ones that matched nothing, and
-// keeps one the user also wrote.
-func TestExcludeSources_ReportableDropsSchemaModeSelectors(t *testing.T) {
-	c := qt.New(t)
-	sources := atlasfilter.ExcludeSources{}
-	sources.AddSchemaMode([]string{"*[type=enum]", "*[type=schema]", "*[type=role]"}, []string{"audit, *[type=role]"})
-	sources.Add("atlas.hcl", "audit")
-
-	got := sources.Reportable([]string{"*[type=enum]", "audit", "*[type=role]", "*[type=schema]", "typed"})
-
-	c.Assert(got, qt.DeepEquals, []string{"audit", "*[type=role]", "typed"})
-	c.Assert(sources.Reportable([]string{"*[type=enum]"}), qt.IsNil)
-}

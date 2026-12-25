@@ -254,7 +254,6 @@ func atlasEnvBodyStructure() atlasBodyStructure {
 								"objects",
 								"permissions",
 								"roles",
-								"schemas",
 								"tables",
 								"triggers",
 								"types",
