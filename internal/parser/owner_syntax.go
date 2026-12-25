@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -229,24 +230,24 @@ func (p *Parser) ownerSpan(site sqlext.Site, pattern sqlext.Pattern) (string, in
 	p.skipWhitespace()
 	start := p.current.Start
 	end := start
-	depth := 0
+	var groups openGroups
 	opening := len(pattern.Words)
 	qualified := false
 	for p.current.Type != lexer.TokenEOF {
-		if depth == 0 && opening == 0 && !qualified && (p.endsOwnerSpan(site) || p.isOwnerStop(pattern.Stops) || p.opensNextOption(site)) {
+		// A group cannot run past its statement: stop there rather than claim
+		// the statements behind it.
+		if groups.depth > 0 && p.endsGroups() {
 			break
 		}
-		if p.current.MatchOperatorValue("(") {
-			depth++
+		if groups.depth == 0 && opening == 0 && !qualified && (p.endsOwnerSpan(site) || p.isOwnerStop(pattern.Stops) || p.opensNextOption(site)) {
+			break
 		}
-		if p.current.MatchOperatorValue(")") {
-			depth--
-			// A closing parenthesis below the span's level belongs to what
-			// contains the span, such as the column list.
-			if depth < 0 {
-				break
-			}
+		// A closing parenthesis below the span's level belongs to what
+		// contains the span, such as the column list.
+		if groups.depth == 0 && p.current.MatchOperatorValue(")") {
+			break
 		}
+		groups.see(p.current)
 		if p.current.Type != lexer.TokenWhitespace && p.current.Type != lexer.TokenComment {
 			qualified = p.current.MatchOperatorValue(".")
 			opening = max(opening-1, 0)
@@ -256,11 +257,31 @@ func (p *Parser) ownerSpan(site sqlext.Site, pattern sqlext.Pattern) (string, in
 		if site == sqlext.KeyModifier && opening == 0 {
 			break
 		}
-		if site == sqlext.ReferenceOption && pattern.Words[0] == "(" && depth == 0 {
+		if site == sqlext.ReferenceOption && pattern.Words[0] == "(" && groups.depth == 0 {
 			break
 		}
 	}
+	p.refuseOpenSpan(site, pattern, groups)
 	return p.input[start:end], start
+}
+
+// refuseOpenSpan records the refusal of an owner span that ended inside a
+// group. An owner that reads a whole statement, or the rest of the document,
+// gets to refuse it in its own words first. A clause cut short is refused at
+// once, since its owner reads only a part of what was written.
+func (p *Parser) refuseOpenSpan(site sqlext.Site, pattern sqlext.Pattern, groups openGroups) {
+	if !p.endsGroups() {
+		return
+	}
+	refusal := groups.unclosed("group after " + strings.Join(pattern.Words, " "))
+	if refusal == nil {
+		return
+	}
+	if site == sqlext.Statement || p.current.Type == lexer.TokenEOF {
+		p.openSpan = cmp.Or(p.openSpan, refusal)
+		return
+	}
+	p.cutSpan = cmp.Or(p.cutSpan, refusal)
 }
 
 // endsOwnerSpan reports whether the current top-level token ends every span
@@ -672,6 +693,9 @@ func (p *Parser) parseDocument(ctx context.Context) (*ast.StatementList, error) 
 	p.placeOwnerTables(statements)
 	if err := p.placeDeclinedStatements(statements); err != nil {
 		return nil, err
+	}
+	if p.openSpan != nil {
+		return nil, p.openSpan
 	}
 	return statements, nil
 }

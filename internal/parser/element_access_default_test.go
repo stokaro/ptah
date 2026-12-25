@@ -68,7 +68,7 @@ func TestParse_ElementAccessComputed_HappyPath(t *testing.T) {
 
 // A dialect whose grammar states no element access ends the default before
 // the bracket, so the table refuses the bracket as the next element. An index
-// that does not close is refused where the input ends.
+// that does not close is refused at its bracket.
 func TestParse_ElementAccessDefault_FailurePath(t *testing.T) {
 	rows := []struct {
 		name    string
@@ -92,7 +92,7 @@ func TestParse_ElementAccessDefault_FailurePath(t *testing.T) {
 			name:    "an index the statement ends in",
 			dialect: platform.ClickHouse,
 			sql:     "CREATE TABLE t (id UInt64, n Int32 DEFAULT [1, 2][1",
-			wantErr: `line 1, column 52: expected ',' or '\)' after table element`,
+			wantErr: `line 1, column 50: expected default value: unterminated DEFAULT expression`,
 		},
 	}
 	for _, row := range rows {

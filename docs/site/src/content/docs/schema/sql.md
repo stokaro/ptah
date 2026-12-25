@@ -1402,6 +1402,15 @@ CREATE TABLE "pets" (
   `MODIFY` included, because the server reserves the word. Quote the name of a
   column called like. SQLite and ClickHouse do not reserve it, so there
   `CREATE TABLE a (LIKE b)` declares a column named `LIKE` of type `b`.
+- A parenthesis or bracket that its statement does not close is refused where
+  it opens: a type's parameters, a `CHECK`, a generated or default expression,
+  an index's column list, a table clause and the like. A group ends with its
+  statement, at a semicolon or on SQL Server at `GO`, so a missing `)` cannot
+  take the statements after it:
+
+  ```text
+  schema.sql:2:35: expected column type: unterminated type parameter list
+  ```
 - An index on a view is refused where the server indexes no view: SQLite,
   PostgreSQL, YugabyteDB, CockroachDB, MySQL, MariaDB and Oracle. SQL Server
   indexes a view only when it is declared `WITH SCHEMABINDING`, so an index on
