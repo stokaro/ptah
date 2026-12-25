@@ -318,3 +318,30 @@ func TestSQLServerRollbackSurvivors(t *testing.T) {
 		})
 	}
 }
+
+// A caller that has the failure alone learns whether the rollback undid the
+// transaction.
+func TestRollbackTookAll(t *testing.T) {
+	refused := errors.New("refused")
+	tests := []struct {
+		name    string
+		dialect string
+		failure error
+		want    bool
+	}{
+		{name: "an engine that rolls schema statements back", dialect: "postgres", failure: refused, want: true},
+		{name: "a refused statement", dialect: "sqlserver", failure: tsqlError(mssql.Error{Number: 2627}), want: true},
+		{
+			name: "a procedure that ended the transaction", dialect: "sqlserver",
+			failure: tsqlError(mssql.Error{Number: 208}, mssql.Error{Number: 266}),
+		},
+		{name: "schema statements that stay", dialect: "cockroachdb", failure: refused},
+		{name: "schema statements that stay", dialect: "yugabytedb", failure: refused},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(builtin.Lookup(test.dialect).RollbackTookAll(c.Context(), nil, test.failure), qt.Equals, test.want)
+		})
+	}
+}

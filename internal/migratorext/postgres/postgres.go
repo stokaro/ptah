@@ -49,6 +49,7 @@ func CockroachDB() migratorext.Services {
 	services := Family()
 	services.Dialects = []string{platform.CockroachDB}
 	services.RollbackSurvivors = cockroachSurvivors{}
+	services.SchemaOutlivesRollback = true
 	// Measured on CockroachDB 26.4: a DO block that holds a COMMIT, or calls a
 	// procedure that does, is refused before it runs.
 	services.DoBlockCommits = false
@@ -61,6 +62,7 @@ func YugabyteDB() migratorext.Services {
 	services := Family()
 	services.Dialects = []string{platform.YugabyteDB}
 	services.RollbackSurvivors = yugabyteSurvivors{}
+	services.SchemaOutlivesRollback = true
 	return services
 }
 

@@ -139,7 +139,7 @@ type RollbackEvidence struct {
 
 // RollbackSurvivors reads what stays of a migration body after its transaction
 // rolled back, on an engine where a schema statement does not wait for the end
-// of the transaction around it.
+// of the transaction around it, or where a statement can end that transaction.
 type RollbackSurvivors interface {
 	// Kept returns how many leading statements of evidence.Ran stay in place,
 	// with every later one undone. known is false when what stayed is not a
@@ -298,9 +298,27 @@ type Services struct {
 	// RollbackSurvivors reads what stays of a body after its transaction rolled
 	// back. Nil means the rollback takes the whole body.
 	RollbackSurvivors RollbackSurvivors
+	// SchemaOutlivesRollback reports that a schema statement can stay in place
+	// after the transaction around it rolled back.
+	SchemaOutlivesRollback bool
 	// RollbackResidue puts back what a rollback leaves of a body that a replay
 	// runs again without a transaction. Nil puts nothing back.
 	RollbackResidue RollbackResidue
+}
+
+// RollbackTookAll reports whether the rollback after failure undid every statement
+// of its transaction, for a caller that has the failure alone. It answers false
+// where a schema statement can stay, because the failure does not say which ones
+// did; a caller that knows what ran asks [RollbackSurvivors].
+func (s Services) RollbackTookAll(ctx context.Context, q Queryer, failure error) bool {
+	if s.SchemaOutlivesRollback {
+		return false
+	}
+	if s.RollbackSurvivors == nil {
+		return true
+	}
+	kept, known := s.RollbackSurvivors.Kept(ctx, q, RollbackEvidence{Failure: failure})
+	return known && kept == 0
 }
 
 // ContainsIdentifierSequence reports whether source holds the identifiers of
