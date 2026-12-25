@@ -17,15 +17,17 @@ import (
 // converts, and an engine without a table would write every name as it stands.
 func TestDescriptors_PortableTypesLeaveOutWhatTheEngineLacks(t *testing.T) {
 	want := map[string][]string{
-		platform.Postgres:    {"mediumint", "unsigned"},
-		platform.YugabyteDB:  {"mediumint", "unsigned"},
-		platform.CockroachDB: {"mediumint", "unsigned", "xml"},
-		platform.MySQL:       {},
-		platform.MariaDB:     {},
-		platform.ClickHouse:  {"unsigned", "bit string", "time", "timetz", "xml"},
-		platform.SQLite:      {"bit string"},
-		platform.SQLServer:   {"unsigned", "bit string"},
-		platform.Oracle:      {"unsigned", "bit string"},
+		platform.Postgres:    {"mediumint", "unsigned", "timestampltz", "unsigned integer"},
+		platform.YugabyteDB:  {"mediumint", "unsigned", "timestampltz", "unsigned integer"},
+		platform.CockroachDB: {"mediumint", "unsigned", "timestampltz", "xml", "unsigned integer"},
+		platform.MySQL:       {"timestampltz", "geography", "unsigned integer"},
+		platform.MariaDB:     {"timestampltz", "geography", "unsigned integer"},
+		platform.ClickHouse: {
+			"unsigned", "bit string", "time", "timetz", "timestampltz", "xml", "geometry", "geography", "unsigned integer",
+		},
+		platform.SQLite:    {"unsigned integer"},
+		platform.SQLServer: {"unsigned", "bit string", "unsigned integer"},
+		platform.Oracle:    {"unsigned", "bit string"},
 	}
 	for _, dialect := range builtindialects.Descriptors() {
 		t.Run(dialect.Name, func(t *testing.T) {

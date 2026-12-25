@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"ptah.run/core/platform"
@@ -75,9 +76,11 @@ var liquibaseStandardTypes = map[string]string{
 	"java.sql.types.timestamp": "timestamp", "java.sql.timestamp": "timestamp",
 	"timestamptz": "timestamptz", "timestamp with time zone": "timestamptz",
 	"java.sql.types.timestamp_with_timezone": "timestamptz",
+	"timestamp with local time zone":         "timestampltz",
 
 	"uuid": "uuid", "uniqueidentifier": "uuid", "java.util.uuid": "uuid",
-	"xml": "xml", "java.sql.types.sqlxml": "xml",
+	"xml": "xml", "xmltype": "xml", "java.sql.types.sqlxml": "xml",
+	"geometry": "geometry", "geography": "geography",
 }
 
 // liquibaseSerialTypes maps the type names that declare a counter to the
@@ -144,7 +147,10 @@ func liquibaseColumnType(dialect, declared string) (liquibaseType, error) {
 		return liquibaseType{}, fmt.Errorf("%s has no type for %q; write a type it has", dialect, declared)
 	}
 	if written.unsigned() && portable["unsigned"] == "" {
-		return liquibaseType{}, fmt.Errorf("type %q: %s has no unsigned types; write a type it has", declared, dialect)
+		if template = portable["unsigned integer"]; template == "" || !written.unsignedInteger() {
+			return liquibaseType{}, fmt.Errorf("type %q: %s has no unsigned types; write a type it has", declared, dialect)
+		}
+		written.args, written.rest = "", ""
 	}
 	sql, err := written.fill(template)
 	if err != nil {
@@ -174,17 +180,31 @@ type liquibaseTypeText struct {
 	autoIncrement bool
 }
 
+// unsigned reports a type with the modifier. MySQL gives a type with ZEROFILL the
+// modifier as well.
 func (t liquibaseTypeText) unsigned() bool {
-	return slices.ContainsFunc(strings.Fields(strings.ToLower(t.rest)), func(word string) bool {
-		return word == "unsigned" || word == "zerofill"
-	})
+	return slices.ContainsFunc(strings.Fields(t.rest), isUnsignedWord)
+}
+
+// unsignedInteger reports an integer type with nothing after it but the modifier.
+func (t liquibaseTypeText) unsignedInteger() bool {
+	return slices.Contains([]string{"bigint", "int", "mediumint", "smallint", "tinyint"}, t.standard) &&
+		!slices.ContainsFunc(strings.Fields(t.rest), func(word string) bool { return !isUnsignedWord(word) })
+}
+
+func isUnsignedWord(word string) bool {
+	return strings.EqualFold(word, "unsigned") || strings.EqualFold(word, "zerofill")
 }
 
 // fill writes the declared arguments into template. The error names what the
 // target takes instead of them.
 func (t liquibaseTypeText) fill(template string) (string, error) {
+	template, otherwise, split := strings.Cut(template, descriptor.PortableTypeOtherwise)
 	if t.args == "" && strings.Contains(template, "!}") {
-		return "", errors.New("a length after the name")
+		if !split {
+			return "", errors.New("a length after the name")
+		}
+		return otherwise, nil
 	}
 	length, numeric := liquibaseTypeLength(t.args)
 	if strings.Contains(template, "{length") && !numeric {
@@ -195,6 +215,7 @@ func (t liquibaseTypeText) fill(template string) (string, error) {
 		descriptor.PortableTypeRequiredArguments, t.args,
 		descriptor.PortableTypeLength, length,
 		descriptor.PortableTypeRequiredLength, length,
+		descriptor.PortableTypeFraction, liquibaseTypeFraction(t.args),
 	).Replace(template), nil
 }
 
@@ -235,6 +256,11 @@ func parseLiquibaseType(declared string) liquibaseTypeText {
 			continue
 		}
 		written.standard = liquibaseSizedType(standard, name, args)
+		if standard == "double" && !strings.Contains(args, ",") {
+			// A precision alone chooses no other type, and MySQL refuses one
+			// without a scale.
+			written.args = ""
+		}
 		following := words[count:]
 		switch {
 		case len(following) == 0:
@@ -258,7 +284,17 @@ func parseLiquibaseType(declared string) liquibaseTypeText {
 
 // liquibaseTypeZone matches the zone of a time or timestamp type after its
 // precision.
-var liquibaseTypeZone = regexp.MustCompile(`(?i)^\s*with(?:out)?\s+time\s+zone\b`)
+var liquibaseTypeZone = regexp.MustCompile(`(?i)^\s*with(?:out|\s+local)?\s+time\s+zone\b`)
+
+// liquibaseTypeFraction returns args with a precision above six digits lowered to
+// six.
+func liquibaseTypeFraction(args string) string {
+	precision, err := strconv.Atoi(strings.TrimSpace(strings.Trim(args, "()")))
+	if err != nil || precision <= 6 {
+		return args
+	}
+	return "(6)"
+}
 
 // liquibaseLength matches the length of a character type, with the unit Oracle
 // lets it carry.

@@ -27,7 +27,7 @@ func postgresFamilyPortableTypes() map[string]string {
 		"date": "date", "time": "time{args}", "timetz": "time{args} with time zone",
 		"datetime": "timestamp{args}", "datetime2": "timestamp{args}", "smalldatetime": "timestamp{args}",
 		"timestamp": "timestamp{args}", "timestamptz": "timestamp{args} with time zone",
-		"uuid": "uuid", "xml": "xml",
+		"uuid": "uuid", "xml": "xml", "geometry": "geometry{args}", "geography": "geography{args}",
 	}
 }
 
@@ -43,7 +43,8 @@ func cockroachPortableTypes() map[string]string {
 }
 
 // mysqlPortableTypes is measured on MySQL 26.10. TINYINT(1) is the type
-// Liquibase gives one bit, as it does a boolean.
+// Liquibase gives one bit, as it does a boolean. A DATETIME keeps six digits of a
+// second, and Liquibase writes a longer precision as six.
 func mysqlPortableTypes() map[string]string {
 	return map[string]string{
 		"bigint": "bigint{args}", "int": "int{args}", "mediumint": "mediumint{args}",
@@ -57,9 +58,9 @@ func mysqlPortableTypes() map[string]string {
 		"blob":  "blob", "tinyblob": "tinyblob", "mediumblob": "mediumblob", "longblob": "longblob",
 		"binary": "binary{args}", "varbinary": "varbinary{args!}",
 		"date": "date", "time": "time{args}", "timetz": "time{args}",
-		"datetime": "datetime{args}", "datetime2": "datetime{args}", "smalldatetime": "datetime{args}",
+		"datetime": "datetime{fraction}", "datetime2": "datetime{fraction}", "smalldatetime": "datetime{fraction}",
 		"timestamp": "timestamp{args}", "timestamptz": "timestamp{args}",
-		"uuid": "char(36)", "xml": "longtext",
+		"uuid": "char(36)", "xml": "longtext", "geometry": "geometry{args}",
 	}
 }
 
@@ -102,13 +103,14 @@ func sqlitePortableTypes() map[string]string {
 		"smallint": "smallint{args}", "tinyint": "tinyint{args}", "unsigned": "unsigned",
 		"decimal": "decimal{args}", "numeric": "numeric{args}", "currency": "real", "smallmoney": "real",
 		"double": "double{args}", "float": "float{args}", "real": "real",
-		"boolean": "boolean", "bit": "boolean",
+		"boolean": "boolean", "bit": "boolean", "bit string": "boolean{args}",
 		"char": "char{args}", "nchar": "nchar{args}", "varchar": "varchar{args}", "nvarchar": "nvarchar{args}",
 		"date": "date", "time": "time", "timetz": "time", "uuid": "text", "xml": "text",
+		"geometry": "geometry{args}", "geography": "geography{args}",
 	}
 	for _, name := range []string{
 		"text", "tinytext", "mediumtext", "clob", "nclob",
-		"datetime", "datetime2", "smalldatetime", "timestamp", "timestamptz",
+		"datetime", "datetime2", "smalldatetime", "timestamp", "timestamptz", "timestampltz",
 	} {
 		types[name] = "text"
 	}
@@ -120,7 +122,8 @@ func sqlitePortableTypes() map[string]string {
 
 // sqlserverPortableTypes is measured on SQL Server 2022. An integer type takes
 // no display width there, and Liquibase writes a string of bits as one bit,
-// which loses the rest of it.
+// which loses the rest of it. A GEOMETRY column takes no shape and no spatial
+// reference: each value carries its own.
 func sqlserverPortableTypes() map[string]string {
 	types := map[string]string{
 		"bigint": "bigint", "int": "int", "mediumint": "int", "smallint": "smallint", "tinyint": "tinyint",
@@ -130,8 +133,8 @@ func sqlserverPortableTypes() map[string]string {
 		"binary": "binary{args}", "varbinary": "varbinary{args}",
 		"date": "date", "time": "time{args}", "timetz": "time{args}",
 		"datetime": "datetime", "datetime2": "datetime2{args}", "smalldatetime": "smalldatetime",
-		"timestamp": "timestamp{args}", "timestamptz": "timestamp{args} with time zone",
-		"uuid": "uniqueidentifier", "xml": "xml",
+		"timestamp": "timestamp{args}", "timestamptz": "timestamp{args} with time zone", "timestampltz": "datetime2{args}",
+		"uuid": "uniqueidentifier", "xml": "xml", "geometry": "geometry", "geography": "geography",
 	}
 	for _, name := range []string{"text", "tinytext", "mediumtext", "clob", "nclob"} {
 		types[name] = "text"
@@ -143,18 +146,21 @@ func sqlserverPortableTypes() map[string]string {
 }
 
 // oraclePortableTypes is measured on Oracle 23.26. Liquibase stores a time of
-// day in a DATE there.
+// day in a DATE there. A RAW needs a length, so a binary column declared without
+// one is a BLOB. Liquibase writes NUMBER(38, 0) for an unsigned integer.
 func oraclePortableTypes() map[string]string {
 	types := map[string]string{
 		"bigint": "bigint", "int": "int", "mediumint": "int", "smallint": "smallint", "tinyint": "number(3)",
 		"decimal": "decimal{args}", "numeric": "number{args}", "currency": "number(15,2)", "smallmoney": "number(15,2)",
 		"double": "double precision", "float": "float{args}", "real": "real", "boolean": "boolean", "bit": "boolean",
 		"char": "char{args}", "nchar": "nchar{args}", "varchar": "varchar{args}", "nvarchar": "nvarchar2{args!}",
-		"nclob": "nclob", "binary": "raw{args!}", "varbinary": "raw{args!}",
+		"nclob": "nclob", "binary": "raw{args!}|blob", "varbinary": "raw{args!}|blob",
 		"date": "date", "time": "date", "timetz": "date",
 		"datetime": "timestamp{args}", "datetime2": "timestamp{args}", "smalldatetime": "timestamp{args}",
 		"timestamp": "timestamp{args}", "timestamptz": "timestamp{args} with time zone",
-		"uuid": "raw(16)", "xml": "xmltype",
+		"timestampltz": "timestamp{args} with local time zone",
+		"uuid":         "raw(16)", "xml": "xmltype", "geometry": "geometry{args}", "geography": "geography{args}",
+		"unsigned integer": "number(38)",
 	}
 	for _, name := range []string{"text", "tinytext", "mediumtext", "clob"} {
 		types[name] = "clob"

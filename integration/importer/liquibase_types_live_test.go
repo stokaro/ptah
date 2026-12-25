@@ -109,7 +109,7 @@ func TestLiquibaseTypesImport_ServerHasEveryType(t *testing.T) {
 	}{
 		{
 			name: "postgres", engine: dbtarget.PostgreSQL, dialect: "postgres", drop: dropTableIfExists,
-			also:      []string{"xml", "time", "timetz", "bit(8)"},
+			also:      []string{"xml", "xmltype", "time", "timetz", "bit(8)"},
 			typeQuery: "SELECT data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'lq_types' AND column_name = '%s'",
 			want: map[string]string{
 				"clob": "text", "datetime": "timestamp without time zone", "blob": "oid", "tinyint": "smallint",
@@ -124,29 +124,48 @@ func TestLiquibaseTypesImport_ServerHasEveryType(t *testing.T) {
 		},
 		{
 			name: "mysql", engine: dbtarget.MySQL, dialect: "mysql", drop: dropTableIfExists,
-			also:      []string{"xml", "time", "timetz", "bit(8)", "mediumint", "int(10) unsigned"},
+			also: []string{
+				"xml", "time", "timetz", "bit(8)", "mediumint", "int(10) unsigned", "datetime2(7)", "double(10)", "double(10,2)", "geometry",
+			},
 			typeQuery: "SELECT column_type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'lq_types' AND column_name = '%s'",
 			want: map[string]string{
 				"clob": "longtext", "number(10,2)": "decimal(10,2)", "uuid": "char(36)", "bit": "tinyint(1)", "xml": "longtext",
+				"datetime2(7)": "datetime(6)", "double(10)": "double", "double(10,2)": "double(10,2)",
 			},
 		},
 		{
 			name: "mariadb", engine: dbtarget.MariaDB, dialect: "mariadb", drop: dropTableIfExists,
-			also:      []string{"xml", "time", "timetz", "bit(8)", "mediumint", "int(10) unsigned"},
+			also: []string{
+				"xml", "time", "timetz", "bit(8)", "mediumint", "int(10) unsigned", "datetime(7)", "double precision(10)", "geometry",
+			},
 			typeQuery: "SELECT column_type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'lq_types' AND column_name = '%s'",
-			want:      map[string]string{"clob": "longtext", "number(10,2)": "decimal(10,2)", "uuid": "uuid", "bit": "bit(1)"},
+			want: map[string]string{
+				"clob": "longtext", "number(10,2)": "decimal(10,2)", "uuid": "uuid", "bit": "bit(1)",
+				"datetime(7)": "datetime(6)", "double precision(10)": "double",
+			},
 		},
 		{
 			name: "sqlserver", engine: dbtarget.SQLServer, dialect: "sqlserver", drop: dropTableIfExists,
-			also:      []string{"xml", "time", "timetz", "mediumint"},
+			also: []string{
+				"xml", "time", "timetz", "mediumint", "geometry(Point,4326)", "geography(Point,4326)", "timestamp(3) with local time zone",
+			},
 			typeQuery: "SELECT data_type FROM information_schema.columns WHERE table_name = 'lq_types' AND column_name = '%s'",
-			want:      map[string]string{"clob": "nvarchar", "currency": "money", "uuid": "uniqueidentifier", "longblob": "varbinary"},
+			want: map[string]string{
+				"clob": "nvarchar", "currency": "money", "uuid": "uniqueidentifier", "longblob": "varbinary",
+				"geometry(Point,4326)": "geometry", "timestamp(3) with local time zone": "datetime2",
+			},
 		},
 		{
 			name: "oracle", engine: dbtarget.Oracle, dialect: "oracle", drop: dropOracleTable,
-			also:      []string{"xml", "time", "timetz", "mediumint"},
+			also: []string{
+				"xmltype", "time", "timetz", "mediumint", "binary", "varbinary", "bigint unsigned", "timestamp(3) with local time zone",
+			},
 			typeQuery: "SELECT data_type FROM user_tab_columns WHERE table_name = 'LQ_TYPES' AND column_name = UPPER('%s')",
-			want:      map[string]string{"clob": "CLOB", "nclob": "NCLOB", "binary(16)": "RAW", "currency": "NUMBER", "time": "DATE"},
+			want: map[string]string{
+				"clob": "CLOB", "nclob": "NCLOB", "binary(16)": "RAW", "currency": "NUMBER", "time": "DATE",
+				"binary": "BLOB", "varbinary": "BLOB", "xmltype": "XMLTYPE", "bigint unsigned": "NUMBER",
+				"timestamp(3) with local time zone": "TIMESTAMP(3) WITH LOCAL TIME ZONE",
+			},
 		},
 		{
 			name: "clickhouse", engine: dbtarget.ClickHouse, dialect: "clickhouse", drop: dropTableIfExists,

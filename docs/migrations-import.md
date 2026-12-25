@@ -301,9 +301,14 @@ as it stands.
   column with `autoIncrement`.
 - A name the database has no type for is refused with the column and the type:
   `mediumint` on PostgreSQL, `xml` on CockroachDB, `bit(8)` on SQL Server.
-  `unsigned` is refused where the database has no unsigned types.
+- An `unsigned` or `zerofill` integer becomes `NUMBER(38)` on Oracle, which
+  holds every value of it. Every other database without unsigned types refuses
+  it.
+- A length the database cannot use is adapted as Liquibase adapts it:
+  `datetime(7)` becomes `datetime(6)` on MySQL and MariaDB, `double(10)` becomes
+  `double`, and `geometry(Point,4326)` becomes `geometry` on SQL Server.
 - A type the database takes only with a length, such as `varchar` on MySQL, is
-  refused without one.
+  refused without one. `binary` on Oracle becomes `BLOB` instead.
 - Any other name is copied as it is written, because it may be a type of your
   own.
 

@@ -18,10 +18,17 @@ const (
 	// the number is left out, and any other argument refuses the type.
 	PortableTypeLength = "{length}"
 	// PortableTypeRequiredArguments and PortableTypeRequiredLength stand for
-	// the same where the engine accepts the type with arguments only, so a
-	// source that wrote none is refused.
+	// the same where the engine accepts the type with arguments only. A source
+	// that wrote none gets the type after [PortableTypeOtherwise], and is
+	// refused where the value holds no second type.
 	PortableTypeRequiredArguments = "{args!}"
 	PortableTypeRequiredLength    = "{length!}"
+	// PortableTypeFraction is PortableTypeArguments for the precision of a
+	// fraction of a second. A precision above six digits is written as six.
+	PortableTypeFraction = "{fraction}"
+	// PortableTypeOtherwise separates a type that needs arguments from the one
+	// for a source that wrote none, as in "raw{args!}|blob".
+	PortableTypeOtherwise = "|"
 )
 
 // portableTypeNames is the vocabulary of [Conversion.PortableTypes].
@@ -32,14 +39,18 @@ var portableTypeNames = []string{
 	"char", "nchar", "varchar", "nvarchar",
 	"text", "tinytext", "mediumtext", "clob", "nclob",
 	"blob", "tinyblob", "mediumblob", "longblob", "binary", "varbinary",
-	"date", "time", "timetz", "datetime", "datetime2", "smalldatetime", "timestamp", "timestamptz",
-	"uuid", "xml",
+	"date", "time", "timetz", "datetime", "datetime2", "smalldatetime", "timestamp", "timestamptz", "timestampltz",
+	"uuid", "xml", "geometry", "geography",
+	"unsigned integer",
 }
 
 // PortableTypeNames returns the names [Conversion.PortableTypes] may map, in a
 // fixed order. Each is the name of a type that a migration tool offers for any
-// database, with two exceptions: "bit string" is a bit type of more than one
-// bit, and "unsigned" is the modifier of an integer type rather than a type.
+// database, with these exceptions. "bit string" is a bit type of more than one
+// bit, and "timestampltz" a timestamp with local time zone. "unsigned" is the
+// modifier of an integer type rather than a type. "unsigned integer" is the
+// type an integer declared with that modifier gets on an engine without it, and
+// has to hold every value of the widest one.
 func PortableTypeNames() []string {
 	return slices.Clone(portableTypeNames)
 }
@@ -63,10 +74,15 @@ func validatePortableType(name, written string) error {
 	if strings.TrimSpace(written) == "" {
 		return fmt.Errorf("the portable type %q has no spelling; leave the name out to refuse it", name)
 	}
+	sized, otherwise, split := strings.Cut(written, PortableTypeOtherwise)
+	if split && (!strings.Contains(sized, "!}") || strings.TrimSpace(otherwise) == "" || strings.ContainsAny(otherwise, "{}|")) {
+		return fmt.Errorf("the portable type %q needs a type with required arguments before %q in %q, and a type with none after it",
+			name, PortableTypeOtherwise, written)
+	}
 	rest := strings.NewReplacer(
-		PortableTypeArguments, "", PortableTypeLength, "",
+		PortableTypeArguments, "", PortableTypeLength, "", PortableTypeFraction, "",
 		PortableTypeRequiredArguments, "", PortableTypeRequiredLength, "",
-	).Replace(written)
+	).Replace(sized)
 	if strings.ContainsAny(rest, "{}") {
 		return fmt.Errorf("the portable type %q holds an unknown placeholder in %q", name, written)
 	}
