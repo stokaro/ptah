@@ -205,7 +205,7 @@ func (b *Backend) Measure(
 		return embedbackend.Measurement{}, err
 	}
 	// The refusal `prepare` would give, so the plan names it first.
-	reason, err := targetRefusal(ctx, b.db, spec)
+	reason, err := readTargetRefusal(ctx, b.db, spec)
 	if err != nil {
 		return embedbackend.Measurement{}, err
 	}
@@ -213,6 +213,19 @@ func (b *Backend) Measure(
 		measured.Refusals = append(measured.Refusals, reason)
 	}
 	return measured, nil
+}
+
+// readTargetRefusal is [targetRefusal] for a caller that only reads. A plan is
+// asked for by callers that may not write, such as the inference_plan agent
+// tool, and reading rows can run a row security policy, so the server is told
+// to refuse a write.
+func readTargetRefusal(ctx context.Context, db *sql.DB, spec embedgen.Spec) (string, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return "", fmt.Errorf("check the target: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	return targetRefusal(ctx, tx, spec)
 }
 
 // prunableOutbox is an [Outbox] whose prune runs through the store, which owns

@@ -199,7 +199,9 @@ PostgreSQL, before it changes anything, when:
 - a row holds a vector or a value in one of the four bookkeeping columns with no
   recorded generation, so something other than Ptah wrote it;
 - a column of one of those names has another type, or the vector column another
-  dimension.
+  dimension;
+- the target is a view or a materialized view, which `plan` reports without
+  reading it.
 
 `plan` reports the same conditions as blockers. An empty column of the right type
 is used, and a comment you wrote on it stays. `backfill` refuses a row that

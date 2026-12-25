@@ -13,8 +13,10 @@ package integration_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +24,7 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/internal/dbtarget"
 )
@@ -250,6 +253,100 @@ func TestInferencePlanDoesNotQuoteAGenerationColumnPtahDidNotWriteE2E(t *testing
 	c.Assert(planned, qt.Contains,
 		`blocked: column "embedding" on articles holds a generation value Ptah did not record`)
 	c.Assert(planned, qt.Not(qt.Contains), "tok-SECRET")
+}
+
+// TestInferencePlanReadsNoRowOfAViewTargetE2E names a view as the target. A
+// view takes no column, and reading one runs its definition, which here writes
+// or fails with a value from another table: the plan refuses it unread.
+func TestInferencePlanReadsNoRowOfAViewTargetE2E(t *testing.T) {
+	dbURL := dbtarget.URL(t, dbtarget.TimescaleDB)
+
+	tests := []struct {
+		name string
+		view string
+	}{
+		{name: "a view that writes when read", view: `CREATE VIEW target_view AS
+			SELECT 'x'::text AS embedding_state FROM secrets WHERE record_read()`},
+		{name: "a view whose read quotes a value", view: `CREATE VIEW target_view AS
+			SELECT token::int::text AS embedding_state FROM secrets`},
+		{name: "a materialized view", view: `CREATE MATERIALIZED VIEW target_view AS
+			SELECT token AS embedding_state FROM secrets`},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+
+			db, dbName := freshChunkableDatabase(c, ctx, dbURL, "ptah_view_target")
+			execOnArticles(c, ctx, db, secretsBehindAFunction)
+			execOnArticles(c, ctx, db, []string{test.view})
+			spec := defaultCLISpec("http://127.0.0.1:9")
+			spec.targetTable = "target_view"
+
+			planned, err := runInferenceExpectingFailure(c, ctx,
+				"plan", "--spec", writeCLISpecFrom(c, spec), "--db-url", dbName)
+
+			c.Assert(err, qt.ErrorMatches, `the plan cannot run: .*`, qt.Commentf("%s", planned))
+			c.Assert(planned, qt.Contains, "blocked: target_view is a view")
+			c.Assert(planned, qt.Not(qt.Contains), "tok-SECRET")
+			c.Assert(recordedReads(c, ctx, db), qt.Equals, 0)
+		})
+	}
+}
+
+// TestInferencePlanChecksTheTargetReadOnlyE2E reads a plan as a role whose row
+// security policy on the target writes. The server refuses the write.
+func TestInferencePlanChecksTheTargetReadOnlyE2E(t *testing.T) {
+	dbURL := dbtarget.URL(t, dbtarget.TimescaleDB)
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	db, dbName := freshChunkableDatabase(c, ctx, dbURL, "ptah_policy_target")
+	execOnArticles(c, ctx, db, secretsBehindAFunction)
+	role := fmt.Sprintf("ptah_reader_%d", time.Now().UnixNano())
+	execOnArticles(c, ctx, db, []string{
+		`CREATE ROLE ` + role + ` LOGIN PASSWORD 'reader'`,
+		`GRANT SELECT ON articles TO ` + role,
+		`GRANT SELECT, INSERT ON reads TO ` + role,
+		`CREATE TABLE article_targets (id bigint PRIMARY KEY, embedding_state text)`,
+		`INSERT INTO article_targets VALUES (1, 'x')`,
+		`GRANT SELECT ON article_targets TO ` + role,
+		`ALTER TABLE article_targets ENABLE ROW LEVEL SECURITY`,
+		`CREATE POLICY audited ON article_targets USING (record_read())`,
+	})
+	t.Cleanup(func() {
+		execOnArticles(c, context.Background(), db, []string{`DROP OWNED BY ` + role, `DROP ROLE ` + role})
+	})
+	spec := defaultCLISpec("http://127.0.0.1:9")
+	spec.targetTable = "article_targets"
+	readerURL := must.Must(url.Parse(dbName))
+	readerURL.User = url.UserPassword(role, "reader")
+
+	planned, err := runInferenceExpectingFailure(c, ctx,
+		"plan", "--spec", writeCLISpecFrom(c, spec), "--db-url", readerURL.String())
+
+	c.Assert(err, qt.ErrorMatches, `.*cannot execute INSERT in a read-only transaction.*`, qt.Commentf("%s", planned))
+	c.Assert(recordedReads(c, ctx, db), qt.Equals, 0)
+}
+
+// secretsBehindAFunction is a table holding a value, and a function that
+// records each call.
+var secretsBehindAFunction = []string{
+	`CREATE TABLE secrets (token text)`,
+	`INSERT INTO secrets VALUES ('tok-SECRET-4242')`,
+	`CREATE TABLE reads (n int)`,
+	`CREATE FUNCTION record_read() RETURNS boolean LANGUAGE sql AS 'INSERT INTO reads VALUES (1); SELECT true'`,
+}
+
+// recordedReads counts the calls of record_read that wrote.
+func recordedReads(c *qt.C, ctx context.Context, db *sql.DB) int {
+	c.Helper()
+	var count int
+	c.Assert(db.QueryRowContext(ctx, `SELECT count(*) FROM reads`).Scan(&count), qt.IsNil)
+	return count
 }
 
 // writeCLISpecWithoutDimension writes the lifecycle specification as it reads

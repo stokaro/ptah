@@ -67,6 +67,11 @@ func columnAdditions(spec embedgen.Spec) []struct{ name, kind string } {
 func existingColumnsRefusal(
 	ctx context.Context, db queryRower, spec embedgen.Spec, table string,
 ) (string, error) {
+	refusal, err := notATableRefusal(ctx, db, spec, table)
+	if err != nil || refusal != "" {
+		return refusal, err
+	}
+
 	column := spec.Target.Column
 	generationColumn := column + GenerationSuffix
 	present := make(map[string]bool)
@@ -90,6 +95,25 @@ func existingColumnsRefusal(
 		return written, err
 	}
 	return otherGenerationRefusal(ctx, db, spec, table)
+}
+
+// notATableRefusal refuses a view, which takes no column of its own. It is
+// asked before any row is read: reading a view runs what it is defined as,
+// which can write or fail with a value from another table in its message.
+func notATableRefusal(
+	ctx context.Context, db queryRower, spec embedgen.Spec, table string,
+) (string, error) {
+	const query = `SELECT EXISTS (SELECT 1 FROM pg_class
+		WHERE oid = to_regclass($1) AND relkind IN ('v', 'm'))`
+	var view bool
+	if err := db.QueryRowContext(ctx, query, table).Scan(&view); err != nil {
+		return "", fmt.Errorf("read what kind of relation %s is: %w", table, err)
+	}
+	if !view {
+		return "", nil
+	}
+	return fmt.Sprintf("%s is a view, and a generation adds its columns to a table: name the table "+
+		"in target.table", spec.Target.Table), nil
 }
 
 // unboundedText reports a bookkeeping column declared as character varying
