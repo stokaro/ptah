@@ -406,12 +406,11 @@ func withDirtyRevisionHint(
 		return err
 	}
 	return fmt.Errorf("%w\n%s", err, dirtyhint.Recovery(dirtyhint.Revision{
-		Revision:                   &dirty.Revision,
-		OwnTransactions:            plan.RevisionBodyOpensOwnTransactions(dirty.Revision),
-		FileStatements:             dirtyhint.FileStatements(plan, dirty.Revision),
-		FailedStatementRunsSeveral: plan.RevisionFailedStatementRunsSeveral(dirty.Revision),
-		Selection:                  reading.Selection(),
-		Surface:                    clisurface.From(ctx),
+		Revision:        &dirty.Revision,
+		OwnTransactions: plan.RevisionBodyOpensOwnTransactions(dirty.Revision),
+		FileStatements:  dirtyhint.FileStatements(plan, dirty.Revision),
+		Selection:       reading.Selection(),
+		Surface:         clisurface.From(ctx),
 	}))
 }
 

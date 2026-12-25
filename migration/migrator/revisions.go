@@ -70,13 +70,14 @@ type MigrationRevision struct {
 	// the up body. Rows written before Ptah recorded the direction read
 	// MigrationDirectionUp. Atlas-layout rows written by Ptah carry the down
 	// marker in operator_version because that schema has no direction column.
-	Direction      MigrationDirection `json:"direction,omitempty"`
-	AtlasType      AtlasRevisionType  `json:"atlas_type,omitempty"`
-	Applied        int                `json:"applied"`
-	Total          int                `json:"total"`
-	Error          string             `json:"error,omitempty"`
-	ErrorStatement string             `json:"error_stmt,omitempty"`
-	ExecutionTime  time.Duration      `json:"execution_time"`
+	Direction MigrationDirection `json:"direction,omitempty"`
+	AtlasType AtlasRevisionType  `json:"atlas_type,omitempty"`
+	Applied   int                `json:"applied"`
+	Total     int                `json:"total"`
+	Error     string             `json:"error,omitempty"`
+	// ErrorStatement is the statement the row's error is about.
+	ErrorStatement string        `json:"error_stmt,omitempty"`
+	ExecutionTime  time.Duration `json:"execution_time"`
 	// Checksum is the canonical full migration checksum on a clean native row.
 	// A dirty native row with committed progress uses a partial:h1: cumulative
 	// source-prefix digest so a resume can prove which statements it may skip.
@@ -170,6 +171,20 @@ func (r MigrationRevision) StatementOutcomeUnknown() bool {
 // describes what the database holds.
 func (r MigrationRevision) RollbackLeftUnknown() bool {
 	return r.Error == rollbackLeftUnknownError
+}
+
+// MayHaveCommittedPart reports whether the failed statement of a dirty revision
+// may have committed part of its work: it ran outside a transaction, and it is
+// one that can commit before it fails, such as a BEGIN ... END block on SQL
+// Server, a CALL on PostgreSQL, MySQL, MariaDB and Oracle, or an Oracle block
+// that runs a schema statement. The run that failed records it, so the answer
+// does not depend on what the file or the transaction mode says now.
+//
+// Running the statement again can repeat what committed, and resuming after it
+// can skip what did not, so `ptah migrations up --allow-dirty` refuses such a
+// revision. The failed statement is the one after [MigrationRevision.Applied].
+func (r MigrationRevision) MayHaveCommittedPart() bool {
+	return r.Dirty && strings.HasSuffix(r.Error, committedPartNote)
 }
 
 // unknownOutcomeRecorded reports whether a row's error says the row cannot tell
@@ -1760,6 +1775,9 @@ type upRetryPlan struct {
 	// The Atlas layout has no state column, and the error is what a restart
 	// clears, so the Atlas rewrite matches a row that still carries one.
 	readError bool
+	// committedPart says the failed statement of that row may have committed
+	// part of its work ([MigrationRevision.MayHaveCommittedPart]).
+	committedPart bool
 	// resumeFrom is the 1-based index of the first statement this attempt runs.
 	// Everything below it was committed by the earlier attempt.
 	resumeFrom int
@@ -1822,6 +1840,7 @@ func (m *Migrator) planUpRetry(ctx context.Context, migration *Migration) (upRet
 		readApplied:   revision.Applied,
 		readChecksum:  revision.Checksum,
 		readError:     revision.Error != "",
+		committedPart: revision.MayHaveCommittedPart(),
 		resumeFrom:    resumeFrom,
 	}, nil
 }
@@ -2728,6 +2747,8 @@ func (m *Migrator) failMigrationRevisionWithMode(
 		total:       total,
 		statement:   stmt,
 		failedIndex: failedIndex,
+
+		committedPart: m.failedStatementCommitsPart(failure, txMode),
 	}
 	if handled, err := m.failProviderRevision(recordCtx, failed, applied, txMode); handled {
 		return err
@@ -2747,6 +2768,9 @@ type failedRevision struct {
 	total       int
 	statement   string
 	failedIndex int
+	// committedPart says the failed statement may have committed part of its
+	// work ([Migrator.failedStatementCommitsPart]).
+	committedPart bool
 }
 
 // failedRevisionStatement is the statement that records failed with applied
@@ -2758,8 +2782,8 @@ func (m *Migrator) failedRevisionStatement(failed failedRevision, applied int) (
 			applied,
 			failed.total,
 			time.Since(failed.startedAt).Nanoseconds(),
-			failed.errorText(atlasFailureError),
-			atlasFailureStatement(failed.body, m.grammar(), failed.failedIndex, failed.statement),
+			failed.errorText(func(failure error) string { return revisiontext.ValidUTF8(atlasFailureError(failure)) }),
+			revisiontext.ValidUTF8(atlasFailureStatement(failed.body, m.grammar(), failed.failedIndex, failed.statement)),
 			m.atlasDirtyPartialHashes(failed.body, failed.direction, applied, failed.total),
 			atlasOperatorVersionForMigration(failed.migration, failed.direction),
 			failed.migration.RevisionVersion(),
@@ -2769,9 +2793,7 @@ func (m *Migrator) failedRevisionStatement(failed failedRevision, applied int) (
 		encodeRevisionState(migrationStateFailed, failed.direction),
 		applied,
 		failed.total,
-		failed.errorText(func(failure error) string {
-			return revisiontext.ValidUTF8(strings.TrimSpace(failure.Error()))
-		}),
+		failed.errorText(func(failure error) string { return revisiontext.ValidUTF8(failureText(failure)) }),
 		revisiontext.ValidUTF8(failed.statement),
 		time.Since(failed.startedAt).Milliseconds(),
 		m.dirtyRevisionChecksum(failed.migration, failed.direction, applied),
@@ -2780,12 +2802,22 @@ func (m *Migrator) failedRevisionStatement(failed failedRevision, applied int) (
 }
 
 // errorText is what the row records as the failure, spelled by text for the
-// revision format, unless the row has to say that no count describes what stayed.
+// revision format, unless the row has to say that no count describes what
+// stayed. It ends with [committedPartNote] where the failed statement may have
+// committed part of its work.
 func (r failedRevision) errorText(text func(error) string) string {
 	if _, unknown := errors.AsType[*rollbackLeftUnknownFailure](r.failure); unknown {
 		return rollbackLeftUnknownError
 	}
+	if r.committedPart {
+		return text(r.failure) + committedPartNote
+	}
 	return text(r.failure)
+}
+
+// failureText is the whole message of failure, as the native layout records it.
+func failureText(failure error) string {
+	return strings.TrimSpace(failure.Error())
 }
 
 func usesTransactionalProgressWitness(dialect string, txMode MigrationTxMode) bool {

@@ -182,13 +182,6 @@ func (p DownPlan) RevisionBodyStatements(revision migrator.MigrationRevision) (c
 	return p.mig.RevisionBodyStatements(revision)
 }
 
-// RevisionFailedStatementRunsSeveral is
-// [migrator.Migrator.RevisionFailedStatementRunsSeveral] for the migrator the
-// plan reverts with.
-func (p DownPlan) RevisionFailedStatementRunsSeveral(revision migrator.MigrationRevision) bool {
-	return p.mig.RevisionFailedStatementRunsSeveral(revision)
-}
-
 // ErrDownHistoryChanged reports a rollback whose applied history changed
 // between [PrepareDown] and [DownPlan.Execute]. Nothing is reverted.
 var ErrDownHistoryChanged = errors.New("the applied history changed after the rollback was planned")

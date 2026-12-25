@@ -214,8 +214,9 @@ One statement of a migration can run several: a `CALL` or an `EXEC` of a
 procedure, a `BEGIN ... END` or `TRY` block on SQL Server, two T-SQL statements
 with no semicolon between them, or an Oracle block that runs a schema statement.
 Outside a transaction the server can commit some of them before one fails, and a
-rerun would repeat those. `ptah migrations up --allow-dirty` refuses to run that
-statement again, and the hint names it:
+rerun would repeat those. The row then says so after the server's error, and
+`ptah migrations up --allow-dirty` refuses to run that statement again in any
+transaction mode. The hint names it:
 finish what it left undone by hand, then run the
 `ptah migrations repair --resume-from` the hint names to run the rest, or
 record the migration with `--force` where the statement was the last one.

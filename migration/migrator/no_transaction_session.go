@@ -318,74 +318,43 @@ func runsOthers(statement sqlserverbatch.Statement) bool {
 	}
 }
 
-// failedStatementRunsSeveral reports whether statement, the 1-based statement
-// of body that a run with no transaction around it failed in, can have
-// committed part of its work first (txcontrol.CommitsPart), as a T-SQL block or
-// a CALL can. Running such a statement again repeats what committed, as
-// resuming after it skips what did not, so neither is chosen for the operator.
-// An engine with query units runs a unit whole or not at all.
-func (m *Migrator) failedStatementRunsSeveral(body string, statement int) bool {
-	if m.grammar().hasUnits() {
+// committedPartNote ends the recorded error of a statement that failed outside
+// a transaction and may have committed part of its work
+// ([MigrationRevision.MayHaveCommittedPart]).
+const committedPartNote = " (the statement ran outside a transaction and may have committed part of its work)"
+
+// failedStatementCommitsPart reports whether failure stopped a statement that
+// ran outside a transaction and can have committed part of its work first
+// (txcontrol.CommitsPart), as a T-SQL block or a CALL can. A statement that
+// was not sent, or that ran in a transaction the failure took back, committed
+// nothing. An engine with query units runs a unit whole or not at all.
+func (m *Migrator) failedStatementCommitsPart(failure error, txMode MigrationTxMode) bool {
+	if txMode != MigrationTxModeNone || m.grammar().hasUnits() {
 		return false
 	}
-	return statementRunsSeveral(
-		splitSQLStatementsForConnection(m.noTransactionConnection(), body), statement, m.connectionDialect())
+	if own, ok := errors.AsType[*committedProgressFailure](failure); ok && own.tookBack {
+		return false
+	}
+	execErr, ok := errors.AsType[*MigrationExecutionError](failure)
+	if !ok {
+		return false
+	}
+	_, ran := errors.AsType[*markedStatementError](execErr.Err)
+	return ran && txcontrol.CommitsPart(execErr.Statement, m.connectionDialect())
 }
 
-// statementRunsSeveral is [Migrator.failedStatementRunsSeveral] for the
-// statements of a body as the migrator sends them.
-func statementRunsSeveral(statements []string, statement int, dialect string) bool {
-	return statement >= 1 && statement <= len(statements) && txcontrol.CommitsPart(statements[statement-1], dialect)
-}
-
-// RevisionFailedStatementRunsSeveral reports whether the dirty revision
-// stopped in a statement that may have committed part of its work: the
-// statement after the ones it records applied, in a body no transaction
-// wraps, runs several statements, such as a BEGIN ... END block on SQL Server,
-// a CALL on MySQL, MariaDB, PostgreSQL and Oracle, or an Oracle block that runs
-// a schema statement. Some of them may have committed before the one that
-// failed, so `ptah migrations up --allow-dirty` refuses to run the statement
-// again, and a resume from it can repeat what committed. It is false for a
-// clean revision, for one whose statement outcome is unknown
-// ([MigrationRevision.StatementOutcomeUnknown]), and for one whose file is
-// missing or now holds another statement count.
-func (m *Migrator) RevisionFailedStatementRunsSeveral(revision MigrationRevision) bool {
-	if !revision.Dirty || revision.Error == "" || revision.StatementOutcomeUnknown() || revision.Applied >= revision.Total {
-		return false
-	}
-	migration := m.migrationByVersion(revision.Version)
-	if migration == nil {
-		return false
-	}
-	direction := repairMigrationDirection(&revision)
-	mode, err := m.resolveRepairMigrationTxMode(migration, direction)
-	if err != nil || mode != MigrationTxModeNone {
-		return false
-	}
-	body := migration.body(direction)
-	if body.Format != "" || m.migrationStatementCount(body) != revision.Total {
-		return false
-	}
-	return m.failedStatementRunsSeveral(body.Text, revision.Applied+1)
-}
-
-// refusePartlyCommittedRerun refuses a retry that would run again the
-// statement a run with no transaction around it failed in, where that
-// statement may have committed part of its work
-// ([Migrator.failedStatementRunsSeveral]). It reads only the file and the
-// plan, and runs before the pre-migration checks and before the revision row
-// is touched, so a refusal leaves what the failed run recorded as it found it.
-// A body that opens its own transactions resumes after the transactions that
-// committed, and is not read here.
+// refusePartlyCommittedRerun refuses a retry that would run again a statement
+// that may have committed part of its work, as the row says
+// ([MigrationRevision.MayHaveCommittedPart]). It runs before the pre-migration
+// checks and before the revision row is touched, so a refusal leaves what the
+// failed run recorded as it found it.
 func (m *Migrator) refusePartlyCommittedRerun(
 	ctx context.Context,
 	migration *Migration,
-	txMode MigrationTxMode,
 	own ownTransactionRun,
 	plan upRetryPlan,
 ) error {
-	if txMode != MigrationTxModeNone || !own.blocks.Empty() || !plan.reuseRevision || !plan.readError ||
-		!m.failedStatementRunsSeveral(migration.UpSQL, plan.resumeFrom) {
+	if !plan.committedPart {
 		return nil
 	}
 	return &partlyCommittedResumeError{
@@ -394,12 +363,14 @@ func (m *Migrator) refusePartlyCommittedRerun(
 		total:     m.migrationStatementCount(migration.body(MigrationDirectionUp)),
 		selection: m.recoverySelection(),
 		surface:   clisurface.From(ctx),
+
+		ownTransactions: !own.blocks.Empty(),
 	}
 }
 
 // partlyCommittedResumeError refuses to run again, on a retry, the statement a
 // run with no transaction around it failed in when that statement may have
-// committed part of its work ([Migrator.failedStatementRunsSeveral]).
+// committed part of its work ([MigrationRevision.MayHaveCommittedPart]).
 type partlyCommittedResumeError struct {
 	// version is the migration's version as the revision names it.
 	version string
@@ -409,11 +380,18 @@ type partlyCommittedResumeError struct {
 	selection repaircommand.Selection
 	// surface is the binary the caller ran, which says who runs the repair.
 	surface clisurface.Surface
+	// ownTransactions says the file opens its own transactions, which no
+	// repair resumes from a statement.
+	ownTransactions bool
 }
 
 func (e *partlyCommittedResumeError) Error() string {
 	next := repaircommand.Reconciled(e.version, repaircommand.DefaultRunner, e.selection)
-	if e.statement < e.total {
+	switch {
+	case e.statement >= e.total:
+	case e.ownTransactions:
+		next += " once you have run the rest yourself"
+	default:
 		next = repaircommand.Repair(
 			e.version, fmt.Sprintf(" --resume-from %d", e.statement+1), repaircommand.DefaultRunner, e.selection,
 		) + " to run the rest, or " + next + " once you have run them yourself"

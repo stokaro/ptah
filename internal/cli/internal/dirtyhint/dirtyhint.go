@@ -31,12 +31,6 @@ type Revision struct {
 	// or nil when the directory holds no file for the revision. A count other
 	// than the revision's Total means the file changed after the run.
 	FileStatements *int
-	// FailedStatementRunsSeveral reports that the statement the run failed
-	// in runs several statements outside a transaction, so some of them may
-	// have committed before the one that failed
-	// ([migrator.Migrator.RevisionFailedStatementRunsSeveral]). Neither
-	// running it again nor resuming after it is right on its own.
-	FailedStatementRunsSeveral bool
 	// NativeFormat is the native migration format the revision's migration is
 	// written in ([migrator.Migrator.RevisionBodyFormat]), or empty for SQL.
 	// Its provider checks a unit again before it runs it, so a unit of
@@ -103,7 +97,7 @@ func recovery(dirty Revision) string {
 	if revision.Applied > 0 && dirty.fileChanged() {
 		return changedFileHint(dirty)
 	}
-	if dirty.FailedStatementRunsSeveral && !dirty.OwnTransactions {
+	if revision.MayHaveCommittedPart() {
 		return partlyCommittedHint(dirty)
 	}
 	if revision.Direction == migrator.MigrationDirectionDown {
@@ -302,7 +296,11 @@ func partlyCommittedHint(dirty Revision) string {
 	if revision.Direction == migrator.MigrationDirectionDown {
 		next := fmt.Sprintf("%s (version 0 where this is the oldest migration in the directory) to move the "+
 			"boundary back", dirty.setPrevious())
-		if failed < revision.Total {
+		switch {
+		case failed >= revision.Total:
+		case dirty.OwnTransactions:
+			next += " once you have run the rest yourself"
+		default:
 			next = fmt.Sprintf("%s to run the remaining down statements and remove the revision",
 				dirty.repair(fmt.Sprintf(" --resume-from %d", failed+1)))
 		}
@@ -314,7 +312,11 @@ func partlyCommittedHint(dirty Revision) string {
 		)
 	}
 	next := fmt.Sprintf("%s to record the migration applied", dirty.reconciled())
-	if failed < revision.Total {
+	switch {
+	case failed >= revision.Total:
+	case dirty.OwnTransactions:
+		next = fmt.Sprintf("%s once you have run the rest yourself", dirty.reconciled())
+	default:
 		next = fmt.Sprintf("%s to run the rest, or %s once you have run them yourself",
 			dirty.repair(fmt.Sprintf(" --resume-from %d", failed+1)), dirty.reconciled())
 	}

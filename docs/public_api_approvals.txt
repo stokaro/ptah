@@ -1175,3 +1175,10 @@ v0.41.0 ptah.run/core/lintext
 # migrator reads it from the engine's own rule, which covers every schema
 # statement (stokaro/ptah#7735). Pre-v1, so no compatibility is owed.
 v0.47.1 ptah.run/core/platform/descriptor
+
+# migrator.Migrator has no RevisionFailedStatementRunsSeveral. The run that
+# failed records whether its statement may have committed part of its work, and
+# MigrationRevision.MayHaveCommittedPart reads that from the row, so the answer
+# does not change with the file or the transaction mode of a later run. Pre-v1,
+# so no compatibility is owed.
+v0.47.1 ptah.run/migration/migrator

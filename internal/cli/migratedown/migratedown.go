@@ -1313,13 +1313,12 @@ func rollbackStatus(
 		return nil, fmt.Errorf("error reading the migration revisions: %w", err)
 	}
 	return nil, fmt.Errorf("error running down migrations: %w\n%s", err, dirtyhint.Recovery(dirtyhint.Revision{
-		Revision:                   &dirty.Revision,
-		OwnTransactions:            mig.RevisionBodyOpensOwnTransactions(dirty.Revision),
-		FileStatements:             dirtyhint.FileStatements(mig, dirty.Revision),
-		FailedStatementRunsSeveral: mig.RevisionFailedStatementRunsSeveral(dirty.Revision),
-		NativeFormat:               mig.RevisionBodyFormat(dirty.Revision),
-		Selection:                  selection,
-		Surface:                    clisurface.From(ctx),
+		Revision:        &dirty.Revision,
+		OwnTransactions: mig.RevisionBodyOpensOwnTransactions(dirty.Revision),
+		FileStatements:  dirtyhint.FileStatements(mig, dirty.Revision),
+		NativeFormat:    mig.RevisionBodyFormat(dirty.Revision),
+		Selection:       selection,
+		Surface:         clisurface.From(ctx),
 	}))
 }
 

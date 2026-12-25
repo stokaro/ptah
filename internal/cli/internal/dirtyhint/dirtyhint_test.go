@@ -385,8 +385,8 @@ func TestRecoveryReadsTheDownFileStatementCount(t *testing.T) {
 // TestRecoveryReadsAStatementThatRunsSeveral names neither a run from the
 // failed statement nor a resume after it on its own when that statement runs
 // several statements outside a transaction: some of them may have committed,
-// so the operator finishes it first. A body that opens its own transactions
-// keeps its own hint, because nothing resumes it from a statement.
+// so the operator finishes it first. The hint of a body that opens its own
+// transactions names no resume, because nothing resumes it from a statement.
 func TestRecoveryReadsAStatementThatRunsSeveral(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -432,23 +432,33 @@ func TestRecoveryReadsAStatementThatRunsSeveral(t *testing.T) {
 		{
 			name: "a body that opens its own transactions", direction: migrator.MigrationDirectionUp, applied: 1,
 			ownTransactions: true,
-			want: "This migration stopped after 1 of 3 statements, in transactions its file opens itself. Run " +
-				"'ptah migrations up --allow-dirty --runner golang-migrate' to resume after the transactions that " +
-				"committed, or run 'ptah migrations repair --version 1 --force --runner golang-migrate' once you " +
-				"have run the rest yourself.",
+			want: "This migration failed in statement 2 of 3, which runs several statements outside a transaction, " +
+				"so some of them may have committed. Inspect the database and finish what statement 2 left undone, " +
+				"then run 'ptah migrations repair --version 1 --force --runner golang-migrate' once you have run " +
+				"the rest yourself.",
+		},
+		{
+			name: "a down body that opens its own transactions", direction: migrator.MigrationDirectionDown, applied: 1,
+			ownTransactions: true,
+			want: "This rollback failed in down statement 2 of 3, which runs several statements outside a " +
+				"transaction, so some of them may have committed. Inspect the database and finish what statement 2 " +
+				"left undone, then run 'ptah migrations set --version <previous>' (version 0 " +
+				"where this is the oldest migration in the directory) to move the boundary back once you have run " +
+				"the rest yourself.",
 		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			revision := migrator.MigrationRevision{
-				Version: 1, Applied: test.applied, Total: 3, Direction: test.direction, Error: "mssql: Invalid object name",
+				Version: 1, Applied: test.applied, Total: 3, Direction: test.direction, Dirty: true,
+				Error: "mssql: Invalid object name (the statement ran outside a transaction and may have " +
+					"committed part of its work)",
 			}
 
 			got := dirtyhint.Recovery(dirtyhint.Revision{
-				Revision:                   &revision,
-				OwnTransactions:            test.ownTransactions,
-				FailedStatementRunsSeveral: true,
+				Revision:        &revision,
+				OwnTransactions: test.ownTransactions,
 			})
 
 			c.Assert(got, qt.Equals, test.want)

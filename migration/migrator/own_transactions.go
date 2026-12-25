@@ -728,6 +728,9 @@ func (r ownTransactionRun) describeUnknownOutcome(err error, migration *Migratio
 type committedProgressFailure struct {
 	err     error
 	applied int
+	// tookBack says the statement that stopped the body ran in a transaction
+	// of the body, which the rollback took back.
+	tookBack bool
 }
 
 func (e *committedProgressFailure) Error() string { return e.err.Error() }
@@ -750,11 +753,12 @@ func (m *Migrator) ownTransactionFailure(ctx context.Context, version int64, err
 		return errors.Join(err, rollbackErr)
 	}
 	applied := ownTransactionApplied(err, blocks, stopped)
-	failure := &committedProgressFailure{err: err, applied: applied}
+	failure := &committedProgressFailure{err: err, applied: applied, tookBack: open && rollbackErr == nil}
 	if rollbackErr != nil {
 		return errors.Join(failure, rollbackErr)
 	}
-	if applied > 0 || migrationAppliedFloor(ctx) > 0 || ctx.Err() != nil || statementOutcomeUnknown(err) {
+	if applied > 0 || migrationAppliedFloor(ctx) > 0 || ctx.Err() != nil || statementOutcomeUnknown(err) ||
+		m.failedStatementCommitsPart(failure, MigrationTxModeNone) {
 		return failure
 	}
 	return &migrationTransactionRolledBackError{version: version, cause: failure}

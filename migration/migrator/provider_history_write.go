@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strings"
 	"time"
 
 	"ptah.run/core/platform/capability"
@@ -212,11 +211,11 @@ func (m *Migrator) failProviderRevision(ctx context.Context, failed failedRevisi
 		}
 		m.providerRevisionProgress(record, failed.migration, failed.startedAt, progress, failed.total, failed.direction)
 		record.State = migrationStateFailed
-		record.Error = revisiontext.ValidUTF8(strings.TrimSpace(failed.failure.Error()))
+		record.Error = failed.errorText(func(failure error) string { return revisiontext.ValidUTF8(failureText(failure)) })
 		record.ErrorStatement = revisiontext.ValidUTF8(failed.statement)
 		if m.revisionTableFormat.isAtlas() {
-			record.Error = atlasFailureError(failed.failure)
-			record.ErrorStatement = atlasFailureStatement(failed.body, m.grammar(), failed.failedIndex, failed.statement)
+			record.Error = failed.errorText(func(failure error) string { return atlasFailureError(failure) })
+			record.ErrorStatement = revisiontext.ValidUTF8(atlasFailureStatement(failed.body, m.grammar(), failed.failedIndex, failed.statement))
 		}
 		return nil
 	})

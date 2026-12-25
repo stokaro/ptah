@@ -180,3 +180,132 @@ END;
 		})
 	}
 }
+
+// partlyCommittingStatements are statements that commit an INSERT and then
+// fail until the table missing exists, when no transaction holds them.
+var partlyCommittingStatements = []struct {
+	engine    repeatableEngine
+	procedure []string
+	statement string
+}{
+	{
+		engine: repeatablePostgres,
+		procedure: []string{"CREATE PROCEDURE load_rows() LANGUAGE plpgsql AS " +
+			"$$ BEGIN INSERT INTO ledger VALUES (10); COMMIT; INSERT INTO missing VALUES (1); END $$"},
+		statement: "CALL load_rows();\n",
+	},
+	{
+		engine:    repeatableSQLServer,
+		statement: "BEGIN\n  INSERT INTO ledger VALUES (10);\n  INSERT INTO missing VALUES (1);\nEND;\n",
+	},
+}
+
+// oneStatementMigration is a migration that runs statement, outside a
+// transaction where directive says so.
+func oneStatementMigration(directive, statement string) fstest.MapFS {
+	return fstest.MapFS{
+		"0000000001_rows.up.sql":   {Data: []byte(directive + statement)},
+		"0000000001_rows.down.sql": {Data: []byte("DELETE FROM ledger WHERE amount > 0;\n")},
+	}
+}
+
+// A transaction that rolled back took back everything the statement did, so
+// the statement runs again, also without a transaction, which a procedure that
+// commits needs on PostgreSQL.
+func TestMigrateUpRunsAStatementItsTransactionTookBackLive(t *testing.T) {
+	for _, test := range partlyCommittingStatements {
+		t.Run(test.engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			r := newRepeatableEngineTarget(c, t, test.engine)
+			r.exec(c, append([]string{"CREATE TABLE ledger (amount INTEGER)"}, test.procedure...)...)
+			c.Assert(r.up(c, oneStatementMigration("", test.statement), migrator.MigrateUpOptions{}), qt.IsNotNil)
+			c.Assert(r.ledgerTotal(c), qt.Equals, int64(0))
+			r.exec(c, "CREATE TABLE missing (id INTEGER)")
+
+			err := r.up(c, oneStatementMigration("-- +ptah no_transaction\n", test.statement),
+				migrator.MigrateUpOptions{AllowDirty: true})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(r.ledgerTotal(c), qt.Equals, int64(10))
+		})
+	}
+}
+
+// What a statement committed outside a transaction stays, whatever mode the
+// next run chooses.
+func TestMigrateUpDoesNotRepeatACommittedPartInATransactionLive(t *testing.T) {
+	for _, test := range partlyCommittingStatements {
+		t.Run(test.engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			r := newRepeatableEngineTarget(c, t, test.engine)
+			r.exec(c, append([]string{"CREATE TABLE ledger (amount INTEGER)"}, test.procedure...)...)
+			failed := r.up(c, oneStatementMigration("-- +ptah no_transaction\n", test.statement), migrator.MigrateUpOptions{})
+			c.Assert(failed, qt.IsNotNil)
+			c.Assert(r.ledgerTotal(c), qt.Equals, int64(10))
+			r.exec(c, "CREATE TABLE missing (id INTEGER)")
+
+			err := r.up(c, oneStatementMigration("", test.statement), migrator.MigrateUpOptions{AllowDirty: true})
+
+			c.Assert(err, qt.ErrorMatches, `(?s).*statement 1 runs several statements outside a transaction, .*`)
+			c.Assert(r.ledgerTotal(c), qt.Equals, int64(10))
+		})
+	}
+}
+
+// A file that opens its own transactions and runs under tx-mode none runs a CALL
+// outside those transactions on its own: a retry does not repeat it, and the refusal names no resume from a statement.
+func TestMigrateUpDoesNotRepeatACallOutsideTheFilesTransactionsLive(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		kept int64
+	}{
+		{
+			name: "after a transaction",
+			body: "BEGIN;\nINSERT INTO ledger VALUES (1);\nCOMMIT;\nCALL load_rows();\nINSERT INTO ledger VALUES (100);\n",
+			kept: 11,
+		},
+		{
+			name: "before a transaction",
+			body: "CALL load_rows();\nBEGIN;\nINSERT INTO ledger VALUES (1);\nCOMMIT;\n",
+			kept: 10,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			r := newRepeatableEngineTarget(c, t, repeatablePostgres)
+			r.exec(c, append([]string{"CREATE TABLE ledger (amount INTEGER)"}, partlyCommittingStatements[0].procedure...)...)
+			mig := r.migrator(c, oneStatementMigration("", test.body), migrator.WithOwnTransactions()).
+				WithTransactionMode(migrator.MigrationTxModeNone)
+			c.Assert(mig.MigrateUp(c.Context()), qt.IsNotNil)
+			c.Assert(r.ledgerTotal(c), qt.Equals, test.kept)
+			r.exec(c, "CREATE TABLE missing (id INTEGER)")
+
+			err := mig.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true})
+
+			c.Assert(err, qt.ErrorMatches, `(?s).*runs several statements outside a transaction, .*`+
+				`then use 'ptah migrations repair --version 1 --force' once you have run the rest yourself.*`)
+			c.Assert(r.ledgerTotal(c), qt.Equals, test.kept)
+		})
+	}
+}
+
+// A CALL inside a transaction the file opens is taken back with it, so a retry
+// runs the transaction again.
+func TestMigrateUpRepeatsACallInsideTheFilesTransactionLive(t *testing.T) {
+	c := qt.New(t)
+	r := newRepeatableEngineTarget(c, t, repeatablePostgres)
+	r.exec(c, append([]string{"CREATE TABLE ledger (amount INTEGER)"}, partlyCommittingStatements[0].procedure...)...)
+	mig := r.migrator(c, oneStatementMigration("",
+		"INSERT INTO ledger VALUES (100);\nBEGIN;\nCALL load_rows();\nINSERT INTO ledger VALUES (1);\nCOMMIT;\n"),
+		migrator.WithOwnTransactions()).WithTransactionMode(migrator.MigrationTxModeNone)
+	c.Assert(mig.MigrateUp(c.Context()), qt.IsNotNil)
+	c.Assert(r.ledgerTotal(c), qt.Equals, int64(100))
+	r.exec(c, "CREATE OR REPLACE PROCEDURE load_rows() LANGUAGE plpgsql AS $$ BEGIN INSERT INTO ledger VALUES (10); END $$")
+
+	err := mig.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(r.ledgerTotal(c), qt.Equals, int64(111))
+}
