@@ -2712,8 +2712,11 @@ func (m *Migrator) migrateDownLocked(ctx context.Context) error {
 // of 5 rolls back 10 and ends at version 2. A negative target is refused
 // before anything changes.
 //
-// A target below an applied checkpoint, except 0, is refused with a
-// [*CheckpointRollbackError].
+// Two targets are refused because the versions between them and the current
+// one are not recorded one by one: a target below an applied checkpoint,
+// except 0, with a [*CheckpointRollbackError], and a target below an applied
+// Atlas baseline that covers other migrations, with a
+// [*BaselineRollbackError].
 func (m *Migrator) MigrateDownTo(ctx context.Context, targetVersion int64) error {
 	return m.MigrateDownToWithPreflight(ctx, targetVersion, nil)
 }
@@ -2744,10 +2747,11 @@ func (m *Migrator) migrateDownToLocked(ctx context.Context, targetVersion int64,
 		return err
 	}
 
-	appliedMigrations, err := m.GetAppliedMigrations(ctx)
+	revisions, err := m.GetRevisions(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get applied migrations: %w", err)
 	}
+	appliedMigrations := appliedRevisionVersions(revisions)
 	currentVersion := maxAppliedVersion(appliedMigrations)
 
 	// Skip if already at or below target version (shouldn't happen)
@@ -2766,6 +2770,9 @@ func (m *Migrator) migrateDownToLocked(ctx context.Context, targetVersion int64,
 			versionLabel:      m.versionText(targetVersion).label,
 			checkpointLabel:   m.versionText(boundary).label,
 		}
+	}
+	if err := m.refuseRollbackBelowBaseline(revisions, targetVersion); err != nil {
+		return err
 	}
 
 	migrations := m.migrationProvider.Migrations()
@@ -2876,10 +2883,11 @@ func (m *Migrator) migrateToLocked(ctx context.Context, targetVersion int64) err
 		return err
 	}
 
-	appliedMigrations, err := m.GetAppliedMigrations(ctx)
+	revisions, err := m.GetRevisions(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get applied migrations: %w", err)
 	}
+	appliedMigrations := appliedRevisionVersions(revisions)
 	currentVersion := maxAppliedVersion(appliedMigrations)
 
 	if targetVersion == currentVersion {
@@ -2893,6 +2901,11 @@ func (m *Migrator) migrateToLocked(ctx context.Context, targetVersion int64) err
 		})
 	}
 
+	// Asked before the applied versions are, which hold none of the versions a
+	// baseline covers.
+	if err := m.refuseRollbackBelowBaseline(revisions, targetVersion); err != nil {
+		return err
+	}
 	if targetVersion > 0 && !slices.Contains(appliedMigrations, targetVersion) {
 		return fmt.Errorf("target version %d is below current version %d but is not applied", m.versionText(targetVersion), m.versionText(currentVersion))
 	}

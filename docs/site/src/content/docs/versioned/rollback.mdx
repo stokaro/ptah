@@ -638,6 +638,17 @@ bookkeeping.
   error: error running down migrations: migration 2 is dirty: state=failed applied=0/1 error="..." error_stmt="DROP TABLE not_there"
   No down statement of this rollback committed, so the migration is still applied. Run 'ptah migrations repair --version 2' to record it applied, then roll it back again.
   ```
+- **The target is below a baseline.** In an Atlas revision table one row stands
+  for every migration at or below a baseline. A rollback past it, to `0` too,
+  would remove that row, and the next `up` would run migrations whose objects
+  still exist. The command exits `2` before anything changes:
+
+  ```text
+  error: error running down migrations: cannot roll back to version 1: it is below baseline 2, whose one revision row stands for every migration at or below it; roll back to version 2 or later, or set the revision to the current version first, which records each of those migrations in its own row
+  ```
+
+  `ptah migrations set --version <current version>` writes those rows, and a
+  rollback then runs the down file of each covered migration.
 - **Shadow verification fails.** The target is untouched; the error names the
   migration whose down could not be replayed.
 - **An exclude selector names no object.** With `--plan`, a selector of the
@@ -654,7 +665,7 @@ bookkeeping.
   ```
 
   Correct the selector. `PTAH_ATLAS_ALLOW_UNMATCHED_EXCLUDE=1` turns the
-  refusal into a warning and runs the rollback as derived.
+  refusal into a warning.
 - **The target changed while the prompt waited.** With `--plan`, another
   runner applied or rolled back a migration after the plan was derived. The
   statements describe a database that is no longer there, so the command exits
@@ -667,11 +678,10 @@ bookkeeping.
   ```
 
   Run the command again: it derives the rollback from the database as it now
-  stands and shows it before it asks.
+  stands.
 - **Data does not come back.** Rolling back a `DROP`-ing down file deletes
   rows by design. `--pg-dump-to` / `--mysqldump-to` on the down command write
-  a backup first, and the confirmation prompt exists precisely because
-  rollback is not a data-recovery tool.
+  a backup first.
 
 ## Next steps
 

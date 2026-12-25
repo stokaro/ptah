@@ -4771,7 +4771,9 @@ it.
 negative target. `MigrateTo` also refuses a target above the current version
 that no migration carries, as `MigrateUpWithOptions` does. `MigrateDownTo`
 takes such a version as a boundary, and stops at the newest applied migration
-at or below it.
+at or below it. A rollback below an Atlas baseline that covers other migrations
+fails with a `*BaselineRollbackError` before anything changes, because the one
+row of the baseline is the only record of them.
 
 Programmatic migrations use `Migration.UpTxMode` and `Migration.DownTxMode`
 with `migrationfile.FileTxModeUnspecified`, `migrationfile.FileTxModeFile`, or
