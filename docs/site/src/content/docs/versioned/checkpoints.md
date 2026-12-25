@@ -392,4 +392,5 @@ behavior.
 
 The directive may sit on any line of the comment block that starts on line 1,
 so another directive or a comment may stand above it. A blank line ends the
-block, and a directive below it has no effect.
+block, and a directive below it has no effect. One word may follow the directive
+as a tag. A line with more words is an ordinary comment.

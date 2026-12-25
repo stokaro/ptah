@@ -106,7 +106,7 @@ func TestAtlasCheckpointDirective_Detection_HappyPath(t *testing.T) {
 			sql:  "-- atlas:checkpoint   \nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
 		},
 		{
-			name: "directive with trailing arguments",
+			name: "directive with a tag",
 			sql:  "-- atlas:checkpoint v2\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
 		},
 		{
@@ -177,6 +177,14 @@ func TestAtlasCheckpointDirective_NotACheckpoint(t *testing.T) {
 		{
 			name: "a comment that mentions the directive is not a checkpoint",
 			sql:  "-- see atlas:checkpoint\n\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+		},
+		{
+			name: "a sentence that begins with the directive is not a checkpoint",
+			sql:  "-- To squash the history add\n-- atlas:checkpoint to the first line of the file.\n\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+		},
+		{
+			name: "a sentence of one more word is not a checkpoint",
+			sql:  "-- atlas:checkpoint below.\n\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
 		},
 		{
 			name: "directive on line two after a blank line is not a checkpoint",

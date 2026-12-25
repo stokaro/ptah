@@ -2,6 +2,7 @@ package migrator
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"ptah.run/migration/migrationfile"
@@ -85,10 +86,17 @@ func isTxtarSectionLine(trimmed string) bool {
 }
 
 // isAtlasCheckpointDirectiveLine reports whether a trimmed comment line is the
-// checkpoint directive, alone or with trailing arguments (future Atlas versions
-// may add arguments; they do not change the bootstrap-or-skip semantics). The
-// space after the comment opener is optional, as it is for that binary.
+// checkpoint directive, alone or with a tag after it. More words are a sentence
+// that begins with the key, which marks nothing. The space after the comment
+// opener is optional, as it is for that binary.
 func isAtlasCheckpointDirectiveLine(trimmed string) bool {
-	rest, ok := strings.CutPrefix(strings.TrimLeft(strings.TrimPrefix(trimmed, "--"), " \t"), atlasCheckpointKey)
-	return ok && (rest == "" || rest[0] == ' ' || rest[0] == '\t')
+	words := strings.Fields(strings.TrimPrefix(trimmed, "--"))
+	if len(words) == 0 || words[0] != atlasCheckpointKey {
+		return false
+	}
+	return len(words) == 1 || len(words) == 2 && atlasCheckpointTag.MatchString(words[1])
 }
+
+// atlasCheckpointTag is one word that names a checkpoint. It ends in a letter
+// or a digit, which the last word of a sentence with its period does not.
+var atlasCheckpointTag = regexp.MustCompile(`^[0-9A-Za-z](?:[0-9A-Za-z._+/-]*[0-9A-Za-z])?$`)
