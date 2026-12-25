@@ -238,6 +238,11 @@ func postgres() descriptor.Dialect {
 			// outlives the rollback there, and a copy whose body reads a
 			// table would hold it.
 			ProbesSQLStandardBodies: true,
+			// Measured on 18: after `ALTER COLUMN id TYPE bigint` on a serial
+			// column its sequence is still integer and ends at 2147483647,
+			// while an identity column's sequence changes with the column.
+			// The rest of the family has not been measured.
+			SerialSequenceType: true,
 		},
 
 		// PostgreSQL keeps one index for equal UNIQUE and PRIMARY KEY

@@ -2477,6 +2477,14 @@ type ColumnDiff struct {
 	// starts from the other default and carries none.
 	OwnedDefaultSequence string `json:"owned_default_sequence,omitempty"`
 
+	// OwnedSequence names the sequence a serial column owns, in the column's
+	// schema, when Changes holds `sequence_type`: the change of that sequence's
+	// integer type, which ALTER COLUMN TYPE does not make. It is empty otherwise.
+	// The name is the one the database holds, which a renamed table or column
+	// leaves as it was. A reversal changes the same sequence back and carries the
+	// same name.
+	OwnedSequence string `json:"owned_sequence,omitempty"`
+
 	// Desired is the column as the declaration writes it, with embedded fields
 	// already folded in.
 	//

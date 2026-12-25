@@ -170,6 +170,11 @@ func RoundTripUnmeasured() []UnmeasuredEntry {
 		{Field: "pgpublication.Member.RowFilter", Reason: publicationFilter},
 		{Field: "schemamodel.Database.Facets", Reason: unknownFacet},
 		{Field: "schemamodel.Enum.Facets", Reason: unknownFacet},
+		{
+			Field: "schemamodel.Field.OwnedSequenceType",
+			Reason: "no declaration writes it: only a schema converted from a read of PostgreSQL carries it, where " +
+				"the sequence a serial column owns has another type than the column",
+		},
 		{Field: "schemamodel.Field.UniqueExpr", Reason: "every target refuses it: uniqueness over an expression is not implemented"},
 		{Field: "schemamodel.Schema.Facets", Reason: unknownFacet},
 		{Field: "schemamodel.Sequence.Facets", Reason: unknownFacet},

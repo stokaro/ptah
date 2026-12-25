@@ -398,6 +398,9 @@ func toDBColumn(field schemamodel.Field, ordinal int, literalAsRead func(columnT
 		// from a PostgreSQL-family catalog carries, so it converts back the
 		// way it was read.
 		IdentityOptions: field.IdentityOptions,
+		// The type a read found the column's sequence to have, where it is
+		// not the column's, so a read converts back the way it was read.
+		OwnedSequenceType: field.OwnedSequenceType,
 	}
 	if field.DefaultSet {
 		// A literal is held as a catalog reports it ([defaultlit.AsRead]): the

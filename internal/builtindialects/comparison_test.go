@@ -58,6 +58,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			TimePrecision:                  descriptor.TimePrecision{Compared: true, Default: 6},
 			BareTypes:                      postgresMoney,
 			SerialOwnsSequence:             true,
+			SerialSequenceType:             true,
 			ForeignKeysOutside:             true,
 			ForeignKeyMatchesKeyInAnyOrder: true,
 			ForeignKeyHoldsItsKey:          true,

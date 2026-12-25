@@ -77,6 +77,17 @@ func PreviousType(diff difftypes.ColumnDiff) string {
 	return strings.TrimSpace(before)
 }
 
+// SequenceType returns the types the sequence a serial column owns changes between,
+// from the `sequence_type` entry, and two empty strings where the sequence keeps
+// its type.
+func SequenceType(colDiff difftypes.ColumnDiff) (before, after string) {
+	before, after, found := strings.Cut(colDiff.Changes["sequence_type"], " -> ")
+	if !found {
+		return "", ""
+	}
+	return strings.TrimSpace(before), strings.TrimSpace(after)
+}
+
 // PreviousIdentity is the identity generation the column holds before the change
 // colDiff records, from its `identity` entry, and empty where the column holds none or
 // the identity does not change.

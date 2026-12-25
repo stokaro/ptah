@@ -1172,8 +1172,8 @@ func sequenceInSchema(reported, schema string) string {
 	return ref.Name
 }
 
-// keepColumnSequencesOnly clears a column's OwnedSequence and IsAutoIncrement
-// where the sequence is described on its own, in sequences.
+// keepColumnSequencesOnly clears a column's OwnedSequence, OwnedSequenceType and
+// IsAutoIncrement where the sequence is described on its own, in sequences.
 //
 // pg_get_serial_sequence names every sequence a column owns, and on CockroachDB
 // every sequence a column draws from as well, measured on v26.3.2. The read of
@@ -1198,7 +1198,7 @@ func keepColumnSequencesOnly(tables []catalog.Table, sequences []catalog.Sequenc
 			column := &table.Columns[j]
 			if column.OwnedSequence != "" &&
 				described[catalog.QualifyTableName(table.Schema, column.OwnedSequence)] {
-				column.OwnedSequence = ""
+				column.OwnedSequence, column.OwnedSequenceType = "", ""
 				column.IsAutoIncrement = false
 			}
 			if column.OwnedSequence != "" {

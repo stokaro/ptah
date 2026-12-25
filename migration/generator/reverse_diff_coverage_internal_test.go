@@ -1184,6 +1184,28 @@ func TestReverseSchemaDiff_ARolledBackSequenceChangeKeepsTheRestart(t *testing.T
 	c.Assert(column.CurrentSequenceRestart, qt.Equals, "100")
 }
 
+// TestReverseSchemaDiff_ARolledBackSequenceTypeNamesTheSequence holds the rollback of a
+// change to the type of a serial column's sequence to the same sequence. The reversal builds
+// the column diff again field by field, and without the name the planner has no sequence to
+// alter: the column goes back to integer over a bigint sequence.
+func TestReverseSchemaDiff_ARolledBackSequenceTypeNamesTheSequence(t *testing.T) {
+	c := qt.New(t)
+	forward := &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
+		TableName: "items",
+		ColumnsModified: []difftypes.ColumnDiff{{
+			ColumnName: "id", Changes: map[string]string{"sequence_type": "integer -> bigint"}, OwnedSequence: "items_id_seq",
+		}},
+	}}}
+
+	reversed := reverseForTest(t, forward, &schemamodel.Database{}, &catalog.Database{}, "postgres")
+
+	c.Assert(reversed.TablesModified, qt.HasLen, 1)
+	c.Assert(reversed.TablesModified[0].ColumnsModified, qt.HasLen, 1)
+	column := reversed.TablesModified[0].ColumnsModified[0]
+	c.Assert(column.Changes, qt.DeepEquals, map[string]string{"sequence_type": "bigint -> integer"})
+	c.Assert(column.OwnedSequence, qt.Equals, "items_id_seq")
+}
+
 // A rollback replaces a routine of the same database the forward plan read,
 // so it carries what the read found granted on routines, and gives it back
 // after its own CREATE.

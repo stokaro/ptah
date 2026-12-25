@@ -121,7 +121,7 @@ func (w *Writer) WriteAlterTable(
 }
 
 // sameChanges reports that OneStatement holds the operations of Operations, less a change
-// of a column that a later one of that column replaces.
+// of a column that a later one of that column or its drop replaces.
 func sameChanges(node *ast.AlterTableNode) bool {
 	for _, operation := range node.OneStatement {
 		if !slices.Contains(node.Operations, operation) {
@@ -134,8 +134,14 @@ func sameChanges(node *ast.AlterTableNode) bool {
 		}
 		replaced, ok := operation.(*ast.ModifyColumnOperation)
 		if !ok || !slices.ContainsFunc(node.OneStatement, func(kept ast.AlterOperation) bool {
-			modify, ok := kept.(*ast.ModifyColumnOperation)
-			return ok && modify.Column.Name == replaced.Column.Name
+			switch later := kept.(type) {
+			case *ast.ModifyColumnOperation:
+				return later.Column.Name == replaced.Column.Name
+			case *ast.DropColumnOperation:
+				return later.ColumnName == replaced.Column.Name
+			default:
+				return false
+			}
 		}) {
 			return false
 		}

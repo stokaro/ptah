@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"ptah.run/core/ast"
+	"ptah.run/internal/mysqlindex"
 )
 
 // access is what a step of a plan depends on. Two steps keep the order the planner
@@ -106,13 +107,17 @@ func (how arrangement) stepsOf(node ast.Node) ([]*step, bool) {
 		if use, ok := how.commentAccess(alter); ok {
 			return []*step{{table: alter.Name, node: node, access: use}}, true
 		}
+		var whole *ast.AlterTableNode
+		if len(alter.OneStatement) > 1 {
+			whole = alter
+		}
 		steps := make([]*step, 0, len(alter.Operations))
 		for _, operation := range alter.Operations {
 			use, ok := how.operationAccess(alter.Name, operation)
 			if !ok {
 				return nil, false
 			}
-			steps = append(steps, &step{table: alter.Name, operation: operation, access: use})
+			steps = append(steps, &step{table: alter.Name, operation: operation, access: use, whole: whole})
 		}
 		return steps, true
 	}
@@ -318,10 +323,7 @@ func (how arrangement) keyedIndexAccess(use *access, table, name string, fact in
 // key at that table.
 func (how arrangement) dropIndexAccess(drop *ast.DropIndexNode) (access, bool) {
 	var use access
-	facts := slices.Clone(how.facts.indexes[memberKey(drop.Table, drop.Name)])
-	for _, constraint := range how.facts.constraints[memberKey(drop.Table, drop.Name)] {
-		facts = append(facts, indexFact{columns: constraint.columns, unique: true})
-	}
+	facts := how.droppedIndex(drop.Table, drop.Name)
 	if len(facts) == 0 {
 		if how.facts.observed[bare(drop.Table)] || len(how.facts.foreignKeys[bare(drop.Table)]) > 0 {
 			return access{}, false
@@ -336,6 +338,30 @@ func (how arrangement) dropIndexAccess(drop *ast.DropIndexNode) (access, bool) {
 	return use, true
 }
 
+// droppedIndex is what the index name of table covers, on either side of the plan: an index
+// or the one of a constraint.
+func (how arrangement) droppedIndex(table, name string) []indexFact {
+	facts := slices.Clone(how.facts.indexes[memberKey(table, name)])
+	for _, constraint := range how.facts.constraints[memberKey(table, name)] {
+		facts = append(facts, indexFact{columns: constraint.columns, unique: true})
+	}
+	return facts
+}
+
+// modifyColumnAccess adds what a changed column depends on beside the column itself. A key of
+// MySQL or MariaDB can refuse a column that gets a long type, so such a change keeps its order
+// with the drops of the keys over it.
+func (how arrangement) modifyColumnAccess(use *access, table string, op *ast.ModifyColumnOperation) {
+	use.read(autoIncrementResource(table))
+	if op.Column == nil {
+		return
+	}
+	how.linksOfColumn(use, table, op.Column.Name)
+	if how.indexesBackKeys && mysqlindex.HoldsNoWhole(op.Column.Type) && !mysqlindex.HoldsNoWhole(op.PreviousType) {
+		use.read(keyedResource(table, op.Column.Name))
+	}
+}
+
 func (how arrangement) operationAccess(table string, operation ast.AlterOperation) (access, bool) {
 	var use access
 	switch op := operation.(type) {
@@ -343,10 +369,7 @@ func (how arrangement) operationAccess(table string, operation ast.AlterOperatio
 		use.write(columnOrderResource(table))
 		return use, how.columnAccess(&use, table, op.Column)
 	case *ast.ModifyColumnOperation:
-		use.read(autoIncrementResource(table))
-		if op.Column != nil {
-			how.linksOfColumn(&use, table, op.Column.Name)
-		}
+		how.modifyColumnAccess(&use, table, op)
 		return use, how.columnAccess(&use, table, op.Column)
 	case *ast.DropColumnOperation:
 		use.read(tableResource(table))
@@ -380,9 +403,13 @@ func (how arrangement) operationAccess(table string, operation ast.AlterOperatio
 		for _, column := range indexFactOf(op.Index).columns {
 			use.write(keyedResource(table, column))
 		}
-		// The statement frees these names too, which a foreign key may take next.
+		// The statement frees these names too, which a foreign key may take next, and the
+		// columns of the indexes.
 		for _, name := range op.Drops {
 			use.write(nameResource(name))
+			for _, fact := range how.droppedIndex(table, name) {
+				how.keyedIndexAccess(&use, table, name, fact)
+			}
 		}
 		return use, true
 	default:

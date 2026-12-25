@@ -219,10 +219,12 @@ func TestDroppedWithColumns_HappyPath(t *testing.T) {
 		name    string
 		dialect string
 		key     string
+		lists   []string
 		want    string
 	}{
 		{name: "MySQL names the key after the column", dialect: platform.MySQL, key: "x", want: "x"},
 		{name: "MySQL compares the name without case", dialect: platform.MySQL, key: "X", want: "x"},
+		{name: "MySQL compares the column of the key without case", dialect: platform.MySQL, key: "x", lists: []string{"X"}, want: "x"},
 		{name: "MariaDB names the key after the column", dialect: platform.MariaDB, key: "x", want: "x"},
 		{name: "PostgreSQL names the key after the table and the column", dialect: platform.Postgres, key: "c_x_key", want: "c_x_key"},
 	}
@@ -230,7 +232,10 @@ func TestDroppedWithColumns_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := keyrelease.DroppedWithColumns(drops(unique, test.key, "UNIQUE"), test.dialect)
+			diff := drops(unique, test.key, "UNIQUE")
+			diff.ConstraintsRemoved[0].Columns = test.lists
+
+			got := keyrelease.DroppedWithColumns(diff, test.dialect)
 
 			c.Assert(droppedNames(got), qt.DeepEquals, []string{test.want})
 		})
@@ -238,8 +243,9 @@ func TestDroppedWithColumns_HappyPath(t *testing.T) {
 }
 
 // TestDroppedWithColumns_FindsNothing leaves every removal the column's drop
-// does not take: a key under another name, a key of another kind, a column
-// that is not UNIQUE, and an engine whose naming is not measured.
+// does not take: a key under another name, a key of another kind, a key that
+// lists another column too, a column that is not UNIQUE, and an engine whose
+// naming is not measured.
 func TestDroppedWithColumns_FindsNothing(t *testing.T) {
 	plain := schemamodel.Field{Name: "x", Type: "INTEGER", StructName: "C", Nullable: true}
 	expression := unique
@@ -250,8 +256,10 @@ func TestDroppedWithColumns_FindsNothing(t *testing.T) {
 		column  schemamodel.Field
 		key     string
 		kind    string
+		lists   []string
 	}{
 		{name: "another name", dialect: platform.MySQL, column: unique, key: "c_x_uq", kind: "UNIQUE"},
+		{name: "a key over another column too", dialect: platform.MySQL, column: unique, key: "x", kind: "UNIQUE", lists: []string{"x", "y"}},
 		{name: "another kind", dialect: platform.Postgres, column: unique, key: "c_x_key", kind: "CHECK"},
 		{name: "a column without UNIQUE", dialect: platform.MySQL, column: plain, key: "x", kind: "UNIQUE"},
 		{name: "a column with a unique expression", dialect: platform.MySQL, column: expression, key: "x", kind: "UNIQUE"},
@@ -261,7 +269,10 @@ func TestDroppedWithColumns_FindsNothing(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := keyrelease.DroppedWithColumns(drops(test.column, test.key, test.kind), test.dialect)
+			diff := drops(test.column, test.key, test.kind)
+			diff.ConstraintsRemoved[0].Columns = test.lists
+
+			got := keyrelease.DroppedWithColumns(diff, test.dialect)
 
 			c.Assert(got, qt.HasLen, 0)
 		})

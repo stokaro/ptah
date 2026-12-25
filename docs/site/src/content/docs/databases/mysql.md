@@ -256,10 +256,60 @@ SQL:
   (`ERROR 1068`). A new table holds its `PRIMARY KEY` constraint inside its
   `CREATE TABLE`, because both engines refuse an `AUTO_INCREMENT` column that
   no key of the same statement covers (`ERROR 1075`).
-- A plain `KEY` that is the only key of an `AUTO_INCREMENT` column shares a
-  statement with the column for the same reason. A new table holds it inside its
-  `CREATE TABLE`. A column that comes or starts counting adds it in the same
-  `ALTER TABLE`, and one that goes or stops counting drops it there.
+  A column added to a table takes a `PRIMARY KEY` clause over it in the same
+  statement: `ALTER TABLE t ADD COLUMN b int NOT NULL, ADD PRIMARY KEY (b)`.
+- A `KEY` or a `UNIQUE` constraint that is the key of an `AUTO_INCREMENT` column
+  shares a statement with the column for the same reason. The column has to come
+  first in it, so `PRIMARY KEY (id, seq)` is no key for `seq`. A new table holds
+  the key inside its `CREATE TABLE`. A column that comes or starts counting adds it
+  in the same `ALTER TABLE`:
+
+  ```sql
+  ALTER TABLE `t` ADD COLUMN `seq` int NOT NULL AUTO_INCREMENT, ADD CONSTRAINT `t_seq` UNIQUE (`seq`);
+  ```
+
+  The column needs one key at a time. Where several added keys start with it, one of
+  them shares the statement and the others follow. A column that has a key already,
+  such as the primary key, starts counting alone, and each added key keeps a statement
+  of its own after the column changes.
+
+  Where the only key of the column is the primary key that the plan replaces, the column
+  starts counting in the statement that replaces it:
+
+  ```sql
+  ALTER TABLE `t` DROP PRIMARY KEY, MODIFY COLUMN `seq` int NOT NULL AUTO_INCREMENT, ADD PRIMARY KEY (`seq`, `id`);
+  ```
+
+  A column that goes or stops counting keeps a key until that statement. The statement
+  drops the last key with the column, and the plan drops the other keys before or after
+  it. Where the last key lists another column that the plan changes or drops, the
+  column can stop counting first. MySQL refuses a `TEXT` column in a key without a
+  length (`ERROR 1170`), and MariaDB refuses to drop a column that a key over two
+  columns lists (`ERROR 1072`):
+
+  ```sql
+  ALTER TABLE `t` DROP INDEX `u`, MODIFY COLUMN `seq` int NOT NULL;
+  ALTER TABLE `t` MODIFY COLUMN `w` TEXT;
+  ALTER TABLE `t` DROP COLUMN `seq`;
+  ```
+
+  A table has one `AUTO_INCREMENT` column. When another column takes it over, the old
+  one gives it up first.
+- A column that becomes `TEXT`, `BLOB` or `JSON` changes after the plan drops the keys
+  over it. MySQL refuses the change under any key (`ERROR 1170`, or `ERROR 3152` for
+  `JSON`). MariaDB refuses it under a primary key (`ERROR 1170`) and under an index
+  over more columns (`ERROR 1071`):
+
+  ```sql
+  DROP INDEX `x1` ON `t`;
+  ALTER TABLE `t` MODIFY COLUMN `w` text;
+  ```
+
+  Where the plan also adds a key over the column, the column changes first, because the
+  new key can need the new type. A column that stops counting in the same change also
+  goes first, because another column can take `AUTO_INCREMENT` only after it. The server
+  refuses that change while the column is in the primary key, so drop the counter and
+  change the type in two migrations.
 - `KEY_BLOCK_SIZE [=] n` on a secondary, unique or primary index is retained
   by MariaDB. MySQL retains it only on a table with `ROW_FORMAT=COMPRESSED`.
   Ptah reads the hint from `SHOW CREATE TABLE` and compares it where the

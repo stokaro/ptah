@@ -1,6 +1,7 @@
 package planshape_test
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -582,6 +583,286 @@ func TestAlignRollback_TheDropOfAKeyInsideANewTable_HappyPath(t *testing.T) {
 			got := planshape.AlignRollback(test.dialect, forward(), test.rollback(), nil)
 
 			c.Assert(tablesOf(got), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// whole is a statement on t the planner writes as one, since the server takes its operations
+// only together.
+func whole(operations ...ast.AlterOperation) *ast.AlterTableNode {
+	return &ast.AlterTableNode{Name: "t", Operations: operations, OneStatement: slices.Clone(operations)}
+}
+
+// counter is column id of t as MySQL and MariaDB hold a counter.
+func counter() *ast.ColumnNode {
+	column := ast.NewColumn("id", "int")
+	column.AutoInc = true
+	return column
+}
+
+func primaryKeyOf(columns ...string) *ast.ConstraintNode {
+	return &ast.ConstraintNode{Type: ast.PrimaryKeyConstraint, Columns: columns}
+}
+
+// TestApply_AStatementOfThePlannerStaysWhole_HappyPath is a plan whose index the binary writes
+// ahead of the key. MySQL and MariaDB answer 1075 to a MODIFY COLUMN that makes a counter and
+// leaves its key for a later statement, so the index goes ahead of both.
+func TestApply_AStatementOfThePlannerStaysWhole_HappyPath(t *testing.T) {
+	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			start := &ast.ModifyColumnOperation{Column: counter()}
+			index := &ast.IndexNode{Name: "x1", Table: "t", Columns: []string{"n", "id"}}
+			drop := &ast.DropConstraintOperation{ConstraintName: "PRIMARY", PrimaryKey: true}
+
+			got := planshape.Apply(dialect, []ast.Node{index, whole(drop, start, addKey(primaryKeyOf("id")))}, nil)
+
+			c.Assert(got, qt.HasLen, 2)
+			c.Assert(got[0], qt.Equals, ast.Node(index))
+			c.Assert(got[1].(*ast.AlterTableNode).Operations, qt.HasLen, 3)
+		})
+	}
+}
+
+// TestAlignRollback_AStatementOfThePlannerStaysWhole_HappyPath is a rollback that takes a counter
+// and its key away, where the name of the key goes back to an index. Nothing in forward says
+// where the index goes, so it goes as early as it can, which is not between the two drops.
+func TestAlignRollback_AStatementOfThePlannerStaysWhole_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	forward := []ast.Node{
+		&ast.DropIndexNode{Name: "u2", Table: "t"}, whole(&ast.AddColumnOperation{Column: counter()}, addKey(uniqueKey("u2", "id"))),
+	}
+	rollback := []ast.Node{
+		whole(dropConstraint("u2"), dropColumn("id")), &ast.IndexNode{Name: "u2", Table: "t", Columns: []string{"k"}},
+	}
+	apart := []ast.Node{whole(&ast.AddColumnOperation{Column: counter()}, dropConstraint("u2"), addKey(uniqueKey("u2", "id")))}
+	const want = "ALTER TABLE `t` DROP CONSTRAINT `u2`, DROP COLUMN `id`;\n\nCREATE INDEX `u2` ON `t` (`k`);\n"
+
+	for _, plan := range [][]ast.Node{forward, apart} {
+		got := planshape.AlignRollback(platform.MySQL, plan, rollback, nil)
+
+		c.Assert(must.Must(builtin.RenderSQL(platform.MySQL, got...)), qt.Equals, want)
+	}
+}
+
+// TestAlignRollback_AStatementOfThePlannerWaitsForItsNameWhole_HappyPath is a rollback planned
+// with a name taken ahead of the drop that frees it. The whole statement moves behind the drop.
+func TestAlignRollback_AStatementOfThePlannerWaitsForItsNameWhole_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	start, takes, frees := &ast.ModifyColumnOperation{Column: counter()}, addKey(uniqueKey("u2", "id")), dropConstraint("u2")
+	forward := []ast.Node{alter("t", dropConstraint("u2")), alter("t", modifyColumn("id", "int")), alter("t", addKey(uniqueKey("u2", "k")))}
+
+	got := planshape.AlignRollback(platform.MySQL, forward, []ast.Node{whole(start, takes), alter("t", frees)}, nil)
+
+	c.Assert(got, qt.HasLen, 1)
+	c.Assert(got[0].(*ast.AlterTableNode).Operations, qt.DeepEquals, []ast.AlterOperation{frees, start, takes})
+}
+
+// TestAlignRollback_AStatementOfThePlannerPassesADropWhole_HappyPath is a rollback whose first
+// step undoes nothing in forward, so it goes as early as it can. It takes the counter's key with
+// it, and the key waits for an index that still holds its name.
+func TestAlignRollback_AStatementOfThePlannerPassesADropWhole_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	forward := []ast.Node{alter("t", dropConstraint("u2")), &ast.IndexNode{Name: "u2", Table: "t", Columns: []string{"k"}}}
+	rollback := []ast.Node{
+		whole(&ast.ModifyColumnOperation{Column: counter()}, addKey(uniqueKey("u2", "id"))), &ast.DropIndexNode{Name: "u2", Table: "t"},
+	}
+
+	got := planshape.AlignRollback(platform.MySQL, forward, rollback, nil)
+
+	c.Assert(got, qt.HasLen, 2)
+	c.Assert(got[0], qt.Equals, rollback[1])
+	c.Assert(got[1].(*ast.AlterTableNode).Operations, qt.HasLen, 2)
+}
+
+// TestApply_AStatementOfThePlannerIsOneUnit_HappyPath is a plan with a statement that stays whole
+// where only one of its operations decides the place of the statement.
+func TestApply_AStatementOfThePlannerIsOneUnit_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		plan []ast.Node
+		diff *difftypes.SchemaDiff
+		want []string
+	}{
+		{
+			name: "the last operation cannot join the statement before it",
+			plan: []ast.Node{
+				alter("t", dropConstraint("t_t")),
+				whole(modifyColumn("n", "int"), modifyColumn("id", "bigint")),
+			},
+			diff: &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{
+				changedTable("t", []catalog.Constraint{observedForeignKey("t", "t_t", "parent", "t", "id")}),
+			}},
+			want: []string{"t: drop constraint t_t", "t: modify n, modify id"},
+		},
+		{
+			name: "the first operation goes ahead of a table the last one does not need",
+			plan: []ast.Node{
+				ast.NewCreateTable("p"), ast.NewCreateTable("q"),
+				whole(modifyColumn("n", "int"), addKey(foreignKeyTo("t_p", "parent", "p", "id"))),
+			},
+			want: []string{"create p", "t: modify n, add constraint t_p", "create q"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(planOf(planshape.Apply(platform.MySQL, test.plan, test.diff)), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestAlignRollback_AStatementOfThePlannerStaysBehindWhatItFeeds_HappyPath is a rollback whose
+// first statement takes a name that a later one frees, and adds the key a foreign key of another
+// table needs. It cannot pass the foreign key, so nothing moves.
+func TestAlignRollback_AStatementOfThePlannerStaysBehindWhatItFeeds_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	forward := []ast.Node{alter("t", dropConstraint("u2")), alter("t", addKey(uniqueKey("u2", "k")))}
+	rollback := []ast.Node{
+		whole(dropColumn("z"), addKey(uniqueKey("u2", "id"))),
+		alter("c", addKey(foreignKeyTo("c_t", "t_id", "t", "id"))),
+		alter("t", dropConstraint("u2")),
+	}
+
+	got := planshape.AlignRollback(platform.MySQL, forward, rollback, nil)
+
+	c.Assert(planOf(got), qt.DeepEquals, []string{"t: drop z, add constraint u2", "c: add constraint c_t", "t: drop constraint u2"})
+}
+
+// longTypeDiff is the keys and the indexes of a table t whose column w changes.
+func longTypeDiff() *difftypes.SchemaDiff {
+	return &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{changedTable("t",
+		[]catalog.Constraint{
+			{Name: "PRIMARY", TableName: "t", Type: "PRIMARY KEY", ColumnNames: []string{"w", "id"}},
+			{Name: "u1", TableName: "t", Type: "UNIQUE", ColumnNames: []string{"id", "w"}},
+		},
+		catalog.Index{Name: "x1", TableName: "t", Columns: []string{"w"}},
+		catalog.Index{Name: "xw", TableName: "t", Columns: []string{"id", "w"}},
+	)}}
+}
+
+// TestApply_AColumnBecomesLongAfterItsKeysGo_HappyPath is a plan that changes w to a type no key
+// holds whole once a key over it has gone. MySQL and MariaDB answer 1170 to the change while the
+// key stands, or 3152 for JSON. The binary changes columns ahead of its new indexes, one of which
+// the drop waits for in most rows.
+func TestApply_AColumnBecomesLongAfterItsKeysGo_HappyPath(t *testing.T) {
+	added := func(column string) *ast.IndexNode {
+		return &ast.IndexNode{Name: "x2", Table: "t", Columns: []string{column}}
+	}
+	rebuilt := &ast.ReplaceIndexOperation{Index: &ast.IndexNode{Name: "x1", Table: "t", Columns: []string{"n"}}, Drops: []string{"x1"}}
+	dropPrimary := &ast.DropConstraintOperation{ConstraintName: "PRIMARY", PrimaryKey: true}
+	tests := []struct {
+		name     string
+		typeName string
+		plan     []ast.Node
+		want     []string
+	}{
+		{
+			name: "an index", typeName: "TEXT CHARACTER SET utf8mb4",
+			plan: []ast.Node{alter("t", &ast.ModifyColumnOperation{Column: counter()}), &ast.DropIndexNode{Name: "xw", Table: "t"}},
+			want: []string{"t: modify id", "drop index xw on t", "t: modify w"},
+		},
+		{
+			name: "a UNIQUE constraint", typeName: "json",
+			plan: []ast.Node{added("id"), alter("t", dropConstraint("u1"))},
+			want: []string{"index x2 on t", "t: drop constraint u1, modify w"},
+		},
+		{
+			name: "an index rebuilt over another column", typeName: "longblob",
+			plan: []ast.Node{added("n"), alter("t", rebuilt)},
+			want: []string{"index x2 on t", "t: modify w, replace index x1"},
+		},
+		{
+			name: "a primary key replaced in a statement that stays whole", typeName: "tinytext",
+			plan: []ast.Node{added("id"), whole(dropPrimary, &ast.ModifyColumnOperation{Column: counter()}, addKey(primaryKeyOf("id")))},
+			want: []string{"index x2 on t", "t: drop constraint PRIMARY, modify id, modify w, add constraint "},
+		},
+	}
+	for _, test := range tests {
+		for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
+			t.Run(dialect+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				plan := append(slices.Clone(test.plan), alter("t", modifyColumn("w", test.typeName)))
+
+				c.Assert(planOf(planshape.Apply(dialect, plan, longTypeDiff())), qt.DeepEquals, test.want)
+			})
+		}
+	}
+}
+
+// TestApply_AColumnThatWasLongKeepsItsPlace_HappyPath is a TEXT column that changes while an index
+// over a part of it goes. The server takes the change under that index, so the drop takes the
+// binary's place, ahead of the column changes.
+func TestApply_AColumnThatWasLongKeepsItsPlace_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	change := &ast.ModifyColumnOperation{Column: nullable("w", "text"), PreviousType: "text"}
+	plan := []ast.Node{alter("t", change), &ast.DropIndexNode{Name: "x1", Table: "t"}}
+
+	got := planshape.Apply(platform.MySQL, plan, longTypeDiff())
+
+	c.Assert(planOf(got), qt.DeepEquals, []string{"drop index x1 on t", "t: modify w"})
+}
+
+// TestApply_AColumnBecomesTextUnderAKeyThatHoldsIt_HappyPath is the same change on an engine whose
+// keys hold a text column. Nothing ties it to the drop of the key, so it takes the binary's place
+// for a column change, after the dropped indexes, whichever one the planner wrote first.
+func TestApply_AColumnBecomesTextUnderAKeyThatHoldsIt_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	diff := &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{changedTable("t", nil,
+		catalog.Index{Name: "x1", TableName: "t", Columns: []string{"w"}, IsUnique: true},
+	)}}
+	plan := []ast.Node{alter("t", modifyColumn("w", "text")), &ast.DropIndexNode{Name: "x1", Table: "t"}}
+
+	got := planshape.Apply(platform.Postgres, plan, diff)
+
+	c.Assert(planOf(got), qt.DeepEquals, []string{"drop index x1 on t", "t: modify w"})
+}
+
+// TestAlignRollback_AColumnBecomesLongAfterItsKeysGo_HappyPath is the rollback of a change of w
+// and of an index that gives way to another. The new index goes only once the old one is back,
+// which can be what a foreign key needs. Read backwards, forward puts the change of w ahead of
+// both, and the server refuses that where the new index holds w and the type is a long one.
+func TestAlignRollback_AColumnBecomesLongAfterItsKeysGo_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		dialect  string
+		over     string
+		typeName string
+		want     []string
+	}{
+		{
+			name: "an index over the column", dialect: platform.MySQL, over: "w", typeName: "text",
+			want: []string{"index x2 on t", "drop index x1 on t", "t: modify w"},
+		},
+		{
+			name: "an index over another column", dialect: platform.MySQL, over: "n", typeName: "text",
+			want: []string{"t: modify w", "index x2 on t", "drop index x1 on t"},
+		},
+		{
+			name: "an engine that holds the type in an index", dialect: platform.Postgres, over: "w", typeName: "text",
+			want: []string{"drop index x1 on t", "t: modify w", "index x2 on t"},
+		},
+		{
+			name: "a type an index holds", dialect: platform.MySQL, over: "w", typeName: "varchar(20)",
+			want: []string{"t: modify w", "index x2 on t", "drop index x1 on t"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			forward := []ast.Node{
+				&ast.DropIndexNode{Name: "x2", Table: "t"}, alter("t", modifyColumn("w", "int")),
+				&ast.IndexNode{Name: "x1", Table: "t", Columns: []string{"id", test.over}},
+			}
+			rollback := []ast.Node{
+				&ast.IndexNode{Name: "x2", Table: "t", Columns: []string{"id"}}, &ast.DropIndexNode{Name: "x1", Table: "t"},
+				alter("t", modifyColumn("w", test.typeName)),
+			}
+
+			got := planshape.AlignRollback(test.dialect, forward, rollback, nil)
+
+			c.Assert(planOf(got), qt.DeepEquals, test.want)
 		})
 	}
 }

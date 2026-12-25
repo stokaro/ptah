@@ -296,15 +296,27 @@ type Field struct {
 	IdentityIncrement string
 	// IdentityOptions stores raw PostgreSQL identity sequence options for SQL round-trips.
 	IdentityOptions string
-	Unique          bool   // Whether this column has a unique constraint
-	UniqueExpr      string // Custom unique constraint expression
-	Default         string // Default value for the column
-	DefaultSet      bool   // Whether Default is set, including an empty string literal
-	DefaultExpr     string // Default expression (e.g., "NOW()", "UUID()", "CURRENT_TIMESTAMP", "1", "true")
-	Foreign         string // Foreign key reference (e.g., "users(id)")
-	ForeignKeyName  string // Custom foreign key constraint name
-	OnDelete        string // Foreign key ON DELETE action (CASCADE, SET NULL, RESTRICT, NO ACTION)
-	OnUpdate        string // Foreign key ON UPDATE action (CASCADE, SET NULL, RESTRICT, NO ACTION)
+	// OwnedSequenceType is the integer type of the sequence a serial column
+	// owns, where a database read found one that is not the column's type; see
+	// [ptah.run/catalog.Column.OwnedSequenceType]. A declaration leaves it empty.
+	//
+	// It is not a type the schema asks for. A serial column always declares the
+	// sequence its serial type builds, and is created with that one. The field
+	// only says that the source holds another, so that a comparison with a
+	// database whose column holds the same finds no change. `omitzero` keeps it
+	// out of the fingerprint of every schema that has no such column, as for
+	// TypeIsDeclaredText.
+	OwnedSequenceType string `json:",omitzero"`
+
+	Unique         bool   // Whether this column has a unique constraint
+	UniqueExpr     string // Custom unique constraint expression
+	Default        string // Default value for the column
+	DefaultSet     bool   // Whether Default is set, including an empty string literal
+	DefaultExpr    string // Default expression (e.g., "NOW()", "UUID()", "CURRENT_TIMESTAMP", "1", "true")
+	Foreign        string // Foreign key reference (e.g., "users(id)")
+	ForeignKeyName string // Custom foreign key constraint name
+	OnDelete       string // Foreign key ON DELETE action (CASCADE, SET NULL, RESTRICT, NO ACTION)
+	OnUpdate       string // Foreign key ON UPDATE action (CASCADE, SET NULL, RESTRICT, NO ACTION)
 	// ForeignKeyNameDerived marks a ForeignKeyName that Ptah chose because the
 	// declaration named none. A comparison lets a key the server named itself
 	// satisfy such a declaration; a name the author wrote is never paired with

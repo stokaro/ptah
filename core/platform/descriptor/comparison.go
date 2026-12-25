@@ -140,6 +140,11 @@ type Comparison struct {
 	// sequence it owns, so a plan makes a plain column serial with a sequence of
 	// its own, a default and an owner.
 	SerialOwnsSequence bool `json:"serial_owns_sequence,omitempty"`
+	// SerialSequenceType reports that the sequence a serial column owns has an
+	// integer type of its own, which ALTER COLUMN TYPE leaves as it is, so a
+	// comparison compares that type with the one the declared serial type
+	// builds, and a plan changes it with ALTER SEQUENCE ... AS.
+	SerialSequenceType bool `json:"serial_sequence_type,omitempty"`
 	// SerialDefault is the default a column of a serial type holds where it
 	// owns no sequence, so a plan makes a plain column serial with that default.
 	SerialDefault string `json:"serial_default,omitempty"`

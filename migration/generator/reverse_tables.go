@@ -200,6 +200,7 @@ func reverseColumnDiffs(
 			// The rollback alters the same sequence of the same database,
 			// whose restart is replayed by its ALTER as by the forward one.
 			CurrentSequenceRestart:        columnDiff.CurrentSequenceRestart,
+			OwnedSequence:                 columnDiff.OwnedSequence,
 			NotNullConstraintNameChange:   reverseNotNullConstraintName(tableName, columnDiff),
 			ReleasedNotNullConstraintName: reverseAddedNotNullName(tableName, columnDiff),
 			CurrentNotNullFromKey:         notNullLeftToAddedKey(columnDiff),

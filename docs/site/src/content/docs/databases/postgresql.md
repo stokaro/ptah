@@ -1322,6 +1322,40 @@ column as well, since the statement reads the same. `DROP DEFAULT`, `SET GENERAT
 `ADD GENERATED ALWAYS` are warnings. See
 [how a column change is rated](../../direct/plan-and-approve/#how-a-column-change-is-rated).
 
+The sequence of a `SERIAL` column has a type of its own, and `ALTER COLUMN ... TYPE`
+does not change it. A column changed from `integer` to `bigint` that way still stops
+at 2147483647. So the comparison reads the type of the sequence too, and a change
+between `SMALLSERIAL`, `SERIAL` and `BIGSERIAL` changes both:
+
+```sql
+ALTER TABLE "public"."t" ALTER COLUMN "id" TYPE bigint;
+ALTER SEQUENCE "public"."t_id_seq" AS bigint;
+```
+
+A wider type goes to the sequence after all column changes of the table, and a narrower
+one ahead of them. The rollback changes both back. Where the column is `bigint` already
+and its sequence is not, the plan holds only the `ALTER SEQUENCE`. The statement names the
+sequence as the database holds it, also after a rename of the table or of the sequence.
+
+A sequence with a wider type than its column is no difference while the column keeps its
+type. `CREATE SEQUENCE` makes a `bigint` sequence unless you give it a type, and it can
+own an `integer` column.
+
+A `MAXVALUE` you gave the sequence stays as it is, so raise it yourself if the wider
+column needs it. A `MAXVALUE` that is the limit of the old type moves to the limit of
+the new one, also where you set it by hand. So a `BIGSERIAL` with `MAXVALUE
+2147483647` that changes to `SERIAL` and back has the limit of `bigint` afterward. Set
+the `MAXVALUE` again after such a rollback. PostgreSQL refuses a narrower type when the sequence already stands above
+its limit, or has a `MAXVALUE` above it, and the migration stops before it changes the
+table. An identity column needs no such statement: PostgreSQL changes its sequence with
+the column. CockroachDB and YugabyteDB plan nothing for the type of a sequence.
+
+Where the desired schema is another database, a `SERIAL` column asks for a sequence of
+its own type, whatever type the sequence of that database was left with. A sequence
+that `--exclude` names, as in `--exclude 'public.t_id_seq[type=sequence]'`, keeps its
+type while the column changes. It also stays where the column becomes a plain `integer`
+or `bigint`. The column then only loses its default.
+
 A `numeric` column that declares no precision holds any number. So `numeric` declared
 `numeric(10,2)` is a change rated as a narrowing, and `numeric(10,2)` declared `numeric`
 is a change rated safe. `char` and `char(1)` are one type, `double precision` and

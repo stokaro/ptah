@@ -410,6 +410,7 @@ var registry = []Entry{
 	{Field: "schemamodel.Field.OnDelete", Disposition: DDL},
 	{Field: "schemamodel.Field.OnUpdate", Disposition: DDL},
 	{Field: "schemamodel.Field.Overrides", Disposition: DDL},
+	{Field: "schemamodel.Field.OwnedSequenceType", Disposition: Comparison, Reason: "the type a read found a serial column's sequence to have, which lets a database compare equal to itself; a created column gets a sequence of its own type"},
 	{Field: "schemamodel.Field.Primary", Disposition: DDL},
 	{Field: "schemamodel.Field.StructName", Disposition: DDL},
 	{Field: "schemamodel.Field.Type", Disposition: DDL},

@@ -294,7 +294,11 @@ func declaresOwnColumnKey(declaration schemacapture.TableDeclaration, column str
 
 // isKeyType reports whether a constraint type is a primary or unique key.
 func isKeyType(constraintType string) bool {
-	return strings.EqualFold(constraintType, "UNIQUE") || strings.EqualFold(constraintType, "PRIMARY KEY")
+	return strings.EqualFold(constraintType, "UNIQUE") || isPrimaryKeyKind(constraintType)
+}
+
+func isPrimaryKeyKind(constraintType string) bool {
+	return strings.EqualFold(constraintType, "PRIMARY KEY")
 }
 
 // heldConstraint finds the constraint named name in the observed table, which

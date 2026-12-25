@@ -919,6 +919,8 @@ func (p *Planner) modifyExistingTableColumns(
 	vocabulary difftypes.UserTypeVocabulary,
 	removedSequences []schemamodel.Sequence,
 ) (_, comments []ast.Node) {
+	columns := len(result)
+	var narrowed, widened []ast.Node
 	for _, colDiff := range tableDiff.ColumnsModified {
 		// A comment is not part of ALTER TABLE on PostgreSQL, so it is a
 		// statement of its own beside the column's other changes. A column
@@ -964,6 +966,16 @@ func (p *Planner) modifyExistingTableColumns(
 			continue
 		}
 
+		sequence, widens := ownedSequenceTypeChange(tableDiff.TableName, colDiff)
+		if widens {
+			widened = append(widened, sequence...)
+		} else {
+			narrowed = append(narrowed, sequence...)
+		}
+		if len(sequence) > 0 && len(colDiff.Changes) == 1 {
+			continue
+		}
+
 		// The comment goes before the statements it describes. Written after
 		// them, it would be the last fragment of a plan that ends on a column
 		// change, describing nothing below it.
@@ -994,7 +1006,37 @@ func (p *Planner) modifyExistingTableColumns(
 			result = append(result, node)
 		}
 	}
-	return result, comments
+	return slices.Concat(result[:columns], narrowed, result[columns:], widened), comments
+}
+
+// ownedSequenceTypeChange changes the type of the sequence a serial column owns, which
+// ALTER COLUMN TYPE leaves as it was, and is empty where the sequence keeps its type. The
+// statement stands behind the comment of the column where nothing else of the column changes,
+// as no other statement follows that comment. One that
+// widens goes after the column changes of the table and any other ahead of them, so the
+// sequence never gives a value the column cannot hold. Neither goes between two of them:
+// where a plan joins the changes of a table into one ALTER TABLE, each half would rewrite it.
+//
+// Measured on PostgreSQL 18, the server takes the two statements in either order, and
+// ALTER SEQUENCE ... AS keeps a bound somebody gave the sequence and moves one that is
+// the old type's own. It refuses a narrower type where the sequence stands above the
+// type's limit (`RESTART value (3000000000) cannot be greater than MAXVALUE
+// (2147483647)`) or holds a bound the type cannot (`MAXVALUE (40000) is out of range
+// for sequence data type smallint`). Ahead of the column's change, that refusal comes
+// before the table is rewritten.
+func ownedSequenceTypeChange(table string, colDiff difftypes.ColumnDiff) (change []ast.Node, widens bool) {
+	before, after := columnchange.SequenceType(colDiff)
+	if after == "" || colDiff.OwnedSequence == "" {
+		return nil, false
+	}
+	node := ast.NewAlterSequence(colDiff.OwnedSequence).SetAs(after)
+	if ref, ok := tableref.Parse(table); ok && ref.Schema != "" {
+		node.SetSchema(ref.Schema)
+	}
+	if len(colDiff.Changes) == 1 {
+		change = append(change, modifyColumnComment(table, colDiff))
+	}
+	return append(change, node), pgtypealias.IntegerWidens(before, after)
 }
 
 // sequenceGivingWayToIdentity names the removed sequence a column owns where the plan
