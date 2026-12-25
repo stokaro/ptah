@@ -223,7 +223,7 @@ func (p *parser) referencedSchemaAndName(block *hclsyntax.Block) (schema, name s
 		// A written `schema = ""` conflicts with a schema label too, as the
 		// extension block always read it, where objectSchemaAndName ignores
 		// an empty attribute.
-		labeled := p.schemaNames.of(block.Labels[0])
+		labeled := p.schemaOf(block.Labels[0])
 		if written && schema != labeled {
 			return "", "", p.blockError(block, "%s %q schema label conflicts with schema attribute %q", block.Type, block.Labels[1], schema)
 		}
@@ -249,7 +249,7 @@ func (p *parser) schemaReference(block *hclsyntax.Block, attr *hclsyntax.Attribu
 	if traversal, diags := hcl.AbsTraversalForExpr(attr.Expr); !diags.HasErrors() && len(traversal) == 2 &&
 		traversal.RootName() == "schema" {
 		if label, ok := traversalPart(traversal[1]); ok {
-			return p.schemaNames.of(label), nil
+			return p.schemaOf(label), nil
 		}
 	}
 	return "", p.blockError(block, "%s attribute %q must be a string template or exact schema reference", block.Type, attr.Name)
@@ -571,7 +571,7 @@ func (p *parser) referenceElement(expr hclsyntax.Expression, refers string) (hcl
 	if len(parts) == 1 {
 		return hclext.Reference{Kind: refers, Name: parts[0]}, "", true
 	}
-	return hclext.Reference{Kind: refers, Schema: p.schemaNames.of(parts[0]), Name: parts[1]}, "", true
+	return hclext.Reference{Kind: refers, Schema: p.schemaOf(parts[0]), Name: parts[1]}, "", true
 }
 
 // stringReference reads an expression that evaluates to a string in ctx as

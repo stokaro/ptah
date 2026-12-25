@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"slices"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
@@ -29,6 +30,10 @@ import (
 // and an apply would drop the tables of the real one.
 type SchemaNames struct {
 	blocks map[string]SchemaBlock
+	// borrowed are the blocks of other documents of the same run, by a label
+	// that blocks does not hold. A label those documents give two names holds
+	// one block of each name.
+	borrowed map[string][]SchemaBlock
 }
 
 // Merge adds the names of other to n. Two blocks that give one label two names
@@ -58,17 +63,59 @@ func (n *SchemaNames) add(label string, block SchemaBlock) error {
 	return nil
 }
 
-// clone returns a copy n and it can change apart from each other.
-func (n SchemaNames) clone() SchemaNames {
-	return SchemaNames{blocks: maps.Clone(n.blocks)}
+// Borrow adds the names other declares for the labels n does not declare. other
+// is a document of its own, so it may give a label of n another name, and n
+// keeps its own. A label that two borrowed documents give two names is refused
+// where a reference uses it.
+func (n *SchemaNames) Borrow(other SchemaNames) {
+	for label, block := range other.blocks {
+		if _, declared := n.blocks[label]; declared {
+			continue
+		}
+		named := func(held SchemaBlock) bool { return held.Name == block.Name }
+		if slices.ContainsFunc(n.borrowed[label], named) {
+			continue
+		}
+		if n.borrowed == nil {
+			n.borrowed = make(map[string][]SchemaBlock)
+		}
+		n.borrowed[label] = append(slices.Clone(n.borrowed[label]), block)
+	}
 }
 
-// of returns the schema label stands for.
-func (n SchemaNames) of(label string) string {
+// Clone returns a copy that n and the caller can change apart from each other.
+func (n SchemaNames) Clone() SchemaNames {
+	return SchemaNames{blocks: maps.Clone(n.blocks), borrowed: maps.Clone(n.borrowed)}
+}
+
+// of returns the schema label stands for, and an error when the documents of
+// the run do not agree on it.
+func (n SchemaNames) of(label string) (string, error) {
 	if block, declared := n.blocks[label]; declared {
-		return block.Name
+		return block.Name, nil
 	}
-	return label
+	switch borrowed := n.borrowed[label]; len(borrowed) {
+	case 0:
+		return label, nil
+	case 1:
+		return borrowed[0].Name, nil
+	default:
+		return label, fmt.Errorf(
+			"schema.%s could mean two schemas: %q at %s:%d and %q at %s:%d; declare the schema block in this file",
+			label, borrowed[0].Name, borrowed[0].Filename, borrowed[0].Line,
+			borrowed[1].Name, borrowed[1].Filename, borrowed[1].Line)
+	}
+}
+
+// schemaOf returns the schema label stands for in this document. A label with
+// no one answer refuses the document, once the checks of its own blocks have
+// passed.
+func (p *parser) schemaOf(label string) string {
+	name, err := p.schemaNames.of(label)
+	if p.schemaNameErr == nil {
+		p.schemaNameErr = err
+	}
+	return name
 }
 
 // ReadSchemaNames reads the [SchemaNames] of one document. A caller that reads

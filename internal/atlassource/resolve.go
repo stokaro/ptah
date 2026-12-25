@@ -545,15 +545,19 @@ func (s Set) resolveExternalSchema(ctx context.Context, opts ResolveOptions) (St
 // `schema inspect` materializes its sources on the dev database itself, and
 // reading the URLs out of the set would drop the scope on the way.
 func (s Set) SchemaFileSources() []schemafile.Source {
+	if s.files != nil {
+		return s.files
+	}
 	sources := make([]schemafile.Source, 0, len(s.Sources))
 	for _, source := range s.Sources {
-		sources = append(sources, schemafile.Source{
-			URL:        source.Raw,
-			VarValues:  source.VarValues,
-			VarsScoped: source.VarsScoped,
-		})
+		sources = append(sources, source.schemaFile())
 	}
 	return sources
+}
+
+// schemaFile is the source as the schema file loader takes it.
+func (s Source) schemaFile() schemafile.Source {
+	return schemafile.Source{URL: s.Raw, VarValues: s.VarValues, VarsScoped: s.VarsScoped}
 }
 
 func (s Set) resolveDatabase(ctx context.Context, opts ResolveOptions, finish HoldFunc) error {

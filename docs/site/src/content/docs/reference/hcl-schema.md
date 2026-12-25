@@ -98,12 +98,24 @@ table "users" {
 With `--var tenant=acme`, the table is `acme.users`. Every reference that writes
 the label means that schema: the `schema` attribute, `table.tenant.users`,
 `enum.tenant.mood`, and the first label of a block with two, such as
-`table "tenant" "users"`. In a schema directory, and in several files given to
-one command, a reference may name a block of another file.
+`table "tenant" "users"`.
 
 A block without `name` declares the schema its label spells. A string, as in
 `schema = "acme"`, names the schema itself and not a label. `name` must be a
-string that is not empty, and blocks that give one label two names are refused.
+string that is not empty.
+
+A reference may name a `schema` block of another file of the same run:
+
+- The files of a schema directory, the files given to one command, and the
+  `paths` of one `hcl_schema` data source are one document. Blocks that give
+  one label two names are refused.
+- A data source with other `vars`, and each part of a `composite_schema`, is a
+  document of its own. Its own block says what a label means. For a label it
+  does not declare, the block of another document counts. A reference is refused
+  when those blocks give the label two names.
+
+The HCL that an external schema program prints is read alone: declare each
+`schema` block it refers to in the same output.
 
 ### Characters in names
 

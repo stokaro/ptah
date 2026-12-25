@@ -145,7 +145,7 @@ func loadSourcesAsLoad(ctx context.Context, sources []Source, opts Options) (*sc
 			}
 			continue
 		}
-		db, err := LoadPath(ctx, resolved, source.apply(opts))
+		db, err := loadPath(ctx, resolved, source.apply(opts))
 		if err != nil {
 			return nil, err
 		}
@@ -177,7 +177,7 @@ func loadSourcesAsLoad(ctx context.Context, sources []Source, opts Options) (*sc
 // addSource adds source to the script when it is SQL, a file or a schema
 // directory of SQL files, and returns its resolved path either way.
 func (s *sqlScript) addSource(source Source) (string, bool, error) {
-	path, err := LocalFilePath(source.URL)
+	path, err := source.localPath()
 	if err != nil {
 		return "", false, err
 	}

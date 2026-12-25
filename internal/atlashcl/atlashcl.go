@@ -187,7 +187,7 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 		recordIgnored:   opts.RecordIgnored,
 		refContext:      columnRefContext(body),
 		declaredSchemas: schemaBlockLabels(body),
-		schemaNames:     opts.SchemaNames.clone(),
+		schemaNames:     opts.SchemaNames.Clone(),
 		vocabulary:      opts.CoverageVocabulary,
 		owners:          opts.HCL.ForDialect(cmp.Or(opts.Dialect, opts.HCL.Dialect())),
 		dialect:         cmp.Or(opts.Dialect, opts.HCL.Dialect()),
@@ -265,8 +265,8 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 	// After the redeclaration check: an owner's refusal of the document as a
 	// whole, such as two policy blocks that declare one policy, names no
 	// block, so this package's own checks of the whole document come first.
-	if p.documentErr != nil {
-		return nil, fmt.Errorf("parse HCL schema %s: %w", p.filename, p.documentErr)
+	if refused := cmp.Or(p.schemaNameErr, p.documentErr); refused != nil {
+		return nil, fmt.Errorf("parse HCL schema %s: %w", p.filename, refused)
 	}
 	// After the redeclaration check, so a hypertable attaches to the one table
 	// block that declares its table. A caller assembling one schema from
@@ -424,8 +424,11 @@ type parser struct {
 	declaredSchemas []string
 	// schemaNames is the schema each label of a `schema` block stands for,
 	// read before the walk. Every place that reads a label as a schema asks
-	// it; see [SchemaNames].
+	// it through [parser.schemaOf]; see [SchemaNames].
 	schemaNames SchemaNames
+	// schemaNameErr is the first reference to a label the documents of the run
+	// give two names, held as documentErr is.
+	schemaNameErr error
 	// pendingForeignRefs holds the foreign key targets that can only be read
 	// once every table block is known; see [parser.resolveDocumentTableRefs].
 	pendingForeignRefs []pendingForeignRef
@@ -619,7 +622,7 @@ func (p *parser) enumLabels(block *hclsyntax.Block) (tableLabels, error) {
 	case 1:
 		return tableLabels{schema: schemaAttr, name: block.Labels[0]}, nil
 	case 2:
-		schema := p.schemaNames.of(block.Labels[0])
+		schema := p.schemaOf(block.Labels[0])
 		if schemaAttr != "" && schemaAttr != schema {
 			return tableLabels{}, p.blockError(
 				block,
@@ -776,7 +779,7 @@ func (p *parser) tableLabels(block *hclsyntax.Block) (tableLabels, error) {
 	case 1:
 		return tableLabels{schema: schemaAttr, name: block.Labels[0]}, nil
 	case 2:
-		schema := p.schemaNames.of(block.Labels[0])
+		schema := p.schemaOf(block.Labels[0])
 		if schemaAttr != "" && schemaAttr != schema {
 			return tableLabels{}, p.blockError(block, "table %q schema label conflicts with schema attribute %q", block.Labels[1], schemaAttr)
 		}
@@ -2446,7 +2449,7 @@ func (p *parser) checkTableQualifier(block *hclsyntax.Block, labels tableLabels)
 	if strings.TrimSpace(qualifier) == "" {
 		return p.blockError(block, "table %q qualifier names nothing", labels.name)
 	}
-	if qualifier == labels.schema || p.schemaNames.of(qualifier) == labels.schema {
+	if qualifier == labels.schema || p.schemaOf(qualifier) == labels.schema {
 		return nil
 	}
 	return p.blockError(block,

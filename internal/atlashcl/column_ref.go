@@ -237,7 +237,7 @@ func (p *parser) qualifiedTableColumn(parts []string) (table, column string) {
 		return tableref.Canonical("", tableParts[0]), parts[len(parts)-1]
 	}
 	if len(tableParts) == 2 {
-		return tableref.Canonical(p.schemaNames.of(tableParts[0]), tableParts[1]), parts[len(parts)-1]
+		return tableref.Canonical(p.schemaOf(tableParts[0]), tableParts[1]), parts[len(parts)-1]
 	}
 	return "", ""
 }

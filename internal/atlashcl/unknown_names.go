@@ -255,7 +255,7 @@ func (p *parser) declaredSchemaBlocks(body *hclsyntax.Body) []SchemaBlock {
 			continue
 		}
 		blocks = append(blocks, SchemaBlock{
-			Name:     p.schemaNames.of(block.Labels[0]),
+			Name:     p.schemaOf(block.Labels[0]),
 			Filename: block.TypeRange.Filename,
 			Line:     block.TypeRange.Start.Line,
 		})

@@ -1389,11 +1389,11 @@ func (p *parser) traversalObjectRefName(raw, kind string) (string, bool) {
 	}
 	if len(parts) == 1 {
 		if kind == "schema" {
-			parts[0] = p.schemaNames.of(parts[0])
+			parts[0] = p.schemaOf(parts[0])
 		}
 		return tableref.Canonical("", parts[0]), true
 	}
-	return tableref.Canonical(p.schemaNames.of(parts[0]), parts[1]), true
+	return tableref.Canonical(p.schemaOf(parts[0]), parts[1]), true
 }
 
 func traversalPart(step hcl.Traverser) (string, bool) {
@@ -1563,7 +1563,7 @@ func (p *parser) objectSchemaAndName(block *hclsyntax.Block, blockType string) (
 	case 1:
 		return schemaAttr, block.Labels[0], nil
 	case 2:
-		schema := p.schemaNames.of(block.Labels[0])
+		schema := p.schemaOf(block.Labels[0])
 		if schemaAttr != "" && schemaAttr != schema {
 			return "", "", p.blockError(
 				block,

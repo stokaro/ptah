@@ -304,7 +304,8 @@ func loadContext(ctx context.Context, opts Options) (*schemamodel.Database, erro
 
 func (o Options) loadCompositeContext(
 	ctx context.Context,
-	rootDirs, schemaFiles []string,
+	rootDirs []string,
+	schemaFiles []schemafile.Source,
 	commands []schemasource.Command,
 ) (*schemamodel.Database, error) {
 	// Parse Go roots un-finalized so Merge runs a single finalize pass.
@@ -345,7 +346,7 @@ func (o Options) loadCompositeContext(
 	return result, nil
 }
 
-// loadSchemaFiles reads the SQL documents among paths as one script, in the
+// loadSchemaFiles reads the SQL documents among files as one script, in the
 // order they are named, as a schema directory's files are read: a later file
 // may change what an earlier one declared, and a name an earlier file takes is
 // taken for the later ones. The server runs the files in that order, so
@@ -353,13 +354,19 @@ func (o Options) loadCompositeContext(
 // first answers "there is already a table named T", as it does in one file.
 // Read one by one, each file starts from nothing, and the reader takes what the
 // server refuses. An OCI artifact and every other format keep their own source
-// identity and materialized row attachments.
-func (o Options) loadSchemaFiles(ctx context.Context, paths []string) ([]*schemamodel.Database, error) {
+// identity and materialized row attachments. The files share the names of their
+// HCL `schema` blocks; see [schemafile.ShareSchemaNames].
+func (o Options) loadSchemaFiles(ctx context.Context, files []schemafile.Source) ([]*schemamodel.Database, error) {
+	files, err := schemafile.ShareSchemaNames(ctx, files, o.schemaFileOptions())
+	if err != nil {
+		return nil, fmt.Errorf("error parsing schema file: %w", err)
+	}
 	var sources []*schemamodel.Database
 	var sqlSources []schemafile.Source
 	var otherNames []string
 	sqlAt := -1
-	for _, path := range paths {
+	for _, file := range files {
+		path := file.Path
 		if err := rejectEnvReference(path, o.EnvSelectorFlag); err != nil {
 			return nil, err
 		}
@@ -368,7 +375,7 @@ func (o Options) loadSchemaFiles(ctx context.Context, paths []string) ([]*schema
 			return nil, fmt.Errorf("error parsing schema file: %w", err)
 		}
 		if !isSQL {
-			db, err := o.loadSchemaFile(ctx, path)
+			db, err := o.loadSchemaFile(ctx, file)
 			if err != nil {
 				return nil, err
 			}
@@ -547,7 +554,8 @@ func resolveRootDirs(rootDirs []string) ([]string, error) {
 }
 
 // expandEnvSchemaFiles turns each `env://` schema file into the sources the
-// selected atlas.hcl environment names, and leaves every other value alone.
+// selected atlas.hcl environment names, each with the variables its data source
+// gives it, and leaves every other value alone.
 //
 // It runs before the single-source fast paths below so an env reference that
 // names several files merges through the same route a repeated --schema-file
@@ -559,15 +567,12 @@ func resolveRootDirs(rootDirs []string) ([]string, error) {
 func (o Options) expandEnvSchemaFiles(
 	schemaFiles []string,
 	commands []schemasource.Command,
-) ([]string, []schemasource.Command, error) {
-	if !containsEnvReference(schemaFiles) {
-		return schemaFiles, commands, nil
-	}
-	expandedFiles := make([]string, 0, len(schemaFiles))
+) ([]schemafile.Source, []schemasource.Command, error) {
+	expandedFiles := make([]schemafile.Source, 0, len(schemaFiles))
 	expandedCommands := commands
 	for _, schemaFile := range schemaFiles {
 		if !isEnvReference(schemaFile) {
-			expandedFiles = append(expandedFiles, schemaFile)
+			expandedFiles = append(expandedFiles, schemafile.Source{Path: schemaFile})
 			continue
 		}
 		if !o.ProjectEnv.Loaded {
@@ -580,7 +585,9 @@ func (o Options) expandEnvSchemaFiles(
 		for _, source := range set.Sources {
 			switch source.Kind {
 			case atlassource.KindLocalFile:
-				expandedFiles = append(expandedFiles, localFilePath(source))
+				expandedFiles = append(expandedFiles, schemafile.Source{
+					Path: localFilePath(source), VarValues: source.VarValues, VarsScoped: source.VarsScoped,
+				})
 			case atlassource.KindExternalSchema:
 				expandedCommands = append(expandedCommands, source.Command)
 			default:
@@ -603,10 +610,6 @@ func localFilePath(source atlassource.Source) string {
 		return source.Path
 	}
 	return source.Raw
-}
-
-func containsEnvReference(schemaFiles []string) bool {
-	return slices.ContainsFunc(schemaFiles, isEnvReference)
 }
 
 func isEnvReference(schemaFile string) bool {
@@ -639,7 +642,8 @@ func SupportedExtensionList() string {
 		", and " + supportedExtensions[len(supportedExtensions)-1]
 }
 
-func (o Options) loadSchemaFile(ctx context.Context, schemaFile string) (*schemamodel.Database, error) {
+func (o Options) loadSchemaFile(ctx context.Context, source schemafile.Source) (*schemamodel.Database, error) {
+	schemaFile := source.Path
 	if ociartifact.IsArtifactRef(schemaFile) {
 		return o.loadOCI(ctx, schemaFile)
 	}
@@ -678,7 +682,7 @@ func (o Options) loadSchemaFile(ctx context.Context, schemaFile string) (*schema
 	// extension-check convenience above; it must not become the value the guard
 	// judges.
 	read := func(ctx context.Context, opts schemafile.Options) (*schemamodel.Database, error) {
-		return schemafile.LoadPath(ctx, schemaFile, opts)
+		return schemafile.LoadSource(ctx, source, opts)
 	}
 	isSQL, err := isSQLSource(schemaFile)
 	if err != nil {

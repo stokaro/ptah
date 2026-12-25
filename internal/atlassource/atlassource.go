@@ -210,6 +210,10 @@ type Set struct {
 	// a command validate before unrelated database or lock work and then replay
 	// those exact bytes instead of reopening the pathname.
 	migrationSnapshot fs.FS
+	// files are the schema file sources of a set that is one part of a
+	// composite schema, holding the names of the other parts' `schema` blocks;
+	// see [compositeFiles]. Nil reads Sources.
+	files []schemafile.Source
 	// held is the connection the caller holds that the database source is
 	// read on; see [Set.ReadOn]. Nil opens the source from its URL.
 	held *dbschema.DatabaseConnection
